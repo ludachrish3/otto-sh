@@ -68,6 +68,7 @@ from tests.conformance._known_failure import (
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     NAMED_USER_TRANSFER_ISSUE,
+    NC_LINK_SIZE_ISSUE,
     OWN_CREDENTIAL_TRANSFER_ISSUE,
     OWN_SIGN_IN_USER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
@@ -1094,6 +1095,118 @@ VOICE: "dict[str, Voice]" = {
             "answer rather than this suite's judgement: `remote_scratch` is `None` for "
             "exactly the hosts whose filesystem reports `supports_transfer` False."
         ),
+    ),
+    "put-placement": Voice(
+        short="put onto a file",
+        capability=(
+            "put a file onto one that already exists and know what is left there: either the "
+            "existing file is written in place, so its owner, its mode and its other names "
+            "stay and a symbolic link leads on to the new bytes, or it is replaced by a new "
+            "file of the account that put it, so the owner and mode it had are gone, another "
+            "name of it keeps the old bytes, and a symbolic link becomes a plain file, its "
+            "target untouched. Which of the two is the promise for root and for the `shell` "
+            "transfer is not yet decided; this page shows what each does today"
+        ),
+        # Two results, both today's, neither a refusal: which arm a cell ran is the cell's
+        # own `observable`, written by the run from the contract's table (`TODAY`).
+        branches=(
+            Branch(
+                marker=(
+                    "a user's put is written in place; root, reached by elevation, replaces the "
+                    "file with a new one of its own"
+                ),
+                capability=(
+                    "put a file onto one that already exists and know what is left there "
+                    "today, though which result is the promise for root is not yet decided: a "
+                    "user's put writes the existing file in place, so its owner, its mode and "
+                    "its other names stay, a symbolic link leads on to the new bytes, and a "
+                    "program that is running is not overwritten (the put fails and changes "
+                    "nothing); root's put, reached by elevation, replaces the file with a new "
+                    "one of root's, mode 644, so another name of the old file keeps the old "
+                    "bytes and a symbolic link becomes a plain file, its target untouched"
+                ),
+                where="GNU/Linux machines over `scp`, `sftp` and `nc`",
+            ),
+            Branch(
+                marker=(
+                    "a user's put is written in place; root is not asked: this transfer takes "
+                    "no `user=`"
+                ),
+                capability=(
+                    "put a file onto one that already exists and know what is left there: a "
+                    "user's put writes the existing file in place, so its owner, its mode and "
+                    "its other names stay, a symbolic link leads on to the new bytes, and a "
+                    "program that is running is not overwritten (the put fails and changes "
+                    "nothing)"
+                ),
+                where=(
+                    "GNU/Linux machines over `ftp`, where root is not asked because the "
+                    "transfer takes no `user=`"
+                ),
+            ),
+            Branch(
+                marker="root's put replaces the file with a new one",
+                capability=(
+                    "put a file onto one that already exists and know what is left there "
+                    "today, though which result is the promise for the `shell` transfer is not "
+                    "yet decided: root's put replaces the file with a new one of root's, mode "
+                    "644, so the owner and mode it had are gone, another name of the old file "
+                    "keeps the old bytes, a symbolic link becomes a plain file, its target "
+                    "untouched, and a program that is running keeps running while the new file "
+                    "takes its name"
+                ),
+                where="BusyBox devices over the `shell` transfer",
+            ),
+            Branch(
+                marker="root's put is written in place",
+                capability=(
+                    "put a file onto one that already exists and know what is left there "
+                    "today, though which result is the promise for root is not yet decided: "
+                    "root's put writes the existing file in place, so its owner, its mode and "
+                    "its other names stay, a symbolic link leads on to the new bytes, and a "
+                    "program that is running is not overwritten (the put fails and changes "
+                    "nothing)"
+                ),
+                where="BusyBox devices over `nc`",
+            ),
+        ),
+        not_observable_here={
+            "zephyr-": (
+                "**Not checked here.** An embedded board has no accounts, modes or links for a "
+                "put onto an existing file to keep, so this contract does not run on it."
+            ),
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain that is not a unix host, "
+            "that has nowhere to put a file (`remote_scratch`), whose login is unknown, or "
+            "whose file permissions are not real (`proves_files`)"
+        ),
+        reader_narrowed=(
+            "the host has no file permissions, owners or links to keep, as an embedded board"
+        ),
+        defects=(
+            Defect(
+                issue=NC_LINK_SIZE_ISSUE,
+                text=(
+                    "Over `nc`, a put onto a symbolic link by an account that writes in place "
+                    "(the login, or root signed in as itself) writes the new bytes to the "
+                    "link's target, then reports a failure: a size mismatch between the bytes "
+                    "sent and the link's own length; root reached by elevation replaces the "
+                    "link instead, and that put reports success"
+                ),
+            ),
+        ),
+        unproven=[
+            Unproven(
+                short="other users, proxied logins, links that lead nowhere, an interrupted put",
+                text=(
+                    "A put onto an existing file is checked for the login and for root only: "
+                    "a user named with `user=` other than root, a login reached through a "
+                    "proxy, a sticky directory, a symbolic link that leads nowhere and a put "
+                    "interrupted part way are checked on no host."
+                ),
+            ),
+        ],
     ),
     "transfer-progress": Voice(
         short="progress",

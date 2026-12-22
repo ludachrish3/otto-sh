@@ -161,6 +161,14 @@ async def _there(host: BaseHost, resolved: ResolvedCell, command: str, what: str
     )
 
 
+def md5sum_answer(output: str) -> "str | None":
+    """The checksum an ``md5sum`` line answers (its first field, a leading ``\\`` for an
+    escaped name dropped), or ``None`` where it answers none: THE ONE READING of it."""
+    fields = output.split()
+    found = _MD5_RE.match(fields[0] if fields else "")
+    return None if found is None else found.group(1)
+
+
 async def host_checksum(host: BaseHost, resolved: ResolvedCell, path: PurePath) -> "str | None":
     """The MD5 of the file at *path*, computed on the host; None when no file is there.
 
@@ -176,11 +184,10 @@ async def host_checksum(host: BaseHost, resolved: ResolvedCell, path: PurePath) 
             return None
         raise InstrumentError(f"{label}: {command!r} failed on a file that is there: {output!r}")
     if words.file_checksum_reading == "md5sum":
-        fields = output.split()
-        found = _MD5_RE.match(fields[0] if fields else "")
+        found = md5sum_answer(output)
         if found is None:
             raise InstrumentError(f"{label}: {command!r} answered no checksum: {output!r}")
-        return found.group(1)
+        return found
     if words.file_checksum_reading == "zephyr-hexdump":
         try:
             return md5_of(decode_hexdump(output))

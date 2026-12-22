@@ -141,6 +141,13 @@ def root_target(resolved: ResolvedCell) -> "Target | None":
     return next((t for t in resolved.targets if t.reached_by == ELEVATION), None)
 
 
+def root_refused_on_console(resolved: ResolvedCell) -> bool:
+    """Whether otto refuses a transfer as root on *resolved*: on a console, where the cell
+    declares root's credential, otto would sign in as root, and a console carries every
+    transfer on its one session as its login (``UnixHost._refuse_console_transfer``)."""
+    return on_console(resolved) and resolved.root_by_name
+
+
 def asks_the_login(resolved: ResolvedCell) -> bool:
     """Whether the item asks ``login/is-user``: on a leg, and where the login is root."""
     return is_leg(resolved) or resolved.login == ROOT_LOGIN

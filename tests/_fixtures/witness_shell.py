@@ -145,10 +145,28 @@ def running_in_background_template(path: str, *, seconds: int = 30) -> str:
     with it, and the cleanup ``kill -9`` s this process. Detached, the kill
     leaves the session's shell alone, on every shell.
     """
+    return _detached(path, f"exec sleep {seconds}")
+
+
+def _detached(path: str, then: str) -> str:
+    """A detached background shell that records itself in the witness at *path*, then runs
+    *then* (an ``exec``, so the witnessed pid becomes that program), its streams closed:
+    THE ONE SPELLING of such a launch (:func:`running_in_background_template` says why).
+
+    The witness is published BEFORE the ``exec``, and a shell that could not write it exits
+    instead, so nothing runs that no witness records, and a launch whose reply is lost is
+    stopped by the armed cleanup where its witness was written before that cleanup ran."""
     return (
-        f"( sh -c '{witness_write_template(path)}; exec sleep {seconds}' "
-        "</dev/null >/dev/null 2>&1 & )"
+        f"( sh -c '{witness_write_template(path)} || exit 1; {then}' </dev/null >/dev/null 2>&1 & )"
     )
+
+
+def running_program_template(path: str, program: str, *, seconds: int) -> str:
+    """The program at *program* left running in the background as the witnessed process, for
+    *seconds*, the call returning at once; detached as :func:`running_in_background_template`
+    is, a hang-up ignored by the shell itself (:func:`ignoring` says why), so it outlives the
+    session that started it."""
+    return _detached(path, f'trap "" HUP; exec {program} {seconds}')
 
 
 def finished_template(path: str) -> str:
@@ -200,13 +218,45 @@ def process_state_template(path: str) -> str:
     return f"( {_observer_body(path)}echo $a ) || :"
 
 
-def witness_cleanup_template(path: str) -> str:
-    """The one cleanup: observe, ``kill -9`` a running witness only, then remove the file."""
+_EXE_INODE = "stat -L -c %i /proc/$p/exe 2>/dev/null"
+"""The inode of the observed process's executable (``/proc/<pid>/exe`` followed, so a
+replaced file's old inode still reads): THE ONE READ of it, after the observer set ``p``."""
+
+
+def process_exe_template(path: str) -> str:
+    """The inode of the witnessed process's executable, or the observer's answer where it is
+    not running: one line, never fails."""
     return (
-        f"( {_observer_body(path)}echo $a; "
-        f"case $a in {RUNNING}) kill -9 $p 2>/dev/null || :;; esac; "
-        f"rm -f {path} 2>/dev/null || : ) || :"
+        f"( {_observer_body(path)}case $a in {RUNNING}) "
+        f"{_EXE_INODE} || echo {UNOBSERVABLE};; "
+        "*) echo $a;; esac ) || :"
     )
+
+
+def _stop_body(path: str, exe_inode: "int | None" = None) -> str:
+    """Observe, then ``kill -9`` the witnessed process only where it reads running (its pid
+    and start time the witness's) and, where *exe_inode* is given, its executable is that
+    inode: every check in the one shell command that signals."""
+    kill = "kill -9 $p 2>/dev/null || :"
+    if exe_inode is not None:
+        kill = f'if [ "$({_EXE_INODE})" = {int(exe_inode)} ]; then {kill}; fi'
+    return f"{_observer_body(path)}echo $a; case $a in {RUNNING}) {kill};; esac; "
+
+
+def witness_stop_template(path: str, *, exe_inode: "int | None" = None) -> str:
+    """Stop a running witness's process (only one running from *exe_inode*, where given) and
+    keep the file, so the observer can read it gone."""
+    return f"( {_stop_body(path, exe_inode)}) || :"
+
+
+def witness_cleanup_template(path: str) -> str:
+    """The one cleanup: :func:`witness_stop_template`, then remove the file.
+
+    It checks the recorded pid and start time, not the executable: leaving a process
+    running is the worse outcome, and a reused pid with the same start time is not
+    reachable. Not covered: a launch whose reply was lost and whose witness appears after
+    this ran is not stopped, and its program ends by itself after its run seconds."""
+    return f"( {_stop_body(path)}rm -f {path} 2>/dev/null || : ) || :"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -1,0 +1,148 @@
+"""What a transfer gave back, read the one way the transfer contracts read it.
+
+Shared by the transfer identity contract and the put placement contract: the one call a
+fixture makes of ``put`` or ``get``, the local file it sends, whether it answered success
+or failure, everything it said, the failed result a control offers, and the local
+directory every item and control writes into.
+"""
+
+import re
+import shutil
+from collections.abc import Iterator
+from pathlib import Path, PurePath
+from typing import Any
+
+from otto.host.host import BaseHost
+from otto.result import Result, Status
+from tests.conformance._halves import fresh_dir, local_source
+from tests.conformance._options import described, fresh_token
+from tests.conformance._owned_files import file_bytes
+
+Got = Any
+"""What a transfer gave back: its :class:`~otto.result.Result`, or the owed refusal it
+raised."""
+
+
+async def transfer_call(
+    host: BaseHost, verb: str, source: Path, dest_dir: Path, user: "str | None"
+) -> Result:
+    """One ``put`` or ``get`` of *source* into *dest_dir*, naming *user* where one is given,
+    with no progress bar: THE ONE CALL a transfer contract makes. Raises what it raises."""
+    kwargs: "dict[str, Any]" = {"show_progress": False}
+    if user is not None:
+        kwargs["user"] = user
+    return await getattr(host, verb)(source, dest_dir, **kwargs)
+
+
+def token_source(work: Path, name: str, token: str) -> Path:
+    """A local file *name* holding :func:`~tests.conformance._owned_files.file_bytes` of
+    *token*, in a fresh directory of its own under *work*."""
+    return local_source(work / fresh_token(), name, file_bytes(token))
+
+
+def succeeded(got: Got) -> bool:
+    """Whether *got* is a transfer that answered success: ``Success`` itself, never a
+    ``Skipped`` that ``Result.is_ok`` also passes."""
+    return isinstance(got, Result) and got.status == Status.Success
+
+
+FAILURES = frozenset({Status.Failed, Status.Error})
+"""The statuses a transfer that ran and answered failure carries: never ``NotRun`` (a dry
+run declined it) nor ``Skipped`` (which ``Result.is_ok`` passes)."""
+
+
+def failed(got: Got) -> bool:
+    """Whether *got* is a transfer that ran and answered failure (a result, not an error
+    raised): its status one of :data:`FAILURES`."""
+    return isinstance(got, Result) and got.status in FAILURES
+
+
+def transfer_text(got: Got) -> str:
+    """Everything a transfer said: its message and each file's, or the error raised."""
+    if isinstance(got, BaseException):
+        return described(got)
+    said = [got.msg]
+    if isinstance(got.value, dict):
+        said += [one.msg for one in got.value.values() if isinstance(one, Result)]
+    return "; ".join(text for text in said if text)
+
+
+def judge_transferred(got: Got, label: str, what: str) -> None:
+    """*got* is a transfer that answered success."""
+    assert succeeded(got), f"{label}: {what} did not transfer: {transfer_text(got)}"
+
+
+def judge_failed(got: Got, label: str, what: str) -> None:
+    """*got* is a transfer that answered failure."""
+    assert failed(got), f"{label}: {what} was not refused: {transfer_text(got)}"
+
+
+def refused_unchanged(got: Got, before: Any, after: Any) -> bool:
+    """Whether a put answered failure and left the place as it was: only then is it opened
+    up (or the program stopped) and the put repeated. Otherwise the place is no longer the
+    fixture's to open, and the judge fails on what was seen."""
+    return failed(got) and before is not None and after == before
+
+
+def entry_of(got: Got, key: "Path | PurePath") -> "Result | None":
+    """*got*'s per-file entry for *key*, or ``None`` where it has none."""
+    entry = got.value.get(key) if isinstance(got, Result) and isinstance(got.value, dict) else None
+    return entry if isinstance(entry, Result) else None
+
+
+def entry_said(got: Got, key: "Path | PurePath") -> str:
+    """What *got*'s per-file entry for *key* says; empty where it has none: THE ONE READING
+    of a file's own message."""
+    entry = entry_of(got, key)
+    return entry.msg if entry is not None else ""
+
+
+def shape_pattern(shape: str, path: PurePath, source: "PurePath | None" = None) -> str:
+    """*shape* as a regex about *path* (its ``{path}``) and *source* (its ``{source}``),
+    both escaped: THE ONE FORMATTING of a measured message shape."""
+    return shape.format(path=re.escape(str(path)), source=re.escape(str(source)) if source else "")
+
+
+def entry_matches(got: Got, key: "Path | PurePath", pattern: str) -> bool:
+    """Whether *got*'s per-file entry for *key* matches *pattern*: THE ONE MATCHING of a
+    file's own message against a shape."""
+    return re.search(pattern, entry_said(got, key)) is not None
+
+
+NC_PUT_REFUSAL = (
+    r"nc put to {path}: the listener on .+ ended before the transfer started: "
+    r"the listener command exited with status [1-9]\d*"
+)
+"""nc's put whose listener's redirect onto the destination failed: a nonzero status, since
+a netcat that exits 0 without connecting is not a refusal. The same shape for a permission
+denial and for a running program's file (measured on the bed)."""
+
+FTP_PUT_REFUSAL = r"cannot write {path}: .*\b553\b"
+"""ftp's put the server refused to create: its ``553`` reply, after the remote path. The
+same shape for a permission denial and for a running program's file (measured on the bed)."""
+
+
+def failed_result(source: Path, msg: str) -> Result:
+    """A failed transfer of *source* saying *msg*, as a carrier reports one: what a control
+    offers as a failure."""
+    return Result(
+        status=Status.Error, msg=msg, value={source: Result(status=Status.Error, msg=msg)}
+    )
+
+
+def local_entries(folder: Path) -> "list[str]":
+    """The names in *folder*, sorted."""
+    return sorted(path.name for path in folder.iterdir())
+
+
+def local_work(tmp_path: Path) -> Iterator[Path]:
+    """One local directory for everything an item or a control writes, removed after it.
+
+    The removal is strict: one that fails raises. Run as a fixture's teardown
+    (``transfer_work`` in ``tests/conformance/conftest.py``), so its failure is an error of
+    its own beside the test's verdict: it never replaces a failed part, and an expected
+    failure never absorbs it.
+    """
+    work = fresh_dir(tmp_path, fresh_token())
+    yield work
+    shutil.rmtree(work)
