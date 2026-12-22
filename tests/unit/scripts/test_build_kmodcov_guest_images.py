@@ -1018,8 +1018,10 @@ def _fake_login_server(password_seen: list, shell_reply: bytes = b"echoed\r\n"):
         with conn:
             conn.sendall(b"guest login: ")
             read_line(conn)
-            conn.sendall(b"Password: ")
+            # Stamped before the prompt goes out: the client may have it, and be
+            # waiting already, before this thread runs again after the send.
             prompted = time.monotonic()
+            conn.sendall(b"Password: ")
             line = read_line(conn)
             password_seen.append((line.strip(), time.monotonic() - prompted))
             conn.sendall(b"\r\n~ # ")
