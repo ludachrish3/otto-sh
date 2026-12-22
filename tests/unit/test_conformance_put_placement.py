@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from otto.host.command_frame import command_value
 from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
@@ -38,6 +39,7 @@ from tests.conformance._owned_files import (
 )
 from tests.conformance._parts import PartsFailed
 from tests.conformance._resolved import ResolvedCell, SudoFact
+from tests.conformance._transferred import done_result
 from tests.conformance._vocabulary import POSIX
 
 _LOGIN, _OTHER = "modelled", "modelled-other"
@@ -222,7 +224,7 @@ class Device:
         if read := re.fullmatch(r"cat (\S+)", command):
             inode = self._resolve(read[1])
             assert inode is not None
-            return inode.content.decode().rstrip("\n"), 0
+            return command_value(inode.content.decode()), 0
         if listed := re.fullmatch(_LISTING, command):
             return "\n".join([*self._entries(listed[1]), LISTED]), 0
         if there := re.fullmatch(r"test -e (\S+)", command):
@@ -290,7 +292,7 @@ class Device:
             self.running = dict.fromkeys(self.running, False)
         if account in self.lies.replaces_for or (on_link and self.lies.replaces_link):
             self.names[name] = self._inode(account, 0o644, data)
-            return _ok(src)
+            return done_result(src)
         inode = self._resolve(name)
         assert inode is not None
         if self.lies.fails_otherwise and inode.content.startswith(b"\x7fELF"):
@@ -305,7 +307,7 @@ class Device:
             fresh = Inode(inode.number, inode.owner, inode.mode, data)
             resolved = node.target if isinstance(node, Symlink) else name
             self.names[resolved] = fresh
-            return _ok(src)
+            return done_result(src)
         inode.content = data
         if self.lies.resets_mode:
             inode.mode = 0o644
@@ -315,11 +317,7 @@ class Device:
             return _transferred.failed_result(src, f"{said} (two attempts were made)")
         if on_link and self.lies.link_fails:
             return _transferred.failed_result(src, f"{src}: Connection lost")
-        return _ok(src)
-
-
-def _ok(src: Path) -> Result:
-    return Result(status=Status.Success, value={src: Result(status=Status.Success)})
+        return done_result(src)
 
 
 _LISTING = re.escape(DIR_LISTING_TEMPLATE).replace(re.escape("{path}"), r"(\S+)")
@@ -739,7 +737,7 @@ def _link_case(msg: "str | None", *, source: Path = Path("/local/f"), size: int 
     """A put onto a link whose result says *msg* for *source* (success where ``None``)."""
     link = contract.Node(9, 0, 0o777, 1, "/s/target-of-22-chars!", "0" * 32)
     place = contract.Place((link, None, None), ((), ()))
-    got = _ok(source) if msg is None else _transferred.failed_result(source, msg)
+    got = done_result(source) if msg is None else _transferred.failed_result(source, msg)
     return contract.Case(
         got, Path("/local/f"), PurePosixPath("/box/l"), size, "0" * 32, place, place
     )

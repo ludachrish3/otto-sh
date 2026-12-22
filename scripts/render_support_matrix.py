@@ -1373,6 +1373,52 @@ VOICE: "dict[str, Voice]" = {
             "kind's host with the most cells and the first cell of each other host."
         ),
     ),
+    "transfer-path-relative-user": Voice(
+        short="relative path as a user",
+        capability=(
+            "give a relative remote path with a user named, with `user=` or inside "
+            "`as_user()`, and have the put land in that user's home, owned by them, and "
+            "nowhere else, and the get read that user's home, not the login's. What a user "
+            "whose home does not exist is owed is not yet decided: today a put and a get "
+            "with `user=` fail, naming the home, and nothing is left on the host or locally"
+        ),
+        not_observable_here={
+            "zephyr-": (
+                "**Not checked here.** An embedded board has no accounts and no homes, so "
+                "there is no user to name."
+            ),
+            "busybox-": (
+                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
+                "device logs in as root and declares no other user, so there is no other "
+                "home for a path to be taken from."
+            ),
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain that is not a unix host in "
+            "`in_path_domain`, whose accounts are not real (`proves_files`), or whose login "
+            "has no user to name (`asked`); and of the rest it keeps every cell of one host "
+            "and one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A path means the same to a backend on every host of a kind, so the surface runs "
+            "every cell of the kind's host with the most cells and the first cell of each "
+            "other host."
+        ),
+        reader_narrowed=(
+            "the host has no other user to name: a BusyBox device logs in as root and "
+            "declares no second user, and an embedded board has no accounts"
+        ),
+        unproven=[
+            Unproven(
+                short="`as_user()` for a user reached through a proxy, or root",
+                text=(
+                    "Inside `as_user()`, a relative path is checked only for a user with a "
+                    "login of their own: one reached through a login proxy, and root, are "
+                    "checked on no host."
+                ),
+            ),
+        ],
+    ),
     "transfer-path-tilde": Voice(
         short="tilde",
         capability=(

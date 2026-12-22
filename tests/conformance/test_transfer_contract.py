@@ -57,6 +57,7 @@ from tests.conformance._roundtrip import MODE as _MODE
 from tests.conformance._roundtrip import PAYLOAD as _PAYLOAD
 from tests.conformance._roundtrip import assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
+from tests.conformance._transferred import first_byte_changed
 from tests.conftest import remote_name
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -123,7 +124,7 @@ _MISSING_DIR_CONTROL_NAME = "cnodir"
 # less -- the question is whether the roundtrip is byte-sensitive, not whether
 # it is length-sensitive.
 _CORRUPT_AT = 0
-_CORRUPTED_PAYLOAD = bytes([_PAYLOAD[0] ^ 0x01]) + _PAYLOAD[1:]
+_CORRUPTED_PAYLOAD = first_byte_changed(_PAYLOAD)
 
 
 def _indexed_payload(index: int) -> bytes:

@@ -131,13 +131,12 @@ from tests.conformance._entry import (
     PROXIED,
     UNIX,
     leg_of,
-    on_console,
 )
 from tests.conformance._halves import fresh_dir
 from tests.conformance._identity import (
     judge_refusal,
     passing_directions,
-    root_refused_on_console,
+    refused_on_console,
     root_target,
 )
 from tests.conformance._known_failure import (
@@ -165,11 +164,11 @@ from tests.conformance._owned_files import (
     PlaceState,
     file_bytes,
     file_state,
+    holds_exactly,
     opened_up,
     owned_dir,
     owned_file,
     place_state,
-    read_back,
     road_answer,
     setup_host,
 )
@@ -187,6 +186,7 @@ from tests.conformance._transferred import (
     failed_result,
     judge_failed,
     judge_transferred,
+    local_bytes,
     local_entries,
     refused_unchanged,
     shape_pattern,
@@ -491,20 +491,18 @@ def subjects(resolved: ResolvedCell) -> "list[Subject]":
     """The users named on *resolved* (THE ONE TABLE): each target reached by name, then root
     where the login may elevate.
 
-    On a console an account otto authenticates is refused: a user with a
-    credential of their own, and root where the cell declares root's
-    credential (``root_by_name``), which otto logs in with before elevating
-    (``elevated_transfer.elevates_now``).
+    An account otto would sign in as is refused on a console
+    (:func:`~tests.conformance._identity.refused_on_console`).
     """
     login = resolved.login
     assert login is not None
-    console = on_console(resolved)
     named = []
     for target in named_targets(resolved):
         if not proves_files(resolved, target):
             continue
         own = target.reached_by == OWN_LOGIN
-        refusal = console_refusal(resolved, target.user) if console and own else None
+        refused = refused_on_console(resolved, target)
+        refusal = console_refusal(resolved, target.user) if refused else None
         route = diagnosis(resolved.cell.transfer, elevated=not own)
         named.append(
             Subject(
@@ -518,10 +516,10 @@ def subjects(resolved: ResolvedCell) -> "list[Subject]":
                 defect=own_sign_in_refusal(resolved, target.user),
             )
         )
-    if root_target(resolved) is not None:
-        refusal = (
-            console_refusal(resolved, ROOT_LOGIN) if root_refused_on_console(resolved) else None
-        )
+    root = root_target(resolved)
+    if root is not None:
+        refused = refused_on_console(resolved, root)
+        refusal = console_refusal(resolved, ROOT_LOGIN) if refused else None
         named.append(
             Subject(
                 ROOT_LOGIN,
@@ -799,10 +797,7 @@ def fetched_exactly(denied: "DeniedGet") -> bool:
     """Whether a denied get's repeat, once the file was opened, came back byte for byte: a
     wrong-account ``get/denied`` counts toward its declaration only with the whole ask
     working, its unexpected success then a repeat that succeeds."""
-    owed = file_bytes(denied.token)
-    return (
-        succeeded(denied.again) and denied.local.is_file() and (denied.local.read_bytes() == owed)
-    )
+    return succeeded(denied.again) and local_bytes(denied.local) == file_bytes(denied.token)
 
 
 def carrier_denied(
@@ -828,14 +823,9 @@ def judge_state(
 ) -> None:
     """*state* is a file of *owner* holding exactly :func:`file_bytes` of *token*, with *mode*
     where one is given."""
-    owed = file_bytes(token)
-    seen_owner = None if state is None else state.owner
-    seen_mode = None if state is None else state.mode
-    bytes_ok = state is not None and state.size == len(owed) and read_back(state) == owed
-    ok = bytes_ok and seen_owner == owner and (mode is None or seen_mode == mode)
     mode_said = "" if mode is None else f" with mode {mode:o}"
-    assert ok, (
-        f"{label}: {what}: expected a file of {owner!r}{mode_said} holding {owed!r}, "
+    assert holds_exactly(state, owner, token, mode), (
+        f"{label}: {what}: expected a file of {owner!r}{mode_said} holding {file_bytes(token)!r}, "
         f"found {state if state is not None else 'nothing'}"
     )
 
@@ -852,7 +842,7 @@ def judge_fetched(fetched: Fetched, label: str, what: str) -> None:
     """The get answered success, and the local copy is exactly its token's bytes."""
     judge_transferred(fetched.got, label, what)
     owed = file_bytes(fetched.token)
-    seen = fetched.local.read_bytes() if fetched.local.is_file() else None
+    seen = local_bytes(fetched.local)
     assert seen == owed, f"{label}: {what}: fetched {seen!r}, expected {owed!r}"
 
 
@@ -1120,9 +1110,7 @@ async def ask(asker: Asker, subject: Subject, part: "Callable[..., Any]") -> Non
             known = all(subject.defect.refusal(verb).matches(got) for got in gots)
         else:
             known = denied or not subject.wrong_account
-        return (
-            part(name) if known else part(name, f"{name} (failed, but not with the known refusal)")
-        )
+        return part(name, known)
 
     if subject.refusal is not None:
         refused = await asker.refused(subject)
@@ -1279,13 +1267,7 @@ async def test_a_transfer_runs_as_the_user_it_names(
     """Each subject's put and get, and only theirs; a part each."""
     resolved = resolved_cell
     parts = Parts(cell_label(resolved))
-    asked: "list[str]" = []
-
-    def part(name: str, failed_as: "str | None" = None):
-        asked.append(name)
-        return parts.part(failed_as or name)
-
-    work = transfer_work
+    part, work = parts.bounded, transfer_work
     async with resolved.open_host() as host, setup_host(host, resolved) as setup:
         asker = Asker(host, resolved, setup, remote_scratch, work)
         for subject in subjects(resolved):
@@ -1294,7 +1276,9 @@ async def test_a_transfer_runs_as_the_user_it_names(
     for leg, asked_there in leg_subjects(resolved):
         await _ask_leg(leg, asked_there, remote_scratch, work, part)
     # Judged as a set: the order follows the files placed, the table the subjects.
-    assert sorted(asked) == sorted(part_names(resolved)), f"{cell_label(resolved)}: asked {asked}"
+    assert sorted(parts.asked) == sorted(part_names(resolved)), (
+        f"{cell_label(resolved)}: asked {parts.asked}"
+    )
     parts.finish()
 
 

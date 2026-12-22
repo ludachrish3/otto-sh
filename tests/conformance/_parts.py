@@ -8,7 +8,7 @@ which the mark does not absorb.
 """
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import ClassVar
 
 
@@ -37,12 +37,27 @@ def parts_failed(*names: str) -> "type[PartsFailed]":
     return found
 
 
+NOT_THE_KNOWN = " (failed, but not with the known refusal)"
+"""Ends the name of a part a known defect fails, where it failed in another way than the
+defect does: a name no expected failure holds. THE ONE WORDING."""
+
+
 class Parts:
     """Runs named parts of one item, keeps going after an AssertionError, raises once at the end."""
 
     def __init__(self, label: str) -> None:
         self._label = label
         self._failures: "dict[str, str]" = {}
+        self.asked: "list[str]" = []
+        """Every part run by :meth:`bounded`, by its own name, in order."""
+
+    def bounded(self, name: str, known: bool = True) -> AbstractContextManager[None]:
+        """Runs the block as part *name*. Where a known defect fails that part, *known* says
+        whether what was seen has the defect's own shape: where it has not, a failure is
+        kept under another name (:data:`NOT_THE_KNOWN`), so no expected failure absorbs
+        it. THE ONE SPELLING of that bound."""
+        self.asked.append(name)
+        return self.part(name if known else name + NOT_THE_KNOWN)
 
     @contextmanager
     def part(self, name: str) -> Iterator[None]:

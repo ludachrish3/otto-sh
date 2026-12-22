@@ -13,6 +13,7 @@ failure is bounded by it.
 
 import hashlib
 import re
+import shlex
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from pathlib import Path, PurePath, PurePosixPath
 
@@ -278,12 +279,33 @@ async def assert_dirs_gone(
     assert not left, f"{label}: the test left the directories {[str(p) for p in left]}"
 
 
-async def login_home(host: BaseHost, resolved: ResolvedCell, *, label: str) -> PurePath:
-    """The login's home directory, as the host's shell names it."""
-    command = resolved.vocabulary.login_home_command
+ACCOUNT_TEMPLATE = "getent passwd {user}"
+"""Prints one account's entry in the account database, seven fields between colons, the
+sixth its home; fails for an account the database does not hold. GNU userlands only (no
+BusyBox cell declares a second user to ask about)."""
+
+_ACCOUNT_FIELDS, _HOME_FIELD = 7, 5
+
+
+def _account_home(output: str, user: str) -> str:
+    """The home *user*'s entry in the account database names; empty for any other answer."""
+    fields = output.strip().split(":")
+    return fields[_HOME_FIELD] if (len(fields), fields[0]) == (_ACCOUNT_FIELDS, user) else ""
+
+
+async def login_home(
+    host: BaseHost, resolved: ResolvedCell, *, label: str, user: "str | None" = None
+) -> PurePath:
+    """The login's home directory, as the host's shell names it; with *user*, that
+    account's, as the account database names it, whether or not the directory exists."""
+    command = (
+        resolved.vocabulary.login_home_command
+        if user is None
+        else ACCOUNT_TEMPLATE.format(user=shlex.quote(user))
+    )
     assert command is not None, f"{label}: {cell_label(resolved)} has no login home to ask for"
     ok, output = await _run(host, resolved, command)
-    home = PurePosixPath(output.strip())
+    home = PurePosixPath(output.strip() if user is None else _account_home(output, user))
     assert ok, f"{label}: {command!r} failed on {cell_label(resolved)}: {output!r}"
     assert home.is_absolute(), (
         f"{label}: {command!r} named no absolute home on {cell_label(resolved)}: {output!r}"

@@ -1,0 +1,1101 @@
+"""The relative path contract for a named user: its parts, judges and control, on a modelled
+device.
+
+The contract itself runs only on the bed (``tests/conformance/_venue.py``). Here a device
+kept in memory, with accounts, their homes and one account whose home does not exist,
+answers the fixture's commands and carries ``put`` and ``get``: an honest device passes the
+item and its control, and a device that lands a file or reads one somewhere else, as
+someone else, or fails another way than the known one fails the parts that judge it.
+"""
+
+import contextlib
+import dataclasses
+import re
+import shlex
+import subprocess
+from collections.abc import Callable
+from pathlib import Path, PurePath, PurePosixPath
+from typing import Any
+
+import pytest
+
+from otto.host import elevated_transfer
+from otto.host.command_frame import command_value
+from otto.host.identity import ROOT_LOGIN
+from otto.result import CommandResult, Result, Results
+from otto.utils import Status
+from tests._fixtures.profiles import Cell
+from tests.conformance import _halves, _owned_files, _transferred
+from tests.conformance import test_path_home_user_contract as contract
+from tests.conformance._mints import watch_mints
+from tests.conformance._owned_files import LISTED, OwnedFileError
+from tests.conformance._parts import NOT_THE_KNOWN, Parts, PartsFailed
+from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
+from tests.conformance._transferred import done_result, first_byte_changed
+from tests.conformance._vocabulary import POSIX
+
+_LOGIN, _OTHER, _PROXIED = "modelled", "modelled-other", "modelled-proxied"
+_SCRATCH = "/modelled-scratch"
+_NO_HOME = "/modelled-nonexistent"
+_HOMES = {
+    _LOGIN: "/home/modelled",
+    _OTHER: "/home/modelled-other",
+    _PROXIED: _NO_HOME,
+    ROOT_LOGIN: "/root",
+}
+_AS_OTHER = f"as-user/{_OTHER}"
+_STAGING = "/tmp/otto-xfer-x/hold"
+
+
+@pytest.fixture(autouse=True)
+def _watched() -> None:
+    watch_mints()
+
+
+@dataclasses.dataclass
+class File:
+    owner: str
+    mode: int
+    content: bytes
+
+
+class Device:
+    """A unix device in memory: accounts, their homes, and files by path.
+
+    An honest ``put`` lands in the acting user's home, owned by them, and a ``get`` reads
+    it there; for a user whose home does not exist both fail with the messages the bed
+    measured. *lies* names, by part, how that transfer departs from it instead. A put's
+    (:meth:`_copies` says where each leaves its files):
+
+    - ``login-home``, and with ``-wrong-owner``, ``-wrong-bytes``, ``-truncated`` or
+      ``-and-staging`` after it: it lands in the login's home, as the login, or nearly so;
+    - ``both``, ``scratch``, ``staging``, ``root-dir``, ``root-home``: it lands where owed
+      and somewhere else too;
+    - ``wrong-owner``, ``wrong-bytes``, ``truncated`` (its last byte lost), ``nothing``;
+    - ``directory``, ``dangling``: a directory, or a link that leads nowhere, is at the name;
+    - ``raises-after``: it lands, then raises.
+
+    A get's: ``login-home``, with ``-extra-local`` or ``-leaves-copy``; ``wrong-bytes``,
+    ``nothing``, ``extra`` (another file arrives too); ``leaves-copy`` (it also leaves the
+    name in the scratch directory, whatever it answers), ``leaves-copy-raises`` (then it
+    raises). To the file it read: ``rewrites``; and, with ``login-home-`` before them too,
+    ``chowns``, ``chmods``, ``takes-away``, ``replaces-with-directory`` and
+    ``replaces-with-link``. Of either: ``lost`` (a lost connection), ``raises``, and for a
+    user with no home ``lands-anyway``, which fails as measured and leaves a file.
+
+    A fixture command sent inside ``as_user()`` is refused: the item's setup road must not
+    be the switched session. *keeps* makes ``rm`` of a path holding it fail,
+    :attr:`unsearchable` a search for that name alone, and :attr:`refuses_switch` the
+    ``as_user()`` of that number, from 1.
+    """
+
+    name = "modelled"
+
+    def __init__(self, lies: "dict[str, str] | None" = None, *, keeps: str = "") -> None:
+        self.lies = lies or {}
+        self.keeps = keeps
+        self.homes = dict(_HOMES)
+        self.files: "dict[str, File]" = {}
+        self.made_dirs: "set[str]" = set()
+        self.links: "set[str]" = set()
+        self.removals: "list[str]" = []
+        self.default_dest_dir = Path()
+        self.unsearchable = ""
+        self.refuses_switch = 0
+        self.switches = 0
+        self.scope: "str | None" = None
+        self.asked: "list[str]" = []
+        self.home_reads: "list[str]" = []
+
+    # --- the fixture's commands --------------------------------------------
+
+    async def run(self, command: str, **kwargs) -> Results:
+        assert self.scope is None, f"a fixture command inside as_user(): {command!r}"
+        assert "user" not in kwargs, f"a fixture command naming a user: {command!r}"
+        output, retcode = self._answer(command, bool(kwargs.get("sudo")))
+        result = CommandResult(
+            status=Status.Success if retcode == 0 else Status.Failed,
+            output=output,
+            command=command,
+            retcode=retcode,
+        )
+        return Results.collect(items=[result])
+
+    def _dirs(self) -> "set[str]":
+        return {home for home in self.homes.values() if home != _NO_HOME} | {_SCRATCH, "/"}
+
+    def _answer(self, command: str, elevated: bool) -> "tuple[str, int]":
+        if entry := re.fullmatch(r"getent passwd (\S+)", command):
+            self.home_reads.append(entry[1])
+            home = self.homes.get(entry[1])
+            return (f"{entry[1]}:x:7:7:A Name:{home}:/bin/sh", 0) if home else ("", 2)
+        if command == POSIX.login_home_command:
+            self.home_reads.append(_LOGIN)
+            return self.homes[_LOGIN], 0
+        assert elevated, f"an unelevated fixture command: {command!r}"
+        words = shlex.split(command)
+        if words[:2] == ["sh", "-c"]:
+            return self._script(words[2])
+        if there := re.fullmatch(r"test -e (\S+)", command):
+            return "", 0 if there[1] in self.files or there[1] in self._dirs() else 1
+        if removed := re.fullmatch(r"rm (-rf )?(\S+)", command):
+            return self._removed(removed[2], whole=removed[1] is not None)
+        if read := re.fullmatch(r"cat (\S+)", command):
+            return command_value(self.files[read[1]].content.decode()), 0
+        if stat := re.fullmatch(r"stat -c '%U %a( %s)?' (\S+)", command):
+            file = self.files[stat[2]]
+            size = f" {len(file.content)}" if stat[1] else ""
+            return f"{file.owner} {file.mode:o}{size}", 0
+        raise AssertionError(f"a command the device does not model: {command!r}")
+
+    def left(self) -> "list[str]":
+        """Every path something is at, beyond the homes and the scratch directory."""
+        return sorted([*self.files, *self.made_dirs, *self.links])
+
+    def _removed(self, path: str, *, whole: bool) -> "tuple[str, int]":
+        self.removals.append(path)
+        refused = ("rm: cannot remove", 1)
+        if self.keeps and self.keeps in path:
+            return refused
+        if path in self.made_dirs:
+            if not whole:
+                return refused
+            self.made_dirs.remove(path)
+            return "", 0
+        if path in self.links:
+            self.links.remove(path)
+            return "", 0
+        return ("", 0) if self.files.pop(path, None) or whole else refused
+
+    def _found(self, directories: "list[str]", names: "list[str]") -> "list[str]":
+        """What the search answers: ``<kind> <path>`` for each name in one of
+        *directories*, as they are spelled, and at any depth under ``/tmp``."""
+        spelled = {f"{d}/{n}".replace("//", "/"): f"{d}/{n}" for d in directories for n in names}
+        lines = []
+        for kind, paths in (("f", self.files), ("d", self.made_dirs), ("l", self.links)):
+            for path in paths:
+                if path in spelled:
+                    lines.append(f"{kind} {spelled[path]}")
+                if path.startswith("/tmp/") and PurePosixPath(path).name in names:
+                    lines.append(f"{kind} {path}")
+        return lines
+
+    def _script(self, script: str) -> "tuple[str, int]":
+        if created := re.fullmatch(r"umask 077 && set -C && echo (\S+) > (\S+)", script):
+            if created[2] in self.files:
+                return f"sh: {created[2]}: cannot overwrite existing file", 2
+            self.files[created[2]] = File(ROOT_LOGIN, 0o600, f"{created[1]}\n".encode())
+            return "", 0
+        if owned := re.fullmatch(r"chown (\S+) (\S+) && chmod (\d+) \S+", script):
+            file = self.files[owned[2]]
+            file.owner, file.mode = owned[1], int(owned[3], 8)
+            return "", 0
+        if asked := re.match(r"for d in (.+?); do for n in (.+?); do ", script):
+            directories, names = asked[1].split(), asked[2].split()
+            if names == [self.unsearchable]:
+                return "find: modelled fault", 1
+            found = self._found(directories, names)
+            return "\n".join([*found, LISTED]), 0
+        raise AssertionError(f"a script the device does not model: {script!r}")
+
+    # --- the product -------------------------------------------------------
+
+    @contextlib.asynccontextmanager
+    async def as_user(self, *, user: str):
+        assert self.scope is None
+        self.switches += 1
+        if self.switches == self.refuses_switch:
+            raise RuntimeError("modelled refused switch")
+        self.scope = user
+        try:
+            yield self
+        finally:
+            self.scope = None
+
+    def _acting(self, verb: str, user: "str | None") -> "tuple[str, str]":
+        """Who the call is as, and how it departs from honest."""
+        prefix = user if user is not None else f"as-user/{self.scope}"
+        self.asked.append(f"{prefix}/{verb}")
+        lie = self.lies.get(f"{prefix}/{verb}", "")
+        if lie == "raises":
+            raise RuntimeError("modelled fault")
+        self.attempted()
+        account = user or self.scope
+        assert account is not None, "the item names a user in every transfer"
+        return account, lie
+
+    def attempted(self) -> None:
+        """Called at each transfer; a test makes something happen on the device then."""
+
+    def _copies(self, account: str, lie: str, data: bytes) -> "list[tuple[str, str, bytes]]":
+        """Each file a put told *lie* leaves: its directory, owner and bytes."""
+        owed = (self.homes[account], account, data)
+        logins = (self.homes[_LOGIN], _LOGIN, data)
+        return {
+            "": [owed],
+            "raises-after": [owed],
+            "login-home": [logins],
+            "login-home-wrong-owner": [(logins[0], account, data)],
+            "login-home-wrong-bytes": [(*logins[:2], first_byte_changed(data))],
+            "login-home-truncated": [(*logins[:2], data[:-1])],
+            "login-home-and-staging": [logins, (_STAGING, _LOGIN, data)],
+            "both": [owed, logins],
+            "scratch": [owed, (_SCRATCH, account, data)],
+            "staging": [owed, (_STAGING, _LOGIN, data)],
+            "root-dir": [owed, ("", account, data)],
+            "root-home": [owed, (self.homes[ROOT_LOGIN], account, data)],
+            "wrong-owner": [(owed[0], _LOGIN, data)],
+            "wrong-bytes": [(*owed[:2], first_byte_changed(data))],
+            "truncated": [(*owed[:2], data[:-1])],
+            "nothing": [],
+        }[lie]
+
+    async def put(self, src: Path, dest: Path, *, user=None, show_progress=True) -> Result:
+        assert dest == Path()
+        account, lie = self._acting("put", user)
+        data, home = src.read_bytes(), self.homes[account]
+        if lie == "lost":
+            return _transferred.failed_result(src, f"{src}: Connection lost")
+        if home == _NO_HOME:
+            if lie:
+                left = _STAGING if lie == "staging" else _SCRATCH
+                self.files[f"{left}/{src.name}"] = File(_LOGIN, 0o644, data)
+            if lie == "scratch":
+                return done_result(src)
+            return _transferred.failed_result(
+                src,
+                f"{src}: uploaded, but writing it into {home} as '{account}' failed: "
+                f"sh: 1: cannot create {home}/{src.name}: Directory nonexistent",
+            )
+        if lie in ("directory", "dangling"):
+            (self.made_dirs if lie == "directory" else self.links).add(f"{home}/{src.name}")
+            return done_result(src)
+        for directory, owner, held in self._copies(account, lie, data):
+            self.files[f"{directory}/{src.name}"] = File(owner, 0o644, held)
+        if lie == "raises-after":
+            raise RuntimeError("modelled fault")
+        return done_result(src)
+
+    async def get(self, src: Path, dest: Path, *, user=None, show_progress=True) -> Result:
+        assert not src.is_absolute()
+        account, lie = self._acting("get", user)
+        home = self.homes[_LOGIN if lie.startswith("login-home") else account]
+        if lie == "lost":
+            return _transferred.failed_result(src, f"{src}: Connection lost")
+        if "leaves-copy" in lie:
+            self.files[f"{_SCRATCH}/{src.name}"] = File(account, 0o644, b"")
+        if lie == "leaves-copy-raises":
+            raise RuntimeError("modelled fault")
+        if lie == "nothing":
+            return done_result(src)
+        if home == _NO_HOME:
+            if lie == "lands-anyway":
+                (dest / src.name).write_bytes(b"")
+            path = f"{home}/{src.name}"
+            return _transferred.failed_result(
+                src, f"{path}: copying it as '{account}' failed: {path} is not a regular file"
+            )
+        read = self.files[f"{home}/{src.name}"]
+        (dest / src.name).write_bytes(
+            first_byte_changed(read.content) if lie == "wrong-bytes" else read.content
+        )
+        if lie in ("extra", "login-home-extra-local"):
+            (dest / "extra").write_bytes(b"")
+        self._altered(f"{home}/{src.name}", lie)
+        return done_result(src)
+
+    def _altered(self, path: str, lie: str) -> None:
+        """Does to the file at *path*, which a get has read, what *lie* says."""
+        file = self.files[path]
+        if lie == "rewrites":
+            file.content = first_byte_changed(file.content)
+        if lie.endswith("chowns"):
+            file.owner = _PROXIED
+        if lie.endswith("chmods"):
+            file.mode = 0o600
+        became = lie.removeprefix("login-home-")
+        if became == "takes-away" or became.startswith("replaces-with-"):
+            del self.files[path]
+        if became == "replaces-with-directory":
+            self.made_dirs.add(path)
+        if became == "replaces-with-link":
+            self.links.add(path)
+
+
+def _cell(device: "Device | None" = None, transfer: str = "nc", **facts) -> ResolvedCell:
+    """A bed GNU ``ssh`` cell over *transfer* whose login may elevate, with a user of its own
+    login and one reached through a proxy, opened on *device*; *facts* replaced."""
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        assert device is not None, "a table test opens no host"
+        yield device
+
+    base = ResolvedCell(
+        cell=Cell("modelled", "ssh", transfer),
+        kind="bed-unix",
+        open_host=opener,
+        remote_scratch=lambda _tmp: Path(_SCRATCH),
+        vocabulary=POSIX,
+        family="unix",
+        login=_LOGIN,
+        switch_user=_OTHER,
+        switch_user_direct=True,
+        switch_user_sudo=SudoFact(True, False, True),
+        proxy_users=(ProxyUser(login=_PROXIED, proxy="modelled-proxy", via=_LOGIN),),
+        login_sudo=SudoFact(False, True, True),
+    )
+    return dataclasses.replace(base, **facts)
+
+
+async def _item(
+    resolved: ResolvedCell, work: Path, noted: "Callable[[str], None]" = lambda _said: None
+) -> None:
+    await contract.test_a_relative_path_is_taken_from_the_named_user_s_home(
+        resolved, Path(_SCRATCH), work, "master", noted
+    )
+
+
+async def _control(resolved: ResolvedCell, work: Path) -> None:
+    await contract.test_control_a_file_in_the_login_s_home_is_refused(
+        resolved, Path(_SCRATCH), work, "master"
+    )
+
+
+async def _failed_parts(resolved: ResolvedCell, work: Path) -> "frozenset[str]":
+    with pytest.raises(PartsFailed) as failed:
+        await _item(resolved, work)
+    return failed.value.parts
+
+
+def _today() -> "dict[str, str]":
+    """What scp, sftp and ftp do today inside ``as_user()``."""
+    return {f"{_AS_OTHER}/put": "login-home", f"{_AS_OTHER}/get": "login-home"}
+
+
+# --------------------------------------------------------------------------
+# What is asked, and what is expected to fail
+# --------------------------------------------------------------------------
+
+_USER_PARTS = [
+    f"{user}/{verb}" for user in (_OTHER, _PROXIED, ROOT_LOGIN) for verb in ("put", "get")
+]
+_AS_USER_PARTS = [f"{_AS_OTHER}/put", f"{_AS_OTHER}/get"]
+
+
+def test_each_target_is_asked_by_user_and_an_own_login_inside_as_user_too():
+    assert contract.part_names(_cell()) == [*_USER_PARTS, *_AS_USER_PARTS, "left-clean"]
+
+
+def test_a_transfer_that_signs_in_for_itself_is_asked_inside_as_user_only():
+    assert contract.part_names(_cell(transfer="ftp")) == [*_AS_USER_PARTS, "left-clean"]
+
+
+def test_a_console_is_not_asked_what_it_refuses():
+    console = _cell(cell=Cell("modelled", "console", "scp"))
+    assert contract.part_names(console) == [*_USER_PARTS[2:], *_AS_USER_PARTS, "left-clean"]
+    named = dataclasses.replace(console, root_by_name=True)
+    assert contract.part_names(named) == [*_USER_PARTS[2:4], *_AS_USER_PARTS, "left-clean"]
+
+
+def test_the_domain_is_the_path_domain_s_unix_cells_with_a_user_to_ask(monkeypatch):
+    monkeypatch.setattr(contract, "in_path_domain", lambda resolved: True)
+    assert contract.applicable_cell(_cell())
+    alone = {"switch_user": None, "proxy_users": (), "login_sudo": None}
+    assert not contract.applicable_cell(_cell(**alone))
+    assert not contract.applicable_cell(_cell(family="embedded"))
+    assert not contract.applicable_cell(_cell(login_stand_in=True))
+    monkeypatch.setattr(contract, "in_path_domain", lambda resolved: False)
+    assert not contract.applicable_cell(_cell())
+
+
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "ftp"])
+def test_only_the_as_user_parts_are_expected_to_fail_and_only_over_these(transfer):
+    known = contract.expected_item_failure(_cell(transfer=transfer), contract._ITEM)
+    assert known is not None
+    assert known.raises.parts == set(_AS_USER_PARTS)
+    assert contract._AS_USER_HOME_ISSUE in known.reason
+
+
+def test_nothing_else_is_expected_to_fail():
+    assert contract.expected_item_failure(_cell(), contract._ITEM) is None
+    assert contract.expected_item_failure(_cell(transfer="scp"), "test_control_x") is None
+    alone = _cell(transfer="scp", switch_user=None)
+    assert contract.expected_item_failure(alone, contract._ITEM) is None
+
+
+# --------------------------------------------------------------------------
+# What the item's record says it watched
+# --------------------------------------------------------------------------
+
+_CONSOLE = Cell("modelled", "console", "scp")
+
+
+@pytest.mark.parametrize(
+    ("transfer", "facts", "proxied_home"),
+    [
+        ("scp", {}, _NO_HOME),
+        ("sftp", {}, _NO_HOME),
+        ("nc", {}, _NO_HOME),
+        ("ftp", {}, _NO_HOME),
+        ("nc", {}, "/home/modelled-proxied"),
+        ("nc", {"proxy_users": ()}, _NO_HOME),
+        ("nc", {"login_sudo": None}, _NO_HOME),
+        ("nc", {"switch_user": None}, _NO_HOME),
+        ("nc", {"switch_user": None, "login_sudo": None}, _NO_HOME),
+        ("scp", {"cell": _CONSOLE}, _NO_HOME),
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_record_names_each_road_and_case_judged_and_no_other(
+    transfer, facts, proxied_home, tmp_path, monkeypatch
+):
+    """Held against the parts the item itself judged on the cell."""
+    kept: "list[Parts]" = []
+
+    class Kept(Parts):
+        def __init__(self, label: str) -> None:
+            super().__init__(label)
+            kept.append(self)
+
+    monkeypatch.setattr(contract, "Parts", Kept)
+    device = Device()
+    device.homes[_PROXIED] = proxied_home
+    noted: "list[str]" = []
+    await _item(_cell(device, transfer, **facts), tmp_path, noted.append)
+    (said,), (parts,) = noted, kept
+    puts = {name.removesuffix("/put") for name in parts.asked if name.endswith("/put")}
+    named = {
+        "with user=": bool(puts - {_AS_OTHER}),
+        "inside as_user()": _AS_OTHER in puts,
+        "a login of their own": bool(puts & {_OTHER, _AS_OTHER}),
+        "a login proxy": _PROXIED in puts,
+        "root": ROOT_LOGIN in puts,
+        "does not exist": _PROXIED in puts and proxied_home == _NO_HOME,
+        "whose home the file is in": bool(puts - {_PROXIED}) or proxied_home != _NO_HOME,
+    }
+    assert {phrase: phrase in said for phrase in named} == named, said
+    assert f"`{transfer}`" in said
+
+
+def _said(transfer: str) -> str:
+    resolved = _cell(transfer=transfer)
+    return contract.observable_of(contract.asked(resolved), frozenset({_PROXIED}), transfer)
+
+
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
+def test_the_record_of_a_cell_asked_everything(transfer):
+    assert _said(transfer) == (
+        f"where put() and get() over `{transfer}` take a relative remote path from when a user "
+        "is named: whose home the file is in and whose it is, with user= for each user with a "
+        "login of their own and root, and inside as_user() for each user with a login of their "
+        "own; and how each fails today where the user's home does not exist, with user= for each "
+        "user reached through a login proxy"
+    )
+
+
+def test_the_record_of_an_ftp_cell_names_as_user_alone():
+    assert _said("ftp") == (
+        "where put() and get() over `ftp` take a relative remote path from when a user is "
+        "named: whose home the file is in and whose it is, inside as_user() for each user with "
+        "a login of their own"
+    )
+
+
+# --------------------------------------------------------------------------
+# The item, on modelled devices
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_item_passes_on_an_honest_device_and_leaves_nothing(tmp_path):
+    device = Device()
+    await _item(_cell(device), tmp_path)
+    assert device.asked == [*_USER_PARTS, *_AS_USER_PARTS]
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_each_home_is_read_once(tmp_path):
+    device = Device()
+    await _item(_cell(device), tmp_path)
+    assert sorted(device.home_reads) == sorted(_HOMES)
+
+
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "ftp"])
+@pytest.mark.asyncio
+async def test_today_s_result_inside_as_user_is_what_the_declaration_absorbs(transfer, tmp_path):
+    device = Device(_today())
+    resolved = _cell(device, transfer)
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    with pytest.raises(known.raises):
+        await _item(resolved, tmp_path)
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_with_no_declaration_fails_the_same_parts_as_itself(tmp_path):
+    assert await _failed_parts(_cell(Device(_today())), tmp_path) == set(_AS_USER_PARTS)
+
+
+@pytest.mark.parametrize(
+    ("verb", "lie"),
+    [
+        ("put", "both"),
+        ("put", "scratch"),
+        ("put", "root-home"),
+        ("put", "wrong-owner"),
+        ("put", "wrong-bytes"),
+        ("put", "nothing"),
+        ("put", "lost"),
+        ("put", "login-home-wrong-owner"),
+        ("put", "login-home-wrong-bytes"),
+        ("put", "login-home-truncated"),
+        ("put", "login-home-and-staging"),
+        ("get", "login-home-extra-local"),
+        ("get", "login-home-leaves-copy"),
+        ("get", "login-home-chowns"),
+        ("get", "login-home-chmods"),
+        ("get", "login-home-takes-away"),
+        ("get", "login-home-replaces-with-directory"),
+        ("get", "login-home-replaces-with-link"),
+        ("get", "wrong-bytes"),
+        ("get", "nothing"),
+        ("get", "extra"),
+        ("get", "lost"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_another_failure_inside_as_user_is_not_absorbed(verb, lie, tmp_path):
+    device = Device({**_today(), f"{_AS_OTHER}/{verb}": lie})
+    resolved = _cell(device, "scp")
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    failed = await _failed_parts(resolved, tmp_path)
+    assert failed != known.raises.parts
+    assert f"{_AS_OTHER}/{verb}{NOT_THE_KNOWN}" in failed
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_one_half_fixed_is_no_longer_the_expected_failure(tmp_path):
+    resolved = _cell(Device({f"{_AS_OTHER}/put": "login-home"}), "scp")
+    assert await _failed_parts(resolved, tmp_path) == {f"{_AS_OTHER}/put"}
+
+
+_WRONG_PUTS = [
+    "login-home",
+    "both",
+    "scratch",
+    "staging",
+    "root-dir",
+    "wrong-owner",
+    "wrong-bytes",
+    "truncated",
+    "nothing",
+    "directory",
+    "dangling",
+    "lost",
+]
+_WRONG_GETS = [
+    "login-home",
+    "wrong-bytes",
+    "nothing",
+    "extra",
+    "leaves-copy",
+    "rewrites",
+    "chowns",
+    "chmods",
+    "takes-away",
+    "replaces-with-directory",
+    "replaces-with-link",
+    "lost",
+]
+
+
+@pytest.mark.parametrize("prefix", [_OTHER, ROOT_LOGIN, _AS_OTHER])
+@pytest.mark.parametrize(
+    ("verb", "lie"),
+    [*(("put", lie) for lie in _WRONG_PUTS), *(("get", lie) for lie in _WRONG_GETS)],
+)
+@pytest.mark.asyncio
+async def test_each_wrong_transfer_fails_its_own_part_and_no_other(prefix, verb, lie, tmp_path):
+    device = Device({f"{prefix}/{verb}": lie})
+    assert await _failed_parts(_cell(device), tmp_path) == {f"{prefix}/{verb}"}
+    assert device.left() == []
+
+
+@pytest.mark.parametrize(
+    ("verb", "lie"),
+    [
+        ("put", "lands-anyway"),
+        ("put", "staging"),
+        ("put", "lost"),
+        ("put", "scratch"),
+        ("get", "leaves-copy"),
+        ("get", "lands-anyway"),
+        ("get", "lost"),
+        ("get", "nothing"),
+        ("get", "login-home"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_user_with_no_home_fails_as_measured_and_leaves_nothing(verb, lie, tmp_path):
+    device = Device({f"{_PROXIED}/{verb}": lie})
+    assert await _failed_parts(_cell(device), tmp_path) == {f"{_PROXIED}/{verb}"}
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_a_proxied_user_whose_home_exists_is_owed_it(tmp_path):
+    device = Device()
+    device.homes[_PROXIED] = "/home/modelled-proxied"
+    await _item(_cell(device), tmp_path)
+    device = Device({f"{_PROXIED}/put": "login-home"})
+    device.homes[_PROXIED] = "/home/modelled-proxied"
+    (tmp_path / "again").mkdir()
+    assert await _failed_parts(_cell(device), tmp_path / "again") == {f"{_PROXIED}/put"}
+
+
+@pytest.mark.asyncio
+async def test_no_result_is_assumed_for_another_user_with_no_home(tmp_path):
+    device = Device()
+    device.homes[_OTHER] = _NO_HOME
+    with pytest.raises(OwnedFileError, match="no result is measured"):
+        await _item(_cell(device), tmp_path)
+    assert device.asked == []
+
+
+@pytest.mark.asyncio
+async def test_what_cannot_be_removed_fails_left_clean_beside_the_other_parts(tmp_path):
+    device = Device({f"{_OTHER}/put": "scratch"}, keeps=_SCRATCH)
+    parts = await _failed_parts(_cell(device), tmp_path)
+    assert parts == {f"{_OTHER}/put", "left-clean"}
+
+
+@pytest.mark.asyncio
+async def test_a_copy_in_an_unasked_account_s_home_is_found_and_removed(tmp_path):
+    """Over ``ftp`` root is asked nothing, and its home is searched all the same."""
+    device = Device({**_today(), f"{_AS_OTHER}/put": "root-home"})
+    parts = await _failed_parts(_cell(device, "ftp"), tmp_path)
+    assert parts == {f"{_AS_OTHER}/put{NOT_THE_KNOWN}", f"{_AS_OTHER}/get"}
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_a_put_that_lands_and_then_raises_is_swept(tmp_path):
+    device = Device({f"{_OTHER}/put": "raises-after"})
+    with pytest.raises(RuntimeError, match="modelled fault"):
+        await _item(_cell(device), tmp_path)
+    assert device.removals == [f"{_HOMES[_OTHER]}/{_one_name(device)}"]
+    assert device.left() == []
+
+
+@pytest.mark.parametrize("prefix", [_OTHER, _AS_OTHER])
+@pytest.mark.asyncio
+async def test_a_get_that_leaves_a_copy_and_then_raises_is_swept(prefix, tmp_path):
+    device = Device({f"{prefix}/get": "leaves-copy-raises"})
+    with pytest.raises(RuntimeError, match="modelled fault"):
+        await _item(_cell(device), tmp_path)
+    assert device.left() == []
+
+
+def _before_the_sweep(monkeypatch, happens: "Callable[[contract.Sender], None]") -> None:
+    """Has *happens* called with the item's sender as its sweep starts."""
+    sweep = contract.Sender.sweep
+
+    async def swept(sender: contract.Sender) -> "list[str]":
+        happens(sender)
+        return await sweep(sender)
+
+    monkeypatch.setattr(contract.Sender, "sweep", swept)
+
+
+@pytest.mark.parametrize(("switch", "verb"), [(1, "put"), (2, "get")])
+@pytest.mark.asyncio
+async def test_a_switch_that_fails_arms_no_name(switch, verb, tmp_path, monkeypatch):
+    """The transfer inside it was never made, so a file another put at its name since the item
+    started is not the item's to remove."""
+    monkeypatch.setattr(contract, "run_token", lambda: "0a1b2c")
+    names = dict(zip(("put", "get"), contract.names_for("master", "0a1b2c", 3), strict=True))
+    device = Device()
+    device.refuses_switch = switch
+    others = f"{_HOMES[ROOT_LOGIN]}/{names[verb]}"
+    device.attempted = lambda: device.files.update({others: File(ROOT_LOGIN, 0o600, b"theirs\n")})
+    armed: "list[str]" = []
+    _before_the_sweep(monkeypatch, lambda sender: armed.extend(sender.armed))
+    with pytest.raises(RuntimeError, match="modelled refused switch"):
+        await _item(_cell(device), tmp_path)
+    assert armed, "the transfers made before it are armed"
+    assert names[verb] not in armed
+    assert device.left() == [others]
+
+
+@pytest.mark.asyncio
+async def test_a_name_the_sweep_cannot_search_for_does_not_stop_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(contract, "run_token", lambda: "0a1b2c")
+    first = contract.names_for("master", "0a1b2c", 0)[0]
+    device = Device({f"{_OTHER}/put": "scratch", f"{ROOT_LOGIN}/put": "scratch"})
+    _before_the_sweep(monkeypatch, lambda _sender: setattr(device, "unsearchable", first))
+    with pytest.raises(PartsFailed) as failed:
+        await _item(_cell(device), tmp_path)
+    assert failed.value.parts == {f"{_OTHER}/put", f"{ROOT_LOGIN}/put", "left-clean"}
+    assert f"could not search for ['{first}']" in str(failed.value)
+    assert f"{_SCRATCH}/{first} is still there" in str(failed.value)
+    assert device.left() == sorted(f"{home}/{first}" for home in (_HOMES[_OTHER], _SCRATCH))
+
+
+def _one_name(device: Device) -> str:
+    return PurePosixPath(device.removals[0]).name
+
+
+@pytest.mark.asyncio
+async def test_a_file_at_a_name_never_attempted_is_not_removed(tmp_path, monkeypatch):
+    """Another's file, there since the item started, at the name of a transfer that was never
+    made: the first one raised."""
+    monkeypatch.setattr(contract, "run_token", lambda: "0a1b2c")
+    device = Device({f"{_OTHER}/put": "raises-after"})
+    others = f"{_HOMES[ROOT_LOGIN]}/{contract.names_for('master', '0a1b2c', 2)[0]}"
+    device.attempted = lambda: device.files.update({others: File(ROOT_LOGIN, 0o600, b"theirs\n")})
+    with pytest.raises(RuntimeError, match="modelled fault"):
+        await _item(_cell(device), tmp_path)
+    assert device.left() == [others]
+
+
+@pytest.mark.asyncio
+async def test_a_get_s_own_file_is_removed_by_what_placed_it_and_never_by_the_sweep(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(contract, "run_token", lambda: "0a1b2c")
+    placed = f"{_HOMES[_LOGIN]}/{contract.names_for('master', '0a1b2c', 0)[1]}"
+    device = Device(keeps=placed)
+    with pytest.raises(OwnedFileError):
+        await _item(_cell(device), tmp_path)
+    assert device.removals.count(placed) == 1
+    assert device.left() == [placed]
+
+
+@pytest.mark.parametrize("destination", ["/srv", "sub", "~"])
+@pytest.mark.asyncio
+async def test_a_host_with_a_default_dest_dir_is_refused_before_anything_is_sent(
+    destination, tmp_path
+):
+    device = Device()
+    device.default_dest_dir = Path(destination)
+    with pytest.raises(OwnedFileError, match="default_dest_dir"):
+        await _item(_cell(device), tmp_path)
+    assert device.asked == []
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_that_raises_fails_the_item_as_itself_and_is_swept(tmp_path):
+    device = Device({f"{ROOT_LOGIN}/get": "raises"})
+    with pytest.raises(RuntimeError, match="modelled fault"):
+        await _item(_cell(device), tmp_path)
+    assert device.left() == []
+
+
+@pytest.mark.parametrize("kind", ["file", "directory", "dangling link"])
+@pytest.mark.parametrize("where", [_HOMES[ROOT_LOGIN], "", _SCRATCH, _STAGING])
+@pytest.mark.asyncio
+async def test_a_name_already_taken_is_refused_and_never_removed(
+    where, kind, tmp_path, monkeypatch
+):
+    """The item refuses to start on it: a path it did not create is not its to remove."""
+    monkeypatch.setattr(contract, "run_token", lambda: "0a1b2c")
+    device = Device()
+    taken = f"{where}/{contract.names_for('master', '0a1b2c', 1)[0]}"
+    if kind == "file":
+        device.files[taken] = File(ROOT_LOGIN, 0o600, b"not ours\n")
+    else:
+        (device.made_dirs if kind == "directory" else device.links).add(taken)
+    with pytest.raises(OwnedFileError, match="already there"):
+        await _item(_cell(device), tmp_path)
+    assert device.asked == []
+    assert device.left() == [taken]
+
+
+# --------------------------------------------------------------------------
+# The control
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("transfer", ["nc", "ftp"])
+@pytest.mark.asyncio
+async def test_the_control_passes_on_an_honest_device(transfer, tmp_path):
+    device = Device()
+    await _control(_cell(device, transfer), tmp_path)
+    assert device.asked == [], "the control plants its files and makes no transfer"
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_a_planted_file_that_vanishes_under_the_control_fails_it(tmp_path, monkeypatch):
+    """The control makes no transfer, so nothing it plants may be gone at its removal."""
+    device = Device()
+    search = contract.Sender.search
+
+    async def searched(sender: contract.Sender, name: str) -> "tuple[contract.Seen, ...]":
+        seen = await search(sender, name)
+        device.files.clear()
+        return seen
+
+    monkeypatch.setattr(contract.Sender, "search", searched)
+    with pytest.raises(OwnedFileError, match="answered 1"):
+        await _control(_cell(device), tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_the_control_says_so_where_no_asked_user_has_a_home(tmp_path):
+    alone = _cell(Device(), switch_user=None, login_sudo=None)
+    assert contract.part_names(alone) == [*_USER_PARTS[2:4], "left-clean"]
+    with pytest.raises(OwnedFileError, match="no user asked here has a home"):
+        await _control(alone, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "judge",
+    ["judge_put_home", "judge_get_home", "judge_put_no_home", "judge_get_no_home"],
+)
+@pytest.mark.asyncio
+async def test_each_judge_made_lax_lets_its_wrong_offers_through_the_control(
+    judge, monkeypatch, tmp_path
+):
+    def lax(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(contract, judge, lax)
+    with pytest.raises(AssertionError, match="the judges passed"):
+        await _control(_cell(Device()), tmp_path)
+
+
+# --------------------------------------------------------------------------
+# What the shared fixtures gained
+# --------------------------------------------------------------------------
+
+
+class _Answers:
+    """A host that answers every command with one output and status."""
+
+    def __init__(self, output: str, retcode: int = 0) -> None:
+        self.output, self.retcode = output, retcode
+
+    async def run(self, command: str, **kwargs) -> Results:
+        status = Status.Success if self.retcode == 0 else Status.Failed
+        return Results.collect(
+            items=[
+                CommandResult(
+                    status=status, output=self.output, command=command, retcode=self.retcode
+                )
+            ]
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_user_s_home_is_the_account_database_s_sixth_field():
+    host: Any = _Answers("mysql:x:114:119:MySQL Server,,,:/nonexistent:/bin/false")
+    home = await _halves.login_home(host, _cell(), label="c", user="mysql")
+    assert home == PurePosixPath("/nonexistent")
+
+
+@pytest.mark.parametrize(
+    ("output", "retcode"),
+    [
+        ("", 2),
+        ("", 0),
+        ("other:x:1:1::/home/other:/bin/sh", 0),
+        ("mysql:x:1:1::/home/mysql", 0),
+        ("mysql:x:1:1::relative:/bin/sh", 0),
+        ("mysql:x:1:1:::/bin/sh", 0),
+    ],
+)
+@pytest.mark.asyncio
+async def test_any_other_answer_names_no_home(output, retcode):
+    host: Any = _Answers(output, retcode)
+    with pytest.raises(AssertionError):
+        await _halves.login_home(host, _cell(), label="c", user="mysql")
+
+
+class _Shell:
+    """A host whose elevated ``run`` is a real ``sh`` on this machine."""
+
+    async def run(self, command: str, **kwargs) -> Results:
+        assert kwargs == {"sudo": True}
+        ran = subprocess.run(  # noqa: ASYNC221 - a unit test's own short command
+            ["sh", "-c", command], capture_output=True, text=True, check=False
+        )
+        status = Status.Success if ran.returncode == 0 else Status.Failed
+        result = CommandResult(
+            status=status, output=command_value(ran.stdout), command=command, retcode=ran.returncode
+        )
+        return Results.collect(items=[result])
+
+
+def _search(host: Any, names: "list[str]", places: "list[PurePath]", under: PurePath) -> Any:
+    return _owned_files.found_names(host, _cell(), names, directories=places, under=under)
+
+
+@pytest.mark.asyncio
+async def test_a_real_shell_finds_every_kind_at_the_names_and_removes_only_that(tmp_path):
+    shell: Any = _Shell()
+    one, two, missing = tmp_path / "one", tmp_path / "a home", tmp_path / "missing"
+    under, deep = tmp_path / "staging", tmp_path / "staging" / "x" / "hold"
+    for directory in (one, two, deep):
+        directory.mkdir(parents=True)
+    for kept in (two / "b", two / "other", deep / "a", under / "ab"):
+        kept.write_text("x")
+    (one / "a").symlink_to(tmp_path / "gone")
+    (one / "b").mkdir()
+    (one / "b" / "within").write_text("x")
+    names, places = ["a", "b"], [one, missing, two, under]
+    found = await _search(shell, names, places, under)
+    assert [(one.path, one.kind) for one in found] == [
+        (two / "b", "f"),
+        (one / "a", "l"),
+        (one / "b", "d"),
+        (deep / "a", "f"),
+    ]
+    assert await _owned_files.remove_found(shell, _cell(), found) == []
+    assert await _search(shell, names, places, under) == []
+    assert (two / "other").exists()
+    assert (under / "ab").exists()
+
+
+def _listed(*lines: str) -> str:
+    return "\n".join([*lines, LISTED])
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "",
+        "f /one/a",
+        _listed("f /elsewhere/a"),
+        _listed("f /one/b"),
+        _listed("unread /one/a"),
+        _listed("find: \u2018/tmp/x\u2019: Permission denied"),
+        _listed("find: \u2018/tmp\u2019: No such file or directory"),
+        _listed("sh: 1: find: not found"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_search_that_cannot_be_accounted_for_is_a_fixture_fault(output):
+    with pytest.raises(OwnedFileError):
+        await _search(_Answers(output), ["a"], [PurePosixPath("/one")], PurePosixPath("/tmp"))
+
+
+_VANISHED = "find: \u2018/tmp/otto-xfer-root-1\u2019: No such file or directory"
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        _listed("f /one/a"),
+        "f /one/a",
+        "",
+        "find: \u2018/tmp/x\u2019: Permission denied",
+        f"{_VANISHED}\nfind: \u2018/tmp/x\u2019: Permission denied",
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_search_that_failed_is_a_fixture_fault_whatever_it_answered(output):
+    with pytest.raises(OwnedFileError, match="searching for the names failed"):
+        await _search(_Answers(output, 1), ["a"], [PurePosixPath("/one")], PurePosixPath("/tmp"))
+
+
+class _InTurn(_Answers):
+    """A host that answers each command with the next of *answers*, the last one for good."""
+
+    def __init__(self, *answers: "tuple[str, int]") -> None:
+        super().__init__(*answers[0])
+        self.answers = list(answers)
+
+    async def run(self, command: str, **kwargs) -> Results:
+        self.output, self.retcode = self.answers[0]
+        if len(self.answers) > 1:
+            self.answers.pop(0)
+        return await super().run(command, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_search_a_directory_vanished_under_is_made_again_whole():
+    """What the failed search listed is not read: only the whole one's answer is."""
+    host = _InTurn(
+        (f"{_VANISHED}\nf /tmp/gone/a", 1), (_listed("f //a", "f /tmp/x/a", "f /tmp/x/a"), 0)
+    )
+    found = await _search(host, ["a"], [PurePosixPath("/")], PurePosixPath("/tmp"))
+    assert [str(one.path) for one in found] == ["/a", "/tmp/x/a"]
+
+
+@pytest.mark.asyncio
+async def test_a_killed_search_is_refused_and_not_made_again():
+    """A whole search would follow, so reading it would answer and not raise."""
+    host = _InTurn((_VANISHED, 137), (_listed("f /tmp/x/a"), 0))
+    with pytest.raises(OwnedFileError, match="searching for the names failed"):
+        await _search(host, ["a"], [PurePosixPath("/")], PurePosixPath("/tmp"))
+    assert host.retcode == 137, "a second search was made"
+
+
+def test_a_real_search_ends_with_its_last_line_only_where_find_succeeded(tmp_path):
+    def searched(under: Path) -> "subprocess.CompletedProcess[str]":
+        command = _owned_files.search_command(POSIX, ["a"], directories=[tmp_path], under=under)
+        return subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=False)
+
+    failed = searched(tmp_path / "missing")
+    assert failed.returncode == _owned_files._FIND_FAILED_STATUS
+    assert LISTED not in failed.stdout
+    (tmp_path / "empty").mkdir()
+    whole = searched(tmp_path / "empty")
+    assert (whole.returncode, command_value(whole.stdout)) == (0, LISTED)
+
+
+@pytest.mark.asyncio
+async def test_a_search_something_vanishes_under_every_time_is_a_fixture_fault(monkeypatch):
+    monkeypatch.setattr(_owned_files, "_SEARCH_WAIT_S", 0.01)
+    with pytest.raises(OwnedFileError, match="vanished under every search"):
+        await _search(_Answers(_VANISHED, 1), ["a"], [PurePosixPath("/one")], PurePosixPath("/tmp"))
+
+
+def test_the_product_stages_an_elevated_transfer_below_the_place_searched_at_any_depth():
+    """The contract names that place itself; this holds it to where the product stages."""
+    assert contract.STAGING in PurePosixPath(elevated_transfer._ROOT_DIR_PREFIX).parents
+
+
+@pytest.mark.parametrize("became", ["file", "missing", "directory", "link"])
+@pytest.mark.asyncio
+async def test_a_file_its_caller_judges_is_removed_whatever_became_of_it(became, tmp_path):
+    device: Any = Device()
+    async with _owned_files.owned_file(
+        device, _cell(), Path(_SCRATCH), owner=_LOGIN, name="a", removes_anything=True
+    ) as file:
+        path = str(file.path)
+        if became != "file":
+            del device.files[path]
+        if became == "directory":
+            device.made_dirs.add(path)
+        if became == "link":
+            device.links.add(path)
+    assert device.removals == [path]
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_any_other_owned_file_gone_at_its_removal_is_a_fixture_fault():
+    device: Any = Device()
+    with pytest.raises(OwnedFileError, match="answered 1"):
+        async with _owned_files.owned_file(
+            device, _cell(), Path(_SCRATCH), owner=_LOGIN, name="a"
+        ) as file:
+            del device.files[str(file.path)]
+
+
+@pytest.mark.asyncio
+async def test_a_file_without_its_last_byte_is_not_the_file():
+    state = _owned_files.FileState("u", 0o644, 4, "abc")
+    assert _owned_files.holds_exactly(state, "u", "abc")
+    assert _owned_files.holds_exactly(state, "u", "abc", 0o644)
+    assert not _owned_files.holds_exactly(state, "u", "abc", 0o600)
+    assert not _owned_files.holds_exactly(dataclasses.replace(state, size=3), "u", "abc")
+    assert not _owned_files.holds_exactly(state, "v", "abc")
+    assert not _owned_files.holds_exactly(None, "u", "abc")

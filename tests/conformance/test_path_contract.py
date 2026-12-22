@@ -71,6 +71,7 @@ from tests.conformance._path_domain import (
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._roundtrip import PAYLOAD
+from tests.conformance._transferred import first_byte_changed, local_bytes
 from tests.conformance.conftest import extras_of
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -81,7 +82,7 @@ FTP_JAIL_CELLS = True
 _EXTRAS = extras_of(globals())
 """The extra cells this module draws, read once from its own flags."""
 
-_CHANGED_PAYLOAD = bytes([PAYLOAD[0] ^ 0x01]) + PAYLOAD[1:]
+_CHANGED_PAYLOAD = first_byte_changed(PAYLOAD)
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
@@ -257,7 +258,7 @@ async def test_control_a_byte_changed_on_one_side_is_refused(
     first = fresh_dir(tmp_path, "first")
     second = fresh_dir(tmp_path, "second")
     placed = placed_bytes(token)
-    off_by_one = bytes([placed[0] ^ 0x01]) + placed[1:]
+    off_by_one = first_byte_changed(placed)
     changed = placed_bytes(token, b"x")
     landed = remote_scratch / put_name
     held = remote_scratch / get_name
@@ -513,7 +514,8 @@ async def assert_concurrent_answer(
 
 def _local_read(path: Path) -> Read:
     async def read() -> "str | None":
-        return md5_of(path.read_bytes()) if path.is_file() else None
+        held = local_bytes(path)
+        return None if held is None else md5_of(held)
 
     return read
 
