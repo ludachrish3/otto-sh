@@ -2705,6 +2705,42 @@ the result so that it can be ruled on.
   from 3,450 s to 3,750 s: the estimate, 3,185 s, left 265 s under the
   old ceiling, less than the 295 s this lane's runs have differed by.
 
+**As built, part 7: a relative path with a user named (2026-12-22).**
+One surface, `transfer-path-relative-user`, one module, on the bed only:
+a hermetic cell's users are stand-ins with no home of their own.
+
+- One item on each unix cell of the path domain that has a user to name:
+  14 cells. For each user a put by `Path()` and a get by a bare name are
+  judged: the put leaves one file, in that user's home, theirs, byte for
+  byte; the get brings back the file in that user's home though a file of
+  the same name with other bytes is in the login's.
+- "Nowhere else" is searched, as root, by the file's own name: the home
+  of every account the cell declares, the scratch directory, `/`, and any
+  depth below `/tmp`, where an elevated transfer stages. After a get, the
+  files the item placed must be there unchanged and nothing else.
+- Measured: with `user=` a second user's and root's put and get use that
+  user's home over `scp`, `sftp` and `nc`. Inside `as_user()` they use the
+  login's home, as the login, over `scp`, `sftp` and `ftp`; over `nc`
+  they use the block's user's. That is one strict expected failure on the
+  12 cells of those three transfers (#2306), absorbed only as a success
+  whose file is in the login's home alone, the login's, byte for byte, or
+  whose get brought the login's bytes.
+- A user whose home does not exist (the lab's `mysql`, reached through a
+  proxy; its home is `/nonexistent`): with `user=` the put and the get
+  each fail with a message naming the home, and leave nothing. This is
+  asserted as it is today and is not a ruling; the page says so.
+- Checked on no device: `user=` over `ftp` (refused for every user,
+  #2284, which the transfer contract counts); `as_user()` for the proxy
+  user (each transfer does something else) and for root (it cannot be
+  entered without root's password); `~/` paths with a user named, which
+  repeat #1722 on every transfer; the proxied, chained and own-credential
+  legs.
+- An item removes only names it armed just before the call that could
+  create them, and it starts only where none of its names is there.
+- The module adds 28 items. Run with the transfer and placement modules
+  it did not lengthen their run (662 s for the three, 666 s for the two
+  before).
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
