@@ -102,6 +102,19 @@ export interface TierFigure {
   excluded: boolean;
 }
 
+/** The ONE rule for a bare product's per-tier cell: a tier the product has
+ * member runs in (`runTiers`, `scopeRunTiers`) reads its count (`hits` of
+ * `total`, 0 included), any other tier declines ("no data"). Shared by
+ * `rowCounts` (tree and directory card) and `focusedFileRow` (file card). */
+function memberTierCount(
+  runTiers: ReadonlySet<string> | undefined,
+  tier: string,
+  hits: number,
+  total: number,
+): Count {
+  return runTiers?.has(tier) ? [hits, total] : "na";
+}
+
 /** What one tree node shows under `filter`: its Lines, Branch and each
  * tier's figures. The ONE decision behind the directory tree's cells, its
  * column sort and the stats card's rows (`tierRows`, `focusedTreeRow`,
@@ -156,9 +169,7 @@ export function rowCounts(index: IndexPayload, stats: Stats, filter: RowFilter):
     index.tier_order.forEach((tier, i) => {
       const line: Count =
         scope.tier === ""
-          ? runTiers?.has(tier)
-            ? [tierHits(sets, i, selection.hideAsserted), total]
-            : "na"
+          ? memberTierCount(runTiers, tier, tierHits(sets, i, selection.hideAsserted), total)
           : tier === scope.tier
             ? [tierHits(sets, i, selection.hideAsserted), total]
             : [0, total];
@@ -351,28 +362,54 @@ export function lineInScope(line: LineJson | undefined, scope: FocusScope): bool
  * ctx ∧ product case needs nothing extra here — `resolveScope` already
  * intersected the run sets, and already cut them to the selected tiers (a
  * scope the selection emptied has no member run, so it reads 0): the tier
- * pin needs nothing here. Same tier-dot rule as `focusedTreeRow`. */
+ * pin needs nothing here for the summary row. Same tier-dot rule as
+ * `focusedTreeRow`.
+ *
+ * A bare product also leads with one row per tier, as `focusedTreeRow` does:
+ * each tier's count is the file's lines the product hit in that tier
+ * (`lineTierHits` over `scope.memberRuns`, all tiers in one pass over the
+ * lines), through `memberTierCount` and `tierFigureRows` like the tree's.
+ * A tier the pin leaves out keeps its real count, marked excluded
+ * (`selection`); a tier the product has no runs in is "no data". Branch
+ * figures stay blank. A context, with or without a product, keeps its one
+ * row. */
 export function focusedFileRow(
   index: IndexPayload,
   chunk: FileChunk,
   scope: FocusScope,
+  selection: TierSelection,
 ): TierStatRow[] {
   const lineTotal = Object.keys(chunk.lines).length;
+  const bare = isBareProduct(scope);
+  const tierHitLines = new Map<string, number>();
   let hit = 0;
   for (const line of Object.values(chunk.lines)) {
     if (lineInScope(line, scope)) hit++;
+    if (!bare) continue;
+    for (const [tier, n] of lineTierHits(line, scope, scope.memberRuns)) {
+      if (n > 0) tierHitLines.set(tier, (tierHitLines.get(tier) ?? 0) + 1);
+    }
   }
-  return [
-    {
-      key: "ctx",
-      summary: true,
-      label: scope.label,
-      dotColor: scope.tier ? index.tier_colors[scope.tier] : undefined,
-      line: [hit, lineTotal],
-      branch: null,
-      decision: null,
-    },
-  ];
+  const summary: TierStatRow = {
+    key: "ctx",
+    summary: true,
+    label: scope.label,
+    dotColor: scope.tier ? index.tier_colors[scope.tier] : undefined,
+    line: [hit, lineTotal],
+    branch: null,
+    decision: null,
+  };
+  if (!bare) return [summary];
+  const runTiers = scopeRunTiers(scope);
+  const tiers: RowCounts["tiers"] = {};
+  index.tier_order.forEach((tier, i) => {
+    tiers[tier] = {
+      line: memberTierCount(runTiers, tier, tierHitLines.get(tier) ?? 0, lineTotal),
+      branch: "na",
+      excluded: !isTierSelected(selection, i),
+    };
+  });
+  return [...tierFigureRows(index, { line: [hit, lineTotal], branch: "na", tiers }), summary];
 }
 
 /** File-page counterpart to `tierRows`: the tree's rolled-up

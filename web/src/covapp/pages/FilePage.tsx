@@ -797,7 +797,7 @@ export function FilePage({ index, segments, node }: FilePageProps) {
     ticket !== null
       ? ticketFileRow(index, chunk, ticket, selection, scope)
       : scope
-        ? focusedFileRow(index, chunk, scope)
+        ? focusedFileRow(index, chunk, scope, selection)
         : chunkTierRows(index, chunk, selection);
 
   const expandableNumbers = codeLines.filter((l) => l.expandable).map((l) => l.number);
