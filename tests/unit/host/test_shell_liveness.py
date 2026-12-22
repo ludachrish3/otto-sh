@@ -323,3 +323,211 @@ async def test_a_timeout_sending_the_closing_probe_never_probes_again():
     )
     assert result is Liveness.UNSETTLED
     assert len(line.sent) == 2
+
+
+def _sized(size: int):
+    """A render whose probe is *size* bytes, like a handshake line of that length."""
+
+    def render(m: SessionMarkers) -> str:
+        return _render(m).rstrip("\n").ljust(size - 1, "#") + "\n"
+
+    return render
+
+
+class _Scripted:
+    """send/expect fake on a clock of its own: each read does what *script* says next.
+
+    ``"late"`` waits out the read's whole timeout and times out, ``"again"``
+    raises :class:`~otto.host.shell_liveness.ProbeAgain` at once, ``"match"``
+    answers. Past the script's end every read is ``"late"``. The time of each
+    send, each read's timeout and each pattern are kept. The clock moves only
+    when a read waits, so the times are exact.
+    """
+
+    def __init__(self, script: "list[str]") -> None:
+        self._script = list(script)
+        self.now = 0.0
+        self.sent: list[str] = []
+        self.sent_at: list[float] = []
+        self.timeouts: list[float] = []
+        self.wanted: list[str] = []
+
+    async def send(self, text: str) -> None:
+        self.sent.append(text)
+        self.sent_at.append(round(self.now, 2))
+
+    async def expect(self, wanted: re.Pattern[str], timeout: float) -> str:
+        self.timeouts.append(round(timeout, 2))
+        self.wanted.append(wanted.pattern)
+        step = self._script.pop(0) if self._script else "late"
+        if step == "late":
+            self.now += timeout
+            raise asyncio.TimeoutError
+        if step == "again":
+            raise shell_liveness.ProbeAgain("probe again")
+        return "matched"
+
+
+async def _scripted(script: "list[str]", size: int, new_markers=_fixed_markers, deadline=10.0):
+    io = _Scripted(script)
+    loop = asyncio.get_running_loop()
+    loop.time = lambda: io.now  # type: ignore[method-assign]  # the fake's clock is the loop's
+    try:
+        result = await confirm_live(
+            io.send,
+            io.expect,
+            _sized(size),
+            _pattern,
+            new_markers,
+            settle=0.0,
+            probe_timeout=0.5,
+            deadline=deadline,
+        )
+    finally:
+        del loop.time
+    return io, result
+
+
+@pytest.mark.asyncio
+async def test_unanswered_probes_together_fit_the_terminal_input_queue():
+    """A shell that reads nothing is sent only as many probes as its input queue holds.
+
+    One more would be cut by the queue's end, and a probe cut inside a compound
+    command leaves the shell at a continuation prompt that swallows every later line.
+    """
+    io, result = await _scripted([], 890)
+    assert result is Liveness.DEAD
+    assert len(io.sent) == 4
+    assert sum(len(s.encode()) for s in io.sent) <= shell_liveness.INPUT_QUEUE_BYTES < 5 * 890
+    # The second after one interval. The third after four intervals, not the
+    # third of the 9.5 s left that an even spread would give; the fourth
+    # halfway through what is left then, and its read waits to the deadline.
+    assert io.sent_at == [0.0, 0.5, 2.5, 6.25]
+    assert io.timeouts == [0.5, 2.0, 3.75, 3.75]
+
+
+@pytest.mark.parametrize(
+    ("deadline", "sent_at"),
+    [
+        (3.0, [0.0, 0.5, 1.33, 2.17]),  # an even spread of a short deadline
+        (10.0, [0.0, 0.5, 2.5, 6.25]),
+        (30.0, [0.0, 0.5, 2.5, 10.5]),  # each wait at most four times the last
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_probes_that_fit_are_spread_over_the_deadline_given(deadline, sent_at):
+    """A longer deadline moves the later probes later: it reaches a later flush of the line."""
+    io, result = await _scripted([], 890, deadline=deadline)
+    assert result is Liveness.DEAD
+    assert io.sent_at == sent_at
+
+
+@pytest.mark.asyncio
+async def test_a_shell_that_discards_its_first_seconds_of_input_is_still_reached():
+    """A login that flushes the line 1.8 s in loses two probes; the third is answered."""
+    io, result = await _scripted(["late", "late", "match", "match"], 890)
+    assert result is Liveness.CLEAN
+    assert io.sent_at == [0.0, 0.5, 2.5, 2.5]  # the three, then the closing probe
+    assert _FIXED.end_prefix not in io.sent[3]
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_shell_answers_the_probes_that_fit_and_the_closing_one():
+    io, result = await _scripted(["late", "late", "late", "match", "match"], 890)
+    assert result is Liveness.CLEAN
+    assert io.sent[:4] == [_sized(890)(_FIXED)] * 4
+    assert len(io.sent) == 5
+    assert _FIXED.end_prefix not in io.sent[4]
+
+
+@pytest.mark.asyncio
+async def test_once_no_probe_fits_the_last_one_sent_is_waited_for():
+    made: list[SessionMarkers] = []
+
+    def fresh() -> SessionMarkers:
+        made.append(shell_liveness.probe_markers())
+        return made[-1]
+
+    io, result = await _scripted(["late", "match"], 3000, fresh)
+    assert result is Liveness.CLEAN
+    # One fits. The read that only waits asks for the answer to the probe SENT,
+    # not to the markers taken for a second that was never sent, and has all
+    # that is left of the deadline.
+    assert len(io.sent) == 1
+    assert len(made) == 2
+    assert io.wanted == [_pattern(made[0]).pattern] * 2
+    assert io.timeouts == [0.5, 9.5]
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_asks_for_a_new_probe_gets_one_when_none_would_fit():
+    """A credential prompt that took the waiting probe as its answer: probing starts over."""
+    io, result = await _scripted(["late", "again", "match", "match"], 3000)
+    assert result is Liveness.CLEAN
+    # One probe, the wait, then a second at once with the first wait again,
+    # and the closing probe after its answer.
+    assert io.sent_at == [0.0, 0.5, 0.5]
+    assert io.timeouts[:3] == [0.5, 9.5, 0.5]
+
+
+@pytest.mark.asyncio
+async def test_asking_for_a_new_probe_starts_the_count_and_the_wait_over():
+    io, result = await _scripted(["late", "late", "again", "late", "match", "match"], 890)
+    assert result is Liveness.CLEAN
+    # Three are waiting when the read asks again at 2.5 s. The fourth goes at
+    # once and is waited for one interval, and the fifth for four of them.
+    assert io.sent_at[:5] == [0.0, 0.5, 2.5, 2.5, 3.0]
+    assert io.timeouts[3:5] == [0.5, 2.0]
+
+
+@pytest.mark.asyncio
+async def test_after_starting_over_the_waits_share_what_is_left_of_the_deadline():
+    """Asked again 6.25 s in, the new probes share the 3.25 s left, not the ten of the start."""
+    script = ["late", "late", "late", "again", "late", "match", "match"]
+    io, result = await _scripted(script, 890)
+    assert result is Liveness.CLEAN
+    assert io.sent_at[:6] == [0.0, 0.5, 2.5, 6.25, 6.25, 6.75]
+    # One interval for the first after the reset; then a third of the 3.25 s
+    # left, which is less than the four intervals the growth would allow.
+    assert io.timeouts[4:6] == [0.5, 1.08]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_while_only_waiting_still_needs_the_closing_probe():
+    """Two probes with one marker set fit; the answer read after them may be the first's."""
+    io, result = await _scripted(["late", "late", "match", "match"], 2000)
+    assert result is Liveness.CLEAN
+    assert io.sent[:2] == [_sized(2000)(_FIXED)] * 2
+    assert len(io.sent) == 3
+    assert _FIXED.end_prefix not in io.sent[2]
+
+
+@pytest.mark.parametrize(("size", "fit"), [(1365, 3), (1366, 2)])
+@pytest.mark.asyncio
+async def test_probes_that_fill_the_queue_exactly_all_fit(size, fit):
+    io, result = await _scripted([], size)
+    assert result is Liveness.DEAD
+    assert len(io.sent) == fit
+
+
+@pytest.mark.asyncio
+async def test_a_deadline_with_no_end_still_sends_the_probes_that_fit():
+    io, result = await _scripted(["late", "late", "match", "match"], 890, deadline=float("inf"))
+    assert result is Liveness.CLEAN
+    assert io.sent_at == [0.0, 0.5, 2.5, 2.5]
+
+
+@pytest.mark.asyncio
+async def test_a_probe_longer_than_the_queue_is_still_sent_once():
+    io, result = await _scripted([], shell_liveness.INPUT_QUEUE_BYTES + 100)
+    assert result is Liveness.DEAD
+    assert len(io.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_short_probes_are_sent_every_interval_until_the_deadline():
+    """Probes that could not fill the queue by the deadline keep the fixed interval."""
+    io, result = await _scripted(["late"] * 6 + ["match", "match"], 40)
+    assert result is Liveness.CLEAN
+    assert io.sent_at[:7] == [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+    assert len(io.sent) == 8  # seven probes and the closing one

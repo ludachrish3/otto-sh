@@ -22,10 +22,11 @@ from otto.host.login_proxy import (
     run_proxy,
     run_undo,
 )
-from otto.host.secret_wire import reveal
+from otto.host.secret_wire import SecretStr, reveal
 from otto.host.terminal_mapping import establish_exec_state
 from otto.logger.mode import LogMode
 from otto.utils import wait_for_async
+from tests._fixtures.clock import stepped_loop_clock
 from tests._fixtures.fake_shell import ModelIO, ShellModel, is_resync, probe_marker
 
 
@@ -846,6 +847,64 @@ async def test_a_slow_prompt_is_waited_for_rather_than_probed_over():
         f"the password: {io.wrote_into_startup_window}"
     )
     assert sum(1 for t in io.sent if t.strip() == "sqlpw") == 1, "password not sent exactly once"
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_that_comes_once_no_probe_fits_is_still_probed_past(monkeypatch):
+    """A credential prompt that appears while the resync can only wait.
+
+    The resync sends only as many unanswered probes as fit the terminal's input
+    queue, then waits for the last one's answer. A prompt that appears during
+    that wait took the waiting probe as its answer: the password is typed, and
+    a new probe must follow it, or the resync ends with the switch never proved.
+    """
+    monkeypatch.setattr(login_proxy, "_PROMPT_WATCH", 0.0)
+
+    class LatePrompt:
+        """Silent for the one probe that fits, a prompt in the wait after it, then a real shell."""
+
+        def __init__(self, clock) -> None:
+            self.clock = clock
+            self.sent: list[str] = []
+            self.reads_since_probe = 0
+            self.prompted_in_a_wait_of: float | None = None
+
+        async def send(self, text, *, log: LogMode = LogMode.NORMAL) -> None:
+            self.sent.append(reveal(text))
+
+        async def expect(self, pattern, timeout: float = 10.0, *, log=LogMode.NORMAL) -> str:
+            if "sqlpw\n" in self.sent and is_resync(self.sent[-1]):
+                return f"{probe_marker(self.sent[-1])}0__mysql__"
+            if any(is_resync(t) for t in self.sent):
+                self.reads_since_probe += 1
+            if self.reads_since_probe == 2 and self.prompted_in_a_wait_of is None:
+                self.prompted_in_a_wait_of = timeout
+                return "Password:"
+            self.clock.advance(timeout)
+            raise asyncio.TimeoutError
+
+    with stepped_loop_clock() as clock:
+        io = LatePrompt(clock)
+        answer = await _resync_shell(
+            io,
+            host_id="h1",
+            hop_login="mysql",
+            shell_prefix=f": {'x' * 2800}; ",  # a probe of which one fits the queue
+            prompt="Password:",
+            password=SecretStr("sqlpw"),
+        )
+    assert answer.user == "mysql"
+    probes = [t for t in io.sent if is_resync(t)]
+    assert 2 * len(probes[0].encode()) > 4095  # no second one fitted beside the first
+    # The prompt came in the read that only waits: it had what was left of the
+    # deadline, not one probe interval.
+    assert io.prompted_in_a_wait_of is not None
+    assert io.prompted_in_a_wait_of > 2 * login_proxy._RESYNC_PROBE_TIMEOUT
+    assert io.sent.count("sqlpw\n") == 1
+    after = io.sent[io.sent.index("sqlpw\n") + 1 :]
+    assert len(after) == 1, after
+    assert is_resync(after[0]), after
+    assert len(probes) == 2
 
 
 # ---------------------------------------------------------------------------

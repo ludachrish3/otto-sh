@@ -36,7 +36,7 @@ from .command_frame import (
 from .identity import ROOT_LOGIN, is_root
 from .options import DEFAULT_COMMAND_TIMEOUT
 from .secret_wire import scrubbed, settle_before_password
-from .shell_liveness import PROBE_LOG, Liveness, confirm_live, probe_markers
+from .shell_liveness import PROBE_LOG, Liveness, ProbeAgain, confirm_live, probe_markers
 from .terminal_mapping import establish_exec_state
 
 __all__ = [
@@ -403,7 +403,7 @@ def _get_proxy(hop: Cred) -> LoginProxy:
 # boundary (a typeahead-attack defense), so the first probe written back-to-back
 # with the transition is silently dropped (verified 40/40 on the live bed).
 # _RESYNC_SETTLE absorbs that flush; confirm_live then resends an echo-proof
-# exit-code probe (BashFrame.recover) on a short interval until the shell answers
+# exit-code probe (BashFrame.recover), as often as its input queue allows, until the shell answers
 # with the digit form or RESYNC_DEADLINE passes — decoupling per-probe wait from
 # the overall budget so a slow round-trip under load no longer exhausts a fixed
 # attempt count (the 3.13 flake). See otto.host.shell_liveness.confirm_live.
@@ -741,7 +741,7 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
             # this reply already consumed.
             await answer()
             await asyncio.sleep(_RESYNC_SETTLE)
-            raise asyncio.TimeoutError("credential prompt answered; probe again")
+            raise ProbeAgain("credential prompt answered; probe again")
         seen_user = hit.group(2)
         answers.append(
             _ResyncAnswer(

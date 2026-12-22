@@ -548,6 +548,11 @@ _SWEEP_EXCLUSIONS = frozenset(
         # in otto.errors.UNCONTAINABLE, so no containment seam and no
         # `except Exception` absorbs it. Never an error a caller handles.
         "RefreshTimeout",
+        # confirm_live's "what was sent is gone, probe again" signal: a read
+        # raises it in place of the timeout it would otherwise raise (a
+        # TimeoutError subclass, so a reader that knows nothing of it still
+        # sees a timeout). Caught in confirm_live's loop; never escapes.
+        "ProbeAgain",
         # read_json_file's decode signal. otto.models.base is the leaf that
         # imports no other otto module, so OttoError is unreachable there by
         # design. Both callers (JsonFileSource.read and the lab reader in
