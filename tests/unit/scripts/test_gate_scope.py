@@ -1390,6 +1390,11 @@ def test_removing_a_special_row_changes_the_routing(monkeypatch):
     assert scope.quick_paths == [path], "the control did not change the routing"
 
 
+def _stamps_a_bed_lane(p: "gs.Plan") -> bool:
+    """Whether a stamped lane of *p* takes the bed lease."""
+    return any(gs.is_bed(key) for key in p.stamped)
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=repo, capture_output=True, text=True, check=True, env=git_env(repo)
@@ -3056,7 +3061,7 @@ def test_plan_names_the_tip_in_the_live_line_and_the_stamped_keys(tmp_path):
         "make coverage-bed",
         "make docs-captures-check",
     ]
-    assert p.bed is True
+    assert _stamps_a_bed_lane(p)
 
 
 def test_a_plan_names_its_ranges_classes(tmp_path):
@@ -3074,7 +3079,7 @@ def test_an_empty_range_is_a_plan_of_the_live_line_alone(tmp_path):
     p = gs.plan(repo, base, base, git_env(repo))
     assert p.live == [f"make check-breaking RANGE={base}..{base}"]
     assert p.stamped == []
-    assert p.bed is False
+    assert not _stamps_a_bed_lane(p)
 
 
 def test_a_suspended_lane_leaves_the_plans_stamped_keys_for_its_suspended_list(
@@ -3095,10 +3100,87 @@ def test_a_suspended_lane_leaves_the_plans_stamped_keys_for_its_suspended_list(
         "make collect-check",
         "make docs-captures-check",
     ]
-    assert p.bed is True, "docs-captures-check still takes the lease"
+    assert _stamps_a_bed_lane(p), "docs-captures-check still takes the lease"
     # the oracle's own list is unchanged: suspension is the plan's, not the scope's
     scope = _scope([gs.Change("tests/e2e/chaos/test_c.py", "M")])
     assert "make chaos" in gs.commands(scope, **TIP)
+
+
+def test_a_hosted_lane_leaves_the_stamped_keys_but_the_plan_still_reaches_the_bed(
+    tmp_path, monkeypatch
+):
+    """Reaching the bed and needing the local bed are separate answers: a hosted bed lane runs
+    in CI, so nothing here takes the lease or stamps it, yet the change still reaches the bed."""
+    repo = _repo(tmp_path)
+    base = _git(repo, "rev-parse", "main").strip()
+    tip = _git(repo, "rev-parse", "feature").strip()
+    before = gs.plan(repo, base, tip, git_env(repo))
+    bed_keys = [key for key in before.stamped if gs.is_bed(key)]
+    assert "make docs-captures-check" in bed_keys
+    monkeypatch.setattr(gs, "HOSTED_LANES", dict.fromkeys(bed_keys, "bed-job"))
+    p = gs.plan(repo, base, tip, git_env(repo))
+    assert p.hosted == bed_keys
+    assert p.stamped == [key for key in before.stamped if key not in bed_keys]
+    assert p.stamped, "the static lanes are still stamped"
+    assert not _stamps_a_bed_lane(p)
+    assert p.reaches_bed is True
+    assert p.suspended == []
+
+
+def test_a_suspended_bed_lane_still_reaches_the_bed(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    base = _git(repo, "rev-parse", "main").strip()
+    tip = _git(repo, "rev-parse", "feature").strip()
+    keys = [key for key in gs.plan(repo, base, tip, git_env(repo)).stamped if gs.is_bed(key)]
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", dict.fromkeys(keys, "test: held back"))
+    p = gs.plan(repo, base, tip, git_env(repo))
+    assert not _stamps_a_bed_lane(p)
+    assert p.reaches_bed is True
+
+
+def test_a_plan_with_no_bed_lane_does_not_reach_the_bed(tmp_path):
+    repo = _repo(tmp_path)
+    base = _git(repo, "rev-parse", "main").strip()
+    docs = _git(repo, "rev-parse", "feature~1").strip()  # the feature's docs-only commit
+    p = gs.plan(repo, base, docs, git_env(repo))
+    assert p.reaches_bed is False
+    assert not _stamps_a_bed_lane(p)
+    assert p.hosted == []
+
+
+def test_the_report_names_a_hosted_lane_with_its_job(monkeypatch):
+    monkeypatch.setattr(gs, "HOSTED_LANES", {"make coverage-bed": "bed-job"})
+    assert gs._rendered("make coverage-bed") == "  make coverage-bed  (hosted — CI job bed-job)"
+    assert gs._rendered("make check-python") == "  make check-python"
+
+
+def test_the_rendered_report_names_a_hosted_lane_with_its_job(monkeypatch):
+    scope = _scope([gs.Change("src/otto/host/unix.py", "M")])
+    assert "make coverage-bed" in gs.commands(scope, **TIP)
+    monkeypatch.setattr(gs, "HOSTED_LANES", {"make coverage-bed": "bed-job"})
+    report = gs.render(
+        scope,
+        scope,
+        base="origin/main",
+        merge_base="abc",
+        commit_range="a..b",
+        tip_range="abc..HEAD",
+        count=1,
+    )
+    assert "\n  make coverage-bed  (hosted — CI job bed-job)\n" in report
+    assert "\n  make check-python\n" in report
+
+
+def test_a_lane_both_suspended_and_hosted_is_suspended_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {"make coverage-bed": "test: held back"})
+    monkeypatch.setattr(gs, "HOSTED_LANES", {"make coverage-bed": "bed-job"})
+    repo = _repo(tmp_path)
+    base = _git(repo, "rev-parse", "main").strip()
+    tip = _git(repo, "rev-parse", "feature").strip()
+    p = gs.plan(repo, base, tip, git_env(repo))
+    assert p.suspended == ["make coverage-bed"]
+    assert "make coverage-bed" not in p.hosted
+    assert gs.held_back("make coverage-bed") == ("suspended", "test: held back")
 
 
 def test_check_breaking_accepts_a_range_ending_at_the_sha_head_resolves_to(tmp_path):

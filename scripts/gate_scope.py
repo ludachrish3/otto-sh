@@ -860,6 +860,27 @@ lanes, and the census keeps proving so), but :func:`plan` lists it under ``suspe
 instead of ``stamped``: `make gate-tip` prints it and runs nothing, the push hook demands no
 stamp for it, and the `local-gate` digest omits it. The lanes still run by hand. Empty means
 nothing is suspended."""
+HOSTED_LANES: "dict[str, str]" = {}
+"""Lane keys a CI job runs on a GitHub-hosted runner, each with that job's name.
+
+The oracle still names a hosted lane, but :func:`plan` lists it under ``hosted`` instead of
+``stamped``: `make gate-tip` prints it with its job and runs nothing, the push hook demands no
+stamp for it, the `local-gate` digest omits it, and it takes no local bed lease. A hosted lane
+still *reaches* the bed (:attr:`Plan.reaches_bed`), so a stamp is never carried across a change
+it would re-run on.
+Empty means every lane runs locally."""
+
+
+def held_back(key: str) -> "tuple[str, str] | None":
+    """Return ``("suspended", reason)`` or ``("hosted", job)`` for a lane kept off the local run.
+
+    The ONE place the precedence is decided: a lane in both tables is suspended.
+    """
+    if key in SUSPENDED_LANES:
+        return "suspended", SUSPENDED_LANES[key]
+    if key in HOSTED_LANES:
+        return "hosted", HOSTED_LANES[key]
+    return None
 
 
 class UnknownGoalError(ValueError):
@@ -1834,12 +1855,15 @@ class Plan:
     live: "list[str]"
     # the lane keys stamped by tree, in run order
     stamped: "list[str]"
-    # whether a stamped lane takes the bed lease
-    bed: bool
+    # whether the oracle named any bed lane, stamped, hosted or suspended: the change reaches
+    # the bed even when no lane for it runs on this machine
+    reaches_bed: bool
     # the range's path classes, sorted (the scope's ``classes``)
     classes: "list[str]"
     # the lane keys the oracle named that SUSPENDED_LANES holds back, in run order
     suspended: "list[str]" = dataclasses.field(default_factory=list)
+    # the lane keys the oracle named that HOSTED_LANES sends to a CI job, in run order
+    hosted: "list[str]" = dataclasses.field(default_factory=list)
 
 
 def scope_between(
@@ -1901,16 +1925,27 @@ def plan(repo: Path, base_sha: str, tip_sha: str, env: "dict[str, str] | None" =
     scope = scope_between(repo, base_sha, tip_sha, env)
     cmds = commands(scope, tip=True, base=base_sha, tip_rev=tip_sha)
     keys = [lane_key(line) for line in cmds if not is_live(line)]
-    stamped = [key for key in keys if key not in SUSPENDED_LANES]
+    stamped: "list[str]" = []
+    suspended: "list[str]" = []
+    hosted: "list[str]" = []
+    for key in keys:
+        found = held_back(key)
+        if found is None:
+            stamped.append(key)
+        elif found[0] == "suspended":
+            suspended.append(key)
+        else:
+            hosted.append(key)
     return Plan(
         base_sha=base_sha,
         tip_sha=tip_sha,
         tree=tree_hash(repo, tip_sha),  # takes no env: the ambient git, as the runner keys stamps
         live=[line for line in cmds if is_live(line)],
         stamped=stamped,
-        bed=any(is_bed(key) for key in stamped),
+        reaches_bed=any(is_bed(key) for key in keys),
         classes=sorted(scope.classes),
-        suspended=[key for key in keys if key in SUSPENDED_LANES],
+        suspended=suspended,
+        hosted=hosted,
     )
 
 
@@ -1952,9 +1987,16 @@ def render(
 
 
 def _rendered(cmd: str) -> str:
-    """Return the report line for *cmd*; a suspended lane carries its reason."""
-    reason = SUSPENDED_LANES.get(lane_key(cmd))
-    return f"  {cmd}" if reason is None else f"  {cmd}  (suspended — {reason})"
+    """Return the report line for *cmd*: a suspended lane carries its reason, a hosted its job."""
+    found = held_back(lane_key(cmd))
+    if found is None:
+        return f"  {cmd}"
+    kind, detail = found
+    return (
+        f"  {cmd}  (suspended — {detail})"
+        if kind == "suspended"
+        else f"  {cmd}  (hosted — CI job {detail})"
+    )
 
 
 def _eligible_verb(
