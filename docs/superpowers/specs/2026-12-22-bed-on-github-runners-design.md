@@ -1,0 +1,223 @@
+# The lab bed on GitHub-hosted runners — design
+
+Issue: #1047. Related: #800 (hermetic slice), #801 and #802 (a server with bed cells), #1768 and #1769 (two beds, the split bed lane).
+Status: approved by the owner on 2026-12-22, with the failure rules below.
+
+## Why
+
+One lab bed serves every session, and every landing that reaches it waits its turn for `make gate-tip`. The goal is to take
+landings off the local bed: bed tests run on GitHub-hosted runners, as many copies at once as there are pull requests, and
+the local bed is left for investigations, work in progress and targeted tests.
+
+## Decided
+
+- x86_64 bed results are enough to land a pull request. The local bed is aarch64.
+- On a runner, `test1`, `test2` and `test3` are containers, not VMs.
+- Kernel-module tests move to modern Ubuntu QEMU guests, on the runner **and** on the local bed. Consistency first; speed later.
+- Freeing the local bed outranks everything else when two steps compete.
+
+## Not goals
+
+- No change to otto itself. No DNS or DHCP support is needed: each runner is its own network, so every copy uses the bed's
+  fixed addresses.
+- A lab-wide DHCP or DNS service.
+- Retiring the local bed or the Vagrantfile.
+- A dedicated server (#801). It stays the fallback.
+- Moving stability soaks (the repeated runs; the single passes a gate runs do move), `make chaos` or release campaigns. They stay local.
+
+## What was measured (2026-12-22)
+
+Four probe runs on standard public runners: 51125552408, 51127479094, 51129153365, and 51161996896 for the three hosts
+set up by the Vagrantfile's own scripts.
+
+| Fact | Result |
+|---|---|
+| x86_64 runner | 4 CPUs, 16 GB of memory, 85 GB of disk free, `/dev/kvm` present |
+| arm64 runner | no `/dev/kvm` |
+| systemd in a privileged container, at `10.10.200.11` | reaches `running` |
+| `netem` 100 ms between two containers | 100.1 ms measured |
+| VLAN between two containers | works |
+| Docker inside a container: run, build, compose | works, with volumes on `/var/lib/docker` and `/var/lib/containerd` |
+| Ubuntu 24.04 guest behind a container on a TAP, KVM | ssh after 15 s; reboot 14 s |
+| The same guest, emulated | ssh after 103 s; reboot 117 s |
+| A module built on the runner, loaded in the guest | loads; the runner's kernel is untouched |
+| Interface names and static addresses | right on 20 of 20 starts, and after a restart |
+| VLAN forwarding through test3 beside Docker's firewall rules | blocked by default, forwards with the two `FORWARD` rules |
+| Serial console between test1 and test2 | logs in, also after either restarts |
+| Telnet, the three `sudo` policies, MySQL by login proxy, FTP and the jail, `systemd-run --user` | as on the VMs |
+| `arm64v8` image on the runner and inside test3 | runs |
+| Three hosts with Docker and MySQL up | 2.3 GB used; test3 peaked at 1.75 GB |
+
+Two requirements follow. The containers start with `net.ipv4.ip_forward=0`, because Docker sets its `FORWARD DROP` policy
+only when it turns forwarding on itself. The image drops Ubuntu's `/usr/sbin/policy-rc.d`, which stops packages from
+starting services.
+
+## Approaches considered
+
+- **A. Copy the VMs as they are.** Closest to today, but heaviest, and VM images of every host must be built and kept.
+- **B. Put the guests on the runner itself.** Lightest, but a different topology, so a second lab file.
+- **C. Containers for the generic hosts, QEMU guests for what needs a kernel.** Chosen: the hosts are mostly hops, and the
+  same names, addresses and lab file hold.
+
+## What holds the local bed today
+
+Median of the last 20 stamped runs per lane, from the gate's own timing records. The stability lanes are the gate's single
+passes.
+
+| Lane | Minutes | A landing runs it when it changes |
+|---|---|---|
+| `conformance-bed` | 44 | `src/otto/host/`, the conformance tests |
+| `coverage-bed` | 16 | most of `src/`, bed tests, bed scripts |
+| `docs-captures-check` | 4 | nearly anything in `src/`, or the examples |
+| `stability-tunnel` | 5 | `src/otto/tunnel/` |
+| `stability-unix`, `stability-embedded` | 2 to 3 each | link, console |
+| `kmodcov` | 21 (up to 99) | tests marked `kmodcov` |
+| `chaos`, `chaos-embedded` | 25 and 1 | chaos tests |
+
+Since 2026-11-22, passing stamped runs alone come to about 190 bed hours: `conformance-bed` 93 (127 runs), `coverage-bed` 71
+(271 runs), `docs-captures-check` 11 (162 runs), everything else 15. The first two are 86% of it.
+
+A change to `src/otto/host/` therefore holds the bed for about an hour, and moving `coverage-bed` alone would still leave
+48 minutes of it. **Almost no `src/` landing stops needing the bed until `docs-captures-check` has moved too.**
+
+## Design
+
+### 1. The shape of one copy
+
+One runner is one bed. The runner plays the dev VM: it runs pytest and answers as `10.10.200.100`.
+
+- `test1`..`test4` are privileged systemd containers on two Docker networks, `10.10.200.0/24` (`eth1`) and
+  `192.168.1.0/24` (`eth2`), at today's addresses. Interface names are set explicitly and checked before the lane starts.
+  `test4`'s hostname stays `zephyr`, which tests assert.
+- QEMU guests start inside the container that replaces their VM, on TAPs, at today's addresses. The four networked Zephyr
+  guests keep the SDK's own QEMU; the three serial-only ARM ones keep their consoles on `test4`'s loopback. Unit names and
+  SNMP relays stay as they are. KVM is chosen per guest, only where the guest is shown to work under it.
+- Runners download published Zephyr firmware, products and toolchains; they do not build the workspaces. The local VM keeps
+  building them, from the same scripts and pins.
+- Paths under `/home/vagrant` that tests and lab data name exist on the runner. That is smaller than rewriting them.
+
+### 2. One lab file, one view per job
+
+`tests/_fixtures/lab_data/tech1/lab.jsonnet` stays the only inventory. A job names the labs it provides, and one function
+derives its view. The lease, the health check, the reap and the lane selection all read that view, so a job without
+Zephyr neither probes nor rebuilds it. `wip/two-beds` holds the idea; its second lab file is not carried over.
+
+Before the health check, a job waits, with a limit, until every host and guest reports that its provisioning finished.
+
+### 3. One provisioning source
+
+The inline shell that sets up `test1`..`test4` moves from the Vagrantfile to scripts that both places run. Each script has
+an install part, which an image build can run, and a start part, which needs systemd running. Per-host differences (sudo
+policy, addresses, the FTP jail, the console) become parameters. The guards that read the Vagrantfile move with them.
+
+The runner itself also needs provisioning: the compilers, CMake, clang, Docker images and ARM emulation the tests use.
+Each job lists what it needs and fails before pytest if something is missing. Images the tests expect to find already
+pulled are loaded explicitly.
+
+### 4. Images
+
+They are built and published only from `main`, by a job of its own, and used by digest. This is more automatic than the
+old-kernel guest images, which the owner publishes by hand; what a job trusts is still a digest committed to `main`.
+Pull-request jobs never hold a publishing token. A pull request that changes provisioning builds its own
+image and does not publish it.
+
+Each image records a hash of the scripts it was built from. A job whose checkout has a different hash builds its own image,
+so `main` is correct in the time between a provisioning change and the published image for it. The digest is then updated
+by a pull request that a person or a session opens and gates like any other; a bot's would start no CI. A monthly rebuild
+keeps packages current. A provisioning change selects the hosted bed jobs, and the local lanes only if it also changes the
+local VMs.
+
+A pull request from a fork still needs a maintainer to gate its head before CI runs, as today, and owner approval still
+guards changes to the workflows. What improves is that, for every lane that has moved, its code no longer runs on the
+maintainer's bed.
+
+### 5. The kernel-module guests
+
+Two Ubuntu 24.04 guests, `ubumod1` behind `test1` and `ubumod2` behind `test2`, built from the reboot guest's setup and
+separate from it, because a reboot would unload the modules. Two, because the tests check that each host's results are
+kept apart.
+
+- One definition holds their host ids, hops, architecture, exact kernel release and build tree. Builds, artifact reuse,
+  assertions, cleanup and docs captures all read it. Today each assumes the machine's own kernel.
+- They are arm64 on the local bed and amd64 on a runner, with KVM where it is usable.
+- These move to them: `test_kmod_coverage_e2e.py`, the module cases **and the shared `rmmod` cleanup** of
+  `test_install_dir_e2e.py`, `test_kmodcov_toolchains_e2e.py`, and the kernel quickstart that `docs-captures-check` runs.
+- A guard then refuses any test, fixture or docs capture that loads or unloads a module on `test1`..`test4`.
+
+Runners get them first. The local bed follows in the next step, so that work does not delay freeing it.
+
+### 6. Moving a lane
+
+Lanes move one at a time, and a lane may move in parts. The parts must be disjoint and add up to today's selection, counting
+module-guest tests as their own part, and a test holds that. Until a part has moved, `make gate-tip` still runs it on the local bed.
+
+A part reports without blocking while it is proven. It moves when all of these hold:
+
+1. **Same verdict.** Its collected, passed and skipped tests match a local run, except for a written list of differences.
+   Whatever else decides the lane locally decides it there too: the support matrix check for `conformance-bed` and
+   `kmodcov`, the regenerated files for `docs-captures-check`, and a clean working tree for all. Each part of
+   a split lane judges its own results. That is never looser than judging them together, and it can be stricter. The committed
+   matrix stays the local aarch64 bed's; a runner checks against it and never writes it.
+2. **Steady.** 30 runs in a row on fresh runners are green, started by hand on `main`. A 10% flake would pass that 4% of
+   the time; it would pass ten runs 35% of the time.
+3. **It can fail.** A deliberate break in the code it covers turns it red.
+4. Every failure on the way has a written cause and a fix.
+
+Then, in one pull request, `gate_scope.py` marks the part as hosted, `gate-tip` stops running it and demanding its stamp, and
+CI requires it. A part gets its own lane key first, because the mark applies to a whole key.
+One scope calculation feeds both sides. A final job that always runs turns red if the calculation failed, or if a bed job
+the change needs was skipped, cancelled or failed, because GitHub counts a skipped job as passed. The owner adds that one
+job to the branch rules.
+
+**Carried stamps.** `gate-tip` lets a bed stamp survive a rebase when the changes in between reach no bed lane. It
+used to judge that by whether a bed lane was planned locally. Once lanes are hosted, that would call a real source change
+harmless. "Does this change reach any bed lane?" and "does it need the local bed?" become two separate answers, and
+carrying a stamp uses the first. That change comes with this document, before any lane moves.
+
+**Local evidence for a hosted lane.** To be built before the first lane moves: a hosted lane can still be run locally, by
+name. It is stamped for the exact tree and
+posted as a separate status. The final job accepts it in place of the hosted result for that lane and that tree only, and
+says so in its summary. A lane sent back to the local bed uses `gate_scope.py`'s hosted mark, removed by a pull request.
+
+`local-gate` stays: every pull request still runs `make gate-tip` for the static lanes. Hosted jobs wait for CI's
+`gate-admission` job, which checks it and keeps its exception for Dependabot; `local-gate` never waits for them.
+
+### 7. What stays on the local bed
+
+Investigations, targeted tests, soaks, `make chaos`, `make chaos-embedded`, and one full bed run on aarch64 for each release. A fault that only
+shows on aarch64 can reach `main` and be found at the next release. That is accepted.
+
+## Order of work
+
+Ordered by local bed minutes saved, judged from whole lanes. Step 1 measures the parts and may reorder steps 2 and 3.
+
+1. **The Unix job.** `test1`..`test3` and what sections 2 to 4 need for them. It carries the Unix parts of `coverage-bed`
+   and `conformance-bed`, and `stability-tunnel`. Module tests stay local for now.
+2. **The guests job.** Zephyr, BusyBox and the reboot guest: the rest of both lanes, `stability-unix` and
+   `stability-embedded`.
+3. **The module guests on runners**, then the module tests and `docs-captures-check`. The captures split by quickstart: shell,
+   Docker and kernel in the Unix job, embedded in the guests job, and any that span both in the guests job, which also has
+   the Unix hosts. After this step an ordinary `src/` landing no longer needs the local bed. Until step 4, module tests
+   target different hosts in the two places, and the guard from section 5 covers runners only.
+4. **The module guests on the local bed**, so both places match.
+5. **`kmodcov`**, split into its compile-only and live-guest parts.
+
+Steps 1 and 2 may use more than one job each if a job is too slow. The free plan runs 20 jobs at once and a pull request
+already starts about 54, so the number of bed jobs stays small.
+
+## When a required bed job fails for no visible reason, or a runner is down
+
+- A red bed job is not simply run again. The re-run names its cause: an issue for a test, or the runner fault from the log.
+- During a GitHub or registry outage, a hosted lane can run on the local bed, asked for by name, and that result counts
+  (section 6, "Local evidence"). If GitHub is wholly down nothing can land anyway; this is for runner and registry faults.
+- A lane that fails at random twice in 30 days goes back to the local bed until the cause is fixed.
+
+## Risks
+
+- **Flakes.** The proving bar and the rule above are the answer. Tests with short time limits are the likeliest source.
+- **Containers are not machines.** `/proc` shows the runner's CPUs, memory and modules. A test that needs its own moves to
+  a guest; it is never loosened.
+- **Not yet probed in containers:** Zephyr's SNMP relays. The step that moves them checks them first.
+- **Memory.** The four VMs use about 10 GB today and a runner has 16 GB. Each job records its peak.
+- **Local speed.** Module tests get slower on the local bed, where guests are emulated. Accepted for now.
+- **Queueing.** Open pull requests share 20 job slots. The proving period records the wait.
