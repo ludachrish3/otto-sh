@@ -202,6 +202,7 @@ def _rich_store(tmp_path: Path, breakdown: Breakdown | None = None) -> CoverageS
     branch = BranchHits(block=0, branch=0)
     branch.hits.add("unit", 1)
     branch.reachable["unit"] = True
+    store.credit_run(branch, 0, 1)
     line.branches.append(branch)
     return store
 
@@ -329,7 +330,11 @@ def test_branch_and_tester_shapes_match_the_contract(tmp_path):
     chunk = _rich_file_chunk(tmp_path)
     line = next(iter(chunk["lines"].values()))
     assert line["branches"], "positive control: the line must carry a branch"
-    assert sorted(line["branches"][0]) == CONTRACT["branch_json_keys"]
+    off = _rich_file_chunk(tmp_path, Breakdown(contexts=False))
+    off_branch = next(iter(off["lines"].values()))["branches"][0]
+    assert "product" not in line["branches"][0], "with run contexts the run map names every product"
+    assert "run" not in off_branch, "without run contexts no branch carries a run map"
+    assert sorted(set(line["branches"][0]) | set(off_branch)) == CONTRACT["branch_json_keys"]
 
 
 def test_stats_flags_keys_match_the_contract(tmp_path):

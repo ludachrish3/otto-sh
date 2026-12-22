@@ -18,7 +18,7 @@
     "groups the ticket's owned lines by tier signature as [first, last]",
     "ranges, and the key \"\" (empty string) holds the owned lines no tier hit."
   ],
-  "data_format": 5,
+  "data_format": 6,
   "sentinel_ticket_ids": [
     "(no ticket)",
     "(uncommitted)"
@@ -122,24 +122,27 @@
   "stats_keys": [
     "branches",
     "ctx_lines",
-    "ctx_product_tier_sets",
-    "ctx_tier_sets",
     "flags",
     "lines",
-    "product_lines",
-    "product_tier_sets"
+    "product_lines"
   ],
   "line_stat_bucket_keys": [
     "asserted_only",
     "asserted_per_tier",
+    "ctx_product_tier_sets",
+    "ctx_tier_sets",
     "hit",
     "per_tier",
+    "product_tier_sets",
     "tier_sets",
     "total"
   ],
   "stat_bucket_keys": [
+    "ctx_product_tier_sets",
+    "ctx_tier_sets",
     "hit",
     "per_tier",
+    "product_tier_sets",
     "tier_sets",
     "total"
   ],
@@ -192,7 +195,9 @@
     "block",
     "branch",
     "hits",
-    "reachable"
+    "product",
+    "reachable",
+    "run"
   ],
   "stats_flags_keys": [
     "aging",

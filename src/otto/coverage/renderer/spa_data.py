@@ -38,22 +38,22 @@ from ..store.model import (
     CoverageStore,
     FileRecord,
     LineRecord,
+    RunCredit,
     RunRecord,
 )
 from ..ticket_export import group_ranges as _group_ranges
 
 logger = logging.getLogger(__name__)
 
-OTTO_COV_DATA_FORMAT: int = 5
+OTTO_COV_DATA_FORMAT: int = 6
 """``IndexPayload["format"]`` / ``FileChunk["stamp"]``-adjacent format marker.
 
 Version 3 adds the product dimension: ``products``, per-node
 ``product_lines`` and ``ctx_product_lines``, and ``product`` on every run.
 
 Version 4 adds the tier signature maps (see :func:`tier_signature`):
-``lines.tier_sets``, ``branches.tier_sets``, ``ctx_tier_sets``,
-``product_tier_sets`` and ``ctx_product_tier_sets`` on every node's stats,
-and drops ``ctx_product_lines``.
+``lines.tier_sets``, ``branches.tier_sets``, and the per-context, per-product
+and per-pair maps on every node's stats, and drops ``ctx_product_lines``.
 
 Version 5 adds the payload's ``breakdown`` (``contexts`` and ``products``
 booleans): which breakdowns the report recorded. A breakdown that is off leaves
@@ -61,6 +61,13 @@ its maps empty, and ``run_contrib`` is ``{}`` with ``contexts`` off. A chunk
 line carries a ``product`` map (product -> tier -> hits) only with ``contexts``
 off and ``products`` on (:attr:`~otto.coverage.store.model.Breakdown.line_products`);
 otherwise its ``run`` map names every product's hits.
+
+Version 6 credits branches to runs and products as lines are: the three scoped
+signature maps (``ctx_tier_sets``, ``product_tier_sets`` and
+``ctx_product_tier_sets``) move from the top of a node's stats into both its
+``lines`` and its ``branches`` bucket, and a chunk branch carries the ``run``
+and ``product`` maps a chunk line does. ``ctx_lines`` and ``product_lines`` stay
+at the top of the stats.
 
 Bump alongside the TypeScript ``EXPECTED_DATA_FORMAT`` constant, or never."""
 
@@ -297,63 +304,61 @@ def _add_counts(target: dict[str, int], source: dict[str, int]) -> None:
         target[key] = target.get(key, 0) + n
 
 
-def _empty_stats(tier_order: list[str]) -> dict[str, Any]:
+def _empty_bucket(tier_order: list[str]) -> dict[str, Any]:
+    """Return an empty stat bucket: the shape ``lines`` and ``branches`` share.
+
+    Counts, per-tier counts, the tier signature map, and the three scoped
+    signature maps (:func:`_count_scoped`).
+    """
     return {
-        "lines": {
-            "total": 0,
-            "hit": 0,
-            "per_tier": dict.fromkeys(tier_order, 0),
-            "asserted_per_tier": dict.fromkeys(tier_order, 0),
-            "asserted_only": 0,
-            "tier_sets": {},
-        },
-        "branches": {
-            "total": 0,
-            "hit": 0,
-            "per_tier": dict.fromkeys(tier_order, 0),
-            "tier_sets": {},
-        },
-        "flags": {"stale": 0, "aging": 0, "excluded": 0},
-        "ctx_lines": {},
-        "product_lines": {},
+        "total": 0,
+        "hit": 0,
+        "per_tier": dict.fromkeys(tier_order, 0),
+        "tier_sets": {},
         "ctx_tier_sets": {},
         "product_tier_sets": {},
         "ctx_product_tier_sets": {},
     }
 
 
+def _empty_stats(tier_order: list[str]) -> dict[str, Any]:
+    lines = _empty_bucket(tier_order)
+    lines["asserted_per_tier"] = dict.fromkeys(tier_order, 0)
+    lines["asserted_only"] = 0
+    return {
+        "lines": lines,
+        "branches": _empty_bucket(tier_order),
+        "flags": {"stale": 0, "aging": 0, "excluded": 0},
+        "ctx_lines": {},
+        "product_lines": {},
+    }
+
+
+def _add_bucket(target: dict[str, Any], source: dict[str, Any]) -> None:
+    """Add *source*'s shared bucket keys into *target* in place, sharing none of its maps."""
+    target["total"] += source["total"]
+    target["hit"] += source["hit"]
+    _add_counts(target["per_tier"], source["per_tier"])
+    _add_counts(target["tier_sets"], source["tier_sets"])
+    for key in ("ctx_tier_sets", "product_tier_sets"):
+        for scope, sets in source[key].items():
+            _add_counts(target[key].setdefault(scope, {}), sets)
+    for label, per_product in source["ctx_product_tier_sets"].items():
+        pairs = target["ctx_product_tier_sets"].setdefault(label, {})
+        for product, sets in per_product.items():
+            _add_counts(pairs.setdefault(product, {}), sets)
+
+
 def _add_stats(target: dict[str, Any], source: dict[str, Any]) -> None:
     """Accumulate *source* into *target* in place."""
-    target["lines"]["total"] += source["lines"]["total"]
-    target["lines"]["hit"] += source["lines"]["hit"]
-    for tier, n in source["lines"]["per_tier"].items():
-        target["lines"]["per_tier"][tier] = target["lines"]["per_tier"].get(tier, 0) + n
-    for tier, n in source["lines"]["asserted_per_tier"].items():
-        target["lines"]["asserted_per_tier"][tier] = (
-            target["lines"]["asserted_per_tier"].get(tier, 0) + n
-        )
+    _add_bucket(target["lines"], source["lines"])
+    _add_counts(target["lines"]["asserted_per_tier"], source["lines"]["asserted_per_tier"])
     target["lines"]["asserted_only"] += source["lines"]["asserted_only"]
-    _add_counts(target["lines"]["tier_sets"], source["lines"]["tier_sets"])
-    target["branches"]["total"] += source["branches"]["total"]
-    target["branches"]["hit"] += source["branches"]["hit"]
-    for tier, n in source["branches"]["per_tier"].items():
-        target["branches"]["per_tier"][tier] = target["branches"]["per_tier"].get(tier, 0) + n
-    _add_counts(target["branches"]["tier_sets"], source["branches"]["tier_sets"])
-    target["flags"]["stale"] += source["flags"]["stale"]
-    target["flags"]["aging"] += source["flags"]["aging"]
-    target["flags"]["excluded"] += source["flags"]["excluded"]
-    for label, n in source["ctx_lines"].items():
-        target["ctx_lines"][label] = target["ctx_lines"].get(label, 0) + n
-    for product, n in source["product_lines"].items():
-        target["product_lines"][product] = target["product_lines"].get(product, 0) + n
-    for label, sets in source["ctx_tier_sets"].items():
-        _add_counts(target["ctx_tier_sets"].setdefault(label, {}), sets)
-    for product, sets in source["product_tier_sets"].items():
-        _add_counts(target["product_tier_sets"].setdefault(product, {}), sets)
-    for label, per_product in source["ctx_product_tier_sets"].items():
-        bucket = target["ctx_product_tier_sets"].setdefault(label, {})
-        for product, sets in per_product.items():
-            _add_counts(bucket.setdefault(product, {}), sets)
+    _add_bucket(target["branches"], source["branches"])
+    for flag, n in source["flags"].items():
+        target["flags"][flag] += n
+    _add_counts(target["ctx_lines"], source["ctx_lines"])
+    _add_counts(target["product_lines"], source["product_lines"])
 
 
 def _mixed_product_labels(runs: Iterable[RunRecord]) -> frozenset[str]:
@@ -372,6 +377,61 @@ def _mixed_product_labels(runs: Iterable[RunRecord]) -> frozenset[str]:
     return frozenset(label for label, seen in products.items() if len(seen) > 1)
 
 
+def _count_scoped(
+    store: CoverageStore,
+    bucket: dict[str, Any],
+    record: RunCredit,
+    tier_index: Mapping[str, int],
+    runs_by_id: Mapping[int, RunRecord],
+    mixed_labels: frozenset[str],
+) -> None:
+    """Count one line or branch into *bucket*'s three scoped signature maps.
+
+    The ONE builder of a bucket's scoped maps, called per line (into ``lines``)
+    and per branch (into ``branches``). ``ctx_tier_sets`` is keyed by run label:
+    the signature of the tiers that label's runs took *record* in.
+    ``product_tier_sets`` is keyed by product, from *store*'s
+    :meth:`~otto.coverage.store.model.CoverageStore.product_hits`. A label in
+    *mixed_labels* (see :func:`_mixed_product_labels`) also gets a
+    ``ctx_product_tier_sets`` entry whenever it took *record*: per product, the
+    signature of that (label, product) pair's runs alone. The entry is present
+    (possibly empty) wherever the label is in ``ctx_tier_sets``, so a reader
+    that finds the label there never falls back to the label's map.
+    """
+    ctx_products = bucket["ctx_product_tier_sets"]
+    labels: dict[str, set[str]] = {}
+    pairs: dict[tuple[str, str], set[str]] = {}
+    for run_id, count in record.run_hits.items():
+        if count <= 0:
+            continue
+        run = runs_by_id.get(run_id)
+        if run is None:
+            continue
+        labels.setdefault(run.label, set()).add(run.tier)
+        if run.product and run.label in mixed_labels:
+            pairs.setdefault((run.label, run.product), set()).add(run.tier)
+    for label, tiers_hit in labels.items():
+        if label in mixed_labels:
+            ctx_products.setdefault(label, {})
+        _count_signature(
+            bucket["ctx_tier_sets"].setdefault(label, {}),
+            tier_signature(tiers_hit, (), tier_index),
+        )
+    for product, hits in store.product_hits(record).items():
+        tiers_hit = {tier for tier, n in hits.counts.items() if n > 0}
+        if not tiers_hit:
+            continue
+        _count_signature(
+            bucket["product_tier_sets"].setdefault(product, {}),
+            tier_signature(tiers_hit, (), tier_index),
+        )
+    for (label, product), tiers_hit in pairs.items():
+        _count_signature(
+            ctx_products[label].setdefault(product, {}),
+            tier_signature(tiers_hit, (), tier_index),
+        )
+
+
 def _file_stats(
     store: CoverageStore,
     fr: FileRecord,
@@ -385,14 +445,10 @@ def _file_stats(
     the current source's EOF (shrunk-file tolerance) — they still count
     here even though they have no source line to annotate.
 
-    ``ctx_lines`` and ``ctx_tier_sets`` are keyed by run label. A label in
-    *mixed_labels* (see :func:`_mixed_product_labels`) also gets a
-    ``ctx_product_tier_sets`` entry whenever it hit a line here: per product,
-    the signatures of that (label, product) pair's runs alone. The entry is
-    present (possibly empty) wherever the label is in ``ctx_tier_sets``, so a
-    reader that finds the label there never falls back to the label's map.
-    A line's products are read through *store*'s
-    :meth:`~otto.coverage.store.model.CoverageStore.product_hits`.
+    The scoped maps of ``lines`` and ``branches`` come from
+    :func:`_count_scoped`. ``ctx_lines`` and ``product_lines`` are read off the
+    finished line maps: a label's or product's count is the sum of its
+    signature counts, one per line it took.
     """
     stats = _empty_stats(tier_order)
     lines = list(fr.lines.values())
@@ -408,6 +464,7 @@ def _file_stats(
     line_sets = stats["lines"]["tier_sets"]
     for lr in lines:
         _count_signature(line_sets, line_tier_signature(lr, tier_index))
+        _count_scoped(store, stats["lines"], lr, tier_index, runs_by_id, mixed_labels)
     stats["lines"]["asserted_only"] = sum(n for sig, n in line_sets.items() if asserted_only(sig))
 
     all_branches = [b for lr in lines for b in lr.branches]
@@ -423,53 +480,18 @@ def _file_stats(
             stats["branches"]["tier_sets"],
             tier_signature((t for t, n in b.hits.counts.items() if n > 0), (), tier_index),
         )
+        _count_scoped(store, stats["branches"], b, tier_index, runs_by_id, mixed_labels)
 
     stats["flags"]["stale"] = sum(1 for lr in lines if lr.state == "stale")
     stats["flags"]["aging"] = sum(1 for lr in lines if lr.state == "aging")
     stats["flags"]["excluded"] = len(fr.excluded_lines)
 
-    ctx: dict[str, int] = {}
-    products: dict[str, int] = {}
-    ctx_products = stats["ctx_product_tier_sets"]
-    for lr in lines:
-        labels: dict[str, set[str]] = {}
-        seen_products: dict[str, set[str]] = {
-            product: {tier for tier, n in hits.counts.items() if n > 0}
-            for product, hits in store.product_hits(lr).items()
-        }
-        pairs: dict[tuple[str, str], set[str]] = {}
-        for run_id, count in lr.run_hits.items():
-            if count <= 0:
-                continue
-            run = runs_by_id.get(run_id)
-            if run is None:
-                continue
-            labels.setdefault(run.label, set()).add(run.tier)
-            if run.product and run.label in mixed_labels:
-                pairs.setdefault((run.label, run.product), set()).add(run.tier)
-        for label, tiers_hit in labels.items():
-            ctx[label] = ctx.get(label, 0) + 1
-            if label in mixed_labels:
-                ctx_products.setdefault(label, {})
-            _count_signature(
-                stats["ctx_tier_sets"].setdefault(label, {}),
-                tier_signature(tiers_hit, (), tier_index),
-            )
-        for product, tiers_hit in seen_products.items():
-            if not tiers_hit:
-                continue
-            products[product] = products.get(product, 0) + 1
-            _count_signature(
-                stats["product_tier_sets"].setdefault(product, {}),
-                tier_signature(tiers_hit, (), tier_index),
-            )
-        for (label, product), tiers_hit in pairs.items():
-            _count_signature(
-                ctx_products[label].setdefault(product, {}),
-                tier_signature(tiers_hit, (), tier_index),
-            )
-    stats["ctx_lines"] = ctx
-    stats["product_lines"] = products
+    stats["ctx_lines"] = {
+        label: sum(sets.values()) for label, sets in stats["lines"]["ctx_tier_sets"].items()
+    }
+    stats["product_lines"] = {
+        product: sum(sets.values()) for product, sets in stats["lines"]["product_tier_sets"].items()
+    }
 
     return stats
 

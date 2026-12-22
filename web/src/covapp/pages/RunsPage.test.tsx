@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { emptyStats } from "../stats";
 import { ctxTree, makeIndex, makeRun, Providers } from "../testUtils";
 import type { IndexPayload, RunJson } from "../types";
 import { RunsPage } from "./RunsPage";
@@ -116,6 +117,19 @@ const TREE = ctxTree(
   // Each label's lines were hit by its own tier: system 0, unit 1, manual 2.
   { "nightly-full": 0, "unit harvest": 1, "field bring-up": 2 },
 );
+
+// The root's branch signatures per context, as the report rolls them: each
+// branch once, whoever took it. Runs 1 and 2 are both `nightly-full` and took
+// the same 100 branches between them; summing the runs would double that.
+TREE.stats.branches = {
+  ...TREE.stats.branches,
+  total: 400,
+  ctx_tier_sets: {
+    "nightly-full": { "0": 100 },
+    "unit harvest": { "1": 360 },
+    "field bring-up": { "2": 5 },
+  },
+};
 
 function buildIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
   return makeIndex({
@@ -323,7 +337,8 @@ describe("RunsPage", () => {
     fireEvent.click(screen.getByTestId("run-row-smoke-2025"));
     const detail = screen.getByTestId("run-detail-smoke-2025");
     expect(detail.textContent).toContain("118 credits revoked — anchor unverifiable");
-    expect(screen.queryByTestId("contrib-branch-na")).toBeNull();
+    expect(screen.queryByTestId("contrib-branch")).toBeNull();
+    expect(within(detail).queryByText("Branch")).toBeNull();
   });
 
   it("a stale context's row shows 'N revoked' and a zero-width bar", () => {
@@ -345,12 +360,73 @@ describe("RunsPage", () => {
     );
   });
 
-  it("a non-stale context's Branch row renders the not-tracked-per-run cell", () => {
+  it("a non-stale context's Branch row reads taken / total and %, each branch counted once", () => {
     const index = buildIndex();
     renderPage(index);
     fireEvent.click(screen.getByTestId("run-row-nightly-full"));
-    const branchCell = screen.getByTestId("contrib-branch-na");
-    expect(branchCell.textContent).toContain("not tracked per-run");
+    const cells = screen.getByTestId("contrib-branch").children;
+    // The root's signature map says 100 of 400; two runs took them, never 200.
+    expect(cells[1]?.textContent).toBe("100/400");
+    expect(cells[2]?.textContent).toBe("25.0%");
+    expect(cells[2]?.className).toContain("text-error-primary");
+  });
+
+  it("the Branch % is coloured by its own value, as the Line row's is", () => {
+    const index = buildIndex();
+    renderPage(index);
+    fireEvent.click(screen.getByTestId("run-row-unit harvest"));
+    const cells = screen.getByTestId("contrib-branch").children;
+    expect(cells[1]?.textContent).toBe("360/400");
+    expect(cells[2]?.textContent).toBe("90.0%");
+    expect(cells[2]?.className).toContain("text-success-primary");
+  });
+
+  it("a product pin narrows the project card's branches but not an expanded context's Branch row", () => {
+    // One label, two runs: `h1` carries no product, `h2` is `app`. The label
+    // took three distinct branches in all and `app` one of them. The pin keeps
+    // the label listed (it has an `app` run); the card counts what `app` took,
+    // and the context's own row still counts everything the label took. A
+    // second label holds only a productless run, so the pin drops it.
+    const tree = ctxTree({ "src/a.c": { mixed: 5, bare: 1 } }, 10);
+    tree.stats.branches = {
+      ...tree.stats.branches,
+      total: 400,
+      ctx_tier_sets: { mixed: { "0": 3 } },
+      product_tier_sets: { app: { "0": 1 } },
+      // The pair's own map: reading the detail through the composed scope would give 1.
+      ctx_product_tier_sets: { mixed: { app: { "0": 1 } } },
+    };
+    const index = buildIndex({
+      products: ["app"],
+      total_lines: 10,
+      runs: [
+        makeRun({ id: 1, label: "mixed", tier: "system", host: "h1" }),
+        makeRun({ id: 2, label: "mixed", tier: "system", host: "h2", product: "app" }),
+        makeRun({ id: 3, label: "bare", tier: "system", host: "h3" }),
+      ],
+      run_contrib: {
+        "1": { lines: 3, revoked: 0, files: [["src/a.c", 3]] },
+        "2": { lines: 2, revoked: 0, files: [["src/a.c", 2]] },
+        "3": { lines: 1, revoked: 0, files: [["src/a.c", 1]] },
+      },
+      tree,
+    });
+    window.__OTTO_COV__ = index;
+    window.location.hash = "#/coverage/runs?product=app";
+    renderPage(index);
+    expect(screen.getByTestId("stats-row-ctx").children[2]?.textContent).toContain("1/400");
+    expect(screen.queryByTestId("run-row-bare")).toBeNull();
+    fireEvent.click(screen.getByTestId("run-row-mixed"));
+    expect(screen.getByTestId("contrib-branch").children[1]?.textContent).toBe("3/400");
+  });
+
+  it("the Decision row still says not tracked per-run", () => {
+    const index = buildIndex();
+    renderPage(index);
+    fireEvent.click(screen.getByTestId("run-row-nightly-full"));
+    expect(screen.getByTestId("run-detail-nightly-full").textContent).toContain(
+      "not tracked per-run",
+    );
   });
 
   it("top files render a link to #/coverage/<encoded path>", () => {
@@ -728,7 +804,8 @@ describe("RunsPage: a breakdown switched off", () => {
     renderPage(contextsOff());
     fireEvent.click(screen.getByTestId("run-row-nightly-full"));
     const detail = screen.getByTestId("run-detail-nightly-full");
-    expect(within(detail).getAllByText("not recorded").length).toBe(3);
+    // Hosts, Line, Branch and Top files.
+    expect(within(detail).getAllByText("not recorded").length).toBe(4);
     expect(detail.textContent).not.toContain("every line this capture touched has changed");
     expect(detail.textContent).not.toContain("0/1836");
     // Per-host lines: the hosts are still named, only their counts are gone.
@@ -874,7 +951,7 @@ describe("RunsPage: hideAsserted (Task 11 fix round)", () => {
         name: "acme-fw",
         dirs: [],
         files: [],
-        stats: {
+        stats: emptyStats({
           lines: {
             tier_sets: { "0*": 3, "0": 3, "1": 2 },
             total: 10,
@@ -883,14 +960,7 @@ describe("RunsPage: hideAsserted (Task 11 fix round)", () => {
             asserted_per_tier: { system: 3 },
             asserted_only: 3,
           },
-          branches: { tier_sets: {}, total: 0, hit: 0, per_tier: {} },
-          flags: { stale: 0, aging: 0, excluded: 0 },
-          ctx_lines: {},
-          product_lines: {},
-          ctx_product_tier_sets: {},
-          ctx_tier_sets: {},
-          product_tier_sets: {},
-        },
+        }),
       },
     });
   }

@@ -317,9 +317,6 @@ const STATS_KEYS: Record<keyof Stats, true> = {
   flags: true,
   ctx_lines: true,
   product_lines: true,
-  ctx_tier_sets: true,
-  product_tier_sets: true,
-  ctx_product_tier_sets: true,
 };
 
 const STAT_BUCKET_KEYS: Record<keyof StatBucket, true> = {
@@ -327,6 +324,9 @@ const STAT_BUCKET_KEYS: Record<keyof StatBucket, true> = {
   hit: true,
   per_tier: true,
   tier_sets: true,
+  ctx_tier_sets: true,
+  product_tier_sets: true,
+  ctx_product_tier_sets: true,
 };
 
 const LINE_STAT_BUCKET_KEYS: Record<keyof LineStatBucket, true> = {
@@ -364,6 +364,8 @@ const BRANCH_JSON_KEYS: Record<keyof BranchJson, true> = {
   branch: true,
   hits: true,
   reachable: true,
+  run: true,
+  product: true,
 };
 
 // `Stats["flags"]` is a nested object literal, not a named interface, so

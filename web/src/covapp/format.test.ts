@@ -7,23 +7,30 @@
 // One shared function now answers it, so the pages cannot drift again.
 import { describe, expect, it } from "vitest";
 
+import type { TierStatRow } from "./chrome/StatsCard";
 import { type FocusScope, resolveScope } from "./contexts";
 import {
+  type Count,
   chunkTierRows,
   focusedFileRow,
   focusedTreeRow,
+  hitInScope,
   keyColumnLabel,
-  lineInScope,
-  lineTierHits,
   pctOf,
   type RowFilter,
   rowCounts,
   scopeLine,
+  scopeTierHits,
   tierRows,
 } from "./format";
-import { emptyStats, makeIndex, makeRun, tierSetsFor } from "./testUtils";
+import { emptyStats } from "./stats";
+import { makeIndex, makeRun, tierSetsFor } from "./testUtils";
 import { EVERY_TIER, type TierSelection } from "./tiers";
-import type { FileChunk, IndexPayload, Stats } from "./types";
+import type { FileChunk, IndexPayload, LineJson, Stats } from "./types";
+
+/** A literal typed as the `LineJson` it stands for, so `hitInScope` (which
+ * takes only the credit fields) does not reject its other keys. */
+const asLine = (record: LineJson): LineJson => record;
 
 describe("keyColumnLabel", () => {
   it("names both dimensions when a ticket and a context compose", () => {
@@ -81,12 +88,12 @@ describe("focusedTreeRow under a product scope", () => {
       per_tier: { system: 12 },
       asserted_per_tier: {},
       asserted_only: 0,
+      ctx_product_tier_sets: {},
+      ctx_tier_sets: tierSetsFor({ nightly: 5 }),
+      product_tier_sets: tierSetsFor({ app: 7 }),
     },
     ctx_lines: { nightly: 5 },
     product_lines: { app: 7 },
-    ctx_product_tier_sets: {},
-    ctx_tier_sets: tierSetsFor({ nightly: 5 }),
-    product_tier_sets: tierSetsFor({ app: 7 }),
   });
 
   const appIndex = makeIndex({
@@ -151,11 +158,11 @@ describe("focusedTreeRow under a product scope", () => {
   });
 });
 
-// The one line-membership rule (`lineInScope`): a context scope reads the
+// The one line-membership rule (`hitInScope`): a context scope reads the
 // line's per-run map; a bare product reads it too when the report recorded
 // run contexts, and the line's product fold for the scope's selected tiers
 // when it did not (the only report whose lines carry a product fold).
-describe("lineInScope", () => {
+describe("hitInScope", () => {
   // Run 1: `app` in system. Run 2: productless, also system. Run 3: `app` in unit.
   const index = makeIndex({
     products: ["app"],
@@ -181,7 +188,7 @@ describe("lineInScope", () => {
   const onAppUnitScope = resolveScope(onIndex, null, "app", unitOnly, {
     contextsRecorded: true,
   }) as FocusScope;
-  const runHit = (run: Record<string, number>) => ({
+  const runHit = (run: Record<string, number>): LineJson => ({
     hits: { system: 4 },
     branches: [],
     state: null,
@@ -189,15 +196,15 @@ describe("lineInScope", () => {
   });
 
   it("contexts on: a product scope reads its member runs' run map, no product fold needed", () => {
-    expect(lineInScope(runHit({ "1": 4 }), onAppScope)).toBe(true);
-    expect(lineInScope(runHit({ "3": 1 }), onAppScope)).toBe(true);
+    expect(hitInScope(runHit({ "1": 4 }), onAppScope)).toBe(true);
+    expect(hitInScope(runHit({ "3": 1 }), onAppScope)).toBe(true);
     // Run 2 names no product: its hit is no `app` hit.
-    expect(lineInScope(runHit({ "2": 4 }), onAppScope)).toBe(false);
+    expect(hitInScope(runHit({ "2": 4 }), onAppScope)).toBe(false);
   });
 
   it("contexts on: a product scope counts only its runs in the selected tiers", () => {
-    expect(lineInScope(runHit({ "1": 4 }), onAppUnitScope)).toBe(false);
-    expect(lineInScope(runHit({ "1": 4, "3": 1 }), onAppUnitScope)).toBe(true);
+    expect(hitInScope(runHit({ "1": 4 }), onAppUnitScope)).toBe(false);
+    expect(hitInScope(runHit({ "1": 4, "3": 1 }), onAppUnitScope)).toBe(true);
   });
 
   it("contexts on: focusedFileRow counts product-scope lines off the run map", () => {
@@ -209,17 +216,20 @@ describe("lineInScope", () => {
       lines: {
         "1": { hits: { system: 3 }, branches: [], state: null, run: { "1": 3 } },
         "2": { hits: { system: 3 }, branches: [], state: null, run: { "2": 3 } },
-        "3": { hits: {}, branches: [], state: null },
+        // Run 3 is `app` in unit: the summary counts it, the system row does not.
+        "3": { hits: { unit: 1 }, branches: [], state: null, run: { "3": 1 } },
       },
       excluded: [],
     };
-    expect(focusedFileRow(onIndex, chunk, onAppScope, EVERY_TIER)[0]?.line).toEqual([1, 3]);
+    const rows = focusedFileRow(onIndex, chunk, onAppScope, EVERY_TIER);
+    expect(rows.find((r) => r.key === "ctx")?.line).toEqual([2, 3]);
+    expect(rows.find((r) => r.key === "system")?.line).toEqual([1, 3]);
   });
 
   it("contexts off: a product scope reads the line's product fold, no run map needed", () => {
     expect(
-      lineInScope(
-        { hits: { system: 4 }, branches: [], state: null, product: { app: { system: 4 } } },
+      hitInScope(
+        asLine({ hits: { system: 4 }, branches: [], state: null, product: { app: { system: 4 } } }),
         appScope,
       ),
     ).toBe(true);
@@ -230,20 +240,23 @@ describe("lineInScope", () => {
     // system run, but the line's product fold names no `app` hit: neither a
     // tier hit nor a non-member run's credit puts the line in scope.
     expect(
-      lineInScope({ hits: { system: 4 }, branches: [], state: null, run: { "2": 4 } }, appScope),
+      hitInScope(
+        asLine({ hits: { system: 4 }, branches: [], state: null, run: { "2": 4 } }),
+        appScope,
+      ),
     ).toBe(false);
   });
 
   it("a product hit counts only in the scope's selected tiers", () => {
-    const systemHit = {
+    const systemHit: LineJson = {
       hits: { system: 4 },
       branches: [],
       state: null,
       product: { app: { system: 4 } },
     };
-    expect(lineInScope(systemHit, appUnitScope)).toBe(false);
+    expect(hitInScope(systemHit, appUnitScope)).toBe(false);
     expect(
-      lineInScope({ ...systemHit, product: { app: { system: 4, unit: 1 } } }, appUnitScope),
+      hitInScope({ ...systemHit, product: { app: { system: 4, unit: 1 } } }, appUnitScope),
     ).toBe(true);
   });
 
@@ -251,16 +264,23 @@ describe("lineInScope", () => {
     const ctx = resolveScope(onIndex, "h1/app", null, EVERY_TIER, {
       contextsRecorded: true,
     }) as FocusScope;
-    expect(lineInScope({ hits: {}, branches: [], state: null, run: { "1": 2 } }, ctx)).toBe(true);
-    expect(lineInScope({ hits: {}, branches: [], state: null, run: { "3": 2 } }, ctx)).toBe(false);
+    expect(hitInScope(asLine({ hits: {}, branches: [], state: null, run: { "1": 2 } }), ctx)).toBe(
+      true,
+    );
+    expect(hitInScope(asLine({ hits: {}, branches: [], state: null, run: { "3": 2 } }), ctx)).toBe(
+      false,
+    );
     // A product fold alone never puts a line in a context scope.
     expect(
-      lineInScope({ hits: {}, branches: [], state: null, product: { app: { system: 2 } } }, ctx),
+      hitInScope(
+        asLine({ hits: {}, branches: [], state: null, product: { app: { system: 2 } } }),
+        ctx,
+      ),
     ).toBe(false);
   });
 
-  it("lineTierHits: a product reads its run map per tier, absent where it has no run", () => {
-    const hits = lineTierHits(
+  it("scopeTierHits: a product reads its run map per tier, absent where it has no run", () => {
+    const hits = scopeTierHits(
       runHit({ "1": 4, "2": 9, "3": 2 }),
       onAppScope,
       onAppScope.memberRuns,
@@ -272,7 +292,7 @@ describe("lineInScope", () => {
     ]);
   });
 
-  it("lineTierHits: contexts off reads each folded tier once; a tier with runs but no hit is 0", () => {
+  it("scopeTierHits: contexts off reads each folded tier once; a tier with runs but no hit is 0", () => {
     const line = {
       hits: {},
       branches: [],
@@ -280,13 +300,13 @@ describe("lineInScope", () => {
       product: { app: { system: 4 } },
       run: { "3": 9 },
     };
-    expect([...lineTierHits(line, appScope, appScope.memberRuns)]).toEqual([
+    expect([...scopeTierHits(line, appScope, appScope.memberRuns)]).toEqual([
       ["system", 4],
       ["unit", 0],
     ]);
   });
 
-  it("lineTierHits reads own keys only: a tier or product named like an Object.prototype member", () => {
+  it("scopeTierHits reads own keys only: a tier or product named like an Object.prototype member", () => {
     const protoIndex = makeIndex({
       products: ["app", "constructor"],
       runs: [
@@ -303,31 +323,31 @@ describe("lineInScope", () => {
     }) as FocusScope;
     const folded = { hits: {}, branches: [], state: null, product: { app: { unit: 3 } } };
     const ran = { hits: {}, branches: [], state: null, run: { "1": 3 } };
-    const viaFold = [...lineTierHits(folded, off, off.memberRuns).values()];
+    const viaFold = [...scopeTierHits(folded, off, off.memberRuns).values()];
     expect(viaFold).toEqual([3, 0]);
-    expect(viaFold).toEqual([...lineTierHits(ran, on, on.memberRuns).values()]);
+    expect(viaFold).toEqual([...scopeTierHits(ran, on, on.memberRuns).values()]);
     // A product named `constructor` with no entry on the line reads 0.
     const ctor = resolveScope(protoIndex, null, "constructor", EVERY_TIER, {
       contextsRecorded: false,
     }) as FocusScope;
-    expect([...lineTierHits(folded, ctor, ctor.memberRuns).values()]).toEqual([0]);
+    expect([...scopeTierHits(folded, ctor, ctor.memberRuns).values()]).toEqual([0]);
   });
 
-  it("lineTierHits: no line, no hits", () => {
-    expect(lineTierHits(undefined, onAppScope, onAppScope.memberRuns).size).toBe(0);
+  it("scopeTierHits: no line, no hits", () => {
+    expect(scopeTierHits(undefined, onAppScope, onAppScope.memberRuns).size).toBe(0);
   });
 
-  it("lineInScope is the selected runs' tiers only: member-run tiers cut by the pin do not count", () => {
+  it("hitInScope is the selected runs' tiers only: member-run tiers cut by the pin do not count", () => {
     const line = runHit({ "1": 4 });
-    expect(lineInScope(line, onAppUnitScope)).toBe(false);
-    expect([...lineTierHits(line, onAppUnitScope, onAppUnitScope.memberRuns)]).toEqual([
+    expect(hitInScope(line, onAppUnitScope)).toBe(false);
+    expect([...scopeTierHits(line, onAppUnitScope, onAppUnitScope.memberRuns)]).toEqual([
       ["system", 4],
       ["unit", 0],
     ]);
   });
 
   it("no line record is never in scope", () => {
-    expect(lineInScope(undefined, appScope)).toBe(false);
+    expect(hitInScope(undefined, appScope)).toBe(false);
   });
 
   it("focusedFileRow counts product-scope lines off the product fold with contexts off", () => {
@@ -339,11 +359,14 @@ describe("lineInScope", () => {
       lines: {
         "1": { hits: { system: 3 }, branches: [], state: null, product: { app: { system: 3 } } },
         "2": { hits: { system: 3 }, branches: [], state: null },
-        "3": { hits: {}, branches: [], state: null },
+        // The product's unit hit: the summary counts it, the system row does not.
+        "3": { hits: { unit: 1 }, branches: [], state: null, product: { app: { unit: 1 } } },
       },
       excluded: [],
     };
-    expect(focusedFileRow(index, chunk, appScope, EVERY_TIER)[0]?.line).toEqual([1, 3]);
+    const rows = focusedFileRow(index, chunk, appScope, EVERY_TIER);
+    expect(rows.find((r) => r.key === "ctx")?.line).toEqual([2, 3]);
+    expect(rows.find((r) => r.key === "system")?.line).toEqual([1, 3]);
   });
 });
 
@@ -475,10 +498,22 @@ describe("rowCounts under a tier selection", () => {
       per_tier: { system: 1, unit: 2, manual: 1 },
       asserted_per_tier: { manual: 1 },
       asserted_only: 1,
+      ctx_tier_sets: { nightly: { "0": 1 } },
+      product_tier_sets: { app: { "0+1": 1, "1": 1 } },
     },
-    branches: { tier_sets: { "1": 1 }, total: 2, hit: 1, per_tier: { unit: 1 } },
-    ctx_tier_sets: { nightly: { "0": 1 } },
-    product_tier_sets: { app: { "0+1": 1, "1": 1 } },
+    branches: {
+      tier_sets: { "1": 1 },
+      total: 2,
+      hit: 1,
+      per_tier: { unit: 1 },
+      // One branch taken by system alone for the context `nightly`; one taken
+      // by both system and unit for the product `app`; and, for `nightly`
+      // composed with `app` on a label that carries several products, both
+      // branches taken by unit alone.
+      ctx_tier_sets: { nightly: { "0": 1 } },
+      product_tier_sets: { app: { "0+1": 1 } },
+      ctx_product_tier_sets: { nightly: { app: { "1": 2 } } },
+    },
   });
   const only = (...indices: number[]): TierSelection => ({
     indices: new Set(indices),
@@ -585,8 +620,9 @@ describe("rowCounts under a tier selection", () => {
       selection: EVERY_TIER,
     });
     expect(counts.line).toEqual([1, 4]);
-    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: false });
-    expect(counts.tiers["unit"]).toEqual({ line: [0, 4], branch: "na", excluded: false });
+    expect(counts.branch).toEqual([1, 2]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: [1, 2], excluded: false });
+    expect(counts.tiers["unit"]).toEqual({ line: [0, 4], branch: [0, 2], excluded: false });
   });
 
   it("a context the pin empties reads 0, its own column dimmed with its value still computed", () => {
@@ -596,9 +632,10 @@ describe("rowCounts under a tier selection", () => {
       selection: only(1),
     });
     expect(counts.line).toEqual([0, 4]);
-    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: true });
-    expect(counts.tiers["unit"]).toEqual({ line: [0, 4], branch: "na", excluded: false });
-    expect(counts.tiers["manual"]).toEqual({ line: [0, 4], branch: "na", excluded: true });
+    expect(counts.branch).toEqual([0, 2]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: [1, 2], excluded: true });
+    expect(counts.tiers["unit"]).toEqual({ line: [0, 4], branch: [0, 2], excluded: false });
+    expect(counts.tiers["manual"]).toEqual({ line: [0, 4], branch: [0, 2], excluded: true });
   });
 
   // `app` has runs in system and unit, none in manual. Its signatures overlap
@@ -628,10 +665,10 @@ describe("rowCounts under a tier selection", () => {
       selection: EVERY_TIER,
     });
     expect(counts.line).toEqual([2, 4]);
-    expect(counts.branch).toBe("na");
-    // The line hit in both tiers counts in both columns.
-    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: false });
-    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: "na", excluded: false });
+    expect(counts.branch).toEqual([1, 2]);
+    // The line hit in both tiers counts in both columns, and so does the branch.
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: [1, 2], excluded: false });
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: [1, 2], excluded: false });
     expect(counts.tiers["manual"]).toEqual({ line: "na", branch: "na", excluded: false });
   });
 
@@ -653,8 +690,9 @@ describe("rowCounts under a tier selection", () => {
       selection,
     });
     expect(counts.line).toEqual([2, 4]);
-    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: true });
-    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: "na", excluded: false });
+    expect(counts.branch).toEqual([1, 2]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: [1, 2], excluded: true });
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: [1, 2], excluded: false });
     expect(counts.tiers["manual"]).toEqual({ line: "na", branch: "na", excluded: true });
   });
 
@@ -666,9 +704,11 @@ describe("rowCounts under a tier selection", () => {
     expect(scope.emptiedBySelection).toBe(true);
     const counts = rowCounts(productIdx, stats, { scope, ticketActive: false, selection });
     expect(counts.line).toEqual([0, 4]);
-    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: "na", excluded: true });
-    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: "na", excluded: true });
-    expect(counts.tiers["manual"]?.line).toBe("na");
+    expect(counts.branch).toEqual([0, 2]);
+    expect(counts.tiers["system"]).toEqual({ line: [1, 4], branch: [1, 2], excluded: true });
+    expect(counts.tiers["unit"]).toEqual({ line: [2, 4], branch: [1, 2], excluded: true });
+    // Manual is the one tier the pin keeps, and the product has no run in it.
+    expect(counts.tiers["manual"]).toEqual({ line: "na", branch: "na", excluded: false });
   });
 
   it("a multi-tier context, alone or composed with a product, still declines every tier", () => {
@@ -685,7 +725,13 @@ describe("rowCounts under a tier selection", () => {
       if (scope === undefined) throw new Error("unresolved");
       expect(scope.tier).toBe("");
       const counts = rowCounts(idx, stats, { scope, ticketActive: false, selection: EVERY_TIER });
-      for (const tier of idx.tier_order) expect(counts.tiers[tier]?.line).toBe("na");
+      for (const tier of idx.tier_order) {
+        expect(counts.tiers[tier]?.line).toBe("na");
+        expect(counts.tiers[tier]?.branch).toBe("na");
+      }
+      // The summary still counts: the context's own branch, or the pair's two
+      // (a label with several products keeps a per-product entry).
+      expect(counts.branch).toEqual(product === null ? [1, 2] : [2, 2]);
     }
   });
 
@@ -700,6 +746,56 @@ describe("rowCounts under a tier selection", () => {
     expect(counts.tiers["system"]?.line).toEqual([1, 4]);
     expect(counts.tiers["unit"]?.line).toEqual([0, 4]);
     expect(counts.tiers["manual"]?.line).toEqual([0, 4]);
+    expect(counts.tiers["system"]?.branch).toEqual([1, 2]);
+    expect(counts.tiers["unit"]?.branch).toEqual([0, 2]);
+    expect(counts.tiers["manual"]?.branch).toEqual([0, 2]);
+  });
+
+  it("a branch cell is filled in exactly the tiers the line cell is, under every scope kind", () => {
+    const multi = makeIndex({
+      tier_order: ["system", "unit", "manual"],
+      products: ["app"],
+      runs: [
+        makeRun({ id: 1, label: "nightly", tier: "system", product: "app" }),
+        makeRun({ id: 2, label: "nightly", tier: "unit", product: "app" }),
+      ],
+    });
+    const single = makeIndex({
+      tier_order: ["system", "unit", "manual"],
+      runs: [makeRun({ id: 1, label: "nightly", tier: "system", product: "" })],
+    });
+    // The fixture's lines and branches differ for every scope (lines: nightly
+    // 1 of 4, app system 1 and unit 2 of 4; branches: nightly 1 of 2, app
+    // system 1 and unit 1 of 2, nightly with app 2 of 2), so a branch figure
+    // read from the line map cannot pass.
+    type Cells = [Count, Count, Count];
+    const cases: [IndexPayload, string | null, string | null, Cells, Count][] = [
+      [productIdx, null, "app", [[1, 2], [1, 2], "na"], [1, 2]],
+      [
+        single,
+        "nightly",
+        null,
+        [
+          [1, 2],
+          [0, 2],
+          [0, 2],
+        ],
+        [1, 2],
+      ],
+      [multi, "nightly", null, ["na", "na", "na"], [1, 2]],
+      [multi, "nightly", "app", ["na", "na", "na"], [2, 2]],
+    ];
+    for (const [idx, ctx, product, branchCells, branchSummary] of cases) {
+      const scope = resolveScope(idx, ctx, product, EVERY_TIER, { contextsRecorded: true });
+      if (scope === undefined) throw new Error("unresolved");
+      const counts = rowCounts(idx, stats, { scope, ticketActive: false, selection: EVERY_TIER });
+      expect(idx.tier_order.map((tier) => counts.tiers[tier]?.branch)).toEqual(branchCells);
+      expect(counts.branch).toEqual(branchSummary);
+      for (const tier of idx.tier_order) {
+        const figure = counts.tiers[tier];
+        expect(figure?.branch === "na").toBe(figure?.line === "na");
+      }
+    }
   });
 
   it("tierRows labels the summary row by the pin and marks unselected tiers excluded", () => {
@@ -774,31 +870,31 @@ describe("chunkTierRows under a tier selection", () => {
   });
 });
 
-/** A file's `product_tier_sets` for one product, built from raw evidence and
- * the run table, never through `lineTierHits`: each item is one line's (or,
- * for branches later, one branch's) recorded `run` map and `product` fold;
- * its signature is the `+`-joined tier indices (in `tier_order`) of the
- * product's tiers that hit it. Contexts on: the tiers of the product's runs
- * with a positive `run` entry. Contexts off: the tiers with a positive
- * `product[product]` entry. */
-function tierSetsOf(
+/** A file's signature map for the runs `member` accepts, built from raw
+ * evidence and the run table, never through `scopeTierHits`: each item is one
+ * line's or branch's recorded `run` map and `product` fold; its signature is
+ * the `+`-joined tier indices (in `tier_order`) of the member runs' tiers that
+ * hit it. Contexts on: the tiers of the member runs with a positive `run`
+ * entry. Contexts off: the tiers with a positive `product[foldProduct]` entry
+ * (a product scope only). */
+function signatureSetsOf(
   index: IndexPayload,
-  product: string,
+  member: (run: IndexPayload["runs"][number]) => boolean,
+  foldProduct: string | null,
   items: {
     run?: Record<string, number> | undefined;
     product?: Record<string, Record<string, number>> | undefined;
   }[],
-  contexts: boolean,
 ): Record<string, number> {
   const out: Record<string, number> = {};
   for (const item of items) {
     const hit = new Set<string>();
-    if (contexts) {
+    if (foldProduct === null) {
       for (const run of index.runs) {
-        if (run.product === product && (item.run?.[String(run.id)] ?? 0) > 0) hit.add(run.tier);
+        if (member(run) && (item.run?.[String(run.id)] ?? 0) > 0) hit.add(run.tier);
       }
     } else {
-      for (const [tier, n] of Object.entries(item.product?.[product] ?? {})) {
+      for (const [tier, n] of Object.entries(item.product?.[foldProduct] ?? {})) {
         if (n > 0) hit.add(tier);
       }
     }
@@ -809,6 +905,19 @@ function tierSetsOf(
     if (sig !== "") out[sig] = (out[sig] ?? 0) + 1;
   }
   return out;
+}
+
+/** A file's `product_tier_sets` for one product (`signatureSetsOf`). */
+function tierSetsOf(
+  index: IndexPayload,
+  product: string,
+  items: {
+    run?: Record<string, number> | undefined;
+    product?: Record<string, Record<string, number>> | undefined;
+  }[],
+  contexts: boolean,
+): Record<string, number> {
+  return signatureSetsOf(index, (run) => run.product === product, contexts ? null : product, items);
 }
 
 // The file page's card for a bare product: one row per tier (as the directory
@@ -874,7 +983,8 @@ describe("focusedFileRow under a bare product", () => {
       expect(rows.map((r) => r.key)).toEqual(["system", "unit", "manual", "perf", "ctx"]);
       // L1 is hit in two tiers: it counts in each.
       expect(rows.map((r) => r.line)).toEqual([[2, 4], [1, 4], [0, 4], null, [2, 4]]);
-      expect(rows.map((r) => r.branch)).toEqual([null, null, null, null, null]);
+      // The fixture's file has no branches: the same tiers fill, with nothing to count.
+      expect(rows.map((r) => r.branch)).toEqual([[0, 0], [0, 0], [0, 0], null, [0, 0]]);
       expect(rows.map((r) => r.excluded ?? false)).toEqual([false, false, false, false, false]);
       expect(rows[4]?.dotColor).toBeUndefined();
     });
@@ -911,14 +1021,14 @@ describe("focusedFileRow under a bare product", () => {
             per_tier: {},
             asserted_per_tier: {},
             asserted_only: 0,
-          },
-          product_tier_sets: {
-            app: tierSetsOf(
-              index,
-              "app",
-              Object.values(chunk.lines).map((l) => ({ run: l.run, product: l.product })),
-              contexts,
-            ),
+            product_tier_sets: {
+              app: tierSetsOf(
+                index,
+                "app",
+                Object.values(chunk.lines).map((l) => ({ run: l.run, product: l.product })),
+                contexts,
+              ),
+            },
           },
         });
         const tree = focusedTreeRow(index, stats, scope, selection);
@@ -965,5 +1075,286 @@ describe("focusedFileRow under a bare product", () => {
       expect(rows.map((r) => r.key)).toEqual(["ctx"]);
       expect(rows[0]?.line).toEqual([1, 1]);
     }
+  });
+});
+
+// Branch credit follows a pinned scope as line credit does. One shared set of
+// branch records, with hand-written expected counts; the tree row is built
+// from the evidence (`signatureSetsOf`) and the file card from the records, and
+// both must give the same figures.
+describe("the file card and the tree row agree on a scope's branches", () => {
+  // Runs: 1 nightly/system/app, 2 nightly/unit/app, 3 solo/system/app,
+  // 4 agent-unit/unit/agent (the product with a unit run and no system run).
+  const runs = [
+    makeRun({ id: 1, label: "nightly", tier: "system", product: "app" }),
+    makeRun({ id: 2, label: "nightly", tier: "unit", product: "app" }),
+    makeRun({ id: 3, label: "solo", tier: "system", product: "app" }),
+    makeRun({ id: 4, label: "agent-unit", tier: "unit", product: "agent" }),
+  ];
+  const build = (contexts: boolean) =>
+    makeIndex({
+      tier_order: ["system", "unit"],
+      tier_colors: { system: "green", unit: "blue" },
+      products: ["app", "agent"],
+      runs,
+      breakdown: { contexts, products: true },
+    });
+  const branch = (
+    block: number,
+    run: Record<string, number>,
+    fold: Record<string, Record<string, number>>,
+    contexts: boolean,
+    reachable: Record<string, boolean> = {},
+  ): LineJson["branches"][number] => ({
+    block,
+    branch: 0,
+    hits: {},
+    reachable,
+    ...(Object.keys(run).length === 0 ? {} : contexts ? { run } : { product: fold }),
+  });
+  // B1: run 1. B2: runs 1 and 2. B3: run 2. B4: run 3. B5: run 4. B6: unreachable.
+  const chunkFor = (contexts: boolean): FileChunk => ({
+    stamp: "stamp-1",
+    chunk: "a.c",
+    path: "a.c",
+    source: "a\nb\nc\n",
+    lines: {
+      "1": {
+        hits: { system: 1 },
+        state: null,
+        branches: [
+          branch(1, { "1": 2 }, { app: { system: 2 } }, contexts),
+          branch(2, { "1": 1, "2": 1 }, { app: { system: 1, unit: 1 } }, contexts),
+          branch(3, { "2": 3 }, { app: { unit: 3 } }, contexts),
+        ],
+      },
+      "2": {
+        hits: { system: 1 },
+        state: null,
+        branches: [
+          branch(4, { "3": 1 }, { app: { system: 1 } }, contexts),
+          branch(5, { "4": 1 }, { agent: { unit: 1 } }, contexts),
+          branch(6, {}, {}, contexts, { system: false, unit: false }),
+        ],
+      },
+      "3": { hits: {}, branches: [], state: null },
+    },
+    excluded: [],
+  });
+  const items = (chunk: FileChunk) =>
+    Object.values(chunk.lines).flatMap((l) =>
+      l.branches.map((b) => ({ run: b.run, product: b.product })),
+    );
+
+  // One scope's inputs and a tier selection -> the report, the shared file, the
+  // resolved scope and the tree stats built from the same evidence.
+  const fixtureFor = (
+    ctx: string | null,
+    product: string | null,
+    contexts: boolean,
+    selection: TierSelection,
+  ) => {
+    const index = build(contexts);
+    const chunk = chunkFor(contexts);
+    const scope = resolveScope(index, ctx, product, selection, { contextsRecorded: contexts });
+    if (scope === undefined) throw new Error("unresolved");
+    const member = (run: IndexPayload["runs"][number]) =>
+      (ctx === null || run.label === ctx) && (product === null || run.product === product);
+    const sets = signatureSetsOf(index, member, contexts ? null : product, items(chunk));
+    const stats = emptyStats({
+      lines: { total: 3 },
+      branches: {
+        total: 6,
+        ...(ctx === null
+          ? { product_tier_sets: { [product ?? ""]: sets } }
+          : { ctx_tier_sets: { [ctx]: sets } }),
+      },
+    });
+    return { index, chunk, scope, stats };
+  };
+
+  // [ctx, product, contexts recorded, expected card/tree branch cells by row]
+  const cases: [string | null, string | null, boolean, ([number, number] | null)[]][] = [
+    // Bare product: system B1 B2 B4, unit B2 B3, any 4 of 6.
+    [
+      null,
+      "app",
+      true,
+      [
+        [3, 6],
+        [2, 6],
+        [4, 6],
+      ],
+    ],
+    [
+      null,
+      "app",
+      false,
+      [
+        [3, 6],
+        [2, 6],
+        [4, 6],
+      ],
+    ],
+    // A single-tier context and a multi-tier one keep the one summary row.
+    ["solo", null, true, [[1, 6]]],
+    ["nightly", null, true, [[3, 6]]],
+    ["nightly", "app", true, [[3, 6]]],
+  ];
+  for (const [ctx, product, contexts, expected] of cases) {
+    it(`${ctx ?? "no context"} / ${product ?? "no product"}, contexts ${contexts ? "on" : "off"}`, () => {
+      const { index, chunk, scope, stats } = fixtureFor(ctx, product, contexts, EVERY_TIER);
+      const card = focusedFileRow(index, chunk, scope, EVERY_TIER).map((r) => r.branch);
+      const tree = focusedTreeRow(index, stats, scope, EVERY_TIER).map((r) => r.branch);
+      expect(card).toEqual(expected);
+      expect(tree).toEqual(expected);
+    });
+  }
+
+  // The same shared evidence under a tier pin: one that keeps a tier the scope
+  // has runs in (system), one that leaves a tier out (unit, for the scopes with a
+  // system run) and, for `solo` (system only), one that leaves it no run at all.
+  // Each row is [branch cell, excluded]; the states are whether each of B1..B6
+  // counts as taken under the scope's selected runs.
+  const system: TierSelection = { indices: new Set([0]), hideAsserted: false };
+  const unit: TierSelection = { indices: new Set([1]), hideAsserted: false };
+  const T = true;
+  const F = false;
+  type PinnedRow = [[number, number] | null, boolean];
+  type PinnedCase = [
+    string | null,
+    string | null,
+    boolean,
+    string,
+    TierSelection,
+    PinnedRow[],
+    boolean[],
+  ];
+  const pinnedCases: PinnedCase[] = [
+    ...[true, false].flatMap((contexts): PinnedCase[] => [
+      [
+        null,
+        "app",
+        contexts,
+        "system only",
+        system,
+        [
+          [[3, 6], false],
+          [[2, 6], true],
+          [[3, 6], false],
+        ],
+        [T, T, F, T, F, F],
+      ],
+      [
+        null,
+        "app",
+        contexts,
+        "unit only",
+        unit,
+        [
+          [[3, 6], true],
+          [[2, 6], false],
+          [[2, 6], false],
+        ],
+        [F, T, T, F, F, F],
+      ],
+      // `agent` has a run in unit only (it took B5): the system pin leaves it no
+      // run. Its summary reads zero and no branch is taken; the unit column keeps
+      // its real count, excluded, and system is "no data" (no run there).
+      [
+        null,
+        "agent",
+        contexts,
+        "system only, which empties the product",
+        system,
+        [
+          [null, false],
+          [[1, 6], true],
+          [[0, 6], false],
+        ],
+        [F, F, F, F, F, F],
+      ],
+      [
+        null,
+        "agent",
+        contexts,
+        "unit only",
+        unit,
+        [
+          [null, true],
+          [[1, 6], false],
+          [[1, 6], false],
+        ],
+        [F, F, F, F, T, F],
+      ],
+    ]),
+    ["solo", null, true, "system only", system, [[[1, 6], false]], [F, F, F, T, F, F]],
+    ["solo", null, true, "unit only", unit, [[[0, 6], false]], [F, F, F, F, F, F]],
+    ["nightly", null, true, "system only", system, [[[2, 6], false]], [T, T, F, F, F, F]],
+    ["nightly", null, true, "unit only", unit, [[[2, 6], false]], [F, T, T, F, F, F]],
+    ["nightly", "app", true, "system only", system, [[[2, 6], false]], [T, T, F, F, F, F]],
+    ["nightly", "app", true, "unit only", unit, [[[2, 6], false]], [F, T, T, F, F, F]],
+  ];
+  for (const [ctx, product, contexts, pin, selection, rows, states] of pinnedCases) {
+    it(`${ctx ?? "no context"} / ${product ?? "no product"}, contexts ${contexts ? "on" : "off"}, ${pin}`, () => {
+      const { index, chunk, scope, stats } = fixtureFor(ctx, product, contexts, selection);
+      const figures = (rs: TierStatRow[]) => rs.map((r) => [r.branch, r.excluded ?? false]);
+      expect(figures(focusedFileRow(index, chunk, scope, selection))).toEqual(rows);
+      expect(figures(focusedTreeRow(index, stats, scope, selection))).toEqual(rows);
+      const branches = Object.values(chunk.lines).flatMap((l) => l.branches);
+      expect(branches.map((b) => hitInScope(b, scope))).toEqual(states);
+    });
+  }
+
+  it("a file with no branches gives the same cell pinned as unpinned", () => {
+    const index = build(true);
+    const chunk: FileChunk = {
+      ...chunkFor(true),
+      lines: { "1": { hits: { system: 1 }, branches: [], state: null, run: { "1": 1 } } },
+    };
+    const scope = resolveScope(index, "nightly", null, EVERY_TIER, { contextsRecorded: true });
+    if (scope === undefined) throw new Error("unresolved");
+    const pinned = focusedFileRow(index, chunk, scope, EVERY_TIER);
+    const unpinned = chunkTierRows(index, chunk);
+    expect(pinned[0]?.branch).toEqual([0, 0]);
+    expect(unpinned.find((r) => r.key === "all")?.branch).toEqual([0, 0]);
+  });
+});
+
+describe("hitInScope and scopeTierHits on a branch", () => {
+  const index = makeIndex({
+    products: ["app"],
+    runs: [
+      makeRun({ id: 1, label: "h1/app", tier: "system", product: "app" }),
+      makeRun({ id: 2, label: "h2/app", tier: "unit", product: "app" }),
+    ],
+  });
+  const scope = resolveScope(index, null, "app", EVERY_TIER, {
+    contextsRecorded: true,
+  }) as FocusScope;
+
+  it("reads a branch's run map per tier, as a line's", () => {
+    const record = { run: { "1": 2, "2": 5 } };
+    expect([...scopeTierHits(record, scope, scope.memberRuns)]).toEqual([
+      ["system", 2],
+      ["unit", 5],
+    ]);
+    expect(hitInScope(record, scope)).toBe(true);
+    expect(hitInScope({ run: { "9": 1 } }, scope)).toBe(false);
+    expect(hitInScope(undefined, scope)).toBe(false);
+  });
+
+  it("reads a tier named like an Object.prototype member by its own key", () => {
+    const odd = makeIndex({
+      tier_order: ["toString"],
+      products: ["app"],
+      runs: [makeRun({ id: 1, label: "h/app", tier: "toString", product: "app" })],
+      breakdown: { contexts: false, products: true },
+    });
+    const foldScope = resolveScope(odd, null, "app", EVERY_TIER, {
+      contextsRecorded: false,
+    }) as FocusScope;
+    expect(hitInScope({ product: { app: {} } }, foldScope)).toBe(false);
+    expect(hitInScope({ product: { app: { toString: 3 } } }, foldScope)).toBe(true);
   });
 });

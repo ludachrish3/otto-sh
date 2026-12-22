@@ -105,7 +105,7 @@ otto --lab my_lab cov report run1_output/ run2_output/ run3_output/ --dir ./comb
 
 | Option                    | Description                                                          | Default             |
 |---------------------------|----------------------------------------------------------------------|---------------------|
-| `OUTPUT_DIRS`             | `otto test`/`otto cov get` output dirs with `cov/` subdirectories    | none — report is built from the manual store alone |
+| `OUTPUT_DIRS`             | `otto test`/`otto cov get` output dirs with `cov/` subdirectories    | none — report is built from the manual store and any configured unit views |
 | `--dir, -d PATH`          | Where to place the generated coverage report                        | `cov_report/` under {ref}`this invocation's output directory <invocation-output-directory>` |
 | `--overwrite-dir`         | Allow `--dir` to clear an existing non-empty directory               | off                 |
 | `--report-title STR`      | Title shown in the report header                                     | `Coverage Report`   |
@@ -231,8 +231,9 @@ otto --lab my_lab cov report \
 This produces a three-tier report with precedence
 `unit > integration > manual`.  A line hit only by the
 manual tier is colored manual; a line hit by all three is colored unit
-(the highest-precedence hit wins).  The summary table and per-file
-table both grow a column per tier in the same left-to-right order.
+(the highest-precedence hit wins).  The stats card gains a row per tier,
+and the directory tree gains a column per tier. The file page does the same in
+its **Per tier** hit mode; in **Total** mode it shows one total column.
 
 (coverage-colors)=
 ## Colors and Legend
@@ -327,10 +328,15 @@ configure.
 - **Runs & contexts page** (`#/runs`) — one row per `<host>/<product>`
   context, the run's label (see {ref}`coverage-runs`), each with an
   expandable per-host lines breakdown, filterable by
-  tier, by product, and by free-text search over label/host/ticket/board/product. Per-run **branch** contribution
-  isn't part of the stored data (**branch** hits are recorded per line, not
-  per line-and-run — unlike line hits, which are) and renders as "not
-  tracked per-run".
+  tier, by product, and by free-text search over label/host/ticket/board/product. An
+  expanded context shows its **Branch** contribution, taken over total
+  and as a percentage, in the row under its **Line** contribution. A
+  branch counts once, however many captures of the context took it. A
+  report built with `--no-contexts` reads "not recorded" in both rows
+  ({ref}`coverage-report-breakdown`). Under a product pin the list is
+  filtered to that product's contexts, but an expanded context still shows
+  its whole contribution. A stale context shows only its revoked credits,
+  with no Branch row.
 
   ![Runs & contexts page: tier and product filter chips, one row per
   `<host>/<product>` context, and router-a/firmware expanded to its capture
@@ -339,13 +345,23 @@ configure.
 
 - **Report-wide context focus** — pin a run's context from its row on the
   runs page, or from the app bar's **⋮** overflow menu (also home to
-  keyboard shortcuts and the tier/state color key); every stat, percentage,
-  and file-page tint recomputes to that run's coverage alone, with
+  keyboard shortcuts and the tier/state color key); the directory tree,
+  the directory, file and Runs stats cards, and the file page's tint, hit
+  cells and branch pills recompute to that context's coverage alone, with
   everything else reading as uncovered/neutral. The pinned context encodes
   into `?ctx=<run-label>` on the current route — a focused view is
   bookmarkable and shareable — and persists per report in `localStorage`.
-  Branch cells show "—" while a focus is active; focus mode filters line
-  stats only.
+  Branch figures narrow the same way: a branch counts only if that context
+  took it, in any of its captures. On the file page, each branch pill shows
+  whether the pinned context took the branch. A reachable branch's tooltip
+  names the context ("not taken by router-a/firmware"), so it can't be read
+  as "nobody took it", and lists the context's own count in each tier it has
+  captures in. A branch unreachable in every tier stays struck through under
+  any pin.
+
+  In every branch figure, pinned or not, a branch is the compiler's own
+  line, block and number. Runs built by different compilers may number the
+  same branch differently, so their figures may not mean the same branch.
 
   ![main.c with the router-a/firmware context pinned: the focus chip in the
   app bar, the stats card scoped to that context, and every instrumented
@@ -380,11 +396,17 @@ configure.
 
   A tier the product has no runs in reads `—` in the directory tree (the
   stats card says "no data"); a tier where it has runs but no hits reads
-  `0.0%`. The file page draws both of those cases as `·`, so only the
-  directory page tells them apart. The directory page's Branch % column
-  reads `—`, because branches are not tracked per run; the file page's
-  branch pills ignore the product pin and count every run in the selected
-  tiers.
+  `0.0%`. Only the source gutter on the file page draws both cases as `·`;
+  the stats card on both pages tells them apart (`0.0%` against "no data").
+
+  Branch figures follow the product too. The directory page's Branch %
+  column counts only the branches the product's runs took. Its per-tier
+  columns show lines only: per-tier branch figures are in the stats card,
+  on the directory page and the file page alike. On the file page, a branch
+  pill reads not taken when no run of the product took it, even if another
+  product did, and its tooltip says so ("not taken by agent"). That makes
+  the pills the place to see which branches one product's tests missed. An
+  unreachable branch is the exception: it stays struck through.
 
   Pinning a context as well counts only that context's runs of the product.
   When the context has captures in more than one tier, the directory page's
@@ -414,7 +436,9 @@ configure.
   the tree names what was removed. The file page keeps the opposite rule: it
   **dims**, never hides, a non-owned line. Composes with run focus
   (`?ticket=<id>` alongside `?ctx=<label>`) to show this ticket's lines as
-  proven by that run.
+  proven by that context. A ticket owns lines, not branches, so its branch
+  figures stay blank; with a context or a product pinned as well, the file
+  page's branch pills follow that context or product.
 
   ![A pinned ticket at the directory page: utils.c's row is hidden (it
   owns none of the ticket's lines), the stats card is scoped to the

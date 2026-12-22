@@ -3,7 +3,7 @@
 // they come from `IndexPayload.thresholds` (store v4, Global Constraints),
 // so a report with different thresholds colors correctly without a code
 // change.
-import type { DirNode, FileNode, Stats, Thresholds } from "./types";
+import type { DirNode, FileNode, LineStatBucket, StatBucket, Stats, Thresholds } from "./types";
 
 /** `null` when `total` is 0 (nothing to divide by — e.g. an uncoverable
  * node) rather than NaN/Infinity, so callers can render "—" instead of a
@@ -84,4 +84,45 @@ export function findNode(tree: DirNode, segments: string[]): DirNode | FileNode 
     return null;
   }
   return current;
+}
+
+/** All-zero `Stats`: a node nothing was counted in. Test fixtures start from it,
+ * and the directory page uses it for a ticket that touched nothing. `lines` and `branches` merge over complete default buckets,
+ * so a caller names only the fields it sets (the scoped maps included); every
+ * other override replaces its whole sub-object. */
+export function emptyStats(
+  overrides: Omit<Partial<Stats>, "lines" | "branches"> & {
+    lines?: Partial<LineStatBucket>;
+    branches?: Partial<StatBucket>;
+  } = {},
+): Stats {
+  const { lines, branches, ...rest } = overrides;
+  return {
+    lines: {
+      total: 0,
+      hit: 0,
+      per_tier: {},
+      tier_sets: {},
+      ctx_tier_sets: {},
+      product_tier_sets: {},
+      ctx_product_tier_sets: {},
+      asserted_per_tier: {},
+      asserted_only: 0,
+      ...lines,
+    },
+    branches: {
+      total: 0,
+      hit: 0,
+      per_tier: {},
+      tier_sets: {},
+      ctx_tier_sets: {},
+      product_tier_sets: {},
+      ctx_product_tier_sets: {},
+      ...branches,
+    },
+    flags: { stale: 0, aging: 0, excluded: 0 },
+    ctx_lines: {},
+    product_lines: {},
+    ...rest,
+  };
 }

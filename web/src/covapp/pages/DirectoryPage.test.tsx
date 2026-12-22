@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as dataModule from "../data";
 import { _resetForTests, StampMismatchError } from "../data";
-import { emptyStats, makeIndex, Providers, tierSetsFor } from "../testUtils";
+import { emptyStats } from "../stats";
+import { makeIndex, Providers, tierSetsFor } from "../testUtils";
 import type { DirNode, IndexPayload, RunJson, TicketChunk } from "../types";
 import { DirectoryPage } from "./DirectoryPage";
 
@@ -63,12 +64,17 @@ function buildTree(): DirNode {
       per_tier: { system: 10, unit: 12 },
       asserted_per_tier: {},
       asserted_only: 0,
+      ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 6 }),
+      product_tier_sets: tierSetsFor({ app: 8 }),
     },
     branches: {
       tier_sets: { "0": 1, "1": 2, "0+1": 2 },
       total: 8,
       hit: 5,
       per_tier: { system: 3, unit: 4 },
+      // Branches the context took (2) and the product took (3) differ too.
+      ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 2 }),
+      product_tier_sets: tierSetsFor({ app: 3 }),
     },
     flags: { stale: 2, aging: 1, excluded: 3 },
     // Deliberately DIFFERENT numbers (6 for the context, 8 for the product)
@@ -77,9 +83,6 @@ function buildTree(): DirNode {
     // product, so a context ∧ product pin reads the context's own count.
     ctx_lines: { "router-a (system bed)": 6 },
     product_lines: { app: 8 },
-    ctx_product_tier_sets: {},
-    ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 6 }),
-    product_tier_sets: tierSetsFor({ app: 8 }),
   });
   const utilStats = emptyStats({
     lines: {
@@ -89,10 +92,16 @@ function buildTree(): DirNode {
       per_tier: { system: 5, unit: 5 },
       asserted_per_tier: {},
       asserted_only: 0,
+      ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 5 }),
     },
-    branches: { tier_sets: { "0+1": 2 }, total: 2, hit: 2, per_tier: { system: 2, unit: 2 } },
+    branches: {
+      tier_sets: { "0+1": 2 },
+      total: 2,
+      hit: 2,
+      per_tier: { system: 2, unit: 2 },
+      ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 1 }),
+    },
     ctx_lines: { "router-a (system bed)": 5 },
-    ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 5 }),
   });
   const srcStats = emptyStats({
     lines: {
@@ -102,19 +111,21 @@ function buildTree(): DirNode {
       per_tier: { system: 15, unit: 17 },
       asserted_per_tier: {},
       asserted_only: 0,
+      ctx_product_tier_sets: {},
+      ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 11 }),
+      product_tier_sets: tierSetsFor({ app: 15 }),
     },
     branches: {
       tier_sets: { "0": 1, "1": 2, "0+1": 4 },
       total: 10,
       hit: 7,
       per_tier: { system: 5, unit: 6 },
+      ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 3 }),
+      product_tier_sets: tierSetsFor({ app: 3 }),
     },
     flags: { stale: 2, aging: 1, excluded: 3 },
     ctx_lines: { "router-a (system bed)": 11 },
     product_lines: { app: 15 },
-    ctx_product_tier_sets: {},
-    ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 11 }),
-    product_tier_sets: tierSetsFor({ app: 15 }),
   });
   return {
     name: "acme-fw",
@@ -325,14 +336,14 @@ describe("DirectoryPage", () => {
     // Column order (buildColumns): [name, lines, line%, branch%, tier:system,
     // tier:unit, flags] — `row.children[0]` is the name wrapper, so data
     // cells start at index 1 in that same order.
-    it("Lines/Line % recompute from ctx_lines, the focused tier mirrors it, other tiers read 0.0%, Branch % is '—'", () => {
+    it("Lines/Line % recompute from lines.ctx_tier_sets, the focused tier mirrors it, other tiers read 0.0%, Branch % is the context's branches over all 8", () => {
       renderFocused("router-a (system bed)");
 
       const mainRow = screen.getByTestId("tree-row-file:src/main.c");
       const cells = mainRow.children;
       expect(cells[1].textContent).toBe("6/20");
       expect(cells[2].textContent).toContain("30.0%");
-      expect(cells[3].textContent).toBe("—");
+      expect(cells[3].textContent).toContain("25.0%"); // 2 of main.c's 8 branches
       expect(cells[4].textContent).toContain("30.0%"); // tier:system (the focused context's tier)
       expect(cells[5].textContent).toContain("0.0%"); // tier:unit (not the focused context's tier)
     });
@@ -345,7 +356,7 @@ describe("DirectoryPage", () => {
       expect(cells[2].textContent).toContain("100.0%");
     });
 
-    it("the stats card shows the single focused Context row (scope, header, fractions, muted branch/decision)", () => {
+    it("the stats card shows the single focused Context row (scope, header, fractions, branch, muted decision)", () => {
       renderFocused("router-a (system bed)", ["src"]);
 
       const card = screen.getByTestId("stats-card");
@@ -357,7 +368,8 @@ describe("DirectoryPage", () => {
       expect(row.textContent).toContain("router-a (system bed)");
       expect(row.textContent).toContain("11/25");
       expect(row.textContent).toContain("44.0%");
-      expect(row.textContent?.match(/no data/gu)?.length).toBe(2); // branch + decision
+      expect(row.textContent).toContain("30.0%"); // 3 of src's 10 branches
+      expect(row.textContent?.match(/no data/gu)?.length).toBe(1); // decision
     });
 
     it("shows the app-bar focus chip while focused", () => {
@@ -413,7 +425,7 @@ describe("DirectoryPage", () => {
       const cells = screen.getByTestId("tree-row-file:src/main.c").children;
       expect(cells[1].textContent).toBe("8/20"); // product_lines.app, NOT ctx_lines (6)
       expect(cells[2].textContent).toContain("40.0%");
-      expect(cells[3].textContent).toBe("—"); // branch: not tracked per run
+      expect(cells[3].textContent).toContain("37.5%"); // branch: the product's 3 of 8
       // `app`'s only run is in system: its own figure there (product_tier_sets
       // reads 8 of 20 hits in tier 0), "—" in unit where it has no run —
       // never a fabricated "0.0%".
@@ -429,6 +441,7 @@ describe("DirectoryPage", () => {
       const cells = screen.getByTestId("tree-row-file:src/main.c").children;
       expect(cells[4].textContent).toContain("30.0%"); // tier:system — 6/20
       expect(cells[5].textContent).toContain("0.0%"); // tier:unit
+      expect(cells[3].textContent).toContain("25.0%"); // the context's 2 of 8 branches
     });
 
     it("a context ∧ product pin reads the context's own count and names both halves", () => {
@@ -472,6 +485,7 @@ describe("DirectoryPage", () => {
           per_tier: { system: 10, unit: 12 },
           asserted_per_tier: {},
           asserted_only: 0,
+          ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 10 }),
         },
         // Deliberately LARGER than the ticket's scoped total (3, per
         // `makeTicketChunk` below) — the fix-round-1 review's exact probe:
@@ -479,7 +493,6 @@ describe("DirectoryPage", () => {
         // the ticket-scoped total (3), producing a visibly-impossible
         // "333.3%" instead of an honest decline.
         ctx_lines: { "router-a (system bed)": 10 },
-        ctx_tier_sets: tierSetsFor({ "router-a (system bed)": 10 }),
       });
       const utilStats = emptyStats({
         lines: {

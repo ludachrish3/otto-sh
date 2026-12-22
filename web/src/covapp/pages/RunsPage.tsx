@@ -289,6 +289,41 @@ function CaptureMeta({ run, index }: { run: RunJson; index: IndexPayload }) {
   );
 }
 
+/** One row of a context's contribution table: hit over total, then the percentage
+ * coloured by its own value. */
+function ContribRow({
+  type,
+  hit,
+  total,
+  figure,
+  thresholds,
+  testId,
+}: {
+  type: string;
+  hit: number;
+  total: number;
+  figure: number | null;
+  thresholds: IndexPayload["thresholds"];
+  testId?: string;
+}) {
+  return (
+    <tr data-testid={testId}>
+      <td className="px-3 py-1.5 text-left font-medium text-secondary">{type}</td>
+      <td className="px-3 py-1.5 text-right tabular-nums text-tertiary">
+        {hit}/{total}
+      </td>
+      <td
+        className={cx(
+          "px-3 py-1.5 text-right font-semibold tabular-nums",
+          PCT_TEXT[pctClass(figure, thresholds)],
+        )}
+      >
+        {fmtPct(figure)}
+      </td>
+    </tr>
+  );
+}
+
 /** One context's expanded detail. With run contexts off (`recorded`
  * false) the per-run figures (per-host lines, the line contribution, top
  * files) read "not recorded" and no focus button is offered: the report can
@@ -310,6 +345,8 @@ function ContextDetail({
   const topFiles = ctx.files.slice(0, 5);
   const maxFile = Math.max(1, ...topFiles.map(([, n]) => n));
   const linePct = pct(ctx.lines, index.total_lines);
+  const totalBranches = index.tree.stats.branches.total;
+  const branchPct = pct(ctx.branches, totalBranches);
 
   return (
     <div
@@ -386,12 +423,14 @@ function ContextDetail({
           </thead>
           <tbody>
             {!recorded ? (
-              <tr>
-                <td className="px-3 py-1.5 text-left font-medium text-secondary">Line</td>
-                <td colSpan={2} className="px-3 py-1.5 text-right">
-                  <NotRecorded />
-                </td>
-              </tr>
+              ["Line", "Branch"].map((type) => (
+                <tr key={type}>
+                  <td className="px-3 py-1.5 text-left font-medium text-secondary">{type}</td>
+                  <td colSpan={2} className="px-3 py-1.5 text-right">
+                    <NotRecorded />
+                  </td>
+                </tr>
+              ))
             ) : ctx.status === "stale" ? (
               <tr>
                 <td className="px-3 py-1.5 text-left font-medium text-secondary">Line</td>
@@ -404,30 +443,21 @@ function ContextDetail({
               </tr>
             ) : (
               <>
-                <tr>
-                  <td className="px-3 py-1.5 text-left font-medium text-secondary">Line</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-tertiary">
-                    {ctx.lines}/{index.total_lines}
-                  </td>
-                  <td
-                    className={cx(
-                      "px-3 py-1.5 text-right font-semibold tabular-nums",
-                      PCT_TEXT[pctClass(linePct, index.thresholds)],
-                    )}
-                  >
-                    {fmtPct(linePct)}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="px-3 py-1.5 text-left font-medium text-secondary">Branch</td>
-                  <td
-                    colSpan={2}
-                    data-testid="contrib-branch-na"
-                    className="px-3 py-1.5 text-right text-quaternary"
-                  >
-                    not tracked per-run
-                  </td>
-                </tr>
+                <ContribRow
+                  type="Line"
+                  hit={ctx.lines}
+                  total={index.total_lines}
+                  figure={linePct}
+                  thresholds={index.thresholds}
+                />
+                <ContribRow
+                  type="Branch"
+                  hit={ctx.branches}
+                  total={totalBranches}
+                  figure={branchPct}
+                  thresholds={index.thresholds}
+                  testId="contrib-branch"
+                />
                 <tr>
                   <td className="px-3 py-1.5 text-left font-medium text-secondary">Decision</td>
                   <td colSpan={2} className="px-3 py-1.5 text-right text-quaternary">

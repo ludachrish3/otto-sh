@@ -7,11 +7,12 @@ The `[coverage.report]` cutoffs that color a report's percentages green,
 yellow or red, and the floor that fails `otto cov report` when coverage is too
 low. To remove lines from the measured data instead, see {doc}`exclusions`.
 
-`otto cov report` colors every coverage percentage cell it renders —
-the project summary, each tier's column, the sortable file table, and
-every per-file page — against gcovr-style cutoffs: a cell at or above
-`high` renders **green**, at or above `medium` renders **yellow**, and
-below `medium` renders **red**. Configure the cutoffs under
+`otto cov report` colors the coverage percentages of the stats card (every
+row, on every page), the directory tree's Line and Branch columns, the Runs
+page's per-context contribution and the tickets page's line percentage against
+gcovr-style cutoffs. The directory tree's per-tier columns are plain. A cell
+at or above `high` renders **green**, at or above `medium` renders
+**yellow**, and below `medium` renders **red**. Configure the cutoffs under
 `[coverage.report]`:
 
 ```toml
@@ -70,10 +71,11 @@ an `otto cov report` step over the run's output directory after the tests.
 (coverage-report-breakdown)=
 ## Very large projects: leave a breakdown out
 
-By default a report breaks every line's hits down by tier, by run (a
-*context*: one host and product's capture) and by product. The per-run breakdown grows
-with captures times hit lines, so on a very large project it can make the
-report slow to build or to open. Two switches leave a breakdown out:
+By default a report breaks line and branch hits down by tier, by run and by
+product. Runs with the same label form one *context*. The per-run breakdown
+grows with the number of captures and the lines and branches each one hit, so
+on a very large project it can make the report slow to build or to open. Two
+switches leave a breakdown out:
 
 ```toml
 [coverage.report]
@@ -90,7 +92,7 @@ wins over the setting; an omitted flag uses the setting. A report built with
 
 | Switch off | What the report drops | What stays |
 |------------|-----------------------|------------|
-| `contexts` | Each line's run detail and the file page's run drilldown; the host and context filter; the Runs page's per-run **Lines contributed**, which reads `not recorded`. The combined host-and-product breakdown goes too. | Every run still listed on the Runs page; each line's stale-run chips (which capture to re-verify); the product filter. |
+| `contexts` | Each line's and each branch's live-run detail, so the live runs leave the file page's run drilldown; the host and context filter; each context's **Line** and **Branch** contribution figures on the Runs page, where both rows read `not recorded`. The combined host-and-product breakdown goes too. | Every run still listed on the Runs page; each line's stale-run chips (which capture to re-verify); the product filter. |
 | `products` | The product filter. The combined host-and-product breakdown goes too. | The run breakdown and the host and context filter. |
 
 Both off leaves totals, tiers and the Runs page's run list. Neither switch changes anything else:
@@ -107,9 +109,10 @@ either way, and the switches act only when the report is built
 Turn `contexts` off when the report is too big to build or open and you do not
 need to filter by host or run. Turn `products` off when you do not need to
 filter by product. Leave both on otherwise: they are the default for a reason.
-With `contexts` on, the product breakdown adds no per-line data: the product
-filter reads each line's run detail. Only with `contexts` off does each line
-carry its own small per-product count, so the product filter keeps working.
+With `contexts` on, the product breakdown adds no data per line or branch: the
+product filter reads their run detail. Only with `contexts` off does each line
+and each branch carry its own small per-product count, so the product filter
+keeps working.
 
 A report built with `--no-contexts` says so in its data. With one tracefile
 tier, for instance:

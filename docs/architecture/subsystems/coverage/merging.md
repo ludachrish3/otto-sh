@@ -244,10 +244,14 @@ The run table is derived fresh at every report: `CoverageStore.add_run`
 appends a `RunRecord` and returns its index, and that index is the run id
 written into per-line data. Two properties fall out of the code:
 
-- **Only executed lines credit a run.** `TracefileLoader.load` and
-  `validity._insert_lines` both write `run_hits[run_id] += count` under a
-  `count > 0` guard, while the tier's own `LineHits` takes the zero too. A
-  run that instrumented a line but never hit it is not listed for that line.
+- **Only executed lines and branches credit a run.** Both loaders use
+  `store.model.insert_file_hits`. A line records its tier count, including
+  zero. A branch records whether it is reachable and its positive taken
+  counts. With contexts on, only a positive count credits the run
+  (`run_hits[run_id] += count`, written into per-line and per-branch data);
+  with contexts off and products on, the same positive count goes into the
+  record's product map instead. So a run that instrumented a line or branch
+  but never hit it is not listed for it.
 - **Per-host is derived, never stored.** `validity.register_capture_run`
   passes `host=capture.board`, and one capture is exactly one board and
   exactly one run, so grouping a line's `run_hits` by `RunRecord.host`

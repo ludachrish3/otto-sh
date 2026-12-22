@@ -348,3 +348,15 @@ id = "probe-exits-3"
 ask = "Our script that checks every lab host now fails because the host probe command exits with code 3. What does that mean, and how do I fix the lab file?"
 answers = ["cli/host/capabilities/userland", "cli/host/capabilities/protocols", "configuration/lab/probing-hosts"]
 source = "#2276: probe verifies the declared lab data and exits 3 where it cannot work"
+
+[[task]]
+id = "product-missed-branches"
+ask = "We ship two products from one source tree. Which if/else outcomes did the tests for just one of them never take?"
+answers = ["cli/cov/report"]
+source = "#2297: a product pin narrows branch figures and branch pills as it does line figures"
+
+[[task]]
+id = "which-runs-took-a-branch"
+ask = "In the coverage data otto keeps between builds, what does it write down about which test runs took a given if/else outcome?"
+answers = ["cli/cov/store"]
+source = "#2297: each branch records the runs and products that took it"

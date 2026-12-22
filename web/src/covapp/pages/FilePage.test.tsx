@@ -16,9 +16,10 @@ import * as dataModule from "../data";
 import { _resetForTests, StampMismatchError } from "../data";
 import { MATCH_HIGHLIGHT_NAME } from "../matchHighlight";
 import { useSourceColumns } from "../sourceColumns";
-import { emptyStats, makeIndex, makeRun, Providers } from "../testUtils";
+import { EXCLUDED_BRANCH_TITLE, EXCLUDED_TIER_TITLE, emptyStats } from "../stats";
+import { makeIndex, makeRun, Providers } from "../testUtils";
 import { EVERY_TIER, type TierSelection } from "../tiers";
-import type { FileChunk, FileNode, IndexPayload, RunJson } from "../types";
+import type { BranchJson, FileChunk, FileNode, IndexPayload, RunJson } from "../types";
 import {
   FilePage,
   parseLinesRange,
@@ -1068,11 +1069,17 @@ describe("FilePage", () => {
       expect((row6.textContent?.match(/·/gu) ?? []).length).toBe(2); // system AND unit columns
     });
 
-    it("branch pills render unchanged under focus", async () => {
+    it("branch pills follow the context: no member run took B0, so it reads not taken", async () => {
       renderFocused("nightly-full");
       const row2 = await screen.findByTestId("code-row-2");
       const pills = within(row2).getAllByTestId("branch-pill");
       expect(pills).toHaveLength(2);
+      expect(pills[0]?.className).toContain("text-error-primary");
+      expect(pills[0]?.getAttribute("title")).toBe(
+        "block 0 · B0 — not taken by nightly-full — System (e2e)×0",
+      );
+      expect(pills[1]?.className).toContain("line-through");
+      expect(pills[1]?.getAttribute("title")).toBe("block 0 · B1 — unreachable — System (e2e)×0");
     });
 
     it("the stats card shows the single focused Context row over the chunk's coverable lines", async () => {
@@ -1081,7 +1088,8 @@ describe("FilePage", () => {
       expect(row.textContent).toContain("nightly-full");
       expect(row.textContent).toContain("1/5"); // only line 1 is a member-run hit, of 5 chunk.lines keys
       expect(row.textContent).toContain("20.0%");
-      expect(row.textContent?.match(/no data/gu)?.length).toBe(2); // branch + decision
+      expect(row.textContent).toContain("0/2"); // no member run took either of the 2 branches
+      expect(row.textContent?.match(/no data/gu)?.length).toBe(1); // decision
 
       const card = screen.getByTestId("stats-card");
       expect(card.textContent).toContain("focused: nightly-full");
@@ -2008,5 +2016,381 @@ describe("source columns", () => {
     expect(headerIds()).toEqual([]);
     fireEvent.click(screen.getByTestId("code-expander-5"));
     expect(screen.getByTestId("ctx-panel-5")).toBeTruthy();
+  });
+});
+
+// Branch pills and the card's branch figure follow a pinned context or product
+// as the line cells do. One file, five branches on its line 1:
+//   B0 (block 0): taken by run 1 (nightly, system, agent) and run 2 (nightly, unit, agent)
+//   B1 (block 0): taken by nobody
+//   B2 (block 1): unreachable in every tier
+//   B3 (block 2): reachable only in unit, taken by run 3 (other, unit, no product)
+//   B4 (block 3): taken by run 2 alone
+describe("branch pills and figures under a pin", () => {
+  const TIERS = ["system", "unit", "manual"];
+  const branchRuns = [
+    makeRun({ id: 1, label: "nightly", tier: "system", product: "agent", host: "h1" }),
+    makeRun({ id: 2, label: "nightly", tier: "unit", product: "agent", host: "h2" }),
+    makeRun({ id: 3, label: "other", tier: "unit", product: "", host: "h3" }),
+  ];
+  const branchIndex = (contexts: boolean, overrides: Partial<IndexPayload> = {}) =>
+    makeFileIndex({
+      tier_order: TIERS,
+      tier_labels: { system: "System", unit: "Unit", manual: "Manual" },
+      tier_colors: { system: "#2f9e6e", unit: "#eab308", manual: "#999999" },
+      products: ["agent"],
+      runs: branchRuns,
+      breakdown: { contexts, products: true },
+      ...overrides,
+    });
+  /** Credit as the report emits it: a run map with contexts on, the product fold without. */
+  const credit = (
+    contexts: boolean,
+    run: Record<string, number>,
+    fold: Record<string, Record<string, number>>,
+  ): Pick<BranchJson, "run" | "product"> => (contexts ? { run } : { product: fold });
+  const branchChunk = (contexts: boolean): FileChunk => {
+    const none = {};
+    const b = (
+      block: number,
+      branch: number,
+      hits: Record<string, number>,
+      reachable: Record<string, boolean>,
+      extra: Partial<BranchJson> = {},
+    ): BranchJson => ({ block, branch, hits, reachable, ...extra });
+    const both = { system: true, unit: true };
+    return {
+      stamp: "stamp-1",
+      chunk: "src_net_tcp.c",
+      path: "src/net/tcp.c",
+      source: SOURCE,
+      lines: {
+        "1": {
+          hits: { system: 3 },
+          state: null,
+          branches: [
+            b(0, 0, { system: 2, unit: 1 }, both, {
+              ...credit(contexts, { "1": 2, "2": 1 }, { agent: { system: 2, unit: 1 } }),
+            }),
+            b(0, 1, none, both),
+            b(1, 0, none, { system: false, unit: false }),
+            b(2, 0, { unit: 4 }, { system: false, unit: true }, credit(contexts, { "3": 4 }, {})),
+            b(3, 0, { unit: 3 }, both, credit(contexts, { "2": 3 }, { agent: { unit: 3 } })),
+          ],
+        },
+      },
+      excluded: [],
+    };
+  };
+
+  async function renderAt(query: string, contexts = true) {
+    const index = branchIndex(contexts);
+    window.__OTTO_COV__ = index;
+    window.location.hash = `#/coverage/src/net/tcp.c${query ? `?${query}` : ""}`;
+    mockChunkLoad({ resolve: branchChunk(contexts) });
+    renderPage({ index, segments: ["src", "net", "tcp.c"], node: NODE });
+    const row = await screen.findByTestId("code-row-1");
+    return within(row).getAllByTestId("branch-pill");
+  }
+  const titles = (pills: HTMLElement[]) => pills.map((p) => p.getAttribute("title"));
+  const stateOf = (pill: HTMLElement) =>
+    pill.className.includes("line-through")
+      ? "unreachable"
+      : pill.className.includes("text-success-primary")
+        ? "taken"
+        : "not taken";
+
+  /** The Branch cell (the third) of a stats card row. */
+  const branchCell = (key: string) =>
+    screen.getByTestId(`stats-row-${key}`).children[2]?.textContent ?? "";
+
+  it("unpinned: today's titles, every tier's own count", async () => {
+    const pills = await renderAt("");
+    expect(titles(pills)).toEqual([
+      "block 0 · B0 — taken — System×2, Unit×1, Manual×0",
+      "block 0 · B1 — not-taken — System×0, Unit×0, Manual×0",
+      "block 1 · B2 — unreachable — System×0, Unit×0, Manual×0",
+      "block 2 · B3 — taken — System×0, Unit×4, Manual×0",
+      "block 3 · B4 — taken — System×0, Unit×3, Manual×0",
+    ]);
+  });
+
+  for (const contexts of [true, false]) {
+    it(`a product pin, contexts ${contexts ? "on" : "off"}: states and titles follow the product`, async () => {
+      const pills = await renderAt("product=agent", contexts);
+      expect(titles(pills)).toEqual([
+        "block 0 · B0 — taken by agent — System×2, Unit×1",
+        "block 0 · B1 — not taken by agent — System×0, Unit×0",
+        "block 1 · B2 — unreachable — System×0, Unit×0",
+        // Reachable only in unit, and unit's hit was a productless run's.
+        "block 2 · B3 — not taken by agent — System×0, Unit×0",
+        "block 3 · B4 — taken by agent — System×0, Unit×3",
+      ]);
+      expect(pills.map(stateOf)).toEqual([
+        "taken",
+        "not taken",
+        "unreachable",
+        "not taken",
+        "taken",
+      ]);
+    });
+  }
+
+  it("a tier pin that leaves Unit out marks it in the title and ignores it for the state", async () => {
+    const pills = await renderAt("product=agent&tiers=system");
+    expect(pills[0]?.getAttribute("title")).toBe(
+      `block 0 · B0 — taken by agent — System×2, Unit×1 (${EXCLUDED_BRANCH_TITLE})`,
+    );
+    // B4's only hit is in Unit: the pin leaves it out, so it is not taken.
+    expect(pills[4]?.getAttribute("title")).toBe(
+      `block 3 · B4 — not taken by agent — System×0, Unit×3 (${EXCLUDED_BRANCH_TITLE})`,
+    );
+    expect(stateOf(pills[4] as HTMLElement)).toBe("not taken");
+  });
+
+  it("a pin that leaves the product no runs reads every reachable pill not taken", async () => {
+    const pills = await renderAt("product=agent&tiers=manual");
+    expect(pills.map(stateOf)).toEqual([
+      "not taken",
+      "not taken",
+      "unreachable",
+      "not taken",
+      "not taken",
+    ]);
+    expect(pills[0]?.getAttribute("title")).toBe(
+      `block 0 · B0 — not taken by agent — System×2 (${EXCLUDED_BRANCH_TITLE}), Unit×1 (${EXCLUDED_BRANCH_TITLE})`,
+    );
+  });
+
+  it("a single-tier context lists only its own tier", async () => {
+    const pills = await renderAt("ctx=other");
+    expect(titles(pills)).toEqual([
+      "block 0 · B0 — not taken by other — Unit×0",
+      "block 0 · B1 — not taken by other — Unit×0",
+      "block 1 · B2 — unreachable — Unit×0",
+      "block 2 · B3 — taken by other — Unit×4",
+      "block 3 · B4 — not taken by other — Unit×0",
+    ]);
+  });
+
+  it("a context with a product names both halves", async () => {
+    const pills = await renderAt("ctx=nightly&product=agent");
+    expect(pills[0]?.getAttribute("title")).toBe(
+      "block 0 · B0 — taken by nightly · agent — System×2, Unit×1",
+    );
+  });
+
+  it("a ticket pinned with a product: the pills follow the product, the card's branch cell stays blank", async () => {
+    const index = branchIndex(true, {
+      tickets: [
+        {
+          id: "PROJ-1",
+          url: null,
+          owned: 0,
+          covered: 0,
+          uncovered: 0,
+          per_tier: {},
+          asserted: {},
+          tier_sets: {},
+          chunk: "PROJ-1",
+        },
+      ],
+    });
+    window.__OTTO_COV__ = index;
+    window.location.hash = "#/coverage/src/net/tcp.c?ticket=PROJ-1&product=agent";
+    const chunk = branchChunk(true);
+    const line = chunk.lines["1"];
+    if (line) line.ticket = ["PROJ-1"];
+    mockChunkLoad({ resolve: chunk });
+    renderPage({ index, segments: ["src", "net", "tcp.c"], node: NODE });
+    const row = await screen.findByTestId("code-row-1");
+    const pills = within(row).getAllByTestId("branch-pill");
+    expect(pills[0]?.getAttribute("title")).toBe(
+      "block 0 · B0 — taken by agent — System×2, Unit×1",
+    );
+    expect(pills.map(stateOf)).toEqual(["taken", "not taken", "unreachable", "not taken", "taken"]);
+    const card = screen.getByTestId("stats-row-ticket");
+    expect(card.textContent?.match(/no data/gu)?.length).toBe(2); // branch + decision
+  });
+
+  it("a tier named like an Object.prototype member shows a number, never a function", async () => {
+    const index = makeFileIndex({
+      tier_order: ["toString"],
+      tier_labels: {},
+      tier_colors: { toString: "#2f9e6e" },
+      products: ["agent"],
+      runs: [makeRun({ id: 1, label: "nightly", tier: "toString", product: "agent" })],
+      breakdown: { contexts: false, products: true },
+    });
+    const chunk: FileChunk = {
+      ...branchChunk(false),
+      lines: {
+        "1": {
+          hits: { toString: 3 },
+          state: null,
+          branches: [
+            {
+              block: 0,
+              branch: 0,
+              hits: { toString: 5 },
+              reachable: { toString: true },
+              product: { agent: { toString: 3 } },
+            },
+            { block: 0, branch: 1, hits: {}, reachable: { toString: true } },
+          ],
+        },
+      },
+    };
+    window.__OTTO_COV__ = index;
+    mockChunkLoad({ resolve: chunk });
+    window.location.hash = "#/coverage/src/net/tcp.c";
+    const first = renderPage({ index, segments: ["src", "net", "tcp.c"], node: NODE });
+    const unpinned = within(await screen.findByTestId("code-row-1")).getAllByTestId("branch-pill");
+    expect(titles(unpinned)).toEqual([
+      "block 0 · B0 — taken — toString×5",
+      "block 0 · B1 — not-taken — toString×0",
+    ]);
+    first.unmount();
+    window.location.hash = "#/coverage/src/net/tcp.c?product=agent";
+    renderPage({ index, segments: ["src", "net", "tcp.c"], node: NODE });
+    const pinned = within(await screen.findByTestId("code-row-1")).getAllByTestId("branch-pill");
+    expect(titles(pinned)).toEqual([
+      "block 0 · B0 — taken by agent — toString×3",
+      "block 0 · B1 — not taken by agent — toString×0",
+    ]);
+  });
+
+  // The pills and the card count one thing: taken pills are the card's
+  // numerator, every pill (unreachable ones included) its denominator.
+  const AGREE: [string, string, boolean, string, string, string[]][] = [
+    [
+      "a bare product",
+      "product=agent",
+      true,
+      "ctx",
+      "2/5",
+      ["taken", "not taken", "unreachable", "not taken", "taken"],
+    ],
+    [
+      "a bare product, contexts off",
+      "product=agent",
+      false,
+      "ctx",
+      "2/5",
+      ["taken", "not taken", "unreachable", "not taken", "taken"],
+    ],
+    [
+      "a single-tier context",
+      "ctx=other",
+      true,
+      "ctx",
+      "1/5",
+      ["not taken", "not taken", "unreachable", "taken", "not taken"],
+    ],
+    [
+      "a multi-tier context",
+      "ctx=nightly",
+      true,
+      "ctx",
+      "2/5",
+      ["taken", "not taken", "unreachable", "not taken", "taken"],
+    ],
+    [
+      "a context with a product",
+      "ctx=nightly&product=agent",
+      true,
+      "ctx",
+      "2/5",
+      ["taken", "not taken", "unreachable", "not taken", "taken"],
+    ],
+    // Contexts are off, so the context pin resolves to no scope: unpinned figures.
+    [
+      "a context pin that resolves to no scope",
+      "ctx=nightly",
+      false,
+      "all",
+      "3/5",
+      ["taken", "not taken", "unreachable", "taken", "taken"],
+    ],
+  ];
+  it.each(AGREE)("%s: the card's branch figure is the pills' count", async (...row) => {
+    const [, query, contexts, key, fraction, states] = row;
+    const pills = await renderAt(query, contexts);
+    expect(pills.map(stateOf)).toEqual(states);
+    const taken = states.filter((st) => st === "taken").length;
+    expect(`${taken}/${pills.length}`).toBe(fraction);
+    expect(branchCell(key)).toContain(fraction);
+  });
+
+  // The same shared evidence under three tier pins: one that keeps every tier
+  // the scope has runs in, one that leaves a tier out, and one that leaves the
+  // scope no run. The summary and the pills follow the selected runs.
+  const TIER_PINS: [string, string, string, string[]][] = [
+    [
+      "keeps both of its tiers",
+      "tiers=system&tiers=unit",
+      "2/5",
+      ["taken", "not taken", "unreachable", "not taken", "taken"],
+    ],
+    [
+      "leaves one of its tiers out",
+      "tiers=system",
+      "1/5",
+      ["taken", "not taken", "unreachable", "not taken", "not taken"],
+    ],
+    [
+      "leaves it no run",
+      "tiers=manual",
+      "0/5",
+      ["not taken", "not taken", "unreachable", "not taken", "not taken"],
+    ],
+  ];
+
+  // A bare product: each tier's cell keeps its real count under every pin, and
+  // an unselected tier's row is marked excluded.
+  const PRODUCT_TIER_CELLS = { system: "1/5", unit: "2/5", manual: "no data" };
+  for (const contexts of [true, false]) {
+    it.each(TIER_PINS)(
+      `a bare product, contexts ${contexts ? "on" : "off"}, a tier pin that %s`,
+      async (_name, pin, summary, states) => {
+        const pills = await renderAt(`product=agent&${pin}`, contexts);
+        expect(pills.map(stateOf)).toEqual(states);
+        expect(branchCell("ctx")).toContain(summary);
+        const kept = new Set(new URLSearchParams(pin).getAll("tiers"));
+        for (const [tier, cell] of Object.entries(PRODUCT_TIER_CELLS)) {
+          expect(branchCell(tier)).toContain(cell);
+          const title = screen.getByTestId(`stats-row-${tier}`).getAttribute("title");
+          expect(title).toBe(kept.has(tier) ? null : EXCLUDED_TIER_TITLE);
+        }
+      },
+    );
+  }
+
+  // A context with runs in two tiers (nightly: system and unit). Its card is
+  // the one summary row, and a tier the pin leaves out keeps its count in the
+  // pill's title, marked excluded.
+  const EXC = `(${EXCLUDED_BRANCH_TITLE})`;
+  const CONTEXT_FIRST_TITLE: Record<string, string> = {
+    "tiers=system&tiers=unit": "block 0 · B0 — taken by nightly — System×2, Unit×1",
+    "tiers=system": `block 0 · B0 — taken by nightly — System×2, Unit×1 ${EXC}`,
+    "tiers=manual": `block 0 · B0 — not taken by nightly — System×2 ${EXC}, Unit×1 ${EXC}`,
+  };
+  it.each(TIER_PINS)(
+    "a multi-tier context under a tier pin that %s",
+    async (_name, pin, summary, states) => {
+      const pills = await renderAt(`ctx=nightly&${pin}`);
+      expect(pills.map(stateOf)).toEqual(states);
+      expect(branchCell("ctx")).toContain(summary);
+      expect(screen.queryByTestId("stats-row-system")).toBeNull();
+      expect(pills[0]?.getAttribute("title")).toBe(CONTEXT_FIRST_TITLE[pin]);
+    },
+  );
+
+  it("a bare product's card fills each tier's branch cell where it has runs", async () => {
+    await renderAt("product=agent");
+    // System: B0 only. Unit: B0 and B4. Manual: no agent run, so no data.
+    expect(branchCell("system")).toContain("1/5");
+    expect(branchCell("unit")).toContain("2/5");
+    expect(branchCell("manual")).toContain("no data");
   });
 });

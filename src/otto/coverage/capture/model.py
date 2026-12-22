@@ -119,10 +119,7 @@ def parse_info(
 
     files: dict[str, tuple[dict[int, int], dict[int, list[tuple[int, int, int | None]]]]] = {}
     for path, record in read_info(info_path).items():
-        branches: dict[int, list[tuple[int, int, int | None]]] = {}
-        for (lineno, block, branch), taken in record.branches.items():
-            branches.setdefault(lineno, []).append((block, branch, taken))
-        files[path] = (dict(record.lines), branches)
+        files[path] = (dict(record.lines), record.branch_triples())
     return files
 
 

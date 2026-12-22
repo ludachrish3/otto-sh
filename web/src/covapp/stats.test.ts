@@ -4,29 +4,8 @@
 // tree walk.
 import { describe, expect, it } from "vitest";
 
-import { findNode, fmtPct, nodeStats, pct, pctClass } from "./stats";
-import type { DirNode, FileNode, Stats } from "./types";
-
-function emptyStats(overrides: Partial<Stats> = {}): Stats {
-  return {
-    lines: {
-      tier_sets: {},
-      total: 0,
-      hit: 0,
-      per_tier: {},
-      asserted_per_tier: {},
-      asserted_only: 0,
-    },
-    branches: { tier_sets: {}, total: 0, hit: 0, per_tier: {} },
-    flags: { stale: 0, aging: 0, excluded: 0 },
-    ctx_lines: {},
-    product_lines: {},
-    ctx_product_tier_sets: {},
-    ctx_tier_sets: {},
-    product_tier_sets: {},
-    ...overrides,
-  };
-}
+import { emptyStats, findNode, fmtPct, nodeStats, pct, pctClass } from "./stats";
+import type { DirNode, FileNode } from "./types";
 
 describe("pct", () => {
   it("returns null when total is 0 (avoids division by zero)", () => {

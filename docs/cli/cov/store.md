@@ -12,18 +12,17 @@ tooling or a foreign report viewer; the in-process renderer consumes the same st
 directly, in memory, before it is ever serialized. `CoverageStore.save`
 (`otto.coverage.store.model`) stamps every file with a top-level `"format"`
 key: the one version otto writes (`STORE_WRITE_VERSIONS` in
-`otto.coverage.formats`, today `10`). `CoverageStore.load` accepts only the
-versions otto declares it reads (`STORE_READ_VERSIONS`, today `9` and `10`): a
+`otto.coverage.formats`, today `11`). `CoverageStore.load` accepts only the
+versions otto declares it reads (`STORE_READ_VERSIONS`, today `11` only): a
 file whose `"format"` is missing, the wrong type, or any other version fails
 loud with a `ValueError` naming the versions and telling the caller to
-regenerate — a v8 store reads `coverage store format v9 or v10 required; found
-v8 — regenerate with otto cov get/report` — rather than attempting to read
+regenerate — a v10 store reads `coverage store format v11 required; found
+v10 — regenerate with otto cov get/report` — rather than attempting to read
 renamed or reshaped keys under old assumptions. `store.json` is a
 cheap-to-regenerate report artifact, not a long-lived source of truth, so a
-reshape drops the old version rather than translating it. A version that only
-adds what otto can rebuild from the old one keeps reading it: a v9 store has no
-`breakdown`, and loads as both switches on, each line's products folded from
-its `run` map as for a v10 store built with `contexts` on. The committed manual captures it
+reshape drops the old version rather than translating it: version 11 gives
+every branch the `run` and `product` maps a line has, which a v9 or v10 store
+cannot supply. The committed manual captures it
 is built from are not affected: their format is `capture.json`'s, and the
 store's labels are derived from them at report time.
 
@@ -47,9 +46,10 @@ deliberately does **not** share this version counter; see
   (see {doc}`index`); the render cutoffs.
 - **`breakdown`** — `{"contexts", "products"}`, the `[coverage.report]`
   switches (or the `otto cov report` flags that override them) the report was
-  built with. They say which per-line breakdowns below are recorded at all:
-  with `contexts` off no line carries a `run` map, and only with `contexts`
-  off and `products` on does a line carry a `product` map. An absent map then
+  built with. They say which per-line and per-branch breakdowns below are
+  recorded at all: with `contexts` off no line or branch carries a `run` map,
+  and only with `contexts` off and `products` on does one carry a `product`
+  map. An absent map then
   means "not recorded" or, for `product` with `contexts` on, "read off the
   `run` map", never "no hits".
 - **`stat_types`** — the type-extensible stats vocabulary `("line",
@@ -134,9 +134,9 @@ never counted.
   names a product, summed per product under the run's tier. Written only with
   the `products` switch on and the `contexts` switch off, where no `run` map
   is left to sum. With both on, the `run` map already holds these counts, so
-  the line carries no copy and `CoverageStore.load` folds each line's `run`
-  map into its products. A `--tier` tracefile's run names no product and adds
-  nothing here.
+  the line carries no copy and `CoverageStore.product_hits` folds each
+  line's `run` map into its products when it is read. A `--tier` tracefile's
+  run names no product and adds nothing here.
 - **`ticket`** — the ticket id(s) named by the commit that last touched the
   line. A **list**, because a commit may name several ids and every one of
   them owns the line
@@ -148,9 +148,17 @@ never counted.
   key answers "is this tier's evidence here manual?" rather than "was an
   override ever written for it".
 
+Each entry of `branches` carries `run` and `product` as well, under the same
+rules as the line's: a branch's `run` map names the runs that took that branch
+(a count above zero, so a branch reached and not taken lists none), and its
+`product` map is written only with `products` on and `contexts` off. A branch's
+per-tier `hits` and `reachable` count every run, whatever the switches say, and
+so does every figure computed from them. A line's own `run` and `product`
+count the line's executions, never its branches' takes.
+
 `run`, `product`, `stale_run`, `ticket`, and `asserted` are omitted from the
 serialized line entirely when empty, rather than written as `null`, `[]`,
-or `{}`.
+or `{}`. A serialized branch omits `run` and `product` the same way.
 
 `ticket` and the `tickets` table are populated by exactly one thing:
 `[coverage.tickets]` being configured at all

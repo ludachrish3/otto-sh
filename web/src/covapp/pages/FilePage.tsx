@@ -20,14 +20,15 @@ import {
   chunkTierRows,
   crumbsFor,
   focusedFileRow,
+  hitInScope,
   keyColumnLabel,
-  lineInScope,
-  lineTierHits,
   scopeLine,
+  scopeTierHits,
 } from "../format";
 import { hashQueryOf, useHash } from "../hashState";
 import { highlightLines, langForPath } from "../highlight";
 import { clearMatches, paintMatches } from "../matchHighlight";
+import { ownEntry } from "../ownEntry";
 import { compileQuery, matchesInLines, statesFromChunk } from "../search";
 import { type EffectiveColumns, useSourceColumns } from "../sourceColumns";
 import { EXCLUDED_BRANCH_TITLE } from "../stats";
@@ -77,7 +78,7 @@ export function rowClassFor(
 
 /** `rowClassFor`'s under-focus counterpart (spec §4): excluded still
  * wins; otherwise a line tints by the FOCUSED SCOPE's tier iff it is in the
- * scope (`lineInScope`, shared with `focusedFileRow` in format.ts and
+ * scope (`hitInScope`, shared with `focusedFileRow` in format.ts and
  * `ticketFileRow` in tickets.ts) — no aging/stale distinction here (those
  * are report-wide staleness flags, not per-context; the spec collapses
  * everything that isn't a member-run hit into plain "uncovered/neutral").
@@ -95,7 +96,7 @@ export function rowClassForFocus(
 ): string {
   if (excluded) return "s-excl";
   if (!line) return "";
-  return lineInScope(line, scope) ? `t-${scope.tier}` : "s-unc";
+  return hitInScope(line, scope) ? `t-${scope.tier}` : "s-unc";
 }
 
 /** Inline tint/accent for a `t-<tier>` row — tier names are data-driven and
@@ -184,40 +185,51 @@ function buildColumns(index: IndexPayload, cols: EffectiveColumns): GutterCol[] 
   return columns;
 }
 
-/** Every tier `reachable` false -> unreachable (struck, muted); a selected
- * tier took it (`branchTaken`, the card's own branch count) -> taken
- * (green); otherwise not-taken (red). Reachability reads whatever tier keys
- * `branch.reachable` actually carries — a branch's own recorded tiers are
- * the ground truth for "was this ever reachable" — and the tier pin never
- * touches it: a branch only an unselected tier took is not-taken, never
- * unreachable. */
+/** Every tier `reachable` false -> unreachable (struck, muted); otherwise
+ * taken (green) or not-taken (red). Unpinned, a selected tier took it
+ * (`branchTaken`, the card's own branch count). Under a scope, one of its
+ * selected runs took it (`hitInScope`, the rule the card's branch figure
+ * counts by), and a scope the pin left no run reads not-taken. Reachability
+ * reads whatever tier keys `branch.reachable` actually carries — a branch's
+ * own recorded tiers are the ground truth for "was this ever reachable" — and
+ * neither the tier pin nor the scope ever touches it: a branch only an
+ * unselected tier or another run took is not-taken, never unreachable. */
 function branchState(
   branch: BranchJson,
   index: IndexPayload,
   selection: TierSelection,
+  scope?: FocusScope,
 ): "taken" | "not-taken" | "unreachable" {
   const reachableValues = Object.values(branch.reachable);
   const unreachable = reachableValues.length > 0 && reachableValues.every((v) => v === false);
   if (unreachable) return "unreachable";
-  return branchTaken(branch, index, selection) ? "taken" : "not-taken";
+  const taken = scope ? hitInScope(branch, scope) : branchTaken(branch, index, selection);
+  return taken ? "taken" : "not-taken";
 }
 
-/** The pill's title: its state, then every tier's count, a tier the pin
- * leaves out marked with `EXCLUDED_BRANCH_TITLE`. */
+/** The pill's title: its *state* (from `branchState`), then each tier's
+ * count, a tier the pin leaves out marked with `EXCLUDED_BRANCH_TITLE`.
+ * Unpinned, every tier's own count.
+ * Under a scope the state names it ("not taken by agent", so it cannot read
+ * as "nobody took it") and only the tiers the scope has runs in are listed,
+ * with the scope's counts (`scopeTierHits` over `scope.memberRuns`, before the
+ * tier cut). */
 function branchTitle(
-  branch: BranchJson,
-  idx: number,
-  index: IndexPayload,
-  selection: TierSelection,
+  { branch, idx, index, selection, scope }: BranchPillProps,
+  state: ReturnType<typeof branchState>,
 ): string {
-  const state = branchState(branch, index, selection);
+  const named =
+    scope && state !== "unreachable" ? `${state.replace("-", " ")} by ${scope.label}` : state;
+  const perTier = scope ? scopeTierHits(branch, scope, scope.memberRuns) : undefined;
   const summary = index.tier_order
-    .map((tier, i) => {
-      const count = `${tierLabel(index, tier)}×${branch.hits[tier] ?? 0}`;
-      return isTierSelected(selection, i) ? count : `${count} (${EXCLUDED_BRANCH_TITLE})`;
+    .flatMap((tier, i) => {
+      const hits = perTier ? perTier.get(tier) : (ownEntry(branch.hits, tier) ?? 0);
+      if (hits === undefined) return [];
+      const count = `${tierLabel(index, tier)}×${hits}`;
+      return [isTierSelected(selection, i) ? count : `${count} (${EXCLUDED_BRANCH_TITLE})`];
     })
     .join(", ");
-  return `block ${branch.block} · B${idx} — ${state}${summary ? ` — ${summary}` : ""}`;
+  return `block ${branch.block} · B${idx} — ${named}${summary ? ` — ${summary}` : ""}`;
 }
 
 const BRANCH_PILL_CLASS: Record<ReturnType<typeof branchState>, string> = {
@@ -226,40 +238,40 @@ const BRANCH_PILL_CLASS: Record<ReturnType<typeof branchState>, string> = {
   unreachable: "text-quaternary bg-secondary line-through",
 };
 
-function BranchPill({
-  branch,
-  idx,
-  index,
-  selection,
-}: {
+interface BranchPillProps {
   branch: BranchJson;
   idx: number;
   index: IndexPayload;
   selection: TierSelection;
-}) {
-  const state = branchState(branch, index, selection);
+  scope?: FocusScope | undefined;
+}
+
+function BranchPill(props: BranchPillProps) {
+  const { branch, index, selection, scope } = props;
+  const state = branchState(branch, index, selection, scope);
   return (
     <span
       data-testid="branch-pill"
-      title={branchTitle(branch, idx, index, selection)}
+      title={branchTitle(props, state)}
       className={cx(
         "rounded px-1 font-mono text-[10px] font-semibold whitespace-nowrap",
         BRANCH_PILL_CLASS[state],
       )}
     >
-      B{idx}
+      B{props.idx}
     </span>
   );
 }
 
-/** `buildCells`' branches cell — branch pills render the same focused or
- * not (spec §4: branch data isn't per-run, v4's
- * `run_hits` is line-only, so there's nothing context-specific to show
- * here either way); only the tier pin moves them. */
+/** `buildCells`' branches cell — one pill per branch, following the pinned
+ * context or product (`scope`) as the line cells do, and otherwise the tier
+ * pin alone. A pinned ticket changes nothing here: the pills follow the scope
+ * whether or not a ticket is also pinned. */
 function branchesCell(
   line: LineJson | undefined,
   index: IndexPayload,
   selection: TierSelection,
+  scope?: FocusScope,
 ): ReactNode {
   return (
     <span key="branches" className="flex flex-wrap items-center justify-center gap-0.5">
@@ -267,8 +279,15 @@ function branchesCell(
         // A line's branches are a fixed, order-stable array from the report
         // data, not a reorderable/filterable list — index IS the branch's
         // identity within this line (it's what "B<n>" itself means).
-        // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        <BranchPill key={i} branch={branch} idx={i} index={index} selection={selection} />
+        <BranchPill
+          // biome-ignore lint/suspicious/noArrayIndexKey: see above
+          key={i}
+          branch={branch}
+          idx={i}
+          index={index}
+          selection={selection}
+          scope={scope}
+        />
       ))}
     </span>
   );
@@ -333,7 +352,7 @@ export function tierEntriesFocused(
   scope: FocusScope,
   selection: TierSelection,
 ): TierEntry[] {
-  const perTier = lineTierHits(line, scope, scope.memberRuns);
+  const perTier = scopeTierHits(line, scope, scope.memberRuns);
   return index.tier_order.map((tier, i) => ({
     value: perTier.get(tier) ?? null,
     asserted: false,
@@ -359,11 +378,13 @@ export function totalEntry(entries: TierEntry[]): TierEntry {
 }
 
 /** What every row's cells are drawn against: the report, the visible
- * columns and the tier pin. */
+ * columns, the tier pin and the pinned context or product, when one resolves
+ * (the branch pills follow it). */
 interface CellView {
   index: IndexPayload;
   cols: EffectiveColumns;
   selection: TierSelection;
+  scope?: FocusScope | undefined;
 }
 
 /** The ONE cell renderer: `entries` (from `tierEntries` or
@@ -372,7 +393,7 @@ function buildCells(
   lineNo: number,
   line: LineJson | undefined,
   entries: TierEntry[],
-  { index, cols, selection }: CellView,
+  { index, cols, selection, scope }: CellView,
 ): ReactNode[] {
   const cells: ReactNode[] = [];
   if (cols.lineNumbers) {
@@ -400,7 +421,7 @@ function buildCells(
       });
     }
   }
-  if (cols.branches) cells.push(branchesCell(line, index, selection));
+  if (cols.branches) cells.push(branchesCell(line, index, selection, scope));
   return cells;
 }
 
@@ -742,7 +763,7 @@ export function FilePage({ index, segments, node }: FilePageProps) {
   // "0px" width and its chips are not passed (`ticketGutter` below).
   const ticketGutterWidth = fileHasTickets && cols.tickets ? "72px" : "0px";
 
-  const cellView: CellView = { index, cols, selection };
+  const cellView: CellView = { index, cols, selection, scope };
   const codeLines: CodeLine[] = sourceLines.map((_line, i) => {
     const lineNo = i + 1;
     const line = chunk.lines[String(lineNo)];

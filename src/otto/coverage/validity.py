@@ -10,6 +10,7 @@ valid-but-old manual evidence.
 """
 
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from .capture import gitio
 from .capture.model import Capture, CaptureFileCov
 from .capture.remap import LineRemapper, parse_u0_hunks
 from .capture.supersede import supersede_key
-from .store.model import BranchHits, CoverageStore, FileRecord, LineRecord, RunSource
+from .store.model import CoverageStore, FileRecord, LineRecord, RunSource, insert_file_hits
 
 logger = logging.getLogger(__name__)
 
@@ -53,60 +54,41 @@ def register_capture_run(
     )
 
 
-def _insert_branch_triples(
-    line_rec: LineRecord, tier: str, triples: list[tuple[int, int, int | None]]
-) -> None:
-    """Merge lcov branch triples into one line under *tier* (mirrors TracefileLoader).
-
-    ``taken`` is ``None`` for a never-reached branch, ``0`` for a reached
-    but not-taken branch, and a positive count otherwise.
-    """
-    existing = {(b.block, b.branch): b for b in line_rec.branches}
-    for block, branch, taken in triples:
-        key = (block, branch)
-        if key not in existing:
-            bh = BranchHits(block=block, branch=branch)
-            line_rec.branches.append(bh)
-            existing[key] = bh
-        reachable = taken is not None
-        existing[key].set_reachable(tier, reachable)
-        if reachable and taken > 0:
-            existing[key].hits.add(tier, taken)
-
-
 def _record_stale_run_for_line(line_rec: LineRecord, run_id: int | None) -> None:
     """Record a revoked run on a stale line."""
     if run_id is not None and run_id not in line_rec.stale_runs:
         line_rec.stale_runs.append(run_id)
 
 
-def _insert_lines(
-    store: CoverageStore,
-    file_rec: FileRecord,
-    tier: str,
-    lines: dict[int, int],
-    branches: dict[int, list[tuple[int, int, int | None]]],
-    run_id: int | None = None,
-) -> None:
-    """Fold one file's line hits and branch triples into *file_rec* under *tier*.
+@dataclass
+class _RemappedFile:
+    """One file's capture coverage in current-worktree coordinates."""
 
-    Coordinates are taken verbatim — callers pass current-worktree line
-    numbers (either because the capture's ``base_commit`` is HEAD, or
-    after the manual anchor-chain remap). No validity states are set
-    here; that is the manual-capture pass's job. This is the single
-    insertion path shared by :func:`load_capture_into_store` and
-    :func:`apply_manual_capture`.
+    lines: dict[int, int] = field(default_factory=dict)
+    branches: dict[int, list[tuple[int, int, int | None]]] = field(default_factory=dict)
+    # Executed lines that have no new position (changed or deleted since the base).
+    stale_linenos: list[int] = field(default_factory=list)
 
-    Each line is credited to *run_id* through *store*'s
-    :meth:`~otto.coverage.store.model.CoverageStore.credit_run`, which skips
-    an unexecuted line (count 0) and records only the breakdowns that are on.
+
+def _remap_file(remapper: LineRemapper, fc: CaptureFileCov) -> _RemappedFile:
+    """Move *fc*'s line hits and branch triples through *remapper*.
+
+    Hits that land on one new line add up; an old line with no new position is
+    dropped, and recorded in ``stale_linenos`` when it was executed.
     """
-    for lineno, count in lines.items():
-        line_rec = file_rec.get_or_create_line(lineno)
-        line_rec.hits.add(tier, count)
-        store.credit_run(line_rec, run_id, count)
-    for lineno, triples in branches.items():
-        _insert_branch_triples(file_rec.get_or_create_line(lineno), tier, triples)
+    out = _RemappedFile()
+    for lineno, count in fc.lines.items():
+        new_line = remapper.old_to_new(lineno)
+        if new_line is None:
+            if count > 0:
+                out.stale_linenos.append(lineno)
+            continue
+        out.lines[new_line] = out.lines.get(new_line, 0) + count
+    for lineno, triples in fc.branches.items():
+        new_line = remapper.old_to_new(lineno)
+        if new_line is not None:
+            out.branches.setdefault(new_line, []).extend(triples)
+    return out
 
 
 def load_capture_into_store(
@@ -123,7 +105,7 @@ def load_capture_into_store(
     store.register_tier(capture.tier)
     for rel_str, fc in capture.files.items():
         file_rec = store.get_or_create_file(path=project_root / Path(rel_str))
-        _insert_lines(store, file_rec, capture.tier, fc.lines, fc.branches, run_id=run_id)
+        insert_file_hits(store, file_rec, capture.tier, fc.lines, fc.branches, run_id=run_id)
 
 
 def load_dirty_capture_into_store(
@@ -146,20 +128,12 @@ def load_dirty_capture_into_store(
         relpath = Path(rel_str)
         remapper = LineRemapper(parse_u0_hunks(gitio.diff_worktree_file_u0(project_root, relpath)))
 
-        mapped_lines: dict[int, int] = {}
-        for lineno, count in fc.lines.items():
-            new_line = remapper.old_to_new(lineno)
-            if new_line is not None:
-                mapped_lines[new_line] = mapped_lines.get(new_line, 0) + count
-
-        mapped_branches: dict[int, list[tuple[int, int, int | None]]] = {}
-        for lineno, triples in fc.branches.items():
-            new_line = remapper.old_to_new(lineno)
-            if new_line is not None:
-                mapped_branches.setdefault(new_line, []).extend(triples)
+        mapped = _remap_file(remapper, fc)
 
         file_rec = store.get_or_create_file(path=project_root / relpath)
-        _insert_lines(store, file_rec, capture.tier, mapped_lines, mapped_branches, run_id=run_id)
+        insert_file_hits(
+            store, file_rec, capture.tier, mapped.lines, mapped.branches, run_id=run_id
+        )
 
 
 def _is_aging(capture: Capture, max_age_days: int | None, today: datetime | None) -> bool:
@@ -191,8 +165,8 @@ def _apply_unverifiable_capture(
 ) -> None:
     """Mark one unverifiable file's executed lines stale (base_commit+blob both gone).
 
-    Never-executed (count 0) lines are skipped — mirrors the mapped path's
-    ``stale_linenos`` count>0 gate below, so a run is never listed STALE on
+    Never-executed (count 0) lines are skipped — as
+    :func:`_remap_file` skips them for a mapped file, so a run is never listed STALE on
     a line it never actually ran.
     """
     logger.warning(
@@ -241,23 +215,13 @@ def apply_manual_capture(
         # base_commit) are recorded for stale marking at their own
         # base_commit line number — a nearby-enough anchor for a human to
         # find.
-        mapped_lines: dict[int, int] = {}
-        stale_linenos: list[int] = []
-        for lineno, count in fc.lines.items():
-            new_line = remapper.old_to_new(lineno)
-            if new_line is None:
-                if count > 0:
-                    stale_linenos.append(lineno)
-                continue
-            mapped_lines[new_line] = mapped_lines.get(new_line, 0) + count
+        mapped = _remap_file(remapper, fc)
+        mapped_lines = mapped.lines
+        stale_linenos = mapped.stale_linenos
 
-        mapped_branches: dict[int, list[tuple[int, int, int | None]]] = {}
-        for lineno, triples in fc.branches.items():
-            new_line = remapper.old_to_new(lineno)
-            if new_line is not None:
-                mapped_branches.setdefault(new_line, []).extend(triples)
-
-        _insert_lines(store, file_rec, capture.tier, mapped_lines, mapped_branches, run_id=run_id)
+        insert_file_hits(
+            store, file_rec, capture.tier, mapped_lines, mapped.branches, run_id=run_id
+        )
 
         # Covered wins over a stale marker from an earlier capture: when this
         # (later) capture validly credits a line that a previous capture left

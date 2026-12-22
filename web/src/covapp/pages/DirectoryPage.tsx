@@ -31,7 +31,7 @@ import {
   scopeLine,
   tierRows,
 } from "../format";
-import { EXCLUDED_TIER_CLASS, EXCLUDED_TIER_TITLE, findNode, fmtPct } from "../stats";
+import { EXCLUDED_TIER_CLASS, EXCLUDED_TIER_TITLE, emptyStats, findNode, fmtPct } from "../stats";
 import { scopeTreeToTicket, ticketChunkScope, ticketTreeRow } from "../tickets";
 import { tierLabel, tierLabels } from "../tiers";
 import type { DirNode, FileNode, IndexPayload, Stats, TicketChunk } from "../types";
@@ -163,9 +163,8 @@ function FlagsCell({
   );
 }
 
-/** Branch %'s under-focus replacement (spec §4): "—", no minibar —
- * v4 doesn't store per-run branch contribution (Global Constraints'
- * documented data limitation), so there's nothing to recompute here. Same
+/** Branch %'s replacement where a figure declines (a ticket owns lines, so
+ * it has no branches): "—", no minibar. Same
  * "na" text color `PCT_TEXT`/`PctCell` already use for a real no-data
  * percentage, just without the bar underneath. */
 function NaCell() {
@@ -276,28 +275,6 @@ export interface DirectoryPageProps {
   segments: string[];
 }
 
-/** All-zero `Stats` for the "ticket touched nothing in this subtree" case
- * (`scopeTreeToTicket` returned `null`) — a real, render-safe `DirNode`
- * stand-in (0 dirs, 0 files) rather than special-casing `null` through every
- * downstream read (`roots`, `countFiles`, the StatsCard row). */
-const EMPTY_SCOPE_STATS: Stats = {
-  lines: {
-    total: 0,
-    hit: 0,
-    per_tier: {},
-    tier_sets: {},
-    asserted_per_tier: {},
-    asserted_only: 0,
-  },
-  branches: { total: 0, hit: 0, per_tier: {}, tier_sets: {} },
-  flags: { stale: 0, aging: 0, excluded: 0 },
-  ctx_lines: {},
-  product_lines: {},
-  ctx_product_tier_sets: {},
-  ctx_tier_sets: {},
-  product_tier_sets: {},
-};
-
 type TicketChunkState =
   | { status: "idle" }
   | { status: "loading" }
@@ -387,7 +364,7 @@ export function DirectoryPage({ index, segments }: DirectoryPageProps) {
     scopedNode = scopeTreeToTicket(node, owned, tierSets);
   }
   const effectiveNode: DirNode = ticketReady
-    ? (scopedNode ?? { name: node.name, dirs: [], files: [], stats: EMPTY_SCOPE_STATS })
+    ? (scopedNode ?? { name: node.name, dirs: [], files: [], stats: emptyStats() })
     : node;
   const hiddenCount = ticketReady ? countFiles(node) - countFiles(effectiveNode) : 0;
 

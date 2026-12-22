@@ -14,7 +14,7 @@ highest precedence).
 """
 
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -76,21 +76,17 @@ Version 10 adds the report's breakdown switches: a top-level ``breakdown``
 (product -> tier -> hits, the run hits folded per product), written only with
 ``products`` on and ``contexts`` off (:attr:`Breakdown.line_products`); with
 ``contexts`` off no line carries a ``run`` map. Where a line keeps its ``run``
-map (``contexts`` on, and every v9 store), its products are read from that map
+map (``contexts`` on), its products are read from that map
 (:meth:`CoverageStore.product_hits`), so nothing is folded on load.
+Version 11 gives each branch the same credit a line has: a branch's own ``run``
+map (run id -> hits) and, with the same switches, its own ``product`` map, both
+written exactly as a line's are (:meth:`RunCredit.credit_dict`). A store of
+version 9 or 10 cannot supply them, so ``load`` reads version 11 only.
 The version ``save`` writes: the one entry of ``STORE_WRITE_VERSIONS``
 (``otto.coverage.formats``), unpacked so that a second write version fails at
 import until a writer chooses it. ``load`` accepts only ``STORE_READ_VERSIONS``
 and fails loud on anything else, telling the caller to regenerate rather than
 mis-reading renamed or reshaped keys.
-"""
-
-_LEGACY_STORE_FORMAT = 9
-"""The read version that predates the breakdown switches (store v10).
-
-``load`` reads it as both switches on: each line's ``run`` map is replayed
-through :meth:`CoverageStore.credit_run` (as for a v10 store with ``contexts``
-on), and its products are read from that map.
 """
 
 RunSource = Literal["run", "manual", "unit", "tracefile"]
@@ -140,10 +136,10 @@ class Breakdown:
 
     @property
     def line_products(self) -> bool:
-        """Whether each line carries its own per-product map (``products`` on, ``contexts`` off).
+        """Whether each line and branch keeps its own product map (products on, contexts off).
 
-        With run contexts on, a line's products are its run map's (each run
-        names its product and tier): the line keeps no copy, in memory or in
+        With run contexts on, a record's products are its run map's (each run
+        names its product and tier): the record keeps no copy, in memory or in
         ``store.json``, and :meth:`CoverageStore.product_hits` folds them from
         the run map when they are read.
         """
@@ -223,8 +219,46 @@ class LineHits:
         return dict(self.counts)
 
 
+@dataclass(kw_only=True)
+class RunCredit:
+    """The runs and products that took a line or a branch: the credit both records carry.
+
+    ``run_hits`` is hits keyed by run id (an index into ``CoverageStore.runs``).
+    ``product_hits`` is product -> that product's runs' hits per tier, kept only
+    while the per-run map is off (:attr:`Breakdown.line_products`); with it on,
+    the products are folded from ``run_hits`` when read. Both are written only
+    by :meth:`CoverageStore.credit_run`, and every read of a record's products
+    goes through :meth:`CoverageStore.product_hits`.
+    """
+
+    run_hits: dict[int, int] = field(default_factory=dict)
+    product_hits: dict[str, LineHits] = field(default_factory=dict)
+
+    def merge_credit(self, other: "RunCredit") -> None:
+        """Add *other*'s run and product hits to this record's, sharing none of its dicts."""
+        for run_id, count in other.run_hits.items():
+            self.run_hits[run_id] = self.run_hits.get(run_id, 0) + count
+        for product, hits in other.product_hits.items():
+            self.product_hits.setdefault(product, LineHits()).merge(hits)
+
+    def credit_dict(self, *, breakdown: Breakdown) -> dict[str, Any]:
+        """Return the optional ``run`` and ``product`` keys of this record's JSON shape.
+
+        Each is omitted when empty. ``run`` is written only with *breakdown*'s
+        run contexts on, and ``product`` only when it keeps per-record product
+        maps (:attr:`Breakdown.line_products`): with run contexts on, the
+        ``run`` map already names every product's hits.
+        """
+        d: dict[str, Any] = {}
+        if self.run_hits and breakdown.contexts:
+            d["run"] = {str(rid): n for rid, n in self.run_hits.items()}
+        if self.product_hits and breakdown.line_products:
+            d["product"] = {p: hits.to_dict() for p, hits in self.product_hits.items()}
+        return d
+
+
 @dataclass
-class BranchHits:
+class BranchHits(RunCredit):
     """Per-tier hit counts and reachability for one branch.
 
     Reachability is tri-state per tier:
@@ -278,20 +312,22 @@ class BranchHits:
         return self.hits.for_tier(tier) > 0
 
     def merge(self, other: "BranchHits") -> None:
-        """Merge *other* into this branch, accumulating hits and updating reachability."""
+        """Merge *other* into this branch, accumulating hits, credit and reachability."""
         assert self.block == other.block  # noqa: S101 — internal invariant: callers must only merge matching branch keys
         assert self.branch == other.branch  # noqa: S101 — internal invariant: callers must only merge matching branch keys
         self.hits.merge(other.hits)
         for tier, reachable in other.reachable.items():
             self.set_reachable(tier, reachable)
+        self.merge_credit(other)
 
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-serialisable dict representation of this branch record."""
+    def to_dict(self, *, breakdown: Breakdown) -> dict[str, Any]:
+        """Return this branch's JSON shape, with the credit :meth:`RunCredit.credit_dict` keeps."""
         return {
             "block": self.block,
             "branch": self.branch,
             "hits": self.hits.to_dict(),
             "reachable": dict(self.reachable),
+            **self.credit_dict(breakdown=breakdown),
         }
 
 
@@ -458,7 +494,7 @@ class OverrideRecord:
 
 
 @dataclass
-class LineRecord:
+class LineRecord(RunCredit):
     """Coverage data for a single source line."""
 
     line_number: int
@@ -470,18 +506,10 @@ class LineRecord:
     # older than the configured max age), or None (normal).
     state: str | None = None
 
-    # Per-run traceability (run-contexts spec §5): hits keyed by run id
-    # (index into CoverageStore.runs), and the ids of runs whose
-    # evidence for this line was revoked by the manual-validity pass.
-    run_hits: dict[int, int] = field(default_factory=dict)
+    # The ids of runs whose evidence for this line was revoked by the
+    # manual-validity pass. The runs that took it are ``run_hits`` and
+    # ``product_hits`` (:class:`RunCredit`).
     stale_runs: list[int] = field(default_factory=list)
-
-    # Per-product traceability: product -> that product's runs' hits per
-    # tier, kept only while the per-run map is off (``Breakdown.line_products``);
-    # with it on, the products are folded from ``run_hits`` when read. Both are
-    # written only by :meth:`CoverageStore.credit_run`; every read of a line's
-    # products goes through :meth:`CoverageStore.product_hits`.
-    product_hits: dict[str, LineHits] = field(default_factory=dict)
 
     # Per-line ticket ids (design §6): the ticket(s) named by the commit
     # that last touched this line, per commit-message attribution. A
@@ -499,24 +527,11 @@ class LineRecord:
         assert self.line_number == other.line_number  # noqa: S101 — internal invariant: callers must only merge matching line numbers
         self.hits.merge(other.hits)
 
-        existing = {(b.block, b.branch): b for b in self.branches}
-        for other_branch in other.branches:
-            key = (other_branch.block, other_branch.branch)
-            if key in existing:
-                existing[key].merge(other_branch)
-            else:
-                clone = BranchHits(
-                    block=other_branch.block,
-                    branch=other_branch.branch,
-                    hits=LineHits(counts=dict(other_branch.hits.counts)),
-                    reachable=dict(other_branch.reachable),
-                )
-                self.branches.append(clone)
+        branches = self.get_or_create_branches(b.branch_id for b in other.branches)
+        for record, other_branch in zip(branches, other.branches, strict=True):
+            record.merge(other_branch)
 
-        for run_id, count in other.run_hits.items():
-            self.run_hits[run_id] = self.run_hits.get(run_id, 0) + count
-        for product, hits in other.product_hits.items():
-            self.product_hits.setdefault(product, LineHits()).merge(hits)
+        self.merge_credit(other)
         for run_id in other.stale_runs:
             if run_id not in self.stale_runs:
                 self.stale_runs.append(run_id)
@@ -533,24 +548,37 @@ class LineRecord:
                 if entry_id not in mine:
                     mine.append(entry_id)
 
+    def get_or_create_branches(self, ids: Iterable[tuple[int, int]]) -> list[BranchHits]:
+        """Return this line's branches for *ids*, in order, appending an empty one for each absent.
+
+        The one find-or-create of a branch: every insertion and merge goes
+        through it. It indexes the branches once per call, so a batch costs one
+        pass over the line however many ids it holds, and an id repeated in the
+        batch yields the same record.
+        """
+        index = {b.branch_id: b for b in self.branches}
+        found: list[BranchHits] = []
+        for block, branch in ids:
+            record = index.get((block, branch))
+            if record is None:
+                record = index[(block, branch)] = BranchHits(block=block, branch=branch)
+                self.branches.append(record)
+            found.append(record)
+        return found
+
     def to_dict(self, *, breakdown: Breakdown) -> dict[str, Any]:
         """Return this line's JSON shape, the one ``store.json`` and the report data share.
 
-        ``run``, ``product``, ``stale_run``, ``ticket`` and ``asserted`` are
-        omitted when empty. ``run`` is written only with *breakdown*'s run
-        contexts on, and ``product`` only when it keeps per-line product maps
-        (:attr:`Breakdown.line_products`): with run contexts on, the ``run``
-        map already names every product's hits.
+        ``stale_run``, ``ticket`` and ``asserted`` are omitted when empty, and
+        ``run`` and ``product`` as :meth:`RunCredit.credit_dict` says, for the
+        line and for each of its branches.
         """
         d: dict[str, Any] = {
             "hits": self.hits.to_dict(),
-            "branches": [b.to_dict() for b in self.branches],
+            "branches": [b.to_dict(breakdown=breakdown) for b in self.branches],
             "state": self.state,
+            **self.credit_dict(breakdown=breakdown),
         }
-        if self.run_hits and breakdown.contexts:
-            d["run"] = {str(rid): n for rid, n in self.run_hits.items()}
-        if self.product_hits and breakdown.line_products:
-            d["product"] = {p: hits.to_dict() for p, hits in self.product_hits.items()}
         if self.stale_runs:
             d["stale_run"] = list(self.stale_runs)
         if self.ticket:
@@ -700,7 +728,7 @@ class FileRecord:
 
 
 def _load_run(rd: dict[str, Any]) -> RunRecord:
-    """Rebuild one run row of a v9 store, refusing a row it would misread.
+    """Rebuild one run row of a store, refusing a row it would misread.
 
     Raises:
         ValueError: The row's ``source`` is not a :data:`RunSource`, or its
@@ -841,18 +869,18 @@ class CoverageStore:
         )
         return run_id
 
-    def credit_run(self, line: LineRecord, run_id: int | None, count: int) -> None:
-        """Credit *count* executed hits on *line* to run *run_id*: the one place a line meets a run.
+    def credit_run(self, record: RunCredit, run_id: int | None, count: int) -> None:
+        """Credit *count* hits on *record* to run *run_id*: the one place a record meets a run.
 
         Does nothing for no run or a non-positive count: a run that
-        instrumented a line but never executed it is not listed for it. With
-        ``breakdown.contexts`` on, the hits go to the run's own entry in
-        ``line.run_hits`` (which :meth:`product_hits` folds into products when
-        read); with ``contexts`` off and ``products`` on
-        (:attr:`Breakdown.line_products`), they fold into the line's own
+        instrumented a line or branch but never executed it is not listed for
+        it. With ``breakdown.contexts`` on, the hits go to the run's own entry
+        in ``record.run_hits`` (which :meth:`product_hits` folds into products
+        when read); with ``contexts`` off and ``products`` on
+        (:attr:`Breakdown.line_products`), they fold into the record's own
         ``product_hits``, under the run's product and tier, unless the run
-        names no product (a ``--tier`` tracefile). The line's per-tier ``hits``
-        are the caller's, whatever the switches say.
+        names no product (a ``--tier`` tracefile). The record's per-tier
+        ``hits`` are the caller's, whatever the switches say.
 
         Raises:
             ValueError: *run_id* is not an index into ``runs``.
@@ -864,29 +892,61 @@ class CoverageStore:
         if count <= 0:
             return
         if self.breakdown.contexts:
-            line.run_hits[run_id] = line.run_hits.get(run_id, 0) + count
+            record.run_hits[run_id] = record.run_hits.get(run_id, 0) + count
         if self.breakdown.line_products:
-            _fold_run(line.product_hits, self.runs[run_id], count)
+            _fold_run(record.product_hits, self.runs[run_id], count)
 
-    def product_hits(self, line: LineRecord) -> Mapping[str, LineHits]:
-        """Return *line*'s hits per product and tier: the one read of a line's products.
+    def product_hits(self, record: RunCredit) -> Mapping[str, LineHits]:
+        """Return *record*'s hits per product and tier: the one read of a record's products.
 
         With ``breakdown.products`` off, none. With run contexts off
-        (:attr:`Breakdown.line_products`), the line's own map, as
+        (:attr:`Breakdown.line_products`), the record's own map, as
         :meth:`credit_run` folded it. With run contexts on, a fold of the
-        line's run map built for this read and not kept, so a large report
-        holds each line's credit once; a run id the table lacks or a
+        record's run map built for this read and not kept, so a large report
+        holds each record's credit once; a run id the table lacks or a
         non-positive count folds into nothing.
         """
         if not self.breakdown.products:
             return {}
         if self.breakdown.line_products:
-            return line.product_hits
+            return record.product_hits
         folded: dict[str, LineHits] = {}
-        for run_id, count in line.run_hits.items():
+        for run_id, count in record.run_hits.items():
             if count > 0 and 0 <= run_id < len(self.runs):
                 _fold_run(folded, self.runs[run_id], count)
         return folded
+
+    def add_line_hits(self, line: LineRecord, tier: str, count: int, *, run_id: int | None) -> None:
+        """Add *count* hits of *tier* to *line* and credit run *run_id* with them.
+
+        The one insertion of a line's hits: both loaders go through it.
+        """
+        line.hits.add(tier, count)
+        self.credit_run(line, run_id, count)
+
+    def add_branch_hits(
+        self,
+        line: LineRecord,
+        tier: str,
+        triples: Iterable[tuple[int, int, int | None]],
+        *,
+        run_id: int | None,
+    ) -> None:
+        """Fold ``(block, branch, taken)`` triples into *line*'s branches under *tier*.
+
+        The one insertion of a line's branches: both loaders go through it.
+        ``taken`` is ``None`` for a never-reached branch, ``0`` for a reached
+        but not-taken one, and a positive count otherwise. Each branch is
+        found or created, its reachability recorded, a positive count added to
+        *tier*, and run *run_id* credited with it.
+        """
+        triples = list(triples)
+        records = line.get_or_create_branches((block, branch) for block, branch, _ in triples)
+        for record, (_, _, taken) in zip(records, triples, strict=True):
+            record.set_reachable(tier, taken is not None)
+            if taken is not None and taken > 0:
+                record.hits.add(tier, taken)
+            self.credit_run(record, run_id, taken or 0)
 
     def source_counts(self) -> list[TierSources]:
         """Count each tier's runs by the input they were folded from, in ``tier_order``.
@@ -928,29 +988,33 @@ class CoverageStore:
     def merge_file(self, *, record: FileRecord) -> None:
         """Merge *record* into the store, accumulating data for an existing path or inserting it.
 
-        The record is judged by what its lines hold: per-run hits need run
-        contexts, and a line's own product map needs
+        The record is judged by what its lines and their branches hold: per-run
+        hits need run contexts, and a record's own product map needs
         :attr:`Breakdown.line_products`. A record holding only what this
         store's breakdown keeps (or neither) merges whatever store built it,
         so no credit is dropped on the way in.
 
         Raises:
-            ValueError: A line holds per-run hits this store does not record
-                (``contexts`` off), or a per-line product map it does not keep
-                (run contexts on, or ``products`` off).
+            ValueError: A line or branch holds per-run hits this store does not
+                record (``contexts`` off), or a per-record product map it does
+                not keep (run contexts on, or ``products`` off).
         """
         for line in record.lines.values():
-            if line.run_hits and not self.breakdown.contexts:
-                held = "per-run hits"
-            elif line.product_hits and not self.breakdown.line_products:
-                held = "a per-line product map"
-            else:
-                continue
-            raise ValueError(
-                f"cannot merge {record.path}: line {line.line_number} holds {held}, which "
-                f"this store ({self.breakdown!r}) does not keep; merge records only into a "
-                "store with the breakdown they were built with"
-            )
+            for holder, where in (
+                (line, f"line {line.line_number}"),
+                *((b, f"line {line.line_number} branch {b.branch_id}") for b in line.branches),
+            ):
+                if holder.run_hits and not self.breakdown.contexts:
+                    held = "per-run hits"
+                elif holder.product_hits and not self.breakdown.line_products:
+                    held = "a per-record product map"
+                else:
+                    continue
+                raise ValueError(
+                    f"cannot merge {record.path}: {where} holds {held}, which "
+                    f"this store ({self.breakdown!r}) does not keep; merge records only into a "
+                    "store with the breakdown they were built with"
+                )
         if record.path in self._files:
             self._files[record.path].merge(record)
         else:
@@ -1013,6 +1077,48 @@ class CoverageStore:
         }
         path.write_text(json.dumps(data, indent=2))
 
+    def _load_credit(self, record: RunCredit, d: dict[str, Any], *, where: str) -> None:
+        """Restore *record*'s credit from its JSON shape *d*: the one reader for lines and branches.
+
+        With run contexts off, a ``product`` map is read as written. Otherwise
+        each ``run`` entry is replayed through :meth:`credit_run`, which checks
+        its run id against the run table, and the record's products are read
+        from the run map (:meth:`product_hits`).
+
+        Raises:
+            ValueError: A ``run`` map is neither missing, null nor an object,
+                holds a count that is not an integer, or names a run id the
+                run table lacks; the message starts with *where*.
+        """
+        if self.breakdown.line_products:
+            record.product_hits = {
+                p: LineHits(counts=dict(c)) for p, c in (d.get("product") or {}).items()
+            }
+            return
+        try:
+            self._replay_run_map(record, d.get("run"))
+        except ValueError as e:
+            raise ValueError(f"{where}: {e} — regenerate with otto cov get/report") from e
+
+    def _replay_run_map(self, record: RunCredit, runs: object) -> None:
+        """Credit *record* with each entry of the stored ``run`` map: missing or null is empty.
+
+        Raises:
+            ValueError: *runs* is neither missing, null nor an object, an
+                entry's count is not an integer, or an entry names a run id
+                the run table lacks.
+        """
+        if runs is None:
+            return
+        if not isinstance(runs, dict):
+            raise ValueError(  # noqa: TRY004 — every malformed store.json is the loader's one ValueError
+                f"run map {runs!r} is not an object"
+            )
+        for run_id, count in runs.items():
+            if type(count) is not int:
+                raise ValueError(f"run {run_id} count {count!r} is not an integer")
+            self.credit_run(record, int(run_id), count)
+
     @classmethod
     def load(cls, *, path: Path) -> "CoverageStore":
         """Deserialise a store from JSON.
@@ -1024,8 +1130,9 @@ class CoverageStore:
                 ``source``, a run row's ``id`` is not its position in the run
                 table, a run row's ``label`` is not the :func:`run_label` of
                 its tier, host and product, the ``breakdown`` holds a switch
-                that is not a bool, or a line's ``run`` map (v9, or v10 with
-                ``contexts`` on) names a run id the run table lacks.
+                that is not a bool, or a line's or branch's ``run`` map (with
+                ``contexts`` on) is not an object, holds a count that is not
+                an integer, or names a run id the run table lacks.
         """
         data = json.loads(path.read_text())
         found_format = data.get("format") if isinstance(data, dict) else None
@@ -1047,17 +1154,13 @@ class CoverageStore:
         store.thresholds = Thresholds(
             high=float(th.get("high", 80.0)), medium=float(th.get("medium", 70.0))
         )
-        # A v9 store predates the switches: it kept every run's hits and no
-        # per-product counts, so it reads as both on and its run maps are
-        # replayed through credit_run below.
-        if found_format != _LEGACY_STORE_FORMAT:
-            raw = data.get("breakdown", {})
-            if not isinstance(raw, dict):
-                raise ValueError(
-                    f"coverage store breakdown {raw!r} is not an object — "
-                    "regenerate with otto cov get/report"
-                )
-            store.breakdown = Breakdown.from_dict(raw)
+        raw = data.get("breakdown", {})
+        if not isinstance(raw, dict):
+            raise ValueError(  # noqa: TRY004 — every malformed store.json is the loader's one ValueError
+                f"coverage store breakdown {raw!r} is not an object — "
+                "regenerate with otto cov get/report"
+            )
+        store.breakdown = Breakdown.from_dict(raw)
         for tid, td in (data.get("tickets") or {}).items():
             store.tickets[tid] = TicketRecord(
                 id=td["id"], url=td.get("url"), commits=list(td.get("commits") or [])
@@ -1096,6 +1199,7 @@ class CoverageStore:
             record.branch_excluded_lines = set(fd.get("branch_excluded_lines") or [])
             for lineno_str, ld in fd["lines"].items():
                 hits = LineHits(counts=dict(ld["hits"]))
+                where = f"coverage store {fd['path']} line {lineno_str}"
                 branches = []
                 for bd in ld.get("branches", []):
                     bh = BranchHits(
@@ -1104,6 +1208,7 @@ class CoverageStore:
                         hits=LineHits(counts=dict(bd["hits"])),
                         reachable=dict(bd.get("reachable") or {}),
                     )
+                    store._load_credit(bh, bd, where=f"{where} branch {bh.branch_id}")
                     branches.append(bh)
                 lr = LineRecord(
                     line_number=int(lineno_str),
@@ -1113,25 +1218,7 @@ class CoverageStore:
                     ticket=list(ld.get("ticket") or []),
                     asserted={t: list(v) for t, v in (ld.get("asserted") or {}).items()},
                 )
-                run_map = {int(k): v for k, v in (ld.get("run") or {}).items()}
-                if store.breakdown.line_products:
-                    # Run contexts off: no run map, the line's own product map.
-                    lr.product_hits = {
-                        p: LineHits(counts=dict(c)) for p, c in (ld.get("product") or {}).items()
-                    }
-                else:
-                    # The run map is replayed through credit_run, which checks
-                    # each run id against the run table; the line's products
-                    # are read from it (product_hits). A v9 store reads as both
-                    # switches on.
-                    try:
-                        for run_id, count in run_map.items():
-                            store.credit_run(lr, run_id, count)
-                    except ValueError as e:
-                        raise ValueError(
-                            f"coverage store {fd['path']} line {lineno_str}: {e} — "
-                            "regenerate with otto cov get/report"
-                        ) from e
+                store._load_credit(lr, ld, where=where)
                 lr.stale_runs = list(ld.get("stale_run") or [])
                 record.lines[int(lineno_str)] = lr
                 for tier in hits.counts:
@@ -1150,3 +1237,25 @@ class CoverageStore:
                     store.register_tier(tier)
             store.merge_file(record=record)
         return store
+
+
+def insert_file_hits(
+    store: CoverageStore,
+    file_rec: FileRecord,
+    tier: str,
+    lines: Mapping[int, int],
+    branches: Mapping[int, Iterable[tuple[int, int, int | None]]],
+    *,
+    run_id: int | None,
+) -> None:
+    """Fold one file's line hits and branch triples into *file_rec* under *tier*.
+
+    The single sequence both loaders run: coordinates are taken verbatim, each
+    line goes through :meth:`CoverageStore.add_line_hits` and each line's
+    branches through :meth:`CoverageStore.add_branch_hits`, crediting *run_id*.
+    No validity state is set here.
+    """
+    for lineno, count in lines.items():
+        store.add_line_hits(file_rec.get_or_create_line(lineno), tier, count, run_id=run_id)
+    for lineno, triples in branches.items():
+        store.add_branch_hits(file_rec.get_or_create_line(lineno), tier, triples, run_id=run_id)
