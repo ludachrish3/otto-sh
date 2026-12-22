@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as dataModule from "../data";
 import { _resetForTests } from "../data";
-import { emptyStats, makeIndex, Providers, tierSetsFor } from "../testUtils";
+import { emptyStats, fmtPct, pct } from "../stats";
+import { makeIndex, Providers, tierSetsFor } from "../testUtils";
 import type { DirNode, IndexPayload, RunJson, Stats, TicketChunk } from "../types";
 import { DirectoryPage } from "./DirectoryPage";
 
@@ -56,6 +57,10 @@ function fileStats(s: {
   asserted?: number;
   ctx: Record<string, number>;
   app: number;
+  /** Of the file's 4 branches: how many CTX_A's captures took, and how many
+   * the `app` product took (set independently, as `app` is for lines). */
+  branchCtx?: number;
+  branchApp?: number;
 }): Stats {
   const both = s.system + s.unit - s.hit;
   const asserted = s.asserted ?? 0;
@@ -75,17 +80,19 @@ function fileStats(s: {
       per_tier: { system: s.system, unit: s.unit },
       asserted_per_tier: s.asserted ? { system: s.asserted } : {},
       asserted_only: asserted,
+      ctx_tier_sets: { ...tierSetsFor({ [CTX_A]: ctxA }, 0), ...tierSetsFor({ [CTX_B]: ctxB }, 1) },
+      product_tier_sets: tierSetsFor({ app: s.app }),
     },
     branches: {
       tier_sets: { "0": 1, "0+1": 1 },
       total: 4,
       hit: 2,
       per_tier: { system: 2, unit: 1 },
+      ctx_tier_sets: tierSetsFor({ [CTX_A]: s.branchCtx ?? 0 }, 0),
+      product_tier_sets: tierSetsFor({ app: s.branchApp ?? 0 }),
     },
     ctx_lines: s.ctx,
     product_lines: s.app ? { app: s.app } : {},
-    ctx_tier_sets: { ...tierSetsFor({ [CTX_A]: ctxA }, 0), ...tierSetsFor({ [CTX_B]: ctxB }, 1) },
-    product_tier_sets: tierSetsFor({ app: s.app }),
   });
 }
 
@@ -100,7 +107,14 @@ function rollup(children: Stats[]): Stats {
       asserted_per_tier: {},
       asserted_only: 0,
     },
-    branches: { tier_sets: {}, total: 0, hit: 0, per_tier: {} },
+    branches: {
+      tier_sets: {},
+      total: 0,
+      hit: 0,
+      per_tier: {},
+      ctx_tier_sets: {},
+      product_tier_sets: {},
+    },
   });
   const add = (target: Record<string, number>, source: Record<string, number>) => {
     for (const [k, n] of Object.entries(source)) target[k] = (target[k] ?? 0) + n;
@@ -118,13 +132,21 @@ function rollup(children: Stats[]): Stats {
     add(out.branches.tier_sets, c.branches.tier_sets);
     add(out.ctx_lines, c.ctx_lines);
     add(out.product_lines, c.product_lines);
-    for (const [label, sets] of Object.entries(c.ctx_tier_sets)) {
-      out.ctx_tier_sets[label] ??= {};
-      add(out.ctx_tier_sets[label], sets);
+    for (const [label, sets] of Object.entries(c.lines.ctx_tier_sets)) {
+      out.lines.ctx_tier_sets[label] ??= {};
+      add(out.lines.ctx_tier_sets[label], sets);
     }
-    for (const [product, sets] of Object.entries(c.product_tier_sets)) {
-      out.product_tier_sets[product] ??= {};
-      add(out.product_tier_sets[product], sets);
+    for (const [product, sets] of Object.entries(c.lines.product_tier_sets)) {
+      out.lines.product_tier_sets[product] ??= {};
+      add(out.lines.product_tier_sets[product], sets);
+    }
+    for (const [label, sets] of Object.entries(c.branches.ctx_tier_sets)) {
+      out.branches.ctx_tier_sets[label] ??= {};
+      add(out.branches.ctx_tier_sets[label], sets);
+    }
+    for (const [product, sets] of Object.entries(c.branches.product_tier_sets)) {
+      out.branches.product_tier_sets[product] ??= {};
+      add(out.branches.product_tier_sets[product], sets);
     }
   }
   return out;
@@ -140,6 +162,8 @@ const A = fileStats({
   asserted: 2,
   ctx: { [CTX_A]: 3, [CTX_B]: 7 },
   app: 5,
+  branchCtx: 2,
+  branchApp: 3,
 });
 const B = fileStats({
   total: 10,
@@ -148,6 +172,8 @@ const B = fileStats({
   unit: 0,
   ctx: { [CTX_A]: 1 },
   app: 1,
+  branchCtx: 1,
+  branchApp: 1,
 });
 const MAIN = fileStats({
   total: 20,
@@ -156,6 +182,8 @@ const MAIN = fileStats({
   unit: 10,
   ctx: { [CTX_A]: 20 },
   app: 0,
+  branchCtx: 3,
+  branchApp: 0,
 });
 
 function buildTree(): DirNode {
@@ -222,11 +250,18 @@ const TICKET: TicketChunk = {
   id: "PROJ-7",
   files: [TICKET_A_FILE, TICKET_MAIN_FILE],
 };
-function renderAt(query: string) {
-  const index = buildIndex();
+/** Render the directory at `segments` (the root by default) under `query`.
+ * Pass `index` to reuse one report across renders or to override its fields. */
+function renderAt(query: string, { segments = [], index = buildIndex() }: RenderOptions = {}) {
   window.__OTTO_COV__ = index;
-  window.location.hash = `#/coverage${query ? `?${query}` : ""}`;
-  render(<DirectoryPage index={index} segments={[]} />, { wrapper: Providers });
+  window.location.hash = `#/coverage${segments.map((s) => `/${s}`).join("")}${
+    query ? `?${query}` : ""
+  }`;
+  return render(<DirectoryPage index={index} segments={segments} />, { wrapper: Providers });
+}
+interface RenderOptions {
+  segments?: string[];
+  index?: IndexPayload;
 }
 
 /** Lines and Line % of one tree row (cells[0] is the name wrapper). */
@@ -292,6 +327,87 @@ describe("DirectoryPage: directory rows follow the active filter", () => {
     expect(linesOf("dir:src/net").lines).toBe("8/20");
   });
 
+  // Every file has 4 branches. CTX_A's captures took 2 in a.c, 1 in b.c and 3 in
+  // main.c; `app` took 3, 1 and 0. A directory adds its files up.
+  // [pin, query, [a.c, b.c, main.c] Branch %, src/net n/total, src n/total,
+  //  the report fields that differ from the fixture's]
+  const BRANCH_PINS: [
+    string,
+    string,
+    [string, string, string],
+    string,
+    string,
+    Partial<IndexPayload>,
+    [string, string] | undefined,
+  ][] = [
+    [
+      "context",
+      `ctx=${encodeURIComponent(CTX_A)}`,
+      ["50.0%", "25.0%", "75.0%"],
+      "3/8",
+      "6/12",
+      {},
+      // a.c's own system column reads CTX_A's 3 of 10 lines; unit reads 0 of 10.
+      ["30.0%", "0.0%"],
+    ],
+    [
+      // The same label captured in system and unit: a context spanning tiers.
+      "context spanning two tiers",
+      `ctx=${encodeURIComponent(CTX_A)}`,
+      ["50.0%", "25.0%", "75.0%"],
+      "3/8",
+      "6/12",
+      { runs: [run(1, CTX_A, "system", "app"), run(2, CTX_A, "unit", "app")] },
+      // Spanning tiers, it has no one tier column to fill: both decline.
+      ["—", "—"],
+    ],
+    ["product", "product=app", ["75.0%", "25.0%", "0.0%"], "4/8", "4/12", {}, undefined],
+    [
+      "product, contexts off",
+      "product=app",
+      ["75.0%", "25.0%", "0.0%"],
+      "4/8",
+      "4/12",
+      { breakdown: { contexts: false, products: true } },
+      undefined,
+    ],
+    [
+      "context and product",
+      `ctx=${encodeURIComponent(CTX_A)}&product=app`,
+      ["50.0%", "25.0%", "75.0%"],
+      "3/8",
+      "6/12",
+      {},
+      undefined,
+    ],
+  ];
+  const branchCell = (rowId: string) =>
+    screen.getByTestId(`tree-row-${rowId}`).children[3]?.textContent;
+  it.each(BRANCH_PINS)("%s: a directory's branches are its files' added up", (...row) => {
+    const [, query, files, net, src, overrides] = row;
+    const index = { ...buildIndex(), ...overrides };
+    const netPage = renderAt(query, { index, segments: ["src", "net"] });
+    expect(branchCell("file:src/net/a.c")).toBe(files[0]);
+    expect(branchCell("file:src/net/b.c")).toBe(files[1]);
+    expect(screen.getByTestId("stats-row-ctx").children[2]?.textContent).toContain(net);
+    netPage.unmount();
+    renderAt(query, { index, segments: ["src"] });
+    expect(branchCell("file:src/main.c")).toBe(files[2]);
+    // src/net's own row in its parent reads what its page's card counted.
+    const [netHit, netTotal] = net.split("/").map(Number);
+    expect(branchCell("dir:src/net")).toBe(fmtPct(pct(netHit ?? 0, netTotal ?? 0)));
+    expect(screen.getByTestId("stats-row-ctx").children[2]?.textContent).toContain(src);
+  });
+
+  // The pins whose per-tier columns are asserted: a.c's system and unit cells.
+  const TIER_PINS = BRANCH_PINS.flatMap(([name, query, , , , overrides, tierCells]) =>
+    tierCells === undefined ? [] : [[name, query, overrides, tierCells] as const],
+  );
+  it.each(TIER_PINS)("%s: a file's per-tier columns", (_name, query, overrides, tierCells) => {
+    renderAt(query, { index: { ...buildIndex(), ...overrides }, segments: ["src", "net"] });
+    expect(tierCellsOf("file:src/net/a.c")).toEqual({ system: tierCells[0], unit: tierCells[1] });
+  });
+
   it("sorting by Line % under a filter orders directory rows by the filtered value", () => {
     // Unfiltered, src/net (50%) sorts below src/main.c (100%). Under CTX_B,
     // src/net reads 7/20 (35%) and main.c 0/20 (0%), so ascending puts
@@ -306,7 +422,7 @@ describe("DirectoryPage: directory rows follow the active filter", () => {
     renderAt("ticket=PROJ-7");
     await screen.findByTestId("ticket-scope-banner");
     const cells = screen.getByTestId("tree-row-dir:src/net").children;
-    expect(cells[3]?.textContent).toBe("—"); // Branch %: not tracked per ticket
+    expect(cells[3]?.textContent).toBe("—"); // Branch %: a ticket owns lines, not branches
     expect(cells[4]?.textContent).toContain("50.0%"); // system: 2 of the ticket's 4 lines
     expect(cells[5]?.textContent).toContain("75.0%"); // unit: 3 of 4
   });
@@ -378,20 +494,15 @@ describe("DirectoryPage: a directory's tree row agrees with its own page's stats
   it.each(PINS)("%s", async (_name, query, expected, summaryKey, hasTierRows) => {
     vi.spyOn(dataModule, "loadTicketChunk").mockResolvedValue(TICKET_WITH_TIERS);
     const index = buildIndex();
-    window.__OTTO_COV__ = index;
     const ticketPinned = query.includes("ticket=");
 
-    window.location.hash = `#/coverage${query ? `?${query}` : ""}`;
-    const parent = render(<DirectoryPage index={index} segments={["src"]} />, {
-      wrapper: Providers,
-    });
+    const parent = renderAt(query, { index, segments: ["src"] });
     if (ticketPinned) await screen.findByTestId("ticket-scope-banner");
     const row = linesOf("dir:src/net");
     const tierCells = tierCellsOf("dir:src/net");
     parent.unmount();
 
-    window.location.hash = `#/coverage/src/net${query ? `?${query}` : ""}`;
-    render(<DirectoryPage index={index} segments={["src", "net"]} />, { wrapper: Providers });
+    renderAt(query, { index, segments: ["src", "net"] });
     if (ticketPinned) await screen.findByTestId("ticket-scope-banner");
     // The card's Line column (cells: label, Line, Branch, Decision).
     const cardLine = (key: string): string | null =>

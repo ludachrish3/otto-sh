@@ -18,6 +18,7 @@ import {
   scopeRunTiers,
   scopeTreeSets,
 } from "./contexts";
+import { ownEntry } from "./ownEntry";
 import { pct } from "./stats";
 import {
   branchParts,
@@ -31,7 +32,7 @@ import {
   tierHits,
   tierLabel,
 } from "./tiers";
-import type { FileChunk, IndexPayload, LineJson, RunJson, Stats } from "./types";
+import type { CreditJson, FileChunk, IndexPayload, RunJson, StatBucket, Stats } from "./types";
 
 /** Plain digit string — no thousands separators, no rounding. Counts here
  * (line/file/run totals) are page-glue text, not locale-formatted UI
@@ -127,25 +128,27 @@ function memberTierCount(
  * - Scope (a context and/or a product) AND a ticket: everything declines.
  *   The scope's map (`scopeTreeSets`) is a whole-file numerator with no
  *   ticket cross-tab, so dividing it by the ticket-scoped total would print
- *   an out-of-range
- *   percentage (a real fixture read "333.3%"). FilePage's `ticketFileRow`
- *   recomputes this compose exactly from per-line data instead.
+ *   an out-of-range percentage (a real fixture read "333.3%"). FilePage's
+ *   `ticketFileRow` recomputes this compose exactly from per-line data
+ *   instead.
  * - Scope alone: line = the selection's hits in the scope's map
  *   (`scopeTreeSets`) over the node's total (0 for a scope the selection
- *   emptied: its map holds only its member runs' tiers, none of them kept). A single-tier
- *   scope's own column is that tier's count in the scope's map
+ *   emptied: its map holds only its member runs' tiers, none of them kept).
+ *   A single-tier scope's own column is that tier's count in the scope's map
  *   (`scopeTreeSets`) — Line % itself while the tier is selected, its real
  *   value (excluded) when the pin empties the scope — and every other tier
  *   reads 0 of total. A tier-spanning scope (`tier: ""`) declines every
  *   tier, except a bare product (no context): each tier it has member runs in
  *   (`scopeRunTiers`, before the pin's cut) reads that tier's count in the
  *   product's map, marked `excluded` when the pin leaves it out, and a tier
- *   it has no runs in declines. Branches decline (not tracked per run).
+ *   it has no runs in declines. Branches follow the same rule over
+ *   `branches`' own scoped maps and total, in exactly the tiers the line
+ *   column fills.
  * - Otherwise (a ticket alone, or nothing): line = the selection's hits over
  *   `lines.tier_sets`, each tier its own hits there, branch likewise over
  *   `branches.tier_sets`. Under a ticket `tier_sets` is the ticket-scoped
- *   map from the chunk (`scopeTreeToTicket`), and branches decline (not
- *   tracked per ticket). */
+ *   map from the chunk (`scopeTreeToTicket`), and branches decline (a ticket
+ *   owns lines, not branches). */
 export interface RowCounts {
   line: Count;
   branch: Count;
@@ -164,25 +167,41 @@ export function rowCounts(index: IndexPayload, stats: Stats, filter: RowFilter):
       });
       return { line: "na", branch: "na", tiers };
     }
-    const sets = scopeTreeSets(stats, scope);
     const runTiers = isBareProduct(scope) ? scopeRunTiers(scope) : undefined;
-    index.tier_order.forEach((tier, i) => {
-      const line: Count =
-        scope.tier === ""
-          ? memberTierCount(runTiers, tier, tierHits(sets, i, selection.hideAsserted), total)
+    // The ONE tier-column rule, asked of lines and of branches: a bucket's
+    // own scoped map over its own total.
+    const scoped = (bucket: StatBucket) => {
+      const sets = scopeTreeSets(bucket, scope);
+      const column = (tier: string, i: number): Count => {
+        // Branch signatures never carry `*`, so hide-asserted changes only lines.
+        const hits = () => tierHits(sets, i, selection.hideAsserted);
+        return scope.tier === ""
+          ? memberTierCount(runTiers, tier, hits(), bucket.total)
           : tier === scope.tier
-            ? [tierHits(sets, i, selection.hideAsserted), total]
-            : [0, total];
-      tiers[tier] = { line, branch: "na", excluded: excluded(i) };
+            ? [hits(), bucket.total]
+            : [0, bucket.total];
+      };
+      return { summary: [selectedHits(sets, selection), bucket.total] as Count, column };
+    };
+    const lines = scoped(stats.lines);
+    const branches = scoped(stats.branches);
+    index.tier_order.forEach((tier, i) => {
+      tiers[tier] = {
+        line: lines.column(tier, i),
+        branch: branches.column(tier, i),
+        excluded: excluded(i),
+      };
     });
-    return { line: [selectedHits(sets, selection), total], branch: "na", tiers };
+    return { line: lines.summary, branch: branches.summary, tiers };
   }
   const lineSets = stats.lines.tier_sets;
   const branches = stats.branches;
   index.tier_order.forEach((tier, i) => {
     tiers[tier] = {
       line: [tierHits(lineSets, i, selection.hideAsserted), total],
-      branch: ticketActive ? "na" : [tierHits(branches.tier_sets, i, false), branches.total],
+      branch: ticketActive
+        ? "na"
+        : [tierHits(branches.tier_sets, i, selection.hideAsserted), branches.total],
       excluded: excluded(i),
     };
   });
@@ -262,28 +281,12 @@ export function summaryRowLabel(selection: TierSelection): string {
   return selection.indices === null ? "All tiers" : "Selected tiers";
 }
 
-/** StatsCard's focused-scope variant (spec §4, per-product §10): a single
- * `{key: "ctx"}` row in place of `tierRows`'s per-tier matrix (a bare product
- * keeps its per-tier rows ahead of that summary row) — line =
- * `rowCounts`' scoped line (hit lines credited to this scope — a context, a
- * product, or both — under `selection`, within whatever tree node `stats`
- * came from) over that
- * node's line total; branch/decision both `null` ("no data" — v4 doesn't
- * store per-run branch contribution, Global Constraints' documented data
- * limitation). Used by DirectoryPage.tsx and RunsPage.tsx (both read a tree
- * `Stats`); FilePage.tsx uses `focusedFileRow` instead (its coverable-line
- * total/hit count comes from the loaded `FileChunk`, not a tree node).
- *
- * No tier dot for a tier-spanning scope (`tier: ""`, a bare product): there
- * is no one tier to colour it by, and `tier_colors[""]` is not a colour. */
-export function focusedTreeRow(
-  index: IndexPayload,
-  stats: Stats,
-  scope: FocusScope,
-  selection: TierSelection,
-): TierStatRow[] {
-  const counts = rowCounts(index, stats, { scope, ticketActive: false, selection });
-  // A bare product has real per-tier figures: they lead, the summary follows.
+/** The focused card's rows over one `RowCounts`: the `{key: "ctx"}` summary
+ * row for `scope`, led by one row per tier when the scope is a bare product
+ * (real per-tier figures); any other scope gets the summary row alone.
+ * The ONE place that decision is made, shared by `focusedTreeRow` and
+ * `focusedFileRow`, which differ only in how they count. */
+function focusedRows(index: IndexPayload, scope: FocusScope, counts: RowCounts): TierStatRow[] {
   const figureRows = isBareProduct(scope) ? tierFigureRows(index, counts) : [];
   return [
     ...figureRows,
@@ -299,117 +302,147 @@ export function focusedTreeRow(
   ];
 }
 
-/** `record[key]` when `key` is the record's own key, else `undefined`: tier and
- * product names are unrestricted, so a name like `toString` must not find an
- * `Object.prototype` member (the guard `tiers.ts` keeps for the same maps). */
-function ownEntry<T>(record: Record<string, T> | undefined, key: string): T | undefined {
-  return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
+/** StatsCard's focused-scope variant (spec §4, per-product §10): a single
+ * `{key: "ctx"}` row in place of `tierRows`'s per-tier matrix (a bare product
+ * keeps its per-tier rows ahead of that summary row) — line =
+ * `rowCounts`' scoped line (hit lines credited to this scope — a context, a
+ * product, or both — under `selection`, within whatever tree node `stats`
+ * came from) over that
+ * node's line total, and branch = the same over the node's branch total
+ * (decision is `null`, "no data"). Used by DirectoryPage.tsx and RunsPage.tsx (both read a tree
+ * `Stats`); FilePage.tsx uses `focusedFileRow` instead (its coverable-line
+ * total/hit count comes from the loaded `FileChunk`, not a tree node).
+ *
+ * No tier dot for a tier-spanning scope (`tier: ""`, a bare product): there
+ * is no one tier to colour it by, and `tier_colors[""]` is not a colour. */
+export function focusedTreeRow(
+  index: IndexPayload,
+  stats: Stats,
+  scope: FocusScope,
+  selection: TierSelection,
+): TierStatRow[] {
+  return focusedRows(
+    index,
+    scope,
+    rowCounts(index, stats, { scope, ticketActive: false, selection }),
+  );
 }
 
-/** A line's hits per tier under `scope`, for the tiers `runs` are in: the ONE
- * per-tier hit read, behind `lineInScope` (over the scope's selected runs) and
- * the file page's hit cells (over `scope.memberRuns`, before the tier cut).
+/** A line's or a branch's hits per tier under `scope`, for the tiers `runs`
+ * are in: the ONE per-tier hit read, behind `hitInScope` (over the scope's
+ * selected runs) and the file page's hit cells and branch pills (over
+ * `scope.memberRuns`, before the tier cut). A branch records its run credit
+ * as a line does, so one read serves both.
  *
  * - A scope with a context (alone, or composed with a product) reads the
- *   line's per-run map (`line.run`), summed over `runs` in each tier.
+ *   record's per-run map (`record.run`), summed over `runs` in each tier.
  *   `resolveScope` already intersected a composed scope's runs. Such a scope
  *   exists only when the report recorded run contexts.
  * - A bare product reads the run map too when the report recorded run
- *   contexts. Without run contexts no line carries a run map, so the scope
- *   reads the line's product fold (`readsProductFold`, `line.product[P]`,
+ *   contexts. Without run contexts no record carries a run map, so the scope
+ *   reads the record's product fold (`readsProductFold`, `record.product[P]`,
  *   which only such a report emits), once per tier `runs` are in. A
  *   productless run's hit is in no product's fold.
  *
  * A tier with no run in `runs` is absent from the map; a tier with runs but
- * no hits is 0. No line gives an empty map. Member-run and product hits are
+ * no hits is 0. No record gives an empty map. Member-run and product hits are
  * recorded evidence, never an override's, so hide-asserted needs nothing
  * here. */
-export function lineTierHits(
-  line: LineJson | undefined,
+export function scopeTierHits(
+  record: CreditJson | undefined,
   scope: FocusScope,
   runs: readonly RunJson[],
 ): Map<string, number> {
   const out = new Map<string, number>();
-  if (!line) return out;
+  if (!record) return out;
   const foldProduct = scope.readsProductFold ? scope.product : null;
-  const perProduct = foldProduct !== null ? ownEntry(line.product, foldProduct) : undefined;
+  const perProduct = foldProduct !== null ? ownEntry(record.product, foldProduct) : undefined;
+  const runMap = record.run;
   for (const [tier, tierRuns] of runsByTier(runs)) {
     out.set(
       tier,
       foldProduct !== null
         ? (ownEntry(perProduct, tier) ?? 0)
-        : tierRuns.reduce((sum, run) => sum + (line.run?.[String(run.id)] ?? 0), 0),
+        : runMap
+          ? tierRuns.reduce((sum, run) => sum + (runMap[String(run.id)] ?? 0), 0)
+          : 0,
     );
   }
   return out;
 }
 
-/** Whether `line` counts as hit under `scope`: the ONE line-membership rule,
- * shared by `focusedFileRow`, `FilePage.tsx`'s row tinting and
- * `tickets.ts`'s `ticketFileRow`. A line is in scope when the scope's
- * selected runs (`scope.runs`) hit it in some tier (`lineTierHits`). */
-export function lineInScope(line: LineJson | undefined, scope: FocusScope): boolean {
-  return [...lineTierHits(line, scope, scope.runs).values()].some((n) => n > 0);
+/** Whether a line or branch counts as hit under `scope`: the ONE "hit under
+ * this scope" rule, shared by `focusedFileRow`, `FilePage.tsx`'s row tinting
+ * and branch pills, and `tickets.ts`'s `ticketFileRow`. A record is in scope
+ * when the scope's selected runs (`scope.runs`) hit it in some tier
+ * (`scopeTierHits`). */
+export function hitInScope(record: CreditJson | undefined, scope: FocusScope): boolean {
+  return [...scopeTierHits(record, scope, scope.runs).values()].some((n) => n > 0);
 }
 
-/** `focusedTreeRow`'s file-page counterpart: line hit/total computed
- * directly from the loaded `FileChunk` rather than a tree `Stats` — a line
- * counts as "hit" for this scope iff `lineInScope` (the same membership
- * rule `FilePage.tsx`'s row tinting uses), over the
+/** `focusedTreeRow`'s file-page counterpart: line and branch hit/total
+ * computed directly from the loaded `FileChunk` rather than a tree `Stats` —
+ * a line or branch counts as "hit" for this scope iff `hitInScope` (the same
+ * membership rule `FilePage.tsx`'s row tinting and branch pills use), over the
  * same `lineTotal` `chunkTierRows` uses (every key in `chunk.lines`,
  * including past-EOF ones — the report emitter pins that those still
- * count). Because the numerator is the scope's MEMBER RUNS, the composed
- * ctx ∧ product case needs nothing extra here — `resolveScope` already
- * intersected the run sets, and already cut them to the selected tiers (a
- * scope the selection emptied has no member run, so it reads 0): the tier
- * pin needs nothing here for the summary row. Same tier-dot rule as
- * `focusedTreeRow`.
+ * count) and the file's every branch (unreachable ones too). Because the
+ * numerator is the scope's MEMBER RUNS, the composed ctx ∧ product case needs
+ * nothing extra here — `resolveScope` already intersected the run sets, and
+ * already cut them to the selected tiers (a scope the selection emptied has
+ * no member run, so it reads 0): the tier pin needs nothing here for the
+ * summary row. Same tier-dot rule as `focusedTreeRow`.
  *
  * A bare product also leads with one row per tier, as `focusedTreeRow` does:
- * each tier's count is the file's lines the product hit in that tier
- * (`lineTierHits` over `scope.memberRuns`, all tiers in one pass over the
- * lines), through `memberTierCount` and `tierFigureRows` like the tree's.
- * A tier the pin leaves out keeps its real count, marked excluded
- * (`selection`); a tier the product has no runs in is "no data". Branch
- * figures stay blank. A context, with or without a product, keeps its one
- * row. */
+ * each tier's count is the file's lines (and branches) the product hit in
+ * that tier (`scopeTierHits` over `scope.memberRuns`, all tiers in one pass
+ * over the lines and their branches), through `memberTierCount` and
+ * `tierFigureRows` like the tree's. A tier the pin leaves out keeps its real
+ * count, marked excluded (`selection`); a tier the product has no runs in is
+ * "no data". A context, with or without a product, keeps its one row. */
 export function focusedFileRow(
   index: IndexPayload,
   chunk: FileChunk,
   scope: FocusScope,
   selection: TierSelection,
 ): TierStatRow[] {
-  const lineTotal = Object.keys(chunk.lines).length;
   const bare = isBareProduct(scope);
-  const tierHitLines = new Map<string, number>();
-  let hit = 0;
-  for (const line of Object.values(chunk.lines)) {
-    if (lineInScope(line, scope)) hit++;
-    if (!bare) continue;
-    for (const [tier, n] of lineTierHits(line, scope, scope.memberRuns)) {
-      if (n > 0) tierHitLines.set(tier, (tierHitLines.get(tier) ?? 0) + 1);
+  const tally = () => ({ hit: 0, total: 0, perTier: new Map<string, number>() });
+  const lineTally = tally();
+  const branchTally = tally();
+  const count = (record: CreditJson, into: ReturnType<typeof tally>) => {
+    into.total++;
+    if (hitInScope(record, scope)) into.hit++;
+    if (!bare) return;
+    for (const [tier, n] of scopeTierHits(record, scope, scope.memberRuns)) {
+      if (n > 0) into.perTier.set(tier, (into.perTier.get(tier) ?? 0) + 1);
     }
-  }
-  const summary: TierStatRow = {
-    key: "ctx",
-    summary: true,
-    label: scope.label,
-    dotColor: scope.tier ? index.tier_colors[scope.tier] : undefined,
-    line: [hit, lineTotal],
-    branch: null,
-    decision: null,
   };
-  if (!bare) return [summary];
-  const runTiers = scopeRunTiers(scope);
+  for (const line of Object.values(chunk.lines)) {
+    count(line, lineTally);
+    for (const branch of line.branches) count(branch, branchTally);
+  }
+  const runTiers = bare ? scopeRunTiers(scope) : undefined;
   const tiers: RowCounts["tiers"] = {};
-  index.tier_order.forEach((tier, i) => {
-    tiers[tier] = {
-      line: memberTierCount(runTiers, tier, tierHitLines.get(tier) ?? 0, lineTotal),
-      branch: "na",
-      excluded: !isTierSelected(selection, i),
-    };
+  if (bare) {
+    index.tier_order.forEach((tier, i) => {
+      tiers[tier] = {
+        line: memberTierCount(runTiers, tier, lineTally.perTier.get(tier) ?? 0, lineTally.total),
+        branch: memberTierCount(
+          runTiers,
+          tier,
+          branchTally.perTier.get(tier) ?? 0,
+          branchTally.total,
+        ),
+        excluded: !isTierSelected(selection, i),
+      };
+    });
+  }
+  return focusedRows(index, scope, {
+    line: [lineTally.hit, lineTally.total],
+    branch: [branchTally.hit, branchTally.total],
+    tiers,
   });
-  return [...tierFigureRows(index, { line: [hit, lineTotal], branch: "na", tiers }), summary];
 }
 
 /** File-page counterpart to `tierRows`: the tree's rolled-up

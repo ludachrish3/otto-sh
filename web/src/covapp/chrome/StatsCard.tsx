@@ -40,12 +40,9 @@ export interface TierStatRow {
    * approximation. Every other caller still passes a tuple — the `null`
    * case is purely additive. */
   line: [number, number] | null;
-  /** `null` (the focused-context single row) mirrors `decision`'s
-   * "no data" rendering — v4's `run_hits` is per-line only (Global
-   * Constraints' documented data limitation: per-run branch contribution
-   * isn't stored), so a focused row has nothing to show here. Every
-   * unfocused caller still passes a tuple — the `null` case is purely
-   * additive. */
+  /** `null` renders as "no data", as `decision` does: a ticket owns lines,
+   * so its row has no branch figure, and a tier the pinned product has no
+   * runs in, or a multi-tier context's tier, declines the same way. */
   branch: [number, number] | null;
   /** `null` when this stat type has no data for this row (e.g. decision
    * counts aren't rolled up onto tree nodes) — rendered as a muted
@@ -92,9 +89,9 @@ function StatCell({
 }
 
 /** Shared by the Branch and Decision columns: both can be `null` ("no
- * data" for this row — the focused single row has no branch data
- * per-run, and decision counts were never rolled up onto tree nodes in the
- * first place), rendered identically muted rather than as a bogus 0%. */
+ * data" for this row — a ticket's row has no branch data, and decision
+ * counts were never rolled up onto tree nodes in the first place), rendered
+ * identically muted rather than as a bogus 0%. */
 function NullableStatCell({
   value,
   thresholds,

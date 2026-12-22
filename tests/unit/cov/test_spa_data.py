@@ -26,7 +26,6 @@ from otto.coverage.renderer.spa_data import (
     tier_signature,
 )
 from otto.coverage.store.model import (
-    BranchHits,
     Breakdown,
     CoverageStore,
     FileRecord,
@@ -40,6 +39,7 @@ from tests._fixtures.breakdown_differential import (
     ALL_BREAKDOWNS,
     breakdown_id,
     build_project,
+    line_without_breakdowns,
     report,
 )
 from tests._fixtures.paths import TESTS_ROOT
@@ -105,6 +105,9 @@ class TestIndexPayload:
             "asserted_per_tier": {"system": 0},
             "asserted_only": 0,
             "tier_sets": {},
+            "ctx_tier_sets": {},
+            "product_tier_sets": {},
+            "ctx_product_tier_sets": {},
         }
         assert payload["total_lines"] == 0
 
@@ -122,6 +125,9 @@ class TestIndexPayload:
             "asserted_per_tier": {"system": 0},
             "asserted_only": 0,
             "tier_sets": {},
+            "ctx_tier_sets": {},
+            "product_tier_sets": {},
+            "ctx_product_tier_sets": {},
         }
 
 
@@ -224,8 +230,8 @@ class TestProductDimension:
         payload = build_index_payload(
             self._store(tmp_path), report_title="P", prefix=tmp_path, stamp="S"
         )
-        assert payload["tree"]["stats"]["ctx_product_tier_sets"] == {}
-        assert payload["tree"]["files"][0]["stats"]["ctx_product_tier_sets"] == {}
+        assert payload["tree"]["stats"]["lines"]["ctx_product_tier_sets"] == {}
+        assert payload["tree"]["files"][0]["stats"]["lines"]["ctx_product_tier_sets"] == {}
         assert "ctx_product_lines" not in payload["tree"]["stats"]
 
     def test_product_maps_sum_through_directory_rollup(self, tmp_path):
@@ -242,15 +248,16 @@ class TestProductDimension:
         root = payload["tree"]
         sub = next(d for d in root["dirs"] if d["name"] == "sub")
         assert sub["stats"]["product_lines"] == {"app": 1}
-        assert sub["stats"]["product_tier_sets"] == {"app": {"0": 1}}
+        assert sub["stats"]["lines"]["product_tier_sets"] == {"app": {"0": 1}}
         assert root["stats"]["product_lines"] == {"app": 3, "agent": 1}
-        assert root["stats"]["product_tier_sets"] == {"app": {"0": 3}, "agent": {"0": 1}}
+        assert root["stats"]["lines"]["product_tier_sets"] == {"app": {"0": 3}, "agent": {"0": 1}}
         assert (
-            sub["files"][0]["stats"]["product_tier_sets"] is not sub["stats"]["product_tier_sets"]
+            sub["files"][0]["stats"]["lines"]["product_tier_sets"]
+            is not sub["stats"]["lines"]["product_tier_sets"]
         )
         assert (
-            sub["files"][0]["stats"]["product_tier_sets"]["app"]
-            is not sub["stats"]["product_tier_sets"]["app"]
+            sub["files"][0]["stats"]["lines"]["product_tier_sets"]["app"]
+            is not sub["stats"]["lines"]["product_tier_sets"]["app"]
         )
 
     @pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
@@ -280,14 +287,14 @@ class TestProductDimension:
         assert {r["label"] for r in payload["runs"]} == {"h/app"}
         files = {f["name"]: f["stats"] for f in payload["tree"]["files"]}
         both_on = breakdown.contexts and breakdown.products
-        assert files["a.c"]["ctx_tier_sets"] == (
+        assert files["a.c"]["lines"]["ctx_tier_sets"] == (
             {"h/app": {"0": 1, "1": 1}} if breakdown.contexts else {}
         )
-        assert files["a.c"]["ctx_product_tier_sets"] == (
+        assert files["a.c"]["lines"]["ctx_product_tier_sets"] == (
             {"h/app": {"app": {"1": 1}}} if both_on else {}
         )
-        assert files["b.c"]["ctx_product_tier_sets"] == ({"h/app": {}} if both_on else {})
-        assert payload["tree"]["stats"]["ctx_product_tier_sets"] == (
+        assert files["b.c"]["lines"]["ctx_product_tier_sets"] == ({"h/app": {}} if both_on else {})
+        assert payload["tree"]["stats"]["lines"]["ctx_product_tier_sets"] == (
             {"h/app": {"app": {"1": 1}}} if both_on else {}
         )
 
@@ -318,7 +325,7 @@ class TestProductDimension:
 
         stats = payload["tree"]["stats"]
         assert stats["product_lines"] == {"fw": 1}
-        assert stats["product_tier_sets"] == {"fw": {"0+1": 1}}
+        assert stats["lines"]["product_tier_sets"] == {"fw": {"0+1": 1}}
         assert stats["ctx_lines"] == {}
 
     def test_contexts_off_drops_per_run_stats(self, tmp_path):
@@ -330,8 +337,8 @@ class TestProductDimension:
         )
         for stats in _walk_nodes(payload["tree"]):
             assert stats["ctx_lines"] == {}
-            assert stats["ctx_tier_sets"] == {}
-            assert stats["ctx_product_tier_sets"] == {}
+            assert stats["lines"]["ctx_tier_sets"] == {}
+            assert stats["lines"]["ctx_product_tier_sets"] == {}
         assert payload["run_contrib"] == {}
         assert payload["tree"]["stats"]["product_lines"] == {"app": 2, "agent": 1}
         assert len(payload["runs"]) == 3
@@ -344,10 +351,10 @@ class TestProductDimension:
             stamp="S",
         )
         for stats in _walk_nodes(payload["tree"]):
-            assert stats["product_tier_sets"] == {}
+            assert stats["lines"]["product_tier_sets"] == {}
             assert stats["product_lines"] == {}
-            assert stats["ctx_product_tier_sets"] == {}
-        assert payload["tree"]["stats"]["ctx_tier_sets"]["h1/app"] == {"0": 2}
+            assert stats["lines"]["ctx_product_tier_sets"] == {}
+        assert payload["tree"]["stats"]["lines"]["ctx_tier_sets"]["h1/app"] == {"0": 2}
         assert payload["tree"]["stats"]["ctx_lines"] == {"h1/app": 2, "h1/agent": 1, "unit": 1}
         assert payload["products"] == ["agent", "app"]
 
@@ -360,7 +367,7 @@ class TestProductDimension:
             "contexts": breakdown.contexts,
             "products": breakdown.products,
         }
-        assert payload["format"] == 5
+        assert payload["format"] == 6
 
     def test_a_zero_count_product_tier_makes_no_product_entry(self, tmp_path):
         """A ``product_hits`` entry with no positive tier is no line of that product."""
@@ -373,17 +380,141 @@ class TestProductDimension:
 
         stats = payload["tree"]["stats"]
         assert stats["product_lines"] == {}
-        assert stats["product_tier_sets"] == {}
+        assert stats["lines"]["product_tier_sets"] == {}
+
+
+class TestBranchCredit:
+    """A branch is credited to the runs and products that took it, as a line is."""
+
+    def test_branch_maps_follow_the_runs_that_took_each_branch(self, tmp_path):
+        store = CoverageStore(tier_order=["system", "unit"])
+        r_sys = store.add_run(tier="system", source="run", host="h1", product="app")
+        r_unit = store.add_run(tier="unit", source="run", host="h2", product="app")
+        r_agent = store.add_run(tier="unit", source="run", host="h1", product="agent")
+        line = store.get_or_create_file(path=tmp_path / "a.c").get_or_create_line(1)
+        store.add_branch_hits(line, "system", [(0, 0, 2)], run_id=r_sys)
+        store.add_branch_hits(line, "unit", [(0, 0, 3)], run_id=r_unit)
+        store.add_branch_hits(line, "unit", [(0, 1, 1)], run_id=r_agent)
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+        branches = payload["tree"]["files"][0]["stats"]["branches"]
+        assert branches["tier_sets"] == {"0+1": 1, "1": 1}
+        assert branches["ctx_tier_sets"] == {
+            "h1/app": {"0": 1},
+            "h2/app": {"1": 1},
+            "h1/agent": {"1": 1},
+        }
+        assert branches["product_tier_sets"] == {"app": {"0+1": 1}, "agent": {"1": 1}}
+        assert branches["ctx_product_tier_sets"] == {}
+        assert payload["tree"]["stats"]["branches"] == branches
+
+    def test_one_label_taking_a_branch_in_two_tiers_counts_it_once(self, tmp_path):
+        """Two runs of one label took the same branch, one per tier: the signature is
+        the one branch hit in both tiers, so it counts once overall and once per tier."""
+        store = CoverageStore(tier_order=["system", "unit"])
+        r_sys = store.add_run(tier="system", source="run", host="h1", product="app")
+        r_unit = store.add_run(tier="unit", source="run", host="h1", product="app")
+        line = store.get_or_create_file(path=tmp_path / "a.c").get_or_create_line(1)
+        store.add_branch_hits(line, "system", [(0, 0, 2)], run_id=r_sys)
+        store.add_branch_hits(line, "unit", [(0, 0, 3)], run_id=r_unit)
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+        branches = payload["tree"]["files"][0]["stats"]["branches"]
+        assert branches["tier_sets"] == {"0+1": 1}
+        assert branches["ctx_tier_sets"] == {"h1/app": {"0+1": 1}}
+        assert branches["product_tier_sets"] == {"app": {"0+1": 1}}
+        assert branches["hit"] == 1
+        assert branches["per_tier"] == {"system": 1, "unit": 1}
+
+    @pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+    def test_a_label_two_products_share_gets_a_per_product_branch_map(self, tmp_path, breakdown):
+        """The mixed label of the line test, for branches: the pair's entry stands (empty)
+        in a file only the productless tracefile took a branch in, and a map whose
+        switch is off is empty."""
+        store = CoverageStore(tier_order=["h/app", "system"])
+        store.breakdown = breakdown
+        run_a = store.add_run(tier="h/app", source="tracefile")
+        run_b = store.add_run(tier="system", source="run", host="h", product="app")
+        fr = store.get_or_create_file(path=tmp_path / "a.c")
+        store.add_branch_hits(fr.get_or_create_line(1), "h/app", [(0, 0, 1)], run_id=run_a)
+        store.add_branch_hits(fr.get_or_create_line(2), "system", [(0, 0, 1)], run_id=run_b)
+        only_a = store.get_or_create_file(path=tmp_path / "b.c").get_or_create_line(1)
+        store.add_branch_hits(only_a, "h/app", [(0, 0, 1)], run_id=run_a)
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+        files = {f["name"]: f["stats"]["branches"] for f in payload["tree"]["files"]}
+        both_on = breakdown.contexts and breakdown.products
+        pair = {"h/app": {"app": {"1": 1}}} if both_on else {}
+        assert files["a.c"]["ctx_tier_sets"] == (
+            {"h/app": {"0": 1, "1": 1}} if breakdown.contexts else {}
+        )
+        assert files["a.c"]["product_tier_sets"] == (
+            {"app": {"1": 1}} if breakdown.products else {}
+        )
+        assert files["a.c"]["ctx_product_tier_sets"] == pair
+        assert files["b.c"]["ctx_product_tier_sets"] == ({"h/app": {}} if both_on else {})
+        assert payload["tree"]["stats"]["branches"]["ctx_product_tier_sets"] == pair
+
+    def test_a_directory_sums_its_files_branch_maps(self, tmp_path):
+        store = CoverageStore(tier_order=["unit"])
+        run = store.add_run(tier="unit", source="run", host="h", product="app")
+        for rel in ("top.c", "sub/inner.c", "sub/other.c"):
+            line = store.get_or_create_file(path=tmp_path / rel).get_or_create_line(1)
+            store.add_branch_hits(line, "unit", [(0, 0, 1)], run_id=run)
+
+        payload = build_index_payload(store, report_title="P", prefix=tmp_path, stamp="S")
+
+        root = payload["tree"]
+        sub = next(d for d in root["dirs"] if d["name"] == "sub")
+        assert sub["stats"]["branches"]["ctx_tier_sets"] == {"h/app": {"0": 2}}
+        assert root["stats"]["branches"]["ctx_tier_sets"] == {"h/app": {"0": 3}}
+        assert root["stats"]["branches"]["product_tier_sets"] == {"app": {"0": 3}}
+        inner = sub["files"][0]["stats"]["branches"]
+        assert inner["ctx_tier_sets"] is not sub["stats"]["branches"]["ctx_tier_sets"]
+        assert (
+            inner["ctx_tier_sets"]["h/app"]
+            is not sub["stats"]["branches"]["ctx_tier_sets"]["h/app"]
+        )
+
+    @pytest.mark.parametrize("breakdown", ALL_BREAKDOWNS, ids=breakdown_id)
+    def test_chunk_branches_carry_run_or_product_by_the_switches(self, tmp_path, breakdown):
+        store = CoverageStore(tier_order=["system"])
+        store.breakdown = breakdown
+        run = store.add_run(tier="system", source="run", host="h", product="app")
+        line = store.get_or_create_file(path=tmp_path / "a.c").get_or_create_line(1)
+        store.add_branch_hits(line, "system", [(0, 0, 4)], run_id=run)
+        (record,) = store.files()
+
+        (branch,) = _build_file_chunk(record, store.breakdown, tmp_path, "S")["lines"]["1"][
+            "branches"
+        ]
+
+        assert ("run" in branch, "product" in branch) == (
+            breakdown.contexts,
+            breakdown.products and not breakdown.contexts,
+        )
+        assert branch["hits"] == {"system": 4}
+
+
+SCOPED_MAPS = ("ctx_tier_sets", "product_tier_sets", "ctx_product_tier_sets")
+
+
+def _without_scoped(bucket: dict) -> dict:
+    return {k: v for k, v in bucket.items() if k not in SCOPED_MAPS}
 
 
 def _stat_view(stats: dict) -> dict:
     """The stats buckets no breakdown switch may move.
 
-    The tier sets come in through ``lines`` and ``branches``.
+    The scoped maps (``SCOPED_MAPS``) are the breakdowns' own and are left out of
+    ``lines`` and ``branches``: every other key of both stays.
     """
     return {
-        "lines": stats["lines"],
-        "branches": stats["branches"],
+        "lines": _without_scoped(stats["lines"]),
+        "branches": _without_scoped(stats["branches"]),
         "flags": stats["flags"],
     }
 
@@ -402,10 +533,7 @@ class TestSwitchesKeepTotals:
             )
             (record,) = store.files()
             lines = _build_file_chunk(record, store.breakdown, project.root, "S")["lines"]
-            chunks[breakdown] = {
-                n: {k: v for k, v in d.items() if k not in ("run", "product")}
-                for n, d in lines.items()
-            }
+            chunks[breakdown] = {n: line_without_breakdowns(d) for n, d in lines.items()}
         reference = ALL_BREAKDOWNS[0]
         for breakdown in ALL_BREAKDOWNS[1:]:
             ref_nodes = list(_walk_nodes(payloads[reference]["tree"]))
@@ -1300,9 +1428,7 @@ class TestTierSets:
             branchy = fr.get_or_create_line(5)
             branchy.hits.add("unit", 1)
             store.credit_run(branchy, r_unit, 1)
-            branch = BranchHits(block=0, branch=0)
-            branch.hits.add("unit", 1)
-            branchy.branches.append(branch)
+            store.add_branch_hits(branchy, "unit", [(0, 0, 1)], run_id=r_unit)
             mixed = fr.get_or_create_line(6)  # a real system hit plus an asserted manual one
             mixed.hits.add("system", 1)
             mixed.hits.add("manual", 1)
@@ -1316,6 +1442,8 @@ class TestTierSets:
         top = _find_file(payload["tree"], "top.c")
         assert top["stats"]["lines"]["tier_sets"] == {"0+1": 1, "1": 2, "2*": 1, "0+2*": 1}
         assert top["stats"]["branches"]["tier_sets"] == {"1": 1}
+        assert top["stats"]["branches"]["ctx_tier_sets"] == {"h2/app": {"1": 1}}
+        assert top["stats"]["branches"]["product_tier_sets"] == {"app": {"1": 1}}
 
     def test_file_and_dir_tier_sets_partition_hits(self, tmp_path):
         payload = build_index_payload(
@@ -1354,11 +1482,16 @@ class TestTierSets:
             branches = stats["branches"]
             assert sum(branches["tier_sets"].values()) == branches["hit"]
             assert all("*" not in sig for sig in branches["tier_sets"])
+            for scoped in (branches["ctx_tier_sets"], branches["product_tier_sets"]):
+                assert all(sum(sets.values()) <= branches["hit"] for sets in scoped.values())
             for label, n in stats["ctx_lines"].items():
-                assert sum(stats["ctx_tier_sets"][label].values()) == n
+                assert sum(stats["lines"]["ctx_tier_sets"][label].values()) == n
             for product, n in stats["product_lines"].items():
-                assert sum(stats["product_tier_sets"][product].values()) == n
-            for per_sig in (*stats["ctx_tier_sets"].values(), *stats["product_tier_sets"].values()):
+                assert sum(stats["lines"]["product_tier_sets"][product].values()) == n
+            for per_sig in (
+                *stats["lines"]["ctx_tier_sets"].values(),
+                *stats["lines"]["product_tier_sets"].values(),
+            ):
                 assert all("*" not in sig for sig in per_sig)
 
     def test_context_and_product_signatures_use_only_that_labels_runs(self, tmp_path):
@@ -1367,8 +1500,8 @@ class TestTierSets:
         )
         stats = _find_file(payload["tree"], "top.c")["stats"]
         # line 1: h1/app = system run only, h2/app = unit run only (zero-hit unit2 ignored)
-        assert stats["ctx_tier_sets"]["h1/app"] == {"0": 1}
-        assert stats["ctx_tier_sets"]["h2/app"] == {"1": 3}
-        assert stats["ctx_tier_sets"]["h1/agent"] == {"1": 1}
-        assert stats["product_tier_sets"]["app"] == {"0+1": 1, "1": 2}
-        assert stats["product_tier_sets"]["agent"] == {"1": 1}
+        assert stats["lines"]["ctx_tier_sets"]["h1/app"] == {"0": 1}
+        assert stats["lines"]["ctx_tier_sets"]["h2/app"] == {"1": 3}
+        assert stats["lines"]["ctx_tier_sets"]["h1/agent"] == {"1": 1}
+        assert stats["lines"]["product_tier_sets"]["app"] == {"0+1": 1, "1": 2}
+        assert stats["lines"]["product_tier_sets"]["agent"] == {"1": 1}

@@ -104,7 +104,7 @@ class TestBranchHits:
     def test_to_dict(self):
         bh = BranchHits(block=1, branch=2)
         bh.hits.add("system", 3)
-        d = bh.to_dict()
+        d = bh.to_dict(breakdown=Breakdown())
         assert d["block"] == 1
         assert d["branch"] == 2
         assert d["hits"]["system"] == 3
@@ -237,7 +237,7 @@ class TestCoverageStore:
         # A well-formed current-version file may still omit the optional "runs"/"tier_colors"
         # keys (e.g. a minimal hand-written fixture); load() must default them.
         minimal = {
-            "format": 9,
+            "format": 11,
             "tier_order": ["system"],
             "files": [
                 {
@@ -284,7 +284,7 @@ class TestCoverageStore:
         store_json.write_text(
             json.dumps(
                 {
-                    "format": 9,
+                    "format": 11,
                     "tier_order": ["system"],
                     "files": [{"path": "/x/f.c", "lines": {}}],
                 }
@@ -413,7 +413,7 @@ class TestRuns:
 
     def test_load_defaults_runs_when_absent(self, tmp_path):
         minimal = {
-            "format": 9,
+            "format": 11,
             "tier_order": ["system"],
             "files": [{"path": "/a.c", "lines": {"1": {"hits": {"system": 1}, "branches": []}}}],
         }
@@ -456,7 +456,7 @@ class TestStoreConfig:
 
     def test_load_defaults_thresholds_when_absent(self, tmp_path) -> None:
         p = tmp_path / "store.json"
-        p.write_text('{"format": 9, "tier_order": ["system"], "files": []}')
+        p.write_text('{"format": 11, "tier_order": ["system"], "files": []}')
         loaded = CoverageStore.load(path=p)
         assert loaded.thresholds == Thresholds()
 
@@ -550,15 +550,15 @@ class TestLineTicketSlot:
         assert c.ticket == ["PROJ-2"]
 
 
-def test_format_is_ten():
-    """v10 adds the ``breakdown`` switches and a per-line ``product`` map."""
-    assert STORE_FORMAT_VERSION == 10
+def test_format_is_eleven():
+    """v11 adds each branch's ``run`` and ``product`` credit, as a line has."""
+    assert STORE_FORMAT_VERSION == 11
 
 
 def test_v8_store_fails_loud(tmp_path):
-    """The v9 bump is real for on-disk data: a v8 store is refused, not read."""
+    """The v11 bump is real for on-disk data: a v8 store is refused, not read."""
     (tmp_path / "store.json").write_text('{"format": 8}')
-    with pytest.raises(ValueError, match="v9 or v10 required"):
+    with pytest.raises(ValueError, match="v11 required"):
         CoverageStore.load(path=tmp_path / "store.json")
 
 
@@ -605,7 +605,7 @@ def test_v4_store_is_rejected_loud(tmp_path):
     """A v4 store.json (pre-list ticket, no tickets table) fails loud, no migration."""
     path = tmp_path / "store.json"
     path.write_text(json.dumps({"format": 4, "files": [], "runs": []}))
-    with pytest.raises(ValueError, match="v9"):
+    with pytest.raises(ValueError, match="v11"):
         CoverageStore.load(path=path)
 
 
@@ -681,14 +681,14 @@ def test_line_merge_unions_asserted_ids_per_tier():
 
 def test_v5_store_fails_loud(tmp_path):
     (tmp_path / "store.json").write_text('{"format": 5}')
-    with pytest.raises(ValueError, match="v9 or v10 required"):
+    with pytest.raises(ValueError, match="v11 required"):
         CoverageStore.load(path=tmp_path / "store.json")
 
 
 def test_v6_store_fails_loud(tmp_path):
     """A v6 store is refused, not read."""
     (tmp_path / "store.json").write_text('{"format": 6}')
-    with pytest.raises(ValueError, match="v9 or v10 required"):
+    with pytest.raises(ValueError, match="v11 required"):
         CoverageStore.load(path=tmp_path / "store.json")
 
 
@@ -726,7 +726,7 @@ class TestFunctions:
         store_json.write_text(
             json.dumps(
                 {
-                    "format": 9,
+                    "format": 11,
                     "tier_order": ["system"],
                     "files": [{"path": "/x/f.c", "lines": {}}],
                 }
@@ -740,7 +740,7 @@ class TestFunctions:
         store_json.write_text(
             json.dumps(
                 {
-                    "format": 9,
+                    "format": 11,
                     "tier_order": [],
                     "files": [
                         {

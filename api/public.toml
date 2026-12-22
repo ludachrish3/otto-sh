@@ -412,13 +412,21 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.coverage:CoverageStore.add_branch_hits"]
+positional = ["line", "tier", "triples"]
+why = "loader-facing: the line, the tier and the branch triples a loader read for it, in that order"
+
+[symbols."otto.coverage:CoverageStore.add_line_hits"]
+positional = ["line", "tier", "count"]
+why = "loader-facing: the line, the tier and the hit count a loader read for it, in that order"
+
 [symbols."otto.coverage:CoverageStore.credit_run"]
-positional = ["line", "run_id", "count"]
-why = "loader-facing: the line, then the run it credits and how many hits"
+positional = ["record", "run_id", "count"]
+why = "loader-facing: the line or branch, then the run it credits and how many hits"
 
 [symbols."otto.coverage:CoverageStore.product_hits"]
-positional = ["line"]
-why = "a read of one line: the line is the call's only argument, as credit_run's first"
+positional = ["record"]
+why = "a read of one line or branch: the record is the call's only argument, as credit_run's first"
 
 [symbols."otto.coverage:CoverageStore.register_tier"]
 positional = ["tier"]

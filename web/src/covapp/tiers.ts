@@ -3,6 +3,7 @@
 // place that reads one, mirroring `tier_signature` in
 // `src/otto/coverage/renderer/spa_data.py` (indices ascending, joined by `+`,
 // an asserted tier suffixed `*`).
+import { ownEntry } from "./ownEntry";
 import type { BranchJson, IndexPayload, LineJson } from "./types";
 
 /** The tiers a pin keeps. `indices === null` is no pin: every tier counts. */
@@ -148,7 +149,7 @@ function hitsParts(
 ): SignaturePart[] {
   const parts: SignaturePart[] = [];
   tierOrder.forEach((tier, i) => {
-    if (Object.hasOwn(hits, tier) && (hits[tier] ?? 0) > 0) {
+    if ((ownEntry(hits, tier) ?? 0) > 0) {
       parts.push({ tier: i, asserted: isAsserted(tier) });
     }
   });
@@ -205,9 +206,9 @@ export function coalesceRanges(lines: readonly number[]): [number, number][] {
 }
 
 /** The display label of the tier NAME `name`: a tier with no label shows its
- * name. */
+ * name. Read by own key: a tier may be named `toString`. */
 export function tierLabel(index: IndexPayload | null, name: string): string {
-  return index?.tier_labels[name] ?? name;
+  return ownEntry(index?.tier_labels, name) ?? name;
 }
 
 /** `tierLabel` of each of `names`, in their given order. The one spelling the

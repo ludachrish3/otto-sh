@@ -30,7 +30,7 @@ import type { FocusScope } from "./contexts";
 import {
   type Count,
   cardCount,
-  lineInScope,
+  hitInScope,
   rowCounts,
   type TierFigure,
   tierFigureRows,
@@ -70,7 +70,7 @@ import type {
  * `asserted_per_tier` and `asserted_only` (the signatures determine those figures, and
  * the readers take them from there), and branches/flags/`ctx_lines`/`product_lines`/
  * the run- and product-scoped signature maps, none of which exists in a per-ticket
- * form. Branch % declines under a ticket (not tracked per ticket, as it is not per run),
+ * form. Branch % declines under a ticket (a ticket owns lines, not branches),
  * and every caller that has both a ticket and a scope pinned DECLINES the composed
  * number outright rather than reading a run-scoped map against the ticket-scoped
  * denominator (`ticketTreeRow`'s `scope` branch below, and `rowCounts`). */
@@ -212,8 +212,7 @@ export function ticketMissingRanges(
 
 /** `DirectoryPage`'s ticket-only StatsCard rows: one row per tier followed
  * by the ticket's own summary row. Branch/decision stay `null` — "no data"
- * — because neither is tracked per-ticket (same as `focusedTreeRow`'s
- * branch is `null` because it isn't tracked per-run).
+ * — because a ticket owns lines, so neither is tracked per ticket.
  *
  * The per-tier rows exist because the emitter carries each ticket file's
  * covered lines as signature counts (`TicketChunk.files[].tier_sets`),
@@ -278,14 +277,14 @@ export function ticketTreeRow(
  * Optional `scope` composes run/product focus's numerator with the ticket's
  * denominator (spec's headline example: "PROJ-412's lines, as proven by the
  * manual run") — a line counts toward `hit` only if BOTH the ticket owns it
- * AND it is in `scope` (`lineInScope`, the same membership rule
+ * AND it is in `scope` (`hitInScope`, the same membership rule
  * `FilePage.tsx`'s own row tinting and `format.ts`'s `focusedFileRow` use);
  * without `scope`, `lineCovered` under `selection` (the tier pin, which
  * carries hide-asserted) — the file page's one "is this line covered"
  * decision, the one `chunkTierRows` asks. The tier pin needs no extra
  * handling: `resolveScope` already cut the scope's runs to the selected tiers
  * (a scope the selection emptied has no member run, so it reads 0). The
- * `scope` branch needs no hide-asserted narrowing: `lineInScope` reads
+ * `scope` branch needs no hide-asserted narrowing: `hitInScope` reads
  * recorded run and product hits, which an override never populates. */
 export function ticketFileRow(
   index: IndexPayload,
@@ -299,7 +298,7 @@ export function ticketFileRow(
   for (const line of Object.values(chunk.lines)) {
     if (!line.ticket?.includes(ticketId)) continue;
     owned++;
-    const isHit = scope ? lineInScope(line, scope) : lineCovered(line, index, selection);
+    const isHit = scope ? hitInScope(line, scope) : lineCovered(line, index, selection);
     if (isHit) hit++;
   }
   return [

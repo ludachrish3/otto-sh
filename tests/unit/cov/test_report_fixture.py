@@ -65,6 +65,20 @@ def test_fixture_report_has_branch_pills(tmp_path):
     assert not_taken["reachable"] == {"system": True, "unit": True}
     assert unreachable["hits"] == {}
     assert unreachable["reachable"] == {"system": False, "unit": False}
+    # Only the taken branch is credited, to the run of each tier that took it.
+    ids = {r["label"]: str(r["id"]) for r in payload["runs"]}
+    assert taken["run"] == {ids["router-a/firmware"]: 4, ids["ci-01/firmware"]: 8}
+    assert "run" not in not_taken
+    assert "run" not in unreachable
+    assert main_node["stats"]["branches"] == {
+        "total": 3,
+        "hit": 1,
+        "per_tier": {"system": 1, "unit": 1, "manual": 0, "bench": 0},
+        "tier_sets": {"0+1": 1},
+        "ctx_tier_sets": {"router-a/firmware": {"0": 1}, "ci-01/firmware": {"1": 1}},
+        "product_tier_sets": {"firmware": {"0+1": 1}},
+        "ctx_product_tier_sets": {},
+    }
 
 
 def test_ring_c_branches_agree_with_its_lines(tmp_path):
@@ -95,7 +109,15 @@ def test_ring_c_branches_agree_with_its_lines(tmp_path):
         "hit": 4,
         "per_tier": {"system": 2, "unit": 2, "manual": 0, "bench": 0},
         "tier_sets": {"0": 2, "1": 2},
+        "ctx_tier_sets": {"router-b/agent": {"0": 2}, "ci-01/agent": {"1": 2}},
+        "product_tier_sets": {"agent": {"0": 2, "1": 2}},
+        "ctx_product_tier_sets": {},
     }
+    ids = {r.label: r.id for r in store.runs}
+    for check in (9, 17):
+        fall_through, early_return = ring.lines[check].branches
+        assert fall_through.run_hits == {ids["router-b/agent"]: 5}
+        assert early_return.run_hits == {ids["ci-01/agent"]: 1}
 
 
 def test_display_paths_are_short_and_deterministic(tmp_path):
@@ -239,6 +261,14 @@ def test_line_pct_counts_pin_utils_c_below_main_c(tmp_path):
         "asserted_per_tier": {"system": 0, "unit": 0, "manual": 0, "bench": 1},
         "asserted_only": 1,
         "tier_sets": {"0": 3, "0+1": 3, "1": 1, "3": 1, "3*": 1},
+        "ctx_tier_sets": {
+            "router-a/firmware": {"0": 3},
+            "ci-01/firmware": {"1": 4},
+            "router-b/firmware": {"0": 3},
+            "bench-7/bootloader": {"2": 1},
+        },
+        "product_tier_sets": {"firmware": {"0+1": 3, "1": 1, "0": 3}, "bootloader": {"2": 1}},
+        "ctx_product_tier_sets": {},
     }
     assert utils_node["stats"]["lines"] == {
         "total": 2,
@@ -247,6 +277,9 @@ def test_line_pct_counts_pin_utils_c_below_main_c(tmp_path):
         "asserted_per_tier": {"system": 0, "unit": 0, "manual": 0, "bench": 0},
         "asserted_only": 0,
         "tier_sets": {"1": 1},
+        "ctx_tier_sets": {"ci-01/firmware": {"1": 1}},
+        "product_tier_sets": {"firmware": {"1": 1}},
+        "ctx_product_tier_sets": {},
     }
 
 

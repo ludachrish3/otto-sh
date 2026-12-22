@@ -17,6 +17,7 @@ import {
   signatureCounts,
   type TierSelection,
   tierHits,
+  tierLabel,
 } from "./tiers";
 import type { BranchJson, LineJson } from "./types";
 
@@ -179,5 +180,14 @@ describe("coalesceRanges", () => {
   }[];
   it.each(cases.map((c) => [JSON.stringify(c.lines), c] as const))("matches %s", (_name, c) => {
     expect(coalesceRanges(c.lines)).toEqual(c.ranges);
+  });
+});
+
+describe("tierLabel", () => {
+  it("reads a label by its own key: a tier named toString shows its name", () => {
+    const index = makeIndex({ tier_labels: { system: "System" } });
+    expect(tierLabel(index, "system")).toBe("System");
+    expect(tierLabel(index, "toString")).toBe("toString");
+    expect(tierLabel(null, "unit")).toBe("unit");
   });
 });

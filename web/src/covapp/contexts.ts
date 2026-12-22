@@ -14,7 +14,7 @@
 // callers list `ctx.runs`, never read one run as the context's.
 //
 // Line counts are never computed here. A context's total and per-file
-// counts are read off the tree's `Stats.ctx_tier_sets` rollup (spa_data.py's
+// counts are read off the tree's `Stats.lines.ctx_tier_sets` rollup (spa_data.py's
 // `_file_stats`, the one place that decides "lines this label hit") through
 // the tier pin's predicate (`selectedHits`), which counts a line once however
 // many of the label's captures hit it. Summing per-run `run_contrib` counts
@@ -26,8 +26,9 @@
 // decided before any narrowing; a scope the selection empties is a live
 // scope (`emptiedBySelection`) that reads 0 everywhere.
 import { pinnableProducts } from "./breakdown";
+import { ownEntry } from "./ownEntry";
 import { EVERY_TIER, isTierSelected, selectedHits, type TierSelection } from "./tiers";
-import type { DirNode, IndexPayload, RunJson, Stats } from "./types";
+import type { DirNode, IndexPayload, RunJson, StatBucket } from "./types";
 
 /** What the numerator is narrowed to: a context (run label), a product, or
  * both — the single value every page recomputes against, so a page never
@@ -44,7 +45,7 @@ export interface FocusScope {
    * from its member runs, not from this field. */
   tier: string;
   /** Member runs whose tier the selection keeps — the file-page numerator
-   * (`lineInScope`). Empty only when `emptiedBySelection`. */
+   * (`hitInScope`). Empty only when `emptiedBySelection`. */
   runs: RunJson[];
   /** Every member run BEFORE the tier narrowing: the file page's hit cells
    * show an unselected tier's real member-run hits, dimmed. Equal to `runs`
@@ -53,8 +54,8 @@ export interface FocusScope {
   ctxLabel: string | null;
   product: string | null;
   /** A bare product in a report that recorded no run contexts: its lines
-   * carry no run map, so `lineInScope` reads each line's product fold
-   * (`line.product[product]`) in the member runs' tiers. Every other scope
+   * carry no run map, so `hitInScope` reads each line's or branch's product
+   * fold (`record.product[product]`) in the member runs' tiers. Every other scope
    * reads the line's run map for its member runs. */
   readsProductFold: boolean;
   /** The tier selection left this scope no member run: it is still the
@@ -101,12 +102,17 @@ export interface Context {
    * tier out (its count is still the real one). */
   hosts: [string, number, boolean][];
   /** Distinct lines a member hit, counted under the selection: the tree
-   * root's `ctx_tier_sets[label]` through `selectedHits`. */
+   * root's `lines.ctx_tier_sets[label]` through `selectedHits`. */
   lines: number;
+  /** Distinct branches a member took, counted under the selection: the tree
+   * root's `branches.ctx_tier_sets[label]` through `selectedHits`, the same
+   * read as `lines`. Never a sum over runs, which would count a branch once
+   * per capture. */
+  branches: number;
   /** Revoked CREDITS, summed over member runs (a credit is one run's hit on
    * one line, so two runs' revoked credits on one line are two). */
   revoked: number;
-  /** `[displayPath, count]` from each file node's `ctx_tier_sets[label]`
+  /** `[displayPath, count]` from each file node's `lines.ctx_tier_sets[label]`
    * under the selection (files counting 0 are left out), sorted desc by
    * count then asc by path (ties broken deterministically). */
   files: [string, number][];
@@ -134,14 +140,14 @@ function hostDisplay(run: RunJson): string {
 }
 
 /** Each label's `[displayPath, count]` list, read off every file node's
- * `stats.ctx_tier_sets` under `selection` in one walk of the tree. Desc by
+ * `stats.lines.ctx_tier_sets` under `selection` in one walk of the tree. Desc by
  * count; ties broken asc by path so output is deterministic. */
 function filesByLabel(tree: DirNode, selection: TierSelection): Map<string, [string, number][]> {
   const out = new Map<string, [string, number][]>();
   const walk = (node: DirNode) => {
     for (const child of node.dirs) walk(child);
     for (const file of node.files) {
-      for (const [label, sets] of Object.entries(file.stats.ctx_tier_sets)) {
+      for (const [label, sets] of Object.entries(file.stats.lines.ctx_tier_sets)) {
         const count = selectedHits(sets, selection);
         if (count <= 0) continue;
         const list = out.get(label) ?? [];
@@ -165,7 +171,8 @@ const RUNS_BY_TIER = new WeakMap<readonly RunJson[], ReadonlyMap<string, readonl
 /** `runs` grouped by tier, in first-appearance order: the ONE run-tier
  * grouping. `tiersOf` (a context's tiers), `scopeRunTiers` (a scope's
  * member-run tiers, which the directory tree's per-tier columns read) and
- * `lineTierHits` (a line's hits per tier, the file page's cells) all go
+ * `scopeTierHits` (a line's or branch's hits per tier, the file page's cells and
+ * pills) all go
  * through it, so no site re-derives which tiers a set of runs covers.
  *
  * The file page asks once per line for the same `scope.runs` /
@@ -253,14 +260,15 @@ export function contextLabels(index: IndexPayload): Set<string> {
 /** Groups `payload.runs` by `label`, insertion order of first appearance
  * (both for the returned `Context[]` order and each context's own `runs`
  * member order). Line totals and per-file counts come from the tree's
- * `ctx_tier_sets` rollup under `selection`; the status from the same rollup
+ * `lines.ctx_tier_sets` rollup under `selection`; the status from the same rollup
  * UNFILTERED; the per-host rows and revoked credits from
  * `payload.run_contrib[String(run.id)]`, defensively defaulted (`?? 0`) — a
  * run with no matching entry (the data contract doesn't guarantee one)
  * contributes zero rather than throwing. */
 export function groupContexts(payload: IndexPayload, selection: TierSelection): Context[] {
   const files = filesByLabel(payload.tree, selection);
-  const rootSets = payload.tree.stats.ctx_tier_sets;
+  const rootSets = payload.tree.stats.lines.ctx_tier_sets;
+  const branchSets = payload.tree.stats.branches.ctx_tier_sets;
 
   return [...membersByLabel(payload.runs)].map(([label, runs]) => {
     const hosts: [string, number, boolean][] = [];
@@ -279,8 +287,11 @@ export function groupContexts(payload: IndexPayload, selection: TierSelection): 
       if (run.aging) anyAging = true;
       if (run.dirty_remap) anyRemapped = true;
     }
-    const lines = selectedHits(rootSets[label], selection);
-    const unfiltered = selectedHits(rootSets[label], EVERY_TIER);
+    const hitsIn = (sets: Record<string, Record<string, number>>, sel: TierSelection) =>
+      selectedHits(ownEntry(sets, label), sel);
+    const lines = hitsIn(rootSets, selection);
+    const branches = hitsIn(branchSets, selection);
+    const unfiltered = hitsIn(rootSets, EVERY_TIER);
     const tiers = tiersOf(runs, payload.tier_order);
 
     const status: Context["status"] =
@@ -297,6 +308,7 @@ export function groupContexts(payload: IndexPayload, selection: TierSelection): 
       readsProductFold: false,
       hosts,
       lines,
+      branches,
       revoked,
       files: files.get(label) ?? [],
       status,
@@ -413,20 +425,29 @@ export function productEmptiedBySelection(
   return scope?.emptiedBySelection === true;
 }
 
-/** The signature map of the lines credited to `scope` within whatever tree
- * node `stats` came from, whatever the selection: `product_tier_sets` for a
- * bare product, `ctx_tier_sets` for a bare context. A context with a product
- * reads the label's `ctx_product_tier_sets` entry when the node has one (a
- * label whose runs carry more than one product: a free-form `--tier` name
- * can share a `<host>/<product>` label), and the label's own `ctx_tier_sets`
- * otherwise: such a label carries one product, which `resolveScope` has
- * already proved is the pinned one (a mismatch is no scope at all). */
-export function scopeTreeSets(stats: Stats, scope: FocusScope): Record<string, number> | undefined {
-  if (isBareProduct(scope)) return stats.product_tier_sets[scope.product];
+/** The signature map of what `scope` took within whatever tree node `bucket`
+ * (its `lines` or its `branches`) came from, whatever the selection:
+ * `product_tier_sets` for a bare product, `ctx_tier_sets` for a bare context.
+ * A context with a product reads the label's `ctx_product_tier_sets` entry when
+ * the node has one (a label whose runs carry more than one product: a
+ * free-form `--tier` name can share a `<host>/<product>` label), and the
+ * label's own `ctx_tier_sets` otherwise: such a label carries one product,
+ * which `resolveScope` has already proved is the pinned one (a mismatch is no
+ * scope at all). Every key is read by its own name (`ownEntry`): labels and
+ * products are free-form. */
+export function scopeTreeSets(
+  bucket: StatBucket,
+  scope: FocusScope,
+): Record<string, number> | undefined {
+  if (isBareProduct(scope)) return ownEntry(bucket.product_tier_sets, scope.product);
   const { ctxLabel, product } = scope;
-  if (ctxLabel === null || product === null) return stats.ctx_tier_sets[ctxLabel ?? scope.label];
-  const perProduct = stats.ctx_product_tier_sets[ctxLabel];
-  return perProduct !== undefined ? perProduct[product] : stats.ctx_tier_sets[ctxLabel];
+  if (ctxLabel === null || product === null) {
+    return ownEntry(bucket.ctx_tier_sets, ctxLabel ?? scope.label);
+  }
+  const perProduct = ownEntry(bucket.ctx_product_tier_sets, ctxLabel);
+  return perProduct !== undefined
+    ? ownEntry(perProduct, product)
+    : ownEntry(bucket.ctx_tier_sets, ctxLabel);
 }
 
 /** Lowercase, space-joined haystack for the free-text search filter — label,

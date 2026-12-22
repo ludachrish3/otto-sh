@@ -14,7 +14,8 @@
 import { describe, expect, it } from "vitest";
 import { type Context, type FocusScope, resolveScope } from "./contexts";
 import { rowCounts } from "./format";
-import { emptyStats, makeIndex, makeRun } from "./testUtils";
+import { emptyStats } from "./stats";
+import { makeIndex, makeRun } from "./testUtils";
 import {
   scopeTreeToTicket,
   ticketChunkScope,
@@ -489,6 +490,7 @@ const MANUAL_RUN_CTX: Context = {
   product: null,
   hosts: [["host-1", 1, false]],
   lines: 1,
+  branches: 0,
   revoked: 0,
   files: [],
   status: "ok",

@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { _resetSessionQueryForTests } from "./chrome/SearchPalette";
 import * as dataModule from "./data";
-import { emptyStats, makeIndex as makeIndexBase } from "./testUtils";
+import { emptyStats } from "./stats";
+import { makeIndex as makeIndexBase } from "./testUtils";
 import type { FileChunk, IndexPayload } from "./types";
 
 function makeIndex(): IndexPayload {

@@ -7,11 +7,13 @@ import {
   productEmptiedBySelection,
   resolveScope,
   runsByTier,
+  scopeTreeSets,
   searchHaystack,
 } from "./contexts";
 import { rowCounts } from "./format";
-import { ctxTree, emptyStats, makeIndex, makeRun, tierSetsFor } from "./testUtils";
-import { EVERY_TIER, type TierSelection } from "./tiers";
+import { emptyStats } from "./stats";
+import { ctxTree, makeIndex, makeRun, tierSetsFor } from "./testUtils";
+import { EVERY_TIER, selectedHits, type TierSelection } from "./tiers";
 import type { IndexPayload, RunJson, Stats } from "./types";
 
 /** The hit lines a scoped tree row shows (`rowCounts`, the one reader of a
@@ -53,6 +55,29 @@ describe("groupContexts", () => {
     // Per-host rows are each capture's own count; the context total is the
     // tree's distinct-line rollup, never their sum.
     expect(ctx.lines).toBe(1200);
+  });
+
+  it("counts a context's branches off the root's branch signatures, once per branch", () => {
+    // Two runs of one label took the same 7 branches; the root's signature map
+    // names each branch once, so the context took 7, never 14.
+    const runs: RunJson[] = [
+      makeRun({ id: 1, label: "nightly-full", tier: "system" }),
+      makeRun({ id: 2, label: "nightly-full", tier: "unit" }),
+      makeRun({ id: 3, label: "toString", tier: "system" }),
+    ];
+    const tree = ctxTree({ "src/a.c": { "nightly-full": 1 } }, 10);
+    tree.stats.branches = {
+      ...tree.stats.branches,
+      total: 20,
+      ctx_tier_sets: { "nightly-full": { "0": 4, "0+1": 3 }, toString: { "0": 2 } },
+    };
+    const index = makeIndex({ runs, tree });
+    const [nightly, odd] = groupContexts(index, EVERY_TIER);
+    expect(nightly?.branches).toBe(7);
+    expect(odd?.branches).toBe(2);
+    // Under a unit-only pin only the signatures unit is in count.
+    const unitOnly = { indices: new Set([1]), hideAsserted: false };
+    expect(groupContexts(index, unitOnly)[0]?.branches).toBe(3);
   });
 
   it("does not dedupe hosts: the same host display twice yields two host entries", () => {
@@ -301,9 +326,11 @@ describe("resolveScope / scopedHits", () => {
   const stats = emptyStats({
     ctx_lines: ctxLines,
     product_lines: productLines,
-    ctx_product_tier_sets: {},
-    ctx_tier_sets: tierSetsFor(ctxLines),
-    product_tier_sets: tierSetsFor(productLines),
+    lines: {
+      ctx_product_tier_sets: {},
+      ctx_tier_sets: tierSetsFor(ctxLines),
+      product_tier_sets: tierSetsFor(productLines),
+    },
   });
 
   it("a bare product scope spans contexts and tiers", () => {
@@ -377,8 +404,10 @@ describe("resolveScope / scopedHits", () => {
       ],
     });
     const fileStats = emptyStats({
-      ctx_tier_sets: { "h/app": { "0": 1, "1": 1 } },
-      ctx_product_tier_sets: { "h/app": { app: { "1": 1 } } },
+      lines: {
+        ctx_tier_sets: { "h/app": { "0": 1, "1": 1 } },
+        ctx_product_tier_sets: { "h/app": { app: { "1": 1 } } },
+      },
     });
     const pinned = { indices: new Set([0, 1]), hideAsserted: false };
     const scope = resolveScope(shared, "h/app", "app", pinned, { contextsRecorded: true });
@@ -386,13 +415,57 @@ describe("resolveScope / scopedHits", () => {
     expect(scope && scopedHits(shared, fileStats, scope, pinned)).toBe(1);
     // A file only the tracefile hit carries the label's entry, empty: 0, not 1.
     const tracefileOnly = emptyStats({
-      ctx_tier_sets: { "h/app": { "0": 1 } },
-      ctx_product_tier_sets: { "h/app": {} },
+      lines: { ctx_tier_sets: { "h/app": { "0": 1 } }, ctx_product_tier_sets: { "h/app": {} } },
     });
     expect(scope && scopedHits(shared, tracefileOnly, scope, pinned)).toBe(0);
     // The bare context still reads the label's whole map.
     const bare = resolveScope(shared, "h/app", null, pinned, { contextsRecorded: true });
     expect(bare && scopedHits(shared, fileStats, bare, pinned)).toBe(2);
+  });
+
+  it("the branch bucket's pair entry reads the same way: 0 for the pair, the label's whole map for the bare context", () => {
+    const shared = makeIndex({
+      tier_order: ["h/app", "system"],
+      products: ["app"],
+      runs: [
+        makeRun({ id: 1, label: "h/app", tier: "h/app", product: "", host: "" }),
+        makeRun({ id: 2, label: "h/app", tier: "system", product: "app", host: "h" }),
+      ],
+    });
+    const pinned = { indices: new Set([0, 1]), hideAsserted: false };
+    const pair = resolveScope(shared, "h/app", "app", pinned, { contextsRecorded: true });
+    const bare = resolveScope(shared, "h/app", null, pinned, { contextsRecorded: true });
+    if (pair === undefined || bare === undefined) throw new Error("scope expected");
+    const both = emptyStats({
+      branches: {
+        ctx_tier_sets: { "h/app": { "0": 1, "1": 1 } },
+        ctx_product_tier_sets: { "h/app": { app: { "1": 1 } } },
+      },
+    });
+    const tracefileOnly = emptyStats({
+      branches: { ctx_tier_sets: { "h/app": { "0": 1 } }, ctx_product_tier_sets: { "h/app": {} } },
+    });
+    expect(selectedHits(scopeTreeSets(both.branches, pair), pinned)).toBe(1);
+    expect(selectedHits(scopeTreeSets(tracefileOnly.branches, pair), pinned)).toBe(0);
+    expect(selectedHits(scopeTreeSets(both.branches, bare), pinned)).toBe(2);
+    expect(selectedHits(scopeTreeSets(tracefileOnly.branches, bare), pinned)).toBe(1);
+  });
+
+  it("a label or product named like an Object.prototype member finds no entry in a map without it", () => {
+    const empty = emptyStats();
+    const named = (ctxLabel: string | null, product: string | null): FocusScope => ({
+      label: ctxLabel ?? product ?? "",
+      tier: "",
+      runs: [],
+      memberRuns: [],
+      ctxLabel,
+      product,
+      readsProductFold: false,
+      emptiedBySelection: false,
+    });
+    expect(scopeTreeSets(empty.lines, named("toString", null))).toBeUndefined();
+    expect(scopeTreeSets(empty.lines, named(null, "valueOf"))).toBeUndefined();
+    expect(scopeTreeSets(empty.branches, named("constructor", "hasOwnProperty"))).toBeUndefined();
   });
 
   it("a product absent from index.products is ignored, falling back to the ctx scope", () => {
@@ -488,8 +561,7 @@ describe("scopes under a tier selection", () => {
     unit: { "1": 3 },
   };
   const stats = emptyStats({
-    ctx_tier_sets: ctxSets,
-    product_tier_sets: { app: { "0": 6, "1": 2, "0+1": 4 } },
+    lines: { ctx_tier_sets: ctxSets, product_tier_sets: { app: { "0": 6, "1": 2, "0+1": 4 } } },
   });
   const tree = {
     name: "acme-fw",
@@ -499,16 +571,20 @@ describe("scopes under a tier selection", () => {
         name: "a.c",
         path: "src/a.c",
         chunk: "src_a.c",
-        stats: emptyStats({ ctx_tier_sets: { "mixed/app": { "0": 3, "1": 1, "0+1": 4 } } }),
+        stats: emptyStats({
+          lines: { ctx_tier_sets: { "mixed/app": { "0": 3, "1": 1, "0+1": 4 } } },
+        }),
       },
       {
         name: "b.c",
         path: "src/b.c",
         chunk: "src_b.c",
-        stats: emptyStats({ ctx_tier_sets: { "mixed/app": { "1": 1 }, "h1/app": { "0": 5 } } }),
+        stats: emptyStats({
+          lines: { ctx_tier_sets: { "mixed/app": { "1": 1 }, "h1/app": { "0": 5 } } },
+        }),
       },
     ],
-    stats: emptyStats({ ctx_tier_sets: ctxSets }),
+    stats: emptyStats({ lines: { ctx_tier_sets: ctxSets } }),
   };
   const indexWithTree = { ...index, tree };
 

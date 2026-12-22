@@ -7,7 +7,7 @@
 /** `IndexPayload["format"]` / `FileChunk["stamp"]`-adjacent format marker.
  * Mirrors `OTTO_COV_DATA_FORMAT` in spa_data.py — bump both together or
  * never (Global Constraints). */
-export const EXPECTED_DATA_FORMAT = 5;
+export const EXPECTED_DATA_FORMAT = 6;
 
 export interface Thresholds {
   high: number;
@@ -76,6 +76,16 @@ export interface StatBucket {
    * suffixed `*` (lines only). The signatures partition the hit lines, so the
    * values sum to `hit`. */
   tier_sets: Record<string, number>;
+  /** Per run label: tier-signature counts built from THAT label's runs' hits only. */
+  ctx_tier_sets: Record<string, Record<string, number>>;
+  /** Per product: tier-signature counts built from that product's runs' hits only. */
+  product_tier_sets: Record<string, Record<string, number>>;
+  /** Per run label whose runs carry more than one product (a free-form `--tier` name
+   * can share a `<host>/<product>` label), per product: the signature counts of that
+   * (label, product) pair's runs alone. Present (possibly empty) wherever such a label
+   * took a line (a branch, in `Stats.branches`); absent for every other label, whose
+   * `ctx_tier_sets` map IS the pair's. Read by `scopeTreeSets` alone. */
+  ctx_product_tier_sets: Record<string, Record<string, Record<string, number>>>;
 }
 
 /** `Stats["lines"]` — a `StatBucket` plus manual-override provenance
@@ -102,20 +112,12 @@ export interface Stats {
     aging: number;
     excluded: number;
   };
-  /** Hit-line counts per run label, within this node — powers the focus filter. */
+  /** Hit-line counts per run label, within this node. Emitted, but nothing in
+   * the app reads it: the signature maps carry the figures. */
   ctx_lines: Record<string, number>;
-  /** Hit-line counts per product, within this node — powers the product filter. */
+  /** Hit-line counts per product, within this node. Emitted and unread, like
+   * `ctx_lines`. */
   product_lines: Record<string, number>;
-  /** Per run label: tier-signature counts built from THAT label's runs' hits only. */
-  ctx_tier_sets: Record<string, Record<string, number>>;
-  /** Per product: tier-signature counts built from that product's runs' hits only. */
-  product_tier_sets: Record<string, Record<string, number>>;
-  /** Per run label whose runs carry more than one product (a free-form `--tier` name
-   * can share a `<host>/<product>` label), per product: the signature counts of that
-   * (label, product) pair's runs alone. Present (possibly empty) wherever such a label
-   * hit a line; absent for every other label, whose `ctx_tier_sets` map IS the pair's.
-   * Read by `scopeTreeSets` alone. */
-  ctx_product_tier_sets: Record<string, Record<string, Record<string, number>>>;
 }
 
 export interface FileNode {
@@ -231,24 +233,29 @@ export interface TicketChunk {
   }[];
 }
 
-export interface BranchJson {
+/** The runs and products that took a line or a branch: the credit both carry. */
+export interface CreditJson {
+  /** Run id (as a string) -> hits. Present only when at least one run recorded
+   * hits here. */
+  run?: Record<string, number>;
+  /** product -> tier -> hits: the run hits folded per product. Present only when
+   * the report records the product breakdown but not run contexts (with run
+   * contexts, `run` already names every product's hits) and a run naming a
+   * product hit here. */
+  product?: Record<string, Record<string, number>>;
+}
+
+export interface BranchJson extends CreditJson {
   block: number;
   branch: number;
   hits: Record<string, number>;
   reachable: Record<string, boolean>;
 }
 
-export interface LineJson {
+export interface LineJson extends CreditJson {
   hits: Record<string, number>;
   branches: BranchJson[];
   state: "stale" | "aging" | null;
-  /** Present only when at least one run recorded hits on this line. */
-  run?: Record<string, number>;
-  /** product -> tier -> hits: the line's run hits folded per product. Present
-   * only when the report records the product breakdown but not run contexts
-   * (with run contexts, `run` already names every product's hits) and a run
-   * naming a product hit this line. */
-  product?: Record<string, Record<string, number>>;
   /** Present only when at least one run's evidence for this line was revoked. */
   stale_run?: number[];
   /** Ticket ids owning this line (commit-message attribution); omitted

@@ -16,28 +16,9 @@ import {
   loadTicketChunk,
   StampMismatchError,
 } from "./data";
+import { emptyStats } from "./stats";
 import type { FileChunk, IndexPayload, SearchChunk, SymbolsChunk, TicketChunk } from "./types";
 import { EXPECTED_DATA_FORMAT } from "./types";
-
-function emptyStats() {
-  return {
-    lines: {
-      tier_sets: {},
-      total: 0,
-      hit: 0,
-      per_tier: {},
-      asserted_per_tier: {},
-      asserted_only: 0,
-    },
-    branches: { tier_sets: {}, total: 0, hit: 0, per_tier: {} },
-    flags: { stale: 0, aging: 0, excluded: 0 },
-    ctx_lines: {},
-    product_lines: {},
-    ctx_product_tier_sets: {},
-    ctx_tier_sets: {},
-    product_tier_sets: {},
-  };
-}
 
 function makeIndex(overrides: Partial<IndexPayload> = {}): IndexPayload {
   return {

@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 
 from otto.coverage.renderer.spa_data import build_index_payload
-from otto.coverage.store.model import Breakdown, CoverageStore, LineRecord
+from otto.coverage.store.model import Breakdown, CoverageStore, RunCredit
 from tests._fixtures.breakdown_differential import (
     ALL_BREAKDOWNS,
     BRANCH_EXCLUDED_LINE,
@@ -26,28 +26,26 @@ from tests._fixtures.breakdown_differential import (
     STALE_LINE,
     SUPERSEDED_LINE,
     TRACEFILE_LINE,
+    ZERO_LINE,
     DifferentialProject,
     breakdown_id,
     build_project,
+    line_without_breakdowns,
     report,
 )
-
-
-def _line_without_breakdowns(line: LineRecord) -> dict[str, Any]:
-    d = line.to_dict(breakdown=Breakdown())
-    d.pop("run", None)
-    d.pop("product", None)
-    return d
 
 
 def _file_view(store: CoverageStore) -> dict[str, Any]:
     (record,) = store.files()
     d = record.to_dict(breakdown=store.breakdown)
-    d["lines"] = {n: _line_without_breakdowns(lr) for n, lr in record.lines.items()}
+    d["lines"] = {
+        n: line_without_breakdowns(lr.to_dict(breakdown=Breakdown()))
+        for n, lr in record.lines.items()
+    }
     return d
 
 
-def _products(store: CoverageStore, line: LineRecord) -> dict[str, dict[str, int]]:
+def _products(store: CoverageStore, line: RunCredit) -> dict[str, dict[str, int]]:
     return {p: h.counts for p, h in store.product_hits(line).items()}
 
 
@@ -94,6 +92,40 @@ async def test_the_both_on_report_holds_every_case(both_on):
 
 
 @pytest.mark.asyncio
+async def test_the_both_on_report_credits_branches_as_it_credits_lines(both_on):
+    """Each branch is credited to the runs and products that took it, as its line is."""
+    _, store = both_on
+    (record,) = store.files()
+    lines = record.lines
+    runs = {r.label: r for r in store.runs}
+
+    def branch(n: int):
+        (b,) = lines[n].branches
+        return b
+
+    # The manual run credits its product and tier; the overlapping system runs hold no branch.
+    assert branch(OVERLAP_LINE).run_hits == {runs["bench-1/fw"].id: 2}
+    assert _products(store, branch(OVERLAP_LINE)) == {"fw": {"manual": 2}}
+    # Only the aging capture's branch lands: the superseded one never registered a run.
+    assert branch(SUPERSEDED_LINE).run_hits == {runs["bench-9/bl"].id: 1}
+    assert _products(store, branch(SUPERSEDED_LINE)) == {"bl": {"field": 1}}
+    assert branch(SUPERSEDED_LINE).hits.counts == {"field": 1}
+    # The revoked capture's branch sits on an unmapped line and is dropped with it.
+    assert lines[STALE_LINE].branches == []
+    # The productless tracefile credits its run and no product.
+    assert branch(TRACEFILE_LINE).run_hits == {runs["trace"].id: 6}
+    assert _products(store, branch(TRACEFILE_LINE)) == {}
+    assert branch(TRACEFILE_LINE).hits.counts == {"trace": 6}
+    # An override asserts lines only: the branch keeps its own reachability and hits, no credit.
+    assert lines[ZERO_LINE].asserted == {"bench": [0]}
+    assert branch(ZERO_LINE).reachable == {"system": True}
+    assert branch(ZERO_LINE).hits.counts == {}
+    assert (branch(ZERO_LINE).run_hits, _products(store, branch(ZERO_LINE))) == ({}, {})
+    # With run contexts on, no branch keeps its own copy of its products.
+    assert all(not b.product_hits for line in lines.values() for b in line.branches)
+
+
+@pytest.mark.asyncio
 async def test_every_line_folds_the_products_its_run_map_names(both_on):
     """On every line, each product's tiers are the tiers of its runs that hit it.
 
@@ -130,6 +162,14 @@ async def test_each_combination_keeps_everything_but_its_breakdowns(both_on, bre
         # Only a store without run contexts keeps a line's products on the line.
         if not breakdown.line_products:
             assert line.product_hits == {}
+        assert [b.branch_id for b in line.branches] == [b.branch_id for b in ref.branches]
+        for b, ref_b in zip(line.branches, ref.branches, strict=True):
+            assert b.run_hits == (ref_b.run_hits if breakdown.contexts else {})
+            assert _products(store, b) == (
+                _products(reference, ref_b) if breakdown.products else {}
+            )
+            if not breakdown.line_products:
+                assert b.product_hits == {}
 
 
 @pytest.mark.asyncio
@@ -152,6 +192,10 @@ async def test_store_json_round_trips_every_line_and_the_tree_stats(breakdown, t
         assert loaded_record.lines[n].run_hits == line.run_hits, f"line {n}"
         assert loaded_record.lines[n].product_hits == line.product_hits, f"line {n}"
         assert _products(loaded, loaded_record.lines[n]) == _products(store, line), f"line {n}"
+        for b, loaded_b in zip(line.branches, loaded_record.lines[n].branches, strict=True):
+            assert loaded_b.run_hits == b.run_hits, f"line {n} branch {b.branch_id}"
+            assert loaded_b.product_hits == b.product_hits, f"line {n} branch {b.branch_id}"
+            assert _products(loaded, loaded_b) == _products(store, b), f"line {n} {b.branch_id}"
     assert any(_products(store, line) for line in record.lines.values()) == breakdown.products
 
     def tree(s: CoverageStore) -> dict[str, Any]:

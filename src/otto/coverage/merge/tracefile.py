@@ -42,10 +42,10 @@ from typing import TYPE_CHECKING, TextIO
 
 from ..passthrough import open_text, write_text
 from ..store.model import (
-    BranchHits,
     CoverageStore,
     FileRecord,
     FunctionRecord,
+    insert_file_hits,
 )
 
 if TYPE_CHECKING:
@@ -123,6 +123,16 @@ class SourceRecord:
     """``FN``: name to its record; the first record of a name wins."""
     function_hits: dict[str, int] = field(default_factory=dict)
     """``FNDA``: name to hit count, summed across records."""
+
+    def branch_triples(self) -> dict[int, list[tuple[int, int, int | None]]]:
+        """Return the branches grouped by line: line number to ``(block, branch, taken)`` triples.
+
+        ``taken`` is ``None`` for a branch never reached; lines and triples are in file order.
+        """
+        by_line: dict[int, list[tuple[int, int, int | None]]] = {}
+        for (line, block, branch), taken in self.branches.items():
+            by_line.setdefault(line, []).append((block, branch, taken))
+        return by_line
 
     def add_line(self, line: int, count: int) -> None:
         """Add *count* hits to *line*; counts add."""
@@ -289,7 +299,7 @@ class TracefileLoader:
 
         *run_id*, when given, is credited through
         :meth:`~otto.coverage.store.model.CoverageStore.credit_run` for every
-        DA line with a nonzero count.
+        DA line and BRDA branch with a nonzero count.
         """
         info_path = Path(info_path)
         logger.info("Loading %s as %s coverage", info_path.name, tier)
@@ -316,25 +326,14 @@ class TracefileLoader:
                     fn = current_file.get_or_create_function(name)
                 fn.hits.add(tier, count)
 
-            for lineno, count in record.lines.items():
-                lr = current_file.get_or_create_line(lineno)
-                lr.hits.add(tier, count)
-                self.store.credit_run(lr, run_id, count)
-
-            for (lineno, block, branch), taken in record.branches.items():
-                reachable = taken is not None
-                count = taken or 0
-                lr = current_file.get_or_create_line(lineno)
-                existing_map = {(b.block, b.branch): b for b in lr.branches}
-                key = (block, branch)
-                if key not in existing_map:
-                    bh = BranchHits(block=block, branch=branch)
-                    lr.branches.append(bh)
-                    existing_map[key] = bh
-                bh = existing_map[key]
-                bh.set_reachable(tier, reachable)
-                if reachable and count > 0:
-                    bh.hits.add(tier, count)
+            insert_file_hits(
+                self.store,
+                current_file,
+                tier,
+                record.lines,
+                record.branch_triples(),
+                run_id=run_id,
+            )
 
         logger.info("Loaded %d files from %s", len(records), info_path.name)
         return len(records)

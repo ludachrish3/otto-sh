@@ -77,7 +77,6 @@ from pathlib import Path
 from otto.coverage.exclusions.apply import apply_exclusions
 from otto.coverage.renderer.spa_renderer import SpaRenderer
 from otto.coverage.store.model import (
-    BranchHits,
     CoverageStore,
     FileRecord,
     LineRecord,
@@ -177,13 +176,18 @@ def _line(
     return rec
 
 
-def _branch(block: int, branch: int, hits: dict[str, int], *, reachable: bool) -> BranchHits:
-    bh = BranchHits(block=block, branch=branch)
-    for tier, n in hits.items():
-        bh.hits.add(tier, n)
-    for tier in ("system", "unit"):
-        bh.set_reachable(tier, reachable)
-    return bh
+def _branches(
+    store: CoverageStore,
+    line: LineRecord,
+    takes: list[tuple[str, int, list[tuple[int, int, int | None]]]],
+) -> None:
+    """Fold each ``(tier, run id, [(block, branch, taken)])`` into *line*'s branches.
+
+    ``taken`` is the loaders' own: ``None`` for a branch the tier never reached
+    (unreachable), ``0`` for one reached and not taken.
+    """
+    for tier, run_id, triples in takes:
+        store.add_branch_hits(line, tier, triples, run_id=run_id)
 
 
 def build_fixture_report(base_dir: Path) -> Path:
@@ -307,11 +311,14 @@ def build_fixture_report(base_dir: Path) -> Path:
         main_rec.lines[lineno] = _line(store, lineno, hits, run_hits)
     # The `if (a > 0 && b > 0)` line: one taken pair-half, one never-taken,
     # one unreachable — all three pill classes on one line.
-    main_rec.lines[4].branches = [
-        _branch(0, 0, {"system": 4, "unit": 8}, reachable=True),
-        _branch(0, 1, {}, reachable=True),
-        _branch(0, 2, {}, reachable=False),
-    ]
+    _branches(
+        store,
+        main_rec.lines[4],
+        [
+            ("system", run_sys_a, [(0, 0, 4), (0, 1, 0), (0, 2, None)]),
+            ("unit", run_unit, [(0, 0, 8), (0, 1, 0), (0, 2, None)]),
+        ],
+    )
     # Line 6 ("    }", the if-block's closing brace — gcov never emits a
     # DA: for it, so no tier ever measures it): bench-3/bootloader's manual claim
     # here was fully revoked by report time — a stale mark, no hits, no
@@ -416,10 +423,14 @@ def build_fixture_report(base_dir: Path) -> Path:
     # five calls), branch 1 the early return (unit's one call): both
     # outcomes of both checks seen, each by exactly one tier.
     for check in (9, 17):
-        ring_rec.lines[check].branches = [
-            _branch(0, 0, {"system": 5}, reachable=True),
-            _branch(0, 1, {"unit": 1}, reachable=True),
-        ]
+        _branches(
+            store,
+            ring_rec.lines[check],
+            [
+                ("system", run_sys_b_agent, [(0, 0, 5), (0, 1, 0)]),
+                ("unit", run_unit_agent, [(0, 0, 0), (0, 1, 1)]),
+            ],
+        )
     ring_rec.get_or_create_function("ring_push", start_line=8, end_line=14).hits.counts.update(
         {"system": 5, "unit": 1}
     )

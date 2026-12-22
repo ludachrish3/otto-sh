@@ -10,7 +10,8 @@ import { afterEach } from "vitest";
 import { ToastViewport } from "@/ui/Toast";
 import { FocusProvider } from "./focus";
 import { SourceColumnsProvider } from "./sourceColumns";
-import type { DirNode, IndexPayload, RunJson, Stats } from "./types";
+import { emptyStats } from "./stats";
+import type { DirNode, IndexPayload, RunJson } from "./types";
 import { EXPECTED_DATA_FORMAT } from "./types";
 
 // jsdom (pinned for this project) doesn't implement `CSS.escape`
@@ -26,32 +27,7 @@ if (typeof globalThis.CSS === "undefined") {
   });
 }
 
-/** All-zero `Stats`, the common case for a fixture node nobody's exercising
- * numbers on. Pass `overrides` for a scenario that needs specific counts —
- * `per_tier`/`ctx_lines` overrides replace the whole sub-object, matching
- * how callers already built ad hoc stats fixtures before this migration. */
-export function emptyStats(overrides: Partial<Stats> = {}): Stats {
-  return {
-    lines: {
-      total: 0,
-      hit: 0,
-      per_tier: {},
-      tier_sets: {},
-      asserted_per_tier: {},
-      asserted_only: 0,
-    },
-    branches: { total: 0, hit: 0, per_tier: {}, tier_sets: {} },
-    flags: { stale: 0, aging: 0, excluded: 0 },
-    ctx_lines: {},
-    product_lines: {},
-    ctx_product_tier_sets: {},
-    ctx_tier_sets: {},
-    product_tier_sets: {},
-    ...overrides,
-  };
-}
-
-/** Single-tier signature maps for `Stats.ctx_tier_sets`/`product_tier_sets`:
+/** Single-tier signature maps for a bucket's `ctx_tier_sets`/`product_tier_sets`:
  * every key's lines were hit by tier index `tier` alone (`"0"` by default, the
  * `system` tier of `makeIndex`, which is also `makeRun`'s default tier). A key
  * with no lines is in no map. Overlapping tiers are written out explicitly. */
@@ -68,7 +44,7 @@ export function tierSetsFor(
 
 /** A one-level tree whose file nodes carry the given per-label hit-line
  * counts (`stats.ctx_lines`, and the matching single-tier
- * `stats.ctx_tier_sets` of `tierSetsFor`), rolled up into the root the way
+ * `stats.lines.ctx_tier_sets` of `tierSetsFor`), rolled up into the root the way
  * `spa_data._add_stats` rolls them: a line lives in one file, so the root's
  * per-label count is the sum of its files'. `files` maps a display path to
  * `{label: distinct lines that label's captures hit in that file}`.
@@ -97,19 +73,14 @@ export function ctxTree(
       name: path.split("/").pop() ?? path,
       path,
       chunk: path.replaceAll("/", "_"),
-      stats: emptyStats({ ctx_lines: perLabel, ctx_tier_sets: setsOf(perLabel) }),
+      stats: emptyStats({
+        ctx_lines: perLabel,
+        lines: { ctx_tier_sets: setsOf(perLabel) },
+      }),
     })),
     stats: emptyStats({
-      lines: {
-        total,
-        hit: 0,
-        per_tier: {},
-        tier_sets: {},
-        asserted_per_tier: {},
-        asserted_only: 0,
-      },
+      lines: { total, ctx_tier_sets: setsOf(root) },
       ctx_lines: root,
-      ctx_tier_sets: setsOf(root),
     }),
   };
 }
