@@ -2658,6 +2658,53 @@ until now.
   the Makefile's step, from the last measured lane (2,935 s) plus the
   module's growth.
 
+**As built, part 6: what a put leaves onto an existing file
+(2026-12-21).** One surface, `put-placement`, one module, on the bed
+only. It asserts what `put` does today, from one table of measured
+results keyed by who is asked for and the transfer; a transfer the table
+does not hold fails as itself. Nothing here is a ruling: the page shows
+the result so that it can be ruled on.
+
+- Each put goes onto a file that already exists, and five parts read
+  what is there afterwards: the login's own file, its second name (a hard
+  link), a symbolic link to it (what was placed, and what the put
+  reported), and the file of a program that is running.
+- "The same file" is proved by a second name the put cannot reach, in a
+  directory of root's: the inode is held, so a new file cannot be handed
+  its number. A replaced symbolic link is proved by what it became, a
+  regular file of root's, since nothing holds a link's own number.
+- Measured: a user's put over `scp`, `sftp`, `ftp` and `nc` is written in
+  place (same inode, owner and mode; the second name and the link's
+  target hold the new bytes). Root reached by elevation replaces the file
+  with a new one of root's, mode 644, so the second name keeps the old
+  bytes and a symbolic link becomes a regular file. Where root is the
+  login (the BusyBox guests) the `shell` transfer replaces and `nc`
+  writes in place.
+- The page shows four arms, each cell's own, through the observable the
+  `transfer-mode` surface already uses: a user's put in place with root
+  by elevation replacing; a user's put in place with root not asked
+  (`ftp` takes no `user=`); root's put replacing; root's put in place.
+- A running program's file: the transfers that write in place refuse,
+  each with its own measured message (`scp`'s "Text file busy", `sftp`'s
+  "Failure", `ftp`'s `553`, `nc`'s listener exit), and leave the file
+  untouched; the same put, repeated once the program is stopped, must
+  then succeed in place. Root's `shell` put on the BusyBox guests
+  replaces the file while the program runs on from the old one; root by
+  elevation is not asked this part. The program is known by its
+  executable's inode, not by its name, at launch, after the put and when
+  it is stopped.
+- One strict expected failure, on the 14 `nc` cells: a put onto a
+  symbolic link writes the target correctly and then reports a size
+  mismatch, having measured the link (#2290).
+- Checked on no device: a put that is interrupted (what is left depends
+  on when the cancel lands, measured by hand and recorded on #1069; a
+  cancelled `ftp` put also leaves its connection out of step, #2291);
+  named users other than root; the proxied, chained and own-credential
+  legs; a sticky directory; a dangling link.
+- The module takes about 200 s at three workers. The lane's ceiling went
+  from 3,450 s to 3,750 s: the estimate, 3,185 s, left 265 s under the
+  old ceiling, less than the 295 s this lane's runs have differed by.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
