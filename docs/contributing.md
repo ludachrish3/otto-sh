@@ -994,7 +994,8 @@ moved changes the tree: the static lanes run again (about 50 s), and a
    one without that file replays from its tree while git holds it.
 4. `main`'s delta, the old base to the new one, has no bed lane by `make
    gate-scope`'s judgement, as if that delta were a landing; a plan that
-   cannot be computed counts as having one.
+   cannot be computed counts as having one. A hosted or suspended bed lane
+   still counts (see "Hosted lanes" below).
 
 Static lane stamps are never carried. Only the runner (`make gate-tip`)
 carries: it writes the carried stamp, with the tree it came from recorded as
@@ -1126,6 +1127,16 @@ Today the table is empty. It held `make chaos` and `make chaos-embedded` from
 [#985](https://github.com/ludachrish3/otto-sh/issues/985) moved the reboot scenarios
 onto [the chaos reboot guest](architecture/subsystems/chaos-guest.md), whose reboot
 strands nothing, and emptied it.
+
+**Hosted lanes.** `HOSTED_LANES` in `scripts/gate_scope.py` maps a lane key
+to the CI job that runs it on a GitHub-hosted runner. Like a suspended lane,
+the plan lists it under `hosted` rather than `stamped`: `make gate-tip` and
+`make gate-scope` print it with its job, `make gate-tip` does not run it, and
+the push check demands no stamp. The lease is taken per stamped bed lane that
+actually runs, so a hosted lane never takes it. `Plan.reaches_bed` asks
+whether the oracle named any bed lane at all; a hosted or suspended lane
+counts. A carried stamp asks that, so a change that reaches the bed is never
+carried across, whoever runs its lanes. Today the table is empty.
 
 `make gate-tip` takes [the bed lease](#bed-lease) itself, immediately before
 the first bed lane that will actually run, keeps it through the last, and

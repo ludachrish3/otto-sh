@@ -767,7 +767,7 @@ class TestRedMarker:
     def test_published_src_is_a_landing_that_reaches_the_bed(self, tmp_path):
         repo, _bare_repo, base, tip = _published_src(tmp_path)
         plan = gt.range_plan(repo, base, tip)
-        assert plan.bed is True
+        assert _stamps_a_bed_lane(plan)
         assert "make coverage-bed" in plan.stamped
 
     def test_a_red_marker_never_promotes_to_another_tree(self, tmp_path):
@@ -828,6 +828,11 @@ def _options(repo, runner, **kw):
     return gt.Options(repo=repo, runner=runner, out=io.StringIO(), **kw)
 
 
+def _stamps_a_bed_lane(plan) -> bool:
+    """Whether a stamped lane of *plan* takes the bed lease."""
+    return any(gs.is_bed(key) for key in plan.stamped)
+
+
 def _oracle(monkeypatch, repo, lines):
     """Make *lines* the oracle's tip for HEAD: a Plan whose base and tip are HEAD itself."""
     head = _git(repo, "rev-parse", "HEAD").strip()
@@ -837,7 +842,7 @@ def _oracle(monkeypatch, repo, lines):
         tree=tree_hash(repo),
         live=[line for line in lines if gs.is_live(line)],
         stamped=[gs.lane_key(line) for line in lines if not gs.is_live(line)],
-        bed=any(gs.is_bed(line) for line in lines),
+        reaches_bed=any(gs.is_bed(line) for line in lines),
         classes=[],
     )
     monkeypatch.setattr(gt, "_plan", lambda _opts: plan)
@@ -2401,7 +2406,7 @@ class TestStatus:
             tree="e" * 40,
             live=[],
             stamped=["make coverage-bed"],
-            bed=True,
+            reaches_bed=True,
             classes=["src-leaf"],
         )
         lines = gt.refusal_lines(
@@ -2796,6 +2801,62 @@ def test_a_suspended_lane_is_printed_never_run_never_stamped_never_demanded(monk
         gt.stamp_path(gt.stamps_root(repo, gt.STORE), plan.tree, "make coverage-bed").exists()
         is False
     )
+
+
+def test_a_hosted_lane_is_printed_with_its_job_never_run_never_stamped_never_demanded(
+    monkeypatch, tmp_path
+):
+    """gate_scope.HOSTED_LANES sends a lane to a CI job: the runner lists it with the job and
+    runs nothing for it, and the push check (`missing_stamps`) wants no stamp for it."""
+    monkeypatch.setattr(gs, "HOSTED_LANES", {"make coverage-bed": "bed-job"})
+    repo, _bare_repo, base, tip = _published_src(tmp_path)
+    runner = FakeRunner()
+    opts = _options(repo, runner)
+    assert gt.run(opts) == 0
+    ran = [FakeRunner.key(cmd) for cmd, _cwd, _env in runner.calls]
+    assert "make coverage-bed" not in ran, ran
+    out = opts.out.getvalue()
+    assert "make coverage-bed … hosted (CI job bed-job)" in out, out
+    plan = gt.range_plan(repo, base, tip)
+    assert plan.hosted == ["make coverage-bed"]
+    assert gt.missing_stamps(repo, plan) == []
+    assert (
+        gt.stamp_path(gt.stamps_root(repo, gt.STORE), plan.tree, "make coverage-bed").exists()
+        is False
+    )
+
+
+def test_a_suspended_and_a_hosted_lane_together_number_every_lane_once(monkeypatch, tmp_path):
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {"make coverage-bed": "test: held back"})
+    monkeypatch.setattr(gs, "HOSTED_LANES", {"make docs-captures-check": "captures-job"})
+    repo, _bare_repo, _base, _tip = _published_src(tmp_path)
+    opts = _options(repo, FakeRunner())
+    assert gt.run(opts) == 0
+    out = opts.out.getvalue()
+    assert "make coverage-bed … suspended (test: held back)" in out, out
+    assert "make docs-captures-check … hosted (CI job captures-job)" in out, out
+    numbered = re.findall(r"^gate-tip: \[(\d+)/(\d+)\]", out, re.MULTILINE)
+    totals = {total for _index, total in numbered}
+    assert len(totals) == 1, numbered
+    # a lane that runs says so twice (starting, then its outcome), under one index
+    indices = sorted({int(index) for index, _total in numbered})
+    assert indices == list(range(1, int(totals.pop()) + 1))
+    held = [line for line in out.splitlines() if "suspended (" in line or "hosted (" in line]
+    assert len({line.split("]")[0] for line in held}) == len(held) == 2
+
+
+def test_with_every_bed_lane_hosted_the_push_still_demands_the_static_lanes(monkeypatch, tmp_path):
+    repo, _bare_repo, base, tip = _published_src(tmp_path)
+    bed = [key for key in gt.range_plan(repo, base, tip).stamped if gs.is_bed(key)]
+    assert bed
+    monkeypatch.setattr(gs, "HOSTED_LANES", dict.fromkeys(bed, "bed-job"))
+    plan = gt.range_plan(repo, base, tip)
+    assert not _stamps_a_bed_lane(plan)
+    assert [m.lane for m in gt.missing_stamps(repo, plan)] == [
+        "make check-vocabulary",
+        "make check-python",
+        "make collect-check",
+    ]
 
 
 def test_a_stamped_head_runs_the_plan_s_live_line_through_the_runner(monkeypatch, tmp_path):
@@ -3489,7 +3550,7 @@ class TestCarry:
     ):
         case = _rebased_landing(tmp_path, main_change=_src_change)
         delta = gs.plan(case.repo, case.b0, case.b1)
-        assert delta.bed is True
+        assert delta.reaches_bed is True
         _stamp_at(gt.stamps_root(case.repo, gt.STORE), case.t0, case.b0)
         found = self._carry(case)
         assert found.stamp is None
@@ -3499,9 +3560,36 @@ class TestCarry:
         )
         assert "src-leaf" in found.reason
 
+    def test_a_main_delta_whose_bed_lanes_are_hosted_or_suspended_still_does_not_carry(
+        self, tmp_path, monkeypatch
+    ):
+        """The carry asks whether main's change reaches the bed, not whether a lane for it runs
+        locally: hosting or suspending its lanes must not turn it into a carry."""
+        case = _rebased_landing(tmp_path, main_change=_src_change)
+        real = gs.plan(case.repo, case.b0, case.b1)
+        bed_keys = [key for key in real.stamped if gs.is_bed(key)]
+        assert bed_keys
+        _stamp_at(gt.stamps_root(case.repo, gt.STORE), case.t0, case.b0)
+        for table in ("HOSTED_LANES", "SUSPENDED_LANES"):
+            monkeypatch.setattr(gs, table, dict.fromkeys(bed_keys, "held"))
+            delta = gs.plan(case.repo, case.b0, case.b1)
+            assert not _stamps_a_bed_lane(delta)
+            assert delta.reaches_bed is True
+            assert [k for k in delta.stamped if gs.is_bed(k)] == []
+            found = self._carry(case)
+            assert found.stamp is None
+            assert "reaches the bed" in found.reason
+            monkeypatch.setattr(gs, table, {})
+
+    def test_a_docs_only_main_delta_does_not_reach_the_bed_and_carries(self, tmp_path):
+        case = _rebased_landing(tmp_path, main_change=_docs_change)
+        assert gs.plan(case.repo, case.b0, case.b1).reaches_bed is False
+        _stamp_at(gt.stamps_root(case.repo, gt.STORE), case.t0, case.b0)
+        assert self._carry(case).stamp is not None
+
     def test_a_main_delta_of_a_hostless_test_module_carries(self, tmp_path):
         case = _rebased_landing(tmp_path, main_change=_hostless_test_change)
-        assert gs.plan(case.repo, case.b0, case.b1).bed is False
+        assert gs.plan(case.repo, case.b0, case.b1).reaches_bed is False
         _stamp_at(gt.stamps_root(case.repo, gt.STORE), case.t0, case.b0)
         found = self._carry(case)
         assert found.stamp is not None
@@ -3520,13 +3608,13 @@ class TestCarry:
             (tmp_path / name).mkdir()
         case = _rebased_landing(tmp_path / "hostless", main_change=hostless_script)
         delta = gs.plan(case.repo, case.b0, case.b1)
-        assert (delta.classes, delta.bed) == (["scripts"], False)
+        assert (delta.classes, delta.reaches_bed) == (["scripts"], False)
         _stamp_at(gt.stamps_root(case.repo, gt.STORE), case.t0, case.b0)
         assert self._carry(case).stamp is not None
 
         case = _rebased_landing(tmp_path / "bed", main_change=bed_script)
         delta = gs.plan(case.repo, case.b0, case.b1)
-        assert (delta.classes, delta.bed) == (["scripts"], True)
+        assert (delta.classes, delta.reaches_bed) == (["scripts"], True)
         _stamp_at(gt.stamps_root(case.repo, gt.STORE), case.t0, case.b0)
         found = self._carry(case)
         assert found.stamp is None
@@ -3536,7 +3624,7 @@ class TestCarry:
         case = _rebased_landing(tmp_path, main_change=_matrix_change)
         delta = gs.plan(case.repo, case.b0, case.b1)
         assert delta.classes == ["tests-leaf"]
-        assert delta.bed is False
+        assert delta.reaches_bed is False
         _stamp_at(gt.stamps_root(case.repo, gt.STORE), case.t0, case.b0)
         found = self._carry(case)
         assert found.stamp is not None
@@ -3690,7 +3778,7 @@ class TestCarry:
             tree="e" * 40,
             live=[],
             stamped=[K],
-            bed=True,
+            reaches_bed=True,
             classes=["src-leaf"],
         )
 

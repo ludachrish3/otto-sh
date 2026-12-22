@@ -690,7 +690,7 @@ def _carry(ctx: CarryContext, store: Store, tree: str, key: str) -> "tuple[Stamp
             if refusal:
                 return None, refusal
         plan = ctx.delta_plan(c.base)
-        if plan is None or plan.bed:
+        if plan is None or plan.reaches_bed:
             classes = "unknown" if plan is None else ", ".join(plan.classes)
             reason = reason or f"main's delta {c.base[:12]}..{here} reaches the bed: {classes}"
             continue
@@ -1284,6 +1284,14 @@ def _stamp_lane(ctx: _Run, label: str, key: str) -> bool:
     return _after_lane(ctx, label, key, status, timing)
 
 
+def _held_detail(key: str) -> str:
+    """Return the reason or CI job of a suspended or hosted lane, as the oracle decides it."""
+    found = gate_scope.held_back(key)
+    if found is None:
+        raise KeyError(key)
+    return found[1]
+
+
 def _walk(ctx: _Run) -> None:
     """Visit each lane in order: name live ones, skip stamped ones, list or run the rest.
 
@@ -1291,7 +1299,7 @@ def _walk(ctx: _Run) -> None:
     never for a lane already stamped or one a dirty tree refuses, and never in a dry run.
     """
     plan = ctx.plan
-    total = len(plan.live) + len(plan.suspended) + len(plan.stamped)
+    total = len(plan.live) + len(plan.suspended) + len(plan.hosted) + len(plan.stamped)
     for index, line in enumerate(plan.live, 1):
         _say(ctx.opts, f"[{index}/{total}] {line} … live at push")
         ctx.live += 1
@@ -1299,9 +1307,14 @@ def _walk(ctx: _Run) -> None:
     for index, key in enumerate(plan.suspended, len(plan.live) + 1):
         # named by the oracle, held back by the owner (gate_scope.SUSPENDED_LANES): never run,
         # never stamped, never demanded by the push hook
-        _say(ctx.opts, f"[{index}/{total}] {key} … suspended ({gate_scope.SUSPENDED_LANES[key]})")
+        _say(ctx.opts, f"[{index}/{total}] {key} … suspended ({_held_detail(key)})")
         ctx.rows.append(Row(key, "suspended"))
-    first = len(plan.live) + len(plan.suspended) + 1
+    for index, key in enumerate(plan.hosted, len(plan.live) + len(plan.suspended) + 1):
+        # named by the oracle, run by a CI job (gate_scope.HOSTED_LANES): never run here,
+        # never stamped, never demanded by the push hook
+        _say(ctx.opts, f"[{index}/{total}] {key} … hosted (CI job {_held_detail(key)})")
+        ctx.rows.append(Row(key, "hosted"))
+    first = len(plan.live) + len(plan.suspended) + len(plan.hosted) + 1
     for index, key in enumerate(plan.stamped, first):
         label = f"[{index}/{total}] {key}"
         if _already_stamped(ctx, label, key):
