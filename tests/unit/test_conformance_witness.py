@@ -9,6 +9,7 @@ that child.
 import asyncio
 import contextlib
 import dataclasses
+import re
 import shutil
 import subprocess
 from collections.abc import AsyncIterator, Iterator
@@ -26,12 +27,19 @@ from tests._fixtures import witness_shell as wit
 from tests._fixtures.profiles import Cell
 from tests.conformance import _witness
 from tests.conformance._cells import LOCAL, hermetic_space
+from tests.conformance._mints import watch_mints
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._vocabulary import POSIX, ZEPHYR_SHELLS
 from tests.conformance._witness import witness
 
 SHELLS = [argv for argv in (["bash"], ["dash"], ["busybox", "sh"]) if shutil.which(argv[0])]
 SHELL_IDS = [argv[0] for argv in SHELLS]
+
+
+@pytest.fixture(autouse=True)
+def _watched() -> None:
+    """The remote observer's answer is checked for a leaked frame, which reads the mints."""
+    watch_mints()
 
 
 @pytest.fixture
@@ -138,6 +146,48 @@ def test_the_shell_cleanup_kills_only_a_running_witness_and_removes_the_file(sti
     ).stdout.split()
     assert out[-2:] == [wit.STOPPED, "rc=0"]
     assert not path.exists()
+
+
+def test_the_stop_signals_only_a_process_running_from_the_executable_it_names(stimulus):
+    proc, path = stimulus
+    # The stimulus prints its start line BEFORE it execs sleep: wait for the exec.
+    sleep_inode = Path(shutil.which("sleep") or "/bin/sleep").stat().st_ino
+
+    def exec_done() -> bool:
+        return Path(f"/proc/{proc.pid}/exe").stat().st_ino == sleep_inode
+
+    wait_for(exec_done, 5, interval=0.01, on_timeout="the stimulus never became sleep")
+    exe = sleep_inode
+
+    def stop(inode: int) -> "list[str]":
+        script = f"set -eu; {wit.witness_stop_template(str(path), exe_inode=inode)}; echo rc=$?"
+        return subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True, timeout=10, check=False
+        ).stdout.split()
+
+    assert stop(exe + 1)[-2:] == [wit.RUNNING, "rc=0"]
+    assert proc.poll() is None
+    assert stop(exe)[-2:] == [wit.RUNNING, "rc=0"]
+    assert proc.wait(timeout=5) == -9
+    assert path.exists()
+
+
+@pytest.mark.parametrize("writable", [True, False], ids=["written", "unwritable"])
+def test_a_launch_runs_its_program_only_once_its_witness_is_written(tmp_path, writable):
+    """The detached shell, run in the foreground here: it records itself, then ``exec``s the
+    program; where the witness cannot be written it exits and runs nothing."""
+    marker = tmp_path / "ran"
+    program = tmp_path / "program"
+    program.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    program.chmod(0o755)
+    path = tmp_path / ("witness" if writable else "missing-dir/witness")
+    launch = wit.running_program_template(str(path), str(program), seconds=1)
+    inner = re.fullmatch(r"\( (sh -c '.*') </dev/null >/dev/null 2>&1 & \)", launch)
+    assert inner is not None, launch
+    done = subprocess.run(["sh", "-c", inner[1]], capture_output=True, timeout=10, check=False)
+    assert (done.returncode == 0) is writable
+    assert marker.exists() is writable
+    assert path.exists() is writable
 
 
 def test_the_hermetic_cleanup_matches(stimulus):

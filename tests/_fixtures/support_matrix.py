@@ -317,6 +317,14 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="put-placement",
+        title="transfer: a put onto a file that exists is written in place or replaced",
+        contract=(
+            "tests/conformance/test_put_placement_contract.py"
+            "::test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says"
+        ),
+    ),
+    Surface(
         id="transfer-progress",
         title="transfer: progress events track the bytes, both directions",
         contract=(

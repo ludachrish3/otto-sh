@@ -4116,7 +4116,8 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
 #: stands in for either. Its failing direction is also driven through the real
 #: capture, on a child that records a planted id and never prints it.
 #: A transfer identity control needs a device whose put and get obey file permissions,
-#: which the fake host here does not model; its own unit file models one.
+#: which the fake host here does not model; its own unit file models one. A put placement
+#: control needs one with inodes, links and running programs; so does its own unit file.
 NOT_DRIVEN_HERE = {
     "identity-login": (
         "tests/unit/test_conformance_identity_login.py",
@@ -4131,6 +4132,13 @@ NOT_DRIVEN_HERE = {
         (
             "test_the_control_passes_on_an_honest_device",
             "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
+        ),
+    ),
+    "put-placement": (
+        "tests/unit/test_conformance_put_placement.py",
+        (
+            "test_the_control_passes_on_each_honest_device",
+            "test_each_wrong_offer_is_refused_by_the_judge_it_names",
         ),
     ),
     "login-frame": (
@@ -7846,6 +7854,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "identity-command",
         "identity-login",
         "identity-transfer",
+        "put-placement",
     }
     assert set(with_rules) == narrowing, (
         f"the set of narrowing surfaces moved: {sorted(with_rules)}. That is not a "

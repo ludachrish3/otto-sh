@@ -23,7 +23,7 @@ from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from tests._fixtures.profiles import Cell
-from tests.conformance import _owned_files
+from tests.conformance import _owned_files, _transferred
 from tests.conformance import test_identity_transfer_contract as contract
 from tests.conformance._known_failure import (
     NAMED_USER_TRANSFER_ISSUE,
@@ -221,11 +221,10 @@ class Device:
             return f"{owner} {mode:o}", 0
         if read := re.fullmatch(r"cat (\S+)", command):
             return self.files[read[1]][2], 0
-        if listed := re.fullmatch(r"ls -(1?)A (\S+)", command):
-            prefix = listed[2] + "/"
+        if listed := re.fullmatch(_LISTING, command):
+            prefix = listed[1] + "/"
             names = [p[len(prefix) :] for p in [*self.files, *self.dirs] if p.startswith(prefix)]
-            between = "\n" if listed[1] else " "
-            return between.join(sorted(n for n in names if "/" not in n)), 0
+            return "\n".join([*sorted(n for n in names if "/" not in n), _owned_files.LISTED]), 0
         if there := re.fullmatch(r"test -([ef]) (\S+)", command):
             found = there[2] in self.files or (there[1] == "e" and there[2] in self.dirs)
             return "", 0 if found else 1
@@ -265,7 +264,7 @@ class Device:
             )
         asked = (verb, user, str(src))
         if user in self.repeat_fails and asked in self.asked:
-            return _failed(src, f"{src}: Connection lost")
+            return _transferred.failed_result(src, f"{src}: Connection lost")
         self.asked.add(asked)
         if user in self.refuses:
             raise ConsoleError(
@@ -297,8 +296,10 @@ class Device:
             path = f"/elsewhere/{PurePosixPath(path).name}"
         route = "elevated" if user in self.elevated else self.carrier
         if self.unrelated:
-            return _failed(src, f"{src}: {_UNRELATED[route][verb].format(path=path)}")
-        return _failed(src, f"{src}: {_DENIALS[route][verb].format(path=path)}")
+            return _transferred.failed_result(
+                src, f"{src}: {_UNRELATED[route][verb].format(path=path)}"
+            )
+        return _transferred.failed_result(src, f"{src}: {_DENIALS[route][verb].format(path=path)}")
 
     def _as(self, user: "str | None") -> str:
         if user is None:
@@ -310,12 +311,12 @@ class Device:
         if repeat is not None:
             return repeat
         if self.transport or user in self.fails_for:
-            return _failed(src, f"{src}: Connection lost")
+            return _transferred.failed_result(src, f"{src}: Connection lost")
         account = self._as(user)
         path = str(PurePosixPath(dest) / src.name)
         content = src.read_text().rstrip("\n")
         if str(dest) not in self.dirs:
-            return _failed(src, f"{dest}: No such file or directory")
+            return _transferred.failed_result(src, f"{dest}: No such file or directory")
         if path in self.files and not self.replaces:
             owner, mode, _ = self.files[path]
             if not (self._parent_ok(account, path, 0o1) and self._may(account, owner, mode, 0o2)):
@@ -339,7 +340,7 @@ class Device:
             or user in self.fails_for
             or (self.raises_on_get and user is None)
         ):
-            return _failed(src, f"{src}: Connection lost")
+            return _transferred.failed_result(src, f"{src}: Connection lost")
         account = self._as(user)
         path = str(src)
         local = dest / PurePosixPath(path).name
@@ -353,7 +354,7 @@ class Device:
             if self.leaves_stray:
                 (dest / "stray.part").write_bytes(b"")
             if path not in self.files:
-                return _failed(src, f"{src}: No such file")
+                return _transferred.failed_result(src, f"{src}: No such file")
             return self._denied(src, path, "get", user)
         if self.repeat_writes_nothing and (user, path) in self.fetched:
             return Result(status=Status.Success, value={src: Result(status=Status.Success)})
@@ -408,8 +409,8 @@ _UNRELATED = {
 """Each route's failure of another kind than a denial."""
 
 
-def _failed(src: Path, msg: str) -> Result:
-    return Result(status=Status.Error, msg=msg, value={src: Result(status=Status.Error, msg=msg)})
+_LISTING = re.escape(_owned_files.DIR_LISTING_TEMPLATE).replace(re.escape("{path}"), r"(\S+)")
+"""The fixture's listing command, its path captured: derived, never re-spelled."""
 
 
 def _cell(device: "Device | None" = None, **facts) -> ResolvedCell:
@@ -525,7 +526,7 @@ def test_the_domain_is_bed_unix_cells_with_a_login_that_is_not_root(facts, appli
 _OK = Result(status=Status.Success)
 _SOURCE = Path("/local/a.bin")
 _DEST = PurePosixPath("/remote/a.bin")
-_DENIED = _failed(_SOURCE, f"{_SOURCE}: scp: {_DEST}: Permission denied")
+_DENIED = _transferred.failed_result(_SOURCE, f"{_SOURCE}: scp: {_DEST}: Permission denied")
 _SCP, _SFTP, _NC = (contract.CARRIER_DIAGNOSES[name] for name in ("scp", "sftp", "nc"))
 _STATE = FileState(owner="u", mode=0o644, size=4, content="abc")
 _PLACE = PlaceState(owner="o", mode=0o755, entries=(("k", _STATE),))
@@ -549,7 +550,7 @@ def _denied_put(**changed) -> "contract.DeniedPut":
 def _denied_get(local: Path, **changed) -> "contract.DeniedGet":
     local.write_bytes(b"abc\n")
     honest = contract.DeniedGet(
-        got=_failed(Path("/remote/a.bin"), "/remote/a.bin: Permission denied"),
+        got=_transferred.failed_result(Path("/remote/a.bin"), "/remote/a.bin: Permission denied"),
         source=Path("/remote/a.bin"),
         present=_STATE,
         left=[],
@@ -652,7 +653,7 @@ def test_a_denial_s_message_carries_what_its_route_says_and_the_source_proves_no
 ):
     """The local source starts every message, so only the remote path and the permission
     word, where the route carries each, tell a denial from another failure."""
-    denied = _denied_put(got=_failed(_SOURCE, said))
+    denied = _denied_put(got=_transferred.failed_result(_SOURCE, said))
     for route in (_SCP, _SFTP, _NC, _ELEVATED, contract.UNDIAGNOSED):
         if route in refused_by:
             with pytest.raises(AssertionError, match="another reason"):
@@ -1034,8 +1035,8 @@ def test_the_local_work_directory_s_failed_removal_raises(tmp_path, monkeypatch)
     def refuse(path):
         raise OSError(f"cannot remove {path}")
 
-    monkeypatch.setattr(contract.shutil, "rmtree", refuse)
-    made = contract.local_work(tmp_path)
+    monkeypatch.setattr(_transferred.shutil, "rmtree", refuse)
+    made = _transferred.local_work(tmp_path)
     next(made)
     with pytest.raises(OSError, match="cannot remove"):
         next(made)
@@ -1049,7 +1050,7 @@ async def test_a_failed_part_is_the_item_s_verdict_whatever_the_cleanup_does(tmp
     def refuse(path):
         raise OSError(f"cannot remove {path}")
 
-    monkeypatch.setattr(contract.shutil, "rmtree", refuse)
+    monkeypatch.setattr(_transferred.shutil, "rmtree", refuse)
     with pytest.raises(AssertionError) as failed:
         await _item(Device(leaves_empty=True), tmp_path)
     assert isinstance(failed.value, parts_failed(f"{_OTHER}/get/denied"))

@@ -50,6 +50,7 @@ import logging
 import shlex
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path, PurePath
+from typing import NoReturn
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
@@ -78,6 +79,10 @@ OWNER_AND_MODE_TEMPLATE = "stat -c '%U %a' {path}"
 """Reads a file's owner by name and its permission bits in octal, as one line: exactly
 :func:`owner_and_mode`'s answer, e.g. ``vagrant 600`` (measured on the bed's GNU
 guests, 2026-12-18)."""
+
+UID_AND_MODE_TEMPLATE = "stat -c '%u %a' {path}"
+"""The same read for an owner given as a bare uid, one no account of the device is named
+for, whose name ``stat`` cannot print."""
 
 READ_REFUSED_TEMPLATE = "cat: {path}: Permission denied"
 """The line ``cat`` prints when the mode refuses the reader *path*, with
@@ -227,8 +232,9 @@ async def road_answer(host: BaseHost, resolved: ResolvedCell) -> CommandResult:
     return clean((await host.run(whoami)).only, resolved, whoami)
 
 
-async def _elevated(setup: BaseHost, resolved: ResolvedCell, command: str) -> CommandResult:
-    """*command*'s value through *setup*'s ``run``, elevated and judged clean of frame.
+async def as_root(setup: BaseHost, resolved: ResolvedCell, command: str) -> CommandResult:
+    """*command*'s value through *setup*'s ``run``, elevated and judged clean of frame: THE
+    ONE elevated call, for this module and for a contract that reads the place itself.
 
     A call that did not complete is a fixture fault here, whatever it printed: every
     placement, ownership, mode and root's-read check reads its value through this.
@@ -245,15 +251,21 @@ async def _framed(setup: BaseHost, resolved: ResolvedCell, command: str) -> Comm
     return clean((await setup.run(command, sudo=True)).only, resolved, command)
 
 
-def _refuse(resolved: ResolvedCell, what: str, result: CommandResult) -> None:
+def _refuse(resolved: ResolvedCell, what: str, result: CommandResult) -> NoReturn:
     raise OwnedFileError(f"{cell_label(resolved)}: {what}: `{result.command}` {answered(result)}")
+
+
+def owner_template(owner: str) -> str:
+    """The read of *owner* and a mode: by uid where *owner* is a bare uid (all digits), else
+    by name. THE ONE DECISION of how an owner is read back."""
+    return UID_AND_MODE_TEMPLATE if owner.isdigit() else OWNER_AND_MODE_TEMPLATE
 
 
 async def _assert_owner_and_mode(
     setup: BaseHost, resolved: ResolvedCell, file: "OwnedFile | OwnedDir", mode: int
 ) -> None:
-    command = OWNER_AND_MODE_TEMPLATE.format(path=quoted(resolved.vocabulary, file.path))
-    read = await _elevated(setup, resolved, command)
+    command = owner_template(file.owner).format(path=quoted(resolved.vocabulary, file.path))
+    read = await as_root(setup, resolved, command)
     if (read.output, read.retcode) != (owner_and_mode(file.owner, mode), 0):
         _refuse(resolved, f"expected {owner_and_mode(file.owner, mode)!r}", read)
 
@@ -299,7 +311,7 @@ async def _owned_and_moded(
     """Give *place* its owner and mode, elevated, and prove them."""
     path = quoted(resolved.vocabulary, place.path)
     body = f"chown {shlex.quote(place.owner)} {path} && chmod {place.mode:o} {path}"
-    changed = await _elevated(setup, resolved, f"sh -c {shlex.quote(body)}")
+    changed = await as_root(setup, resolved, f"sh -c {shlex.quote(body)}")
     if (changed.output, changed.retcode) != ("", 0):
         _refuse(resolved, "giving it its owner and mode", changed)
     await _assert_owner_and_mode(setup, resolved, place, place.mode)
@@ -307,7 +319,7 @@ async def _owned_and_moded(
 
 async def _prove_read(setup: BaseHost, resolved: ResolvedCell, file: OwnedFile) -> None:
     """Root reads *file*'s token back."""
-    read = await _elevated(setup, resolved, read_command(resolved.vocabulary, file.path))
+    read = await as_root(setup, resolved, read_command(resolved.vocabulary, file.path))
     if (read.output, read.retcode) != (file.token, 0):
         _refuse(resolved, f"root could not read back {file.token!r}", read)
 
@@ -317,7 +329,7 @@ async def opened_up(
 ) -> None:
     """Give *place* *mode* (:data:`READABLE` by default), elevated, and prove the mode took."""
     path = quoted(resolved.vocabulary, place.path)
-    changed = await _elevated(setup, resolved, f"chmod {mode:o} {path}")
+    changed = await as_root(setup, resolved, f"chmod {mode:o} {path}")
     if (changed.output, changed.retcode) != ("", 0):
         _refuse(resolved, "opening it up", changed)
     await _assert_owner_and_mode(setup, resolved, place, mode)
@@ -398,9 +410,32 @@ async def owned_file(
         yield file
 
 
-DIR_LISTING_TEMPLATE = "ls -1A {path}"
+LISTED = "otto-cf-listed"
+"""The line :data:`DIR_LISTING_TEMPLATE` ends with only where ``ls`` succeeded."""
+
+DIR_LISTING_TEMPLATE = 'sh -c \'ls -1A "$0" && echo ' + LISTED + "' {path} | cat"
 """Lists every entry of a directory but ``.`` and ``..``, one name per line even on a
-terminal, where a bare ``ls -A`` puts several on one line (as ``otto.host.file_ops`` lists)."""
+terminal, where a bare ``ls -A`` puts several on one line (as ``otto.host.file_ops`` lists),
+through ``cat``: a BusyBox ``ls`` colours its names when it writes to a terminal (measured on
+BusyBox 1.16.1). The pipe answers ``cat``'s status, not ``ls``'s, so ``ls``'s success is
+carried as a last line, :data:`LISTED`, which :func:`listed_names` requires and drops. The
+listing and that line are one ``sh -c`` and so one simple command: the setup road elevates
+by putting ``sudo`` before the command, which a subshell in parentheses does not survive."""
+
+
+def listed_names(output: str) -> "list[str]":
+    """The names a :data:`DIR_LISTING_TEMPLATE` answer lists, sorted: THE ONE READING of a
+    listing.
+
+    Raises:
+        ValueError: the answer does not end with :data:`LISTED`, so ``ls`` failed: a failed
+            listing is never an empty directory.
+    """
+    lines = [line for line in output.split("\n") if line]
+    if not lines or lines[-1] != LISTED:
+        raise ValueError(f"the listing did not end with {LISTED!r}, so ls failed: {output!r}")
+    return sorted(lines[:-1])
+
 
 DIR_REMOVAL_TEMPLATE = "rm -r {path}"
 """Removes a directory and what is in it; a success says it was there."""
@@ -430,7 +465,7 @@ async def present(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> bo
     if template is None:
         raise OwnedFileError(f"{cell_label(resolved)}: the vocabulary cannot ask what is there")
     command = template.format(path=quoted(words, path))
-    asked = await _elevated(setup, resolved, command)
+    asked = await as_root(setup, resolved, command)
     if asked.retcode == 0:
         return True
     if not reads_nothing_there(words, asked):
@@ -448,10 +483,13 @@ async def entries(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "l
     if not await present(setup, resolved, path):
         return None
     command = DIR_LISTING_TEMPLATE.format(path=quoted(resolved.vocabulary, path))
-    listed = await _elevated(setup, resolved, command)
+    listed = await as_root(setup, resolved, command)
     if listed.retcode != 0:
         _refuse(resolved, f"root could not list {path}", listed)
-    return sorted(line for line in listed.output.split("\n") if line)
+    try:
+        return listed_names(listed.output)
+    except ValueError:
+        _refuse(resolved, f"root could not list {path}", listed)
 
 
 async def file_state(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "FileState | None":
@@ -463,11 +501,11 @@ async def file_state(setup: BaseHost, resolved: ResolvedCell, path: PurePath) ->
     words = resolved.vocabulary
     if not await present(setup, resolved, path):
         return None
-    stat = await _elevated(setup, resolved, FILE_STATE_TEMPLATE.format(path=quoted(words, path)))
+    stat = await as_root(setup, resolved, FILE_STATE_TEMPLATE.format(path=quoted(words, path)))
     fields = stat.output.split(" ")
     if stat.retcode != 0 or len(fields) != 3 or not fields[2].isdigit():
         _refuse(resolved, f"reading the owner, mode and size of {path}", stat)
-    read = await _elevated(setup, resolved, read_command(words, path))
+    read = await as_root(setup, resolved, read_command(words, path))
     if read.retcode != 0:
         _refuse(resolved, f"root could not read {path}", read)
     return FileState(
@@ -494,7 +532,7 @@ async def place_state(
     if names is None:
         return None
     command = OWNER_AND_MODE_TEMPLATE.format(path=quoted(resolved.vocabulary, path))
-    read = await _elevated(setup, resolved, command)
+    read = await as_root(setup, resolved, command)
     fields = read.output.split(" ")
     if read.retcode != 0 or len(fields) != 2:
         _refuse(resolved, f"reading the owner and mode of {path}", read)
@@ -516,7 +554,7 @@ async def _entry_state(
         OwnedFileError: root's read of the entry failed.
     """
     words = resolved.vocabulary
-    asked = await _elevated(setup, resolved, regular_file_command(words, path))
+    asked = await as_root(setup, resolved, regular_file_command(words, path))
     answer = regular_file_answer(words, asked)
     if answer is None:
         _refuse(resolved, f"asking whether {path} is a regular file", asked)
@@ -555,3 +593,62 @@ async def owned_dir(
         if await entries(setup, resolved, directory.path) != []:
             raise OwnedFileError(f"{cell_label(resolved)}: {directory.path} is not empty as placed")
         yield directory
+
+
+@contextlib.asynccontextmanager
+async def owned_link(
+    setup: BaseHost, resolved: ResolvedCell, target: PurePath, place: Path, *, symbolic: bool
+) -> AsyncIterator[Path]:
+    """A new name under *place* for *target*: a symbolic link to it, or a hard link (a second
+    name of the same file), placed as root and removed on exit.
+
+    Created exclusively: ``ln`` refuses a name already taken, and nothing is removed then.
+    The removal takes the name only (``rm``), never *target*, whatever is at the name by
+    then. No call passes ``user=``.
+
+    Raises:
+        OwnedFileError: creating the name failed (before the body runs), or the body passed
+            and the name could not be removed.
+    """
+    link = place / f"{fresh_token()}.link"
+    words = resolved.vocabulary
+    flag = "-s " if symbolic else ""
+    body = f"ln {flag}{quoted(words, target)} {quoted(words, link)}"
+    await _created(setup, resolved, link, body)
+    removal = remove_command(words, link)
+    async with _removed_on_exit(link, lambda: _removed(setup, resolved, link, removal)):
+        yield link
+
+
+PROGRAM_SOURCE = PurePath("/bin/sleep")
+"""The program :func:`owned_program` copies: one every bed userland has, which runs until a
+number of seconds pass (a BusyBox applet runs by the name it is called as, so the copy keeps
+the name ``sleep``)."""
+
+PROGRAM_MODE = 0o755
+"""The mode :func:`owned_program` places a program with: anyone may run it, its owner may
+write it."""
+
+
+@contextlib.asynccontextmanager
+async def owned_program(
+    setup: BaseHost, resolved: ResolvedCell, place: Path, *, owner: str
+) -> AsyncIterator[OwnedFile]:
+    """A copy of :data:`PROGRAM_SOURCE` in *place*, under its own name, owned by *owner* with
+    mode 755, proved, and removed on exit. *place* is a directory of the caller's own, so the
+    name is free. Its :attr:`OwnedFile.token` is empty: a program is not read back as text.
+
+    Raises:
+        OwnedFileError: as :func:`owned_file`.
+    """
+    program = OwnedFile(path=place / PROGRAM_SOURCE.name, token="", owner=owner, mode=PROGRAM_MODE)
+    words = resolved.vocabulary
+    path = quoted(words, program.path)
+    source = quoted(words, PROGRAM_SOURCE)
+    await _created(setup, resolved, program.path, f"umask 077 && set -C && cat {source} > {path}")
+    removal = remove_command(words, program.path)
+    async with _removed_on_exit(
+        program.path, lambda: _removed(setup, resolved, program.path, removal)
+    ):
+        await _owned_and_moded(setup, resolved, program)
+        yield program

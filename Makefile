@@ -1559,8 +1559,18 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # its legs (three where its guest declares the proxy user the chained leg
 # passes through, two on test4, none on the console cell), and every refused
 # put is proved to have changed nothing.
+#
+# RAISED FROM 3450s TO 3750s on 2026-12-21, by that same step, with the put
+# placement contract folded in (3120 items: the lane's 3024 and the 48 bed
+# unix cells' item and control). The lane's pytest run was last measured at
+# 2987 s without it, and the placement module takes about 196 s run on its
+# own with three workers, which puts the lane at about 3185 s: every put is
+# read as root before and after, and a running program is started, proved,
+# stopped and proved gone. At 3450s the margin above that fell to 265 s,
+# under the 295 s spread this lane has measured between a quiet machine and a
+# shared one, so the cap moved; the floor stays where its rule puts it.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 3450s
+CONFORMANCE_BED_TIMEOUT := 3750s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;

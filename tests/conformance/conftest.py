@@ -42,7 +42,7 @@ dependent while a ``pytestmark`` is attached at item construction and so is not
 NOT one about a stamp in this tree.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -84,6 +84,7 @@ from tests.conformance._observation import (
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
 from tests.conformance._sinks import KnownLeak, watched_sinks
+from tests.conformance._transferred import local_work
 from tests.conformance._venue import BED, BED_ONLY_MODULES, cell_budget, current_venue
 
 # pytest reads this name from a conftest: paths, relative to this directory,
@@ -1022,6 +1023,13 @@ def note_observable(request: pytest.FixtureRequest) -> "Callable[[str], None]":
     watched, which is the one thing only the body knows.
     """
     return partial(_note_observable, request)
+
+
+@pytest.fixture
+def transfer_work(tmp_path: Path) -> Iterator[Path]:
+    """One local directory for everything a transfer contract's item or control writes,
+    removed after it, strictly (:func:`~tests.conformance._transferred.local_work`)."""
+    yield from local_work(tmp_path)
 
 
 @pytest.fixture

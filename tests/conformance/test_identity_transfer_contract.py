@@ -115,8 +115,7 @@ users are stand-ins with no files of their own.
 import contextlib
 import dataclasses
 import re
-import shutil
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -134,8 +133,13 @@ from tests.conformance._entry import (
     leg_of,
     on_console,
 )
-from tests.conformance._halves import fresh_dir, local_source
-from tests.conformance._identity import judge_refusal, passing_directions, root_target
+from tests.conformance._halves import fresh_dir
+from tests.conformance._identity import (
+    judge_refusal,
+    passing_directions,
+    root_refused_on_console,
+    root_target,
+)
 from tests.conformance._known_failure import (
     NAMED_USER_TRANSFER_ISSUE,
     OWN_CREDENTIAL_TRANSFER_ISSUE,
@@ -173,6 +177,24 @@ from tests.conformance._parts import Parts, parts_failed
 from tests.conformance._resolved import OWN_LOGIN, ResolvedCell, may_sudo
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import opens_its_own_ssh, signs_in_for_itself
+from tests.conformance._transferred import (
+    FTP_PUT_REFUSAL,
+    NC_PUT_REFUSAL,
+    Got,
+    entry_matches,
+    entry_said,
+    failed,
+    failed_result,
+    judge_failed,
+    judge_transferred,
+    local_entries,
+    refused_unchanged,
+    shape_pattern,
+    succeeded,
+    token_source,
+    transfer_call,
+    transfer_text,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -214,22 +236,12 @@ class Diagnosis:
     """The same for a denied get, ``{path}`` the escaped remote source."""
 
 
-NC_PUT_DENIAL = (
-    r"nc put to {path}: the listener on .+ ended before the transfer started: "
-    r"the listener command exited with status [1-9]\d*"
-)
-"""nc's put whose listener's redirect onto the destination failed: a nonzero status, since
-a netcat that exits 0 without connecting is not a denial."""
-
 NC_GET_DENIAL = (
     r"nc get of {path}: the (?:sender on .+ ended without connecting to .+|listener on .+ "
     r"ended before the transfer started): the (?:sender|listener) command exited with "
     r"status [1-9]\d*"
 )
 """nc's get whose remote end's redirect from the source failed."""
-
-FTP_PUT_DENIAL = r"cannot write {path}: .*\b553\b"
-"""ftp's put the server refused to create: its ``553`` reply, after the remote path."""
 
 FTP_GET_DENIAL = r"^{path}: the server refused to send it: .*\b550\b"
 """ftp's get the server refused to open: its ``550`` reply, the per-file message starting
@@ -252,7 +264,7 @@ CARRIER_DIAGNOSES: "dict[str, Diagnosis]" = {
     "nc": Diagnosis(
         put_path=False,
         permission=False,
-        put_shape=NC_PUT_DENIAL,
+        put_shape=NC_PUT_REFUSAL,
         get_shape=NC_GET_DENIAL,
     ),
     # The server's reply code, no reason text: vsftpd answers "553 Could not create file."
@@ -261,7 +273,7 @@ CARRIER_DIAGNOSES: "dict[str, Diagnosis]" = {
     "ftp": Diagnosis(
         put_path=False,
         permission=False,
-        put_shape=FTP_PUT_DENIAL,
+        put_shape=FTP_PUT_REFUSAL,
         get_shape=FTP_GET_DENIAL,
     ),
 }
@@ -313,10 +325,6 @@ CONSOLE_REFUSAL_SENTENCE = (
 )
 """otto's refusal of a transfer as another account on a console, after the host's name
 (``UnixHost._refuse_console_transfer``), with the cell's login filled in."""
-
-Got = Any
-"""What a transfer gave back: its :class:`~otto.result.Result`, or the owed refusal it
-raised."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -512,7 +520,7 @@ def subjects(resolved: ResolvedCell) -> "list[Subject]":
         )
     if root_target(resolved) is not None:
         refusal = (
-            console_refusal(resolved, ROOT_LOGIN) if console and resolved.root_by_name else None
+            console_refusal(resolved, ROOT_LOGIN) if root_refused_on_console(resolved) else None
         )
         named.append(
             Subject(
@@ -756,27 +764,6 @@ class Refused:
 # --------------------------------------------------------------------------
 
 
-def transfer_text(got: Got) -> str:
-    """Everything a transfer said: its message and each file's, or the error raised."""
-    if isinstance(got, BaseException):
-        return described(got)
-    said = [got.msg]
-    if isinstance(got.value, dict):
-        said += [one.msg for one in got.value.values() if isinstance(one, Result)]
-    return "; ".join(text for text in said if text)
-
-
-def judge_transferred(got: Got, label: str, what: str) -> None:
-    """*got* is a transfer that answered success."""
-    assert succeeded(got), f"{label}: {what} did not transfer: {transfer_text(got)}"
-
-
-def judge_failed(got: Got, label: str, what: str) -> None:
-    """*got* is a transfer that answered failure."""
-    failed = isinstance(got, Result) and not got.is_ok
-    assert failed, f"{label}: {what} was not refused: {transfer_text(got)}"
-
-
 def whole_path(path: PurePath) -> str:
     """A regex matching *path* as a carrier prints it: whole, not the head of a longer one."""
     return rf"(?<![^\s'\"]){re.escape(str(path))}(?=[:'\"\s]|$)"
@@ -786,7 +773,7 @@ def denial_pattern(shape: "str | None", named: bool, path: PurePath) -> "str | N
     """The regex a denial's message must match: its route's *shape* about *path*, else *path*
     whole where the route names it (*named*), else none."""
     if shape is not None:
-        return shape.format(path=re.escape(str(path)))
+        return shape_pattern(shape, path)
     return whole_path(path) if named else None
 
 
@@ -803,17 +790,9 @@ def judge_diagnosed(
 def diagnosed_as(got: Got, key: PurePath, pattern: "str | None", permission: bool) -> bool:
     """Whether *got*'s entry for *key* matches *pattern* where one is given and says a
     permission refusal where *permission*: THE ONE READING of a denial's message."""
-    entry = got.value.get(key) if isinstance(got, Result) and isinstance(got.value, dict) else None
-    said = entry.msg if isinstance(entry, Result) else ""
-    return (pattern is None or re.search(pattern, said) is not None) and (
-        not permission or PERMISSION_REFUSAL in said.lower()
+    return (pattern is None or entry_matches(got, key, pattern)) and (
+        not permission or PERMISSION_REFUSAL in entry_said(got, key).lower()
     )
-
-
-def succeeded(got: Got) -> bool:
-    """Whether *got* is a transfer that answered success: ``Success`` itself, never a
-    ``Skipped`` that ``Result.is_ok`` also passes."""
-    return isinstance(got, Result) and got.status == Status.Success
 
 
 def fetched_exactly(denied: "DeniedGet") -> bool:
@@ -836,8 +815,7 @@ def carrier_denied(
         pattern = denial_pattern(diagnosed.put_shape, diagnosed.put_path, path)
     else:
         pattern = denial_pattern(diagnosed.get_shape, False, path)
-    failed = isinstance(got, Result) and not got.is_ok
-    return failed and diagnosed_as(got, key, pattern, diagnosed.permission)
+    return failed(got) and diagnosed_as(got, key, pattern, diagnosed.permission)
 
 
 def judge_state(
@@ -938,46 +916,12 @@ async def transfer(
     error it raised where that is its known :attr:`Subject.defect` (matched first: otto
     refuses ``user=`` over a transfer that signs in for itself before a console's own
     refusal) or the class of its owed refusal. Any other error is raised as itself."""
-    kwargs: "dict[str, Any]" = {"show_progress": False}
-    if subject.user is not None:
-        kwargs["user"] = subject.user
     try:
-        return await getattr(host, verb)(source, dest_dir, **kwargs)
+        return await transfer_call(host, verb, source, dest_dir, subject.user)
     except Exception as error:  # noqa: BLE001 - caught_refusal raises what is not owed
         if subject.defect is not None and subject.defect.refusal(verb).matches(error):
             return error
         return caught_refusal(error, subject.refusal)
-
-
-def refused_unchanged(got: Got, before: Any, after: Any) -> bool:
-    """Whether a put answered failure and left the place as it was: only then is it opened
-    up and the put repeated. Otherwise the place is no longer the fixture's to open, and
-    the denial judge fails on what was seen."""
-    return isinstance(got, Result) and not got.is_ok and before is not None and after == before
-
-
-def local_entries(folder: Path) -> "list[str]":
-    """The names in *folder*, sorted."""
-    return sorted(path.name for path in folder.iterdir())
-
-
-def local_work(tmp_path: Path) -> Iterator[Path]:
-    """One local directory for everything an item or a control writes, removed after it.
-
-    The removal is strict: one that fails raises. Run as a fixture's teardown
-    (:func:`transfer_work`), so its failure is an error of its own beside the
-    test's verdict: it never replaces a failed part, and an expected failure
-    never absorbs it.
-    """
-    work = fresh_dir(tmp_path, fresh_token())
-    yield work
-    shutil.rmtree(work)
-
-
-@pytest.fixture
-def transfer_work(tmp_path: Path) -> Iterator[Path]:
-    """:func:`local_work`, for the item and its control."""
-    yield from local_work(tmp_path)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1020,7 +964,7 @@ class Asker:
     def source(self, name: str, token: str) -> Path:
         """A local file *name* holding :func:`file_bytes` of *token*, in a directory of its
         own."""
-        return local_source(self.work / fresh_token(), name, file_bytes(token))
+        return token_source(self.work, name, token)
 
     def dest(self) -> Path:
         """A fresh, empty local directory a get lands in."""
@@ -1504,13 +1448,6 @@ async def _control_lands(asker: Asker, subject: Subject) -> "dict[str, Callable[
     }
 
 
-def _failed(source: Path, msg: str) -> Result:
-    """A failed transfer of *source* saying *msg*, as a carrier reports one."""
-    return Result(
-        status=Status.Error, msg=msg, value={source: Result(status=Status.Error, msg=msg)}
-    )
-
-
 def _wrong_denials(
     put: DeniedPut, diagnosed: Diagnosis, label: str, prefix: str
 ) -> "dict[str, Callable[[], None]]":
@@ -1522,9 +1459,11 @@ def _wrong_denials(
     shared = dataclasses.replace(put, again=put.got, landed=None)
     names_dest = diagnosed.put_path or diagnosed.put_shape is not None
     worded = names_dest or diagnosed.permission
-    transport = dataclasses.replace(put, got=_failed(put.source, f"{put.source}: Connection lost"))
+    transport = dataclasses.replace(
+        put, got=failed_result(put.source, f"{put.source}: Connection lost")
+    )
     if not worded:
-        transport = dataclasses.replace(transport, again=_failed(put.source, "x"))
+        transport = dataclasses.replace(transport, again=failed_result(put.source, "x"))
     offers = {
         f"{prefix}'s failure whose repeat also failed": lambda: judge_put_denied(
             shared, diagnosed, label, "c"
@@ -1538,7 +1477,7 @@ def _wrong_denials(
         entry = put.got.value[put.source] if isinstance(put.got, Result) else None
         said = entry.msg if isinstance(entry, Result) else ""
         text = said.replace(str(put.dest), str(elsewhere))
-        wrong_path = dataclasses.replace(put, got=_failed(put.source, text))
+        wrong_path = dataclasses.replace(put, got=failed_result(put.source, text))
         offers[f"{prefix}'s denial naming another path"] = lambda: judge_put_denied(
             wrong_path, diagnosed, label, "c"
         )
@@ -1651,8 +1590,8 @@ async def _control_access(asker: Asker, subject: Subject) -> "dict[str, Callable
     readable = await asker.readable(subject)
     judge_fetched(readable, label, "the login's honest get of a 644 file")
     another = dataclasses.replace(readable, token=fresh_token())
-    failed = dataclasses.replace(
-        readable, got=_failed(readable.local, f"{readable.local}: Connection lost")
+    lost = dataclasses.replace(
+        readable, got=failed_result(readable.local, f"{readable.local}: Connection lost")
     )
     judge_landed(landed, other, label, "the login's honest keeps-owner", SHARED_MODE)
     judge_put_denied(denied, subject.diagnosis, label, "the login's honest denied put")
@@ -1667,7 +1606,7 @@ async def _control_access(asker: Asker, subject: Subject) -> "dict[str, Callable
         "the login's get of a 644 file, offered as other bytes": lambda: judge_fetched(
             another, label, "c"
         ),
-        "the login's failed get of a 644 file": lambda: judge_fetched(failed, label, "c"),
+        "the login's failed get of a 644 file": lambda: judge_fetched(lost, label, "c"),
         **_narrowed_offer(landed, other, label, "the login"),
         **_wrong_denials(denied, subject.diagnosis, label, "the login"),
     }

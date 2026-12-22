@@ -88,9 +88,13 @@ class Witness:
 
 
 def _answer(value: str) -> str:
-    """The one answer a remote observer printed, or the whole value when it is not one."""
-    found = witness_shell.ANSWER_PATTERN.fullmatch(value.strip())
-    return found.group(0) if found else value
+    """The one answer a remote observer printed (an executable's inode included), or the
+    whole value when it is not one."""
+    said = value.strip()
+    found = witness_shell.ANSWER_PATTERN.fullmatch(said)
+    if found:
+        return found.group(0)
+    return said if said.isdigit() else value
 
 
 async def _run_template(runner: BaseHost, template: str, path: str) -> str:
@@ -155,6 +159,20 @@ async def witness(
             yield Witness(path, cell_label(resolved), observe_here)
         return
 
+    _observer(resolved)
+    async with (
+        _remote_runner(resolved, host) as runner,
+        witness_through(resolved, runner, path=path) as remote,
+    ):
+        yield remote
+
+
+def _observer(resolved: ResolvedCell) -> "tuple[str, str]":
+    """*resolved*'s observer and cleanup templates.
+
+    Raises:
+        RuntimeError: its vocabulary has none, so no contract on it may start a witness.
+    """
     words = resolved.vocabulary
     state, cleanup = words.process_state_template, words.witness_cleanup_template
     if state is None or cleanup is None:
@@ -162,16 +180,59 @@ async def witness(
             f"{cell_label(resolved)}: its vocabulary has no witness observer, so no "
             f"contract on it may start a witnessed process"
         )
-    async with _remote_runner(resolved, host) as runner:
+    return state, cleanup
 
-        async def observe_remote() -> str:
-            return await _run_template(runner, state, path)
 
-        async def clean_remote() -> None:
-            await _run_template(runner, cleanup, path)
+@contextlib.asynccontextmanager
+async def witness_through(
+    resolved: ResolvedCell, runner: BaseHost, *, path: str
+) -> "AsyncIterator[Witness]":
+    """A witness at *path* on a bed cell's host, observed and cleaned up through *runner*'s
+    ``run``: the cleanup is armed before the body, so a launch whose reply is lost is still
+    stopped where its witness was written before the cleanup ran (the cleanup template says
+    what is not covered), and it signals only the process the witness proves it recorded."""
+    state, cleanup = _observer(resolved)
 
-        async with _cleaned_up(clean_remote, path):
-            yield Witness(path, cell_label(resolved), observe_remote)
+    async def observe_remote() -> str:
+        return await _run_template(runner, state, path)
+
+    async def clean_remote() -> None:
+        await _run_template(runner, cleanup, path)
+
+    async with _cleaned_up(clean_remote, path):
+        yield Witness(path, cell_label(resolved), observe_remote)
+
+
+async def stop_witnessed(runner: BaseHost, w: Witness, *, exe_inode: "int | None" = None) -> None:
+    """Stop *w*'s process through *runner*, signalling only the process the witness proves it
+    recorded (and, where *exe_inode* is given, only while its executable is that inode, checked
+    in the same command), and wait until it reads stopped; the witness file stays for the
+    cleanup.
+
+    Raises:
+        AssertionError: the process still reads running.
+    """
+    command = witness_shell.witness_stop_template(w.path, exe_inode=exe_inode)
+    clean_labelled((await runner.run(command)).only, "the witness's stop", command)
+
+    async def gone() -> bool:
+        return await w.state() == "stopped"
+
+    try:
+        await wait_for_async(gone, _START_WAIT_S, interval=0.2, on_timeout="still running")
+    except WaitTimeoutError:
+        raise AssertionError(
+            f"{w.label}: {w.path}'s process still runs after it was stopped"
+        ) from None
+
+
+async def executable_inode(runner: BaseHost, w: Witness) -> "int | None":
+    """The inode of *w*'s process's executable as *runner* reads ``/proc``, or ``None`` where
+    the process does not run or cannot be read."""
+    command = witness_shell.process_exe_template(w.path)
+    answered = clean_labelled((await runner.run(command)).only, "the witness's executable", command)
+    value = _answer(answered.output)
+    return int(value) if value.isdigit() else None
 
 
 async def finished_reads_stopped(resolved: ResolvedCell, host: BaseHost, w: Witness) -> bool:
