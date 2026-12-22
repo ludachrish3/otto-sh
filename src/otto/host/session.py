@@ -1419,9 +1419,10 @@ class ShellSession(ABC, _ReadHookGuard):
     # for itself via ``_handshake(timeout=)`` / ``enter_frame(timeout=)``.
     _init_timeout: float = _INIT_TIMEOUT
 
-    # How long to wait for one readiness probe before resending it. Bounds the
-    # cost of the telnet login-flush race (a probe lost before the shell is
-    # reading) to roughly one interval.
+    # How long to wait for the first readiness probe before resending it. A
+    # probe lost in the telnet login-flush race (written before the shell is
+    # reading) costs one interval when the second lands; the few later ones
+    # that fit the terminal's input queue are spread over the init timeout.
     _init_probe_interval: float = 0.5
 
     # Whether SessionManager may rebuild the transport and retry a handshake
@@ -2213,13 +2214,16 @@ class ShellSession(ABC, _ReadHookGuard):
         line the shell ran only the tail of prints half the marker, so the
         line is sent again whole.
 
-        The probe is *resent* on a fixed interval rather than written once
-        (``confirm_live``'s resend loop). This matters for telnet:
-        ``login(1)`` typically flushes pending terminal input before it
-        exec's the shell, so a probe written in the window between the
-        password and the shell starting is silently discarded. Resending
-        until one lands closes that race. A shell that answers the first
-        probe (an idle SSH or local shell, usually) is sent nothing more. A
+        The probe is *resent* rather than written once (``confirm_live``'s
+        resend loop). This matters for telnet: ``login(1)`` typically
+        flushes pending terminal input before it exec's the shell, so a
+        probe written in the window between the password and the shell
+        starting is silently discarded. Resending closes that race. The
+        probes not yet answered are kept within the terminal's input queue
+        together, so this line is sent a few times: again after one
+        interval, then at growing waits over what is left of the
+        deadline. A shell that answers the first probe (an idle SSH or
+        local shell, usually) is sent nothing more. A
         shell slower than the interval answers every probe it was sent, each
         with this session's READY, and the first answer confirms it; so after
         a resend ``confirm_live`` sends one closing probe and reads the later

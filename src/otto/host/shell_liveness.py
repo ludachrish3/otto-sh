@@ -5,8 +5,9 @@ responsive — the session readiness handshake, post-timeout recovery, and the
 post-login-proxy-transition resync. Each caller supplies how to *render* a probe
 and how to *recognize* its reply (delegated to the ``CommandFrame`` dialect),
 plus a per-probe marker source; this module owns the timing (settle, then
-resend a probe on a short interval until confirmed or an overall deadline passes)
-and the rule that a probe is never logged (:data:`PROBE_LOG`).
+resend a probe until confirmed or an overall deadline passes, never more
+unanswered probes than the terminal's input queue holds) and the rule that a
+probe is never logged (:data:`PROBE_LOG`).
 
 It lives below both ``session.py`` and ``login_proxy.py`` (``session.py`` imports
 ``login_proxy``, so this cannot live in ``session.py`` without a cycle) and
@@ -75,6 +76,30 @@ class Liveness(enum.Enum):
     and a login proxy's resync raises."""
 
 
+INPUT_QUEUE_BYTES = 4095
+"""What a Linux terminal's input queue holds of lines not yet read (N_TTY's 4096, less one).
+
+The probes :func:`confirm_live` has sent without an answer may all still be in
+that queue, waiting for a shell that is not reading. Together they are kept
+within it: a probe that reached a full queue would be cut where the queue ends,
+and a probe cut inside a compound command leaves the shell at a continuation
+prompt, where every later line, the closing probe included, is read as more of
+that command."""
+
+
+_WAIT_GROWTH = 4
+"""The most a wait for an unanswered probe may grow by: this many times the wait before it."""
+
+
+class ProbeAgain(asyncio.TimeoutError):
+    """Raised by a caller's read to say the shell took what was sent as something else.
+
+    A login prompt that read the waiting probes as its answer is the case. The
+    probes sent so far are no longer waiting in the input queue, so
+    :func:`confirm_live` counts none of them and sends a new one at once.
+    """
+
+
 async def confirm_live(
     send: Callable[[str], Awaitable[None]],
     expect: Callable[[re.Pattern[str], float], Awaitable[str]],
@@ -89,12 +114,27 @@ async def confirm_live(
     """Prove a real shell is at its prompt by probing until confirmed or timed out.
 
     Sleeps ``settle`` (absorbing any transition tty-flush), then repeatedly takes
-    markers from ``new_markers``, sends ``render(markers)``, and waits up to
-    ``min(probe_timeout, remaining)`` for ``pattern(markers)`` to match. Returns
+    markers from ``new_markers``, sends ``render(markers)``, and waits for
+    ``pattern(markers)`` to match, at first for ``probe_timeout``. Returns
     :attr:`Liveness.DEAD` if ``deadline`` elapses first. Every read is bounded
     by the same stop time, and the time a read may take is what is left after
     its send; a send itself is not bounded. A per-probe timeout is swallowed
-    and the probe sent again; other read errors propagate.
+    and the probe sent again while it fits (below); other read errors propagate.
+
+    The probes sent and not yet answered stay within :data:`INPUT_QUEUE_BYTES`
+    together, and the first probe is sent whatever its length. The first is
+    waited for ``probe_timeout``. From the second on, the probes that still
+    fit are spread evenly over what is left of the deadline, never closer
+    than ``probe_timeout`` and each wait at most four times the one before.
+    Probes short enough to fit at that interval keep it to the end. A long
+    one (a session's handshake line) is sent a few times: the early ones
+    close together, for a shell that only lost the first, and the last
+    seconds later, for a shell that discards its input that long (a login
+    that flushes the line when the shell starts). A longer deadline moves
+    the later ones later, as far as the growth of the waits allows. Once no
+    probe fits, none is sent and the last one's answer is waited for until
+    the deadline. A read that raises :class:`ProbeAgain` says what was sent
+    is gone: the count and the wait start over.
 
     A shell slower than ``probe_timeout`` is not deaf: it answers every probe
     it was sent. When the probe that matched carried the same markers as an
@@ -115,17 +155,38 @@ async def confirm_live(
     loop = asyncio.get_running_loop()
     stop = loop.time() + deadline
     sent: list[SessionMarkers] = []
+    unanswered = 0
+    wait = probe_timeout
     while loop.time() < stop:
         markers = new_markers()
-        repeated = markers in sent
-        sent.append(markers)
-        await send(render(markers))
+        probe = render(markers)
+        size = len(probe.encode())
+        fits = not unanswered or unanswered + size <= INPUT_QUEUE_BYTES
+        if fits:
+            repeated = markers in sent
+            sent.append(markers)
+            unanswered += size
+            await send(probe)
+        else:
+            markers = sent[-1]
+            repeated = sent.count(markers) > 1
         remaining = stop - loop.time()
         if remaining <= 0:
             break
         try:
-            await expect(pattern(markers), min(probe_timeout, remaining))
+            await expect(pattern(markers), min(wait, remaining) if fits else remaining)
+        except ProbeAgain:
+            unanswered = 0
+            wait = probe_timeout
+            continue
         except (TimeoutError, asyncio.TimeoutError):
+            if fits:
+                # The wait after the NEXT probe: the probes that will still fit
+                # after it, spread over what is left of the deadline, and at
+                # most _WAIT_GROWTH times this one.
+                later = max(0, (INPUT_QUEUE_BYTES - unanswered) // max(size, 1) - 1)
+                share = (stop - loop.time()) / (later + 1)
+                wait = max(probe_timeout, min(_WAIT_GROWTH * wait, share))
             continue
         if not repeated:
             return Liveness.CLEAN
