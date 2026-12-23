@@ -303,6 +303,7 @@ from tests._fixtures._transport_leaks import (
     install_transport_tracker,
     scan_leaked_transports,
 )
+from tests._fixtures.bed_parts_hooks import make_hooks as make_bed_parts_hooks
 from tests._fixtures.logger_state import preserved_logger_state
 from tests._fixtures.run_state import preserved_run_state
 
@@ -1702,6 +1703,25 @@ BUSYBOX_BED_GROUP = "busybox_bed"
 # test there today is also `serial_timing` and runs in a lane's -n0 pass, so
 # the group only acts on a test added to that file without that mark.
 NETCAT_GUEST_GROUP = "netcat_guest"
+
+
+# Every xdist group that is a lab guest's lock: an item in one reaches that guest, so
+# tests/_fixtures/bed_parts.py's guard reads membership as evidence (#1769). The Zephyr
+# device groups are the backend ids; the LLEXT boards and the fan-out share one each.
+GUEST_XDIST_GROUPS: frozenset[str] = frozenset(
+    {BUSYBOX_BED_GROUP, NETCAT_GUEST_GROUP, ZEPHYR_LLEXT_GROUP, "zephyr_fanout", *EMBEDDED_BACKENDS}
+)
+
+
+# The bed-parts guard's two hooks (#1769), under their own names (`specname` maps them to
+# `pytest_collection_modifyitems` and `pytest_runtest_setup`): this module already has both.
+# A wrapper, so it judges every item after every conftest's stamps and before `-m` can hide one;
+# in an xdist worker it fails the offender at setup instead of crashing the controller
+# (tests/_fixtures/bed_parts_hooks.py).
+pytest_bed_parts_collection, pytest_bed_parts_setup = make_bed_parts_hooks(
+    extra_tokens=BUSYBOX_PARAM_TOKENS | frozenset(EMBEDDED_BACKENDS),
+    guest_groups=GUEST_XDIST_GROUPS,
+)
 
 
 def embedded_param_id(backend_id: str) -> str:

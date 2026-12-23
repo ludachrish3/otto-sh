@@ -49,7 +49,12 @@ from tests.e2e._otto_subprocess import (
 
 PROJECT3 = CHECKOUT_ROOT / "tests" / "project3"
 
-pytestmark = [pytest.mark.integration, pytest.mark.xdist_group(ZEPHYR_LLEXT_GROUP)]
+# `bed_guests`: zephyr37_llext and its test4 hop are outside the unix lab (#1769)
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.bed_guests,
+    pytest.mark.xdist_group(ZEPHYR_LLEXT_GROUP),
+]
 
 
 def _project3_settings() -> dict:

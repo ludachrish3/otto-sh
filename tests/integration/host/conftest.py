@@ -41,6 +41,7 @@ from tests._fixtures.labdata import lab_data_path
 # importing the shared ``custom_hosts`` module (the third-party-style package
 # projects depend on for this frame), adding its dir to the path the way
 # ``Project.add_libs_to_pythonpath`` does at config-load time.
+from tests._fixtures.node_ids import tokens_named
 from tests._fixtures.paths import ensure_custom_hosts_on_path
 from tests._fixtures.run_state import preserved_run_state
 from tests.conftest import (
@@ -430,9 +431,11 @@ def pytest_collection_modifyitems(config, items) -> None:
         # An `embedded` item is handled above even if it somehow also named a
         # guest: losing the busybox family group costs TCG throughput, while
         # losing a Zephyr device group costs the device.
-        if item.get_closest_marker("xdist_group") is not None:
+        if not _references_busybox(item):
             continue
-        if _references_busybox(item):
+        # A guest row is coverage-bed-guests', never -unix's (#1769), whatever its group.
+        item.add_marker(pytest.mark.bed_guests)
+        if item.get_closest_marker("xdist_group") is None:
             item.add_marker(pytest.mark.xdist_group(_BUSYBOX_GROUP))
 
 
@@ -457,11 +460,7 @@ def _names_a_guest(value: object) -> bool:
     UNGROUPED and put a second xdist worker on the two cores all five TCG
     guests share — silently, since nothing fails when a stamp goes missing.
     """
-    if isinstance(value, str):
-        return value in BUSYBOX_PARAM_TOKENS
-    if isinstance(value, tuple | list):
-        return any(_names_a_guest(v) for v in value)
-    return False
+    return bool(tokens_named(value, BUSYBOX_PARAM_TOKENS))
 
 
 def _references_busybox(item: pytest.Item) -> bool:

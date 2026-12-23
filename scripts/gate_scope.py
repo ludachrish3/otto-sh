@@ -829,6 +829,9 @@ STATIC_GOALS = ["check-python", "collect-check"]
 """Tree-pure, hostless, stamped: the tip runs them for any Python-touching diff."""
 BED_GOALS = [
     "coverage-bed",
+    "coverage-bed-unix",
+    "coverage-bed-modules",
+    "coverage-bed-guests",
     "conformance-bed",
     "stability-unix",
     "stability-tunnel",
@@ -899,7 +902,13 @@ def held_back(key: str) -> "tuple[str, str] | None":
     return None
 
 
-LANE_PARTS: "dict[str, list[str]]" = {}
+LANE_PARTS: "dict[str, list[str]]" = {
+    "make coverage-bed": [
+        "make coverage-bed-unix",
+        "make coverage-bed-modules",
+        "make coverage-bed-guests",
+    ],
+}
 """A whole bed lane's exact line to its parts' exact lines, in run order — the ONE place that
 says what a lane's parts are, keyed as :data:`SUSPENDED_LANES` and :data:`HOSTED_LANES` are.
 

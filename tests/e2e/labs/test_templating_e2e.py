@@ -35,7 +35,8 @@ The steps that reach no host are :func:`test_templated_lab_lists_renders_explain
 ``hostless``, so every CI run holds them. The dispatches are
 :func:`test_templated_lab_dispatches_and_a_failed_source_spares_bench`,
 ``integration``: the bed half of ``make coverage`` (``make coverage-bed``,
-which owns the bed lease) and the gate's bed lanes run it.
+which owns the bed lease) and the gate's bed lanes run it, in the guests part
+(``bed_guests``: the DUT is test4).
 """
 
 import contextlib
@@ -209,6 +210,7 @@ def test_templated_lab_lists_renders_explains_and_fails_scoped(project: _Templat
 
 
 @pytest.mark.integration
+@pytest.mark.bed_guests  # its DUT, edge-r1, is test4 (#1769)
 # Bench needs test2. Schedule with its console users so repeated leases cannot starve it.
 @pytest.mark.xdist_group("console_e2e")
 def test_templated_lab_dispatches_and_a_failed_source_spares_bench(

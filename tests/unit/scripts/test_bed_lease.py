@@ -1079,6 +1079,39 @@ def test_a_whole_bed_lane_refuses_a_named_view_and_takes_no_lease(root, capsys):
     assert not (root / "tech1.json").exists()
 
 
+@pytest.mark.parametrize("labs", ["unix", "unix,embedded", "embedded,unix"])
+def test_a_lane_that_needs_a_lab_takes_a_view_that_holds_it(root, labs):
+    assert _run(root, "--labs", labs, "acquire", "--needs-lab", "unix", "--pid", str(ME)) == 0
+    assert _record(root)["labs"] == labs.split(",")
+
+
+@pytest.mark.parametrize("labs", ["embedded", "busybox", "embedded,busybox"])
+def test_a_lane_that_needs_a_lab_refuses_a_view_without_it_and_takes_no_lease(root, capsys, labs):
+    argv = ["--labs", labs, "acquire", "--needs-lab", "unix", "--pid", str(ME)]
+    assert _run(root, *argv) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert f"BED_LABS names {labs.replace(',', ', ')}" in err
+    assert "unix lab's hosts" in err
+    assert not (root / "tech1.json").exists()
+
+
+def test_a_lane_that_needs_a_lab_with_no_view_takes_the_whole_bed(root):
+    assert _run(root, "acquire", "--needs-lab", "unix", "--pid", str(ME)) == 0
+    assert _record(root)["labs"] is None
+
+
+def test_a_lane_that_needs_a_lab_refuses_an_empty_view(root, capsys):
+    argv = ["--labs", "", "acquire", "--needs-lab", "unix", "--pid", str(ME)]
+    assert _run(root, *argv) == bed_lease.EXIT_USAGE
+    assert not (root / "tech1.json").exists()
+
+
+def test_needs_lab_and_whole_bed_cannot_be_asked_together(root):
+    with pytest.raises(SystemExit) as raised:
+        _run(root, "acquire", "--whole-bed", "--needs-lab", "unix", "--pid", str(ME))
+    assert raised.value.code == bed_lease.EXIT_USAGE
+
+
 def test_a_whole_bed_lane_with_no_view_takes_the_lease_as_before(root):
     assert _run(root, "acquire", "--whole-bed", "--pid", str(ME)) == 0
     assert _record(root)["labs"] is None

@@ -41,6 +41,7 @@ import pytest
 
 from tests._ambient_env import ambient
 from tests._fixtures._browser_guard import is_browser_test
+from tests._fixtures.deferred_violations import Deferred
 
 _E2E_ROOT = Path(__file__).parent
 _PRIMARY = {"hostless", "integration", "embedded"}
@@ -154,9 +155,9 @@ def _resource_marker_violations(names: "set[str]") -> list[str]:
 
 
 # Stamped on an item by pytest_collection_modifyitems, read back by the
-# pytest_runtest_setup hook below. Item-scoped state, so it lives in this
-# conftest with the two hooks that share it.
-_MARKER_VIOLATIONS: "pytest.StashKey[list[str]]" = pytest.StashKey()
+# pytest_runtest_setup hook below: the shared deferred-enforcement mechanism
+# (tests/_fixtures/deferred_violations.py), which this rule never lets raise.
+_MARKER_RULE = Deferred("tests/e2e resource-marker rule violated")
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -183,7 +184,7 @@ def pytest_collection_modifyitems(config, items):  # type: ignore[no-untyped-def
             continue
         violations = _resource_marker_violations({m.name for m in item.iter_markers()})
         if violations:
-            item.stash[_MARKER_VIOLATIONS] = violations
+            _MARKER_RULE.stamp(item, violations)
             offenders.append(item)
     result = yield
     # After every inner impl has run — including the mark plugin's -m/-k
@@ -196,9 +197,7 @@ def pytest_collection_modifyitems(config, items):  # type: ignore[no-untyped-def
     # same nodeid both deselected and errored, which is the honest state.
     # Deterministic (same stamp pass + same append order on every xdist
     # worker), so distributed collection stays consistent.
-    for item in offenders:
-        if item not in items:
-            items.append(item)
+    _MARKER_RULE.restore(items, offenders)
     return result
 
 
@@ -232,9 +231,4 @@ def pytest_runtest_setup(item):  # type: ignore[no-untyped-def]
     the item before skip marks are evaluated or ``xfailed_key`` is stashed
     (verified empirically at landing).
     """
-    violations = item.stash.get(_MARKER_VIOLATIONS, None)
-    if violations:
-        pytest.fail(
-            "tests/e2e resource-marker rule violated:\n  " + "\n  ".join(violations),
-            pytrace=False,
-        )
+    _MARKER_RULE.fail(item)
