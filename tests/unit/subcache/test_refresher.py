@@ -204,9 +204,21 @@ def test_a_failed_rebuild_keeps_the_old_file_and_records_why(directory, run_refr
 def test_a_build_past_its_timeout_is_abandoned_and_the_next_id_still_runs(
     directory, run_refresher, monkeypatch
 ):
-    monkeypatch.setattr(sr, "BUILD_TIMEOUT_SECONDS", 0.2)
+    from otto.config import collected_tests
+
+    asked: list[float] = []
+    real_deadline = collected_tests._deadline
+
+    def recorded(seconds, on_expiry):
+        asked.append(seconds)
+        return real_deadline(seconds, on_expiry)
+
+    monkeypatch.setattr(collected_tests, "_deadline", recorded)
 
     def hangs(_ctx):
+        # Only this build's running deadline is cut short: the next id keeps the full one,
+        # however slow the machine is.
+        signal.setitimer(signal.ITIMER_REAL, 0.2)
         time.sleep(30)
 
     run_refresher(
@@ -214,6 +226,7 @@ def test_a_build_past_its_timeout_is_abandoned_and_the_next_id_still_runs(
         {"builtin": hangs, "projects": lambda _ctx: built({"projects": []})},
     )
 
+    assert asked == [sr.BUILD_TIMEOUT_SECONDS, sr.BUILD_TIMEOUT_SECONDS]
     assert record(directory, "builtin") is None
     failed = json.loads(Path(failure_path(str(directory), "builtin")).read_text())
     assert failed["reason"] == "failed: timed out"
@@ -307,7 +320,12 @@ def sleeping_init_project(tmp_path, monkeypatch):
         tmp_path / "sleepy",
         name="sleepy",
         extra=f'libs = ["lib"]\ninit = ["{module}"]\n',
-        files={f"lib/{module}.py": "import time\ntime.sleep(30)\n"},
+        # The running build's deadline is cut short here, so only this build times out.
+        files={
+            f"lib/{module}.py": (
+                "import signal, time\nsignal.setitimer(signal.ITIMER_REAL, 0.2)\ntime.sleep(30)\n"
+            )
+        },
     )
     monkeypatch.setenv("OTTOPATH", str(root))
     bs._reset()
@@ -317,9 +335,8 @@ def sleeping_init_project(tmp_path, monkeypatch):
 
 
 def test_a_timeout_inside_an_init_module_is_not_contained_by_bootstrap(
-    directory, run_refresher, monkeypatch, sleeping_init_project
+    directory, run_refresher, sleeping_init_project
 ):
-    monkeypatch.setattr(sr, "BUILD_TIMEOUT_SECONDS", 0.2)
     old = expired(directory, "registered", {"commands": [{"name": "kept"}]})
     raised: list[type[BaseException]] = []
 
