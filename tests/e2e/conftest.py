@@ -40,6 +40,7 @@ from pathlib import Path
 import pytest
 
 from tests._ambient_env import ambient
+from tests._collection import items_under
 from tests._fixtures._browser_guard import is_browser_test
 
 _E2E_ROOT = Path(__file__).parent
@@ -163,9 +164,7 @@ _MARKER_VIOLATIONS: "pytest.StashKey[list[str]]" = pytest.StashKey()
 def pytest_collection_modifyitems(config, items):  # type: ignore[no-untyped-def]
     shard = ambient("OTTO_BROWSER_SHARD") == "1"
     offenders = []
-    for item in items:
-        if _E2E_ROOT not in item.path.parents:
-            continue
+    for item in items_under(items, _E2E_ROOT):
         # (1) Auto-stamp the e2e level marker (additive, idempotent).
         item.add_marker("e2e")
         # (3) Browser-suite grouping policy (explicit xdist_group pins win).

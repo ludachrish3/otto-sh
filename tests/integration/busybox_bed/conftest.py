@@ -24,6 +24,7 @@ from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
 from scripts.lab_health import _run_ssh, _ssh_user_pass
+from tests._collection import items_under
 from tests._fixtures.labdata import flat_hosts, host_data
 from tests._fixtures.run_state import preserved_run_state
 from tests.conftest import BUSYBOX_BED_GROUP
@@ -76,9 +77,8 @@ def pytest_collection_modifyitems(config, items):
     suffix at all, for a declared group or a stamped one, so it reports a
     working stamp and a broken stamp identically.
     """
-    for item in items:
-        if _BED_ROOT in item.path.parents:
-            item.add_marker(pytest.mark.xdist_group(BUSYBOX_BED_GROUP))
+    for item in items_under(items, _BED_ROOT):
+        item.add_marker(pytest.mark.xdist_group(BUSYBOX_BED_GROUP))
 
 
 @pytest.fixture(autouse=True, scope="module")

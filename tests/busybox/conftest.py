@@ -59,6 +59,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._collection import items_under
 from tests._fixtures.busybox import require_interpreter
 from tests.busybox._rows import binary_for
 
@@ -112,9 +113,8 @@ def pytest_collection_modifyitems(config, items):
     the live bed's own conftest declares its group ``tryfirst`` rather than
     relying on a stamp like this one.
     """
-    for item in items:
-        if _BUSYBOX_ROOT in item.path.parents:
-            item.add_marker("busybox")
+    for item in items_under(items, _BUSYBOX_ROOT):
+        item.add_marker("busybox")
 
 
 # No source-reachability hook here, on purpose. One lived at
