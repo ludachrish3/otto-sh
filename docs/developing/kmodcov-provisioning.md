@@ -504,20 +504,164 @@ that still exist.
 
 ### Rebuilding and republishing
 
-A release is built by the hosted workflow below. Today every unpublished
-guest goes into the next release, a release cannot ship a subset, and the
-dev VM cannot configure the 5.4, 5.15 and 6.17 kernels (see the flex crash
-above). On the dev VM, the commands in this section try named guests
-before a hosted run. They have built the 2.6 guests and their userland.
-The dev VM is the expected route for kg313-64 and kg44-64 (and their
-`-gcov` variants), but no build of them has been run there yet. The
-release is uploaded as a draft, and the owner publishes it. A
-published guest is never rebuilt or uploaded again: only the guests the
-pin file does not pin yet are built, and the shared userland
-(`initramfs-<w>.cpio.gz`, `userland-source-<w>.tar.xz`) stays in release
-1. `ids --unpublished` refuses the whole set, printing a `REFUSED:` line
-per cause and nothing on stdout, while any one unpublished guest's build
-column or recipe entry is not ready; a release cannot ship a subset.
+A guests release is built by the
+[hosted workflow](#the-hosted-workflow) only: every guest without pins, and
+every published guest on the [rebuild list](#the-rebuild-list), goes into the
+next release. The release is uploaded as a draft, and the owner publishes it.
+`ids --unpublished` prints that plan. It refuses the whole plan, printing a
+`REFUSED:` line per cause and nothing on stdout, while the build column or
+recipe entry of any guest in it is not ready or the rebuild list is not sound;
+a release cannot ship a subset. The shared userland (`initramfs-<w>.cpio.gz`,
+`userland-source-<w>.tar.xz`) stays in release 1.
+
+### The rebuild list
+
+A published guest is built again only when a reviewed commit asks for it. The
+list is `rebuild` in `tests/_fixtures/kmodcov_guest_pins.json`: each guest id,
+with the release its assets are pinned to at that moment.
+
+```json
+"rebuild": {
+  "kg54-64": "ci-assets-kmodcov-guests-2",
+  "kg54-64-gcov": "ci-assets-kmodcov-guests-2"
+}
+```
+
+The list is empty except between the commit that asks for a rebuild and the
+commit that pins its result. A unit test and `ids --unpublished` both refuse
+the pin file, with one sentence per cause, when:
+
+- a listed id is not in the recipe, or has no pins;
+- a base is listed without each of its `-gcov` twins, or a twin without its
+  base. The two are compared with each other, so they are always rebuilt
+  together. A `-plain` guest has fragments of its own and is listed by itself;
+- a listed guest is no longer pinned to the release recorded beside it: the
+  commit that pinned the rebuild did not empty the list, or the recorded
+  release is wrong;
+- the four assets of any guest, listed or not, do not name one release.
+
+The configuration fragments of a published guest change only in a commit that
+has that guest on the list.
+
+### Releasing a new or rebuilt guest
+
+`<m>` is the number of the inputs release the pin file names
+(`inputs_release`). `<n>` is a number higher than every guests release, drafts
+included.
+
+1. On a branch, commit the change to the recipe with the request to build it.
+   For a rebuild, that is the guest and its release under `rebuild`. For a new
+   guest, it is the id in `AWAITING_RELEASE` in
+   `tests/_fixtures/kmodcov_guests.py`. A rebuild also needs
+   [these edits](#edits-that-go-with-a-rebuild-request).
+2. Push the branch and probe the guests from it, before the change lands:
+
+   ```bash
+   gh workflow run kmodcov-guest-images.yml --ref <branch> \
+       -f only="<id> <id>" -f inputs_release_number=<m>
+   ```
+
+3. Land the reviewed change on `main`.
+4. Run release mode from `main`; it is refused on any other ref. It builds every guest that awaits a release
+   and every guest on the list, and uploads the draft:
+
+   ```bash
+   gh workflow run kmodcov-guest-images.yml \
+       -f release_number=<n> -f inputs_release_number=<m>
+   ```
+
+5. [Verify the draft on the bed](#verifying-a-draft-on-the-bed). A bad draft is
+   deleted, and the next run takes a higher number.
+6. The owner publishes the draft.
+7. In one reviewed commit, [pin the new release](#pinning-a-new-release), then
+   [bring the bed to it](#after-the-pin-commit).
+
+While a new guest awaits its release, the unit tests that say every recipe
+guest is published have to allow for it, in the same commits.
+
+A change to a guest's kernel command line or memory alone needs no rebuild and
+no release: both are in `scripts/kmodcov_guests/recipe.json` and reach `test1`
+in the guest's `run.sh`. It does need `test1` provisioned again. The check
+before a guest starts compares the kernel image only, so an old `run.sh` is
+not refused. The guest's file in `tests/unit/host/data/kmodcov_run_sh/`
+changes in the same commit.
+
+The earlier releases keep the superseded files, so the pin file of an older
+commit still verifies, and a guest can be rebuilt more than once.
+
+### Edits that go with a rebuild request
+
+The commit that puts guests on the list also changes these, or the unit suite
+fails:
+
+- `tests/unit/scripts/data/kmodcov_unrebuilt_guests_config.json` records the
+  fragments and required symbols of every guest that is not on the list. Remove
+  each guest the list gains, and the digest of a fragment no remaining guest
+  uses.
+- `tests/unit/scripts/data/kmodcov_debug_resolved_config.json` records what the
+  fragments of each debug and `-gcov` guest resolve to. Change the entries of
+  the guests whose fragments change.
+- `tests/unit/host/test_kmodcov_guest_assets.py` has a test that writes the
+  requested list out in full. Write the new list there.
+
+### Verifying a draft on the bed
+
+Run the new images on the bed while the release is still a draft: a published
+release is never deleted, and the guard refuses a later rebuild while a
+higher-numbered release than the pinned one holds the asset, so a bad published
+release could only be superseded by first pinning it, while a bad draft is
+simply deleted.
+
+1. Download the draft's assets. A draft is visible only to an account that can
+   write to the project:
+
+   ```bash
+   gh release download ci-assets-kmodcov-guests-<n> -R ludachrish3/otto-sh --dir CHECK
+   ```
+
+2. Prepare the [pin commit](#pinning-a-new-release) locally, with its check of
+   the download. Do not push it: nobody else can fetch a draft's files.
+3. Put the assets in the guest cache, `~/.cache/otto/kmodcov-guests/`, on the
+   dev VM, and in the same directory of the `vagrant` user on `test1`. The
+   fetch helper uses a cached file whose sha256 is its pin and downloads
+   nothing. It cannot download a draft's asset:
+
+   ```bash
+   cp CHECK/kg* ~/.cache/otto/kmodcov-guests/
+   ssh vagrant@10.10.200.11 mkdir -p .cache/otto/kmodcov-guests
+   scp CHECK/kg*.bzImage vagrant@10.10.200.11:.cache/otto/kmodcov-guests/
+   ```
+
+   Every checkout on a machine shares that cache. A checkout on other pins
+   deletes a file that is not its pin and fetches its own, so copy the assets
+   again if a fetch is then refused.
+4. Announce the change of the bed. Then, on the Vagrant host, from a checkout
+   with the pin commit, provision `test1`:
+
+   ```bash
+   vagrant provision test1 --provision-with kmodcov-guests
+   ```
+
+   Until `test1` is provisioned back, a checkout on the old pins refuses to
+   start the rebuilt guests. A checkout from before this check starts them
+   without looking, so every session using the bed rebases first.
+5. Provision each rebuilt guest's build tree that is kept on the dev VM again
+   (`scripts/provision_kmodcov_kernels.sh <tree id>`), or clear it
+   (`--clear-trees <tree id>`). `make kmodcov` stages the trees that are not
+   there.
+6. Run `make kmodcov`, and the [timing check](#after-the-pin-commit) when a
+   5.15 i386 guest was rebuilt.
+
+When all of it passes, the owner publishes the draft. When something fails,
+delete the draft, provision `test1` from a checkout of `main`, and clear the
+trees of the rebuilt guests.
+
+### Trying a build on the dev VM
+
+The dev VM cannot configure the 5.4, 5.15 and 6.17 kernels (see the flex crash
+above). The commands here try other named guests before a hosted run, and
+upload nothing. They have built the 2.6 debug guests and their userland. No
+build of kg313-64, kg44-64 or their `-gcov` variants has been run there yet.
 
 ```bash
 set -e   # a refusal from `ids` stops here instead of reaching `build` with no ids
@@ -532,7 +676,7 @@ uv run python -m scripts.build_kmodcov_guest_images sizes --out OUT
 
 The builds are reproducible: building kg2616-64, kg2625-32, kg2632-64 and
 both initramfs twice gave identical bytes. The rebuilt shared userland in
-`OUT` must equal its release 1 pins before anything is uploaded:
+`OUT` must equal its release 1 pins (`CHECKOUT` is the otto checkout):
 
 ```bash
 uv run python -m scripts.build_kmodcov_guest_images assets --with-userland $ids \
@@ -542,49 +686,103 @@ uv run python -m scripts.build_kmodcov_guest_images assets --with-userland $ids 
       done | (cd OUT && sha256sum -c --strict)
 ```
 
-Upload each release as a draft with the next unused number `<n>`
-(`CHECKOUT` is the otto checkout). An
-existing tag is never reused, draft or published:
+`build_kmodcov_guest_images.py` reads inputs from `--mirror` directories
+first. Its published mirror URL (`MIRROR_BASE_URL`) is not set, although the
+inputs release exists and the hosted workflow passes its files with `--mirror`,
+so a build without `--mirror` downloads each input from its upstream URL and
+checks it against the recipe's pin.
+
+### Uploading an inputs release
+
+Upload an inputs release as a draft with the next unused number `<n>`. An
+existing tag is never reused, draft or published. The owner then publishes it:
 
 ```bash
 # the inputs, from the directory they were gathered into
 cd INPUTS
 gh release create ci-assets-kmodcov-inputs-<n> -R ludachrish3/otto-sh --draft \
     --title ci-assets-kmodcov-inputs-<n> --notes "kmodcov guest inputs" ./*
-# the new guests only (no userland), named in CHECKOUT, uploaded from the build's output directory
-cd CHECKOUT
-names=$(uv run python -m scripts.build_kmodcov_guest_images assets $ids)
-cd OUT
-sha256sum $names > SHA256SUMS
-gh release create ci-assets-kmodcov-guests-<n> -R ludachrish3/otto-sh --draft \
-    --title ci-assets-kmodcov-guests-<n> --notes "kmodcov guest images" $names SHA256SUMS
 ```
 
-The owner then publishes each draft. Then pin the new assets the way
-`tests/_fixtures/kmodcov_guests.py` reads them: add each name and its
-sha256 under `assets`, and map each name to `ci-assets-kmodcov-guests-<n>`
-under `asset_release`. The pin file's `release` stays
-`ci-assets-kmodcov-guests-1`, where every asset without an
-`asset_release` entry (the 2.6 guests and the shared userland) is served.
-Then download the new release and check exactly its assets against the
-pins:
+### Pinning a new release
+
+Download the release. Its `SHA256SUMS` gives the digest of every asset:
 
 ```bash
 gh release download ci-assets-kmodcov-guests-<n> -R ludachrish3/otto-sh --dir CHECK
-jq -r --arg r ci-assets-kmodcov-guests-<n> \
-    '.asset_release | to_entries[] | select(.value == $r) | .key' \
-    CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json \
-  | while read -r name; do
-      jq -r --arg n "$name" '"\(.assets[$n])  \($n)"' CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json
-    done | (cd CHECK && sha256sum -c --strict)
+cat CHECK/SHA256SUMS
 ```
 
-`build_kmodcov_guest_images.py` reads inputs from `--mirror` directories
-first. Its published mirror URL (`MIRROR_BASE_URL`) stays unset until the
-inputs release exists, so until then a build without `--mirror` downloads
-each input from its upstream URL and checks it against the recipe's pin.
+One commit then makes these changes:
 
-`.github/workflows/kmodcov-guest-images.yml` is the rebuild path, run by
+- In `tests/_fixtures/kmodcov_guest_pins.json`, set each asset's sha256 under
+  `assets`, and map each name to `ci-assets-kmodcov-guests-<n>` under
+  `asset_release`. All four assets of a rebuilt guest move to the new release.
+  The file's `release` stays `ci-assets-kmodcov-guests-1`, where every asset
+  without an `asset_release` entry is served.
+- For a rebuild, set `rebuild` back to `{}`, and add each guest that leaves the
+  list to `tests/unit/scripts/data/kmodcov_unrebuilt_guests_config.json`, with
+  the digest of each fragment it brings. The unit test that compares the record
+  prints what it expected.
+- For a new guest, remove its id from `AWAITING_RELEASE` in
+  `tests/_fixtures/kmodcov_guests.py`.
+- In `tests/unit/host/test_kmodcov_guest_assets.py`, move the guests to the
+  new release in `_PINNED_TO`, the table of the release each guest is pinned to,
+  and remove the test that writes the requested list out in full.
+- When a 5.15 i386 guest moves to an image built with
+  `CONFIG_COMPAT_32BIT_TIME`, remove `userland_options: noTimeout` from
+  its entry in `tests/_fixtures/lab_data/tech1/lab.jsonnet`, and the `noTimeout`
+  local with the last of the three. The entry then renders neither
+  `userland_options` nor `sw_version`, so remove both fields from the element of
+  the same name in `tests/_fixtures/goldens/tech1_lab.json`. That file is the
+  rendered lab, edited by hand (no command writes it), and
+  `tests/unit/labs/test_testbed_templates.py` fails while the two differ.
+  `tests/unit/host/test_kmodcov_guest_lab_entries.py` reads from the pins which
+  guests still need it, and fails while one that does not still has it. Change the
+  paragraph on those images under
+  [Plain and debug images](../architecture/subsystems/kmodcov-guests.md#plain-and-debug-images)
+  too.
+- In the table of releases under [The old-kernel guests](#the-old-kernel-guests),
+  add the new release and move the rebuilt guests to it.
+
+Then check the download against the pin file. The names must be the same on
+both sides, so a guest in the release that nobody pinned stops the check, and
+every digest must match. Only the last line means the check passed:
+
+```bash
+(
+  set -o pipefail
+  names=$(jq -r --arg r ci-assets-kmodcov-guests-<n> \
+      '.asset_release | to_entries[] | select(.value == $r) | .key' \
+      CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json | LC_ALL=C sort) || exit 1
+  diff <(echo "$names") <(ls CHECK | grep -vxF SHA256SUMS | LC_ALL=C sort) || exit 1
+  jq -r --arg r ci-assets-kmodcov-guests-<n> \
+      '. as $pins | .asset_release | to_entries[] | select(.value == $r)
+       | "\($pins.assets[.key])  \(.key)"' \
+      CHECKOUT/tests/_fixtures/kmodcov_guest_pins.json | (cd CHECK && sha256sum -c --strict)
+) && echo "the download is what the pin file names"
+```
+
+### After the pin commit
+
+The pin commit's pull request carries what the bed shows with the new images:
+
+1. Provision `test1` with `vagrant provision test1 --provision-with
+   kmodcov-guests`, on the Vagrant host, from a checkout with the new pins.
+   Announce it as a change of the bed: it replaces the images for every
+   checkout, and one on older pins then refuses to start those guests. Only
+   a checkout that has this check refuses: have every session using the bed
+   rebase onto it first.
+2. Provision each rebuilt guest's build tree that was prepared by hand again, or
+   clear it. The suite refuses a tree of the old archive.
+3. When a 5.15 i386 guest was rebuilt with `CONFIG_COMPAT_32BIT_TIME`, show on
+   the bed that `sleep 2` takes two seconds on each of the three.
+4. Run `make kmodcov`, then `make kmodcov-matrix` to write what it measured to
+   `schemas/kmodcov_matrix.json`, and commit the regenerated matrix.
+
+### The hosted workflow
+
+`.github/workflows/kmodcov-guest-images.yml` builds the guests releases, run by
 hand on an `ubuntu-24.04` runner. Its `inputs_release_number` must equal
 the inputs release the pin file names; it fetches that release and checks
 every file against the committed pins. It never names a guest itself: the
@@ -592,19 +790,16 @@ builder's `ids`, `columns` and `assets` subcommands give it the guest ids,
 their build columns and the asset names, and a unit test holds the
 workflow's own id check equal to `ids`. It has two modes:
 
-- **Release mode** (`release_number` set, `only` empty) builds only the
-  guests the pin file does not pin yet (`ids --unpublished`), smoke-boots
-  each, and uploads their files as a **draft**
-  `ci-assets-kmodcov-guests-<n>`. The five 2.6 debug guests stay in release 1
-  and are never rebuilt. The shared userland (`initramfs-<w>.cpio.gz`,
-  `userland-source-<w>.tar.xz`) also stays in release 1: the run rebuilds
-  it and fails unless the bytes equal their pins, and does not upload it.
-  The workflow refuses a number that already exists and never publishes.
-  Before building and again just before creating the draft, it lists every
-  `ci-assets-kmodcov-guests-*` release, drafts included, and refuses the
-  run if any planned asset is already in one of them, so a second number
-  dispatched before the pin commit lands cannot upload the same guests
-  again.
+- **Release mode** (`release_number` set, `only` empty) builds the guests the
+  pin file does not pin yet and the ones on its rebuild list
+  (`ids --unpublished`), smoke-boots each, and uploads their files as a
+  **draft** `ci-assets-kmodcov-guests-<n>`. The run also rebuilds the shared
+  userland and fails unless the bytes equal their pins, and does not upload
+  it. The workflow refuses a number that is not higher than every guests
+  release, drafts included, or has more than six digits, and any ref but `main`.
+  It never publishes.
+  Before building and again just before creating the draft, it runs
+  [the guard](#what-the-guard-lets-through).
 - **Probe mode** (`only` set to guest ids separated by single spaces,
   `release_number` empty) builds and smokes just those guests. After a
   successful build every guest is smoked, even when an earlier smoke
@@ -617,7 +812,7 @@ workflow's own id check equal to `ids`. It has two modes:
   release. Use it to try a newly mirrored column before a release run:
 
   ```bash
-  gh workflow run kmodcov-guest-images.yml -f only=kg54-64 -f inputs_release_number=<n>
+  gh workflow run kmodcov-guest-images.yml -f only=kg54-64 -f inputs_release_number=<m>
   ```
 
 The first step refuses a malformed or unknown `only`, and `only` together with
@@ -629,35 +824,38 @@ file not among the verified inputs, fails the step. Provisioning then runs
 with `OTTO_KMODCOV_NO_PULL=1`, so a base missing from the tarballs is refused,
 not pulled, and no deb or source is downloaded. In both modes, BusyBox comes
 only from the verified inputs release, as a pinned copy; a missing or
-different copy fails the build. A probe of a 2.6 guest provisions the 2.6.32
-image, whose gcc 4.7 debs and `linux-2.6.32.71.tar.xz` must be in the inputs
+different copy fails the build. A run that builds a 2.6 guest provisions the
+2.6.32 image, whose gcc 4.7 debs and `linux-2.6.32.71.tar.xz` must be in the inputs
 release; that image's `docker build` still pulls the Ubuntu 12.04 base from
 Docker Hub and its packages from old-releases.ubuntu.com, which the switch
 does not stop. Every other step runs with `OTTO_KMODCOV_NO_PULL=1` set for the
 whole job, so the build and the smoke take inputs, BusyBox and images only
-from the inputs release. Release mode never builds a 2.6 guest. On a hosted
-runner every guest from 3.13 on builds and passes the smoke, as its
+from the inputs release.
+
+On a hosted runner every guest from 3.13 on builds and passes the smoke, as its
 `otto_kmodcov` build and as its `-gcov` build, and a release-mode run
-rebuilds the shared userland to its pins and uploads its draft. To
-republish:
+rebuilds the shared userland to its pins and uploads its draft. The plain
+2.6.16 and 2.6.32 guests of `ci-assets-kmodcov-guests-3` were built there too.
+The 2.6 debug guests are built by the same workflow; no hosted build of them
+has been measured, so probe them before a release run. The workflow stops
+after five hours.
 
-1. Run the workflow, or the commands above, for the next number. The
-   workflow refuses the run if any guest it would upload is already in a
-   guests release, draft or published.
-2. The owner publishes the draft.
-3. Pin the new assets under `assets` and `asset_release` as above,
-   leaving `release` unchanged, check the download against them, and
-   commit the pin file.
+### What the guard lets through
 
-Two rules follow from the guard:
+`scripts/check_kmodcov_guests_unpublished.sh` lists every
+`ci-assets-kmodcov-guests-*` release, drafts included, and checks each planned
+asset by its exact name:
 
-- A draft that was abandoned or only partly uploaded, and never
-  published, is deleted by the maintainer before the next release run.
-  Deleting an unpublished draft is not editing a published release. The
-  next run reuses nothing of it and takes the next unused number.
-- Release mode builds only guests that have no pins. This workflow does
-  not rebuild a guest that is already published, and a recipe change to a
-  published guest needs that designed first.
+- An asset of a guest on the rebuild list passes only when the release the pin
+  file names for it holds it and no guests release with a higher number does.
+- Any other asset is refused when any guests release holds it.
+
+So a second number dispatched before the pin commit lands cannot upload the
+same guests again. A draft that was abandoned or only partly uploaded, and never
+published, is deleted by the maintainer before the next release run. Deleting
+an unpublished draft is not editing a published release. The next run reuses
+nothing of it and takes a number higher than every guests release, drafts
+included.
 
 ### Every change to stock source
 

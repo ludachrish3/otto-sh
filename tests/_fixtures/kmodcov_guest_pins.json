@@ -1,6 +1,7 @@
 {
   "release": "ci-assets-kmodcov-guests-1",
   "inputs_release": "ci-assets-kmodcov-inputs-2",
+  "rebuild": {},
   "assets": {
     "initramfs-32.cpio.gz": "fbd63eae41f4b86b481652522a2c948c0417bc223035ea9e08bac291cef8946c",
     "initramfs-64.cpio.gz": "b9b16ac641654a894141d0ae8d930fb30f39f8479af2f45785ef78d6b1332dd5",

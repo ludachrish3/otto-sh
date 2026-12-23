@@ -1,12 +1,12 @@
 """The old-kernel QEMU guests otto_kmodcov is proven on, fetched and verified.
 
 ``scripts/build_kmodcov_guest_images.py`` builds them; the outputs are published
-as assets of one numbered GitHub release, and ``kmodcov_guest_pins.json`` names
-that release and the sha256 of every asset. A test asks :func:`guest` (or
+as assets of numbered GitHub releases, and ``kmodcov_guest_pins.json`` names, for
+every asset, the release that holds it and its sha256. A test asks :func:`guest` (or
 :func:`asset` for one file) and gets a verified local copy under
 ``~/.cache/otto/kmodcov-guests/``.
 
-There is exactly one source: the release named in the pin file. There is no
+Each asset has exactly one source: the release the pin file names for it. There is no
 fallback host, because no other host serves these bytes; a fetch that fails is
 the failure. A cached file whose sha256 is not the pin is deleted and fetched
 again; a downloaded one is deleted and refused (:class:`AssetPinMismatch`).
@@ -14,7 +14,9 @@ Neither is ever used. With ``OTTO_KMODCOV_NO_PULL=1`` (a hosted build's
 mirror-only switch) nothing is downloaded: a file not already cached with its pin
 is refused (:class:`AssetNotCachedError`). A published release is
 never edited: a rebuild goes to a new release number and the pin file moves to
-it in a reviewed commit.
+it in a reviewed commit. The pin file's ``rebuild`` lists the published guests the
+next release builds again (:func:`rebuild_list`); it is empty except between the
+commit that asks for a rebuild and the commit that pins its result.
 """
 
 import hashlib
@@ -81,6 +83,10 @@ def kernel_entry(recipe: dict, gid: str) -> dict:
                 merged["variant"] = name
                 return merged
     raise KeyError(f"{gid} is not a guest id; the ids are {', '.join(guest_ids(recipe))}")
+
+
+ASSET_SUFFIXES = (".bzImage", "-buildtree.tar.xz", "-config", "-source.tar.xz")
+"""The four assets one guest's build publishes, each named ``<guest><suffix>``."""
 
 
 def word_of_entry(kernel: dict) -> str:
@@ -243,6 +249,11 @@ def _load_pins() -> dict:
     return json.loads(_PINS.read_text())
 
 
+def load_pins() -> dict:
+    """Return the pin file, ``kmodcov_guest_pins.json``."""
+    return _load_pins()
+
+
 def published_guests() -> "tuple[str, ...]":
     """Every published guest id, in the build recipe's order: a recipe id whose kernel is pinned.
 
@@ -251,6 +262,65 @@ def published_guests() -> "tuple[str, ...]":
     """
     assets = _load_pins()["assets"]
     return tuple(g for g in guest_ids(load_guest_recipe()) if f"{g}.bzImage" in assets)
+
+
+def rebuild_list() -> "dict[str, str]":
+    """Return the published guests asked to be rebuilt, each with the release it is pinned to."""
+    return dict(_load_pins().get("rebuild", {}))
+
+
+def rebuild_violations(pins: dict, recipe: dict) -> "list[str]":
+    """Return why *pins* cannot be built from or rebuilt from, one sentence each; empty if sound.
+
+    Every guest's four assets name one release (or have no pin at all). A guest on the
+    rebuild list is a pinned guest of *recipe*, still pinned to the release recorded
+    beside it, and listed together with its base or its twins: the variants built from
+    the base's own fragments. A variant marked ``"replace": true`` shares none of them
+    and is listed or left out by itself.
+    """
+    problems: "list[str]" = []
+    pinned_to: "dict[str, str]" = {}
+    for gid in guest_ids(recipe):
+        names = [f"{gid}{suffix}" for suffix in ASSET_SUFFIXES]
+        pinned = [n for n in names if n in pins["assets"]]
+        if not pinned:
+            continue
+        later = pins.get("asset_release", {})
+        pinned_to[gid] = " and ".join(sorted({later.get(n, pins["release"]) for n in pinned}))
+        split = f"the four assets of {gid} do not name one release"
+        problems += [f"{split}: {n} has no pin" for n in names if n not in pinned]
+        if " and " in pinned_to[gid]:
+            problems.append(f"{split}: they name {pinned_to[gid]}")
+    listed = pins.get("rebuild", {})
+    base_of = {
+        f"{key}-{name}": key
+        for key, kernel in recipe["kernels"].items()
+        for name, extra in kernel.get("variants", {}).items()
+        if not extra.get("replace")
+    }
+    known = guest_ids(recipe)
+    for gid, recorded in listed.items():
+        on_list = f"{gid} is on the rebuild list"
+        if gid not in known:
+            problems.append(f"{on_list} but is not a guest of the build recipe")
+            continue
+        if gid not in pinned_to:
+            problems.append(f"{on_list} but has no pins: a guest never published is built unlisted")
+        elif pinned_to[gid] != recorded:
+            problems.append(
+                f"{on_list} as pinned to {recorded} but is pinned to {pinned_to[gid]}: "
+                "the commit that pinned its result did not empty the list, "
+                "or the recorded release is wrong"
+            )
+        partners = [("twin", twin) for twin, base in base_of.items() if base == gid]
+        if gid in base_of:
+            partners.append(("base", base_of[gid]))
+        problems += [
+            f"{on_list} without its {kind} {other}: they are rebuilt together"
+            for kind, other in partners
+            if other not in listed
+        ]
+    return problems
 
 
 AWAITING_RELEASE: "frozenset[str]" = frozenset()
