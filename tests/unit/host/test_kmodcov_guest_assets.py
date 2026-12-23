@@ -360,6 +360,28 @@ def test_the_committed_rebuild_list_and_pins_are_sound():
     assert kmodcov_guests.rebuild_violations(pins, load_recipe()) == []
 
 
+def test_the_rebuild_list_is_every_debug_guest_from_2_6_25_and_the_5_15_i386_guests():
+    """Each with the release its assets are pinned to; pinning the result empties the list."""
+    assert _pins()["rebuild"] == {
+        "kg2625-64": _R1,
+        "kg2625-32": _R1,
+        "kg2632-64": _R1,
+        "kg313-64": _R2,
+        "kg313-64-gcov": _R2,
+        "kg44-64": _R2,
+        "kg44-64-gcov": _R2,
+        "kg54-64": _R2,
+        "kg54-64-gcov": _R2,
+        "kg515-64": _R2,
+        "kg515-64-gcov": _R2,
+        "kg515-32": _R2,
+        "kg515-32-gcov": _R2,
+        "kg515-32-plain": _R3,
+        "kg617-64": _R2,
+        "kg617-64-gcov": _R2,
+    }
+
+
 def test_pins_without_a_rebuild_list_ask_for_no_rebuild(monkeypatch):
     pins = _list_pins({})
     del pins["rebuild"]

@@ -86,6 +86,13 @@ TABLE = {
 }
 FIVE = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
 
+_BUILT_WITHOUT_32_BIT_TIME = {
+    "kg515-32": "ci-assets-kmodcov-guests-2",
+    "kg515-32-gcov": "ci-assets-kmodcov-guests-2",
+    "kg515-32-plain": "ci-assets-kmodcov-guests-3",
+}
+"""The guests published without the 32-bit time calls, and the release holding that image."""
+
 _PROVISIONER = re.compile(
     r'vm\.vm\.provision "shell", name: "kmodcov-guests".*?^\s*SHELL$', re.DOTALL | re.MULTILINE
 )
@@ -199,13 +206,20 @@ def test_only_the_guests_whose_sleep_returns_at_once_declare_no_timeout():
     Every other guest leaves the style for otto to probe.
     """
     declared = {g["element"]: g["userland_options"] for g in _guests() if "userland_options" in g}
-    affected = ["kg515-32", "kg515-32-gcov", "kg515-32-plain"]
+    # Read from the pins, not from the recipe: test1 boots the published image the pins
+    # name. The recipe says what the next build will hold, so it can ask for the option
+    # while the installed image is still one built without it. When a guest is pinned to a
+    # later release it is no longer affected, and its lab entry must go.
+    pins = kmodcov_guests.load_pins()
+    affected = [
+        gid
+        for gid, release in _BUILT_WITHOUT_32_BIT_TIME.items()
+        if pins["asset_release"].get(f"{gid}-config", pins["release"]) == release
+    ]
     assert declared == {gid: {"timeout_style": "absent"} for gid in affected}
-    recipe = load_guest_recipe()
-    for gid in affected:  # the entry goes when the image is rebuilt with the option
-        assert "COMPAT_32BIT_TIME" not in kernel_entry(recipe, gid).get("required", [])
-    host = load_tech_lab(LAB).hosts["kg515-32-plain-qemu"]
-    assert host.userland_options.timeout_style == "absent"
+    hosts = load_tech_lab(LAB).hosts
+    for gid in affected:
+        assert hosts[f"{gid}-qemu"].userland_options.timeout_style == "absent"
 
 
 def test_the_loaded_kmodcov_lab_builds_test1_and_every_guest():

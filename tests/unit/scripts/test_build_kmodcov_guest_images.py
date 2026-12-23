@@ -1328,9 +1328,9 @@ GOLDEN_BUILD_IMAGE = {
 GOLDEN_RECORD_SHA = {
     "kg2616-64": "334bc92419a5fd588e223ec64d51098b9485c508ebf17acbcde092f0b9ca9cc9",
     "kg2616-32": "8235709356becc01af05565edcfbf00d1a1903ee9cdc04d829c2a435bfb6dad2",
-    "kg2625-64": "a4a70abf7f5c7e0d4ea3acdf69f60623f5a2b976307cd56d418a07312650044f",
-    "kg2625-32": "71f34b9844e7d9575e80dd4a211d25802a1d3e5ac2ab6fd872d845fd671a99d0",
-    "kg2632-64": "51cc3068df6222804a36a60384544dff545898a8ba90d2eaa6e8f1a8d62e25d2",
+    "kg2625-64": "b63f36569d7a9415fccd564b77c7eb4892bf01b203a79bce53d2ee9bc1813337",
+    "kg2625-32": "2adb74fecbcb8c2465db00f3adcea748f20dc2577edbc50985f03b620673bcaf",
+    "kg2632-64": "b75b7087b5e0de65b5d61429cf749aaa100583605238943a32fa4e94345d6ec7",
 }
 GOLDEN_TREE: list[list[str]] = [
     [".config", "f", "c869324314ac701893ffa12d9d4ed1e21bd985065b67748ddc76cadb4647bef4", "0o644"],
@@ -1525,8 +1525,10 @@ def test_the_source_record_of_a_2_6_guest_does_not_move(gid):
 
 
 @pytest.mark.parametrize("gid", _FIVE)
-def test_the_2_6_entries_carry_only_the_first_landings_keys(gid):
+def test_the_2_6_entries_carry_only_these_keys(gid):
     keys = {"version", "source", "arch", "cc", "patches", "frags", "checks", "check_notes"}
+    if not gid.startswith("kg2616-"):
+        keys.add("required")  # the fault injection every debug guest from 2.6.25 is built with
     assert set(load_recipe()["kernels"][gid]) == keys | {"variants"}
     assert list(load_recipe()["kernels"][gid]["variants"]) == ["plain"]
 
@@ -2353,6 +2355,7 @@ AUTO_ARCH = {
 }  # selected by DEBUG_HIGHMEM in 5.15; appended to checks after I386
 
 _SELFTEST = "a self-test or fault injector, not a check"
+_INJECTOR = "on through fault-injection.frag; a fault injector, not a check"
 _REPORT = "reports or counts, checks nothing"
 NOTES = {  # check_notes keys per version; the reason group follows each key
     "3.13": {
@@ -2364,7 +2367,7 @@ NOTES = {  # check_notes keys per version; the reason group follows each key
         "DEBUG_WW_MUTEX_SLOWPATH": _SELFTEST,
         "PROVE_RCU_REPEATEDLY": _SELFTEST,
         "PROVE_RCU_DELAY": _SELFTEST,
-        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _INJECTOR,
         "SLUB_STATS": _REPORT,
         "LOCK_STAT": _REPORT,
         "DEBUG_STACK_USAGE": _REPORT,
@@ -2388,7 +2391,7 @@ NOTES = {  # check_notes keys per version; the reason group follows each key
         "DEBUG_LOCKING_API_SELFTESTS": _SELFTEST,
         "DEBUG_WW_MUTEX_SLOWPATH": _SELFTEST,
         "PROVE_RCU_REPEATEDLY": _SELFTEST,
-        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _INJECTOR,
         "SLUB_STATS": _REPORT,
         "LOCK_STAT": _REPORT,
         "DEBUG_STACK_USAGE": _REPORT,
@@ -2413,7 +2416,7 @@ NOTES = {  # check_notes keys per version; the reason group follows each key
         "DEBUG_LOCKING_API_SELFTESTS": _SELFTEST,
         "DEBUG_RODATA_TEST": _SELFTEST,
         "TEST_DEBUG_VIRTUAL": _SELFTEST,
-        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _INJECTOR,
         "SLUB_STATS": _REPORT,
         "LOCK_STAT": _REPORT,
         "DEBUG_STACK_USAGE": _REPORT,
@@ -2440,7 +2443,7 @@ NOTES = {  # check_notes keys per version; the reason group follows each key
         "TEST_DEBUG_VIRTUAL": _SELFTEST,
         "TEST_LOCKUP": _SELFTEST,
         "SLUB_KUNIT_TEST": _SELFTEST,
-        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _INJECTOR,
         "SLUB_STATS": _REPORT,
         "LOCK_STAT": _REPORT,
         "DEBUG_STACK_USAGE": _REPORT,
@@ -2462,7 +2465,7 @@ NOTES = {  # check_notes keys per version; the reason group follows each key
         "TEST_DEBUG_VIRTUAL": _SELFTEST,
         "TEST_LOCKUP": _SELFTEST,
         "SLUB_KUNIT_TEST": _SELFTEST,
-        "FAIL_PAGE_ALLOC": _SELFTEST,
+        "FAIL_PAGE_ALLOC": _INJECTOR,
         "LOCK_STAT": _REPORT,
         "DEBUG_STACK_USAGE": _REPORT,
         "PAGE_OWNER": _REPORT,
@@ -2576,6 +2579,9 @@ def test_a_milestone_checks_exactly_what_its_version_and_arch_can_select(gid):
     assert k["checks"] == _expected_checks(gid)
     assert set(k["check_notes"]) == set(NOTES[VERSION[gid]]) | set(ARCH_NOTES[gid])
     assert not set(k["checks"]) & set(k["check_notes"])
+    # The injector the fragment turns on: its note is the recipe's own words, not a group.
+    injectors = {key for key, group in NOTES[VERSION[gid]].items() if group == _INJECTOR}
+    assert {key: k["check_notes"][key] for key in injectors} == dict.fromkeys(injectors, _INJECTOR)
 
 
 @pytest.mark.parametrize("gid", _MILESTONES)
@@ -2692,6 +2698,13 @@ _CDN = "https://cdn.kernel.org/pub/linux/kernel"
 _SMOKE = {"release_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$", "memory_mb": 512}
 _STAMPS = ["include/generated/autoconf.h", "include/config/auto.conf"]
 _NET_REQ = ["ETHERNET", "NET_VENDOR_INTEL", "UNIX98_PTYS"]
+_FAULT_REQ = [
+    "FAULT_INJECTION",
+    "FAULT_INJECTION_DEBUG_FS",
+    "FAILSLAB",
+    "FAIL_PAGE_ALLOC",
+    "MAGIC_SYSRQ",
+]
 _LITERAL = {
     "kg313-64": {
         "version": "3.13.11",
@@ -2699,8 +2712,8 @@ _LITERAL = {
         "sha256": "fcd2fe4039246480f43ec4b8c965a9b04c316e4061a88b9fd867656b412d11da",
         "arch": "x86_64",
         "column": "3.13-amd64",
-        "frags": ["base-modern.frag", "net-modern.frag", "debug-3.13.frag"],
-        "required": _NET_REQ,
+        "frags": ["base-modern.frag", "net-modern.frag", "debug-3.13.frag", "fault-injection.frag"],
+        "required": [*_NET_REQ, *_FAULT_REQ],
         "cmdline": [],
     },
     "kg44-64": {
@@ -2709,8 +2722,14 @@ _LITERAL = {
         "sha256": "35017bb40b604e0b577fc2b87e727632b46608a2ba3a4f5858b9177f58f376b3",
         "arch": "x86_64",
         "column": "4.4-amd64",
-        "frags": ["base-modern.frag", "net-modern.frag", "debug-4.4.frag", "kasan.frag"],
-        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
+        "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "debug-4.4.frag",
+            "kasan.frag",
+            "fault-injection.frag",
+        ],
+        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", *_FAULT_REQ],
         "cmdline": ["pci=noacpi", "debug_pagealloc=on"],
     },
     "kg54-64": {
@@ -2719,8 +2738,20 @@ _LITERAL = {
         "sha256": "ae6a3207f12aa4d6cfb0fa793ec9da4a6fcdfdcb57d869d63d6b77e3a8c1423d",
         "arch": "x86_64",
         "column": "5.4-amd64",
-        "frags": ["base-modern.frag", "net-modern.frag", "debug-5.4.frag", "kasan.frag"],
-        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+        "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "debug-5.4.frag",
+            "kasan.frag",
+            "fault-injection.frag",
+        ],
+        "required": [
+            *_NET_REQ,
+            "MULTIUSER",
+            "X86_MPPARSE",
+            "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+            *_FAULT_REQ,
+        ],
         "cmdline": ["pci=noacpi", "page_poison=1"],
     },
     "kg515-64": {
@@ -2729,8 +2760,20 @@ _LITERAL = {
         "sha256": "e866c524090e8d268eb49431f747ed561ef7fa27030073f40c4bf2e6bc9bd5fe",
         "arch": "x86_64",
         "column": "5.15-amd64",
-        "frags": ["base-modern.frag", "net-modern.frag", "debug-5.15.frag", "kasan.frag"],
-        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+        "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "debug-5.15.frag",
+            "kasan.frag",
+            "fault-injection.frag",
+        ],
+        "required": [
+            *_NET_REQ,
+            "MULTIUSER",
+            "X86_MPPARSE",
+            "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+            *_FAULT_REQ,
+        ],
         "cmdline": ["pci=noacpi", "page_poison=1", "csdlock_debug=1"],
     },
     "kg515-32": {
@@ -2739,8 +2782,22 @@ _LITERAL = {
         "sha256": "e866c524090e8d268eb49431f747ed561ef7fa27030073f40c4bf2e6bc9bd5fe",
         "arch": "i386",
         "column": "5.15-amd64",
-        "frags": ["base-modern.frag", "net-modern.frag", "debug-5.15.frag", "i386.frag"],
-        "required": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "DEBUG_PAGEALLOC_ENABLE_DEFAULT"],
+        "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "debug-5.15.frag",
+            "i386.frag",
+            "fault-injection.frag",
+            "compat-32bit-time.frag",
+        ],
+        "required": [
+            *_NET_REQ,
+            "MULTIUSER",
+            "X86_MPPARSE",
+            "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+            *_FAULT_REQ,
+            "COMPAT_32BIT_TIME",
+        ],
         "cmdline": ["pci=noacpi", "page_poison=1"],
     },
     "kg617-64": {
@@ -2749,7 +2806,13 @@ _LITERAL = {
         "sha256": "116802dc3ad1646163cc6ffe9bddba24a8069b569135ec0523cd799064f2edb9",
         "arch": "x86_64",
         "column": "6.17-amd64",
-        "frags": ["base-modern.frag", "net-modern.frag", "debug-6.17.frag", "kasan.frag"],
+        "frags": [
+            "base-modern.frag",
+            "net-modern.frag",
+            "debug-6.17.frag",
+            "kasan.frag",
+            "fault-injection.frag",
+        ],
         "required": [
             *_NET_REQ,
             "MULTIUSER",
@@ -2757,6 +2820,7 @@ _LITERAL = {
             "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
             "CSD_LOCK_WAIT_DEBUG_DEFAULT",
             "PAGE_TABLE_CHECK_ENFORCED",
+            *_FAULT_REQ,
         ],
         "cmdline": ["pci=noacpi", "page_poison=1"],
     },
@@ -2793,7 +2857,7 @@ _PLAIN_REQUIRED = {
     "kg44-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
     "kg54-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
     "kg515-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
-    "kg515-32": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "M686", "HIGHMEM4G"],
+    "kg515-32": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE", "M686", "HIGHMEM4G", "COMPAT_32BIT_TIME"],
     "kg617-64": [*_NET_REQ, "MULTIUSER", "X86_MPPARSE"],
 }
 _PLAIN_FRAGS = {
@@ -2811,6 +2875,7 @@ _PLAIN_FRAGS = {
         "net-modern.frag",
         "plain.frag",
         "i386.frag",
+        "compat-32bit-time.frag",
         "plain-modern.frag",
     ],
     "kg617-64": ["base-modern.frag", "net-modern.frag", "plain.frag", "plain-modern.frag"],
@@ -2878,6 +2943,24 @@ def test_the_gcov_variant_is_its_base_plus_the_kernels_gcov_only(gid):
     assert set(gcov) == (set(base) - {"variants"}) | {"variant"}
 
 
+@pytest.mark.parametrize("gid", GUEST_IDS)
+def test_a_debug_guest_from_2_6_25_and_no_other_requires_fault_injection(gid):
+    """2.6.16 has no fault injection to turn on, and a plain image looks like a field kernel."""
+    k = kernel_entry(load_recipe(), gid)
+    injects = k.get("variant") != "plain" and not gid.startswith("kg2616-")
+    assert ("fault-injection.frag" in k["frags"]) == injects
+    assert [s for s in k.get("required", []) if s in _FAULT_REQ] == (_FAULT_REQ if injects else [])
+    assert not set(_FAULT_REQ) & set(k["checks"])  # it injects failures and checks nothing
+
+
+@pytest.mark.parametrize("gid", GUEST_IDS)
+def test_only_the_5_15_i386_guests_require_the_32_bit_time_calls(gid):
+    k = kernel_entry(load_recipe(), gid)
+    affected = gid in ("kg515-32", "kg515-32-gcov", "kg515-32-plain")
+    assert ("compat-32bit-time.frag" in k["frags"]) == affected
+    assert ("COMPAT_32BIT_TIME" in k.get("required", [])) == affected
+
+
 @pytest.mark.parametrize("gid", _FIVE)
 def test_every_check_a_2_6_debug_fragment_turns_on_is_required(gid):
     kernel = load_recipe()["kernels"][gid]
@@ -2902,6 +2985,7 @@ _BASES = [*_FIVE, *_MILESTONES]
 _PLAIN = [f"{g}-plain" for g in _BASES]
 _I386_BASES = ["kg2616-32", "kg2625-32", "kg515-32"]
 _RESOLVED_BEFORE = Path(__file__).parent / "data" / "kmodcov_debug_resolved_config.json"
+_UNREBUILT = Path(__file__).parent / "data" / "kmodcov_unrebuilt_guests_config.json"
 _TOY = {
     "kernels": {
         "kgT-64": {
@@ -3101,7 +3185,13 @@ _NON_DEBUG = {
     "kg2625-32": {"CONFIG_M686", "CONFIG_HIGHMEM4G"},
     "kg2632-64": {"CONFIG_PM", "CONFIG_ACPI", "CONFIG_X86_PM_TIMER", "CONFIG_HPET_TIMER"},
     "kg313-64": {"CONFIG_ETHERNET", "CONFIG_NET_VENDOR_INTEL", "CONFIG_UNIX98_PTYS"},
-    "kg515-32": {"CONFIG_M686", "CONFIG_HIGHMEM4G", "CONFIG_MULTIUSER", "CONFIG_X86_MPPARSE"},
+    "kg515-32": {
+        "CONFIG_M686",
+        "CONFIG_HIGHMEM4G",
+        "CONFIG_MULTIUSER",
+        "CONFIG_X86_MPPARSE",
+        "CONFIG_COMPAT_32BIT_TIME",
+    },
 }
 
 
@@ -3123,7 +3213,11 @@ def test_plain_keeps_the_non_debug_prerequisites(gid):
     debug_set = {
         s
         for s, _ in frag_lines(
-            [f for f in kernel_frags(base) if f.name.startswith("debug-") or f.name == "kasan.frag"]
+            [
+                f
+                for f in kernel_frags(base)
+                if f.name.startswith("debug-") or f.name in ("kasan.frag", "fault-injection.frag")
+            ]
         )
     }
     kept = {f"CONFIG_{s}" for s in base.get("required", [])} - debug_set
@@ -3326,8 +3420,8 @@ def test_the_builder_refuses_a_plain_config_before_building_the_kernel(tmp_path,
 
 
 def test_moved_lines_leave_every_debug_id_resolved_the_same():
-    """Each published debug image's fragments resolve to the same final assignment per symbol
-    as before any line moved between fragments (the recorded copy)."""
+    """Each debug image's fragments resolve to the recorded final assignment per symbol, so a
+    line moved between fragments changes no image."""
     recorded = json.loads(_RESOLVED_BEFORE.read_text())
     r = load_recipe()
     debug_ids = [g for g in GUEST_IDS if not g.endswith("-plain")]
@@ -3336,6 +3430,51 @@ def test_moved_lines_leave_every_debug_id_resolved_the_same():
     for gid in debug_ids:
         resolved = dict(frag_lines(kernel_frags(kernel_entry(r, gid))))
         assert resolved == recorded[gid], gid
+
+
+def _unrebuilt_record() -> str:
+    """The text ``_UNREBUILT`` must hold for the rebuild list and the recipe as they stand."""
+    r = load_recipe()
+    rebuilt = kmodcov_guests.rebuild_list()
+    guests = {}
+    for gid in GUEST_IDS:
+        if gid not in rebuilt:
+            k = kernel_entry(r, gid)
+            guests[gid] = {"frags": list(k["frags"]), "required": sorted(required_symbols(k))}
+    listed = {name for want in guests.values() for name in want["frags"]}
+    fragments = {
+        name: hashlib.sha256((RECIPE_DIR / "config" / name).read_bytes()).hexdigest()
+        for name in sorted(listed)
+    }
+    return json.dumps({"fragments": fragments, "guests": guests}, indent=2) + "\n"
+
+
+_REWRITE_UNREBUILT = (
+    "uv run python -c 'import tests.unit.scripts.test_build_kmodcov_guest_images as t; "
+    "t._UNREBUILT.write_text(t._unrebuilt_record())'"
+)
+"""Rewrites the record, from the checkout root. By hand only: a test that wrote it would
+accept any change to a published guest."""
+
+
+def test_no_guest_outside_the_rebuild_list_changes_its_configuration():
+    """A published image cannot change, so neither may the fragments and required symbols the
+    recipe gives it.
+
+    For every guest the rebuild list leaves out, the fragment list, the content of each
+    listed fragment and the required symbols are the recorded ones: editing a shared
+    fragment in place is caught too, not only a changed list. A guest joins or leaves the
+    record as it leaves or joins the rebuild list.
+    """
+    expected = _unrebuilt_record()
+    # Compared outside the assert, so that a failure shows the message and not a long diff.
+    same = _UNREBUILT.read_text() == expected
+    assert same, (
+        f"{_UNREBUILT} is not the configuration of the guests outside the rebuild list. If a "
+        "guest not on the list changed, undo that or put the guest on the list: its published "
+        "image cannot change. If the list itself changed, rewrite the record from the checkout "
+        f"root with:\n\n{_REWRITE_UNREBUILT}\n\nwhich writes:\n{expected}"
+    )
 
 
 def test_the_plain_source_record_and_the_base_record_leave_the_plain_variant_out():

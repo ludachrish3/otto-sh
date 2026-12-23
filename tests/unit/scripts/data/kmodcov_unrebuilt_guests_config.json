@@ -1,0 +1,288 @@
+{
+  "fragments": {
+    "base-modern.frag": "a59df857390689b62f230a27036f78de7ced872f1bca37fd1762d23c55124c01",
+    "base.frag": "12cf97f795e4a7f41e89a8e11996ca85e6e1763098b440ffb51c676d87747609",
+    "clock-2.6.32.frag": "23cc4a06caa6c46863a5ff5ae46d2896ae8a32ec9236fdea111939df7d0b4e6a",
+    "debug-2.6.16.frag": "2dc30df771b21fd7ad7e5a84d2aa8c04a1967f609c15cb0af96c6728421cec12",
+    "i386.frag": "cc92f003f62a6942efc5ccba376c50cbf6f35b74554972ef3089dfc0f1cd0ed6",
+    "net-modern.frag": "e938699de264c1f3a06e0c3b2ee48488d8abc16a1657407630861f8500ab237e",
+    "net.frag": "d6c6c7c863e6128c50c8e0c87c2f830be4dc64ecc3d5829850e738cccce9bef3",
+    "plain-modern.frag": "d44c8999e69918bd56f75cdb5cfc46ada0558a9d85211edb1830d5414a119a4d",
+    "plain.frag": "2dd6a769def45522209a2d42f7a3f1f74d20c47d8b64b53119db4ffd0ac4b060"
+  },
+  "guests": {
+    "kg2616-64": {
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "debug-2.6.16.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_DEBUG_FS",
+        "CONFIG_DEBUG_KERNEL",
+        "CONFIG_DEBUG_MUTEXES",
+        "CONFIG_DEBUG_SLAB",
+        "CONFIG_DEBUG_SPINLOCK",
+        "CONFIG_DEBUG_SPINLOCK_SLEEP",
+        "CONFIG_DEBUG_VM",
+        "CONFIG_DETECT_SOFTLOCKUP",
+        "CONFIG_E1000",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP"
+      ]
+    },
+    "kg2616-64-plain": {
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "plain.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP"
+      ]
+    },
+    "kg2616-32": {
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "debug-2.6.16.frag",
+        "i386.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_DEBUG_FS",
+        "CONFIG_DEBUG_HIGHMEM",
+        "CONFIG_DEBUG_KERNEL",
+        "CONFIG_DEBUG_MUTEXES",
+        "CONFIG_DEBUG_SLAB",
+        "CONFIG_DEBUG_SPINLOCK",
+        "CONFIG_DEBUG_SPINLOCK_SLEEP",
+        "CONFIG_DEBUG_VM",
+        "CONFIG_DETECT_SOFTLOCKUP",
+        "CONFIG_E1000",
+        "CONFIG_HIGHMEM4G",
+        "CONFIG_INET",
+        "CONFIG_M686",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP"
+      ]
+    },
+    "kg2616-32-plain": {
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "plain.frag",
+        "i386.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_HIGHMEM4G",
+        "CONFIG_INET",
+        "CONFIG_M686",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP"
+      ]
+    },
+    "kg2625-64-plain": {
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "plain.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP"
+      ]
+    },
+    "kg2625-32-plain": {
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "plain.frag",
+        "i386.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_HIGHMEM4G",
+        "CONFIG_INET",
+        "CONFIG_M686",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP"
+      ]
+    },
+    "kg2632-64-plain": {
+      "frags": [
+        "base.frag",
+        "net.frag",
+        "plain.frag",
+        "clock-2.6.32.frag"
+      ],
+      "required": [
+        "CONFIG_ACPI",
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_HPET_TIMER",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_PCI",
+        "CONFIG_PM",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP",
+        "CONFIG_X86_PM_TIMER"
+      ]
+    },
+    "kg313-64-plain": {
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "plain.frag",
+        "plain-modern.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_ETHERNET",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_NET_VENDOR_INTEL",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP",
+        "CONFIG_UNIX98_PTYS"
+      ]
+    },
+    "kg44-64-plain": {
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "plain.frag",
+        "plain-modern.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_ETHERNET",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_MULTIUSER",
+        "CONFIG_NET_VENDOR_INTEL",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP",
+        "CONFIG_UNIX98_PTYS",
+        "CONFIG_X86_MPPARSE"
+      ]
+    },
+    "kg54-64-plain": {
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "plain.frag",
+        "plain-modern.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_ETHERNET",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_MULTIUSER",
+        "CONFIG_NET_VENDOR_INTEL",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP",
+        "CONFIG_UNIX98_PTYS",
+        "CONFIG_X86_MPPARSE"
+      ]
+    },
+    "kg515-64-plain": {
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "plain.frag",
+        "plain-modern.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_ETHERNET",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_MULTIUSER",
+        "CONFIG_NET_VENDOR_INTEL",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP",
+        "CONFIG_UNIX98_PTYS",
+        "CONFIG_X86_MPPARSE"
+      ]
+    },
+    "kg617-64-plain": {
+      "frags": [
+        "base-modern.frag",
+        "net-modern.frag",
+        "plain.frag",
+        "plain-modern.frag"
+      ],
+      "required": [
+        "CONFIG_BLK_DEV_INITRD",
+        "CONFIG_E1000",
+        "CONFIG_ETHERNET",
+        "CONFIG_INET",
+        "CONFIG_MODULE_UNLOAD",
+        "CONFIG_MODVERSIONS",
+        "CONFIG_MULTIUSER",
+        "CONFIG_NET_VENDOR_INTEL",
+        "CONFIG_PCI",
+        "CONFIG_PREEMPT",
+        "CONFIG_SERIAL_8250_CONSOLE",
+        "CONFIG_SMP",
+        "CONFIG_UNIX98_PTYS",
+        "CONFIG_X86_MPPARSE"
+      ]
+    }
+  }
+}
