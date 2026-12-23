@@ -781,10 +781,18 @@ def _parser() -> argparse.ArgumentParser:
     acq = verbs.add_parser("acquire", help="take the cell's lease for PID's run")
     add_run_arguments(acq, skip_help="take no lease when every PATH after `--` is under DIR")
     acq.add_argument("--purpose", default="")
-    acq.add_argument(
+    needs = acq.add_mutually_exclusive_group()
+    needs.add_argument(
         "--whole-bed",
         action="store_true",
-        help="refuse a named view: the lane needs hosts outside any view (every suite lane)",
+        help="refuse a named view: the lane needs the whole bed (hosts outside any view, or work "
+        "not yet split out to run on a narrower one)",
+    )
+    needs.add_argument(
+        "--needs-lab",
+        metavar="LAB",
+        help="refuse a named view without LAB: the lane touches only that lab's hosts, "
+        "so any view holding it serves (no view is the whole bed)",
     )
     rel = verbs.add_parser("release", help="release the lease PID's run holds")
     add_run_arguments(rel, skip_help="do nothing when every PATH after `--` is under DIR")
@@ -824,21 +832,35 @@ VIEW_COMMANDS = (
     "make qemu-restart",
     "make console-logout",
     "make lab-reachability",
+    "make coverage-bed-unix",
 )
-"""The commands that accept a view: they read or reap hosts, they do not run a suite."""
+"""The commands that accept a view: they read or reap hosts, or run the one suite that touches
+only the unix lab's hosts (`coverage-bed-unix`), so a bed with only those hosts serves it."""
 
 
-def refuse_view_for_whole_bed_lane(args: argparse.Namespace) -> None:
-    """Refuse ``--whole-bed`` acquires that name a view; the lease is never taken.
+def refuse_view_the_lane_cannot_use(args: argparse.Namespace) -> None:
+    """Refuse an acquire whose named view lacks what the lane needs; the lease is never taken.
 
-    A suite lane needs hosts outside any view (today's lanes go through test4),
-    so a view must not start it. Runs after the classifier that skips a lane
-    with no bed path (``make quick`` on unit tests only), which takes no lease.
+    ``--whole-bed``: the lane needs the whole bed (hosts outside any view, as today's suites
+    that go through test4 do, or work not yet split out to run on a narrower bed), so no view may
+    start it. ``--needs-lab LAB``: the lane touches only LAB's hosts, so a view
+    holding LAB serves it and a view without LAB would reserve and reap the wrong hosts. No
+    view named is the whole bed, which always serves. Runs after the classifier that skips a
+    lane with no bed path (``make quick`` on unit tests only), which takes no lease.
     """
-    if args.whole_bed and args.labs is not None:
+    if args.labs is None:
+        return
+    if args.whole_bed:
         raise UsageError(
-            "BED_LABS names a view of the bed, and this lane runs tests that need hosts outside "
-            f"it; run it without BED_LABS. Commands that accept a view: {', '.join(VIEW_COMMANDS)}"
+            "BED_LABS names a view of the bed, and this lane needs the whole bed (it reaches hosts "
+            "outside any view, or is not split out to run on a narrower bed yet); run it "
+            f"without BED_LABS. Commands that accept a view: {', '.join(VIEW_COMMANDS)}"
+        )
+    if args.needs_lab and args.labs and not view_holds(args.labs, [args.needs_lab]):
+        raise UsageError(
+            f"BED_LABS names {', '.join(args.labs)}, and this lane runs tests on the "
+            f"{args.needs_lab} lab's hosts; name a view that holds {args.needs_lab}, or run it "
+            "without BED_LABS"
         )
 
 
@@ -851,7 +873,7 @@ def main(argv: "list[str] | None" = None) -> int:
             print("bed-lease: no bed path in PATHS, no lease")
             return 0
         if args.verb == "acquire":
-            refuse_view_for_whole_bed_lane(args)
+            refuse_view_the_lane_cannot_use(args)
             seconds_from_env(WAIT_ENV, 0)
             seconds_from_env(TTL_ENV, DEFAULT_TTL_S)
             require_pid(args.pid)

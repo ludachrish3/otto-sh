@@ -41,7 +41,8 @@ from pathlib import Path
 
 import pytest
 
-from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
+from tests._fixtures.paths import TESTS_ROOT
+from tests._fixtures.root_conftest_pytester import isolate_inner_session
 
 pytestmark = pytest.mark.hostless
 
@@ -85,24 +86,10 @@ INNER_ARGS = ("-p", "no:tach", "-p", "no:cacheprovider")
 @pytest.fixture
 def probe_tree(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A throwaway pytest rootdir holding the real e2e conftest + one mistagged test."""
-    # The inner session must not inherit the outer one's env-based config: no
-    # repository addopts, no live pytest-cov subprocess hooks writing into the outer
-    # datafile, no stale xdist worker identity.
-    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    for var in (
-        "COV_CORE_SOURCE",
-        "COV_CORE_CONFIG",
-        "COV_CORE_DATAFILE",
-        "COV_CORE_CONTEXT",
-        "PYTEST_XDIST_WORKER",
-        "PYTEST_XDIST_WORKER_COUNT",
-        "PYTEST_XDIST_TESTRUNUID",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    # The copied conftest does `from tests._ambient_env import ambient`; the
-    # subprocess resolves that against the real checkout root.
-    monkeypatch.setenv("PYTHONPATH", str(CHECKOUT_ROOT))
-
+    # The inner session must not inherit the outer one's env-based config, and the copied
+    # conftest's `from tests._ambient_env import ambient` must resolve against the real
+    # checkout root: both are the shared helper's job.
+    isolate_inner_session(pytester, monkeypatch)
     pytester.makeini(PROBE_INI)
     probe = pytester.path / "e2eprobe"
     probe.mkdir()
@@ -180,3 +167,181 @@ def test_marker_expression_cannot_hide_an_offender(
     result.assert_outcomes(passed=1, errors=2)
     assert "test_double_tagged" in combined
     assert "resource-marker rule" in combined
+
+
+# ── The bed-parts guard rides the same deferral (#1769) ──────────────────────────────────
+#
+# tests/_fixtures/bed_parts_hooks.py judges the bed tests for the part of `make coverage-bed`
+# they belong to. It raises where nothing runs or one process does, and defers under xdist
+# through tests/_fixtures/deferred_violations.py, the mechanism the e2e rule above uses. The
+# probe conftest builds the real hooks; only the BusyBox and Zephyr spellings the root conftest
+# adds are left out.
+
+PARTS_CONFTEST = """\
+from pathlib import Path
+
+from tests._fixtures.bed_parts_hooks import make_hooks
+
+# the probe's own directory is the "tests tree" whose code the guard reads
+pytest_bed_parts_collection, pytest_bed_parts_setup = make_hooks(
+    extra_tokens=(), guest_groups=(), root=Path(__file__).resolve().parent
+)
+"""
+
+PARTS_PROBE_SRC = """\
+import pytest
+
+pytestmark = pytest.mark.integration
+
+
+def test_on_the_unix_hosts():
+    assert "test1"
+
+
+def test_misplaced():
+    assert "test4"
+"""
+
+PARTS_INI = """\
+[pytest]
+markers =
+    integration: probe
+    embedded: probe
+    bed_guests: probe
+    bed_modules: probe
+"""
+
+
+@pytest.fixture
+def parts_probe(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A throwaway rootdir holding the real bed-parts hooks and one misplaced bed test."""
+    isolate_inner_session(pytester, monkeypatch)
+    pytester.makeini(PARTS_INI)
+    probe = pytester.path / "partsprobe"
+    probe.mkdir()
+    (probe / "conftest.py").write_text(PARTS_CONFTEST)
+    (probe / "test_probe.py").write_text(PARTS_PROBE_SRC)
+    return probe
+
+
+def test_a_misplaced_bed_test_fails_itself_under_xdist_not_the_controller(
+    pytester: pytest.Pytester, parts_probe: Path
+) -> None:
+    result = pytester.runpytest_subprocess(str(parts_probe), "-n", "2", *INNER_ARGS, timeout=180)
+    combined = str(result.stdout) + str(result.stderr)
+    assert "INTERNALERROR" not in combined, combined
+    result.assert_outcomes(passed=1, errors=1)
+    assert "test_misplaced" in combined
+    assert "wrong part of `make coverage-bed`" in combined
+    assert "neither guest mark" in combined
+
+
+def test_a_deselected_misplaced_bed_test_still_fails_under_xdist(
+    pytester: pytest.Pytester, parts_probe: Path
+) -> None:
+    result = pytester.runpytest_subprocess(
+        str(parts_probe), "-n", "2", "-k", "on_the_unix_hosts", *INNER_ARGS, timeout=180
+    )
+    combined = str(result.stdout) + str(result.stderr)
+    assert "INTERNALERROR" not in combined, combined
+    result.assert_outcomes(passed=1, errors=1)
+    assert "test_misplaced" in combined
+
+
+@pytest.mark.parametrize("extra", [["--collect-only"], []], ids=["collect-only", "one-process"])
+def test_a_misplaced_bed_test_aborts_a_session_with_no_worker(
+    pytester: pytest.Pytester, parts_probe: Path, extra: list[str]
+) -> None:
+    result = pytester.runpytest_subprocess(str(parts_probe), *extra, *INNER_ARGS, timeout=180)
+    combined = str(result.stdout) + str(result.stderr)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR, combined
+    assert "test_misplaced" in combined
+    assert "wrong part of `make coverage-bed`" in combined
+    assert "passed" not in str(result.stdout), "nothing ran"
+
+
+# A file that holds a module test beside a Unix one, as `test_install_dir_e2e.py` does. The
+# module declaration is a module-level constant no test function names, so the per-item rule
+# cannot see it: only the file rule, which runs when whole files are collected, refuses the
+# unmarked file. A `whole_files_collected` that always said no would leave these tests green
+# but for the refusal below.
+MIXED_SRC = """\
+import pytest
+
+pytestmark = pytest.mark.integration
+
+PRODUCT = 'kind = "kmod"'
+
+
+def test_shell_on_the_unix_hosts():
+    assert "test1"
+
+
+{mark}def test_module_load():
+    assert True
+"""
+
+
+@pytest.fixture
+def mixed_probe(pytester: pytest.Pytester, parts_probe: Path) -> Path:
+    (parts_probe / "test_probe.py").unlink()
+    return parts_probe
+
+
+def _mixed(probe: Path, *, marked: bool) -> str:
+    path = probe / "test_mixed.py"
+    path.write_text(MIXED_SRC.format(mark="@pytest.mark.bed_modules\n" if marked else ""))
+    return str(path)
+
+
+@pytest.mark.parametrize("extra", [["--collect-only"], []], ids=["collect-only", "normal"])
+def test_the_unix_test_of_a_mixed_file_selected_by_node_id_is_accepted(
+    pytester: pytest.Pytester, mixed_probe: Path, extra: list[str]
+) -> None:
+    file = _mixed(mixed_probe, marked=True)
+    result = pytester.runpytest_subprocess(
+        f"{file}::test_shell_on_the_unix_hosts", *extra, *INNER_ARGS, timeout=180
+    )
+    assert result.ret == pytest.ExitCode.OK, str(result.stdout)
+
+
+def test_a_whole_file_with_its_module_mark_removed_is_refused_when_collecting(
+    pytester: pytest.Pytester, mixed_probe: Path
+) -> None:
+    file = _mixed(mixed_probe, marked=False)
+    result = pytester.runpytest_subprocess(file, "--collect-only", *INNER_ARGS, timeout=180)
+    combined = str(result.stdout) + str(result.stderr)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR, combined
+    assert "test_mixed.py" in combined
+    assert "kmod" in combined
+    assert "its file writes" in combined, "the file rule, not the per-item one"
+
+
+def test_a_whole_marked_file_is_accepted_when_collecting(
+    pytester: pytest.Pytester, mixed_probe: Path
+) -> None:
+    file = _mixed(mixed_probe, marked=True)
+    result = pytester.runpytest_subprocess(file, "--collect-only", *INNER_ARGS, timeout=180)
+    assert result.ret == pytest.ExitCode.OK, str(result.stdout)
+
+
+def test_the_unix_test_of_a_mixed_file_named_in_an_argument_file_is_accepted(
+    pytester: pytest.Pytester, mixed_probe: Path
+) -> None:
+    """An `@file` argument holds the node id, so the original arguments name none."""
+    file = _mixed(mixed_probe, marked=False)
+    args = pytester.path / "args.txt"
+    args.write_text(f"{file}::test_shell_on_the_unix_hosts\n")
+    result = pytester.runpytest_subprocess(f"@{args}", "--collect-only", *INNER_ARGS, timeout=180)
+    assert result.ret == pytest.ExitCode.OK, str(result.stdout) + str(result.stderr)
+
+
+def test_a_run_with_no_path_collects_whole_files(
+    pytester: pytest.Pytester, mixed_probe: Path
+) -> None:
+    """No path argument (the configured test paths) collects whole files: the file rule runs."""
+    _mixed(mixed_probe, marked=False)
+    pytester.makeini(PARTS_INI + f"testpaths = {mixed_probe}\n")
+    result = pytester.runpytest_subprocess("--collect-only", *INNER_ARGS, timeout=180)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR, str(result.stdout) + str(result.stderr)
+    assert "its file writes" in str(result.stdout) + str(result.stderr)

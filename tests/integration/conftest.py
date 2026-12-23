@@ -8,7 +8,6 @@ These tests require:
 import asyncio
 import contextlib
 import os
-import re
 import socket
 from collections.abc import Iterator
 from pathlib import Path
@@ -34,19 +33,13 @@ from tests._fixtures.labdata import (
     lab_data_path,
     lab_document,
 )
+from tests._fixtures.node_ids import param_id_parts
 from tests._fixtures.paths import default_project_root
 from tests._fixtures.run_state import preserved_run_state
 from tests.conftest import BUSYBOX_BED_GROUP, BUSYBOX_PARAM_TOKENS
 
 _INTEGRATION_ROOT = Path(__file__).parent
 _BUSYBOX_BED_ROOT = _INTEGRATION_ROOT / "busybox_bed"
-
-# The bracketed parametrize id at the end of a nodeid, with or without the
-# ``@group`` suffix xdist appends to it. Written as one pattern because both
-# halves of the guard below need the same answer about where the id ends: a
-# nodeid is ``file::test[a-b]`` or ``file::test[a-b]@group``, and the id
-# itself never contains a bracket.
-_NODEID_ID = re.compile(r"\[([^\[\]]*)\](?:@[^\[\]]*)?$")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -368,8 +361,7 @@ def _touches_the_busybox_bed(item: pytest.Item) -> bool:
     """
     if _BUSYBOX_BED_ROOT in item.path.parents:
         return True
-    match = _NODEID_ID.search(item.nodeid)
-    return bool(match) and bool(set(match.group(1).split("-")) & BUSYBOX_PARAM_TOKENS)
+    return bool(param_id_parts(item.nodeid) & BUSYBOX_PARAM_TOKENS)
 
 
 def _in_the_bed_group(nodeid: str) -> bool:

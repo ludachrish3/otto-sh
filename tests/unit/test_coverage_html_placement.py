@@ -98,10 +98,15 @@ def test_addopts_prints_the_console_report_and_writes_no_html() -> None:
 
 
 def test_the_uninstrumented_coverage_targets_are_exactly_the_bed_half() -> None:
-    """`coverage-bed` is the one `coverage-*` lane that measures nothing (#797); a second
-    one is a decision to take here, by name, not a silent exemption."""
+    """`coverage-bed` and its three parts are the `coverage-*` lanes that measure nothing
+    (#797, #1769); another is a decision to take here, by name, not a silent exemption."""
     text = (CHECKOUT_ROOT / "Makefile").read_text()
-    assert uninstrumented_coverage_targets(text) == {"coverage-bed"}
+    assert uninstrumented_coverage_targets(text) == {
+        "coverage-bed",
+        "coverage-bed-unix",
+        "coverage-bed-modules",
+        "coverage-bed-guests",
+    }
 
 
 def test_every_coverage_target_writes_html_on_its_last_leg() -> None:

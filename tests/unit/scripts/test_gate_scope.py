@@ -2721,6 +2721,9 @@ def test_goal_classification_lives_in_the_oracle():
     assert gs.STATIC_GOALS == ["check-python", "collect-check"]
     assert gs.BED_GOALS == [
         "coverage-bed",
+        "coverage-bed-unix",
+        "coverage-bed-modules",
+        "coverage-bed-guests",
         "conformance-bed",
         "stability-unix",
         "stability-tunnel",

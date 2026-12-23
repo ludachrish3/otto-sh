@@ -2524,8 +2524,11 @@ def test_the_family_runs_on_the_primary_interpreter_only_in_the_release_rows(
 
 VIEW_LEASE_TARGETS = ["bed-reap", "vm-health", "qemu-restart", "console-logout"]
 """The targets that take the lease with ``bed_acquire_view``: they read or reap hosts, so a view
-is theirs to honour. Every other leased target runs a suite and takes ``bed_acquire``, which
-refuses a view."""
+is theirs to honour."""
+VIEW_SUITE_LANES = {"coverage-bed-unix": "unix"}
+"""The suites that accept a view, each with the lab it needs. They touch only that lab's hosts,
+so they take ``bed_acquire_lab``, which refuses a view without it. Every other leased suite
+takes ``bed_acquire``, which refuses any view."""
 LAB_TOOLS = ["vm-health", "qemu-restart", "console-logout"]
 """The console and guest probes: leased (they touch the bed), never reaped (they are the reap's)."""
 BED_TARGETS_DIRECT = [
@@ -2534,6 +2537,9 @@ BED_TARGETS_DIRECT = [
     "coverage-unix",
     "coverage-embedded",
     "coverage-bed",
+    "coverage-bed-unix",
+    "coverage-bed-modules",
+    "coverage-bed-guests",
     "conformance-bed",
     "kmodcov",
     "stability-unix",
@@ -2697,8 +2703,12 @@ _MAKEFILE_TEXT = (CHECKOUT_ROOT / "Makefile").read_text()
 def test_every_bed_target_takes_the_lease_first_and_releases_it_last(target: str) -> None:
     lines = _bed_lines(target)
     assert lines, f"{target} has no live recipe line"
-    macro = "bed_acquire_view" if target in VIEW_LEASE_TARGETS else "bed_acquire"
-    assert lines[0] == f"$(call {macro},{target})", (target, lines[0])
+    if target in VIEW_SUITE_LANES:
+        expected = f"$(call bed_acquire_lab,{target},{VIEW_SUITE_LANES[target]})"
+    else:
+        macro = "bed_acquire_view" if target in VIEW_LEASE_TARGETS else "bed_acquire"
+        expected = f"$(call {macro},{target})"
+    assert lines[0] == expected, (target, lines[0])
     assert lines[-1] == "$(call bed_release)", (target, lines[-1])
     assert len(lines) > 2, f"{target} leases nothing: only the lease lines are left"
 
@@ -2786,6 +2796,24 @@ def test_every_bed_target_dry_runs_to_valid_shell(target: str) -> None:
         assert parsed.returncode == 0, (target, extra, parsed.stderr)
 
 
+def test_make_help_expands_to_valid_shell() -> None:
+    """Each help line is a single-quoted printf argument, so an apostrophe in its prose is a
+    shell syntax error that `make help` reports only when someone runs it."""
+    dry = subprocess.run(
+        ["make", "-n", "--no-print-directory", "help"],
+        cwd=CHECKOUT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert "coverage-bed" in dry.stdout, "the help recipe expanded"
+    parsed = subprocess.run(
+        ["bash", "-n"], input=dry.stdout, capture_output=True, text=True, check=False
+    )
+    assert parsed.returncode == 0, parsed.stderr
+
+
 @pytest.mark.parametrize("target", REAPED_TARGETS)
 def test_every_suite_lane_reaps_after_its_acquire_and_before_its_release(target: str) -> None:
     """scripts/bed_reap.py runs before the suite, and again after a green one."""
@@ -2851,6 +2879,10 @@ def test_the_lease_macros_are_what_the_recipes_rely_on() -> None:
     assert '\nbed_acquire_view = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"\n' in text, (
         "the four commands that read or reap hosts honour one"
     )
+    assert (
+        '\nbed_acquire_lab = @$(BED_LEASE) acquire --needs-lab $(2) --pid $$PPID --purpose "$(1)"\n'
+        in text
+    ), "a suite that touches one lab's hosts names the lab, and a view without it is refused"
     assert "\nbed_release = @$(BED_LEASE) release --pid $$PPID $(1)\n" in text
     # A failing step names the guests that restarted under it (#1389), then releases.
     assert (
@@ -2870,15 +2902,21 @@ def test_every_leased_target_refuses_a_view_or_is_on_the_short_list_that_accepts
     from scripts import bed_lease
 
     accepting = {c.removeprefix("make ") for c in bed_lease.VIEW_COMMANDS}
-    assert accepting == {*VIEW_LEASE_TARGETS, "lab-reachability"}, (
+    assert accepting == {*VIEW_LEASE_TARGETS, *VIEW_SUITE_LANES, "lab-reachability"}, (
         "the script lists what the Makefile accepts"
     )
     for target in _bed_targets_in_the_makefile():
         [acquire] = [ln for ln in _bed_lines(target) if "call bed_acquire" in ln]
+        runs_a_suite = any("uv run pytest" in ln for ln in _bed_lines(target))
         if acquire.startswith("$(call bed_acquire_view,"):
             assert target in accepting, f"{target} takes a view but the script does not list it"
+            assert not runs_a_suite, f"{target} runs a suite and takes any view: name its lab"
+        elif acquire.startswith("$(call bed_acquire_lab,"):
+            assert target in VIEW_SUITE_LANES, f"{target} names a lab the table does not"
+            assert acquire == f"$(call bed_acquire_lab,{target},{VIEW_SUITE_LANES[target]})"
         else:
             assert acquire.startswith("$(call bed_acquire,"), (target, acquire)
+            assert target not in accepting, f"{target} refuses a view but the script lists it"
     for name in re.findall(r"^([A-Za-z0-9_.-]+)\s*:", _MAKEFILE_TEXT, flags=re.MULTILINE):
         for line in _bed_lines(name):  # a recipe that acquires by hand
             if "$(BED_LEASE) acquire" in line:
@@ -3059,6 +3097,155 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     assert all("--no-cov" in argv for argv in recipe), recipe
     assert "-n0" in recipe[1], recipe
     assert "-n0" not in recipe[0], recipe
+
+
+_BED_PARTS = {
+    "coverage-bed-unix": "M_COVERAGE_BED_UNIX",
+    "coverage-bed-modules": "M_COVERAGE_BED_MODULES",
+    "coverage-bed-guests": "M_COVERAGE_BED_GUESTS",
+}
+"""The lane `coverage-bed` splits into (#1769), each with the Makefile variable that selects it."""
+_BED_PARTS_EMPTY_LEGS = {("coverage-bed-modules", "serial")}
+"""The legs that select nothing, by design: no kernel-module test is `serial_timing`. A recipe
+cannot run an empty leg (pytest exits 5 and make stops: issue #229), so the part's recipe runs one
+leg that names no `serial_timing`; the test below fails the day a module test gains the mark, and
+this list and the recipe are what to edit."""
+
+
+def test_the_coverage_bed_parts_are_spelled_as_complements_of_the_bed_half() -> None:
+    """`coverage-bed` is the whole bed half; its three parts select it exactly, once each."""
+    variables = _makefile_marker_variables(_MAKEFILE_TEXT)
+    body = variables["M_COVERAGE"]
+    bed = f"(integration or embedded) and {body}"
+    selection = {
+        "coverage-bed-unix": f"{bed} and not embedded and not bed_guests and not bed_modules",
+        "coverage-bed-modules": f"bed_modules and {bed}",
+        "coverage-bed-guests": f"(bed_guests or embedded) and {bed}",
+    }
+    for lane, variable in _BED_PARTS.items():
+        assert variables[variable] == selection[lane], variable
+        legs = make_legs(lane)
+        recipe = _makefile_pytest_invocations("\n".join(makefile_live_recipe(_MAKEFILE_TEXT, lane)))
+        assert len(recipe) == len(legs), (lane, recipe)
+        assert all("--no-cov" in argv for argv in recipe), recipe
+        assert all(leg.roots == () for leg in legs), "marker-selected over the whole tree"
+        if (lane, "serial") in _BED_PARTS_EMPTY_LEGS:
+            # one leg, naming no serial_timing: an empty -n0 twin would exit 5 and stop make
+            assert [leg.expr for leg in legs] == [selection[lane]], legs
+            assert "-n0" not in recipe[0], recipe
+        else:
+            assert [leg.expr for leg in legs] == [
+                f"{selection[lane]} and not serial_timing",
+                f"serial_timing and {selection[lane]}",
+            ], legs
+            assert "-n0" in recipe[1], recipe
+            assert "-n0" not in recipe[0], recipe
+    # the whole lane stays by hand, with its own unsplit recipe: no `$(MAKE)` of its parts
+    assert not [ln for ln in _bed_lines("coverage-bed") if "$(MAKE)" in ln]
+    assert [leg.expr for leg in make_legs("coverage-bed")] == [
+        f"{bed} and not serial_timing",
+        f"serial_timing and {bed}",
+    ]
+
+
+def test_the_bed_parts_guard_skips_what_m_coverage_skips() -> None:
+    """tests/_fixtures/bed_parts.py checks M_COVERAGE_BED's items: it skips M_COVERAGE's tiers."""
+    from tests._fixtures.bed_parts import COVERAGE_EXCLUDED
+
+    clauses = _makefile_marker_variables(_MAKEFILE_TEXT)["M_COVERAGE"].split(" and ")
+    assert all(re.fullmatch(r"not [a-z_]+", c) for c in clauses), clauses
+    assert {c.removeprefix("not ") for c in clauses} == COVERAGE_EXCLUDED
+
+
+def _bed_part_selections(collect_marker_sets) -> "dict[tuple[str, str], set[str]]":
+    """Each part's node ids per leg, and the whole bed half's, from one real collection.
+
+    A leg is the part's selection with `not serial_timing` (parallel) or `serial_timing and`
+    (serial), whether or not its recipe runs two pytest legs.
+    """
+    items = collect_marker_sets(tuple(pyproject_testpaths(_REPO)))
+    variables = _makefile_marker_variables(_MAKEFILE_TEXT)
+    selection = {
+        "coverage-bed": variables["M_COVERAGE_BED"],
+        **{lane: variables[name] for lane, name in _BED_PARTS.items()},
+    }
+    out: "dict[tuple[str, str], set[str]]" = {}
+    for lane, expr in selection.items():
+        for leg, spelled in (
+            ("parallel", f"{expr} and not serial_timing"),
+            ("serial", f"serial_timing and {expr}"),
+        ):
+            out[(lane, leg)] = _selected_node_ids([_Leg("x", spelled, ())], items)
+    return out
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize("leg", ["parallel", "serial"])
+def test_the_coverage_bed_parts_partition_the_bed_half(collect_marker_sets, leg: str) -> None:
+    """Over one real collection the three parts select the bed half exactly, once each, per leg.
+
+    The spellings above are complements by construction; this is the measured proof that
+    the marks read the way the spelling assumes. A part that selects nothing fails, except
+    a leg listed as empty by design, which this test passes over (the test after it skips with
+    the reason, and fails if the leg is no longer empty).
+    """
+    selected = _bed_part_selections(collect_marker_sets)
+    whole = selected[("coverage-bed", leg)]
+    assert whole, f"the bed half's {leg} leg selects nothing, so this compares nothing"
+    parts = {lane: selected[(lane, leg)] for lane in _BED_PARTS}
+    for lane, ids in parts.items():
+        if not ids and (lane, leg) in _BED_PARTS_EMPTY_LEGS:
+            continue
+        assert ids, f"{lane}'s {leg} leg selects nothing and is not listed as empty"
+    lanes = list(parts)
+    for i, first in enumerate(lanes):
+        for second in lanes[i + 1 :]:
+            both = parts[first] & parts[second]
+            assert not both, (first, second, sorted(both)[:10])
+    union = set().union(*parts.values())
+    assert union == whole, sorted(whole ^ union)[:10]
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize(("lane", "leg"), sorted(_BED_PARTS_EMPTY_LEGS))
+def test_a_leg_listed_as_empty_is_empty_and_skipped_with_its_reason(
+    collect_marker_sets, lane: str, leg: str
+) -> None:
+    ids = _bed_part_selections(collect_marker_sets)[(lane, leg)]
+    assert not ids, f"{lane}'s {leg} leg selects {sorted(ids)[:5]}: take it off the empty list"
+    pytest.skip(f"{lane}'s {leg} leg is empty by design: no test of its part carries the mark")
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+def test_the_module_cases_are_the_modules_part_and_the_shell_case_is_the_unix_part(
+    collect_marker_sets,
+) -> None:
+    """`bed_modules`, by name: all of test_kmod_coverage_e2e.py, its build-only test included, and
+    the two module cases of test_install_dir_e2e.py; the shell case stays in the unix part."""
+    selected = _bed_part_selections(collect_marker_sets)
+    modules = selected[("coverage-bed-modules", "parallel")]
+    unix = selected[("coverage-bed-unix", "parallel")]
+    kmod_file = "tests/e2e/cov/test_kmod_coverage_e2e.py"
+    install = "tests/e2e/host/test_install_dir_e2e.py"
+    items = collect_marker_sets(tuple(pyproject_testpaths(_REPO)))
+    of_file = {i.nodeid for i in items if i.path == kmod_file}
+    assert of_file, "test_kmod_coverage_e2e.py collects nothing"
+    assert any(n.endswith("::test_two_products_build") for n in of_file), "the build-only test"
+    assert of_file <= modules, sorted(of_file - modules)[:10]
+    wanted = {
+        f"{install}::test_kmod_product_loads_from_install_dir_and_keeps_its_ko",
+        f"{install}::test_module_coverage_stages_and_keeps_the_library",
+    }
+    assert wanted <= modules, sorted(wanted - modules)
+    shell = (
+        f"{install}::test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory"
+    )
+    assert shell in unix
+    assert shell not in modules
+    assert {i.nodeid for i in items if i.path == install} - {shell} == wanted
 
 
 def test_the_oracle_names_no_bed_lane_the_makefile_does_not_lease() -> None:

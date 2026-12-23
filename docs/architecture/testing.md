@@ -52,6 +52,8 @@ full list, from `pyproject.toml`:
 | `integration` | Requires running Vagrant VMs |
 | `embedded` | Requires the Zephyr QEMU instance under the zephyr Vagrant VM |
 | `hops` | Multi-hop integration test requiring 3 Vagrant VMs; additive on top of `integration` |
+| `bed_guests` | A bed test that reaches a lab guest outside the unix lab (the BusyBox guests, `test4`, `ubu2404`) and is not `embedded`; additive on top of `integration`. `make coverage-bed-guests` runs it, `make coverage-bed-unix` never does. Placed by directory and parameter in the bed conftests, declared by hand elsewhere; a guard at collection refuses a bed test that names such a host without it |
+| `bed_modules` | A bed test that loads or unloads a kernel module on a host; additive on top of `integration`. `make coverage-bed-modules` runs it, `make coverage-bed-unix` never does. Declared by hand; the same guard refuses a bed test that loads a module without it |
 | `hostless` | An e2e test that needs no test bed at all (no VMs, no docker daemon, no Zephyr) |
 | `browser` | Needs a Playwright browser binary (`make browsers`) |
 | `concurrency` | Fast, no-VM `SessionManager` concurrency/soak test; stays in the default coverage gate |

@@ -209,15 +209,26 @@ def _scaffold(tmp_path: Path, extra: str, files: dict[str, str] | None = None) -
     )
 
 
-@pytest.fixture
-def swept(tmp_path: Path, host_id: str) -> Iterator[tuple[Path, Path]]:
-    """Yield ``(sweeper project, xdir)``; on the way out, leave the host as it was found.
+def _sweep(sweeper: Path, xdir: Path, host_id: str, commands: list[str]) -> list[str]:
+    """Run every command through ``host exec --sudo``, whatever an earlier one did.
 
-    Teardown runs through ``host exec --sudo`` (never the verbs under test) and
-    does not assert: it must run to the end whether the test passed or not.
-    It uses a minimal project (no products) so it cannot depend on the one the
-    test wrote.
+    Returns what went wrong: a command that raised, and a failed ``rm`` (an absent module is
+    fine, so an ``rmmod`` that fails is not an error).
     """
+    errors: list[str] = []
+    for command in commands:
+        try:
+            result = _on_host(sweeper, xdir, host_id, command)
+        except Exception as exc:  # noqa: BLE001 - the sweep must reach its last command
+            errors.append(f"{command!r} raised {exc!r}")
+            continue
+        if command.startswith("rm ") and result.returncode != 0:
+            errors.append(f"{command!r} exited {result.returncode}: {result.stderr}")
+    return errors
+
+
+def _sweeper(tmp_path: Path) -> tuple[Path, Path]:
+    """Return ``(sweeper project, xdir)``: a minimal project (no products) the sweep runs in."""
     xdir = tmp_path / "xdir"
     xdir.mkdir()
     sweeper = make_project(
@@ -230,23 +241,39 @@ def swept(tmp_path: Path, host_id: str) -> Iterator[tuple[Path, Path]]:
             '[project]\nlab_patterns = [".*"]\n'
         ),
     )
-    yield sweeper, xdir
-    # Every sweep command runs, whatever an earlier one did; failures are reported at the end.
-    sweep = [
-        *(f"rmmod {module}" for module in (KMOD, LIBRARY)),  # an absent module is fine
-        f"rm -rf {INSTALL_DIR} {STAGE_DIR} /var/cov/{KMOD}",
-    ]
-    errors: list[str] = []
-    for command in sweep:
-        try:
-            result = _on_host(sweeper, xdir, host_id, command)
-        except Exception as exc:  # noqa: BLE001 - the sweep must reach its last command
-            errors.append(f"{command!r} raised {exc!r}")
-            continue
-        if command.startswith("rm ") and result.returncode != 0:
-            errors.append(f"{command!r} exited {result.returncode}: {result.stderr}")
+    return sweeper, xdir
+
+
+def _fail_on(host_id: str, errors: list[str]) -> None:
     if errors:
         pytest.fail("bed sweep left state behind on " + host_id + ":\n" + "\n".join(errors))
+
+
+@pytest.fixture
+def swept(tmp_path: Path, host_id: str) -> Iterator[tuple[Path, Path]]:
+    """Yield ``(sweeper project, xdir)``; on the way out, remove what the test left on the host.
+
+    Teardown runs through ``host exec --sudo`` (never the verbs under test) and
+    does not assert: it must run to the end whether the test passed or not.
+    It uses a minimal project (no products) so it cannot depend on the one the
+    test wrote. It unloads no module: a test that loads one takes ``swept_modules``.
+    """
+    sweeper, xdir = _sweeper(tmp_path)
+    yield sweeper, xdir
+    _fail_on(host_id, _sweep(sweeper, xdir, host_id, [f"rm -rf {INSTALL_DIR} {STAGE_DIR}"]))
+
+
+@pytest.fixture
+def swept_modules(swept: tuple[Path, Path], host_id: str) -> Iterator[tuple[Path, Path]]:
+    """``swept`` for a test that loads kernel modules: they are unloaded before the files go.
+
+    Its own teardown runs first (the modules, then ``/var/cov/<module>``), then ``swept``'s
+    (the install and stage directories), so a module is never loaded from a vanished file.
+    """
+    sweeper, xdir = swept
+    yield sweeper, xdir
+    commands = [*(f"rmmod {module}" for module in (KMOD, LIBRARY)), f"rm -rf /var/cov/{KMOD}"]
+    _fail_on(host_id, _sweep(sweeper, xdir, host_id, commands))  # an absent module is fine
 
 
 def test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory(
@@ -283,15 +310,16 @@ def test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory
     )
 
 
+@pytest.mark.bed_modules
 def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
-    built_modules: None, tmp_path: Path, host_id: str, swept: tuple[Path, Path]
+    built_modules: None, tmp_path: Path, host_id: str, swept_modules: tuple[Path, Path]
 ) -> None:
     """``insmod`` runs on the file in ``install_dir``; the ``.ko`` outlives load and uninstall.
 
     The demo needs ``otto_kmodcov`` (it is built instrumented), declared without an
     ``install_dir`` so this test isolates the product's own.
     """
-    sweeper, xdir = swept
+    sweeper, xdir = swept_modules
     project = _scaffold(
         tmp_path,
         _kmod_entries(host_id, library_in_install_dir=False),
@@ -316,11 +344,12 @@ def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
     assert _exists(sweeper, xdir, host_id, INSTALL_DIR), "cleanup removed the install_dir directory"
 
 
+@pytest.mark.bed_modules
 def test_module_coverage_stages_and_keeps_the_library(
-    built_modules: None, tmp_path: Path, host_id: str, swept: tuple[Path, Path]
+    built_modules: None, tmp_path: Path, host_id: str, swept_modules: tuple[Path, Path]
 ) -> None:
     """``coverage = "module"`` loads ``otto_kmodcov.ko`` from its install and does not delete it."""
-    sweeper, xdir = swept
+    sweeper, xdir = swept_modules
     project = _scaffold(
         tmp_path,
         _kmod_entries(host_id, library_in_install_dir=True),

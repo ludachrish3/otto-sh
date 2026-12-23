@@ -1,0 +1,407 @@
+"""The guard that keeps each bed test in the part of `make coverage-bed` that has its hosts (#1769).
+
+`coverage-bed` has three parts, so a bed that has only some of the lab's hosts can run
+the part that fits it:
+
+- `make coverage-bed-unix`: the bed half without `embedded`, `bed_guests` and `bed_modules`.
+  It reaches test1, test2 and test3 and loads no kernel module, so a bed with only those
+  hosts serves it.
+- `make coverage-bed-modules`: the items marked `bed_modules`, which load a kernel module on
+  a host (they need guests that can be rebooted and kernels they may break).
+- `make coverage-bed-guests`: the items marked `embedded` or `bed_guests`, which reach a
+  guest outside the unix lab: the Zephyr boards, the BusyBox guests, test4, ubu2404.
+
+The three select the bed half exactly, once each. A test that sits in the wrong part passes
+on the full bed, where every host is there, and fails on a smaller one. Nothing would say
+so until that bed ran it, so this guard says so at collection, on every run that collects
+it (`make collect-check` collects the whole tree at every Python tip). It refuses, naming
+the item:
+
+- an item that names a guest outside the unix lab and carries neither guest mark;
+- an item that carries the marks of two parts;
+- an item without `bed_modules` that loads or unloads a kernel module, or installs a `kmod`
+  product, in its own function or in a fixture or helper it uses from `tests/`.
+
+What a test names is read independently of the marks it is checked against. Read, for an item:
+
+- the parameter id components of its node id, and its parameter values (nested);
+- the xdist groups it joins: a guest's group is the guest's lock;
+- the strings of its function, decorators left out, of the fixtures it uses (for a guest not
+  the autouse ones: a lab loader names test4 without dialling it; for a module, all of them),
+  and of the `tests/` functions those call by name, docstrings left out.
+
+And, for each bed test file: a guest name or a module command written anywhere in it outside
+a docstring (a mapping, an f-string, a class attribute, a method reached through `self`) needs
+at least one of the file's bed tests to carry the matching mark; otherwise the file is
+refused, naming the string and its line. This rule runs only where whole files were collected
+on purpose (`--collect-only` with no node id and no `--lf`/`--ff`), since a node id leaves out
+the marked siblings it counts; `make collect-check` runs it at every Python tip. A keyword
+argument or a dict entry with a string value reads as `name = "value"`, so
+`DeclaredEntry(kind="kmod")` and `{"kind": "kmod"}` are module declarations.
+
+The guest tokens come from the lab file, not from a list: every element and host
+`tests/_fixtures/lab_data/tech1/lab.jsonnet` puts outside the `unix` lab, by name, address and
+host id, plus the parameter spellings `tests/conftest.py` gives them.
+
+Missed, and not tried: a guest that only a conftest's autouse fixture reaches (those fixtures
+are not read); a guest or a module command that only a shared helper's constant holds; a wrong
+test in a file that already has the mark; a lab chosen by name; a `kmod` product declared in a
+settings file; a name built at run time; and any code outside `tests/`. Such a test passes on
+the full bed and fails on one without that host, where it shows.
+"""
+
+from __future__ import annotations
+
+import ast
+import functools
+import inspect
+import re
+import textwrap
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import Any
+
+from tests._fixtures.node_ids import param_id_parts, tokens_named
+from tests._fixtures.paths import TESTS_ROOT
+
+UNIX_LAB = "unix"
+"""The lab a bed with only test1-3 carries; a host outside it is a guest."""
+
+GUEST_MARKS = frozenset({"embedded", "bed_guests"})
+"""The marks that put a bed-half item in `coverage-bed-guests`."""
+
+MODULES_MARK = "bed_modules"
+"""The mark that puts a bed-half item in `coverage-bed-modules`."""
+
+PART_MARKS: dict[str, frozenset[str]] = {
+    "guests": GUEST_MARKS,
+    "modules": frozenset({MODULES_MARK}),
+}
+"""Each marked part's marks; the unix part is the rest of the bed half."""
+
+COVERAGE_EXCLUDED = frozenset(
+    {
+        "stability",
+        "browser",
+        "busybox",
+        "conformance",
+        "kmodcov",
+        "release_proof",
+        "host_record_generation",
+    }
+)
+"""The tiers the Makefile's M_COVERAGE deselects (tests/unit pins the two equal): an item
+carrying one is in no part, so the guard leaves it to its own lane."""
+
+_LOADS_A_MODULE = re.compile(
+    r"\b(?:insmod|rmmod|modprobe)\b|\bkind\s*=\s*[\"']kmod[\"']|[\"']kind[\"']\s*:\s*[\"']kmod[\"']"
+)
+"""What loads or unloads a kernel module, or declares a `kmod` product that otto installs."""
+
+
+@functools.cache
+def lab_guest_tokens(tech: str = "tech1") -> frozenset[str]:
+    """Return the names, addresses and host ids of every host *tech*'s lab file keeps out of `unix`.
+
+    A host id is what the loader makes of the element, board and slot (`zephyr37-llext`), made
+    by the function that makes it (`otto.host.remote_host.make_host_id`).
+    """
+    from otto.host.remote_host import make_host_id
+    from tests._fixtures.labdata import flat_hosts
+
+    tokens: set[str] = set()
+    for host in flat_hosts(tech, with_labs=True):
+        if UNIX_LAB in host.get("labs", []):
+            continue
+        for key in ("element", "name", "ip"):
+            value = host.get(key)
+            if isinstance(value, str) and value:
+                tokens.add(value)
+        element = host.get("element")
+        if isinstance(element, str) and element:
+            tokens.add(make_host_id(element, host.get("board"), host.get("slot")))
+    return frozenset(tokens)
+
+
+@functools.cache
+def _token_pattern(tokens: frozenset[str]) -> re.Pattern[str]:
+    words = sorted(tokens, key=len, reverse=True)
+    return re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, words)) + r")(?![\w.])")
+
+
+def _docstring_ids(node: ast.AST) -> set[int]:
+    ids: set[int] = set()
+    for owner in ast.walk(node):
+        if isinstance(owner, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            body = owner.body
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                ids.add(id(body[0].value))
+    return ids
+
+
+def _strings(node: ast.AST) -> Iterator[tuple[str, int]]:
+    """Yield ``(text, line)`` for what *node* writes as a string, leaving out every docstring.
+
+    A string constant is itself; a keyword argument or a dict entry whose value is a string
+    constant also yields `name = "value"`, so `DeclaredEntry(kind="kmod")` and `{"kind": "kmod"}`
+    read as the declaration they are.
+    """
+    docstrings = _docstring_ids(node)
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+            if id(sub) not in docstrings:
+                yield sub.value, sub.lineno
+        elif isinstance(sub, ast.keyword) and sub.arg and _is_text(sub.value):
+            yield f'{sub.arg} = "{sub.value.value}"', sub.value.lineno
+        elif isinstance(sub, ast.Dict):
+            for key, value in zip(sub.keys, sub.values, strict=True):
+                if key is not None and _is_text(key) and _is_text(value):
+                    yield f'{key.value} = "{value.value}"', value.lineno
+
+
+def _is_text(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _under(path: str | None, root: Path) -> bool:
+    if not path:
+        return False
+    try:
+        Path(path).resolve().relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+@functools.cache
+def _tree_of(path: Path) -> ast.Module | None:
+    try:
+        return ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return None
+
+
+def _function_tree(function: Callable[..., Any], root: Path) -> ast.AST | None:
+    """Parse *function* when its file is under *root*, its decorators left out.
+
+    A decorator runs once, at import: `@pytest.mark.parametrize` listing guests beside a Unix row
+    says what the rows are, not what the body does, and the rows are judged by their parameters.
+    """
+    try:
+        if not _under(inspect.getsourcefile(function), root):
+            return None
+        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
+    except (OSError, TypeError, SyntaxError):
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            node.decorator_list = []
+    return tree
+
+
+@functools.cache
+def _read(
+    function: Callable[..., Any], root: Path
+) -> tuple[tuple[str, ...], tuple[Callable[..., Any], ...]]:
+    """Return the strings *function* itself spells and the functions it calls by name."""
+    tree = _function_tree(function, root)
+    if tree is None:
+        return (), ()
+    scope = getattr(function, "__globals__", {})
+    called = (scope.get(node.id) for node in ast.walk(tree) if isinstance(node, ast.Name))
+    return (
+        tuple(text for text, _line in _strings(tree)),
+        tuple(value for value in called if inspect.isfunction(value)),
+    )
+
+
+@functools.cache
+def _spelled(function: Callable[..., Any], pattern: re.Pattern[str], root: Path) -> str | None:
+    """Return what *pattern* first finds in *function* or the `tests/` functions it calls by name.
+
+    Asked once per function: thousands of items share their fixtures and their parametrized
+    function, and parsing the source for each item doubled the time of every collection.
+    """
+    seen: set[Callable[..., Any]] = set()
+    pending = [function]
+    while pending:
+        current = inspect.unwrap(pending.pop())
+        if current in seen:
+            continue
+        seen.add(current)
+        texts, called = _read(current, root)
+        for text in texts:
+            found = pattern.search(text)
+            if found:
+                return found.group(0)
+        pending.extend(called)
+    return None
+
+
+def _marks(item: Any) -> set[str]:
+    return {mark.name for mark in item.iter_markers()}
+
+
+def _fixture_functions(item: Any, *, for_guests: bool) -> list[Callable[..., Any]]:
+    """Return the fixture functions *item* uses; for a guest, the autouse ones are left out."""
+    info = getattr(item, "_fixtureinfo", None)
+    defs = getattr(info, "name2fixturedefs", None) or {}
+    return [
+        chain[-1].func
+        for chain in defs.values()
+        if chain and not (for_guests and getattr(chain[-1], "_autouse", False))
+    ]
+
+
+def _code_of(item: Any, *, for_guests: bool) -> list[Callable[..., Any]]:
+    function = getattr(item, "function", None)
+    return ([function] if function is not None else []) + _fixture_functions(
+        item, for_guests=for_guests
+    )
+
+
+def in_the_bed_half(item: Any) -> bool:
+    """Whether *item* is in M_COVERAGE_BED: integration or embedded, and no excluded tier."""
+    marks = _marks(item)
+    if COVERAGE_EXCLUDED & marks:
+        return False
+    return bool({"integration", "embedded"} & marks)
+
+
+def guest_evidence(
+    item: Any, tokens: frozenset[str], guest_groups: frozenset[str], root: Path = TESTS_ROOT
+) -> str | None:
+    """Return why *item* reaches a guest outside the unix lab, or None when nothing it names is."""
+    named = param_id_parts(item.nodeid) & tokens
+    if named:
+        return f"its parameter id names {', '.join(sorted(named))}"
+    callspec = getattr(item, "callspec", None)
+    if callspec is not None:
+        valued = set().union(*(tokens_named(v, tokens) for v in callspec.params.values()))
+        if valued:
+            return f"a parameter value names {', '.join(sorted(valued))}"
+    groups = {
+        (mark.args[:1] or (mark.kwargs.get("name"),))[0]
+        for mark in item.iter_markers(name="xdist_group")
+    }
+    held = groups & guest_groups
+    if held:
+        return f"it joins the guest xdist group {', '.join(sorted(held))}"
+    pattern = _token_pattern(tokens)
+    for code in _code_of(item, for_guests=True):
+        found = _spelled(code, pattern, root)
+        if found:
+            return f"its function, a fixture or a helper spells {found!r}"
+    return None
+
+
+def module_evidence(item: Any, root: Path = TESTS_ROOT) -> str | None:
+    """Return what in *item*'s own code or fixtures loads a kernel module, or None."""
+    for code in _code_of(item, for_guests=False):
+        found = _spelled(code, _LOADS_A_MODULE, root)
+        if found:
+            return found
+    return None
+
+
+def file_evidence(path: Path, pattern: re.Pattern[str]) -> tuple[str, int] | None:
+    """Return the first string in *path* outside a docstring that *pattern* finds, and its line."""
+    tree = _tree_of(path)
+    for text, line in _strings(tree) if tree is not None else ():
+        found = pattern.search(text)
+        if found:
+            return found.group(0), line
+    return None
+
+
+def _file_problems(
+    bed: list[Any], guest_pattern: re.Pattern[str], root: Path
+) -> list[tuple[Any, str]]:
+    """Refuse a bed test file that writes a guest or a module command and has no matching mark."""
+    by_file: dict[Path, list[Any]] = {}
+    for item in bed:
+        path = Path(str(item.path))
+        if _under(str(path), root):
+            by_file.setdefault(path, []).append(item)
+    found: list[tuple[Any, str]] = []
+    for path, members in by_file.items():
+        marks = set().union(*(_marks(item) for item in members))
+        for pattern, wanted, mark in (
+            (guest_pattern, GUEST_MARKS, "either guest mark"),
+            (_LOADS_A_MODULE, frozenset({MODULES_MARK}), "`bed_modules`"),
+        ):
+            hit = None if wanted & marks else file_evidence(path, pattern)
+            if hit:
+                text, line = hit
+                why = f"its file writes {text!r} at line {line}, "
+                found.append(
+                    (members[0], f"{members[0].nodeid}: {why}but none of its bed tests has {mark}")
+                )
+    return found
+
+
+def parts_of(item: Any) -> list[str]:
+    """Return the marked parts *item* carries a mark of, in :data:`PART_MARKS` order."""
+    marks = _marks(item)
+    return [part for part, names in PART_MARKS.items() if names & marks]
+
+
+def guard_items(
+    items: list[Any],
+    extra_tokens: Iterable[str],
+    guest_groups: Iterable[str],
+    root: Path = TESTS_ROOT,
+    *,
+    whole_files: bool = True,
+) -> list[tuple[Any, str]]:
+    """Return ``(item, line)`` for each bed item that sits in the wrong part; empty when all fit.
+
+    Fixtures and helpers are read when their source is under *root*. The file rule (a bed test
+    file that writes a guest or a module command and has no matching mark) is judged only when
+    *whole_files* says every test of each file was collected on purpose: a selection by node id
+    leaves out the marked siblings whose marks the rule counts.
+    """
+    bed = [item for item in items if in_the_bed_half(item)]
+    if not bed:
+        return []
+    tokens = lab_guest_tokens() | frozenset(extra_tokens)
+    groups = frozenset(guest_groups)
+    found: list[tuple[Any, str]] = []
+    for item in bed:
+        held = parts_of(item)
+        if len(held) > 1:
+            line = f"{item.nodeid}: it carries the marks of two parts, {' and '.join(held)}"
+            found.append((item, line))
+            continue
+        if "guests" not in held:
+            why = guest_evidence(item, tokens, groups, root)
+            if why:
+                found.append((item, f"{item.nodeid}: {why}, but it is marked neither guest mark"))
+        if "modules" not in held:
+            loaded = module_evidence(item, root)
+            if loaded:
+                found.append(
+                    (item, f"{item.nodeid}: it reaches {loaded!r}, but it is not `bed_modules`")
+                )
+    if not whole_files:
+        return found
+    refused = {str(item.nodeid).partition("::")[0] for item, _line in found}
+    rest = [item for item in bed if str(item.nodeid).partition("::")[0] not in refused]
+    return found + _file_problems(rest, _token_pattern(tokens), root)
+
+
+def report(problems: list[str]) -> str:
+    """The collection error for *problems*: what is wrong and the ways to fix it."""
+    return (
+        "a bed test is in the wrong part of `make coverage-bed` (#1769, "
+        "tests/_fixtures/bed_parts.py):\n  "
+        + "\n  ".join(problems)
+        + "\nMark one that reaches a guest outside the unix lab `@pytest.mark.bed_guests` and one "
+        "that loads a kernel module `@pytest.mark.bed_modules` (or the module's `pytestmark`); "
+        "stop naming the host or the module if the test does not reach it; never both marks."
+    )

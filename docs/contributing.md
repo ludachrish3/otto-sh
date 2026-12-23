@@ -1019,6 +1019,60 @@ unvalidated gap until #801 gates the merge result. Either way, run `make
 gate-status` after the push: the status belongs to a sha, and the old head's
 does not carry over.
 
+(the-parts-of-coverage-bed)=
+
+### The parts of `coverage-bed`
+
+The bed half of `make coverage`'s selection has three parts, each a lane with its
+own lease, reap and stamp, so a bed that has only some of the lab's hosts can run the
+part that fits it. The tip runs `make coverage-bed`, the whole selection in one go,
+because that is faster than the three parts one after another.
+
+**When the tip runs the parts instead.** `LANE_PARTS` in `scripts/gate_scope.py` lists
+the lanes that have parts. Once one part of a lane is [hosted](#hosted-lanes) or
+suspended, the tip names all the parts of that lane in place of the whole, and the
+parts that are not held back run on the local bed.
+
+| Part | Selects | Needs | Lease |
+|---|---|---|---|
+| `make coverage-bed-unix` | the bed half without `embedded`, `bed_guests` and `bed_modules` | `test1` to `test3` | takes a `BED_LABS` view that holds `unix` (`unix`, `unix,embedded`); refuses one without it ([the bed lease](#bed-lease)) |
+| `make coverage-bed-modules` | the items marked `bed_modules`: they load or unload a kernel module on a host | `test1` and `test2`; not split out to run on a narrower bed yet | the whole bed |
+| `make coverage-bed-guests` | the items marked `embedded` or `bed_guests`: they reach a guest outside the unix lab (the Zephyr boards, the BusyBox guests, `test4`, `ubu2404`) | the whole bed | the whole bed |
+
+The three are disjoint and add up to the bed half, counted per leg (the parallel
+leg, and the `serial_timing` twin run with `-n0`). `tests/unit/test_lane_invariants.py`
+holds that over a real collection. The modules part has no `serial_timing` twin,
+since no module test carries that mark, and the same file fails the day one does.
+
+A new bed test needs no mark unless it reaches a guest or loads a module. When it does,
+put `@pytest.mark.bed_guests` or `@pytest.mark.bed_modules` on it (or on its
+module's `pytestmark`). A guard in the root conftest (`tests/_fixtures/bed_parts.py`)
+refuses the collection, naming the test, in four cases:
+
+- a test that names a host outside the unix lab, in its parameters, its xdist group, its
+  function, a fixture it uses or a `tests/` function those call by name, without a guest mark;
+- a test that carries the marks of two parts;
+- a test without `bed_modules` that calls `insmod`, `rmmod` or `modprobe`, or installs a `kmod`
+  product, in the same places;
+- a bed test file that writes a guest name or such a command anywhere outside a docstring (a
+  mapping, an f-string, a class attribute, a method, `kind="kmod"`, `{"kind": "kmod"}`) while
+  none of its bed tests carries the matching mark. The refusal names the string and its line.
+  Only a run that collects whole files on purpose judges this case: `--collect-only` with no
+  node id and no `--lf` or `--ff`, as `make collect-check` does at every Python tip.
+
+It does not read a guest that only a conftest's autouse fixture reaches, a guest or a module
+command that only a shared helper's constant holds, a wrong test in a file that already has the
+mark, a lab chosen by name, a `kmod` product declared in a settings file, a name built at run
+time, or code outside `tests/`. Such a test passes on the full bed and fails on a smaller one,
+where it shows. A misplaced test fails the collection of a run that runs in one process or only
+collects (`make collect-check` does, over the whole tree); under xdist it fails at setup with
+the message, even when `-m` deselected it, because an exception raised at collection in a
+worker would crash the controller and hide the message.
+
+A part has its own stamp key, so a stamp or a red marker made for the whole lane
+does not count for a part: a landing in flight when a first part is hosted runs the
+other parts of that lane once more.
+
 (when-main-goes-red)=
 
 ### When main goes red
@@ -1128,6 +1182,7 @@ Today the table is empty. It held `make chaos` and `make chaos-embedded` from
 onto [the chaos reboot guest](architecture/subsystems/chaos-guest.md), whose reboot
 strands nothing, and emptied it.
 
+(hosted-lanes)=
 **Hosted lanes.** `HOSTED_LANES` in `scripts/gate_scope.py` maps a lane key
 to the CI job that runs it on a GitHub-hosted runner. Like a suspended lane,
 the plan lists it under `hosted` rather than `stamped`: `make gate-tip` and
@@ -1512,14 +1567,20 @@ lab file's `labs` table, that the run may use, comma-separated (`BED_LABS=unix`)
 An empty `BED_LABS` means the whole bed. `--labs` is the same setting on
 `scripts/bed_lease.py` and the other scripts (there, an empty value is refused).
 
-Only the commands that read or clean hosts accept a view: `make bed-reap`,
-`make vm-health`, `make qemu-restart`, `make console-logout` and
-`make lab-reachability`. They touch only the view's hosts, and the lease
-reserves only the view's resources. Every other target that takes the lease
+Only the commands that read or clean hosts, and the one suite that touches only
+the unix lab's hosts, accept a view: `make bed-reap`, `make vm-health`,
+`make qemu-restart`, `make console-logout`, `make lab-reachability` and
+`make coverage-bed-unix`. They touch only the view's hosts, and the lease
+reserves only the view's resources. `make coverage-bed-unix` names the lab it
+needs, `unix`: a view that holds it (`unix`, or `unix,embedded`) serves it, and
+`BED_LABS=embedded` or `BED_LABS=busybox` is refused before any lease, since
+it would reserve and reap the wrong hosts. Every other target that takes the lease
 refuses a non-empty `BED_LABS` (exported or on the command line) before it takes
-the lease, and names those five. The reason is that the suites still hold tests
-that go through `test4`, the VM in front of the embedded and chaos guests, so a
-view that left it out would run them against hosts the lease never reserved. A
+the lease, and names those six. The reason is that those suites need the whole
+bed: some go through `test4`, the VM in front of the embedded and chaos guests, so
+a view that left it out would run them against hosts the lease never reserved, and
+`make coverage-bed-modules` loads kernel modules on the unix hosts and is not
+split out to run on a narrower bed yet. A
 unit-only `make quick` takes no lease and is not refused. The refusal goes away
 target by target as the suites are split.
 
@@ -1766,7 +1827,7 @@ what you want to exercise:
 | Unit + integration tiers (level) | `make coverage-integration` / `make nox-integration` | full lab |
 | No-testbed CI gate (tests/unit + no-VM e2e) | `make coverage-hostless` (pinned; the floor's by-hand certificate) / `make nox-hostless` (the three hostless sessions across their Pythons; no floor — see [the cross-Python matrix](architecture/testing.md#other-axes-typescript-doctests-cross-python)) | none |
 | Full coverage gate (all tiers, excludes `stability`) | `make coverage` | lab VMs |
-| The bed half of that gate (tests/integration plus the e2e tests marked `integration` or `embedded`), uninstrumented, pass/fail: every `BED_REACH` tip's lane, never a floor | `make coverage-bed` | lab VMs |
+| The bed half of that gate (tests/integration plus the e2e tests marked `integration` or `embedded`), uninstrumented, pass/fail: every `BED_REACH` tip's lane, never a floor | `make coverage-bed`; [its parts](#the-parts-of-coverage-bed) `make coverage-bed-unix`, `make coverage-bed-modules`, `make coverage-bed-guests` | lab VMs (the unix part: `test1` to `test3` alone) |
 | Unix VMs, incl. multi-hop (resource) | `make coverage-unix` / `make nox-unix` | test1/test2/test3 |
 | Embedded / Zephyr (resource) | `make coverage-embedded` / `make nox-embedded` | zephyr VM |
 | Multi-hop only | `uv run pytest -m "hops and not stability"` | three VMs |
@@ -3168,7 +3229,8 @@ the small remainder): docker e2e 381, console e2e 344, integration/host 292,
 cov e2e 251, cli e2e 215, tunnel e2e 125, busybox_bed 101, link impair 97,
 host e2e 92, the rest under 70 each. `make coverage-bed`'s reports
 (`reports/junit/coverage-bed/` and `coverage-bed-serial/`) measure the bed
-half alone. An escalating commit therefore runs no hostless half locally either:
+half alone, and each part's (`coverage-bed-unix/`, `coverage-bed-modules/`,
+`coverage-bed-guests/`, each with a `-serial` twin but the modules part's) its own. An escalating commit therefore runs no hostless half locally either:
 its full gate ends with `make coverage-bed`; `make coverage-hostless` is the
 by-hand certificate when you want one, and CI owns the hostless sessions and
 the fold.
@@ -3248,18 +3310,19 @@ is never a leg's verdict.
 `missing` in a dry run) and lane — then says what publishing did: `posted
 local-gate on <sha>`, `local-gate not posted: <why>`, or, when a red run
 flipped a success `HEAD` carried, `posted local-gate failure on <sha>`. On
-the dev VM a tip that reaches no bed lane costs about 50 s, one that
-reaches the bed half about 8 minutes (`make coverage-bed` is 405 s of it),
-and the pre-push hook about 20 s on a stamped tree. A rebase onto a moved
-`main` costs the static lanes again (about 50 s) plus, for a tip with a bed
-lane, about 8 minutes, unless
+the dev VM a tip that reaches no bed lane costs about 50 s, and one that
+reaches the bed half about 19 minutes with `COVERAGE_WORKERS=3` (`make coverage-bed`
+takes 18 of them; run as parts, the unix part takes 14, the modules part 4 and the
+guests part 8). The pre-push hook takes about 20 s on a stamped
+tree. A rebase onto a moved `main` costs the static lanes again (about 50 s)
+plus, for a tip with a bed lane, that lane's minutes, unless
 [the carry rule](#the-landings-gate-is-stamped) holds and the bed lane is
 carried: seconds.
 
 A batch ([Landing a batch](#landing-a-batch)) is priced by those numbers: a
 batch of *n* fixes costs *n* scoped working checks plus one tip gate, where *n*
 separate landings cost *n* tip gates. When the batch's tip plan has a bed lane
-that is one bed run (about 8 minutes) and one CI run instead of *n* of each.
+that is one bed run (about 18 minutes) and one CI run instead of *n* of each.
 
 The stored table for any tree is one command away:
 

@@ -49,6 +49,9 @@ RELOAD_CYCLES = 10
 
 _LAB = "unix"
 
+# `bed_modules`: every test here builds, loads or unloads the demo modules (#1769).
+pytestmark = pytest.mark.bed_modules
+
 
 @pytest.fixture(scope="module")
 def built_modules(tmp_path_factory):

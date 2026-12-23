@@ -1357,7 +1357,10 @@ def _census():
 class TestCensus:
     def test_every_tip_line_the_oracle_can_emit_has_exactly_one_kind(self):
         seen = _census()
-        assert seen == set(gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS + gs.LIVE_GOALS)
+        parts = {part.split()[1] for found in gs.LANE_PARTS.values() for part in found}
+        known = set(gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS + gs.LIVE_GOALS)
+        assert parts <= known
+        assert seen == known - parts, "a lane is named whole until a part of it is held back"
         assert gt.STAMPED_GOALS == gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS, (
             "the runner reads the oracle's"
         )
@@ -2824,6 +2827,22 @@ def test_a_hosted_lane_is_printed_with_its_job_never_run_never_stamped_never_dem
         gt.stamp_path(gt.stamps_root(repo, gt.STORE), plan.tree, "make coverage-bed").exists()
         is False
     )
+
+
+def test_the_parts_beside_a_hosted_part_still_run_here(monkeypatch, tmp_path):
+    hosted, *others = gs.LANE_PARTS["make coverage-bed"]
+    monkeypatch.setattr(gs, "HOSTED_LANES", {hosted: "bed-job"})
+    repo, _bare_repo, base, tip = _published_src(tmp_path)
+    runner = FakeRunner()
+    opts = _options(repo, runner)
+    assert gt.run(opts) == 0
+    ran = [FakeRunner.key(cmd) for cmd, _cwd, _env in runner.calls]
+    assert set(others) <= set(ran), ran
+    assert not {hosted, "make coverage-bed"} & set(ran), ran
+    plan = gt.range_plan(repo, base, tip)
+    assert plan.hosted == [hosted]
+    assert set(others) <= set(plan.stamped)
+    assert gt.missing_stamps(repo, plan) == []
 
 
 def test_a_suspended_and_a_hosted_lane_together_number_every_lane_once(monkeypatch, tmp_path):
