@@ -382,16 +382,21 @@ def _fetch(name: str, expected: str, url: str, cache: "Path | None") -> Path:
     return target
 
 
+def pinned_sha256(name: str) -> str:
+    """Return the sha256 the pin file gives asset *name*; a KeyError for a name it does not list."""
+    pins = _load_pins()["assets"]
+    if name not in pins:
+        raise KeyError(f"{name} is not a pinned kmodcov guest asset ({_PINS.name})")
+    return pins[name]
+
+
 def asset(name: str, cache: "Path | None" = None) -> Path:
     """Return a verified local copy of one pinned asset, fetching it if needed.
 
     Raises :class:`KeyError` for a name the pin file does not list and
     :class:`AssetPinMismatch` when the bytes are not the pinned ones.
     """
-    pins = _load_pins()["assets"]
-    if name not in pins:
-        raise KeyError(f"{name} is not a pinned kmodcov guest asset ({_PINS.name})")
-    return _fetch(name, pins[name], url_for(name), cache)
+    return _fetch(name, pinned_sha256(name), url_for(name), cache)
 
 
 def input_asset(name: str, cache: "Path | None" = None) -> Path:
@@ -421,7 +426,7 @@ def guest(gid: str, cache: "Path | None" = None) -> GuestImages:
 
 
 _USAGE = (
-    "usage: kmodcov_guests.py asset|input <name> | installed-assets <gid> | "
+    "usage: kmodcov_guests.py asset|input <name> | pin <asset> | installed-assets <gid> | "
     "run-sh <gid> <hop ip> <guest ip> <tap> <port> | provisionable-trees\n"
 )
 
@@ -432,11 +437,19 @@ def main(argv: "list[str]") -> int:
     ``asset|input <name>`` prints the verified local path of one file, what
     ``scripts/provision_kmodcov_kernels.sh`` and test1's provisioner fetch through, so
     the shell side has the same one source and the same pin check.
+    ``pin <asset>`` prints :func:`pinned_sha256` and fetches nothing.
     ``installed-assets <gid>`` prints :func:`installed_assets`, one per line, and
     ``run-sh <gid> <hop ip> <guest ip> <tap> <port>`` prints :func:`test1_run_sh`, and
     ``provisionable-trees`` prints :func:`provisionable_trees`, one per line.
     """
-    arity = {"asset": 2, "input": 2, "installed-assets": 2, "run-sh": 6, "provisionable-trees": 1}
+    arity = {
+        "asset": 2,
+        "input": 2,
+        "pin": 2,
+        "installed-assets": 2,
+        "run-sh": 6,
+        "provisionable-trees": 1,
+    }
     if not argv or arity.get(argv[0]) != len(argv):
         sys.stderr.write(_USAGE)
         return 2
@@ -462,9 +475,9 @@ def main(argv: "list[str]") -> int:
             return 1
         sys.stdout.write(text)
         return 0
-    fetch = asset if argv[0] == "asset" else input_asset
+    answer = {"asset": asset, "input": input_asset, "pin": pinned_sha256}[argv[0]]
     try:
-        sys.stdout.write(f"{fetch(argv[1])}\n")
+        sys.stdout.write(f"{answer(argv[1])}\n")
     except (KeyError, AssetPinMismatch, OSError) as exc:
         sys.stderr.write(f"{argv[1]}: {exc}\n")
         return 1

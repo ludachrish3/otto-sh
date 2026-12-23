@@ -1079,6 +1079,7 @@ def test_a_kmodcov_change_runs_its_direct_tests():
             "tests/unit/cov",
             "tests/unit/host/test_kmod_tool_kind.py",
             "tests/unit/host/test_kmodcov_guest_lab_entries.py",
+            "tests/unit/host/test_kmodcov_guest_session.py",
             "tests/unit/scripts/test_build_kmodcov_guest_cli.py",
             "tests/unit/scripts/test_build_kmodcov_guest_images.py",
             "tests/unit/test_kmodcov_cells_data.py",

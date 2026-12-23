@@ -79,6 +79,11 @@
 # wrapper runs later, on whatever machine uses it, with docker's own pull policy.
 # A column whose base or debs still read TO-FETCH is refused (column_ready) before anything is
 # fetched.
+#
+# Each tree is checked, cleared, unpacked and stamped under an exclusive flock of its own,
+# $ROOT/.tree-<id>.lock (with_tree_lock), so two runs never leave one's stamp on the other's
+# tree. A run that cannot take it within PROVISION_LOCK_SECONDS (600) names the file and exits
+# 75 (LOCK_EXIT), so a caller can tell a tree another run holds from one this run left half made.
 set -euo pipefail
 
 ROOT="${OTTO_KMODCOV_KERNELS_DIR:-/home/vagrant/build/kmodcov-kernels}"
@@ -92,6 +97,11 @@ GUEST_PINS="kmodcov_guest_pins.json"
 # 2.6.32 builds amd64 under qemu-user emulation; overridable so a unit test can point this at a
 # file it controls instead of the real binfmt_misc mount.
 PROVISION_BINFMT_CHECK="${OTTO_KMODCOV_BINFMT_CHECK:-/proc/sys/fs/binfmt_misc/qemu-x86_64}"
+# How long a run waits for another run's lock on the same tree (with_tree_lock).
+LOCK_SECONDS="${PROVISION_LOCK_SECONDS:-600}"
+# The status of a run that gave up on that lock, and only of that: sysexits' EX_TEMPFAIL. The tree
+# stager reads it as TREE_LOCKED_EXIT (tests/e2e/cov/_kmodcov_cells.py).
+LOCK_EXIT=75
 KERNEL_ORG="https://cdn.kernel.org/pub/linux/kernel/v2.6/longterm/v2.6.32"
 PORTS="http://ports.ubuntu.com/pool/main/l/linux"
 PPA="https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu/pool/main/g"
@@ -678,7 +688,22 @@ remove_stale_container() { # <name>: remove a container of that name a stopped r
   fi
 }
 
-prepare_tree() { # <id> <recipe>
+with_tree_lock() { # <id> <command...>: the command, holding the id's tree lock
+  # Never the kernels directory's .kmodcov-stage.lock: the tree stager that runs this script
+  # (tests/e2e/cov/_kmodcov_cells.py) holds that one until the script returns. One lock is held
+  # at a time, so two runs over the same trees in another order cannot block each other.
+  local id=$1 lock="$ROOT/.tree-$1.lock" fd
+  shift
+  require flock util-linux
+  mkdir -p "$ROOT"
+  exec {fd}>>"$lock"
+  flock -w "$LOCK_SECONDS" "$fd" \
+    || { echo "$id: could not lock $lock within ${LOCK_SECONDS}s: another run is provisioning or clearing this tree; this tree was left alone, run again when it is done" >&2; exit "$LOCK_EXIT"; }
+  "$@"
+  exec {fd}>&-
+}
+
+prepare_tree() { # <id> <recipe>: called under with_tree_lock
   local id=$1 recipe=$2 dir tree stamp platform image url downloads tarball release
   local stamped_recipe stamped_tree_hash tree_hash valid
   dir="$ROOT/$id"; tree="$dir/$(column_field "$id" 5)"
@@ -1037,19 +1062,38 @@ provision_clang() { # clang 21.1.8 arm64 under $ROOT/clang-21, kept between runs
   echo "$dir: unpacked ($dir/usr/lib/llvm-21/bin/clang)"
 }
 
-provision_guest() { # <id>: fetch, verify and unpack the guest's published build tree
-  local id=$1 gid dir tree stamp tarball sum release stamped_kind stamped_sum rel
+GUEST_ARCHIVE="" # this run's private copy of a guest's archive, while it is hashed and unpacked
+
+provision_guest() { with_tree_lock "$1" prepare_guest_tree "$1"; } # <id>
+
+prepare_guest_tree() { # <id>: fetch, verify and unpack the guest's published build tree
+  local id=$1 gid dir tree stamp tarball pin sum release rel
   gid=$(guest_field "$id" 2); dir="$ROOT/$id"; tree="$dir/$gid-buildtree"; stamp="$dir/.prepared-$gid-buildtree"
   echo "== $id"
-  tarball=$(fetch_pinned asset "$gid-buildtree.tar.xz")
-  sum=$(sha256sum "$tarball"); sum=${sum%% *}
-  if [ -s "$stamp" ] && release_file "$tree" >/dev/null && [ -f "$tree/scripts/mod/modpost" ]; then
-    read -r release stamped_kind stamped_sum < "$stamp" || true
-    if [ "$stamped_kind" = guest ] && [ "$stamped_sum" = "$sum" ]; then echo "$tree: prepared ($release)"; return; fi
+  pin=$(python3 -I "$FETCH_HELPER" pin "$gid-buildtree.tar.xz") \
+    || { echo "$id: no pin for the build tree of $gid in $GUEST_PINS" >&2; exit 1; }
+  if [ -s "$stamp" ] && rel=$(release_file "$tree") && [ -f "$tree/scripts/mod/modpost" ]; then
+    # The stamp byte for byte as this script writes it: stricter than the suite's reading, so
+    # nothing kept here is refused there.
+    release=$(cat "$rel")
+    if printf '%s guest %s\n' "$release" "$pin" | cmp -s - "$stamp"; then
+      echo "$tree: prepared ($release)"; return
+    fi
   fi
-  echo "$tree: no valid stamp; clearing and unpacking"
-  rm -f "$stamp"; rm -rf "$tree"; mkdir -p "$dir"
-  tar -xJf "$tarball" -C "$dir"
+  tarball=$(fetch_pinned asset "$gid-buildtree.tar.xz")
+  # The cache is shared by every checkout, and one on other pins may replace the file at any
+  # moment: what is hashed and what is unpacked must be one copy nothing else writes.
+  mkdir -p "$dir"
+  trap 'rm -f "$GUEST_ARCHIVE"' EXIT; trap 'exit 130' INT TERM
+  GUEST_ARCHIVE=$(mktemp "$dir/.$gid-buildtree.tar.xz.XXXXXX")
+  cp "$tarball" "$GUEST_ARCHIVE"
+  sum=$(sha256sum "$GUEST_ARCHIVE"); sum=${sum%% *}
+  [ "$sum" = "$pin" ] \
+    || { echo "$id: the build tree archive of $gid at $tarball has sha256 $sum, not the pin $pin in $GUEST_PINS (another checkout may have replaced it); nothing was unpacked: run scripts/provision_kmodcov_kernels.sh $id again" >&2; exit 1; }
+  echo "$tree: not prepared from the pinned archive; clearing and unpacking"
+  rm -f "$stamp"; rm -rf "$tree"
+  tar -xJf "$GUEST_ARCHIVE" -C "$dir"
+  rm -f "$GUEST_ARCHIVE"; trap - EXIT INT TERM; GUEST_ARCHIVE=""
   rel=$(release_file "$tree") || { echo "$tree: no kernel release file after unpacking" >&2; exit 1; }
   [ -f "$tree/scripts/mod/modpost" ] || { echo "$tree: no scripts/mod/modpost after unpacking" >&2; exit 1; }
   release=$(cat "$rel")
@@ -1059,16 +1103,21 @@ provision_guest() { # <id>: fetch, verify and unpack the guest's published build
 }
 
 clear_trees() { # <id>...: remove fetched guest trees, stamp first; refuses any other id
-  local id gid
+  local id
   for id in "$@"; do
     is_guest "$id" || { echo "$id is not a guest-tree id; --clear-trees takes: $(printf '%s ' "${GUESTS[@]%%|*}")" >&2; exit 1; }
   done
-  for id in "$@"; do
-    gid=$(guest_field "$id" 2)
-    rm -f "$ROOT/$id/.prepared-$gid-buildtree"
-    rm -rf "$ROOT/$id/$gid-buildtree"
-    echo "$ROOT/$id/$gid-buildtree: cleared"
-  done
+  for id in "$@"; do with_tree_lock "$id" clear_guest_tree "$id"; done
+}
+
+clear_guest_tree() { # <id>
+  local id=$1 gid
+  gid=$(guest_field "$id" 2)
+  rm -f "$ROOT/$id/.prepared-$gid-buildtree"
+  rm -rf "$ROOT/$id/$gid-buildtree"
+  # Private archive copies (prepare_guest_tree) of runs killed before their exit trap.
+  rm -f "$ROOT/$id/.$gid-buildtree.tar.xz."*
+  echo "$ROOT/$id/$gid-buildtree: cleared"
 }
 
 provision() { # <id>
@@ -1086,7 +1135,7 @@ provision() { # <id>
   recipe=$(recipe_for "$id")
   build_image "$id" "$recipe"
   install_grep_shim "$id"
-  if [ "$(column_field "$id" 5)" != - ]; then prepare_tree "$id" "$recipe"; fi
+  if [ "$(column_field "$id" 5)" != - ]; then with_tree_lock "$id" prepare_tree "$id" "$recipe"; fi
 }
 
 main() {

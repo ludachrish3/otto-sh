@@ -435,6 +435,15 @@ def test_the_command_line_prints_the_verified_path(tmp_path, monkeypatch, capsys
     assert "nope" in capsys.readouterr().err
 
 
+def test_the_command_line_prints_a_pin_without_fetching(monkeypatch, capsys):
+    monkeypatch.setattr(kmodcov_guests, "_fetch", _refuse_download)
+    name = "kg54-64-buildtree.tar.xz"
+    assert kmodcov_guests.main(["pin", name]) == 0
+    assert capsys.readouterr().out == f"{_pins()['assets'][name]}\n"
+    assert kmodcov_guests.main(["pin", "nope"]) == 1
+    assert "nope is not a pinned kmodcov guest asset" in capsys.readouterr().err
+
+
 def _copy_outside_a_checkout(tmp_path: Path) -> Path:
     where = tmp_path / "loose"
     where.mkdir()

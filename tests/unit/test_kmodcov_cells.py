@@ -464,6 +464,45 @@ def test_a_present_but_invalid_tree_is_refused_by_name_and_never_touched(
     assert sentinel.read_text() == "mine"
 
 
+@pytest.mark.parametrize("staging", ["on", "off"])
+def test_a_guest_tree_of_another_pin_is_refused_with_staging_on_or_off(
+    monkeypatch, tmp_path, staging
+):
+    """A complete tree found in place is no shortcut past the pin: refused, never touched."""
+    real_present = cells._tree_present
+    trees = _Trees(monkeypatch, tmp_path)
+    monkeypatch.setattr(cells, "_tree_present", real_present)
+    column = cells._tree_column("4.4-x86_64")
+    for name in ("include/config/kernel.release", "scripts/mod/modpost"):
+        (column.tree / name).parent.mkdir(parents=True)
+        (column.tree / name).write_text("4.4.302\n")
+    column.stamp.write_text(f"4.4.302 guest {'0' * 64}\n")
+    if staging == "off":
+        monkeypatch.delenv("OTTO_KMODCOV_STAGE_TREES")
+
+    stager = cells.TreeStager()
+
+    def refused_at() -> None:
+        # Staging, the stager itself refuses it; not staging, the stager looks at nothing
+        # and the cell's own build column does.
+        stager.hold(["4.4-x86_64"])
+        assert staging == "off", "the stager took a tree of another pin as found"
+        cells.guest_column("kg44-64")
+
+    with pytest.raises(
+        AssertionError, match=r"provision_kmodcov_kernels\.sh 4\.4-x86_64"
+    ) as caught:
+        refused_at()
+    stager.release()
+    message = str(caught.value)
+    assert "0" * 64 in message
+    # Cleared, the tree is staged from the pin: a way out only where trees are staged.
+    clear = "scripts/provision_kmodcov_kernels.sh --clear-trees 4.4-x86_64"
+    assert (clear in message) is (staging == "on")
+    assert trees.calls == []
+    assert column.tree.is_dir()
+
+
 def test_an_absent_tree_with_staging_off_names_the_switch(monkeypatch):
     monkeypatch.delenv("OTTO_KMODCOV_STAGE_TREES", raising=False)
     monkeypatch.setattr(cells, "tree_prepared", lambda column: False)
@@ -506,6 +545,25 @@ def test_a_stopped_script_is_termed_then_killed_and_its_containers_removed(monke
         ("rm by run", run),
         ("clear", "4.4-x86_64"),
     ]
+
+
+def test_a_tree_another_run_holds_is_never_recorded_or_cleared(monkeypatch, tmp_path):
+    """The script gave up on the tree's lock: the tree is the other run's, whatever is there."""
+    real_provision, real_clear = cells._provision_tree, cells._clear_tree
+    _Trees(monkeypatch, tmp_path)
+    monkeypatch.setattr(cells, "_provision_tree", real_provision)
+    monkeypatch.setattr(cells, "_clear_tree", real_clear)
+    calls = tmp_path / "calls"
+    script = _script(tmp_path, f'echo "$*" >> {calls}\necho "could not lock it" >&2\nexit 75\n')
+    monkeypatch.setattr(cells, "PROVISION_SCRIPT", script)
+    lock = tmp_path / "kernels" / ".tree-4.4-x86_64.lock"
+    stager = cells.TreeStager()
+    with pytest.raises(cells.TreeLockedError, match=re.escape(str(lock))) as caught:
+        stager.hold(["4.4-x86_64"])
+    assert "could not lock it" in str(caught.value)
+    assert stager._provisioned == []
+    stager.release()
+    assert calls.read_text().splitlines() == ["4.4-x86_64"], "no --clear-trees"
 
 
 def test_the_run_containers_are_found_by_both_labels_only(monkeypatch, tmp_path):
