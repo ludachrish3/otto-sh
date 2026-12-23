@@ -1,7 +1,24 @@
 {
   "release": "ci-assets-kmodcov-guests-1",
   "inputs_release": "ci-assets-kmodcov-inputs-2",
-  "rebuild": {},
+  "rebuild": {
+    "kg2625-64": "ci-assets-kmodcov-guests-1",
+    "kg2625-32": "ci-assets-kmodcov-guests-1",
+    "kg2632-64": "ci-assets-kmodcov-guests-1",
+    "kg313-64": "ci-assets-kmodcov-guests-2",
+    "kg313-64-gcov": "ci-assets-kmodcov-guests-2",
+    "kg44-64": "ci-assets-kmodcov-guests-2",
+    "kg44-64-gcov": "ci-assets-kmodcov-guests-2",
+    "kg54-64": "ci-assets-kmodcov-guests-2",
+    "kg54-64-gcov": "ci-assets-kmodcov-guests-2",
+    "kg515-64": "ci-assets-kmodcov-guests-2",
+    "kg515-64-gcov": "ci-assets-kmodcov-guests-2",
+    "kg515-32": "ci-assets-kmodcov-guests-2",
+    "kg515-32-gcov": "ci-assets-kmodcov-guests-2",
+    "kg515-32-plain": "ci-assets-kmodcov-guests-3",
+    "kg617-64": "ci-assets-kmodcov-guests-2",
+    "kg617-64-gcov": "ci-assets-kmodcov-guests-2"
+  },
   "assets": {
     "initramfs-32.cpio.gz": "fbd63eae41f4b86b481652522a2c948c0417bc223035ea9e08bac291cef8946c",
     "initramfs-64.cpio.gz": "b9b16ac641654a894141d0ae8d930fb30f39f8479af2f45785ef78d6b1332dd5",

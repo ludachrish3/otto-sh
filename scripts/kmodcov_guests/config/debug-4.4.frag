@@ -8,7 +8,7 @@
 # SPARSEMEM_VMEMMAP, a prompt allnoconfig leaves off, so sparse memory with a
 # virtual memmap is chosen here (the last two lines).
 # Off on purpose (see recipe.json check_notes): DEBUG_KOBJECT, self-tests and
-# fault injectors, and statistics. HARDLOCKUP_DETECTOR has no prompt here: it
+# statistics. HARDLOCKUP_DETECTOR has no prompt here: it
 # is built in with LOCKUP_DETECTOR on x86, but is not counted as a check, since
 # it needs a perf NMI that QEMU TCG does not provide.
 CONFIG_DEBUG_KERNEL=y

@@ -121,7 +121,15 @@
       "frags": [
         "base.frag",
         "net.frag",
-        "debug-2.6.25.frag"
+        "debug-2.6.25.frag",
+        "fault-injection.frag"
+      ],
+      "required": [
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -176,7 +184,15 @@
         "base.frag",
         "net.frag",
         "debug-2.6.25.frag",
-        "i386.frag"
+        "i386.frag",
+        "fault-injection.frag"
+      ],
+      "required": [
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -236,7 +252,15 @@
         "base.frag",
         "net.frag",
         "debug-2.6.32.frag",
-        "clock-2.6.32.frag"
+        "clock-2.6.32.frag",
+        "fault-injection.frag"
+      ],
+      "required": [
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -307,12 +331,18 @@
       "frags": [
         "base-modern.frag",
         "net-modern.frag",
-        "debug-3.13.frag"
+        "debug-3.13.frag",
+        "fault-injection.frag"
       ],
       "required": [
         "ETHERNET",
         "NET_VENDOR_INTEL",
-        "UNIX98_PTYS"
+        "UNIX98_PTYS",
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -359,7 +389,7 @@
         "DEBUG_WW_MUTEX_SLOWPATH": "a self-test or fault injector, not a check",
         "PROVE_RCU_REPEATEDLY": "a self-test or fault injector, not a check",
         "PROVE_RCU_DELAY": "a self-test or fault injector, not a check",
-        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "on through fault-injection.frag; a fault injector, not a check",
         "SLUB_STATS": "reports or counts, checks nothing",
         "LOCK_STAT": "reports or counts, checks nothing",
         "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
@@ -432,14 +462,20 @@
         "base-modern.frag",
         "net-modern.frag",
         "debug-4.4.frag",
-        "kasan.frag"
+        "kasan.frag",
+        "fault-injection.frag"
       ],
       "required": [
         "ETHERNET",
         "NET_VENDOR_INTEL",
         "UNIX98_PTYS",
         "MULTIUSER",
-        "X86_MPPARSE"
+        "X86_MPPARSE",
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -488,7 +524,7 @@
         "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
         "DEBUG_WW_MUTEX_SLOWPATH": "a self-test or fault injector, not a check",
         "PROVE_RCU_REPEATEDLY": "a self-test or fault injector, not a check",
-        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "on through fault-injection.frag; a fault injector, not a check",
         "SLUB_STATS": "reports or counts, checks nothing",
         "LOCK_STAT": "reports or counts, checks nothing",
         "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
@@ -567,7 +603,8 @@
         "base-modern.frag",
         "net-modern.frag",
         "debug-5.4.frag",
-        "kasan.frag"
+        "kasan.frag",
+        "fault-injection.frag"
       ],
       "required": [
         "ETHERNET",
@@ -575,7 +612,12 @@
         "UNIX98_PTYS",
         "MULTIUSER",
         "X86_MPPARSE",
-        "DEBUG_PAGEALLOC_ENABLE_DEFAULT"
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -630,7 +672,7 @@
         "DEBUG_LOCKING_API_SELFTESTS": "a self-test or fault injector, not a check",
         "DEBUG_RODATA_TEST": "a self-test or fault injector, not a check",
         "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
-        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "on through fault-injection.frag; a fault injector, not a check",
         "SLUB_STATS": "reports or counts, checks nothing",
         "LOCK_STAT": "reports or counts, checks nothing",
         "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
@@ -710,7 +752,8 @@
         "base-modern.frag",
         "net-modern.frag",
         "debug-5.15.frag",
-        "kasan.frag"
+        "kasan.frag",
+        "fault-injection.frag"
       ],
       "required": [
         "ETHERNET",
@@ -718,7 +761,12 @@
         "UNIX98_PTYS",
         "MULTIUSER",
         "X86_MPPARSE",
-        "DEBUG_PAGEALLOC_ENABLE_DEFAULT"
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -779,7 +827,7 @@
         "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
         "TEST_LOCKUP": "a self-test or fault injector, not a check",
         "SLUB_KUNIT_TEST": "a self-test or fault injector, not a check",
-        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "on through fault-injection.frag; a fault injector, not a check",
         "SLUB_STATS": "reports or counts, checks nothing",
         "LOCK_STAT": "reports or counts, checks nothing",
         "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
@@ -860,7 +908,9 @@
         "base-modern.frag",
         "net-modern.frag",
         "debug-5.15.frag",
-        "i386.frag"
+        "i386.frag",
+        "fault-injection.frag",
+        "compat-32bit-time.frag"
       ],
       "required": [
         "ETHERNET",
@@ -868,7 +918,13 @@
         "UNIX98_PTYS",
         "MULTIUSER",
         "X86_MPPARSE",
-        "DEBUG_PAGEALLOC_ENABLE_DEFAULT"
+        "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ",
+        "COMPAT_32BIT_TIME"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -930,7 +986,7 @@
         "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
         "TEST_LOCKUP": "a self-test or fault injector, not a check",
         "SLUB_KUNIT_TEST": "a self-test or fault injector, not a check",
-        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "on through fault-injection.frag; a fault injector, not a check",
         "SLUB_STATS": "reports or counts, checks nothing",
         "LOCK_STAT": "reports or counts, checks nothing",
         "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
@@ -978,6 +1034,7 @@
             "net-modern.frag",
             "plain.frag",
             "i386.frag",
+            "compat-32bit-time.frag",
             "plain-modern.frag"
           ],
           "cmdline": [],
@@ -994,7 +1051,8 @@
             "MULTIUSER",
             "X86_MPPARSE",
             "M686",
-            "HIGHMEM4G"
+            "HIGHMEM4G",
+            "COMPAT_32BIT_TIME"
           ]
         }
       }
@@ -1014,7 +1072,8 @@
         "base-modern.frag",
         "net-modern.frag",
         "debug-6.17.frag",
-        "kasan.frag"
+        "kasan.frag",
+        "fault-injection.frag"
       ],
       "required": [
         "ETHERNET",
@@ -1024,7 +1083,12 @@
         "X86_MPPARSE",
         "DEBUG_PAGEALLOC_ENABLE_DEFAULT",
         "CSD_LOCK_WAIT_DEBUG_DEFAULT",
-        "PAGE_TABLE_CHECK_ENFORCED"
+        "PAGE_TABLE_CHECK_ENFORCED",
+        "FAULT_INJECTION",
+        "FAULT_INJECTION_DEBUG_FS",
+        "FAILSLAB",
+        "FAIL_PAGE_ALLOC",
+        "MAGIC_SYSRQ"
       ],
       "checks": [
         "DEBUG_KERNEL",
@@ -1089,7 +1153,7 @@
         "TEST_DEBUG_VIRTUAL": "a self-test or fault injector, not a check",
         "TEST_LOCKUP": "a self-test or fault injector, not a check",
         "SLUB_KUNIT_TEST": "a self-test or fault injector, not a check",
-        "FAIL_PAGE_ALLOC": "a self-test or fault injector, not a check",
+        "FAIL_PAGE_ALLOC": "on through fault-injection.frag; a fault injector, not a check",
         "LOCK_STAT": "reports or counts, checks nothing",
         "DEBUG_STACK_USAGE": "reports or counts, checks nothing",
         "PAGE_OWNER": "reports or counts, checks nothing",

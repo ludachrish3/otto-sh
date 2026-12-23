@@ -3,7 +3,7 @@
 # DEBUG_PAGEALLOC has no switch in 3.13 and is active whenever built. The leak
 # detector's early log is raised from its default, which overflows during boot
 # and switches the detector off. Off on purpose (see recipe.json check_notes):
-# DEBUG_KOBJECT (log lines), self-tests and fault injectors, and statistics.
+# DEBUG_KOBJECT (log lines), self-tests and statistics.
 # HARDLOCKUP_DETECTOR has no prompt here: it is built in with LOCKUP_DETECTOR
 # on x86, but is not counted as a check, since it needs a perf NMI that QEMU
 # TCG does not provide. No KASAN: x86_64 has it from 4.0.
