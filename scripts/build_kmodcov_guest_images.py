@@ -31,10 +31,11 @@ Usage::
     uv run python -m scripts.build_kmodcov_guest_images assets --with-userland ID...
 
 ``ids`` prints guest ids one per line (the named ones, or every id, or with
-``--unpublished`` those without a pinned kernel) and refuses, printing nothing,
-when any of them cannot be built yet; ``columns`` prints their distinct build
-columns and ``assets`` the release asset names they build. The rebuild workflow
-reads its lists from these, never from a literal list.
+``--unpublished`` what the next release builds: those without a pinned kernel and
+those on the pin file's rebuild list) and refuses, printing no id, when any of
+them cannot be built yet or the rebuild list is not sound; ``columns`` prints
+their distinct build columns and ``assets`` the release asset names they build.
+The rebuild workflow reads its lists from these, never from a literal list.
 
 ``build`` writes per guest ``<id>.bzImage``, ``<id>-buildtree.tar.xz`` (the
 trimmed tree a module build needs), ``<id>-config`` and ``<id>-source.tar.xz``
@@ -108,6 +109,7 @@ from scripts.build_busybox_guest_images import (  # noqa: E402
     CpioEntry,
     cpio_newc,
 )
+from tests._fixtures import kmodcov_guests  # noqa: E402
 from tests._fixtures.busybox import (  # noqa: E402
     BUSYBOX_MATRIX,
     BusyBoxRelease,
@@ -116,6 +118,7 @@ from tests._fixtures.busybox import (  # noqa: E402
     verify_busybox,
 )
 from tests._fixtures.kmodcov_guests import (  # noqa: E402
+    ASSET_SUFFIXES,
     GUEST_NIC,
     MACHINE_OPTIONS,  # noqa: F401 -- the smoke's machine, still read here by its tests
     guest_ids,
@@ -458,8 +461,9 @@ def verify_sha256(path: Path, expected: str) -> None:
 
 MIRROR_BASE_URL: "str | None" = None
 """Where the published mirror of every pinned input lives (a release on the otto
-project). ``None`` until that release exists: inputs then come from their
-upstream URLs. Either way every file is checked against its pin."""
+project). ``None``: the image workflow hands the published files over with
+``--mirror``, and a build without it downloads from the upstream URLs. Either
+way every file is checked against its pin."""
 
 
 NO_PULL_ENV = "OTTO_KMODCOV_NO_PULL"
@@ -2080,11 +2084,7 @@ def sizes(out: Path) -> int:
 
 def guest_assets(gids: "list[str]", recipe: dict, with_userland: bool) -> "list[str]":
     """Return the release asset names *gids* build, userland files after the guests' own."""
-    names = [
-        f"{g}{suffix}"
-        for g in gids
-        for suffix in (".bzImage", "-buildtree.tar.xz", "-config", "-source.tar.xz")
-    ]
+    names = [f"{g}{suffix}" for g in gids for suffix in ASSET_SUFFIXES]
     if with_userland:
         for word in sorted({word_of_entry(kernel_entry(recipe, g)) for g in gids}, key=int):
             names += [f"initramfs-{word}.cpio.gz", f"userland-source-{word}.tar.xz"]
@@ -2106,9 +2106,16 @@ def _list_command(args: argparse.Namespace) -> int:
     else:
         if args.ids:
             gids = list(args.ids)
+        elif args.unpublished:
+            violations = kmodcov_guests.rebuild_violations(kmodcov_guests.load_pins(), recipe)
+            if violations:
+                for violation in violations:
+                    print(f"REFUSED: {violation}", file=sys.stderr)
+                return 1
+            left_out = set(published_guests()) - set(kmodcov_guests.rebuild_list())
+            gids = [g for g in GUEST_IDS if g not in left_out]
         else:
-            published = set(published_guests()) if args.unpublished else set()
-            gids = [g for g in GUEST_IDS if g not in published]
+            gids = GUEST_IDS
         columns = dict.fromkeys(build_column(kernel_entry(recipe, g), recipe) for g in gids)
         refusals = [r for g in gids if (r := entry_unready(g, kernel_entry(recipe, g), recipe))]
         refusals += [r for c in columns if (r := column_unready(c))]
@@ -2131,7 +2138,9 @@ def main(argv: "list[str] | None" = None) -> int:
     ids = sub.add_parser("ids", help="print guest ids that can be built, one per line")
     ids.add_argument("ids", nargs="*", metavar="id", help="these ids (default: every id)")
     ids.add_argument(
-        "--unpublished", action="store_true", help="without ids: only those with no pinned kernel"
+        "--unpublished",
+        action="store_true",
+        help="without ids: only those with no pinned kernel and those on the rebuild list",
     )
     columns = sub.add_parser("columns", help="print the distinct build columns of the ids")
     columns.add_argument("ids", nargs="+", metavar="id")

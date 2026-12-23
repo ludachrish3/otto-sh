@@ -2,32 +2,38 @@
 # hand only, in one of two modes.
 #
 # Release mode (release_number set, only empty) builds every guest the pin file does not pin yet
-# (`ids --unpublished`), smoke-boots each, checks the rebuilt shared userland is byte-identical
-# to its pins, and uploads the new guests as a DRAFT release for the owner to publish. A
-# published guest is never rebuilt. Probe mode (only set, release_number empty) builds and
-# smokes the named guests (all of them, after a successful build), keeps their logs as a workflow
-# artifact and the built guests' images for three days as a second one; it never creates, edits
-# or uploads a release.
+# and every published guest on its rebuild list (`ids --unpublished`), smoke-boots each, checks
+# the rebuilt shared userland is byte-identical to its pins, and uploads the built guests as a
+# DRAFT release for the owner to publish. It is refused on any ref but main. Probe mode (only
+# set, release_number empty) builds and smokes the named guests (all of them, after a successful
+# build), keeps their logs as a workflow artifact and the built guests' images for three days as
+# a second one; it never creates, edits or uploads a release.
+#
+# A published guest is rebuilt only when a reviewed commit lists it under "rebuild" in the pin
+# file, with the release it is pinned to. scripts/check_kmodcov_guests_unpublished.sh, run
+# before the build and again before the upload, lets a listed guest's asset through only when
+# that release holds it and no later guests release does, drafts included; any other asset a
+# guests release already holds stops the run.
 #
 # Every input comes from the inputs release ci-assets-kmodcov-inputs-<n> and is checked against
 # the per-file sha256 committed in tests/_fixtures/kmodcov_guest_pins.json ("inputs"), never
 # against anything the release itself serves. OTTO_KMODCOV_NO_PULL=1 is set for the whole job,
 # so provisioning, the fetch helper and the builder take files and images only from that
 # mirror and never download or pull. The one exception: a guest that builds in the 2.6.32
-# column (a probe of a 2.6 guest) makes provisioning docker build that column's image, which
+# column (any 2.6 guest, in either mode) makes provisioning docker build that column's image, which
 # pulls its base and apt packages. The build is scripts/build_kmodcov_guest_images.py
 # (the same script the dev VM runs), and the guest ids, build columns and asset names come from
 # its ids, columns and assets subcommands, never from a list written here. A published guests
-# release is never edited or deleted: this workflow refuses a release number that already exists
-# (draft or published), and a rebuild always takes the next number, after which the pin file is
-# re-pinned in a reviewed commit. See docs/developing/kmodcov-provisioning.md.
+# release is never edited or deleted: this workflow refuses a release number that is not higher
+# than every guests release, drafts included. After the release, a reviewed commit pins the new
+# assets and empties the rebuild list. See docs/developing/kmodcov-provisioning.md.
 name: kmodcov guest images
 
 on:
   workflow_dispatch:
     inputs:
       release_number:
-        description: "n in ci-assets-kmodcov-guests-<n>: a number no release has used yet (empty for a probe)"
+        description: "n in ci-assets-kmodcov-guests-<n>: a number higher than every guests release, drafts included (empty for a probe)"
         required: false
       inputs_release_number:
         description: "n in ci-assets-kmodcov-inputs-<n>: must be the inputs release the pin file names"
@@ -80,8 +86,12 @@ jobs:
             [ -z "$RELEASE_NUMBER" ] \
               || { echo "a probe (only) never makes a release: leave release_number empty" >&2; exit 1; }
           else
-            [[ "$RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]] \
-              || { echo "release_number must be a positive integer" >&2; exit 1; }
+            # At most six digits, as the number guard compares them.
+            [[ "$RELEASE_NUMBER" =~ ^[1-9][0-9]{0,5}$ ]] \
+              || { echo "release_number must be an integer from 1 to 999999" >&2; exit 1; }
+            # A release holds only what was reviewed and landed; a probe may run on any ref.
+            [ "$GITHUB_REF" = refs/heads/main ] \
+              || { echo "release mode runs on main only, not on $GITHUB_REF: to probe a branch, set only and leave release_number empty" >&2; exit 1; }
             echo "RELEASE=ci-assets-kmodcov-guests-$RELEASE_NUMBER" >> "$GITHUB_ENV"
           fi
           [[ "$INPUTS_RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]] \
@@ -95,12 +105,8 @@ jobs:
         if: env.ONLY == ''
         run: |
           set -euo pipefail
-          # Every release, drafts included; an API failure fails the step, never reads as "absent".
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases.txt"
-          if grep -qxF "$RELEASE" "$RUNNER_TEMP/releases.txt"; then
-            echo "$RELEASE already exists; a release is never replaced: use the next number" >&2
-            exit 1
-          fi
+          # The number must be higher than every guests release, drafts included.
+          scripts/check_kmodcov_guests_release_number.sh "$RELEASE"
 
       - name: Fetch and verify the inputs against the committed pins
         run: |
@@ -125,9 +131,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/plan"
-          # A refusal (an unknown id, or a column whose toolchain is not mirrored) fails here,
-          # before anything is loaded or built. One line per uv call: the workflow guards read
-          # each `uv run` line on its own.
+          # A release run's plan is the unpinned guests and the pin file's rebuild list. A refusal
+          # (an unknown id, a column whose toolchain is not mirrored, or a rebuild list that is
+          # not sound) fails here, before anything is loaded or built. One line per uv call: the
+          # workflow guards read each `uv run` line on its own.
           if [ -z "$ONLY" ]; then
             uv run python -m scripts.build_kmodcov_guest_images ids --unpublished > "$RUNNER_TEMP/plan/ids"
           else
@@ -135,7 +142,7 @@ jobs:
             uv run python -m scripts.build_kmodcov_guest_images ids $ONLY > "$RUNNER_TEMP/plan/ids"
           fi
           mapfile -t ids < "$RUNNER_TEMP/plan/ids"
-          [ "${#ids[@]}" -gt 0 ] || { echo "every guest is published already: nothing to build" >&2; exit 1; }
+          [ "${#ids[@]}" -gt 0 ] || { echo "every guest is pinned and none is on the rebuild list: nothing to build" >&2; exit 1; }
           uv run python -m scripts.build_kmodcov_guest_images columns "${ids[@]}" > "$RUNNER_TEMP/plan/columns"
           uv run python -m scripts.build_kmodcov_guest_images assets "${ids[@]}" > "$RUNNER_TEMP/plan/assets"
           uv run python -m scripts.build_kmodcov_guest_images assets --with-userland "${ids[@]}" > "$RUNNER_TEMP/plan/all-assets"
@@ -147,8 +154,8 @@ jobs:
         if: env.ONLY == ''
         run: |
           set -euo pipefail
-          # A guest already in any guests release (drafts included) is never uploaded again,
-          # whatever number this run was given.
+          # An asset a guests release already holds (drafts included) stops the run, whatever
+          # number it was given, unless it is a rebuild the pin file lists.
           scripts/check_kmodcov_guests_unpublished.sh "$PINS" "$RUNNER_TEMP/plan/assets"
 
       - name: Load the pinned build images and the compiler debs
@@ -247,14 +254,11 @@ jobs:
           mapfile -t names < "$RUNNER_TEMP/plan/assets"
           files=("${names[@]/#/$out/}")
           (cd "$out" && sha256sum "${names[@]}") | tee "$RUNNER_TEMP/SHA256SUMS"
-          # A guest already in any guests release (drafts included) is never uploaded again,
-          # whatever number this run was given.
+          # An asset a guests release already holds (drafts included) stops the run, whatever
+          # number it was given, unless it is a rebuild the pin file lists.
           scripts/check_kmodcov_guests_unpublished.sh "$PINS" "$RUNNER_TEMP/plan/assets"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases.txt"
-          if grep -qxF "$RELEASE" "$RUNNER_TEMP/releases.txt"; then
-            echo "$RELEASE appeared during the build" >&2
-            exit 1
-          fi
+          # Checked again: a release may have appeared during the build.
+          scripts/check_kmodcov_guests_release_number.sh "$RELEASE"
           gh release create "$RELEASE" --draft --target "$GITHUB_SHA" --title "$RELEASE" \
             --notes "kmodcov guest images built from $INPUTS_RELEASE at $GITHUB_SHA by scripts/build_kmodcov_guest_images.py. Never edited: a rebuild takes the next number." \
             "${files[@]}" "$RUNNER_TEMP/SHA256SUMS"

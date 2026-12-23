@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.build_kmodcov_guest_images import GUEST_IDS, load_recipe
-from tests._fixtures import kmodcov_guests
+from scripts.build_kmodcov_guest_images import GUEST_IDS, guest_assets, load_recipe
+from tests._fixtures import kmodcov_guests, kmodcov_published_all
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 ROOT = CHECKOUT_ROOT
@@ -26,8 +26,37 @@ WORKFLOW = ROOT / ".github" / "workflows" / "kmodcov-guest-images.yml"
 _FIVE_IDS = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
 _RELEASES = "https://github.com/ludachrish3/otto-sh/releases/download/"
 RELEASE_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-1/"
-RELEASE_2_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-2/"
-RELEASE_3_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-3/"
+# The release each guest is pinned to now. A commit that pins a new release moves its guests here.
+_PINNED_TO = {
+    "ci-assets-kmodcov-guests-1": _FIVE_IDS,
+    "ci-assets-kmodcov-guests-2": (
+        "kg313-64",
+        "kg313-64-gcov",
+        "kg44-64",
+        "kg44-64-gcov",
+        "kg54-64",
+        "kg54-64-gcov",
+        "kg515-64",
+        "kg515-64-gcov",
+        "kg515-32",
+        "kg515-32-gcov",
+        "kg617-64",
+        "kg617-64-gcov",
+    ),
+    "ci-assets-kmodcov-guests-3": (
+        "kg2616-64-plain",
+        "kg2616-32-plain",
+        "kg2625-64-plain",
+        "kg2625-32-plain",
+        "kg2632-64-plain",
+        "kg313-64-plain",
+        "kg44-64-plain",
+        "kg54-64-plain",
+        "kg515-64-plain",
+        "kg515-32-plain",
+        "kg617-64-plain",
+    ),
+}
 
 
 def _pins() -> dict:
@@ -268,24 +297,155 @@ def test_fetch_url_is_the_release_only():
     pins = _pins()
     assert pins["release"] == "ci-assets-kmodcov-guests-1"
     assert pins["inputs_release"] == "ci-assets-kmodcov-inputs-2"
-    later = pins["asset_release"]
-    assert set(later.values()) == {"ci-assets-kmodcov-guests-2", "ci-assets-kmodcov-guests-3"}
-    # Release 2 holds the 3.13 to 6.17 guests and their kernel-gcov twins (48 files),
-    # release 3 the eleven plain guests (44 files); the five 2.6 guests and the
-    # shared userland (24 files) stay in release 1.
-    assert len(later) == 48 + 44
-    assert len(pins["assets"]) - len(later) == 24
+    release_of = {
+        name: release
+        for release, gids in _PINNED_TO.items()
+        for name in guest_assets(list(gids), load_recipe(), with_userland=False)
+    }
+    # The shared userland is never rebuilt: it stays in release 1.
+    shared = {n for n in pins["assets"] if n.startswith(("initramfs-", "userland-source-"))}
+    assert set(pins["assets"]) == {*release_of, *shared}
     for name in pins["assets"]:
-        owners = [g for g in GUEST_IDS if name.startswith((f"{g}.", f"{g}-"))]
-        gid = max(owners, key=len, default=None)
-        if gid is None or gid in _FIVE_IDS:
-            base = RELEASE_BASE
-        elif gid.endswith("-plain"):
-            base = RELEASE_3_BASE
-        else:
-            base = RELEASE_2_BASE
-        assert (name in later) == (base != RELEASE_BASE), name
-        assert kmodcov_guests.url_for(name) == base + name
+        release = release_of.get(name, "ci-assets-kmodcov-guests-1")
+        assert kmodcov_guests.url_for(name) == f"{_RELEASES}{release}/{name}"
+    assert pins["asset_release"] == {n: r for n, r in release_of.items() if r != pins["release"]}
+
+
+def test_the_state_before_the_later_releases_does_not_follow_the_live_pins(monkeypatch):
+    moved = _pins()
+    moved["asset_release"]["kg2625-64.bzImage"] = "ci-assets-kmodcov-guests-4"
+    moved["assets"]["kg2625-64.bzImage"] = "f" * 64
+    monkeypatch.setattr(kmodcov_guests, "_load_pins", lambda: moved)
+    past = kmodcov_published_all.five_published_pins()
+    assert past["assets"] == kmodcov_published_all.RELEASE_1_ASSETS
+    assert past["assets"]["kg2625-64.bzImage"] != "f" * 64
+    assert past["release"] == "ci-assets-kmodcov-guests-1"
+    assert "asset_release" not in past
+    assert "rebuild" not in past
+    recipe = load_recipe()
+    assert set(past["assets"]) == set(guest_assets(list(_FIVE_IDS), recipe, with_userland=True))
+
+
+# The rebuild list: the published guests the next release builds again.
+
+_R1, _R2, _R3 = (f"ci-assets-kmodcov-guests-{n}" for n in (1, 2, 3))
+_LIST_RECIPE = {
+    "kernels": {
+        "kgA-64": {"variants": {"gcov": {}, "kasan": {}, "plain": {"replace": True}}},
+        "kgB-32": {},
+    }
+}
+_FAMILY = ("kgA-64", "kgA-64-gcov", "kgA-64-kasan")
+
+
+def _list_pins(rebuild: "dict[str, str]", **moved: str) -> dict:
+    """Pins of every guest of ``_LIST_RECIPE``: release 1, or 2 for the kgA-64 family."""
+    names = {
+        f"{gid}{suffix}": _R2 if gid.startswith("kgA") else _R1
+        for gid in kmodcov_guests.guest_ids(_LIST_RECIPE)
+        for suffix in kmodcov_guests.ASSET_SUFFIXES
+    }
+    names.update(moved)
+    return {
+        "release": _R1,
+        "assets": dict.fromkeys(names, "0" * 64),
+        "asset_release": {n: r for n, r in names.items() if r != _R1},
+        "rebuild": rebuild,
+    }
+
+
+def test_the_committed_rebuild_list_and_pins_are_sound():
+    pins = _pins()
+    assert kmodcov_guests.rebuild_list() == pins["rebuild"]
+    assert kmodcov_guests.rebuild_violations(pins, load_recipe()) == []
+
+
+def test_pins_without_a_rebuild_list_ask_for_no_rebuild(monkeypatch):
+    pins = _list_pins({})
+    del pins["rebuild"]
+    monkeypatch.setattr(kmodcov_guests, "_load_pins", lambda: pins)
+    assert kmodcov_guests.rebuild_list() == {}
+    assert kmodcov_guests.rebuild_violations(pins, _LIST_RECIPE) == []
+
+
+@pytest.mark.parametrize(
+    "rebuild",
+    [
+        {},
+        dict.fromkeys(_FAMILY, _R2),
+        # A plain build replaces its base's fragments: neither needs the other.
+        dict.fromkeys([*_FAMILY, "kgA-64-plain"], _R2),
+        {"kgA-64-plain": _R2},
+        {"kgB-32": _R1},
+    ],
+    ids=["empty", "base-and-twins", "with-plain", "plain-alone", "in-the-default-release"],
+)
+def test_a_sound_rebuild_list_has_no_violation(rebuild):
+    assert kmodcov_guests.rebuild_violations(_list_pins(rebuild), _LIST_RECIPE) == []
+
+
+def test_a_listed_id_that_is_not_in_the_recipe_is_refused():
+    assert kmodcov_guests.rebuild_violations(_list_pins({"kgZ-64": _R1}), _LIST_RECIPE) == [
+        "kgZ-64 is on the rebuild list but is not a guest of the build recipe"
+    ]
+
+
+def test_a_listed_guest_with_no_pins_is_refused():
+    pins = _list_pins({"kgB-32": _R1})
+    for name in guest_assets(["kgB-32"], _LIST_RECIPE, with_userland=False):
+        del pins["assets"][name]
+    assert kmodcov_guests.rebuild_violations(pins, _LIST_RECIPE) == [
+        "kgB-32 is on the rebuild list but has no pins: a guest never published is built unlisted"
+    ]
+
+
+def test_a_listed_base_without_a_twin_is_refused_naming_each():
+    assert kmodcov_guests.rebuild_violations(_list_pins({"kgA-64": _R2}), _LIST_RECIPE) == [
+        "kgA-64 is on the rebuild list without its twin kgA-64-gcov: they are rebuilt together",
+        "kgA-64 is on the rebuild list without its twin kgA-64-kasan: they are rebuilt together",
+    ]
+
+
+def test_a_listed_twin_without_its_base_is_refused():
+    assert kmodcov_guests.rebuild_violations(_list_pins({"kgA-64-gcov": _R2}), _LIST_RECIPE) == [
+        "kgA-64-gcov is on the rebuild list without its base kgA-64: they are rebuilt together"
+    ]
+
+
+def test_a_listed_guest_pinned_to_another_release_than_recorded_is_refused():
+    assert kmodcov_guests.rebuild_violations(_list_pins({"kgA-64-plain": _R1}), _LIST_RECIPE) == [
+        (
+            f"kgA-64-plain is on the rebuild list as pinned to {_R1} but is pinned to {_R2}: "
+            "the commit that pinned its result did not empty the list, "
+            "or the recorded release is wrong"
+        )
+    ]
+
+
+@pytest.mark.parametrize("suffix", kmodcov_guests.ASSET_SUFFIXES)
+def test_a_guest_whose_assets_name_two_releases_is_refused_listed_or_not(suffix):
+    moved = {f"kgB-32{suffix}": _R3}
+    mixed = f"the four assets of kgB-32 do not name one release: they name {_R1} and {_R3}"
+    assert kmodcov_guests.rebuild_violations(_list_pins({}, **moved), _LIST_RECIPE) == [mixed]
+    assert kmodcov_guests.rebuild_violations(
+        _list_pins({"kgB-32": _R1}, **moved), _LIST_RECIPE
+    ) == [
+        mixed,
+        (
+            f"kgB-32 is on the rebuild list as pinned to {_R1} but is pinned to {_R1} and {_R3}: "
+            "the commit that pinned its result did not empty the list, "
+            "or the recorded release is wrong"
+        ),
+    ]
+
+
+@pytest.mark.parametrize("suffix", kmodcov_guests.ASSET_SUFFIXES)
+def test_a_guest_with_only_some_of_its_assets_pinned_is_refused(suffix):
+    pins = _list_pins({})
+    del pins["assets"][f"kgB-32{suffix}"]
+    assert kmodcov_guests.rebuild_violations(pins, _LIST_RECIPE) == [
+        f"the four assets of kgB-32 do not name one release: kgB-32{suffix} has no pin"
+    ]
 
 
 def _steps() -> "list[dict]":
@@ -310,19 +470,13 @@ def test_assets_are_never_replaced_in_place():
     assert re.fullmatch(r"ci-assets-kmodcov-inputs-[1-9][0-9]*", pins["inputs_release"])
     steps = _steps()
     names = [s.get("name") for s in steps]
-    guard = _step("Refuse a release number already used")["run"]
-    # The guard lists every release (drafts too), and a match exits non-zero in the same step.
-    assert 'gh api --paginate "repos/$GITHUB_REPOSITORY/releases"' in guard
-    assert re.search(r'if grep -qxF "\$RELEASE" [^\n]+; then\n[^\n]*\n\s*exit 1\n\s*fi', guard), (
-        guard
-    )
-    assert "|| true" not in guard
+    call = 'scripts/check_kmodcov_guests_release_number.sh "$RELEASE"'
+    assert call in _step("Refuse a release number already used")["run"]
     upload = _step("Upload as a draft release (the owner publishes it)")["run"]
     assert names.index("Refuse a release number already used") < names.index(
         "Upload as a draft release (the owner publishes it)"
     )
-    assert re.search(r"if grep -qxF \"\$RELEASE\" [^\n]+; then\n[^\n]*\n\s*exit 1", upload)
-    assert upload.index("grep -qxF") < upload.index("gh release create")
+    assert upload.index(call) < upload.index("gh release create")
     create = upload[upload.index("gh release create") :]
     assert "--draft" in create.split("\n", 1)[0]
     text = WORKFLOW.read_text()
@@ -338,7 +492,7 @@ def test_dispatch_inputs_never_reach_a_script_unvalidated():
     assert env["INPUTS_RELEASE_NUMBER"] == "${{ inputs.inputs_release_number }}"
     first = next(s for s in _steps() if "run" in s)
     assert first["name"] == "Validate the dispatch inputs"
-    assert '[[ "$RELEASE_NUMBER" =~ ^[1-9][0-9]*$ ]]' in first["run"]
+    assert '[[ "$RELEASE_NUMBER" =~ ^[1-9][0-9]{0,5}$ ]]' in first["run"]
     assert '[ -z "$RELEASE_NUMBER" ]' in first["run"]
     assert env["ONLY"] == "${{ inputs.only }}"
     inputs = yaml.safe_load(WORKFLOW.read_text())[True]["workflow_dispatch"]["inputs"]
@@ -502,7 +656,9 @@ def test_no_guest_id_is_written_into_the_workflow():
     assert not re.search(r"\bkg\d{2,4}-(32|64)\b", WORKFLOW.read_text())
 
 
-def _validate(tmp_path: Path, only: str, release: str) -> subprocess.CompletedProcess:
+def _validate(
+    tmp_path: Path, only: str, release: str, ref: str = "refs/heads/main"
+) -> subprocess.CompletedProcess:
     run = _step("Validate the dispatch inputs")["run"]
     env = {
         "PATH": os.environ["PATH"],
@@ -511,6 +667,7 @@ def _validate(tmp_path: Path, only: str, release: str) -> subprocess.CompletedPr
         "INPUTS_RELEASE_NUMBER": _pins()["inputs_release"].rsplit("-", 1)[1],
         "PINS": str(PINS.relative_to(ROOT)),
         "GITHUB_ENV": str(tmp_path / "env"),
+        "GITHUB_REF": ref,
     }
     return subprocess.run(
         ["bash", "-c", run], cwd=ROOT, env=env, capture_output=True, text=True, check=False
@@ -544,7 +701,40 @@ def test_a_good_probe_and_a_release_pass_and_cannot_mix(tmp_path):
     assert _validate(tmp_path, "", "").returncode != 0
 
 
-def test_the_probe_never_reaches_a_release_and_release_mode_builds_only_unpublished_ids():
+_BRANCHES = ["refs/heads/some-branch", "refs/heads/main-2", "refs/tags/main", "refs/pull/1/merge"]
+
+
+@pytest.mark.parametrize("ref", _BRANCHES)
+def test_release_mode_is_refused_on_any_ref_but_main(tmp_path, ref):
+    done = _validate(tmp_path, "", "4", ref)
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        (
+            f"release mode runs on main only, not on {ref}: to probe a branch, "
+            "set only and leave release_number empty"
+        )
+    ]
+    assert not (tmp_path / "env").exists(), "the refused run named its release"
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/main", *_BRANCHES])
+def test_a_probe_runs_on_any_ref(tmp_path, ref):
+    done = _validate(tmp_path, "kg54-64", "", ref)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("release", "accepted"),
+    [("999999", True), ("1000000", False), ("1" + "0" * 19, False), ("0", False), ("04", False)],
+)
+def test_the_first_step_bounds_the_release_number(tmp_path, release, accepted):
+    done = _validate(tmp_path, "", release)
+    assert (done.returncode == 0) is accepted, done.stderr
+    if not accepted:
+        assert "release_number must be an integer from 1 to 999999" in done.stderr
+
+
+def test_the_probe_never_reaches_a_release_and_release_mode_builds_only_the_plan():
     env = yaml.safe_load(WORKFLOW.read_text())["jobs"]["build"]["env"]
     assert env["ONLY"] == "${{ inputs.only }}"
     assert next(s for s in _steps() if "run" in s)["name"] == "Validate the dispatch inputs"
@@ -732,7 +922,7 @@ def _run_step(name: str, tmp_path: Path, cwd: Path, **env: str) -> subprocess.Co
     ("only", "first_call"),
     [("", "ids --unpublished"), ("kg54-64 kg44-64", "ids kg54-64 kg44-64")],
 )
-def test_release_mode_resolves_the_unpublished_ids_and_a_probe_its_own(tmp_path, only, first_call):
+def test_release_mode_resolves_the_builders_plan_and_a_probe_its_own(tmp_path, only, first_call):
     calls = tmp_path / "calls"
     # A uv that records each call and answers like the builder would for one 64-bit guest.
     _stub(
@@ -874,6 +1064,8 @@ def _republish_guard(
     planned: "list[str]",
     gh_fails: bool = False,
     releases: "list[dict] | None" = None,
+    pins: "dict | None" = None,
+    target: str = "ci-assets-kmodcov-guests-3",
 ):
     (tmp_path / "plan").mkdir()
     (tmp_path / "plan" / "assets").write_text("".join(n + "\n" for n in planned))
@@ -882,8 +1074,8 @@ def _republish_guard(
         (tmp_path / "out" / name).write_bytes(b"built")
     listing = tmp_path / "releases.json"
     listing.write_text(json.dumps(_RELEASES_JSON if releases is None else releases))
-    pins = tmp_path / "pins.json"
-    pins.write_text(json.dumps({"release": "ci-assets-kmodcov-guests-1"}))
+    pin_file = tmp_path / "pins.json"
+    pin_file.write_text(json.dumps(pins or {"release": "ci-assets-kmodcov-guests-1"}))
     calls = tmp_path / "gh-calls"
     # A gh that answers `api --paginate ... --jq F` with jq over the fixture, and records
     # every call; `release create` is recorded and succeeds.
@@ -902,8 +1094,8 @@ def _republish_guard(
         tmp_path,
         ROOT,
         GITHUB_REPOSITORY="owner/project",
-        PINS=str(pins),
-        RELEASE="ci-assets-kmodcov-guests-3",
+        PINS=str(pin_file),
+        RELEASE=target,
         INPUTS_RELEASE="ci-assets-kmodcov-inputs-1",
         GITHUB_SHA="0" * 40,
     )
@@ -954,6 +1146,269 @@ def test_a_listing_without_the_pinned_release_fails(tmp_path, step, releases):
     assert done.returncode != 0
     assert "does not show ci-assets-kmodcov-guests-1" in done.stderr
     assert "release create" not in calls
+
+
+def _guard_a_rebuild(
+    tmp_path: Path,
+    step: str,
+    planned: "list[str]",
+    listed: "dict[str, str]",
+    held: "dict[str, list[str]]",
+) -> tuple:
+    """Run *step* for *planned* with *listed* on the rebuild list, each guest pinned as listed.
+
+    *held* names the guests each release's assets are from, by release number; a release
+    ``guests-1`` with the shared userland is always there. The run is for ``guests-20``.
+    """
+    recipe = load_recipe()
+    prefix = "ci-assets-kmodcov-guests-"
+    held = {"1": [], **held}
+    releases = [
+        {
+            "tag_name": f"{prefix}{number}",
+            "draft": number == list(held)[-1],
+            "assets": [
+                {"name": n}
+                for n in ["initramfs-64.cpio.gz", *guest_assets(gids, recipe, with_userland=False)]
+            ],
+        }
+        for number, gids in held.items()
+    ]
+    pins = {
+        "release": f"{prefix}1",
+        "asset_release": {
+            name: f"{prefix}{number}"
+            for gid, number in listed.items()
+            if number != "1"
+            for name in guest_assets([gid], recipe, with_userland=False)
+        },
+        "rebuild": {gid: f"{prefix}{number}" for gid, number in listed.items()},
+    }
+    names = guest_assets(planned, recipe, with_userland=False)
+    return _republish_guard(
+        tmp_path, step, names, releases=releases, pins=pins, target=f"{prefix}20"
+    )
+
+
+_PAIR = ["kg54-64", "kg54-64-gcov"]
+
+
+@pytest.mark.parametrize("step", _GUARDED)
+@pytest.mark.parametrize(
+    ("listed", "held"),
+    [
+        (dict.fromkeys(_PAIR, "2"), {"2": _PAIR}),
+        (dict.fromkeys(_PAIR, "1"), {"1": _PAIR}),
+        (dict.fromkeys(_PAIR, "4"), {"2": _PAIR, "4": _PAIR}),
+        (dict.fromkeys(_PAIR, "10"), {"9": _PAIR, "10": _PAIR}),
+    ],
+    ids=["first", "from-the-default-release", "second", "second-from-ten"],
+)
+def test_a_listed_guests_rebuild_passes_the_guard(tmp_path, step, listed, held):
+    done, calls = _guard_a_rebuild(tmp_path, step, [*_PAIR, "kg617-64"], listed, held)
+    assert done.returncode == 0, done.stderr
+    assert ("release create" in calls) == step.startswith("Upload")
+
+
+@pytest.mark.parametrize("step", _GUARDED)
+@pytest.mark.parametrize(("pinned", "later"), [("2", "4"), ("9", "10")])
+def test_a_rebuild_a_later_draft_already_holds_is_refused(tmp_path, step, pinned, later):
+    done, calls = _guard_a_rebuild(
+        tmp_path, step, ["kg54-64"], {"kg54-64": pinned}, {pinned: ["kg54-64"], later: ["kg54-64"]}
+    )
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        f"{name} is already in ci-assets-kmodcov-guests-{later}, after "
+        f"ci-assets-kmodcov-guests-{pinned}, the release it is pinned to: it is rebuilt already"
+        for name in guest_assets(["kg54-64"], load_recipe(), with_userland=False)
+    ]
+    assert "release create" not in calls
+
+
+@pytest.mark.parametrize("step", _GUARDED)
+def test_an_unlisted_published_guest_is_refused_beside_a_listed_one(tmp_path, step):
+    # kg54-64-gcov's names begin with kg54-64's id: only exact asset names are let through.
+    done, calls = _guard_a_rebuild(tmp_path, step, _PAIR, {"kg54-64": "2"}, {"2": _PAIR})
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        f"{name} is already in ci-assets-kmodcov-guests-2: "
+        "a published guest is uploaded again only from the rebuild list"
+        for name in guest_assets(["kg54-64-gcov"], load_recipe(), with_userland=False)
+    ]
+    assert "release create" not in calls
+
+
+@pytest.mark.parametrize("step", _GUARDED)
+def test_a_listed_guest_its_pinned_release_does_not_hold_is_refused(tmp_path, step):
+    done, calls = _guard_a_rebuild(
+        tmp_path, step, ["kg54-64"], {"kg54-64": "3"}, {"2": ["kg54-64"], "3": ["kg617-64"]}
+    )
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        f"{name} is listed for a rebuild but ci-assets-kmodcov-guests-3, "
+        "the release it is pinned to, does not hold it"
+        for name in guest_assets(["kg54-64"], load_recipe(), with_userland=False)
+    ]
+    assert "release create" not in calls
+
+
+@pytest.mark.parametrize("step", _GUARDED)
+def test_a_rebuild_held_by_a_release_with_no_number_is_refused(tmp_path, step):
+    done, calls = _guard_a_rebuild(
+        tmp_path, step, ["kg54-64"], {"kg54-64": "2"}, {"2": ["kg54-64"], "x": ["kg54-64"]}
+    )
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        f"{name} is already in ci-assets-kmodcov-guests-x, a guests release with no number"
+        for name in guest_assets(["kg54-64"], load_recipe(), with_userland=False)
+    ]
+    assert "release create" not in calls
+
+
+_NUMBERED = [
+    "Refuse a release number already used",
+    "Upload as a draft release (the owner publishes it)",
+]
+
+
+def _number_check(
+    tmp_path: Path, step: str, number: str, existing: "dict[str, bool]", gh_fails: bool = False
+) -> tuple:
+    """Run *step* for guests release *number*; *existing* maps each other one to its draft flag."""
+    prefix = "ci-assets-kmodcov-guests-"
+    releases = [
+        {
+            "tag_name": f"{prefix}{n}",
+            "draft": draft,
+            "assets": [{"name": "initramfs-64.cpio.gz"}],
+        }
+        for n, draft in {"1": False, **existing}.items()
+    ]
+    releases.append({"tag_name": "ci-assets-kmodcov-inputs-30", "draft": False, "assets": []})
+    return _republish_guard(
+        tmp_path,
+        step,
+        ["kg617-64.bzImage"],
+        gh_fails=gh_fails,
+        releases=releases,
+        target=f"{prefix}{number}",
+    )
+
+
+@pytest.mark.parametrize("step", _NUMBERED)
+@pytest.mark.parametrize(
+    ("number", "existing"),
+    [
+        ("6", {"5": False}),
+        ("6", {"5": True}),
+        ("10", {"9": False}),
+        ("6", {"x": False}),
+        ("999999", {"99999": False}),
+    ],
+    ids=["after-published", "after-a-draft", "ten-after-nine", "an-unnumbered-tag", "six-digits"],
+)
+def test_a_number_higher_than_every_guests_release_passes(tmp_path, step, number, existing):
+    done, calls = _number_check(tmp_path, step, number, existing)
+    assert done.returncode == 0, done.stderr
+    assert ("release create" in calls) == step.startswith("Upload")
+
+
+@pytest.mark.parametrize("step", _NUMBERED)
+@pytest.mark.parametrize(
+    ("number", "existing", "highest"),
+    [("4", {"5": False}, "5"), ("4", {"5": True}, "5"), ("9", {"10": False, "2": False}, "10")],
+    ids=["below-published", "below-a-draft", "nine-below-ten"],
+)
+def test_a_number_below_a_guests_release_is_refused(tmp_path, step, number, existing, highest):
+    done, calls = _number_check(tmp_path, step, number, existing)
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        (
+            f"ci-assets-kmodcov-guests-{number} is not after ci-assets-kmodcov-guests-{highest}: "
+            "use a number higher than every guests release, drafts included"
+        )
+    ]
+    assert "release create" not in calls
+
+
+@pytest.mark.parametrize("step", _NUMBERED)
+@pytest.mark.parametrize("draft", [False, True])
+def test_a_number_a_release_already_has_is_refused(tmp_path, step, draft):
+    done, calls = _number_check(tmp_path, step, "5", {"5": draft})
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        (
+            "ci-assets-kmodcov-guests-5 already exists and a release is never replaced: "
+            "use a number higher than every guests release, drafts included"
+        )
+    ]
+    assert "release create" not in calls
+
+
+@pytest.mark.parametrize("step", _NUMBERED)
+def test_a_requested_number_of_more_than_six_digits_is_refused(tmp_path, step):
+    number = "1" + "0" * 19
+    done, calls = _number_check(tmp_path, step, number, {"5": False})
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        (
+            f"ci-assets-kmodcov-guests-{number} is not ci-assets-kmodcov-guests-<n> "
+            "with n from 1 to 999999"
+        )
+    ]
+    assert "release create" not in calls
+
+
+@pytest.mark.parametrize("step", [_NUMBERED[0], *_GUARDED])
+@pytest.mark.parametrize("number", ["1000000", "9007199254740993", "1" + "0" * 19])
+def test_an_existing_number_of_more_than_six_digits_is_refused_not_compared(tmp_path, step, number):
+    done, calls = _number_check(tmp_path, step, "6", {number: False, "5": False})
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        (
+            f"ci-assets-kmodcov-guests-{number} has a number of more than six digits: "
+            "refusing to compare it"
+        )
+    ]
+    assert "release create" not in calls
+
+
+@pytest.mark.parametrize(
+    "releases",
+    [[], [{"tag_name": "ci-assets-kmodcov-inputs-30", "assets": []}]],
+    ids=["empty", "no-guests-release"],
+)
+def test_a_listing_with_no_guests_release_fails_the_number_check(tmp_path, releases):
+    done, _ = _republish_guard(tmp_path, _NUMBERED[0], ["kg617-64.bzImage"], releases=releases)
+    assert done.returncode != 0
+    assert done.stderr.splitlines() == [
+        "the release listing shows no guests release: refusing to read it as complete"
+    ]
+
+
+def test_a_failed_listing_fails_the_number_check(tmp_path):
+    assert _number_check(tmp_path, _NUMBERED[0], "6", {}, gh_fails=True)[0].returncode != 0
+
+
+@pytest.mark.parametrize(
+    "guard", ["check_kmodcov_guests_unpublished.sh", "check_kmodcov_guests_release_number.sh"]
+)
+def test_each_guard_lists_every_page_of_the_releases(guard):
+    """One page holds 30 releases: without the flag an older guests release would be missed."""
+    code = [
+        line
+        for line in (ROOT / "scripts" / guard).read_text().splitlines()
+        if not line.startswith("#")
+    ]
+    calls = [line for line in code if "gh " in line]
+    assert len(calls) == 1, calls
+    assert 'gh api --paginate "repos/$GITHUB_REPOSITORY/releases"' in calls[0]
+
+
+def test_the_guard_names_the_four_assets_a_guest_publishes():
+    text = (ROOT / "scripts" / "check_kmodcov_guests_unpublished.sh").read_text()
+    (suffixes,) = re.findall(r"\(\$id \+ \(([^()]*)\)\) as \$name", text)
+    assert tuple(json.loads(f"[{suffixes}]")) == kmodcov_guests.ASSET_SUFFIXES
 
 
 def test_an_empty_plan_fails_the_guard(tmp_path):
