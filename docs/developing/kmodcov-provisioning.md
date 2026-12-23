@@ -226,7 +226,8 @@ one staging; a coverage-method pair holds its base guest's tree and its
 twin's for its whole run, and a kernel-build column named after a guest
 tree stages that tree the same way. At most one cell's or pair's trees are unpacked
 at a time. A tree already prepared when its cells begin, provisioned by
-hand, is used as found and never cleared; a tree directory that is there but
+hand, is used as found and never cleared, or refused by name when its stamp is
+not the pinned archive's; a tree directory that is there but
 not prepared (no stamp, release file or `modpost`) is refused by name and
 left alone. Not staging, a missing tree fails its cell. `OTTO_KMODCOV_NO_PULL=1` reaches the
 staged provisioning too.
@@ -234,8 +235,11 @@ staged provisioning too.
 One staging lane runs per kernels directory: a staging lane holds
 `.kmodcov-stage.lock` there for its whole run, and a second one is refused
 at once. Do not provision or clear trees there by hand while one runs; it
-would read your tree as found, or clear it under you. Two hand runs of the
-script take no lock, so never point two of them at the same tree at once. If a staged
+would read your tree as found, or clear it under you. The script itself
+takes a lock per tree, `.tree-<id>.lock` in the kernels directory, while it
+checks, clears, unpacks and stamps that tree. A second run on the same tree
+waits for it, and after 600 seconds (`PROVISION_LOCK_SECONDS`) fails, naming
+the lock file; the lane then leaves that tree to the other run. If a staged
 provisioning is stopped by its bound or an interrupt, its script gets
 SIGTERM, then SIGKILL, and the container preparing the tree
 (`otto-kmodcov-prep-<digest>-<id>`, the digest naming the kernels

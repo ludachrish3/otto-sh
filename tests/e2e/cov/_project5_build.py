@@ -50,8 +50,14 @@ from pathlib import Path
 import pytest
 
 from otto.coverage.store.model import CoverageStore, FileRecord
+from tests._ambient_env import ambient
 from tests._fixtures.gitrepo import git_env
-from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe
+from tests._fixtures.kmodcov_guests import (
+    guest_ids,
+    load_guest_recipe,
+    pinned_sha256,
+    release_of,
+)
 from tests._fixtures.kmodcov_toolchain import (
     GuestToolchain,
     guest_toolchain,
@@ -870,14 +876,58 @@ def tree_prepared(column: KernelColumn) -> bool:
     provisioning script writes last; every column also needs the two files a
     module build reads first, ``include/config/kernel.release`` and
     ``scripts/mod/modpost``.
+
+    A guest's tree that has all of that but is not the one this checkout pins is an
+    AssertionError, not a False: a module built against it could load into the
+    guest without complaint, since the debug kernels have no symbol versions.
     """
     if column.stamp is not None and not (
         column.stamp.is_file() and column.stamp.stat().st_size > 0
     ):
         return False
-    return (
-        _release_file(column.tree) is not None
-        and (column.tree / "scripts" / "mod" / "modpost").is_file()
+    if (
+        _release_file(column.tree) is None
+        or not (column.tree / "scripts" / "mod" / "modpost").is_file()
+    ):
+        return False
+    if column.id in GUEST_TREES:
+        _refuse_an_unpinned_guest_tree(column)
+    return True
+
+
+def staging_on() -> bool:
+    """Whether this run stages guest trees (``OTTO_KMODCOV_STAGE_TREES=1``)."""
+    return ambient("OTTO_KMODCOV_STAGE_TREES", "") == "1"
+
+
+def _refuse_an_unpinned_guest_tree(column: KernelColumn) -> None:
+    """Refuse a guest *column*'s tree unless its stamp is its guest's release and pinned archive.
+
+    Its release file must name that release too, and a guest with no pin yet has no tree
+    that could be checked.
+    """
+    assert column.stamp is not None
+    guest = GUEST_TREES[column.id][0]
+    try:
+        pin = pinned_sha256(f"{guest}-buildtree.tar.xz")
+    except KeyError as exc:
+        raise AssertionError(
+            f"{column.id}: no pin yet for {guest}: its tree cannot be checked ({exc.args[0]})"
+        ) from exc
+    release = release_of(guest)
+    pinned = f"{release} guest {pin}"
+    found = column.stamp.read_text().strip()
+    clear = f"{column.provision.removesuffix(column.id)}--clear-trees {column.id}"
+    or_clear = f", or `{clear}` for the lane to stage it" if staging_on() else ""
+    assert found == pinned, (
+        f"{column.id}: {column.tree} is not the build tree this checkout pins for {guest}: "
+        f"its stamp is {found!r}, the pin is {pinned!r}; run `{column.provision}`{or_clear}"
+    )
+    built = kernel_release(column.tree)
+    assert built == release, (
+        f"{column.id}: {column.tree} is not the build tree this checkout pins for {guest}: "
+        f"its release file names {built!r}, the guest is {release!r}; "
+        f"run `{column.provision}`{or_clear}"
     )
 
 

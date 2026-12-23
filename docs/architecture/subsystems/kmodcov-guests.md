@@ -322,7 +322,16 @@ sha256 from `tests/_fixtures/kmodcov_guest_pins.json` and refuses any other byte
 re-run downloads only a file whose hash is not the pin, replaces a copy only when it
 differs (written beside it under a temporary name, then renamed), adds only missing
 TAPs (and refuses a device of a TAP's name that is not a tap owned by `vagrant`), writes
-the unit and reloads systemd. It enables and starts nothing.
+the unit and reloads systemd. It enables and starts nothing. The suite refuses to start a
+guest whose installed kernel image is not the one its own checkout pins.
+
+These checks have three limits. The suite hashes the image before the start and again after
+the login, so it cannot see an image that was replaced and put back between the two. A module
+build tree is checked before a build uses it, so one that a provisioning run by hand replaces
+after that is not detected. A lane that stages its build trees clears the trees it asked the
+script for, so a tree that a run by hand prepared in that moment is cleared with them.
+Procedure excludes all three cases, the code does not: provision `test1` and the build trees
+by hand only as an announced change of the bed, with no suite running.
 
 The guest table lives twice, in the provisioner and in
 `tests/_fixtures/lab_data/tech1/lab.jsonnet`;

@@ -248,6 +248,8 @@ UNIT_TREES = {
         "tests/unit/host/test_kmod_tool_kind.py",
         # the guests' lab entries and Vagrant provisioner, under the host tree
         "tests/unit/host/test_kmodcov_guest_lab_entries.py",
+        # the bed's check of the installed guest image, against a fake test1
+        "tests/unit/host/test_kmodcov_guest_session.py",
     ],
     "vendoring": [
         "tests/unit/test_vendoring.py",

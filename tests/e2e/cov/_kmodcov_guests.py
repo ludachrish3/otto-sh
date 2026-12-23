@@ -2,11 +2,13 @@
 
 The guests (docs/architecture/subsystems/kmodcov-guests.md) are on demand: each is
 the instance ``kmodcov-guest@<id>`` of a template nothing enables. :func:`guest_session`
+checks that the kernel image installed on test1 is the one this checkout pins,
 starts that instance through otto on test1, waits for the guest's telnet ``login:``
 and, where the lab entry lists ssh, for the ssh port to accept a connection,
-and on exit stops the unit and copies the guest's console log next to the run's
-other results. A guest that does not answer raises :class:`GuestStopped`; there is
-no restart path, so a crash stays visible as a stopped unit and its console log.
+checks that the image was not replaced meanwhile, and on exit stops the unit and
+copies the guest's console log next to the run's other results. A guest that does
+not answer raises :class:`GuestStopped`; there is no restart path, so a crash stays
+visible as a stopped unit and its console log.
 
 Readiness is judged over telnet, never the serial console: on 2.6.16 a write to an
 idle serial terminal stalls until the kernel next prints.
@@ -26,7 +28,7 @@ from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
 from tests._ambient_env import ambient
-from tests._fixtures.kmodcov_guests import GUESTS, release_of
+from tests._fixtures.kmodcov_guests import GUEST_HOME, GUESTS, pinned_sha256, release_of, tree_id
 from tests._fixtures.labdata import element_for, host_data
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.run_state import preserved_run_state
@@ -124,6 +126,8 @@ class GuestSession:
     host_id: str
     console_log: Path
     boot_to_login_s: float
+    image_sha256: str
+    """The kernel image it booted, compared with the pin before the start and after the login."""
 
 
 def selected_guests() -> "list[str]":
@@ -184,6 +188,10 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
 
     A unit that is already active is refused, never reused: its kernel log and
     boot time would not be this boot's, and it is not this session's to stop.
+    An installed kernel image that is not the pinned one is refused before the start
+    (:class:`GuestImageMismatch`). It is hashed again once the guest has logged in, when
+    QEMU has long read it: a provisioner may have replaced it between the first hash and
+    the start, so an image that is no longer the pin fails the same way, and the unit is stopped.
     """
     if guest_id not in GUESTS:
         raise ValueError(f"{guest_id} is not a kmodcov guest; expected one of {', '.join(GUESTS)}")
@@ -194,6 +202,9 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
     _rc, state = _hop(f"systemctl is-active {shlex.quote(unit)}")
     if state.strip() == "active":
         raise GuestAlreadyRunning(f"{unit} is already active on {HOP}; refusing to reuse it")
+    # Read once: both checks hold the image to one pin, whatever happens to the pin file.
+    pinned = pinned_sha256(f"{guest_id}.bzImage")
+    _verify_image(guest_id, pinned, "not started")
     try:
         rc, out = _hop(f"sudo -n systemctl start {shlex.quote(unit)}")
         if rc != 0:
@@ -218,10 +229,12 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
                 "NOSSH": f"gave a telnet login but refused ssh for {LOGIN_BUDGET_S:.0f} s",
             }.get(verdict[0] if verdict else "", f"could not be probed (rc={rc} {out!r})")
             raise GuestStopped(guest_id, why, console_log)
+        _verify_image(guest_id, pinned, "refused, its image changed while the guest was starting")
         yield GuestSession(
             host_id=f"{guest_id}-qemu",
             console_log=console_log,
             boot_to_login_s=float(verdict[1]),
+            image_sha256=pinned,
         )
     finally:
         _tear_down(guest_id, unit, console_log, in_flight=sys.exc_info()[1])
@@ -229,6 +242,32 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
 
 class GuestAlreadyRunning(AssertionError):  # noqa: N818 -- reads as the state it reports
     """The guest's unit was active before this session started it."""
+
+
+class GuestImageMismatch(AssertionError):  # noqa: N818 -- reads as the state it reports
+    """The kernel image installed on test1 is not the one this checkout pins."""
+
+
+def _verify_image(guest_id: str, pinned: str, refusal: str) -> None:
+    """Refuse *guest_id* unless its kernel image on test1 has the sha256 *pinned*.
+
+    *refusal* says in the error what the guest is refused for.
+
+    test1 holds one image per guest id, installed by whichever checkout provisioned it
+    last, so it may be another release's.
+    """
+    image = f"{GUEST_HOME}/{guest_id}/bzImage"
+    rc, out = _hop(f"sha256sum {shlex.quote(image)}")
+    found = out.split()[0] if rc == 0 and out.strip() else f"unreadable (rc={rc} {out!r})"
+    if found != pinned:
+        raise GuestImageMismatch(
+            f"kmodcov guest {guest_id} {refusal}: the sha256 of {HOP}:{image} is {found}, "
+            f"this checkout pins {pinned}; install the pinned image with `vagrant provision "
+            f"{HOP} --provision-with kmodcov-guests`, run on the Vagrant host from a checkout "
+            f"with these pins ({HOP} reads them from /vagrant); this replaces the image for "
+            "every checkout using the bed. Its build tree comes from "
+            f"`scripts/provision_kmodcov_kernels.sh {tree_id(guest_id)}`"
+        )
 
 
 class GuestTeardownFailed(AssertionError):  # noqa: N818 -- reads as the state it reports

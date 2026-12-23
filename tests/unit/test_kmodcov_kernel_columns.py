@@ -11,7 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe
+from tests._fixtures import kmodcov_guests
+from tests._fixtures.kmodcov_guests import (
+    guest_ids,
+    load_guest_recipe,
+    pinned_sha256,
+    release_of,
+)
 from tests._fixtures.kmodcov_toolchain import guest_toolchain, supported_trees
 from tests.e2e.cov._project5_build import (
     CROSS_KERNEL,
@@ -302,12 +308,22 @@ def test_compiler_version_from_banner_refuses_a_banner_with_no_parenthesis():
         compiler_version_from_banner("gcc version 9.4.0")
 
 
-def _make_tree(tmp_path: Path, name: str, *, release: bool = True, modpost: bool = True) -> Path:
-    """A fake kernel tree under *tmp_path* with the two files a module build reads first."""
+def _make_tree(
+    tmp_path: Path,
+    name: str,
+    *,
+    release: bool = True,
+    modpost: bool = True,
+    names: str = "5.4.0-218-generic",
+) -> Path:
+    """A fake kernel tree under *tmp_path* with the two files a module build reads first.
+
+    *names* is the release its release file names.
+    """
     tree = tmp_path / name
     if release:
         (tree / "include" / "config").mkdir(parents=True)
-        (tree / "include" / "config" / "kernel.release").write_text("5.4.0-218-generic\n")
+        (tree / "include" / "config" / "kernel.release").write_text(f"{names}\n")
     if modpost:
         (tree / "scripts" / "mod").mkdir(parents=True, exist_ok=True)
         (tree / "scripts" / "mod" / "modpost").write_text("")
@@ -373,6 +389,74 @@ def test_tree_prepared_the_cross_column_needs_no_stamp(tmp_path: Path):
 def test_tree_prepared_the_cross_column_still_needs_modpost(tmp_path: Path):
     tree = _make_tree(tmp_path, "cross", modpost=False)
     assert tree_prepared(_fake_column(tree, None, image=None)) is False
+
+
+def _stamped_guest_tree(tmp_path: Path, stamp: str, names: "str | None" = None) -> KernelColumn:
+    """The 5.4-x86_64 column (guest kg54-64) under *tmp_path*, complete, stamped *stamp*.
+
+    Its release file names the guest's own release unless *names* gives another.
+    """
+    column = kernel_column("5.4-x86_64", kernels_dir=tmp_path, cross_kdir=CROSS)
+    _make_tree(column.tree.parent, column.tree.name, names=names or release_of("kg54-64"))
+    assert column.stamp is not None
+    column.stamp.write_text(f"{stamp}\n")
+    return column
+
+
+def test_a_guest_tree_stamped_with_its_pin_and_release_is_prepared(tmp_path: Path):
+    pin = pinned_sha256("kg54-64-buildtree.tar.xz")
+    assert tree_prepared(_stamped_guest_tree(tmp_path, f"{release_of('kg54-64')} guest {pin}"))
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        pytest.param("{release} guest " + "0" * 64, id="another digest"),
+        pytest.param("5.4.1 guest {pin}", id="another release"),
+        pytest.param("{release} {pin} {pin}", id="not a guest stamp"),
+        pytest.param("{release} guest", id="no digest"),
+    ],
+)
+def test_a_guest_tree_that_is_not_the_pinned_one_is_refused(tmp_path: Path, stamp: str):
+    pin, release = pinned_sha256("kg54-64-buildtree.tar.xz"), release_of("kg54-64")
+    found = stamp.format(pin=pin, release=release)
+    column = _stamped_guest_tree(tmp_path, found)
+    with pytest.raises(AssertionError) as caught:
+        tree_prepared(column)
+    message = str(caught.value)
+    assert "kg54-64" in message
+    assert repr(found) in message
+    assert repr(f"{release} guest {pin}") in message
+    assert "scripts/provision_kmodcov_kernels.sh 5.4-x86_64" in message
+
+
+def test_a_guest_tree_whose_release_file_names_another_kernel_is_refused(tmp_path: Path):
+    pin, release = pinned_sha256("kg54-64-buildtree.tar.xz"), release_of("kg54-64")
+    column = _stamped_guest_tree(tmp_path, f"{release} guest {pin}", names="5.4.0-218-generic")
+    with pytest.raises(AssertionError) as caught:
+        tree_prepared(column)
+    message = str(caught.value)
+    assert "kg54-64" in message
+    assert "'5.4.0-218-generic'" in message
+    assert repr(release) in message
+    assert "scripts/provision_kmodcov_kernels.sh 5.4-x86_64" in message
+
+
+def test_the_tree_of_a_guest_with_no_pin_yet_is_refused_naming_it(tmp_path: Path, monkeypatch):
+    column = _stamped_guest_tree(tmp_path, f"{release_of('kg54-64')} guest {'0' * 64}")
+    pins = kmodcov_guests.load_pins()
+    del pins["assets"]["kg54-64-buildtree.tar.xz"]
+    monkeypatch.setattr(kmodcov_guests, "_load_pins", lambda: pins)
+    with pytest.raises(AssertionError, match="no pin yet for kg54-64: its tree cannot be checked"):
+        tree_prepared(column)
+
+
+def test_a_column_that_is_no_guest_s_keeps_its_own_stamp(tmp_path: Path):
+    tree = _make_tree(tmp_path, "tree")
+    stamp = tmp_path / ".prepared-tree"
+    # The shape of a guest's stamp, on a column that is not one: not judged.
+    stamp.write_text(f"5.4.0-218-generic guest {'0' * 64}\n")
+    assert tree_prepared(_fake_column(tree, stamp)) is True
 
 
 def test_snapshot_tree_is_stable_across_two_reads_of_an_untouched_tree(tmp_path: Path):

@@ -111,6 +111,7 @@ from tests.e2e.cov._project5_build import (
     kernel_release,
     run_in_column,
     snapshot_tree,
+    staging_on,
     tree_mount,
     tree_prepared,
 )
@@ -285,9 +286,9 @@ def methods_pair_trees(twin: str) -> "list[str]":
 # at once, so with OTTO_KMODCOV_STAGE_TREES=1 a tree is provisioned just before
 # the cells (or methods pair) that build against it and cleared once they are
 # over. A tree already prepared when its stage begins was put there by hand
-# (`scripts/provision_kmodcov_kernels.sh <tree id>`): it is used as found and
-# never cleared. Unset, nothing is provisioned or cleared and a missing tree
-# fails its cell as it always has.
+# (`scripts/provision_kmodcov_kernels.sh <tree id>`): it is used as found if it is
+# the one this checkout pins, refused if not, and never cleared. Unset, nothing is
+# provisioned or cleared and a missing tree fails its cell as it always has.
 
 PROVISION_SCRIPT = CHECKOUT_ROOT / "scripts" / "provision_kmodcov_kernels.sh"
 PROVISION_TIMEOUT_S: float = 1800
@@ -297,11 +298,13 @@ STOP_GRACE_S: float = 10
 """How long a stopped script has after SIGTERM (docker's client forwards it to its
 container) before its process group is killed."""
 STAGE_LOCK_NAME = ".kmodcov-stage.lock"
+TREE_LOCKED_EXIT = 75
+"""The script's status when it gave up waiting for another run's lock on the tree (its
+``LOCK_EXIT``): it did not touch the tree."""
 
 
-def staging_on() -> bool:
-    """Whether this run stages guest trees (``OTTO_KMODCOV_STAGE_TREES=1``)."""
-    return ambient("OTTO_KMODCOV_STAGE_TREES", "") == "1"
+class TreeLockedError(AssertionError):
+    """Another provisioning run held the tree's lock for as long as the script waits."""
 
 
 def _script_env(run: str) -> "dict[str, str]":
@@ -382,7 +385,8 @@ def _run_script(argv: "list[str]", tree: str) -> None:
     The script runs in a session of its own. On the bound, or an interrupt, the
     group gets SIGTERM, then after :data:`STOP_GRACE_S` SIGKILL (a child left alive
     would hold the output pipes open and the wait would never end), and every
-    container the run started is removed by its labels (:func:`run_labels`).
+    container the run started is removed by its labels (:func:`run_labels`). A script that
+    gave up on the tree's own lock raises :class:`TreeLockedError`.
     """
     command = " ".join([str(PROVISION_SCRIPT), *argv])
     run = f"{os.getpid()}-{tree}-{secrets.token_hex(4)}"
@@ -406,6 +410,12 @@ def _run_script(argv: "list[str]", tree: str) -> None:
         except BaseException:
             _stop(proc, run)
             raise
+    if proc.returncode == TREE_LOCKED_EXIT:
+        raise TreeLockedError(
+            f"`{command}` gave up on {KERNELS_DIR / f'.tree-{tree}.lock'}: another run is "
+            f"provisioning or clearing {tree}, and this one left it alone\n"
+            f"stdout:\n{stdout}\nstderr:\n{stderr}"
+        )
     if proc.returncode != 0:
         raise AssertionError(
             f"`{command}` exited {proc.returncode}\nstdout:\n{stdout}\nstderr:\n{stderr}"
@@ -417,7 +427,10 @@ def _tree_column(tree: str) -> "KernelColumn":
 
 
 def _tree_present(tree: str) -> bool:
-    """Whether *tree* is there and valid: stamped, with its release file and ``modpost``."""
+    """Whether *tree* is there and valid: stamped, with its release file and ``modpost``.
+
+    One that is, but is not the tree this checkout pins, is refused (:func:`tree_prepared`).
+    """
     return tree_prepared(_tree_column(tree))
 
 
@@ -498,6 +511,10 @@ class TreeStager:
             self._provisioned.append(tree)
             try:
                 _provision_tree(tree)
+            except TreeLockedError:
+                # The other run's tree, finished or not: never this stager's to clear.
+                self._provisioned.remove(tree)
+                raise
             except BaseException as exc:
                 try:
                     self._clear([tree])

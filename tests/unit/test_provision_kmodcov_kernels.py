@@ -9,12 +9,15 @@ network fetch. The provisioning itself is dev-VM work and is proven by
 `make kmodcov` building against what it left behind.
 """
 
+import contextlib
+import fcntl
 import hashlib
 import os
 import re
 import shutil
 import stat
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -328,6 +331,7 @@ def _guest_run(tmp_path: Path, *args: str) -> "tuple[subprocess.CompletedProcess
             "tr",
             "grep",
             "tail",
+            "flock",
         ),
     )
     _stub_tool(bin_dir, "docker")
@@ -429,6 +433,8 @@ def test_clear_trees_removes_tree_and_stamp(tmp_path: Path):
     for kernel_id, (gid, _arch) in GUEST_TREES.items():
         (kernels / kernel_id / f"{gid}-buildtree" / "scripts").mkdir(parents=True)
         (kernels / kernel_id / f".prepared-{gid}-buildtree").write_text("x\n")
+        # What a killed run leaves of its private archive copy.
+        (kernels / kernel_id / f".{gid}-buildtree.tar.xz.Ab12Cd").write_text("x")
     keep = kernels / "clang-21" / "usr"
     keep.mkdir(parents=True)
     result, _ = _guest_run(tmp_path, "--clear-trees", "2.6.16-i386", "2.6.32-guest")
@@ -437,10 +443,209 @@ def test_clear_trees_removes_tree_and_stamp(tmp_path: Path):
         gone = kernel_id in ("2.6.16-i386", "2.6.32-guest")
         assert (kernels / kernel_id / f"{gid}-buildtree").exists() is not gone, kernel_id
         assert (kernels / kernel_id / f".prepared-{gid}-buildtree").exists() is not gone
+        copy = kernels / kernel_id / f".{gid}-buildtree.tar.xz.Ab12Cd"
+        assert copy.exists() is not gone, kernel_id
     assert keep.is_dir(), "clang 21 is tooling, never cleared with the trees"
     refused, _ = _guest_run(tmp_path, "--clear-trees", "3.13")
     assert refused.returncode == 1
     assert "3.13" in refused.stderr
+
+
+def _build_tree_archive(tmp_path: Path, name: str, marker: str) -> Path:
+    """A ``kg54-64`` build tree archive whose ``modpost`` holds *marker*."""
+    tree = tmp_path / f"{name}-src" / "kg54-64-buildtree"
+    for path, text in (
+        ("include/config/kernel.release", "5.4.302\n"),
+        ("scripts/mod/modpost", marker),
+    ):
+        (tree / path).parent.mkdir(parents=True)
+        (tree / path).write_text(text)
+    archive = tmp_path / f"{name}.tar.xz"
+    subprocess.run(["tar", "-cJf", str(archive), "-C", str(tree.parent), tree.name], check=True)
+    return archive
+
+
+class _GuestTree:
+    """``provision_guest 5.4-x86_64`` with a fetch helper that answers *cached* and *pin*."""
+
+    def __init__(self, tmp_path: Path, cached: Path, pin: str) -> None:
+        self.root = tmp_path / "kernels"
+        self.dir = self.root / "5.4-x86_64"
+        self.tree = self.dir / "kg54-64-buildtree"
+        self.stamp = self.dir / ".prepared-kg54-64-buildtree"
+        self.fetched = tmp_path / "fetched"
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        # argv: -I <helper> asset|pin <name>
+        self.tool(
+            "python3",
+            f'[ "$3" = pin ] && echo {pin} && exit\necho "$4" >> {self.fetched}; echo {cached}',
+        )
+
+    def tool(self, name: str, body: str) -> None:
+        (self.bin / name).write_text(f"#!/bin/sh\n{body}\n")
+        (self.bin / name).chmod(0o755)
+
+    def provision(self, *, lock_seconds: str = "10") -> subprocess.CompletedProcess:
+        return self.run('provision_guest "$1"', lock_seconds)
+
+    def clear(self, *, lock_seconds: str = "10") -> subprocess.CompletedProcess:
+        return self.run('clear_trees "$1"', lock_seconds)
+
+    def run(self, program: str, lock_seconds: str) -> subprocess.CompletedProcess:
+        return _sourced(
+            program,
+            "5.4-x86_64",
+            path=f"{self.bin}:/usr/bin:/bin",
+            env={
+                "OTTO_KMODCOV_KERNELS_DIR": str(self.root),
+                "PROVISION_LOCK_SECONDS": lock_seconds,
+            },
+        )
+
+    def marker(self) -> str:
+        return (self.tree / "scripts" / "mod" / "modpost").read_text()
+
+    def left_over(self) -> "set[str]":
+        return {p.name for p in self.dir.iterdir()} - {self.tree.name, self.stamp.name}
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_a_guest_tree_is_unpacked_and_stamped_with_its_pin(tmp_path: Path):
+    archive = _build_tree_archive(tmp_path, "pinned", "pinned")
+    guest = _GuestTree(tmp_path, archive, _sha256(archive))
+    done = guest.provision()
+    assert done.returncode == 0, done.stderr
+    assert guest.marker() == "pinned"
+    assert guest.stamp.read_text() == f"5.4.302 guest {_sha256(archive)}\n"
+    assert guest.left_over() == set()
+    assert archive.exists(), "the cached file is shared: only the private copy goes"
+
+
+def test_a_fetched_archive_that_is_not_the_pin_is_refused_and_unpacks_nothing(tmp_path: Path):
+    archive = _build_tree_archive(tmp_path, "other", "other")
+    guest = _GuestTree(tmp_path, archive, "1" * 64)
+    guest.tree.mkdir(parents=True)
+    (guest.tree / "sentinel").write_text("the tree in place")
+    done = guest.provision()
+    assert done.returncode == 1, done.stdout
+    for named in ("kg54-64", _sha256(archive), "1" * 64):
+        assert named in done.stderr
+    assert "scripts/provision_kmodcov_kernels.sh 5.4-x86_64" in done.stderr
+    assert [p.name for p in guest.tree.iterdir()] == ["sentinel"]
+    assert not guest.stamp.exists()
+    assert guest.left_over() == set()
+
+
+def test_a_cached_archive_replaced_after_the_hash_is_not_what_is_unpacked(tmp_path: Path):
+    """The cache is shared by every checkout: another one may replace the file at any moment."""
+    archive = _build_tree_archive(tmp_path, "pinned", "pinned")
+    other = _build_tree_archive(tmp_path, "other", "other")
+    pin = _sha256(archive)
+    guest = _GuestTree(tmp_path, archive, pin)
+    guest.tool("sha256sum", f'/usr/bin/sha256sum "$@" || exit; cp {other} {archive}')
+    done = guest.provision()
+    assert done.returncode == 0, done.stderr
+    assert _sha256(archive) != pin, "the stand-in did not replace the cached file"
+    assert guest.marker() == "pinned"
+    assert guest.stamp.read_text().split()[2] == pin
+
+
+@pytest.mark.parametrize(
+    ("stamp", "kept"),
+    [
+        pytest.param("5.4.302 guest {pin}", True, id="the pin"),
+        pytest.param("5.4.302 guest " + "0" * 64, False, id="another digest"),
+        pytest.param("5.4.1 guest {pin}", False, id="another release"),
+        # The suite compares the whole stamp, so the script must not keep what the suite refuses.
+        pytest.param("5.4.302 guest {pin}\nmore", False, id="a line after it"),
+    ],
+)
+def test_a_guest_tree_in_place_is_kept_only_when_its_stamp_is_the_pin(tmp_path: Path, stamp, kept):
+    archive = _build_tree_archive(tmp_path, "pinned", "pinned")
+    pin = _sha256(archive)
+    guest = _GuestTree(tmp_path, archive, pin)
+    shutil.copytree(tmp_path / "pinned-src" / guest.tree.name, guest.tree)
+    (guest.tree / "scripts" / "mod" / "modpost").write_text("in place")
+    guest.stamp.write_text(stamp.format(pin=pin) + "\n")
+    done = guest.provision()
+    assert done.returncode == 0, done.stderr
+    assert guest.marker() == ("in place" if kept else "pinned")
+    assert guest.stamp.read_text() == f"5.4.302 guest {pin}\n"
+    assert guest.fetched.exists() is not kept, "a kept tree needs no archive"
+
+
+@contextlib.contextmanager
+def _held(lock: Path) -> Iterator[None]:
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+@pytest.mark.parametrize("action", ["provision", "clear"])
+def test_a_tree_another_run_holds_is_left_alone_and_its_lock_named(tmp_path: Path, action: str):
+    from tests.e2e.cov._kmodcov_cells import TREE_LOCKED_EXIT
+
+    archive = _build_tree_archive(tmp_path, "pinned", "pinned")
+    guest = _GuestTree(tmp_path, archive, _sha256(archive))
+    guest.tree.mkdir(parents=True)
+    (guest.tree / "sentinel").write_text("the other run's")
+    guest.stamp.write_text("the other run's\n")
+    lock = guest.root / ".tree-5.4-x86_64.lock"
+    with _held(lock):
+        done = getattr(guest, action)(lock_seconds="1")
+    # A status of its own: the stager must not clear a tree this run never had.
+    assert done.returncode == 75 == TREE_LOCKED_EXIT, done.stdout
+    assert f"5.4-x86_64: could not lock {lock} within 1s" in done.stderr
+    assert [p.name for p in guest.tree.iterdir()] == ["sentinel"]
+    assert guest.stamp.read_text() == "the other run's\n"
+    assert not guest.fetched.exists()
+    # Released, the same call goes through.
+    done = getattr(guest, action)()
+    assert done.returncode == 0, done.stderr
+    assert guest.stamp.exists() is (action == "provision")
+
+
+def test_the_stagers_own_lock_does_not_block_the_script_it_runs(tmp_path: Path):
+    from tests.e2e.cov._kmodcov_cells import STAGE_LOCK_NAME
+
+    archive = _build_tree_archive(tmp_path, "pinned", "pinned")
+    guest = _GuestTree(tmp_path, archive, _sha256(archive))
+    with _held(guest.root / STAGE_LOCK_NAME):
+        done = guest.provision(lock_seconds="1")
+        assert done.returncode == 0, done.stderr
+        done = guest.clear(lock_seconds="1")
+        assert done.returncode == 0, done.stderr
+
+
+def test_a_run_holds_one_tree_lock_at_a_time(tmp_path: Path):
+    done = _sourced(
+        'with_tree_lock a true; flock -n "$OTTO_KMODCOV_KERNELS_DIR/.tree-a.lock" echo released',
+        env={"OTTO_KMODCOV_KERNELS_DIR": str(tmp_path)},
+    )
+    assert (done.returncode, done.stdout) == (0, "released\n"), done.stderr
+
+
+def test_a_command_that_fails_under_the_tree_lock_fails_the_run(tmp_path: Path):
+    done = _sourced(
+        "with_tree_lock a false; echo went on",
+        env={"OTTO_KMODCOV_KERNELS_DIR": str(tmp_path)},
+    )
+    assert (done.returncode, done.stdout) == (1, ""), done.stderr
+
+
+def test_a_column_s_tree_is_prepared_under_its_lock():
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert re.findall(r'.*\bprepare_tree "\$id".*', text) == [
+        (
+            '  if [ "$(column_field "$id" 5)" != - ]; then '
+            'with_tree_lock "$id" prepare_tree "$id" "$recipe"; fi'
+        )
+    ]
 
 
 def _clang_run(tmp_path: Path, *, clang_exit: int, libs: bool) -> subprocess.CompletedProcess:
