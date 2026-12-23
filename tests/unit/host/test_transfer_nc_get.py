@@ -1037,6 +1037,7 @@ class TestGetFilesNcTunneled:
         assert dst_file.read_bytes() == b"hello"
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("virtual_clock")
     async def test_listener_wait_error_returns_status_error(self, tmp_path: Path) -> None:
         """_wait_for_remote_listener raises ConnectionError → Status.Error."""
         src_remote = Path("/remote/data.bin")

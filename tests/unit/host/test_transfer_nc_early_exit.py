@@ -353,6 +353,7 @@ _ENDINGS = [
 @_ROUTES
 @pytest.mark.parametrize("during_check", [False, True], ids=["before-poll", "during-last-poll"])
 @pytest.mark.parametrize(("ending", "spawns", "needle"), _ENDINGS)
+@pytest.mark.usefixtures("virtual_clock")
 async def test_every_ending_on_every_route_reads_and_retries_by_its_status(
     direction: str,
     has_tunnel: bool,

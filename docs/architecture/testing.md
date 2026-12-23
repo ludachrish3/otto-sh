@@ -112,10 +112,44 @@ with stepped_loop_clock() as clock:
     await asyncio.wait_for(sweep, 5)
 ```
 
+`expired_once(ready, call)` in the same module is that recipe for one call and
+one state. Use it wherever a call against a real shell or process is meant to
+time out: a `timeout=5` chosen so that a loaded machine has started the command
+by then costs five seconds on every machine, and the cue costs none.
+
+```python
+run = tty.run("make soak", timeout=LONG_DEADLINE)
+result = await expired_once(pid_file_written(), run)
+```
+
+When the cue is a word the command prints, the process that prints it must be
+the one that then blocks (`BLOCK_ARMED` in `tests/unit/host/_pty_session.py`).
+bash loses a Ctrl+C that arrives while it is still starting the next command.
+
 A deadline of `0` needs none of this: it expires on the next loop turn, so a
 test that needs nothing to happen first is already deterministic. The
 `no-short-deadline-in-tests` ast-grep rule refuses a `deadline=` or
 `teardown_deadline=` literal between 0 and 1 in `tests/`.
+
+(testing-virtual-clock)=
+### A wait nothing real can end
+
+Some tests are about a wait that runs out with only fakes on the other end: the
+recovery of a shell that never answers, the watch for a password prompt that
+never comes. Nothing happens during such a wait, so the test does not sit it
+out. `@pytest.mark.usefixtures("virtual_clock")` makes the loop jump its clock
+to the next timer whenever nothing is ready to run. Every wait keeps the length
+it ships with, and they run out in the order they would:
+
+```python
+@pytest.mark.usefixtures("virtual_clock")
+@pytest.mark.asyncio
+async def test_a_shell_that_never_answers_is_given_up_for_dead(): ...
+```
+
+A jump would overtake anything real, so a loop that waits on a socket or a
+process, a job handed to a thread, and a wait that no timer ends all fail the
+test with `VirtualClockError`. Such a test needs `expired_once` above.
 
 ### A kind's plan, held to its hooks
 

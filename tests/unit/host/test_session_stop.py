@@ -7,6 +7,7 @@ until it ends.
 """
 
 import asyncio
+import logging
 
 import pytest
 from pydantic import SecretStr
@@ -75,11 +76,14 @@ async def test_a_blocked_interrupt_write_is_bounded_and_leaves_the_session_dead(
     assert _stop_tasks() == []
 
 
-async def test_an_unconfirmed_recovery_leaves_the_session_dead():
+@pytest.mark.usefixtures("virtual_clock")
+async def test_an_unconfirmed_recovery_leaves_the_session_dead(caplog):
     s = await scripted_shell(confirms=False)
-    r = await s.run_cmd(cmd="c", timeout=0.2)
+    with caplog.at_level(logging.WARNING):
+        r = await s.run_cmd(cmd="c", timeout=0.2)
     assert r.timed_out
     assert not s.alive
+    assert "abandoned" not in caplog.text
 
 
 async def test_a_cancel_landing_during_the_timeout_stop_is_held_until_the_stop_resolves():
@@ -112,12 +116,15 @@ async def test_an_ordinary_command_completes_without_a_stop():
     assert "write:'\\x03'" not in s.ops
 
 
-async def test_a_timed_out_pooled_exec_whose_stop_fails_is_closed_not_pooled():
+@pytest.mark.usefixtures("virtual_clock")
+async def test_a_timed_out_pooled_exec_whose_stop_fails_is_closed_not_pooled(caplog):
     mgr = _mgr()
     mgr._session_factory = lambda **kw: scripted_shell_unopened(confirms=False)
-    r = await _exec(mgr, cmd="c", timeout=0.2)
+    with caplog.at_level(logging.WARNING):
+        r = await _exec(mgr, cmd="c", timeout=0.2)
     assert r.timed_out
     assert idle_exec_sessions(mgr) == []
+    assert "abandoned" not in caplog.text
 
 
 async def test_a_timed_out_zephyr_command_is_stopped_under_the_same_bound():

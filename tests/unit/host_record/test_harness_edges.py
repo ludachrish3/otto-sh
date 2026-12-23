@@ -116,9 +116,11 @@ def test_a_record_id_naming_two_different_contents_is_a_fault(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_channel_on_a_closed_ssh_connection_is_a_fault_and_closing_ends_its_shells():
     from ._generate import name_world_secrets
+    from ._shell import load_scripts
     from .double_ssh import SshDouble
     from .scenarios_ssh import LOGIN, PASSWORDS
 
+    load_scripts()  # This direct connection runs outside installed(), which registers the steps.
     world = build_world("base")
     ledger = Ledger()
     recorder = Recorder(ledger)
@@ -152,13 +154,12 @@ async def test_a_line_the_bridge_never_takes_is_a_fault_not_a_spin():
 async def test_a_wait_for_that_expires_is_counted_at_any_clock_magnitude(monkeypatch, timeout):
     """The expiry is told by who cancelled the awaited thing, never by float arithmetic on
     the clock: a base far from zero (a machine long up) changes nothing."""
-    import time
     import types
 
-    from . import _install
+    from tests._fixtures import clock as clock_module
 
-    far = types.SimpleNamespace(monotonic=lambda: 1e12, sleep=time.sleep)
-    monkeypatch.setattr(_install, "time", far)
+    far = types.SimpleNamespace(monotonic=lambda: 1e12)
+    monkeypatch.setattr(clock_module, "time", far)
     context, _ledger = _installed()
     with context as clock:
         with pytest.raises(asyncio.TimeoutError):
@@ -361,18 +362,16 @@ async def test_a_virtual_wait_reads_back_equal_to_float_rounding_at_a_large_cloc
 ):
     """:data:`FLOAT_ROUNDING` holds where the ulp step is largest the bound allows for:
     a base of 1e9 seconds, far past any real uptime."""
-    import time
     import types
 
-    from . import _install
-    from ._install import FLOAT_ROUNDING
+    from tests._fixtures import clock as clock_module
+    from tests._fixtures.clock import FLOAT_ROUNDING
 
-    monkeypatch.setattr(
-        _install, "time", types.SimpleNamespace(monotonic=lambda: 1e9, sleep=time.sleep)
-    )
+    monkeypatch.setattr(clock_module, "time", types.SimpleNamespace(monotonic=lambda: 1e9))
     context, _ledger = _installed()
     with context as clock:
         before = asyncio.get_running_loop().time()
+        assert before >= 1e9
         for delay in (1.5, 0.3, 0.1):
             await asyncio.sleep(delay)
         assert asyncio.get_running_loop().time() - before == pytest.approx(1.9, abs=FLOAT_ROUNDING)

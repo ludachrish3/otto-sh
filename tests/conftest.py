@@ -303,6 +303,7 @@ from tests._fixtures._transport_leaks import (
     install_transport_tracker,
     scan_leaked_transports,
 )
+from tests._fixtures.clock import virtual_clock  # noqa: F401 — a fixture, registered here
 from tests._fixtures.logger_state import preserved_logger_state
 from tests._fixtures.run_state import preserved_run_state
 

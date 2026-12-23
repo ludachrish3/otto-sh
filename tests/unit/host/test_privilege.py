@@ -225,6 +225,7 @@ async def test_switch_user_records_current_user():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_as_user_restores_previous_user():
     from otto.host.unix_host import UnixHost
 
@@ -422,6 +423,7 @@ async def test_embedded_switch_user_raises():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_as_user_switches_then_exits():
     from otto.host.unix_host import UnixHost
 
@@ -535,6 +537,7 @@ _MULTI_HOP_CREDS = [
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_as_user_multi_hop_undoes_in_reverse():
     """as_user to a cred reached via a chain (root -> admin -> mysql) applies
 
@@ -681,6 +684,7 @@ def _fake_undo_chain(proxy_name: str) -> list[Cred]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_as_user_undo_via_ordering_observable_host():
     """Host path (PosixPrivilege.as_user): a proxy with a CUSTOM undo lets us
 
@@ -737,6 +741,7 @@ async def test_as_user_undo_via_ordering_observable_host():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_as_user_resolves_the_via_cred_under_the_terms_scope_both_ways():
     """Forward and undo must resolve one login's cred the SAME way (cred-scope 3.3).
 
@@ -799,6 +804,7 @@ async def test_as_user_resolves_the_via_cred_under_the_terms_scope_both_ways():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_as_user_undo_survives_cancellation():
     """A cancellation landing while the undo chain runs must not strand the
     session as the switched user: every hop still unwinds and current_user
@@ -1755,6 +1761,7 @@ def _resyncs(sent: list) -> list[str]:
 
 @pytest.mark.parametrize("shell_history", [True, False])
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("virtual_clock")
 async def test_a_host_switch_and_its_undo_tell_the_new_shell_the_session_s_prefix(shell_history):
     """``switch_user``'s resync and ``as_user``'s undo resync carry the session's own prefix.
 

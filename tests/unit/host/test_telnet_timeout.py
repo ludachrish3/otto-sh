@@ -85,6 +85,7 @@ async def test_a_split_character_is_held_for_the_next_read_not_replaced():
     assert await s.read_transport_until(pattern=re.compile(r"\n")) == "é\n"
 
 
+@pytest.mark.usefixtures("virtual_clock")
 async def test_an_unfinished_line_past_twice_the_limit_is_kept_whole():
     s, shell = await _opened()
     line = b"x" * (2 * LIMIT + 10)

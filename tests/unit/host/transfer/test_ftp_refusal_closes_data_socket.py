@@ -7,6 +7,10 @@ unreferenced and only the garbage collector closes it, which Python reports as a
 whichever test happens to be running then. These tests drive otto's real ftp
 backend against a REAL in-process ``aioftp.Server`` over a temporary directory on
 loopback, so the refusal is the server's own and the sockets are real.
+
+Each test collects six times, so each runs with the worker's heap frozen
+(``frozen_worker_heap``, opened before the server and its client exist): a
+collection walks what the test made, the dropped connection included.
 """
 
 import gc
@@ -72,6 +76,7 @@ def _collect() -> None:
 
 
 @show_progress_modes
+@pytest.mark.usefixtures("frozen_worker_heap")
 @pytest.mark.asyncio
 async def test_a_refused_put_closes_its_data_socket(
     served: tuple[aioftp.Client, Path], tmp_path: Path, show_progress: bool
@@ -98,6 +103,7 @@ async def test_a_refused_put_closes_its_data_socket(
 
 
 @show_progress_modes
+@pytest.mark.usefixtures("frozen_worker_heap")
 @pytest.mark.asyncio
 async def test_a_refused_get_closes_its_data_socket(
     served: tuple[aioftp.Client, Path], tmp_path: Path, show_progress: bool
