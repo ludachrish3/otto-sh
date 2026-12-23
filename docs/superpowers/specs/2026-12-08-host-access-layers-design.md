@@ -2803,6 +2803,55 @@ other contract.
   where no password is declared for root, so no login is made).
 - The module took 45 s on its own at three workers.
 
+**As built, part 10: several files in one call inside `as_user()`
+(2026-12-23).** No new surface and no new item: the transfer contract's
+item also asks each base cell, for every user with a login of their own,
+one `put` and one `get` of four files inside that user's block, naming no
+user. The users are the ones the relative path contract asks inside
+`as_user()`, selected in one place for both and for the login from
+Python.
+
+- The put goes into a directory only that user may write and the get
+  takes files only that user may read. A part passes only when every file
+  is right: each one there, the block's user's, byte for byte, each with
+  a success of its own, and nothing beside them.
+- On a console that serves one client, a transfer inside `as_user()` is
+  refused as one naming the user is: for a user with a login of their own,
+  each call owes `ConsoleError`, with nothing placed and nothing fetched.
+  The relative path contract owes the same there, in place of the user's
+  home, and both read the one rule and the one judge.
+- Measured on `test1` to `test4` over `ssh` and `telnet`, and on `test2`'s
+  console. By hand on `test2` over `ssh`, `concurrent=True` and
+  `concurrent=False` gave the same answers. That files overlapped in time
+  was not shown, and `ftp` moves one file at a time whatever is asked:
+
+  | Transfer | Put of four | Get of four |
+  |---|---|---|
+  | `nc` (over `ssh` and `telnet`) | all four the user's | all four fetched |
+  | `scp`, `sftp` | an error, each file `Permission denied`, nothing placed | the same, nothing fetched |
+  | `ftp` | an error, each file the server's `553`, nothing placed | each file the server's `550`, nothing fetched |
+
+  Over `scp`, `sftp` and `ftp` every file is moved as the login (#2306).
+  No call moved some files as the user and some as the login. On the
+  console those three answer the same, where a refusal is owed; one file
+  by a relative path is moved to and from the login's home there, and the
+  call answers success.
+- One strict expected failure for those three transfers, absorbed only in
+  that shape: the call answered an error, each file's own entry is the
+  carrier's permission denial of that very file, and nothing was placed,
+  fetched or changed on the host. A mixed result fails under another
+  name, outside every expected failure.
+- The control offers one file of the four left the login's, one with
+  other bytes and one missing. It makes its files with the login's own
+  calls, so it stands whether or not the block is broken, and it proves
+  the bound on the carrier's own refusals of the login. On a console it
+  offers the login's calls, which moved every file, as the owed refusal.
+- Not looked for: a copy left anywhere but the directory asked.
+- Checked on no device: a block on a leg; a block for a user reached
+  through a proxy, or for root; more files than one call has in flight,
+  over the transfers that move several at once (`nc`, `scp`, `sftp`); the
+  `shell` transfer, which only BusyBox guests carry.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
