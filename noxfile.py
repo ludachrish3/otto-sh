@@ -1245,8 +1245,9 @@ class OfflineCell:
 
     A host is the cell whose *sys_platform*, *machine* (``platform.machine()``,
     as the dependency markers spell it) and C library match its own.
-    *target* is the uv ``--python-platform`` target
-    ``scripts/check_jsonnet_markers.py`` pins the binding of (``EXPECTED``).
+    *target* is the uv ``--python-platform`` target Step 1's ``uv pip compile``
+    resolves for, and the one ``scripts/check_jsonnet_markers.py`` pins the
+    binding of (``BOUND``).
     *platforms* are the ``pip download --platform`` tags docs/installation.md's
     Step 1 names for the platform, in order; pip takes any of them.
     """
@@ -1270,7 +1271,9 @@ class OfflineCell:
 # The platforms the offline install is proved on, each by nightly's
 # `packaging-offline` jobs (one runner per cell) and the docs' Step 1 platform
 # tags (docs/installation.md, "Common platform tags"). A new platform is one
-# row here, one runner there and one tag line in the docs.
+# row here, one runner there and one tag line in the docs. Windows is no row:
+# otto does not run there (#1754), but people download the wheels on it, which
+# STAGING_ONLY_HOSTS proves.
 OFFLINE_CELLS: "tuple[OfflineCell, ...]" = (
     OfflineCell(
         sys_platform="linux",
@@ -1293,13 +1296,6 @@ OFFLINE_CELLS: "tuple[OfflineCell, ...]" = (
         target="aarch64-apple-darwin",
         platforms=("macosx_11_0_arm64",),
     ),
-    OfflineCell(
-        sys_platform="win32",
-        machine="AMD64",
-        musl=False,
-        target="x86_64-pc-windows-msvc",
-        platforms=("win_amd64",),
-    ),
 )
 
 
@@ -1321,17 +1317,95 @@ def _host_cell(session: nox.Session) -> OfflineCell:
     return found[0]
 
 
-# `python -c` puts the checkout on sys.path, so scripts/check_jsonnet_markers.py
-# imports. CANARY_RESOLVE checks a target's binary-only resolve on the next
-# Python (EXPECTED_315), which has no interpreter to install on.
-CANARY_RESOLVE = (
-    "import sys; from scripts.check_jsonnet_markers import EXPECTED_315, NIGHTLY, Case, "
-    "canary_python, check; target = sys.argv[1]; minor = canary_python(NIGHTLY.read_text()); "
-    "problem = check(Case(target, minor, EXPECTED_315[target])) if target in EXPECTED_315 "
-    "else None; print(problem or f'{target} on Python {minor}: ' + "
-    "('resolves as EXPECTED_315 pins' if target in EXPECTED_315 else 'no EXPECTED_315 pin')); "
-    "sys.exit(problem is not None)"
-)
+# The one host-to-target decision: which cell a host stages for, and whether
+# it also installs. A host that is an OFFLINE_CELLS row stages for itself and
+# installs what it staged. A host in this table is no platform otto runs on,
+# but people download the air-gap wheels on it (#1754), so it stages the
+# named cell's target, resolves the air-gapped project for it, and installs
+# and renders nothing. sys_platform -> that cell's `target`.
+STAGING_ONLY_HOSTS: "dict[str, str]" = {"win32": "x86_64-manylinux_2_28"}
+
+
+def _staging_plan(session: nox.Session) -> "tuple[OfflineCell, bool]":
+    """Return the cell this host stages for and whether it installs, per STAGING_ONLY_HOSTS."""
+    target = STAGING_ONLY_HOSTS.get(sys.platform)
+    if target is None:
+        return _host_cell(session), True
+    (cell,) = [c for c in OFFLINE_CELLS if c.target == target]
+    return cell, False
+
+
+def pin_argv(cell: OfflineCell, python: str, source: str, pins: str) -> "list[str]":
+    """Spell Step 1's ``uv pip compile`` (after ``uv pip compile``) for *cell* and *python*.
+
+    docs/installation.md's recipe, and the one spelling of it:
+    ``tests/unit/test_packaging_offline_cells.py`` reads the page's loop
+    against this. It resolves *source* for the cell's target, so every marker
+    is settled for the hosts in the gap, not for the machine that runs it.
+    """
+    return [
+        source,
+        "--python-platform",
+        cell.target,
+        "--python-version",
+        python,
+        "--upgrade",
+        "--only-binary",
+        ":all:",
+        "--no-header",
+        "--no-annotate",
+        "-o",
+        pins,
+    ]
+
+
+def download_argv(cell: OfflineCell, python: str, pins: str, wheels: str) -> "list[str]":
+    """Spell Step 1's ``pip download`` (after ``pip download``) for *cell* and *python*."""
+    return [
+        "--no-deps",
+        "-r",
+        pins,
+        "--dest",
+        wheels,
+        "--python-version",
+        python,
+        *(f"--platform={tag}" for tag in cell.platforms),
+        "--only-binary",
+        ":all:",
+    ]
+
+
+def _stage_wheels(
+    session: nox.Session, cell: OfflineCell, wheel: Path, wheels: Path, scratch: Path
+) -> None:
+    """Run Step 1 for *cell* and this session's Python, with *wheel* as the one requirement.
+
+    ``uv pip compile`` resolves the built wheel for the cell's target into a
+    pins file; ``pip download`` fetches exactly those wheels. pip never looks
+    on the index for the pathname, so *wheels* holds this build, and the copy
+    pip placed there must have the built wheel's sha256.
+    """
+    python = str(session.python)
+    source = scratch / "otto.in"
+    source.write_text(f"{wheel}\n", encoding="utf-8")
+    pins = scratch / f"pins-{python}.txt"
+    session.run(
+        "uv", "pip", "compile", *pin_argv(cell, python, str(source), str(pins)), external=True
+    )
+    session.install("pip")
+    session.run(
+        "python",
+        "-m",
+        "pip",
+        "download",
+        *download_argv(cell, python, str(pins), str(wheels)),
+        env=_PIP_ENV,
+    )
+    staged = wheels / wheel.name
+    digest = _sha256(wheel)
+    if not staged.is_file() or _sha256(staged) != digest:
+        found = _sha256(staged) if staged.is_file() else "no file"
+        session.error(f"pip download staged {staged} as {found}, not the built wheel's {digest}")
 
 
 WHEEL_SMOKE = Path(__file__).resolve().parent / "scripts" / "wheel_smoke.py"
@@ -1453,13 +1527,14 @@ _PIP_ENV = {"PIP_CONFIG_FILE": os.devnull, "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
 def packaging_offline(session: nox.Session) -> None:
     """Prove the documented air-gapped install of the built wheel on this host and Python.
 
-    docs/installation.md's Step 1, run as it is documented, for this host's
-    :data:`OFFLINE_CELLS` row: ``pip download <wheel path>`` under this
-    session's Python with its ``--python-version``, the cell's ``--platform``
-    tags and ``--only-binary :all:``, into a wheel directory. pip never looks
-    on the index for a pathname requirement, so the directory holds this
-    build and the dependencies it declares; the copy pip placed there must
-    have the built wheel's sha256. Then a fresh venv of this Python installs
+    docs/installation.md's Step 1, run as it is documented
+    (:func:`_stage_wheels`), for the cell this host stages for
+    (:func:`_staging_plan`): ``uv pip compile`` of the built wheel for the
+    cell's target and this session's Python, then ``pip download`` of that list
+    with the cell's ``--platform`` tags and ``--only-binary :all:`` into a
+    wheel directory, whose copy of the built wheel must have its sha256.
+
+    A host that is a cell then installs: a fresh venv of this Python installs
     the wheel by pathname with ``--no-index --find-links`` that directory,
     and, from a scratch directory outside the checkout,
     ``scripts/wheel_smoke.py --installed-only`` checks that the installed
@@ -1468,41 +1543,24 @@ def packaging_offline(session: nox.Session) -> None:
     The fresh venv's ``site-packages`` size is printed. Then the page's
     project flow ("Creating the project inside the gap", :func:`_air_gap_project`)
     runs over the same directory, with no index and no network, and the
-    project's ``.venv`` gets the same check. On the primary Python the
-    cell's target is also resolved, binary-only, for the next Python
-    (``EXPECTED_315``), which no interpreter here can install on.
+    project's ``.venv`` gets the same check.
 
-    Nightly's `packaging-offline` jobs run it on every cell and Python. Like
+    A host in :data:`STAGING_ONLY_HOSTS` (Windows) stages the Linux x86-64
+    cell and resolves the page's project for that target with ``uv lock``,
+    offline from the wheel directory; it installs and renders nothing.
+
+    Nightly's `packaging-offline` jobs run it on every runner and Python. Like
     :func:`wheel_smoke`, it needs a built wheel (``make wheel-check``).
     """
     wheel = _built_wheel(session)
-    digest = _sha256(wheel)
-    cell = _host_cell(session)
-    session.log(f"cell {cell.target}: {wheel.name} sha256 {digest}")
-    if session.python == PRIMARY_PYTHON:
-        session.run(sys.executable, "-c", CANARY_RESOLVE, cell.target, external=True)
+    cell, installs = _staging_plan(session)
+    session.log(f"cell {cell.target}: {wheel.name} sha256 {_sha256(wheel)}")
     root = _scratch(session, "offline")
     wheels = root / "wheels"
-    session.install("pip")
-    session.run(
-        "python",
-        "-m",
-        "pip",
-        "download",
-        str(wheel),
-        "--dest",
-        str(wheels),
-        "--python-version",
-        str(session.python),
-        *(f"--platform={tag}" for tag in cell.platforms),
-        "--only-binary",
-        ":all:",
-        env=_PIP_ENV,
-    )
-    staged = wheels / wheel.name
-    if not staged.is_file() or _sha256(staged) != digest:
-        found = _sha256(staged) if staged.is_file() else "no file"
-        session.error(f"pip download staged {staged} as {found}, not the built wheel's {digest}")
+    _stage_wheels(session, cell, wheel, wheels, root)
+    if not installs:
+        _lock_air_gap_project(session, cell, wheels, root / "project")
+        return
     venv = root / "venv"
     session.run("python", "-m", "venv", str(venv))
     # The interpreter otto itself finds in a venv, on either layout; the
@@ -1555,21 +1613,19 @@ def _smoke_installed(session: nox.Session, python: Path, wheel: Path, scratch: s
     )
 
 
-def _air_gap_project(
-    session: nox.Session, cell: OfflineCell, wheels: Path, python: Path, project: Path
-) -> Path:
-    """Create the air-gapped project docs/installation.md describes and ``uv add otto-sh`` to it.
+def _write_air_gap_project(
+    session: nox.Session, cell: OfflineCell, project: Path, dependencies: str = ""
+) -> dict[str, str]:
+    """Write the air-gapped project's ``pyproject.toml`` docs/installation.md describes.
 
     The page's file for this cell: ``environments`` is the cell's entry, and
     ``requires-python`` names exactly the Python Step 1 staged (this
     session's), as the page requires of a bundle trimmed to fewer Pythons.
     An open-ended ``requires-python`` makes uv lock for Pythons the bundle
-    has no wheels for, and fail (#1588). The page's index is the wheels
-    directory itself, read through ``--no-index --find-links``, which offers
-    uv the same files a Tier 2 index serving that directory does;
-    ``--offline`` keeps uv off the network. A scratch cache and
-    ``UV_NO_CONFIG`` keep a developer's cache or ``uv.toml`` out of the
-    resolve. Returns *project*.
+    has no wheels for, and fail (#1588). A scratch cache and ``UV_NO_CONFIG``
+    keep a developer's cache or ``uv.toml`` out of the resolve. *dependencies*
+    is the TOML list body (``"otto-sh"``) for a project that locks without
+    ``uv add``. Returns the environment uv runs under.
     """
     project.mkdir()
     (project / "pyproject.toml").write_text(
@@ -1577,23 +1633,54 @@ def _air_gap_project(
         'name = "my-project-tests"\n'
         'version = "0.1.0"\n'
         f'requires-python = "=={session.python}.*"\n'
-        "dependencies = []\n"
+        f"dependencies = [{dependencies}]\n"
         "\n"
         "[tool.uv]\n"
         "package = false\n"
         f'environments = ["{cell.environment}"]\n',
         encoding="utf-8",
     )
-    env = {
+    return {
         # nox points uv at the session's venv; the page's project syncs its own.
         "UV_PROJECT_ENVIRONMENT": str(project / ".venv"),
         "UV_CACHE_DIR": str(project.parent / "uv-cache"),
         "UV_NO_CONFIG": "1",
         "UV_PYTHON_DOWNLOADS": "never",
     }
+
+
+def _air_gap_project(
+    session: nox.Session, cell: OfflineCell, wheels: Path, python: Path, project: Path
+) -> Path:
+    """Create the air-gapped project (:func:`_write_air_gap_project`) and ``uv add otto-sh`` to it.
+
+    The page's index is the wheels directory itself, read through
+    ``--no-index --find-links``, which offers uv the same files a Tier 2
+    index serving that directory does; ``--offline`` keeps uv off the
+    network. Returns *project*.
+    """
+    env = _write_air_gap_project(session, cell, project)
+    _uv_offline(session, "add", project, wheels, python, env, "otto-sh")
+    return project
+
+
+def _uv_offline(
+    session: nox.Session,
+    verb: str,
+    project: Path,
+    wheels: Path,
+    python: "Path | str",
+    env: "dict[str, str]",
+    *requirements: str,
+) -> None:
+    """Run ``uv <verb>`` on the air-gapped *project* from the *wheels* directory alone.
+
+    The one spelling of the page's offline flags: no index and no network,
+    the wheel directory read through ``--find-links``, under *python*.
+    """
     session.run(
         "uv",
-        "add",
+        verb,
         f"--directory={project}",
         "--offline",
         "--no-index",
@@ -1601,11 +1688,23 @@ def _air_gap_project(
         str(wheels),
         "--python",
         str(python),
-        "otto-sh",
+        *requirements,
         env=env,
         external=True,
     )
-    return project
+
+
+def _lock_air_gap_project(
+    session: nox.Session, cell: OfflineCell, wheels: Path, project: Path
+) -> None:
+    """Resolve the air-gapped project for *cell*'s platform with ``uv lock``, offline.
+
+    The proof of a host that installs nothing (:data:`STAGING_ONLY_HOSTS`):
+    the wheel directory it staged for another platform locks the page's
+    project, so the bundle holds every wheel that platform needs.
+    """
+    env = _write_air_gap_project(session, cell, project, '"otto-sh"')
+    _uv_offline(session, "lock", project, wheels, session.python, env)
 
 
 @nox.session(python=[PRIMARY_PYTHON])

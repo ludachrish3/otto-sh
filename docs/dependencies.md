@@ -142,5 +142,6 @@ written as `.jsonnet`; where no binding is installed, write them as plain
 `.json` instead ({ref}`declared-list-files`).
 
 For an air-gapped bundle, the binding is one more platform-specific wheel: run the
-{ref}`Step 1 <air-gap-download>` download on every platform your hosts run on, as
-{ref}`creating the project inside the gap <air-gap-create-project>` explains.
+{ref}`Step 1 <air-gap-download>` loop for every platform your hosts run on, from any
+machine, as {ref}`creating the project inside the gap <air-gap-create-project>`
+explains.

@@ -12,8 +12,7 @@ working without internet access, or managing otto alongside other Python depende
 
 ## Requirements
 
-- **Python 3.10 or later** (otto supports CPython 3.10 through 3.14; Python 3.15 is not
-  supported yet, see {ref}`known gaps <jsonnet-known-gaps>`).
+- **CPython 3.10 through 3.14** (Python 3.15 is not supported yet, see {ref}`known gaps <jsonnet-known-gaps>`).
 - Linux or Apple Silicon macOS.
 - Internet access to PyPI — or one of the offline sources described under
   [Air-gapped installation](#air-gapped-installation).
@@ -229,6 +228,7 @@ that uv, called by its path, from the project root:
 
 ```bash
 ~/.venvs/otto-bootstrap/bin/uv init --bare --python 3.10
+~/.venvs/otto-bootstrap/bin/uv python pin 3.14   # in an air gap: the Python this host has
 # append the [tool.uv] table as shown above, then:
 ~/.venvs/otto-bootstrap/bin/uv add otto-sh
 ```
@@ -290,7 +290,7 @@ applies. Inside an air gap, `uv add` and `uv lock` can fail with the
 
 ### Choosing a Python interpreter
 
-Use the **system Python** when it is 3.10+ — uv discovers and uses system interpreters
+Use the **system Python** when it is 3.10 to 3.14 — uv discovers and uses system interpreters
 automatically. On air-gapped hosts this is usually the answer: your OS package mirror
 already serves a modern Python.
 
@@ -375,12 +375,11 @@ pip install "otto_sh-${VERSION}-py3-none-any.whl"
 
 `pip` still needs internet access for otto's runtime dependencies. For a fully
 offline install, use the downloaded wheel as the starting point for the air-gapped
-flow below. In Step 1, point `pip download` at that local file instead of the package
-name — `pip download ./otto_sh-%OTTO_VERSION%-py3-none-any.whl --dest ./wheels` with the
-same `--python-version`, `--platform`, and `--only-binary` flags — and its dependencies
-land in `./wheels` alongside it. The otto wheel itself is pure Python
-(`py3-none-any`), but its dependencies are not: run one pass per target Python, under
-a matching interpreter, exactly as {ref}`Step 1 <air-gap-download>` describes.
+flow below. In Step 1, write that local file's path in `otto.in` instead of the package
+name (`./otto_sh-%OTTO_VERSION%-py3-none-any.whl`), and the wheel and its dependencies
+land in `./wheels` together. The otto wheel itself is pure Python (`py3-none-any`),
+but its dependencies are not: run one pass per target, exactly as
+{ref}`Step 1 <air-gap-download>` describes.
 
 ## From source (development)
 
@@ -424,98 +423,104 @@ otherwise each need only be 0.11 or newer. The current artifact list lives in
 
 Fetch otto and every runtime dependency straight from PyPI as wheel files. No clone
 of the otto repository and no Node toolchain is needed — the published wheel already
-embeds the web frontends.
+embeds the web frontends. The download machine needs [uv](https://docs.astral.sh/uv/)
+and internet access; it can run Linux, macOS or Windows, whatever the hosts in the gap
+run. Each pass fetches for one **target**: the platform and Python version of the
+hosts that will install the wheels.
 
-Two things vary per Python version, and both have to be right or the bundle is
-incomplete: the **binary wheels**, which several dependencies ship one-per-interpreter,
-and the **dependency set itself**, which environment markers change from version to
-version.
+Two things vary per target, and both have to be right or the bundle is incomplete: the
+**binary wheels**, which several dependencies ship one-per-interpreter and
+per-platform, and the **dependency set itself**, which environment markers change from
+platform to platform and version to version (the Jsonnet binding is one of them). So
+each pass has two steps. First `uv pip compile` resolves otto for the target, which
+settles every marker for the *target* rather than for the machine you stand on. Then
+`pip download` fetches exactly that list of wheels. `--upgrade` makes a repeat run in
+the same directory pick the newest releases, instead of keeping the versions the pins file
+already holds.
 
-```{warning}
-**Run each download under an interpreter whose minor version matches the target.**
-`--python-version` chooses which *wheel files* are compatible and enforces
-`Requires-Python` — but it does **not** change how environment markers are evaluated.
-Pip resolves `; python_version < "3.11"` against the interpreter that is *running*, so
-downloading for 3.10 while standing on 3.13 silently omits every marker-conditional
-dependency (`exceptiongroup`, `backports-asyncio-runner`, and the older
-`markdown-it-py` fork). Nothing warns you: the download succeeds, the archive
-transfers, and the failure surfaces at `pip install` time *inside the gap*, where it
-is most expensive to fix.
-```
-
-Loop over every Python version your air-gapped hosts run, collecting all of it into a
-single directory:
+For Linux x86-64 hosts with glibc 2.28 or newer, loop over every Python version your
+air-gapped hosts run, collecting all of it into a single directory. For older glibc
+(2.17 and up), use `--python-platform x86_64-manylinux2014` and
+`--platform manylinux2014_x86_64` alone. The loop stops at the first command that
+fails and leaves a failed status, so a bundle is never left half-built without your
+knowing:
 
 ```bash
-# `--no-project` matters: without it, `uv run --python` rebuilds the current
-# directory's .venv at each version. `--with pip` supplies pip to the ephemeral env.
-for PYVER in 3.10 3.11 3.12 3.13 3.14; do
-    uv run --no-project --python "$PYVER" --with pip -- python -m pip download otto-sh \
-        --dest ./wheels \
-        --python-version "$PYVER" \
-        --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 \
-        --only-binary :all:
-done
+(
+    set -e
+    printf 'otto-sh\n' > otto.in
+    for PYVER in 3.10 3.11 3.12 3.13 3.14; do
+        uv pip compile otto.in --python-platform x86_64-manylinux_2_28 --python-version "$PYVER" \
+            --upgrade --only-binary :all: --no-header --no-annotate -o "pins-$PYVER.txt"
+        uvx pip download --no-deps -r "pins-$PYVER.txt" --dest ./wheels \
+            --python-version "$PYVER" \
+            --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 \
+            --only-binary :all:
+    done
+)
 ```
 
-Trim the list to the versions you actually deploy — every extra version costs only the
-handful of wheels unique to it. A project created inside the gap must then name the
-same versions in its `requires-python`; see
+The same loop in PowerShell. It stops on any error, a failed `Set-Content` or a missing
+`uvx` included, and reads each exit code, since a failed program does not stop
+PowerShell by itself. The block keeps `$ErrorActionPreference` to itself, so your
+session's setting is unchanged:
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    'otto-sh' | Set-Content otto.in
+    foreach ($PYVER in '3.10', '3.11', '3.12', '3.13', '3.14') {
+        uv pip compile otto.in --python-platform x86_64-manylinux_2_28 --python-version $PYVER `
+            --upgrade --only-binary :all: --no-header --no-annotate -o "pins-$PYVER.txt"
+        if ($LASTEXITCODE -ne 0) { throw "the compile step failed for Python $PYVER" }
+        uvx pip download --no-deps -r "pins-$PYVER.txt" --dest ./wheels `
+            --python-version $PYVER `
+            --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 `
+            --only-binary :all:
+        if ($LASTEXITCODE -ne 0) { throw "the download step failed for Python $PYVER" }
+    }
+}
+```
+
+No interpreter of the target's version needs to be installed: both commands take the
+Python version as a flag. Trim the list to the versions you actually deploy — every
+extra version costs only the handful of wheels unique to it. A project created inside
+the gap must then name the same versions in its `requires-python`; see
 {ref}`Creating the project inside the gap <air-gap-create-project>`. One shared `./wheels` directory is correct and
 intended: wheel filenames encode their own compatibility, identical files collapse, and
 `--find-links` serves the whole set to every interpreter. A per-version dependency such
 as `pydantic-core`, `cffi` or `gojsonnet` contributes one wheel for each version, and
 `uv` one in all, since its wheel serves every Python.
 
-Without uv on the staging machine, run the same `pip download` under each interpreter
-directly (`python3.12 -m pip download …`); the rule is the interpreter, not the tool.
-
-To pin an exact otto version, use `pip download otto-sh==%OTTO_VERSION%`.
+To pin an exact otto version, write `otto-sh==%OTTO_VERSION%` in `otto.in`. To add a
+package of your own, add a line for it. To bundle exactly the versions your project
+locks, write them there instead: `uv export --no-dev --no-hashes -o otto.in` from a
+project with the recommended `pyproject.toml` + `uv.lock`. The export keeps each
+dependency's markers, so the compile step settles them for the target as before.
 
 ```{note}
 **Platform-specific** and **Python-version-specific** are separate axes, and otto's
-dependencies sit on both. `--platform` must match the target host's architecture;
-`--python-version` (plus the matching interpreter, above) must match its Python. The
+dependencies sit on both. The platform flags must match the target host's platform and
+architecture, and `--python-version` its Python. The
 {ref}`wheel-matrix table <native-extension-dependencies>` lists which dependency is
-which. Common platform tags, each set given as repeated `--platform` flags in one pass
-(pip takes a wheel that matches any of them):
+which. Common platform tags: for each platform, the uv target that `uv pip compile`
+takes as `--python-platform` and the `--platform` flags that `pip download` takes (pip
+takes a wheel that matches any of its flags):
 
-- `--platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64` — Linux x86-64
+- `--python-platform x86_64-manylinux_2_28` with
+  `--platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64` — Linux x86-64
   (Alpine and other musl Linux are a {ref}`known gap <jsonnet-known-gaps>`)
-- `--platform manylinux2014_aarch64` — Linux ARM64 (musl here too is a
-  {ref}`known gap <jsonnet-known-gaps>`)
-- `--platform macosx_11_0_arm64` — macOS Apple Silicon
-- `--platform win_amd64` — Windows 64-bit
+- `--python-platform aarch64-manylinux2014` with `--platform manylinux2014_aarch64` —
+  Linux ARM64 (musl here too is a {ref}`known gap <jsonnet-known-gaps>`)
+- `--python-platform aarch64-apple-darwin` with `--platform macosx_11_0_arm64` — macOS
+  Apple Silicon
 
-Run each set's pass on a machine of that platform, never on another one: `--platform`
-changes which wheel files fit, but pip still evaluates the dependency markers, which
-choose the Jsonnet binding, on the machine running the download. A pass staged on
-Linux for Windows hosts fetches `gojsonnet` instead of `jsonnet`, and the
-install inside the gap fails. Hosts on more than one platform need one pass per
-platform, each on that platform, into the same directory, as
-{ref}`Known gaps <jsonnet-known-gaps>` says. otto's nightly CI runs this recipe the same
-way: each set on its own platform, for every Python version above, then an offline
-install of the result.
+Hosts on more than one platform need one pass per platform, each with its own pair of
+flags, into the same directory, as {ref}`Known gaps <jsonnet-known-gaps>` says. otto's
+nightly CI runs this recipe for every platform above and every Python version
+above, then installs the result offline; its Windows runner runs the recipe too, for
+the Linux x86-64 target, to show the download machine can be Windows.
 ```
-
-**uv-flavored variant.** uv has no `pip download` equivalent, so the lockfile-faithful
-route goes through an export. From a project with the recommended
-`pyproject.toml` + `uv.lock`:
-
-```bash
-uv export --no-dev --no-hashes > requirements.txt
-for PYVER in 3.10 3.11 3.12 3.13 3.14; do
-    uv run --no-project --python "$PYVER" --with pip -- python -m pip download \
-        -r requirements.txt --dest ./wheels \
-        --python-version "$PYVER" \
-        --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 \
-        --only-binary :all:
-done
-```
-
-This downloads the *exact* locked versions of otto and your extra packages. The export
-is written once and is version-agnostic — it keeps each dependency's markers — so the
-per-interpreter rule applies to the `pip download` half exactly as it does above.
 
 ### Step 2: Transfer across the gap
 
@@ -533,6 +538,15 @@ ssh bastion scp /staging/wheels.tar.gz /staging/wheels.tar.gz.sha256 target:/opt
 # Verify on the far side before unpacking:
 sha256sum -c wheels.tar.gz.sha256
 tar xzf wheels.tar.gz
+```
+
+On a Windows download machine, pack and fingerprint with `tar` and `Get-FileHash`; the
+checksum file keeps the same format, so `sha256sum -c` verifies it on the far side:
+
+```powershell
+tar czf wheels.tar.gz wheels
+$hash = (Get-FileHash wheels.tar.gz -Algorithm SHA256).Hash.ToLower()
+[IO.File]::WriteAllText((Join-Path $PWD "wheels.tar.gz.sha256"), "$hash  wheels.tar.gz`n")
 ```
 
 `rsync` over an approved path works the same way for repeated syncs.
@@ -595,6 +609,12 @@ one, upload the wheels there and use the config above with its URL — skip Tier
 
 ### Step 4: Install on the air-gapped host
 
+Both ways below need a Python that this host has (`python3 --version`) and that Step 1
+staged wheels for. A project uses the one its `.python-version` names, and inside the gap
+uv cannot download another, so check a checkout's committed pin first and change it with
+`uv python pin <X.Y>` if the host has a different one. Without a pin uv takes the newest
+interpreter it finds, which may be one the wheels do not cover.
+
 With a project checkout (recommended setup from
 [above](#recommended-manage-otto-as-a-project-dependency)) and Tier 2/3 configured,
 installation is just:
@@ -634,14 +654,14 @@ default = true
 
 Then run `uv add otto-sh` as the recommended setup shows. Any extra package you
 `uv add` (such as `pyserial`) must be on the index too, so name it in the Step 1
-download alongside otto: `pip download otto-sh pyserial …`.
+download alongside otto: add a `pyserial` line to `otto.in`.
 
 Why `environments` is needed: uv locks *universally*. By default `uv.lock` covers
 every operating system, so `uv add` and `uv lock` must find the packages that only
 Windows or macOS need. pytest, for example, depends on `colorama` on Windows only
 (the `; sys_platform == 'win32'` marker on that dependency). Step 1 never downloads
-those packages, because pip evaluates such markers on the Linux machine running the
-download. So without `environments`, `uv add otto-sh` fails with:
+those packages, because it resolves otto for your Linux hosts. So without
+`environments`, `uv add otto-sh` fails with:
 
 ```text
 × No solution found when resolving dependencies for split (markers: ...):
@@ -666,12 +686,12 @@ So set `environments` for the hosts you have:
 
 - x86-64 hosts: `["sys_platform == 'linux' and platform_machine == 'x86_64'"]`
 - ARM64 hosts: `["sys_platform == 'linux' and platform_machine == 'aarch64'"]`
-- Hosts of both types: list both entries, and run the Step 1 download once on each
+- Hosts of both types: list both entries, and run the Step 1 loop once for each
   machine type into the same wheels directory.
 
 The same holds for any other platform you add, such as
 `"sys_platform == 'darwin' and platform_machine == 'arm64'"`: run the Step 1
-download on that platform too, because otherwise its platform-only dependencies are
+loop for that platform too, because otherwise its platform-only dependencies are
 still missing. A host on an unlisted platform is not silently mis-installed: its
 `uv sync` fails and names `tool.uv.environments`.
 
@@ -727,7 +747,7 @@ Log retention
   automatic cleanup.
 
 Python availability
-: Ensure the air-gapped host has Python 3.10+ installed — see
+: Ensure the air-gapped host has Python 3.10 to 3.14 installed — see
   [Choosing a Python interpreter](#choosing-a-python-interpreter).
 
 ## Offline documentation
