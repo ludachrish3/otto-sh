@@ -1,8 +1,10 @@
 # otto_kmodcov landing 3: plain guests, the stability and chaos lane, and the nightly job
 
-Status: approved by the owner, 2026-12-20. It refines sections 4.7, 4.13, 4.14 and 9 of
-`2026-12-10-kmodcov-kernels-2-6-16-design.md` (the parent design) for the third landing, and
-replaces that design's "one build of each kernel" rule with the ruling of 2026-12-18.
+Status: approved by the owner, 2026-12-20; amended 2026-12-23 (5.4, 5.5, 5.9, 6 and 8)
+and 2026-12-25 (4, 5.4, 5.5 and 8).
+It refines sections 4.7, 4.13, 4.14 and 9 of `2026-12-10-kmodcov-kernels-2-6-16-design.md` (the
+parent design) for the third landing, and replaces that design's "one build of each kernel" rule
+with the ruling of 2026-12-18.
 
 ## 1. Intent
 
@@ -81,13 +83,14 @@ per-variant: `CONFIG_DEBUG_FS` and `CONFIG_DEBUG_KERNEL` are required of debug i
 required absent from plain ones; `CONFIG_MODVERSIONS` is required of plain ones.
 
 **Where the stability and chaos rounds live.** (a) pytest tests beside the conformance suite,
-driving a guest through otto like every other cell, with one guest-side script per scenario;
-(b) extend the attribution harness. Chosen: (a). The lane must run on test1 by hand and on a
-hosted machine at night, record observations into the matrix, and fail in the nightly's issue;
-pytest cells already do all three. The attribution harness keeps its own job (classifying a
-stop). The round loop itself runs inside the guest as one script per scenario, started once and
-polled, because 150 rounds of one command per ssh round trip is slower than the guest work and
-would hide interleavings; the script reports one line per round and the test checks every line.
+driving a guest through otto like every other cell, with one guest-side script per scenario; (b)
+extend the attribution harness. Chosen: (a). The lane must run on test1 by hand and on a hosted
+machine at night, record observations separately from the committed matrix (5.4), and report
+failures through the nightly's issue; pytest cells already do all three. The attribution harness
+keeps its own job (classifying a stop). The round loop itself runs inside the guest as one script
+per scenario, started once and polled, because 150 rounds of one command per ssh round trip is
+slower than the guest work and would hide interleavings; the script reports one line per round and
+the test checks every line.
 
 **How the nightly reaches a guest.** The netcat transfer has the guest dial back to a listener
 on the controlling host in one direction and the host dial a port chosen at run time in the
@@ -103,22 +106,27 @@ guest table.
 **Which images take fault injection.** The allocation-failure scenario needs
 `CONFIG_FAULT_INJECTION` and `CONFIG_FAILSLAB` built in. The kernel gained fault injection in
 2.6.20, so no configuration of 2.6.16 can have it. (a) Every debug image from 2.6.25 up gains
-fault injection and is republished (nine base images and their six twins, since a twin is its
-base plus one fragment); (b) a separate `fault` image on a few kernels; (c) leave the scenario
-out. Chosen (owner, 2026-12-20): (a). It adds no image and no guest on test1, and every kernel
+fault injection (2.6.32's keeps it, though no lane uses it there: 5.5) and is republished (nine
+base images and their six twins, since a twin is its base plus one fragment); (b) a separate
+`fault` image on a few kernels; (c) leave the scenario out. Chosen (owner, 2026-12-20): (a). It adds no image and no guest on test1, and every kernel
 that can inject failures does. Its cost: the fifteen images are replaced by a new numbered
-release, so the first two landings' cells are measured again on the new images (the gate runs
-them), and attribution runs not yet made are made on the new images. The two 2.6.16 images are
-not rebuilt, so the 2.6.16 clearance stands on the image it was measured on.
+release (5.9, which adds the plain 5.15 i386 guest to it for a reason of its own), so the first
+two landings' cells are measured again on the new images (the gate runs them), and attribution
+runs not yet made are made on the new images. The two 2.6.16 images are not rebuilt, so the
+2.6.16 clearance stands on the image it was measured on.
 
-**Allocation failures on 2.6.16.** With no fault injection in that kernel, the candidates are a
-test build of the library whose allocation macros are overridden through the library's
-documented local-header override so that chosen allocations fail, or a test-only module that
-fails them through a kernel probe. The override route is tried first (it changes no kernel
-and no product source, but it tests a library built with a test header, which the page must
-say); whichever is used is measured on the 2.6.16 debug guest before it is promised, and if
-neither is clean the page says 2.6.16 has no allocation-failure coverage and why (owner,
-2026-12-20: measure first; a documented gap is acceptable).
+**Allocation failures where the kernel's injector cannot be used.** 2.6.16 has no fault
+injection. The candidates were a test build of the library whose allocation macros are overridden
+through the library's documented local-header override so that chosen allocations fail, or a
+test-only module that fails them through a kernel probe. The override was tried first (it changes
+no kernel and no product source, but it tests a library built with a test header, which the page
+must say) and measured on both 2.6.16 debug guests on 2026-12-24: a failed registration returns
+`-ENOMEM` and the round after it is byte-exact; a failed dump returns an error and the dump after
+it is byte-exact. The owner had accepted a documented gap if neither candidate was clean (2026-12-20);
+the override is clean, so there is no gap. The same measurements showed that the injector cannot be
+used for every failure on every kernel that has it, so the override is also used there (5.5; owner,
+2026-12-25). That widens what was approved on 2026-12-20, when the override was meant for 2.6.16
+alone.
 
 ## 5. Design
 
@@ -245,7 +253,7 @@ This is the landing's largest unknown: four export eras in one hand-written scri
 
 | Image | Runs |
 |---|---|
-| plain | the access tests; the conformance suite, gcc and clang cells; the stability lane |
+| plain | the access tests; the conformance suite, gcc and clang cells; the stability lane; the writers and churn scenarios of the chaos lane |
 | debug | the access tests; one short round trip per image in `make kmodcov` (see below); the stability and chaos lanes under the checks |
 | debug with kernel gcov (`-gcov`) | the two-method comparison, both halves, as today |
 
@@ -285,21 +293,27 @@ other selector already excludes `kmodcov`. `make kmodcov` adds
 `and not kmodcov_stability and not kmodcov_chaos`; the marker-invariant tests gain the rule
 and a tested nightly-only exception to "every positive kmodcov lane runs at release". The lanes
 run serially with their own measured timeouts (the suite's default is 180 s), select their test
-files by path, and their switches (venue, rounds, scenario) are declared with the other
-`OTTO_KMODCOV_*` variables.
+files by path, and their switches (venue, guests, rounds, scenario) are declared with the other
+`OTTO_KMODCOV_*` variables. The selectors may not narrow with `-k`: guests and scenarios are
+chosen by those variables, read at collection, and with none set every scenario is collected on
+every guest it applies to (5.5). Every end-to-end test carries exactly one of `hostless`,
+`integration` and `embedded`; the lanes' tests carry `integration`.
 
 One test per guest image (plain and debug), one boot per test:
 
-- A round: load the library, load both consumers, exercise, dump, reset, exercise, dump, unload
-  all three (the unload dump). The counter files of each of the three checkpoints are moved
-  aside, so every round starts with an empty coverage directory and no round's counts add to
-  another's. The guest cannot decode a counter file, so the check is in two parts: on the
-  guest, every round's files must be byte-identical to the first round's at the same
-  checkpoint; on the host, the first round's, the last round's and any differing round's files
-  are fetched in one batch and read with the real readers against the exact expected counts.
-  If a kernel's files are measured not to be byte-stable between identical rounds, that kernel
-  fetches and decodes every round. The loop runs inside the guest as one script, started once
-  and polled, and reports one line per round; the test checks every line.
+- A round: load the library, load both consumers, exercise, dump, reset, exercise, dump, unload all
+  three (the unload dump). The counter files of each of the three checkpoints are moved aside, so
+  every round starts with an empty coverage directory and no round's counts add to another's. The
+  guest cannot decode a counter file, so the check is in two parts: on the guest, every round's
+  files must be byte-identical to the first round's at the same checkpoint; on the host, the first
+  round's, the last round's and any differing round's files are fetched in one batch and read with
+  the real readers against the exact expected counts. Measured 2026-12-23: the files are
+  byte-identical between identical rounds. Six rounds from one boot gave one digest per checkpoint
+  (dump, dump after a reset, unload dump) on the 2.6.16, 2.6.32, 4.4 and 6.17 debug guests with
+  their era gcc and on the plain 6.17 guest with clang 21. The guests not measured get the same
+  check in the lane itself, since a differing round is fetched and decoded; a kernel whose files
+  turn out not to be byte-stable fetches and decodes every round. The loop runs inside the guest as
+  one script, started once and polled, and reports one line per round; the test checks every line.
 - Each image runs at least two boots a night, so an image under the 150-round ceiling still
   sees hundreds of rounds; the chaos lane's rounds do not count towards that.
 - Rounds per boot are a setting, `OTTO_KMODCOV_ROUNDS`, with a per-image ceiling on every
@@ -322,6 +336,22 @@ One test per guest image (plain and debug), one boot per test:
   2.6.16 debug image (no lock prover) have no ceiling and run 300 by default. A ceiling is
   counted in module loads per boot, so the chaos lane, whose scenarios load more often per
   round, measures its own.
+- The kernel log is drained during the rounds, because hundreds of rounds write more than the
+  ring holds. At every checkpoint the guest script reads and clears the ring in one call
+  (`dmesg -c`, one system call, so no message falls between the read and the clear), appends
+  what it read to a file on the guest and writes a numbered marker. After the final unload there
+  is a last drain. The test requires every marker exactly once and in order, so a wrap between
+  two checkpoints is a failure, and checks the whole file for faults. The taint check on images
+  without `/proc` taint flags keeps its evidence, since the file holds the whole log. The file
+  is deleted before the memory measurement.
+- The fault patterns gain the old allocator's `Slab corruption` report, which the 2.6 debug
+  images print without `BUG:`.
+- The lanes keep their own records. `make kmodcov`'s observation directory is emptied by a run's
+  first record and feeds the committed matrix, so the lanes write to their own directory with
+  their own record kind, which the matrix collator never reads. There is one record per test,
+  guest, scenario and boot, and its name carries all four, so two boots of one image do not
+  overwrite each other. It adds the accelerator, the host architecture, the image digest, and
+  the rounds asked and run.
 - At the end of the boot:
   - none of our modules in `/proc/modules` or `/sys/module`, the kernel log clean, no
     forced-module taint;
@@ -332,7 +362,13 @@ One test per guest image (plain and debug), one boot per test:
     message that it disabled itself appears in between;
   - on images with the leak detector: debugfs is mounted for the purpose after the last unload,
     two scans more than five seconds apart report nothing, and it is unmounted again (the
-    rounds themselves run with it unmounted);
+    rounds themselves run with it unmounted, except during the allocation-failure scenario of
+    5.5). On 3.13 and 4.4 the leak detector switches itself off for the rest of the boot when
+    one of its own records cannot be allocated, and a slab failure in the filtered task does
+    that (measured in the dump rounds, 5.5). On those two kernels the end-of-boot checks of the allocation-failure
+    scenario's boot (every chaos scenario has its own, 5.5) leave the leak scan out; the page
+    says so. From
+    5.4 the detector keeps a reserve and stayed on;
   - memory: coverage files deleted and caches dropped, then growth between round 50 and the
     last round compared with an allowance measured on that image over ten boots, against a
     control boot that runs the same rounds with an uninstrumented module. Before an allowance
@@ -343,9 +379,10 @@ One test per guest image (plain and debug), one boot per test:
 
 ### 5.5 The chaos lane
 
-Marker `kmodcov_chaos`, carried with `kmodcov` only (same reasoning as 5.4). Runs on the debug
-images; the writers and churn scenarios also run on the plain images. One boot per scenario,
-each with its own round count under the image's ceiling.
+Marker `kmodcov_chaos`, carried beside `integration` and `kmodcov`, with no `stability` and no
+`chaos` (same reasoning as 5.4). Runs on the debug images; the writers and churn scenarios also run
+on the plain images. One boot per scenario, each with its own round count under the image's
+ceiling.
 
 Exactness under concurrency is defined, not assumed. One mutex serializes dump, reset,
 registration and unregistration; the exercise does not take it, and a dump adds the live
@@ -358,39 +395,157 @@ scenario; a total that is wrong at a quiescent checkpoint is a lost update and a
 
 A scenario passes when every operation either completed or failed with an error the reference
 lists for that operation, the end state below holds at the checkpoint, and the end-of-boot
-checks of 5.4 hold.
+checks of 5.4 hold. The allocation-failure scenario's kernel-log check differs in one way: it
+expects the reports that 5.5 names for a failed allocation, and only those.
+
+What a later dump holds is the same in every scenario. The library adds the live counters into a
+running total per unit and writes that total. A write, successful or not, does not clear it;
+only a reset does. So after any failed dump the next successful dump holds every count since
+load or the last reset, together with what an earlier load's file contributed. A reset discards
+that contribution too, and it is not read again in that load. "The totals" in the table means
+this.
 
 | Scenario | What runs against the rounds | Expected end state |
 |---|---|---|
 | writers | four processes writing `dump` and `reset` in a loop | counts exact after the writers stop and one reset |
 | two consumers | both consumers loaded at the same moment; then the second loads and unloads in a loop while the first dumps | both register; the first consumer's counts exact at each checkpoint |
-| unload races | `rmmod` of the consumer while a `dump` write is in flight; `insmod` while the previous `rmmod` finishes | the write returns success or `-ENODEV`; the unload dump holds the totals |
+| unload races | `rmmod` of the consumer while a `dump` write is in flight; `insmod` while the previous `rmmod` finishes | the write returns success or `-ENODEV`, or opening `dump` fails with `ENOENT`; the unload dump holds the totals |
 | churn | eight writers creating, filling and deleting files beside the coverage directory, on a sized tmpfs so the guest's memory is not exhausted | counts exact |
-| full | the coverage tmpfs filled to the last byte before a dump | the dump fails with `-ENOSPC`, the counts in memory are kept, the earlier file is lost (below) |
-| read-only | remounted read-only before a dump, read-write after | the dump fails with `-EROFS`, counts are kept, the next dump holds the totals |
-| removed | the coverage directory removed while a dump is writing | the library recreates it; the next dump holds the totals |
-| allocation failure | allocations of the loading and dumping tasks made to fail (debug images from 2.6.25; 2.6.16 per section 4) | load or dump fails with `-ENOMEM` or completes; nothing leaks; a later round is exact |
+| full | a filler that keeps the coverage tmpfs full while a dump rewrites valid files | at least one unit fails with `-ENOSPC` and its earlier file is lost (below); the counts in memory are kept; after space is freed the next dump is exact for every unit |
+| read-only | remounted read-only before a dump, read-write after | the dump fails with `-EROFS`, the files are untouched, counts are kept, the next dump holds the totals |
+| removed | the coverage directory removed while a dump is writing | the dump succeeds, with or without a file left, or fails with `-ENOENT` (below); the next dump recreates the directory and holds the totals |
+| allocation failure | allocations of the loading and dumping tasks made to fail (every debug image; the method per kernel is in 5.5) | load or dump fails with `-ENOMEM` or completes; nothing leaks; a later round is exact |
 
 - **The error list.** The reference has prose for three errors and no table. The lanes'
   pull request writes the table, per operation (load, dump, reset, unload), including the
   errors that are the module loader's and not the library's, before any scenario is judged
   against it. An errno outside the table is a finding in the reference or the library, decided
   per case.
-- **A dump onto a full filesystem.** The library truncates a counter file before writing it,
-  so a dump that then fails leaves the previous good file destroyed; if the unload dump fails
-  too, that load's counts are gone. This landing documents that as the behaviour and the
-  scenario checks exactly it (the `full` row's end state: the failed dump reports its error,
-  the counts in memory are kept, and after space is freed the next dump holds the totals since
-  the last successful dump). Keeping the old file until the new one is complete is a separate
-  product change (section 8).
-- **Allocation failures.** They need `CONFIG_FAULT_INJECTION_DEBUG_FS` and debugfs mounted for
-  the scenario: the per-task filter, failing allocations that may sleep (every allocation the
-  library makes may), and silencing the injector's own stack dump are debugfs settings, and a
-  boot parameter alone would fail allocations of the whole system or none of the library's. The
-  large buffers are `vmalloc` below 4.12, which needs page-allocation failures as well. From
-  4.14 the scenario sweeps deterministically with the per-task fail-nth file; below, a
-  probability with the task filter. The scenario must show at least one injected failure in a
-  registration and one in a dump, separately, or it fails as vacuous.
+- **A dump that fails part-way.** A dump goes on past a unit that failed and returns the first
+  error, so some units' files are then new and some are not. No count is lost in memory.
+- **A dump onto a full filesystem.** The library opens a counter file with `O_TRUNC` before
+  writing it, so a dump that then fails leaves the previous good file destroyed; if the unload
+  dump fails too, that load's counts are gone. This landing documents that as the behaviour.
+  Keeping the old file until the new one is complete is a separate product change (section 8).
+
+  A full filesystem alone does not make a rewrite fail. Measured 2026-12-23 on the 2.6.16, 2.6.32 and
+  6.17 debug guests with a 256 KiB tmpfs and nothing else writing, the dump succeeds, also when the
+  filesystem is refilled to the last byte just before it: each counter file is under one page, and
+  truncating it frees the page the rewrite then takes. Two ways a write can run out of space are:
+  - The files do not exist yet or are empty. Measured on the 2.6.16, 2.6.32, 4.4 and 6.17 debug
+    guests, this is deterministic: the write to `dump` fails with `ENOSPC`, the library logs
+    `failed: -28` for each of the three units, and each file is left at 0 bytes. A second dump
+    fails the same way, since an empty file holds no page to free. After the filler is removed the
+    next dump writes all three files at full size, and so does the unload dump.
+  - Another writer takes the freed page between the truncation and the write. This is a race.
+
+  The scenario checks the second case, the one that destroys a good file. It starts from valid files,
+  keeps a filler writing while the dump runs, and records per unit which of three things happened:
+  the dump succeeded, it failed and the file is untouched (a dump can also fail before the
+  truncation, at the directory or the open), or it failed and the file is short or empty. An epoch
+  is vacuous, not a pass, unless at least one unit fails with `-ENOSPC` and its previously valid
+  file is short or empty. The scenario counts the qualifying epochs and requires at least one.
+- **A dump onto a read-only filesystem.** Measured 2026-12-23 on the 2.6.16, 2.6.32 and 6.17
+  debug guests: the write to `dump` fails with `EROFS`, the library logs `failed: -30` per unit,
+  the files are untouched, and the dump after remounting read-write succeeds.
+- **A removed directory.** The library recreates the directory and then opens the file, and the
+  directory can vanish between the two or after the open. A dump in this scenario may succeed
+  with the file present, succeed with no file left (unlinked after the open), or fail with
+  `-ENOENT`. The end state is the same for all three. Measured 2026-12-23 on the same three
+  guests, with the directory removed between dumps and not during one: the next dump recreates
+  the directory and all three files.
+- **Unload.** The unload dump's result is discarded. A failure to write is logged; a failed
+  allocation on that path is not. A clean kernel log and an absent module therefore do not prove
+  that the last counts were captured: after every unload both lanes read the files and check the
+  counts, the exit line among them. The old BusyBox `rmmod` exits 0 when the loader refused, so
+  `/proc/modules` is read, never `rmmod`'s status alone.
+- **Unload races.** Once the module's sysfs group is gone, opening `dump` fails in the shell with
+  `ENOENT`; the error table lists it beside `-ENODEV`.
+- **Allocation failures.** The kernel's injector needs `CONFIG_FAULT_INJECTION_DEBUG_FS` and
+  debugfs mounted: the per-task filter and failing allocations that may sleep (every allocation the
+  library makes may) are debugfs settings, and a boot parameter alone would fail allocations of the
+  whole system or none of the library's. What the injector can fail without the kernel itself
+  breaking was measured on 2026-12-24, on probe images of every debug base guest:
+
+  | Kernel | A load (registration) | A dump | What the kernel does with other failures |
+  |---|---|---|---|
+  | 5.4, 5.15 (both word sizes), 6.17 | injector | injector | nothing found in the kernel (the lock prover's report on 5.4 is the library's, 8) |
+  | 4.4 | injector, slab only, switched on by the test module | injector, slab only; override for the large buffers | the OOM killer ends the `insmod` whose page fault failed |
+  | 3.13 | injector, slab only, switched on by the test module | injector, slab only; override for the large buffers | the OOM killer ends the shell, the session's among them |
+  | 2.6.25 (both word sizes) | injector, slab only, switched on by the test module | injector, slab only; override for the large buffers | the module loader dereferences a null pointer after a failed allocation of its own |
+  | 2.6.32 | override | override | a failed allocation inside `vmalloc` leaves the kernel writing to a structure it has freed; a slab failure reaches it too, and the guest stops |
+  | 2.6.16 (both word sizes) | override | override | no injector |
+
+  - From 4.14 the scenario sweeps deterministically with the per-task fail-nth file, slab and page
+    allocations, and then runs a probability with the task filter.
+  - On 2.6.25, 3.13 and 4.4 the injector fails slab allocations only, with a probability and the
+    task filter on the shell that writes `dump`, and nothing else is injected in that task. Measured:
+    300 rounds or more on each, 98 to 212 injected failures reported, every dump after a failed
+    one returned success, the lock prover still on. The probe did not compare the files; the
+    scenario does. The large buffers are `vmalloc` below 4.12. A slab failure inside `vmalloc`'s
+    own bookkeeping fails the buffer too, so the injector reaches the large buffers by chance; the
+    override fails each of them on purpose.
+  - On the same three kernels a registration fails the same way, but the task filter cannot be
+    set from the shell: the loader's own allocations in that `insmod` would fail too. The test
+    module, which is a fixture, takes a module parameter, compiled in only where the kernel has
+    fault injection. When it is set, the module marks its own task for injection just before it
+    registers and clears the mark just after. Without the parameter the module loads as before,
+    and the round that must be exact after a failed load is loaded without it. Measured on
+    2026-12-25 with a probability of 5%, slab only, on 4.4, 3.13 and 2.6.25 (both word sizes),
+    with a probe module that injected on every load: 75 to 200 rounds per kernel, a round being a
+    load and, when it failed, up to two more. All but 3 to 12 first loads failed. The kernel log wrapped, so the counts are lower bounds: 142 to 248 injector
+    reports survived, every one with the library's registration in its stack, and allocations
+    inside the kernel's sysfs and kobject functions were among those that failed. Every failed
+    load left the module absent and nothing was killed. A later load of a round that succeeded
+    (10 to 21 rounds per kernel) dumped and unloaded with success; the files were not compared. Beside
+    the injector's reports the log held the kernel's own report of a failed `vmalloc` (4.4), its
+    report of a failed `kobject_add` with a stack (4.4 and 2.6.25), and the lock prover's report of the
+    library (4.4 and 3.13, see 8), at which the probe stopped: hence 75 rounds on 3.13. The override
+    stays the fallback for registration on these kernels if the lane's own first runs disagree.
+  - 4.4 refuses `-1` in the injector's `times` file; the scenario writes a large count on every
+    kernel.
+  - The override is a `kmodcov_local.h` that the lane puts beside a copy of the library's sources:
+    it replaces every allocation name of the library (`KMODCOV_ALLOC`, `KMODCOV_ALLOC_ARRAY`,
+    `KMODCOV_STRDUP`, `KMODCOV_MEMDUP`, `KMODCOV_ASPRINTF`, `KMODCOV_BIG_ALLOC`), and for one task
+    it fails every allocation at one call site and logs the file, the line and the operation. The
+    header carries its own copies of the two names whose stock definitions on old kernels are
+    compatibility code, since replacing a name drops that code. The scenario names the call sites it
+    expects, by file, operation and order in the file, and fails if one is not reported or another
+    is. Where the table names the override for a load it fails the registration's counter storage;
+    where it names it for a dump it fails the dump's seed buffer (allocated by each dump while an
+    object is still unseeded; the dump after the failed one must allocate it again and be exact) and
+    its output buffer each on their own, and it checks afterwards that the files a dump creates have
+    mode `0644`. A control round with the same build and no failure selected must pass. The page
+    says which rows ran a library built with this header; that build is a second build of the
+    library for the image.
+  - The override does not reach allocations inside the kernel functions the library calls (sysfs,
+    the file operations); only the injector does, on the kernels where it is used.
+  - The scenario must show at least one failed allocation in a registration and one in a dump,
+    separately, on every kernel, by each method the table names in that operation's column for
+    that kernel, or it fails as vacuous. A failure the override made never stands in for one the injector owes, and the
+    reverse. The injector's proof is its report with a library function in the stack; the
+    override's is its own log line.
+  - Under the injector a load attempt counts as a failed registration only when a report has
+    the library's registration in its stack. Where the shell sets the task filter (from 5.4), the injector also
+    fails allocations before the module's code runs:
+    the shell cannot start `insmod` (status 126), `insmod` is ended by a signal (139) or reports
+    an error of its own (2). Whatever the status, those
+    attempts prove nothing about the library and are not counted; after any attempt the module is
+    either absent or loaded and exact.
+- **Where an allocation failed.** Where the injector is used, the scenario leaves its stack dump
+  on. Several of the library's allocation failures are not logged, and the newer BusyBox makes two
+  load calls per `insmod`, so the injector's report, with a library function in its stack, is the
+  only attempt-specific proof that an allocation failed in a registration or in a dump. The
+  scenario reads and clears the kernel log after every attempt (the probe's log wrapped within 25
+  rounds), and its check expects exactly those reports and the two the kernel adds of its own: its
+  allocation-failure report for a failed `vmalloc`, and its report of a failed `kobject_add`.
+  It also expects the leak detector's own messages when one of the detector's allocations fails:
+  on 3.13 and 4.4 that it cannot allocate a record and has switched itself off, from 5.4 that it
+  cannot allocate a scan area and scans the whole object. Anything else the fault patterns match is a failure. 2.6.25 on x86_64 prints a module's frame as `:otto_kmodcov:function`, the others as
+  `function [otto_kmodcov]`. Where the override is used, its own log line is that proof. A failed
+  `vmalloc` prints the kernel's allocation-failure report with a call trace whatever the injector's
+  setting, and a slab failure alone can fail one, so the check expects that report wherever the
+  injector is used.
 - **Interleaving.** Every guest has two CPUs and preemption. Under emulation on the arm64 dev
   VM the two virtual CPUs take turns on one thread; on the hosted x86_64 machine they run in
   parallel. A night's failure may therefore not reproduce on test1. Every observation records
@@ -461,14 +616,150 @@ the run, names the asset, and opens an issue. Whether each image rebuilds byte-i
 not been measured: the first runs are the measurement, and an image that cannot be made
 identical is recorded with its differing members, per the parent design.
 
+### 5.9 Rebuilding a published guest
+
+`guests-4` republishes guests whose ids are already published: every debug base from 2.6.25
+with each of its `-gcov` twins (fault injection, and `MAGIC_SYSRQ` for the task listing), and
+all three 5.15 i386 guests, the plain one included (`CONFIG_COMPAT_32BIT_TIME`, without which
+the guest's `sleep` returns at once). That is 16 guests and 64 assets. Before this section's
+changes the image workflow cannot do it: release mode builds only guests with no pins, and the
+upload guard refuses any asset name that a guests release already holds.
+
+Rules that do not change: a published release is never edited or deleted; an old commit's pin
+file keeps verifying against the releases it names; the workflow never names a guest itself.
+
+#### The rebuild list is committed
+
+- The pin file gains `rebuild`: guest ids, each with the release its assets are pinned to when
+  the rebuild is asked for. It is empty except between the commit that asks for a rebuild and
+  the commit that pins its result, and is reviewed like any other change.
+- The plan of a release-mode run is the unpinned guests and the listed ones
+  (`ids --unpublished` becomes `ids --to-build`, or keeps its name and gains the list; the
+  builder's choice). No new dispatch input.
+- A list is refused, in a unit test and again by the builder, when it names an id that is not
+  in the recipe, an id that has no pins, a base without every twin that inherits its fragments,
+  or a twin without its base. Both halves of a comparison pair are therefore always rebuilt
+  together.
+- A listed guest whose assets are no longer pinned to the release recorded beside it is refused
+  by a unit test: the commit that pinned its result did not empty the list.
+- The pin commit moves all four assets of every rebuilt guest (image, configuration, build
+  tree, source archive) to the new release with their new digests, and empties the list. A
+  guest whose four assets do not name one release is refused by a unit test.
+
+#### The guard
+
+- An asset of a listed guest, by its exact asset name, passes only when the release the pin
+  file names for it holds it and no guests release with a higher number does, drafts included.
+  (Earlier releases keep the superseded copies for good, so a guest can be rebuilt more than
+  once.) An asset of any other guest is refused wherever it is held, as today.
+- So a draft `guests-4` that already holds the rebuild stops a second run for `guests-5`, as a
+  draft stops a second run today. The rule for an abandoned draft is unchanged: the maintainer
+  deletes it first.
+- Both guard calls (before the build and before the upload) and the workflow's own check that
+  the target number is unused stay. That check also refuses a number that is not higher than
+  every existing guests release, drafts included: a rebuild sent to a number left free below the
+  pinned release would escape the "no higher number" rule and block every later rebuild of the
+  guest (added in review, 2026-12-23).
+- Added in review, 2026-12-23, for the owner to confirm with the pull request:
+  - Release mode runs only on `main`. A probe runs on any ref; a release built from a branch
+    would publish an unreviewed recipe, or leave a draft that blocks the run from `main`.
+  - A release number has at most six digits, requested or existing, so no comparison of
+    numbers can overflow and pass.
+  - The draft is run on the bed before the owner publishes it: its assets downloaded, the pin
+    commit prepared locally, test1 and the trees provisioned, `make kmodcov` green. A published
+    release is never deleted and the guard refuses a later rebuild while a higher-numbered
+    release holds the asset, so a bad published release could be superseded only by pinning it
+    first; a bad draft is deleted.
+  - The installed image is hashed again once the guest has logged in, and the guest is stopped
+    if it is no longer the pin: the image could be replaced between the first hash and QEMU
+    reading it.
+  - The provisioning script holds a lock per tree while it clears, unpacks and stamps, so two
+    runs cannot leave one's stamp on the other's tree.
+- The shared userland is not a guest's asset; it is still checked byte-identical to its pin and
+  is not uploaded again.
+
+#### One build path
+
+- All 16 guests, the 2.6.25 and 2.6.32 debug guests included, are built by the workflow. The
+  plain 2.6.16 and 2.6.32 guests of `guests-3` were built there, so "never builds a 2.6 guest
+  on a hosted machine" is no longer true and the provisioning page stops saying it. The debug
+  2.6 builds on a hosted machine are measured in probe mode first. If one cannot be built
+  there, a by-hand path is designed and reviewed then (how the run's plan leaves that guest
+  out, the guard call, the upload into the same draft, and the check that the release is
+  complete before it is published); this design does not assume one.
+- The workflow's five-hour limit is a limit, not a measured duration: the probe run says
+  whether 16 guests fit one run, and if not the release is built in two runs into one draft,
+  which needs a stated exception to two rules kept above (the target number is unused; a draft
+  that holds the asset refuses the run). That exception is designed, and reviewed, only if the
+  measurement needs it; this design does not assume it.
+
+#### Where the options go
+
+- A published image's fragments are never edited unless that image is on the rebuild list.
+  Fault injection is a new fragment listed by each debug base from 2.6.25 (the twins inherit
+  it). `COMPAT_32BIT_TIME` is a new fragment listed by the three 5.15 i386 entries only; the
+  shared i386 fragment, which older guests use, is not touched. The plain 5.15 i386 entry
+  replaces its base's fragments, so it lists the new fragment itself and requires the symbol.
+- The new symbols go under `required`, not `checks`: `checks` is copied into the matrix's
+  column descriptions, and fault injection is not a check.
+- After the re-pin the three 5.15 i386 lab entries drop their `timeout_style` override, and a
+  bed test shows `sleep 2` taking two seconds on each.
+
+#### The bed must run what the checkout pins
+
+The ids were unique per image until now, so an installed image could not be the wrong one.
+After a rebuild it can: test1 holds one image per id, replaced only when provisioning is run
+again, and a peer checkout on older pins shares the bed. Debug images have no symbol versions,
+so a module built against the old tree would load into the new kernel without complaint.
+
+- Before a guest's unit is started, the suite compares the digest of the kernel image installed
+  on test1 with the pin and fails, naming the provisioning command, on a difference. The shared
+  userland is installed the same way but is never rebuilt, so it is not compared.
+- A build tree on the development machine is used only when its stamp is the pinned digest of
+  the tree's archive; the stager's shortcut for a tree that is already there checks the stamp,
+  with staging on or off.
+- The download cache is shared by every checkout and keyed by name. The provisioning script
+  hashes and unpacks one private copy of what it fetched, and refuses it unless that digest is
+  the pin (today it stamps whatever it hashed, and another checkout can replace the cached file
+  between the hash and the unpacking). Keying the cache by digest is left to the builder if two
+  checkouts on different pins are seen to refetch in turn.
+- Provisioning does not restart a running unit; the lane refuses a unit that is already active,
+  as today.
+
+#### What is rerun, and what else moves
+
+- The pull request that re-pins runs `make kmodcov` again and regenerates the matrix. An
+  observation record gains the digest of the image it ran on (both images for a comparison of a
+  guest with its twin; each is the digest the suite compared with the pin before starting that
+  guest, and the collator refuses a record without them), kept through collation, so a
+  regenerated matrix shows what it measured.
+- Unit fixtures that describe a past release by its members keep doing so from data of their
+  own, not from the current pins.
+- The workflow's header and the provisioning page's release procedure are rewritten to this
+  section.
+
+Considered and not taken: new ids for the rebuilt guests (every lab entry, unit, golden and
+matrix column renamed for an image that replaces the old one in every use); a rebuild list as
+a dispatch input (unreviewed, and the workflow would name guests itself); uploading the whole
+guest set into each release.
+
 ## 6. Landing shape
 
-Three pull requests, each leaving the tree releasable:
+Three pull requests, each leaving the tree releasable. Splitting the second into 2a and 2b is a
+change proposed after the approval of 2026-12-23, which the owner is asked to confirm:
 
 1. **Plain guests** (closes #2212): 5.1, 5.2, 5.3, the matrix and docs for them. Needs
    `guests-3` published before its bed cells can pass.
-2. **The lanes** (refs #1972): 5.4, 5.5, 5.6, the error table, and the debug images with fault
-   injection (`guests-4`).
+2. **The lanes**, proposed in two parts. The reason for the split: the image workflow builds the
+   revision it is dispatched on, and a branch is pushed only after a full gate, so the recipe that
+   builds `guests-4` has to be gated and merged before the lanes that need its images can be.
+   - **2a, rebuilding a published guest** (refs #1972, #2293): this amended spec, the bed
+     safeguards, the rebuild list and its guard, and the recipe changes with the rebuild asked
+     for (5.9). Probe runs are dispatched on its branch after its first gated push; the release
+     run is dispatched on main after it merges.
+   - **2b, the lanes** (refs #1972, closes #2293): starts with the commit that pins `guests-4`,
+     the rebuilt images with fault injection, once the owner has published it; then 5.4, 5.5, 5.6
+     and the error table.
 3. **The nightly job and rebuild-and-compare** (closes #1972): 5.7, 5.8, provisioning for an x86_64 host.
 
 Measured first, because each can change the shape above:
@@ -477,10 +768,21 @@ Measured first, because each can change the shape above:
    gcc 4.7 on 2.6.16 are unproven), then what each loader does with each kind of module (5.2).
 2. The hosted-machine measurements of 5.7.
 3. One debug image with fault injection and the debugfs settings of 5.5, and the two 2.6.16
-   candidates of section 4.
-4. Module loads until the lock prover stops, per debug kernel, under the chaos scenarios.
+   candidates of section 4. Which fault-injection symbols each debug kernel resolves, and whether
+   a failed `vmalloc` under page-allocation injection prints a call trace of its own, beside the
+   injector's report, that the fault patterns would match.
+4. Module loads until the lock prover stops, per debug kernel, under each chaos scenario.
 5. One guest of each published release rebuilt from its recorded commit, before monthly byte
    comparisons are promised.
+6. Whether the 2.6.25 and 2.6.32 debug guests build on a hosted machine, and how long 16 guests
+   take (5.9).
+7. The memory allowance per image over ten boots, and that a known leak fails the check (5.4).
+8. A removal of the coverage directory during a dump, and a filler racing a dump on a full
+   filesystem (5.5).
+
+Measured 2026-12-23 and no longer open: whether counter files are byte-identical between
+identical rounds (5.4), and what a dump does on a read-only filesystem and on a full one with
+nothing else writing (5.5).
 
 ## 7. Left to the builder
 
@@ -494,14 +796,56 @@ Made by the owner, 2026-12-20:
 - Every debug image from 2.6.25 gains fault injection; 2.6.16's allocation-failure coverage is
   measured first and may end as a documented gap.
 - The design is approved as written, with its recommendations:
-  1. A dump onto a full filesystem destroys the previous counter file (5.5). This landing
-     documents it and the chaos lane checks exactly it. Keeping the old file until the new one
+  1. If a dump truncates a valid counter file and the write that follows fails, the previous
+     file is lost (5.5; worded from the measurement of 2026-12-23, since a full filesystem alone
+     does not cause it). This landing documents it, and the chaos lane checks this outcome with
+     a competing writer. Keeping the old file until the new one
      is complete, so counts keep accumulating in the filesystem across a failed dump, is wanted
      eventually and is filed as its own product change.
   2. Each debug base image keeps one short round trip in `make kmodcov` (5.3).
   3. Plain 2.6.16 cells are claimed when they pass, without the debug columns' attribution
      note (5.3).
-  4. Three pull requests (6).
+  4. Three pull requests (6); a split of the second is proposed below.
   5. Two releases for the owner to publish when their drafts are ready:
      `ci-assets-kmodcov-guests-3` (plain images) and `ci-assets-kmodcov-guests-4` (debug images
      with fault injection).
+
+Rebuilding a published guest: approved 2026-12-23 (5.9), with the corrections to 5.4 and 5.5 that
+came with it. `ci-assets-kmodcov-guests-4` therefore also holds the plain 5.15 i386 guest.
+
+Two facts measured on 2026-12-23 that those sections rest on:
+
+- Counter files are byte-identical between identical rounds, at each of the three checkpoints, on
+  the five guests measured (5.4).
+- A dump that rewrites existing files on a full tmpfs succeeds when nothing else is writing. A
+  first dump onto a full tmpfs fails with `ENOSPC` every time and leaves empty files (5.5). So on
+  the guests measured, the loss described in decision 1 above needs another writer to take the
+  freed page.
+
+Made by the owner on 2026-12-24 and 2026-12-25, from the probe measurements (5.5):
+
+- Which failures the kernel's injector makes and which the override makes, per kernel, is the
+  table in 5.5. The override is used beyond 2.6.16, which the approval of 2026-12-20 did not
+  foresee: on 2.6.32 for everything, and on 2.6.25, 3.13 and 4.4 for what the injector cannot fail
+  there without the kernel breaking (the large buffers).
+- On 2.6.25, 3.13 and 4.4 a registration is failed by the kernel's injector, switched on by the
+  test module around its own registration call. The probe of that method ran without the
+  kernel breaking (5.5); it did not compare files or reload without injection, which the lane
+  does. The override stays the fallback there if the lane's first runs disagree.
+- The lock prover reports the library's registration when the creation of its sysfs files fails:
+  the files are created and rolled back under the lock their handlers take. The prover then
+  switches itself off for the rest of the boot. That is a defect of the library, and it is fixed as
+  a product change in the lanes' pull request; the lanes do not tolerate the report. It was seen
+  on 5.4, 4.4 and 3.13; its absence elsewhere is not evidence that the path is sound there. The
+  fix is committed before the scenario, and the `debug_locks` check of 5.4 fails if it regresses.
+
+Three changes made after that approval, to be pointed out to the owner in the pull request:
+
+- The allocation-failure scenario leaves the injector's stack dump on and uses it as evidence
+  (5.5).
+- On 3.13 and 4.4 the allocation-failure scenario's boot ends without the leak scan, because a
+  failed slab allocation switches the leak detector off there (5.4). What the library does after
+  a failed allocation is checked for leaks by the detector on 2.6.32 (the override fails none of
+  the detector's allocations) and from 5.4 up, not on 3.13 and 4.4.
+- The lanes' work is proposed as two pull requests, 2a and 2b (6). The owner is asked to confirm
+  the split.
