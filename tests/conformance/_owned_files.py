@@ -51,7 +51,7 @@ import dataclasses
 import logging
 import re
 import shlex
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from pathlib import Path, PurePath, PurePosixPath
 from typing import NoReturn
 
@@ -291,6 +291,19 @@ def file_bytes(token: str) -> bytes:
     what came across.
     """
     return f"{token}\n".encode()
+
+
+def left_as_placed(
+    files: "Collection[OwnedFile]", there: "Mapping[PurePath, FileState | None]"
+) -> bool:
+    """Whether *there*, what root read at each path after a transfer, is *files*, each as it
+    was placed, and nothing else: THE ONE TEST that a get left the host as it was."""
+    placed = {PurePosixPath(file.path): file for file in files}
+    seen = {PurePosixPath(path): state for path, state in there.items()}
+    return seen.keys() == placed.keys() and all(
+        holds_exactly(seen[path], file.owner, file.token, file.mode)
+        for path, file in placed.items()
+    )
 
 
 def read_back(state: FileState) -> bytes:

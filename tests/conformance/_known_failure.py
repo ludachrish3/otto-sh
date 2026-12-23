@@ -9,6 +9,9 @@ a failure.
 
 from dataclasses import dataclass
 
+from otto.host.transfer.registry import TRANSFER_BACKENDS
+from tests.conformance._transfer import opens_its_own_connection
+
 
 @dataclass(frozen=True)
 class KnownFailure:
@@ -61,9 +64,15 @@ transfer identity contract's expected failure."""
 
 AS_USER_HOME_ISSUE = 2306
 """The filed defect: over a transfer that opens a connection of its own (scp, sftp, ftp), a
-``put`` or a ``get`` inside ``as_user()`` runs as the login, in the login's home. Read by
-the named user's path contract's expected failure and by its
-:class:`~scripts.render_support_matrix.Defect`."""
+``put`` or a ``get`` inside ``as_user()`` runs as the login, in the login's home, on a
+console too, where it is not refused as one with ``user=`` is. Read by
+the named user's path contract's expected failure, by the transfer identity contract's for
+several files in one call, and by the :class:`~scripts.render_support_matrix.Defect` of
+each."""
+
+AS_USER_HOME_TRANSFERS = tuple(filter(opens_its_own_connection, TRANSFER_BACKENDS.names()))
+"""The transfers :data:`AS_USER_HOME_ISSUE` is met over: each that opens a connection of its
+own (:func:`~tests.conformance._transfer.opens_its_own_connection`)."""
 
 AS_USER_LOGIN_ISSUE = 2320
 """The filed defect: ``host.login()`` inside ``as_user()`` opens as the host's login, not the

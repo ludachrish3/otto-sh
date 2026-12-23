@@ -20,6 +20,7 @@ import pytest
 from otto.host.errors import ConsoleError, StagingRefusedError, UnsupportedOnUserlandError
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
+from otto.host.transfer.base import aggregate_transfer
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from tests._fixtures.leg_cells import modelled_leg
@@ -27,23 +28,28 @@ from tests._fixtures.profiles import Cell
 from tests.conformance import _identity, _owned_files, _transferred
 from tests.conformance import test_identity_transfer_contract as contract
 from tests.conformance._known_failure import (
+    AS_USER_HOME_ISSUE,
+    AS_USER_HOME_TRANSFERS,
     NAMED_USER_TRANSFER_ISSUE,
     OWN_CREDENTIAL_TRANSFER_ISSUE,
     OWN_SIGN_IN_USER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
 )
 from tests.conformance._mints import watch_mints
+from tests.conformance._options import as_user_targets
 from tests.conformance._owned_files import (
     FileState,
+    OwnedFile,
     OwnedFileError,
     PlaceState,
     entries,
+    file_bytes,
     file_state,
     owned_dir,
     owned_file,
     place_state,
 )
-from tests.conformance._parts import parts_failed
+from tests.conformance._parts import NOT_THE_KNOWN, PartsFailed, parts_failed
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._vocabulary import POSIX
 
@@ -85,6 +91,9 @@ class Lies:
     loses_get: "tuple[str, int] | None" = None
     leaves_stray: bool = False
     repeat_writes_nothing: bool = False
+    block_as_login: "bool | None" = None
+    odd_one: "str | None" = None
+    takes_away: bool = False
 
 
 class Device:
@@ -119,6 +128,15 @@ class Device:
     another name locally when a get is refused. *repeat_writes_nothing* answers a
     second successful get of one file success without writing it. ``ls -A``
     puts every name on one line, as on a terminal.
+
+    A call naming no user inside ``as_user()`` moves its files as the block's user, or
+    as the login where *block_as_login*, which over ``ftp`` it does unless told otherwise,
+    as the product does today. Inside a block for a user in *refuses* it is refused as one
+    naming them is, unless it moves as the login. *odd_one* is what becomes of the last file
+    of several in one call there: ``login`` (moved as the login), ``user`` (moved as the
+    block's user), ``lost`` (a lost connection), ``changed`` (moved with other bytes) or
+    ``skipped`` (not moved, though it answered success). *takes_away* removes the last file
+    of a get of several from the device, whatever the get answered.
     """
 
     name = "modelled"
@@ -146,6 +164,11 @@ class Device:
         self.loses_get = told.loses_get
         self.leaves_stray = told.leaves_stray
         self.repeat_writes_nothing = told.repeat_writes_nothing
+        self.block_as_login = (
+            told.carrier == "ftp" if told.block_as_login is None else told.block_as_login
+        )
+        self.odd_one, self.takes_away = told.odd_one, told.takes_away
+        self.block: "str | None" = None
         self.fetched: "set[tuple[str | None, str]]" = set()
         self.asked: "set[tuple[str, str | None, str]]" = set()
         self.dirs: "dict[str, tuple[str, int]]" = (
@@ -229,7 +252,7 @@ class Device:
         if there := re.fullmatch(r"test -([ef]) (\S+)", command):
             found = there[2] in self.files or (there[1] == "e" and there[2] in self.dirs)
             return "", 0 if found else 1
-        if removed := re.fullmatch(r"rm (-r )?(\S+)", command):
+        if removed := re.fullmatch(r"rm (-rf? )?(\S+)", command):
             if self.rm_fails:
                 return "", 0
             path = removed[2]
@@ -240,7 +263,7 @@ class Device:
                 for p in gone:
                     self.files.pop(p, None)
                     self.dirs.pop(p, None)
-                return ("", 0) if gone else ("rm: cannot remove", 1)
+                return ("", 0) if gone or removed[1] == "-rf " else ("rm: cannot remove", 1)
             return ("", 0) if self.files.pop(path, None) else ("rm: cannot remove", 1)
         raise AssertionError(f"a command the device does not model: {command!r}")
 
@@ -267,10 +290,11 @@ class Device:
         if user in self.repeat_fails and asked in self.asked:
             return _transferred.failed_result(src, f"{src}: Connection lost")
         self.asked.add(asked)
-        if user in self.refuses:
+        whose = self.block if user is None and not self.block_as_login else user
+        if whose in self.refuses:
             raise ConsoleError(
                 f"modelled: console is single-client; a transfer runs on its one session as "
-                f"{self.login!r}, so it cannot run as {user!r}"
+                f"{self.login!r}, so it cannot run as {whose!r}"
             )
         if user in self.elevation_refused:
             named = self.refusal_names or self.login
@@ -304,10 +328,66 @@ class Device:
 
     def _as(self, user: "str | None") -> str:
         if user is None:
+            if self.block is not None and not self.block_as_login:
+                return self.block
             return self.no_user_as or self.login
         return self.login if self.ignores_user else user
 
-    async def put(self, src: Path, dest: Path, *, user=None, show_progress=True) -> Result:
+    @contextlib.asynccontextmanager
+    async def as_user(self, *, user: str):
+        assert self.block is None
+        self.block = user
+        try:
+            yield
+        finally:
+            self.block = None
+
+    async def _several(self, one, sources: "list[Path]", dest: Path, user, others) -> Result:
+        """Each of *sources* moved by *one*, the last as *odd_one* says inside a block; one
+        result, an error where any file's is, each file's own under its source."""
+        entries: "dict[Path, Result]" = {}
+        said = self.block_as_login
+        for source in sources:
+            odd = self.odd_one if self.block is not None and source is sources[-1] else None
+            if odd == "lost":
+                lost = _transferred.failed_result(source, f"{source}: Connection lost")
+                entries[source] = lost.value[source]
+                continue
+            if odd == "skipped":
+                entries[source] = _transferred.done_result(source).value[source]
+                continue
+            if odd in ("login", "user"):
+                self.block_as_login = odd == "login"
+            moved = await one(source, dest, user=user)
+            self.block_as_login = said
+            entries[source] = moved.value[source]
+            if odd == "changed":
+                others(source, dest)
+        return aggregate_transfer(per_file=entries)
+
+    async def put(self, src: "Path | list[Path]", dest: Path, *, user=None, show_progress=True):
+        def change(source: Path, dest: Path) -> None:
+            file = self.files[f"{dest}/{source.name}"]
+            file[2] = _transferred.first_byte_changed(file[2].encode()).decode()
+
+        if isinstance(src, list):
+            return await self._several(self._put, src, dest, user, change)
+        return await self._put(src, dest, user=user)
+
+    async def get(self, src: "Path | list[Path]", dest: Path, *, user=None, show_progress=True):
+        def change(source: Path, dest: Path) -> None:
+            local = dest / source.name
+            local.write_bytes(_transferred.first_byte_changed(local.read_bytes()))
+
+        if isinstance(src, list):
+            try:
+                return await self._several(self._get, src, dest, user, change)
+            finally:
+                if self.takes_away:
+                    self.files.pop(str(src[-1]), None)
+        return await self._get(src, dest, user=user)
+
+    async def _put(self, src: Path, dest: Path, *, user=None) -> Result:
         repeat = self._enter("put", user, src)
         if repeat is not None:
             return repeat
@@ -329,7 +409,7 @@ class Device:
             self.files[path] = [account, 0o644, content]
         return _transferred.done_result(src)
 
-    async def get(self, src: Path, dest: Path, *, user=None, show_progress=True) -> Result:
+    async def _get(self, src: Path, dest: Path, *, user=None) -> Result:
         repeat = self._enter("get", user, src)
         if repeat is not None:
             return repeat
@@ -478,7 +558,7 @@ def test_on_a_console_a_user_with_a_credential_of_their_own_is_refused_and_a_pro
 
 
 def test_the_console_refusal_matches_otto_s_own_sentence_and_no_other_account():
-    refusal = contract.console_refusal(_cell(), _OTHER)
+    refusal = _identity.console_refusal(_cell(), _OTHER)
     said = (
         f"modelled: console is single-client; a transfer runs on its one session as "
         f"{_LOGIN!r}, so it cannot run as {_OTHER!r}"
@@ -499,6 +579,8 @@ def test_the_parts_name_user_verb_and_case():
         f"{_OTHER}/get/denied",
         "root/put/reached",
         "root/get/reached",
+        f"as-user/{_OTHER}/put/several",
+        f"as-user/{_OTHER}/get/several",
         "login/put/keeps-owner",
         "login/put/denied-file",
     ]
@@ -868,6 +950,8 @@ _CONSOLE = {"cell": Cell("modelled", "console", "scp")}
             [
                 f"the refused put of {_OTHER} that left a file",
                 f"the refused get of {_OTHER} that left a file",
+                f"as-user/{_OTHER}'s refused put of several whose files are there",
+                f"as-user/{_OTHER}'s refused get of several whose files are there",
             ],
         ),
         (
@@ -903,6 +987,10 @@ _CONSOLE = {"cell": Cell("modelled", "console", "scp")}
                 f"a success offered as the refusal of {_OTHER}",
                 f"a get success offered as the refusal of {_OTHER}",
                 f"the refusal of {_OTHER} naming another account",
+                f"as-user/{_OTHER}'s put of several answered success where a refusal is owed",
+                f"as-user/{_OTHER}'s get of several answered success where a refusal is owed",
+                f"as-user/{_OTHER}'s put of several refused as another account",
+                f"as-user/{_OTHER}'s get of several refused as another account",
             ],
         ),
     ],
@@ -911,7 +999,9 @@ _CONSOLE = {"cell": Cell("modelled", "console", "scp")}
 async def test_each_judge_made_lax_lets_its_wrong_offers_through_the_control(
     judge, facts, directions, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(contract, judge, lambda *args, **kwargs: None)
+    for module in (contract, _identity):
+        if hasattr(module, judge):
+            monkeypatch.setattr(module, judge, lambda *args, **kwargs: None)
     console = facts == _CONSOLE
     lies: "dict[str, Any]" = {"refuses": frozenset({_OTHER})} if console else {}
     if "cell" in facts and not console:
@@ -946,8 +1036,11 @@ async def test_on_a_console_the_user_with_a_credential_is_refused_and_nothing_la
 @pytest.mark.asyncio
 async def test_on_a_console_a_refusal_that_is_not_raised_fails_the_refused_parts(tmp_path):
     with pytest.raises(AssertionError) as failed:
-        await _item(Device(), tmp_path, **_CONSOLE)
-    assert isinstance(failed.value, parts_failed(f"{_OTHER}/put/refused", f"{_OTHER}/get/refused"))
+        await _item(Device(block_as_login=True), tmp_path, **_CONSOLE)
+    assert isinstance(
+        failed.value,
+        parts_failed(f"{_OTHER}/put/refused", f"{_OTHER}/get/refused", *_BLOCK_REFUSED),
+    )
 
 
 @pytest.mark.parametrize(
@@ -1115,12 +1208,18 @@ def _with_legs(
     *as_via* models a leg's transfer naming no user running as the account the
     leg connected as: on every leg, or on the legs it names, each leg's device
     behaving on its own. *breaks_another* also leaves a file after a refused get,
-    which fails a part that defect does not. *may_sudo* lets the leg's login
+    which fails a part that defect does not. Where any leg has that defect over a
+    transfer other than nc, the cell's own device moves files inside ``as_user()`` as its
+    login, as the product does today. *may_sudo* lets the leg's login
     sudo, so root is a subject of the proxied leg; *proxy_user* declares a user
     the leg reaches through a proxy (:data:`_PROXY`, by elevation). *leg_lies*
     are the legs' own departures (:class:`Lies`).
     """
-    base = Device(leaves_empty=breaks_another, carrier=transfer)
+    base = Device(
+        leaves_empty=breaks_another,
+        carrier=transfer,
+        block_as_login=bool(as_via) and transfer != "nc",
+    )
 
     @contextlib.asynccontextmanager
     async def open_base():
@@ -1183,6 +1282,12 @@ def _as_connected(prefix: str) -> "list[str]":
 
 _ROOT_PARTS = ["proxied/root/put/reached", "proxied/root/get/reached"]
 
+_BLOCK = [f"as-user/{_OTHER}/put/several", f"as-user/{_OTHER}/get/several"]
+"""The parts asked inside ``as_user()``, declared over scp, sftp and ftp."""
+
+_BLOCK_REFUSED = [f"{part}/refused" for part in _BLOCK]
+"""The same on a console that serves one client, where the calls owe a refusal."""
+
 _DECLARED = {
     # (carrier, the leg's login may sudo): the declared parts on a cell with both legs and a
     # declared proxy user.
@@ -1211,6 +1316,10 @@ _DECLARED = {
     ("nc", True): [*_six(f"proxied/{_PROXY}"), *_ROOT_PARTS],
     ("nc", False): [*_six(f"proxied/{_PROXY}")],
 }
+
+
+for (_transfer, _), _parts in _DECLARED.items():
+    _parts += [] if _transfer == "nc" else _BLOCK
 
 
 def _both_legs(transfer: str, sudo: bool, **lies: Any) -> ResolvedCell:
@@ -1393,9 +1502,10 @@ def test_the_connected_account_defect_is_declared_only_where_the_carrier_opens_i
         known = contract.expected_item_failure(_with_legs(transfer, as_via=True), contract._ITEM)
         assert known is not None
         assert _AS_CONNECTED_ISSUE in known.reason
-        assert known.raises is parts_failed(*_as_connected("proxied/login"))
+        assert known.raises is parts_failed(*_as_connected("proxied/login"), *_BLOCK)
     assert contract.expected_item_failure(_with_legs("nc", as_via=True), contract._ITEM) is None
-    assert contract.expected_item_failure(_cell(), contract._ITEM) is None
+    on_nc = _cell(cell=Cell("modelled", "ssh", "nc"))
+    assert contract.expected_item_failure(on_nc, contract._ITEM) is None
     other = "test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused"
     assert contract.expected_item_failure(_with_legs("scp", as_via=True), other) is None
 
@@ -1485,7 +1595,7 @@ async def test_the_chained_leg_asks_its_login_alone_and_declares_where_the_carri
         return
     assert known is not None
     assert "chained login" in known.reason
-    assert known.raises is parts_failed(*_as_connected("chained/login"))
+    assert known.raises is parts_failed(*_as_connected("chained/login"), *_BLOCK)
     with pytest.raises(known.raises):
         await _leg_item(resolved, tmp_path)
 
@@ -1526,7 +1636,7 @@ def test_over_ftp_every_named_user_is_owed_and_declared_refused_and_the_login_s_
     resolved = _cell(cell=_FTP)
     known = contract.expected_item_failure(resolved, contract._ITEM)
     assert known is not None
-    assert known.raises is parts_failed(*_six(_OTHER), *_ROOT_TWO)
+    assert known.raises is parts_failed(*_six(_OTHER), *_ROOT_TWO, *_BLOCK)
     assert _OWN_SIGN_IN_ISSUE in known.reason
     assert {"login/put/keeps-owner", "login/put/denied-file"} <= set(contract.part_names(resolved))
 
@@ -1536,7 +1646,7 @@ def test_on_an_ftp_console_the_refused_parts_are_declared_since_otto_refuses_ftp
     known = contract.expected_item_failure(resolved, contract._ITEM)
     assert known is not None
     assert known.raises is parts_failed(
-        f"{_OTHER}/put/refused", f"{_OTHER}/get/refused", *_ROOT_TWO
+        f"{_OTHER}/put/refused", f"{_OTHER}/get/refused", *_ROOT_TWO, *_BLOCK_REFUSED
     )
 
 
@@ -1625,6 +1735,7 @@ def test_the_own_credential_union_is_the_login_s_five_and_every_user_s_parts():
         *_six(f"own-credential/{_OTHER}"),
         "own-credential/root/put/reached",
         "own-credential/root/get/reached",
+        *_BLOCK,
     )
     assert _OWN_CREDENTIAL_ISSUE in known.reason
     assert _OWN_SIGN_IN_ISSUE in known.reason
@@ -1704,19 +1815,20 @@ async def test_a_refusal_that_left_a_file_fails_the_item_as_itself(tmp_path, mon
 
 
 @pytest.mark.parametrize(
-    ("shape", "failed"),
+    ("shape", "failed", "block"),
     [
-        ("get_shape", {"login/get/denied"}),
-        ("put_shape", {"login/put/denied-file", "login/put/denied-dir"}),
+        ("get_shape", {"login/get/denied"}, _BLOCK[1]),
+        ("put_shape", {"login/put/denied-file", "login/put/denied-dir"}, _BLOCK[0]),
     ],
 )
 @pytest.mark.asyncio
 async def test_a_broken_ftp_denial_shape_turns_the_login_s_parts_red(
-    shape, failed, tmp_path, monkeypatch
+    shape, failed, block, tmp_path, monkeypatch
 ):
     """On an ftp cell the login, which ftp signs in as, is asked a denied get and a denied
     directory beside its denied file: a shape that no longer reads the server's 550 or 553
-    fails exactly those parts beside the declared ones."""
+    fails exactly those parts beside the declared ones, and the block's part of that verb,
+    whose bound reads the same shape, is no longer the known one."""
     broken = dataclasses.replace(contract.CARRIER_DIAGNOSES["ftp"], **{shape: r"never {path}"})
     monkeypatch.setitem(contract.CARRIER_DIAGNOSES, "ftp", broken)
     resolved = _cell(Device(carrier="ftp"), cell=_FTP)
@@ -1724,7 +1836,8 @@ async def test_a_broken_ftp_denial_shape_turns_the_login_s_parts_red(
     assert known is not None
     with pytest.raises(AssertionError) as raised:
         await _leg_item(resolved, tmp_path)
-    assert getattr(raised.value, "parts", None) == known.raises.parts | failed
+    unbounded = known.raises.parts - {block} | {f"{block}{NOT_THE_KNOWN}"}
+    assert getattr(raised.value, "parts", None) == unbounded | failed
 
 
 def test_over_ftp_the_login_is_asked_a_denied_directory_and_get_and_over_scp_not():
@@ -1853,3 +1966,522 @@ async def test_a_wrong_account_refused_get_that_left_another_file_is_not_absorbe
         await _leg_item(resolved, tmp_path)
     parts = getattr(raised.value, "parts", frozenset())
     assert "proxied/login/get/fetched (failed, but not with the known refusal)" in parts
+
+
+# --------------------------------------------------------------------------
+# Several files in one call, inside as_user()
+# --------------------------------------------------------------------------
+
+_NC_CELL = Cell("modelled", "ssh", "nc")
+
+
+async def _failed_in_the_block(device: Device, tmp_path: Path) -> "frozenset[str]":
+    """The parts the item fails on *device*, a cell with no leg over its carrier."""
+    cell = Cell("modelled", "ssh", device.carrier)
+    try:
+        await _item(device, tmp_path, cell=cell)
+    except PartsFailed as failed:
+        return failed.parts
+    return frozenset()
+
+
+def test_a_block_is_asked_for_each_user_with_a_login_of_their_own_and_no_other():
+    proxy = (ProxyUser(login=_PROXY, proxy="sudo-su-shell", via=_LOGIN),)
+    (block,) = contract.block_subjects(_cell(proxy_users=proxy))
+    assert (block.prefix, block.user, block.account, block.denier, block.block) == (
+        f"as-user/{_OTHER}",
+        None,
+        _OTHER,
+        _LOGIN,
+        _OTHER,
+    )
+    assert contract.subject_parts(block) == _BLOCK
+    assert contract.block_subjects(_cell(switch_user=None, proxy_users=proxy)) == []
+
+
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "ftp"])
+def test_on_a_console_a_block_owes_the_refusal_a_transfer_naming_its_user_does(carrier):
+    resolved = _cell(cell=Cell("modelled", "console", carrier))
+    (block,) = contract.block_subjects(resolved)
+    named = next(one for one in contract.subjects(resolved) if one.user == _OTHER)
+    assert block.refusal is not None
+    assert block.refusal == named.refusal
+    assert contract.subject_parts(block) == _BLOCK_REFUSED
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    assert set(_BLOCK_REFUSED) <= known.raises.parts
+    assert f"#{AS_USER_HOME_ISSUE}" in known.reason
+    assert contract.block_subjects(_cell())[0].refusal is None
+
+
+async def _failed_on_a_console(tmp_path: Path, carrier: str = "scp", **lies) -> "frozenset[str]":
+    """The parts the item fails on a console over *carrier* whose device refuses ``user=``."""
+    device = Device(carrier=carrier, refuses=frozenset({_OTHER}), **lies)
+    try:
+        await _item(device, tmp_path, cell=Cell("modelled", "console", carrier))
+    except PartsFailed as failed:
+        assert device.files == {}
+        return failed.parts
+    return frozenset()
+
+
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "ftp"])
+@pytest.mark.asyncio
+async def test_on_a_console_a_block_whose_files_go_as_the_login_fails_as_declared(
+    carrier, tmp_path
+):
+    known = contract.expected_item_failure(
+        _cell(cell=Cell("modelled", "console", carrier)), contract._ITEM
+    )
+    assert known is not None
+    failed = await _failed_on_a_console(tmp_path, carrier, block_as_login=True)
+    assert failed == known.raises.parts
+
+
+@pytest.mark.parametrize("carrier", ["scp", "sftp"])
+@pytest.mark.asyncio
+async def test_on_a_console_a_block_that_refuses_passes(carrier, tmp_path):
+    assert await _failed_on_a_console(tmp_path, carrier) == frozenset()
+
+
+@pytest.mark.parametrize("odd_one", ["lost", "skipped"])
+@pytest.mark.asyncio
+async def test_on_a_console_one_file_apart_is_not_absorbed(odd_one, tmp_path):
+    failed = await _failed_on_a_console(tmp_path, block_as_login=True, odd_one=odd_one)
+    assert failed == {f"{part}{NOT_THE_KNOWN}" for part in _BLOCK_REFUSED}
+
+
+@pytest.mark.parametrize(
+    "lies", [{}, {"block_as_login": True, "odd_one": "user"}], ids=["every file", "one file"]
+)
+@pytest.mark.asyncio
+async def test_on_a_console_a_block_whose_files_go_as_its_user_is_not_absorbed(lies, tmp_path):
+    """Moved as the user the block names, a refusal is owed all the same."""
+    device = Device(**lies)
+    with pytest.raises(PartsFailed) as failed:
+        await _item(device, tmp_path, **_CONSOLE)
+    assert {f"{part}{NOT_THE_KNOWN}" for part in _BLOCK_REFUSED} <= failed.value.parts
+
+
+@pytest.mark.parametrize("block_as_login", [True, False], ids=["today", "fixed"])
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "ftp"])
+@pytest.mark.asyncio
+async def test_the_console_control_passes_whether_the_block_is_broken_or_not(
+    carrier, block_as_login, tmp_path
+):
+    refused = frozenset({_OTHER})
+    device = Device(carrier=carrier, refuses=refused, block_as_login=block_as_login)
+    await _control(device, tmp_path, cell=Cell("modelled", "console", carrier))
+    assert device.files == {}
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [{"kind": "local"}, {"login_stand_in": True}, {"login": None}],
+    ids=["on the runner", "a stand-in login", "an unknown login"],
+)
+def test_a_cell_whose_file_permissions_are_not_real_is_not_asked(facts):
+    """Though it names a user with a login of their own, whom a block may be entered for."""
+    resolved = _cell(**facts)
+    assert [target.user for target in as_user_targets(resolved)] == [_OTHER]
+    assert not contract.applicable_cell(resolved)
+    assert contract.applicable_cell(_cell())
+
+
+def test_the_block_s_known_break_is_declared_for_each_carrier_with_a_connection_of_its_own():
+    assert set(AS_USER_HOME_TRANSFERS) == {"scp", "sftp", "ftp"}
+
+
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "ftp"])
+@pytest.mark.asyncio
+async def test_a_block_whose_every_file_is_refused_as_the_login_fails_as_declared(
+    carrier, tmp_path
+):
+    device = Device(carrier=carrier, block_as_login=True)
+    known = contract.expected_item_failure(
+        _cell(cell=Cell("modelled", "ssh", carrier)), contract._ITEM
+    )
+    assert known is not None
+    assert f"#{AS_USER_HOME_ISSUE}" in known.reason
+    failed = await _failed_in_the_block(device, tmp_path)
+    assert failed == known.raises.parts
+    assert set(_BLOCK) <= failed
+
+
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "nc"])
+@pytest.mark.parametrize("odd_one", ["login", "lost", "changed", "skipped"])
+@pytest.mark.asyncio
+async def test_one_file_of_several_not_the_user_s_fails_outside_the_declaration(
+    odd_one, carrier, tmp_path
+):
+    """The rest are the block's user's, so the call is not the known break where the carrier
+    has it, and a plain failure where it has not."""
+    failed = await _failed_in_the_block(Device(carrier=carrier, odd_one=odd_one), tmp_path)
+    suffix = "" if carrier == "nc" else NOT_THE_KNOWN
+    assert failed == {f"{part}{suffix}" for part in _BLOCK}
+
+
+@pytest.mark.parametrize("odd_one", ["user", "lost", "skipped"])
+@pytest.mark.asyncio
+async def test_the_known_break_with_one_file_apart_is_not_absorbed(odd_one, tmp_path):
+    """Every file but one is refused as the login's: the one moved as the user, lost another
+    way, or answered as moved, takes the call outside the declaration."""
+    device = Device(block_as_login=True, odd_one=odd_one)
+    failed = await _failed_in_the_block(device, tmp_path)
+    assert failed == {f"{part}{NOT_THE_KNOWN}" for part in _BLOCK}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_get_of_several_that_left_a_file_is_not_absorbed(tmp_path):
+    device = Device(block_as_login=True, leaves_stray=True)
+    failed = await _failed_in_the_block(device, tmp_path)
+    assert f"{_BLOCK[1]}{NOT_THE_KNOWN}" in failed
+    assert _BLOCK[0] in failed
+
+
+@pytest.mark.asyncio
+async def test_the_block_holds_the_calls_and_none_of_the_fixture_s_steps(tmp_path):
+    device = Device(carrier="nc")
+    inside: "list[str]" = []
+    run = device.run
+
+    async def noted(command, **kwargs):
+        if device.block is not None:
+            inside.append(command)
+        return await run(command, **kwargs)
+
+    device.run = noted  # type: ignore[method-assign]
+    await _item(device, tmp_path, cell=_NC_CELL)
+    assert inside == []
+    assert device.files == {}
+    assert set(device.dirs) == {str(_SCRATCH)}
+
+
+_SENT = tuple((Path(f"/local/{n}.bin"), f"t{n}") for n in range(contract.SEVERAL))
+_ALL_DONE = Result(status=Status.Success, value={path: _OK for path, _ in _SENT})
+_SURPLUS = dataclasses.replace(_ALL_DONE, value={**_ALL_DONE.value, Path("/local/x.bin"): _OK})
+"""Every file moved, and an entry for one that was not in the call."""
+
+
+def _state(owner: str, token: str) -> FileState:
+    return FileState(owner=owner, mode=0o644, size=len(file_bytes(token)), content=token)
+
+
+def _got(**changed) -> "contract.SeveralGot":
+    """Every file of :data:`_SENT` fetched, and still on the host as it was placed."""
+    placed = tuple(OwnedFile(path, token, "u") for path, token in _SENT)
+    whole = contract.SeveralGot(
+        _ALL_DONE,
+        tuple((file.path.name, file_bytes(file.token)) for file in placed),
+        placed,
+        {file.path: _as_placed(file) for file in placed},
+    )
+    return dataclasses.replace(whole, **changed)
+
+
+def _as_placed(file: OwnedFile) -> FileState:
+    return dataclasses.replace(_state(file.owner, file.token), mode=file.mode)
+
+
+def _several(**changed) -> "contract.SeveralPut":
+    entries = tuple((path.name, _state("u", token)) for path, token in _SENT)
+    whole = contract.SeveralPut(
+        _ALL_DONE, _SENT, Path("/remote"), PlaceState("u", contract.OWN_DIR_MODE, entries)
+    )
+    return dataclasses.replace(whole, **changed)
+
+
+def _with(*entries) -> "contract.SeveralPut":
+    whole = _several()
+    assert whole.after is not None
+    kept = tuple(whole.after.entries)
+    return _several(after=dataclasses.replace(whole.after, entries=(*entries, *kept[1:])))
+
+
+def test_the_put_of_several_is_judged_file_by_file():
+    contract.judge_several_put(_several(), "u", _LABEL, "w")
+    one_failed = {**_ALL_DONE.value, _SENT[0][0]: Result(status=Status.Error)}
+    wrong = {
+        "one file the login's": _with(("0.bin", _state("login", "t0"))),
+        "all the login's": _several(
+            after=PlaceState("u", 0o700, tuple((p.name, _state("login", t)) for p, t in _SENT))
+        ),
+        "one file's bytes another's": _with(("0.bin", _state("u", "t1"))),
+        "one file missing": _with(),
+        "one entry no file": _with(("0.bin", None)),
+        "a file no one sent": _with(("0.bin", _state("u", "t0")), ("x", _state("u", "x"))),
+        "no directory": _several(after=None),
+        "a failed call": _several(got=dataclasses.replace(_ALL_DONE, status=Status.Error)),
+        "a file's own failure": _several(got=dataclasses.replace(_ALL_DONE, value=one_failed)),
+        "an entry for a file no one sent": _several(got=_SURPLUS),
+        "a success that names no file": _several(got=Result(status=Status.Success, value="done")),
+    }
+    for name, seen in wrong.items():
+        with pytest.raises(AssertionError):
+            contract.judge_several_put(seen, "u", _LABEL, name)
+
+
+def test_a_mixed_put_names_the_file_that_is_not_the_user_s_and_no_other():
+    with pytest.raises(AssertionError) as failed:
+        contract.judge_several_put(_with(("0.bin", _state("login", "t0"))), "u", _LABEL, "w")
+    assert "0.bin" in str(failed.value)
+    assert "1.bin" not in str(failed.value)
+
+
+def test_the_get_of_several_is_judged_file_by_file():
+    whole = _got()
+    held = whole.held
+    first = _SENT[0][0]
+    contract.judge_several_got(whole, _LABEL, "w")
+    one_failed = {**_ALL_DONE.value, _SENT[0][0]: Result(status=Status.Error)}
+    for changed in (
+        {"held": held[1:]},
+        {"held": (("0.bin", held[1][1]), *held[1:])},
+        {"held": (*held, ("x", b""))},
+        {"got": dataclasses.replace(_ALL_DONE, status=Status.Error)},
+        {"got": dataclasses.replace(_ALL_DONE, value=one_failed)},
+        {"got": Result(status=Status.Success)},
+        {"got": Result(status=Status.Success, value="done")},
+        {"got": _SURPLUS},
+        {"there": {**whole.there, first: None}},
+        {"there": {**whole.there, first: _state("u", "t0")}},
+    ):
+        with pytest.raises(AssertionError):
+            contract.judge_several_got(dataclasses.replace(whole, **changed), _LABEL, "w")
+
+
+def _refused(diagnosed: str, verb: str) -> Result:
+    """Every file of :data:`_SENT` refused by *diagnosed*'s own measured denial."""
+    entries = {}
+    for path, _ in _SENT:
+        remote = path if verb == "get" else Path("/remote") / path.name
+        said = _DENIALS[diagnosed][verb].format(path=remote)
+        entries[path] = Result(status=Status.Error, msg=f"{path}: {said}")
+    return aggregate_transfer(per_file=entries)
+
+
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "ftp"])
+def test_the_bound_takes_the_measured_refusal_of_every_file_and_nothing_else(carrier):
+    (block,) = contract.block_subjects(_cell(cell=Cell("modelled", "ssh", carrier)))
+    empty = PlaceState(_OTHER, contract.OWN_DIR_MODE, ())
+    first = _SENT[0][0]
+    stray = ((first.name, _state(_OTHER, "t0")),)
+    for verb in ("put", "get"):
+        refused = _refused(carrier, verb)
+
+        def known(got: Result, *, verb: str = verb, left: tuple = ()) -> bool:
+            if verb == "put":
+                after = dataclasses.replace(empty, entries=left)
+                seen = contract.SeveralPut(got, _SENT, Path("/remote"), after)
+                return contract.put_all_refused(seen, block)
+            held = tuple((name, b"x") for name, _ in left)
+            return contract.get_none_fetched(_got(got=got, held=held), block)
+
+        def one(entry: Result, *, refused: Result = refused) -> Result:
+            return dataclasses.replace(refused, value={**refused.value, first: entry})
+
+        assert known(refused)
+        assert not known(refused, left=stray)
+        assert not known(one(_OK))
+        assert not known(one(_OK), left=stray)
+        assert not known(one(Result(status=Status.Error, msg=f"{first}: Connection lost")))
+        assert not known(one(dataclasses.replace(refused.value[first], status=Status.Success)))
+        assert not known(dataclasses.replace(refused, status=Status.Success))
+        assert not known(dataclasses.replace(refused, status=Status.Failed))
+        assert not known(one(dataclasses.replace(refused.value[first], status=Status.Failed)))
+        fewer = {path: entry for path, entry in refused.value.items() if path != first}
+        assert not known(dataclasses.replace(refused, value=fewer))
+        assert not known(_ALL_DONE)
+        for value in (None, "refused", dict.fromkeys(refused.value, "refused")):
+            assert not known(dataclasses.replace(refused, value=value))
+        surplus = {**refused.value, Path("/local/x.bin"): refused.value[first]}
+        assert not known(dataclasses.replace(refused, value=surplus))
+
+
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "ftp"])
+def test_the_bound_takes_each_file_s_own_denial_and_no_other(carrier, verb):
+    """An entry about another path, two files' entries swapped, and an error of the runner's
+    own file system are each not the carrier's denial of that entry's file."""
+    (block,) = contract.block_subjects(_cell(cell=Cell("modelled", "ssh", carrier)))
+    refused = _refused(carrier, verb)
+    (first, _), (second, _) = _SENT[:2]
+    said = refused.value[first].msg
+    folder = "/remote/" if "/remote/" in said else "/local/"
+    entries = {
+        "another remote path": {first: said.replace(first.name, "x.bin")},
+        "another directory": {first: said.replace(folder, "/elsewhere/")},
+        "swapped": {first: refused.value[second].msg, second: said},
+        "the runner's own": {first: f"{first}: [Errno 13] Permission denied: '{first}'"},
+        "more than the denial": {first: f"{first}: Connection lost; {said}"},
+        "the denial, then more": {first: f"{said}; Connection lost"},
+        "the denial, then a line": {first: f"{said}\n"},
+    }
+    if carrier == "ftp":
+        code = "553" if verb == "put" else "550"
+        entries["another reply"] = {first: said.replace(f"got {code}", "got 452")}
+        entries["the code elsewhere"] = {
+            first: said.replace(f"got {code}", "got 452") + f" ({code})"
+        }
+
+    def known(got: Result) -> bool:
+        if verb == "get":
+            return contract.get_none_fetched(_got(got=got, held=()), block)
+        after = PlaceState(_OTHER, contract.OWN_DIR_MODE, ())
+        return contract.put_all_refused(
+            contract.SeveralPut(got, _SENT, Path("/remote"), after), block
+        )
+
+    assert known(refused)
+    for name, changed in entries.items():
+        said_so = {path: Result(status=Status.Error, msg=msg) for path, msg in changed.items()}
+        assert said_so != {path: refused.value[path] for path in said_so}, name
+        got = aggregate_transfer(per_file={**refused.value, **said_so})
+        assert not known(got), name
+
+
+def test_a_refused_get_of_several_that_took_a_file_away_is_not_the_known_break():
+    (block,) = contract.block_subjects(_cell())
+    whole = _got(got=_refused("scp", "get"), held=())
+    assert contract.get_none_fetched(whole, block)
+    gone = {**whole.there, _SENT[0][0]: None}
+    assert not contract.get_none_fetched(dataclasses.replace(whole, there=gone), block)
+
+
+@pytest.mark.parametrize("lies", [{"carrier": "nc"}, {"block_as_login": True}], ids=["nc", "scp"])
+@pytest.mark.asyncio
+async def test_a_get_of_several_that_takes_a_remote_file_away_fails_its_part(lies, tmp_path):
+    device = Device(takes_away=True, **lies)
+    failed = await _failed_in_the_block(device, tmp_path)
+    suffix = "" if device.carrier == "nc" else NOT_THE_KNOWN
+    assert f"{_BLOCK[1]}{suffix}" in failed
+    assert device.files == {}
+
+
+@pytest.mark.asyncio
+async def test_on_a_console_a_refused_get_that_takes_a_remote_file_away_fails_its_part(tmp_path):
+    failed = await _failed_on_a_console(tmp_path, takes_away=True)
+    assert failed == {f"{_BLOCK_REFUSED[1]}{NOT_THE_KNOWN}"}
+
+
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "ftp"])
+@pytest.mark.parametrize("verb", ["put", "get"])
+def test_a_single_file_s_denial_is_its_failed_entry_s(verb, carrier):
+    """An entry that answered success, or has none, is no denial, whatever the text says."""
+    key = _SENT[0][0]
+    path = key if verb == "get" else Path("/remote") / key.name
+    denial = _transferred.failed_result(key, f"{key}: {_DENIALS[carrier][verb].format(path=path)}")
+    route = contract.diagnosis(carrier, elevated=False)
+    assert contract.carrier_denied(denial, route, verb, key, path)
+    done = dataclasses.replace(denial.value[key], status=Status.Success)
+    for value in ({key: done}, {}, None):
+        got = dataclasses.replace(denial, value=value)
+        assert not contract.carrier_denied(got, route, verb, key, path)
+
+
+class _Returns(Device):
+    """A device whose transfers return the refusal they should raise."""
+
+    async def put(self, *args, **kwargs):
+        try:
+            return await super().put(*args, **kwargs)
+        except ConsoleError as refused:
+            return refused
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_returned_and_not_raised_fails_the_item_as_itself(tmp_path):
+    device = _Returns(refuses=frozenset({_OTHER}))
+    with pytest.raises(TypeError, match="returned ConsoleError"):
+        await _item(device, tmp_path, **_CONSOLE)
+
+
+@pytest.mark.asyncio
+async def test_the_bounds_read_each_entry_s_own_status(tmp_path, monkeypatch):
+    """The control's entry answered as moved keeps its denial's words, and nothing is there:
+    only its status tells."""
+    monkeypatch.setattr(contract, "entry_failed", lambda *_args: True)
+    monkeypatch.setattr(contract, "entry_errored", lambda *_args: True)
+    with pytest.raises(AssertionError, match="the judges passed") as failed:
+        await _control(Device(), tmp_path)
+    said = str(failed.value)
+    for verb in ("put", "get"):
+        assert f"{verb} with one file answered as moved, taken for the known break" in said
+    assert "one file lost" not in said
+    assert "though refused" not in said
+
+
+def test_a_put_of_several_refused_at_another_directory_is_not_the_known_break():
+    """The directory must still be the one placed, the user's and closed to the login."""
+    (block,) = contract.block_subjects(_cell())
+    refused = _refused("scp", "put")
+    for after in (
+        None,
+        PlaceState(_LOGIN, contract.OWN_DIR_MODE, ()),
+        PlaceState(_OTHER, 0o755, ()),
+    ):
+        seen = contract.SeveralPut(refused, _SENT, Path("/remote"), after)
+        assert not contract.put_all_refused(seen, block)
+
+
+@pytest.mark.parametrize("block_as_login", [True, False], ids=["today", "fixed"])
+@pytest.mark.parametrize("carrier", ["scp", "sftp", "nc", "ftp"])
+@pytest.mark.asyncio
+async def test_the_control_passes_whether_the_block_is_broken_or_not(
+    carrier, block_as_login, tmp_path
+):
+    device = Device(carrier=carrier, block_as_login=block_as_login)
+    await _control(device, tmp_path, cell=Cell("modelled", "ssh", carrier))
+    assert device.files == {}
+
+
+@pytest.mark.parametrize(
+    ("judge", "lax", "offers"),
+    [
+        (
+            "judge_several_put",
+            None,
+            [
+                "put with one file of several the login's",
+                "put with one file's bytes wrong",
+                "put with one file missing",
+            ],
+        ),
+        (
+            "judge_several_got",
+            None,
+            [
+                "get with one file's bytes wrong",
+                "get with one file missing",
+                "get with one file gone from the host",
+            ],
+        ),
+        (
+            "put_all_refused",
+            True,
+            [
+                "put with one file there though refused, taken for the known break",
+                "put with one file answered as moved, taken for the known break",
+                "put with one file lost, taken for the known break",
+            ],
+        ),
+        (
+            "get_none_fetched",
+            True,
+            [
+                "get with one file there though refused, taken for the known break",
+                "get with one file answered as moved, taken for the known break",
+                "get with one file lost, taken for the known break",
+            ],
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_each_judge_of_several_made_lax_is_caught_by_the_control(
+    judge, lax, offers, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(contract, judge, lambda *_args: lax)
+    with pytest.raises(AssertionError, match="the judges passed") as failed:
+        await _control(Device(), tmp_path)
+    for offer in offers:
+        assert f"as-user/{_OTHER}'s {offer}" in str(failed.value)

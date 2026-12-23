@@ -23,7 +23,9 @@ The command and the transfer halves both read ``judge_refusal`` and
 half and the named user's path contract both ask a cell's legs, and read which ones
 (``asked_legs``), on which of them a transfer naming no user is another account's today
 (``wrong_account_legs``) and whose (``broken_road``), and how a leg is opened
-(``opened_leg``); the transfer half alone reads ``wrong_account_issue`` for one leg.
+(``opened_leg``); both read what a console owes a transfer for a user it refuses
+(``owed_console_refusal``) and judge it (``judge_transfer_refused``); the transfer half
+alone reads ``wrong_account_issue`` for one leg.
 """
 
 import contextlib
@@ -32,6 +34,7 @@ import functools
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+from otto.host.errors import ConsoleError
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import LoginProxyError
@@ -69,6 +72,7 @@ from tests.conformance._owned_files import prove_login, setup_host
 from tests.conformance._resolved import ELEVATION, OWN_LOGIN, ResolvedCell, Target
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import opens_its_own_ssh
+from tests.conformance._transferred import transfer_text
 
 
 def whoami_command(resolved: ResolvedCell) -> str:
@@ -169,12 +173,56 @@ def refused_on_console(resolved: ResolvedCell, target: Target) -> bool:
     otto would sign in as, since a console carries every transfer on its one session as its
     login (``UnixHost._refuse_console_transfer``). That is a user with a login of their own,
     and root where the cell declares root's credential (``root_by_name``), which otto logs in
-    with before elevating (``elevated_transfer.elevates_now``). THE ONE RULE."""
+    with before elevating (``elevated_transfer.elevates_now``). THE ONE RULE, for ``user=``
+    and for the user of an ``as_user()`` block alike."""
     if not on_console(resolved):
         return False
     if target.reached_by == ELEVATION:
         return resolved.root_by_name
     return target.reached_by == OWN_LOGIN
+
+
+CONSOLE_REFUSAL_SENTENCE = (
+    ": console is single-client; a transfer runs on its one session as {login!r}, "
+    "so it cannot run as '{{account}}'"
+)
+"""otto's refusal of a transfer as another account on a console, after the host's name
+(``UnixHost._refuse_console_transfer``), with the cell's login filled in."""
+
+
+def console_refusal(resolved: ResolvedCell, user: str) -> Refusal:
+    """What a console owes a transfer as *user*, another account than its login."""
+    sentence = CONSOLE_REFUSAL_SENTENCE.format(login=resolved.login)
+    return Refusal(ConsoleError, user, (sentence,))
+
+
+def owed_console_refusal(resolved: ResolvedCell, target: Target) -> "Refusal | None":
+    """The refusal a transfer for *target* owes on *resolved*, named with ``user=`` or by an
+    ``as_user()`` block (:func:`refused_on_console`); ``None`` where it owes the transfer."""
+    return console_refusal(resolved, target.user) if refused_on_console(resolved, target) else None
+
+
+def judge_nothing_left(names: "list[str] | None", label: str, what: str) -> None:
+    """*names*, what a refused call's destination holds after it, is empty."""
+    assert names == [], f"{label}: {what} left {names}"
+
+
+def judge_transfer_refused(
+    verb: str,
+    got: Any,
+    left: "list[str] | None",
+    refusal: Refusal,
+    label: str,
+    what: str,
+) -> None:
+    """otto refused the *verb* as *refusal* names, and nothing is where the files would be
+    (*left*): THE ONE JUDGE of a refused transfer."""
+
+    def shown(one: Any) -> str:
+        return transfer_text(one) or f"it answered {one.status!r}"
+
+    judge_refusal(got, refusal, label, f"{verb} {what}", shown=shown)
+    judge_nothing_left(left, label, f"the refused {verb} {what}")
 
 
 def asked_legs(resolved: ResolvedCell) -> "list[ResolvedCell]":
@@ -187,6 +235,11 @@ def asked_legs(resolved: ResolvedCell) -> "list[ResolvedCell]":
 def login_prefix(leg: ResolvedCell) -> str:
     """What begins the names of the parts *leg*'s login is asked, naming no user."""
     return f"{leg.leg}/login"
+
+
+def block_prefix(user: str) -> str:
+    """What begins the names of the parts asked inside ``as_user()`` for *user*."""
+    return f"as-user/{user}"
 
 
 def wrong_account_issue(leg: ResolvedCell) -> "int | None":

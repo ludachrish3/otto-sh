@@ -993,12 +993,15 @@ VOICE: "dict[str, Voice]" = {
             "place only root may reach is reached. With no user named, a put onto another "
             "account's file obeys the login's own permissions. Over a serial console, a "
             "user otto would sign in as, and root where the host declares root's credential, "
-            "is refused, since the console carries every transfer as its login. Through a "
+            "is refused, since the console carries every transfer as its login, and so is a "
+            "transfer inside such a user's `as_user()` block. Through a "
             "login proxy, a put or get naming no user is the proxied login's, not the account "
             "you connected as, through one hop or two; and one naming a user is that user's. "
             "Over `ftp`, which signs in with a credential of its own, the same holds; where "
             "the host gives `ftp` a credential of another account, a put or get naming no "
-            "user is still the login's"
+            "user is still the login's. Inside `as_user()`, one call that moves several files "
+            "moves every one of them as the user the block names, or on a serial console is "
+            "refused"
         ),
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host, "
@@ -1041,6 +1044,15 @@ VOICE: "dict[str, Voice]" = {
                     "Over `ftp`, a put or get naming any user is refused with `NotImplementedError`"
                 ),
             ),
+            Defect(
+                issue=AS_USER_HOME_ISSUE,
+                text=(
+                    "Inside `as_user()`, a put or get over a transfer that opens a connection "
+                    "of its own (`scp`, `sftp`, `ftp`) moves every file as the login, not as "
+                    "the user the block names; on a serial console, where it is owed a "
+                    "refusal, it is not refused"
+                ),
+            ),
         ),
         unproven=[
             Unproven(
@@ -1048,6 +1060,16 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "The `shell` transfer is checked on no host with a user to name: only the "
                     "BusyBox devices carry it, and they declare no second user."
+                ),
+            ),
+            Unproven(
+                short="several files inside `as_user()` for a proxied user or root, or on a "
+                "proxied login",
+                text=(
+                    "Inside `as_user()`, a call that moves several files is checked only for a "
+                    "user with a login of their own, not for one reached through a proxy, nor "
+                    "for root. It is not checked from a login that is itself reached through a "
+                    "proxy."
                 ),
             ),
         ],
@@ -1439,7 +1461,9 @@ VOICE: "dict[str, Voice]" = {
         capability=(
             "give a relative remote path with a user named, with `user=` or inside "
             "`as_user()`, and have the put land in that user's home, owned by them, and "
-            "nowhere else, and the get read that user's home, not the login's. What a user "
+            "nowhere else, and the get read that user's home, not the login's. Over a serial "
+            "console, a put or get inside `as_user()` for a user otto would sign in as is "
+            "refused, and nothing is placed or fetched. What a user "
             "whose home does not exist is owed is not yet decided: today a put and a get "
             "with `user=` fail, naming the home, and nothing is left on the host or locally. "
             "With no user named, through a login proxy, the home is the proxied login's, not that "
@@ -1478,7 +1502,8 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Inside `as_user()`, a put or get over a transfer that opens a connection "
                     "of its own (`scp`, `sftp`, `ftp`) takes a relative path from the login's "
-                    "home, and moves the file as the login"
+                    "home, and moves the file as the login; on a serial console, where it is "
+                    "owed a refusal, it is not refused"
                 ),
             ),
             Defect(

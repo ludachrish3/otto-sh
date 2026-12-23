@@ -106,6 +106,7 @@ from tests.conformance._transferred import (
     failed_result,
     failed_saying,
     judge_transferred,
+    keyed_by,
     refused_unchanged,
     shape_pattern,
     succeeded,
@@ -717,7 +718,7 @@ def known_size_mismatch(case: Case) -> bool:
     got = case.got
     if not failed(got) or link is None or link.target is None:
         return False
-    if not isinstance(got.value, dict) or set(got.value) != {case.source}:
+    if not keyed_by(got, [case.source]):
         return False
     entry = got.value[case.source]
     if not failed(entry):

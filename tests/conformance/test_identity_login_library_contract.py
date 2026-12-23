@@ -61,6 +61,7 @@ from tests.conformance._entry import MARKABLE_LEGS, is_leg, leg_of
 from tests.conformance._identity import (
     ancestry_command,
     asks_the_path,
+    block_prefix,
     judge_path,
     login_prefix,
     passing_directions,
@@ -86,9 +87,9 @@ from tests.conformance._login_seen import (
     wrong_ways_out,
 )
 from tests.conformance._login_session import cli_login_cell, library_capture
-from tests.conformance._options import REFUSED_USER, named_targets
+from tests.conformance._options import REFUSED_USER, as_user_targets
 from tests.conformance._parts import Parts, parts_failed
-from tests.conformance._resolved import OWN_LOGIN, ResolvedCell
+from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
 # The item's worst failing path, each wait at its bound.
@@ -129,7 +130,9 @@ class LibraryLogin:
     @property
     def prefix(self) -> str:
         """The parts' name prefix: ``<leg>/login``, or ``as-user/<user>/login``."""
-        return login_prefix(self.cell) if self.block is None else f"as-user/{self.block}/login"
+        if self.block is None:
+            return login_prefix(self.cell)
+        return f"{block_prefix(self.block)}/login"
 
     @property
     def switched_from(self) -> "str | None":
@@ -151,16 +154,12 @@ def described(login: LibraryLogin) -> str:
 
 def block_user(resolved: ResolvedCell) -> "str | None":
     """The one user whose ``as_user()`` block the item opens a login in: the first the cell
-    names (:func:`~tests.conformance._options.named_targets`) with a login of their own,
+    names with a login of their own (:func:`~tests.conformance._options.as_user_targets`),
     other than the cell's own login, whom a login that ignored the block would answer too,
     and root; ``None`` where there is none."""
     left_out = (resolved.login, ROOT_LOGIN)
     return next(
-        (
-            target.user
-            for target in named_targets(resolved)
-            if target.reached_by == OWN_LOGIN and target.user not in left_out
-        ),
+        (target.user for target in as_user_targets(resolved) if target.user not in left_out),
         None,
     )
 
