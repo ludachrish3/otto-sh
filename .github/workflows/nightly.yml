@@ -1140,7 +1140,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux x86_64 (glibc), Linux aarch64, macOS arm64, Windows AMD64.
+        # Linux x86_64 (glibc), Linux aarch64 and macOS arm64 stage for
+        # themselves, install and render. Windows is a machine people download
+        # the wheels on, not one otto runs on: it stages the Linux x86_64
+        # target and resolves the page's project for it, installing and
+        # rendering nothing (noxfile.py's STAGING_ONLY_HOSTS).
         runner: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
@@ -1163,13 +1167,24 @@ jobs:
           path: dist/
 
       # nox runs from a tool environment, not the project's: the dev group
-      # need not install on every cell. The tool environment holds the built
-      # wheel, binary wheels only, so the noxfile can import otto and its
-      # dependencies. bash on every runner, Windows included, expands the
-      # wheel's glob.
+      # need not install on every cell. Linux and macOS install the wheel
+      # offline, so their tool environment holds the built wheel (binary
+      # wheels only): the noxfile imports otto once it has staged. Windows
+      # only stages, for the Linux x86_64 target, and imports nothing of
+      # otto, so its tool environment holds nox alone and otto's wheel is
+      # never installed there. In every cell uv settles the environment
+      # markers for the cell's target, never for the runner, so the Windows
+      # runner stages the Linux binding. bash expands the wheel's glob in
+      # the install step; the Windows step has no glob.
       - name: Install offline and render the installed library
+        if: runner.os != 'Windows'
         shell: bash
         run: uv run --no-project --no-build --with nox --with nox-uv --with ./dist/otto_sh-*.whl nox -s packaging_offline-${{ matrix.python }}
+
+      - name: Stage the wheels and resolve the project offline
+        if: runner.os == 'Windows'
+        shell: bash
+        run: uv run --no-project --no-build --with nox --with nox-uv nox -s packaging_offline-${{ matrix.python }}
 
   # If any job fails, open (or update) a tracking issue so a flaky nightly
   # surfaces without anyone having to watch the Actions tab.

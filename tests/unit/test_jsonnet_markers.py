@@ -98,7 +98,7 @@ def test_resolve_raises_with_uvs_explanation_when_the_binary_only_resolve_fails(
 
 
 def test_the_cases_cover_every_table_entry() -> None:
-    expected = len(cjm.EXPECTED) * len(MINORS) + len(cjm.NO_WHEEL) * len(MINORS)
+    expected = len(cjm.BOUND) * len(MINORS) + len(cjm.NO_WHEEL) * len(MINORS)
     all_cases = cjm.cases(MINORS)
     assert len(all_cases) == expected
     assert {c.minor for c in all_cases} == set(MINORS)
@@ -109,6 +109,44 @@ def test_the_audit_is_clean_when_every_case_holds() -> None:
     world = _World()
     assert cjm.audit(MINORS, NEXT, pyproject=CHECKOUT_ROOT / "pyproject.toml", run=world) == []
     assert len(world.argvs) == len(cjm.cases(MINORS))
+
+
+def test_the_audit_never_resolves_the_canary_python() -> None:
+    """The next Python gets a marker evaluation: a whole-graph resolve there fails on any gap."""
+    world = _World()
+    cjm.audit(MINORS, NEXT, pyproject=CHECKOUT_ROOT / "pyproject.toml", run=world)
+    assert all(argv[argv.index("--python-version") + 1] != NEXT for argv in world.argvs)
+
+
+def _pyproject_with(tmp_path: Path, binding_line: str) -> Path:
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        f'[project]\nname = "x"\ndependencies = [\n  "pyyaml>=6",\n  "{binding_line}",\n]\n'
+    )
+    return path
+
+
+def test_the_markers_of_the_checkouts_pyproject_select_no_binding_on_the_canary() -> None:
+    pyproject = CHECKOUT_ROOT / "pyproject.toml"
+    assert cjm.canary_problems(NEXT, pyproject=pyproject) == []
+    for target in cjm.NO_BINDING_315:
+        assert not cjm.selects(target, NEXT, pyproject=pyproject)
+        assert cjm.selects(target, "3.14", pyproject=pyproject)
+
+
+def test_a_marker_that_selects_the_binding_on_the_canary_is_named(tmp_path: Path) -> None:
+    pyproject = _pyproject_with(
+        tmp_path,
+        "gojsonnet>=0.22.0,<0.23; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    )
+    problems = cjm.canary_problems(NEXT, pyproject=pyproject)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"x86_64-manylinux_2_28 on Python {NEXT}: expected no binding")
+
+
+def test_a_marker_that_serves_no_target_selects_nothing(tmp_path: Path) -> None:
+    pyproject = _pyproject_with(tmp_path, "gojsonnet>=0.22.0,<0.23; sys_platform == 'win32'")
+    assert not any(cjm.selects(t, "3.14", pyproject=pyproject) for t in cjm.BOUND)
 
 
 @pytest.mark.parametrize(
@@ -217,12 +255,11 @@ def test_published_resolves_the_binding_alone_markers_aside(tmp_path: Path) -> N
 
 
 def test_the_published_pin_names_the_platforms_the_marker_serves() -> None:
-    assert set(cjm.PUBLISHED_315) == {
+    assert set(cjm.NO_BINDING_315) == {
         "x86_64-manylinux_2_28",
         "aarch64-manylinux_2_28",
         "aarch64-apple-darwin",
     }
-    assert all(binding is None for binding in cjm.EXPECTED_315.values())
 
 
 def test_the_published_probe_asks_for_a_current_glibc(tmp_path: Path) -> None:
@@ -230,7 +267,7 @@ def test_the_published_probe_asks_for_a_current_glibc(tmp_path: Path) -> None:
     # newer glibc, and the watcher would stay green the day it ships.
     index = _Index(set())
     cjm.published_drift(NEXT, tmp_path, run=index)
-    assert set(index.targets) == set(cjm.PUBLISHED_315)
+    assert set(index.targets) == set(cjm.NO_BINDING_315)
     assert {t for t in index.targets if "manylinux" in t} == {
         "x86_64-manylinux_2_28",
         "aarch64-manylinux_2_28",
@@ -261,54 +298,22 @@ def test_published_drift_is_quiet_while_pypi_matches_the_pin(tmp_path: Path) -> 
 
 def test_published_drift_names_each_target_that_starts_publishing(tmp_path: Path) -> None:
     problems = cjm.published_drift(NEXT, tmp_path, run=_Index({"gojsonnet"}))
-    assert len(problems) == len(cjm.PUBLISHED_315)
+    assert len(problems) == len(cjm.NO_BINDING_315)
     first = problems[0]
     assert first.startswith(f"x86_64-manylinux_2_28 on Python {NEXT}: PyPI now publishes ")
-    for step in ("Drop the", "raise this canary's expected rungs", "promote", "#1210"):
+    for step in (
+        "Drop the",
+        "uv lock --upgrade-package gojsonnet",
+        "raise this canary's expected rungs",
+        "promote",
+        "#1210",
+    ):
         assert step in first
 
 
 def test_main_accepts_only_the_published_flag(capsys: pytest.CaptureFixture[str]) -> None:
     assert cjm.main(["--published", "extra"]) == 2
     assert "[--published]" in capsys.readouterr().err
-
-
-def test_the_audit_never_resolves_the_canary_python() -> None:
-    """The next Python gets a marker evaluation: a whole-graph resolve there fails on any gap."""
-    world = _World()
-    cjm.audit(MINORS, NEXT, pyproject=CHECKOUT_ROOT / "pyproject.toml", run=world)
-    assert all(argv[argv.index("--python-version") + 1] != NEXT for argv in world.argvs)
-
-
-def _pyproject_with(tmp_path: Path, binding_line: str) -> Path:
-    path = tmp_path / "pyproject.toml"
-    path.write_text(
-        f'[project]\nname = "x"\ndependencies = [\n  "pyyaml>=6",\n  "{binding_line}",\n]\n'
-    )
-    return path
-
-
-def test_the_markers_of_the_checkouts_pyproject_select_no_binding_on_the_canary() -> None:
-    pyproject = CHECKOUT_ROOT / "pyproject.toml"
-    assert cjm.canary_problems(NEXT, pyproject=pyproject) == []
-    for target in cjm.PUBLISHED_315:
-        assert not cjm.selects(target, NEXT, pyproject=pyproject)
-        assert cjm.selects(target, "3.14", pyproject=pyproject)
-
-
-def test_a_marker_that_selects_the_binding_on_the_canary_is_named(tmp_path: Path) -> None:
-    pyproject = _pyproject_with(
-        tmp_path,
-        "gojsonnet>=0.22.0,<0.23; sys_platform == 'linux' and platform_machine == 'x86_64'",
-    )
-    problems = cjm.canary_problems(NEXT, pyproject=pyproject)
-    assert len(problems) == 1
-    assert problems[0].startswith(f"x86_64-manylinux_2_28 on Python {NEXT}: expected no binding")
-
-
-def test_a_marker_that_serves_no_target_selects_nothing(tmp_path: Path) -> None:
-    pyproject = _pyproject_with(tmp_path, "gojsonnet>=0.22.0,<0.23; sys_platform == 'win32'")
-    assert not any(cjm.selects(t, "3.14", pyproject=pyproject) for t in cjm.EXPECTED)
 
 
 class _OnePlatformPublishes(_Index):
@@ -334,7 +339,7 @@ def test_main_published_exits_0_while_pypi_matches_the_pin(
 def test_main_published_exits_1_naming_the_drift(capsys: pytest.CaptureFixture[str]) -> None:
     assert cjm.main(["--published"], run=_Index({"gojsonnet"})) == 1
     out = capsys.readouterr().out
-    assert out.count("PyPI now publishes") == len(cjm.PUBLISHED_315)
+    assert out.count("PyPI now publishes") == len(cjm.NO_BINDING_315)
 
 
 def test_main_published_exits_1_when_only_one_platform_has_published(
@@ -371,4 +376,4 @@ def test_the_target_decides_every_marker_variable_not_the_machine_running_the_ch
     assert not cjm.selects("x86_64-manylinux_2_28", "3.14", pyproject=pyproject)
     (tmp_path / "b").mkdir()
     pyproject = _pyproject_with(tmp_path / "b", "gojsonnet>=0.22.0,<0.23; os_name == 'nt'")
-    assert not any(cjm.selects(t, "3.14", pyproject=pyproject) for t in cjm.EXPECTED)
+    assert not any(cjm.selects(t, "3.14", pyproject=pyproject) for t in cjm.BOUND)

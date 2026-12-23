@@ -8,6 +8,12 @@ answers = ["installation"]
 source = "a task for #1588 and #2077: the air-gapped project's environments may name only machine types Step 1 staged"
 
 [[task]]
+id = "air-gap-download-on-windows"
+ask = "The only machine with internet access runs Windows, but our air-gapped hosts run Linux on x86-64. How do I download otto's wheels for them?"
+answers = ["installation"]
+source = "a task for #1754: Windows is a download machine for the air gap, the target is the hosts' platform"
+
+[[task]]
 id = "same-otto-for-everyone"
 ask = "How do I make sure everyone working on this project uses the same version of otto?"
 answers = ["installation"]

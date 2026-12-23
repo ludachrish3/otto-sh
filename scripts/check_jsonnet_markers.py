@@ -6,7 +6,7 @@ and the Python, never the libc, so whether a target gets a usable binding is a
 question only a resolver answers. :func:`resolve` asks ``uv pip compile`` for
 one target and one Python, binary wheels only, and returns whether the
 resolution holds the binding. :func:`audit` checks every case the tables below
-pin: :data:`EXPECTED` for each supported minor and the documented musl gap in
+pin: :data:`BOUND` for each supported minor and the documented musl gap in
 :data:`NO_WHEEL`, whose binary-only resolve must fail naming the binding the
 marker selects. On the next-Python canary (nightly's ``CANARY_PYTHON``, 3.15
 today) it only evaluates the markers of ``pyproject.toml`` (:func:`selects`):
@@ -14,7 +14,7 @@ resolving otto's whole dependency graph there would fail for any dependency
 without a wheel for that Python, which says nothing about the binding.
 
 ``--published`` asks a different question, markers aside: does gojsonnet
-publish a binary wheel that installs on any :data:`PUBLISHED_315` target on the
+publish a binary wheel that installs on any :data:`NO_BINDING_315` target on the
 canary Python? That is a wheel usable on otto's baseline targets (a current
 glibc on Linux, Apple-silicon macOS), not any cp315 wheel: one for musl alone
 would not show. The pin says no, so the day an upstream release changes it the
@@ -48,35 +48,26 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 #: The distribution that carries the Jsonnet binding, by its requirement name.
 BINDING = "gojsonnet"
 
-#: Whether each uv ``--python-platform`` target resolves to the binding, for
+#: The uv ``--python-platform`` targets whose resolution holds the binding on
 #: every supported minor: ``gojsonnet`` wherever it ships a wheel (its
-#: manylinux2014 wheels also fit a glibc older than 2.28), none on Windows.
-EXPECTED: "dict[str, str | None]" = {
-    "x86_64-manylinux_2_28": BINDING,
-    "x86_64-manylinux2014": BINDING,
-    "aarch64-manylinux2014": BINDING,
-    "aarch64-apple-darwin": BINDING,
-    "x86_64-pc-windows-msvc": None,
-}
-#: The same on the next-Python canary (:func:`canary_python`, 3.15 today), which
-#: otto does not declare yet: gojsonnet publishes no cp315 wheel, so its marker
-#: stops at 3.14 and no target gets a binding (``None``).
-EXPECTED_315: "dict[str, str | None]" = {
-    "x86_64-manylinux_2_28": None,
-    "aarch64-manylinux2014": None,
-    "aarch64-apple-darwin": None,
-    "x86_64-pc-windows-msvc": None,
-}
-#: The targets where gojsonnet publishes no binary wheel on the canary Python,
-#: whatever the markers say (:func:`published`): Linux x86_64, Linux aarch64
-#: and macOS arm64, the platforms its marker serves on supported Pythons. Keyed
-#: by a target on a current glibc (2.28), so a wheel tagged for any glibc up to
-#: it counts. The releases build every platform together, so a cp315 wheel on
-#: one means one on all. The day this changes, nightly's canary reds: drop the
-#: ``python_version < '3.15'`` clause from the marker in ``pyproject.toml``,
-#: raise the canary's expected rungs, and promote 3.15 (#1210). Then update
-#: EXPECTED_315 and this pin.
-PUBLISHED_315 = (
+#: manylinux2014 wheels also fit a glibc older than 2.28).
+BOUND = (
+    "x86_64-manylinux_2_28",
+    "x86_64-manylinux2014",
+    "aarch64-manylinux2014",
+    "aarch64-apple-darwin",
+)
+#: The targets that get no binding on the next-Python canary (:func:`canary_python`,
+#: 3.15 today), which otto does not declare yet: gojsonnet publishes no cp315
+#: wheel, so its marker stops at 3.14. They are Linux x86_64, Linux aarch64 and
+#: macOS arm64, the platforms its marker serves on supported Pythons, each
+#: keyed by a current glibc (2.28), so a wheel tagged for any glibc up to it counts.
+#: With the markers evaluated (:func:`canary_problems`) they select no binding; probed
+#: with the markers aside (:func:`published`) PyPI has no wheel for them. The
+#: releases build every platform together, so a cp315 wheel on one means one on all.
+#: The probe sees a wheel those targets can use, not any cp315 wheel.
+#: The day the probe finds one, nightly's canary reds (:func:`published_drift`).
+NO_BINDING_315 = (
     "x86_64-manylinux_2_28",
     "aarch64-manylinux_2_28",
     "aarch64-apple-darwin",
@@ -212,13 +203,14 @@ def published(target: str, minor: str, workdir: Path, *, run: Runner = uv_compil
 
 
 def published_drift(next_minor: str, workdir: Path, *, run: Runner = uv_compile) -> list[str]:
-    """Return each :data:`PUBLISHED_315` target where the binding now publishes a wheel."""
+    """Return each :data:`NO_BINDING_315` target where the binding now publishes a wheel."""
     return [
         f"{target} on Python {next_minor}: PyPI now publishes a binary {BINDING} wheel for it. "
-        f"Drop the `python_version < '3.15'` clause from the {BINDING} line in pyproject.toml, "
-        "raise this canary's expected rungs in nightly.yml, and promote the Python "
-        "(#1210); then update EXPECTED_315 and PUBLISHED_315"
-        for target in PUBLISHED_315
+        f"Drop the `python_version < '3.15'` clause from the {BINDING} line in pyproject.toml "
+        f"(raise its `<` bound if the wheel is in a newer release, and run "
+        f"`uv lock --upgrade-package {BINDING}`), raise this canary's expected rungs in "
+        "nightly.yml, and promote the Python (#1210)"
+        for target in NO_BINDING_315
         if published(target, next_minor, workdir, run=run)
     ]
 
@@ -231,7 +223,7 @@ def names_binding(stderr: str) -> bool:
 def cases(minors: list[str]) -> list[Case]:
     """Every pinned resolution for the supported *minors*."""
     return [
-        *(Case(target, minor, binding) for target, binding in EXPECTED.items() for minor in minors),
+        *(Case(target, minor, BINDING) for target in BOUND for minor in minors),
         *(Case(target, minor, BINDING, fails=True) for target in NO_WHEEL for minor in minors),
     ]
 
@@ -263,10 +255,10 @@ def selects(target: str, minor: str, *, pyproject: Path = PYPROJECT) -> bool:
 
 
 def canary_problems(next_minor: str, *, pyproject: Path = PYPROJECT) -> list[str]:
-    """Return each :data:`PUBLISHED_315` target where the markers select the binding."""
+    """Return each :data:`NO_BINDING_315` target where the markers select the binding."""
     return [
         f"{target} on Python {next_minor}: expected no binding, but the markers select {BINDING}"
-        for target in PUBLISHED_315
+        for target in NO_BINDING_315
         if selects(target, next_minor, pyproject=pyproject)
     ]
 
@@ -327,7 +319,7 @@ def main(argv: list[str], *, run: Runner = uv_compile) -> int:
         for problem in drift:
             print(f"::error::{problem}")
         if not drift:
-            print(f"{BINDING} published wheels: as pinned ({len(PUBLISHED_315)} targets)")
+            print(f"{BINDING} published wheels: as pinned ({len(NO_BINDING_315)} targets)")
         return 1 if drift else 0
     minors = [f"{major}.{minor}" for major, minor in supported_minors(PYPROJECT.read_text())]
     if not minors:
@@ -336,10 +328,10 @@ def main(argv: list[str], *, run: Runner = uv_compile) -> int:
     next_minor = canary_python(NIGHTLY.read_text())
     if next_minor in minors:
         print(
-            f"{next_minor} is now supported, but EXPECTED pins one binding per target for every "
-            f"supported minor, and EXPECTED_315 pins {next_minor}'s apart: move {next_minor} to "
-            "gojsonnet in the markers (#1210) so it matches EXPECTED, then re-pin EXPECTED_315 "
-            "for the next canary minor",
+            f"{next_minor} is now supported, but BOUND names the targets that get the binding "
+            f"on every supported minor, and NO_BINDING_315 pins {next_minor}'s apart: move "
+            f"{next_minor} to gojsonnet in the markers (#1210) so it matches BOUND, then re-pin "
+            "NO_BINDING_315 for the next canary minor",
             file=sys.stderr,
         )
         return 1
@@ -349,7 +341,7 @@ def main(argv: list[str], *, run: Runner = uv_compile) -> int:
     if not problems:
         print(
             f"jsonnet markers: OK ({len(cases(minors))} resolutions, "
-            f"{len(PUBLISHED_315)} marker evaluations on Python {next_minor})"
+            f"{len(NO_BINDING_315)} marker evaluations on Python {next_minor})"
         )
     return 1 if problems else 0
 
