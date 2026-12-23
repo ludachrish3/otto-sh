@@ -58,7 +58,7 @@ seed happened to draw.
 
 import pytest
 
-from tests.conformance._bed import BED_BUSYBOX, BED_UNIX, bed_space
+from tests.conformance._bed import BED_BUSYBOX, BED_UNIX, resolved_bed_cell
 from tests.conformance._framing import clean
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.conformance_bed]
@@ -94,29 +94,10 @@ BUSYBOX_WITNESS_TERM = "telnet"
 BUSYBOX_WITNESS_TRANSFER = "shell"
 
 
-def _witness_cell(element: str, term: str, transfer: str):
-    """One cell, looked up in the REAL space rather than constructed.
-
-    Selected out of ``bed_space()`` so the witness can only ever open a cell
-    the venue would actually offer. A cell that stopped existing -- a lab-data
-    edit, a menu change -- fails the lookup by name here instead of silently
-    testing a cell of this file's invention.
-    """
-    by_triple = {(r.cell.element, r.cell.term, r.cell.transfer): r for r in bed_space()}
-    wanted = (element, term, transfer)
-    if wanted not in by_triple:
-        raise RuntimeError(
-            f"the bed space no longer offers {wanted} -- this witness cannot open a cell "
-            f"the venue does not have. Available for {element!r}: "
-            f"{sorted(t for t in by_triple if t[0] == element)}"
-        )
-    return by_triple[wanted]
-
-
 def _witness_cells():
     """The two ``bed-unix`` cells this witness opens, in ``WITNESS_TRANSFERS`` order."""
     return [
-        _witness_cell(WITNESS_ELEMENT, WITNESS_TERM, transfer) for transfer in WITNESS_TRANSFERS
+        resolved_bed_cell(WITNESS_ELEMENT, WITNESS_TERM, transfer) for transfer in WITNESS_TRANSFERS
     ]
 
 
@@ -178,7 +159,7 @@ async def test_the_bed_opener_opens_a_real_hopped_busybox_guest_over_telnet() ->
     ``test_transfer_contract.py``'s question, and asking it here would put a
     second copy of that contract outside the sampler.
     """
-    resolved = _witness_cell(
+    resolved = resolved_bed_cell(
         BUSYBOX_WITNESS_ELEMENT, BUSYBOX_WITNESS_TERM, BUSYBOX_WITNESS_TRANSFER
     )
     assert resolved.kind == BED_BUSYBOX

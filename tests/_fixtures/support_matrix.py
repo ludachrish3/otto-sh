@@ -276,6 +276,16 @@ SURFACES: "tuple[Surface, ...]" = (
         ),
     ),
     Surface(
+        id="identity-login-library",
+        title=(
+            "identity: a login from Python is the proxied login, and inside `as_user()` its user"
+        ),
+        contract=(
+            "tests/conformance/test_identity_login_library_contract.py"
+            "::test_a_library_login_lands_as_the_user_it_is_for"
+        ),
+    ),
+    Surface(
         id="identity-transfer",
         title="identity: a put or get as a user has their access, and only theirs",
         contract=(

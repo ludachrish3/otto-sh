@@ -697,6 +697,12 @@ SPECIAL_TREES = [
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),
+    # The library login identity contract is bed-only for the same reason.
+    (
+        "tests/conformance/test_identity_login_library_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
     # The transfer identity contract is bed-only for the same reason.
     (
         "tests/conformance/test_identity_transfer_contract.py",

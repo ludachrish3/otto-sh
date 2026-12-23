@@ -85,8 +85,9 @@ def _xdir_of(directory: Path) -> Path:
 def login_run_dir(directory: Path) -> Path:
     """A run directory for a ``login`` in a capture's *directory*, where the command line puts one.
 
-    The output directory the container form is given, so :meth:`LoginCapture.session_log`
-    reads its ``session.log`` as it reads the command line's.
+    The output directory the container and library forms are given, so
+    :meth:`LoginCapture.session_log` reads its ``session.log`` as it reads the command
+    line's.
     """
     return run_output_dir(_xdir_of(directory), _LOGIN_RUN)
 
@@ -158,13 +159,13 @@ class LoginCapture:
     """An ``otto`` child on a pseudo-terminal, its mints recorded, judged for the frame at exit.
 
     *argv* is otto's own (``["-l", "unix", "host", "test1", "login"]``), or
-    with *form* :data:`~tests.conformance._login_child.CONTAINER` the
-    container form's three arguments (:func:`login_run_dir` is the output
-    directory to name there). *directory* holds the child's ``xdir`` and the file its ids go to; one
-    capture per directory, so a second capture there refuses to start. With
-    *plant*, the child mints one marker of its own before otto starts
-    (:attr:`planted`), for a control to make appear. *_program* replaces the
-    wrapper that runs otto, for this instrument's own tests.
+    with *form* :data:`~tests.conformance._login_child.CONTAINER` or
+    :data:`~tests.conformance._login_child.LIBRARY` that form's arguments
+    (:func:`login_run_dir` is the output directory to name there). *directory*
+    holds the child's ``xdir`` and the file its ids go to; one capture per directory, so
+    a second capture there refuses to start. With *plant*, the child mints one
+    marker of its own before otto starts (:attr:`planted`), for a control to make appear.
+    *_program* replaces the wrapper that runs otto, for this instrument's own tests.
 
     On exit, whether or not the block raised: a child still running is given
     :data:`_EXIT_SECONDS` to end when the block passed; when it raised, or the

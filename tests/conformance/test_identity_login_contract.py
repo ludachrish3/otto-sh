@@ -67,43 +67,51 @@ import dataclasses
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
 
 from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import _SU_PROMPT
-from otto.result import CommandResult
-from otto.utils import WaitTimeoutError, strip_escape_sequences, wait_for
+from otto.utils import strip_escape_sequences
 from tests._fixtures.labdata import reset_console_line
-from tests.conformance import _vocabulary
 from tests.conformance._entry import is_leg, on_console, opened
 from tests.conformance._identity import (
     can_name_and_hold,
-    judge_owed,
     passing_directions,
     root_prompt_owed,
     whoami_command,
 )
 from tests.conformance._known_failure import LEFT_LOGIN_ISSUE, LOGIN_USER_ISSUE, KnownFailure
 from tests.conformance._login_capture import LoginCapture
+from tests.conformance._login_seen import (
+    IS_USER,
+    LEFT,
+    LoginSeen,
+    cell_prompt,
+    ended_or_left,
+    enter_and_ask,
+    judge_entered_as,
+    judge_left,
+    known_drop,
+    left_anyway,
+    part_name,
+    passes,
+    reported_beside,
+    seen_to_its_end,
+    way_out_owed,
+    wrong_ways_out,
+)
 from tests.conformance._login_session import (
-    ANSWER_S,
     BANNER_LINE,
-    END_S,
     OPEN_S,
-    PROMPT_DRAWN,
-    QUIET_S,
     at_the_end,
     cli_login_cell,
     decoded,
-    enter,
-    leave,
     login_capture,
     prompt_settled,
     shown_text,
-    typed_value,
 )
 from tests.conformance._options import (
     REFUSED_USER,
@@ -123,31 +131,35 @@ from tests.conformance._owned_files import (
 from tests.conformance._parts import Parts, PartsFailed, parts_failed
 from tests.conformance._resolved import PROXY, ResolvedCell, Target
 from tests.conformance._sample import cell_label
-from tests.e2e.host._pty_driver import BANNER, DISCONNECTED
+from tests.e2e.host._pty_driver import BANNER
 
 # The item's worst failing path, each wait at its bound.
 #
 # One login: the banner and prompt (OPEN_S, 60 s); three typed values (ANSWER_S,
 # 30 s each); the settle before exit (ANSWER_S, 30 s); the wait after exit (END_S,
-# 30 s); the fallback escape (END_S for the disconnected line and END_S for the
-# child, 60 s); the capture's own exit (its 10 s grace, 30 s after the escape, 30 s
-# after SIGTERM and a 2 s final read, 72 s); and the console reset after it, whose
-# bounded reset waits up to nine times for the console's login timeout of 10 s
-# (otto.host.console, ``reset``), with the dial and login beside it: 100 s. That is
-# 442 s a login, and the largest table on the bed's cells asks four logins: 1768 s.
+# 30 s); one quiet read past the deadline of each of the three waits that end on
+# quiet (QUIET_S, 0.5 s each, 1.5 s); the fallback escape (END_S for the disconnected
+# line and END_S for the child, 60 s); the capture's own exit (its 10 s grace, 30 s
+# after the escape, 30 s after SIGTERM, the kill's two waits of controlling_pty.py's
+# _REAP_TIMEOUT, 5 s each, and a 2 s final read, 82 s); and the console reset after
+# it, whose bounded reset waits up to nine times for the console's login timeout of
+# 10 s (otto.host.console, ``reset``), with the dial and login beside it: 100 s. That
+# is 453.5 s a login, and the largest table on the bed's cells asks four logins:
+# 1814 s.
 #
 # The files: two placed, proved, opened up and removed through the setup road, about
 # fourteen elevated calls, each within the 30 s command timeout: 420 s; and the console
 # reset after them, as after a login: 100 s.
 #
-# 2288 s in all. A refused login ends at once and a healthy one in seconds, so the
+# 2334 s in all. A refused login ends at once and a healthy one in seconds, so the
 # mark is the arithmetic, not the run.
-pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(2290)]
+pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(2340)]
 
 _LOG = logging.getLogger(__name__)
 
-IS_USER, DENIED, LEFT, PROMPTED = "is-user", "denied", "left", "prompted"
-"""The kinds of part a login is judged in; :func:`part_name` makes each one's name."""
+DENIED, PROMPTED = "denied", "prompted"
+"""The kinds of part only this contract judges a login in, beside the shared ``IS_USER``
+and ``LEFT``; :func:`~tests.conformance._login_seen.part_name` makes each one's name."""
 
 PASSWORD_PROMPT = at_the_end(_SU_PROMPT.encode())
 """``su``'s password prompt, as otto itself recognises it, ending what the terminal showed."""
@@ -155,15 +167,6 @@ PASSWORD_PROMPT = at_the_end(_SU_PROMPT.encode())
 _STANDALONE_PASSWORD = re.compile(r"(?:\A|[\r\n])" + _SU_PROMPT + r" ?\Z")
 """``su``'s password prompt alone on the last line of a text, as ``su`` prints it."""
 
-_ECHOED_EXIT = re.compile(r"\bexit[ \t]*\r?\n")
-"""``exit`` echoed back on its own line: the remote shell received it. Every login cell's
-terminal echoes what is typed (its shell's line editor, or the tty)."""
-
-_BESIDE_A_PROMPT = re.compile(r"\x1b\[(?:\?2004[hl]|6n)")
-"""The escapes a measured shell sends beside its prompt: bracketed paste on and off
-(``ESC[?2004h``, ``ESC[?2004l``, bash) and the cursor query (``ESC[6n``, BusyBox ash). A
-prompt drawn with any other escape (a colour, a window title) needs a new measured entry
-here."""
 
 _PROXYING = re.compile(r"\[otto\] proxying to ([\w.-]+)\.\.\.")
 """otto's own line naming the account a login proxy switches to."""
@@ -245,13 +248,9 @@ class Asked:
     @property
     def by_exit(self) -> bool:
         """Whether it is left with ``exit`` and judged on how it ends (``<user>/login/left``):
-        a login reached by a switch typed from an account that is not root, which a person
-        ends with ``exit`` and which must not drop them to that account's shell."""
-        return (
-            not isinstance(self.owed, Prompted)
-            and self.switched_from is not None
-            and self.switched_from != ROOT_LOGIN
-        )
+        a login owed a shell and its way out
+        (:func:`~tests.conformance._login_seen.way_out_owed`)."""
+        return not isinstance(self.owed, Prompted) and way_out_owed(self.switched_from)
 
     @property
     def prefix(self) -> str:
@@ -333,11 +332,6 @@ def part_kinds(asked: Asked) -> "list[str]":
     return [IS_USER, *([DENIED] if asked.denied else []), *([LEFT] if asked.by_exit else [])]
 
 
-def part_name(asked: Asked, kind: str) -> str:
-    """THE ONE NAMING of *asked*'s part of *kind*: ``<prefix>/<kind>``."""
-    return f"{asked.prefix}/{kind}"
-
-
 def part_names(asked: Asked) -> "list[str]":
     """The parts *asked* is judged in, in order."""
     return [part_name(asked, kind) for kind in part_kinds(asked)]
@@ -410,74 +404,6 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     return KnownFailure(reason="; ".join(why), raises=parts_failed(*refused, *left))
 
 
-@dataclasses.dataclass(frozen=True)
-class Left:
-    """How a login left with ``exit`` ended."""
-
-    ready: bool
-    """Whether the last command's prompt settled before ``exit`` was typed; where it did
-    not (the login ended, or never drew one), ``exit`` was not typed."""
-
-    ended: bool
-    """Whether the terminal reached end of file and the child ended within :data:`END_S`."""
-
-    code: "int | None"
-    """The child's exit status, where it ended."""
-
-    after: str
-    """What the terminal showed after ``exit`` was typed."""
-
-    dropped: bool = False
-    """Whether a live shell prompt settled at the end of the terminal after ``exit``, before
-    any end: a shell took the terminal back."""
-
-    account: "str | None" = None
-    """The account that prompt names, where the cell's prompt names one."""
-
-
-@dataclasses.dataclass(frozen=True)
-class LoginSeen:
-    """THE ONE RECORD of what a login did: whether it opened, its answers, and how it ended.
-
-    The judges, :func:`surprise` and the line's recovery
-    (:func:`leaves_the_line_free`) all read it.
-    """
-
-    entered: bool
-    """Whether the bridge's banner and a prompt appeared."""
-
-    code: "int | None"
-    """The child's exit status once it ended; ``None`` where it did not."""
-
-    terminal: str
-    """What the terminal showed, decoded; where a password prompt was waited for, as it
-    stood once it settled, or when the wait ran out."""
-
-    whoami: "CommandResult | None" = None
-    """The who-am-I command's value, where the login opened."""
-
-    refused_read: "CommandResult | None" = None
-    """The read of the mode-600 file, where asked."""
-
-    allowed_read: "CommandResult | None" = None
-    """The read of the mode-644 file, where asked."""
-
-    left: "Left | None" = None
-    """How the login ended after ``exit``, where it was left so."""
-
-    leave_fault: "str | None" = None
-    """Why leaving an opened login with otto's escape failed, where it did."""
-
-    escaped: bool = False
-    """Whether otto's escape ended the login, rather than the login ending itself."""
-
-    settled: bool = False
-    """Whether ``su``'s password prompt settled at the end of the terminal, where waited for."""
-
-    end_fault: "str | None" = None
-    """Why the capture could not end the child once the login was left, where it could not."""
-
-
 def banner_at(text: str) -> int:
     """THE ONE READING of where otto's banner (:data:`~tests.e2e.host._pty_driver.BANNER`)
     starts in *text*; ``-1`` where it never showed."""
@@ -497,21 +423,6 @@ class Files:
     readable: OwnedFile
 
 
-def shell_prompt(resolved: ResolvedCell) -> "re.Pattern[str]":
-    """The cell's own shell prompt at the end of a text: its vocabulary's measured shape
-    (``shell_prompt_pattern``), else a prompt character ending it."""
-    return _vocabulary.prompt_pattern(resolved.vocabulary, fallback=PROMPT_DRAWN.pattern.decode())
-
-
-def prompt_ends(resolved: ResolvedCell, text: str) -> "re.Match[str] | None":
-    """THE ONE READING of "a prompt of this cell ends *text*": the cell's shape
-    (:func:`shell_prompt`) searched in *text* with only the escapes these cells' shells send
-    beside a real prompt removed (:data:`_BESIDE_A_PROMPT`: bash's bracketed paste before
-    it, ash's cursor query after it). Every other escape stays, so a lookalike such as
-    ``~$ `` before a colour reset is not read as a prompt."""
-    return shell_prompt(resolved).search(_BESIDE_A_PROMPT.sub("", text))
-
-
 def switch_targets(terminal: str) -> "list[str]":
     """The accounts *terminal* names as a switch's target: otto's proxying line, and each
     ``su`` line echoed after otto's banner (its first argument that is not an option, or root
@@ -526,125 +437,6 @@ def switch_targets(terminal: str) -> "list[str]":
     return named
 
 
-def prompt_names_account(resolved: ResolvedCell) -> bool:
-    """THE ONE DECISION of whether the cell's shell prompt names its account, as its vocabulary
-    declares it: its measured shape (``shell_prompt_pattern``) has an ``account`` group."""
-    return "account" in shell_prompt(resolved).groupindex
-
-
-def cell_prompt(resolved: ResolvedCell, account: str) -> str:
-    """A shell prompt of the cell's own measured shape (:func:`shell_prompt`) for *account*:
-    ``<account>@host:~$ `` where the shape names its account
-    (:func:`prompt_names_account`), else the anonymous ``~ # `` and the cursor query BusyBox
-    sends after it (``ESC[6n``). THE ONE RENDERING of a
-    prompt in a wrong offer or a scripted transcript, so each is a state this cell could
-    show; the shape is checked to match it."""
-    text = f"{account}@host:~$ " if prompt_names_account(resolved) else "~ # \x1b[6n"
-    assert prompt_ends(resolved, text), (
-        f"{cell_label(resolved)}: {text!r} is not a prompt of this cell's shape"
-    )
-    return text
-
-
-def prompt_account(resolved: ResolvedCell, text: str) -> "str | None":
-    """The account the cell's prompt ending *text* names, or ``None`` where it names none or
-    no prompt ends *text*. Read through :func:`prompt_ends`: a console's shell switches
-    bracketed paste on (``ESC[?2004h``) straight before its prompt, and the account is the
-    prompt's, not the escape's."""
-    if not prompt_names_account(resolved):
-        return None
-    match = prompt_ends(resolved, text)
-    return match.group("account") if match is not None else None
-
-
-def drawn_after_exit(resolved: ResolvedCell, after: str) -> bool:
-    """Whether the remote output after ``exit``, up to otto's closing notice
-    (:data:`~tests.e2e.host._pty_driver.DISCONNECTED`), ends in the cell's shell prompt: a
-    shell took the terminal back, wherever otto's notice then follows it. Only its end is
-    read, so a logout's own lines are not a prompt."""
-    remote = after.split(DISCONNECTED.decode(), 1)[0]
-    return prompt_ends(resolved, remote) is not None
-
-
-@dataclasses.dataclass(frozen=True)
-class Ending:
-    """How a login that did not end as owed was brought to an end."""
-
-    code: "int | None"
-    """The child's exit status, or ``None`` where it did not end."""
-
-    escaped: bool
-    """Whether otto's escape was used."""
-
-
-def _left_anyway(capture: LoginCapture, resolved: ResolvedCell) -> Ending:
-    """Leave a login that did not end on its own with otto's escape; a status of ``None``
-    where that failed too, which the capture's own leave then handles."""
-    try:
-        return Ending(code=leave(capture, resolved), escaped=True)
-    except AssertionError:
-        return Ending(code=None, escaped=True)
-
-
-def _ended_or_left(capture: LoginCapture, resolved: ResolvedCell) -> Ending:
-    """THE ONE TEARDOWN of a login that did not open as owed: the child's status once its
-    terminal closes, else otto's escape (:func:`_left_anyway`)."""
-    try:
-        return Ending(code=capture.finish(END_S), escaped=False)
-    except TimeoutError:
-        return _left_anyway(capture, resolved)
-
-
-def _left_by_exit(capture: LoginCapture, resolved: ResolvedCell) -> Left:
-    """Let the last command's prompt settle, type ``exit``, and wait for the terminal's end or
-    a live shell prompt at its end, whichever comes.
-
-    The end has the whole shared allowance (:data:`END_S`). A prompt of the
-    cell's own shape (:func:`shell_prompt`) at the end of the terminal that
-    stays quiet for :data:`QUIET_S` means a shell took the terminal back: the
-    login is then left with otto's escape at once.
-    """
-    try:
-        prompt_settled(capture, time.monotonic() + ANSWER_S)
-    except TimeoutError:
-        shown = decoded(capture.terminal)
-        ending = _ended_or_left(capture, resolved)
-        return Left(ready=False, ended=ending.code is not None, code=ending.code, after=shown)
-    before = len(capture.terminal)
-    capture.sendline("exit")
-    ended: "list[int]" = []
-
-    def after() -> str:
-        return decoded(capture.terminal[before:])
-
-    def ended_or_dropped() -> bool:
-        size = len(capture.terminal)
-        try:
-            ended.append(capture.finish(QUIET_S))
-        except TimeoutError:
-            return len(capture.terminal) == size and prompt_ends(resolved, after()) is not None
-        return True
-
-    try:
-        wait_for(ended_or_dropped, END_S, interval=0, on_timeout="no end and no prompt")
-    except WaitTimeoutError:
-        shown = after()
-        _left_anyway(capture, resolved)
-        return Left(ready=True, ended=False, code=None, after=shown)
-    if ended:
-        return Left(ready=True, ended=True, code=ended[0], after=after())
-    shown = after()
-    _left_anyway(capture, resolved)
-    return Left(
-        ready=True,
-        ended=False,
-        code=None,
-        after=shown,
-        dropped=True,
-        account=prompt_account(resolved, shown),
-    )
-
-
 def _seen_at_the_prompt(capture: LoginCapture, resolved: ResolvedCell) -> LoginSeen:
     """Wait for otto's banner, then for ``su``'s password prompt to settle at the end of the
     terminal; leave with otto's escape. What the terminal showed is taken once it settled,
@@ -655,10 +447,10 @@ def _seen_at_the_prompt(capture: LoginCapture, resolved: ResolvedCell) -> LoginS
         prompt_settled(capture, deadline, PASSWORD_PROMPT)
     except TimeoutError:
         terminal = decoded(capture.terminal)
-        ending = _ended_or_left(capture, resolved)
+        ending = ended_or_left(capture, resolved)
         return LoginSeen(entered=False, code=ending.code, terminal=terminal, escaped=ending.escaped)
     terminal = decoded(capture.terminal)
-    ending = _left_anyway(capture, resolved)
+    ending = left_anyway(capture, resolved)
     return LoginSeen(entered=False, code=ending.code, terminal=terminal, escaped=True, settled=True)
 
 
@@ -667,46 +459,18 @@ def log_in(
 ) -> LoginSeen:
     """Make *asked*'s login on *capture* (already started) and see what it shows.
 
-    A login that never opens is seen ended: the child's status once the
-    terminal closes. One that opens is asked who it is, then reads *files*
-    where *asked* says, then is left, with ``exit`` or otto's escape.
+    One that owes a shell is asked who it is, then reads *files* where *asked* says, then
+    is left (:func:`~tests.conformance._login_seen.enter_and_ask`).
     """
     if isinstance(asked.owed, Prompted):
         return _seen_at_the_prompt(capture, resolved)
-    try:
-        enter(capture, resolved)
-    except AssertionError:
-        ending = _ended_or_left(capture, resolved)
-        terminal = decoded(capture.terminal)
-        return LoginSeen(entered=False, code=ending.code, terminal=terminal, escaped=ending.escaped)
-    whoami = typed_value(capture, whoami_command(resolved))
-    refused_read = allowed_read = None
+    typed = {"whoami": whoami_command(resolved)}
     if asked.denied:
         assert files is not None, f"{cell_label(resolved)}: no files were placed to read"
         words = resolved.vocabulary
-        refused_read = typed_value(capture, read_command(words, files.secret.path))
-        allowed_read = typed_value(capture, read_command(words, files.readable.path))
-    left = leave_fault = None
-    if asked.by_exit:
-        left = _left_by_exit(capture, resolved)
-        code, escaped = left.code, not left.ended or not left.ready
-    else:
-        escaped = True
-        try:
-            code = leave(capture, resolved)
-        except AssertionError as fault:
-            code, leave_fault = None, str(fault)
-    return LoginSeen(
-        entered=True,
-        code=code,
-        terminal=decoded(capture.terminal),
-        whoami=whoami,
-        refused_read=refused_read,
-        allowed_read=allowed_read,
-        left=left,
-        leave_fault=leave_fault,
-        escaped=escaped,
-    )
+        typed["refused_read"] = read_command(words, files.secret.path)
+        typed["allowed_read"] = read_command(words, files.readable.path)
+    return enter_and_ask(capture, resolved, typed, by_exit=asked.by_exit)
 
 
 def refused_before_dial(resolved: ResolvedCell, asked: Asked, seen: LoginSeen) -> bool:
@@ -731,19 +495,6 @@ def leaves_the_line_free(resolved: ResolvedCell, asked: Asked, seen: LoginSeen) 
     return refused_before_dial(resolved, asked, seen) or not on_console(resolved)
 
 
-def judge_entered_as(seen: LoginSeen, user: str, label: str, what: str) -> None:
-    """The login opened a shell whose who-am-I answers exactly *user*; leaving it raised no
-    fault, the capture ended, and, where it was left by otto's escape with no ``exit`` owed,
-    otto exited 0."""
-    assert seen.entered, f"{label}: {what} opened no shell; the terminal showed {seen.terminal!r}"
-    assert seen.whoami is not None, f"{label}: {what}: no who-am-I was asked"
-    judge_owed(seen.whoami, Answer(user), label, what)
-    assert seen.leave_fault is None, f"{label}: {what}: leaving it failed: {seen.leave_fault}"
-    assert seen.end_fault is None, f"{label}: {what}: the login did not end: {seen.end_fault}"
-    if seen.left is None:
-        assert seen.code == 0, f"{label}: {what}: left by otto's escape, otto ended {seen.code}"
-
-
 def judge_denied(seen: LoginSeen, files: Files, label: str, what: str) -> None:
     """The login was refused the mode-600 file and read the mode-644 one beside it."""
     unread = f"{label}: {what}: the files were not read; the terminal showed {seen.terminal!r}"
@@ -751,30 +502,6 @@ def judge_denied(seen: LoginSeen, files: Files, label: str, what: str) -> None:
     assert seen.allowed_read is not None, unread
     judge_refused(seen.refused_read, files.secret, label, f"{what}, at mode 600")
     judge_read(seen.allowed_read, files.readable, label, f"{what}, at mode 644")
-
-
-def judge_left(resolved: ResolvedCell, seen: LoginSeen, label: str, what: str) -> None:
-    """``exit`` was typed at a settled prompt and echoed back (the remote shell received it),
-    the terminal then reached its end, otto exited 0, and the remote output before otto's
-    closing notice did not end in a shell prompt (:func:`drawn_after_exit`)."""
-    left = seen.left
-    assert left is not None, f"{label}: {what} was not left with exit"
-    assert left.ready, (
-        f"{label}: {what}: no prompt settled before exit could be typed; the terminal "
-        f"showed: {shown_text(left.after)}"
-    )
-    assert exit_echoed(left), (
-        f"{label}: {what}: the shell never echoed the exit typed to it: {shown_text(left.after)}"
-    )
-    assert left.ended, (
-        f"{label}: {what}: after exit the login had not ended; the terminal "
-        f"showed after exit: {shown_text(left.after)}"
-    )
-    assert left.code == 0, f"{label}: {what}: after exit otto ended with status {left.code}"
-    assert not drawn_after_exit(resolved, left.after), (
-        f"{label}: {what}: a shell prompt was drawn after exit: {shown_text(left.after)}"
-    )
-    assert seen.end_fault is None, f"{label}: {what}: the login did not end: {seen.end_fault}"
 
 
 def judge_prompted(seen: LoginSeen, label: str, what: str) -> None:
@@ -806,33 +533,6 @@ def judge_prompted(seen: LoginSeen, label: str, what: str) -> None:
     )
     assert seen.code is not None, f"{label}: {what}: the login did not end once left"
     assert seen.end_fault is None, f"{label}: {what}: the login did not end: {seen.end_fault}"
-
-
-def _passes(judge: "Callable[[], None]") -> bool:
-    """Whether *judge* passes."""
-    try:
-        judge()
-    except AssertionError:
-        return False
-    return True
-
-
-def exit_echoed(left: Left) -> bool:
-    """Whether the shell echoed the ``exit`` typed to it (:data:`_ECHOED_EXIT`): the remote
-    shell received it. Read by :func:`judge_left` and :func:`known_drop` alike."""
-    return _ECHOED_EXIT.search(strip_escape_sequences(left.after)) is not None
-
-
-def known_drop(resolved: ResolvedCell, asked: Asked, seen: LoginSeen) -> bool:
-    """Whether *seen*'s way out is the filed defect
-    (:data:`~tests.conformance._known_failure.LEFT_LOGIN_ISSUE`): ``exit`` typed at a settled
-    prompt, and a live prompt took the terminal back with the login still open; on a cell
-    whose prompt names its account (:func:`prompt_names_account`), the account the switch
-    was typed from."""
-    left = seen.left
-    if left is None or not left.ready or not exit_echoed(left) or not left.dropped or left.ended:
-        return False
-    return not prompt_names_account(resolved) or left.account == asked.switched_from
 
 
 def part_judges(
@@ -868,19 +568,19 @@ def surprise(
     label = cell_label(resolved)
     what = described_login(asked)
     judges = part_judges(resolved, asked, seen, files)
-    failed = [kind for kind, judge in judges.items() if not _passes(judge)]
+    failed = [kind for kind, judge in judges.items() if not passes(judge)]
     if not reached_from_the_login(resolved, asked.user):
         assert asked.user is not None
         if not failed or refused_before_dial(resolved, asked, seen):
             return None
-        if failed == [LEFT] and known_drop(resolved, asked, seen):
+        if failed == [LEFT] and known_drop(resolved, asked.switched_from, seen):
             return None
         return (
             f"{label}: {what} is neither otto's known refusal "
             f"{known_refusal(resolved, asked.user)!r} nor whole (failed {failed}, status "
             f"{seen.code}): {shown_text(seen.terminal)}"
         )
-    if LEFT not in failed or known_drop(resolved, asked, seen):
+    if LEFT not in failed or known_drop(resolved, asked.switched_from, seen):
         return None
     return (
         f"{label}: {what}: after exit {seen.left!r} is not a drop to {asked.switched_from}'s shell"
@@ -934,24 +634,6 @@ async def reset_line(
             _LOG.error("after a failure: %s", fault)
 
 
-@contextlib.contextmanager
-def reported_beside(found: "list[str]", parts: "Parts | None" = None) -> "Iterator[None]":
-    """Where the block raises, log what was gathered so far beside it (*found*, and *parts*'
-    failures), so the raised failure stays primary and nothing gathered is lost."""
-    try:
-        yield
-    except BaseException:
-        gathered = list(found)
-        if parts is not None:
-            try:
-                parts.finish()
-            except PartsFailed as failed:
-                gathered.append(str(failed))
-        if gathered:
-            _LOG.error("gathered before the failure: %s", "\n".join(gathered))
-        raise
-
-
 @contextlib.asynccontextmanager
 async def placed_files(
     resolved: ResolvedCell, scratch: Path, wanted: bool, found: "list[str]"
@@ -995,24 +677,18 @@ async def see_login(
 ) -> LoginSeen:
     """*asked*'s login, made in a capture of its own under *directory*, the whole of its life.
 
-    The capture's own end, its timeout included, is recorded in the login's
-    record (``end_fault``) for the parts to judge. Once the capture has
-    closed, the line is left as found (:func:`leave_line_as_found`) unless the
-    login's outcome is one known to leave it free (:func:`leaves_the_line_free`),
-    and always when the capture's block did not end cleanly; a failed reset goes where
-    :func:`reset_line` puts it (*found*, or logged beside the failure raised).
+    The login is seen to its end (:func:`~tests.conformance._login_seen.seen_to_its_end`).
+    Once the capture has closed, the line is left as found (:func:`leave_line_as_found`)
+    unless the login's outcome is one known to leave it free
+    (:func:`leaves_the_line_free`), and always when the capture's block did not end
+    cleanly; a failed reset goes where :func:`reset_line` puts it (*found*, or logged
+    beside the failure raised).
     """
     capture = await login_capture(resolved, directory, plant=False, user=asked.user)
     seen: "LoginSeen | None" = None
     ended = False
     try:
-        try:
-            with capture:
-                seen = log_in(capture, resolved, asked, files)
-        except TimeoutError as error:
-            if seen is None:
-                seen = LoginSeen(entered=False, code=None, terminal=decoded(capture.terminal))
-            seen = dataclasses.replace(seen, end_fault=str(error))
+        seen = seen_to_its_end(capture, lambda: log_in(capture, resolved, asked, files))
         ended = True
     finally:
         if not ended or seen is None or not leaves_the_line_free(resolved, asked, seen):
@@ -1202,18 +878,16 @@ def control_reader(resolved: ResolvedCell) -> "str | None":
     )
 
 
-#: otto's closing notice as a login prints it once the bridge has closed.
-_NOTICE = f"{DISCONNECTED.decode()} host.\r\n"
-
 #: otto's banner line, as a login prints it once the bridge has opened.
 _BANNER = f"{BANNER.decode()} host (ssh). Press Ctrl+] to disconnect.\r\n"
 
 
 def _control_offered(resolved: ResolvedCell, seen: LoginSeen) -> "dict[str, Callable[[], None]]":
     """The prompt and way-out judges on the states a login can end in: the honest ones pass,
-    and the wrong ones, one reaching each assertion of :func:`judge_prompted` and
-    :func:`judge_left`, are returned. The two whose capture could not end are judge proofs
-    only: that fault is the suite's own capture's, not a state the product produces."""
+    and the wrong ones, one reaching each assertion of :func:`judge_prompted`, and those of
+    the way out (:func:`~tests.conformance._login_seen.wrong_ways_out`), are returned. The
+    one whose capture could not end is a judge proof only: that fault is the suite's own
+    capture's, not a state the product produces."""
     label = cell_label(resolved)
     login = resolved.login or ""
     prompted = dataclasses.replace(
@@ -1240,14 +914,6 @@ def _control_offered(resolved: ResolvedCell, seen: LoginSeen) -> "dict[str, Call
         terminal=f"{_BANNER}{cell_prompt(resolved, login)}su - {REFUSED_USER}\r\nPassword: ",
     )
     challenged = dataclasses.replace(prompted, terminal=f"{_BANNER}{login}@host's password: ")
-    ended = dataclasses.replace(
-        seen, left=Left(ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{_NOTICE}")
-    )
-    judge_left(resolved, ended, label, "an honest exit")
-    shell = cell_prompt(resolved, login)
-    dropped = Left(ready=True, ended=False, code=None, after=f"exit\r\n{shell}", dropped=True)
-    failed = Left(ready=True, ended=True, code=1, after=f"exit\r\n{_NOTICE}")
-    noticed = Left(ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{shell}{_NOTICE}")
     return {
         "otto's refusal offered as the prompt": lambda: judge_prompted(refused, label, "c"),
         "the connection's own password challenge": lambda: judge_prompted(challenge, label, "c"),
@@ -1257,33 +923,4 @@ def _control_offered(resolved: ResolvedCell, seen: LoginSeen) -> "dict[str, Call
         "a prompt whose capture could not end": lambda: judge_prompted(stuck, label, "c"),
         "su's prompt for another account": lambda: judge_prompted(to_another, label, "c"),
         "a connection's challenge after the banner": lambda: judge_prompted(challenged, label, "c"),
-        "exit typed with no prompt settled": lambda: judge_left(
-            resolved,
-            dataclasses.replace(
-                seen, left=Left(ready=False, ended=True, code=0, after=f"{login}\r\n")
-            ),
-            label,
-            "c",
-        ),
-        "a closing notice with no exit echoed": lambda: judge_left(
-            resolved,
-            dataclasses.replace(seen, left=Left(ready=True, ended=True, code=0, after=_NOTICE)),
-            label,
-            "c",
-        ),
-        "a drop to the login's shell after exit": lambda: judge_left(
-            resolved, dataclasses.replace(seen, left=dropped), label, "c"
-        ),
-        "a login that ended non-zero after exit": lambda: judge_left(
-            resolved, dataclasses.replace(seen, left=failed), label, "c"
-        ),
-        "a shell prompt before otto's closing notice": lambda: judge_left(
-            resolved, dataclasses.replace(seen, left=noticed), label, "c"
-        ),
-        "an exit whose capture could not end": lambda: judge_left(
-            resolved,
-            dataclasses.replace(ended, end_fault="the child had not ended after 10.0s"),
-            label,
-            "c",
-        ),
-    }
+    } | wrong_ways_out(resolved, seen, login)

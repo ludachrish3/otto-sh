@@ -66,6 +66,7 @@ from tests._fixtures.support_matrix import (
 from tests.conformance._entry import entries_declared
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
+    AS_USER_LOGIN_ISSUE,
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     NAMED_USER_TRANSFER_ISSUE,
@@ -902,6 +903,65 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Typing `exit` in a login reached through a login proxy drops you to the "
                     "shell of the account you connected as instead of ending the login"
+                ),
+            ),
+        ),
+    ),
+    "identity-login-library": Voice(
+        short="login from Python",
+        capability=(
+            "open a login from Python with `host.login()` and land in a shell that is the user "
+            "it is for. Where the host's own login is reached through a login proxy, by one "
+            "switch or two, that is the proxied login: asking who you are answers it, the shell "
+            "was reached through each account the host declares on the way, and the login ends "
+            "when you type `exit`. Inside `as_user()` it is the user the block names"
+        ),
+        not_observable_here={
+            "zephyr-": (
+                "**Refused here.** An embedded board has no other user to log in as: entering "
+                "`as_user()` on it raises `NotImplementedError`."
+            ),
+            "busybox-": (
+                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
+                "device logs in as root and declares no other user, so there is no one else for "
+                "a login to be for."
+            ),
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain that a person does not log "
+            "in to (`cli_login_cell`), that is `hooked`, whose console serves one client "
+            "(`opens_a_single_client_console`), or that has no proxied login and no user to "
+            "name (`logins_made`)"
+        ),
+        reader_narrowed=(
+            "the host is reached over a console, which serves one client, or has no other user "
+            "to log in as: a BusyBox device logs in as root and declares no second user, and an "
+            "embedded board has no accounts"
+        ),
+        unpaged_not_checked=(
+            (
+                "Not checked over a console, which serves one client, nor on a BusyBox device, "
+                "which logs in as root and declares no other user."
+            ),
+            (
+                "Inside `as_user()` it is checked for one user on each host, one with a login "
+                "of their own, from a login that is not itself reached through a proxy."
+            ),
+        ),
+        defects=(
+            Defect(
+                issue=LEFT_LOGIN_ISSUE,
+                text=(
+                    "Where the host's own login is reached through a login proxy, typing `exit` "
+                    "drops you to the shell of the account the last switch was made from "
+                    "instead of ending the login"
+                ),
+            ),
+            Defect(
+                issue=AS_USER_LOGIN_ISSUE,
+                text=(
+                    "Inside `as_user()`, `host.login()` opens a shell that is the host's login, "
+                    "not the user the block names"
                 ),
             ),
         ),

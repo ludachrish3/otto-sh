@@ -7,8 +7,10 @@ the way a typed command's value is read off a login's terminal
 scripted terminal, each in the direction that passes and the one that must not.
 """
 
+import ast
 import contextlib
 import dataclasses
+import inspect
 import re
 from pathlib import Path, PurePosixPath
 
@@ -20,7 +22,7 @@ from otto.result import CommandResult, Result
 from otto.utils import Status
 from tests._fixtures import labdata
 from tests._fixtures.profiles import Cell
-from tests.conformance import _login_session, _vocabulary
+from tests.conformance import _login_seen, _login_session, _vocabulary
 from tests.conformance import test_answer_expect_contract as answer_expect
 from tests.conformance import test_identity_login_contract as login_contract
 from tests.conformance._entry import PROXIED
@@ -223,26 +225,26 @@ _SECRET = OwnedFile(path=PurePosixPath("/s/a.secret"), token="otto-cf-aaaa", own
 _READABLE = OwnedFile(path=PurePosixPath("/s/b.secret"), token="otto-cf-bbbb", owner=_LOGIN)
 _FILES = login_contract.Files(secret=_SECRET, readable=_READABLE)
 _BANNER = login_contract._BANNER
-_NOTICE = login_contract._NOTICE
+_NOTICE = _login_seen.CLOSING_NOTICE
 
-_SEEN = login_contract.LoginSeen(
+_SEEN = _login_seen.LoginSeen(
     entered=True,
     code=0,
     terminal=f"{_BANNER}$ ",
     whoami=_value(_OTHER),
     refused_read=_value(read_refusal(_SECRET.path), 1),
     allowed_read=_value(_READABLE.token),
-    left=login_contract.Left(ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{_NOTICE}"),
+    left=_login_seen.Left(ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{_NOTICE}"),
 )
 
 
 def test_the_honest_login_passes_every_judge():
-    login_contract.judge_entered_as(_SEEN, _OTHER, _LABEL, "honest")
+    _login_seen.judge_entered_as(_SEEN, _OTHER, _LABEL, "honest")
     login_contract.judge_denied(_SEEN, _FILES, _LABEL, "honest")
-    login_contract.judge_left(_cell(), _SEEN, _LABEL, "honest")
+    _login_seen.judge_left(_cell(), _SEEN, _LABEL, "honest")
 
 
-_PROMPTED = login_contract.LoginSeen(
+_PROMPTED = _login_seen.LoginSeen(
     entered=False,
     code=0,
     terminal=f"[otto] proxying to root...\r\n{_BANNER}Password: ",
@@ -259,16 +261,16 @@ def test_the_prompt_is_read_with_otto_s_own_su_pattern():
     assert login_contract.PASSWORD_PROMPT.pattern.startswith(_SU_PROMPT.encode())
 
 
-def _left(left: "login_contract.Left") -> "login_contract.LoginSeen":
+def _left(left: "_login_seen.Left") -> "_login_seen.LoginSeen":
     return dataclasses.replace(_SEEN, left=left)
 
 
 @pytest.mark.parametrize(
     "wrong",
     [
-        lambda: login_contract.judge_entered_as(_SEEN, _LOGIN, _LABEL, "c"),
-        lambda: login_contract.judge_entered_as(_PROMPTED, _OTHER, _LABEL, "c"),
-        lambda: login_contract.judge_entered_as(
+        lambda: _login_seen.judge_entered_as(_SEEN, _LOGIN, _LABEL, "c"),
+        lambda: _login_seen.judge_entered_as(_PROMPTED, _OTHER, _LABEL, "c"),
+        lambda: _login_seen.judge_entered_as(
             dataclasses.replace(_SEEN, end_fault="stuck"), _OTHER, _LABEL, "c"
         ),
         lambda: login_contract.judge_denied(
@@ -280,28 +282,24 @@ def _left(left: "login_contract.Left") -> "login_contract.LoginSeen":
         lambda: login_contract.judge_denied(
             dataclasses.replace(_SEEN, refused_read=None), _FILES, _LABEL, "c"
         ),
-        lambda: login_contract.judge_left(
-            _cell(), dataclasses.replace(_SEEN, left=None), _LABEL, "c"
-        ),
-        lambda: login_contract.judge_left(
+        lambda: _login_seen.judge_left(_cell(), dataclasses.replace(_SEEN, left=None), _LABEL, "c"),
+        lambda: _login_seen.judge_left(
             _cell(),
-            _left(login_contract.Left(ready=True, ended=False, code=None, after="exit\r\n$ ")),
+            _left(_login_seen.Left(ready=True, ended=False, code=None, after="exit\r\n$ ")),
             _LABEL,
             "c",
         ),
-        lambda: login_contract.judge_left(
+        lambda: _login_seen.judge_left(
             _cell(),
             _left(
-                login_contract.Left(
-                    ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}"
-                )
+                _login_seen.Left(ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}")
             ),
             _LABEL,
             "c",
         ),
-        lambda: login_contract.judge_left(
+        lambda: _login_seen.judge_left(
             _cell(),
-            _left(login_contract.Left(ready=True, ended=True, code=2, after="")),
+            _left(_login_seen.Left(ready=True, ended=True, code=2, after="")),
             _LABEL,
             "c",
         ),
@@ -359,10 +357,46 @@ async def test_the_control_s_offered_values_are_all_refused():
 @pytest.mark.asyncio
 async def test_a_lax_way_out_judge_is_caught_by_the_control(monkeypatch):
     wrong = login_contract._control_offered(_cell(), _SEEN)
-    monkeypatch.setattr(login_contract, "judge_left", lambda *_args: None)
+    monkeypatch.setattr(_login_seen, "judge_left", lambda *_args: None)
     passed = await passing_directions(wrong)
-    assert "a drop to the login's shell after exit" in passed
+    assert f"a drop to {_LOGIN}'s shell after exit" in passed
     assert "a shell prompt before otto's closing notice" in passed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dropped", "offer"),
+    [
+        ("left.ready", "exit typed with no prompt settled"),
+        ("exit_echoed(left)", "a closing notice with no exit echoed"),
+        ("left.ended", "a login still open after exit"),
+        ("left.code == 0", "a login that ended non-zero after exit"),
+        (
+            "not drawn_after_exit(resolved, left.after)",
+            "a shell prompt before otto's closing notice",
+        ),
+        ("seen.end_fault is None", "an exit whose capture could not end"),
+    ],
+)
+async def test_each_way_out_offer_is_refused_by_its_own_assertion_alone(
+    monkeypatch, dropped, offer
+):
+    """The way-out judge without one assertion passes that assertion's offer, and only it."""
+    wrong = login_contract._control_offered(_cell(), _SEEN)
+    tree = ast.parse(inspect.getsource(_login_seen.judge_left))
+    judge = tree.body[0]
+    assert isinstance(judge, ast.FunctionDef)
+    kept = [
+        line
+        for line in judge.body
+        if not (isinstance(line, ast.Assert) and ast.unparse(line.test) == dropped)
+    ]
+    assert len(kept) == len(judge.body) - 1
+    judge.body = kept
+    scope = dict(vars(_login_seen))
+    exec(compile(tree, "judge_left", "exec"), scope)  # noqa: S102 - the judge's own source
+    monkeypatch.setattr(_login_seen, "judge_left", scope["judge_left"])
+    assert await passing_directions(wrong) == [offer]
 
 
 # --------------------------------------------------------------------------
@@ -372,17 +406,17 @@ async def test_a_lax_way_out_judge_is_caught_by_the_control(monkeypatch):
 
 def test_only_a_prompt_ending_the_output_before_the_notice_is_a_returned_shell():
     resolved = _cell()
-    assert login_contract.drawn_after_exit(resolved, f"exit\r\nlogout\r\nv@h:~$ {_NOTICE}")
-    assert not login_contract.drawn_after_exit(resolved, f"exit\r\nlogout\r\n{_NOTICE}")
-    assert not login_contract.drawn_after_exit(resolved, "v@h:~$ exit\r\nlogout\r\n")
+    assert _login_seen.drawn_after_exit(resolved, f"exit\r\nlogout\r\nv@h:~$ {_NOTICE}")
+    assert not _login_seen.drawn_after_exit(resolved, f"exit\r\nlogout\r\n{_NOTICE}")
+    assert not _login_seen.drawn_after_exit(resolved, "v@h:~$ exit\r\nlogout\r\n")
     saving = f"exit\r\nSaving history: 100%\r\nDone >\r\n{_NOTICE}"
-    assert not login_contract.drawn_after_exit(resolved, saving)
+    assert not _login_seen.drawn_after_exit(resolved, saving)
 
 
 def test_the_prompt_names_its_account_where_the_cell_s_shape_does():
-    assert login_contract.prompt_account(_cell(), "exit\r\nv@h:~$ ") == "v"
-    assert login_contract.prompt_account(_cell(), "exit\r\n~ # ") is None
-    assert login_contract.prompt_account(_cell(vocabulary=BUSYBOX), "exit\r\n~ # ") is None
+    assert _login_seen.prompt_account(_cell(), "exit\r\nv@h:~$ ") == "v"
+    assert _login_seen.prompt_account(_cell(), "exit\r\n~ # ") is None
+    assert _login_seen.prompt_account(_cell(vocabulary=BUSYBOX), "exit\r\n~ # ") is None
 
 
 #: The console's drop after exit, as the bed showed it: bracketed paste off for the
@@ -395,27 +429,28 @@ _REMOTE_DROP = "exit\r\nlogout\r\nvagrant@test2:~$ "
 
 @pytest.mark.parametrize("after", [_CONSOLE_DROP, _REMOTE_DROP], ids=["console", "ssh-telnet"])
 def test_the_account_is_read_past_the_terminal_s_escapes(after):
-    assert login_contract.prompt_account(_cell(), after) == "vagrant"
-    assert login_contract.shell_prompt(_cell()).search(after)
-    drop = login_contract.Left(
+    assert _login_seen.prompt_account(_cell(), after) == "vagrant"
+    assert _login_seen.shell_prompt(_cell()).search(after)
+    drop = _login_seen.Left(
         ready=True,
         ended=False,
         code=None,
         after=after,
         dropped=True,
-        account=login_contract.prompt_account(_cell(), after),
+        account=_login_seen.prompt_account(_cell(), after),
+        fallback=_login_seen.ESCAPE_ENDED,
     )
     asked = dataclasses.replace(_PROXIED, switched_from="vagrant")
     assert login_contract.surprise(_cell(), asked, _left(drop), _FILES) is None
 
 
 def test_a_console_drop_before_the_notice_is_a_returned_shell():
-    assert login_contract.drawn_after_exit(_cell(), f"{_CONSOLE_DROP}{_NOTICE}")
+    assert _login_seen.drawn_after_exit(_cell(), f"{_CONSOLE_DROP}{_NOTICE}")
 
 
 def test_a_cell_with_no_measured_shape_keeps_the_generic_prompt():
     resolved = _cell(vocabulary=dataclasses.replace(POSIX, shell_prompt_pattern=None))
-    assert login_contract.shell_prompt(resolved).search("exit\r\n~ # ")
+    assert _login_seen.shell_prompt(resolved).search("exit\r\n~ # ")
 
 
 # --------------------------------------------------------------------------
@@ -431,8 +466,8 @@ _PROXIED = login_contract.Asked(
 )
 
 
-def _refused_with(text: str, code: "int | None" = 1) -> "login_contract.LoginSeen":
-    return login_contract.LoginSeen(entered=False, code=code, terminal=text)
+def _refused_with(text: str, code: "int | None" = 1) -> "_login_seen.LoginSeen":
+    return _login_seen.LoginSeen(entered=False, code=code, terminal=text)
 
 
 _DIRECT = (
@@ -480,44 +515,39 @@ def test_a_fixed_login_is_no_surprise_and_turns_the_expected_failure_strictly_re
 @pytest.mark.parametrize(
     ("left", "known"),
     [
+        (_login_seen.dropped_left(_cell(), _LOGIN), True),
+        (dataclasses.replace(_login_seen.dropped_left(_cell(), _LOGIN), account=None), False),
+        (_login_seen.dropped_left(_cell(), ROOT_LOGIN), False),
         (
-            login_contract.Left(
-                ready=True,
-                ended=False,
-                code=None,
-                after="exit\r\nv@h:~$ ",
-                dropped=True,
-                account=_LOGIN,
-            ),
-            True,
-        ),
-        (
-            login_contract.Left(
-                ready=True, ended=False, code=None, after="exit\r\n~ # ", dropped=True, account=None
+            _login_seen.dropped_left(
+                _cell(), _LOGIN, fallback=_login_seen.Ending(None, escaped=True, fault="stuck")
             ),
             False,
         ),
         (
-            login_contract.Left(
-                ready=True,
-                ended=False,
-                code=None,
-                after="exit\r\nr@h:~# ",
-                dropped=True,
-                account="root",
-            ),
-            False,
-        ),
-        (login_contract.Left(ready=True, ended=False, code=None, after="exit\r\n"), False),
-        (login_contract.Left(ready=True, ended=True, code=1, after=f"exit\r\n{_NOTICE}"), False),
-        (
-            login_contract.Left(ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}"),
+            _login_seen.dropped_left(_cell(), _LOGIN, fallback=_login_seen.Ending(1, escaped=True)),
             False,
         ),
         (
-            login_contract.Left(
-                ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{_NOTICE}"
+            _login_seen.dropped_left(
+                _cell(), _LOGIN, fallback=_login_seen.Ending(0, escaped=False)
             ),
+            False,
+        ),
+        (
+            _login_seen.dropped_left(
+                _cell(), _LOGIN, fallback=_login_seen.Ending(0, escaped=True, fault="failed")
+            ),
+            False,
+        ),
+        (_login_seen.Left(ready=True, ended=False, code=None, after="exit\r\n"), False),
+        (_login_seen.Left(ready=True, ended=True, code=1, after=f"exit\r\n{_NOTICE}"), False),
+        (
+            _login_seen.Left(ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}"),
+            False,
+        ),
+        (
+            _login_seen.Left(ready=True, ended=True, code=0, after=f"exit\r\nlogout\r\n{_NOTICE}"),
             True,
         ),
     ],
@@ -525,6 +555,10 @@ def test_a_fixed_login_is_no_surprise_and_turns_the_expected_failure_strictly_re
         "the-drop",
         "an-anonymous-prompt-on-a-cell-whose-prompt-names-its-account",
         "a-drop-to-another-account",
+        "a-drop-the-escape-could-not-end",
+        "a-drop-that-then-ended-non-zero",
+        "a-drop-that-ended-without-the-escape",
+        "a-drop-the-escape-ended-with-a-fault",
         "neither-ended-nor-prompted",
         "non-zero",
         "a-prompt-then-status-zero",
@@ -544,9 +578,7 @@ def test_only_a_drop_to_the_login_s_shell_is_the_known_way_out_defect(left, know
         (
             _PROXIED,
             _left(
-                login_contract.Left(
-                    ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}"
-                )
+                _login_seen.Left(ready=True, ended=True, code=0, after=f"exit\r\nv@h:~$ {_NOTICE}")
             ),
             True,
         ),
@@ -584,7 +616,8 @@ def test_a_surprise_fails_the_item_as_itself_beside_the_parts():
 class _Scripted:
     """A login's terminal showing *shown* at once and *reads* one per read once a line is
     typed (at once where nothing is shown), then ending at *code* or staying open; where
-    *escape* is ``"ignored"``, otto's escape does nothing."""
+    *escape* is ``"ignored"``, otto's escape does nothing, else it ends the login at
+    *escape_code*."""
 
     def __init__(
         self,
@@ -593,11 +626,13 @@ class _Scripted:
         *,
         shown: bytes = b"",
         escape: str = "ends",
+        escape_code: int = 0,
     ) -> None:
         self._reads = list(reads)
         self._code = code
         self._typed = not shown
         self._escape = escape
+        self._escape_code = escape_code
         self.terminal = shown
         self.escaped = False
         self.exited = False
@@ -636,7 +671,7 @@ class _Scripted:
         if self._escape == "ignored":
             return
         self._reads.append(b"[otto] disconnected from host.\r\n")
-        self._code = 0
+        self._code = self._escape_code
 
     def finish(self, timeout: float) -> int:
         self._next()
@@ -647,21 +682,45 @@ class _Scripted:
 
 def test_a_returned_shell_after_exit_is_left_at_once_as_the_drop():
     terminal = _Scripted([b"exit\r\nlogout\r\n", b"v@h:~$ "], code=None, shown=b"v@h:~$ ")
-    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    left = _login_seen.left_by_exit(terminal, _cell())  # type: ignore[arg-type]
     assert (left.ended, left.dropped, left.account) == (False, True, "v")
     assert terminal.escaped
+    assert left.fallback == _login_seen.ESCAPE_ENDED
+    assert _login_seen.known_drop(_cell(), "v", _left(left))
+
+
+@pytest.mark.parametrize(
+    ("options", "code"),
+    [({"escape": "ignored"}, None), ({"escape_code": 1}, 1)],
+    ids=["the-escape-fails", "a-non-zero-end"],
+)
+def test_a_drop_whose_escape_did_not_end_it_whole_is_not_the_known_one(options, code):
+    terminal = _Scripted([b"exit\r\n", b"v@h:~$ "], code=None, shown=b"v@h:~$ ", **options)
+    left = _login_seen.left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    assert (left.dropped, left.account) == (True, "v")
+    assert left.fallback is not None
+    assert left.fallback.code == code
+    assert (left.fallback.fault is None) is (code is not None)
+    assert not _login_seen.known_drop(_cell(), "v", _left(left))
+
+
+def test_a_drop_whose_capture_then_could_not_end_is_not_the_known_one():
+    drop = _left(_login_seen.dropped_left(_cell(), _LOGIN))
+    assert _login_seen.known_drop(_cell(), _LOGIN, drop)
+    stuck = dataclasses.replace(drop, end_fault="session still runs")
+    assert not _login_seen.known_drop(_cell(), _LOGIN, stuck)
 
 
 def test_a_clean_end_after_exit_is_seen_ended():
     terminal = _Scripted([b"exit\r\nlogout\r\n"], code=0, shown=b"v@h:~$ ")
-    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    left = _login_seen.left_by_exit(terminal, _cell())  # type: ignore[arg-type]
     assert (left.ended, left.code, left.dropped) == (True, 0, False)
 
 
 def test_a_logout_whose_lines_end_in_prompt_characters_is_not_a_drop():
     reads = [b"exit\r\nSaving history: 100%\r\n", b"Done >\r\n", b""]
     terminal = _Scripted(reads, code=0, shown=b"v@h:~$ ")
-    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    left = _login_seen.left_by_exit(terminal, _cell())  # type: ignore[arg-type]
     assert (left.ended, left.code, left.dropped) == (True, 0, False)
     assert not terminal.escaped
 
@@ -803,13 +862,13 @@ async def test_a_child_that_ignores_the_escape_is_judged_and_the_line_recovered(
     terminal = _Scripted([], code=None, shown=shown, escape="ignored")
     asked = login_contract.Asked(None, login_contract.Answer(_LOGIN))
     line, seeing = _seen_by(monkeypatch, terminal, asked=asked)
-    monkeypatch.setattr(login_contract, "typed_value", lambda *_args: _value(_LOGIN))
+    monkeypatch.setattr(_login_seen, "typed_value", lambda *_args: _value(_LOGIN))
     seen = await seeing
     assert terminal.escaped
     assert terminal.exited
     assert line.resets == 1
     with pytest.raises(AssertionError, match="leaving it failed"):
-        login_contract.judge_entered_as(seen, _LOGIN, _LABEL, "c")
+        _login_seen.judge_entered_as(seen, _LOGIN, _LABEL, "c")
 
 
 @pytest.mark.asyncio
@@ -828,14 +887,14 @@ async def test_a_capture_that_times_out_is_recorded_and_the_line_recovered(monke
     assert line.resets == 1
     assert seen.end_fault is not None
     with pytest.raises(AssertionError, match="did not end"):
-        login_contract.judge_entered_as(seen, _OTHER, _LABEL, "c")
+        _login_seen.judge_entered_as(seen, _OTHER, _LABEL, "c")
 
 
 @pytest.mark.asyncio
 async def test_a_proxied_login_with_no_prompt_left_by_escape_still_recovers(monkeypatch):
     monkeypatch.setattr(_login_session, "OPEN_S", 0.2)
     monkeypatch.setattr(_login_session, "END_S", 0.2)
-    monkeypatch.setattr(login_contract, "END_S", 0.2)
+    monkeypatch.setattr(_login_seen, "END_S", 0.2)
     reads = [b"[otto] proxying...\r\n", _BANNER.encode(), b"no prompt here"]
     terminal = _Scripted(reads, code=None)
     line, seeing = _seen_by(monkeypatch, terminal)
@@ -892,7 +951,7 @@ _OWNER_SEEN = dataclasses.replace(
 def test_the_owner_reading_its_own_mode_600_file_is_the_wrong_answer_the_judge_refuses():
     with pytest.raises(AssertionError, match="read what it should not"):
         login_contract.judge_denied(_OWNER_SEEN, _FILES, _LABEL, "the owner's read")
-    login_contract.judge_entered_as(_OWNER_SEEN, _LOGIN, _LABEL, "the owner's login")
+    _login_seen.judge_entered_as(_OWNER_SEEN, _LOGIN, _LABEL, "the owner's login")
 
 
 def test_the_control_s_reader_login_is_the_item_s_and_is_left_by_exit_first():
@@ -948,7 +1007,7 @@ def _scripted_logins(monkeypatch, recovered):
 
     monkeypatch.setattr(login_contract, "login_capture", capture)
     monkeypatch.setattr(login_contract, "leave_line_as_found", recover)
-    monkeypatch.setattr(login_contract, "typed_value", lambda *_args: _value(_LOGIN))
+    monkeypatch.setattr(_login_seen, "typed_value", lambda *_args: _value(_LOGIN))
     monkeypatch.setattr(login_contract, "opened", _no_file_placed)
     monkeypatch.setattr(login_contract, "OPEN_S", 1.0)
     monkeypatch.setattr(_login_session, "OPEN_S", 1.0)
@@ -1031,27 +1090,25 @@ def test_su_to_root_after_the_banner_is_root_s_prompt():
 
 
 def test_whether_a_prompt_names_its_account_is_read_from_the_vocabulary():
-    assert login_contract.prompt_names_account(_cell())
+    assert _login_seen.prompt_names_account(_cell())
     anonymous = BUSYBOX
-    assert not login_contract.prompt_names_account(_cell(vocabulary=anonymous))
-    drop = _left(
-        login_contract.Left(
-            ready=True, ended=False, code=None, after="exit\r\n~ # ", dropped=True, account=None
-        )
-    )
-    assert login_contract.surprise(_cell(vocabulary=anonymous), _PROXIED, drop, _FILES) is None
+    assert not _login_seen.prompt_names_account(_cell(vocabulary=anonymous))
+    resolved = _cell(vocabulary=anonymous)
+    drop = _login_seen.dropped_left(resolved, _LOGIN)
+    assert drop.account is None
+    assert login_contract.surprise(resolved, _PROXIED, _left(drop), _FILES) is None
 
 
 def test_a_login_that_ended_before_exit_could_be_typed_is_not_credited(monkeypatch):
     monkeypatch.setattr(_login_session, "QUIET_S", 0.01)
-    monkeypatch.setattr(login_contract, "ANSWER_S", 0.2)
+    monkeypatch.setattr(_login_seen, "ANSWER_S", 0.2)
     terminal = _Scripted([], code=0, shown=b"scripted\r\n")
     terminal._typed = True
-    left = login_contract._left_by_exit(terminal, _cell())  # type: ignore[arg-type]
+    left = _login_seen.left_by_exit(terminal, _cell())  # type: ignore[arg-type]
     assert (left.ready, left.ended, left.code) == (False, True, 0)
     seen = _left(left)
     with pytest.raises(AssertionError, match="before exit"):
-        login_contract.judge_left(_cell(), seen, _LABEL, "c")
+        _login_seen.judge_left(_cell(), seen, _LABEL, "c")
     assert login_contract.surprise(_cell(), _PROXIED, seen, _FILES) is not None
 
 
@@ -1066,7 +1123,7 @@ def test_root_by_name_alone_admits_a_cell_whose_login_may_not_sudo():
 def test_a_plain_login_left_by_escape_owes_status_0():
     plain = dataclasses.replace(_SEEN, left=None, escaped=True, code=1, whoami=_value(_LOGIN))
     with pytest.raises(AssertionError, match="otto ended 1"):
-        login_contract.judge_entered_as(plain, _LOGIN, _LABEL, "c")
+        _login_seen.judge_entered_as(plain, _LOGIN, _LABEL, "c")
 
 
 def test_a_proxy_user_reached_through_another_proxy_user_from_the_login_is_reached():
@@ -1081,14 +1138,14 @@ def test_a_proxy_user_reached_through_another_proxy_user_from_the_login_is_reach
 
 
 def test_a_way_out_with_no_exit_echoed_fails_left():
-    bare = _left(login_contract.Left(ready=True, ended=True, code=0, after=_NOTICE))
+    bare = _left(_login_seen.Left(ready=True, ended=True, code=0, after=_NOTICE))
     with pytest.raises(AssertionError, match="never echoed"):
-        login_contract.judge_left(_cell(), bare, _LABEL, "c")
+        _login_seen.judge_left(_cell(), bare, _LABEL, "c")
 
 
 def test_the_busybox_vocabulary_names_no_account_and_the_unix_one_does():
-    assert login_contract.prompt_names_account(_cell())
-    assert not login_contract.prompt_names_account(_cell(vocabulary=BUSYBOX))
+    assert _login_seen.prompt_names_account(_cell())
+    assert not _login_seen.prompt_names_account(_cell(vocabulary=BUSYBOX))
     assert vocabulary_for(userland="busybox-1.35", element="bb1350") is BUSYBOX
     assert vocabulary_for(userland="gnu", element="test1") is POSIX
 
@@ -1106,15 +1163,15 @@ def test_the_busybox_vocabulary_names_no_account_and_the_unix_one_does():
 )
 async def test_the_control_s_whole_offer_table_is_refused_on_each_vocabulary(resolved):
     honest = dataclasses.replace(
-        _SEEN, terminal=f"{_BANNER}{login_contract.cell_prompt(resolved, 'x')}"
+        _SEEN, terminal=f"{_BANNER}{_login_seen.cell_prompt(resolved, 'x')}"
     )
     wrong = login_contract._control_offered(resolved, honest)
     assert await passing_directions(wrong) == []
 
 
 def test_a_prompt_offer_is_drawn_in_the_cell_s_own_shape():
-    assert login_contract.cell_prompt(_cell(), "v") == "v@host:~$ "
-    assert login_contract.cell_prompt(_cell(vocabulary=BUSYBOX), "root") == "~ # \x1b[6n"
+    assert _login_seen.cell_prompt(_cell(), "v") == "v@host:~$ "
+    assert _login_seen.cell_prompt(_cell(vocabulary=BUSYBOX), "root") == "~ # \x1b[6n"
 
 
 # --------------------------------------------------------------------------
@@ -1189,29 +1246,27 @@ async def test_the_line_is_reset_after_a_failed_placement(monkeypatch, tmp_path)
 
 
 def test_a_drop_with_no_exit_echoed_is_a_surprise():
-    unechoed = login_contract.Left(
-        ready=True, ended=False, code=None, after=f"{_LOGIN}@h:~$ ", dropped=True, account=_LOGIN
-    )
+    echoed = _login_seen.dropped_left(_cell(), _LOGIN)
+    unechoed = dataclasses.replace(echoed, after=f"{_LOGIN}@h:~$ ")
     assert login_contract.surprise(_cell(), _PROXIED, _left(unechoed), _FILES) is not None
-    echoed = dataclasses.replace(unechoed, after=f"exit\r\n{_LOGIN}@h:~$ ")
     assert login_contract.surprise(_cell(), _PROXIED, _left(echoed), _FILES) is None
 
 
 def test_a_busybox_prompt_with_its_cursor_query_is_read_as_a_prompt():
     resolved = _cell(vocabulary=BUSYBOX)
     after = f"exit\r\n~ # \x1b[6n{_NOTICE}"
-    assert login_contract.drawn_after_exit(resolved, after)
-    assert login_contract.prompt_ends(resolved, "exit\r\n~ # \x1b[6n")
+    assert _login_seen.drawn_after_exit(resolved, after)
+    assert _login_seen.prompt_ends(resolved, "exit\r\n~ # \x1b[6n")
 
 
 def test_the_answer_expect_prompt_is_unchanged_by_the_shared_compiler():
     resolved = _cell()
     assert answer_expect._prompt(resolved).pattern == POSIX.shell_prompt_pattern
-    assert login_contract.shell_prompt(resolved).pattern == POSIX.shell_prompt_pattern
+    assert _login_seen.shell_prompt(resolved).pattern == POSIX.shell_prompt_pattern
     bare = _cell(vocabulary=dataclasses.replace(POSIX, shell_prompt_pattern=None))
     with pytest.raises(AssertionError):
         answer_expect._prompt(bare)
-    assert login_contract.shell_prompt(bare).pattern == login_contract.PROMPT_DRAWN.pattern.decode()
+    assert _login_seen.shell_prompt(bare).pattern == _login_seen.PROMPT_DRAWN.pattern.decode()
 
 
 #: tests/e2e/host/test_login_proxy_e2e.py's two-hop chain: root through a proxy from the
@@ -1344,7 +1399,7 @@ async def test_a_log_in_that_raises_stays_the_failure_when_the_reset_fails(monke
 def test_a_cursor_query_after_the_prompt_is_read_as_the_drop():
     resolved = _cell(vocabulary=BUSYBOX)
     terminal = _Scripted([b"exit\r\n", b"~ # \x1b[6n"], code=None, shown=b"~ # ")
-    left = login_contract._left_by_exit(terminal, resolved)  # type: ignore[arg-type]
+    left = _login_seen.left_by_exit(terminal, resolved)  # type: ignore[arg-type]
     assert (left.ended, left.dropped) == (False, True)
     assert re.search(BUSYBOX.shell_prompt_pattern or "", left.after) is None
 
@@ -1373,8 +1428,8 @@ def test_both_callers_compile_through_the_one_compiler(monkeypatch):
 
     monkeypatch.setattr(_vocabulary, "prompt_pattern", compiler)
     answer_expect._prompt(_cell())
-    login_contract.shell_prompt(_cell())
-    assert calls == [None, login_contract.PROMPT_DRAWN.pattern.decode()]
+    _login_seen.shell_prompt(_cell())
+    assert calls == [None, _login_seen.PROMPT_DRAWN.pattern.decode()]
 
 
 # --------------------------------------------------------------------------
@@ -1403,7 +1458,7 @@ def _typed_tokens(monkeypatch) -> None:
             return _value(_SECRET.token)
         return _value(_LOGIN)
 
-    monkeypatch.setattr(login_contract, "typed_value", typed)
+    monkeypatch.setattr(_login_seen, "typed_value", typed)
 
 
 _CONTROL = login_contract.test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused

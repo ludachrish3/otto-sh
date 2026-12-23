@@ -78,6 +78,7 @@ from tests.conformance import (
     _container_cells,
     _identity,
     _lab_context,
+    _login_seen,
     _options,
     _output_cases,
     _path_domain,
@@ -92,7 +93,6 @@ from tests.conformance import test_frame_contract as _frame_contract
 from tests.conformance import test_frame_identity_contract as _frame_identity_contract
 from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_identity_command_contract as _identity_command_contract
-from tests.conformance import test_identity_login_contract as login_contract
 from tests.conformance import test_options_contract as _options_contract
 from tests.conformance import test_output_contract as _output_contract
 from tests.conformance import test_path_contract as _path_contract
@@ -524,7 +524,7 @@ OFF_DEFAULT_CELL = ("test1", "telnet", "nc")
 
 def _resolved(triple):
     """The ResolvedCell the real space offers for *triple*."""
-    return next(r for r in bed_space() if (r.cell.element, r.cell.term, r.cell.transfer) == triple)
+    return _bed.resolved_bed_cell(*triple)
 
 
 def test_every_bed_cell_carries_a_callable_opener():
@@ -2242,7 +2242,7 @@ def test_the_login_contract_s_prompt_reading_stays_negative_on_a_lookalike(read)
     one on either unix vocabulary."""
     for words in (POSIX, BUSYBOX):
         resolved = dataclasses.replace(_resolved(DEFAULT_CELL), vocabulary=words)
-        assert login_contract.prompt_ends(resolved, read) is None
+        assert _login_seen.prompt_ends(resolved, read) is None
 
 
 @pytest.mark.parametrize("read", NOT_A_PROMPT)
@@ -5993,7 +5993,7 @@ def test_a_walk_that_never_reaches_the_connection_is_an_instrument_fault() -> No
     """A walk cut short by its bound proves no path: it fails as an observation fault, with
     the raw walk in the message, and never passes."""
     from tests.conformance._halves import InstrumentError
-    from tests.conformance.test_identity_command_contract import judge_path
+    from tests.conformance._identity import judge_path
 
     chained = _identity_command_leg(leg="chained", hops=(_SCRIPTED_LOGIN, _PROXIED_USER))
     cut = "test bash\nroot su\nmysql bash\nroot su"
@@ -6006,7 +6006,7 @@ def test_the_walk_reads_each_account_once_and_stops_at_the_connection() -> None:
     """Root (the ``su`` and ``sudo`` between hops) is left out, a run of one account is read
     once, a user's own ``sshd`` is a wrapper, and nothing past a root ``sshd`` or ``login``
     is read."""
-    from tests.conformance.test_identity_command_contract import walked_accounts
+    from tests.conformance._identity import walked_accounts
 
     output = (
         "test bash\nroot su\nmysql bash\nroot su\nroot sudo\nvagrant bash\n"
@@ -6018,7 +6018,7 @@ def test_the_walk_reads_each_account_once_and_stops_at_the_connection() -> None:
 def test_a_walk_cut_at_a_user_s_own_sshd_is_not_complete() -> None:
     """A privilege-separated session's per-user ``sshd`` is not the connection: a walk that
     ends there never reached it."""
-    from tests.conformance.test_identity_command_contract import walked_accounts
+    from tests.conformance._identity import walked_accounts
 
     assert walked_accounts("test bash\nroot su\nvagrant bash\nvagrant sshd") is None
 
@@ -6035,7 +6035,7 @@ def test_a_walk_cut_at_a_user_s_own_sshd_is_not_complete() -> None:
 )
 def test_a_walk_that_did_not_answer_is_an_instrument_fault(got) -> None:
     from tests.conformance._halves import InstrumentError
-    from tests.conformance.test_identity_command_contract import judge_path
+    from tests.conformance._identity import judge_path
 
     chained = _identity_command_leg(leg="chained", hops=(_SCRIPTED_LOGIN, _PROXIED_USER))
     with pytest.raises(InstrumentError, match="did not answer"):
