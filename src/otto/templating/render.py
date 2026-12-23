@@ -7,8 +7,8 @@ passes the top-level arguments as JSON, serves every import through
 text unparsed, with every file the render read. No external variable, native
 function or library search path is ever passed.
 
-``std.trace`` output is left alone: both bindings write it to the process's
-stderr as Jsonnet prints it, and neither offers a per-evaluation sink, so
+``std.trace`` output is left alone: the binding writes it to the process's
+stderr as Jsonnet prints it, and offers no per-evaluation sink, so
 otto redirects nothing (an fd-2 redirect is process-wide and would capture
 unrelated output).
 """
@@ -39,7 +39,7 @@ class RenderLimits:
     memoizes or caches it, so otto never accepts or stores an oversized
     document. *max_trace* caps the stack frames an error message lists.
 
-    Neither binding can bound its own memory or be interrupted in-process,
+    The binding cannot bound its own memory or be interrupted in-process,
     and otto runs no evaluator in a subprocess: a template that allocates
     without bound, or loops without recursing, runs until it ends. Completion
     bounds its wall time with its existing deadline; a runtime operation has
@@ -51,9 +51,9 @@ class RenderLimits:
     gojsonnet 0.22.0 on an aarch64 Linux VM it needs between 21 and 30 stack
     frames, so ``max_stack`` stays at Jsonnet's own default of 500, and it
     returns 3,154,802 bytes of JSON, so ``max_output_bytes`` is
-    ``max(16 MiB, 8 x 3,154,802 B)``, rounded up to 25 MiB. The C++ binding's
-    measurement is CI's: ``tests/unit/templating/test_render.py`` renders the
-    fleet under both bindings and holds the output to an eighth of the limit.
+    ``max(16 MiB, 8 x 3,154,802 B)``, rounded up to 25 MiB.
+    ``tests/unit/templating/test_render.py`` renders the fleet and holds the
+    output to an eighth of the limit.
     """
 
     max_stack: int = 500
@@ -189,10 +189,8 @@ def _evaluate(
 
 # The first line of a binding's error. A runtime error is `RUNTIME ERROR: <message>`
 # with its position in the frames below; a static (parse) error carries its
-# position on this line: `STATIC ERROR: <file>:<pos>: <message>` (C++) or
-# `<file>:<pos> <message>` (Go).
+# position on this line: `<file>:<pos> <message>`.
 _RUNTIME = "RUNTIME ERROR: "
-_STATIC = "STATIC ERROR: "
 # A Jsonnet position: `<line>:<col>`, `<line>:<col>-<col>` or `(<line>:<col>)-(<line>:<col>)`.
 _POSITION = r"\(?(?P<line>\d+):\d+(?:-\d+|\)-\(\d+:\d+\))?"
 _HEAD = re.compile(rf"(?P<file>[^\t]+?):{_POSITION}:?\s+(?P<message>.*)")
@@ -218,7 +216,6 @@ def _render_error(raw: str, *, entry: Path, failure: "str | None") -> RenderErro
                 origin, line = Path(found["file"]), int(found["line"])
                 break
     else:
-        head = head.removeprefix(_STATIC)
         found = _HEAD.fullmatch(head)
         if found:
             origin, line, message = Path(found["file"]), int(found["line"]), found["message"]

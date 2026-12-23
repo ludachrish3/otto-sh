@@ -13,7 +13,7 @@ It checks, running otto in a scratch directory outside the checkout:
    distribution reports the wheel's version, ``import otto`` loads it, and
    every file under ``otto/`` hashes as the wheel's own ``RECORD`` says;
 2. the installed ``otto.libsonnet`` renders (:func:`check_library`) under the
-   Jsonnet binding the platform's marker selects;
+   Jsonnet binding, ``gojsonnet``;
 3. every ``otto`` module imports, and every third-party import statement in
    otto's source runs, a function-local one too (#1181);
 4. the hostless CLI lists, runs (seeded, unseeded, in file order, and
@@ -27,7 +27,7 @@ asks them of an otto installed from an offline wheel directory.
 The SUT is generated under a temporary directory; its lab names one host that
 nothing contacts. Exits non-zero naming every check that failed.
 
-Usage: python scripts/wheel_smoke.py WHEEL --binding {jsonnet,gojsonnet} [--installed-only]
+Usage: python scripts/wheel_smoke.py WHEEL [--installed-only]
 """
 
 import argparse
@@ -92,7 +92,8 @@ CHECKS: list[tuple[list[str], int, str]] = [
 
 
 DISTRIBUTION = "otto-sh"
-BINDING_CHOICES = ("jsonnet", "gojsonnet")
+BINDING = "gojsonnet"
+"""The Jsonnet binding every supported platform installs."""
 
 # Two lines that import the installed library and call into it. The name is
 # one re.escape changes, so the render proves the library's code ran.
@@ -192,16 +193,15 @@ def check_identity(wheel: Path) -> list[str]:
     return failures
 
 
-def check_library(binding: str) -> list[str]:
+def check_library() -> list[str]:
     """Render :data:`LIBRARY_TEMPLATE` with the installed otto; a failure line per problem.
 
     The template, which imports the installed ``otto.libsonnet``, goes
-    through otto's renderer, and must render under *binding* (``jsonnet`` or
-    ``gojsonnet``), the binding the platform's marker installs, as
-    :func:`~otto.templating.binding.load_binding` names it.
+    through otto's renderer, and must render under ``gojsonnet``, the binding
+    :func:`~otto.templating.binding.load_binding` names.
     """
     from otto.inventory.config import ProtectedPaths
-    from otto.templating import TemplatingError, load_binding
+    from otto.templating import TemplatingError
     from otto.templating.imports import ImportPolicy
     from otto.templating.render import RenderRequest, render
 
@@ -214,21 +214,17 @@ def check_library(binding: str) -> list[str]:
         try:
             text = render(RenderRequest(entry=entry, tla=None, policy=policy)).text
         except TemplatingError as e:
-            return [f"rendering the installed otto.libsonnet under the {binding} binding: {e}"]
-    found = load_binding().name
-    if found != binding:
-        return [f"expected the {binding} binding, but the render ran under {found}"]
-    print(f"ok   load_binding().name == {found!r}")
+            return [f"rendering the installed otto.libsonnet under the {BINDING} binding: {e}"]
     want = {"escaped": re.escape(LIBRARY_PROBE_NAME)}
     if json.loads(text) != want:
         return [f"the installed otto.libsonnet rendered {text.strip()}, not {json.dumps(want)}"]
-    print(f"ok   the installed otto.libsonnet renders under {found}")
+    print(f"ok   the installed otto.libsonnet renders under {BINDING}")
     return []
 
 
-def installed_checks(wheel: Path, binding: str) -> list[str]:
+def installed_checks(wheel: Path) -> list[str]:
     """Return the failures of :func:`check_identity`, then of :func:`check_library`."""
-    return check_identity(wheel) + check_library(binding)
+    return check_identity(wheel) + check_library()
 
 
 def _import_all() -> list[str]:
@@ -452,12 +448,6 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Smoke an installed otto.")
     parser.add_argument("wheel", type=Path, help="the built wheel the installed otto must be")
     parser.add_argument(
-        "--binding",
-        required=True,
-        choices=BINDING_CHOICES,
-        help="the Jsonnet binding this platform's marker installs",
-    )
-    parser.add_argument(
         "--installed-only",
         action="store_true",
         help="check only the install's identity and the library render",
@@ -468,7 +458,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: "list[str] | None" = None) -> int:
     """Run every check; return the exit code (1 when any failed)."""
     args = _parser().parse_args(argv)
-    failures = installed_checks(args.wheel, args.binding)
+    failures = installed_checks(args.wheel)
     if not args.installed_only:
         failures += _import_all()
         failures += _third_party_imports()

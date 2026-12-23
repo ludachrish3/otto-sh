@@ -72,8 +72,8 @@ second, so any descriptor that appeared between the two reads of the baseline
 count and present in the names: the test was charged for it at the verdict,
 and its failure could not name it. That is how PR #2102's changed-test repeat
 went red with ``19 -> 21 open fds (tolerance 0); descriptors that were not open
-before: {}`` on an x86_64 runner, where the binding is the C++ one and no Go
-runtime is loaded; what opened those two descriptors was not identified. With
+before: {}`` on an x86_64 runner, where the binding was then the C++ one and no Go
+runtime was loaded; what opened those two descriptors was not identified. With
 one read per side a descriptor is in both the baseline's count and its names,
 or in neither, and a number that now points somewhere else is named as new.
 

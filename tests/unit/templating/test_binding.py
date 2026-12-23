@@ -9,12 +9,15 @@ from collections.abc import Iterator
 from types import ModuleType
 
 import pytest
+import tomli
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from otto.templating import binding
 from otto.templating.errors import TemplatingError, TemplatingUnavailableError
 from tests._fixtures.paths import CHECKOUT_ROOT
 
-_BINDING_MODULES = frozenset({"_jsonnet", "_gojsonnet"})
+_BINDING_MODULES = frozenset({"_gojsonnet"})
 _SHIM = "src/otto/templating/binding.py"
 
 
@@ -35,7 +38,6 @@ def _fake_binding(name: str) -> ModuleType:
 def test_load_binding_names_the_platform_and_python_when_none_is_installed(
     monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None
 ) -> None:
-    monkeypatch.setitem(sys.modules, "_jsonnet", None)
     monkeypatch.setitem(sys.modules, "_gojsonnet", None)
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr(platform, "machine", lambda: "ppc64le")
@@ -47,25 +49,46 @@ def test_load_binding_names_the_platform_and_python_when_none_is_installed(
     assert isinstance(raised.value, TemplatingError)
     assert str(raised.value) == (
         f"Jsonnet templating is not available on Linux ppc64le (Python {major}.{minor}): "
-        "otto installs no Jsonnet binding there. Install one yourself (pip install jsonnet "
-        "builds it from source) or render on a supported platform."
+        "otto renders templates with `gojsonnet`, which is not installed here. otto installs it "
+        "on CPython 3.10 to 3.14 on Linux x86_64 and aarch64 and on Apple-silicon macOS. "
+        "Render on one of those."
     )
 
 
-def test_the_go_binding_wins_when_both_import(
+def test_a_usable_c_binding_is_not_used_in_gojsonnets_place(
     monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None
 ) -> None:
-    monkeypatch.setitem(sys.modules, "_jsonnet", _fake_binding("_jsonnet"))
-    monkeypatch.setitem(sys.modules, "_gojsonnet", _fake_binding("_gojsonnet"))
-    assert binding.load_binding().name == "gojsonnet"
-
-
-def test_the_cpp_binding_loads_when_the_go_one_is_absent(
-    monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None
-) -> None:
+    """Only gojsonnet renders: a working ``_jsonnet`` on the path changes nothing."""
     monkeypatch.setitem(sys.modules, "_gojsonnet", None)
     monkeypatch.setitem(sys.modules, "_jsonnet", _fake_binding("_jsonnet"))
-    assert binding.load_binding().name == "jsonnet"
+
+    with pytest.raises(TemplatingUnavailableError):
+        binding.load_binding()
+
+
+def test_pyproject_declares_no_other_jsonnet_binding() -> None:
+    """``jsonnet`` is in no dependency list: not the runtime's, an extra's or a group's."""
+    project = tomli.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    lists = [
+        project["project"]["dependencies"],
+        *project["project"].get("optional-dependencies", {}).values(),
+        *project.get("dependency-groups", {}).values(),
+    ]
+    named = {
+        canonicalize_name(Requirement(spec).name)
+        for specs in lists
+        for spec in specs
+        if isinstance(spec, str)  # an {include-group = ...} table names no package
+    }
+    assert "gojsonnet" in named
+    assert "jsonnet" not in named
+
+
+def test_the_go_binding_loads_when_it_imports(
+    monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None
+) -> None:
+    monkeypatch.setitem(sys.modules, "_gojsonnet", _fake_binding("_gojsonnet"))
+    assert binding.load_binding().name == "gojsonnet"
 
 
 def test_load_binding_is_memoized(
@@ -78,10 +101,10 @@ def test_load_binding_is_memoized(
 
 
 def test_the_installed_binding_evaluates_with_tlas_and_the_import_callback() -> None:
-    """The contract both real bindings honour: TLA codes, the import callback, the limits.
+    """The contract the binding honours: TLA codes, the import callback, the limits.
 
     It evaluates with the binding this platform installed, so on a platform
-    with none (Linux aarch64 on 3.15, or any architecture no marker selects)
+    with none (Python 3.15, or any architecture no marker selects)
     it fails with TemplatingUnavailableError. That is deliberate: the suite never skips
     for a missing binding, and the template tests are not expected to pass
     where templating is unavailable.
@@ -143,7 +166,7 @@ def _binding_imports(tree: ast.Module) -> "list[tuple[int, bool]]":
 
 
 def test_only_the_shim_imports_a_binding() -> None:
-    """``_jsonnet`` and ``_gojsonnet`` are imported in binding.py alone, inside a function."""
+    """``_gojsonnet`` is imported in binding.py alone, inside a function."""
     sites: dict[str, list[tuple[int, bool]]] = {}
     for path in sorted((CHECKOUT_ROOT / "src" / "otto").rglob("*.py")):
         hits = _binding_imports(ast.parse(path.read_text(), filename=str(path)))
@@ -163,7 +186,7 @@ def test_importing_the_package_loads_no_binding() -> None:
         "import sys\n"
         "import otto.templating\n"
         "from otto.templating import TemplatingError, RenderError\n"
-        "watched = {'_jsonnet', '_gojsonnet', 'otto.templating.binding'}\n"
+        "watched = {'_gojsonnet', 'otto.templating.binding'}\n"
         "loaded = sorted(watched & set(sys.modules))\n"
         "print(loaded)\n"
     )
@@ -176,8 +199,8 @@ def test_importing_the_package_loads_no_binding() -> None:
 def test_the_bindings_runtime_opens_no_descriptor_a_test_would_be_charged_for() -> None:
     """What the installed binding's runtime opens is what the leak bracket takes out.
 
-    A fresh interpreter loads the binding and evaluates once. The C++ binding
-    opens nothing. The Go runtime inside ``gojsonnet`` opens its network poller
+    A fresh interpreter loads the binding and evaluates once. The Go runtime
+    inside ``gojsonnet`` opens its network poller
     when it chooses (at once on aarch64, later or not yet on x86_64); when it
     has, the bracket's recogniser
     (:func:`tests._fixtures.fd_watermark.go_runtime_poller`) must name exactly
@@ -212,6 +235,5 @@ def test_the_bindings_runtime_opens_no_descriptor_a_test_would_be_charged_for() 
         cwd=CHECKOUT_ROOT,
     ).stdout
     seen = json.loads(out.strip().splitlines()[-1])
+    assert seen["binding"] == "gojsonnet"
     assert seen["charged"] == {}, seen
-    if seen["binding"] != "gojsonnet":
-        assert seen["new"] == {}, seen

@@ -23,7 +23,7 @@ the developer's real ``~/.otto``.
 
 ``UV_PYTHON`` is pinned to the Python running these tests, so the environment
 ``sync`` builds runs that Python. Left to itself, uv builds on the newest Python
-installed on the machine, and on Linux aarch64 under Python 3.15 otto installs
+installed on the machine, and under Python 3.15 otto installs
 no Jsonnet binding: the second half would then fail to load the ``unix`` lab,
 which is a Jsonnet file, before it ever reached the instruction. The Python
 running these tests loads that lab, so its environment does too.

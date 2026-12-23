@@ -21,9 +21,7 @@ from tests._fixtures.example_project import copy_project, invoke_app
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.templating import conftest as _templating
 
-# The templating conftest's fixtures: the binding proof every templated test
-# file carries, and a private OTTO_HOME.
-jsonnet_binding_under_test = _templating.jsonnet_binding_under_test
+# The templating conftest's fixture: a private OTTO_HOME.
 otto_home = _templating.otto_home
 
 EXAMPLE = CHECKOUT_ROOT / "docs" / "examples" / "templating" / "boards"

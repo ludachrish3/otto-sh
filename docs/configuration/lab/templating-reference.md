@@ -334,7 +334,7 @@ Every evaluation runs under these limits:
 
 What is **not** bounded:
 
-- **Memory and CPU.** Neither binding can bound an evaluation's memory or be
+- **Memory and CPU.** The binding cannot bound an evaluation's memory or be
   interrupted, and otto runs no evaluator in a separate process. A template
   that allocates without bound, or loops without recursing, runs until it
   ends.
@@ -361,7 +361,7 @@ What is **not** bounded:
 **`std.trace` prints to standard error, as Jsonnet writes it**, during TAB
 too, where it lands in your terminal. A trace can still print after
 completion gave up, because the abandoned evaluation keeps running. otto
-cannot capture or silence it: neither binding offers a trace sink per
+cannot capture or silence it: the binding offers no trace sink per
 evaluation (gojsonnet's C library has one per VM, out of Python's reach), and
 redirecting standard error would capture unrelated output too. **Never trace
 a secret.** A template's inputs hold none, but anything a template traces is

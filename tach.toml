@@ -481,7 +481,7 @@ depends_on = []
 path = "otto.templating"
 layer = "foundation"
 # Jsonnet templates for labs and inventories. binding.py is the one module
-# that imports a Jsonnet binding (`_jsonnet` or `_gojsonnet`, third-party, so
+# that imports the Jsonnet binding (`_gojsonnet`, third-party, so
 # not an edge here), inside load_binding; tests/unit/templating/test_binding.py
 # scans src/otto for any other site. A leaf over otto.errors, so the sources
 # and composition layers above can render through it without a cycle.

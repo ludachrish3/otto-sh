@@ -255,7 +255,7 @@ is a `Surface` field in the script (`expect_not_loaded`, `expect_loaded`,
 `subcache_state`).
 `completion_host_warm`'s rendered host (`expect_answer_templated`) is asked
 only of an interpreter that loads a jsonnet binding; on one with none (CPython
-3.15 on aarch64 today) the result notes the dropped line in `proofs_skipped`,
+3.15 today) the result notes the dropped line in `proofs_skipped`,
 and the count is gated all the same.
 
 **Kinds that share a measured path.** A `static`, `none` or `markers` site

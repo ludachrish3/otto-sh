@@ -331,6 +331,13 @@ def test_load_approvals_reads_in_force_entries_and_refuses_by_entry(tmp_path: Pa
     assert str(delta.APPROVALS_PATH) == "tests/unit/import_budget/approved_growth.json"
 
 
+def test_the_committed_approvals_file_loads():
+    """The file CI judges against is read whole: one entry the loader refuses refuses all."""
+    path = CHECKOUT_ROOT / delta.APPROVALS_PATH
+    data = json.loads(path.read_text())
+    assert len(delta.load_approvals(path, data["base"]).in_force) == len(data["entries"])
+
+
 @pytest.mark.parametrize(
     ("entries", "why"),
     [

@@ -26,9 +26,7 @@ from otto.init import (
 from tests._fixtures.project_scaffold import make_project
 from tests.unit.templating import conftest as _templating
 
-# The templating conftest's fixtures, for the templated tests below: the binding
-# proof every templated test file carries, and a private OTTO_HOME.
-jsonnet_binding_under_test = _templating.jsonnet_binding_under_test
+# The templating conftest's fixture, for the templated tests below: a private OTTO_HOME.
 otto_home = _templating.otto_home
 
 

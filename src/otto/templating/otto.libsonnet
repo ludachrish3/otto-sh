@@ -29,7 +29,7 @@
 // fields under gojsonnet and an index does not.
 //
 // A NUL is refused, not escaped: no name holds one. std.stringChars yields
-// it as '\u0000' under gojsonnet and as '' under the C++ binding, so the
+// it as '\u0000' under gojsonnet (the C++ binding gave ''), so the
 // table holds both as an error, a field Jsonnet evaluates only on a lookup,
 // and the ASCII test compares strings rather than call std.codepoint, which
 // fails on ''. A name without a NUL pays nothing for the refusal.

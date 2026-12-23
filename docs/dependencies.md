@@ -34,7 +34,6 @@ issue. How the bounds are chosen and widened is in
 | `asyncssh` | 2.25.0 | 3 | SSH connections to remote hosts |
 | `fastapi` | 0.135.1 | 0.163 | Monitor dashboard web server |
 | `gojsonnet` | 0.22.0 | 0.23 | Go Jsonnet binding for lab and inventory templates; Linux x86_64 and aarch64, and Apple-silicon macOS, on Python 3.14 and older ([known gaps](#jsonnet-known-gaps)) |
-| `jsonnet` | 0.22.0 | 0.23 | C++ Jsonnet binding for lab and inventory templates; Windows, and Python 3.15 on Linux x86_64 and Apple-silicon macOS ([known gaps](#jsonnet-known-gaps)) |
 | `packaging` | 24.0 | 27 | Requirement/marker/specifier evaluation for the dependency preflight |
 | `pydantic` | 2.10.4 | 3 | Boundary validation models for lab JSON, host records, and settings |
 | `pydantic-settings` | 2.7.0 | 3 | Environment-variable settings (`OTTO_*`) |
@@ -65,11 +64,11 @@ issue. How the bounds are chosen and widened is in
 
 The direct dependencies above pull in further packages of their own — about 50 in a
 complete Linux runtime install. Most are pure Python and ship a single
-`py3-none-any` wheel that works everywhere. These nine do not: eight carry **native
+`py3-none-any` wheel that works everywhere. These eight do not: seven carry **native
 (C/C++/Go/Rust) extensions** and `uv` bundles a Rust executable, so their wheels are
 platform-specific, and the "Wheel matrix" column says whether they are *also*
-Python-version-specific. The two Jsonnet bindings are installed by platform, one
-per host: which one a host gets is under [Known gaps](#jsonnet-known-gaps).
+Python-version-specific. The Jsonnet binding is installed by platform: which hosts
+get it is under [Known gaps](#jsonnet-known-gaps).
 
 | Package | Pulled in by | Wheel matrix | Notes |
 | ------- | ------------ | ------------ | ----- |
@@ -77,7 +76,6 @@ per host: which one a host gets is under [Known gaps](#jsonnet-known-gaps).
 | `charset-normalizer` | requests (direct) | per-version + pure fallback | HTTP body charset detection |
 | `cryptography` | asyncssh | abi3 | SSH encryption; links against OpenSSL |
 | `gojsonnet` | otto (direct) | per-version | Go Jsonnet binding; Linux x86_64 and aarch64 (manylinux2014, glibc 2.17 or newer) and Apple-silicon macOS |
-| `jsonnet` | otto (direct) | abi3 | C++ Jsonnet binding; Windows AMD64, and Python 3.15 on Linux x86_64 (glibc 2.24 or newer) and Apple-silicon macOS |
 | `pydantic-core` | pydantic | per-version | Rust-based data validation |
 | `pyyaml` | otto (direct) | per-version | LibYAML-backed C parser; no pure wheel is published |
 | `tomli` | otto (direct) | per-version + pure fallback | TOML parsing |
@@ -117,38 +115,29 @@ otto repository, for development purposes.
 
 ## Known gaps
 
-otto renders lab and inventory templates with a Jsonnet binding, and installs one
-binding per platform. The Go `gojsonnet` renders a large lab about six times faster
-than the C++ `jsonnet`, so otto installs it wherever it publishes a wheel: Linux
-x86_64 and aarch64, and Apple-silicon macOS. The C++ `jsonnet` covers Windows, and
-Python 3.15 on Linux x86_64 and macOS, where `gojsonnet` publishes no wheel yet. The
-choice is a marker on each dependency, and a marker sees the operating system, the
-machine and the Python version, never the C library. So some platforms get no
-binding, or one with no wheel to install:
+otto renders lab and inventory templates with the Go Jsonnet binding, `gojsonnet`.
+otto installs it on Linux x86_64 and aarch64 and on Apple-silicon macOS, for Python
+3.14 and older. The choice is a marker on the dependency, and a marker sees the
+operating system, the machine and the Python version, never the C library. So some
+platforms get no binding, or one with no wheel to install:
 
+- **Python 3.15: not supported yet.** `gojsonnet` publishes no wheel for it. otto
+  installs, and a template fails with the "no binding" error below.
 - **Alpine and other musl Linux, Python 3.14 and older.** The marker selects
   `gojsonnet`, which publishes no musllinux wheel. pip builds it from its source
   distribution, which needs a Go toolchain and a C++ compiler, or the install fails.
-- **Linux x86_64 with a C library older than glibc 2.24, Python 3.15.** The marker
-  selects the C++ `jsonnet`, whose Linux wheels need glibc 2.24 or newer. On an older
-  one, such as RHEL 7, pip builds it from its source distribution, which needs a C++
-  compiler, or the install fails. Python 3.14 and older get `gojsonnet`, whose wheels
-  reach back to glibc 2.17.
-- **Linux aarch64 on Python 3.15.** No binding yet: neither binding publishes a wheel
-  for it. otto installs, and a template fails with the "no binding" error below.
-  otto's own development environment is the exception: its `dev` dependency group
-  builds the C++ `jsonnet` from source there, because the test suite renders a
-  Jsonnet lab, so a contributor on Linux ARM64 needs a C++ compiler for a 3.15
-  environment ({ref}`contributing <contributing-dev-setup>`).
 - **Intel macOS is unsupported.** otto makes no claim there and tests nothing on it.
-- **Every other architecture.** Windows on ARM64, and Linux on ppc64le, s390x,
-  armv7 or any other machine, get no binding either: no marker selects one there.
-  otto installs, and a template fails with the same error.
+- **Windows is not a platform otto runs on.** It is a machine to download the
+  air-gap wheels on ({ref}`Step 1 <air-gap-download>`), not one to run otto on, and
+  no binding is installed there.
+- **Every other platform.** Linux on ppc64le, s390x, armv7 or any other machine
+  gets no binding either: no marker selects one there. otto installs, and a
+  template fails with the same error.
 
-The "no binding" error names the platform and the Python, and suggests installing a
-binding yourself (`pip install jsonnet` builds the C++ one from source) or rendering on
-a supported platform. Everything in otto that does not render a template works
-without a binding. A project's product and dev-tool lists render too when
+The "no binding" error names the platform and the Python, and says that otto needs
+`gojsonnet`, which is not installed there: render on CPython 3.10 to 3.14 on Linux
+x86_64 or aarch64 or Apple-silicon macOS. Everything in otto that does not render a
+template works without a binding. A project's product and dev-tool lists render too when
 written as `.jsonnet`; where no binding is installed, write them as plain
 `.json` instead ({ref}`declared-list-files`).
 

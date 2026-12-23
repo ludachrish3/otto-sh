@@ -8,10 +8,6 @@ from otto.init.config import InitConfig
 from otto.init.next_steps import probe_step_command, try_it_commands
 from otto.init.scaffolder import scaffold
 from otto.init.templates import EXAMPLE_HOST_ID, EXAMPLE_LAB_NAME, EXAMPLE_PROBE_COMMAND
-from tests.unit.templating import conftest as _templating
-
-# The binding proof every templated test file carries (tests/unit/templating/conftest.py).
-jsonnet_binding_under_test = _templating.jsonnet_binding_under_test
 
 
 def test_a_full_project_tries_the_example_lab_tests_and_instruction(tmp_path: Path) -> None:

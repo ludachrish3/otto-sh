@@ -25,10 +25,6 @@ from tests._fixtures.gs_example import EXAMPLE, load_example_lab
 from tests._fixtures.gs_example import LIBS as _LIBS
 from tests._fixtures.gs_example import import_gs_example as _import_gs_example
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.unit.templating import conftest as _templating
-
-# The binding proof every templated test file carries: these labs render.
-jsonnet_binding_under_test = _templating.jsonnet_binding_under_test
 
 TWIN = CHECKOUT_ROOT / "docs" / "examples" / "getting-started-inventory"
 _MIRROR_SOURCE = CHECKOUT_ROOT / "tests" / "custom_hosts" / "custom_hosts" / "zephyr_inline.py"

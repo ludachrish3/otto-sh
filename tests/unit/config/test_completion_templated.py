@@ -48,8 +48,7 @@ from tests.unit.templating._lab_project import CREDS, inventory, jsonnet_source,
 from tests.unit.templating._lab_project import write as write_file
 from tests.unit.templating._render_helpers import count_evaluations
 
-# The templating conftest's fixtures: the binding proof, and a private OTTO_HOME.
-jsonnet_binding_under_test = _templating.jsonnet_binding_under_test
+# The templating conftest's fixture: a private OTTO_HOME.
 otto_home = _templating.otto_home
 
 WAIT = 60.0

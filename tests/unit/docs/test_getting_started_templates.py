@@ -48,9 +48,7 @@ from tests.unit.labs.test_unchanged_loading import LOADING_GOLDEN
 from tests.unit.templating import conftest as _templating
 from tests.unit.templating._lab_project import listed_labs, project, write
 
-# The templating conftest's fixtures: the binding proof every templated test
-# file carries, and a private OTTO_HOME.
-jsonnet_binding_under_test = _templating.jsonnet_binding_under_test
+# The templating conftest's fixture: a private OTTO_HOME.
 otto_home = _templating.otto_home
 
 TWIN = CHECKOUT_ROOT / "docs" / "examples" / "getting-started-inventory"
