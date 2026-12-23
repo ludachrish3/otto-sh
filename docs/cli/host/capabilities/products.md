@@ -63,7 +63,7 @@ call then: it should only read the host, and it must not depend on the staged
 artifact being present.
 
 The lab-wide walks (`otto run install`, `status` and `status --full`)
-ask every host at once and one product at a time on each host. So one
+ask every host at once by default and one product at a time on each host. One
 product's `is_installed` can be running for several hosts at the same moment:
 keep anything it remembers per host, never in one shared attribute.
 

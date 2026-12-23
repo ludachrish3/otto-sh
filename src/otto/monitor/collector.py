@@ -419,8 +419,10 @@ class MetricCollector:
         this bucket) so a parser's faster or slower ``interval`` only affects
         its own bucket's cadence.
         """
-        results = await asyncio.gather(
-            *(self._collect_one(target, timeout, commands) for target, commands in entries),
+        from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+        results = await fan_out(
+            (self._collect_one(target, timeout, commands) for target, commands in entries),
             return_exceptions=True,
         )
         ts = event_ops.utc_now()

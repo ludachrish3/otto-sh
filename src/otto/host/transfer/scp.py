@@ -335,7 +335,7 @@ class ScpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         await refuse_if_scp_is_absent(
             self._userland,
@@ -346,7 +346,7 @@ class ScpFileTransfer(UnixFileTransfer):
             ),
         )
         return await self._get_files_scp(
-            src_files, dest_dir, progress_factory, concurrent=concurrent
+            src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     @override
@@ -356,7 +356,7 @@ class ScpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         await refuse_if_scp_is_absent(
             self._userland,
@@ -367,7 +367,7 @@ class ScpFileTransfer(UnixFileTransfer):
             ),
         )
         return await self._put_files_scp(
-            src_files, dest_dir, progress_factory, concurrent=concurrent
+            src_files, dest_dir, progress_factory, concurrency=concurrency
         )
 
     async def _get_files_scp(
@@ -376,7 +376,7 @@ class ScpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         from .._asyncssh import asyncssh
 
@@ -396,7 +396,9 @@ class ScpFileTransfer(UnixFileTransfer):
             )
             return Result(status=Status.Success, value=dest)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_get_one, concurrency=concurrency
+        )
 
     async def _put_files_scp(
         self,
@@ -404,7 +406,7 @@ class ScpFileTransfer(UnixFileTransfer):
         dest_dir: Path,
         progress_factory: TransferProgressFactory | None = None,
         *,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         from .._asyncssh import asyncssh
 
@@ -428,4 +430,6 @@ class ScpFileTransfer(UnixFileTransfer):
             )
             return Result(status=Status.Success, value=dest)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_put_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_put_one, concurrency=concurrency
+        )

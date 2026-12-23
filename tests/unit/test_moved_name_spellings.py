@@ -35,7 +35,7 @@ which also owns ``is_builtin_host``: the fleet's wrapper of it is gone.
 
 The run context moved with that spec's §3.12: ``otto.context`` is the public
 facade, and every name it does not export (``LIBRARY_LAB_NAME``, ``T``,
-``prepared_policy``, ``fill_teardown_deadline``, ``_apply_option_overrides``
+``prepared_policy``, ``_apply_option_overrides``
 and the module's other private helpers) lives in ``otto.run_context`` only.
 
 The composed state moved with that spec's §3.9. The root's result caches
@@ -145,7 +145,6 @@ CONTEXT_INTERNALS = frozenset(
         "_OWNER_MISMATCH",
         "_apply_option_overrides",
         "_flags_hiding_every_match",
-        "fill_teardown_deadline",
         "prepared_policy",
     }
 )
@@ -535,10 +534,10 @@ class TestTheScanSeesEverySpelling:
             "from ..context import prepared_policy\n"
             'monkeypatch.setattr("otto.context._apply_option_overrides", f)\n'
             "from otto import context\n"
-            "context.fill_teardown_deadline(policy)\n"
+            "context.prepared_policy()\n"
             "from otto.context import OttoContext, get_context\n"
             "from otto.run_context import LIBRARY_LAB_NAME, prepared_policy\n"
-            'FINE = "otto.run_context.fill_teardown_deadline"\n'
+            'FINE = "otto.run_context.prepared_policy"\n'
             "context.get_context()\n"
         )
         assert self.lines(source) == [1, 2, 3, 5]

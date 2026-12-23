@@ -413,7 +413,7 @@ async def _typed_by_the_product(monkeypatch) -> list[tuple[str, str]]:
             user=user,
             mode=0o7,
             show_progress=False,
-            concurrent=False,
+            concurrency=False,
         )
     call[0] = "get as bob"
     await elevated_transfer.get(
@@ -423,7 +423,7 @@ async def _typed_by_the_product(monkeypatch) -> list[tuple[str, str]]:
         user="bob",
         who=who,
         show_progress=False,
-        concurrent=False,
+        concurrency=False,
     )
     call[0] = "mkdir_all as root"
     await elevated_transfer.mkdir_all(host, [Path("/d/a b"), Path("/d/c")], user="root")

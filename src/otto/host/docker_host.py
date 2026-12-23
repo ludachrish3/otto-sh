@@ -65,7 +65,6 @@ from .errors import (
 from .file_ops import PosixFileOps
 from .host import (
     _TERMINAL_HELP,
-    CONCURRENT_HELP,
     DEFAULT_COMMAND_TIMEOUT,
     BaseHost,
     CredentialExpect,
@@ -594,8 +593,8 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         session_identity=SessionIdentity.bound_at_open,
         transfer=(
             "the parent host's own backend for the staging leg, then `docker cp` "
-            "across the container boundary, `--concurrent` governing the "
-            "staging leg"
+            "across the container boundary; the run's `--concurrency` setting "
+            "governs the staging leg"
         ),
         note=(
             "`user=` defaults to the service's declared user, and falls back to "
@@ -1620,7 +1619,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Upload local files into the container.
 
@@ -1662,10 +1661,13 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         :meth:`~otto.host.host.BaseHost.put`.
 
         ``recursive`` transfers each directory among the sources as a tree;
-        see :ref:`recursive-transfers`. *concurrent* is forwarded to the
+        see :ref:`recursive-transfers`. *concurrency* is forwarded to the
         staging leg; the ``docker cp`` leg runs one command per file --
         see :ref:`concurrent-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         from .transfer import aggregate_transfer, chmod_command, parse_file_mode
 
         files = self._as_sources(src_files)
@@ -1678,7 +1680,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                 mode=mode,
                 user=user,
                 show_progress=show_progress,
-                concurrent=concurrent,
+                concurrency=concurrency,
             )
         if is_dry_run():
             return self._dry_run_transfer("PUT", files, dest_dir, mode)
@@ -1704,7 +1706,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
                 )
 
             stage_result = await self.parent.put(
-                files, stage, show_progress=show_progress, concurrent=concurrent
+                files, stage, show_progress=show_progress, concurrency=concurrency
             )
             staged_entries = stage_result.value if isinstance(stage_result.value, dict) else {}
             per_file: dict[Path, Result] = {}
@@ -1829,7 +1831,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         ] = None,
         show_progress: Annotated[bool, Exclude] = True,
         recursive: Annotated[bool, Opt(short="-r", help="Recurse into directory sources.")] = False,
-        concurrent: Annotated[bool, Opt(help=CONCURRENT_HELP)] = True,
+        concurrency: Annotated[bool | None, Exclude] = None,
     ) -> Result:
         """Download files from the container to the local machine.
 
@@ -1850,10 +1852,13 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         :meth:`~otto.host.host.BaseHost.get`.
 
         ``recursive`` transfers each directory among the sources as a tree;
-        see :ref:`recursive-transfers`. *concurrent* is forwarded to the
+        see :ref:`recursive-transfers`. *concurrency* is forwarded to the
         staging leg; the ``docker cp`` leg runs one command per file --
         see :ref:`concurrent-transfers`.
         """
+        from ..fan_out import resolve_concurrency  # at the call: only a run that fans out loads it
+
+        concurrency = resolve_concurrency(concurrency)
         from .transfer import aggregate_transfer
 
         files = self._as_sources(src_files)
@@ -1861,7 +1866,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             _validate_user(user)
         if recursive:
             return await self._get_tree(
-                files, dest_dir, user=user, show_progress=show_progress, concurrent=concurrent
+                files, dest_dir, user=user, show_progress=show_progress, concurrency=concurrency
             )
         if is_dry_run():
             return self._dry_run_transfer("GET", files, dest_dir)
@@ -1903,7 +1908,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             # the keys it handed in.
             if staged_paths:
                 parent_result = await self.parent.get(
-                    staged_paths, dest_dir, show_progress=show_progress, concurrent=concurrent
+                    staged_paths, dest_dir, show_progress=show_progress, concurrency=concurrency
                 )
                 staged_map = parent_result.value if isinstance(parent_result.value, dict) else {}
                 fallback = Result(status=parent_result.status, msg=parent_result.msg)

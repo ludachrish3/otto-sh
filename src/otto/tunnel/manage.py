@@ -604,7 +604,9 @@ async def probe_port_budget(resolved: list[ResolvedHop]) -> PortBudget:
 
     Public: ``otto tunnel check`` probes the same budget before reporting on a path.
     """
-    replies = await asyncio.gather(*(_probe_ports(r) for r in resolved))
+    from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    replies = await fan_out(_probe_ports(r) for r in resolved)
     return PortBudget(
         used=set().union(*(reply.used for reply in replies)),
         floor=carrier_port_floor([r.ceiling for r in replies if r.ceiling is not None]),
@@ -781,7 +783,9 @@ async def _diagnose_missing(
         return result.output if result.is_ok else ""
 
     ordered = sorted(by_host)
-    dumps = dict(zip(ordered, await asyncio.gather(*(dump(h) for h in ordered)), strict=True))
+    from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    dumps = dict(zip(ordered, await fan_out(dump(h) for h in ordered), strict=True))
 
     notes: list[str] = []
     for host_id in ordered:

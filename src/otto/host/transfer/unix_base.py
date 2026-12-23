@@ -10,7 +10,6 @@ the ``"ftp"`` kind's backend,
 :meth:`prepare` when they need a real probe.
 """
 
-import asyncio
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -72,8 +71,14 @@ class UnixFileTransfer(BaseFileTransfer):
             msg=result.output or f"chmod exited {result.retcode}",
         )
 
-    async def _warmup_for_transfer(self, file_count: int) -> None:
+    async def _warmup_for_transfer(self, file_count: int, *, concurrency: bool) -> None:
         """Probe strategies and pre-open exec sessions for the upcoming transfer — all concurrently.
+
+        *concurrency* is the transfer's own resolved answer, the one its
+        files run under. The warm-up must follow it, not the run's setting:
+        warm-ups run one after another each return their session to the pool
+        before the next starts, so they all warm the same one, and a transfer
+        that then moves its files together finds the rest cold.
 
         Without this, the first transfer on a cold telnet host pays its
         handshakes serially: strategy-probe → (per-file) exec-session-open.
@@ -95,4 +100,6 @@ class UnixFileTransfer(BaseFileTransfer):
         tasks: list[Coroutine[Any, Any, Any]] = [self.prepare()]
         if self._connections.term == "telnet":
             tasks.extend(self._exec_cmd("true") for _ in range(max(file_count, 1)))
-        await asyncio.gather(*tasks, return_exceptions=True)
+        from ...fan_out import fan_out  # at the call: only a run that fans out loads it
+
+        await fan_out(tasks, return_exceptions=True, concurrency=concurrency)

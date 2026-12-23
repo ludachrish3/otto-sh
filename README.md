@@ -46,7 +46,7 @@ A **Host** represents a machine otto can talk to. `UnixHost` connects over SSH o
 `run` executes a command on a host's persistent shell session (state like the
 working directory and environment variables are preserved between calls).
 `exec` runs each call independently of the persistent shell and of other
-concurrent `exec` calls, making it safe to fan out via `asyncio.gather()`.
+concurrent `exec` calls, making it safe to fan out via `otto.gather()`.
 
 ### Labs
 

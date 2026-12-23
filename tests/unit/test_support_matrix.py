@@ -2609,7 +2609,7 @@ class _FakeTransfer:
     def effective_progress_granularity(self) -> ProgressGranularity:
         return ProgressGranularity(put=_FAKE_STRIDE, get=_FAKE_STRIDE)
 
-    async def dispatch_per_file(self, src_files, transfer_one, *, concurrent):
+    async def dispatch_per_file(self, src_files, transfer_one, *, concurrency):
         """Run *transfer_one* per source, keyed by source exactly as passed."""
         return {src: await transfer_one(src) for src in src_files}
 
@@ -3174,7 +3174,7 @@ class _FakeHost:
         dest_dir: Path,
         mode=None,
         recursive=False,
-        concurrent=True,
+        concurrency=True,
     ):
         """Store one file, or a batch of them, through the backend's dispatcher.
 
@@ -3258,7 +3258,7 @@ class _FakeHost:
 
         return self._transfer_answer(
             await self._file_transfer.dispatch_per_file(
-                srcs, transfer_one=_store, concurrent=concurrent
+                srcs, transfer_one=_store, concurrency=concurrency
             )
         )
 
@@ -3391,7 +3391,9 @@ class _FakeHost:
             done = min(done + _FAKE_STRIDE, total)
             handler(str(src), landed, done, total)
 
-    async def get(self, src: "list[Path] | Path", dest_dir: Path, recursive=False, concurrent=True):
+    async def get(
+        self, src: "list[Path] | Path", dest_dir: Path, recursive=False, concurrency=True
+    ):
         """Write back one landed file, or a batch of them, through the dispatcher."""
         if recursive:
             return self._get_tree(src, dest_dir)
@@ -3425,7 +3427,7 @@ class _FakeHost:
 
         return self._transfer_answer(
             await self._file_transfer.dispatch_per_file(
-                srcs, transfer_one=_fetch, concurrent=concurrent
+                srcs, transfer_one=_fetch, concurrency=concurrency
             )
         )
 

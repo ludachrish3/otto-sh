@@ -22,6 +22,7 @@ of these pages.
    env
    errors
    examples
+   fan_out
    fleet
    home_root
    host/index
@@ -44,6 +45,7 @@ of these pages.
    project
    registry
    reservations
+   result
    snmp
    subcache
    subcache_refresh

@@ -28,7 +28,7 @@ connects on first use and later tests reuse the connection.
 <!-- skill:end-derived -->
 
 <!-- skill:fact hosts-not-from-ctx -->
-<!-- skill:derived docs/setup/writing-tests.md#hosts-in-a-test sha=d25a2320872c -->
+<!-- skill:derived docs/setup/writing-tests.md#hosts-in-a-test sha=5bfde66b1a60 -->
 Hosts are not from `ctx` and are not fixtures: a test or fixture calls
 `get_host(id)` for one device or `all_hosts()` for a group, both from `otto.lab`.
 `all_hosts()` leaves out `local`; `get_host("local")` always works.

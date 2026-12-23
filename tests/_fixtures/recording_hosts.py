@@ -191,7 +191,7 @@ class PlanRecorder(UnixHost):
     The plan vocabulary is ``put``, ``run`` (a string, a ``ShellCommand`` or a
     list of either, one line each) and ``run(sudo=True)``; ``exec(sudo=True)``
     is refused, because production routes it through elevation probes that
-    have no plan line. ``put`` ignores ``user``/``recursive``/``concurrent``.
+    have no plan line. ``put`` ignores ``user``/``recursive``/``concurrency``.
     """
 
     def __init__(self, login: str = "admin") -> None:
@@ -234,9 +234,9 @@ class PlanRecorder(UnixHost):
         *,
         user=None,
         recursive=False,
-        concurrent=False,
+        concurrency=False,
     ) -> Result:
-        del mode, show_progress, user, recursive, concurrent
+        del mode, show_progress, user, recursive, concurrency
         files = src_files if isinstance(src_files, list) else [src_files]
         self.lines.extend(f"PUT {src} -> {dest_dir}" for src in files)
         return Result(status=Status.Success, value={})

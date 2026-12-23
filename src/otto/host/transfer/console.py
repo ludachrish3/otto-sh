@@ -162,7 +162,7 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         """Transfer files off the embedded target — one at a time (single console).
 
@@ -171,7 +171,7 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
         completion to satisfy the "files complete to 100%" contract. A single
         console means
         :attr:`~otto.host.transfer.BaseFileTransfer.concurrency_limit` stays
-        one and ``concurrent=True`` is a no-op, but every file is attempted;
+        one and ``concurrency=True`` is a no-op, but every file is attempted;
         a failure is its own entry.
         """
         if not self._filesystem.supports_transfer:
@@ -182,7 +182,9 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
             handler = progress_factory() if progress_factory is not None else None
             return await self._console_get_one(src, dest_dir, handler)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_get_one, concurrency=concurrency
+        )
 
     @override
     async def run_put(
@@ -191,14 +193,14 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
         dest_dir: Path,
         *,
         progress_factory: TransferProgressFactory | None,
-        concurrent: bool = True,
+        concurrency: bool = True,
     ) -> dict[Path, Result]:
         """Transfer local files onto the embedded target — one at a time.
 
         ``_console_put_one`` writes in 32-byte chunks (``_WRITE_CHUNK``), so
         the handler is invoked after each chunk for genuine per-byte
         progress — much finer than asyncssh's 256 KB SCP block, fitting the
-        slowness of console transfer. One console means ``concurrent=True``
+        slowness of console transfer. One console means ``concurrency=True``
         is a no-op here, exactly as in :meth:`run_get`; every file is
         attempted; a failure is its own entry.
         """
@@ -210,7 +212,9 @@ class ConsoleFileTransfer(EmbeddedFileTransfer):
             handler = progress_factory() if progress_factory is not None else None
             return await self._console_put_one(src, dest_dir, handler)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_put_one, concurrent=concurrent)
+        return await self.dispatch_per_file(
+            src_files, transfer_one=_put_one, concurrency=concurrency
+        )
 
     # ------------------------------------------------------------------
     # console backend — get

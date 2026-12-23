@@ -45,7 +45,6 @@ returned whole and read only through ``status`` / ``is_ok``, so a dry run's
 :class:`~otto.result.NotRunResult` passes through unread.
 """
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Hashable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol, TypeVar
@@ -136,11 +135,15 @@ def _owned_products(host: "Host", owner: str | None) -> "list[Product]":
 async def _layer(steps: Sequence[Awaitable[_T]]) -> list[_T | Exception]:
     """Run one layer's per-host *steps* concurrently; every step finishes, none is cancelled.
 
+    One host after another when the run has concurrency off (``otto.fan_out``).
+
     An ``Exception`` a step raises comes back in its slot. Anything else (a
     ``CancelledError`` raised by a step) is re-raised once the layer is done.
     """
     kept: list[_T | Exception] = []
-    for outcome in await asyncio.gather(*steps, return_exceptions=True):
+    from ..fan_out import fan_out  # at the call: only a run that fans out loads it
+
+    for outcome in await fan_out(steps, return_exceptions=True):
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome
         kept.append(outcome)

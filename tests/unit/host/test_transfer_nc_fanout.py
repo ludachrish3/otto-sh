@@ -254,7 +254,7 @@ def test_the_channel_budget_constants_leave_headroom():
 @pytest.mark.parametrize("method", _PER_FILE_PATHS)
 @pytest.mark.asyncio
 async def test_no_concurrent_moves_one_file_at_a_time(method: str, tmp_path: Path):
-    """``concurrent=False`` is honoured by every per-file path.
+    """``concurrency=False`` is honoured by every per-file path.
 
     The opt-out has to reach the dispatcher on all three, not just the one a
     caller happened to exercise: a path that ignored the flag would keep
@@ -264,9 +264,9 @@ async def test_no_concurrent_moves_one_file_at_a_time(method: str, tmp_path: Pat
     ft = _make_ft()
     recorder = _install_recorder(ft, method)
 
-    await getattr(ft, method)(_files(tmp_path), Path("/tmp"), concurrent=False)
+    await getattr(ft, method)(_files(tmp_path), Path("/tmp"), concurrency=False)
 
-    assert recorder.peak == 1, f"{method} ran {recorder.peak} at once under concurrent=False"
+    assert recorder.peak == 1, f"{method} ran {recorder.peak} at once under concurrency=False"
 
 
 def test_the_constants_are_the_shared_derivation():
@@ -299,28 +299,28 @@ def _warmup_true_execs(ft: NcFileTransfer) -> int:
 
 
 @pytest.mark.parametrize(
-    ("concurrent", "expected"),
+    ("concurrency", "expected"),
     [(True, _NC_MAX_CONCURRENT_TRANSFERS), (False, 1)],
 )
 @pytest.mark.asyncio
 async def test_the_warm_up_opens_only_the_sessions_the_batch_will_spend(
-    concurrent: bool, expected: int, tmp_path: Path
+    concurrency: bool, expected: int, tmp_path: Path
 ):
     """Pool warming is sized by the fan-out, not by the file count.
 
     On telnet each warmed session is a real login handshake, so warming one
     per file is load the host pays for sessions the transfer can never use at
     once — the cap is the ceiling on in-flight transfers. Under
-    ``concurrent=False`` it is worse than waste: firing twenty handshakes is
+    ``concurrency=False`` it is worse than waste: firing twenty handshakes is
     exactly the burst the caller passed the flag to avoid, so the opt-out
     would be honoured by the transfers and broken by the warm-up.
     """
     ft = _make_ft(term="telnet")
     _install_recorder(ft, "_put_files_nc")
 
-    await ft._put_files_nc(_files(tmp_path), Path("/tmp"), concurrent=concurrent)
+    await ft._put_files_nc(_files(tmp_path), Path("/tmp"), concurrency=concurrency)
 
     assert _warmup_true_execs(ft) == expected, (
         f"warmed {_warmup_true_execs(ft)} telnet sessions for {_FILES} files under "
-        f"concurrent={concurrent}, which can spend at most {expected} at once"
+        f"concurrency={concurrency}, which can spend at most {expected} at once"
     )
