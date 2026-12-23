@@ -3,7 +3,8 @@ may switch, which users a cell owes what, and the judges of an answer and a refu
 
 Shared by the contracts that ask who a command, a login or a transfer ran as
 (``test_frame_identity_contract.py``, ``test_identity_command_contract.py``,
-``test_identity_login_contract.py`` and ``test_identity_transfer_contract.py``),
+``test_identity_login_contract.py``, ``test_identity_login_library_contract.py`` and
+``test_identity_transfer_contract.py``),
 so the stimulus, the named-handle road, what is owed and how it is judged are
 decided once.
 
@@ -15,6 +16,8 @@ read ``run_on_handle``, ``switched_handle`` and ``switches_a_handle``; the frame
 identity contract alone reads ``whoami_case``. The command half alone reads
 ``asks_root_refusal``, ``asks_the_login``, ``has_a_user_to_ask``,
 ``leave_as_found``, ``reaches_only_the_login`` and ``ROOT_BY_NAME_REFUSED``.
+The command half and the library login's contract both walk a leg's session to its
+login (``asks_the_path``, ``ancestry_command``, ``judge_path``, ``wrong_walks``).
 The command and the transfer halves both read ``judge_refusal`` and
 ``root_target``, and the transfer half reads ``passing_directions`` too. The transfer
 half and the named user's path contract both ask a cell's legs, and read which ones
@@ -24,6 +27,8 @@ half and the named user's path contract both ask a cell's legs, and read which o
 """
 
 import contextlib
+import dataclasses
+import functools
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -42,7 +47,7 @@ from tests.conformance._entry import (
     on_console,
 )
 from tests.conformance._framing import clean
-from tests.conformance._halves import refuses
+from tests.conformance._halves import InstrumentError, refuses
 from tests.conformance._known_failure import (
     OWN_CREDENTIAL_TRANSFER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
@@ -57,6 +62,7 @@ from tests.conformance._options import (
     described,
     honours_user,
     owed_refusal,
+    proves_files,
     value_mismatch,
 )
 from tests.conformance._owned_files import prove_login, setup_host
@@ -311,3 +317,103 @@ def root_prompt_owed(resolved: ResolvedCell) -> bool:
     sudo: an interactive ``su`` asks for root's password whoever types it.
     """
     return resolved.login not in (None, ROOT_LOGIN) and not resolved.root_by_name
+
+
+def asks_the_path(resolved: ResolvedCell) -> bool:
+    """Whether a contract asks a leg's path: on a leg whose processes are real accounts', not
+    the runner's stand-ins (:func:`~tests.conformance._options.proves_files`), and whose
+    userland can walk them."""
+    return (
+        is_leg(resolved)
+        and proves_files(resolved)
+        and resolved.vocabulary.ancestry_command is not None
+    )
+
+
+def ancestry_command(resolved: ResolvedCell) -> str:
+    """The vocabulary's ``ancestry_command``, where :func:`asks_the_path`."""
+    command = resolved.vocabulary.ancestry_command
+    assert command is not None, f"{cell_label(resolved)}: no ancestry command"
+    return command
+
+
+SESSION_ROOTS = ("sshd", "login")
+"""The command the walk stops at: the daemon side of the connection, where no hop is."""
+
+
+def walked_accounts(output: str) -> "list[str] | None":
+    """The accounts a session's shells ran as, from the vocabulary's ``ancestry_command``:
+    innermost first, up to the connection (a root-owned :data:`SESSION_ROOTS` row; one of
+    that name owned by another account, a privilege-separated session's own ``sshd``, is a
+    wrapper like any other), root (the ``su`` and ``sudo`` between hops) left out, each
+    account once per run of it. ``None`` where the walk never reached the connection: an
+    incomplete walk proves no path."""
+    walked: "list[str]" = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        user, command = fields
+        if command in SESSION_ROOTS and user == ROOT_LOGIN:
+            return walked
+        if command in SESSION_ROOTS:
+            continue
+        if user != ROOT_LOGIN and walked[-1:] != [user]:
+            walked.append(user)
+    return None
+
+
+def judge_path(got: Got, resolved: ResolvedCell, label: str) -> None:
+    """*got*, the ``ancestry_command``'s answer, walked exactly the leg's login, then each of
+    its hops, innermost first, to the connection.
+
+    Raises:
+        InstrumentError: the walk did not complete with status 0, or never reached the
+            connection within its bound: an observation fault, never a pass.
+    """
+    owed = [resolved.login, *reversed(resolved.hops)]
+    ok = isinstance(got, CommandResult) and completed(got) and got.retcode == 0
+    if not ok:
+        raise InstrumentError(f"{label}: the walk did not answer: {described(got)}")
+    assert isinstance(got, CommandResult)
+    seen = walked_accounts(got.output)
+    if seen is None:
+        raise InstrumentError(
+            f"{label}: the walk never reached the connection ({SESSION_ROOTS}): {got.output!r}"
+        )
+    assert seen == owed, f"{label}: the session walked {seen}, expected {owed}: {described(got)}"
+
+
+def wrong_walks(
+    got: CommandResult, resolved: ResolvedCell, label: str
+) -> "dict[str, Callable[[], None]]":
+    """The wrong offers a control makes :func:`judge_path` from *got*, an honest walk: the
+    same walk with each hop's processes taken out (a product that skipped that hop; on the
+    chained leg the middle account's too), the connection's own process kept so the walk
+    stays complete; and the walk with the login's processes shown as another account's."""
+    lines = got.output.splitlines()
+
+    def without(hop: str) -> CommandResult:
+        def kept(line: str) -> bool:
+            fields = line.split()
+            return fields[:1] != [hop] or fields[-1:] in [[root] for root in SESSION_ROOTS]
+
+        return dataclasses.replace(got, output="\n".join(filter(kept, lines)))
+
+    login = resolved.login
+    assert login is not None
+    swapped = dataclasses.replace(
+        got,
+        output="\n".join(
+            f"{login}-not {line.split(None, 1)[1]}" if line.split()[:1] == [login] else line
+            for line in lines
+        ),
+    )
+    wrong: "dict[str, Callable[[], None]]" = {
+        f"the walk with the hop through {hop!r} left out": functools.partial(
+            judge_path, without(hop), resolved, label
+        )
+        for hop in resolved.hops
+    }
+    wrong["the walk through another account"] = lambda: judge_path(swapped, resolved, label)
+    return wrong

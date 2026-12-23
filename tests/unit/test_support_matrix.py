@@ -4129,6 +4129,13 @@ NOT_DRIVEN_HERE = {
             "test_each_judge_refuses_a_wrong_value",
         ),
     ),
+    "identity-login-library": (
+        "tests/unit/test_conformance_identity_login_library.py",
+        (
+            "test_the_control_passes_on_an_honest_login",
+            "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
+        ),
+    ),
     "identity-transfer": (
         "tests/unit/test_conformance_identity_transfer.py",
         (
@@ -7863,6 +7870,7 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "failure-container-stop",
         "identity-command",
         "identity-login",
+        "identity-login-library",
         "identity-transfer",
         "put-placement",
     }
@@ -8315,7 +8323,7 @@ def test_a_surface_with_one_observable_still_promises_it(committed):
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 36, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 37, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability
@@ -9185,9 +9193,9 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
     """``login`` is outside ``ALL_ENTRIES``, so it has no page; its promises are still listed.
 
     The page tests read only :func:`_paged_entries`; this pins that what they
-    leave out is exactly the ``login-frame`` and ``identity-login`` rows'
-    ``login``, and that the overview still names each promise by its id, with
-    ``identity-login``'s known gaps under it.
+    leave out is exactly the ``login-frame``, ``identity-login`` and
+    ``identity-login-library`` rows' ``login``, and that the overview still names
+    each promise by its id, with both identity rows' known gaps under them.
     """
     unpaged = {
         (row.surface_id, entry)
@@ -9195,7 +9203,11 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
         for entry in row.entries
         if entry not in _paged_entries(row)
     }
-    assert unpaged == {("login-frame", LOGIN), ("identity-login", LOGIN)}
+    assert unpaged == {
+        ("login-frame", LOGIN),
+        ("identity-login", LOGIN),
+        ("identity-login-library", LOGIN),
+    }
     assert LOGIN not in ENTRY_VOICE
     overview = render_command_contracts()["index.md"]
     assert "- `login-frame`: `" in overview
@@ -9217,11 +9229,12 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
     ) in login
     assert "container" not in login
     assert "0xFF" not in login
-    identity = login.split("`identity-login`: you can ", 1)[1]
-    assert identity.startswith(f"{VOICE['identity-login'].capability}.")
-    gaps = identity.split(f"{KNOWN_GAPS_HEADING}:", 1)[1]
-    for defect in VOICE["identity-login"].defects:
-        assert f"- `identity-login`: {defect.text} (issue #{defect.issue})." in gaps
+    for surface in ("identity-login", "identity-login-library"):
+        identity = login.split(f"`{surface}`: you can ", 1)[1]
+        assert identity.startswith(f"{VOICE[surface].capability}.")
+        gaps = identity.split(f"{KNOWN_GAPS_HEADING}:", 1)[1]
+        for defect in VOICE[surface].defects:
+            assert f"- `{surface}`: {defect.text} (issue #{defect.issue})." in gaps
 
 
 def test_the_login_paragraph_names_hosts_only_the_bed_reaches():

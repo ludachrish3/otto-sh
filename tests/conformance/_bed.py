@@ -780,6 +780,26 @@ def nc_bed_cell(element: str) -> "BedCell":
     raise RuntimeError(f"the bed space offers no non-console nc cell for {element!r}")
 
 
+def resolved_bed_cell(element: str, term: str, transfer: str) -> ResolvedCell:
+    """THE ONE LOOKUP of the :func:`bed_space` cell of those coordinates.
+
+    Found in the space rather than built, so a caller that names its cell can only get one
+    the venue offers: a cell a lab-data edit or a menu change removed fails here by name.
+
+    Raises:
+        ValueError: the space offers no such cell, or more than one.
+    """
+    wanted = (element, term, transfer)
+    space = bed_space()
+    offered = [(r.cell.element, r.cell.term, r.cell.transfer) for r in space]
+    if offered.count(wanted) != 1:
+        raise ValueError(
+            f"the bed offers {offered.count(wanted)} cells {':'.join(wanted)}, not one; it "
+            f"offers for {element!r}: {sorted(t for t in offered if t[0] == element)}"
+        )
+    return space[offered.index(wanted)]
+
+
 def bed_space() -> "list[ResolvedCell]":
     """Every ``(host, term, transfer)`` the bed's lab data permits, in pinned order.
 

@@ -65,6 +65,11 @@ AS_USER_HOME_ISSUE = 2306
 the named user's path contract's expected failure and by its
 :class:`~scripts.render_support_matrix.Defect`."""
 
+AS_USER_LOGIN_ISSUE = 2320
+"""The filed defect: ``host.login()`` inside ``as_user()`` opens as the host's login, not the
+block's user. Read by the library login's contract's expected failure and by its
+:class:`~scripts.render_support_matrix.Defect`."""
+
 NC_LINK_SIZE_ISSUE = 2290
 """The filed defect: a ``put`` over ``nc`` onto a symbolic link writes the link's target
 correctly, then reports a failure, a size mismatch between the bytes sent and the size it

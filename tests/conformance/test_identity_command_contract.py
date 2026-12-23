@@ -75,7 +75,6 @@ pluggable backend interfaces conform. This tree is about host contracts.
 
 import contextlib
 import dataclasses
-import functools
 import logging
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -89,13 +88,15 @@ from otto.host.login_proxy import LoginProxyError
 from otto.result import CommandResult, Status
 from tests.conformance._bed import BED_UNIX
 from tests.conformance._entry import RUN, is_leg, on_console, opened
-from tests.conformance._halves import InstrumentError
 from tests.conformance._identity import (
     ROOT_BY_NAME_REFUSED,
+    ancestry_command,
     asks_root_refusal,
     asks_the_login,
+    asks_the_path,
     has_a_user_to_ask,
     judge_owed,
+    judge_path,
     judge_refusal,
     leave_as_found,
     passing_directions,
@@ -105,6 +106,7 @@ from tests.conformance._identity import (
     switched_handle,
     switches_a_handle,
     whoami_command,
+    wrong_walks,
 )
 from tests.conformance._known_failure import ROOT_REFUSAL_ISSUE, KnownFailure
 from tests.conformance._options import (
@@ -265,24 +267,6 @@ async def ask(
         return await issue_as(host, resolved, command, scope_user=scope, **kwargs)
     except Exception as error:  # noqa: BLE001 - caught_refusal re-raises any other class
         return caught_refusal(error, owed_error)
-
-
-def asks_the_path(resolved: ResolvedCell) -> bool:
-    """Whether the item asks ``login/path``: on a leg whose processes are real accounts', not
-    the runner's stand-ins (:func:`~tests.conformance._options.proves_files`), and whose
-    userland can walk them."""
-    return (
-        is_leg(resolved)
-        and proves_files(resolved)
-        and resolved.vocabulary.ancestry_command is not None
-    )
-
-
-def ancestry_command(resolved: ResolvedCell) -> str:
-    """The vocabulary's ``ancestry_command``, where :func:`asks_the_path`."""
-    command = resolved.vocabulary.ancestry_command
-    assert command is not None, f"{cell_label(resolved)}: no ancestry command"
-    return command
 
 
 def judge_then_answers(after: CommandResult, label: str) -> None:
@@ -632,53 +616,6 @@ def hop_parts(resolved: ResolvedCell) -> "list[tuple[str, str]]":
     return list(zip(HOP_PART_NAMES, resolved.hops, strict=False))
 
 
-SESSION_ROOTS = ("sshd", "login")
-"""The command the walk stops at: the daemon side of the connection, where no hop is."""
-
-
-def walked_accounts(output: str) -> "list[str] | None":
-    """The accounts a session's shells ran as, from the vocabulary's ``ancestry_command``:
-    innermost first, up to the connection (a root-owned :data:`SESSION_ROOTS` row; one of
-    that name owned by another account, a privilege-separated session's own ``sshd``, is a
-    wrapper like any other), root (the ``su`` and ``sudo`` between hops) left out, each
-    account once per run of it. ``None`` where the walk never reached the connection: an
-    incomplete walk proves no path."""
-    walked: "list[str]" = []
-    for line in output.splitlines():
-        fields = line.split()
-        if len(fields) != 2:
-            continue
-        user, command = fields
-        if command in SESSION_ROOTS and user == ROOT_LOGIN:
-            return walked
-        if command in SESSION_ROOTS:
-            continue
-        if user != ROOT_LOGIN and walked[-1:] != [user]:
-            walked.append(user)
-    return None
-
-
-def judge_path(got: Got, resolved: ResolvedCell, label: str) -> None:
-    """*got*, the ``ancestry_command``'s answer, walked exactly the leg's login, then each of
-    its hops, innermost first, to the connection.
-
-    Raises:
-        InstrumentError: the walk did not complete with status 0, or never reached the
-            connection within its bound: an observation fault, never a pass.
-    """
-    owed = [resolved.login, *reversed(resolved.hops)]
-    ok = isinstance(got, CommandResult) and completed(got) and got.retcode == 0
-    if not ok:
-        raise InstrumentError(f"{label}: the walk did not answer: {described(got)}")
-    assert isinstance(got, CommandResult)
-    seen = walked_accounts(got.output)
-    if seen is None:
-        raise InstrumentError(
-            f"{label}: the walk never reached the connection ({SESSION_ROOTS}): {got.output!r}"
-        )
-    assert seen == owed, f"{label}: the session walked {seen}, expected {owed}: {described(got)}"
-
-
 async def _ask_files(
     host: BaseHost,
     resolved: ResolvedCell,
@@ -870,39 +807,12 @@ async def test_control_a_wrong_user_or_a_readable_file_is_refused(
 async def _control_path(
     host: BaseHost, resolved: ResolvedCell, label: str
 ) -> "dict[str, Callable[[], None]]":
-    """The path judge passes the leg's walk, and refuses the same walk with each hop's
-    processes taken out (a product that skipped that hop; on the chained leg the middle
-    account's too), the connection's own process kept so the walk stays complete; and the
-    walk with the login's processes shown as another account's."""
+    """The path judge passes the leg's walk and refuses each wrong one made from it
+    (:func:`~tests.conformance._identity.wrong_walks`)."""
     got = await ask(host, resolved, Road(NONE), ancestry_command(resolved))
     judge_path(got, resolved, label)
     assert isinstance(got, CommandResult)
-    lines = got.output.splitlines()
-
-    def without(hop: str) -> CommandResult:
-        def kept(line: str) -> bool:
-            fields = line.split()
-            return fields[:1] != [hop] or fields[-1:] in [[root] for root in SESSION_ROOTS]
-
-        return dataclasses.replace(got, output="\n".join(filter(kept, lines)))
-
-    login = resolved.login
-    assert login is not None
-    swapped = dataclasses.replace(
-        got,
-        output="\n".join(
-            f"{login}-not {line.split(None, 1)[1]}" if line.split()[:1] == [login] else line
-            for line in lines
-        ),
-    )
-    wrong: "dict[str, Callable[[], None]]" = {
-        f"the walk with the hop through {hop!r} left out": functools.partial(
-            judge_path, without(hop), resolved, label
-        )
-        for hop in resolved.hops
-    }
-    wrong["the walk through another account"] = lambda: judge_path(swapped, resolved, label)
-    return wrong
+    return wrong_walks(got, resolved, label)
 
 
 async def _control_files(

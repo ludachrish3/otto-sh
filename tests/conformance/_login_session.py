@@ -2,9 +2,10 @@
 answered and left.
 
 Shared by the contracts that make a ``login`` on a pseudo-terminal
-(``test_frame_login_contract.py`` and ``test_identity_login_contract.py``), so
-the command line, the wait for a prompt and the way out are decided once. The
-capture itself, and its frame judgement, are ``tests/conformance/_login_capture.py``.
+(``test_frame_login_contract.py``, ``test_identity_login_contract.py`` and
+``test_identity_login_library_contract.py``), so the command line, the wait for a
+prompt and the way out are decided once. The capture itself, and its frame
+judgement, are ``tests/conformance/_login_capture.py``.
 
 A person types once the shell has drawn its prompt and the terminal has gone
 quiet (:func:`enter`), reads a typed command's answer as a line of its own
@@ -152,6 +153,19 @@ async def login_capture(
             form=_login_child.CONTAINER,
         )
     return LoginCapture(cli_argv(resolved, user), directory=directory, roots=PROJECT1, plant=plant)
+
+
+def library_capture(
+    resolved: ResolvedCell, directory: Path, *, as_user: "str | None" = None
+) -> LoginCapture:
+    """The capture of ``host.login()`` on *resolved*'s own host, a base cell's or a leg's,
+    inside ``as_user()`` where *as_user* is given; not yet started.
+
+    The child's library form, for a login the command line cannot make: it has no word for a
+    leg nor for ``as_user()``.
+    """
+    argv = _login_child.library_argv(resolved, login_run_dir(directory), as_user)
+    return LoginCapture(argv, directory=directory, roots=PROJECT1, form=_login_child.LIBRARY)
 
 
 def prompt_settled(
