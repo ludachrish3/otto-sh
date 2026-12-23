@@ -10,6 +10,7 @@ import ast
 import contextlib
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -474,6 +475,23 @@ def test_a_symlinked_root_is_refused(root, tmp_path):
     assert _run(root, "status") == 2
 
 
+def test_a_bare_lab_file_name_run_from_its_directory_names_the_same_cell(
+    root, tmp_path, monkeypatch
+):
+    """A bare file name is the cell of its directory; a path through a symlink is named as given."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "lab.jsonnet").write_text("{}")
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    monkeypatch.chdir(real)
+    assert bed_lease.load_cell(Path("lab.jsonnet"), root, resources=False).name == "real"
+    assert bed_lease.load_cell(real / "lab.jsonnet", root, resources=False).name == "real"
+    monkeypatch.chdir(tmp_path)
+    assert bed_lease.cell_name(link / "lab.jsonnet") == "link"
+    assert bed_lease.cell_name(Path("link/lab.jsonnet")) == "link"
+
+
 def test_stray_paths_without_the_classifier_are_a_usage_error(root):
     assert _run(root, "acquire", "--pid", str(ME), "tests/unit") == 2
     assert not (root / "tech1.json").exists()
@@ -883,3 +901,194 @@ def test_otto_reservation_check_reports_the_lease(root, project):
     done = _check(project)
     assert done.returncode != 0
     assert "nobody" in done.stdout + done.stderr, done.stdout + done.stderr
+
+
+# --- the view: the labs a run's bed has -------------------------------------------
+
+
+def test_a_view_leases_only_its_labs_resources_and_the_record_keeps_it(root):
+    assert _run(root, "--labs", "unix", "acquire", "--pid", str(ME)) == 0
+    rec = _record(root)
+    assert rec["labs"] == ["unix"]
+    assert set(rec["resources"]) == {"test1", "test2", "test3", "test1-chassis", "test2-console"}
+    assert _rendered(root)["reservations"][0]["resources"] == rec["resources"]
+
+
+def test_no_view_leases_every_declared_lab_as_it_always_did(root):
+    """The differential: no ``--labs`` reserves what the whole table requires, and no view."""
+    from scripts._lab_document import read_cell_document
+
+    declared = list(read_cell_document(LAB)["labs"])
+    assert _run(root, "acquire", "--pid", str(ME)) == 0
+    rec = _record(root)
+    assert rec.get("labs") is None
+    assert rec["resources"] == bed_lease.cell_resources(LAB, declared)
+    # pinned from tests/_fixtures/lab_data/tech1/lab.jsonnet: the labs' resources, then the hosts'
+    assert set(rec["resources"]) == {
+        "test1", "test2", "test3", "test4",
+        "test1-chassis", "test2-console",
+        "bb1161", "bb1211", "bb1281", "bb1310", "bb1350",
+        "zephyr37_fat", "zephyr37_lfs", "zephyr37_nofs", "zephyr27_fat",
+        "zephyr44_lfs", "zephyr37_llext", "zephyr44_llext",
+        "ubu2404",
+        "kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64",
+        "kg313-64", "kg313-64-gcov", "kg44-64", "kg44-64-gcov", "kg54-64", "kg54-64-gcov",
+        "kg515-64", "kg515-64-gcov", "kg515-32", "kg515-32-gcov", "kg617-64", "kg617-64-gcov",
+    }  # fmt: skip
+    cell = bed_lease.load_cell(LAB, root)
+    assert cell.labs == declared
+    assert getattr(cell, "view", None) is None
+
+
+@pytest.mark.parametrize("labs", ["nope", "unix,nope", ""])
+def test_an_unknown_or_empty_view_is_refused_and_takes_no_lease(root, capsys, labs):
+    assert _run(root, "--labs", labs, "acquire", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "bed-lease:" in err
+    if labs:
+        assert "'nope'" in err
+        assert "unix" in err, "the declared labs are named"
+    assert not (root / "tech1.json").exists()
+
+
+def test_a_nested_run_may_take_the_held_view_or_a_smaller_one(root, capsys):
+    assert _run(root, "--labs", "unix,embedded", "acquire", "--pid", str(ME)) == 0
+    held = _record(root)
+    assert _run(root, "--labs", "unix,embedded", "acquire", "--pid", str(ME)) == 0
+    assert _run(root, "--labs", "unix", "acquire", "--pid", str(ME)) == 0
+    assert "held by this run" in capsys.readouterr().out
+    assert _record(root)["labs"] == held["labs"], "the outer run's view stays the record's"
+
+
+@pytest.mark.parametrize("asked", ["unix,chaos", "chaos"])
+def test_a_nested_run_asking_for_a_wider_view_is_refused_naming_both(root, capsys, asked):
+    assert _run(root, "--labs", "unix,embedded", "acquire", "--pid", str(ME)) == 0
+    capsys.readouterr()
+    assert _run(root, "--labs", asked, "acquire", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "chaos" in err
+    assert "unix, embedded" in err, "the held view is named too"
+
+
+def test_a_nested_run_without_a_view_under_a_held_view_is_refused(root, capsys):
+    """No ``--labs`` means every lab: wider than a held view, never read as 'the held one'."""
+    assert _run(root, "--labs", "unix", "acquire", "--pid", str(ME)) == 0
+    capsys.readouterr()
+    assert _run(root, "acquire", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "names no view, which is the whole bed, while its run holds only the view unix" in err
+
+
+def test_a_record_from_before_views_holds_the_whole_bed_and_still_releases(root):
+    code = (
+        "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.pop('labs', None); "
+        "json.dump(d, open(p, 'w'))"
+    )
+    rec = root / "tech1.json"
+    done = _run_shell(
+        root,
+        f"{SCRIPT} acquire --pid $$ && {sys.executable} -c {shlex.quote(code)} {rec} "
+        f"&& {SCRIPT} --labs unix acquire --pid $$ && {SCRIPT} release --pid $$ && echo DONE",
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.rstrip().endswith("DONE")
+    assert "released by pid" in done.stdout, done.stdout
+    assert not rec.exists()
+
+
+def test_release_and_status_take_a_view_and_read_none_of_it(root, capsys):
+    """The Makefile's lease macro carries ``--labs`` into release: it must not need the lab."""
+    assert _run(root, "--labs", "nope", "release", "--pid", str(ME)) == 0
+    assert _run(root, "--labs", "nope", "status") == 0
+    assert "free" in capsys.readouterr().out
+
+
+def test_a_record_with_an_unknown_extra_key_still_loads_and_releases(root):
+    """A newer branch's record (an unknown key) stays one lease across worktrees."""
+    code = (
+        "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['from_the_future']=1; "
+        "json.dump(d, open(p, 'w'))"
+    )
+    rec = root / "tech1.json"
+    done = _run_shell(
+        root,
+        f"{SCRIPT} acquire --pid $$ && {sys.executable} -c {shlex.quote(code)} {rec} "
+        f"&& {SCRIPT} release --pid $$ && echo DONE",
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "released by pid" in done.stdout, done.stdout
+    assert not rec.exists()
+
+
+def test_a_held_view_that_names_every_lab_still_refuses_a_nested_run_with_no_view(root, capsys):
+    """No view means the whole bed: a named view never holds it, even when it lists every lab."""
+    from scripts._lab_document import resolve_labs
+
+    every = ",".join(resolve_labs(LAB, None))
+    assert _run(root, "--labs", every, "acquire", "--pid", str(ME)) == 0
+    capsys.readouterr()
+    assert _run(root, "acquire", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "names no view, which is the whole bed" in err
+    assert f"holds only the view {every.replace(',', ', ')}" in err
+
+
+def test_a_hold_whose_view_an_older_script_dropped_still_refuses_a_run_that_needs_more(
+    root, capsys
+):
+    """Another checkout's older script rewrites the record without ``labs``: the narrow
+    resources it was taken with are what still say how much of the bed this run holds."""
+    assert _run(root, "--labs", "unix", "acquire", "--pid", str(ME)) == 0
+    held = _record(root)
+    held.pop("labs")
+    _write_record(root, held)
+    capsys.readouterr()
+    assert _run(root, "acquire", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "needs resources its run does not hold" in err
+    for missing in ("test4", "bb1350", "zephyr37_llext"):
+        assert missing in err, missing
+    assert _run(root, "--labs", "unix", "acquire", "--pid", str(ME)) == 0
+    assert "held by this run" in capsys.readouterr().out
+
+
+def test_a_whole_bed_hold_from_an_older_script_is_re_entered_by_a_whole_bed_run(root, capsys):
+    """What an older script wrote for the whole bed: no ``labs`` key, every lab's resources."""
+    assert _run(root, "acquire", "--pid", str(ME)) == 0
+    held = _record(root)
+    held.pop("labs")
+    _write_record(root, held)
+    capsys.readouterr()
+    assert _run(root, "acquire", "--pid", str(ME)) == 0
+    assert _run(root, "--labs", "unix", "acquire", "--pid", str(ME)) == 0
+    assert "held by this run" in capsys.readouterr().out
+
+
+def test_a_whole_bed_lane_refuses_a_named_view_and_takes_no_lease(root, capsys):
+    assert (
+        _run(root, "--labs", "unix", "acquire", "--whole-bed", "--pid", str(ME))
+        == bed_lease.EXIT_USAGE
+    )
+    err = capsys.readouterr().err
+    assert "names a view of the bed" in err
+    for command in bed_lease.VIEW_COMMANDS:
+        assert command in err, command
+    assert not (root / "tech1.json").exists()
+
+
+def test_a_whole_bed_lane_with_no_view_takes_the_lease_as_before(root):
+    assert _run(root, "acquire", "--whole-bed", "--pid", str(ME)) == 0
+    assert _record(root)["labs"] is None
+
+
+def test_a_unit_only_quick_takes_no_lease_even_with_a_view_and_the_whole_bed_flag(root, capsys):
+    """The classifier that skips a lane with no bed path runs first: nothing to refuse."""
+    argv = [
+        "--labs", "unix", "acquire", "--whole-bed", "--pid", str(ME),
+        "--unless-all-under", "tests/unit", "--", "tests/unit/x.py",
+    ]  # fmt: skip
+    assert _run(root, *argv) == 0
+    assert "no bed path in PATHS, no lease" in capsys.readouterr().out
+    assert not (root / "tech1.json").exists()
+    bed_path = [*argv[:-1], "tests/integration/x.py"]
+    assert _run(root, *bed_path) == bed_lease.EXIT_USAGE

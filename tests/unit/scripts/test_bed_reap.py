@@ -31,6 +31,7 @@ pytestmark = pytest.mark.interpreter_agnostic
 
 _real_repair_links = bed_reap.repair_links
 LAB = lab_data_path("tech1")
+ROOT = Path("/tmp/otto-bed-lease-test-root")
 ME = os.getpid()
 CLEAN_ROOT = "qdisc noqueue 0: root refcnt 2"
 FOREIGN_ROOT = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms"
@@ -95,6 +96,8 @@ class Doubles:
         self.guest_units: list = []
         """What ``guest_unit_restarts`` answers: the units, then the hops that did not."""
         self.guest_hops_unread: list = []
+        self.views: dict[str, "list[str] | None"] = {}
+        """The view each script call was given, by call name: ``None`` is the whole bed."""
         self.link_state: dict[str, list[bool]] = {}
         """Each host's ``link_state`` argument, per snapshot taken."""
 
@@ -139,22 +142,26 @@ def doubles(monkeypatch, tmp_path):
     ):
         monkeypatch.setattr(bed_reap, name, d.record(name))
 
-    async def run_lab_health(*, restart_qemu):
+    async def run_lab_health(*, restart_qemu, labs, lab_file, root):
         d.calls.append(("run_lab_health", restart_qemu))
+        d.views["run_lab_health"] = labs
+        d.views["run_lab_health_cell"] = (lab_file, root)
         return d.health_status
 
     monkeypatch.setattr(bed_reap, "run_lab_health", run_lab_health)
 
-    def reset_consoles(lab_file):
+    def reset_consoles(lab_file, labs=None):
         d.calls.append(("reset_logged_in_consoles", lab_file))
+        d.views["reset_logged_in_consoles"] = labs
         return list(d.consoles)
 
     monkeypatch.setattr(bed_reap, "reset_logged_in_consoles", reset_consoles)
-    monkeypatch.setattr(
-        bed_reap,
-        "guest_unit_restarts",
-        lambda lab_file: ([dict(u) for u in d.guest_units], list(d.guest_hops_unread)),
-    )
+
+    def guest_unit_restarts(lab_file, labs=None):
+        d.views["guest_unit_restarts"] = labs
+        return [dict(u) for u in d.guest_units], list(d.guest_hops_unread)
+
+    monkeypatch.setattr(bed_reap, "guest_unit_restarts", guest_unit_restarts)
 
     async def reap_docker(host):
         d.calls.append(("reap_docker", host.id))
@@ -815,18 +822,27 @@ def test_run_lab_health_runs_the_makefiles_console_targets(monkeypatch):
         async def wait(self):
             return status["code"]
 
-    async def spawn(*argv, cwd):
+    async def spawn(*argv, cwd, env):
         assert argv[:2] == ("make", "--no-print-directory")
         assert cwd == bed_reap.REPO_ROOT
         seen.append(argv[2:])
         return _Proc()
 
     monkeypatch.setattr(bed_reap.asyncio, "create_subprocess_exec", spawn)
-    assert asyncio.run(bed_reap.run_lab_health(restart_qemu=False)) == 0
-    assert asyncio.run(bed_reap.run_lab_health(restart_qemu=True)) == 0
-    assert seen == [("console-logout",), ("qemu-restart", "LOGOUT_CONSOLES=1")]
+
+    def health(*, restart_qemu):
+        return asyncio.run(
+            bed_reap.run_lab_health(restart_qemu=restart_qemu, labs=None, lab_file=LAB, root=ROOT)
+        )
+
+    assert health(restart_qemu=False) == 0
+    assert health(restart_qemu=True) == 0
+    assert seen == [
+        ("console-logout", "BED_LABS=", f"LAB_FILE={LAB.absolute()}"),
+        ("qemu-restart", "LOGOUT_CONSOLES=1", "BED_LABS=", f"LAB_FILE={LAB.absolute()}"),
+    ]
     status["code"] = 2
-    assert asyncio.run(bed_reap.run_lab_health(restart_qemu=True)) == 2
+    assert health(restart_qemu=True) == 2
 
 
 def test_qemu_restart_with_logout_consoles_passes_lab_healths_logout_flag():
@@ -1112,7 +1128,7 @@ def test_a_unit_that_never_came_up_is_named_without_an_up_since():
 def test_a_guest_unit_read_that_raises_is_a_line_and_the_reap_stays_clean(
     cell, doubles, lab, monkeypatch, capsys
 ):
-    def boom(lab_file):
+    def boom(lab_file, labs=None):
         raise OSError("sshpass: not found")
 
     monkeypatch.setattr(bed_reap, "guest_unit_restarts", boom)
@@ -1146,7 +1162,9 @@ def test_guests_only_says_nothing_when_the_run_does_not_hold_the_bed(
 ):
     """A lane that failed before its acquire, or without a lease, has nothing to compare."""
     asked = []
-    monkeypatch.setattr(bed_reap, "guest_unit_restarts", lambda lab_file: asked.append(1))
+    monkeypatch.setattr(
+        bed_reap, "guest_unit_restarts", lambda lab_file, labs=None: asked.append(1)
+    )
     assert _main(tmp_path, "--pid", str(ME), "--guests-only") == 0
     assert capsys.readouterr().out == ""
     assert asked == []
@@ -1174,7 +1192,9 @@ def test_guests_only_with_full_is_a_usage_error(tmp_path, doubles, lab, capsys):
 
 def test_a_unit_only_quick_that_fails_asks_no_hop(tmp_path, doubles, lab, monkeypatch, capsys):
     asked = []
-    monkeypatch.setattr(bed_reap, "guest_unit_restarts", lambda lab_file: asked.append(1))
+    monkeypatch.setattr(
+        bed_reap, "guest_unit_restarts", lambda lab_file, labs=None: asked.append(1)
+    )
     status = _main(
         tmp_path,
         "--pid",
@@ -1319,3 +1339,326 @@ def test_a_siblings_failed_clear_survives_the_sweep(capsys, shared_id):
     assert "impairment still present" in failure
     assert "tc qdisc del dev eth1.100 root" in host.sudo_commands
     assert f"sweep: {first.id}:" in capsys.readouterr().out
+
+
+# --- the view: the labs a run's bed has ---------------------------------------------
+
+
+@pytest.fixture
+def whole_lab(monkeypatch):
+    """A lab carrying every host of the lab file; what each load asked for is in ``.loaded``."""
+    from scripts.lab_health import _host_id, _load_hosts
+
+    hosts = {_host_id(h): FakeHost(_host_id(h), hop=h.get("hop")) for h in _load_hosts(LAB)}
+    fake = FakeLab(hosts)
+    fake.loaded = []
+    monkeypatch.setattr(
+        bed_lease, "load_labs", lambda lab_file, names: fake.loaded.append(list(names)) or fake
+    )
+    monkeypatch.setattr(bed_lease, "cell_resources", lambda lab_file, names: [])
+    return fake
+
+
+def _view_cell(tmp_path, *labs):
+    return bed_lease.Cell("tech1", LAB, list(labs), [], tmp_path / "lease", list(labs))
+
+
+@pytest.fixture
+def hopped(monkeypatch, doubles):
+    """The hopped guests ``wait_for_hopped_ssh`` was asked about."""
+    waited: list[str] = []
+
+    def wait(host, hops):
+        waited.append(host["element"] if "element" in host else host["name"])
+        return {"ok": True, "status": "up", "info": ""}
+
+    monkeypatch.setattr(bed_reap, "wait_for_hopped_ssh", wait)
+    return waited
+
+
+def test_the_unix_view_reaps_test1_test2_test3_and_nothing_else(
+    tmp_path, doubles, whole_lab, hopped, capsys
+):
+    doubles.builds = [
+        types.SimpleNamespace(
+            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
+        )
+    ]
+    status, out = _reap(_view_cell(tmp_path, "unix"), capsys)
+    assert status == 0, out
+    assert set(doubles.link_state) == {"test1", "test2", "test3"}
+    assert hopped == [], "no hopped guest is waited for"
+    assert whole_lab.loaded == [["unix"]]
+    assert doubles.views == {
+        "reset_logged_in_consoles": ["unix"],
+        "guest_unit_restarts": ["unix"],
+    }
+    assert "build_extension" not in _names(doubles), "the product is the embedded lab's"
+
+
+def test_the_embedded_view_rebuilds_the_product_and_reads_its_own_units(
+    tmp_path, doubles, whole_lab, hopped, capsys
+):
+    doubles.builds = [
+        types.SimpleNamespace(
+            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
+        )
+    ]
+    status, out = _reap(_view_cell(tmp_path, "embedded"), capsys)
+    assert status == 0, out
+    assert set(doubles.link_state) == {"test4"}
+    assert "build_extension" in _names(doubles)
+    assert doubles.views["guest_unit_restarts"] == ["embedded"]
+
+
+def test_the_chaos_view_waits_for_its_guest_and_rebuilds_no_product(
+    tmp_path, doubles, whole_lab, hopped, capsys
+):
+    doubles.builds = [
+        types.SimpleNamespace(
+            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
+        )
+    ]
+    status, out = _reap(_view_cell(tmp_path, "chaos"), capsys)
+    assert status == 0, out
+    assert set(doubles.link_state) == {"test4", "ubu2404-qemu"}
+    assert len(hopped) == 1
+    assert "build_extension" not in _names(doubles)
+    assert doubles.views["guest_unit_restarts"] == ["chaos"]
+
+
+def test_no_view_reaps_every_host_and_calls_what_it_always_called(
+    tmp_path, doubles, whole_lab, hopped, capsys
+):
+    """The differential: none of the lab_health calls is narrowed, the product is checked."""
+    doubles.builds = [
+        types.SimpleNamespace(
+            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
+        )
+    ]
+    cell = bed_lease.Cell("tech1", LAB, ["unix", "embedded"], [], tmp_path / "lease")
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert doubles.views == {"reset_logged_in_consoles": None, "guest_unit_restarts": None}
+    assert set(doubles.link_state) == {"test1", "test2", "test3", "test4", "ubu2404-qemu"}
+    assert "build_extension" in _names(doubles)
+    assert whole_lab.loaded == [["unix", "embedded"]]
+
+
+def test_unix_bed_hosts_follow_the_view_and_no_view_is_the_whole_file(whole_lab):
+    assert [h.id for h in bed_reap.unix_bed_hosts(whole_lab, LAB, ["unix"])] == [
+        "test1",
+        "test2",
+        "test3",
+    ]
+    assert [h.id for h in bed_reap.unix_bed_hosts(whole_lab, LAB, ["chaos"])] == [
+        "test4",
+        "ubu2404-qemu",
+    ]
+    assert [h.id for h in bed_reap.unix_bed_hosts(whole_lab, LAB)] == [
+        "test1",
+        "test2",
+        "test3",
+        "test4",
+        "ubu2404-qemu",
+    ]
+    assert bed_reap.unix_bed_hosts(whole_lab, LAB) == bed_reap.unix_bed_hosts(whole_lab, LAB, None)
+
+
+def test_the_full_reap_hands_the_view_to_the_console_step(tmp_path, monkeypatch):
+    seen = []
+
+    class _Proc:
+        async def wait(self):
+            return 0
+
+    envs = []
+
+    async def spawn(*argv, cwd, env):
+        seen.append(argv[2:])
+        envs.append(env)
+        return _Proc()
+
+    # conflicting values in the environment: the step must take the reap's, not these
+    monkeypatch.setenv("BED_LABS", "embedded")
+    monkeypatch.setenv("LAB_FILE", "/elsewhere/lab.jsonnet")
+    monkeypatch.setenv(bed_lease.ROOT_ENV, "/elsewhere/lease")
+    monkeypatch.setattr(bed_reap.asyncio, "create_subprocess_exec", spawn)
+
+    def health(restart_qemu, labs):
+        return asyncio.run(
+            bed_reap.run_lab_health(restart_qemu=restart_qemu, labs=labs, lab_file=LAB, root=ROOT)
+        )
+
+    assert health(False, ["unix"]) == 0
+    assert health(True, ["unix", "chaos"]) == 0
+    assert health(False, None) == 0
+    assert seen == [
+        ("console-logout", "BED_LABS=unix", f"LAB_FILE={LAB.absolute()}"),
+        ("qemu-restart", "LOGOUT_CONSOLES=1", "BED_LABS=unix,chaos", f"LAB_FILE={LAB.absolute()}"),
+        ("console-logout", "BED_LABS=", f"LAB_FILE={LAB.absolute()}"),
+    ], "the whole bed is said too, as an empty view"
+    assert [e[bed_lease.ROOT_ENV] for e in envs] == [str(ROOT.absolute())] * 3
+
+
+def test_a_full_reap_of_a_view_runs_the_console_step_for_that_view_only(
+    tmp_path, doubles, whole_lab, hopped, capsys
+):
+    _reap(_view_cell(tmp_path, "unix"), capsys, full=True)
+    assert doubles.views["run_lab_health"] == ["unix"]
+    cell = bed_lease.Cell("tech1", LAB, ["unix"], [], tmp_path / "other")
+    _reap(cell, capsys, full=True)
+    assert doubles.views["run_lab_health"] is None, "no view: the whole bed, said explicitly"
+    assert doubles.views["run_lab_health_cell"] == (LAB, tmp_path / "other")
+
+
+def test_main_takes_the_view_and_refuses_a_bad_one(tmp_path, doubles, whole_lab, hopped, capsys):
+    assert _main(tmp_path, "--labs", "nope", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    assert "'nope'" in capsys.readouterr().err
+    assert doubles.calls == []
+    assert _main(tmp_path, "--labs", "", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    assert doubles.calls == []
+    assert _main(tmp_path, "--labs", "unix", "--pid", str(ME)) == 0
+    record = bed_lease.read_record(bed_lease.load_cell(LAB, tmp_path, resources=False))
+    assert record is not None
+    assert record.labs == ["unix"]
+    assert set(doubles.link_state) == {"test1", "test2", "test3"}
+
+
+def test_a_reap_asking_for_a_wider_view_than_the_run_holds_is_refused(
+    tmp_path, doubles, whole_lab, hopped, capsys
+):
+    assert _main(tmp_path, "--labs", "unix", "--pid", str(ME)) == 0
+    doubles.calls.clear()
+    doubles.link_state.clear()
+    capsys.readouterr()
+    assert _main(tmp_path, "--labs", "unix,chaos", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "chaos" in err
+    assert "unix" in err
+    assert doubles.calls == []
+    assert doubles.link_state == {}, "no host was snapshotted"
+    assert _main(tmp_path, "--pid", str(ME)) == bed_lease.EXIT_USAGE, "no view is every lab"
+    assert doubles.link_state == {}
+
+
+def test_guests_only_reads_the_held_view_from_the_record_and_refuses_labs(
+    tmp_path, doubles, whole_lab, capsys
+):
+    cell = bed_lease.Cell(
+        "tech1", LAB, ["unix", "embedded"], [], tmp_path, ["unix", "embedded"]
+    )  # the root _main reads
+    assert bed_lease.acquire(cell, ME, "a lane") == 0
+    bed_lease.record_guest_restarts(cell, {_KEY: 0})
+    assert _main(tmp_path, "--pid", str(ME), "--guests-only") == 0
+    assert doubles.views["guest_unit_restarts"] == ["unix", "embedded"]
+    refused = _main(tmp_path, "--labs", "unix", "--pid", str(ME), "--guests-only")
+    assert refused == bed_lease.EXIT_USAGE
+    assert "reads the view from the lease record" in capsys.readouterr().err
+
+
+def test_guests_only_with_no_view_on_the_record_reads_the_whole_bed(
+    tmp_path, doubles, whole_lab, capsys
+):
+    """A record from before views holds the whole bed: the unit look is not narrowed."""
+    cell = bed_lease.Cell("tech1", LAB, ["unix"], [], tmp_path)
+    assert bed_lease.acquire(cell, ME, "a lane") == 0
+    bed_lease.record_guest_restarts(cell, {_KEY: 0})
+    assert _main(tmp_path, "--pid", str(ME), "--guests-only") == 0
+    assert doubles.views["guest_unit_restarts"] is None
+
+
+def test_a_narrower_nested_look_leaves_the_outer_runs_other_counts_on_the_record(
+    tmp_path, doubles, whole_lab, capsys
+):
+    """The embedded look reads test4's zephyr units; the chaos unit's count is the outer run's."""
+    outer = _view_cell(tmp_path, "embedded", "chaos")
+    assert bed_lease.acquire(outer, ME, "a lane") == 0
+    chaos_key = "test4/chaos-qemu-1.service"
+    bed_lease.record_guest_restarts(outer, {_KEY: 0, chaos_key: 4})
+    nested = _view_cell(tmp_path, "embedded")
+    doubles.guest_units = [_unit(0)]
+    assert bed_reap._note_guest_restarts(nested, [], ["embedded"]) is False
+    record = bed_lease.read_record(nested)
+    assert record is not None
+    assert record.guest_restarts == {_KEY: 0, chaos_key: 4}
+
+
+def test_a_clean_narrower_reap_does_not_clear_a_wider_reaps_failure(
+    tmp_path, doubles, whole_lab, hopped, capsys
+):
+    """The dirty host may be one the narrower reap never looked at: the lease stays kept."""
+    whole = bed_lease.Cell("tech1", LAB, ["unix", "embedded"], [], tmp_path / "lease")
+    stuck = _snap(nc_listeners=frozenset({"300 nc -l 9000"}))
+    doubles.snapshots["test4"] = [stuck, stuck]
+    assert _reap(whole, capsys)[0] == bed_reap.EXIT_DIRTY
+    record = bed_lease.read_record(whole)
+    assert record is not None
+    assert record.reap_failed
+    doubles.snapshots["test4"] = [_snap(), _snap()]
+    assert _reap(_view_cell(tmp_path, "unix"), capsys)[0] == 0
+    record = bed_lease.read_record(whole)
+    assert record is not None
+    assert record.reap_failed, "unix never looked at test4"
+    assert bed_lease.release(whole, ME, force=False) == 0
+    assert bed_lease.read_record(whole) is not None, "the release keeps the lease"
+    assert "last reap failed" in capsys.readouterr().out
+    assert _reap(whole, capsys)[0] == 0
+    record = bed_lease.read_record(whole)
+    assert record is not None
+    assert not record.reap_failed, "a reap that covers the held view clears it"
+
+
+def test_a_narrower_reaps_failure_is_always_noted(tmp_path, doubles, whole_lab, hopped, capsys):
+    whole = bed_lease.Cell("tech1", LAB, ["unix", "embedded"], [], tmp_path / "lease")
+    assert _reap(whole, capsys)[0] == 0
+    stuck = _snap(nc_listeners=frozenset({"300 nc -l 9000"}))
+    doubles.snapshots["test1"] = [stuck, stuck]
+    assert _reap(_view_cell(tmp_path, "unix"), capsys)[0] == bed_reap.EXIT_DIRTY
+    record = bed_lease.read_record(whole)
+    assert record is not None
+    assert record.reap_failed
+
+
+@pytest.mark.parametrize(
+    ("mine", "held", "covers"),
+    [
+        (None, None, True),
+        (None, ["unix"], True),
+        (["unix"], None, False),
+        (["unix"], ["unix"], True),
+        (["unix", "chaos"], ["unix"], True),
+        (["unix"], ["unix", "chaos"], False),
+    ],
+)
+def test_a_view_holds_another_when_it_holds_every_lab_of_it(mine, held, covers):
+    assert bed_lease.view_holds(mine, held) is covers
+
+
+def test_the_console_step_is_given_the_paths_as_the_reap_was_given_them(tmp_path, monkeypatch):
+    """Absolute but never resolved: a symlink in the path would name another cell's lease."""
+    real = tmp_path / "real-name"
+    real.mkdir()
+    link = tmp_path / "tech1"
+    link.symlink_to(real, target_is_directory=True)
+    lab_file = link / "lab.jsonnet"
+    seen = []
+
+    class _Proc:
+        async def wait(self):
+            return 0
+
+    async def spawn(*argv, cwd, env):
+        seen.append((argv, env))
+        return _Proc()
+
+    monkeypatch.setattr(bed_reap.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.chdir(tmp_path)
+    asyncio.run(
+        bed_reap.run_lab_health(
+            restart_qemu=False, labs=None, lab_file=Path("tech1/lab.jsonnet"), root=Path("lease")
+        )
+    )
+    [(argv, env)] = seen
+    assert f"LAB_FILE={lab_file}" in argv, "the cell stays named `tech1`, not `real-name`"
+    assert env[bed_lease.ROOT_ENV] == str(tmp_path / "lease")

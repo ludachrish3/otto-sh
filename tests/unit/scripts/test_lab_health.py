@@ -1624,14 +1624,22 @@ def test_after_a_restart_a_hopped_unix_row_is_polled_until_up(monkeypatch):
         return {"ok": status == "up", "status": status, "info": ""}
 
     monkeypatch.setattr(lab_health, "_check_hopped_unix", fake_check)
-    monkeypatch.setattr(lab_health, "_restart_qemu", lambda hosts, hops: 0)
+    restarted_with = []
+
+    def restart(hosts, hops, selection):
+        restarted_with.append(selection)
+        return 0
+
+    monkeypatch.setattr(lab_health, "_restart_qemu", restart)
     monkeypatch.setattr(lab_health, "_print_report", lambda hosts, hops, logout=False: True)
-    monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops: ([], []))
+    monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops, globs: ([], []))
     monkeypatch.setattr(lab_health, "_RESTART_SETTLE_S", 0)
     monkeypatch.setattr(lab_health, "_GUEST_POLL_S", 0.01)
     monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/sshpass")
     assert lab_health.main(["--restart-qemu"]) == 0
     assert polled == ["ubu2404"] * 3
+    [(_hops, globs)] = restarted_with
+    assert globs == lab_health.GUEST_UNIT_GLOBS, "no view: every glob, as before"
 
 
 # -- reset_logged_in_consoles ------------------------------------------------
@@ -1658,7 +1666,9 @@ def test_reset_logged_in_consoles_resets_only_the_consoles_that_log_in(monkeypat
     }
     lab_file = tmp_path / "lab.json"
     hosts = [_console_entry(creds=True), zephyr, plain, _SERVER]
-    monkeypatch.setattr(lab_health, "_load_hosts", lambda path: hosts if path == lab_file else [])
+    monkeypatch.setattr(
+        lab_health, "_load_hosts", lambda path, labs=None: hosts if path == lab_file else []
+    )
 
     results = lab_health.reset_logged_in_consoles(lab_file)
 
@@ -1680,7 +1690,7 @@ def test_the_reap_and_console_logout_reset_the_same_consoles_the_same_way(monkey
     }
     hosts = [_console_entry(creds=True), zephyr, _SERVER]
     lab_file = tmp_path / "lab.json"
-    monkeypatch.setattr(lab_health, "_load_hosts", lambda path: hosts)
+    monkeypatch.setattr(lab_health, "_load_hosts", lambda path, labs=None: hosts)
 
     def console_dials(run):
         calls = _fake_ssh(monkeypatch, "LOGGED-IN\nRESET-OK")
@@ -1797,7 +1807,7 @@ def test_guest_unit_restarts_asks_each_guest_hop_once_for_the_restart_globs(monk
         return answers[ip]
 
     monkeypatch.setattr(lab_health, "_run_ssh", fake)
-    monkeypatch.setattr(lab_health, "_load_hosts", lambda path: _GUEST_LAB)
+    monkeypatch.setattr(lab_health, "_load_hosts", lambda path, labs=None: _GUEST_LAB)
 
     units, unread = lab_health.guest_unit_restarts(DEFAULT_HOSTS)
 
@@ -1862,7 +1872,7 @@ def test_the_report_names_a_restarted_guest_unit_with_its_crash_lines(monkeypatc
     monkeypatch.setattr(
         lab_health,
         "_read_guest_units",
-        lambda hosts, hops: (
+        lambda hosts, hops, globs: (
             [
                 {"hop": "test4", "unit": "a.service", "restarts": 0, "since": "Wed", "log": []},
                 {
@@ -1890,7 +1900,7 @@ def test_the_report_names_a_restarted_guest_unit_with_its_crash_lines(monkeypatc
 
 def test_a_bed_with_no_restarted_guest_unit_says_so_in_one_line(monkeypatch, capsys):
     unit = {"hop": "test4", "unit": "a.service", "restarts": 0, "since": "Wed", "log": []}
-    monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops: ([unit], []))
+    monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops, globs: ([unit], []))
     lab_health._print_guest_units([], {})
     assert capsys.readouterr().out.strip() == (
         "Guest units: none of 1 restarted by systemd since its last start."
@@ -1907,7 +1917,7 @@ def test_a_restarted_guest_unit_does_not_change_the_health_checks_exit_status(
     monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/sshpass")
     monkeypatch.setattr(lab_health, "_print_report", lambda hosts, hops, *, logout=False: healthy)
     unit = {"hop": "test4", "unit": "z.service", "restarts": 9, "since": "Fri", "log": []}
-    monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops: ([unit], []))
+    monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops, globs: ([unit], []))
     assert lab_health.main(["--hosts", str(lab)]) == (0 if healthy else 1)
     assert "z.service  9 restart(s)" in capsys.readouterr().out
 
@@ -2032,3 +2042,271 @@ def test_the_reap_resets_the_console_of_a_started_on_demand_guest(monkeypatch):
 def test_the_stopped_status_fits_its_column():
     """The STATUS column is 13 wide: a longer status runs into the info column."""
     assert len(lab_health._ON_DEMAND_STOPPED) <= 12
+
+
+# -- the view: the labs a run's bed has ----------------------------------------
+
+
+def _fail_if_dialled(monkeypatch):
+    """Every outward call of the script raises: a view that touches a host it should not fails."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"dialled a host: {args[:2]}")
+
+    for name in ("_run_ssh", "_run_probe_on_hop", "wait_for_hopped_ssh"):
+        monkeypatch.setattr(lab_health, name, refuse)
+
+
+def test_the_host_id_sets_follow_the_view():
+    from tests._fixtures.labdata import lab_data_path
+
+    lab = lab_data_path("tech1")
+    assert lab_health.direct_ssh_host_ids(lab, ["unix"]) == ["test1", "test2", "test3"]
+    assert lab_health.hopped_ssh_host_ids(lab, ["unix"]) == []
+    assert lab_health.direct_ssh_host_ids(lab, ["chaos"]) == ["test4"]
+    assert lab_health.hopped_ssh_host_ids(lab, ["chaos"]) == ["ubu2404-qemu"]
+    assert lab_health.direct_ssh_host_ids(lab, None) == lab_health.direct_ssh_host_ids(lab)
+    assert lab_health.hopped_ssh_host_ids(lab, None) == lab_health.hopped_ssh_host_ids(lab)
+
+
+def test_a_view_with_no_guest_reads_no_guest_unit_and_asks_no_hop(monkeypatch):
+    _fail_if_dialled(monkeypatch)
+    assert lab_health.guest_unit_selection(DEFAULT_HOSTS, ["unix"]) == ([], ())
+    assert lab_health.guest_unit_restarts(DEFAULT_HOSTS, ["unix"]) == ([], [])
+
+
+def test_the_guest_selection_is_the_whole_beds_when_no_view_is_named():
+    hops, globs = lab_health.guest_unit_selection(DEFAULT_HOSTS)
+    assert hops == lab_health._guest_hop_ids(_load_hosts(DEFAULT_HOSTS))
+    assert globs == lab_health.GUEST_UNIT_GLOBS
+    assert lab_health.guest_unit_selection(DEFAULT_HOSTS, ["embedded"]) == (
+        ["test4"],
+        lab_health.guest_unit_globs(["embedded"]),
+    )
+
+
+def _record_consoles(monkeypatch):
+    seen: list[str] = []
+
+    def check(host, hops, *, logout):
+        seen.append(host["element"])
+        return {"ok": True, "status": "AT-LOGIN", "info": "", "reset_from": None}
+
+    monkeypatch.setattr(lab_health, "_check_console", check)
+    return seen
+
+
+def test_the_console_reset_of_a_view_reaches_only_its_consoles(monkeypatch):
+    seen = _record_consoles(monkeypatch)
+    lab_health.reset_logged_in_consoles(DEFAULT_HOSTS, ["unix"])
+    assert seen == ["test2"], "test2's console is the unix lab's only"
+
+
+def test_the_console_reset_without_a_view_is_the_whole_beds_as_before(monkeypatch):
+    seen = _record_consoles(monkeypatch)
+    lab_health.reset_logged_in_consoles(DEFAULT_HOSTS)
+    every = [h["element"] for h in _load_hosts(DEFAULT_HOSTS) if lab_health._has_console_row(h)]
+    assert seen == every
+    assert {"test2", "bb1350"} <= set(every)
+
+
+def _main_with_probes(monkeypatch, capsys, *argv):
+    """Run ``main`` with the table's probes stubbed; the hosts probed and consoles looked at."""
+    monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/" + name)
+    _fail_if_dialled(monkeypatch)
+    probed: list[str] = []
+    consoles: list[str] = []
+
+    def unix(host):
+        probed.append(host["element"])
+        return {"ok": True, "status": "up", "info": "00:00:00", "drift": 0.0}
+
+    def console(host, hops, *, logout):
+        consoles.append(host["element"])
+        return {"ok": True, "status": "AT-LOGIN", "info": ""}
+
+    monkeypatch.setattr(lab_health, "_check_unix", unix)
+    monkeypatch.setattr(lab_health, "_check_console", console)
+    monkeypatch.setattr(lab_health, "_check_hopped_unix", lambda host, hops: unix(host))
+    monkeypatch.setattr(lab_health, "_check_embedded", lambda host, hops: unix(host))
+    monkeypatch.setattr(lab_health, "_print_guest_units", lambda hosts, hops, globs=None: None)
+    monkeypatch.setattr(lab_health.time, "sleep", lambda s: None)
+    status = lab_health.main(["--hosts", str(DEFAULT_HOSTS), *argv])
+    return status, probed, consoles, capsys.readouterr()
+
+
+def test_the_health_check_of_a_view_probes_its_hosts_and_test2s_console(monkeypatch, capsys):
+    status, probed, consoles, out = _main_with_probes(monkeypatch, capsys, "--labs", "unix")
+    assert status == 0
+    assert probed == ["test1", "test2", "test3"]
+    assert consoles == ["test2"]
+    assert "bb1350" not in out.out
+
+
+def test_the_health_check_without_a_view_probes_every_host_as_before(monkeypatch, capsys):
+    status, probed, consoles, _ = _main_with_probes(monkeypatch, capsys)
+    whole = _load_hosts(DEFAULT_HOSTS)
+    assert status == 0
+    assert probed == [h["element"] for h in whole]
+    assert consoles == [h["element"] for h in whole if lab_health._has_console_row(h)]
+
+
+def test_a_restart_of_a_view_with_no_guest_restarts_nothing(monkeypatch, capsys):
+    status, _, _, out = _main_with_probes(monkeypatch, capsys, "--labs", "unix", "--restart-qemu")
+    assert status == 0
+    assert "nothing to restart" in out.out
+
+
+@pytest.mark.parametrize("labs", ["nope", ""])
+def test_a_bad_view_is_refused_before_any_probe(monkeypatch, capsys, labs):
+    status, probed, consoles, out = _main_with_probes(monkeypatch, capsys, "--labs", labs)
+    assert status == 2
+    assert probed == [] == consoles
+    assert out.out == ""
+    assert "error:" in out.err
+    if labs:
+        assert "'nope'" in out.err
+
+
+def test_each_lab_reads_only_its_own_guest_units():
+    assert lab_health.guest_unit_globs(None) == lab_health.GUEST_UNIT_GLOBS
+    assert lab_health.guest_unit_globs(["embedded"]) == (
+        "zephyr-qemu-*.service",
+        "zephyr-snmp-relay-*.service",
+    )
+    assert lab_health.guest_unit_globs(["chaos"]) == ("chaos-qemu-*.service",)
+    assert lab_health.guest_unit_globs(["unix"]) == ()
+    both = lab_health.guest_unit_globs(["chaos", "embedded"])
+    assert set(both) == {*lab_health.guest_unit_globs(["embedded"]), "chaos-qemu-*.service"}
+    assert set(lab_health.GUEST_UNIT_GLOBS) == {
+        glob for globs in lab_health.GUEST_UNIT_GLOBS_BY_LAB.values() for glob in globs
+    }
+
+
+@pytest.mark.parametrize(
+    ("lab", "globs"),
+    [
+        ("embedded", ("zephyr-qemu-*.service", "zephyr-snmp-relay-*.service")),
+        ("chaos", ("chaos-qemu-*.service",)),
+    ],
+)
+def test_a_view_asks_test4_for_its_own_unit_names_only(monkeypatch, lab, globs):
+    asked = []
+
+    def probe(hop, script, *args):
+        asked.append((hop["element"], args[1:]))
+        return 0, "", ""
+
+    monkeypatch.setattr(lab_health, "_run_probe_on_hop", probe)
+    lab_health.guest_unit_restarts(DEFAULT_HOSTS, [lab])
+    assert asked == [("test4", globs)]
+
+
+def test_the_unit_read_without_a_view_asks_every_guest_hop_every_glob(monkeypatch):
+    asked = []
+
+    def probe(hop, script, *args):
+        asked.append((hop["element"], args[1:]))
+        return 0, "", ""
+
+    monkeypatch.setattr(lab_health, "_run_probe_on_hop", probe)
+    lab_health.guest_unit_restarts(DEFAULT_HOSTS)
+    hops = lab_health._guest_hop_ids(_load_hosts(DEFAULT_HOSTS))
+    assert asked == [(hop, lab_health.GUEST_UNIT_GLOBS) for hop in hops]
+    assert "test4" in hops
+
+
+def test_a_view_with_guests_but_no_guest_unit_asks_no_hop(monkeypatch):
+    """kmodcov's guests sit behind test1 but run under no systemd unit of the bed's."""
+    _fail_if_dialled(monkeypatch)
+    kmodcov = _load_hosts(DEFAULT_HOSTS, ["kmodcov"])
+    assert lab_health._guest_hop_ids(kmodcov) == ["test1"]
+    assert lab_health.guest_unit_selection(DEFAULT_HOSTS, ["kmodcov"]) == ([], ())
+    assert lab_health.guest_unit_restarts(DEFAULT_HOSTS, ["kmodcov"]) == ([], [])
+
+
+def test_a_restart_of_a_view_restarts_only_its_labs_units(monkeypatch, capsys):
+    sent = []
+
+    def ssh(ip, user, password, cmd, timeout=0):
+        sent.append(cmd)
+        return 0, "", ""
+
+    monkeypatch.setattr(lab_health, "_run_ssh", ssh)
+    hosts = _load_hosts(DEFAULT_HOSTS, ["chaos"])
+    selection = lab_health._guest_unit_selection(hosts, ["chaos"])
+    assert lab_health._restart_qemu(hosts, _hop_index(hosts), selection) == 0
+    [cmd] = sent
+    assert "chaos-qemu-*.service" in cmd
+    assert "zephyr" not in cmd
+    assert "busybox" not in cmd
+
+
+# -- main() drives the view all the way to the commands it sends -------------------
+
+
+def _drive_main(monkeypatch, *argv):
+    """Run ``main`` with every outward command recorded: ssh lines and polled guests."""
+    monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/" + name)
+    sent: list[str] = []
+    polled: list[str] = []
+
+    def ssh(ip, user, password, cmd, timeout=0):
+        sent.append(cmd)
+        return 0, "", ""
+
+    monkeypatch.setattr(lab_health, "_run_ssh", ssh)
+    monkeypatch.setattr(
+        lab_health, "wait_for_hopped_ssh", lambda host, hops: polled.append(host["element"])
+    )
+    monkeypatch.setattr(lab_health, "_print_report", lambda hosts, hops, *, logout=False: True)
+    monkeypatch.setattr(lab_health.time, "sleep", lambda s: None)
+    assert lab_health.main(["--hosts", str(DEFAULT_HOSTS), *argv]) == 0
+    restarts = [c for c in sent if "systemctl restart" in c]
+    probes = [c for c in sent if c.startswith("python3 -c")]
+    return restarts, probes, polled
+
+
+@pytest.mark.parametrize("lab", ["chaos", "embedded"])
+def test_main_restarts_and_reports_only_the_views_unit_patterns(monkeypatch, capsys, lab):
+    mine = lab_health.guest_unit_globs([lab])
+    others = [g for g in lab_health.GUEST_UNIT_GLOBS if g not in mine]
+    restarts, probes, _ = _drive_main(monkeypatch, "--labs", lab, "--restart-qemu")
+    assert len(restarts) == 1, "one hop (test4) fronts this lab's guests"
+    assert len(probes) == 1
+    for sent in (restarts[0], probes[0]):
+        for glob in mine:
+            assert shlex.quote(glob) in sent
+        for glob in others:
+            assert glob not in sent, (lab, glob)
+
+
+def test_main_restarts_and_reports_every_unit_pattern_with_no_view(monkeypatch, capsys):
+    restarts, probes, _ = _drive_main(monkeypatch, "--restart-qemu")
+    assert restarts
+    assert probes
+    for sent in (*restarts, *probes):
+        for glob in lab_health.GUEST_UNIT_GLOBS:
+            assert shlex.quote(glob) in sent
+
+
+def test_main_polls_the_chaos_guest_only_for_a_view_that_holds_it(monkeypatch, capsys):
+    _, _, polled = _drive_main(monkeypatch, "--labs", "chaos", "--restart-qemu")
+    assert polled == ["ubu2404"]
+    _, _, polled = _drive_main(monkeypatch, "--labs", "embedded", "--restart-qemu")
+    assert polled == []
+
+
+def test_a_lab_file_that_cannot_be_read_is_a_message_and_status_2_with_or_without_a_view(
+    tmp_path, monkeypatch, capsys
+):
+    """Not a traceback: the reader's refusal is named on stderr."""
+    monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/" + name)
+    broken = tmp_path / "lab.json"
+    broken.write_text("{")
+    assert lab_health.main(["--hosts", str(broken)]) == 2
+    first = capsys.readouterr()
+    assert "error:" in first.err
+    assert first.out == ""
+    assert lab_health.main(["--hosts", str(broken), "--labs", "unix"]) == 2
+    assert "error:" in capsys.readouterr().err

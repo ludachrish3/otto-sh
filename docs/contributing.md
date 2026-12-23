@@ -1502,7 +1502,40 @@ bed-lease: tech1 is held by vagrant@otto ('gate-tip', pid 4242, since 2026-11-01
 
 Set `BED_LEASE_WAIT=<seconds>` to queue behind it instead (the lane polls every
 5 s and starts the moment the bed frees). `make bed-status` shows the same
-record, `free` when nobody holds it.
+record, `free` when nobody holds it. A nested run whose lab file declares a
+resource the hold does not have is refused; take the hold again from that
+checkout.
+
+`BED_LABS` is for a machine whose bed has only some of the cell's labs (a
+GitHub runner's, say). It names that **view** of the bed: the labs, from the
+lab file's `labs` table, that the run may use, comma-separated (`BED_LABS=unix`).
+An empty `BED_LABS` means the whole bed. `--labs` is the same setting on
+`scripts/bed_lease.py` and the other scripts (there, an empty value is refused).
+
+Only the commands that read or clean hosts accept a view: `make bed-reap`,
+`make vm-health`, `make qemu-restart`, `make console-logout` and
+`make lab-reachability`. They touch only the view's hosts, and the lease
+reserves only the view's resources. Every other target that takes the lease
+refuses a non-empty `BED_LABS` (exported or on the command line) before it takes
+the lease, and names those five. The reason is that the suites still hold tests
+that go through `test4`, the VM in front of the embedded and chaos guests, so a
+view that left it out would run them against hosts the lease never reserved. A
+unit-only `make quick` takes no lease and is not refused. The refusal goes away
+target by target as the suites are split.
+
+The record keeps the view and the resources it was taken with. An unknown lab
+name and an empty `--labs` are refused before any record is read
+(`make bed-status` and `make bed-release` ignore the setting). A nested
+command may take the held view or a smaller one; a wider one is refused, naming
+what was asked and what is held. A record from before this setting holds the
+whole bed. A clean reap of a narrower view does not clear the failure noted by
+a wider one.
+
+The refusal lives in the make targets: calling `scripts/bed_lease.py` directly
+with `--labs` can still take a narrow hold, and an older checkout that re-enters
+it reads the record as the whole bed. `make gate-tip` takes the lease only when
+a bed lane runs, and then always holds the whole bed: it ignores an exported
+`BED_LABS` and refuses one on its command line.
 
 The lease budgets belong to `make gate-tip`, not its lanes: it spends
 `BED_LEASE_WAIT` (above) once when it takes the lease, its `BED_LEASE_TTL`
@@ -1558,9 +1591,10 @@ The lease lives under `/tmp/otto-bed-lease/` on the machine the lanes run
 from (`BED_LEASE_ROOT` moves it), as `<cell>.json` and, beside it,
 `<cell>.reservations.json` in otto's own [JSON reservation
 format](cli/reservation/json-backend.md): the holder is the owner of every
-resource the cell's labs declare, so otto can read the lease without knowing
-the script. From a project whose settings name the cell's lab directory and
-that file (the paths below are the dev VM's; use your checkout's),
+resource of the labs the run's bed has (all the cell's labs when no view is
+named), so otto can read the lease without knowing the script. From a project
+whose settings name the cell's lab directory and that file (the paths below are
+the dev VM's; use your checkout's),
 
 ```toml
 libs = ["/home/vagrant/otto-sh/tests/custom_hosts"]
@@ -1580,8 +1614,11 @@ path = "/tmp/otto-bed-lease/tech1.reservations.json"
 (`libs` and `init` load the test suite's `custom_hosts` package, which
 registers the frame the cell's embedded hosts name and the `sudo-su-shell`
 login proxy its unix hosts' `mysql` user names; without it none of the
-embedded, unix and busybox labs loads.) `otto --lab unix+busybox+embedded reservation check` reports every bed
-resource `held: yes` to the holder and refuses anyone else, naming the holder.
+embedded, unix and busybox labs loads.)
+`otto --lab unix+busybox+embedded reservation check` reports the resources of
+those three labs `held: yes` to the holder of a lease that has them (the chaos
+and kmodcov labs are not in that check, and a view's record lists only its own
+labs' resources) and refuses anyone else, naming the holder.
 otto only reads the file; the lease script (`scripts/bed_lease.py`) is the
 scheduler.
 
@@ -1626,8 +1663,9 @@ make bed-reap
 ```
 
 The hand run resets the consoles through `make console-logout`, which also
-probes the Zephyr consoles and prints the whole-bed health report. To recover a
-wedged guest, run `make bed-reap RESTART_QEMU=1`: it restarts the guests first,
+probes the Zephyr consoles (when the run's bed has the embedded lab) and prints
+the health report of the run's view (the whole bed when none is named). To
+recover a wedged guest, run `make bed-reap RESTART_QEMU=1`: it restarts the guests first,
 as `make qemu-restart` does, and judges their consoles once they are back.
 
 Every reap ends by printing what it did, one line each, and exits 1 unless the
