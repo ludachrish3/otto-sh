@@ -903,7 +903,7 @@ states = prepared_lab_sources(project)
 keys = [path for state in states for path in state.key_paths()]
 composite = build_lab_sources(projects=[project])
 labs = composite.list_labs()
-bindings = ("_gojsonnet", "_jsonnet", "otto.templating.binding")
+bindings = ("_gojsonnet", "otto.templating.binding")
 loaded = [name for name in bindings if name in sys.modules]
 print(json.dumps({"labs": labs, "keys": len(keys), "loaded": loaded}))
 """

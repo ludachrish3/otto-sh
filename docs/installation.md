@@ -12,11 +12,8 @@ working without internet access, or managing otto alongside other Python depende
 
 ## Requirements
 
-- **Python 3.10 or later** (otto supports CPython 3.10 through 3.15). On Linux ARM64,
-  lab and inventory templates and `.jsonnet` product lists need Python 3.14 or older
-  for now: no Jsonnet binding installs there on 3.15 yet
-  ({ref}`known gaps <jsonnet-known-gaps>`; a product list can be plain `.json`
-  instead).
+- **Python 3.10 or later** (otto supports CPython 3.10 through 3.14; Python 3.15 is not
+  supported yet, see {ref}`known gaps <jsonnet-known-gaps>`).
 - Linux or Apple Silicon macOS.
 - Internet access to PyPI — or one of the offline sources described under
   [Air-gapped installation](#air-gapped-installation).
@@ -142,14 +139,17 @@ At the root of the repository that holds your otto project, create a bare
 
 ```bash
 uv init --bare --python 3.10   # writes only pyproject.toml
+uv python pin 3.14             # writes .python-version: build .venv/ on 3.14
 ```
 
 Pass `--python` with the **oldest** Python your hosts run: it becomes the file's
 `requires-python` floor. Without it, `uv init` uses the interpreter it finds
 locally, and a 3.14 workstation would write `requires-python = ">=3.14"`, shutting
-out every older host. The flag sets only that floor: uv still builds `.venv/` with
-the newest interpreter it finds. To use a specific one, pass it to the command that
-builds the environment, e.g. `uv sync --python 3.10`.
+out every older host. The flag sets only that floor: uv builds `.venv/` with the
+newest interpreter it finds, which can be a Python otto does not support yet, so
+`uv python pin` names one it may use, here the newest otto supports. To use another
+one, pass it to the command that builds the environment, for example
+`uv sync --python 3.10`.
 
 Append a `[tool.uv]` table to the generated file:
 
@@ -449,7 +449,7 @@ single directory:
 ```bash
 # `--no-project` matters: without it, `uv run --python` rebuilds the current
 # directory's .venv at each version. `--with pip` supplies pip to the ephemeral env.
-for PYVER in 3.10 3.11 3.12 3.13 3.14 3.15; do
+for PYVER in 3.10 3.11 3.12 3.13 3.14; do
     uv run --no-project --python "$PYVER" --with pip -- python -m pip download otto-sh \
         --dest ./wheels \
         --python-version "$PYVER" \
@@ -494,9 +494,8 @@ Linux for Windows hosts fetches `gojsonnet` instead of `jsonnet`, and the
 install inside the gap fails. Hosts on more than one platform need one pass per
 platform, each on that platform, into the same directory, as
 {ref}`Known gaps <jsonnet-known-gaps>` says. otto's nightly CI runs this recipe the same
-way: each set on its own platform, for every Python version above that installs a
-Jsonnet binding there (so not Linux ARM64 on 3.15), then an offline install of the
-result.
+way: each set on its own platform, for every Python version above, then an offline
+install of the result.
 ```
 
 **uv-flavored variant.** uv has no `pip download` equivalent, so the lockfile-faithful
@@ -505,7 +504,7 @@ route goes through an export. From a project with the recommended
 
 ```bash
 uv export --no-dev --no-hashes > requirements.txt
-for PYVER in 3.10 3.11 3.12 3.13 3.14 3.15; do
+for PYVER in 3.10 3.11 3.12 3.13 3.14; do
     uv run --no-project --python "$PYVER" --with pip -- python -m pip download \
         -r requirements.txt --dest ./wheels \
         --python-version "$PYVER" \
@@ -616,8 +615,8 @@ file, before `uv add` fills in `dependencies`, reads:
 [project]
 name = "my-project-tests"
 version = "0.1.0"
-# The Pythons Step 1 staged: here 3.10 to 3.15.
-requires-python = ">=3.10,<3.16"
+# The Pythons Step 1 staged: here 3.10 to 3.14.
+requires-python = ">=3.10,<3.15"
 dependencies = []
 
 [tool.uv]
@@ -685,11 +684,11 @@ newest one you staged (the lines are cut short):
 
 ```text
 error: Failed to add dependencies
-  cause: No solution found when resolving dependencies for split (markers: python_full_version >= '3.16' and ...)
+  cause: No solution found when resolving dependencies for split (markers: python_full_version >= '3.15' and ...)
   cause: Because charset-normalizer==3.5.3 has no `platform_machine == 'aarch64' and sys_platform == 'linux'`-compatible wheels and ...
 ```
 
-So `requires-python` names the versions of the Step 1 loop: `">=3.10,<3.16"` for the
+So `requires-python` names the versions of the Step 1 loop: `">=3.10,<3.15"` for the
 loop as given, and `"==3.12.*"` if you staged 3.12 alone. uv locks for every version
 between the bounds, and an exclusion such as `!=3.11.*` does not take one out, so
 stage every version from your oldest to your newest: for hosts on 3.10 and 3.12, stage

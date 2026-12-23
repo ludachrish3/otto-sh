@@ -75,11 +75,11 @@ def parse_dependencies(text: str) -> dict[str, Dependency]:
     """Map each direct runtime dependency (canonical name) to its parsed entry.
 
     A name may be declared on more than one line, each behind its own marker
-    (``jsonnet`` is: one line for Windows, one for Python 3.15). Every such line
+    (one line for Windows, one for Linux, say). Every such line
     must carry the same version specifier, so the one entry each check reads
     speaks for all of them; lines that differ are refused, naming both. A
-    ``[dependency-groups]`` line naming a runtime dependency (the contributors'
-    ``jsonnet`` on Linux aarch64) is held to the same rule, and is otherwise not
+    ``[dependency-groups]`` line naming a runtime dependency (a contributors'
+    copy of it for one platform) is held to the same rule, and is otherwise not
     an entry: it installs nothing for a user.
     """
     document = tomli.loads(text)

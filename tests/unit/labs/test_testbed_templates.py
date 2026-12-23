@@ -36,7 +36,7 @@ from tests.unit.templating._lab_project import (
     project,
     table,
 )
-from tests.unit.templating.conftest import jsonnet_binding_under_test, otto_home  # noqa: F401
+from tests.unit.templating.conftest import otto_home  # noqa: F401
 
 TWIN = lab_data_dir() / "tech1-inventory"
 

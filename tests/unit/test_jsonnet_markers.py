@@ -9,20 +9,13 @@ one network entry point.
 from pathlib import Path
 
 import pytest
-from packaging.markers import Marker
-from packaging.requirements import Requirement
-
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover - 3.10 only, otto's floor
-    import tomli as tomllib
 
 from scripts import check_jsonnet_markers as cjm
 from scripts.check_docs_wheel_matrix import supported_minors
 from scripts.check_jsonnet_markers import Compiled
 from tests._fixtures.paths import CHECKOUT_ROOT
 
-MINORS = ["3.10", "3.11", "3.15"]
+MINORS = ["3.10", "3.11"]
 NEXT = "3.15"
 _PYPROJECT = Path("/checkout/pyproject.toml")
 
@@ -84,7 +77,7 @@ def test_resolve_returns_the_binding_the_resolution_holds() -> None:
     assert cjm.resolve("aarch64-manylinux2014", "3.12", run=run) == "gojsonnet"
 
 
-def test_resolve_returns_none_when_neither_binding_is_installed() -> None:
+def test_resolve_returns_none_when_no_binding_is_installed() -> None:
     def run(_argv: list[str]) -> Compiled:
         return _resolved(None)
 
@@ -100,63 +93,21 @@ def test_resolve_raises_with_uvs_explanation_when_the_binary_only_resolve_fails(
 
     assert raised.value.target == "aarch64-unknown-linux-musl"
     assert raised.value.minor == "3.10"
-    assert cjm.names_only(raised.value.stderr, "gojsonnet")
-    assert not cjm.names_only(raised.value.stderr, "jsonnet")
-
-
-def test_resolve_refuses_a_resolution_holding_both_bindings() -> None:
-    def run(_argv: list[str]) -> Compiled:
-        return Compiled(returncode=0, stdout="gojsonnet==0.22.0\njsonnet==0.22.0\n", stderr="")
-
-    with pytest.raises(ValueError, match="both bindings"):
-        cjm.resolve("x86_64-manylinux_2_28", "3.10", run=run)
+    assert cjm.names_binding(raised.value.stderr)
+    assert not cjm.names_binding(_failure("jsonnet").stderr)
 
 
 def test_the_cases_cover_every_table_entry() -> None:
-    below = [m for m in MINORS if m != NEXT]
-    expected = len(cjm.EXPECTED) * len(below) + len(cjm.EXPECTED_315)
-    expected += len(cjm.NO_WHEEL) * len(below) + len(cjm.NO_WHEEL_315)
+    expected = len(cjm.EXPECTED) * len(MINORS) + len(cjm.NO_WHEEL) * len(MINORS)
     all_cases = cjm.cases(MINORS)
     assert len(all_cases) == expected
-    assert {c.target for c in all_cases if c.minor == NEXT and not c.fails} == set(cjm.EXPECTED_315)
-    fails = {(c.target, c.binding) for c in all_cases if c.fails and c.minor != NEXT}
-    assert fails == set(cjm.NO_WHEEL.items())
-    fails_315 = {(c.target, c.binding) for c in all_cases if c.fails and c.minor == NEXT}
-    assert fails_315 == set(cjm.NO_WHEEL_315.items())
-
-
-@pytest.mark.parametrize("minor", ["3.10", "3.15"])
-def test_each_minor_gets_its_own_copy_of_the_tables(minor: str) -> None:
-    for table in (cjm.expected_for(minor), cjm.no_wheel_for(minor)):
-        table["probe"] = None  # type: ignore[assignment]
-    for pinned in (cjm.EXPECTED, cjm.EXPECTED_315, cjm.NO_WHEEL, cjm.NO_WHEEL_315):
-        assert "probe" not in pinned
-
-
-@pytest.mark.parametrize(
-    ("minor", "table"),
-    [
-        ("3.10", "EXPECTED"),
-        ("3.14", "EXPECTED"),
-        ("3.15", "EXPECTED_315"),
-        ("3.16", "EXPECTED_315"),
-    ],
-)
-def test_each_minor_reads_the_table_its_markers_select(minor: str, table: str) -> None:
-    assert cjm.expected_for(minor) == dict(getattr(cjm, table))
-
-
-def test_the_supported_minors_include_315_so_its_pins_are_audited() -> None:
-    supported = [
-        f"{major}.{minor}"
-        for major, minor in supported_minors((CHECKOUT_ROOT / "pyproject.toml").read_text())
-    ]
-    assert NEXT in supported
+    assert {c.minor for c in all_cases} == set(MINORS)
+    assert {c.target for c in all_cases if c.fails} == set(cjm.NO_WHEEL)
 
 
 def test_the_audit_is_clean_when_every_case_holds() -> None:
     world = _World()
-    assert cjm.audit(MINORS, run=world) == []
+    assert cjm.audit(MINORS, NEXT, pyproject=CHECKOUT_ROOT / "pyproject.toml", run=world) == []
     assert len(world.argvs) == len(cjm.cases(MINORS))
 
 
@@ -164,14 +115,9 @@ def test_the_audit_is_clean_when_every_case_holds() -> None:
     ("override", "fragment"),
     [
         pytest.param(
-            {("x86_64-manylinux_2_28", "3.11"): _resolved("jsonnet")},
-            "expected gojsonnet, resolved jsonnet",
-            id="wrong-binding",
-        ),
-        pytest.param(
-            {("aarch64-manylinux2014", NEXT): _resolved("gojsonnet")},
-            "expected no binding, resolved gojsonnet",
-            id="binding-where-none-is-expected",
+            {("x86_64-manylinux_2_28", "3.11"): _resolved(None)},
+            "expected gojsonnet, resolved no binding",
+            id="binding-missing",
         ),
         pytest.param(
             {("aarch64-apple-darwin", "3.10"): _failure("gojsonnet")},
@@ -184,21 +130,17 @@ def test_the_audit_is_clean_when_every_case_holds() -> None:
             id="gap-resolves",
         ),
         pytest.param(
-            {("x86_64-manylinux2014", NEXT): _resolved("jsonnet")},
-            "expected the binary-only resolve to fail naming jsonnet",
-            id="315-old-glibc-gap-resolves",
-        ),
-        pytest.param(
             {("aarch64-unknown-linux-musl", "3.11"): _failure("jsonnet")},
-            "without naming gojsonnet alone",
-            id="gap-fails-naming-the-other-binding",
+            "without naming gojsonnet",
+            id="gap-fails-without-naming-the-binding",
         ),
     ],
 )
 def test_the_audit_names_each_contradiction(
     override: "dict[tuple[str, str], Compiled]", fragment: str
 ) -> None:
-    problems = cjm.audit(MINORS, run=_World(override))
+    pyproject = CHECKOUT_ROOT / "pyproject.toml"
+    problems = cjm.audit(MINORS, NEXT, pyproject=pyproject, run=_World(override))
     assert len(problems) == 1, problems
     assert fragment in problems[0]
 
@@ -208,8 +150,33 @@ def test_main_takes_no_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     assert "python -m scripts.check_jsonnet_markers" in capsys.readouterr().err
 
 
+def test_the_canary_python_is_read_from_nightlys_python_canary_job() -> None:
+    nightly = (CHECKOUT_ROOT / ".github" / "workflows" / "nightly.yml").read_text()
+    canary = cjm.canary_python(nightly)
+    supported = [
+        f"{major}.{minor}"
+        for major, minor in supported_minors((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    ]
+    assert canary not in supported, "the canary is one past the supported minors"
+    major, minor = (int(part) for part in canary.split("."))
+    assert f"{major}.{minor - 1}" == supported[-1]
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [('"3.16"', True), ("3.16", False), ('"3"', False), ('"next"', False)],
+)
+def test_the_canary_python_must_be_a_quoted_minor(value: str, *, accepted: bool) -> None:
+    nightly = f"jobs:\n  python-canary:\n    env:\n      CANARY_PYTHON: {value}\n"
+    if accepted:
+        assert cjm.canary_python(nightly) == "3.16"
+    else:
+        with pytest.raises(ValueError, match=r"quoted MAJOR\.MINOR"):
+            cjm.canary_python(nightly)
+
+
 # --------------------------------------------------------------------------
-# --published: what PyPI publishes for a binding-less 3.15 target, markers aside
+# --published: what PyPI publishes for a binding-less canary target, markers aside
 # --------------------------------------------------------------------------
 
 
@@ -242,27 +209,32 @@ class _Index:
         return _resolved(name) if name in self.wheels else _no_usable_wheels(name)
 
 
-def test_published_resolves_each_binding_alone_markers_aside(tmp_path: Path) -> None:
-    index = _Index({"jsonnet"})
-    assert cjm.published("aarch64-manylinux_2_28", NEXT, tmp_path, run=index) == ("jsonnet",)
-    assert index.sources == ["jsonnet\n", "gojsonnet\n"]
+def test_published_resolves_the_binding_alone_markers_aside(tmp_path: Path) -> None:
+    index = _Index({"gojsonnet"})
+    assert cjm.published("aarch64-manylinux_2_28", NEXT, tmp_path, run=index) is True
+    assert index.sources == ["gojsonnet\n"]
+    assert cjm.published("aarch64-manylinux_2_28", NEXT, tmp_path, run=_Index(set())) is False
 
 
-def test_the_published_pin_covers_exactly_the_binding_less_315_architectures() -> None:
-    def arch(target: str) -> str:
-        return target.split("-", 1)[0]
-
-    binding_less = {arch(t) for t, binding in cjm.EXPECTED_315.items() if binding is None}
-    assert {arch(t) for t in cjm.PUBLISHED_315} == binding_less
+def test_the_published_pin_names_the_platforms_the_marker_serves() -> None:
+    assert set(cjm.PUBLISHED_315) == {
+        "x86_64-manylinux_2_28",
+        "aarch64-manylinux_2_28",
+        "aarch64-apple-darwin",
+    }
+    assert all(binding is None for binding in cjm.EXPECTED_315.values())
 
 
 def test_the_published_probe_asks_for_a_current_glibc(tmp_path: Path) -> None:
-    # The C++ jsonnet's Linux wheels are manylinux_2_28: a manylinux2014 (glibc
-    # 2.17) target would never see them, and the watcher would stay green the
-    # day they ship (google/jsonnet#1355).
+    # A manylinux2014 (glibc 2.17) target would never see a wheel tagged for a
+    # newer glibc, and the watcher would stay green the day it ships.
     index = _Index(set())
-    cjm.published_drift(tmp_path, run=index)
-    assert set(index.targets) == {"aarch64-manylinux_2_28"}
+    cjm.published_drift(NEXT, tmp_path, run=index)
+    assert set(index.targets) == set(cjm.PUBLISHED_315)
+    assert {t for t in index.targets if "manylinux" in t} == {
+        "x86_64-manylinux_2_28",
+        "aarch64-manylinux_2_28",
+    }
 
 
 @pytest.mark.parametrize(
@@ -272,9 +244,9 @@ def test_the_published_probe_asks_for_a_current_glibc(tmp_path: Path) -> None:
         Compiled(
             returncode=1,
             stdout="",
-            stderr="error: Failed to fetch: `https://pypi.org/simple/jsonnet/`",
+            stderr="error: Failed to fetch: `https://pypi.org/simple/gojsonnet/`",
         ),
-        _failure("jsonnet"),
+        _failure("gojsonnet"),
     ],
     ids=["usage-error", "index-unreachable", "other-resolve-failure"],
 )
@@ -284,18 +256,16 @@ def test_a_probe_that_fails_for_any_other_reason_raises(tmp_path: Path, answer: 
 
 
 def test_published_drift_is_quiet_while_pypi_matches_the_pin(tmp_path: Path) -> None:
-    assert cjm.published_drift(tmp_path, run=_Index(set())) == []
+    assert cjm.published_drift(NEXT, tmp_path, run=_Index(set())) == []
 
 
-@pytest.mark.parametrize("binding", ["jsonnet", "gojsonnet"])
-def test_published_drift_names_a_binding_that_starts_publishing(
-    tmp_path: Path, binding: str
-) -> None:
-    (problem,) = cjm.published_drift(tmp_path, run=_Index({binding}))
-    assert problem.startswith(
-        f"aarch64-manylinux_2_28 on Python {NEXT}: PyPI now publishes a binary wheel for {binding} "
-    )
-    assert "#1210" in problem
+def test_published_drift_names_each_target_that_starts_publishing(tmp_path: Path) -> None:
+    problems = cjm.published_drift(NEXT, tmp_path, run=_Index({"gojsonnet"}))
+    assert len(problems) == len(cjm.PUBLISHED_315)
+    first = problems[0]
+    assert first.startswith(f"x86_64-manylinux_2_28 on Python {NEXT}: PyPI now publishes ")
+    for step in ("Drop the", "raise this canary's expected rungs", "promote", "#1210"):
+        assert step in first
 
 
 def test_main_accepts_only_the_published_flag(capsys: pytest.CaptureFixture[str]) -> None:
@@ -303,61 +273,102 @@ def test_main_accepts_only_the_published_flag(capsys: pytest.CaptureFixture[str]
     assert "[--published]" in capsys.readouterr().err
 
 
-# --------------------------------------------------------------------------
-# the contributors' jsonnet: the dev group fills exactly the runtime gap
-# --------------------------------------------------------------------------
-
-# The marker environment each pinned target reports: what `uv pip compile
-# --python-platform` evaluates the markers against. musl shares glibc's.
-_TARGET_ENV = {
-    "x86_64-manylinux_2_28": ("linux", "x86_64"),
-    "x86_64-manylinux2014": ("linux", "x86_64"),
-    "x86_64-unknown-linux-musl": ("linux", "x86_64"),
-    "aarch64-manylinux2014": ("linux", "aarch64"),
-    "aarch64-unknown-linux-musl": ("linux", "aarch64"),
-    "aarch64-apple-darwin": ("darwin", "arm64"),
-    "x86_64-pc-windows-msvc": ("win32", "AMD64"),
-}
+def test_the_audit_never_resolves_the_canary_python() -> None:
+    """The next Python gets a marker evaluation: a whole-graph resolve there fails on any gap."""
+    world = _World()
+    cjm.audit(MINORS, NEXT, pyproject=CHECKOUT_ROOT / "pyproject.toml", run=world)
+    assert all(argv[argv.index("--python-version") + 1] != NEXT for argv in world.argvs)
 
 
-def _dev_binding_lines() -> "list[str]":
-    document = tomllib.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())
-    return [
-        spec
-        for group in document["dependency-groups"].values()
-        for spec in group
-        if isinstance(spec, str) and spec.split(">", 1)[0].split(";", 1)[0].strip() in cjm.BINDINGS
-    ]
-
-
-def test_the_dev_group_builds_a_binding_exactly_where_users_get_none() -> None:
-    """The dev group's binding line covers the runtime gap, and nothing else.
-
-    The suite renders a Jsonnet lab, so otto's own environment needs a binding where
-    the runtime markers give users none (Linux aarch64 on 3.15). The day a runtime
-    binding reaches a target, the dev line there is dead weight: drop it.
-    """
-    (line,) = _dev_binding_lines()
-    marker = Requirement(line).marker
-    assert isinstance(marker, Marker), line
-    supported = [
-        f"{major}.{minor}"
-        for major, minor in supported_minors((CHECKOUT_ROOT / "pyproject.toml").read_text())
-    ]
-    wrong = []
-    for minor in supported:
-        for target, binding in cjm.expected_for(minor).items():
-            sys_platform, machine = _TARGET_ENV[target]
-            env = {
-                "python_version": minor,
-                "python_full_version": f"{minor}.0",
-                "sys_platform": sys_platform,
-                "platform_machine": machine,
-            }
-            if marker.evaluate(env) != (binding is None):
-                wrong.append(f"{target} on {minor}: runtime binding {binding}")
-    assert wrong == [], (
-        f"the dev group's {line!r} must apply exactly where the runtime markers install no "
-        f"binding (scripts/check_jsonnet_markers.py); where a runtime binding now exists, "
-        f"narrow or drop it: {wrong}"
+def _pyproject_with(tmp_path: Path, binding_line: str) -> Path:
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        f'[project]\nname = "x"\ndependencies = [\n  "pyyaml>=6",\n  "{binding_line}",\n]\n'
     )
+    return path
+
+
+def test_the_markers_of_the_checkouts_pyproject_select_no_binding_on_the_canary() -> None:
+    pyproject = CHECKOUT_ROOT / "pyproject.toml"
+    assert cjm.canary_problems(NEXT, pyproject=pyproject) == []
+    for target in cjm.PUBLISHED_315:
+        assert not cjm.selects(target, NEXT, pyproject=pyproject)
+        assert cjm.selects(target, "3.14", pyproject=pyproject)
+
+
+def test_a_marker_that_selects_the_binding_on_the_canary_is_named(tmp_path: Path) -> None:
+    pyproject = _pyproject_with(
+        tmp_path,
+        "gojsonnet>=0.22.0,<0.23; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    )
+    problems = cjm.canary_problems(NEXT, pyproject=pyproject)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"x86_64-manylinux_2_28 on Python {NEXT}: expected no binding")
+
+
+def test_a_marker_that_serves_no_target_selects_nothing(tmp_path: Path) -> None:
+    pyproject = _pyproject_with(tmp_path, "gojsonnet>=0.22.0,<0.23; sys_platform == 'win32'")
+    assert not any(cjm.selects(t, "3.14", pyproject=pyproject) for t in cjm.EXPECTED)
+
+
+class _OnePlatformPublishes(_Index):
+    """A fake index where only the one *target* has a wheel."""
+
+    def __init__(self, target: str) -> None:
+        super().__init__(set())
+        self.target = target
+
+    def __call__(self, argv: list[str]) -> Compiled:
+        target = argv[argv.index("--python-platform") + 1]
+        self.wheels = {"gojsonnet"} if target == self.target else set()
+        return super().__call__(argv)
+
+
+def test_main_published_exits_0_while_pypi_matches_the_pin(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert cjm.main(["--published"], run=_Index(set())) == 0
+    assert "as pinned" in capsys.readouterr().out
+
+
+def test_main_published_exits_1_naming_the_drift(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cjm.main(["--published"], run=_Index({"gojsonnet"})) == 1
+    out = capsys.readouterr().out
+    assert out.count("PyPI now publishes") == len(cjm.PUBLISHED_315)
+
+
+def test_main_published_exits_1_when_only_one_platform_has_published(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run = _OnePlatformPublishes("aarch64-apple-darwin")
+    assert cjm.main(["--published"], run=run) == 1
+    out = capsys.readouterr().out
+    assert out.count("PyPI now publishes") == 1
+    assert f"aarch64-apple-darwin on Python {NEXT}: PyPI now publishes" in out
+    assert "as pinned" not in out
+
+
+def test_main_published_exits_2_when_the_index_cannot_be_asked(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    unreachable = Compiled(
+        returncode=1,
+        stdout="",
+        stderr="error: Failed to fetch: `https://pypi.org/simple/gojsonnet/`",
+    )
+    assert cjm.main(["--published"], run=lambda _argv: unreachable) == 2
+    out = capsys.readouterr().out
+    assert "could not ask PyPI" in out
+    assert "as pinned" not in out
+
+
+def test_the_target_decides_every_marker_variable_not_the_machine_running_the_check(
+    tmp_path: Path,
+) -> None:
+    """A clause on ``platform_system`` is seen as the target's own, whatever hosts the check."""
+    pyproject = _pyproject_with(tmp_path, "gojsonnet>=0.22.0,<0.23; platform_system == 'Darwin'")
+    assert cjm.selects("aarch64-apple-darwin", "3.14", pyproject=pyproject)
+    assert not cjm.selects("x86_64-manylinux_2_28", "3.14", pyproject=pyproject)
+    (tmp_path / "b").mkdir()
+    pyproject = _pyproject_with(tmp_path / "b", "gojsonnet>=0.22.0,<0.23; os_name == 'nt'")
+    assert not any(cjm.selects(t, "3.14", pyproject=pyproject) for t in cjm.EXPECTED)

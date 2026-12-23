@@ -57,11 +57,6 @@ from tests._fixtures._host_pool import lease_unix_host
 from tests._fixtures.project_scaffold import copy_sample_project
 from tests.e2e._otto_subprocess import run_otto
 from tests.unit.inventory.netbox_stub import TOKEN, NetBoxStub, device
-from tests.unit.templating import conftest as _templating
-
-# The binding proof every templated test file carries: the child ``otto`` loads
-# the binding this process's venv loads.
-jsonnet_binding_under_test = _templating.jsonnet_binding_under_test
 
 _PROJECT = Path(__file__).parent / "_templating_project"
 _ENTRY = "lab_data/layouts/router-lab.jsonnet"

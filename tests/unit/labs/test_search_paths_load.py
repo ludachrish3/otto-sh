@@ -16,7 +16,7 @@ from otto.config.project import Project
 from otto.config.user_settings import clear_user_settings_memo
 from otto.labs.errors import LabRepositoryError
 from otto.labs.loader import load_lab, paths_backend
-from tests.unit.templating.conftest import jsonnet_binding_under_test, otto_home  # noqa: F401
+from tests.unit.templating.conftest import otto_home  # noqa: F401
 
 _ENTRY = """\
 function(otto) {

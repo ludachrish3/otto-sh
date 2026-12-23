@@ -26,7 +26,7 @@ import nox_uv
 from packaging.tags import sys_tags
 from packaging.utils import canonicalize_name
 
-PYTHON_VERSIONS = ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+PYTHON_VERSIONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
 # The single-interpreter ("pinned") Python for sessions that don't span the
 # matrix. 3.10 — the oldest supported interpreter — deliberately: it is what
@@ -40,7 +40,7 @@ PRIMARY_PYTHON = "3.10"
 # filterwarnings=error a warning only fails on versions that actually run the
 # affected code, and the newest emits them first. The Makefile's NOX_CANARY
 # mirrors this value (hand-kept, like PRIMARY_PYTHON).
-CANARY_PYTHON = "3.15"
+CANARY_PYTHON = "3.14"
 
 # The floor and the ceiling. The floor runs everything, instrumented (the
 # HOSTLESS_UNIT, HOSTLESS_E2E and HOSTLESS_GUARDS bundles below); the ceiling
@@ -1246,8 +1246,7 @@ class OfflineCell:
     A host is the cell whose *sys_platform*, *machine* (``platform.machine()``,
     as the dependency markers spell it) and C library match its own.
     *target* is the uv ``--python-platform`` target
-    ``scripts/check_jsonnet_markers.py`` pins the binding of (``EXPECTED``),
-    so the binding a cell asserts is read there, never restated here.
+    ``scripts/check_jsonnet_markers.py`` pins the binding of (``EXPECTED``).
     *platforms* are the ``pip download --platform`` tags docs/installation.md's
     Step 1 names for the platform, in order; pip takes any of them.
     """
@@ -1322,35 +1321,17 @@ def _host_cell(session: nox.Session) -> OfflineCell:
     return found[0]
 
 
-# `python -c` puts the checkout on sys.path, as for LOCKED_VERSION below, so
-# scripts/check_jsonnet_markers.py, the one table of which binding each target
-# installs under each Python, imports. EXPECTED_BINDING prints the binding a
-# target's marker installs under one Python (`expected_for`), or nothing where
-# it installs none (Linux aarch64 on 3.15, the documented gap).
-EXPECTED_BINDING = (
-    "import sys; from scripts.check_jsonnet_markers import expected_for; "
-    "print(expected_for(sys.argv[2]).get(sys.argv[1]) or '')"
+# `python -c` puts the checkout on sys.path, so scripts/check_jsonnet_markers.py
+# imports. CANARY_RESOLVE checks a target's binary-only resolve on the next
+# Python (EXPECTED_315), which has no interpreter to install on.
+CANARY_RESOLVE = (
+    "import sys; from scripts.check_jsonnet_markers import EXPECTED_315, NIGHTLY, Case, "
+    "canary_python, check; target = sys.argv[1]; minor = canary_python(NIGHTLY.read_text()); "
+    "problem = check(Case(target, minor, EXPECTED_315[target])) if target in EXPECTED_315 "
+    "else None; print(problem or f'{target} on Python {minor}: ' + "
+    "('resolves as EXPECTED_315 pins' if target in EXPECTED_315 else 'no EXPECTED_315 pin')); "
+    "sys.exit(problem is not None)"
 )
-
-
-def _expected_binding(session: nox.Session, cell: OfflineCell) -> str:
-    """Return the binding *cell*'s marker installs under this session's Python."""
-    said = session.run(
-        sys.executable,
-        "-c",
-        EXPECTED_BINDING,
-        cell.target,
-        str(session.python),
-        silent=True,
-        external=True,
-    )
-    if not isinstance(said, str) or not said.strip():
-        session.error(
-            f"scripts/check_jsonnet_markers.py pins no binding for {cell.target} on Python "
-            f"{session.python}: otto installs no Jsonnet binding there (docs/dependencies.md, "
-            "'Known gaps'), so this cell is not run on it"
-        )
-    return said.strip()
 
 
 WHEEL_SMOKE = Path(__file__).resolve().parent / "scripts" / "wheel_smoke.py"
@@ -1362,16 +1343,14 @@ def _smoke_wheel(session: nox.Session, runtime: Path) -> None:
 
     The one installed-otto smoke (scripts/wheel_smoke.py), for each runtime
     resolution a session hands it, including the identity check against the
-    wheel and the installed ``otto.libsonnet`` render under this host's
-    binding. It runs from a scratch directory, so neither ``src/`` nor the
-    checkout's tests are importable.
+    wheel and the installed ``otto.libsonnet`` render under ``gojsonnet``. It runs from a
+    scratch directory, so neither ``src/`` nor the checkout's tests are importable.
     """
     wheel = _built_wheel(session)
-    binding = _expected_binding(session, _host_cell(session))
     session.install("-r", str(runtime))
     session.install("--no-deps", str(wheel))
     session.chdir(_scratch(session, "smoke"))
-    session.run("python", str(WHEEL_SMOKE), str(wheel), f"--binding={binding}")
+    session.run("python", str(WHEEL_SMOKE), str(wheel))
 
 
 @nox.session(python=[PRIMARY_PYTHON])
@@ -1485,11 +1464,13 @@ def packaging_offline(session: nox.Session) -> None:
     and, from a scratch directory outside the checkout,
     ``scripts/wheel_smoke.py --installed-only`` checks that the installed
     otto is the wheel, file for file, and that the installed
-    ``otto.libsonnet`` renders under the binding the cell's marker installs.
+    ``otto.libsonnet`` renders under ``gojsonnet``.
     The fresh venv's ``site-packages`` size is printed. Then the page's
     project flow ("Creating the project inside the gap", :func:`_air_gap_project`)
     runs over the same directory, with no index and no network, and the
-    project's ``.venv`` gets the same check.
+    project's ``.venv`` gets the same check. On the primary Python the
+    cell's target is also resolved, binary-only, for the next Python
+    (``EXPECTED_315``), which no interpreter here can install on.
 
     Nightly's `packaging-offline` jobs run it on every cell and Python. Like
     :func:`wheel_smoke`, it needs a built wheel (``make wheel-check``).
@@ -1497,8 +1478,9 @@ def packaging_offline(session: nox.Session) -> None:
     wheel = _built_wheel(session)
     digest = _sha256(wheel)
     cell = _host_cell(session)
-    binding = _expected_binding(session, cell)
-    session.log(f"cell {cell.target}: {wheel.name} sha256 {digest}, binding {binding}")
+    session.log(f"cell {cell.target}: {wheel.name} sha256 {digest}")
+    if session.python == PRIMARY_PYTHON:
+        session.run(sys.executable, "-c", CANARY_RESOLVE, cell.target, external=True)
     root = _scratch(session, "offline")
     wheels = root / "wheels"
     session.install("pip")
@@ -1551,26 +1533,23 @@ def packaging_offline(session: nox.Session) -> None:
         site = Path(purelib.strip())
         size = sum(f.stat().st_size for f in site.rglob("*") if f.is_file())
         session.log(f"fresh venv site-packages: {size} bytes ({size / 2**20:.1f} MiB) in {site}")
-    _smoke_installed(session, python, wheel, binding, "installed")
+    _smoke_installed(session, python, wheel, "installed")
     project = _air_gap_project(session, cell, wheels, python, root / "project")
-    _smoke_installed(session, venv_python(project / ".venv"), wheel, binding, "project")
+    _smoke_installed(session, venv_python(project / ".venv"), wheel, "project")
 
 
-def _smoke_installed(
-    session: nox.Session, python: Path, wheel: Path, binding: str, scratch: str
-) -> None:
+def _smoke_installed(session: nox.Session, python: Path, wheel: Path, scratch: str) -> None:
     """Run ``scripts/wheel_smoke.py --installed-only`` under *python*, from a scratch directory.
 
     The installed-otto check for every venv :func:`packaging_offline` builds:
     otto is the wheel, file for file, and ``otto.libsonnet`` renders under
-    *binding*. The scratch directory keeps the checkout off ``sys.path``.
+    ``gojsonnet``. The scratch directory keeps the checkout off ``sys.path``.
     """
     session.chdir(_scratch(session, scratch))
     session.run(
         str(python),
         str(WHEEL_SMOKE),
         str(wheel),
-        f"--binding={binding}",
         "--installed-only",
         external=True,
     )
@@ -1824,93 +1803,6 @@ def tests_uv_floor(session: nox.Session) -> None:
         "--no-cov",
         _junitxml(session, "nox-uv-floor"),
         *session.posargs,
-    )
-
-
-# The Jsonnet template tests under the C++ binding. Every path that renders a
-# real template is listed here, so both bindings run it.
-TEMPLATING_CPP_PATHS = (
-    "tests/unit/templating",
-    "tests/unit/init/test_init_doctor.py",
-    "tests/unit/init/test_next_steps.py",
-    "tests/unit/cli/test_lab_cli.py",
-    "tests/unit/config/test_completion_templated.py",
-    "tests/unit/docs/test_templating_example.py",
-    "tests/unit/labs/test_search_paths_load.py",
-    "tests/unit/labs/test_testbed_templates.py",
-    "tests/unit/docs/test_getting_started_templates.py",
-    "tests/unit/docs/test_getting_started_example.py",
-    "tests/unit/docs/test_gs_example_session_setup.py",
-    "tests/unit/host/test_host_id_invariant.py",
-    # The acceptance test's hostless half; HOSTLESS_CLAUSES deselects its
-    # integration (dispatch) half.
-    "tests/e2e/labs",
-)
-# `python -c` puts the checkout on sys.path, so the lock's one version reader
-# imports; the `nox` entry point itself never has it there.
-LOCKED_VERSION = (
-    "import sys; from pathlib import Path; "
-    "from scripts.playwright_version import locked_version; "
-    "print(locked_version(Path('uv.lock'), sys.argv[1]))"
-)
-
-
-def _locked_version(session: nox.Session, package: str) -> str:
-    """Return *package*'s version in uv.lock, read by ``scripts/playwright_version.py``."""
-    argv = (sys.executable, "-c", LOCKED_VERSION, package)
-    # run_install, so it is also read under `--install-only`; it returns None
-    # under `--no-install`/`-R`, where `run` reads it instead.
-    said = session.run_install(*argv, silent=True, external=True) or session.run(
-        *argv, silent=True, external=True
-    )
-    if not isinstance(said, str) or not said.strip():
-        session.error(f"uv.lock names no {package} version")
-    return said.strip()
-
-
-@nox_uv.session(python=[PRIMARY_PYTHON], uv_groups=["dev"])
-def templating_cpp(session: nox.Session) -> None:
-    """Run the Jsonnet template tests under the C++ binding, ``jsonnet``.
-
-    The markers in pyproject.toml install one binding per platform: the Go
-    ``gojsonnet`` wherever it ships a wheel (an x86_64 CI runner, Linux
-    aarch64, macOS), the C++ ``jsonnet`` on Windows and on Python 3.15. This
-    session swaps the Go binding out for the ``jsonnet`` uv.lock pins (it ships
-    abi3 manylinux x86_64 wheels; on Linux aarch64, where it ships none, pip
-    builds it from source), so every pull request exercises both.
-    ``OTTO_TEST_JSONNET_BINDING`` makes the templating conftest assert the swap
-    took.
-
-    ``pytest`` runs directly, never ``uv run pytest``, which would re-sync the
-    project and undo the swap. The selection is ``HOSTLESS_CLAUSES``, run
-    single-process (``-n0``) in one leg, so ``serial_timing`` is NOT excluded:
-    the paths hold no such test today, and the lane-leg membership pin forbids
-    a serial leg that selects nothing. One ``-n0`` leg keeps a templating test
-    marked ``serial_timing`` running, alone, the day one lands, for ~10 s more
-    than ``-n auto`` over these ~540 tests.
-    """
-    session.run_install(
-        "uv",
-        "pip",
-        "uninstall",
-        "--python",
-        session.virtualenv.location,
-        "gojsonnet",
-        external=True,
-    )
-    # The locked jsonnet, so a bump of the lock moves the swap with it.
-    session.install(f"jsonnet=={_locked_version(session, 'jsonnet')}")
-    env = {"OTTO_TEST_JSONNET_BINDING": "jsonnet"}
-    session.run(
-        "pytest",
-        *TEMPLATING_CPP_PATHS,
-        "-m",
-        HOSTLESS_CLAUSES,
-        "-n0",
-        "--no-cov",
-        _junitxml(session, "nox-templating-cpp"),
-        *session.posargs,
-        env=env,
     )
 
 

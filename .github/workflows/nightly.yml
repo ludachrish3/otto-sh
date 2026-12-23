@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     # `make stability-unit` is a plain `uv run pytest`, and uv picks the
     # project interpreter from `.python-versions` -- whose FIRST line is 3.10
     # -- unless told otherwise. Without this every cell soaked 3.10 under its
@@ -122,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         include:
           - python-version: "3.10"
             sessions: tests_hostless_unit-3.10 tests_hostless_e2e-3.10 tests_hostless_guards-3.10
@@ -133,9 +133,7 @@ jobs:
           - python-version: "3.13"
             sessions: tests_hostless_unit-3.13
           - python-version: "3.14"
-            sessions: tests_hostless_unit-3.14
-          - python-version: "3.15"
-            sessions: tests_hostless_unit-3.15 tests_hostless_e2e-3.15
+            sessions: tests_hostless_unit-3.14 tests_hostless_e2e-3.14
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -201,7 +199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -721,12 +719,10 @@ jobs:
   # The verdict is a RATCHET against CANARY_EXPECTED_RUNG, the rung this repo
   # currently expects the canary to reach. Reaching exactly that rung is green.
   # Reaching a HIGHER one is red: the ecosystem moved, bump the constant. Rung
-  # 11 is the top, and reaching it ON THE x86_64 LEG (below) is the PROMOTION
+  # 11 is the top, and reaching it ON BOTH LEGS (below) is the PROMOTION
   # signal: the interpreter passes every lane AND an air-gapped lab could
-  # install otto on it from wheels alone, so it can join PYTHON_VERSIONS. The
-  # aarch64 leg keeps its own expected rung and does not hold promotion back:
-  # a platform it cannot reach is a documented known gap instead (the 3.15
-  # ruling on #333).
+  # install otto on it from wheels alone, on x86_64 and on aarch64, so it can
+  # join PYTHON_VERSIONS (the checklist on #1210).
   # Rung 11 reads the LOCK, so a wheel that lands upstream climbs it only once
   # a lock bump picks the release up. Reaching a LOWER one is red too: something regressed — a
   # wheel pulled, a dependency raising its floor, a commit here that broke the
@@ -749,22 +745,14 @@ jobs:
   #
   # The climb runs once per architecture (#2068): Linux x86_64 and Linux
   # aarch64, each leg with its own expected rung, and rung 11 checks the
-  # wheels of the leg's own architecture. One leg's green says nothing about
-  # the other: on 3.15, x86_64 reached rung 11 while aarch64 had no Jsonnet
-  # binding at all (the suite cannot even collect there: tests/conftest.py
-  # renders a Jsonnet lab, and nothing skips for a missing binding).
-  # The aarch64 leg measures otto's DEV environment, not a user's: from 3.15
-  # on, the dev dependency group builds the C++ jsonnet from source there
-  # (pyproject.toml), so its rungs 4-11 passing says nothing about a user on
-  # Linux aarch64 having a binding. That gap is the watcher step's to report.
-  #
-  # The canary tracks the next Python from its FIRST RELEASE CANDIDATE, never
-  # its alphas or betas: their breakage is upstream's to settle, and the
-  # ecosystem's wheels do not follow them. Until uv lists a release candidate
-  # or a final to download (scripts/canary_interpreter.py decides, and is the
-  # only place that does), the job is DORMANT: its summary says so, the climb
-  # is skipped, and it stays green. Once one is listed, failing to install it
-  # is red like any other rung.
+  # wheels of the leg's own architecture. 3.15 is only a canary, not a
+  # supported Python: gojsonnet, the one Jsonnet binding, publishes no cp315
+  # wheel, so on 3.15 neither leg has a binding and neither suite can collect
+  # (tests/conftest.py renders a Jsonnet lab, and nothing skips for a missing
+  # binding). Both legs therefore expect rung 3. When the watcher below reds,
+  # gojsonnet has a cp315 wheel usable on otto's baseline targets: drop the
+  # `python_version < '3.15'` clause from its line in pyproject.toml, raise
+  # both expected rungs, and promote 3.15 (#1210).
   python-canary:
     name: Next-Python canary (expected-rung ratchet, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -772,20 +760,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 3.16 on both legs: "0", unmeasured, because both legs are
-          # dormant until a 3.16 release candidate is listed (see the job
-          # comment). The first night with one climbs, reds with the rung
-          # each leg reached, and that rung goes here. Rung 10 needs a 3.16 ceilings
-          # file (docs/contributing.md, "Regenerate every interpreter at
-          # once"), so no leg climbs past 9 before one exists. On aarch64,
-          # rung 9 runs a smaller conformance space than x86_64's: the
-          # hermetic venue's BusyBox artifacts are x86 builds.
+          # Rung 3 (otto imports) is the last one reached on 3.15 until
+          # gojsonnet publishes a cp315 wheel (#1210); rung 4 stops because
+          # tests/conftest.py renders a Jsonnet lab at collection. Once it
+          # climbs, note that rung 9 on aarch64 runs a smaller conformance
+          # space than x86_64's: the hermetic venue's BusyBox artifacts are
+          # x86 builds.
           - arch: x86_64
             runner: ubuntu-latest
-            expected-rung: "0"
+            expected-rung: "3"
           - arch: aarch64
             runner: ubuntu-24.04-arm
-            expected-rung: "0"
+            expected-rung: "3"
     # The climb reaches `make conformance`, wrapped at the Makefile's
     # LANE_TIMEOUT, and runs every other nightly lane's tests besides — so
     # this bound is well above the sum, and above the wrap plus setup that
@@ -793,13 +779,13 @@ jobs:
     timeout-minutes: 60
     env:
       # The interpreter one past PYTHON_VERSIONS' ceiling in noxfile.py.
-      CANARY_PYTHON: "3.16"
+      CANARY_PYTHON: "3.15"
       # The rung this leg is EXPECTED to reach today: the matrix entry's
       # expected-rung, explained there. Until a leg climbs, this job guards its
       # climb: any rung that breaks reds it as "regressed".
       #
-      # That includes the import budget: rung 10 reads the canary's ceilings
-      # file, so a regeneration that skips the hand restore reds here.
+      # That includes the import budget: rung 10 reads the 3.15 ceilings, so
+      # a regeneration that skips the hand restore reds here.
       # docs/contributing.md ("Regenerate every interpreter at once", and "A
       # regeneration locks in declines; a raise needs a reason") has the
       # command and the restore.
@@ -819,63 +805,41 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: true
 
-      # Dormant until a release candidate or a final is listed (see the job
-      # comment). uv failing to list its downloads at all is red, never
-      # "dormant". Runs on the project's floor interpreter: the answer does
-      # not depend on it.
-      - name: Is a Python ${{ env.CANARY_PYTHON }} release candidate out?
-        id: interpreter
-        run: |
-          release=$(uv run --frozen python -m scripts.canary_interpreter "$CANARY_PYTHON")
-          if [ -n "$release" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-            echo "Python $release is listed for download; climbing."
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "## Next-Python canary: $CANARY_PYTHON on ${{ matrix.arch }}" >> "$GITHUB_STEP_SUMMARY"
-            echo "Dormant: no Python $CANARY_PYTHON release candidate or final is listed for download yet (alphas and betas are not tracked), so there is nothing to climb. The canary starts the night its first release candidate is." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Set up Python ${{ env.CANARY_PYTHON }}
-        if: ${{ steps.interpreter.outputs.available == 'true' }}
         run: uv python install "$CANARY_PYTHON"
 
       # Both chaos rungs drive a real loopback sshd, as their own nightly jobs
-      # do. Installed here rather than in a rung: it says nothing about the canary.
+      # do. Installed here rather than in a rung: it says nothing about 3.15.
       - name: Ensure sshd is available
-        if: ${{ steps.interpreter.outputs.available == 'true' }}
         run: command -v sshd || scripts/ci_apt_install.sh openssh-server
 
       - name: Install strace (the import budget counts stat syscalls through it)
-        if: ${{ steps.interpreter.outputs.available == 'true' }}
         run: command -v strace || scripts/ci_apt_install.sh strace
 
       # tests/unit/cov/test_kmodcov_reader.py builds otto_kmodcov's C with a gcc
       # before 12, the gcc and clang, and reads what each writes with its own
       # gcov; the runner image may lack gcc-11, clang or llvm-cov.
       - name: Install gcc-11, clang and llvm-cov (the kmodcov reader tests)
-        if: ${{ steps.interpreter.outputs.available == 'true' }}
         run: command -v gcc-11 && command -v clang && command -v llvm-cov || scripts/ci_apt_install.sh gcc-11 clang llvm
 
-      # Linux aarch64 on 3.15, a supported Python, has no Jsonnet binding (the
-      # documented gap; #1210), and nothing in uv.lock moves when one starts
-      # publishing: the markers select none there. This step asks PyPI
-      # directly, markers aside, and reds the night a binding publishes a wheel
-      # for it (google/jsonnet adding Linux aarch64 wheels, or gojsonnet a
-      # cp315 one); a probe that cannot ask PyPI reds too, never reads "none".
-      # It asks about 3.15 whatever the canary is, so it runs even while the
-      # canary is dormant, and before the climb, so a leg the job
-      # timeout cancels mid-climb has still asked. It runs on the project's
-      # floor interpreter: what it asks does not depend on the interpreter,
-      # and rung 1 then rebuilds `.venv` on the canary.
-      - name: Watch PyPI for a Jsonnet binding on aarch64 (markers aside)
-        if: ${{ matrix.arch == 'aarch64' }}
+      # Neither leg can climb past rung 3 until gojsonnet ships a cp315 wheel,
+      # and nothing in uv.lock moves when it does: the marker selects none
+      # under 3.15. This step asks PyPI directly, markers aside, whether
+      # gojsonnet has a wheel usable on otto's baseline targets (Linux x86_64
+      # and aarch64 with a current glibc, macOS arm64; not any cp315 wheel,
+      # a musl-only one would not show), and reds the night it does; a probe that cannot ask PyPI reds too,
+      # never reads "none". It runs before the climb, so a leg the job timeout
+      # cancels mid-climb has still asked, and the climb runs whatever it
+      # answered. It runs on the project's floor interpreter, deliberately not
+      # the canary: what it asks does not depend on the interpreter, and a
+      # canary install failure is rung 1's to report. Rung 1 then rebuilds
+      # `.venv` on the canary.
+      - name: Watch PyPI for a gojsonnet cp315 wheel (markers aside)
         id: published
         continue-on-error: true
         run: uv run --frozen python -m scripts.check_jsonnet_markers --published
 
       - name: Climb the rungs and compare with the expected one
-        if: ${{ steps.interpreter.outputs.available == 'true' }}
         run: |
           set -u
           # See the job comment: without this every plain `uv run` rebuilds
@@ -958,10 +922,10 @@ jobs:
              rung 3 "otto imports" uv run --frozen otto --version &&
              rung 4 "the hostless suite collects" uv run --frozen pytest --collect-only -q -n0 -p no:cacheprovider tests/unit tests/e2e -m "$hostless_marker"; then
             # THE TEST RUNGS, cheapest first, and every one runs even after a
-            # failure: one nightly then names every lane the canary breaks rather
+            # failure: one nightly then names every lane 3.15 breaks rather
             # than only the first. The budget is last by design -- its ceilings
             # are per-interpreter, so a next Python's ceilings file is written
-            # late, and its absence must not hide a product failure (#333).
+            # late, and its absence must not hide a product failure (#1210).
             rung 5 "the hostless session passes (budget aside)" uv run --frozen nox -s "tests_hostless_unit-$CANARY_PYTHON" "tests_hostless_e2e-$CANARY_PYTHON" --extra-python "$CANARY_PYTHON" -- --ignore=tests/unit/import_budget || true
             rung 6 "the concurrency soak passes" make stability-unit COUNT=10 || true
             rung 7 "the chaos suites pass" canary_chaos || true
@@ -971,10 +935,21 @@ jobs:
             rung 11 "every binary runtime dependency ships a wheel for it on ${{ matrix.arch }} (air-gap readiness)" uv run --frozen python scripts/check_docs_wheel_matrix.py --minor "$CANARY_PYTHON" --arch "${{ matrix.arch }}" || true
           fi
 
+          # A stop at rung 3 is expected only for the missing Jsonnet binding:
+          # rung 4's log must hold otto's own "no binding" error and no other
+          # collection failure, or the stop is a regression the ratchet hides.
+          if [ "$reached" -eq 3 ] && [ "$CANARY_EXPECTED_RUNG" -eq 3 ]; then
+            if ! why=$(uv run --frozen python -m scripts.canary_collection_failure rung4.log); then
+              echo "$why" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "::error::Python $CANARY_PYTHON on ${{ matrix.arch }} stopped at rung 3, but not for the missing Jsonnet binding: see rung 4 in the step summary"
+              exit 1
+            fi
+          fi
+
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "**Reached rung $reached; expected rung $CANARY_EXPECTED_RUNG.**" >> "$GITHUB_STEP_SUMMARY"
           if [ "$reached" -gt "$CANARY_EXPECTED_RUNG" ]; then
-            echo "::error::Python $CANARY_PYTHON on ${{ matrix.arch }} climbed to rung $reached (expected $CANARY_EXPECTED_RUNG): bump this leg's expected-rung in nightly.yml; at rung 11 on the x86_64 leg, promote it into PYTHON_VERSIONS"
+            echo "::error::Python $CANARY_PYTHON on ${{ matrix.arch }} climbed to rung $reached (expected $CANARY_EXPECTED_RUNG): bump this leg's expected-rung in nightly.yml (and tick the checklist on #1210); at rung 11 on both legs, promote it into PYTHON_VERSIONS"
             exit 1
           fi
           if [ "$reached" -lt "$CANARY_EXPECTED_RUNG" ]; then
@@ -988,7 +963,7 @@ jobs:
       - name: Fail if the PyPI watcher saw a change
         if: ${{ !cancelled() && steps.published.outcome == 'failure' }}
         run: |
-          echo "::error::the aarch64 Jsonnet-binding watcher failed: see its step above"
+          echo "::error::the gojsonnet cp315 watcher failed: see its step above"
           exit 1
 
   # The dashboard soak is a stability lane, so it is never a gate lane
@@ -1167,13 +1142,7 @@ jobs:
       matrix:
         # Linux x86_64 (glibc), Linux aarch64, macOS arm64, Windows AMD64.
         runner: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-        # Linux aarch64 on 3.15 installs no Jsonnet binding (the documented
-        # gap, docs/dependencies.md "Known gaps"; #1210), so the cell, which
-        # renders a template under the installed binding, does not run there.
-        exclude:
-          - runner: ubuntu-24.04-arm
-            python: "3.15"
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -1272,13 +1241,18 @@ jobs:
             echo "on a rung other than its expected-rung: higher means the ecosystem"
             echo "moved (bump that leg's expected-rung), lower means a wheel was"
             echo "pulled, a floor was raised, or a commit here broke that Python or"
-            echo "grew its import budget. The aarch64 leg is also red when PyPI"
-            echo "starts publishing a Jsonnet binding for Linux aarch64 (point the"
-            echo "marker at it, #1210) or its watcher cannot reach PyPI. On that"
-            echo "leg a \"Jsonnet templating is not available\" failure is expected"
-            echo "(rung 4 stops there until a binding installs); read the job's error"
-            echo "annotations and step summary for the rung reached, what stopped"
-            echo "it and what the watcher saw."
+            echo "grew its import budget. Until gojsonnet publishes a cp315 wheel both"
+            echo "legs are expected to stop at rung 3: rung 4 fails because the suite"
+            echo "renders a Jsonnet lab at collection and no binding installs on 3.15"
+            echo "(a \"Jsonnet templating is not available\" failure there is expected)."
+            echo "Both legs are also red when PyPI starts publishing a gojsonnet cp315"
+            echo "wheel usable on Linux x86_64, Linux aarch64 (a current glibc) or macOS"
+            echo "arm64, or when the"
+            echo "watcher cannot reach PyPI. The watcher's error annotation says what to"
+            echo "do: drop the python_version clause from gojsonnet's line in"
+            echo "pyproject.toml, raise both expected-rungs, and promote the Python"
+            echo "(#1210). Read the job's error annotations and step summary for the"
+            echo "rung reached, what stopped it and what the watcher saw."
           } > issue-notes.md
 
       # scripts/ci_failure_report.py names the jobs that did not pass, each with

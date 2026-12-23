@@ -23,7 +23,7 @@ It reads three committed sources of truth and cross-checks four claims:
 4. Each such package really has an installable wheel for every supported minor
    on the documented Linux target, wherever the dependency markers select it
    there. A package reached only behind a marker the target does not satisfy
-   (``jsonnet`` is Windows-only below 3.15) is not installed on it, so it owes the
+   (``gojsonnet`` is not installed on 3.15) is not installed on it, so it owes the
    target no wheel; the lock records no wheel for it there either.
 
 Claim 4 is the one that matters inside the gap: a missing wheel there does not
@@ -133,8 +133,10 @@ def classify(wheels: list[dict]) -> str:
     return PER_VERSION_PURE_FALLBACK if len(binary) != len(tags) else PER_VERSION
 
 
-def target_environment(minor: tuple[int, int], arch: str = TARGET_ARCH) -> dict[str, str]:
-    """Return the PEP 508 marker environment of CPython *minor* on Linux *arch*."""
+def target_environment(
+    minor: tuple[int, int], arch: str = TARGET_ARCH, system: str = "Linux"
+) -> dict[str, str]:
+    """Return the PEP 508 marker environment of CPython *minor* on *system*, *arch*."""
     major, minor_number = minor
     version = f"{major}.{minor_number}"
     return {
@@ -144,11 +146,11 @@ def target_environment(minor: tuple[int, int], arch: str = TARGET_ARCH) -> dict[
         "platform_machine": arch,
         "platform_python_implementation": "CPython",
         "platform_release": "",
-        "platform_system": "Linux",
+        "platform_system": system,
         "platform_version": "",
         "python_full_version": f"{version}.0",
         "python_version": version,
-        "sys_platform": "linux",
+        "sys_platform": system.lower(),
     }
 
 

@@ -232,7 +232,7 @@ _FRESH_PROCESS_RENDER = """
 import sys
 from pathlib import Path
 
-assert "_jsonnet" not in sys.modules and "_gojsonnet" not in sys.modules
+assert "_gojsonnet" not in sys.modules
 from otto.inventory.config import ProtectedPaths
 from otto.templating.errors import RenderError
 from otto.templating.imports import ImportPolicy

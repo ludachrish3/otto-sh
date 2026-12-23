@@ -1,8 +1,6 @@
 """The renderer slot: one evaluation per request, its limits, its errors, and its memo.
 
-Every render here runs through the binding this platform installed; CI runs
-the directory under both (``noxfile.py::templating_cpp``), so each assertion on
-an error's text holds for the C++ and the Go binding alike.
+Every render here runs through the binding this platform installed.
 """
 
 import contextvars

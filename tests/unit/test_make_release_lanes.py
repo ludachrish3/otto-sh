@@ -26,6 +26,7 @@ import scripts.local_gate_status as lgs
 import scripts.release_record as rr
 import scripts.release_tag
 from scripts import gate_tip as gt
+from scripts.check_docs_wheel_matrix import supported_minors
 from tests._fixtures.fake_gh import GhReply, gh_calls, install_fake_gh
 from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.lease_env import lease_free_environ
@@ -521,7 +522,14 @@ def test_budget_delta_measures_the_nox_interpreters_primary_first(tmp_path: Path
     assert completed.returncode == 0, completed.stderr
     line = _delta_line(completed.stdout)
     assert " measure " in line
-    assert "--minors 3.10 3.11 3.12 3.13 3.14 3.15" in line, line
+    # The whole list, in order: the supported minors the classifiers declare, nothing added.
+    minors = re.search(r"--minors((?: \d+\.\d+)+)(?: |$)", line)
+    assert minors is not None, line
+    declared = [
+        f"{major}.{minor}"
+        for major, minor in supported_minors((CHECKOUT_ROOT / "pyproject.toml").read_text())
+    ]
+    assert minors.group(1).split() == declared, line
     assert "--approve" not in line
 
 
