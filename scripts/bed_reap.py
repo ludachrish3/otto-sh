@@ -6,8 +6,15 @@ reap); ``make bed-reap`` runs everything (``--full``) and is what the docs name
 after a killed or interrupted run. The spec is
 docs/superpowers/specs/2026-11-01-bed-lease-design.md ("Decisions: the reap").
 
-``uv run python scripts/bed_reap.py --lab <lab file> --pid PID
+``uv run python scripts/bed_reap.py --lab <lab file> [--labs a,b] --pid PID
 [--unless-all-under DIR -- PATHS...] [--full] [--restart-qemu] [--guests-only]``
+
+``--labs`` names the labs the run's bed has (its view, the lease's: see
+:func:`scripts._lab_document.resolve_labs`). Every step below then reads only
+that view's hosts, and the embedded coverage product is rebuilt only for a view
+that holds ``embedded``. Without it the whole bed is reaped, as before.
+``--guests-only`` takes no ``--labs``: it reads the view from the lease record
+the run holds.
 
 In order, printing one line per thing removed and ``bed-reap: clean`` when
 there was nothing:
@@ -65,9 +72,11 @@ guest unit was restarted during the run.
 import argparse
 import asyncio
 import contextlib
+import fnmatch
+import os
 import shutil
 import sys
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -94,6 +103,7 @@ from scripts.lab_health import (  # noqa: E402
     console_recovery,
     direct_ssh_host_ids,
     guest_unit_restarts,
+    guest_unit_selection,
     hopped_ssh_host_ids,
     reset_logged_in_consoles,
     wait_for_hopped_ssh,
@@ -253,10 +263,25 @@ async def remove_staging(host: Any, entries: list[str]) -> None:
     await _checked(host, "rm -rf -- " + " ".join(entries))
 
 
-async def run_lab_health(*, restart_qemu: bool) -> int:
-    """Run the console step's ``make`` invocation; its exit status."""
+async def run_lab_health(
+    *, restart_qemu: bool, labs: "list[str] | None", lab_file: Path, root: Path
+) -> int:
+    """Run the console step's ``make`` invocation for this run's cell; its exit status.
+
+    Everything the step depends on is passed, never inherited: the view *labs*
+    (``BED_LABS=`` empty for the whole bed, so an exported value cannot narrow
+    it), the *lab_file* the reap was given and the lease *root* it holds the
+    lease in (the step re-enters that lease).
+    """
+    view = f"BED_LABS={','.join(labs) if labs else ''}"
     proc = await asyncio.create_subprocess_exec(
-        "make", "--no-print-directory", *CONSOLE_TARGETS[restart_qemu], cwd=REPO_ROOT
+        "make",
+        "--no-print-directory",
+        *CONSOLE_TARGETS[restart_qemu],
+        view,
+        f"LAB_FILE={lab_file.absolute()}",
+        cwd=REPO_ROOT,
+        env={**os.environ, bed_lease.ROOT_ENV: str(root.absolute())},
     )
     return await proc.wait()
 
@@ -269,7 +294,7 @@ async def _checked(host: Any, command: str) -> None:
     _hygiene().check_probe_result(host.id, result)
 
 
-def _reset_consoles(lab_file: Path, out: "Outcome") -> None:
+def _reset_consoles(lab_file: Path, out: "Outcome", labs: "list[str] | None" = None) -> None:
     """Bring every console that logs in back to its login prompt; what it could not, a failure.
 
     A console a killed lane left logged in fails the next lane's first console
@@ -278,7 +303,7 @@ def _reset_consoles(lab_file: Path, out: "Outcome") -> None:
     (:func:`~scripts.lab_health.console_recovery`).
     """
     try:
-        results = reset_logged_in_consoles(lab_file)
+        results = reset_logged_in_consoles(lab_file, labs=labs)
     except Exception as exc:  # noqa: BLE001 -- reported, never fatal to the other steps
         out.failures.append(f"consoles: {exc}")
         return
@@ -347,15 +372,37 @@ def _restart_lines(found: "list[tuple[dict, int, bool]]") -> list[str]:
     return lines
 
 
-def _note_guest_restarts(cell: Cell, notes: list[str]) -> bool:
+def _view_reads(cell: Cell, labs: "list[str] | None") -> Callable[[str], bool]:
+    """Return whether the view *labs* reads a unit key (``hop/unit``): every one, with no view.
+
+    A unit the view does not read keeps its count on the record: the run that
+    holds the wider view compares against it at its own next look.
+    """
+    if labs is None:
+        return lambda _key: True
+    hop_ids, globs = guest_unit_selection(cell.lab_file, labs)
+    hops = set(hop_ids)
+
+    def reads(key: str) -> bool:
+        hop, _, unit = key.partition("/")
+        return hop in hops and any(fnmatch.fnmatchcase(unit, glob) for glob in globs)
+
+    return reads
+
+
+def _note_guest_restarts(cell: Cell, notes: list[str], labs: "list[str] | None" = None) -> bool:
     """Add the guest-restart lines since this run's last look to *notes*; keep the new counts.
 
     Returns whether a guest unit was restarted during this run. The caller's
     run holds the lease. A hop that did not answer, or a read that raised, is
     a note and no restart: a count that could not be read fails no lane.
+    *labs* is the view looked at (``None``: the whole bed); the counts of a hop
+    outside it stay on the record for the run that holds the wider view.
     """
     try:
-        units, unread = guest_unit_restarts(cell.lab_file)
+        # First: a view that cannot be read must not come after a restart already found.
+        reads = _view_reads(cell, labs)
+        units, unread = guest_unit_restarts(cell.lab_file, labs=labs)
         record = bed_lease.read_record(cell)
         if record is None:
             return False
@@ -369,7 +416,7 @@ def _note_guest_restarts(cell: Cell, notes: list[str]) -> bool:
         kept = {
             key: count
             for key, count in (record.guest_restarts or {}).items()
-            if key.partition("/")[0] in silent
+            if key.partition("/")[0] in silent or not reads(key)
         }
         bed_lease.record_guest_restarts(cell, {**kept, **counts})
     except Exception as exc:  # noqa: BLE001 -- an unread count is a line, never a verdict
@@ -384,7 +431,7 @@ def report_guest_restarts(cell: Cell, pid: int) -> None:
     if record is None or not bed_lease.is_run_member(record, pid):
         return
     notes: list[str] = []
-    _note_guest_restarts(cell, notes)
+    _note_guest_restarts(cell, notes, record.labs)
     for line in notes:
         _say(line)
 
@@ -392,9 +439,9 @@ def report_guest_restarts(cell: Cell, pid: int) -> None:
 # --- the hosts --------------------------------------------------------------------
 
 
-def unix_bed_hosts(lab: Any, lab_file: Path) -> list[Any]:
-    """Return the cell's SSH hosts, direct then hopped, by ``lab_health.py``'s two rules."""
-    ids = [*direct_ssh_host_ids(lab_file), *hopped_ssh_host_ids(lab_file)]
+def unix_bed_hosts(lab: Any, lab_file: Path, labs: "list[str] | None" = None) -> list[Any]:
+    """Return the view's SSH hosts, direct then hopped, by ``lab_health.py``'s two rules."""
+    ids = [*direct_ssh_host_ids(lab_file, labs), *hopped_ssh_host_ids(lab_file, labs)]
     return [lab.hosts[host_id] for host_id in ids if host_id in lab.hosts]
 
 
@@ -421,10 +468,12 @@ class Outcome:
         return not (self.unreachable or self.failures or any(self.residual.values()))
 
 
-def _await_hopped_guests(lab_file: Path, hosts: list[Any], out: Outcome) -> list[Any]:
+def _await_hopped_guests(
+    lab_file: Path, hosts: list[Any], out: Outcome, labs: "list[str] | None" = None
+) -> list[Any]:
     """Wait for each hopped host's sshd; the hosts to reap (the rest go to ``out.unreachable``)."""
-    entries = _hop_index(_load_hosts(lab_file))
-    hopped = set(hopped_ssh_host_ids(lab_file))
+    entries = _hop_index(_load_hosts(lab_file, labs))
+    hopped = set(hopped_ssh_host_ids(lab_file, labs))
     reachable: list[Any] = []
     for host in hosts:
         if host.id in hopped:
@@ -629,17 +678,21 @@ def _reap_held(cell: Cell, *, full: bool, restart_qemu: bool) -> Outcome:
     """Reap *cell* under the lease the caller holds; print what was done; the outcome."""
     lab = bed_lease.load_labs(cell.lab_file, cell.labs)
     out = Outcome()
-    hosts = _await_hopped_guests(cell.lab_file, unix_bed_hosts(lab, cell.lab_file), out)
+    view = cell.view
+    hosts = _await_hopped_guests(cell.lab_file, unix_bed_hosts(lab, cell.lab_file, view), out, view)
 
     async def _run() -> None:
         snapshots = await _reap_unix(lab, hosts, out)
         await _reap_docker(lab, hosts, out)
-        await _rebuild_products(out)
+        if view is None or "embedded" in view:  # the product is the embedded lab's
+            await _rebuild_products(out)
         if not full:  # --full's console-logout is this same reset, after any qemu-restart
-            _reset_consoles(cell.lab_file, out)
-        if full and await run_lab_health(restart_qemu=restart_qemu) != 0:
+            _reset_consoles(cell.lab_file, out, view)
+        if full and await run_lab_health(
+            restart_qemu=restart_qemu, labs=view, lab_file=cell.lab_file, root=cell.root
+        ):
             out.failures.append("the console step reported an unhealthy bed")
-        out.guest_restarted = _note_guest_restarts(cell, out.notes)
+        out.guest_restarted = _note_guest_restarts(cell, out.notes, view)
         await _judge_unix(lab, hosts, snapshots, out)
 
     asyncio.run(_run())
@@ -682,6 +735,8 @@ def _check_flags(args: argparse.Namespace) -> None:
         raise UsageError("--restart-qemu needs --full")
     if args.guests_only and args.full:
         raise UsageError("--guests-only reports and reaps nothing: it takes no --full")
+    if args.guests_only and args.labs is not None:
+        raise UsageError("--guests-only reads the view from the lease record: it takes no --labs")
 
 
 def _reap_for_a_lane(cell: Cell, args: argparse.Namespace) -> int:
@@ -712,7 +767,8 @@ def main(argv: "list[str] | None" = None) -> int:
                 bed_lease.load_cell(args.lab, root_from(args.root), resources=False), args.pid
             )
             return 0
-        return _reap_for_a_lane(bed_lease.load_cell(args.lab, root_from(args.root)), args)
+        cell = bed_lease.load_cell(args.lab, root_from(args.root), labs=args.labs)
+        return _reap_for_a_lane(cell, args)
     except UsageError as exc:
         print(f"bed-reap: {exc}", file=sys.stderr)
         return EXIT_USAGE

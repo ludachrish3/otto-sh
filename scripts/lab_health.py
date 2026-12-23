@@ -51,6 +51,7 @@ Usage::
 
     uv run python scripts/lab_health.py
     uv run python scripts/lab_health.py --hosts tests/_fixtures/lab_data/tech1/lab.jsonnet
+    uv run python scripts/lab_health.py --labs unix
     uv run python scripts/lab_health.py --restart-qemu
     uv run python scripts/lab_health.py --logout-consoles
 """
@@ -69,9 +70,13 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-from otto.host.remote_host import make_host_id  # noqa: E402
 from otto.host.secret_wire import reveal  # noqa: E402
+from otto.labs.errors import LabRepositoryError  # noqa: E402
 from otto.utils import WaitTimeoutError, wait_for  # noqa: E402
+from scripts._lab_document import (  # noqa: E402
+    add_labs_argument,
+    entry_host_id,
+)
 from scripts._lab_document import cell_hosts as _load_hosts  # noqa: E402 — the one host walk
 from tests._fixtures.kmodcov_guests import GUESTS as _ON_DEMAND_GUESTS  # noqa: E402
 
@@ -495,7 +500,7 @@ def _host_id(host: dict) -> str:
     guest since the board was dropped from the lab data — has the bare element
     as its id; the element's ``id`` is data and never part of it.
     """
-    return make_host_id(host["element"], host.get("board"), host.get("slot"))
+    return entry_host_id(host)
 
 
 def _hop_index(hosts: list[dict]) -> dict[str, dict]:
@@ -503,21 +508,22 @@ def _hop_index(hosts: list[dict]) -> dict[str, dict]:
     return {_host_id(h): h for h in hosts}
 
 
-def direct_ssh_host_ids(path: Path) -> list[str]:
+def direct_ssh_host_ids(path: Path, labs: list[str] | None = None) -> list[str]:
     """Return the ids of the lab file's hosts this script reaches directly over SSH.
 
     The bed reap's host set (``scripts/bed_reap.py``): the one rule
-    :func:`_is_ssh_host` spells, over the same flattened entries.
+    :func:`_is_ssh_host` spells, over the same flattened entries. *labs* is
+    the run's view (``None``: the whole file).
     """
-    return [_host_id(h) for h in _load_hosts(path) if _is_ssh_host(h)]
+    return [_host_id(h) for h in _load_hosts(path, labs) if _is_ssh_host(h)]
 
 
-def hopped_ssh_host_ids(path: Path) -> list[str]:
+def hopped_ssh_host_ids(path: Path, labs: list[str] | None = None) -> list[str]:
     """Return the ids of the lab file's hosts :func:`_is_hopped_unix` selects.
 
     Beside :func:`direct_ssh_host_ids`: the bed reap composes the two.
     """
-    return [_host_id(h) for h in _load_hosts(path) if _is_hopped_unix(h)]
+    return [_host_id(h) for h in _load_hosts(path, labs) if _is_hopped_unix(h)]
 
 
 def _has_creds(host: dict) -> bool:
@@ -866,7 +872,9 @@ def _check_console(host: dict, hops: dict[str, dict], *, logout: bool) -> dict:
     return {"ok": state == "AT-LOGIN", "status": state, "info": _CONSOLE_STATE_INFO[state]}
 
 
-def reset_logged_in_consoles(lab_file: Path) -> list[tuple[str, dict]]:
+def reset_logged_in_consoles(
+    lab_file: Path, labs: list[str] | None = None
+) -> list[tuple[str, dict]]:
     """Reset every console that logs in to its login prompt; ``(element, result)`` per console.
 
     The consoles are the ones :func:`_print_report` gives a ``console`` row
@@ -875,9 +883,9 @@ def reset_logged_in_consoles(lab_file: Path) -> list[tuple[str, dict]]:
     ``login:`` costs two nudges (the probe's and the reset's confirm). The bed
     reap runs this on every reap but ``--full``'s, where ``make
     console-logout`` (the same reset plus the whole-bed health report) runs
-    instead.
+    instead. *labs* is the run's view (``None``: the whole file).
     """
-    hosts = _load_hosts(lab_file)
+    hosts = _load_hosts(lab_file, labs)
     hops = _hop_index(hosts)
     return [
         (host["element"], _check_console(host, hops, logout=True))
@@ -886,15 +894,35 @@ def reset_logged_in_consoles(lab_file: Path) -> list[tuple[str, dict]]:
     ]
 
 
-GUEST_UNIT_GLOBS = (
-    "zephyr-qemu-*.service",
-    "zephyr-snmp-relay-*.service",
-    "busybox-qemu-*.service",
-    "chaos-qemu-*.service",
-)
-"""The systemd units behind the bed's guests, as globs a hop expands against its loaded
-units. Every hop gets every glob: one that matches nothing there is a no-op. The restart
-(:func:`_restart_qemu`) and the restart report (:func:`guest_unit_restarts`) both read it."""
+GUEST_UNIT_GLOBS_BY_LAB: dict[str, tuple[str, ...]] = {
+    "embedded": ("zephyr-qemu-*.service", "zephyr-snmp-relay-*.service"),
+    "busybox": ("busybox-qemu-*.service",),
+    "chaos": ("chaos-qemu-*.service",),
+}
+"""The systemd units behind each lab's guests, as globs a hop expands against its loaded units.
+A lab not named here (``unix``, ``kmodcov``) has no guest unit."""
+
+GUEST_UNIT_GLOBS = tuple(glob for globs in GUEST_UNIT_GLOBS_BY_LAB.values() for glob in globs)
+"""Every guest unit glob. With no view every hop gets every glob: one that matches nothing
+there is a no-op. The restart (:func:`_restart_qemu`) and the restart report
+(:func:`guest_unit_restarts`) both read it, through :func:`guest_unit_globs`."""
+
+
+def guest_unit_globs(labs: list[str] | None = None) -> tuple[str, ...]:
+    """Return the unit globs of the view *labs* (``None``: every glob), each once.
+
+    A unit of a lab outside the view belongs to guests this run's bed does not
+    have: restarting it would reset another run's guest, and its restart count
+    would fail a lane that never used it.
+    """
+    if labs is None:
+        return GUEST_UNIT_GLOBS
+    return tuple(
+        dict.fromkeys(
+            glob for lab, globs in GUEST_UNIT_GLOBS_BY_LAB.items() if lab in labs for glob in globs
+        )
+    )
+
 
 # What a guest's last crash looks like in its unit's journal, as a journalctl
 # ``--grep`` pattern: Zephyr's fatal-error banner and the thread it names (a
@@ -953,12 +981,39 @@ def _guest_hop_ids(hosts: list[dict]) -> list[str]:
     return sorted({h["hop"] for h in hosts if not _is_ssh_host(h) and h.get("hop")})
 
 
-def guest_unit_restarts(lab_file: Path) -> tuple[list[dict], list[tuple[str, str]]]:
+def _hops_with_units(hosts: list[dict], globs: tuple[str, ...]) -> list[str]:
+    """Return the guest hops to ask about *globs*: none when the view has no guest unit."""
+    return _guest_hop_ids(hosts) if globs else []
+
+
+GuestUnitSelection = tuple[list[str], tuple[str, ...]]
+"""``(hops, globs)``: the guest hops to ask and the unit globs to ask them about."""
+
+
+def _guest_unit_selection(hosts: list[dict], labs: list[str] | None) -> GuestUnitSelection:
+    """Return ``(hops, globs)``: the guest hops to ask and the unit globs to ask them about.
+
+    THE one decision of which guest units a view reads. The probe, the restart
+    and the bed reap's choice of which recorded counts a narrower look may keep
+    all take it from here (the reap through :func:`guest_unit_selection`).
+    """
+    globs = guest_unit_globs(labs)
+    return _hops_with_units(hosts, globs), globs
+
+
+def guest_unit_selection(lab_file: Path, labs: list[str] | None = None) -> GuestUnitSelection:
+    """:func:`_guest_unit_selection` over the hosts of the view *labs* (``None``: the file)."""
+    return _guest_unit_selection(_load_hosts(lab_file, labs), labs)
+
+
+def guest_unit_restarts(
+    lab_file: Path, labs: list[str] | None = None
+) -> tuple[list[dict], list[tuple[str, str]]]:
     """Read how often systemd restarted each guest unit; ``(units, hops that did not answer)``.
 
     Over the lab file's hosts (:func:`_read_guest_units`): one SSH per hop
     that fronts a guest (:func:`_guest_hop_ids`), running
-    :data:`_GUEST_UNITS_PROBE` over :data:`GUEST_UNIT_GLOBS`. Each unit is
+    :data:`_GUEST_UNITS_PROBE` over the view's :func:`guest_unit_globs`. Each unit is
     ``{"hop", "unit", "restarts", "since", "log"}``: ``restarts`` is the
     unit's ``NRestarts`` (systemd's own restarts since the unit was last
     started by hand), ``since`` when it last came up, and ``log`` the last
@@ -966,23 +1021,29 @@ def guest_unit_restarts(lab_file: Path) -> tuple[list[dict], list[tuple[str, str
     restarted by its unit (``Restart=``) and answers the next probe as
     healthy, so this count is the only thing that shows the crash. A hop that
     is not in the lab or did not answer is in the second list, as ``(hop, why)``.
+    *labs* is the run's view (``None``: the whole file): a view with no guest
+    asks no hop.
     """
-    hosts = _load_hosts(lab_file)
-    return _read_guest_units(hosts, _hop_index(hosts))
+    hosts = _load_hosts(lab_file, labs)
+    return _read_guest_units(hosts, _hop_index(hosts), _guest_unit_selection(hosts, labs))
 
 
 def _read_guest_units(
-    hosts: list[dict], hops: dict[str, dict]
+    hosts: list[dict], hops: dict[str, dict], selection: GuestUnitSelection | None = None
 ) -> tuple[list[dict], list[tuple[str, str]]]:
-    """Ask each guest hop of *hosts* for its units; :func:`guest_unit_restarts`'s answer."""
+    """Ask each hop of *selection* (default: the whole file's) for its units.
+
+    The answer of :func:`guest_unit_restarts`.
+    """
+    hop_ids, globs = selection if selection is not None else _guest_unit_selection(hosts, None)
     units: list[dict] = []
     unread: list[tuple[str, str]] = []
-    for hop_id in _guest_hop_ids(hosts):
+    for hop_id in hop_ids:
         hop = hops.get(hop_id)
         if hop is None:
             unread.append((hop_id, "not in lab"))
             continue
-        rc, out, err = _run_probe_on_hop(hop, _GUEST_UNITS_PROBE, _CRASH_LINES, *GUEST_UNIT_GLOBS)
+        rc, out, err = _run_probe_on_hop(hop, _GUEST_UNITS_PROBE, _CRASH_LINES, *globs)
         if rc != 0:
             unread.append((hop_id, err or f"rc={rc}"))
             continue
@@ -1007,13 +1068,15 @@ def _read_guest_units(
     return units, unread
 
 
-def _print_guest_units(hosts: list[dict], hops: dict[str, dict]) -> None:
+def _print_guest_units(
+    hosts: list[dict], hops: dict[str, dict], selection: GuestUnitSelection | None = None
+) -> None:
     """Print the guest units systemd has restarted, each with its last crash lines.
 
     A report, never a verdict: the exit status of the health check is the
     table's. A restarted guest answers its row as ``up``.
     """
-    units, unread = _read_guest_units(hosts, hops)
+    units, unread = _read_guest_units(hosts, hops, selection)
     restarted = [u for u in units if u["restarts"]]
     print()
     if not restarted:
@@ -1029,9 +1092,11 @@ def _print_guest_units(hosts: list[dict], hops: dict[str, dict]) -> None:
         print(f"Guest units not read on {hop_id}: {why}")
 
 
-def _restart_qemu(hosts: list[dict], hops: dict[str, dict]) -> int:
-    """Restart the QEMU + SNMP-relay units on every hop that fronts a guest."""
-    hop_ids = _guest_hop_ids(hosts)
+def _restart_qemu(
+    hosts: list[dict], hops: dict[str, dict], selection: GuestUnitSelection | None = None
+) -> int:
+    """Restart the units of *selection* (default: the whole file's) on every hop that fronts one."""
+    hop_ids, globs = selection if selection is not None else _guest_unit_selection(hosts, None)
     if not hop_ids:
         print("No console guests with a hop in the lab; nothing to restart.")
         return 0
@@ -1045,10 +1110,10 @@ def _restart_qemu(hosts: list[dict], hops: dict[str, dict]) -> int:
         user, password = _ssh_user_pass(hop["creds"])
         # `systemctl restart` accepts a unit glob, expanded against loaded
         # units. sudo -S reads the password from the piped echo. Every hop gets
-        # every glob: on a hop with no busybox units the pattern matches
-        # nothing and is a no-op, the same reason the zephyr globs are safe on
-        # test1.
-        units = " ".join(shlex.quote(glob) for glob in GUEST_UNIT_GLOBS)
+        # every glob of the view (all of them with no view): on a hop with no
+        # busybox units the pattern matches nothing and is a no-op, the same
+        # reason the zephyr globs are safe on test1.
+        units = " ".join(shlex.quote(glob) for glob in globs)
         cmd = f"echo {shlex.quote(password)} | sudo -S systemctl restart {units}"
         rc, _out, err = _run_ssh(hop["ip"], user, password, cmd, timeout=60)
         if rc == 0:
@@ -1124,6 +1189,7 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_HOSTS,
         help=f"the lab file (default: {DEFAULT_HOSTS})",
     )
+    add_labs_argument(parser)
     parser.add_argument(
         "--restart-qemu",
         action="store_true",
@@ -1147,12 +1213,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: hosts file not found: {args.hosts}", file=sys.stderr)
         return 2
 
-    hosts = _load_hosts(args.hosts)
+    try:
+        hosts = _load_hosts(args.hosts, args.labs)
+    except LabRepositoryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     hops = _hop_index(hosts)
+    selection = _guest_unit_selection(hosts, args.labs)
 
     if args.restart_qemu:
         print("Restarting Zephyr + BusyBox QEMU instances…")
-        if _restart_qemu(hosts, hops):
+        if _restart_qemu(hosts, hops, selection):
             print("One or more restarts failed; health may be incomplete.\n")
         # Give the guests time to boot and the relays to re-peer before probing;
         # a hopped Unix guest is polled until its sshd answers instead.
@@ -1163,7 +1234,7 @@ def main(argv: list[str] | None = None) -> int:
         print()
 
     healthy = _print_report(hosts, hops, logout=args.logout_consoles)
-    _print_guest_units(hosts, hops)
+    _print_guest_units(hosts, hops, selection)
     return 0 if healthy else 1
 
 

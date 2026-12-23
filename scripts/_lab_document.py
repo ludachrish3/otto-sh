@@ -14,11 +14,15 @@ script sees exactly the document otto loads:
   it: no inventory, and the user settings file's protected-file catalog,
   which refuses when that file cannot be read. A ``.json`` file is read as
   it is.
-- :func:`load_cell_lab` loads the cell's labs as ``otto.load_lab`` does.
+- :func:`load_cell_lab` loads the cell's labs as ``otto.load_lab`` does;
+  :func:`load_cell_labs` does so after registering the cell's custom frames.
+- :func:`resolve_labs` is the one decision of which labs a run's bed has (its
+  "view"); :func:`cell_hosts` and :func:`management_addresses` keep to the
+  hosts those labs hold.
 
 Usage::
 
-    uv run python scripts/_lab_document.py reach <lab file>
+    uv run python scripts/_lab_document.py reach <lab file> [--labs a,b]
 
 prints one management address per line (each host entry's ``ip``) and never
 the document, so ``make lab-reachability`` pings the bed without going
@@ -27,12 +31,16 @@ through ``otto lab render``, which refuses tech1's inline passwords.
 
 import argparse
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from otto.labs.documents import RenderInputs
     from otto.labs.loader import Lab
+
+CUSTOM_HOSTS = Path(__file__).resolve().parent.parent / "tests" / "custom_hosts"
+"""The shared frame package the cell's labs need (``zephyr-inline``); projects ``init`` it."""
 
 
 def cell_render_inputs(path: Path) -> "RenderInputs | None":
@@ -80,28 +88,127 @@ def load_cell_lab(path: Path, labnames: "str | list[str]", **kwargs: Any) -> "La
     return otto.load_lab(labnames, search_paths=[path], **kwargs)
 
 
-def cell_hosts(path: Path) -> list[dict[str, Any]]:
-    """Return every host entry of the cell's lab file *path* as a flat dict, in document order.
+def entry_host_id(host: dict[str, Any]) -> str:
+    """Compose otto's host id from a flat host entry's element/board/slot fields.
+
+    Delegates to :func:`otto.host.remote_host.make_host_id`, the single source
+    of the id format. A host with no ``board`` has the bare element as its id;
+    the element's ``id`` is data and never part of it.
+    """
+    from otto.host.remote_host import make_host_id
+
+    return make_host_id(host["element"], host.get("board"), host.get("slot"))
+
+
+def resolve_labs(path: Path, names: "list[str] | None") -> list[str]:
+    """Return the labs a run's bed has: *names* checked against the cell's ``labs`` table.
+
+    THE one decision of what a view is. ``None`` is every declared lab (no view
+    named); otherwise *names* in the order given, each once. A name the file
+    does not declare, or an empty list, is refused, never read as "everything"
+    or "nothing": a script that holds, probes or reaps the wrong set of hosts
+    is worse than one that stops.
+
+    Raises:
+        LabRepositoryError: *names* is empty or holds a name the file does not
+            declare (naming it and the declared ones), or the file cannot be read.
+    """
+    from otto.labs.errors import LabRepositoryError
+
+    declared = list(read_cell_document(path)["labs"])
+    if names is None:
+        return declared
+    if not names:
+        raise LabRepositoryError(
+            f"no lab named for the view of {path}; declared labs: {', '.join(declared)}"
+        )
+    unknown = [name for name in dict.fromkeys(names) if name not in declared]
+    if unknown:
+        raise LabRepositoryError(
+            f"unknown lab(s) {', '.join(map(repr, unknown))} for the view of {path}; "
+            f"declared labs: {', '.join(declared)}"
+        )
+    return list(dict.fromkeys(names))
+
+
+def load_cell_labs(path: Path, names: list[str]) -> "Lab":
+    """Load the cell's labs *names* as one otto Lab, registering the shared frame package first.
+
+    The one loader of the scripts: the frames the cell's hosts name
+    (``custom_hosts``) must be registered before :func:`load_cell_lab`.
+    """
+    if str(CUSTOM_HOSTS) not in sys.path:
+        sys.path.insert(0, str(CUSTOM_HOSTS))
+    import custom_hosts  # noqa: F401 — registers the frames the cell's hosts name
+
+    return load_cell_lab(path, names)
+
+
+def cell_hosts(path: Path, labs: "list[str] | None" = None) -> list[dict[str, Any]]:
+    """Return the host entries of the cell's lab file *path* as flat dicts, in document order.
 
     THE scripts' one walk of the document's ``elements[].hosts[]``
     (:func:`read_cell_document`, so passwords arrive wrapped). Since lab.json
     v2 a host entry lives under its element and no longer carries
     ``element``/``element_id`` itself: they are stamped back on here, which is
     exactly what otto's own loader does before host validation.
+
+    ``None`` for *labs* is every entry of the file. Otherwise it is the view
+    (:func:`resolve_labs`): the entries whose host the loaded labs hold
+    (:func:`load_cell_labs`), so a lab's membership is otto's own reading. A
+    view that holds no host is refused: nothing to probe is not "healthy".
     """
-    hosts: list[dict[str, Any]] = []
+    from otto.host.builtin_hosts import is_builtin_host
+
+    names = None if labs is None else resolve_labs(path, labs)
+    wanted = None
+    if names is not None:
+        # the loader injects the built-in runner host into every lab: not a declaration
+        loaded = load_cell_labs(path, names).hosts
+        wanted = {host_id for host_id, host in loaded.items() if not is_builtin_host(host)}
+    declared: list[dict[str, Any]] = []
     for element in read_cell_document(path)["elements"]:
         for host in element["hosts"]:
             flat = {**host, "element": element["name"]}
             if element.get("id") is not None:
                 flat["element_id"] = element["id"]
-            hosts.append(flat)
+            declared.append(flat)
+    if wanted is None:
+        return declared
+    from otto.labs.errors import LabRepositoryError
+
+    ids = [entry_host_id(flat) for flat in declared]
+    twice = sorted(i for i, seen in Counter(ids).items() if seen > 1 and i in wanted)
+    if twice:
+        raise LabRepositoryError(
+            f"host id(s) {', '.join(map(repr, twice))} are declared more than once in {path}, "
+            f"so the view {', '.join(names or [])} cannot say which declaration it holds"
+        )
+    hosts = [flat for flat, host_id in zip(declared, ids, strict=True) if host_id in wanted]
+    if not hosts:
+        raise LabRepositoryError(f"the view {', '.join(names or [])} of {path} holds no host")
     return hosts
 
 
-def management_addresses(path: Path) -> list[str]:
-    """Return every host entry's ``ip`` in the cell's lab file *path*, in document order."""
-    return [host["ip"] for host in cell_hosts(path) if "ip" in host]
+def management_addresses(path: Path, labs: "list[str] | None" = None) -> list[str]:
+    """Return every host entry's ``ip`` in the cell's lab file *path* (see :func:`cell_hosts`)."""
+    return [host["ip"] for host in cell_hosts(path, labs) if "ip" in host]
+
+
+def _lab_names(raw: str) -> list[str]:
+    """Split a ``--labs`` value on commas; an empty value is the empty (refused) view."""
+    return raw.split(",") if raw else []
+
+
+def add_labs_argument(parser: argparse.ArgumentParser) -> None:
+    """``--labs a,b``: the labs a run's bed has (the view); absent is the whole bed."""
+    parser.add_argument(
+        "--labs",
+        type=_lab_names,
+        default=None,
+        metavar="a,b",
+        help="the labs this run's bed has, from the lab file's `labs` table (default: all of them)",
+    )
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -110,11 +217,12 @@ def main(argv: "list[str] | None" = None) -> int:
     verbs = parser.add_subparsers(dest="verb", required=True)
     reach = verbs.add_parser("reach", help="print every host's management address, one per line")
     reach.add_argument("lab", type=Path, help="the cell's lab file (lab.jsonnet)")
+    add_labs_argument(reach)
     args = parser.parse_args(argv)
     from otto.labs.errors import LabRepositoryError
 
     try:
-        addresses = management_addresses(args.lab)
+        addresses = management_addresses(args.lab, args.labs)
     except LabRepositoryError as exc:
         print(f"_lab_document: {exc}", file=sys.stderr)
         return 1

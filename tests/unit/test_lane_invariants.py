@@ -2522,6 +2522,10 @@ def test_the_family_runs_on_the_primary_interpreter_only_in_the_release_rows(
 # spells, and the macro definitions are pinned beside them (a macro emptied to
 # nothing would otherwise satisfy the literal scan).
 
+VIEW_LEASE_TARGETS = ["bed-reap", "vm-health", "qemu-restart", "console-logout"]
+"""The targets that take the lease with ``bed_acquire_view``: they read or reap hosts, so a view
+is theirs to honour. Every other leased target runs a suite and takes ``bed_acquire``, which
+refuses a view."""
 LAB_TOOLS = ["vm-health", "qemu-restart", "console-logout"]
 """The console and guest probes: leased (they touch the bed), never reaped (they are the reap's)."""
 BED_TARGETS_DIRECT = [
@@ -2693,7 +2697,8 @@ _MAKEFILE_TEXT = (CHECKOUT_ROOT / "Makefile").read_text()
 def test_every_bed_target_takes_the_lease_first_and_releases_it_last(target: str) -> None:
     lines = _bed_lines(target)
     assert lines, f"{target} has no live recipe line"
-    assert lines[0] == f"$(call bed_acquire,{target})", (target, lines[0])
+    macro = "bed_acquire_view" if target in VIEW_LEASE_TARGETS else "bed_acquire"
+    assert lines[0] == f"$(call {macro},{target})", (target, lines[0])
     assert lines[-1] == "$(call bed_release)", (target, lines[-1])
     assert len(lines) > 2, f"{target} leases nothing: only the lease lines are left"
 
@@ -2764,6 +2769,7 @@ def test_every_bed_target_dry_runs_to_valid_shell(target: str) -> None:
     for extra in (
         ["PATHS=tests/unit/x"],
         ["PATHS=tests/integration/x", "RESTART_QEMU=1", "LOGOUT_CONSOLES=1"],
+        ["PATHS=tests/integration/x", "BED_LABS=unix,chaos"],
     ):
         dry = subprocess.run(
             ["make", "-n", "--no-print-directory", target, *extra],
@@ -2816,7 +2822,7 @@ def test_the_hand_reap_is_the_full_reap_under_the_lease() -> None:
     """`make bed-reap` after a killed or interrupted run: the one target that passes --full."""
     lines = _bed_lines("bed-reap")
     assert lines == [
-        "$(call bed_acquire,bed-reap)",
+        "$(call bed_acquire_view,bed-reap)",
         "$(call bed_reap) --full $(if $(RESTART_QEMU),--restart-qemu)",
         "$(call bed_release)",
     ]
@@ -2829,19 +2835,71 @@ def test_the_lease_macros_are_what_the_recipes_rely_on() -> None:
     """The literal scan above is only as good as the macros it names."""
     text = _MAKEFILE_TEXT
     assert "\nLAB_FILE := tests/_fixtures/lab_data/tech1/lab.jsonnet\n" in text
-    assert "\nBED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE)\n" in text
-    assert '\nbed_acquire = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"\n' in text
+    assert (
+        "\nBED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE_ARG) $(BED_LABS_ARG)\n"
+        in text
+    )
+    assert "\nshell_word = '$(subst ','\\'',$(1))'\n" in text, "one shell word, spelled once"
+    assert "\nLAB_FILE_ARG := $(call shell_word,$(LAB_FILE))\n" in text
+    assert "\nBED_LABS ?=\n" in text, "the view is empty (the whole bed) unless named"
+    assert "\nBED_LABS_ARG = $(if $(BED_LABS),--labs=$(call shell_word,$(BED_LABS)))\n" in text, (
+        "one shell word in the --labs=<value> form, in the one macro every use shares"
+    )
+    assert (
+        '\nbed_acquire = @$(BED_LEASE) acquire --whole-bed --pid $$PPID --purpose "$(1)"\n' in text
+    ), "a suite lane refuses a view before any lease is taken"
+    assert '\nbed_acquire_view = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"\n' in text, (
+        "the four commands that read or reap hosts honour one"
+    )
     assert "\nbed_release = @$(BED_LEASE) release --pid $$PPID $(1)\n" in text
     # A failing step names the guests that restarted under it (#1389), then releases.
     assert (
         "\nbed_fail = || { rc=$$?; $(BED_REAP) --pid $$PPID --guests-only $(1); "
         "$(BED_LEASE) release --pid $$PPID $(1); exit $$rc; }\n" in text
     )
-    assert "\nBED_REAP := uv run python scripts/bed_reap.py --lab $(LAB_FILE)\n" in text
-    assert "\nbed_reap = @$(BED_REAP) --pid $$PPID\n" in text
+    assert "\nBED_REAP := uv run python scripts/bed_reap.py --lab $(LAB_FILE_ARG)\n" in text
+    assert "\nbed_reap = @$(BED_REAP) $(BED_LABS_ARG) --pid $$PPID\n" in text
     assert "tests/_fixtures/lab_data/tech1/lab.jsonnet" not in text.replace(
         "LAB_FILE := tests/_fixtures/lab_data/tech1/lab.jsonnet", ""
     ), "the lab file is spelled once, as LAB_FILE"
+
+
+def test_every_leased_target_refuses_a_view_or_is_on_the_short_list_that_accepts_one() -> None:
+    """A new suite target cannot forget the guard: it takes `bed_acquire` (which carries
+    `--whole-bed`) or it is one of the commands the lease script names as accepting a view."""
+    from scripts import bed_lease
+
+    accepting = {c.removeprefix("make ") for c in bed_lease.VIEW_COMMANDS}
+    assert accepting == {*VIEW_LEASE_TARGETS, "lab-reachability"}, (
+        "the script lists what the Makefile accepts"
+    )
+    for target in _bed_targets_in_the_makefile():
+        [acquire] = [ln for ln in _bed_lines(target) if "call bed_acquire" in ln]
+        if acquire.startswith("$(call bed_acquire_view,"):
+            assert target in accepting, f"{target} takes a view but the script does not list it"
+        else:
+            assert acquire.startswith("$(call bed_acquire,"), (target, acquire)
+    for name in re.findall(r"^([A-Za-z0-9_.-]+)\s*:", _MAKEFILE_TEXT, flags=re.MULTILINE):
+        for line in _bed_lines(name):  # a recipe that acquires by hand
+            if "$(BED_LEASE) acquire" in line:
+                assert "--whole-bed" in line or name in accepting, (name, line)
+
+
+@pytest.mark.parametrize("target", LAB_TOOLS)
+def test_every_health_probe_carries_the_view(target: str) -> None:
+    """``BED_LABS`` reaches the health script, so a view's probe never walks the whole bed."""
+    probes = [line for line in _bed_lines(target) if "scripts/lab_health.py" in line]
+    assert probes, target
+    assert all("$(BED_LABS_ARG)" in line for line in probes), (target, probes)
+
+
+def test_the_view_reaches_the_ping_but_not_the_failure_paths_guest_report() -> None:
+    """One decision: a failing lane's guest report reads the held view off the record."""
+    recipe = "\n".join(makefile_live_recipe(_MAKEFILE_TEXT, "lab-reachability"))
+    assert "_lab_document.py reach $(LAB_FILE_ARG) $(BED_LABS_ARG)" in recipe
+    [fail_line] = [ln for ln in _MAKEFILE_TEXT.splitlines() if ln.startswith("bed_fail = ")]
+    assert "BED_LABS" not in fail_line.replace("$(BED_LEASE)", "")
+    assert "$(BED_REAP) --pid $$PPID --guests-only" in fail_line
 
 
 _MAKE_BUILTIN_VARIABLES = frozenset({"MAKE", "CURDIR", "MAKEFILE_LIST", "MAKECMDGOALS"})

@@ -9,7 +9,7 @@ docs/superpowers/specs/2026-11-01-bed-lease-design.md.
 
 Verbs (``uv run python scripts/bed_lease.py --lab <lab file> <verb>``)::
 
-    acquire --pid PID [--purpose TEXT] [--unless-all-under DIR -- PATHS...]
+    [--labs a,b] acquire --pid PID [--purpose TEXT] [--unless-all-under DIR -- PATHS...]
     release --pid PID [--force]
     status
 
@@ -35,6 +35,14 @@ has a member; a SIGKILLed ``make`` whose xdist workers still run keeps the
 bed until they are gone, and the next acquirer then takes it over with a
 notice. Expiry (``BED_LEASE_TTL``, default four hours) reports an overrun;
 it never licenses an overlap: ``make bed-release`` is the eviction.
+
+A run may name the labs its bed has (``--labs a,b``, the Makefile's
+``BED_LABS``: its *view*, decided by
+:func:`scripts._lab_document.resolve_labs`). Acquire then reserves only that
+view's resources and the record keeps the view. A nested run takes the held view
+or a smaller one; a wider one is refused. A record without a view (one written
+before views, or by a run that named none) holds the whole bed. Release and
+status read no lab file, so they take ``--labs`` and ignore it.
 """
 
 import argparse
@@ -52,6 +60,7 @@ from typing import TYPE_CHECKING
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from scripts import process_group  # noqa: E402
+from scripts._lab_document import add_labs_argument  # noqa: E402
 from scripts.gate_stamp_common import _git, store_lock, utc_iso, write_atomically  # noqa: E402
 from scripts.process_group import (  # noqa: E402
     ancestors,
@@ -80,8 +89,6 @@ DIR_MODE = 0o777
 FILE_MODE = 0o666
 EXIT_HELD = 1
 EXIT_USAGE = 2
-CUSTOM_HOSTS = REPO_ROOT / "tests" / "custom_hosts"
-"""The shared frame package the cell's labs need (``zephyr-inline``); projects ``init`` it."""
 
 
 class UsageError(Exception):
@@ -115,6 +122,9 @@ class Record:
     expires: str
     purpose: str
     resources: list[str]
+    labs: "list[str] | None" = None
+    """The view the run holds: the labs its bed has. ``None`` is the whole bed (no view named,
+    or a record from before views): a nested run may take it all."""
     reap_failed: bool = False
     """The run's last reap did not leave the bed clean (:func:`record_reap`).
 
@@ -150,9 +160,12 @@ class Cell:
     name: str
     lab_file: Path
     labs: list[str]
+    """The labs this run's bed has: the view when one is named, else every declared lab."""
     resources: list[str]
     """Every resource the cell's labs require; loaded for acquire, which records it."""
     root: Path
+    view: "list[str] | None" = None
+    """The view as named (``None``: none was); what a record keeps and the scripts' probes read."""
 
     @property
     def record_path(self) -> Path:
@@ -192,8 +205,19 @@ class Liveness:
 # --- the cell ----------------------------------------------------------------
 
 
-def load_cell(lab_file: Path, root: Path, *, resources: bool = True) -> Cell:
-    """Return the cell: its name is the lab file's directory, its labs the file's table.
+def cell_name(lab_file: Path) -> str:
+    """Return the cell's name: its lab file's directory as given, a symlink never followed."""
+    return lab_file.absolute().parent.name
+
+
+def load_cell(
+    lab_file: Path,
+    root: Path,
+    *,
+    labs: "list[str] | None" = None,
+    resources: bool = True,
+) -> Cell:
+    """Return the cell: its name is the lab file's directory, its labs the view or the file's table.
 
     With *resources* (acquire, and the reap, which acquires) the lab file is
     read through otto (:func:`scripts._lab_document.read_cell_document`,
@@ -202,34 +226,41 @@ def load_cell(lab_file: Path, root: Path, *, resources: bool = True) -> Cell:
     only name the cell and read the record's own resources, read nothing of
     the lab file: a template that does not render, or a Jsonnet binding that
     does not load, must not turn a green lane's release into a red exit or
-    hide who holds the bed.
+    hide who holds the bed (so they read no *labs* either).
+
+    *labs* is the run's view (``None``: none named, the whole table);
+    :func:`scripts._lab_document.resolve_labs` decides it before the
+    resources are computed, so the lease reserves only the view's.
     """
     if root.is_symlink():
         raise UsageError(f"lease root {root} is a symlink; refusing to follow it")
     if not lab_file.is_file():
         raise UsageError(f"no lab file at {lab_file}")
     if not resources:
-        return Cell(lab_file.parent.name, lab_file, [], [], root)
-    from scripts._lab_document import read_cell_document
+        return Cell(cell_name(lab_file), lab_file, [], [], root)
+    from scripts._lab_document import resolve_labs
 
     try:
-        names = list(read_cell_document(lab_file)["labs"])
-    except Exception as exc:  # any reader refusal (unreadable, unrendered, malformed) is named
+        names = resolve_labs(lab_file, labs)
+    except Exception as exc:  # any refusal (unreadable, unrendered, malformed, bad view) is named
         raise UsageError(f"cannot read {lab_file}: {exc}") from exc
     if not names:
         raise UsageError(f"{lab_file} declares no lab in its `labs` table")
-    return Cell(lab_file.parent.name, lab_file, names, cell_resources(lab_file, names), root)
+    return Cell(
+        cell_name(lab_file),
+        lab_file,
+        names,
+        cell_resources(lab_file, names),
+        root,
+        None if labs is None else names,
+    )
 
 
 def load_labs(lab_file: Path, names: list[str]) -> "Lab":
-    """Load the cell's labs as one otto Lab, registering the shared frame package first."""
-    if str(CUSTOM_HOSTS) not in sys.path:
-        sys.path.insert(0, str(CUSTOM_HOSTS))
-    import custom_hosts  # noqa: F401 — registers the frames the cell's hosts name
+    """Load the cell's labs *names* as one otto Lab (the scripts' one loader)."""
+    from scripts._lab_document import load_cell_labs
 
-    from scripts._lab_document import load_cell_lab
-
-    return load_cell_lab(lab_file, "+".join(names))
+    return load_cell_labs(lab_file, names)
 
 
 def cell_resources(lab_file: Path, names: list[str]) -> list[str]:
@@ -481,7 +512,39 @@ def _new_record(pid: int, purpose: str, cell: Cell, ttl_s: int) -> Record:
         expires=utc_iso(now + timedelta(seconds=ttl_s)),
         purpose=purpose,
         resources=cell.resources,
+        labs=cell.view,
     )
+
+
+def refuse_wider_view(cell: Cell, record: Record) -> None:
+    """Refuse a nested run whose bed has a lab, or a resource, the hold does not.
+
+    The held view is the record's; :func:`view_holds` decides. A wider one
+    would let the nested run touch hosts the outer run never reserved, so it is
+    a usage error naming both. The record's resources are checked beside it: a
+    record an older script rewrote has lost its view (it reads as the whole
+    bed) but still lists the narrow resources it was taken with, and a run that
+    needs more than those is wider than the hold whatever the view says. So is
+    a run whose lab file declares more than the hold's did.
+    """
+    missing = sorted(set(cell.resources) - set(record.resources))
+    if view_holds(record.labs, cell.view) and missing:
+        raise UsageError(
+            f"{cell.name}: this run needs resources its run does not hold: {', '.join(missing)}; "
+            "take the hold from a checkout whose lab file declares them"
+        )
+    if not view_holds(record.labs, cell.view):
+        held = record.labs or []  # a whole-bed record (None) never gets here
+        if cell.view is None:
+            raise UsageError(
+                f"{cell.name}: this run names no view, which is the whole bed, while its run "
+                f"holds only the view {', '.join(held)}"
+            )
+        wider = [name for name in cell.labs if name not in held]
+        raise UsageError(
+            f"{cell.name}: this run asks for the labs {', '.join(cell.labs)}, wider than the "
+            f"view {', '.join(held)} its run holds ({', '.join(wider)} not held)"
+        )
 
 
 def _lock(cell: Cell):  # noqa: ANN202 — a context manager over store_lock, with the lease's modes
@@ -506,6 +569,7 @@ def _try_acquire(cell: Cell, pid: int, purpose: str, ttl_s: int, said: list[str]
                 f"until {fresh.expires}"
             )
         if is_run_member(record, pid):
+            refuse_wider_view(cell, record)
             mine = group_of(pid)
             if mine.pgid not in {g.pgid for g in record.groups}:
                 record.groups.append(mine)
@@ -569,13 +633,33 @@ def record_reap(cell: Cell, *, clean: bool) -> None:
     """Note on the held record whether the run's reap left the bed clean.
 
     Called by the reap, which holds the lease. A reap that was not clean sets
-    ``reap_failed`` and the next clean one clears it; :func:`release` reads it.
+    ``reap_failed``; a clean one clears it only when its view holds the held
+    one (:func:`view_holds`): a narrower reap says nothing of the hosts it did
+    not look at. :func:`release` reads the flag.
     """
     with _lock(cell):
         record = read_record(cell)
-        if record is not None and record.reap_failed == clean:
-            record.reap_failed = not clean
-            write_record(cell, record)
+        if record is None:
+            return
+        if not clean and not record.reap_failed:
+            record.reap_failed = True
+        elif clean and record.reap_failed and view_holds(cell.view, record.labs):
+            record.reap_failed = False
+        else:
+            return
+        write_record(cell, record)
+
+
+def view_holds(holder: "list[str] | None", asked: "list[str] | None") -> bool:
+    """Whether the view *holder* holds every lab of the view *asked*; ``None`` is the whole bed.
+
+    The one rule for "does this view hold that one": the whole bed holds any
+    view, and a named view never holds the whole bed (even one that names
+    every lab: no view means whatever the file declares, now or later).
+    """
+    if holder is None:
+        return True
+    return asked is not None and set(asked) <= set(holder)
 
 
 def record_guest_restarts(cell: Cell, counts: "dict[str, int]") -> None:
@@ -672,8 +756,9 @@ def status(cell: Cell) -> int:
 
 
 def add_cell_arguments(parser: argparse.ArgumentParser) -> None:
-    """``--lab`` and ``--root``: how a lease verb and the reap name the cell and its store."""
+    """``--lab``, ``--labs`` and ``--root``: how the lease verbs and the reap name the cell."""
     parser.add_argument("--lab", required=True, type=Path, help="the cell's lab file (lab.jsonnet)")
+    add_labs_argument(parser)
     parser.add_argument(
         "--root",
         type=Path,
@@ -696,6 +781,11 @@ def _parser() -> argparse.ArgumentParser:
     acq = verbs.add_parser("acquire", help="take the cell's lease for PID's run")
     add_run_arguments(acq, skip_help="take no lease when every PATH after `--` is under DIR")
     acq.add_argument("--purpose", default="")
+    acq.add_argument(
+        "--whole-bed",
+        action="store_true",
+        help="refuse a named view: the lane needs hosts outside any view (every suite lane)",
+    )
     rel = verbs.add_parser("release", help="release the lease PID's run holds")
     add_run_arguments(rel, skip_help="do nothing when every PATH after `--` is under DIR")
     rel.add_argument("--force", action="store_true", help="release whoever holds it")
@@ -728,6 +818,30 @@ def root_from(arg: "Path | None") -> Path:
     return arg or Path(os.environ.get(ROOT_ENV) or DEFAULT_ROOT)
 
 
+VIEW_COMMANDS = (
+    "make bed-reap",
+    "make vm-health",
+    "make qemu-restart",
+    "make console-logout",
+    "make lab-reachability",
+)
+"""The commands that accept a view: they read or reap hosts, they do not run a suite."""
+
+
+def refuse_view_for_whole_bed_lane(args: argparse.Namespace) -> None:
+    """Refuse ``--whole-bed`` acquires that name a view; the lease is never taken.
+
+    A suite lane needs hosts outside any view (today's lanes go through test4),
+    so a view must not start it. Runs after the classifier that skips a lane
+    with no bed path (``make quick`` on unit tests only), which takes no lease.
+    """
+    if args.whole_bed and args.labs is not None:
+        raise UsageError(
+            "BED_LABS names a view of the bed, and this lane runs tests that need hosts outside "
+            f"it; run it without BED_LABS. Commands that accept a view: {', '.join(VIEW_COMMANDS)}"
+        )
+
+
 def main(argv: "list[str] | None" = None) -> int:
     """Run one verb; 0 taken or done, 1 held by another run, 2 usage."""
     args = _parser().parse_args(argv)
@@ -737,10 +851,11 @@ def main(argv: "list[str] | None" = None) -> int:
             print("bed-lease: no bed path in PATHS, no lease")
             return 0
         if args.verb == "acquire":
+            refuse_view_for_whole_bed_lane(args)
             seconds_from_env(WAIT_ENV, 0)
             seconds_from_env(TTL_ENV, DEFAULT_TTL_S)
             require_pid(args.pid)
-            cell = load_cell(args.lab, root)
+            cell = load_cell(args.lab, root, labs=args.labs)
             return acquire(cell, args.pid, args.purpose)
         if args.verb == "release":
             require_pid(args.pid)

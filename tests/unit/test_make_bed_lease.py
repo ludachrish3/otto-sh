@@ -7,7 +7,9 @@ lease, and a scratch makefile included beside the real one (`-f Makefile -f
 extra.mk`) supplies lane-shaped targets that run no suite.
 """
 
+import json
 import os
+import shlex
 import signal
 import subprocess
 from pathlib import Path
@@ -39,7 +41,13 @@ def test_the_lanes_environment_carries_no_inherited_wait_budget(tmp_path, monkey
     assert env["BED_LEASE_ROOT"] == str(tmp_path)
 
 
-def _make(root: Path, *args: str, extra: "Path | None" = None, **kw):
+def _make(
+    root: Path,
+    *args: str,
+    extra: "Path | None" = None,
+    env: "dict[str, str] | None" = None,
+    **kw,
+):
     argv = ["make", "--no-print-directory"]
     if extra is not None:
         argv += ["-f", "Makefile", "-f", str(extra)]
@@ -47,7 +55,7 @@ def _make(root: Path, *args: str, extra: "Path | None" = None, **kw):
     return subprocess.run(
         argv,
         cwd=CHECKOUT_ROOT,
-        env=_env(root),
+        env={**_env(root), **(env or {})},
         capture_output=True,
         text=True,
         timeout=180,
@@ -107,6 +115,26 @@ def extra(tmp_path: Path) -> Path:
         "\t$(call bed_acquire,inner)\n"
         f"\t@$(BED_LEASE) status > {status}\n"
         "\t$(call bed_release)\n"
+        "\n"
+        "view-outer:\n"
+        "\t$(call bed_acquire_view,view-outer)\n"
+        f"\t@setsid $(MAKE) --no-print-directory -f Makefile -f {makefile} view-inner\n"
+        "\t$(call bed_release)\n"
+        "\n"
+        "whole-suite:\n"
+        "\t$(call bed_acquire,whole-suite)\n"
+        f"\t@touch {tmp_path / 'whole-ran'}\n"
+        "\t$(call bed_release)\n"
+        "\n"
+        "view-suite:\n"
+        "\t$(call bed_acquire_view,view-suite)\n"
+        f"\t@touch {tmp_path / 'suite-ran'}\n"
+        "\t$(call bed_release)\n"
+        "\n"
+        "view-inner:\n"
+        "\t$(call bed_acquire_view,view-inner)\n"
+        f"\t@cp $$BED_LEASE_ROOT/tech1.json {tmp_path / 'inner-record.json'}\n"
+        "\t$(call bed_release)\n"
     )
     return makefile
 
@@ -154,6 +182,95 @@ def test_a_nested_make_re_enters_the_outer_hold(root, extra, tmp_path):
     assert status.count("group ") == 2, status
     assert "released by pid" in done.stdout
     assert "free" in _make(root, "bed-status").stdout
+
+
+@pytest.mark.timeout(300)
+def test_a_nested_make_inherits_the_view_and_re_enters_the_hold(root, extra, tmp_path):
+    """`BED_LABS=unix` on the outer make reaches the inner one: one record, one view."""
+    done = _make(root, "view-outer", "BED_LABS=unix", extra=extra, start_new_session=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.count("taken by") == 1, done.stdout
+    assert "held by this run" in done.stdout, done.stdout
+    record = json.loads((tmp_path / "inner-record.json").read_text())
+    assert record["labs"] == ["unix"]
+    assert record["purpose"] == "view-outer"
+    assert "test4" not in record["resources"]
+    assert "free" in _make(root, "bed-status").stdout
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("labs", ["unix --help", "un'ix", "unix;touch {hacked}"])
+def test_a_view_that_is_not_one_word_of_lab_names_stops_the_recipe_before_the_suite(
+    root, extra, tmp_path, labs
+):
+    """The value reaches the script as one argument: refused, not read as options or commands."""
+    hacked = tmp_path / "hacked"  # absolute: make runs in the checkout, not in tmp_path
+    labs = labs.format(hacked=hacked)
+    done = _make(root, "view-suite", f"BED_LABS={labs}", extra=extra, start_new_session=True)
+    assert done.returncode != 0, done.stdout
+    assert "bed-lease:" in done.stderr, done.stderr
+    assert not (tmp_path / "suite-ran").exists(), "the suite step ran without a lease"
+    assert not hacked.exists()
+    assert "usage:" not in done.stdout, "no help text was printed as if it were the answer"
+    assert "free" in _make(root, "bed-status").stdout
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("how", ["exported", "command line"])
+def test_a_suite_lane_refuses_a_view_before_taking_any_lease(root, extra, tmp_path, how):
+    """The suite lanes need hosts outside any view: refused, exported or on the command line."""
+    args = ["BED_LABS=unix"] if how == "command line" else []
+    env = {"BED_LABS": "unix"} if how == "exported" else None
+    done = _make(root, "whole-suite", *args, extra=extra, env=env, start_new_session=True)
+    assert done.returncode != 0, done.stdout
+    assert "bed-lease:" in done.stderr, done.stderr
+    assert "make bed-reap" in done.stderr, "the commands that accept a view are named"
+    assert not (tmp_path / "whole-ran").exists(), "the suite step ran"
+    assert not (root / "tech1.json").exists(), "a lease was taken"
+    assert "free" in _make(root, "bed-status").stdout
+
+
+@pytest.mark.timeout(300)
+def test_a_suite_lane_without_a_view_still_runs(root, extra, tmp_path):
+    done = _make(root, "whole-suite", extra=extra, start_new_session=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "whole-ran").exists()
+
+
+@pytest.mark.timeout(300)
+def test_the_hand_hold_refuses_a_view_too(root):
+    """A narrow hold taken by hand could be re-entered by an older checkout that ignores it."""
+    done = _make(root, "bed-lease", "BED_LABS=unix", "PURPOSE=x")
+    assert done.returncode != 0
+    assert "make bed-reap" in done.stderr
+    assert not (root / "tech1.json").exists()
+
+
+@pytest.mark.timeout(300)
+def test_the_lease_tools_still_accept_a_view(root):
+    status = _make(root, "bed-status", "BED_LABS=unix")
+    assert status.returncode == 0, status.stderr
+    assert "free" in status.stdout
+    released = _make(root, "bed-release", "BED_LABS=unix")
+    assert released.returncode == 0, released.stderr
+
+
+@pytest.mark.timeout(300)
+def test_the_lab_file_is_one_shell_word_and_the_cell_is_named_as_given(root, tmp_path):
+    """A path with a space and a quote reaches the script whole; a symlinked directory keeps
+    the name it was given, so it names the same lease as the real one."""
+    real = tmp_path / "real-name"
+    real.mkdir()
+    (real / "lab.jsonnet").write_text("{}\n")
+    links = tmp_path / "it's a link dir"
+    links.mkdir()
+    (links / "tech1").symlink_to(real, target_is_directory=True)
+    done = _make(root, "bed-status", f"LAB_FILE={links / 'tech1' / 'lab.jsonnet'}")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == "tech1: free", done.stdout
+    dry = _make(root, "-n", "bed-status", f"LAB_FILE={links / 'tech1' / 'lab.jsonnet'}")
+    words = shlex.split(dry.stdout.splitlines()[-1])
+    assert words[words.index("--lab") + 1] == str(links / "tech1" / "lab.jsonnet")
 
 
 @pytest.mark.timeout(300)

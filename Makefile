@@ -341,15 +341,31 @@ COVERAGE_TIMEOUT_CMD := timeout $(TIMEOUT_FLAGS) $(COVERAGE_TIMEOUT)
 # its directory is the cell, its `labs` table the labs whose resources the
 # lease renders in otto's reservation format for `otto reservation check`. It is
 # a Jsonnet entry that otto renders (scripts/_lab_document.py), never raw JSON.
+# BED_LABS=a,b names the labs the run's bed has (its view, decided by
+# scripts/_lab_document.py's resolve_labs): the lease reserves only those, the
+# reap and the health probes read only their hosts. Empty, the whole bed. It
+# reaches a nested `$(MAKE)` as a command-line variable or from the environment.
 LAB_FILE := tests/_fixtures/lab_data/tech1/lab.jsonnet
-BED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE)
-bed_acquire = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"
+BED_LABS ?=
+# One shell word, single-quoted (a quote inside becomes '\''): a value with spaces, a
+# leading dash or a quote is the script's to refuse, never more arguments or a command.
+shell_word = '$(subst ','\'',$(1))'
+LAB_FILE_ARG := $(call shell_word,$(LAB_FILE))
+BED_LABS_ARG = $(if $(BED_LABS),--labs=$(call shell_word,$(BED_LABS)))
+BED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE_ARG) $(BED_LABS_ARG)
+# A suite lane needs hosts outside any view (today's lanes go through test4): `--whole-bed`
+# refuses a named view, exported or on the command line, before any lease is taken, and says
+# which commands accept one. Only the four that read or reap hosts take `bed_acquire_view`.
+bed_acquire = @$(BED_LEASE) acquire --whole-bed --pid $$PPID --purpose "$(1)"
+bed_acquire_view = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"
 bed_release = @$(BED_LEASE) release --pid $$PPID $(1)
 # The bed reap (docs/contributing.md, "The bed reap"; scripts/bed_reap.py): every
 # lane reaps what an earlier run left right after its acquire, and again at a
 # green exit before its release; a red lane is reaped by the next start.
 # `make bed-reap` is the hand run after a killed or interrupted run.
-BED_REAP := uv run python scripts/bed_reap.py --lab $(LAB_FILE)
+# BED_REAP names no view: its other user, `bed_fail`'s --guests-only, reads the
+# held view from the lease record, so a failing lane never restates it.
+BED_REAP := uv run python scripts/bed_reap.py --lab $(LAB_FILE_ARG)
 # A FAILED REAP CARRIES NO `bed_fail`: the bed's state is unknown, so the lease is
 # KEPT (scripts/gate_tip.py says the same); releasing would hand a dirty bed to the
 # next acquirer. The reap also notes its failure on the lease record, and the
@@ -359,7 +375,7 @@ BED_REAP := uv run python scripts/bed_reap.py --lab $(LAB_FILE)
 # runs; pass a status on with `( exit $$rc )`. One failed reap does free the bed,
 # by itself: exit 3, a clean bed on which a guest was restarted during the run.
 # It takes trailing arguments (`$(call bed_reap) --full`).
-bed_reap = @$(BED_REAP) --pid $$PPID
+bed_reap = @$(BED_REAP) $(BED_LABS_ARG) --pid $$PPID
 # THE RELEASE ON FAILURE. `make` stops a recipe at its first failing line, so a
 # step between the acquire and the release that fails would end the recipe with
 # the lease still held by its own dead `make` (#1011). Every step in a lane's
@@ -1911,8 +1927,8 @@ chaos-embedded: ## Tier-3 chaos lane, zephyr console leg (console-client-death).
 # otto and prints one management address per line, never the document.
 lab-reachability: ## (Lab) Ping every lab VM in the tech1 lab and say how many answered. Informational; always exits 0.
 	@reachable=0; total=0; \
-	ips=$$(uv run python scripts/_lab_document.py reach $(LAB_FILE)) \
-	    || { echo "  lab-reachability: could not read $(LAB_FILE)" >&2; exit 0; }; \
+	ips=$$(uv run python scripts/_lab_document.py reach $(LAB_FILE_ARG) $(BED_LABS_ARG)) \
+	    || { echo "  lab-reachability: could not read" $(LAB_FILE_ARG) >&2; exit 0; }; \
 	for ip in $$ips; do \
 	    total=$$((total+1)); \
 	    if ping -c 1 -W 1 $$ip >/dev/null 2>&1; then \
@@ -1983,35 +1999,35 @@ repeat: ## Run the full local suite (unit + integration + e2e) under pytest-repe
 
 # ═══ Lab ════════════════════════════════════════════════════════════════════
 
-vm-health: ## (Lab) Probe every lab VM + Zephyr/BusyBox QEMU + the chaos guest; prints per-host timestamps + clock drift. Requires the Vagrant lab up.
-	$(call bed_acquire,vm-health)
+vm-health: ## (Lab) Probe every lab VM + Zephyr/BusyBox QEMU + the chaos guest; prints per-host timestamps + clock drift. Requires the Vagrant lab up. BED_LABS=unix,chaos limits it to those labs of the bed.
+	$(call bed_acquire_view,vm-health)
 	@$(SAY) "probing lab VMs + Zephyr/BusyBox QEMU (timestamps + clock drift)"
-	@uv run python scripts/lab_health.py --hosts $(LAB_FILE) $(call bed_fail)
+	@uv run python scripts/lab_health.py --hosts $(LAB_FILE_ARG) $(BED_LABS_ARG) $(call bed_fail)
 	$(call bed_release)
 
-qemu-restart: ## (Lab) Restart the Zephyr + BusyBox + chaos guest QEMU and SNMP-relay units on the hop VM(s), then health-check (LOGOUT_CONSOLES=1 also resets logged-in consoles, as console-logout does). Use to recover a wedged embedded or BusyBox bed.
-	$(call bed_acquire,qemu-restart)
+qemu-restart: ## (Lab) Restart the Zephyr + BusyBox + chaos guest QEMU and SNMP-relay units on the hop VM(s), then health-check (LOGOUT_CONSOLES=1 also resets logged-in consoles, as console-logout does). Use to recover a wedged embedded or BusyBox bed. BED_LABS=unix,chaos limits it to those labs of the bed.
+	$(call bed_acquire_view,qemu-restart)
 	@$(SAY) "restarting Zephyr + BusyBox QEMU + SNMP relay, then health-checking"
-	@uv run python scripts/lab_health.py --hosts $(LAB_FILE) --restart-qemu $(if $(LOGOUT_CONSOLES),--logout-consoles) $(call bed_fail)
+	@uv run python scripts/lab_health.py --hosts $(LAB_FILE_ARG) $(BED_LABS_ARG) --restart-qemu $(if $(LOGOUT_CONSOLES),--logout-consoles) $(call bed_fail)
 	$(call bed_release)
 
-console-logout: ## (Lab) Reset every logged-in bed console to its login prompt and report
-	$(call bed_acquire,console-logout)
+console-logout: ## (Lab) Reset every logged-in bed console to its login prompt and report. BED_LABS=unix,chaos limits it to those labs of the bed.
+	$(call bed_acquire_view,console-logout)
 	@$(SAY) "resetting logged-in bed consoles to their login prompt and reporting"
-	@uv run python scripts/lab_health.py --hosts $(LAB_FILE) --logout-consoles $(call bed_fail)
+	@uv run python scripts/lab_health.py --hosts $(LAB_FILE_ARG) $(BED_LABS_ARG) --logout-consoles $(call bed_fail)
 	$(call bed_release)
 
 bed-status: ## (Lab) Show who holds the bed cell (the lease every bed lane takes): owner, purpose, pid and process-group state, since, expires; `free` when nobody does. Always exits 0.
 	@$(BED_LEASE) status
 
 bed-lease: ## (Lab) Hold the bed from this shell for as long as the shell lives (the holder is the shell that ran make): `make bed-lease PURPOSE="..."`. The lanes you then run re-enter the hold. `make bed-release` frees it.
-	@$(BED_LEASE) acquire --pid $$(ps -o ppid= -p $$PPID) --purpose "$(PURPOSE)"
+	@$(BED_LEASE) acquire --whole-bed --pid $$(ps -o ppid= -p $$PPID) --purpose "$(PURPOSE)"
 
 bed-release: ## (Lab) Free the bed cell whoever holds it, naming what was evicted — the eviction of a run you KNOW is dead (a lease whose workers still run is kept by the lanes themselves).
 	@$(BED_LEASE) release --pid $$PPID --force
 
-bed-reap: ## (Lab) Clean the bed after a killed or interrupted run, under the lease: otto tunnels and tunnel-check echoes, impair timers and qdiscs, nc listeners, staging, orphan docker stacks and e2e images, a half-built coverage product, a console left logged in, then the whole-bed console health report (`RESTART_QEMU=1` also restarts the guests). Refuses a bed another live run holds. Every bed lane runs the same reap (without the health report) at its start and its green exit.
-	$(call bed_acquire,bed-reap)
+bed-reap: ## (Lab) Clean the bed after a killed or interrupted run, under the lease: otto tunnels and tunnel-check echoes, impair timers and qdiscs, nc listeners, staging, orphan docker stacks and e2e images, a half-built coverage product, a console left logged in, then the whole-bed console health report (`RESTART_QEMU=1` also restarts the guests). Refuses a bed another live run holds. Every bed lane runs the same reap (without the health report) at its start and its green exit. BED_LABS=unix,chaos limits it to those labs of the bed.
+	$(call bed_acquire_view,bed-reap)
 	$(call bed_reap) --full $(if $(RESTART_QEMU),--restart-qemu)
 	$(call bed_release)
 
@@ -2247,7 +2263,7 @@ gate-scope: ## (Quality) Classify the diff and print the exact gates for THIS co
 GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE $(COVERAGE_STAMP_HARMLESS),$(COVERAGE_STAMP_OVERRIDE_NAMES)),--overridden $(n))
 
 gate-tip: ## (Quality) The landing's gate: run the oracle's tip lanes over merge-base(base, HEAD)..HEAD, the base being origin's main, fetched, unless BASE= names one, and stamp the committed tree per lane on green, then post the local-gate status. The pre-push hook refuses an unstamped tip on every branch push, and any push to main; `make land` chains gate-tip, the push, the pull request and gate-status. Lanes already stamped for this tree are skipped. Refuses any other command-line variable. `uv run python scripts/gate_tip.py --force` re-runs, `--dry-run` only lists, `--timings [REV]` prints the stored lane timings of a rev's tree (the run ends with a table of the same shape).
-	@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE) --remote origin --base "$(if $(filter command line,$(origin BASE)),$(BASE),)" $(GATE_TIP_OVERRIDES)
+	@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) --remote origin --base "$(if $(filter command line,$(origin BASE)),$(BASE),)" $(GATE_TIP_OVERRIDES)
 
 gate-status: ## (Quality) Post the local-gate status for HEAD (every stamped lane green for its tree; no pull request needed) and, when a pull request run exists, wait out or re-run its gate-admission job
 	@uv run --locked python scripts/gate_tip.py --repo . --status --remote origin

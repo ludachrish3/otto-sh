@@ -565,7 +565,7 @@ def _recipe(target: str) -> str:
 
 def test_the_gate_tip_recipe_and_its_overrides_are_the_declared_wiring():
     assert _recipe("gate-tip") == (
-        "@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE) "
+        "@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) "
         f"--remote {gt.CANONICAL_REMOTE} "
         '--base "$(if $(filter command line,$(origin BASE)),$(BASE),)" '
         "$(GATE_TIP_OVERRIDES)"
@@ -584,7 +584,9 @@ def test_the_gate_entry_points_pass_the_canonical_remote(target):
     assert _recipe(target).count("--remote") == 1
 
 
-def _make_with_uv_stub(tmp_path: Path, *args: str) -> "list[str]":
+def _make_with_uv_stub(
+    tmp_path: Path, *args: str, env: "dict[str, str] | None" = None
+) -> "list[str]":
     """Run the real `make gate-tip` with `uv` stubbed to record its argv; return that argv."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -592,7 +594,7 @@ def _make_with_uv_stub(tmp_path: Path, *args: str) -> "list[str]":
     _uv_stub(bin_dir / "uv", f'printf \'%s\\n\' "$@" > "{argv}"')
     dropped = {"MAKEFLAGS", "MFLAGS", "MAKELEVEL"}
     lease_free = lease_free_environ(BED_LEASE_ROOT=str(tmp_path / "bed-lease"))
-    env = {k: v for k, v in lease_free.items() if k not in dropped}
+    env = {**{k: v for k, v in lease_free.items() if k not in dropped}, **(env or {})}
     env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
     completed = subprocess.run(
         ["make", "--no-print-directory", "gate-tip", *args],
@@ -621,6 +623,13 @@ def test_gate_tip_hands_every_command_line_variable_to_the_runner_as_overridden(
 def test_the_release_s_knobs_do_not_reach_gate_tip_as_overrides(tmp_path: Path):
     lines = _make_with_uv_stub(tmp_path, "BUMP=minor")
     assert "--overridden" not in lines
+
+
+def test_gate_tip_refuses_a_command_line_view_and_ignores_an_exported_one(tmp_path: Path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert "BED_LABS" in _make_with_uv_stub(tmp_path / "a", "BED_LABS=unix")
+    assert "--overridden" not in _make_with_uv_stub(tmp_path / "b", env={"BED_LABS": "unix"})
 
 
 def test_gate_tip_honours_base_from_the_command_line_and_does_not_call_it_an_override(
