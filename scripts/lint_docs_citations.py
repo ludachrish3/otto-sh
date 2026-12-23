@@ -227,6 +227,8 @@ MAINTAINER_TARGETS = frozenset(
         "collect-check",
         "conformance",
         "conformance-bed",
+        "conformance-bed-guests",
+        "conformance-bed-unix",
         "console-logout",
         "console-release-bed",
         "coverage",

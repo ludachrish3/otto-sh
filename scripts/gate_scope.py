@@ -833,6 +833,8 @@ BED_GOALS = [
     "coverage-bed-modules",
     "coverage-bed-guests",
     "conformance-bed",
+    "conformance-bed-unix",
+    "conformance-bed-guests",
     "stability-unix",
     "stability-tunnel",
     "stability-embedded",
@@ -843,8 +845,8 @@ BED_GOALS = [
 ]
 """The lanes that take the bed lease, stamped: the tip runs the bed half (`coverage-bed`)
 when the diff reaches it (`bed_reach`), plus the diff's bed lanes and bed special rows. A part
-of a lane (:data:`LANE_PARTS`) is a goal of its own; the tip names it once a part of that lane
-is held back (:func:`expand_parts`)."""
+of a lane (:data:`LANE_PARTS`) is a goal of its own; :func:`expand_parts` says when the tip
+names it."""
 COMMIT_ONLY_GOALS = [
     "quick",
     "quick-guards",
@@ -908,15 +910,19 @@ LANE_PARTS: "dict[str, list[str]]" = {
         "make coverage-bed-modules",
         "make coverage-bed-guests",
     ],
+    "make conformance-bed": [
+        "make conformance-bed-unix",
+        "make conformance-bed-guests",
+    ],
 }
 """A whole bed lane's exact line to its parts' exact lines, in run order — the ONE place that
 says what a lane's parts are, keyed as :data:`SUSPENDED_LANES` and :data:`HOSTED_LANES` are.
 
 The oracle names the whole lane everywhere, and it runs whole, which is faster than its parts
-one after another. Once a part is held back (:func:`held_back`), :func:`expand_parts` replaces
-the lane with all its parts, once, over the composed list, and each is then hosted, suspended
-or stamped on its own key. Each key and each part is one line of one goal, a goal in
-:data:`BED_GOALS`, and no part is a key. Empty means no lane has parts."""
+one after another. Once a part is held back (:func:`held_back`) and the lane itself is not,
+:func:`expand_parts` replaces the lane with all its parts, once, over the composed list, and
+each is then hosted, suspended or stamped on its own key. Each key and each part is one line
+of one goal, a goal in :data:`BED_GOALS`, and no part is a key. Empty means no lane has parts."""
 
 
 class UnknownGoalError(ValueError):
@@ -944,7 +950,7 @@ def goals(line: str) -> "list[str]":
 
 
 def expand_parts(lines: "list[str]") -> "list[str]":
-    """Return *lines* with each lane that has a part held back replaced by all its parts.
+    """Return *lines*, a lane replaced by all its parts where only a part is held back.
 
     A lane of :data:`LANE_PARTS` with no part held back stays whole, and so does one held back
     whole. Otherwise its parts take its place in the order; one the list already names stays
@@ -1861,8 +1867,8 @@ def commands(scope: Scope, *, tip: bool, base: str, tip_rev: str = "HEAD") -> "l
     changed. Special rows add their commit lines, full column or not; a full column
     replaces quick/ty/ruff/lint-arch but never a web or docs line. Every stability line is
     one pass (:func:`stability_once`), and the test-isolation guard (`nox-unit-repeat`) is
-    never emitted: nightly's unit-repeat job runs it. A bed lane with a part held back is
-    every one of its parts (:data:`LANE_PARTS`, :func:`expand_parts`), in either column.
+    never emitted: nightly's unit-repeat job runs it. In either column a
+    bed lane may stand as its parts (:data:`LANE_PARTS`, :func:`expand_parts`).
     """
     rest = expand_parts(_tip_lines(scope) if tip else _commit_lines(scope))
     return _dedupe([_with_range(line, base, tip_rev) for line in ["make check-breaking", *rest]])

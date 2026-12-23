@@ -59,6 +59,7 @@ from tests.conformance._console_safety import (
     unhonored_console_lock,
 )
 from tests.conformance._controls import FRAME_LEAK_EXPECTED_MARK
+from tests.conformance._evidence import manifest_header, planned_entry, write_manifest
 from tests.conformance._framing import (
     PERSON_PLACES,
     Finding,
@@ -75,17 +76,32 @@ from tests.conformance._observation import (
     FRAME_EXPECTED,
     FRAME_LEAKED,
     FRAME_MISSING,
+    OBSERVATION,
     contract_of,
+    domain_exclusion_records,
     note_domain_exclusions,
+    observations_dir,
     phase_reports,
+    planned_record,
     record_phase,
+    run_id,
     write_domain_exclusions,
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
 from tests.conformance._sinks import KnownLeak, watched_sinks
 from tests.conformance._transferred import local_work
-from tests.conformance._venue import BED, BED_ONLY_MODULES, cell_budget, current_venue
+from tests.conformance._venue import (
+    BED,
+    BED_ONLY_MODULES,
+    GUESTS,
+    UNIX,
+    cell_budget,
+    current_part,
+    current_venue,
+    part_of_cell,
+    part_of_element,
+)
 
 # pytest reads this name from a conftest: paths, relative to this directory,
 # that collection skips. The bed-only modules (``_venue.BED_ONLY_MODULES``) are
@@ -415,10 +431,17 @@ def pytest_generate_tests(metafunc):
         # generates no item, so `pytest_runtest_makereport` can never see it --
         # and the matrix's `not_observable` list has no other source. See
         # `tests/conformance/_observation.py`.
+        # Only the ones this run's part owns: the other part writes its own, and an
+        # empty domain below is still judged over the whole draw.
+        part = _part_of_run()
         note_domain_exclusions(
             metafunc.config,
             metafunc.definition.nodeid,
-            [resolved for resolved in drawn if resolved not in within],
+            [
+                resolved
+                for resolved in drawn
+                if resolved not in within and (part is None or part_of_cell(resolved) == part)
+            ],
         )
         if not within:
             raise RuntimeError(
@@ -471,24 +494,128 @@ def _expected_item_failure_marks(
     return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)]
 
 
+def _part_of_run() -> "str | None":
+    """The part this run takes (`current_part`), or a usage error for one it cannot take."""
+    try:
+        return current_part()
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+
+def _nc_element_of(node) -> "str | None":
+    """The element a netcat contract item *node* names, or ``None`` for any other item.
+
+    The netcat contract (``test_nc_rung_contract.py``) parametrizes its own arguments rather
+    than ``resolved_cell``, so its cell is read off the callspec by
+    :func:`~tests.conformance._nc_rungs.nc_cell_element`. Imported here, not at module scope:
+    the netcat cell reads the bed lab data, which no import of this tree may do. THE ONE
+    READ of that element from a node, for the part of an item and for its shared-CPU lock.
+    """
+    callspec = getattr(node, "callspec", None)
+    if callspec is None:
+        return None
+    from tests.conformance._nc_rungs import NC_CONTRACT_MODULE, nc_cell_element
+
+    if node.path.name != NC_CONTRACT_MODULE:
+        return None
+    return nc_cell_element(callspec.params)
+
+
+def part_of_item(item) -> str:
+    """The part of the bed selection that owns *item*: ``unix`` or ``guests``.
+
+    THE ONE DECISION of which part runs an item, applied to the items the draw and every
+    domain left, so a part never changes what the whole selection is, only who runs each:
+
+    - an item on a cell, by the element whose host the cell reaches: a container cell by its
+      parent, a leg by its base cell (:func:`~tests.conformance._venue.part_of_cell`);
+    - a netcat contract item, by the element it names (:func:`_nc_element_of`);
+    - any other item that reaches a guest, by its ``bed_guests`` mark: the BusyBox opener
+      witness;
+    - an item with no cell, to ``unix``: a pure control opens no host.
+
+    That last rule is not read: nothing refuses a cell-less item that names a guest and lacks
+    ``bed_guests``. The shared bed-parts guard (``tests/_fixtures/bed_parts.py``) reads only
+    the items of the ``integration`` and ``embedded`` tiers, and these carry neither, so a
+    new such item is the author's to mark (docs/contributing.md, the parts of
+    ``conformance-bed``).
+    """
+    resolved = _cell_under_test(item)
+    if resolved is not None:
+        return part_of_cell(resolved)
+    element = _nc_element_of(item)
+    if element is not None:
+        return part_of_element(element)
+    return GUESTS if item.get_closest_marker("bed_guests") is not None else UNIX
+
+
 def pytest_collection_modifyitems(config, items):
-    """Auto-apply the ``conformance`` marker to every item under this tree.
+    """Auto-apply the ``conformance`` marker to every item under this tree, then take a part.
 
     Idempotent and additive: an item that already declares the marker is
     unharmed, and any other marker it carries survives.
+
+    A run of one part (``OTTO_CONFORMANCE_PART``) deselects this tree's items the other part
+    owns (:func:`part_of_item`), after the draw and every domain have decided which items
+    exist, so the two parts' items are disjoint and together are what a run of the whole
+    selection collects. Unset, nothing is deselected.
     """
-    for item in items:
-        if _CONFORMANCE_ROOT in item.path.parents:
-            item.add_marker("conformance")
+    ours = [item for item in items if _CONFORMANCE_ROOT in item.path.parents]
+    for item in ours:
+        item.add_marker("conformance")
+    part = _part_of_run()
+    if part is None:
+        return
+    other = [item for item in ours if part_of_item(item) != part]
+    if other:
+        config.hook.pytest_deselected(items=other)
+        gone = {id(item) for item in other}
+        items[:] = [item for item in items if id(item) not in gone]
 
 
 def pytest_collection_finish(session):
     """Refuse a selection that would let another suite's sweep remove a live container.
 
     Read here, not in ``pytest_collection_modifyitems``, because this is the
-    list left after ``-m`` and ``-k`` have deselected.
+    list left after ``-m`` and ``-k`` have deselected. Then, for a run with an id, say
+    which records it will leave (:func:`_write_run_manifest`).
     """
     _container_cells.refuse_mixed_selection(session.items)
+    _write_run_manifest(session)
+
+
+def _write_run_manifest(session) -> None:
+    """Write the list of records this run owes, before its first test, when it has an id.
+
+    One entry per selected item that leaves a record (:func:`planned_record`, the same
+    decision :func:`~tests.conformance._observation.record_phase` writes by), then one per
+    drawn cell a contract excluded, for each contract with a selected observation item and
+    only for the cells this run's part owns: the rule :func:`write_domain_exclusions` writes
+    by (the list and its check are `tests/conformance/_evidence.py`). Nothing is written for a
+    session that selected nothing, which is an xdist controller's.
+    """
+    run = run_id()
+    if run is None or not session.items:
+        return
+    venue = current_venue()
+    plan: "list[dict]" = []
+    judged: "set[str]" = set()
+    for item in session.items:
+        resolved = _cell_under_test(item)
+        if resolved is None:
+            continue
+        record = planned_record(item, resolved, venue)
+        if record is None:
+            continue
+        plan.append(planned_entry(record))
+        if record["kind"] == OBSERVATION:
+            judged.add(record["contract"])
+    plan += [
+        planned_entry(record) for record in domain_exclusion_records(session.config, venue, judged)
+    ]
+    if plan:
+        header = manifest_header(run=run, part=_part_of_run(), venue=venue)
+        write_manifest(observations_dir(), header, plan)
 
 
 def _cell_under_test(node) -> "ResolvedCell | None":
@@ -560,20 +687,12 @@ def _shared_cpu_lock_of(node) -> "SharedCpuLock | None":
     """The shared-CPU lock the item *node* takes, by :func:`shared_cpu_lock`; None when none.
 
     The cell under test is a ``resolved_cell`` item's cell, or a netcat
-    contract item's (``test_nc_rung_contract.py`` parametrizes its own
-    arguments, read by :func:`~tests.conformance._nc_rungs.nc_cell_element`).
-    Imported here, not at module scope: the netcat cell reads the bed lab
-    data, which no import of this tree may do.
+    contract item's (:func:`_nc_element_of`).
     """
     resolved = _cell_under_test(node)
     if resolved is not None:
         return shared_cpu_lock(resolved.kind, resolved.cell.element)
-    from tests.conformance._nc_rungs import NC_CONTRACT_MODULE, nc_cell_element
-
-    callspec = getattr(node, "callspec", None)
-    if callspec is None or node.path.name != NC_CONTRACT_MODULE:
-        return None
-    element = nc_cell_element(callspec.params)
+    element = _nc_element_of(node)
     if element is None:
         return None
     from tests.conformance._bed import nc_bed_cell

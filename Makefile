@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -542,7 +542,7 @@ release-campaign: ## (Build & Release) Run every lane the default gates exclude,
 	@$(MAKE) stability COUNT=1 $(call bed_fail)
 	@$(MAKE) console-release-bed $(call bed_fail)
 	@$(MAKE) dashboard-soak $(call bed_fail)
-	@OTTO_CONFORMANCE_CELLS=all $(MAKE) conformance $(call bed_fail)
+	@$(MAKE) conformance OTTO_CONFORMANCE_CELLS=all PYTEST_ADDOPTS= $(call bed_fail)
 	@$(MAKE) busybox $(call bed_fail)
 	@$(MAKE) host-record $(call bed_fail)
 	$(call bed_release)
@@ -1285,7 +1285,7 @@ BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1
 # sits below the dist variables on purpose: Make expands a rule's
 # prerequisites when it reads the rule, so a variable defined later is empty
 # there (tests/unit/test_lane_invariants.py pins the order for every rule).
-coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no stamp: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`. Requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
+coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no coverage stamp: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`. Requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
 	$(call bed_acquire,coverage-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: the bed half of the coverage selection (-n $(COVERAGE_WORKERS), no coverage)"
@@ -1513,7 +1513,8 @@ busybox-drift: ## Ask busybox.net whether it still serves the bytes busybox_pins
 # function of that number (`tests/conformance/_sample.py`).
 conformance: ## Run the host-contract conformance suite (`conformance`-marked; excluded from every default lane): otto's shared exec/transfer/timeout contracts, asserted against a seeded sample of the (host, term, transfer) cells the HERMETIC venue can build here (OTTO_CONFORMANCE_CELLS=N|all, default 8) — no lab needed. JUnit XML lands in reports/junit/conformance/.
 	@$(SAY) "pytest: host-contract conformance, hermetic venue"
-	@$(TIMEOUT_CMD) uv run pytest -m "conformance and not conformance_bed" --no-cov $(call junitxml,conformance)
+	@OTTO_CONFORMANCE_BED= OTTO_CONFORMANCE_PART= OTTO_CONFORMANCE_RUN= \
+	    $(TIMEOUT_CMD) uv run pytest -m "conformance and not conformance_bed" --no-cov $(call junitxml,conformance)
 
 # The SAME suite against the REAL bed, and the venue knob is the whole
 # difference: `OTTO_CONFORMANCE_BED=1` makes `resolve_space()` build its cells
@@ -1649,16 +1650,61 @@ MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # exactly what the matrix should publish, and a fold that only ran after a green
 # lane could never record a `measured-broken`. The lane's own exit status
 # still wins. The lane takes the bed lease, reaps and drives the real bed:
-# do not dry-run it.
-conformance-bed: ## Run the host-contract conformance suite against the REAL BED (dev VM only; needs the lab VMs and the Zephyr guests): the same exec/transfer/timeout contracts as `make conformance`, crossed over every (term, transfer) each bed host's menus permit. Exhaustive by default; CONFORMANCE_CELLS=N samples N cells off the session seed instead. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.support-matrix-candidate.json and a downgrade fails the lane; `make release-matrix` copies the judged candidate over the matrix. JUnit XML lands in reports/junit/conformance-bed/.
+# do not dry-run it. THE WHOLE LANE IS NEVER A PART: it sets the part, the run id and the
+# directory EMPTY (unset, and the records go to the default directory the fold reads), so an
+# exported value cannot turn the certifying run into a partial one; CONFORMANCE_CELLS stays
+# the by-hand sampling knob, and `release-matrix` forces it to `all` and empties PYTEST_ADDOPTS.
+conformance-bed: ## Run the host-contract conformance suite against the REAL BED (dev VM only; needs the lab VMs and the Zephyr guests): the same exec/transfer/timeout contracts as `make conformance`, crossed over every (term, transfer) each bed host's menus permit. Exhaustive by default; CONFORMANCE_CELLS=N samples N cells off the session seed instead. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.support-matrix-candidate.json and a downgrade fails the lane; `make release-matrix` copies the judged candidate over the matrix. The whole selection in one run; its parts are `conformance-bed-unix` and `conformance-bed-guests`. JUnit XML lands in reports/junit/conformance-bed/.
 	$(call bed_acquire,conformance-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue (real lab hosts, cells=$(CONFORMANCE_CELLS))"
 	@OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=$(CONFORMANCE_CELLS) \
+	    OTTO_CONFORMANCE_PART= OTTO_CONFORMANCE_RUN= OTTO_CONFORMANCE_OBSERVATIONS= \
 	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
 	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed); \
 	  lane=$$?; $(call verify_matrix,schemas/support_matrix.json,scripts.collate_support_matrix,$(MATRIX_CANDIDATE)); verify=$$?; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
+	$(call bed_reap)
+	$(call bed_release)
+
+# THE TWO PARTS of `conformance-bed` (#1047): the unix part is for a bed with only test1,
+# test2 and test3, and the guests part is the rest; docs/contributing.md, "The parts of
+# `conformance-bed`", says what a part owns and how it is judged. `make conformance-bed` stays
+# the whole selection in one run: the gate's lane until a part is held back, and the release's.
+#
+# THE PART, THE BUDGET, THE RUN AND AN EMPTY PYTEST_ADDOPTS ARE SET HERE and not read from the
+# caller: a part that sampled, or that an exported `-k` narrowed, would read every item it did
+# not run as lost. Each run writes into a NEW directory named by its run id (mkdir, not
+# mkdir -p, so one that exists is refused) and the judge reads only that directory. The judge
+# reads the committed matrix and writes nothing. A green judge removes the directory; a red
+# one keeps it and names it. $(1) is the part. The judge STILL RUNS WHEN THE LANE IS RED, as
+# `conformance-bed`'s fold does, and the lane's own status wins.
+CONFORMANCE_PART_DIR := reports/conformance-part-observations
+conformance_part = run=$$(date -u +%Y%m%dT%H%M%SZ)-$$$$; dir=$(CONFORMANCE_PART_DIR)/$(1)-$$run; \
+	  mkdir -p $(CONFORMANCE_PART_DIR) && mkdir $$dir && \
+	  OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=all OTTO_CONFORMANCE_PART=$(1) \
+	    OTTO_CONFORMANCE_RUN=$$run OTTO_CONFORMANCE_OBSERVATIONS=$$dir PYTEST_ADDOPTS= \
+	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
+	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed-$(1)); \
+	  lane=$$?; \
+	  uv run python -m scripts.collate_support_matrix --records $$dir --part $(1) --run-id $$run; verify=$$?; \
+	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; \
+	  if [ $$rc -eq 0 ]; then rm -rf $$dir; else echo "conformance-bed-$(1): run $$run is red; its records are kept in $$dir"; fi; \
+	  ( exit $$rc )
+
+conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items of test1, test2 and test3 (cells, the containers on them, their netcat cells, and the controls and the test2 opener witness that have no cell), which a bed with only those hosts serves (BED_LABS=unix). Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). JUnit XML lands in reports/junit/conformance-bed-unix/.
+	$(call bed_acquire_lab,conformance-bed-unix,unix)
+	$(call bed_reap)
+	@$(SAY) "pytest: host-contract conformance, BED venue, the unix part (real lab hosts)"
+	@$(call conformance_part,unix) $(call bed_fail)
+	$(call bed_reap)
+	$(call bed_release)
+
+conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which only the whole bed serves. Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). JUnit XML lands in reports/junit/conformance-bed-guests/.
+	$(call bed_acquire,conformance-bed-guests)
+	$(call bed_reap)
+	@$(SAY) "pytest: host-contract conformance, BED venue, the guests part (real lab hosts)"
+	@$(call conformance_part,guests) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1817,7 +1863,7 @@ support-matrix: ## Fold the conformance run's observation records into schemas/s
 release-matrix: ## (Build & Release) Run the conformance-bed lane, which refuses a downgrade, then copy the lane's judged candidate over schemas/support_matrix.json and commit it; `as_of` is the date the cell was last measured; since only the release's matrix stages write a matrix on their own, that is normally the release that certified it (a by-hand fold or edit re-dates it in its own commit). The release's matrix stage; needs the lab VMs (dev VM only).
 	$(call bed_acquire,release-matrix)
 	@$(SAY) "release: certifying the bed support matrix"
-	@$(MAKE) --no-print-directory conformance-bed $(call bed_fail)
+	@$(MAKE) --no-print-directory conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS= $(call bed_fail)
 	@cp $(MATRIX_CANDIDATE) schemas/support_matrix.json $(call bed_fail)
 	@if git diff --quiet -- schemas/support_matrix.json; then 	    $(SAY) "release: the support matrix was already current"; 	  else 	    git add schemas/support_matrix.json 	    && git -c core.hooksPath=/dev/null commit -q -m "chore(matrix): re-measure the bed support matrix" 	    && $(SAY) "release: committed a refreshed support matrix"; 	  fi $(call bed_fail)
 	$(call bed_release)
@@ -2523,7 +2569,7 @@ clean: clean-web-assets ## (Dev) Remove all generated artifacts
 help: ## Show this help message
 	@printf '\n\033[1mTesting\033[0m  (COUNT=N overrides iterations; omit the suffix to run all tiers)\n'
 	@printf '  scope:  unit < integration < (all)   ·   unix · embedded   ·   hostless = no-VM CI gate\n'
-	@printf '  \033[36m%-30s\033[0m %s\n' 'coverage-*'   'pinned Python + coverage    (bare coverage = BOTH languages: coverage-python, gated 96, + coverage-ts merged; hostless gated 94.75; coverage-bed = the bed half, uninstrumented pass/fail, by hand in one run; its parts coverage-bed-unix, -modules and -guests are the lanes the gate runs)'
+	@printf '  \033[36m%-30s\033[0m %s\n' 'coverage-*'   'pinned Python + coverage    (bare coverage = BOTH languages: coverage-python, gated 96, + coverage-ts merged; hostless gated 94.75; coverage-bed = the bed half, uninstrumented pass/fail; its parts are coverage-bed-unix, -modules and -guests)'
 	@printf '  \033[36m%-30s\033[0m %s\n' 'nox-*'        'every suffix, all Pythons   (bare nox = full on primary + hostless on rest; nox-full = full matrix)'
 	@printf '  \033[36m%-30s\033[0m %s\n' 'stability-*'  'pytest-repeat soak          (unit · unix · tunnel · embedded; bare stability = all tiers)'
 	@printf '  \033[36m%-30s\033[0m %s\n' 'chaos / chaos-embedded' 'tier-3 chaos lane (opt-in, bed-hostile; unix legs · zephyr console)'

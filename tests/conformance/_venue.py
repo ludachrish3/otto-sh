@@ -3,7 +3,7 @@
 Not to be confused with ``otto.testing.conformance``, which asserts that
 pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 
-Both knobs are declared harness opt-ins and are read through
+Every knob is a declared harness opt-in, read through
 :func:`tests._ambient_env.ambient`, per ``docs/contributing.md`` ("Adding a
 harness environment knob"): undeclared, ``tests/conftest.py`` strips the
 variable before any reader runs, so a straight ``os.environ`` read here
@@ -13,10 +13,24 @@ declarations themselves are pinned by
 ``tests/unit/test_conformance_venue.py``.
 """
 
+from typing import TYPE_CHECKING
+
 from tests._ambient_env import ambient
+from tests._fixtures.bed_parts import unix_lab_elements
+
+if TYPE_CHECKING:
+    from tests.conformance._resolved import ResolvedCell
 
 HERMETIC = "hermetic"
 BED = "bed"
+
+UNIX = "unix"
+"""The part of the bed selection a bed with only the unix lab's hosts serves."""
+
+GUESTS = "guests"
+"""The part that reaches any other host: the Zephyr boards, the BusyBox guests, test4, ubu2404."""
+
+PARTS: "tuple[str, ...]" = (UNIX, GUESTS)
 
 #: The contract modules that run in the bed venue only. Each runs otto's command
 #: line against a host of the bed's lab, or draws only the bed's container cells
@@ -67,3 +81,49 @@ def cell_budget() -> int | None:
     if not raw.isdigit() or int(raw) < 1:
         raise ValueError(f"OTTO_CONFORMANCE_CELLS must be a positive integer or 'all', got {raw!r}")
     return int(raw)
+
+
+def current_part() -> "str | None":
+    """The part of the bed selection this run takes: :data:`UNIX`, :data:`GUESTS`, or ``None``.
+
+    ``None`` (``OTTO_CONFORMANCE_PART`` unset) is the whole selection. A part is a
+    division of the bed's items, so it needs the bed venue; anything but a part's own name
+    RAISES, for the reason :func:`cell_budget` does: a typo that selected everything would
+    look like a part that ran the whole bed.
+    """
+    raw = ambient("OTTO_CONFORMANCE_PART", "").strip()
+    if not raw:
+        return None
+    if raw not in PARTS:
+        raise ValueError(f"OTTO_CONFORMANCE_PART must be one of {', '.join(PARTS)}, got {raw!r}")
+    if current_venue() != BED:
+        raise ValueError(
+            f"OTTO_CONFORMANCE_PART={raw} divides the bed's items, and this run's venue is "
+            f"{current_venue()}; set OTTO_CONFORMANCE_BED=1 or leave the part unset"
+        )
+    return raw
+
+
+def part_of_element(element: str) -> str:
+    """The part that owns *element*: :data:`UNIX` for a host of the lab file's unix lab.
+
+    THE ONE DECISION of which part owns a host, read from the lab file by
+    :func:`tests._fixtures.bed_parts.unix_lab_elements`, never typed: today test1, test2 and
+    test3. Everything else is :data:`GUESTS`, test4 and ubu2404 included. The suite's own
+    ownership of an item (``tests/conformance/conftest.py``) and the matrix judge's of an
+    element (``scripts/collate_support_matrix.py``, the judge) both call it.
+
+    A container's or the ftp jail's element is in no lab, so it reads as a guest here: a CELL
+    is owned by its parent (:func:`part_of_cell`). The judge never meets one, because a record
+    of such an element has no profile and the fold drops it, which a part allows.
+    """
+    return UNIX if element in unix_lab_elements() else GUESTS
+
+
+def part_of_cell(resolved: "ResolvedCell") -> str:
+    """The part that owns a cell: the one that owns the element whose host it reaches.
+
+    A container cell is its parent's (``ResolvedCell.host_element``), and so is the chrooted
+    ftp cell; every other cell is its own element's. A leg is its base cell's.
+    """
+    return part_of_element(resolved.host_element)

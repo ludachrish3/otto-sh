@@ -234,6 +234,7 @@ def _resolved(spec: ContainerCell) -> ResolvedCell:
         remote_scratch=_scratch_for(_POSIX_SCRATCH_DIR),
         vocabulary=vocabulary_for(userland=spec.userland, element=spec.element),
         family=CONTAINER,
+        parent=spec.parent,
     )
 
 

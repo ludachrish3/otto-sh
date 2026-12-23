@@ -96,7 +96,7 @@ and no hook here ever sees it. That is the "dropped, not skipped" rule of
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -139,6 +139,9 @@ default -- issue #192's shape exactly."""
 
 DEFAULT_OBSERVATIONS_DIR = CHECKOUT_ROOT / "reports" / "conformance-observations"
 
+RUN_ENV_VAR = "OTTO_CONFORMANCE_RUN"
+"""The id of the run, which :func:`run_id` reads. Declared like :data:`OBSERVATIONS_ENV_VAR`."""
+
 RECORD_SUMMARY_LIMIT = 11400
 """Cap on ONE record's failure summary. The nodeid a record also carries is how
 a reader reproduces the failure in full, so this exists to bound a pathological
@@ -177,6 +180,16 @@ def observations_dir() -> Path:
     """
     raw = ambient(OBSERVATIONS_ENV_VAR, "").strip()
     return Path(raw) if raw else DEFAULT_OBSERVATIONS_DIR
+
+
+def run_id() -> "str | None":
+    """The id of this run, or ``None`` for a run with none (a by-hand run of the whole suite).
+
+    A run that has one stamps it on every record (:func:`_common`) and writes the list of what
+    it expects (``tests/conformance/_evidence.py``); ``scripts/collate_support_matrix.py --part``
+    judges a directory only against that id.
+    """
+    return ambient(RUN_ENV_VAR, "").strip() or None
 
 
 def surface_for(contract: str) -> "Surface | None":
@@ -236,6 +249,9 @@ SKIPPED = "skipped"
 XFAILED = "xfailed"
 XPASSED = "xpassed"
 NOT_RUN = "not-run"
+
+OUTCOMES = frozenset({PASSED, FAILED, ERROR, SKIPPED, XFAILED, XPASSED, NOT_RUN})
+"""Every outcome a record may carry. A record with another, or none, is malformed."""
 
 FRAME_LEAKED = "leaked"
 """A teardown report's ``frame_verdict``: frame text reached a sink and none was expected."""
@@ -402,7 +418,8 @@ def cell_facts(resolved: ResolvedCell) -> CellFacts:
 def _common(kind: str, resolved: ResolvedCell, venue: str, contract: str) -> dict:
     surface = surface_for(contract)
     facts = cell_facts(resolved)
-    return {
+    run = run_id()
+    return ({"run": run} if run is not None else {}) | {
         "format": FORMAT,
         "kind": kind,
         "surface": surface.id if surface is not None else None,
@@ -642,6 +659,35 @@ def domain_exclusions(config: pytest.Config) -> "dict[str, list[ResolvedCell]]":
     return config.stash.get(_EXCLUSIONS, None) or {}
 
 
+def record_kind_of(item: pytest.Item) -> "tuple[str, str | None] | None":
+    """The kind of record *item* leaves: ``(CONTROL, surface)`` or ``(OBSERVATION, None)``.
+
+    ``None`` for a control whose marker names no readable surface, which leaves no record.
+    THE ONE DECISION, read by :func:`record_phase` when it writes and by :func:`planned_record`
+    when the run says beforehand what it will write.
+    """
+    if marks_a_positive_control(item):
+        surface = control_surface_of_item(item)
+        return None if surface is None else (CONTROL, surface)
+    return OBSERVATION, None
+
+
+def planned_record(item: pytest.Item, resolved: ResolvedCell, venue: str) -> "dict | None":
+    """The identity fields of the record *item* will leave on *resolved*, or ``None`` for none.
+
+    What :func:`record_filename` names a record by, with no outcome: the same fields
+    :func:`record_phase` writes, which is what lets a run list its records before the first test.
+    """
+    planned = record_kind_of(item)
+    if planned is None:
+        return None
+    kind, surface = planned
+    record = _common(kind, resolved, venue, contract_of(item.nodeid))
+    if surface is not None:
+        record["surface"] = surface
+    return record
+
+
 def record_phase(
     item: pytest.Item,
     report: "pytest.TestReport",
@@ -684,10 +730,11 @@ def record_phase(
     reports[report.when] = report
     if report.when != "teardown" or resolved is None:
         return None
-    if marks_a_positive_control(item):
-        surface = control_surface_of_item(item)
-        if surface is None:
-            return None
+    planned = record_kind_of(item)
+    if planned is None:
+        return None
+    kind, surface = planned
+    if kind == CONTROL and surface is not None:
         return write_record(
             observations_dir(),
             control_record(
@@ -715,13 +762,28 @@ def record_phase(
     return written
 
 
+def domain_exclusion_records(
+    config: pytest.Config, venue: str, contracts: "Iterable[str]"
+) -> "list[dict]":
+    """The exclusion record of each drawn cell a contract in *contracts* excluded, in order.
+
+    THE ONE ENUMERATION of them: what a run writes (:func:`write_domain_exclusions`, for the
+    contracts it ran) and what it lists beforehand (``_evidence.py``, for the contracts it
+    selected an item of) are this list, so neither can drift from the other.
+    """
+    exclusions = domain_exclusions(config)
+    return [
+        exclusion_record(resolved=resolved, venue=venue, contract=contract)
+        for contract in sorted(contracts)
+        for resolved in exclusions.get(contract, [])
+    ]
+
+
 def write_domain_exclusions(config: pytest.Config, venue: str) -> "list[Path]":
     """Write one record per drawn cell excluded by a contract this process RAN."""
     observed = config.stash.get(_OBSERVED_CONTRACTS, None) or set()
-    exclusions = domain_exclusions(config)
     directory = observations_dir()
     return [
-        write_record(directory, exclusion_record(resolved=resolved, venue=venue, contract=contract))
-        for contract in sorted(observed)
-        for resolved in exclusions.get(contract, [])
+        write_record(directory, record)
+        for record in domain_exclusion_records(config, venue, observed)
     ]

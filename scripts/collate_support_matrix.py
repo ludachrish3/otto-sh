@@ -15,6 +15,8 @@ Usage, from the repo root::
     uv run python -m scripts.collate_support_matrix           # report only, writes nothing
     uv run python -m scripts.collate_support_matrix --write   # fold the records in
     uv run python -m scripts.collate_support_matrix --records DIR --matrix FILE
+    uv run python -m scripts.collate_support_matrix --records DIR --part unix --run-id ID
+                                                              # judge one part's run, read-only
 
 ``-m`` and not a path, so that the repo root -- and with it the ``tests``
 package this reads the axes and the record format from -- is on ``sys.path``
@@ -131,6 +133,17 @@ uncited.
 Any cell that fails one of these is REFUSED: left unchanged, named in the
 report, and the process exits non-zero. Never downgraded to a weaker verdict it
 did not earn, and never written anyway.
+
+═══════════════════════════════════════════════════════════════════════════
+A PART OF A RUN (``--part``)
+═══════════════════════════════════════════════════════════════════════════
+
+``make conformance-bed-unix`` and ``-guests`` each judge their own records against the
+committed matrix, read-only: ``--part`` reports and exits non-zero when the part blocks,
+and writes nothing. The two rules, the evidence a directory must hold first and the
+sequence that accepts a change are stated once, in docs/contributing.md, "The parts of
+``conformance-bed``". The pure checks are ``check_matrix_downgrades.new_broken`` and
+``lost_elements``; the directory check is ``tests/conformance/_evidence.py``.
 """
 
 import argparse
@@ -138,9 +151,11 @@ import copy
 import json
 import sys
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from scripts.check_matrix_downgrades import lost_elements, new_broken
 from tests._fixtures.support_matrix import FORMAT as MATRIX_FORMAT
 from tests._fixtures.support_matrix import (
     MATRIX_PATH,
@@ -151,16 +166,21 @@ from tests._fixtures.support_matrix import (
 )
 from tests.conformance._controls import positive_control_for
 from tests.conformance._entry import entries_declared
+from tests.conformance._evidence import evidence_errors
 from tests.conformance._observation import (
     CONTROL,
     DEFAULT_OBSERVATIONS_DIR,
     DOMAIN_EXCLUSION,
     FORMAT,
     OBSERVATION,
+    OUTCOMES,
     PASSED,
     is_evidential,
+    profile_for,
     read_records,
+    record_filename,
 )
+from tests.conformance._venue import PARTS, part_of_element
 
 BED = "bed"
 """The one venue whose records may populate a cell. See rule 1."""
@@ -176,6 +196,31 @@ class Discarded:
 
     reason: str
     records: "list[dict]" = field(default_factory=list)
+
+    def defects(self, *, own_directory: bool) -> "list[dict]":
+        """Return the dropped records that are a defect of the run, not a statement about it.
+
+        THE ONE CLASSIFIER of a drop, used by the whole fold and by a part's judge. A skip, a
+        setup error, an unexpected pass and a not-run test say something about the run, and
+        pytest itself is red for the last three. A record with no profile is allowed only when
+        its element is in no profile (a container's); a real host's record that lost its
+        profile is a defect. A malformed bed record (no legal outcome, a missing field, a
+        profile that is not its element's) is always one: a failure may be hiding in it.
+        Every other drop (another format or venue, an undeclared surface or profile) is a
+        defect only where the directory is the run's own (*own_directory*, a part's): the
+        default directory may hold records of another venue.
+        """
+        if self.reason == _NOT_EVIDENCE:
+            return []
+        if self.reason == _NO_PROFILE:
+            return [
+                r
+                for r in self.records
+                if profile_for(r.get("element") or "") is not None or not r.get("element")
+            ]
+        if own_directory or self.reason in _MALFORMED:
+            return list(self.records)
+        return []
 
     def line(self) -> str:
         """One report line: how many, why, and a sample so it can be chased."""
@@ -194,7 +239,13 @@ class Collation:
     unchanged_with_records: "list[tuple[str, str]]" = field(default_factory=list)
     refused: "list[str]" = field(default_factory=list)
     discarded: "list[Discarded]" = field(default_factory=list)
-    kept: int = 0
+    records: "list[dict]" = field(default_factory=list)
+    """The records that may populate a cell: what was folded, after every drop."""
+
+    @property
+    def kept(self) -> int:
+        """How many records were folded."""
+        return len(self.records)
 
     @property
     def ok(self) -> bool:
@@ -245,6 +296,30 @@ holds it with room for a reason a few words longer.
 """
 
 
+_NO_PROFILE = "names no profile column -- its element is in no bed lab"
+_NOT_EVIDENCE = (
+    "not evidence about the contract -- a skip, a setup error or an "
+    "unexpected pass is a statement about the RUN"
+)
+_NO_OUTCOME = "carries no legal outcome -- a malformed record, in which a failure may hide"
+_MISSING_FIELD = "lacks a field the fold reads -- a malformed record"
+_WRONG_PROFILE = (
+    "files its element under a profile that is not the element's -- a malformed record, "
+    "which the fold would group with the wrong column"
+)
+_UNKNOWN_KIND = "an unknown record kind"
+_MALFORMED = frozenset({_NO_OUTCOME, _MISSING_FIELD, _WRONG_PROFILE, _UNKNOWN_KIND})
+"""The drops of a bed record that names a surface and cannot be read: a defect in any directory."""
+
+
+def _lacks_a_field(record: dict) -> bool:
+    """Whether *record* lacks a field the fold reads, by its kind."""
+    wanted = ("contract", "element", "cell_label")
+    if record.get("kind") in (OBSERVATION, CONTROL):
+        wanted += ("nodeid", "outcome")
+    return any(name not in record for name in wanted)
+
+
 def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Discarded]]":
     """Split *records* into the ones that may populate a cell, and the rest.
 
@@ -266,16 +341,16 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
                 f"2026-08-24). Spec 5's `ci-hermetic` path is deliberately not implemented"
             ),
             "names no matrix surface -- only a contract's own record can carry a verdict",
-            "names no profile column -- its element is in no bed lab",
+            _NO_PROFILE,
             (
                 "names a surface or profile this artifact does not declare -- regenerate "
                 "the axes, or the record predates a rename"
             ),
-            (
-                "not evidence about the contract -- a skip, a setup error or an "
-                "unexpected pass is a statement about the RUN"
-            ),
-            "an unknown record kind",
+            _NOT_EVIDENCE,
+            _UNKNOWN_KIND,
+            _NO_OUTCOME,
+            _MISSING_FIELD,
+            _WRONG_PROFILE,
         )
     }
     order = list(buckets)
@@ -291,12 +366,18 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             buckets[order[3]].records.append(record)
         elif record["surface"] not in surfaces or record["profile"] not in profiles:
             buckets[order[4]].records.append(record)
+        elif record.get("kind") in (OBSERVATION, CONTROL) and record.get("outcome") not in OUTCOMES:
+            buckets[order[7]].records.append(record)
         elif record.get("kind") in (OBSERVATION, CONTROL) and not is_evidential(
             record.get("outcome", "")
         ):
             buckets[order[5]].records.append(record)
         elif record.get("kind") not in (OBSERVATION, DOMAIN_EXCLUSION, CONTROL):
             buckets[order[6]].records.append(record)
+        elif _lacks_a_field(record):
+            buckets[order[8]].records.append(record)
+        elif record["profile"] != profile_for(record["element"]):
+            buckets[order[9]].records.append(record)
         else:
             kept.append(record)
     return kept, [bucket for bucket in buckets.values() if bucket.records]
@@ -697,7 +778,7 @@ def collate(matrix: dict, records: "list[dict]") -> Collation:
     Everything ambient lives in :func:`main`.
     """
     kept, discarded = _bucket(records, matrix)
-    result = Collation(matrix=copy.deepcopy(matrix), discarded=discarded, kept=len(kept))
+    result = Collation(matrix=copy.deepcopy(matrix), discarded=discarded, records=kept)
     # The format this collator WRITES, never the one the artifact it read
     # carried: every cell it writes has this format's shape.
     result.matrix["format"] = MATRIX_FORMAT
@@ -716,7 +797,77 @@ def collate(matrix: dict, records: "list[dict]") -> Collation:
     return result
 
 
-def report(result: Collation, *, records_dir: Path, writing: bool) -> "list[str]":
+PART_REMEDY = (
+    "to accept a measured change, follow docs/contributing.md, "
+    '"The parts of `conformance-bed`", "Accepting a change"'
+)
+"""The one line every blocking message ends with: the sequence is stated once, there."""
+PART_REMEDY_RUN = "run the part again, and if it drops the same record, the emitter is at fault"
+
+
+def _named(record: dict) -> str:
+    """Return the file a record is kept in; a record with no `kind` has no such name."""
+    if "kind" not in record:
+        return f"a record with no kind (cell {record.get('cell_label')!r})"
+    return record_filename(record)
+
+
+def dropped_defects(result: Collation, *, own_directory: bool) -> "list[str]":
+    """Return one line per dropped record that is a defect (:meth:`Discarded.defects`).
+
+    Each names the record's file and why the fold dropped it. The whole fold and a part's
+    judge both read their drops here.
+    """
+    return [
+        f"{_named(record)}: dropped by the fold ({bucket.reason})"
+        for bucket in result.discarded
+        for record in bucket.defects(own_directory=own_directory)
+    ]
+
+
+def part_blockers(
+    matrix: dict, result: Collation, owns: "Callable[[str], bool]", *, run: str
+) -> "list[str]":
+    """Answer why a part's run blocks, one line per cause; empty when it does not.
+
+    *matrix* is the committed matrix the run is judged against, *result* the fold of the
+    part's own records into it (:attr:`Collation.records`), *owns* says which elements the part
+    measures, and *run* names the run. The two rules are in docs/contributing.md; every line
+    names the cell, the element and contract or the failing records, and the run.
+    """
+    kept = result.records
+    lines = [f"{line}; {PART_REMEDY_RUN}" for line in dropped_defects(result, own_directory=True)]
+    observed = {
+        (r["surface"], r["profile"], r["element"]) for r in kept if r["kind"] == OBSERVATION
+    }
+    contracts = {s["id"]: s["contract"] for s in matrix["surfaces"]}
+    for t in new_broken(matrix, result.matrix):
+        failing = sorted(
+            {
+                r["cell_label"]
+                for r in kept
+                if (r["surface"], r["profile"]) == (t.surface, t.profile)
+                and r["kind"] == OBSERVATION
+                and r["outcome"] != PASSED
+            }
+        )
+        lines.append(
+            f"{t.surface} x {t.profile}: run {run} makes it measured-broken "
+            f"(was {t.old or 'absent'}), by {', '.join(failing) or 'its own records'} "
+            f"(contract {contracts.get(t.surface)}); {PART_REMEDY}"
+        )
+    for surface, profile, element in lost_elements(matrix, observed, owns):
+        lines.append(
+            f"{surface} x {profile}: the committed matrix has it measured-ok on {element}, and "
+            f"run {run} has no observation of {element} (contract {contracts.get(surface)}); "
+            f"{PART_REMEDY}, or find why the run did not observe it"
+        )
+    return lines
+
+
+def report(
+    result: Collation, *, records_dir: Path, writing: bool, read_only: bool = False
+) -> "list[str]":
     """Tell the whole story of one collation, in the order a reader needs it."""
     lines = [f"collate: {result.kept} usable record(s) from {records_dir}"]
     if result.discarded:
@@ -762,11 +913,11 @@ def report(result: Collation, *, records_dir: Path, writing: bool) -> "list[str]
     if result.refused:
         lines.append(f"REFUSED {len(result.refused)} cell(s) -- left unchanged, NOT downgraded:")
         lines.extend(f"  {why}" for why in result.refused)
-    lines.append(_write_line(result, writing=writing))
+    lines.append(_write_line(result, writing=writing, read_only=read_only))
     return lines
 
 
-def _write_line(result: Collation, *, writing: bool) -> str:
+def _write_line(result: Collation, *, writing: bool, read_only: bool) -> str:
     """Say what happened to the FILE, distinguishing the three reasons it may not have moved.
 
     "nothing to write" and "not asked to write" are different states, and a
@@ -774,6 +925,8 @@ def _write_line(result: Collation, *, writing: bool) -> str:
     *pass --write to fold these in* -- with ``--write`` already on its command
     line -- reads as a step that failed silently.
     """
+    if read_only:
+        return "judged read-only: a part writes nothing"
     if writing:
         return "artifact written"
     if not result.changed:
@@ -784,8 +937,20 @@ def _write_line(result: Collation, *, writing: bool) -> str:
 def main(argv: "list[str]") -> int:
     """Read, collate, report, and write only when asked. Non-zero on a refusal."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--records", type=Path, default=DEFAULT_OBSERVATIONS_DIR)
+    parser.add_argument(
+        "--records",
+        type=Path,
+        help=f"the records directory (default {DEFAULT_OBSERVATIONS_DIR}; --part names its own)",
+    )
     parser.add_argument("--matrix", type=Path, default=MATRIX_PATH)
+    parser.add_argument(
+        "--part",
+        choices=PARTS,
+        help="judge the records of one part of the bed selection (make conformance-bed-<part>) "
+        "against --matrix, read-only: refuse a directory that is not the whole record of "
+        "--run-id, and exit non-zero when the part blocks (docs/contributing.md)",
+    )
+    parser.add_argument("--run-id", help="the run --part judges; its records carry this id")
     parser.add_argument(
         "--write",
         action="store_true",
@@ -794,9 +959,34 @@ def main(argv: "list[str]") -> int:
         "auto-acceptable refresh and refuses a downgrade, which stays a person's call.",
     )
     args = parser.parse_args(argv)
+    if args.part is not None and (args.run_id is None or args.records is None or args.write):
+        parser.error(
+            "--part needs --run-id and --records, and does not take --write: a part is judged "
+            "read-only on one run's directory"
+        )
+    records_dir = args.records or DEFAULT_OBSERVATIONS_DIR
+    read_only = args.part is not None
 
+    if args.part is not None:
+        refusals = evidence_errors(records_dir, run=args.run_id, part=args.part)
+        if refusals:
+            print("\n".join([f"collate: REFUSED {records_dir}, nothing folded:", *refusals]))
+            return 1
     matrix = json.loads(args.matrix.read_text(encoding="utf-8"))
-    result = collate(matrix, read_records(args.records))
+    records = read_records(records_dir)
+    result = collate(matrix, records)
+    malformed = [] if args.part is not None else dropped_defects(result, own_directory=False)
+    if malformed:
+        print(
+            "\n".join(
+                [
+                    f"collate: REFUSED {records_dir}, malformed bed evidence, nothing written:",
+                    *[f"  {line}" for line in malformed],
+                    "  a record the fold cannot read may be a failure; run the lane again",
+                ]
+            )
+        )
+        return 1
     problems = (
         element_accounting_errors(result.matrix)
         + cell_outcome_errors(result.matrix)
@@ -806,13 +996,32 @@ def main(argv: "list[str]") -> int:
         # Never written. A collation that contradicts the artifact's own
         # per-element rules is a bug in THIS file, and writing it would put the
         # contradiction where a reader meets it before the guard does.
-        print("\n".join([*report(result, records_dir=args.records, writing=False), *problems]))
+        print(
+            "\n".join(
+                [
+                    *report(result, records_dir=records_dir, writing=False, read_only=read_only),
+                    *problems,
+                ]
+            )
+        )
         return 2
     writing = args.write and bool(result.changed)
     if writing:
         args.matrix.write_text(json.dumps(result.matrix, indent=2) + "\n", encoding="utf-8")
-    print("\n".join(report(result, records_dir=args.records, writing=writing)))
-    return 0 if result.ok else 1
+    print("\n".join(report(result, records_dir=records_dir, writing=writing, read_only=read_only)))
+    blocked = (
+        part_blockers(
+            matrix,
+            result,
+            lambda element: part_of_element(element) == args.part,
+            run=args.run_id,
+        )
+        if args.part is not None
+        else []
+    )
+    if blocked:
+        print(f"\nthe {args.part} part BLOCKS:\n" + "\n".join(f"  {line}" for line in blocked))
+    return 0 if result.ok and not blocked else 1
 
 
 if __name__ == "__main__":

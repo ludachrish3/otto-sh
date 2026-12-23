@@ -333,6 +333,17 @@ class ResolvedCell:
     cell's :attr:`login`. A contract that asks the setup road who it is judges the
     answer against this, never adopts it."""
 
+    parent: "str | None" = None
+    """The bed element whose host this cell reaches, where that is not :attr:`cell`'s own
+    element: a container cell's, and the chrooted ftp cell's, name the element they run on.
+    ``None`` on every other cell. Which part of the bed selection owns a cell is decided from
+    :attr:`host_element` (``tests/conformance/_venue.py``, ``part_of_element``)."""
+
+    @property
+    def host_element(self) -> str:
+        """The bed element this cell needs: :attr:`parent` where it has one, else its own."""
+        return self.parent or self.cell.element
+
     @property
     def switch_user_may_sudo(self) -> bool:
         """Whether :attr:`switch_user` may run ``sudo``: a read of :attr:`switch_user_sudo`."""

@@ -37,6 +37,7 @@ import yaml
 from _pytest.mark.expression import Expression
 
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures.make_recipes import expand_macro_calls, macro_definition
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -925,7 +926,7 @@ def _makefile_pytest_invocations(text: str) -> "list[list[str]]":
     """
     lines: "list[str]" = []
     pending = ""
-    for raw in text.splitlines():
+    for raw in expand_macro_calls(text).splitlines():
         if raw.strip().startswith("#"):
             continue
         stripped = raw.rstrip()
@@ -1796,11 +1797,15 @@ def test_no_labless_lane_can_select_the_bed_marked_conformance_tests():
     recipes = _makefile_recipes()
     lanes = _makefile_targets_selecting("conformance")
     assert lanes, "no Makefile target positively selects `-m conformance` (G11b covers this)"
+    # A recipe that EMPTIES the knob (`make conformance`) asks for the hermetic venue.
+    asks_for_the_bed = _makefile_targets_setting("OTTO_CONFORMANCE_BED")
+    assert "conformance" in lanes
+    assert "conformance" not in asks_for_the_bed
 
     offenders = []
     for lane in lanes:
         recipe = recipes[lane]
-        if "OTTO_CONFORMANCE_BED" in recipe:
+        if lane in asks_for_the_bed:
             continue
         offenders += [
             f"{lane}: {expr!r}"
@@ -2076,6 +2081,65 @@ def test_no_ci_workflow_invokes_the_bed_venues_lane():
     )
 
 
+def _conformance_part_targets() -> "dict[str, str]":
+    """Target -> recipe for every target that runs a part of the bed selection (#1047).
+
+    The parts' pytest command is the one `conformance_part` macro, written once, so no
+    recipe names the venue knob or a marker expression of its own and the guards above, which
+    read recipe text, do not see them. Found by the macro they call.
+    """
+    return {
+        target: recipe
+        for target, recipe in _makefile_recipes().items()
+        if "$(call conformance_part," in recipe
+    }
+
+
+def _conformance_part_macro() -> str:
+    makefile = (CHECKOUT_ROOT / "Makefile").read_text()
+    found = macro_definition(makefile, "conformance_part")
+    assert found, "the Makefile defines no `conformance_part` macro (guard misparse?)"
+    return found.group(1)
+
+
+def test_the_parts_of_the_bed_lane_together_run_the_whole_selection_in_the_bed_venue():
+    """G11i for the parts: the union of the parts is what reaches the bed and every host kind.
+
+    G11i reads the recipe that exports the venue knob and selects `-m conformance`; the
+    parts export it through one macro. So the same two halves are asserted of that macro: it
+    sets the venue knob and the whole `conformance` selection (a part is a division of the
+    items by the host, never by a marker), and between the targets that call it the parts
+    are exactly the venue's, so a host kind no part owns cannot exist.
+    """
+    from tests.conformance._venue import PARTS
+
+    macro = _conformance_part_macro()
+    assert "OTTO_CONFORMANCE_BED=1" in macro
+    assert 'pytest -m "conformance"' in macro, "the whole selection: the part divides it"
+    assert "OTTO_CONFORMANCE_PART=$(1)" in macro
+    parts = _conformance_part_targets()
+    assert sorted(parts) == sorted(f"conformance-bed-{part}" for part in PARTS), sorted(parts)
+    for target, recipe in parts.items():
+        part = target.removeprefix("conformance-bed-")
+        assert f"$(call conformance_part,{part})" in recipe, (target, recipe)
+
+
+def test_no_ci_workflow_invokes_a_part_of_the_bed_lane():
+    """G11k for the parts: they are the bed lane too, and CI has no lab.
+
+    G11k derives the bed lane as whichever target exports the venue knob in its own recipe;
+    a part exports it through a macro, so it is named here by the macro it calls.
+    """
+    lanes = sorted(_conformance_part_targets())
+    assert lanes, "no Makefile target calls the conformance_part macro (G11i for parts covers this)"
+    running = sorted({(lane, *pair) for lane in lanes for pair in _workflow_jobs_invoking(lane)})
+    assert not running, (
+        f"a workflow job runs a part of the conformance suite's BED lane: {running}. CI has "
+        f"no lab, so every cell would fail to open for the one reason that says nothing "
+        f"about otto."
+    )
+
+
 def test_the_bed_lane_collects_the_bed_venue():
     """G11l: G11g's reading, taken on the other lane — a real collection.
 
@@ -2321,8 +2385,13 @@ def test_release_invokes_the_campaign_which_runs_every_excluded_lane_once():
     assert re.search(r"\$\(MAKE\)\s+stability\s+COUNT=1\b", campaign), (
         "stability must run at COUNT=1"
     )
-    assert re.search(r"OTTO_CONFORMANCE_CELLS=all\s+\$\(MAKE\)\s+conformance(?:\s|$)", campaign), (
-        "hermetic conformance must cover EVERY cell at release (the lane's default samples 8)"
+    # Arguments of the child make, not a prefix: a caller's `make release-campaign X=...`
+    # reaches a child make's X past an environment prefix, never past its own argument.
+    assert re.search(
+        r"\$\(MAKE\)\s+conformance\s+OTTO_CONFORMANCE_CELLS=all\s+PYTEST_ADDOPTS=(?:\s|$)", campaign
+    ), (
+        "hermetic conformance must cover EVERY cell at release, unfiltered (the lane's default "
+        "samples 8)"
     )
 
 

@@ -99,6 +99,30 @@ _LOADS_A_MODULE = re.compile(
 """What loads or unloads a kernel module, or declares a `kmod` product that otto installs."""
 
 
+def in_unix_lab(host: dict[str, Any]) -> bool:
+    """Whether *host*, an entry of ``flat_hosts(tech, with_labs=True)``, is in the `unix` lab.
+
+    The one place that says which hosts a bed with only test1-3 carries; the guard's guest
+    tokens and the conformance suite's parts (:func:`unix_lab_elements`) both read it.
+    """
+    return UNIX_LAB in host.get("labs", [])
+
+
+@functools.cache
+def unix_lab_elements(tech: str = "tech1") -> frozenset[str]:
+    """Return the elements of every host *tech*'s lab file puts in the `unix` lab.
+
+    What `make conformance-bed-unix` owns: a cell of one of them, or a container on one.
+    """
+    from tests._fixtures.labdata import flat_hosts
+
+    return frozenset(
+        element
+        for host in flat_hosts(tech, with_labs=True)
+        if in_unix_lab(host) and isinstance(element := host.get("element"), str) and element
+    )
+
+
 @functools.cache
 def lab_guest_tokens(tech: str = "tech1") -> frozenset[str]:
     """Return the names, addresses and host ids of every host *tech*'s lab file keeps out of `unix`.
@@ -111,7 +135,7 @@ def lab_guest_tokens(tech: str = "tech1") -> frozenset[str]:
 
     tokens: set[str] = set()
     for host in flat_hosts(tech, with_labs=True):
-        if UNIX_LAB in host.get("labs", []):
+        if in_unix_lab(host):
             continue
         for key in ("element", "name", "ip"):
             value = host.get(key)

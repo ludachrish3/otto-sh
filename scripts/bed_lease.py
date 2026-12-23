@@ -833,9 +833,11 @@ VIEW_COMMANDS = (
     "make console-logout",
     "make lab-reachability",
     "make coverage-bed-unix",
+    "make conformance-bed-unix",
 )
-"""The commands that accept a view: they read or reap hosts, or run the one suite that touches
-only the unix lab's hosts (`coverage-bed-unix`), so a bed with only those hosts serves it."""
+"""The commands that accept a view: they read or reap hosts, or run a suite that touches only
+the unix lab's hosts (`coverage-bed-unix`, `conformance-bed-unix`), so a bed with only those
+hosts serves it."""
 
 
 def refuse_view_the_lane_cannot_use(args: argparse.Namespace) -> None:

@@ -525,11 +525,13 @@ venue's cells:
   ({ref}`single-client-console`); the emergency registry drops a transport
   only once its fd is released, and the pytest-timeout sweep can cut a
   drain short (after a stopped event loop the fd goes at garbage collection
-  or exit, [#828](https://github.com/ludachrish3/otto-sh/issues/828)). `make conformance-bed` is
-  its only lane; it is **dev VM only** (nothing in CI runs it, and
+  or exit, [#828](https://github.com/ludachrish3/otto-sh/issues/828)). `make conformance-bed` and its two
+  parts, `make conformance-bed-unix` and `make conformance-bed-guests` ({ref}`the
+  parts <the-parts-of-conformance-bed>` in the contributing guide),
+  are its only lanes; they are **dev VM only** (nothing in CI runs them, and
   `tests/unit/test_tier_marker_invariants.py` asserts that no other lane
-  can set the knob), and it is **exhaustive by
-  default** rather than sampled, because a budget of 8 against a space of 55
+  can set the knob), and the lane is **exhaustive by
+  default** rather than sampled (a part always is), because a budget of 8 against a space of 55
   measures roughly one cell in seven and the crossing is this venue's whole claim.
   `make conformance-bed CONFORMANCE_CELLS=N` samples off the session seed
   instead.

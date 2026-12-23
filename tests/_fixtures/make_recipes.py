@@ -1,6 +1,7 @@
 """The Makefile's recipes, read one way by every test that needs a target's live lines."""
 
 import re
+from collections.abc import Callable
 
 
 def is_commented_recipe(line: str) -> bool:
@@ -25,8 +26,47 @@ def is_say_recipe(line: str) -> bool:
     return body.startswith("$(SAY)")
 
 
+RECIPE_MACROS = ("conformance_part",)
+"""The Makefile macros that hold a lane's pytest command, so a target that only CALLS one
+(`@$(call conformance_part,unix)`) has no pytest line of its own for a reader to find."""
+
+
+def macro_definition(text: str, name: str) -> "re.Match[str] | None":
+    """Return the match of macro *name*'s definition in *text*: group 1 is its body.
+
+    THE ONE READER of a recipe macro's definition (`NAME = body`, its continuation lines
+    included), which `expand_macro_calls` and the tier guards both go through.
+    """
+    return re.search(rf"^{name} = (.*?)(?=\n[^\t])", text, re.MULTILINE | re.DOTALL)
+
+
+def expand_macro_calls(text: str, names: "tuple[str, ...]" = RECIPE_MACROS) -> str:
+    """*text* with each `$(call NAME,ARG)` of the macros *names* replaced by NAME's body.
+
+    THE ONE READER of a call to a recipe macro: `makefile_live_recipe` and the census's
+    pytest-invocation reader both go through it, so a lane written as a call is read as the
+    command it runs. `$(1)` becomes ARG and the definition itself is dropped from the text
+    (its body would otherwise read as a lane of its own). Calls to any other macro, such as
+    `junitxml`, are left for the readers that already skip a make function.
+    """
+    for name in names:
+        found = macro_definition(text, name)
+        if found is None:
+            continue
+        text = text.replace(found.group(0) + "\n", "", 1)
+        text = re.sub(rf"\$\(call {name},([^,()]*)\)", _filled(found.group(1)), text)
+    return text
+
+
+def _filled(body: str) -> "Callable[[re.Match[str]], str]":
+    """The substitution that puts *body* where a call stood, with `$(1)` as the call's argument."""
+    return lambda call: body.replace("$(1)", call.group(1))
+
+
 def makefile_live_recipe(text: str, target: str) -> "list[str]":
     """Recipe lines of *target* that the shell would actually run.
+
+    A call to a recipe macro (:data:`RECIPE_MACROS`) is read as the macro's body.
 
     Commented (``\\t# ``) and ``$(SAY)`` lines are dropped: both are how a
     removed leg most plausibly leaves a trace that still contains its own
@@ -35,7 +75,7 @@ def makefile_live_recipe(text: str, target: str) -> "list[str]":
     """
     lines: "list[str]" = []
     in_target = False
-    for line in text.splitlines():
+    for line in expand_macro_calls(text).splitlines():
         if line.startswith("\t"):
             if in_target and not is_commented_recipe(line) and not is_say_recipe(line):
                 lines.append(line)

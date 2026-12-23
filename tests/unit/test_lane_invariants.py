@@ -75,6 +75,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -2525,7 +2526,7 @@ def test_the_family_runs_on_the_primary_interpreter_only_in_the_release_rows(
 VIEW_LEASE_TARGETS = ["bed-reap", "vm-health", "qemu-restart", "console-logout"]
 """The targets that take the lease with ``bed_acquire_view``: they read or reap hosts, so a view
 is theirs to honour."""
-VIEW_SUITE_LANES = {"coverage-bed-unix": "unix"}
+VIEW_SUITE_LANES = {"coverage-bed-unix": "unix", "conformance-bed-unix": "unix"}
 """The suites that accept a view, each with the lab it needs. They touch only that lab's hosts,
 so they take ``bed_acquire_lab``, which refuses a view without it. Every other leased suite
 takes ``bed_acquire``, which refuses any view."""
@@ -2541,6 +2542,8 @@ BED_TARGETS_DIRECT = [
     "coverage-bed-modules",
     "coverage-bed-guests",
     "conformance-bed",
+    "conformance-bed-unix",
+    "conformance-bed-guests",
     "kmodcov",
     "stability-unix",
     "stability-tunnel",
@@ -2719,11 +2722,11 @@ def _bed_targets_in_the_makefile() -> "list[str]":
     return sorted({n for n in names if any("call bed_acquire" in x for x in _bed_lines(n))})
 
 
-def _logical_steps(target: str) -> "list[str]":
-    """The live recipe of *target* as the shell sees it: continuation lines joined."""
+def _join_continuations(lines: Iterable[str]) -> "list[str]":
+    """*lines* as the shell sees them: each backslash continuation joined to the line it ends."""
     steps: "list[str]" = []
     joining = False
-    for raw in makefile_live_recipe(_MAKEFILE_TEXT, target):
+    for raw in lines:
         piece = raw.strip()
         if joining:
             steps[-1] = steps[-1].removesuffix("\\").rstrip() + " " + piece
@@ -2731,6 +2734,11 @@ def _logical_steps(target: str) -> "list[str]":
             steps.append(piece)
         joining = piece.endswith("\\")
     return steps
+
+
+def _logical_steps(target: str) -> "list[str]":
+    """The live recipe of *target* as the shell sees it: continuation lines joined."""
+    return _join_continuations(makefile_live_recipe(_MAKEFILE_TEXT, target))
 
 
 def test_the_bed_target_census_found_the_lists_targets() -> None:
@@ -2794,6 +2802,184 @@ def test_every_bed_target_dry_runs_to_valid_shell(target: str) -> None:
             ["bash", "-n"], input=dry.stdout, capture_output=True, text=True, check=False
         )
         assert parsed.returncode == 0, (target, extra, parsed.stderr)
+
+
+_CONFORMANCE_PARTS = {"conformance-bed-unix": "unix", "conformance-bed-guests": "guests"}
+"""The two parts of `conformance-bed` (#1047), each with the part it sets for itself."""
+
+
+def _dry_run(target: str, *args: str, env: "dict[str, str] | None" = None) -> str:
+    done = subprocess.run(
+        ["make", "-n", "--no-print-directory", target, *args],
+        cwd=CHECKOUT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, **(env or {})},
+    )
+    assert done.returncode == 0, (target, done.stderr)
+    return done.stdout
+
+
+def _suite_line(printed: str) -> str:
+    """The one command of a `make -n` print that runs pytest, its continuations joined."""
+    [line] = [ln for ln in _join_continuations(printed.splitlines()) if "uv run pytest" in ln]
+    return line
+
+
+def _pytest_command(printed: str) -> str:
+    """The `timeout ... uv run pytest ...` command of a lane's print, as every bed lane spells it.
+
+    Cut where the variables end and the command starts, and the JUnit directory and file named
+    for the lane made the same, so what is left is what the lanes must share.
+    """
+    found = re.search(r"\btimeout\b.*?\buv run pytest\b[^;]*", _suite_line(printed))
+    assert found, printed
+    return re.sub(r"conformance-bed(?:-unix|-guests)?", "conformance-bed", found.group(0))
+
+
+@pytest.mark.parametrize(("target", "part"), _CONFORMANCE_PARTS.items())
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [
+        pytest.param([], {}, id="plain"),
+        pytest.param(
+            ["CONFORMANCE_CELLS=8"],
+            {
+                "OTTO_CONFORMANCE_PART": "the-other-one",
+                "OTTO_CONFORMANCE_CELLS": "3",
+                "OTTO_CONFORMANCE_RUN": "inherited",
+                "OTTO_CONFORMANCE_OBSERVATIONS": "/tmp/elsewhere",
+            },
+            id="narrowed-from-outside",
+        ),
+    ],
+)
+def test_a_conformance_part_sets_its_own_part_budget_run_and_directory(
+    target: str, part: str, args: "list[str]", env: "dict[str, str]"
+) -> None:
+    """A stamped lane sets its own part and exhaustive budget; nothing inherited narrows it.
+
+    The recipe prefixes the pytest command with each variable, so it wins over one exported
+    or one a caller passes to make (`CONFORMANCE_CELLS=8`), and each is set once. The run and
+    the directory are the ones the recipe made: a fresh directory named by the run id.
+    """
+    line = _suite_line(_dry_run(target, *args, env=env))
+    before_pytest = line.split("uv run pytest")[0]
+    assigned = re.findall(r"\b(OTTO_CONFORMANCE_[A-Z]+)=(\S+)", before_pytest)
+    assert re.search(r"\bPYTEST_ADDOPTS= ", before_pytest), "an exported -k or -m cannot narrow it"
+    assert dict(assigned) == {
+        "OTTO_CONFORMANCE_BED": "1",
+        "OTTO_CONFORMANCE_CELLS": "all",
+        "OTTO_CONFORMANCE_PART": part,
+        "OTTO_CONFORMANCE_RUN": "$run",
+        "OTTO_CONFORMANCE_OBSERVATIONS": "$dir",
+    }, assigned
+    assert len(assigned) == len(dict(assigned)), "a variable is set twice"
+    assert 'pytest -m "conformance" --no-cov' in line, "the whole selection, the part decides"
+    assert "mkdir $dir" in line, "a fresh directory, never `mkdir -p`: an existing one is refused"
+    assert f"--part {part} --run-id $run" in line, "judged on its own run, as the part it is"
+    assert "--write" not in line, "a part writes no matrix"
+    assert "--matrix" not in line, "it reads the committed one, with no candidate between"
+    assert "rm -rf $dir; else echo" in line, "a green judge removes the run's directory"
+    assert "records are kept in $dir" in line, "a red one keeps it and names it"
+    assert f"dir=reports/conformance-part-observations/{part}-$run" in line
+
+
+def test_the_whole_lane_and_each_part_run_one_pytest_command() -> None:
+    """One selection, spelled the same: the parts' command is the whole lane's.
+
+    The parts write their command once, in the `conformance_part` macro, and the whole lane
+    writes its own beside its fold, so this compares them as `make` prints them: equal but
+    for the variables before `timeout` (the part, the run and the directory, which only a
+    part sets) and the lane's JUnit name.
+    """
+    whole = _pytest_command(_dry_run("conformance-bed"))
+    assert 'uv run pytest -m "conformance" --no-cov' in whole
+    for target in _CONFORMANCE_PARTS:
+        assert _pytest_command(_dry_run(target)) == whole, target
+
+
+_HOSTILE = {
+    "OTTO_CONFORMANCE_BED": "1",
+    "OTTO_CONFORMANCE_PART": "unix",
+    "OTTO_CONFORMANCE_RUN": "inherited",
+    "OTTO_CONFORMANCE_OBSERVATIONS": "/tmp/elsewhere",
+    "OTTO_CONFORMANCE_CELLS": "3",
+    "CONFORMANCE_CELLS": "3",
+    "PYTEST_ADDOPTS": "-k nothing",
+}
+"""What a developer investigating a part may have exported before certifying a release."""
+
+
+def _assigned(line: str) -> "dict[str, str]":
+    """The `OTTO_CONFORMANCE_*` assignments in front of the pytest command of *line*."""
+    return dict(
+        re.findall(r"\b(OTTO_CONFORMANCE_[A-Z]+)=(\S*)", line.split("uv run pytest", maxsplit=1)[0])
+    )
+
+
+def test_the_whole_conformance_lane_is_never_a_part_whatever_is_exported() -> None:
+    """The whole lane sets the part, the run id and the directory EMPTY, which unsets them.
+
+    An exported part would deselect the other part's items and certify a partial matrix; an
+    exported directory would send the records away from the one the fold reads. The cell
+    budget stays the by-hand knob (`CONFORMANCE_CELLS`).
+    """
+    line = _suite_line(_dry_run("conformance-bed", env=_HOSTILE))
+    assigned = _assigned(line)
+    assert assigned["OTTO_CONFORMANCE_PART"] == ""
+    assert assigned["OTTO_CONFORMANCE_RUN"] == ""
+    assert assigned["OTTO_CONFORMANCE_OBSERVATIONS"] == ""
+    assert assigned["OTTO_CONFORMANCE_CELLS"] == "3", "by-hand sampling stays"
+    assert "--part" not in line
+
+
+@pytest.mark.parametrize("target", _CONFORMANCE_PARTS)
+def test_a_conformance_part_ignores_what_is_exported(target: str) -> None:
+    """Hostile inherited values change nothing a part sets: its part, all cells, its own run."""
+    line = _suite_line(_dry_run(target, env=_HOSTILE))
+    assigned = _assigned(line)
+    assert assigned["OTTO_CONFORMANCE_PART"] == _CONFORMANCE_PARTS[target]
+    assert assigned["OTTO_CONFORMANCE_CELLS"] == "all"
+    assert assigned["OTTO_CONFORMANCE_RUN"] == "$run"
+    assert assigned["OTTO_CONFORMANCE_OBSERVATIONS"] == "$dir"
+    assert re.search(r"\bPYTEST_ADDOPTS= ", line.split("uv run pytest")[0])
+
+
+def test_the_hermetic_conformance_lane_selects_its_own_venue_whatever_is_exported() -> None:
+    """`make conformance` empties the bed knob, the part and the run id: it is the hermetic venue.
+
+    An exported bed venue would resolve the bed's hosts without a lease, and an exported part
+    would deselect half of what the lane promises. The cell budget stays the caller's.
+    """
+    line = _suite_line(_dry_run("conformance", env=_HOSTILE))
+    assigned = _assigned(line)
+    assert assigned["OTTO_CONFORMANCE_BED"] == ""
+    assert assigned["OTTO_CONFORMANCE_PART"] == ""
+    assert assigned["OTTO_CONFORMANCE_RUN"] == ""
+    assert "OTTO_CONFORMANCE_CELLS" not in assigned, "the sampling knob is the caller's"
+
+
+def test_release_matrix_certifies_an_exhaustive_unfiltered_whole_run() -> None:
+    """`release-matrix` runs the whole lane with every cell and no inherited pytest filter."""
+    printed = _dry_run("release-matrix", env=_HOSTILE)
+    assert "conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS=" in printed
+    assert _assigned(_suite_line(printed))["OTTO_CONFORMANCE_CELLS"] == "all"
+    assert _assigned(_suite_line(printed))["OTTO_CONFORMANCE_PART"] == ""
+
+
+def test_the_conformance_parts_are_the_venues_parts_and_only_the_unix_one_takes_a_view() -> None:
+    """The Makefile's two targets are `_venue.PARTS`, so a part cannot be added in one place."""
+    from tests.conformance._venue import PARTS
+
+    assert sorted(_CONFORMANCE_PARTS.values()) == sorted(PARTS)
+    assert {t: ln for t, ln in VIEW_SUITE_LANES.items() if t.startswith("conformance")} == {
+        "conformance-bed-unix": "unix"
+    }
+    for target in _CONFORMANCE_PARTS:
+        assert f"{target} " in _MAKEFILE_TEXT.split(".PHONY:", 1)[1].splitlines()[0] + " "
+    assert gs.LANE_PARTS["make conformance-bed"] == [f"make {t}" for t in _CONFORMANCE_PARTS]
 
 
 def test_make_help_expands_to_valid_shell() -> None:
@@ -3140,7 +3326,7 @@ def test_the_coverage_bed_parts_are_spelled_as_complements_of_the_bed_half() -> 
             ], legs
             assert "-n0" in recipe[1], recipe
             assert "-n0" not in recipe[0], recipe
-    # the whole lane stays by hand, with its own unsplit recipe: no `$(MAKE)` of its parts
+    # the whole lane keeps its own unsplit recipe: no `$(MAKE)` of its parts
     assert not [ln for ln in _bed_lines("coverage-bed") if "$(MAKE)" in ln]
     assert [leg.expr for leg in make_legs("coverage-bed")] == [
         f"{bed} and not serial_timing",
