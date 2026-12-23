@@ -839,7 +839,9 @@ BED_GOALS = [
     "chaos-embedded",
 ]
 """The lanes that take the bed lease, stamped: the tip runs the bed half (`coverage-bed`)
-when the diff reaches it (`bed_reach`), plus the diff's bed lanes and bed special rows."""
+when the diff reaches it (`bed_reach`), plus the diff's bed lanes and bed special rows. A part
+of a lane (:data:`LANE_PARTS`) is a goal of its own; the tip names it once a part of that lane
+is held back (:func:`expand_parts`)."""
 COMMIT_ONLY_GOALS = [
     "quick",
     "quick-guards",
@@ -897,6 +899,17 @@ def held_back(key: str) -> "tuple[str, str] | None":
     return None
 
 
+LANE_PARTS: "dict[str, list[str]]" = {}
+"""A whole bed lane's exact line to its parts' exact lines, in run order — the ONE place that
+says what a lane's parts are, keyed as :data:`SUSPENDED_LANES` and :data:`HOSTED_LANES` are.
+
+The oracle names the whole lane everywhere, and it runs whole, which is faster than its parts
+one after another. Once a part is held back (:func:`held_back`), :func:`expand_parts` replaces
+the lane with all its parts, once, over the composed list, and each is then hosted, suspended
+or stamped on its own key. Each key and each part is one line of one goal, a goal in
+:data:`BED_GOALS`, and no part is a key. Empty means no lane has parts."""
+
+
 class UnknownGoalError(ValueError):
     """The oracle met a line whose goals it does not classify."""
 
@@ -919,6 +932,36 @@ def goals(line: str) -> "list[str]":
     if not found or unknown:
         raise UnknownGoalError(f"the oracle emitted a lane it does not classify: {line}")
     return found
+
+
+def expand_parts(lines: "list[str]") -> "list[str]":
+    """Return *lines* with each lane that has a part held back replaced by all its parts.
+
+    A lane of :data:`LANE_PARTS` with no part held back stays whole, and so does one held back
+    whole. Otherwise its parts take its place in the order; one the list already names stays
+    where it first appears (:func:`commands` deduplicates). Every line, and every part, is
+    classified by :func:`goals`. A line that names such a lane in any other form than its exact
+    line (with a variable, or beside another goal) raises :class:`UnknownGoalError`: it would
+    run the whole lane where its parts are due.
+    """
+    out: "list[str]" = []
+    for line in lines:
+        named = goals(line)
+        if line in LANE_PARTS:
+            parts = LANE_PARTS[line]
+            for part in parts:
+                goals(part)
+            split = held_back(line) is None and any(held_back(part) for part in parts)
+            out += parts if split else [line]
+            continue
+        other_form = [g for g in named if f"make {g}" in LANE_PARTS]
+        if other_form:
+            raise UnknownGoalError(
+                f"the oracle named the lane {other_form[0]}, which has parts, in a line that is "
+                f"not its own: {line}"
+            )
+        out.append(line)
+    return out
 
 
 def is_live(line: str) -> bool:
@@ -1725,8 +1768,8 @@ BUILD_FILES = frozenset(
 def _ty_line(path: str) -> str:
     """Return the ty command for a path; `scripts/` is outside ty's root and needs the repo root."""
     if path.startswith("scripts/"):
-        return f"uv run ty check --extra-search-path . {path}"
-    return f"uv run ty check {path}"
+        return f"uv run ty check --extra-search-path . {shlex.quote(path)}"
+    return f"uv run ty check {shlex.quote(path)}"
 
 
 def _with_range(line: str, base: str, tip_rev: str) -> str:
@@ -1764,7 +1807,7 @@ def _commit_lines(scope: Scope) -> "list[str]":
         if classes & {SRC_LEAF, SCRIPTS}:
             out += [_ty_line(p) for p in python if not p.startswith("tests/")]
         if running or SCRIPTS in classes:
-            out += [f"uv run ruff check {p}" for p in python]
+            out += [f"uv run ruff check {shlex.quote(p)}" for p in python]
         if running:
             out.append("make lint-arch")
         if scope.guard_files or classes & {TESTS_STRUCTURAL, SRC_LEAF, SCRIPTS}:
@@ -1809,9 +1852,10 @@ def commands(scope: Scope, *, tip: bool, base: str, tip_rev: str = "HEAD") -> "l
     changed. Special rows add their commit lines, full column or not; a full column
     replaces quick/ty/ruff/lint-arch but never a web or docs line. Every stability line is
     one pass (:func:`stability_once`), and the test-isolation guard (`nox-unit-repeat`) is
-    never emitted: nightly's unit-repeat job runs it.
+    never emitted: nightly's unit-repeat job runs it. A bed lane with a part held back is
+    every one of its parts (:data:`LANE_PARTS`, :func:`expand_parts`), in either column.
     """
-    rest = _tip_lines(scope) if tip else _commit_lines(scope)
+    rest = expand_parts(_tip_lines(scope) if tip else _commit_lines(scope))
     return _dedupe([_with_range(line, base, tip_rev) for line in ["make check-breaking", *rest]])
 
 
@@ -2106,6 +2150,9 @@ def main(argv: "list[str] | None" = None, *, env: "dict[str, str] | None" = None
     except (GateScopeError, GateError) as exc:
         print(f"gate-scope: {exc}", file=sys.stderr)
         return 1
+    except UnknownGoalError as exc:
+        print(f"gate-scope: {exc}", file=sys.stderr)
+        return 2
     else:
         return 0
 

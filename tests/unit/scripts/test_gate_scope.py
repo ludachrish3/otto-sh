@@ -1,9 +1,11 @@
 """Pins for scripts/gate_scope.py — the diff classifier behind `make gate-scope` (#566)."""
 
+import dataclasses
 import functools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import types
@@ -640,6 +642,14 @@ def test_the_conformance_bed_witness_routes_to_the_bed_lane_only():
     assert scope.quick_paths == []
 
 
+_BED_ONLY_CONFORMANCE_PATHS = {
+    "tests/conformance/test_bed_opener_witness.py",
+    "tests/conformance/test_nc_rung_contract.py",
+} | {f"tests/conformance/{module}" for module in BED_ONLY_MODULES}
+"""Every conformance module routed to the bed lane alone: the two carrying the
+`conformance_bed` mark and the modules the hermetic venue does not collect."""
+
+
 def test_every_bed_only_conformance_module_routes_to_the_bed_lane_only():
     """The modules the conformance conftest collects only in the bed have a bed-only row.
 
@@ -659,12 +669,7 @@ def test_every_bed_only_conformance_module_routes_to_the_bed_lane_only():
             f"bed-lane-only row for it"
         )
     routed_bed_only = {glob for glob, columns in rows.items() if columns == (bed_only, bed_only)}
-    marked = {
-        "tests/conformance/test_bed_opener_witness.py",
-        "tests/conformance/test_nc_rung_contract.py",
-    }
-    expected = marked | {f"tests/conformance/{module}" for module in BED_ONLY_MODULES}
-    assert routed_bed_only == expected, (
+    assert routed_bed_only == _BED_ONLY_CONFORMANCE_PATHS, (
         "a conformance module routed to the bed lane alone is neither in BED_ONLY_MODULES "
         "nor carries the `conformance_bed` mark"
     )
@@ -3360,3 +3365,251 @@ def test_a_config_row_is_every_reader_of_its_file(path, names):
     }
     assert gs.classify_path(path) == gs.TESTS_LEAF
     assert gs.config_readers(sources, names) == gs.CONFIG_ROWS[path]
+
+
+# --- LANE_PARTS: one table says what a bed lane's parts are --------------------------------
+
+_SPLITS = {
+    "make coverage-bed": [
+        "make coverage-bed-unix",
+        "make coverage-bed-modules",
+        "make coverage-bed-guests",
+    ],
+    "make conformance-bed": ["make conformance-bed-unix", "make conformance-bed-guests"],
+}
+
+
+def _patch_split(monkeypatch):
+    """Give both lanes their parts, known bed goals, and host the first part of each."""
+    part_goals = [line.split()[1] for parts in _SPLITS.values() for line in parts]
+    monkeypatch.setattr(gs, "LANE_PARTS", _SPLITS)
+    monkeypatch.setattr(gs, "BED_GOALS", [*gs.BED_GOALS, *part_goals])
+    monkeypatch.setattr(gs, "STAMPED_GOALS", [*gs.STAMPED_GOALS, *part_goals])
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {})
+    monkeypatch.setattr(gs, "HOSTED_LANES", {parts[0]: "bed-job" for parts in _SPLITS.values()})
+
+
+def _patch_whole(monkeypatch):
+    """No lane split, held back or hosted: whatever the real tables say today."""
+    for table in ("LANE_PARTS", "HOSTED_LANES", "SUSPENDED_LANES"):
+        monkeypatch.setattr(gs, table, {})
+
+
+def _whole_commands(monkeypatch, scope, tip):
+    """The oracle's list with every lane whole: the baseline each split is compared with."""
+    with monkeypatch.context() as inner:
+        _patch_whole(inner)
+        return gs.commands(scope, tip=tip, base="origin/main")
+
+
+def _in_parts(lines):
+    """The whole-lane list with each whole lane replaced by all its parts, in order."""
+    out = []
+    for line in lines:
+        out += _SPLITS.get(line, [line])
+    return list(dict.fromkeys(out))
+
+
+_SPLIT_ROWS = [
+    glob
+    for glob, _commit, tip in gs.SPECIAL_TREES
+    if "make conformance-bed" in tip and "*" not in glob
+]
+_BED_TEST = "tests/integration/host/test_new.py"
+_SPLIT_SCOPES = {
+    "a source change": ([gs.Change("src/otto/host/unix.py", "M")], {}),
+    **{f"row {glob}": ([gs.Change(glob, "M")], {}) for glob in _SPLIT_ROWS},
+    "a conformance helper": ([gs.Change("tests/conformance/_container_cells.py", "M")], {}),
+    "a bed conftest": ([gs.Change("tests/conformance/conftest.py", "M")], {}),
+    "an added bed test": ([gs.Change(_BED_TEST, "A")], {("head", _BED_TEST): _BED_MARKED}),
+    "a deleted bed test": ([gs.Change(_BED_TEST, "D")], {("base", _BED_TEST): _BED_MARKED}),
+    "an escalating change": ([gs.Change("Makefile", "M")], {}),
+}
+
+
+def test_the_scenarios_hold_every_conformance_row():
+    """One scenario for each module routed to the bed lane alone, counted by no number."""
+    assert set(_SPLIT_ROWS) == _BED_ONLY_CONFORMANCE_PATHS
+    rows = {name.removeprefix("row ") for name in _SPLIT_SCOPES if name.startswith("row ")}
+    assert rows == _BED_ONLY_CONFORMANCE_PATHS
+
+
+def test_the_real_split_table_is_made_of_single_bed_goal_lines():
+    parts = [part for found in gs.LANE_PARTS.values() for part in found]
+    assert len(parts) == len(set(parts)), "a part is named once"
+    for whole, found in gs.LANE_PARTS.items():
+        assert found, f"{whole} is split into nothing"
+        for line in [whole, *found]:
+            assert len(gs.goals(line)) == 1
+            assert gs.goals(line)[0] in gs.BED_GOALS
+        assert whole not in parts, "a part is never itself a whole lane"
+        assert gs.held_back(whole) is None or not any(map(gs.held_back, found)), (
+            "a lane is held back whole or by its parts, not both"
+        )
+
+
+@pytest.mark.parametrize("tip", [True, False], ids=["tip", "commit"])
+@pytest.mark.parametrize("name", list(_SPLIT_SCOPES))
+def test_a_lane_with_a_hosted_part_is_named_as_all_its_parts(name, tip, monkeypatch):
+    changes, files = _SPLIT_SCOPES[name]
+    scope = _scope(changes, files)
+    whole = _whole_commands(monkeypatch, scope, tip)
+    _patch_split(monkeypatch)
+    assert gs.commands(scope, tip=tip, base="origin/main") == _in_parts(whole)
+
+
+@pytest.mark.parametrize("tip", [True, False], ids=["tip", "commit"])
+@pytest.mark.parametrize("name", list(_SPLIT_SCOPES))
+def test_a_lane_runs_whole_while_none_of_its_parts_is_held_back(name, tip, monkeypatch):
+    changes, files = _SPLIT_SCOPES[name]
+    scope = _scope(changes, files)
+    whole = _whole_commands(monkeypatch, scope, tip)
+    _patch_split(monkeypatch)
+    monkeypatch.setattr(gs, "HOSTED_LANES", {})
+    assert gs.commands(scope, tip=tip, base="origin/main") == whole
+
+
+@pytest.mark.parametrize("table", ["HOSTED_LANES", "SUSPENDED_LANES"])
+@pytest.mark.parametrize("lane", list(_SPLITS))
+def test_a_part_held_back_splits_its_own_lane_only(lane, table, monkeypatch):
+    _patch_split(monkeypatch)
+    monkeypatch.setattr(gs, "HOSTED_LANES", {})
+    monkeypatch.setattr(gs, table, {_SPLITS[lane][-1]: "held"})
+    (other,) = set(_SPLITS) - {lane}
+    assert gs.expand_parts([other, lane]) == [other, *_SPLITS[lane]]
+
+
+def test_a_lane_held_back_whole_is_not_split(monkeypatch):
+    """Its parts would otherwise run while the lane they make up is suspended."""
+    _patch_split(monkeypatch)
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {"make coverage-bed": "test: held back"})
+    assert gs.expand_parts(["make coverage-bed"]) == ["make coverage-bed"]
+
+
+@pytest.mark.parametrize("name", list(_SPLIT_SCOPES))
+def test_every_scenario_names_a_split_lane_in_a_column(name, monkeypatch):
+    """The comparison above proves something only where a whole lane is named."""
+    changes, files = _SPLIT_SCOPES[name]
+    scope = _scope(changes, files)
+    named = [
+        line
+        for tip in (True, False)
+        for line in _whole_commands(monkeypatch, scope, tip)
+        if line in _SPLITS
+    ]
+    assert named, f"{name} names no lane the table splits"
+
+
+def test_the_commit_column_of_a_full_gate_names_the_parts_of_the_bed_half(monkeypatch):
+    scope = _scope([gs.Change("Makefile", "M")])
+    _patch_split(monkeypatch)
+    lines = gs.commands(scope, tip=False, base="origin/main")
+    assert _SPLITS["make coverage-bed"] == [line for line in lines if "coverage-bed" in line]
+
+
+def test_a_lane_the_table_does_not_split_passes_through_untouched(monkeypatch):
+    _patch_split(monkeypatch)
+    lines = ["make check-vocabulary", gs.STABILITY_UNIX, 'make quick PATHS="a b"', "make docs"]
+    assert gs.expand_parts(lines) == lines
+
+
+@pytest.mark.parametrize(
+    "line", ["make coverage-bed WORKERS=3", "make check-python coverage-bed"], ids=["var", "beside"]
+)
+def test_a_split_lane_named_in_any_other_form_than_its_line_is_refused(line, monkeypatch):
+    _patch_split(monkeypatch)
+    with pytest.raises(gs.UnknownGoalError, match="the lane coverage-bed, which has parts"):
+        gs.expand_parts([line])
+
+
+def test_a_line_of_an_unknown_goal_raises_at_the_tip_and_at_the_commit(monkeypatch):
+    with pytest.raises(gs.UnknownGoalError):
+        gs.expand_parts(["make no-such-goal"])
+    scope = dataclasses.replace(
+        _scope([gs.Change("src/otto/host/unix.py", "M")]),
+        special=["make no-such-goal"],
+        special_tip=["make no-such-goal"],
+    )
+    for tip in (True, False):
+        with pytest.raises(gs.UnknownGoalError):
+            gs.commands(scope, tip=tip, base="origin/main")
+    commit_only = dataclasses.replace(scope, special_tip=[])
+    with pytest.raises(gs.UnknownGoalError):
+        gs.commands(commit_only, tip=False, base="origin/main")
+
+
+def test_a_part_of_an_unknown_goal_raises(monkeypatch):
+    monkeypatch.setattr(gs, "LANE_PARTS", {"make coverage-bed": ["make coverage-bed-nowhere"]})
+    with pytest.raises(gs.UnknownGoalError):
+        gs.expand_parts(["make coverage-bed"])
+
+
+@pytest.mark.parametrize("part_first", [True, False], ids=["part-first", "whole-first"])
+def test_a_part_named_beside_its_whole_lane_is_listed_once(part_first, monkeypatch):
+    _patch_split(monkeypatch)
+    part = "make conformance-bed-guests"
+    base = _scope([gs.Change("src/otto/host/unix.py", "M")])
+    scope = dataclasses.replace(
+        base,
+        bed_lanes=[part] if part_first else ["make conformance-bed"],
+        special_tip=["make conformance-bed"] if part_first else [part],
+    )
+    lines = gs.commands(scope, tip=True, base="origin/main")
+    conformance = [line for line in lines if "conformance-bed" in line]
+    assert sorted(conformance) == sorted(_SPLITS["make conformance-bed"])
+    assert len(conformance) == 2, "each part once"
+    assert conformance[0] == (part if part_first else "make conformance-bed-unix")
+
+
+def _host_branch(repo):
+    """A branch off main whose one commit changes src/otto/host: it reaches conformance-bed."""
+    _git(repo, "checkout", "-qb", "hostfeat", "main")
+    (repo / "src/otto/host").mkdir(parents=True)
+    (repo / "src/otto/host/unix.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "host")
+    return _git(repo, "rev-parse", "hostfeat").strip()
+
+
+@pytest.mark.parametrize("branch", ["feature", "host"])
+def test_the_parts_of_a_plan_are_stamped_hosted_or_suspended_and_together_the_whole(
+    branch, tmp_path, monkeypatch
+):
+    repo = _repo(tmp_path)
+    base = _git(repo, "rev-parse", "main").strip()
+    tip = _host_branch(repo) if branch == "host" else _git(repo, "rev-parse", "feature").strip()
+    with monkeypatch.context() as inner:
+        _patch_whole(inner)
+        whole = gs.plan(repo, base, tip, git_env(repo))
+    assert any(key in _SPLITS for key in whole.stamped)
+    _patch_split(monkeypatch)
+    holds = {"make coverage-bed-unix": "bed-job", "make conformance-bed-unix": "bed-job"}
+    monkeypatch.setattr(gs, "HOSTED_LANES", holds)
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {"make coverage-bed-guests": "test: held back"})
+    p = gs.plan(repo, base, tip, git_env(repo))
+    assert p.hosted == [key for key in _in_parts(whole.stamped) if key in holds]
+    assert p.suspended == ["make coverage-bed-guests"]
+    assert not set(p.stamped) & set(_SPLITS)
+    named = [*p.stamped, *p.hosted, *p.suspended]
+    assert sorted(named) == sorted(_in_parts(whole.stamped))
+    assert p.reaches_bed is True
+
+
+def test_a_path_with_an_unbalanced_quote_is_quoted_in_the_ruff_and_ty_lines():
+    path = "src/otto/cli/it's.py"
+    scope = _scope([gs.Change(path, "M")], head_paths={path, "tests/unit/cli/test_a.py"})
+    lines = gs.commands(scope, tip=False, base="origin/main")
+    assert f"uv run ruff check {shlex.quote(path)}" in lines
+    assert f"uv run ty check {shlex.quote(path)}" in lines
+    assert all(shlex.split(line) for line in lines)
+
+
+def test_main_reports_an_unclassified_line_and_exits_2(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path)
+
+    def refuse(*args, **kwargs):
+        raise gs.UnknownGoalError("the oracle emitted a lane it does not classify: make x")
+
+    monkeypatch.setattr(gs, "render", refuse)
+    assert _main(monkeypatch, repo, "--base", "main") == 2
+    assert "does not classify: make x" in capsys.readouterr().err
