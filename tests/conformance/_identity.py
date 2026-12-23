@@ -16,7 +16,11 @@ identity contract alone reads ``whoami_case``. The command half alone reads
 ``asks_root_refusal``, ``asks_the_login``, ``has_a_user_to_ask``,
 ``leave_as_found``, ``reaches_only_the_login`` and ``ROOT_BY_NAME_REFUSED``.
 The command and the transfer halves both read ``judge_refusal`` and
-``root_target``, and the transfer half reads ``passing_directions`` too.
+``root_target``, and the transfer half reads ``passing_directions`` too. The transfer
+half and the named user's path contract both ask a cell's legs, and read which ones
+(``asked_legs``), on which of them a transfer naming no user is another account's today
+(``wrong_account_legs``) and whose (``broken_road``), and how a leg is opened
+(``opened_leg``); the transfer half alone reads ``wrong_account_issue`` for one leg.
 """
 
 import contextlib
@@ -29,9 +33,20 @@ from otto.host.login_proxy import LoginProxyError
 from otto.result import CommandResult
 from otto.testing import OutputCase
 from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import RUN, is_leg, on_console
+from tests.conformance._entry import (
+    ALL_LEGS,
+    OWN_CREDENTIAL,
+    RUN,
+    is_leg,
+    leg_of,
+    on_console,
+)
 from tests.conformance._framing import clean
 from tests.conformance._halves import refuses
+from tests.conformance._known_failure import (
+    OWN_CREDENTIAL_TRANSFER_ISSUE,
+    PROXIED_TRANSFER_ISSUE,
+)
 from tests.conformance._options import (
     NO_PASSWORD_SENTENCE,
     Answer,
@@ -44,8 +59,10 @@ from tests.conformance._options import (
     owed_refusal,
     value_mismatch,
 )
+from tests.conformance._owned_files import prove_login, setup_host
 from tests.conformance._resolved import ELEVATION, OWN_LOGIN, ResolvedCell, Target
 from tests.conformance._sample import cell_label
+from tests.conformance._transfer import opens_its_own_ssh
 
 
 def whoami_command(resolved: ResolvedCell) -> str:
@@ -152,6 +169,82 @@ def refused_on_console(resolved: ResolvedCell, target: Target) -> bool:
     if target.reached_by == ELEVATION:
         return resolved.root_by_name
     return target.reached_by == OWN_LOGIN
+
+
+def asked_legs(resolved: ResolvedCell) -> "list[ResolvedCell]":
+    """Each leg of *resolved* a contract asks a transfer on, in :data:`ALL_LEGS` order: one
+    with a login and a setup road."""
+    legs = (leg_of(resolved, name) for name in ALL_LEGS)
+    return [leg for leg in legs if leg and leg.login is not None and leg.setup_login is not None]
+
+
+def login_prefix(leg: ResolvedCell) -> str:
+    """What begins the names of the parts *leg*'s login is asked, naming no user."""
+    return f"{leg.leg}/login"
+
+
+def wrong_account_issue(leg: ResolvedCell) -> "int | None":
+    """The filed defect that makes *leg*'s transfer naming no user run as another account
+    than its login, or ``None``: on the own-credential leg, the account the transfer signs in
+    as; on a path leg whose carrier opens a connection of its own, its ssh connection's or
+    the one it signs in on itself (``ResolvedCell.transfer_login``), the account the leg
+    connected as."""
+    if leg.leg == OWN_CREDENTIAL:
+        return OWN_CREDENTIAL_TRANSFER_ISSUE
+    if opens_its_own_ssh(leg.cell.transfer) or leg.transfer_login not in (None, leg.login):
+        return PROXIED_TRANSFER_ISSUE
+    return None
+
+
+WRONG_ACCOUNT_SAID = {
+    PROXIED_TRANSFER_ISSUE: "the account you connected as",
+    OWN_CREDENTIAL_TRANSFER_ISSUE: "the account it signs in as",
+}
+"""Whose a file a leg's transfer naming no user moves is, by the defect that moves it."""
+
+
+def wrong_account_legs(resolved: ResolvedCell) -> "dict[int, list[ResolvedCell]]":
+    """The legs of *resolved* whose transfer naming no user runs as another account than
+    their login today, by the defect (:func:`wrong_account_issue`)."""
+    wrong: "dict[int, list[ResolvedCell]]" = {}
+    for leg in asked_legs(resolved):
+        issue = wrong_account_issue(leg)
+        if issue is not None:
+            wrong.setdefault(issue, []).append(leg)
+    return wrong
+
+
+def on_the_logins(legs: "list[ResolvedCell]") -> str:
+    """*legs* in an expected failure's words: "on the proxied and the chained login"."""
+    return f"on the {' and the '.join(leg.leg for leg in legs)} login"
+
+
+def broken_road(leg: ResolvedCell) -> str:
+    """The account *leg*'s transfer naming no user would run as if it were not the login's:
+    the one the transfer signs in as where that is another account, else the one the leg
+    connected as."""
+    assert leg.setup_login is not None
+    signed_in = leg.transfer_login
+    return signed_in if signed_in not in (None, leg.login) else leg.setup_login
+
+
+@contextlib.asynccontextmanager
+async def opened_leg(leg: ResolvedCell) -> "AsyncIterator[tuple[BaseHost, BaseHost]]":
+    """*leg*'s own host, open, and the host its files are placed through, the base cell's
+    login, each proved to be the account it is declared to be.
+
+    A terminal that is another account's is no leg: one whose proxy was skipped, or that took
+    the transfer's credential for its own. What its transfers would do is what the known
+    defects do (:func:`wrong_account_issue`), so it is refused before any is made.
+
+    Raises:
+        OwnedFileError: the leg's terminal, or the setup road
+            (:func:`~tests.conformance._owned_files.setup_host`), answered another account.
+    """
+    assert leg.login is not None
+    async with leg.open_host() as host, setup_host(host, leg) as setup:
+        await prove_login(host, leg, leg.login, "the leg's own terminal")
+        yield host, setup
 
 
 def asks_the_login(resolved: ResolvedCell) -> bool:

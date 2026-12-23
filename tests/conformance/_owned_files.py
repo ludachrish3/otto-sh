@@ -207,19 +207,29 @@ async def setup_host(host: BaseHost, resolved: ResolvedCell) -> AsyncIterator[Ba
 
 async def _prove_setup_login(setup: BaseHost, resolved: ResolvedCell) -> None:
     """*setup* answers as the cell's declared
-    :attr:`~tests.conformance._resolved.ResolvedCell.setup_login`, asked through ``run``, the
-    road every placement here takes. THE ONE PROOF of a setup road's account.
+    :attr:`~tests.conformance._resolved.ResolvedCell.setup_login` (:func:`prove_login`).
 
     Raises:
-        OwnedFileError: the cell declares no setup login or no who-am-I command, or the
-            road answered another account or nothing usable.
+        OwnedFileError: the cell declares no setup login, or :func:`prove_login`'s.
     """
     declared = resolved.setup_login
     if declared is None:
         raise OwnedFileError(f"{cell_label(resolved)}: a setup road needs a declared login")
-    answered_as = await road_answer(setup, resolved)
-    if login_answered(answered_as) != declared:
-        _refuse(resolved, f"the setup road must answer as {declared!r}", answered_as)
+    await prove_login(setup, resolved, declared, "the setup road")
+
+
+async def prove_login(host: BaseHost, resolved: ResolvedCell, login: str, road: str) -> None:
+    """*host*, *road* in the failure's words, answers as *login*, asked through ``run``, the
+    road every placement here takes. THE ONE PROOF of the account a road is, made before
+    anything is asked of it.
+
+    Raises:
+        OwnedFileError: the cell has no who-am-I command, or the road answered another
+            account or nothing usable.
+    """
+    answered_as = await road_answer(host, resolved)
+    if login_answered(answered_as) != login:
+        _refuse(resolved, f"{road} must answer as {login!r}", answered_as)
 
 
 async def road_answer(host: BaseHost, resolved: ResolvedCell) -> CommandResult:

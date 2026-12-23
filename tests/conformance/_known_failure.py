@@ -46,17 +46,24 @@ PROXIED_TRANSFER_ISSUE = 2275
 """The filed defect: on a proxied login, a ``put`` or ``get`` naming no user over a carrier
 that opens a connection of its own (scp and sftp their ssh one, ftp the one it signs in on)
 runs as the account you connected as, not the login. Read by the transfer identity
-contract's expected failure."""
+contract's expected failure and, for a relative path, by the named user's path
+contract's."""
 
 OWN_CREDENTIAL_TRANSFER_ISSUE = 2283
 """The filed defect: where a lab entry scopes a credential to a transfer that signs in for
 itself (ftp), a ``put`` or ``get`` naming no user runs as that credential's account, not
-the login the session is. Read by the transfer identity contract's expected failure."""
+the login the session is. Read as :data:`PROXIED_TRANSFER_ISSUE` is."""
 
 OWN_SIGN_IN_USER_ISSUE = 2284
 """The filed defect: ``put`` and ``get`` with ``user=`` over a transfer that signs in for
 itself (ftp) raise ``NotImplementedError`` for every user, nothing placed. Read by the
 transfer identity contract's expected failure."""
+
+AS_USER_HOME_ISSUE = 2306
+"""The filed defect: over a transfer that opens a connection of its own (scp, sftp, ftp), a
+``put`` or a ``get`` inside ``as_user()`` runs as the login, in the login's home. Read by
+the named user's path contract's expected failure and by its
+:class:`~scripts.render_support_matrix.Defect`."""
 
 NC_LINK_SIZE_ISSUE = 2290
 """The filed defect: a ``put`` over ``nc`` onto a symbolic link writes the link's target

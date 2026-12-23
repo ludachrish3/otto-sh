@@ -22,8 +22,9 @@ from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
+from tests._fixtures.leg_cells import modelled_leg
 from tests._fixtures.profiles import Cell
-from tests.conformance import _owned_files, _transferred
+from tests.conformance import _identity, _owned_files, _transferred
 from tests.conformance import test_identity_transfer_contract as contract
 from tests.conformance._known_failure import (
     NAMED_USER_TRANSFER_ISSUE,
@@ -1125,7 +1126,7 @@ def _with_legs(
     async def open_base():
         yield base
 
-    cell = Cell("modelled", "ssh", transfer)
+    cell = _cell(cell=Cell("modelled", "ssh", transfer), open_host=open_base)
     built: "dict[str, ResolvedCell]" = {}
     for leg in legs:
         device = Device(
@@ -1144,20 +1145,18 @@ def _with_legs(
 
             return opener()
 
-        built[leg] = _cell(
-            cell=cell,
-            open_host=open_leg,
+        built[leg] = modelled_leg(
+            cell,
+            leg,
+            open_leg,
             login=_LEG,
-            leg=leg,
-            hops=(_LOGIN,) if leg == "proxied" else (_LOGIN, _MIDDLE),
+            middle=_MIDDLE,
             login_sudo=SudoFact(False, may_sudo, True),
             proxy_users=(
                 (ProxyUser(login=_PROXY, proxy="sudo-su-shell", via=_LOGIN),) if proxy_user else ()
             ),
-            open_setup_host=open_base,
-            setup_login=_LOGIN,
         )
-    return _cell(cell=cell, open_host=open_base, **built)
+    return dataclasses.replace(cell, **built)
 
 
 async def _leg_item(resolved: ResolvedCell, tmp_path: Path) -> None:
@@ -1594,15 +1593,9 @@ def _own_credential(*, signs_in_as: "str | None", terminal_as: str = _LOGIN) -> 
     async def open_leg():
         yield leg_device
 
-    leg = _cell(
-        cell=_FTP,
-        open_host=open_leg,
-        leg="own-credential",
-        transfer_login=_OTHER,
-        open_setup_host=open_base,
-        setup_login=_LOGIN,
-    )
-    return _cell(cell=_FTP, open_host=open_base, own_credential=leg)
+    cell = _cell(cell=_FTP, open_host=open_base)
+    leg = modelled_leg(cell, "own-credential", open_leg)
+    return dataclasses.replace(cell, own_credential=leg)
 
 
 _OWN_LOGIN = "own-credential/login"
@@ -1662,11 +1655,11 @@ def test_a_path_leg_whose_own_sign_in_is_the_connected_account_declares_that_def
     """Over ftp a path leg's transfer signs in as the account the leg connected as (its
     transfer_login), the same wrong account scp and sftp use; signed in as its login, none."""
     as_connected = _cell(cell=_FTP, leg="proxied", login=_LEG, transfer_login=_LOGIN)
-    assert contract.wrong_account_issue(as_connected) == PROXIED_TRANSFER_ISSUE
+    assert _identity.wrong_account_issue(as_connected) == PROXIED_TRANSFER_ISSUE
     as_login = dataclasses.replace(as_connected, transfer_login=_LEG)
-    assert contract.wrong_account_issue(as_login) is None
+    assert _identity.wrong_account_issue(as_login) is None
     own = dataclasses.replace(as_connected, leg="own-credential", login=_LOGIN)
-    assert contract.wrong_account_issue(own) == OWN_CREDENTIAL_TRANSFER_ISSUE
+    assert _identity.wrong_account_issue(own) == OWN_CREDENTIAL_TRANSFER_ISSUE
 
 
 @pytest.mark.asyncio
@@ -1676,11 +1669,8 @@ async def test_an_own_credential_leg_whose_terminal_took_the_ftp_credential_fail
     """The leg's own host must answer as its login before any part: a terminal signed in as
     the transfer's account fails the item as itself, never as the declared five."""
     resolved = _own_credential(signs_in_as=_OTHER, terminal_as=_OTHER)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
-    assert known is not None
-    with pytest.raises(AssertionError, match="must answer as") as failed:
+    with pytest.raises(OwnedFileError, match="the leg's own terminal must answer as"):
         await _leg_item(resolved, tmp_path)
-    assert not isinstance(failed.value, known.raises)
 
 
 def test_the_own_credential_leg_is_predicted_no_proxied_chain_refusal():

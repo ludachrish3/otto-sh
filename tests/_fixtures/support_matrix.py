@@ -387,7 +387,7 @@ SURFACES: "tuple[Surface, ...]" = (
     ),
     Surface(
         id="transfer-path-relative-user",
-        title="transfer: with a user named, a relative remote path is taken from their home",
+        title="transfer: a relative remote path is taken from the home of the user it is for",
         contract=(
             "tests/conformance/test_path_home_user_contract.py"
             "::test_a_relative_path_is_taken_from_the_named_user_s_home"
