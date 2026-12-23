@@ -2725,6 +2725,8 @@ def test_goal_classification_lives_in_the_oracle():
         "coverage-bed-modules",
         "coverage-bed-guests",
         "conformance-bed",
+        "conformance-bed-unix",
+        "conformance-bed-guests",
         "stability-unix",
         "stability-tunnel",
         "stability-embedded",
@@ -3438,6 +3440,7 @@ def test_the_scenarios_hold_every_conformance_row():
 
 
 def test_the_real_split_table_is_made_of_single_bed_goal_lines():
+    assert {k: list(v) for k, v in gs.LANE_PARTS.items()} == _SPLITS, "these parts, in run order"
     parts = [part for found in gs.LANE_PARTS.values() for part in found]
     assert len(parts) == len(set(parts)), "a part is named once"
     for whole, found in gs.LANE_PARTS.items():

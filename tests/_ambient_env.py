@@ -93,6 +93,20 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "(`all`) and by `make conformance-bed` -- nightly deliberately runs at "
         "the default sample size (spec s4), so nothing in CI sets it"
     ),
+    "OTTO_CONFORMANCE_PART": (
+        "which part of the bed conformance selection a run takes, `unix` or "
+        "`guests`; unset is the whole selection (tests/conformance/_venue.py, "
+        "current_part, read at collection by tests/conformance/conftest.py); set "
+        "by `make conformance-bed-unix` and `make conformance-bed-guests`, which "
+        "set it themselves so an inherited value cannot narrow them. Stripped, a "
+        "part would run the whole selection and judge it as a part"
+    ),
+    "OTTO_CONFORMANCE_RUN": (
+        "the id of one conformance run, which every record and the list of what "
+        "the run expects carry (tests/conformance/_observation.py, run_id); set by "
+        "`make conformance-bed-unix` and `make conformance-bed-guests`. Stripped, "
+        "the run writes no list and the part's judge refuses it"
+    ),
     "OTTO_CONFORMANCE_OBSERVATIONS": (
         "redirects where the conformance suite writes its per-cell observation "
         "records (tests/conformance/_observation.py); default "

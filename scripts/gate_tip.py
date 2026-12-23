@@ -864,7 +864,7 @@ class RunOutcome:
 Runner = Callable[["list[str] | str", Path, "dict[str, str]"], RunOutcome]
 """Run a shell line (inherit stdio, return "") or an argv (captured, stderr merged) in cwd."""
 
-_STRIPPED = ("MAKEFLAGS", "MFLAGS", "PYTEST_ADDOPTS", "BASE", "BED_LABS")
+_STRIPPED = ("MAKEFLAGS", "MFLAGS", "PYTEST_ADDOPTS", "BASE", "BED_LABS", "CONFORMANCE_CELLS")
 LEASE_PURPOSE = "gate-tip"
 """The purpose the runner's own lease record names (``make bed-status`` shows it)."""
 CANONICAL_REMOTE = "origin"
@@ -876,7 +876,8 @@ def lane_env(environ: "dict[str, str]") -> "dict[str, str]":
     """Return the lane environment: the caller's, minus make's and pytest's knobs.
 
     BED_LABS goes too: the gate holds the whole bed, and a view in its lanes would
-    leave hosts unreaped under a green stamp. Also minus the gate's own lease budget
+    leave hosts unreaped under a green stamp. So does CONFORMANCE_CELLS, which would
+    stamp a sample of `conformance-bed` as the lane. Also minus the gate's own lease budget
     (the gate queues once; lanes re-enter).
     """
     return {k: v for k, v in environ.items() if k not in _STRIPPED and k not in LEASE_BUDGET_KNOBS}

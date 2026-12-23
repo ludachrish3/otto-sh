@@ -133,6 +133,7 @@ def _resolved(spec: FtpJailCell) -> ResolvedCell:
         vocabulary=bed_vocabulary(spec.parent),
         family=family_of(_unpinned_bed_host(spec.parent)),
         login=_jail_login(spec.parent),
+        parent=spec.parent,
     )
 
 

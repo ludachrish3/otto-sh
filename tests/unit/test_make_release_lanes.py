@@ -163,9 +163,9 @@ def test_the_campaign_runs_every_lane_in_order_when_all_are_green(tmp_path: Path
     stability = next(line for line in lines if line.startswith("stability "))
     assert "COUNT=1" in stability, stability
     conformance = next(line for line in lines if line.startswith("conformance "))
-    assert "cells=all" in conformance, conformance
-    others = [line for line in lines if not line.startswith("conformance ")]
-    assert all(line.endswith("cells=unset") for line in others), others
+    # Arguments of the child make, which no variable of the caller's make overrides.
+    assert "OTTO_CONFORMANCE_CELLS=all PYTEST_ADDOPTS= " in conformance, conformance
+    assert all(line.endswith("cells=unset") for line in lines), lines
 
 
 def test_dashboard_all_runs_the_dashboard_on_every_engine(tmp_path: Path):

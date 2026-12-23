@@ -27,6 +27,7 @@ import contextlib
 import copy
 import dataclasses
 import datetime as dt
+import itertools
 import json
 import logging
 import os
@@ -58,8 +59,20 @@ from otto.logger.relay import log_lines
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from scripts import collate_support_matrix as _collator
+from scripts.check_matrix_downgrades import (
+    BLOCKING,
+    lost_elements,
+    new_broken,
+    transitions,
+)
 from scripts.check_matrix_downgrades import main as gate_main
-from scripts.collate_support_matrix import BED, FAILURE_SUMMARY_LIMIT, collate, report
+from scripts.collate_support_matrix import (
+    BED,
+    FAILURE_SUMMARY_LIMIT,
+    collate,
+    part_blockers,
+    report,
+)
 from scripts.collate_support_matrix import main as collate_main
 from scripts.render_support_matrix import (
     _UNINTERPRETED,
@@ -175,6 +188,15 @@ from tests.conformance._entry import (
     space_for,
     with_entry,
 )
+from tests.conformance._evidence import (
+    evidence_errors,
+    header_errors,
+    manifest_header,
+    planned_entry,
+    read_manifest,
+    record_errors,
+    write_manifest,
+)
 from tests.conformance._halves import md5_of as md5_of_bytes
 from tests.conformance._log import logged_lines
 from tests.conformance._observable import (
@@ -202,10 +224,13 @@ from tests.conformance._observation import (
     profile_for,
     read_records,
     record_filename,
+    surface_for,
+    write_record,
 )
 from tests.conformance._parts import parts_failed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, kind_of_label
+from tests.conformance._venue import part_of_element
 from tests.conformance._vocabulary import POSIX, vocabulary_for
 from tests.conformance._witness import fake_witnesses
 from tests.conformance.test_transfer_contract import _MODE as _TRANSFER_MODE
@@ -1717,19 +1742,26 @@ _CENSUS_ENV_VAR = "_CONFORMANCE_CENSUS"
 
 
 def _run_conformance(
-    tmp_path: Path, contract: str, plugin: str = "", *, also: "tuple[str, ...]" = ()
+    tmp_path: Path,
+    contract: str,
+    plugin: str = "",
+    *,
+    also: "tuple[str, ...]" = (),
+    env: "dict[str, str] | None" = None,
+    workers: int = 0,
 ) -> "tuple[list[str], list]":
     """Run one hermetic contract over EVERY cell; answer (selected nodeids, records).
 
     *also* names further node targets for the SAME session, which is what lets
     a contract and its positive control be observed in one run -- the only
     place the emitter's treatment of the two can be compared without a second
-    session's differences confounding it.
+    session's differences confounding it. *env* adds to the inner run's environment, and
+    *workers* runs it under that many xdist workers (none: in the one process).
     """
     observations = tmp_path / "observations"
     census = tmp_path / "census.json"
     (tmp_path / "injected_plugin.py").write_text(_CENSUS + plugin, encoding="utf-8")
-    env = {
+    inner_env = {
         **os.environ,
         "PYTHONDONTWRITEBYTECODE": "1",
         "OTTO_CONFORMANCE_OBSERVATIONS": str(observations),
@@ -1739,6 +1771,7 @@ def _run_conformance(
         "OTTO_CONFORMANCE_CELLS": "all",
         _CENSUS_ENV_VAR: str(census),
         "PYTHONPATH": os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]),
+        **(env or {}),
     }
     result = subprocess.run(
         [
@@ -1752,7 +1785,7 @@ def _run_conformance(
             "--no-cov",
             "-p",
             "no:randomly",
-            "-n0",
+            f"-n{workers}",
             "-q",
             "--tb=no",
             "-p",
@@ -1760,7 +1793,7 @@ def _run_conformance(
             "-p",
             "injected_plugin",
         ],
-        env=env,
+        env=inner_env,
         cwd=str(CHECKOUT_ROOT),
         capture_output=True,
         text=True,
@@ -1987,7 +2020,7 @@ def bed_nodeids() -> "set[str]":
     because it is a subprocess collection; measured at ~1s wall for all 565
     items, and it opens nothing.
     """
-    return collect_conformance_nodeids(bed=True)
+    return set(collect_conformance_nodeids(bed=True))
 
 
 def test_every_surface_has_exactly_one_positive_control():
@@ -5814,7 +5847,7 @@ def test_a_collated_artifact_passes_every_offline_guard(validator, committed):
     assert _messages(validator, matrix) == []
     assert element_accounting_errors(matrix) == []
     assert cell_outcome_errors(matrix) == []
-    assert positive_control_errors(matrix, collect_conformance_nodeids(bed=True)) == []
+    assert positive_control_errors(matrix, set(collect_conformance_nodeids(bed=True))) == []
 
 
 # --------------------------------------------------------------------------
@@ -10476,3 +10509,923 @@ def test_routes_the_varying_axis_cannot_tell_apart_are_named_by_their_cell_label
     text = meaning("exec-exit-code", cell, coverage, profile_id="gnu")
     assert "`bed-unix+proxied[test1:ssh:scp:run]`" in text, text
     assert "`bed-unix[test1:ssh:scp:run]`" in text, text
+
+
+# --------------------------------------------------------------------------
+# A PART of the bed run, and the evidence it is judged on (#1047)
+# --------------------------------------------------------------------------
+#
+# `make conformance-bed-unix` and `-guests` each run the items of the hosts they own and are
+# judged on their own records against the committed matrix
+# (`scripts/collate_support_matrix.py`, "A PART OF A RUN"). Two things are asserted: that
+# the directory a part is judged on is the whole record of ITS run (a record deleted, planted,
+# repeated or left from another run is refused before anything is folded), and that a part
+# blocks whenever the fold of both parts would.
+
+_RUN = "run-1"
+_ROUNDTRIP = "transfer-roundtrip"
+_GNU = "gnu"
+_GNU_ELEMENTS = ("test1", "test2", "test3", "test4")
+
+
+@pytest.fixture
+def exhaustive(monkeypatch):
+    """The part targets' own budget, which the run's list records."""
+    monkeypatch.setenv("OTTO_CONFORMANCE_CELLS", "all")
+
+
+def _stamped(record: dict, run: str = _RUN) -> dict:
+    return {**record, "run": run}
+
+
+def _write_run(
+    directory: Path,
+    records: "list[dict]",
+    *,
+    part: "str | None" = "unix",
+    run: str = _RUN,
+    planned: "list[dict] | None" = None,
+    venue: str = "bed",
+) -> None:
+    """Write *directory* as a run leaves it: its list first, then each record stamped with *run*.
+
+    *planned* is what the list names, the records themselves by default.
+    """
+    stamped = [_stamped(record, run) for record in records]
+    write_manifest(
+        directory,
+        manifest_header(run=run, part=part, venue=venue),
+        [planned_entry(record) for record in planned or stamped],
+    )
+    for record in stamped:
+        write_record(directory, record)
+
+
+def _ssh(element: str) -> str:
+    """The label of *element*'s ssh/scp cell: one the bed draws for a GNU host.
+
+    The default `telnet:console` is not one, and `collate --part` resolves every cell of the
+    matrix it folded, so a record at a cell the bed never draws ends in exit 2.
+    """
+    return _bed_label(element, "ssh", "scp")
+
+
+def _seen(element: str, *, outcome: str = PASSED) -> dict:
+    """The roundtrip contract's observation of *element* at its ssh/scp cell."""
+    return _observation(element, label=_ssh(element), outcome=outcome)
+
+
+def _backed(element: str) -> dict:
+    """The positive control of *element*'s ssh/scp cell, which backs a pass there."""
+    return _control(element, label=_ssh(element))
+
+
+def _unix_records(elements: "tuple[str, ...]" = ("test1", "test2", "test3")) -> "list[dict]":
+    """What the unix part leaves for the roundtrip contract when every element passes."""
+    return [r for element in elements for r in (_seen(element), _backed(element))]
+
+
+@pytest.fixture
+def run_dir(tmp_path, exhaustive) -> Path:
+    directory = tmp_path / "run"
+    _write_run(directory, _unix_records())
+    return directory
+
+
+def test_a_complete_directory_is_the_whole_record_of_its_run(run_dir):
+    assert evidence_errors(run_dir, run=_RUN, part="unix") == []
+
+
+def test_a_record_deleted_from_a_green_run_is_refused_naming_the_cell_element_contract_and_run(
+    run_dir,
+):
+    """The run listed the record, so its absence is not a cell nobody drew."""
+    victim = _stamped(_seen("test2"))
+    (run_dir / record_filename(victim)).unlink()
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert len(errors) == 2, errors
+    [line, summary] = errors
+    for needle in (
+        _RUN,
+        victim["cell_label"],
+        "element test2",
+        victim["contract"],
+        record_filename(victim),
+    ):
+        assert needle in line, (needle, line)
+    assert "make conformance-bed-unix" in summary, "it says what to do"
+    assert "nothing was judged" in summary
+
+
+def test_an_older_record_planted_in_place_of_a_deleted_one_is_refused(run_dir):
+    """Same file name, same cell, another run: the run id says it is not this run's."""
+    victim = _seen("test2")
+    (run_dir / record_filename(victim)).unlink()
+    write_record(run_dir, _stamped(victim, "run-0"))
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert any("carries run id 'run-0'" in line and victim["cell_label"] in line for line in errors)
+
+
+def test_a_record_with_no_run_id_is_refused(run_dir):
+    victim = _stamped(_backed("test3"))
+    path = run_dir / record_filename(victim)
+    path.write_text(json.dumps({k: v for k, v in victim.items() if k != "run"}), encoding="utf-8")
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert any("carries run id None" in line for line in errors), errors
+
+
+def test_a_record_the_run_did_not_plan_is_refused(run_dir):
+    extra = _stamped(_seen("test4"))
+    write_record(run_dir, extra)
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert any(
+        "is not a record this run planned" in line and "element test4" in line for line in errors
+    )
+
+
+def test_a_record_held_by_two_files_is_refused(run_dir):
+    twin = _stamped(_seen("test1"))
+    (run_dir / "copy-of-a-record.json").write_text(json.dumps(twin), encoding="utf-8")
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert any("held by 2 file(s)" in line and "copy-of-a-record.json" in line for line in errors)
+
+
+def test_a_renamed_record_is_refused_though_it_is_the_only_file(run_dir):
+    victim = _stamped(_seen("test1"))
+    (run_dir / record_filename(victim)).rename(run_dir / "renamed.json")
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert any("renamed.json" in line for line in errors), errors
+
+
+def test_an_unreadable_record_is_refused(run_dir):
+    (run_dir / "broken.json").write_text("{", encoding="utf-8")
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert any("broken.json is not a readable record" in line for line in errors), errors
+
+
+def test_a_directory_with_no_list_is_refused(tmp_path):
+    for record in _unix_records():
+        write_record(tmp_path, _stamped(record))
+    [line, summary] = evidence_errors(tmp_path, run=_RUN, part="unix")
+    assert "holds no expected.jsonl" in line
+    assert "make conformance-bed-unix" in summary
+
+
+@pytest.mark.parametrize(
+    ("asked", "needle"),
+    [
+        ({"run": "run-2"}, "its list says run 'run-1', not 'run-2'"),
+        ({"part": "guests"}, "its list says part 'unix', not 'guests'"),
+    ],
+)
+def test_a_list_written_for_another_run_or_part_is_refused(run_dir, asked, needle):
+    [line, _summary] = evidence_errors(run_dir, **{"run": _RUN, "part": "unix", **asked})
+    assert needle in line
+
+
+def test_a_run_of_a_sample_of_cells_is_refused(tmp_path, monkeypatch):
+    """A part draws every cell or is not judged: a cell it did not draw would read as lost."""
+    monkeypatch.setenv("OTTO_CONFORMANCE_CELLS", "3")
+    _write_run(tmp_path, _unix_records())
+    [line, _summary] = evidence_errors(tmp_path, run=_RUN, part="unix")
+    assert "its list says cells '3', not 'all'" in line
+
+
+def test_a_hermetic_runs_directory_is_refused_as_a_parts(tmp_path, exhaustive):
+    _write_run(tmp_path, _unix_records(), venue="hermetic")
+    [line, _summary] = evidence_errors(tmp_path, run=_RUN, part="unix")
+    assert "its list says venue 'hermetic', not 'bed'" in line
+
+
+def test_the_header_and_the_records_are_checked_apart(run_dir):
+    """The list's own claims are one check and the records against its entries another."""
+    header, entries = read_manifest(run_dir)
+    assert header_errors(header, run=_RUN, part="unix") == []
+    assert record_errors(run_dir, entries, run=_RUN) == []
+    assert header_errors({**header, "venue": "hermetic"}, run=_RUN, part="unix")
+    (run_dir / record_filename(_stamped(_seen("test2")))).unlink()
+    assert header_errors(header, run=_RUN, part="unix") == [], "records are not its business"
+    [line] = record_errors(run_dir, entries, run=_RUN)
+    assert "was planned" in line
+
+
+@pytest.mark.parametrize(
+    ("content", "needle"),
+    [
+        pytest.param("", "is empty", id="an-empty-list"),
+        pytest.param("{\n", "is not readable", id="a-torn-line"),
+        pytest.param("[1, 2]\n", "is not the run's header", id="a-header-that-is-no-object"),
+        pytest.param(
+            '{"run": "run-1"}\n{"file": 3}\n', "line 2 is not a planned record", id="a-bad-entry"
+        ),
+    ],
+)
+def test_a_malformed_list_is_a_refusal_naming_the_file_and_not_a_traceback(
+    tmp_path, content, needle
+):
+    (tmp_path / "expected.jsonl").write_text(content, encoding="utf-8")
+    [line, summary] = evidence_errors(tmp_path, run=_RUN, part="unix")
+    assert "expected.jsonl" in line
+    assert needle in line
+    assert "nothing was judged" in summary
+
+
+def test_a_record_that_is_not_an_object_is_a_refusal_naming_the_file(run_dir):
+    (run_dir / "list.json").write_text("[1]", encoding="utf-8")
+    errors = evidence_errors(run_dir, run=_RUN, part="unix")
+    assert any("list.json" in line and "not a record" in line for line in errors), errors
+
+
+# --- the fold stays the one fold: collate --part -------------------------------------------
+
+
+def _part_matrix(tmp_path: Path, committed: dict) -> Path:
+    path = tmp_path / "committed.json"
+    path.write_text(json.dumps(committed, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _collate_part(
+    tmp_path,
+    committed,
+    directory,
+    part="unix",
+    run=_RUN,
+    *more: str,
+    full: bool = False,
+    baseline: "dict | None" = None,
+):
+    """Judge *directory* as *part*: its exit code, and the matrix file it judged against.
+
+    The baseline is `_small_matrix`'s one measured-ok cell, so a test is red only for the
+    reason it names; `full=True` judges against the whole committed matrix.
+    """
+    if baseline is None:
+        baseline = committed if full else _small_matrix(committed, "measured-ok")
+    matrix = _part_matrix(tmp_path, baseline)
+    code = collate_main(
+        [
+            "--matrix",
+            str(matrix),
+            "--records",
+            str(directory),
+            "--part",
+            part,
+            "--run-id",
+            run,
+            *more,
+        ]
+    )
+    return code, matrix
+
+
+def test_a_part_run_that_is_complete_and_green_passes_and_writes_nothing(
+    tmp_path, committed, run_dir, capsys
+):
+    code, matrix = _collate_part(tmp_path, committed, run_dir)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "BLOCKS" not in out
+    assert "judged read-only" in out
+    assert json.loads(matrix.read_text()) == _small_matrix(committed, "measured-ok"), "only reports"
+
+
+def test_a_part_does_not_take_write(tmp_path, committed, run_dir):
+    with pytest.raises(SystemExit):
+        _collate_part(tmp_path, committed, run_dir, "unix", _RUN, "--write")
+
+
+def test_a_part_refuses_a_directory_a_crashed_worker_left_incomplete_before_folding_anything(
+    tmp_path, committed, run_dir, capsys
+):
+    (run_dir / record_filename(_stamped(_seen("test2")))).unlink()
+    code, matrix = _collate_part(tmp_path, committed, run_dir)
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "REFUSED" in out
+    assert "nothing folded" in out
+    assert "element test2" in out
+    assert _RUN in out
+    baseline = _small_matrix(committed, "measured-ok")
+    assert json.loads(matrix.read_text()) == baseline, "a refused directory moved a verdict"
+
+
+def test_a_contract_the_run_never_observed_blocks_against_the_whole_matrix(
+    tmp_path, committed, run_dir, capsys
+):
+    """The full baseline: the committed matrix has measured-ok cells of other contracts, and a
+    run that observed only the roundtrip contract has lost every element of those it owns."""
+    code, _ = _collate_part(tmp_path, committed, run_dir, full=True)
+    out = capsys.readouterr().out
+    assert code == 1, out
+    lost = [ln for ln in out.splitlines() if "has no observation of" in ln]
+    assert any(f"{_ROUNDTRIP} x" not in ln for ln in lost), lost
+
+
+def test_a_part_needs_a_run_id_and_a_directory(tmp_path, committed):
+    matrix = _part_matrix(tmp_path, committed)
+    for argv in (["--part", "unix"], ["--part", "unix", "--run-id", "r"]):
+        with pytest.raises(SystemExit):
+            collate_main(["--matrix", str(matrix), *argv])
+
+
+def test_a_part_blocks_when_its_own_fold_makes_a_cell_broken(
+    tmp_path, committed, exhaustive, capsys
+):
+    """Rule 1: the part holds the failing record, so its fold says measured-broken."""
+    directory = tmp_path / "run"
+    failing = _seen("test2", outcome=FAILED)
+    _write_run(directory, [*_unix_records(("test1", "test3")), failing, _backed("test2")])
+    code, _ = _collate_part(tmp_path, committed, directory)
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert "the unix part BLOCKS" in out
+    assert f"{_ROUNDTRIP} x {_GNU}: run {_RUN} makes it measured-broken" in out
+    assert failing["cell_label"] in out
+
+
+def test_a_part_blocks_on_an_element_it_owns_that_the_run_never_observed(
+    tmp_path, committed, exhaustive, capsys
+):
+    """Rule 2, from the run's own list: test3 left the contract's domain, so nothing was planned.
+
+    The directory is complete (nothing planned is missing) and the fold is green, so only
+    the committed matrix's `observed_on` says test3 was measured before.
+    """
+    directory = tmp_path / "run"
+    _write_run(directory, _unix_records(("test1", "test2")))
+    code, _ = _collate_part(tmp_path, committed, directory)
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert "the unix part BLOCKS" in out
+    assert "measured-ok on test3" in out
+    assert f"run {_RUN} has no observation of test3" in out
+    assert "docs/contributing.md" in out, "it points to the one statement of what to do"
+
+
+def test_a_part_does_not_block_on_an_element_the_other_part_owns(
+    tmp_path, committed, exhaustive, capsys
+):
+    """test4 is in the committed `observed_on` and is the guests part's: not this run's to lose."""
+    cell = committed["cells"][_ROUNDTRIP][_GNU]
+    assert cell["status"] == "measured-ok"
+    assert set(cell["observed_on"]) == set(_GNU_ELEMENTS), "premise: test4 is in observed_on"
+    directory = tmp_path / "run"
+    _write_run(directory, _unix_records())
+    code, _ = _collate_part(tmp_path, committed, directory)
+    assert code == 0, capsys.readouterr().out
+
+
+# --- a record the fold drops is a blocker unless it is a skip or has no published profile ---
+
+
+def _other_route(element: str, **extra) -> dict:
+    """An observation of *element* at its ssh/sftp cell, beside the ssh/scp one."""
+    return _observation(element, label=_bed_label(element, "ssh", "sftp"), **extra)
+
+
+def test_a_malformed_xfail_beside_a_passing_observation_of_the_element_blocks(
+    tmp_path, committed, exhaustive, capsys
+):
+    """The element is still observed by its passing route, so no element rule fires.
+
+    The xfail that should turn the cell broken lost its outcome, so the fold drops it; the
+    judge names the file and the reason instead of reading the run as green.
+    """
+    broken = {k: v for k, v in _other_route("test2", outcome=XFAILED).items() if k != "outcome"}
+    code, out = _judged(tmp_path, committed, [*_unix_records(), broken], capsys)
+    assert code == 1, out
+    assert "the unix part BLOCKS" in out
+    assert record_filename(broken) in out
+    assert "carries no legal outcome" in out
+
+
+def test_a_record_the_fold_cannot_read_is_named_with_its_file(
+    tmp_path, committed, exhaustive, capsys
+):
+    old = {**_other_route("test2"), "format": 1}
+    code, out = _judged(tmp_path, committed, [*_unix_records(), old], capsys)
+    assert code == 1, out
+    assert f"{record_filename(old)}: dropped by the fold" in out
+    assert "not format" in out
+
+
+def test_a_skip_and_a_container_record_with_no_published_profile_stay_allowed(
+    tmp_path, committed, exhaustive, capsys
+):
+    """A skip is a statement about the run, and a container's element is in no profile."""
+    skipped = _other_route("test2", outcome=SKIPPED)
+    label = "bed-container[centos7-on-test1:ssh:scp]"
+    container = {
+        **_other_route("test1"),
+        "element": "centos7-on-test1",
+        "cell_label": label,
+        "nodeid": f"{_observation('test1')['contract']}[{label}]",
+        "profile": None,
+    }
+    assert profile_for("centos7-on-test1") is None, "premise: no profile publishes it"
+    code, out = _judged(tmp_path, committed, [*_unix_records(), skipped, container], capsys)
+    assert code == 0, out
+    assert "DISCARDED 2 record(s)" in out
+
+
+@pytest.mark.parametrize(
+    "how", ["unknown-kind", "no-profile-and-no-element"], ids=["unknown-kind", "no-element"]
+)
+def test_a_part_blocks_on_a_record_of_an_unknown_kind_or_with_no_element(
+    tmp_path, committed, exhaustive, capsys, how
+):
+    bad = _MALFORMED_XFAILS[how](_other_route("test2", outcome=XFAILED))
+    code, out = _judged(tmp_path, committed, [*_unix_records(), bad], capsys)
+    assert code == 1, out
+    assert f"{record_filename(bad)}: dropped by the fold" in out
+
+
+def test_a_real_hosts_record_that_lost_its_profile_blocks(tmp_path, committed, exhaustive, capsys):
+    """Only an element in no profile may have none: test1's xfail without one is a lost failure."""
+    lost = {**_other_route("test1", outcome=XFAILED), "profile": None}
+    code, out = _judged(tmp_path, committed, [*_unix_records(), lost], capsys)
+    assert code == 1, out
+    assert f"{record_filename(lost)}: dropped by the fold" in out
+    assert "names no profile column" in out
+
+
+def test_two_equal_planned_identities_are_a_refusal(tmp_path, exhaustive):
+    records = [_stamped(r) for r in _unix_records()]
+    _write_run(tmp_path, [], planned=[*records, records[0]])
+    for record in records:
+        write_record(tmp_path, record)
+    [line, _summary] = evidence_errors(tmp_path, run=_RUN, part="unix")
+    assert "is planned twice" in line
+    assert "expected.jsonl" in line
+
+
+# --- the whole fold refuses malformed bed evidence too (release certification) ----------------
+
+
+def _whole_fold(tmp_path, baseline: dict, records: "list[dict]", capsys, *more: str):
+    """Fold *records* into a copy of *baseline* with `--write`, as `make support-matrix` does.
+
+    Answers the exit code, the output, and whether the matrix file is byte-identical.
+    """
+    directory = tmp_path / "whole"
+    for record in records:
+        if "kind" in record:
+            write_record(directory, record)
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "no-kind.json").write_text(json.dumps(record), encoding="utf-8")
+    matrix = _part_matrix(tmp_path, baseline)
+    before = matrix.read_bytes()
+    code = collate_main(["--matrix", str(matrix), "--records", str(directory), "--write", *more])
+    return code, capsys.readouterr().out, matrix.read_bytes() == before
+
+
+def _with_profile(small: dict, committed: dict, profile: str) -> dict:
+    """*small* with one more profile column of the committed matrix, so a record may name it."""
+    column = next(p for p in committed["profiles"] if p["id"] == profile)
+    cells = {
+        _ROUNDTRIP: {**small["cells"][_ROUNDTRIP], profile: committed["cells"][_ROUNDTRIP][profile]}
+    }
+    return {**small, "profiles": [*small["profiles"], column], "cells": cells}
+
+
+def _without(record: dict, *names: str) -> dict:
+    return {key: value for key, value in record.items() if key not in names}
+
+
+_MALFORMED_XFAILS = {
+    "no-nodeid": lambda r: _without(r, "nodeid"),
+    "no-outcome": lambda r: _without(r, "outcome"),
+    "no-cell-label": lambda r: _without(r, "cell_label"),
+    "real-host-lost-its-profile": lambda r: {**r, "profile": None},
+    "another-existing-profile": lambda r: {**r, "profile": "zephyr-2.7"},
+    "unknown-kind": lambda r: {**r, "kind": "mystery"},
+    "no-kind": lambda r: _without(r, "kind"),
+    "no-profile-and-no-element": lambda r: {**r, "profile": None, "element": ""},
+}
+
+
+@pytest.mark.parametrize("how", _MALFORMED_XFAILS)
+def test_the_whole_fold_refuses_a_malformed_expected_failure_beside_a_passing_route(
+    tmp_path, committed, capsys, how
+):
+    """The release's fold must not read a failure it cannot parse as a pass.
+
+    The expected failure of test2's sftp route, malformed, beside the passing scp route of the
+    same element: the cell would be `measured-ok` without it. The fold exits non-zero, names
+    the file and the reason, and writes nothing.
+    """
+    bad = _MALFORMED_XFAILS[how](_other_route("test2", outcome=XFAILED))
+    baseline = _with_profile(_small_matrix(committed, "measured-ok"), committed, "zephyr-2.7")
+    code, out, unchanged = _whole_fold(tmp_path, baseline, [*_unix_records(), bad], capsys)
+    assert code != 0, out
+    assert (record_filename(bad) if "kind" in bad else "a record with no kind") in out, out
+    assert unchanged, "a refused fold wrote the matrix"
+
+
+_FRAME = "frame-session"
+
+
+def _frame_session_scenario(committed: dict) -> "tuple[dict, list[dict], dict]":
+    """Test4's `frame-session` routes beside a profile with exclusions of the same contract.
+
+    The baseline holds the GNU column and Zephyr 2.7's, as committed (the second is
+    `not-observable`, by exclusions). The records are test4's two passing routes with their
+    controls, the Zephyr element's exclusion, and an expected failure of a third test4 route
+    filed under `zephyr-2.7`: the Zephyr fold sees no observation of a Zephyr element and keeps
+    its verdict, and the GNU fold still observes test4 through the passing routes.
+    """
+    baseline = {
+        "format": committed["format"],
+        "surfaces": [s for s in committed["surfaces"] if s["id"] == _FRAME],
+        "profiles": [p for p in committed["profiles"] if p["id"] in (_GNU, "zephyr-2.7")],
+        "cells": {
+            _FRAME: {p: committed["cells"][_FRAME][p] for p in (_GNU, "zephyr-2.7")},
+        },
+    }
+    routes = ("bed-unix+proxied[test4:ssh:scp:run]", "bed-unix+proxied[test4:telnet:scp:run]")
+    records = [
+        record
+        for label in routes
+        for record in (
+            _observation("test4", surface=_FRAME, label=label),
+            _control("test4", surface=_FRAME, label=label),
+        )
+    ]
+    records.append(
+        _exclusion(
+            "zephyr27_fat",
+            surface=_FRAME,
+            label="bed-zephyr[zephyr27_fat:telnet:console:run]",
+        )
+    )
+    wrong = {
+        **_observation(
+            "test4",
+            surface=_FRAME,
+            label="bed-unix+proxied[test4:ssh:sftp:run]",
+            outcome=XFAILED,
+        ),
+        "profile": "zephyr-2.7",
+    }
+    return baseline, records, wrong
+
+
+def test_an_expected_failure_filed_under_another_existing_profile_blocks_the_whole_fold(
+    tmp_path, committed, capsys
+):
+    baseline, records, wrong = _frame_session_scenario(committed)
+    code, out, unchanged = _whole_fold(tmp_path, baseline, [*records, wrong], capsys)
+    assert code != 0, out
+    assert record_filename(wrong) in out
+    assert "not the element's" in out
+    assert unchanged
+
+
+def test_an_expected_failure_filed_under_another_existing_profile_blocks_the_guests_part(
+    tmp_path, committed, exhaustive, capsys
+):
+    baseline, records, wrong = _frame_session_scenario(committed)
+    directory = tmp_path / "run"
+    _write_run(directory, [*records, wrong], part="guests")
+    code, _ = _collate_part(tmp_path, committed, directory, "guests", baseline=baseline)
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert "the guests part BLOCKS" in out
+    assert record_filename(wrong) in out
+
+
+def test_the_same_scenario_without_the_wrong_profile_is_green(
+    tmp_path, committed, exhaustive, capsys
+):
+    """The control: the routes and the exclusion alone pass the guests part."""
+    baseline, records, _wrong = _frame_session_scenario(committed)
+    directory = tmp_path / "run"
+    _write_run(directory, records, part="guests")
+    code, _ = _collate_part(tmp_path, committed, directory, "guests", baseline=baseline)
+    assert code == 0, capsys.readouterr().out
+
+
+def test_the_whole_fold_leaves_other_venues_and_skips_to_a_report(tmp_path, committed, capsys):
+    """The default directory may hold `make conformance`'s records: those stay report-only."""
+    hermetic = {**_other_route("test2"), "venue": "hermetic", "profile": None}
+    skipped = _other_route("test1", outcome=SKIPPED)
+    baseline = _small_matrix(committed, "measured-ok")
+    code, out, _unchanged = _whole_fold(
+        tmp_path, baseline, [*_unix_records(), hermetic, skipped], capsys
+    )
+    assert code == 0, out
+    assert "DISCARDED 2 record(s)" in out
+
+
+# --- what the part's judge says of the outcomes a run can have ------------------------------
+
+
+def _judged(tmp_path, committed, records, capsys) -> "tuple[int, str]":
+    """Write a run of *records* as the unix part and judge it: the exit code and its output."""
+    directory = tmp_path / "run"
+    _write_run(directory, records)
+    code, _ = _collate_part(tmp_path, committed, directory)
+    return code, capsys.readouterr().out
+
+
+def test_a_skipped_item_is_an_element_the_run_lost(tmp_path, committed, exhaustive, capsys):
+    """A skip says something about the run, not the contract: its record is not an observation.
+
+    The run planned the record and wrote it, so the directory is complete; the committed
+    matrix says test3 was measured, so the part blocks and names it.
+    """
+    records = [
+        *_unix_records(("test1", "test2")),
+        _seen("test3", outcome=SKIPPED),
+        _backed("test3"),
+    ]
+    code, out = _judged(tmp_path, committed, records, capsys)
+    assert code == 1, out
+    assert f"run {_RUN} has no observation of test3" in out
+
+
+def test_a_known_failure_of_a_measured_ok_cell_is_a_new_broken_cell(
+    tmp_path, committed, exhaustive, capsys
+):
+    """An xfail is evidence the contract fails there: the cell goes `measured-broken`."""
+    known = [
+        _seen("test2", outcome=XFAILED),
+        _control("test2", label=_ssh("test2"), outcome=XFAILED),
+    ]
+    code, out = _judged(tmp_path, committed, [*_unix_records(("test1", "test3")), *known], capsys)
+    assert code == 1, out
+    assert f"{_ROUNDTRIP} x {_GNU}: run {_RUN} makes it measured-broken" in out
+    assert _ssh("test2") in out
+
+
+def test_a_fold_that_refuses_a_cell_blocks_the_part(tmp_path, committed, exhaustive, capsys):
+    """A pass that no control backs is refused by the fold, which is a block, not a green."""
+    records = [*_unix_records(("test1", "test2")), _seen("test3")]
+    code, out = _judged(tmp_path, committed, records, capsys)
+    assert code == 1, out
+    assert "REFUSED 1 cell(s)" in out
+    assert "no positive control PASSED on" in out
+
+
+# --- a part blocks whenever the fold of both would -----------------------------------------
+
+
+def _small_matrix(committed: dict, status: str) -> dict:
+    """The committed matrix cut to one surface and one profile, its cell at *status*.
+
+    Small so that the many folds below are cheap; the cell is the real one's shape, ``gnu``
+    with its four elements, or the bare ``untested`` a profile starts as.
+    """
+    cell = committed["cells"][_ROUNDTRIP][_GNU] if status == "measured-ok" else {"status": status}
+    return {
+        "format": committed["format"],
+        "surfaces": [s for s in committed["surfaces"] if s["id"] == _ROUNDTRIP],
+        "profiles": [p for p in committed["profiles"] if p["id"] == _GNU],
+        "cells": {_ROUNDTRIP: {_GNU: cell}},
+    }
+
+
+_STATES = ("passes", "fails", "excluded", "absent", "unbacked")
+"""What one element's records can say in a run: its observation passed (with its control), failed,
+was a domain exclusion, there is no record of it at all, or it passed with no control to back
+the pass, which the fold REFUSES."""
+
+
+def _records_for(states: "dict[str, str]") -> "list[dict]":
+    records: "list[dict]" = []
+    for element, state in states.items():
+        if state == "passes":
+            records += [_observation(element), _control(element)]
+        elif state == "fails":
+            records.append(_observation(element, outcome=FAILED))
+        elif state == "excluded":
+            records.append(_exclusion(element))
+        elif state == "unbacked":
+            records.append(_observation(element))
+    return records
+
+
+def _combined_blocks(small: dict, records: "list[dict]") -> bool:
+    """Whether the fold of ALL records blocks: a downgrade `make release-matrix` refuses, or a
+    cell the fold refuses (`main` exits non-zero for either)."""
+    result = collate(small, records)
+    return not result.ok or any(t.kind == BLOCKING for t in transitions(small, result.matrix))
+
+
+def _part_blocks(small: dict, records: "list[dict]", owns) -> bool:
+    """Whether the part that owns *owns* blocks on its own records: a refusal, or a rule."""
+    result = collate(small, [r for r in records if owns(r["element"])])
+    return not result.ok or bool(part_blockers(small, result, owns, run=_RUN))
+
+
+def _owners() -> "list[tuple[str, ...]]":
+    """Every set of the cell's other elements the first part owns beside test1: 8 divisions."""
+    rest = _GNU_ELEMENTS[1:]
+    return [mine for size in range(len(rest) + 1) for mine in itertools.combinations(rest, size)]
+
+
+@pytest.mark.parametrize("baseline", ["measured-ok", "untested"])
+@pytest.mark.parametrize("extra", _owners(), ids=["+".join(m) or "test1-alone" for m in _owners()])
+def test_whenever_the_fold_of_both_parts_blocks_one_of_the_parts_does(committed, baseline, extra):
+    """Over every pair of parts of one cell and every run its four elements can have.
+
+    The first part owns test1 and *extra*, the second owns the rest, so every unordered
+    division of the cell's elements is here. Each element's run is one of :data:`_STATES`,
+    which is 625 runs, from a baseline that was measured-ok on all four or untested. Whenever
+    the fold of all the records blocks, at least one part, judged on its own records alone,
+    does: a new broken cell is in the part that holds the record, and a lost measured-ok is
+    every element of `observed_on` lost, each in its owner.
+    """
+    small = _small_matrix(committed, baseline)
+    first = frozenset({"test1", *extra})
+    second = frozenset(_GNU_ELEMENTS) - first
+    blocked = 0
+    for states in itertools.product(_STATES, repeat=len(_GNU_ELEMENTS)):
+        records = _records_for(dict(zip(_GNU_ELEMENTS, states, strict=True)))
+        if not records or not _combined_blocks(small, records):
+            continue
+        blocked += 1
+        judged = (first.__contains__, second.__contains__)
+        assert any(_part_blocks(small, records, owns) for owns in judged), (
+            f"the fold of both blocks for {states} but neither part did "
+            f"(the first owns {sorted(first)})"
+        )
+    assert blocked, "the combined fold never blocked, so this compared nothing"
+
+
+def test_a_part_that_loses_one_element_blocks_where_the_fold_of_both_would_not(committed):
+    """The stricter case, wanted: test3 is lost, test1, test2 and test4 remain, and so the
+    combined cell stays measured-ok while the part that owns test3 refuses."""
+    small = _small_matrix(committed, "measured-ok")
+    records = _records_for(
+        {"test1": "passes", "test2": "passes", "test3": "absent", "test4": "passes"}
+    )
+    assert not _combined_blocks(small, records)
+    assert _part_blocks(small, records, frozenset({"test1", "test2", "test3"}).__contains__)
+    assert not _part_blocks(small, records, frozenset({"test4"}).__contains__)
+
+
+def test_every_element_of_a_measured_ok_cell_excluded_in_two_steps_blocks_at_each(committed):
+    """First test4 (the guests part's) is excluded, then test1 to test3 (the unix part's).
+
+    Step one: the cell stays measured-ok on three elements, so the fold of both does not
+    block, and the guests part does (it lost test4). Step two runs against the matrix step one
+    committed (whole `make conformance-bed` runs commit it): every element is now excluded,
+    the cell would lose its verdict, and the unix part blocks for the three it lost while the
+    guests part owns nothing in `observed_on`.
+    """
+    unix = frozenset({"test1", "test2", "test3"}).__contains__
+    guests = frozenset({"test4"}).__contains__
+    small = _small_matrix(committed, "measured-ok")
+
+    first = _records_for(
+        {"test1": "passes", "test2": "passes", "test3": "passes", "test4": "excluded"}
+    )
+    assert not _combined_blocks(small, first)
+    assert _part_blocks(small, first, guests)
+    assert not _part_blocks(small, first, unix)
+    committed_after = collate(small, first).matrix
+    assert committed_after["cells"][_ROUNDTRIP][_GNU]["observed_on"] == ["test1", "test2", "test3"]
+
+    second = _records_for(dict.fromkeys(_GNU_ELEMENTS, "excluded"))
+    assert _combined_blocks(committed_after, second)
+    assert _part_blocks(committed_after, second, unix)
+    assert not _part_blocks(committed_after, second, guests)
+
+
+def test_the_lost_elements_of_a_run_are_those_it_owns_and_never_observed():
+    """The pure rule: measured-ok cells only, the part's elements only, observation only."""
+    baseline = {
+        "cells": {
+            "s": {
+                "p": {"status": "measured-ok", "observed_on": ["a", "b", "c"]},
+                "q": {"status": "measured-broken", "observed_on": ["a"]},
+            }
+        }
+    }
+    seen = {("s", "p", "a"), ("s", "q", "a")}
+    assert lost_elements(baseline, seen, {"a", "b"}.__contains__) == [("s", "p", "b")]
+    assert lost_elements(baseline, seen, lambda _e: True) == [("s", "p", "b"), ("s", "p", "c")]
+    assert lost_elements(baseline, seen, lambda _e: False) == []
+
+
+def test_only_a_new_broken_cell_is_a_part_fold_blocker():
+    """A part's fold holds only its elements, so a lost measured-ok is no blocker by status."""
+    ok = {"cells": {"s": {"p": {"status": "measured-ok"}}}}
+    broken = {"cells": {"s": {"p": {"status": "measured-broken"}}}}
+    lost = {"cells": {"s": {"p": {"status": "not-observable"}}}}
+    assert [t.new for t in new_broken(ok, broken)] == ["measured-broken"]
+    assert new_broken(broken, broken) == []
+    assert new_broken(ok, lost) == []
+
+
+# --- a real session writes what it listed -----------------------------------------------------
+
+
+def _files(directory: Path) -> "set[str]":
+    return {path.name for path in directory.glob("*.json")}
+
+
+@pytest.mark.parametrize(
+    ("contract", "also", "plugin", "workers"),
+    [
+        pytest.param(_EXEC_CONTRACT, (_EXEC_CONTROL,), "", 0, id="a-contract-and-its-control"),
+        pytest.param(
+            _TRANSFER_CONTRACT, (), _INJECT_DOMAIN_NARROWING, 0, id="a-contract-with-exclusions"
+        ),
+        pytest.param(
+            _TRANSFER_CONTRACT,
+            (),
+            _INJECT_DOMAIN_NARROWING,
+            2,
+            id="two-workers-write-one-whole-list-and-each-exclusion-once",
+        ),
+    ],
+)
+def test_a_real_run_leaves_exactly_the_records_it_listed_all_with_its_run_id(
+    tmp_path, contract, also, plugin, workers
+):
+    """The list is built before the first test and the records after each: they are one decision.
+
+    A real hermetic session, so the names the run planned are the names its hooks wrote,
+    controls and domain exclusions included, and the records pass the check the judge makes of
+    them against the list. (The list's own claims, the part and the venue, are the part targets':
+    a hermetic session has neither, and `header_errors` is tested apart.) Under two xdist
+    workers every worker collects the whole selection and writes the same list and the same
+    exclusions, so what is left is one whole list and one file for each record, none half
+    written or doubled.
+    """
+    selected, records = _run_conformance(
+        tmp_path,
+        contract,
+        plugin,
+        also=also,
+        env={"OTTO_CONFORMANCE_RUN": "real-1"},
+        workers=workers,
+    )
+    directory = tmp_path / "observations"
+    header, entries = read_manifest(directory)
+    assert header["run"] == "real-1"
+    assert header["part"] is None
+    assert header["cells"] == "all"
+    assert {r["run"] for r in records} == {"real-1"}
+    assert {e["file"] for e in entries} == _files(directory)
+    assert len(entries) == len(records), "no record is planned twice"
+    assert {e["kind"] for e in entries} >= {"observation"}
+    if also:
+        assert {e["kind"] for e in entries} >= {CONTROL}
+    if plugin:
+        assert {e["kind"] for e in entries} >= {DOMAIN_EXCLUSION}, "premise: the narrowing excludes"
+    assert record_errors(directory, entries, run="real-1") == []
+    assert len({e["file"] for e in entries}) == len(entries), "the list names no record twice"
+    assert selected
+
+
+def test_a_run_with_no_id_writes_no_list_and_stamps_nothing(tmp_path):
+    """A by-hand run of the whole suite is as it was: no list, no run id on its records."""
+    _selected, records = _run_conformance(tmp_path, _EXEC_CONTRACT)
+    assert all("run" not in record for record in records)
+    assert read_manifest(tmp_path / "observations") is None
+
+
+# --- day one: no part's first run blocks on the matrix as committed (hostless) ----------------
+
+
+@pytest.fixture(scope="module")
+def planned_by_part(tmp_path_factory) -> "dict[str, list[dict]]":
+    """What each part's run plans to leave, read from a real collection of the bed selection."""
+    plans = {}
+    for part in ("unix", "guests"):
+        observations = tmp_path_factory.mktemp(f"plan-{part}")
+        collect_conformance_nodeids(bed=True, part=part, observations=observations)
+        manifest = read_manifest(observations)
+        assert manifest is not None, f"the {part} collection wrote no list of its records"
+        plans[part] = manifest[1]
+    return plans
+
+
+@pytest.mark.parametrize("part", ["unix", "guests"])
+def test_a_part_plans_every_element_the_committed_matrix_says_it_owns_and_measured(
+    committed, planned_by_part, part
+):
+    """The (surface, element) pairs a part plans an observation of, through the judge's rule.
+
+    `lost_elements` over the committed matrix must be empty, or the part's first run blocks.
+    A pair the matrix names and no part plans is an element a run no longer observes.
+    """
+    observed = set()
+    for entry in planned_by_part[part]:
+        surface = surface_for(entry["contract"])
+        if entry["kind"] == "observation" and surface is not None:
+            observed.add((surface.id, profile_for(entry["element"]), entry["element"]))
+    lost = lost_elements(committed, observed, lambda element: part_of_element(element) == part)
+    assert not lost, (
+        f"the {part} part plans no observation of {lost}, which the committed matrix says "
+        f"were measured: a domain was narrowed, or a host left the lab. Accept it from a "
+        f"whole run: remove reports/conformance-observations/, run "
+        f"`make conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS=`, "
+        f"run `make support-matrix`, commit the matrix "
+        f'(docs/contributing.md, "The parts of `conformance-bed`")'
+    )

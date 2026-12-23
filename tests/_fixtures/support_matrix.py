@@ -957,15 +957,23 @@ _COLLECT_ARGS = (
 )
 
 
-def collect_conformance_nodeids(*, bed: bool) -> "set[str]":
-    """Every nodeid ``tests/conformance`` really collects, in the named venue.
+def collect_conformance_nodeids(
+    *, bed: bool, part: "str | None" = None, observations: "Path | None" = None
+) -> "list[str]":
+    """Every nodeid ``tests/conformance`` really collects, in the named venue, in order.
 
     A SUBPROCESS, and not ``pytest.main`` in this process, for the reason
     ``tests/unit/test_pytest_addopts.py`` records about in-process configs:
     this repository's ``addopts`` (``--cov``, ``-n auto``)
     ride any Config built here, and the venue is selected by an environment
     variable that ``tests/conftest.py`` has already stripped from THIS
-    process. A child gets a clean answer to a clean question.
+    process. A child gets a clean answer to a clean question. It is also the proof that a
+    part variable SURVIVES the strip: a part that was stripped would collect the whole
+    selection.
+
+    *part* is ``OTTO_CONFORMANCE_PART`` (``bed`` only); *observations* is a directory for the
+    run's list of expected records, which a collection writes beside its records and which
+    this gives the run id ``collect-<part or whole>`` so that it does. No host is opened.
 
     Collects rather than runs: MEASURED 2026-08-24, the bed venue's whole
     565-item collection takes 0.20s (1.06s wall including interpreter start)
@@ -975,30 +983,53 @@ def collect_conformance_nodeids(*, bed: bool) -> "set[str]":
     env = {
         **os.environ,
         "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTEST_ADDOPTS": "",
         "OTTO_CONFORMANCE_CELLS": "all",
     }
+    for name in ("OTTO_CONFORMANCE_BED", "OTTO_CONFORMANCE_PART", "OTTO_CONFORMANCE_RUN"):
+        env.pop(name, None)
     if bed:
         env["OTTO_CONFORMANCE_BED"] = "1"
-    else:
-        env.pop("OTTO_CONFORMANCE_BED", None)
+    if part is not None:
+        env["OTTO_CONFORMANCE_PART"] = part
+    if observations is not None:
+        env["OTTO_CONFORMANCE_OBSERVATIONS"] = str(observations)
+        env["OTTO_CONFORMANCE_RUN"] = f"collect-{part or 'whole'}"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", str(CONFORMANCE_ROOT), *_COLLECT_ARGS],
         env=env,
         cwd=str(CHECKOUT_ROOT),
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=600,
         check=False,
     )
-    nodeids = {
+    nodeids = [
         line.strip()
         for line in result.stdout.splitlines()
         if line.startswith("tests/") and "::" in line
-    }
+    ]
     if not nodeids:
         raise RuntimeError(
-            f"collecting tests/conformance (bed={bed}) produced NO nodeids, so any guard "
-            f"resolving against it would pass or fail for the wrong reason:\n"
+            f"collecting tests/conformance (bed={bed}, part={part}) produced NO nodeids, so "
+            f"any guard resolving against it would pass or fail for the wrong reason:\n"
             f"{result.stdout}\n{result.stderr}"
         )
     return nodeids
+
+
+def part_of_planned_element(element: str) -> str:
+    """The part that owns an element a run's planned record names, a parented one by its parent.
+
+    `part_of_element` knows lab elements only, and a container cell's element
+    (`centos7-on-test1`) or the ftp jail's (`test3-ftpjail`) is in no lab: its host is the
+    parent it runs on, which `part_of_cell` reads off the cell. A planned entry carries the
+    element only, so a test reading entries resolves it here.
+    """
+    from tests.conformance._container_cells import CONTAINER_CELLS
+    from tests.conformance._ftp_jail_cell import FTP_JAIL_CELL
+    from tests.conformance._venue import part_of_element
+
+    parents = {cell.element: cell.parent for cell in CONTAINER_CELLS}
+    parents[FTP_JAIL_CELL.element] = FTP_JAIL_CELL.parent
+    return part_of_element(parents.get(element, element))

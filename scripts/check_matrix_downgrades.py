@@ -18,6 +18,11 @@ So the gate is DIRECTIONAL rather than a diff check:
 * REMOVED cells are reported and never block: a surface or profile leaving the
   tree is a tree change, not a measurement.
 
+A PART of a run (``make conformance-bed-unix``, ``-guests``) measures only the elements it
+owns, so it is judged by two rules of its own, built from the same transitions
+(:func:`new_broken`, :func:`lost_elements`); ``scripts/collate_support_matrix.py --part``
+applies them to its own records.
+
 Pure by design -- two files in, a report out, and no version control of any
 kind. The plumbing that decides WHICH two files (the committed matrix at HEAD
 against the working tree) lives in the Makefile. That keeps this script
@@ -38,6 +43,7 @@ looking for in a diff that does not contain one.
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -108,6 +114,38 @@ def transitions(baseline: dict, candidate: dict) -> "list[Transition]":
             continue
         out.append(Transition(key[0], key[1], old, new, classify(old, new)))
     return out
+
+
+def new_broken(baseline: dict, candidate: dict) -> "list[Transition]":
+    """Return the cells *candidate* makes ``measured-broken`` that *baseline* did not have so.
+
+    The first of :func:`classify`'s two rules, alone: what a part's fold is judged by, since
+    its fold holds only the elements it measured and so cannot say a ``measured-ok`` is lost.
+    """
+    return [
+        t
+        for t in transitions(baseline, candidate)
+        if t.kind == BLOCKING and t.new == MEASURED_BROKEN
+    ]
+
+
+def lost_elements(
+    baseline: dict, observed: "set[tuple[str, str, str]]", owns: "Callable[[str], bool]"
+) -> "list[tuple[str, str, str]]":
+    """Return the ``(surface, profile, element)`` of every ``measured-ok`` element a run lost.
+
+    A *baseline* cell that is ``measured-ok`` names the elements it was measured on
+    (``observed_on``). Each one *owns* says the run measures, and *observed* (the triples the
+    run observed) lacks, is lost. Sorted, like :func:`transitions`.
+    """
+    return sorted(
+        (surface, profile, element)
+        for surface, row in baseline.get("cells", {}).items()
+        for profile, cell in row.items()
+        if cell.get("status") == MEASURED_OK
+        for element in cell.get("observed_on", [])
+        if owns(element) and (surface, profile, element) not in observed
+    )
 
 
 _HEADINGS = [

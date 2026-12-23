@@ -54,6 +54,11 @@ reaches it always, so the venue knob cannot be what excludes it.
 Takes no ``resolved_cell``: this is a witness for the openers themselves, so
 it names the cell it means rather than measuring whichever cell the session's
 seed happened to draw.
+
+THE BUSYBOX WITNESS IS MARKED ``bed_guests``, which is how it is placed in the
+part of the bed selection that reaches guests (``make conformance-bed-guests``;
+``tests/conformance/conftest.py``, ``part_of_item``): carrying no cell, it has no
+element to be placed by, and the unix witness above reaches only test2.
 """
 
 import pytest
@@ -135,6 +140,7 @@ async def test_the_bed_opener_opens_a_real_unix_host_over_ssh(transfer: str) -> 
         assert answered.output == _ECHO_TOKEN
 
 
+@pytest.mark.bed_guests
 async def test_the_bed_opener_opens_a_real_hopped_busybox_guest_over_telnet() -> None:
     """A QEMU guest behind a hop, opened by the venue's own opener.
 

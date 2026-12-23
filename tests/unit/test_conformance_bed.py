@@ -69,13 +69,18 @@ from tests._fixtures.profiles import (
 )
 from tests._fixtures.run_state import cleared_run_state
 from tests._fixtures.shell_transcripts import recordings, zephyr_recorded_output
-from tests._fixtures.support_matrix import discover_contracts
+from tests._fixtures.support_matrix import (
+    collect_conformance_nodeids,
+    discover_contracts,
+    part_of_planned_element,
+)
 from tests._fixtures.witness_shell import RUNNING, STOPPED, FakeWitnesses
 from tests.conformance import _answer as _answer_helpers
 from tests.conformance import (
     _bed,
     _console_safety,
     _container_cells,
+    _ftp_jail_cell,
     _identity,
     _lab_context,
     _login_seen,
@@ -130,11 +135,17 @@ from tests.conformance._entry import (
     hooked_leg,
     space_for,
 )
+from tests.conformance._evidence import read_manifest
 from tests.conformance._framing import framing_leak
 from tests.conformance._known_failure import KnownFailure
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._mints import watch_mints
-from tests.conformance._observation import domain_exclusions
+from tests.conformance._observation import (
+    CONTROL,
+    DOMAIN_EXCLUSION,
+    OBSERVATION,
+    domain_exclusions,
+)
 from tests.conformance._owned_files import OwnedFileError
 from tests.conformance._parts import PartsFailed, parts_failed
 from tests.conformance._path_domain import NAME_LIMIT, path_domain
@@ -149,7 +160,12 @@ from tests.conformance._resolved import (
     Target,
 )
 from tests.conformance._sample import cell_label
-from tests.conformance._venue import BED_ONLY_MODULES
+from tests.conformance._venue import (
+    BED_ONLY_MODULES,
+    GUESTS,
+    UNIX,
+    part_of_element,
+)
 from tests.conformance._vocabulary import (
     BUSYBOX,
     OTTO_SENTINEL_PREFIX,
@@ -7023,3 +7039,398 @@ async def test_the_measured_login_requires_a_completed_answer() -> None:
     lost = _ScriptedHost(POSIX, "times_out_after_answering_who")
     with pytest.raises(AssertionError, match="timed out"):
         await _options.measured_login(lost, cell)
+
+
+# --- The two parts of the bed selection (#1047) ------------------------------
+#
+# `make conformance-bed-unix` and `make conformance-bed-guests` each run the items of the
+# hosts they own. What is asserted here is that the split changes WHO runs an item and
+# never WHICH items exist: the parts are disjoint, keep the whole selection's order, and
+# together are exactly what a run of the whole selection collects, with each kind of item
+# placed by its own rule. The rule is `tests/conformance/conftest.py`'s `part_of_item`.
+
+
+class _PartItem:
+    """What ``part_of_item`` and the collection hook read of an item."""
+
+    def __init__(
+        self,
+        *,
+        params: "dict[str, object] | None" = None,
+        path: str = str(CHECKOUT_ROOT / "tests" / "conformance" / "test_fabricated.py"),
+        marks: "tuple[str, ...]" = (),
+    ) -> None:
+        self.path = Path(path)
+        self.nodeid = f"{path}::test_fabricated"
+        self.callspec = None if params is None else types.SimpleNamespace(params=params)
+        self.added: "list[str]" = []
+        self._marks = set(marks)
+
+    def get_closest_marker(self, name: str) -> "object | None":
+        return object() if name in self._marks else None
+
+    def add_marker(self, name: str) -> None:
+        self.added.append(name)
+
+
+def _cell_item(resolved: ResolvedCell) -> _PartItem:
+    return _PartItem(params={"resolved_cell": resolved})
+
+
+def test_every_bed_cell_item_is_owned_by_the_part_of_its_element():
+    """An item on a cell runs in the part that owns the cell's element; a leg is its base's.
+
+    Both parts must be non-empty over the real bed space, or the split would be a rename.
+    """
+    owners: "dict[str, set[str]]" = {UNIX: set(), GUESTS: set()}
+    for rc in bed_space():
+        expected = part_of_element(rc.cell.element)
+        assert _conformance_conftest.part_of_item(_cell_item(rc)) == expected, cell_label(rc)
+        owners[expected].add(rc.cell.element)
+        for leg in (rc.proxied, rc.chained, rc.own_credential):
+            if leg is not None:
+                assert _conformance_conftest.part_of_item(_cell_item(leg)) == expected, cell_label(
+                    leg
+                )
+    assert {"test1", "test2", "test3"} <= owners[UNIX]
+    assert "test4" in owners[GUESTS], "test4 is a guest, though it is a Linux VM like test1"
+    assert owners[UNIX].isdisjoint(owners[GUESTS])
+    assert owners[UNIX] | owners[GUESTS] == {rc.cell.element for rc in bed_space()}
+
+
+def test_a_container_cell_and_the_ftp_jail_cell_are_owned_by_their_parent(monkeypatch):
+    """A container is in no lab, so its own element would put it with the guests.
+
+    The element ``centos7-on-test1`` is no lab element, so ``part_of_element`` alone says
+    ``guests``; the cell is the unix part's because the host it runs on is test1.
+    """
+    monkeypatch.setenv("OTTO_CONFORMANCE_BED", "1")
+    cells = [*_container_cells.container_space(), *_ftp_jail_cell.ftp_jail_space()]
+    assert {rc.cell.element for rc in cells} == {
+        "alpine320-on-test3",
+        "centos7-on-test1",
+        "test3-ftpjail",
+    }
+    for rc in cells:
+        assert part_of_element(rc.cell.element) == GUESTS, "premise: no lab holds the element"
+        assert rc.host_element == rc.parent
+        assert _conformance_conftest.part_of_item(_cell_item(rc)) == part_of_element(rc.parent)
+        assert _conformance_conftest.part_of_item(_cell_item(rc)) == UNIX, rc.cell.element
+
+
+def test_an_ordinary_cell_has_no_parent_so_its_own_element_decides():
+    rc = bed_space()[0]
+    assert rc.parent is None
+    assert rc.host_element == rc.cell.element
+
+
+def test_a_netcat_contract_item_is_owned_by_the_element_it_names():
+    """The netcat contract's cells are its own parameters, with no ``resolved_cell``."""
+    from tests.conformance._nc_rungs import nc_cell_element
+
+    owners = set()
+    items = _nc_contract_items()
+    assert items, "the netcat contract has no parametrized item: this read has rotted"
+    for name, params in items:
+        element = nc_cell_element(params)
+        assert element is not None, (name, params)
+        owner = _conformance_conftest.part_of_item(_NcItem(params))
+        assert owner == part_of_element(element), (name, params)
+        owners.add((element, owner))
+    assert {("test1", UNIX), ("test4", GUESTS), ("ubu2404", GUESTS), ("bb1161", GUESTS)} <= owners
+
+
+def test_an_item_with_no_cell_is_unix_unless_it_is_marked_for_guests():
+    """A pure control opens no host. The one cell-less item that does reach a guest is marked."""
+    assert _conformance_conftest.part_of_item(_PartItem()) == UNIX
+    assert _conformance_conftest.part_of_item(_PartItem(params={"transfer": "scp"})) == UNIX
+    assert _conformance_conftest.part_of_item(_PartItem(marks=("bed_guests",))) == GUESTS
+    nc_control = _NcItem({})
+    nc_control.get_closest_marker = lambda name: None
+    assert _conformance_conftest.part_of_item(nc_control) == UNIX
+
+
+def test_the_busybox_opener_witness_is_marked_for_guests_and_the_unix_one_is_not():
+    import tests.conformance.test_bed_opener_witness as witness
+
+    def marks(fn) -> "tuple[str, ...]":
+        return tuple(mark.name for mark in getattr(fn, "pytestmark", []))
+
+    busybox = witness.test_the_bed_opener_opens_a_real_hopped_busybox_guest_over_telnet
+    unix = witness.test_the_bed_opener_opens_a_real_unix_host_over_ssh
+    assert witness.BUSYBOX_WITNESS_ELEMENT == "bb1350"
+    assert _conformance_conftest.part_of_item(_PartItem(marks=marks(busybox))) == GUESTS
+    assert witness.WITNESS_ELEMENT == "test2"
+    assert _conformance_conftest.part_of_item(_PartItem(marks=marks(unix))) == UNIX
+
+
+# --- the collection hook and the domain, under a part ---------------------------------------
+
+
+def _under_a_part(monkeypatch, part: "str | None") -> None:
+    monkeypatch.setenv("OTTO_CONFORMANCE_BED", "1")
+    if part is None:
+        monkeypatch.delenv("OTTO_CONFORMANCE_PART", raising=False)
+    else:
+        monkeypatch.setenv("OTTO_CONFORMANCE_PART", part)
+
+
+def _on(space: "list[ResolvedCell]", element: str) -> ResolvedCell:
+    return next(rc for rc in space if rc.cell.element == element)
+
+
+def test_a_domain_notes_only_the_exclusions_its_part_owns(monkeypatch):
+    """The cells the domain drops are remembered for the exclusion records, by owner.
+
+    A part writes the exclusions of its own cells only: the other part writes its own.
+    The parametrization is the whole domain's either way; items are deselected afterwards.
+    """
+    _under_a_part(monkeypatch, UNIX)
+    space = bed_space()
+    unix_cell, zephyr_cell, kept = (
+        _on(space, "test1"),
+        _on(space, "zephyr37_fat"),
+        _on(space, "test2"),
+    )
+    monkeypatch.setattr(
+        _conformance_conftest, "_drawn_cells", lambda config: [unix_cell, zephyr_cell, kept]
+    )
+    metafunc = _RecordingMetafunc(
+        _module_declaring(lambda rc: rc.cell.element == "test2"),
+        nodeid="tests/conformance/test_fabricated.py::test_contract",
+    )
+    _conformance_conftest.pytest_generate_tests(metafunc)
+    assert metafunc.parametrized == [kept]
+    assert domain_exclusions(metafunc.config) == {metafunc.definition.nodeid: [unix_cell]}
+
+    _under_a_part(monkeypatch, GUESTS)
+    again = _RecordingMetafunc(
+        _module_declaring(lambda rc: rc.cell.element == "test2"),
+        nodeid="tests/conformance/test_fabricated.py::test_contract",
+    )
+    _conformance_conftest.pytest_generate_tests(again)
+    assert domain_exclusions(again.config) == {again.definition.nodeid: [zephyr_cell]}
+
+    _under_a_part(monkeypatch, None)
+    whole = _RecordingMetafunc(
+        _module_declaring(lambda rc: rc.cell.element == "test2"),
+        nodeid="tests/conformance/test_fabricated.py::test_contract",
+    )
+    _conformance_conftest.pytest_generate_tests(whole)
+    assert domain_exclusions(whole.config) == {whole.definition.nodeid: [unix_cell, zephyr_cell]}
+
+
+def test_a_run_with_no_part_never_asks_who_owns_a_cell(monkeypatch):
+    """The whole selection draws as it always did: ownership is read only for a part's run."""
+    _under_a_part(monkeypatch, None)
+    space = bed_space()
+    drawn = [_on(space, "test1"), _on(space, "zephyr37_fat")]
+    monkeypatch.setattr(_conformance_conftest, "_drawn_cells", lambda config: drawn)
+
+    def asked(cell):
+        raise AssertionError(f"asked who owns {cell}")
+
+    monkeypatch.setattr(_conformance_conftest, "part_of_cell", asked)
+    metafunc = _RecordingMetafunc(_module_declaring(lambda rc: rc.cell.element == "test1"))
+    _conformance_conftest.pytest_generate_tests(metafunc)
+    assert metafunc.parametrized == [drawn[0]]
+
+
+def test_an_empty_domain_is_judged_over_the_whole_draw_not_over_a_part(monkeypatch):
+    """A contract whose every applicable cell is the other part's is not an empty domain.
+
+    The unix part draws the whole space and the domain keeps only a Zephyr cell: that is the
+    guests part's contract, and it must not trip the refusal that a domain over nothing
+    gets. A domain that keeps no cell of the draw at all still does, part or none.
+    """
+    _under_a_part(monkeypatch, UNIX)
+    space = bed_space()
+    drawn = [_on(space, "test1"), _on(space, "zephyr37_fat")]
+    monkeypatch.setattr(_conformance_conftest, "_drawn_cells", lambda config: drawn)
+    zephyr_only = _RecordingMetafunc(_module_declaring(lambda rc: "zephyr" in rc.cell.element))
+    _conformance_conftest.pytest_generate_tests(zephyr_only)
+    assert zephyr_only.parametrized == [drawn[1]]
+
+    nothing = _RecordingMetafunc(_module_declaring(lambda rc: False))
+    with pytest.raises(RuntimeError, match="declares an applicable domain that none of"):
+        _conformance_conftest.pytest_generate_tests(nothing)
+
+
+class _Hooks:
+    def __init__(self) -> None:
+        self.deselected: "list[object]" = []
+
+    def pytest_deselected(self, items) -> None:
+        self.deselected += list(items)
+
+
+def test_a_part_deselects_the_other_parts_items_in_this_tree_only(monkeypatch):
+    """Items the other part owns are deselected, in order; nothing outside the tree is touched."""
+    space = bed_space()
+    unix_item = _cell_item(_on(space, "test1"))
+    guest_item = _cell_item(_on(space, "test4"))
+    later_unix = _cell_item(_on(space, "test2"))
+    outside = _PartItem(path=str(CHECKOUT_ROOT / "tests" / "unit" / "test_elsewhere.py"))
+
+    for part, kept, dropped in (
+        (UNIX, [unix_item, outside, later_unix], [guest_item]),
+        (GUESTS, [guest_item, outside], [unix_item, later_unix]),
+        (None, [unix_item, guest_item, outside, later_unix], []),
+    ):
+        _under_a_part(monkeypatch, part)
+        items = [unix_item, guest_item, outside, later_unix]
+        hooks = _Hooks()
+        config = SimpleNamespace(hook=hooks)
+        _conformance_conftest.pytest_collection_modifyitems(config, items)
+        assert items == kept, part
+        assert hooks.deselected == dropped, part
+
+
+def test_a_part_in_the_hermetic_venue_is_a_usage_error(monkeypatch):
+    monkeypatch.delenv("OTTO_CONFORMANCE_BED", raising=False)
+    monkeypatch.setenv("OTTO_CONFORMANCE_PART", UNIX)
+    with pytest.raises(pytest.UsageError, match="OTTO_CONFORMANCE_BED=1"):
+        _conformance_conftest.pytest_collection_modifyitems(
+            SimpleNamespace(hook=_Hooks()), [_PartItem()]
+        )
+
+
+# --- a real collection of each part and of the whole ----------------------------------------
+
+
+@pytest.fixture(scope="module")
+def selections(tmp_path_factory) -> SimpleNamespace:
+    """The whole bed selection and each part's, collected once for the module.
+
+    Each: its ordered node ids, and the list of records its run would write.
+    """
+    collected = {}
+    for part in (None, UNIX, GUESTS):
+        name = part or "whole"
+        observations = tmp_path_factory.mktemp(f"observations-{name}")
+        ids = collect_conformance_nodeids(bed=True, part=part, observations=observations)
+        manifest = read_manifest(observations)
+        assert manifest is not None, f"the {name} run wrote no list of its records"
+        collected[name] = SimpleNamespace(ids=ids, header=manifest[0], entries=manifest[1])
+    return SimpleNamespace(**collected)
+
+
+def test_the_parts_are_disjoint_keep_the_order_and_merge_to_the_whole_selection(selections):
+    """Ordered node ids: nothing lost, nothing run twice, nothing reordered.
+
+    Over the real tree, so controls, projected entries and the extra cells (containers, the
+    ftp jail) are in it, as the whole selection has them. Each part is a subsequence of the
+    whole's list.
+    """
+    whole, unix, guests = selections.whole.ids, selections.unix.ids, selections.guests.ids
+    assert len(whole) == len(set(whole)), "the whole selection lists a node id twice"
+    assert unix, "a part that selects nothing is a rename"
+    assert guests, "a part that selects nothing is a rename"
+    assert not set(unix) & set(guests)
+    assert set(unix) | set(guests) == set(whole)
+    assert unix == [i for i in whole if i in set(unix)]
+    assert guests == [i for i in whole if i in set(guests)]
+
+
+def test_each_kind_of_item_lands_in_its_rules_part(selections):
+    """The rules, read off the real node ids rather than off the function that applies them."""
+    unix, guests = selections.unix.ids, selections.guests.ids
+    nc = "test_nc_rung_contract.py"
+    # (the part's ids, the words one node id holds, whether the part holds such an id)
+    expected = [
+        # a cell, by its element: test1-3 unix, everything else guests, test4 included
+        ("unix", unix, ("[bed-unix[test1:",), True),
+        ("unix", unix, ("[bed-unix[test3:",), True),
+        ("guests", guests, ("[bed-unix[test4:",), True),
+        ("guests", guests, ("[bed-zephyr[",), True),
+        ("guests", guests, ("[bed-busybox[",), True),
+        ("unix", unix, ("[bed-unix[test4:",), False),
+        ("unix", unix, ("[bed-busybox[",), False),
+        ("guests", guests, ("[bed-unix[test1:",), False),
+        # a container cell and the ftp jail cell by their parent, so all are unix
+        ("unix", unix, ("bed-container[centos7-on-test1:",), True),
+        ("unix", unix, ("bed-container[alpine320-on-test3:",), True),
+        ("unix", unix, ("bed-ftp-jail[",), True),
+        ("guests", guests, ("bed-container[",), False),
+        ("guests", guests, ("bed-ftp-jail[",), False),
+        # a control has a cell, so it goes where its cell does
+        ("unix", unix, ("test_control_", "[bed-unix[test1:"), True),
+        ("guests", guests, ("test_control_", "[bed-zephyr["), True),
+        # a netcat cell by its own element
+        ("unix", unix, (nc, "test1"), True),
+        ("unix", unix, (nc, "bb1161"), False),
+        ("unix", unix, (nc, "ubu2404"), False),
+        ("guests", guests, (nc, "bb1161"), True),
+        ("guests", guests, (nc, "ubu2404"), True),
+        ("guests", guests, (nc, "test4"), True),
+        # the opener witnesses: test2's with the unix part, BusyBox's with the guests
+        ("unix", unix, ("opens_a_real_unix_host_over_ssh[scp]",), True),
+        ("guests", guests, ("opens_a_real_hopped_busybox_guest_over_telnet",), True),
+        ("unix", unix, ("hopped_busybox_guest",), False),
+        # a command contract's entries run on both sides
+        ("unix", unix, (":exec]",), True),
+        ("unix", unix, (":run]",), True),
+        ("guests", guests, (":exec]",), True),
+    ]
+    wrong = [
+        f"the {part} part {'lacks' if want else 'holds'} an id with {words}"
+        for part, ids, words, want in expected
+        if any(all(word in node for word in words) for node in ids) != want
+    ]
+    assert not wrong, wrong
+
+
+def test_each_part_lists_its_own_records_and_the_parts_list_the_whole_selections(selections):
+    """The expected-records list: the same split, and the same rule for exclusions as today.
+
+    Observations and controls (one record per item) merge exactly. An exclusion record is
+    written only for a contract the run ran an item of (today's rule, for each part alone), so
+    a part owes the exclusions of its own cells for the contracts IT runs: a whole run's
+    exclusion is in its owner's list, or its owner runs no item of that contract.
+    """
+    whole, unix, guests = selections.whole, selections.unix, selections.guests
+    for run, part in ((whole, None), (unix, UNIX), (guests, GUESTS)):
+        assert run.header["part"] == part
+        assert run.header["run"] == f"collect-{part or 'whole'}"
+        assert run.header["cells"] == "all"
+        assert run.header["venue"] == "bed"
+    own = {UNIX: selections.unix.entries, GUESTS: selections.guests.entries}
+    for part, entries in own.items():
+        assert {part_of_planned_element(e["element"]) for e in entries} == {part}, part
+
+    def files(entries, *kinds):
+        return {e["file"] for e in entries if e["kind"] in kinds}
+
+    merged = files(unix.entries, OBSERVATION, CONTROL) | files(guests.entries, OBSERVATION, CONTROL)
+    assert merged == files(whole.entries, OBSERVATION, CONTROL)
+    assert not files(unix.entries, OBSERVATION, CONTROL) & files(
+        guests.entries, OBSERVATION, CONTROL
+    )
+
+    ran = {
+        part: {e["contract"] for e in e_list if e["kind"] == OBSERVATION}
+        for part, e_list in own.items()
+    }
+    for entry in whole.entries:
+        if entry["kind"] != DOMAIN_EXCLUSION:
+            continue
+        owner = part_of_planned_element(entry["element"])
+        listed = entry["file"] in files(own[owner], DOMAIN_EXCLUSION)
+        assert listed or entry["contract"] not in ran[owner], entry
+    for part, entries in own.items():
+        for entry in entries:
+            if entry["kind"] == DOMAIN_EXCLUSION:
+                assert entry["file"] in files(whole.entries, DOMAIN_EXCLUSION), entry
+                assert entry["contract"] in ran[part], entry
+    assert any(e["kind"] == DOMAIN_EXCLUSION for e in unix.entries + guests.entries), (
+        "premise: the bed has domain exclusions, or this proved nothing about them"
+    )
+
+
+def test_a_parented_element_a_planned_record_names_is_owned_by_its_parent():
+    """`centos7-on-test1` and `test3-ftpjail` are in no lab; their host is the parent."""
+    assert part_of_element("centos7-on-test1") == GUESTS, "premise: no lab holds it"
+    for element in ("centos7-on-test1", "alpine320-on-test3", "test3-ftpjail"):
+        assert part_of_planned_element(element) == UNIX, element
+    assert part_of_planned_element("test4") == GUESTS
+    assert part_of_planned_element("test1") == UNIX
