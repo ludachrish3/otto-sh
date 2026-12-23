@@ -7329,7 +7329,11 @@ def test_a_record_can_never_be_clipped_below_the_cap_the_page_reports(committed)
         f"{FAILURE_SUMMARY_LIMIT} characters and reach the page unmarked as cut"
     )
     cut = failure_summary(
-        {"call": _report("call", "skipped", wasxfail="a reason without an end. " * 400)}
+        {
+            "call": _report(
+                "call", "skipped", wasxfail="a reason without an end. " * RECORD_SUMMARY_LIMIT
+            )
+        }
     )
     assert cut is not None, "no summary at all came back from a fired xfail"
     assert len(cut) == RECORD_SUMMARY_LIMIT, (
@@ -10367,8 +10371,10 @@ def test_only_a_surface_with_command_pages_points_to_them_for_its_defect():
 def test_the_transfer_defect_is_the_one_its_contract_declares():
     """The page's issues for the transfer are the contract's expected failure's: the proxied
     transfer naming no user, a named user the leg reaches by elevation, the transfer naming
-    no user where ftp has a credential of another account, and any user named over ftp."""
+    no user where ftp has a credential of another account, any user named over ftp, and
+    several files in one call inside ``as_user()``."""
     from tests.conformance._known_failure import (
+        AS_USER_HOME_ISSUE,
         NAMED_USER_TRANSFER_ISSUE,
         OWN_CREDENTIAL_TRANSFER_ISSUE,
         OWN_SIGN_IN_USER_ISSUE,
@@ -10381,8 +10387,10 @@ def test_the_transfer_defect_is_the_one_its_contract_declares():
         NAMED_USER_TRANSFER_ISSUE,
         OWN_CREDENTIAL_TRANSFER_ISSUE,
         OWN_SIGN_IN_USER_ISSUE,
+        AS_USER_HOME_ISSUE,
     ]
-    naming_none, naming_one, own_credential, own_sign_in = defects
+    naming_none, naming_one, own_credential, own_sign_in, in_a_block = defects
+    assert "(`scp`, `sftp`, `ftp`) moves every file as the login" in in_a_block.text
     assert "the account you connected as" in naming_none.text
     assert "(`scp`, `sftp`, `ftp`)" in naming_none.text
     assert "is refused" in naming_one.text

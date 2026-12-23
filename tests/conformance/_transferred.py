@@ -8,14 +8,14 @@ directory every item and control writes into.
 
 import re
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path, PurePath
 from typing import Any
 
 from otto.host.host import BaseHost
 from otto.result import Result, Status
 from tests.conformance._halves import fresh_dir, local_source
-from tests.conformance._options import described, fresh_token
+from tests.conformance._options import Refusal, caught_refusal, described, fresh_token
 from tests.conformance._owned_files import file_bytes
 
 Got = Any
@@ -24,14 +24,59 @@ raised."""
 
 
 async def transfer_call(
-    host: BaseHost, verb: str, source: Path, dest_dir: Path, user: "str | None"
+    host: BaseHost,
+    verb: str,
+    source: "Path | list[Path]",
+    dest_dir: Path,
+    user: "str | None",
 ) -> Result:
-    """One ``put`` or ``get`` of *source* into *dest_dir*, naming *user* where one is given,
-    with no progress bar: THE ONE CALL a transfer contract makes. Raises what it raises."""
+    """One ``put`` or ``get`` of *source*, a file or several, into *dest_dir*, naming *user*
+    where one is given, with no progress bar: THE ONE CALL a transfer contract makes. Raises
+    what it raises.
+
+    Raises:
+        TypeError: it returned something other than a result: an error returned is no refusal.
+    """
     kwargs: "dict[str, Any]" = {"show_progress": False}
     if user is not None:
         kwargs["user"] = user
-    return await getattr(host, verb)(source, dest_dir, **kwargs)
+    got = await getattr(host, verb)(source, dest_dir, **kwargs)
+    if not isinstance(got, Result):
+        raise TypeError(f"{verb} returned {type(got).__name__}, which is no Result: {got}")
+    return got
+
+
+async def transfer_for(
+    host: BaseHost,
+    verb: str,
+    source: "Path | list[Path]",
+    dest_dir: Path,
+    *,
+    user: "str | None" = None,
+    block: "str | None" = None,
+    refusal: "Refusal | None" = None,
+    making: "Callable[[], None]" = lambda: None,
+) -> Got:
+    """:func:`transfer_call` naming *user*, inside ``as_user()`` for *block* where one is
+    given: its result, or the error it raised where that is of the class *refusal* names
+    (:func:`~tests.conformance._options.caught_refusal`): THE ONE SEQUENCE of a transfer that
+    may owe a refusal.
+
+    Any other error is raised as itself, and so is one of entering or leaving the block.
+    *making* is called as the transfer is made: a block that is not entered makes none. Only
+    these are inside the block, since a fixture's own steps may run on this very host."""
+
+    async def made() -> Got:
+        making()
+        try:
+            return await transfer_call(host, verb, source, dest_dir, user)
+        except Exception as error:  # noqa: BLE001 - caught_refusal raises what is not owed
+            return caught_refusal(error, refusal)
+
+    if block is None:
+        return await made()
+    async with host.as_user(user=block):
+        return await made()
 
 
 def token_source(work: Path, name: str, token: str) -> Path:
@@ -74,9 +119,14 @@ def transfer_text(got: Got) -> str:
     return "; ".join(text for text in said if text)
 
 
+def not_transferred(got: Got) -> str:
+    """How a judge words that *got* did not answer success, after what was asked."""
+    return f"did not transfer: {transfer_text(got)}"
+
+
 def judge_transferred(got: Got, label: str, what: str) -> None:
     """*got* is a transfer that answered success."""
-    assert succeeded(got), f"{label}: {what} did not transfer: {transfer_text(got)}"
+    assert succeeded(got), f"{label}: {what} {not_transferred(got)}"
 
 
 def judge_failed(got: Got, label: str, what: str) -> None:
@@ -95,6 +145,14 @@ def entry_of(got: Got, key: "Path | PurePath") -> "Result | None":
     """*got*'s per-file entry for *key*, or ``None`` where it has none."""
     entry = got.value.get(key) if isinstance(got, Result) and isinstance(got.value, dict) else None
     return entry if isinstance(entry, Result) else None
+
+
+def keyed_by(got: Got, sources: "Iterable[Path]") -> bool:
+    """Whether *got*'s per-file entries are keyed by exactly *sources*, none missing and none
+    beside them: THE ONE TEST that a caller can tell which file of a batch an entry is."""
+    return (
+        isinstance(got, Result) and isinstance(got.value, dict) and set(got.value) == set(sources)
+    )
 
 
 def entry_said(got: Got, key: "Path | PurePath") -> str:
@@ -123,10 +181,26 @@ def entry_matches(got: Got, key: "Path | PurePath", pattern: str) -> bool:
     return re.search(pattern, entry_said(got, key)) is not None
 
 
+def entry_failed(got: Got, key: "Path | PurePath") -> bool:
+    """Whether *got*'s per-file entry for *key* is a failure of its own (:func:`failed`)."""
+    return failed(entry_of(got, key))
+
+
+def moved_exactly(got: Got, sources: "Iterable[Path]") -> bool:
+    """Whether *got* answered success, with a success for each of *sources* and no other
+    entry."""
+    keys = list(sources)
+    return (
+        succeeded(got)
+        and keyed_by(got, keys)
+        and all(succeeded(entry_of(got, key)) for key in keys)
+    )
+
+
 def failed_saying(got: Got, key: "Path | PurePath", pattern: str) -> bool:
     """Whether *got* answered failure, and so did its per-file entry for *key*, whose message
     matches *pattern*: THE ONE TEST of a file refused in a measured way."""
-    return failed(got) and failed(entry_of(got, key)) and entry_matches(got, key, pattern)
+    return failed(got) and entry_failed(got, key) and entry_matches(got, key, pattern)
 
 
 NC_PUT_REFUSAL = (
@@ -137,9 +211,12 @@ NC_PUT_REFUSAL = (
 a netcat that exits 0 without connecting is not a refusal. The same shape for a permission
 denial and for a running program's file (measured on the bed)."""
 
-FTP_PUT_REFUSAL = r"cannot write {path}: .*\b553\b"
-"""ftp's put the server refused to create: its ``553`` reply, after the remote path. The
-same shape for a permission denial and for a running program's file (measured on the bed)."""
+FTP_PUT_REFUSAL = (
+    r"cannot write {path}: Waiting for \('1xx',\) but got 553 \[' Could not create file\.'\]\Z"
+)
+"""ftp's put the server refused to create: its whole ``553`` reply, after the remote path, to
+the end of the message. The same for a permission denial and for a running program's file
+(measured on the bed)."""
 
 
 def done_result(source: Path) -> Result:

@@ -15,7 +15,11 @@ asks of each :class:`Named` two parts
 - ``<user>/put``, ``<user>/get``: with ``user=``, each user the login can reach
   (:attr:`~tests.conformance._resolved.ResolvedCell.targets`), root by elevation included;
 - ``as-user/<user>/put``, ``as-user/<user>/get``: inside ``as_user()``, naming no user, each
-  user with a login of their own;
+  user with a login of their own. On a console that serves one client a transfer inside
+  their block is refused as one naming them is
+  (:func:`~tests.conformance._identity.owed_console_refusal`), so there the parts are
+  ``as-user/<user>/put/refused`` and ``as-user/<user>/get/refused``: the call raises that
+  refusal, and nothing is placed or fetched;
 - ``<leg>/login/put``, ``<leg>/login/get``: on each leg the cell has (``proxied``,
   ``chained``, ``own-credential``), through the leg's own host, naming no user;
 - ``left-clean``: nothing is left at the name of any transfer that was made, in any place
@@ -44,7 +48,7 @@ Not asked here:
   user, which the identity contract for transfers already counts
   (``test_identity_transfer_contract.py``). Inside ``as_user()`` it is asked;
 - ``user=`` on a console for an account otto signs in as: refused by design, as the same
-  contract judges;
+  contract judges. Inside ``as_user()`` the refusal is asked here;
 - ``as_user()`` for a user reached through a proxy, whose home does not exist: each
   transfer does something else with it today;
 - ``as_user()`` for root, which cannot be entered where the lab entry declares no password
@@ -53,9 +57,9 @@ Not asked here:
 
 KNOWN BREAKS, each the wrong account's home for the right one's. Over a transfer that opens
 a connection of its own (``scp``, ``sftp``, ``ftp``) a call inside ``as_user()`` runs as the
-login, in the login's home, and one naming no user on a proxied or chained leg as the
-account the leg connected as, in that account's. On the own-credential leg it runs as the
-account the transfer signs in as, in that one's.
+login, in the login's home (on a console too, where it owes a refusal), and one naming no
+user on a proxied or chained leg as the account the leg connected as, in that account's. On
+the own-credential leg it runs as the account the transfer signs in as, in that one's.
 Each is absorbed only in that shape (:func:`in_other_home`, :func:`from_other_home`, of the
 account :attr:`Named.instead`): the transfer answered success, the file is in that account's
 home alone, that account's, byte for byte, or that account's bytes came back. Any other
@@ -92,27 +96,36 @@ from pathlib import Path, PurePath, PurePosixPath
 import pytest
 
 from otto.host.host import BaseHost
-from otto.result import Result
 from tests.conformance._entry import CHAINED, OWN_CREDENTIAL, PROXIED, UNIX
 from tests.conformance._halves import fresh_dir, login_home
 from tests.conformance._identity import (
     WRONG_ACCOUNT_SAID,
     asked_legs,
+    block_prefix,
     broken_road,
+    judge_transfer_refused,
     login_prefix,
     on_the_logins,
     opened_leg,
+    owed_console_refusal,
     passing_directions,
     refused_on_console,
     root_target,
     wrong_account_legs,
 )
-from tests.conformance._known_failure import AS_USER_HOME_ISSUE, KnownFailure
+from tests.conformance._known_failure import (
+    AS_USER_HOME_ISSUE,
+    AS_USER_HOME_TRANSFERS,
+    KnownFailure,
+)
 from tests.conformance._options import (
     AS_USER_ROAD,
     USER_ROAD,
+    Refusal,
+    as_user_targets,
     fresh_token,
     named_targets,
+    naming_another,
     proves_files,
 )
 from tests.conformance._owned_files import (
@@ -127,6 +140,7 @@ from tests.conformance._owned_files import (
     file_state,
     found_names,
     holds_exactly,
+    left_as_placed,
     owned_file,
     present,
     remove_found,
@@ -150,10 +164,11 @@ from tests.conformance._transferred import (
     failed_saying,
     judge_transferred,
     local_files,
+    moved_exactly,
     shape_pattern,
     succeeded,
     token_source,
-    transfer_call,
+    transfer_for,
     transfer_text,
 )
 
@@ -190,6 +205,9 @@ class Named:
     prefix: str
     """Before each of its part names."""
 
+    refusal: "Refusal | None" = None
+    """otto's refusal, where the call owes one and no file."""
+
 
 def asked(resolved: ResolvedCell) -> "list[Named]":
     """Who is asked on *resolved*, in order: THE ONE LIST the item, its parts and its known
@@ -211,9 +229,15 @@ def asked(resolved: ResolvedCell) -> "list[Named]":
             if target is not None and not refused_on_console(resolved, target)
         ),
         *(
-            Named(target.user, AS_USER_ROAD, target.reached_by, login, f"as-user/{target.user}")
-            for target in targets
-            if target.reached_by == OWN_LOGIN
+            Named(
+                target.user,
+                AS_USER_ROAD,
+                target.reached_by,
+                login,
+                block_prefix(target.user),
+                owed_console_refusal(resolved, target),
+            )
+            for target in as_user_targets(resolved)
         ),
         *logins,
     ]
@@ -261,7 +285,7 @@ _KNOWN: "dict[tuple[str, str], Known]" = {
         ),
         parts=_as_user_parts,
     )
-    for transfer in ("scp", "sftp", "ftp")
+    for transfer in AS_USER_HOME_TRANSFERS
 }
 
 
@@ -291,7 +315,8 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
 
 def subject_parts(named: Named) -> "list[str]":
     """The parts one user is asked."""
-    return [f"{named.prefix}/put", f"{named.prefix}/get"]
+    owed = "" if named.refusal is None else "/refused"
+    return [f"{named.prefix}/put{owed}", f"{named.prefix}/get{owed}"]
 
 
 def part_names(resolved: ResolvedCell) -> "list[str]":
@@ -505,21 +530,24 @@ class Sender:
         source: Path,
         dest: Path,
         placed: "frozenset[PurePath]" = frozenset(),
-    ) -> Result:
+    ) -> Got:
         """One transfer for *named*, by its road, its name armed with *placed* as it is made
-        and not before: a switch that fails made no transfer. Only the transfer is inside
-        ``as_user()``: the fixture's own steps may run on this very host."""
+        and not before: a switch that fails made no transfer. Its value is the error where
+        that is of the class *named* owes; any other is raised (:func:`transfer_for`)."""
 
-        async def made(user: "str | None") -> Result:
+        def arm() -> None:
             self.armed[source.name] = placed
-            return await transfer_call(self.host, verb, source, dest, user)
 
-        if named.road == LOGIN_ROAD:
-            return await made(None)
-        if named.road == USER_ROAD:
-            return await made(named.user)
-        async with self.host.as_user(user=named.user):
-            return await made(None)
+        return await transfer_for(
+            self.host,
+            verb,
+            source,
+            dest,
+            user=named.user if named.road == USER_ROAD else None,
+            block=named.user if named.road == AS_USER_ROAD else None,
+            refusal=named.refusal,
+            making=arm,
+        )
 
     def in_home(
         self, user: str, name: str, *, removes_anything: bool = False
@@ -588,12 +616,8 @@ def _lands_only(sent: Sent, home: PurePath, owner: str) -> bool:
 
 def _host_untouched(fetched: Fetched) -> bool:
     """Whether the host holds at the get's name the files placed for it, each as it was
-    placed, and nothing else."""
-    seen = {one.path: one.state for one in fetched.seen}
-    return seen.keys() == {PurePosixPath(file.path) for file in fetched.placed} and all(
-        holds_exactly(seen[PurePosixPath(file.path)], file.owner, file.token, file.mode)
-        for file in fetched.placed
-    )
+    placed, and nothing else (:func:`left_as_placed`)."""
+    return left_as_placed(fetched.placed, {one.path: one.state for one in fetched.seen})
 
 
 def _brings_only(fetched: Fetched, token: str) -> bool:
@@ -607,15 +631,19 @@ def _brings_only(fetched: Fetched, token: str) -> bool:
 
 
 def in_other_home(sent: Sent, home: PurePath, account: str) -> bool:
-    """Whether *sent* is a known break of a put: it answered success and its file is in
-    *home*, that of *account* (:attr:`Named.instead`), *account*'s, and nowhere else."""
-    return _lands_only(sent, home, account)
+    """Whether *sent* is a known break of a put: it answered success, for its file and no
+    other (:func:`moved_exactly`), and that is in *home*, that of *account*
+    (:attr:`Named.instead`), *account*'s, and nowhere else."""
+    return moved_exactly(sent.got, [sent.source]) and _lands_only(sent, home, account)
 
 
 def from_other_home(fetched: Fetched) -> bool:
-    """Whether *fetched* is a known break of a get: it answered success and brought back the
-    file of the other account (:attr:`Named.instead`)."""
-    return _brings_only(fetched, fetched.other_token)
+    """Whether *fetched* is a known break of a get: it answered success, for the file asked
+    and no other (:func:`moved_exactly`), and brought back that of the other account
+    (:attr:`Named.instead`)."""
+    return moved_exactly(fetched.got, [fetched.source]) and _brings_only(
+        fetched, fetched.other_token
+    )
 
 
 def judge_put_home(sent: Sent, home: PurePath, user: str, label: str, what: str) -> None:
@@ -636,6 +664,23 @@ def judge_get_home(fetched: Fetched, home: PurePath, label: str, what: str) -> N
     assert _brings_only(fetched, fetched.token), (
         f"{label}: {what} is owed {fetched.source} from {home}, holding {fetched.token!r}; it "
         f"brought back {list(fetched.local)}{others} and left on the host {list(fetched.seen)}"
+    )
+
+
+def judge_put_refused(sent: Sent, refusal: Refusal, label: str, what: str) -> None:
+    """otto refused *sent* as *refusal* names, and nothing is at its name anywhere searched."""
+    landed = [str(seen.path) for seen in sent.landed]
+    judge_transfer_refused("put", sent.got, landed, refusal, label, what)
+
+
+def judge_get_refused(fetched: Fetched, refusal: Refusal, label: str, what: str) -> None:
+    """otto refused *fetched* as *refusal* names, nothing was written locally, and the host
+    holds what it held."""
+    left = [name for name, _ in fetched.local]
+    judge_transfer_refused("get", fetched.got, left, refusal, label, what)
+    assert _host_untouched(fetched), (
+        f"{label}: the refused get {what} left on the host {list(fetched.seen)}, where only "
+        f"{list(fetched.placed)} was placed"
     )
 
 
@@ -693,21 +738,25 @@ async def ask(
     """Both parts of *named*; *breaks* are the parts a known break fails."""
     homes = sender.homes
     label, user, home = cell_label(sender.resolved), named.user, homes.of[named.user]
-    no_home = user in homes.missing
+    no_home, refusal = user in homes.missing, named.refusal
     put_part, get_part = subject_parts(named)
 
     sent = await sender.put(named, names[0])
     what = f"a put by a relative path, {named.prefix}"
     in_the_other = in_other_home(sent, homes.of[named.instead], named.instead)
     with parts.bounded(put_part, put_part not in breaks or in_the_other):
-        if no_home:
+        if refusal is not None:
+            judge_put_refused(sent, refusal, label, f"by a relative path, {named.prefix}")
+        elif no_home:
             judge_put_no_home(sent, home, user, label, what)
         else:
             judge_put_home(sent, home, user, label, what)
     fetched = await sender.get(named, names[1])
     what = f"a get by a relative path, {named.prefix}"
     with parts.bounded(get_part, get_part not in breaks or from_other_home(fetched)):
-        if no_home:
+        if refusal is not None:
+            judge_get_refused(fetched, refusal, label, f"by a relative path, {named.prefix}")
+        elif no_home:
             judge_get_no_home(fetched, home, user, label, what)
         else:
             judge_get_home(fetched, home, label, what)
@@ -750,7 +799,7 @@ _USER_SAID = {
 def observable_of(users: "Sequence[Named]", missing: "frozenset[str]", transfer: str) -> str:
     """What a cell's record says it watched over *transfer*: the roads and the kinds of user
     in *users* (:func:`asked`) and no others, those whose home is *missing*
-    (:attr:`Homes.missing`) apart. THE ONE STATEMENT of it."""
+    (:attr:`Homes.missing`) and those whose call is refused apart. THE ONE STATEMENT of it."""
 
     def by_road(some: "list[Named]") -> str:
         return ", and ".join(
@@ -762,8 +811,9 @@ def observable_of(users: "Sequence[Named]", missing: "frozenset[str]", transfer:
             if any(one.road == road for one in some)
         )
 
-    homed = [one for one in users if one.user not in missing]
-    homeless = [one for one in users if one.user in missing]
+    refused = [one for one in users if one.refusal is not None]
+    homed = [one for one in users if one not in refused and one.user not in missing]
+    homeless = [one for one in users if one not in refused and one.user in missing]
     said = []
     if homed:
         said.append(f"whose home the file is in and whose it is, {by_road(homed)}")
@@ -771,6 +821,8 @@ def observable_of(users: "Sequence[Named]", missing: "frozenset[str]", transfer:
         said.append(
             f"how each fails today where the user's home does not exist, {by_road(homeless)}"
         )
+    if refused:
+        said.append(f"how each is refused on a console that serves one client, {by_road(refused)}")
     return (
         f"where put() and get() over `{transfer}` take a relative remote path from: "
         f"{'; and '.join(said)}"
@@ -780,8 +832,8 @@ def observable_of(users: "Sequence[Named]", missing: "frozenset[str]", transfer:
 @pytest.mark.observable(
     "where put() and get() over `{cell.transfer}` take a relative remote path from -- with "
     "user=, inside as_user(), or, naming no user, for a login reached through other accounts or "
-    "whose transfer signs in as another; which of them a host is asked depends on the users "
-    "its login reaches and on the transfer"
+    "whose transfer signs in as another; or, inside as_user() on a console, that it is refused; "
+    "which of them a host is asked depends on the users its login reaches and on the transfer"
 )
 async def test_a_relative_path_is_taken_from_the_named_user_s_home(
     resolved_cell: ResolvedCell,
@@ -825,12 +877,15 @@ async def test_a_relative_path_is_taken_from_the_named_user_s_home(
 
 
 def control_cases(users: "Sequence[Named]", missing: "frozenset[str]") -> "list[Named]":
-    """Whose files the control plants: the first of *users* with a home, then each leg's login
-    whose two accounts are not those of one before it. The judges are the same for each; what
-    differs is which account is owed the file and which is the wrong one."""
+    """Whose files the control plants: the first of *users* with a home, the first whose call
+    is refused, then each leg's login whose two accounts are not those of one before it. The
+    judges are the same for each user owed a file; what differs is which account is owed it
+    and which is the wrong one."""
     homed = [one for one in users if one.user not in missing]
+    owed = [one for one in homed if one.refusal is None]
+    refused = [one for one in homed if one.refusal is not None]
     cases: "dict[tuple[str, str], Named]" = {}
-    for one in [*homed[:1], *(one for one in homed if one.road == LOGIN_ROAD)]:
+    for one in [*owed[:1], *refused[:1], *(one for one in owed if one.road == LOGIN_ROAD)]:
         cases.setdefault((one.user, one.instead), one)
     return list(cases.values())
 
@@ -841,7 +896,8 @@ async def test_control_a_file_in_the_login_s_home_is_refused(
 ) -> None:
     """The judges pass the user's own file in the user's home and refuse one in the other
     account's home, in both, or of the other account's; the other account's bytes fetched;
-    and, for a user with no home, another failure or a leftover. The other account is the
+    for a user with no home, another failure or a leftover; and, where a refusal is owed, a
+    success, a leftover or the refusal of another account. The other account is the
     login, and for a leg's login the one a wrong road runs as (:func:`control_cases`). The
     files are planted as root: no transfer is made and no product is patched."""
     resolved = resolved_cell
@@ -859,7 +915,7 @@ async def test_control_a_file_in_the_login_s_home_is_refused(
     passed = []
     for named, honest, puts in planted:
         home, what = homes.of[named.user], f"{label}, {named.prefix}"
-        offers = control_offers(honest, puts, home, named.user, transfer_work, what)
+        offers = control_offers(honest, puts, home, named, transfer_work, what)
         passed += [f"{named.prefix}: {one}" for one in await passing_directions(offers)]
     assert not passed, f"{label}: the judges passed {passed}"
 
@@ -909,11 +965,12 @@ def _truncated(seen: Seen) -> Seen:
 
 
 def control_offers(
-    honest: Sent, puts: "dict[str, Sent]", home: PurePath, user: str, work: Path, label: str
+    honest: Sent, puts: "dict[str, Sent]", home: PurePath, named: Named, work: Path, label: str
 ) -> "dict[str, Callable[[], None]]":
     """The honest evidence judged, and every wrong offer the control makes: *puts*, and the
-    gets and the failures of a user with no home, built here from *honest*'s name."""
-    source = honest.source
+    gets and the failures of a user with no home, built here from *honest*'s name, and those
+    of a refusal where *named* owes one."""
+    source, user = honest.source, named.user
     theirs = OwnedFile(Path(home / source.name), fresh_token(), user, READABLE)
     # Where the other account's file is does not matter here, only that it is another path.
     others = OwnedFile(Path("/other") / source.name, fresh_token(), "other", READABLE)
@@ -1013,4 +1070,40 @@ def control_offers(
         offers[f"with no home, {what} of a get"] = lambda fetched=fetched: judge_get_no_home(
             fetched, home, user, label, "c"
         )
+    if named.refusal is not None:
+        copied = gets["a get that left a copy on the host"]
+        offers |= refusal_offers(honest, owed, copied, named.refusal, label)
+    return offers
+
+
+def refusal_offers(
+    sent: Sent, fetched: Fetched, copied: Fetched, refusal: Refusal, label: str
+) -> "dict[str, Callable[[], None]]":
+    """The refusal *refusal* names judged honest, with nothing left, and each wrong one:
+    *sent*'s and *fetched*'s success, the refusal of another account, and the refusal with the
+    file there, locally, or beside those placed (*copied*)."""
+    refused = refusal.raises(refusal.spoken("host"))
+    another = refusal.raises(naming_another(str(refused), refusal.account))
+    no_put = dataclasses.replace(sent, got=refused, landed=())
+    no_get = dataclasses.replace(fetched, got=refused, local=())
+    judge_put_refused(no_put, refusal, label, "refused")
+    judge_get_refused(no_get, refusal, label, "refused")
+    puts = {
+        "that answered success where a refusal is owed": dataclasses.replace(no_put, got=sent.got),
+        "refused as another account": dataclasses.replace(no_put, got=another),
+        "refused, whose file is there": dataclasses.replace(no_put, landed=sent.landed),
+    }
+    gets = {
+        "that answered success where a refusal is owed": dataclasses.replace(
+            no_get, got=fetched.got
+        ),
+        "refused as another account": dataclasses.replace(no_get, got=another),
+        "refused, whose file is there": dataclasses.replace(no_get, local=fetched.local),
+        "refused, that left a copy on the host": dataclasses.replace(no_get, seen=copied.seen),
+    }
+    offers: "dict[str, Callable[[], None]]" = {}
+    for what, one in puts.items():
+        offers[f"a put {what}"] = lambda one=one: judge_put_refused(one, refusal, label, "c")
+    for what, one in gets.items():
+        offers[f"a get {what}"] = lambda one=one: judge_get_refused(one, refusal, label, "c")
     return offers

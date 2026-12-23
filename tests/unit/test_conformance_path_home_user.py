@@ -21,13 +21,14 @@ import pytest
 
 from otto.host import elevated_transfer
 from otto.host.command_frame import command_value
+from otto.host.errors import ConsoleError
 from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from scripts.render_support_matrix import VOICE
 from tests._fixtures.leg_cells import modelled_leg
 from tests._fixtures.profiles import Cell
-from tests.conformance import _halves, _owned_files, _transferred
+from tests.conformance import _halves, _identity, _owned_files, _transferred
 from tests.conformance import test_path_home_user_contract as contract
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
@@ -89,7 +90,9 @@ class Device:
     raises). To the file it read: ``rewrites``; and, with ``other-home-`` before them too,
     ``chowns``, ``chmods``, ``takes-away``, ``replaces-with-directory`` and
     ``replaces-with-link``. Of either: ``lost`` (a lost connection), ``raises``, and for a
-    user with no home ``lands-anyway``, which fails as measured and leaves a file.
+    user with no home ``lands-anyway``, which fails as measured and leaves a file; ``refused``
+    (otto's refusal on a console, raised), and ``refused-after``, raised once the transfer was
+    made as the login.
 
     A fixture command sent inside ``as_user()`` is refused: the item's setup road must not
     be the switched session. *keeps* makes ``rm`` of a path holding it fail,
@@ -236,6 +239,8 @@ class Device:
         lie = self.lies.get(f"{prefix}/{verb}", "")
         if lie == "raises":
             raise RuntimeError("modelled fault")
+        if lie == "refused":
+            raise _refusal(user or self.scope)
         self.attempted()
         if leg is not None:
             return leg.login, leg.wrong, lie
@@ -256,6 +261,7 @@ class Device:
             "": [owed],
             "raises-after": [owed],
             "other-home": [others],
+            "refused-after": [others],
             "other-home-wrong-owner": [(others[0], account, data)],
             "other-home-wrong-bytes": [(*others[:2], first_byte_changed(data))],
             "other-home-truncated": [(*others[:2], data[:-1])],
@@ -297,6 +303,8 @@ class Device:
             self.files[f"{directory}/{src.name}"] = File(owner, 0o644, held)
         if lie == "raises-after":
             raise RuntimeError("modelled fault")
+        if lie == "refused-after":
+            raise _refusal(account)
         return done_result(src)
 
     async def get(
@@ -327,6 +335,8 @@ class Device:
         if lie in ("extra", "other-home-extra-local"):
             (dest / "extra").write_bytes(b"")
         self._altered(f"{home}/{src.name}", lie)
+        if lie == "refused-after":
+            raise _refusal(account)
         return done_result(src)
 
     def _altered(self, path: str, lie: str) -> None:
@@ -345,6 +355,14 @@ class Device:
             self.made_dirs.add(path)
         if became == "replaces-with-link":
             self.links.add(path)
+
+
+def _refusal(user: "str | None") -> ConsoleError:
+    """otto's refusal of a transfer as *user* on a console."""
+    return ConsoleError(
+        f"modelled: console is single-client; a transfer runs on its one session as "
+        f"{_LOGIN!r}, so it cannot run as {user!r}"
+    )
 
 
 def _answered(command: str, output: str) -> CommandResult:
@@ -468,6 +486,8 @@ _USER_PARTS = [
     f"{user}/{verb}" for user in (_OTHER, _PROXIED, ROOT_LOGIN) for verb in ("put", "get")
 ]
 _AS_USER_PARTS = [f"{_AS_OTHER}/put", f"{_AS_OTHER}/get"]
+_REFUSED_PARTS = [f"{part}/refused" for part in _AS_USER_PARTS]
+"""The same on a console, where the calls owe a refusal."""
 
 
 def _leg_parts(transfer: str) -> "list[str]":
@@ -516,11 +536,132 @@ def test_the_page_names_the_defects_the_contract_declares():
     assert re.findall(r"#(\d+)", known.reason) == [str(defect.issue) for defect in defects]
 
 
-def test_a_console_is_not_asked_what_it_refuses():
+def test_a_console_is_not_asked_by_user_what_it_refuses_and_owes_the_refusal_inside_as_user():
     console = _cell(cell=Cell("modelled", "console", "scp"))
-    assert contract.part_names(console) == [*_USER_PARTS[2:], *_AS_USER_PARTS, "left-clean"]
+    assert contract.part_names(console) == [*_USER_PARTS[2:], *_REFUSED_PARTS, "left-clean"]
     named = dataclasses.replace(console, root_by_name=True)
-    assert contract.part_names(named) == [*_USER_PARTS[2:4], *_AS_USER_PARTS, "left-clean"]
+    assert contract.part_names(named) == [*_USER_PARTS[2:4], *_REFUSED_PARTS, "left-clean"]
+    (block,) = [one for one in contract.asked(console) if one.prefix == _AS_OTHER]
+    assert block.refusal == _identity.console_refusal(console, _OTHER)
+
+
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "ftp"])
+@pytest.mark.asyncio
+async def test_on_a_console_today_s_result_inside_as_user_is_what_the_declaration_absorbs(
+    transfer, tmp_path
+):
+    device = Device(_today())
+    resolved = _cell(device, transfer, cell=Cell("modelled", "console", transfer))
+    known = contract.expected_item_failure(resolved, contract._ITEM)
+    assert known is not None
+    assert known.raises.parts == set(_REFUSED_PARTS)
+    with pytest.raises(known.raises):
+        await _item(resolved, tmp_path)
+    assert device.left() == []
+
+
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "ftp"])
+@pytest.mark.asyncio
+async def test_on_a_console_a_refusal_inside_as_user_passes(transfer, tmp_path):
+    device = Device(dict.fromkeys(_AS_USER_PARTS, "refused"))
+    await _item(_cell(device, transfer, cell=Cell("modelled", "console", transfer)), tmp_path)
+    assert device.left() == []
+
+
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.parametrize("lie", ["", "refused-after", "lost", "wrong-bytes", "nothing"])
+@pytest.mark.asyncio
+async def test_on_a_console_another_result_inside_as_user_is_not_absorbed(lie, verb, tmp_path):
+    """The user's own home (what any other term owes), a refusal of a call that moved the
+    file, a lost connection, and a call that moved something else."""
+    device = Device({**_today(), f"{_AS_OTHER}/{verb}": lie})
+    failed = await _failed_parts(_cell(device, "scp", cell=_CONSOLE), tmp_path)
+    part = f"{_AS_OTHER}/{verb}/refused"
+    assert failed == {*_REFUSED_PARTS} - {part} | {f"{part}{NOT_THE_KNOWN}"}
+    assert device.left() == []
+
+
+class _Entries(Device):
+    """A device whose transfers inside ``as_user()`` answer success and move the file, their
+    per-file entries *entries*: ``missing``, ``failed``, ``skipped`` or ``surplus``."""
+
+    def __init__(self, entries: str) -> None:
+        super().__init__(_today())
+        self.entries = entries
+
+    def _told(self, src: Path, got: Result) -> Result:
+        if self.scope is None:
+            return got
+        entry = got.value[src]
+        changed = {
+            "missing": {},
+            "failed": {src: dataclasses.replace(entry, status=Status.Error)},
+            "skipped": {src: dataclasses.replace(entry, status=Status.Skipped)},
+            "surplus": {src: entry, Path("another"): entry},
+        }[self.entries]
+        return dataclasses.replace(got, value=changed)
+
+    async def put(self, src: Path, dest: Path, **kwargs) -> Result:
+        return self._told(src, await super().put(src, dest, **kwargs))
+
+    async def get(self, src: Path, dest: Path, **kwargs) -> Result:
+        return self._told(src, await super().get(src, dest, **kwargs))
+
+
+@pytest.mark.parametrize("term", ["ssh", "console"])
+@pytest.mark.parametrize("entries", ["missing", "failed", "skipped", "surplus"])
+@pytest.mark.asyncio
+async def test_a_file_moved_as_the_login_with_another_entry_is_not_absorbed(
+    entries, term, tmp_path
+):
+    device = _Entries(entries)
+    resolved = _cell(device, "scp", cell=Cell("modelled", term, "scp"))
+    failed = await _failed_parts(resolved, tmp_path)
+    parts = _REFUSED_PARTS if term == "console" else _AS_USER_PARTS
+    assert failed == {f"{part}{NOT_THE_KNOWN}" for part in parts}
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_returned_and_not_raised_fails_the_item_as_itself(tmp_path):
+    class Returns(Device):
+        async def put(self, src: Path, dest: Path, **kwargs) -> Any:
+            try:
+                return await super().put(src, dest, **kwargs)
+            except ConsoleError as refused:
+                return refused
+
+    device = Returns(dict.fromkeys(_AS_USER_PARTS, "refused"))
+    with pytest.raises(TypeError, match="returned ConsoleError"):
+        await _item(_cell(device, "scp", cell=_CONSOLE), tmp_path)
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_no_part_owes_fails_the_item_as_itself(tmp_path):
+    device = Device({f"{_AS_OTHER}/put": "refused"})
+    with pytest.raises(ConsoleError):
+        await _item(_cell(device), tmp_path)
+    assert device.left() == []
+
+
+@pytest.mark.parametrize("transfer", ["scp", "ftp"])
+@pytest.mark.asyncio
+async def test_the_control_plants_the_refused_form_on_a_console(transfer, tmp_path, monkeypatch):
+    cell = Cell("modelled", "console", transfer)
+    device = Device()
+    await _control(_cell(device, transfer, cell=cell), tmp_path)
+    assert (device.asked, device.left()) == ([], [])
+    for judge, offer in (
+        ("judge_refusal", "that answered success where a refusal is owed"),
+        ("judge_nothing_left", "refused, whose file is there"),
+    ):
+        with monkeypatch.context() as lax:
+            lax.setattr(_identity, judge, lambda *_args, **_kwargs: None)
+            with pytest.raises(AssertionError, match="the judges passed") as failed:
+                await _control(_cell(Device(), transfer, cell=cell), tmp_path)
+        for verb in ("put", "get"):
+            assert f"{_AS_OTHER}: a {verb} {offer}" in str(failed.value)
 
 
 def test_the_domain_is_the_path_domain_s_unix_cells_with_a_user_to_ask(monkeypatch):
@@ -584,13 +725,17 @@ async def test_the_record_names_each_road_and_case_judged_and_no_other(
             kept.append(self)
 
     monkeypatch.setattr(contract, "Parts", Kept)
-    device = Device()
+    on_console = facts.get("cell") == _CONSOLE
+    device = Device(dict.fromkeys(_AS_USER_PARTS, "refused") if on_console else None)
     device.homes[_PROXIED] = proxied_home
     noted: "list[str]" = []
     await _item(_cell(device, transfer, **facts), tmp_path, noted.append)
     (said,), (parts,) = noted, kept
-    puts = {name.removesuffix("/put") for name in parts.asked if name.endswith("/put")}
+    puts = {
+        name.partition("/put")[0] for name in parts.asked if name.endswith(("/put", "/put/refused"))
+    }
     named = {
+        "is refused": on_console,
         "with user=": bool(puts - {_AS_OTHER}),
         "inside as_user()": _AS_OTHER in puts,
         "a login of their own": bool(puts & {_OTHER, _AS_OTHER}),

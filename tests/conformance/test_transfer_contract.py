@@ -57,7 +57,7 @@ from tests.conformance._roundtrip import MODE as _MODE
 from tests.conformance._roundtrip import PAYLOAD as _PAYLOAD
 from tests.conformance._roundtrip import assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
-from tests.conformance._transferred import first_byte_changed
+from tests.conformance._transferred import first_byte_changed, keyed_by
 from tests.conftest import remote_name
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -437,10 +437,10 @@ async def test_put_get_batch_lands_every_file_in_both_modes(
                     f"{cell}: put(concurrent={concurrent}) of {count} files reported "
                     f"{put.status!r} -- {put.msg!r}"
                 )
-                assert set(put.value) == set(sources), (
-                    f"{cell}: put(concurrent={concurrent}) keyed {sorted(put.value)} rather "
-                    f"than the {count} sources it was handed, so a caller cannot tell which "
-                    f"file of the batch a failure belongs to"
+                assert keyed_by(put, sources), (
+                    f"{cell}: put(concurrent={concurrent}) answered {put.value!r} rather "
+                    f"than an entry for each of the {count} sources it was handed, so a caller "
+                    f"cannot tell which file of the batch a failure belongs to"
                 )
                 got = await host.get(landed, retrieved_dir, concurrent=concurrent)
                 assert got.is_ok, (

@@ -35,6 +35,7 @@ from tests.conformance._entry import EXEC, RUN, issue
 from tests.conformance._log import logged_output, records_containing
 from tests.conformance._resolved import (
     ELEVATION,
+    OWN_LOGIN,
     PROXY,
     STAND_IN,
     ResolvedCell,
@@ -421,6 +422,17 @@ def named_targets(resolved: ResolvedCell) -> "list[Target]":
     the options table (:func:`identity_roads`) and the identity contract.
     """
     return [target for target in resolved.targets if target.reached_by != ELEVATION]
+
+
+def as_user_targets(resolved: ResolvedCell) -> "list[Target]":
+    """The targets with a login of their own.
+
+    THE ONE SELECTION of the users a file is moved, or a login opened, for inside
+    ``as_user()``: what a block naming a user reached through a proxy does with a file
+    differs by transfer today, and root's cannot be entered where the lab entry declares no
+    password for root.
+    """
+    return [target for target in named_targets(resolved) if target.reached_by == OWN_LOGIN]
 
 
 def proves_files(resolved: ResolvedCell, target: "Target | None" = None) -> bool:

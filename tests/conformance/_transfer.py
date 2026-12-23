@@ -57,6 +57,14 @@ def opens_its_own_ssh(transfer: str) -> bool:
     return connection_protocol(transfer) == "ssh"
 
 
+def opens_its_own_connection(transfer: str) -> bool:
+    """Whether the backend named *transfer* moves its bytes over a connection it opens itself,
+    as whom that connection signs in, so the user of the session's commands does not reach
+    it: an ssh one (:func:`opens_its_own_ssh`) or one it signs in on
+    (:func:`signs_in_for_itself`)."""
+    return opens_its_own_ssh(transfer) or signs_in_for_itself(transfer)
+
+
 def signs_in_for_itself(transfer: str) -> bool:
     """Whether the backend named *transfer* logs in with a credential of its own, so a cred
     may be scoped to it and ``user=`` over it is a separate sign-in.
