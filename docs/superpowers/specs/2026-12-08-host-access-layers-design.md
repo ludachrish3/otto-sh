@@ -2741,6 +2741,32 @@ a hermetic cell's users are stand-ins with no home of their own.
   it did not lengthen their run (662 s for the three, 666 s for the two
   before).
 
+**As built, part 8: a relative path on the legs (2026-12-23).** No new
+surface and no new item: the part 7 item also asks each leg of its cell,
+naming no user, and the surface is retitled for both.
+
+- On the proxied, the chained and the own-credential leg a put to
+  `Path()` and a get by a bare name are owed the home of the leg's
+  terminal login, judged by the part 7 judges with the same search,
+  arming and sweep.
+- Measured: over `nc` the proxied and the chained leg use the terminal
+  login's home. Over `scp`, `sftp` and `ftp` they use the home of the
+  account connected as, as that account (#2275). On the own-credential
+  leg `ftp` uses the transfer account's home (#2283). No new defect:
+  both are the filed ones, seen through a relative path. Each is a
+  strict expected failure absorbed only in its measured form: the file
+  in the other account's home alone, that account's, byte for byte, or
+  a get that brought that account's bytes and changed nothing.
+- The leg helpers of the transfer contract moved to one shared place,
+  and both contracts call them. Every leg's terminal is proved to answer
+  as the leg's login before anything is transferred, so a leg whose
+  proxy was skipped cannot pass as the known wrong result.
+- Checked on no device: `~/` on a leg, which repeats #1722 as on the
+  base cell (measured once by hand on `test2`); a user named on a leg
+  with a relative path.
+- The module with the transfer contract took 457 s on its own at three
+  workers.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
