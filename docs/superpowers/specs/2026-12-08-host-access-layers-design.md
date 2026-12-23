@@ -2767,6 +2767,42 @@ naming no user, and the surface is retitled for both.
 - The module with the transfer contract took 457 s on its own at three
   workers.
 
+**As built, part 9: a login from Python (2026-12-23).** One surface,
+`identity-login-library`, with one item and one control, in a module of
+its own. The command line cannot name a leg, which is in no lab file,
+and has no form of `as_user()`, so each login is `host.login()` awaited
+in a child on a pseudo-terminal, on the host the suite opens for every
+other contract.
+
+- On the proxied and the chained leg, naming no user: the who-am-I
+  command typed at the prompt answers the leg's login, the accounts on
+  the session's own process ancestry are the leg's path, and the login
+  ends when it is left with `exit`.
+- Inside `as_user()` on the cell's own login, for one user a cell: the
+  login is owed the block's user. A second user would buy a second login
+  and no second answer, since `login` reads the block or does not.
+- Measured: both legs land as their login through the right accounts.
+  Left with `exit`, each drops to the shell the last switch was typed
+  from, the login still open (#1995): the account connected as on the
+  proxied leg, the middle account on the chained one. Inside `as_user()`
+  the login opens as the host's login and no switch is made (#2320,
+  found by this part). Each is a strict expected failure absorbed only
+  in its measured form.
+- The record of a login and its judges moved to one shared place, and
+  the command line's contract and this one call them; so did the judge
+  of a session's path, which the command contract shares. The child's
+  container form and its new form run one sequence.
+- Not asked on a console that serves one client: the block's own
+  session and the login would share its one line. Read from the code
+  and measured on no device: the login would find a shell on the line
+  and be refused before its banner, which is not #2320's shape.
+- Checked on no device: a block on a leg (measured once by hand on
+  `test2`: the login answers the leg's login); how a login inside
+  `as_user()` is left; a second user's block; `as_user(user="root")`
+  (measured once by hand on `test2`: the block is refused at entry
+  where no password is declared for root, so no login is made).
+- The module took 45 s on its own at three workers.
+
 ## Landing 3 — sessions and terminal mode: the record and the page
 
 The same harness, with no product code. It is decided here because landing 4
