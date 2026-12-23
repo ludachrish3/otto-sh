@@ -126,24 +126,28 @@ from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.result import Result, Status
 from tests.conformance._entry import (
-    ALL_LEGS,
     OWN_CREDENTIAL,
     PROXIED,
     UNIX,
-    leg_of,
 )
 from tests.conformance._halves import fresh_dir
 from tests.conformance._identity import (
+    WRONG_ACCOUNT_SAID,
+    asked_legs,
+    broken_road,
     judge_refusal,
+    login_prefix,
+    on_the_logins,
+    opened_leg,
     passing_directions,
     refused_on_console,
     root_target,
+    wrong_account_issue,
+    wrong_account_legs,
 )
 from tests.conformance._known_failure import (
     NAMED_USER_TRANSFER_ISSUE,
-    OWN_CREDENTIAL_TRANSFER_ISSUE,
     OWN_SIGN_IN_USER_ISSUE,
-    PROXIED_TRANSFER_ISSUE,
     KnownFailure,
 )
 from tests.conformance._options import (
@@ -151,7 +155,6 @@ from tests.conformance._options import (
     caught_refusal,
     described,
     fresh_token,
-    login_answered,
     named_targets,
     naming_another,
     proves_files,
@@ -169,13 +172,12 @@ from tests.conformance._owned_files import (
     owned_dir,
     owned_file,
     place_state,
-    road_answer,
     setup_host,
 )
 from tests.conformance._parts import Parts, parts_failed
 from tests.conformance._resolved import OWN_LOGIN, ResolvedCell, may_sudo
 from tests.conformance._sample import cell_label
-from tests.conformance._transfer import opens_its_own_ssh, signs_in_for_itself
+from tests.conformance._transfer import signs_in_for_itself
 from tests.conformance._transferred import (
     FTP_PUT_REFUSAL,
     NC_PUT_REFUSAL,
@@ -418,26 +420,6 @@ def as_connected_parts(prefix: str) -> "tuple[str, ...]":
     )
 
 
-def wrong_account_issue(leg: ResolvedCell) -> "int | None":
-    """The filed defect that makes *leg*'s transfer naming no user run as another account
-    than its login, or ``None``: on the own-credential leg, the account the transfer signs in
-    as; on a path leg whose carrier opens a connection of its own, its ssh connection's or
-    the one it signs in on itself (``ResolvedCell.transfer_login``), the account the leg
-    connected as."""
-    if leg.leg == OWN_CREDENTIAL:
-        return OWN_CREDENTIAL_TRANSFER_ISSUE
-    if opens_its_own_ssh(leg.cell.transfer) or leg.transfer_login not in (None, leg.login):
-        return PROXIED_TRANSFER_ISSUE
-    return None
-
-
-WRONG_ACCOUNT_SAID = {
-    PROXIED_TRANSFER_ISSUE: "the account you connected as",
-    OWN_CREDENTIAL_TRANSFER_ISSUE: "the account it signs in as",
-}
-"""Whose a file a leg's transfer naming no user moves is, by the defect that moves it."""
-
-
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
     """Where a leg's transfer naming no user runs as another account than its login
     (:func:`wrong_account_issue`), that leg's login parts it fails; and every subject with a
@@ -449,18 +431,15 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     if test_name != _ITEM:
         return None
     failing: "list[str]" = []
-    wrong: "dict[int, list[str]]" = {}
     said: "list[str]" = []
     transfer = resolved.cell.transfer
     places = [
         ("", subjects(resolved)),
         *((leg.leg, asked) for leg, asked in leg_subjects(resolved)),
     ]
-    for leg, asked in leg_subjects(resolved):
-        issue = wrong_account_issue(leg)
-        if issue is not None:
-            failing += as_connected_parts(asked[0].prefix)
-            wrong.setdefault(issue, []).append(leg.leg)
+    wrong = wrong_account_legs(resolved)
+    for legs in wrong.values():
+        failing += [part for leg in legs for part in as_connected_parts(login_prefix(leg))]
     for where, asked in places:
         defective = [subject for subject in asked if subject.defect is not None]
         failing += [name for subject in defective for name in subject_parts(subject)]
@@ -472,7 +451,7 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
             on = f" on the {where} login" if where else ""
             said.append(f"{transfer} as {'/'.join(users)}{on} is refused (#{issue})")
     said[:0] = [
-        f"on the {' and the '.join(legs)} login, {transfer} naming no user moves the file as "
+        f"{on_the_logins(legs)}, {transfer} naming no user moves the file as "
         f"{WRONG_ACCOUNT_SAID[issue]} (#{issue})"
         for issue, legs in wrong.items()
     ]
@@ -551,16 +530,14 @@ def own_sign_in_refusal(resolved: ResolvedCell, user: str) -> "KnownRefusal | No
 def leg_subjects(resolved: ResolvedCell) -> "list[tuple[ResolvedCell, list[Subject]]]":
     """Each leg of *resolved* with the subjects asked through it, its login naming no user
     first (denied what :func:`broken_road` owns); on the proxied and own-credential legs,
-    then each subject :func:`subjects` gives for the leg's own facts, under ``<leg>/``. A
-    leg with no login or no setup road is not asked."""
+    then each subject :func:`subjects` gives for the leg's own facts, under
+    ``<leg>/``."""
     asked = []
-    for name in ALL_LEGS:
-        leg = leg_of(resolved, name)
-        if leg is None or leg.login is None or leg.setup_login is None:
-            continue
+    for leg in asked_legs(resolved):
+        assert leg.login is not None
         route = diagnosis(leg.cell.transfer, elevated=False)
         own = Subject(
-            f"{leg.leg}/login",
+            login_prefix(leg),
             None,
             leg.login,
             broken_road(leg),
@@ -598,15 +575,6 @@ def leg_defect(leg: ResolvedCell, subject: Subject) -> "KnownRefusal | None":
     raises = StagingRefusedError if sudo else UnsupportedOnUserlandError
     refused = Refusal(raises, leg.login, (sentence,))
     return KnownRefusal(NAMED_USER_TRANSFER_ISSUE, refused, refused)
-
-
-def broken_road(leg: ResolvedCell) -> str:
-    """The account *leg*'s transfer naming no user would run as if it were not the login's:
-    the one the transfer signs in as where that is another account, else the one the leg
-    connected as."""
-    assert leg.setup_login is not None
-    signed_in = leg.transfer_login
-    return signed_in if signed_in not in (None, leg.login) else leg.setup_login
 
 
 def other_account(resolved: ResolvedCell) -> str:
@@ -1289,17 +1257,9 @@ async def _ask_leg(
     work: Path,
     part: "Callable[..., Any]",
 ) -> None:
-    """*leg*'s subjects through the leg's own host; its files placed through the base cell's
-    login, which the setup road proves (:func:`~tests.conformance._owned_files.setup_host`)."""
-    async with leg.open_host() as host, setup_host(host, leg) as setup:
-        if not leg.hops:
-            # A leg whose session logs in directly must be its login: a product that took
-            # the transfer's credential for the terminal too fails here, as itself.
-            said = await road_answer(host, leg)
-            assert login_answered(said) == leg.login, (
-                f"{cell_label(leg)}: the leg's own host must answer as {leg.login!r}: "
-                f"{described(said)}"
-            )
+    """*leg*'s subjects through the leg's own host
+    (:func:`~tests.conformance._identity.opened_leg`)."""
+    async with opened_leg(leg) as (host, setup):
         asker = Asker(host, leg, setup, scratch, work)
         for subject in asked:
             await ask(asker, subject, part)

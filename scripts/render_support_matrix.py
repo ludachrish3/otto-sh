@@ -65,6 +65,7 @@ from tests._fixtures.support_matrix import (
 )
 from tests.conformance._entry import entries_declared
 from tests.conformance._known_failure import (
+    AS_USER_HOME_ISSUE,
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     NAMED_USER_TRANSFER_ISSUE,
@@ -1380,7 +1381,10 @@ VOICE: "dict[str, Voice]" = {
             "`as_user()`, and have the put land in that user's home, owned by them, and "
             "nowhere else, and the get read that user's home, not the login's. What a user "
             "whose home does not exist is owed is not yet decided: today a put and a get "
-            "with `user=` fail, naming the home, and nothing is left on the host or locally"
+            "with `user=` fail, naming the home, and nothing is left on the host or locally. "
+            "With no user named, through a login proxy, the home is the proxied login's, not that "
+            "of the account you connected as, through one hop or two; and where the host gives "
+            "`ftp` a credential of another account, it is still the login's"
         ),
         not_observable_here={
             "zephyr-": (
@@ -1408,6 +1412,32 @@ VOICE: "dict[str, Voice]" = {
             "the host has no other user to name: a BusyBox device logs in as root and "
             "declares no second user, and an embedded board has no accounts"
         ),
+        defects=(
+            Defect(
+                issue=AS_USER_HOME_ISSUE,
+                text=(
+                    "Inside `as_user()`, a put or get over a transfer that opens a connection "
+                    "of its own (`scp`, `sftp`, `ftp`) takes a relative path from the login's "
+                    "home, and moves the file as the login"
+                ),
+            ),
+            Defect(
+                issue=PROXIED_TRANSFER_ISSUE,
+                text=(
+                    "Through a login proxy, a put or get naming no user over `scp`, `sftp` or "
+                    "`ftp` takes a relative path from the home of the account you connected "
+                    "as, and moves the file as that account"
+                ),
+            ),
+            Defect(
+                issue=OWN_CREDENTIAL_TRANSFER_ISSUE,
+                text=(
+                    "Where the host gives `ftp` a credential of another account, a put or get "
+                    "naming no user takes a relative path from that account's home, and moves "
+                    "the file as that account"
+                ),
+            ),
+        ),
         unproven=[
             Unproven(
                 short="`as_user()` for a user reached through a proxy, or root",
@@ -1415,6 +1445,18 @@ VOICE: "dict[str, Voice]" = {
                     "Inside `as_user()`, a relative path is checked only for a user with a "
                     "login of their own: one reached through a login proxy, and root, are "
                     "checked on no host."
+                ),
+            ),
+            Unproven(
+                short=(
+                    "a user named from a login reached through a proxy, or beside a "
+                    "transfer credential of its own"
+                ),
+                text=(
+                    "Where the login itself is reached through a login proxy, or the host gives "
+                    "`ftp` a credential of another account, a relative path is checked with no "
+                    "user named: with `user=`, or inside `as_user()`, it is checked there on no "
+                    "host."
                 ),
             ),
         ],
