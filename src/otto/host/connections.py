@@ -48,7 +48,7 @@ from .telnet import (
     single_client,
 )
 from .telnet import retries_failed_open as telnet_retries_failed_open
-from .transport import abort_ssh_connection, teardown_ssh_connection
+from .transport import HopTransportTornDownError, abort_ssh_connection, teardown_ssh_connection
 
 if TYPE_CHECKING:
     import aioftp
@@ -759,6 +759,9 @@ class ConnectionManager:
         self._ssh_conn: "SSHClientConnection | None" = None
         self._sftp_conn: "SFTPClient | None" = None
         self._ftp_conn: "aioftp.Client | None" = None
+        # Ended by every teardown, as ``_SshHopTransport``'s own is: see
+        # :meth:`_check_generation`.
+        self._generation = 0
         self._telnet_conn: TelnetClient | None = None
         self._console_conn: "ConsoleClient | None" = None
 
@@ -1171,66 +1174,103 @@ class ConnectionManager:
             return sftp
 
     async def ftp(self) -> "aioftp.Client":
-        """Return the live FTP client, opening it if needed."""
+        """Return the live FTP client, opening it if needed.
+
+        When a :meth:`close` or :meth:`abandon` overtakes the open, raises an
+        :class:`~otto.errors.OttoError` saying that the host's connections were
+        closed while they were in use (a
+        :class:`~otto.host.transport.HopTransportTornDownError`).
+        """
         import aioftp
 
+        generation = self._generation
         if self._ftp_conn is not None:
             return self._ftp_conn
         async with self._ftp_lock:
+            self._check_generation(generation=generation)
             if self._ftp_conn is not None:
                 return self._ftp_conn
             cred = self.transport_cred_for(protocol="ftp") or LOGINLESS
             ftp_port = self._ftp_options.port
             client_kwargs = self._ftp_options._client_kwargs()  # noqa: SLF001 — intra-package access to FtpOptions._client_kwargs
             if self._hop is not None:
-                local_port = await self._forward_port(ftp_port)
+                host, port = "localhost", await self._forward_port(ftp_port)
                 client: aioftp.Client = _build_tunneled_ftp_client_cls()(
                     hop=self._hop,
                     dest_host=self._ip,
                     **client_kwargs,
                 )
                 logger.debug(f"Connecting to {self._name} via FTP (tunneled)")
-                await client.connect("localhost", local_port)
             else:
+                host, port = self._ip, ftp_port
                 client = aioftp.Client(**client_kwargs)
                 logger.debug(f"Connecting to {self._name} via FTP")
-                await client.connect(self._ip, ftp_port)
             try:
-                await client.login(
-                    cred.login, cred.password.get_secret_value() if cred.password else ""
-                )
-            except BaseException as err:
-                # A rejected login (bad password, a scoped cred that doesn't
-                # match) still leaves a connected control socket. Mirror
-                # telnet's teardown-on-any-exception below: an unclosed
-                # client here is a transport GC'd at some later, unrelated
-                # point, whose ResourceWarning pytest's ``[unraisable]``
-                # plugin escalates onto whatever test happens to be running
-                # then (the same xdist-flake symptom ``close()`` guards
-                # against for ssh/telnet).
-                # aioftp.Client.close() is synchronous (0.28) — no await;
-                # test_ftp_closes_the_client_when_login_is_refused pins this.
-                with contextlib.suppress(Exception):
-                    client.close()
-                if isinstance(err, aioftp.errors.StatusCodeError):
-                    # A refused login is otto's to explain, not aioftp's.
-                    # aioftp's own message is "Waiting for ('230',) but got
-                    # ('530',) ['Login incorrect']" -- which names no host, no
-                    # login and not the protocol, on the one failure a scoped
-                    # cred makes likely (spec 2026-09-13 cred-scope §3.2: ftp
-                    # picks its own entry, so the account that was refused is
-                    # NOT necessarily the one the lab reads as the host's).
-                    # The password is never named; the received status code is,
-                    # because 530 (refused) and 421 (service unavailable) are a
-                    # wrong cred and a wrong server, and the fix differs.
-                    codes = ", ".join(str(c) for c in err.received_codes)
-                    raise LoginProxyError(
-                        f"{self._name}: ftp login refused for {cred.login!r} ({codes})"
-                    ) from err
+                await client.connect(host, port)
+                await self._login_ftp(client, cred)
+                self._check_generation(generation=generation)
+            except BaseException:
+                # The control socket is open from inside ``connect()`` on: it
+                # awaits the server's greeting after storing it. Until the slot
+                # below holds the client nothing else would close it, and a
+                # transport collected at some later, unrelated point is a
+                # ResourceWarning that pytest's ``[unraisable]`` plugin raises
+                # onto whatever test is running then.
+                self._dispose_now(_Detached.of_ftp(client))
                 raise
             self._ftp_conn = client
             logger.debug(f"FTP connected to {self._name}")
             return client
+
+    async def _login_ftp(self, client: "aioftp.Client", cred: Cred) -> None:
+        """Log *client* in with *cred*; a refusal names the host, the login and the protocol."""
+        import aioftp
+
+        try:
+            await client.login(
+                cred.login, cred.password.get_secret_value() if cred.password else ""
+            )
+        except aioftp.StatusCodeError as err:
+            # A refused login is otto's to explain, not aioftp's. aioftp's own
+            # message is "Waiting for ('230',) but got ('530',) ['Login
+            # incorrect']" -- which names no host, no login and not the
+            # protocol, on the one failure a scoped cred makes likely (ftp
+            # picks its own entry, so the account that was refused is NOT
+            # necessarily the one the lab reads as the host's). The password
+            # is never named; the received status
+            # code is, because 530 (refused) and 421 (service unavailable) are a
+            # wrong cred and a wrong server, and the fix differs.
+            codes = ", ".join(str(c) for c in err.received_codes)
+            raise LoginProxyError(
+                f"{self._name}: ftp login refused for {cred.login!r} ({codes})"
+            ) from err
+
+    def _check_generation(self, *, generation: int) -> None:
+        """Refuse to go on for work that began in *generation* once a teardown has ended it.
+
+        Every :meth:`close` and :meth:`abandon` ends the current generation.
+        A connection opened for that work now would have no owner left to close
+        it. The manager itself stays usable: work that begins after the
+        teardown connects anew.
+        """
+        if generation != self._generation:
+            raise HopTransportTornDownError(
+                f"{self._name}: the host's connections were closed while they were in use"
+            )
+
+    def abandon_ftp(self, *, client: "aioftp.Client") -> None:
+        """Close *client*, whose replies no longer match its commands, and stop handing it out.
+
+        The next :meth:`ftp` opens and logs in a new one. A client another
+        caller has opened since stays: only *client* itself is taken out of the
+        slot. No await and no logout, so it is safe while a cancellation is on
+        its way out. It clears this manager's own slot: a subclass that caches a
+        client elsewhere must drop its own.
+        """
+        if self._ftp_conn is client:
+            self._ftp_conn = None
+        self._dispose_now(_Detached.of_ftp(client))
+        logger.debug(f"Abandoned the FTP connection to {self._name}")
 
     async def telnet_target(self) -> TelnetTarget:
         """Where a NEW telnet client must dial to reach this device.
@@ -1465,8 +1505,11 @@ class ConnectionManager:
         """Take every cached connection out of its slot, with no await: one inventory.
 
         :meth:`close` and :meth:`abandon` both start here, so a slot either of
-        them took is never seen again by a later close or abandonment.
+        them took is never seen again by a later close or abandonment. It ends
+        the generation (:meth:`_check_generation`) before anything can yield, so
+        an ftp client still logging in is closed by its own open, not cached.
         """
+        self._generation += 1
         held = _Detached(
             sftp=self._sftp_conn,
             ssh=self._ssh_conn,
@@ -1643,7 +1686,11 @@ class ConnectionManager:
 
 @dataclass(frozen=True)
 class _Detached:
-    """The connections :meth:`ConnectionManager._detach` took out of their slots."""
+    """Connections in no slot, for :meth:`ConnectionManager._dispose_now` to dispose of.
+
+    Every field is required, so a slot :meth:`ConnectionManager._detach` forgets
+    is an error and not a leak.
+    """
 
     sftp: "SFTPClient | None"
     ssh: "SSHClientConnection | None"
@@ -1652,6 +1699,13 @@ class _Detached:
     console: "ConsoleClient | None"
     user_sftp: "dict[str, SFTPClient]"
     user_ssh: "dict[str, SSHClientConnection]"
+
+    @classmethod
+    def of_ftp(cls, client: "aioftp.Client") -> "_Detached":
+        """Just *client*: one ftp client given up while the rest stay in their slots."""
+        return cls(
+            sftp=None, ssh=None, ftp=client, telnet=None, console=None, user_sftp={}, user_ssh={}
+        )
 
 
 class _UserConnections:

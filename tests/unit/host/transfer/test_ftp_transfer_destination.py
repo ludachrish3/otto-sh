@@ -23,6 +23,7 @@ import pytest
 
 from otto.host.transfer.ftp import _FtpFileTransfer
 from otto.utils import Status
+from tests._fixtures.ftp_server import OneFtpClient
 
 
 class _DataWriter:
@@ -98,6 +99,8 @@ class _FsFtpClient:
         self.send(cmd)
         self.commands.append(cmd)
         assert verb == "SIZE", cmd
+        if not Path(path).is_file():
+            raise aioftp.StatusCodeError("213", "550", ["Could not get file size."])
         return "213", [str(Path(path).stat().st_size)]
 
     def _transfer_command(self, verb: str, path: Path) -> tuple[str, list[str]]:
@@ -146,18 +149,10 @@ class _FsFtpClient:
         target.write_bytes(src.read_bytes())
 
 
-class _FakeConnections:
-    def __init__(self, client: _FsFtpClient) -> None:
-        self._client = client
-
-    async def ftp(self) -> _FsFtpClient:
-        return self._client
-
-
 def _backend(client: _FsFtpClient) -> _FtpFileTransfer:
     """The REAL backend over the stand-in client. Nothing about otto is faked."""
     return _FtpFileTransfer(
-        connections=_FakeConnections(client),  # ty: ignore[invalid-argument-type]
+        connections=OneFtpClient(client),  # ty: ignore[invalid-argument-type]
         name="dut",
         exec_cmd=AsyncMock(),
     )
@@ -553,3 +548,24 @@ async def test_a_refused_transfer_leaves_no_data_connection_open(
     assert len(client.data_connections) == 2
     assert all(writer.closed for _reader, writer in client.data_connections)
     assert client.desyncs == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_as_a_refused_put_closes_its_data_connection_is_not_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The close finishes in the very turn the caller is cancelled; the cancel wins."""
+    src = tmp_path / "payload.bin"
+    src.write_bytes(b"x" * 20)
+    backend = _backend(_FsFtpClient())
+    transfer = asyncio.ensure_future(
+        backend.run_put([src], tmp_path / "absent", progress_factory=None, concurrent=False)
+    )
+
+    async def closed_as_the_caller_is_cancelled(_self: _DataWriter) -> None:
+        transfer.cancel()
+
+    monkeypatch.setattr(_DataWriter, "wait_closed", closed_as_the_caller_is_cancelled)
+
+    with pytest.raises(asyncio.CancelledError):
+        await transfer
