@@ -69,7 +69,7 @@ end
 # arm-zephyr-eabi toolchains from zephyr_sdk_install + the apt build deps
 # (git, cmake, ninja-build, gperf, device-tree-compiler, python3-dev/pip/venv)
 # installed by the caller. First run is slow (clones Zephyr + modules per
-# version); idempotent on re-provision. Shared by the dev and playground VMs.
+# version); idempotent on re-provision.
 def zephyr_workspace_matrix
   <<-SHELL
     set -e
@@ -172,9 +172,7 @@ end
 
 # Installs uv (and its shell completions) via the official astral.sh script.
 # A plain snippet, not a standalone provisioner — the dev VM interpolates it
-# into its larger "dev" step alongside unrelated git config; the playground
-# VM uses it as its own provisioner since it has nothing else to bundle it
-# with. Shared so the two don't carry separate copies of the same 3 lines.
+# into its larger "dev" step alongside unrelated git config.
 def uv_install_snippet
   <<-SNIPPET
     # Install uv via the official install script
@@ -269,13 +267,13 @@ Vagrant.configure("2") do |config|
   config.hostmanager.enabled = true
   config.hostmanager.manage_host = true
   # Keep halted machines in the generated /etc/hosts block. hostmanager drops
-  # offline machines by default, so `playground` (autostart: false, and so
-  # halted most of the time) would vanish from the *host's* /etc/hosts on the
-  # next rewrite — any `vagrant up`/`reload`/`provision` of another VM triggers
-  # one. That breaks host-side tooling that addresses the VM by name while it's
-  # down: an SSH config entry (VSCode Remote-SSH reads ~/.ssh/config on the
-  # host) then fails to resolve rather than failing to connect, which is a much
-  # more confusing error. The entry pointing at a powered-off VM is harmless.
+  # offline machines by default, so a halted VM would vanish from the *host's*
+  # /etc/hosts on the next rewrite — any `vagrant up`/`reload`/`provision` of
+  # another VM triggers one. That breaks host-side tooling that addresses the
+  # VM by name while it's down: an SSH config entry (VSCode Remote-SSH reads
+  # ~/.ssh/config on the host) then fails to resolve rather than failing to
+  # connect, which is a much more confusing error. The entry pointing at a
+  # powered-off VM is harmless.
   config.hostmanager.include_offline = true
 
     config.vm.provision "shell", name: "global", keep_color: true, inline: <<-SHELL
@@ -1585,84 +1583,6 @@ EOF
     end
     end # if the bed names test4
 
-    # Lightweight playground VM for testing otto as a *user* would
-    # experience it, rather than as a dev workstation. Deliberately thin:
-    # otto itself is left for a manual pip/uv install into a venv (not
-    # pre-provisioned here), so the "installing and learning otto" experience
-    # isn't short-circuited by having it already set up. Same private
-    # network as the dev VM (10.10.200.0/24) so it can reach
-    # test1/test2/test3/zephyr; no dedicated data-plane NIC — the dev VM
-    # doesn't have one either, since that NIC is only for the lab hosts otto
-    # connects TO (see base.sh).
-    config.vm.define "playground", autostart: false do |playground|
-
-        playground.vm.provider "virtualbox" do |vb|
-            # Zephyr SDK builds + docker workloads need more than a bare
-            # 2 cpu / 1 GB box could support, so this is bumped modestly —
-            # still well under the dev VM's 4 cpu / 4096 MB, which is sized
-            # for the full multi-version Zephyr matrix plus the dashboard
-            # e2e browser suite (neither of which run on this VM).
-            vb.memory = 2048
-            vb.cpus = 2
-        end
-
-        # Set directly (not via set_hostname) to match the dev VM above: both
-        # workstation-style VMs are addressed from the host by name, so they
-        # share an `otto.<role>` namespace. set_hostname stays for the lab
-        # peers, whose names come from the loop variable. The bare
-        # `playground` this replaced was too generic to sit in the host's
-        # /etc/hosts, which hostmanager writes (manage_host, above).
-        playground.vm.hostname = "otto.playground"
-
-        # Private network (shared with test VMs)
-        playground.vm.network "private_network", ip: "10.10.200.101"
-
-        # Disable the default SSH forwarding rule and enable a unique one
-        playground.vm.network "forwarded_port", guest: 22, host: 5679
-
-        grow_root_disk(playground, "playground-grow-disk")
-
-        # Compiler + Zephyr `west build` deps. Deliberately not the dev VM's
-        # full dev-root list: no gh/graphviz/lcov/ruby, and none of the
-        # Playwright/browser dependency wall — this VM never runs the
-        # dashboard e2e suite. clang is added alongside gcc so both of
-        # otto's cov collection models can be exercised here.
-        playground.vm.provision "shell", name: "playground-deps", keep_color: true, inline: <<-SHELL
-            apt install -y \
-                gcc \
-                clang \
-                wget \
-                xz-utils \
-                git \
-                cmake \
-                ninja-build \
-                gperf \
-                device-tree-compiler \
-                file \
-                libmagic1 \
-                python3-dev \
-                python3-pip \
-                python3-venv
-        SHELL
-
-        # arm-zephyr-eabi toolchains for the embedded (project3) coverage bed —
-        # same versions/call as the dev VM.
-        playground.vm.provision "shell", name: "playground-zephyr-sdk", privileged: false, keep_color: true,
-            inline: zephyr_sdk_install("arm-zephyr-eabi", ["0.16.8", "1.0.1"])
-
-        # Same per-version Zephyr workspace matrix as the dev VM, so this VM
-        # can build the project3 coverage product (.llext) locally too.
-        playground.vm.provision "shell", name: "playground-zephyr-workspace", privileged: false, keep_color: true,
-            inline: zephyr_workspace_matrix
-
-        # uv, for installing otto into a venv via pip/uv. otto itself is
-        # intentionally NOT installed here; that's left as a manual step.
-        playground.vm.provision "shell", name: "playground-uv", privileged: false, keep_color: true,
-            inline: uv_install_snippet
-
-        provision_docker(playground, "playground")
-    end
-
     # Dynamically set hostname based on VM name
     def set_hostname(vm, name, domain = nil)
         base = name.gsub("_", "-")
@@ -1674,9 +1594,8 @@ EOF
     # that builds the per-version Zephyr workspaces (~3.6 G each, x3 — see
     # zephyr_workspace_matrix) would otherwise run out of space. Steps are
     # dynamic (no hard-coded vg/disk names) and idempotent — each is a no-op
-    # once at max. Shared by the dev and playground VMs (both build the
-    # Zephyr workspace matrix); `name` lets each caller keep its own
-    # provisioner name for `vagrant provision --provision-with`.
+    # once at max. `name` is the provisioner's name, for
+    # `vagrant provision --provision-with`.
     def grow_root_disk(vm, name)
         vm.vm.provision "shell", name: name, keep_color: true, inline: <<-SHELL
             set -e
@@ -1720,7 +1639,7 @@ EOF
     def provision_bed_script(vm, script, key, name)
         path = "/vagrant/scripts/bed/provision/#{script}.sh"
         # The files this provisioner reads are checked in its own shell, so a bad copy fails this
-        # provisioning alone and names what is missing, for dev and playground (no key) as for a
+        # provisioning alone and names what is missing, for dev (no key) as for a
         # bed host; hosts.json and hosts.py are read only when a host is named.
         needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/provision/#{script}.sh"]
         needs += ["scripts/bed/hosts.json", "scripts/bed/hosts.py"] if key
@@ -1736,7 +1655,7 @@ EOF
         SHELL
     end
 
-    # docker.sh names no host: the dev and playground VMs run it too.
+    # docker.sh names no host: the dev VM runs it too.
     def provision_docker(vm, name)
         provision_bed_script(vm, "docker", nil, "#{name} docker")
     end

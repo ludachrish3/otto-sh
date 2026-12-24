@@ -137,7 +137,7 @@ define no `test1` to `test4`; a bad row (a missing field, an unknown role, an id
 that is not a plain word) warns, naming the host and the field, and leaves only that
 host out. Asking Vagrant for the host it did not define says it does not exist,
 right after the warning. Provisioning a VM needs the files its own provisioners
-read, `dev` and `playground` included (`docker.sh` and `_lib.sh`): each provisioner
+read, `dev` included (`docker.sh` and `_lib.sh`): each provisioner
 checks them first and, if one is missing, fails that provisioning alone, naming the
 file and the copy command above.
 
