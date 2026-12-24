@@ -1956,8 +1956,8 @@ stability-unix: ## Real telnet/SSH soak against the Unix Vagrant VMs (incl. mult
 # worker with its siblings idle: sibling counterfeiting was never possible
 # here, and splitting the lane would only buy a second full live-bed
 # setup/teardown. Same reasoning as dashboard-soak below.
-stability-tunnel: ## Tunnel soak against the live bed (churn/concurrency/traffic/adversity/health/monitor-loop). Requires lab VMs. JUnit XML in reports/junit/stability-tunnel/. COUNT=N repeats the suite (default 1); CYCLES=N sets internal loop depth (default 5).
-	$(call bed_acquire,stability-tunnel)
+stability-tunnel: ## Tunnel soak against the live bed (churn/concurrency/traffic/adversity/health/monitor-loop). Requires lab VMs; its tests touch only test1, test2 and test3, so a bed with only the unix lab serves it (BED_LABS=unix). JUnit XML in reports/junit/stability-tunnel/. COUNT=N repeats the suite (default 1); CYCLES=N sets internal loop depth (default 5).
+	$(call bed_acquire_lab,stability-tunnel,unix)
 	$(call bed_reap)
 	@$(SAY) "pytest soak: tunnels on the live bed (x$(STABILITY_TUNNEL_COUNT), $(STABILITY_TUNNEL_CYCLES) cycles/test)"
 	@$(LEAK_DETECT) OTTO_TUNNEL_SOAK_CYCLES=$(STABILITY_TUNNEL_CYCLES) uv run pytest \

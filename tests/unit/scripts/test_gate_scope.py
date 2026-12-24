@@ -12,6 +12,7 @@ import types
 from pathlib import Path
 
 import pytest
+import yaml
 from _pytest.mark.expression import Expression
 
 from scripts import check_breaking_marks
@@ -93,6 +94,7 @@ collect_marker_sets = _lane_invariants.collect_marker_sets
         ("noxfile.py", gs.ESCALATE),
         (".coveragerc", gs.ESCALATE),
         (".github/workflows/ci.yml", gs.ESCALATE),
+        (".github/workflows/bed.yml", gs.WORKFLOW),
         (".github/workflows/nightly.yml", gs.WORKFLOW),
         (".github/workflows/release.yml", gs.WORKFLOW),
         (".github/workflows/release-testpypi.yml", gs.WORKFLOW),
@@ -2819,6 +2821,87 @@ def test_a_script_change_takes_no_lease_unless_the_bed_half_runs_on_the_script()
     assert gs.bed_reach(mixed)
 
 
+def test_a_provisioning_change_selects_the_bed_lanes_its_hosts_run_and_nothing_else():
+    """The row names whole lanes (the Unix parts stand in for them once a part is held back),
+    and a script of `scripts/bed` earns no lease through `BED_SCRIPTS`."""
+    for path in ("scripts/bed/provision/base.sh", "scripts/bed/hosts.json", "scripts/bed/hosts.py"):
+        scope = _scope([gs.Change(path, "M")])
+        assert scope.classes == [gs.SCRIPTS], path
+        assert scope.bed_lanes == sorted(gs.PROVISION_LANES), path
+        assert not gs.bed_reach(scope), path
+        lines = gs.commands(scope, **TIP)
+        assert set(gs.PROVISION_LANES) <= set(lines), path
+    assert gs.PROVISION_LANES == ["make coverage-bed", "make conformance-bed", gs.STABILITY_TUNNEL]
+    assert not any(path.startswith(gs.PROVISION_PATHS) for path in gs.BED_SCRIPTS)
+
+
+def test_a_provisioning_change_runs_the_unix_part_once_it_is_all_that_is_held_back(monkeypatch):
+    """The whole lanes the row names become their parts exactly as any other bed change does."""
+    monkeypatch.setattr(gs, "HOSTED_LANES", {"make coverage-bed-unix": "coverage-bed-unix"})
+    scope = _scope([gs.Change("scripts/bed/provision/docker.sh", "M")])
+    lines = gs.commands(scope, **TIP)
+    assert "make coverage-bed" not in lines
+    assert {
+        "make coverage-bed-unix",
+        "make coverage-bed-modules",
+        "make coverage-bed-guests",
+    } <= set(lines)
+    assert "make conformance-bed" in lines
+
+
+def test_a_deleted_or_renamed_provisioning_file_still_selects_the_lanes():
+    """The row is a prefix: the old path of a removed script names the lanes, with no list to
+    keep."""
+    for status in ("D", "R", "A"):
+        scope = _scope([gs.Change("scripts/bed/provision/gone.sh", status)])
+        assert scope.bed_lanes == sorted(gs.PROVISION_LANES), status
+    assert not _scope([gs.Change("scripts/bed_other.py", "M")]).bed_lanes
+
+
+def test_the_bed_workflow_selects_no_local_lane():
+    """The runner's bed job reports; changing it holds the local bed for nothing."""
+    scope = _scope([gs.Change(".github/workflows/bed.yml", "M")])
+    assert scope.classes == [gs.WORKFLOW]
+    assert scope.bed_lanes == []
+    assert scope.special == []
+
+
+def test_the_image_and_the_runner_bring_up_select_no_local_lane():
+    """No VM runs them, so a change to one holds no local bed."""
+    for path in (
+        "scripts/bed/runner_bed.py",
+        "scripts/bed/image/Dockerfile",
+        "scripts/bed/image/boot.sh",
+        "scripts/bed/image/otto-bed.service",
+    ):
+        assert not _scope([gs.Change(path, "M")]).bed_lanes, path
+
+
+def test_every_file_under_scripts_bed_is_read_by_a_hostless_test():
+    """Each file under `scripts/bed/` is named by a hostless test (a `.py` by its import), so a
+    file nothing reads cannot hide under the row."""
+    on_disk = [
+        path.relative_to(CHECKOUT_ROOT).as_posix()
+        for path in (CHECKOUT_ROOT / "scripts" / "bed").rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    ]
+    assert on_disk
+    texts = [
+        path.read_text(encoding="utf-8")
+        for path in (CHECKOUT_ROOT / "tests" / "unit").rglob("test_*.py")
+        if path.name != "test_gate_scope.py"
+    ]
+    for member in sorted(on_disk):
+        if member.startswith("scripts/bed/provision/"):
+            # Run whole by the harness (`PROVISION`); a roles test ties each script to hosts.json.
+            needle = "PROVISION"
+        elif member.endswith(".py"):
+            needle = member[: -len(".py")].replace("/", ".")
+        else:
+            needle = member.rsplit("/", 1)[-1]
+        assert any(needle in text for text in texts), f"no hostless test reads {member}"
+
+
 def _local_imports(root: Path, module: Path) -> "set[Path]":
     """Return the `tests` and `scripts` modules under *root* that *module* imports, at any depth."""
     tree = gs._parse(module.read_text(encoding="utf-8"))
@@ -3370,6 +3453,16 @@ def test_a_config_row_is_every_reader_of_its_file(path, names):
     }
     assert gs.classify_path(path) == gs.TESTS_LEAF
     assert gs.config_readers(sources, names) == gs.CONFIG_ROWS[path]
+
+
+def test_the_runners_tunnel_soak_runs_once_as_the_gate_runs_it():
+    """The bed workflow's words for one pass of the soak are :func:`gs.stability_once`'s."""
+    workflow = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())
+    words = gs.stability_once("stability-tunnel").split()[2:]
+    assert words
+    assert workflow["jobs"]["lane"]["env"]["LANE_ARGS"] == (
+        f"${{{{ matrix.lane == 'stability-tunnel' && '{' '.join(words)}' || '' }}}}"
+    )
 
 
 # --- LANE_PARTS: one table says what a bed lane's parts are --------------------------------

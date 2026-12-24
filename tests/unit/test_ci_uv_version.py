@@ -118,6 +118,7 @@ def test_the_light_jobs_are_the_ones_known() -> None:
         if _light(job)
     )
     assert light == [
+        "bed.yml:admission",
         "ci.yml:budget-scope",
         "ci.yml:gate-admission",
         "ci.yml:playwright-version",
