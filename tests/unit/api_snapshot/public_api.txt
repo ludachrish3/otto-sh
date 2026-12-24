@@ -1992,6 +1992,7 @@ mro	otto.host:ConnectionManager	-
 call	otto.host:ConnectionManager	sync	KO:ip:- KO:creds:- KO:term:- KO:name:- KO:hop:N KO:ssh_options:N KO:telnet_options:N KO:sftp_options:N KO:ftp_options:N KO:console_options:N KO:console_endpoint:N KO:host_id:-
 member	otto.host:ConnectionManager.abandon	method	sync	-
 member	otto.host:ConnectionManager.abandon_console	method	sync	-
+member	otto.host:ConnectionManager.abandon_ftp	method	sync	KO:client:-
 member	otto.host:ConnectionManager.close	method	coroutine	-
 member	otto.host:ConnectionManager.connect_allowance	method	sync	KO:term:N
 member	otto.host:ConnectionManager.connected	property:g--

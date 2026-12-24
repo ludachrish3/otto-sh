@@ -64,7 +64,6 @@ _register_builtin_os_profiles``).
 import asyncio
 import base64
 import binascii
-import contextlib
 import functools
 import hashlib
 import logging
@@ -96,7 +95,7 @@ from .base import (
     TransferProgressFactory,
     TransferProgressHandler,
 )
-from .unix_base import UnixFileTransfer
+from .unix_base import UnixFileTransfer, guarded_open
 
 _logger = logging.getLogger(__name__)
 
@@ -1877,10 +1876,8 @@ class ShellFileTransfer(UnixFileTransfer):
         removing this temp is a local ``unlink`` and not an await: there is
         no round trip to shield from a second cancellation and nothing to
         bound. See :meth:`_cleanup_local_temp`. What the interrupt path DOES
-        need here is the temp file's own ``close()`` kept off it -- see the
-        comment on the ``temp.open("wb")`` below, since a flush failure
-        raised while unwinding would replace the cancellation with an
-        ``OSError`` and report an interrupted GET as a failed one.
+        need here is the temp file's own ``close()`` kept off it --
+        :func:`~otto.host.transfer.unix_base.guarded_open`.
 
         A source path is a REMOTE path here (unlike PUT's *src*, which is
         local), so there is nothing local to race against before the loop
@@ -1914,19 +1911,7 @@ class ShellFileTransfer(UnixFileTransfer):
             # a security boundary, so the collision-resistance ruff's S324
             # warns about does not apply here.
             local_digest = hashlib.md5()  # noqa: S324
-            # NOT `with temp.open(...)`, and the difference is a cancellation:
-            # closing a buffered file FLUSHES it, so `close()` can raise
-            # (ENOSPC, EIO) -- and a `with` block raises that from its
-            # `__exit__` while an exception is already in flight, REPLACING
-            # it. On the cancel-unwind path the replacement is an `OSError`,
-            # which this method's own `except OSError` then turns into a
-            # failed :class:`~otto.result.Result` -- an interrupted GET
-            # reported as a failed one, the exact defect the PUT path's
-            # interrupt handling exists to avoid. So the normal close stays
-            # inside the try (where a flush failure IS the transfer's error,
-            # as it has always been) and the unwind close is best-effort.
-            f = temp.open("wb")
-            try:
+            with guarded_open(temp, "wb") as f:
 
                 def _received(decoded: bytes) -> None:
                     nonlocal bytes_done
@@ -1946,13 +1931,6 @@ class ShellFileTransfer(UnixFileTransfer):
                         on_received=_received,
                     )
                 )
-                f.close()
-            finally:
-                # Idempotent: on the normal path the close above already ran
-                # and this one is a no-op (a `close()` that raises still
-                # closes the file), so this only ever fires while unwinding.
-                with contextlib.suppress(OSError):
-                    f.close()
             if outcome.error is not None:
                 self._cleanup_local_temp(temp)
                 return Result(status=Status.Error, msg=f"{src}: {outcome.error}")
@@ -2119,26 +2097,3 @@ class ShellFileTransfer(UnixFileTransfer):
         if not result.is_ok:
             return None
         return read_value_or_none(result.output, Integer(0))
-
-    def _cleanup_local_temp(self, temp: Path) -> None:
-        """Best-effort removal of a staged LOCAL temp after a failed size/read/decode/write step.
-
-        The GET-side analogue of :meth:`_cleanup_temp`: fire-and-forget, for
-        the same reason -- the file this belongs to has already failed, and
-        there is nothing more informative to report by raising a second
-        time. Local, not remote, so there is no exec round trip:
-        ``Path.unlink(missing_ok=True)`` covers "never created" the way
-        PUT's ``rm -f`` does, without an extra command against the device.
-
-        BEING LOCAL IS ALSO WHY THE INTERRUPT PATH REUSES THIS UNCHANGED,
-        where PUT needed :meth:`_cleanup_temp_interrupted` built around its
-        remote one. This method does not await, so a cancellation cannot
-        land inside it: there is no window for a second Ctrl+C to tear, no
-        detached task to strand, and nothing for a timeout to bound. It
-        cannot swallow a cancellation either -- the ``except`` below is
-        ``OSError``, and ``CancelledError`` is not one.
-        """
-        try:
-            temp.unlink(missing_ok=True)
-        except OSError as e:
-            _logger.debug(f"{self._name}: cleanup of local temp {temp} failed (ignored): {e}")

@@ -97,6 +97,8 @@ class HopTransportTornDownError(OttoError, RuntimeError):
     ``ConnectionManager`` relies on and what several suites use deliberately to
     force a reconnect. This error means only that one specific in-flight
     operation lost a race with teardown, which is what cancellation produces.
+    ``ConnectionManager._check_generation`` raises it for the same reason, for
+    work on a host's own connections.
 
     ``RuntimeError`` for the same reason as the classes in ``errors.py`` — the
     ``except (ValueError, RuntimeError)`` clauses in ``otto.cli`` must keep

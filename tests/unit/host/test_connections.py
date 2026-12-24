@@ -11,6 +11,7 @@ transport, keyed by login, distinct from the primary ``ssh()``/``sftp()``
 slot that authenticates as ``login_target``.
 """
 
+import asyncio
 import inspect
 from typing import Any
 from unittest.mock import AsyncMock
@@ -23,6 +24,7 @@ from pydantic import SecretStr
 from otto.host.connections import ConnectionManager
 from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.options import ConsoleOptions, SshOptions, TelnetOptions
+from otto.host.transport import HopTransportTornDownError
 
 ADMIN = Cred(login="admin", password="hunter2")
 MYSQL = Cred(login="mysql", password="sqlpw", proxy="su", via="admin")
@@ -278,6 +280,87 @@ async def test_a_refused_ftp_login_raises_an_otto_error_naming_the_login(monkeyp
     assert FTP_USER.password is not None
     secret = FTP_USER.password.get_secret_value()
     assert secret not in str(caught.value), "the password must never be in the message"
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_ftp_client_is_closed_and_never_handed_out_again(monkeypatch):
+    import aioftp
+
+    class FakeClient:
+        def __init__(self, **kw):
+            self.closed = False
+
+        async def connect(self, host, port):
+            pass
+
+        async def login(self, user, password):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(aioftp, "Client", FakeClient)
+    mgr = _mgr([ADMIN])
+    first = await mgr.ftp()
+    mgr.abandon_ftp(client=first)
+    assert first.closed
+    assert not mgr.connected
+
+    second = await mgr.ftp()
+    assert second is not first
+    # A caller still holding the first client says so again, late: the client
+    # opened since is not the one it means.
+    mgr.abandon_ftp(client=first)
+    assert await mgr.ftp() is second
+    assert second.closed is False
+
+
+@pytest.mark.parametrize("teardown", ["close", "abandon"])
+@pytest.mark.asyncio
+async def test_an_ftp_login_overtaken_by_a_teardown_is_closed_not_cached(monkeypatch, teardown):
+    import aioftp
+
+    logging_in, may_log_in = asyncio.Event(), asyncio.Event()
+    clients = []
+
+    class FakeClient:
+        def __init__(self, **kw):
+            self.closed = False
+            clients.append(self)
+
+        async def connect(self, host, port):
+            pass
+
+        async def login(self, user, password):
+            logging_in.set()
+            await may_log_in.wait()
+
+        def close(self):
+            self.closed = True
+
+        async def quit(self):
+            self.close()
+
+    monkeypatch.setattr(aioftp, "Client", FakeClient)
+    mgr = _mgr([ADMIN])
+    opening = asyncio.ensure_future(mgr.ftp())
+    waiting = asyncio.ensure_future(mgr.ftp())
+    await logging_in.wait()
+    if teardown == "close":
+        await mgr.close()
+    else:
+        mgr.abandon()
+    may_log_in.set()
+
+    for overtaken in (opening, waiting):
+        with pytest.raises(HopTransportTornDownError, match=r"h1: .*closed"):
+            await overtaken
+    assert [c.closed for c in clients] == [True], "the waiter must not dial at all"
+    assert not mgr.connected
+
+    # The manager itself stays usable, for a caller that starts afterwards.
+    assert await mgr.ftp() is clients[-1]
+    assert clients[-1].closed is False
 
 
 @pytest.mark.asyncio

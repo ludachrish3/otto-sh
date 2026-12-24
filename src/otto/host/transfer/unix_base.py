@@ -11,9 +11,11 @@ the ``"ftp"`` kind's backend,
 """
 
 import asyncio
-from collections.abc import Callable, Coroutine
+import logging
+from collections.abc import Callable, Coroutine, Generator
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from typing_extensions import override
 
@@ -23,6 +25,32 @@ if TYPE_CHECKING:
 from ...result import CommandResult, Result
 from ...utils import Status
 from .base import BaseFileTransfer, chmod_command
+
+_logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def guarded_open(path: Path, mode: Literal["rb", "wb", "xb"]) -> Generator[BinaryIO, None, None]:
+    """Open a transfer's local file; close it without hiding what is already raised.
+
+    NOT ``with path.open(...)``, and the difference is a cancellation:
+    ``close()`` can raise (a written file is FLUSHED by it: ENOSPC, EIO; a
+    network filesystem can fail either way), and a ``with`` block raises that
+    from its ``__exit__`` while an exception is already in flight, REPLACING
+    it: an interrupted transfer reported as a failed one. So the normal close
+    raises (a flush failure IS the transfer's error) and the close while
+    unwinding is best-effort.
+    """
+    f = path.open(mode)
+    try:
+        yield f
+        f.close()
+    finally:
+        # Idempotent: on the normal path the close above already ran and this
+        # one is a no-op (a `close()` that raises still closes the file), so
+        # this only ever does anything while unwinding.
+        with suppress(OSError):
+            f.close()
 
 
 class UnixFileTransfer(BaseFileTransfer):
@@ -52,6 +80,25 @@ class UnixFileTransfer(BaseFileTransfer):
         super().__init__(name=name, max_filename_len=max_filename_len)
         self._connections = connections
         self._exec_cmd = exec_cmd
+
+    def _cleanup_local_temp(self, temp: Path) -> None:
+        """Best-effort removal of a get's staged LOCAL temp after any failed step.
+
+        Fire-and-forget: the file this belongs to has already failed, and there
+        is nothing more informative to report by raising a second time.
+        ``Path.unlink(missing_ok=True)`` covers "never created".
+
+        Used after a failure and after a cancellation alike, by every get that
+        stages its file. This method does not await, so a cancellation cannot
+        land inside it: there is no window for a second
+        Ctrl+C to tear, no detached task to strand, and nothing for a timeout to
+        bound. It cannot swallow or replace a cancellation either: the
+        ``except`` below is ``OSError``, and ``CancelledError`` is not one.
+        """
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError as e:
+            _logger.debug(f"{self._name}: cleanup of local temp {temp} failed (ignored): {e}")
 
     async def prepare(self) -> None:
         """No-op default — subclasses override to run a strategy probe."""
