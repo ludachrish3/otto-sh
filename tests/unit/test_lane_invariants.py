@@ -2603,6 +2603,7 @@ HOSTLESS_TARGETS = [
     "stability-unit",
     "stability-cut-sweep",
     "ci",
+    "ci-local",
     "check-breaking",
     "check-python",
     "check-ts",
