@@ -2698,7 +2698,8 @@ the result so that it can be ruled on.
   mismatch, having measured the link (#2290).
 - Checked on no device: a put that is interrupted (what is left depends
   on when the cancel lands, measured by hand and recorded on #1069; a
-  cancelled `ftp` put also leaves its connection out of step, #2291);
+  cancelled or broken-off `ftp` transfer gives up its connection, and
+  the next one logs in on a new one, #2291);
   named users other than root; the proxied, chained and own-credential
   legs; a sticky directory; a dangling link.
 - The module takes about 200 s at three workers. The lane's ceiling went
