@@ -56,6 +56,7 @@ from otto.host.errors import HostCommandError
 from otto.host.host import exec_own
 from otto.host.shell_quote import path_operand
 from otto.result import Status
+from tests._fixtures.bed_images import ALPINE
 from tests._fixtures.project_scaffold import make_project
 from tests.integration import test_docker_use_case as use_case_module
 from tests.integration.test_docker_use_case import _reap
@@ -77,8 +78,8 @@ USE_CASE = "rooted"
 SERVICE = "app"
 COMPOSE_HANDLE = "core"
 
-IMAGE = "alpine:3.20"
-"""The pulled stack's image: already on test3 (the compose product tests use it); it has ``rm``."""
+IMAGE = ALPINE
+"""The pulled stack's image: on test3 from its setup, as the compose tests use it; has ``rm``."""
 
 DECLARED = "declared"
 PULLED = "pulled"
@@ -126,7 +127,7 @@ def projects(tmp_path, suffix, kind) -> list[Project]:
     image = IMAGE
     if kind == DECLARED:
         image = f"{_declared_image(suffix)}:latest"
-        files["docker/Dockerfile"] = f"FROM alpine:3.20\nCMD {_SLEEPER}\n"
+        files["docker/Dockerfile"] = f"FROM {ALPINE}\nCMD {_SLEEPER}\n"
         images = (
             "[[docker.images]]\n"
             f'name = "{_declared_image(suffix)}"\n'

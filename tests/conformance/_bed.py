@@ -127,10 +127,10 @@ BED_LABS: list[str] = ["unix", "busybox", "embedded"]
 LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos", "kmodcov"})
 
 # The bed's sudo facts, per (element, login), from the guests' provisioning
-# (Vagrantfile, `sudo_policy` in `provision_test_vm`): `test` is a password
+# (`sudo` in scripts/bed/hosts.json, applied by scripts/bed/provision/base.sh): `test` is a password
 # sudoer on test1 (sudo's default timestamp) and on test3 (asked every time,
 # `timestamp_timeout=0`), and no sudoer on test2 or on test4 (the VM the
-# Vagrantfile defines as `zephyr`, which has no `sudo_policy` row), where sudo
+# bed names `zephyr`, whose `sudo` is empty), where sudo
 # still asks its password before refusing; `vagrant` is NOPASSWD on every
 # guest, because Vagrant itself needs that. Every su host logs in as root and
 # needs no row. The one table the base cells and the proxied leg

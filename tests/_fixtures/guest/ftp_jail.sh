@@ -2,8 +2,12 @@
 # A second vsftpd on this guest whose logins are chrooted, beside the one on
 # port 21, which this script leaves untouched. Each login's ftp root is
 # JAIL_ROOT/<login> (root-owned: vsftpd refuses a writable chroot root), and
-# WRITABLE inside it is the login's own. Idempotent; run as root. The
-# Vagrantfile runs it on test3, and it can be run by hand on a running guest.
+# WRITABLE inside it is the login's own. Run as root; `install`, `start`, or
+# neither, which does both. A run that changes nothing writes no file and
+# restarts no unit (scripts/bed/provision/_lib.sh says how). The ftp_jail role
+# of scripts/bed/provision/ runs it on test3. It sources that library, so by hand it
+# needs the checkout's scripts/bed/ beside it (the tests/ and scripts/ trees as they
+# are in the checkout), not the file alone.
 #
 # The three assignments below are the only place these values are stated:
 # tests/_fixtures/ftp_jail.py reads them off this text.
@@ -17,17 +21,22 @@ LOGINS="vagrant test"
 CONF=/etc/vsftpd-jail.conf
 UNIT=/etc/systemd/system/vsftpd-jail.service
 
-for login in $LOGINS; do
-    if grep -qx "$login" /etc/ftpusers 2>/dev/null; then
-        echo "ftp_jail.sh: $login is listed in /etc/ftpusers, so vsftpd refuses it" >&2
-        exit 1
-    fi
-    install -d -o root -g root -m 0755 "$JAIL_ROOT" "$JAIL_ROOT/$login"
-    install -d -o "$login" -g "$(id -gn "$login")" -m 0755 "$JAIL_ROOT/$login/$WRITABLE"
-done
+# shellcheck source=../../../scripts/bed/provision/_lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/bed/provision/_lib.sh"
 
-{
-    cat <<'CONF'
+install_jail() {
+    local login
+    for login in $LOGINS; do
+        if grep -qx "$login" "$BED_SYSROOT/etc/ftpusers" 2>/dev/null; then
+            echo "ftp_jail.sh: $login is listed in /etc/ftpusers, so vsftpd refuses it" >&2
+            exit 1
+        fi
+        install -d -o root -g root -m 0755 "$BED_SYSROOT$JAIL_ROOT" "$BED_SYSROOT$JAIL_ROOT/$login"
+        install -d -o "$login" -g "$(id -gn "$login")" -m 0755 "$BED_SYSROOT$JAIL_ROOT/$login/$WRITABLE"
+    done
+
+    {
+        cat <<'CONF'
 listen=YES
 listen_ipv6=NO
 background=NO
@@ -40,12 +49,12 @@ seccomp_sandbox=NO
 pam_service_name=vsftpd
 secure_chroot_dir=/run/vsftpd-jail/empty
 CONF
-    printf 'listen_port=%s\n' "$PORT"
-    # shellcheck disable=SC2016 # $USER is vsftpd's token, not the shell's
-    printf 'local_root=%s/$USER\n' "$JAIL_ROOT"
-} >"$CONF"
+        printf 'listen_port=%s\n' "$PORT"
+        # shellcheck disable=SC2016 # $USER is vsftpd's token, not the shell's
+        printf 'local_root=%s/$USER\n' "$JAIL_ROOT"
+    } | bed_put "$CONF" 0644 vsftpd-jail.service
 
-cat >"$UNIT" <<'UNIT'
+    bed_put "$UNIT" 0644 daemon-reload vsftpd-jail.service <<'UNIT'
 [Unit]
 Description=vsftpd with chrooted logins, for the conformance bed
 After=network.target
@@ -60,6 +69,22 @@ Restart=on-failure
 WantedBy=multi-user.target
 UNIT
 
-systemctl daemon-reload
-systemctl enable vsftpd-jail
-systemctl restart vsftpd-jail
+    bed_enable vsftpd-jail
+}
+
+start_jail() {
+    bed_up vsftpd-jail.service
+}
+
+case "${1:-all}" in
+install) install_jail ;;
+start) start_jail ;;
+all)
+    install_jail
+    start_jail
+    ;;
+*)
+    echo "usage: ftp_jail.sh [install|start]" >&2
+    exit 2
+    ;;
+esac

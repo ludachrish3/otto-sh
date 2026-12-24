@@ -7,11 +7,9 @@ Two ways a freshly provisioned lab silently disagreed with the tests:
   prints for ``kernel version``. Once a branch tip moved past its release (3.7.2 to
   3.7.3-rc1), every guest built from it failed the exact-output contract. Each row
   of both version tables names the release tag the vocabulary expects instead.
-- ``tests/project_ctr/build.sh`` builds its runtime image ``FROM arm64v8/ubuntu``
-  with no ``--platform``, which BuildKit resolves for the host's platform and cannot
-  find on an x86_64 dev VM; and the docker parents (test1-test3) had no binfmt
-  handler to run that arm64 image. The build names its platform, and every docker
-  parent gets ``qemu-user-static`` (a no-op for arm64 images on an arm64 host).
+- ``tests/project_ctr/build.sh`` built its runtime image ``FROM arm64v8/ubuntu``,
+  which an x86_64 machine could neither resolve nor run. Both its stages are now one
+  native Ubuntu and nothing names a platform.
 
 The provisioners are shell inside Ruby heredocs, run only by hand, so these hostless
 guards are what keeps the next lab from drifting the same way.
@@ -70,16 +68,17 @@ def test_a_workspace_at_another_ref_is_recloned_not_kept():
     assert text.count('describe --tags --exact-match 2>/dev/null)" != "${ZREF}"') == 2
 
 
-def test_every_docker_parent_can_run_an_arm64_image():
-    text = _vagrantfile()
-    start = text.index("def provision_docker")
-    body = text[start : text.index("\n    end\n", start)]
-    assert "qemu-user-static" in body
-
-
-def test_project_ctr_builds_its_runtime_image_for_the_platform_its_base_names():
+def test_project_ctr_builds_both_its_stages_from_one_native_ubuntu_with_no_platform():
     build = (CHECKOUT_ROOT / "tests" / "project_ctr" / "build.sh").read_text()
     dockerfile = (CHECKOUT_ROOT / "tests" / "project_ctr" / "docker" / "Dockerfile").read_text()
-    assert re.search(r"^FROM arm64v8/", dockerfile, re.MULTILINE)
-    (build_line,) = [line for line in build.splitlines() if "docker build" in line]
-    assert "--platform linux/arm64" in build_line
+    assert "--platform" not in build + dockerfile
+    assert "arm64" not in build + dockerfile
+    assert re.search(r"^ARG BASE=ubuntu:22\.04@sha256:[0-9a-f]{64}$", dockerfile, re.MULTILINE)
+    assert re.findall(r"^FROM (\S+) AS (\w+)$", dockerfile, re.MULTILINE) == [
+        ("${BASE}", "compiler"),
+        ("${BASE}", "runtime"),
+    ]
+    assert "kmodcov" not in build
+    assert "provision_kmodcov_kernels" not in build
+    for stage in ("compiler", "runtime"):
+        assert f"--target {stage}" in build

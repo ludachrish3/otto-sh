@@ -347,7 +347,7 @@ def test_the_provisioner_reseeds_only_when_the_seed_changed():
 
 def test_the_zephyr_define_calls_the_provisioner_last():
     vf = (CHECKOUT_ROOT / "Vagrantfile").read_text()
-    block = vf[vf.index('config.vm.define "zephyr"') :]
+    block = vf[vf.index(" do |zephyr|\n") :]
     block = block[: block.index("\n    end\n")]
     assert block.rstrip().splitlines()[-1].strip() == "provision_chaos_guest(zephyr)"
 

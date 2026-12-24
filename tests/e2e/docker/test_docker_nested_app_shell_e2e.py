@@ -1,7 +1,7 @@
 """End-to-end: one application inside another in a container's session (#1899).
 
-Each test drives a throwaway ``ubuntu:22.04`` container on test3 (pre-pulled
-by the bed's warm-up; test3 has no internet), where nesting was asked for: an
+Each test drives a throwaway ``ubuntu:22.04`` container on test3 (which test3's own
+setup pulls, ``images`` of scripts/bed/hosts.json), where nesting was asked for: an
 ``AppShell`` whose target is another entered ``AppShell`` runs inside it on the
 container's one session, a failed inner launch gives the outer back, and an
 inner that timed out is interrupted and left while the outer stays usable.
@@ -25,12 +25,13 @@ from otto.host.app_shell import (
     AppShellLaunchError,
     AppShellTimeoutError,
 )
+from tests._fixtures.bed_images import UBUNTU
 
 from ._containers import on_container, throwaway_container
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
-_IMAGE = "ubuntu:22.04"
+_IMAGE = UBUNTU
 _PROMPT_TIMEOUT = 15.0
 
 

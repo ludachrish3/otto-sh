@@ -1,6 +1,7 @@
 # One long-running service. The product is NOT baked into the image: the suite
 # stages it into the running container through the container host's own verbs.
-# `pull_policy: never` — test3 has no internet; the e2e loads the image first.
+# `pull_policy: never` — this image exists only on the machine that built it, in no registry;
+# the e2e loads it onto test3 first.
 services:
   app:
     image: otto-cov-ctr-runtime:e2e

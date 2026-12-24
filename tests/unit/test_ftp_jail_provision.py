@@ -1,15 +1,15 @@
-"""The chrooted ftp server on test3: one script states it, the Vagrantfile runs it on test3 alone.
+"""The chrooted ftp server on test3: one script states it, the ftp_jail role runs it on test3 alone.
 
 All text reads: the script is shell, so its values are read off its text by
-the one parser the cell module also uses, and the Vagrantfile is read for the
-one provisioner that names the script.
+the one parser the cell module also uses, and the role script and the bed's
+host table are read for who runs it.
 """
 
-import re
 from pathlib import PurePosixPath
 
 import pytest
 
+from scripts.bed.hosts import read_hosts
 from tests._fixtures.ftp_jail import SCRIPT, FtpJail, ftp_jail, jail_settings
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -47,11 +47,29 @@ def test_the_server_config_takes_every_value_from_the_script_variables():
     assert "set -eu" in text
 
 
-def test_the_vagrantfile_runs_the_script_on_test3_only():
-    text = _VAGRANTFILE.read_text(encoding="utf-8")
-    relative = SCRIPT.relative_to(CHECKOUT_ROOT).as_posix()
-    assert text.count(relative) == 1
-    assert re.search(
-        r'^\s*provision_ftp_jail\(node, name\) if name == "test3"$', text, re.MULTILINE
+def test_the_ftp_jail_role_runs_the_script_and_only_test3_has_the_role():
+    role = (CHECKOUT_ROOT / "scripts" / "bed" / "provision" / "ftp_jail.sh").read_text(
+        encoding="utf-8"
     )
+    relative = SCRIPT.relative_to(CHECKOUT_ROOT).as_posix()
+    code = "\n".join(line for line in role.splitlines() if not line.lstrip().startswith("#"))
+    assert code.count(relative) == 1
+    assert 'bash "$JAIL_SCRIPT" install' in role
+    assert 'bash "$JAIL_SCRIPT" start' in role
+    hosts = read_hosts()["host"]
+    assert [key for key, host in hosts.items() if "ftp_jail" in host["roles"]] == ["test3"]
+
+
+def test_the_vagrantfile_has_no_copy_of_the_script_or_its_values():
+    text = _VAGRANTFILE.read_text(encoding="utf-8")
+    assert "vsftpd" not in text
     assert str(ftp_jail().port) not in text
+    assert str(ftp_jail().root) not in text
+
+
+def test_a_rerun_changes_nothing_and_a_run_by_hand_does_both_parts():
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert text.count("bed_put ") == 2, "the config and the unit are written only on a change"
+    assert '>"$CONF"' not in text
+    assert "systemctl restart" not in text
+    assert 'case "${1:-all}" in' in text
