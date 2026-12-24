@@ -230,25 +230,53 @@ cannot be rebuilt. Always name the VM: `vagrant destroy -f test3`.
    prints in the holding shell: the module tests build for the `dev` VM's running kernel
    and load the module on the test hosts. The `Vagrantfile` names the box release `dev`
    was built from, so they agree. If they do not, stop here and rebuild no other VM.
-6. A rebuilt VM has new ssh host keys, which anything that remembers the old ones
-   refuses or warns about. In the holding shell and on the host machine,
-   `ssh-keygen -R <name>` (and `-R` each of its two addresses from `hosts.json`). The
-   tunnel tests record keys too: each other test host holds the rebuilt one's key in
-   `~/.ssh/otto-tunnel.known_hosts` ([the tunnel carriers' page](cli/tunnel/carriers.md)
-   has the message), under its name and under each address a hop reached it by. On the
-   host machine, one command per other host removes all three and looks them up again
-   (here `test3` was rebuilt, so the others are `test1` and `test2`):
+6. A rebuilt VM has new ssh host keys and new network hardware addresses, and the other
+   machines still remember the old ones. An old key is refused or warned about. An old
+   hardware address loses the first packets sent to the VM: the health check can report it
+   `UNREACHABLE`, and a tunnel test that sends UDP through it fails. Clear both, with the
+   values for the VM you rebuilt:
+
+   | Rebuilt | `mgmt` | `data` | `others` |
+   | --- | --- | --- | --- |
+   | `test3` | `10.10.200.13` | `192.168.1.13` | `test1 test2` |
+   | `test2` | `10.10.200.12` | `192.168.1.12` | `test1 test3` |
+   | `test1` | `10.10.200.11` | `192.168.1.11` | `test2 test3` |
+
+   In the holding shell (here `test3` was rebuilt):
 
    ```bash
-   addresses="test3 10.10.200.13 192.168.1.13"
-   for other in test1 test2; do
-       vagrant ssh "$other" -c "f=~/.ssh/otto-tunnel.known_hosts; [ -e \$f ] || exit 0; for a in $addresses; do ssh-keygen -R \$a -f \$f || exit 1; ssh-keygen -F \$a -f \$f; [ \$? -eq 1 ] || exit 1; done" \
+   vm=test3 mgmt=10.10.200.13
+   ssh-keygen -R "$vm"; ssh-keygen -R "$mgmt"
+   sudo ip neigh flush to "$mgmt"
+   ```
+
+   When `test1` was rebuilt, also run `ssh-keygen -R bb1350-qemu` in the holding shell: the
+   BusyBox guest that serves ssh gets a new key with it, and otto refuses to log in to the
+   guest while the old one is recorded.
+
+   On the host machine, set the same values:
+
+   ```bash
+   vm=test3 mgmt=10.10.200.13 data=192.168.1.13 others="test1 test2"
+   ```
+
+   If you ssh to the VM from the host machine, also run
+   `ssh-keygen -R "$vm"; ssh-keygen -R "$mgmt"` there. Leave the `data` address out: it is a
+   network between the VMs only, and on your own network the same address can be another
+   machine.
+
+   In the same shell, clear the other two test hosts, which remember both addresses. The
+   tunnel tests keep their keys in `~/.ssh/otto-tunnel.known_hosts`
+   ([the tunnel carriers' page](cli/tunnel/carriers.md) has the message):
+
+   ```bash
+   for other in $(echo $others); do
+       vagrant ssh "$other" -c "sudo ip neigh flush to $mgmt && sudo ip neigh flush to $data || exit 1; f=~/.ssh/otto-tunnel.known_hosts; [ -e \$f ] || exit 0; for a in $vm $mgmt $data; do ssh-keygen -R \$a -f \$f || exit 1; ssh-keygen -F \$a -f \$f; [ \$? -eq 1 ] || exit 1; done" \
            && echo "$other: clean" || echo "$other: NOT clean"
    done
    ```
 
-   Each host must print `clean`. A host that has no such file has nothing to remove and
-   is clean.
+   Each host must print `clean`. A host with no key file has only its addresses to clear.
 7. In the holding shell, `make vm-health BED_LABS=unix` must report every host of
    the unix lab clean before the next VM is started.
 
