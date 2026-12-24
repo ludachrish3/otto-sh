@@ -45,7 +45,7 @@ set up by the Vagrantfile's own scripts.
 | VLAN forwarding through test3 beside Docker's firewall rules | blocked by default, forwards with the two `FORWARD` rules |
 | Serial console between test1 and test2 | logs in, also after either restarts |
 | Telnet, the three `sudo` policies, MySQL by login proxy, FTP and the jail, `systemd-run --user` | as on the VMs |
-| `arm64v8` image on the runner and inside test3 | runs |
+| `arm64v8` image on the runner and inside test3 | runs, but not used: see section 3 |
 | Three hosts with Docker and MySQL up | 2.3 GB used; test3 peaked at 1.75 GB |
 
 Two requirements follow. The containers start with `net.ipv4.ip_forward=0`, because Docker sets its `FORWARD DROP` policy
@@ -86,8 +86,8 @@ A change to `src/otto/host/` therefore holds the bed for about an hour, and movi
 
 One runner is one bed. The runner plays the dev VM: it runs pytest and answers as `10.10.200.100`.
 
-- `test1`..`test4` are privileged systemd containers on two Docker networks, `10.10.200.0/24` (`eth1`) and
-  `192.168.1.0/24` (`eth2`), at today's addresses. Interface names are set explicitly and checked before the lane starts.
+- `test1`..`test4` are privileged systemd containers on three Docker networks: one that reaches the internet (`eth0`, the
+  default route, as on the VMs), `10.10.200.0/24` (`eth1`) and `192.168.1.0/24` (`eth2`), the last two at today's addresses. Interface names are set explicitly and checked before the lane starts.
   `test4`'s hostname stays `zephyr`, which tests assert.
 - QEMU guests start inside the container that replaces their VM, on TAPs, at today's addresses. The four networked Zephyr
   guests keep the SDK's own QEMU; the three serial-only ARM ones keep their consoles on `test4`'s loopback. Unit names and
@@ -108,24 +108,24 @@ Before the health check, a job waits, with a limit, until every host and guest r
 
 The inline shell that sets up `test1`..`test4` moves from the Vagrantfile to scripts that both places run. Each script has
 an install part, which an image build can run, and a start part, which needs systemd running. Per-host differences (sudo
-policy, addresses, the FTP jail, the console) become parameters. The guards that read the Vagrantfile move with them.
+policy, addresses, the FTP jail, the console) become parameters, in one JSON file that the shell, Ruby and Python can all
+read. The guards that read the Vagrantfile move with them.
 
-The runner itself also needs provisioning: the compilers, CMake, clang, Docker images and ARM emulation the tests use.
-Each job lists what it needs and fails before pytest if something is missing. Images the tests expect to find already
-pulled are loaded explicitly.
+The runner itself also needs provisioning: the compilers, CMake, clang and Docker images the tests use. A runner fetches
+and emulates nothing for ARM: a test that builds an image builds it for the machine it runs on, so each place covers its
+own architecture.
+Each job lists what it needs and fails before pytest if something is missing. Each host pulls the
+images its tests expect to find while it is provisioned.
 
 ### 4. Images
 
-They are built and published only from `main`, by a job of its own, and used by digest. This is more automatic than the
-old-kernel guest images, which the owner publishes by hand; what a job trusts is still a digest committed to `main`.
-Pull-request jobs never hold a publishing token. A pull request that changes provisioning builds its own
-image and does not publish it.
+Each job builds the host image from its own checkout, and nothing is published. The first design published images from
+`main` and used them by digest. Measured, building one takes about a minute, which does not pay for a publishing job,
+its token, a hash of the scripts and a pull request for every new digest. The image is also always the one the checkout
+describes. The cost is that every job needs the package archive and Docker Hub to answer. If that proves unreliable
+during the proving period, publishing comes back.
 
-Each image records a hash of the scripts it was built from. A job whose checkout has a different hash builds its own image,
-so `main` is correct in the time between a provisioning change and the published image for it. The digest is then updated
-by a pull request that a person or a session opens and gates like any other; a bot's would start no CI. A monthly rebuild
-keeps packages current. A provisioning change selects the hosted bed jobs, and the local lanes only if it also changes the
-local VMs.
+A provisioning change selects the hosted bed jobs, and the local lanes only if it also changes the local VMs.
 
 A pull request from a fork still needs a maintainer to gate its head before CI runs, as today, and owner approval still
 guards changes to the workflows. What improves is that, for every lane that has moved, its code no longer runs on the
@@ -179,8 +179,9 @@ name. It is stamped for the exact tree and
 posted as a separate status. The final job accepts it in place of the hosted result for that lane and that tree only, and
 says so in its summary. A lane sent back to the local bed uses `gate_scope.py`'s hosted mark, removed by a pull request.
 
-`local-gate` stays: every pull request still runs `make gate-tip` for the static lanes. Hosted jobs wait for CI's
-`gate-admission` job, which checks it and keeps its exception for Dependabot; `local-gate` never waits for them.
+`local-gate` stays: every pull request still runs `make gate-tip` for the static lanes. The bed workflow has
+its own copy of CI's `gate-admission` job, which checks it and keeps the exception for Dependabot, and a test holds the two
+equal; `local-gate` never waits for them.
 
 ### 7. What stays on the local bed
 
@@ -215,8 +216,10 @@ already starts about 54, so the number of bed jobs stays small.
 ## Risks
 
 - **Flakes.** The proving bar and the rule above are the answer. Tests with short time limits are the likeliest source.
-- **Containers are not machines.** `/proc` shows the runner's CPUs, memory and modules. A test that needs its own moves to
-  a guest; it is never loosened.
+- **Containers are not machines.** `/proc` shows the runner's CPUs, memory and modules, and the hosts share one kernel log:
+  the stock `syslogd` stopped on it and hung every login, so every host runs `rsyslog`. The runner also sees the
+  containers' processes, so each lane runs in a process namespace of its own. A test that needs its own kernel moves to a
+  guest; it is never loosened.
 - **Not yet probed in containers:** Zephyr's SNMP relays. The step that moves them checks them first.
 - **Memory.** The four VMs use about 10 GB today and a runner has 16 GB. Each job records its peak.
 - **Local speed.** Module tests get slower on the local bed, where guests are emulated. Accepted for now.
