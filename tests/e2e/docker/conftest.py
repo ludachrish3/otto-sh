@@ -1,5 +1,6 @@
 """Fixtures shared by the docker e2e modules."""
 
+import asyncio
 import logging
 import os
 import uuid
@@ -8,8 +9,9 @@ import pytest
 
 from scripts.bed_lease import load_labs
 from tests._fixtures._host_pool import lease_unix_host
+from tests._fixtures.docker_base import ensure_image
 from tests._fixtures.docker_reap import docker_parents
-from tests._fixtures.labdata import lab_data_path
+from tests._fixtures.labdata import lab_data_path, make_host
 from tests.e2e._otto_subprocess import PREPARATION_TIMEOUT, PROJECT1
 
 from ._cli import (
@@ -29,6 +31,30 @@ from ._cli import (
 # and the bed reap's docker step cannot drift apart.
 _DOCKER_POOL = tuple(docker_parents(load_labs(lab_data_path("tech1"), ["unix"]).hosts.values()))
 
+_BASE_HELD: "set[str]" = set()
+"""The parents this worker has already seen hold the sample base image."""
+
+
+def _base_image_held(element: str) -> None:
+    """Make sure *element*'s docker daemon holds the sample base image, once per worker.
+
+    A daemon that holds the image ``FROM`` names resolves it from its own store,
+    so the builds the tests run ask no registry (#2095). The check reads only that
+    store; only a daemon without the image pulls it, once, as preparation.
+    """
+    if element in _BASE_HELD:
+        return
+
+    async def check() -> None:
+        parent = make_host(element)
+        try:
+            await ensure_image(parent)
+        finally:
+            await parent.close()
+
+    asyncio.run(check())
+    _BASE_HELD.add(element)
+
 
 @pytest.fixture
 def docker_host() -> str:  # type: ignore[type-arg]
@@ -43,8 +69,12 @@ def docker_host() -> str:  # type: ignore[type-arg]
     ``DockerContainerHost`` requires its parent to have ``term='ssh'``.
     test2 defaults to telnet (telnet is first in its valid_terms),
     so it cannot serve as a docker container parent.
+
+    The leased daemon holds the sample base image before the test starts
+    (:func:`_base_image_held`), so no build the test runs needs a registry.
     """
     with lease_unix_host(_DOCKER_POOL) as element:
+        _base_image_held(element)
         yield element
 
 
@@ -55,8 +85,10 @@ def default_parent_host() -> str:  # type: ignore[type-arg]
     Same fd-flock as ``docker_host``, narrowed to one element. Used by the
     tests that address a container id from a second otto process, where the
     id must be one the default parent minted rather than one ``--parent`` invented.
+    The daemon holds the sample base image, as in ``docker_host``.
     """
     with lease_unix_host([_DEFAULT_PARENT]) as element:
+        _base_image_held(element)
         yield element
 
 
@@ -154,8 +186,9 @@ def _build_sample_images(host: str, suffix: str, xdir) -> None:
     projects, the same one ``test_e2e_multi_project_build_builds_every_loaded_project_on_the_host``
     drives. *suffix* is the test's own compose suffix, so the build's staging key
     (``build_staging_key(project, suffix)``) is one :func:`_tear_down` already
-    removes. A cold layer cache pulls base images: that is preparation, and it
-    runs in setup under :data:`PREPARATION_TIMEOUT`.
+    removes. The leased daemon already holds the base image (``docker_host``), so
+    the build asks no registry; a cold layer cache still runs the Dockerfiles'
+    steps, which is preparation, in setup under :data:`PREPARATION_TIMEOUT`.
 
     *xdir* is the build's own output directory, never the test's: a test that
     asserts its commands wrote a ``docker`` run directory, or reads the one
