@@ -864,7 +864,11 @@ class RunOutcome:
 Runner = Callable[["list[str] | str", Path, "dict[str, str]"], RunOutcome]
 """Run a shell line (inherit stdio, return "") or an argv (captured, stderr merged) in cwd."""
 
-_STRIPPED = ("MAKEFLAGS", "MFLAGS", "PYTEST_ADDOPTS", "BASE", "BED_LABS", "CONFORMANCE_CELLS")
+LANE_KNOBS = ("MAKEFLAGS", "MFLAGS", "PYTEST_ADDOPTS", "BASE", "CONFORMANCE_CELLS")
+"""The variables a lane never inherits from its caller: make's, pytest's, and the ones that would
+narrow a lane (a sample of cells, a base). The one list: ``runner_bed run`` drops the same."""
+_STRIPPED = (*LANE_KNOBS, "BED_LABS")
+"""A gate's lanes also lose the bed view; a runner's lane keeps it (``BED_LABS=unix``)."""
 LEASE_PURPOSE = "gate-tip"
 """The purpose the runner's own lease record names (``make bed-status`` shows it)."""
 CANONICAL_REMOTE = "origin"
