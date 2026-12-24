@@ -242,7 +242,7 @@ def test_the_committed_table_has_everything_the_vagrantfile_and_the_scripts_read
     assert known_roles, "the Vagrantfile's role table was found"
     out, _warning = _evaluate(tmp_path, hosts_text='{"host": {}}')
     other_vms = set(out["defined"])
-    assert {"dev", "playground"} <= other_vms
+    assert "dev" in other_vms
     names = [row["name"] for row in rows.values()]
     assert len(set(names)) == len(names)
     assert not set(names) & other_vms
@@ -342,7 +342,7 @@ def test_the_vagrantfile_reads_hosts_json_the_way_this_test_does():
     assert json.loads(result.stdout) == hosts.read_hosts()["host"]
 
 
-# --- a bad copy never reaches dev or playground -----------------------------
+# --- a bad copy never reaches dev -------------------------------------------
 
 _STAND_IN = """
 require "json"
@@ -408,25 +408,23 @@ def _evaluate(
     return json.loads(result.stdout), result.stderr
 
 
-def test_a_host_directory_without_scripts_bed_leaves_dev_and_playground_working(tmp_path):
+def test_a_host_directory_without_scripts_bed_leaves_dev_working(tmp_path):
     _need_tool("ruby")
-    out, warning = _evaluate(tmp_path, "dev", "playground", with_bed=False)
-    assert out["defined"] == ["dev", "playground"]
-    assert out["ran"] == {"dev": "ok", "playground": "ok"}
+    out, warning = _evaluate(tmp_path, "dev", with_bed=False)
+    assert out["defined"] == ["dev"]
+    assert out["ran"] == {"dev": "ok"}
     assert "hosts.json" in warning
     assert "Files required at provision time" in warning
 
 
 def test_a_bad_row_warns_naming_the_host_and_leaves_that_host_alone_out(tmp_path):
-    """One host's row without a field it needs: the other hosts, dev and playground still load and
+    """One host's row without a field it needs: the other hosts and dev still load and
     run, and asking for the host itself finds it absent, right after the warning."""
     _need_tool("ruby")
     table = hosts.read_hosts()
     del table["host"]["test3"]["sudo"]
-    out, warning = _evaluate(
-        tmp_path, "dev", "playground", "test1", "test3", hosts_text=json.dumps(table)
-    )
-    assert out["ran"] == {"dev": "ok", "playground": "ok", "test1": "ok", "test3": "absent"}
+    out, warning = _evaluate(tmp_path, "dev", "test1", "test3", hosts_text=json.dumps(table))
+    assert out["ran"] == {"dev": "ok", "test1": "ok", "test3": "absent"}
     assert "test3" not in out["defined"]
     assert {"test1", "test2", "zephyr"} <= set(out["defined"])
     assert "host test3 cannot be used" in warning
@@ -435,9 +433,9 @@ def test_a_bad_row_warns_naming_the_host_and_leaves_that_host_alone_out(tmp_path
 
 def test_a_file_that_is_not_json_warns_and_defines_no_bed_host(tmp_path):
     _need_tool("ruby")
-    out, warning = _evaluate(tmp_path, "dev", "playground", "test1", hosts_text="{not json")
-    assert out["defined"] == ["dev", "playground"]
-    assert out["ran"] == {"dev": "ok", "playground": "ok", "test1": "absent"}
+    out, warning = _evaluate(tmp_path, "dev", "test1", hosts_text="{not json")
+    assert out["defined"] == ["dev"]
+    assert out["ran"] == {"dev": "ok", "test1": "absent"}
     assert "scripts/bed/hosts.json cannot be used" in warning
     assert "Files required at provision time" in warning
 
@@ -445,18 +443,18 @@ def test_a_file_that_is_not_json_warns_and_defines_no_bed_host(tmp_path):
 def test_the_good_table_warns_of_nothing_and_defines_every_bed_host(tmp_path):
     _need_tool("ruby")
     out, warning = _evaluate(tmp_path, "dev", "test1", "test2", "test3", "zephyr")
-    assert {"dev", "playground", "test1", "test2", "test3", "zephyr"} <= set(out["defined"])
+    assert {"dev", "test1", "test2", "test3", "zephyr"} <= set(out["defined"])
     assert warning == ""
 
 
 _INLINE_SCRIPT = re.compile(r"bash /vagrant/(scripts/bed/provision/\w+\.sh) install")
 
 
-@pytest.mark.parametrize("machine", ["dev", "playground", "test3"])
+@pytest.mark.parametrize("machine", ["dev", "test3"])
 def test_a_missing_script_or_library_fails_that_provisioner_naming_the_file_and_the_copy(
     machine, tmp_path
 ):
-    """The shell of every provisioner that runs a bed script, for dev and playground as for a bed
+    """The shell of every provisioner that runs a bed script, for dev as for a bed
     host: with a file it reads missing from /vagrant, it stops before running anything, says
     which file, and names the copy command; with all there, its check passes."""
     _need_tool("ruby")
