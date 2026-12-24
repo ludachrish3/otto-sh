@@ -16,6 +16,7 @@
 #   main.gcno, ops.gcno        its notes
 #   otto-cov-ctr-runtime.tar   `docker save` of the runtime image, for the e2e
 #                              to `docker load` onto test3 (which has no internet)
+#   otto-cov-ctr-runtime.tar.id  the image id the e2e expects test3 to report
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD="$HERE/build"
@@ -57,6 +58,6 @@ fi
 # --platform: the base is an arm64-only image. Without it BuildKit resolves
 # arm64v8/ubuntu:22.04 for the HOST's platform, which on an x86_64 dev VM is
 # "no match for platform in manifest" even with the image present locally.
-docker build -q --platform linux/arm64 -t "$RUNTIME_IMAGE" "$HERE/docker" >/dev/null
-docker save -o "$BUILD/otto-cov-ctr-runtime.tar" "$RUNTIME_IMAGE"
+"$HERE/../_fixtures/docker_build_save.sh" "$RUNTIME_IMAGE" "$BUILD/otto-cov-ctr-runtime.tar" \
+    --platform linux/arm64 "$HERE/docker"
 echo "built: $BUILD/counter ($gcno_count .gcno), $RUNTIME_IMAGE -> $BUILD/otto-cov-ctr-runtime.tar"

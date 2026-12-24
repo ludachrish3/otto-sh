@@ -41,7 +41,15 @@ from otto.docker.compose import use_case_project
 from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
 from tests._fixtures.gitrepo import git_env
 from tests.e2e._otto_subprocess import PREPARATION_TIMEOUT, PROJECT_CTR, run_otto
-from tests.e2e.cov._project5_build import _artifacts_are_stale, _hits, _line_of, _record
+from tests.e2e.cov._project5_build import (
+    DOCKER_BUILD_SAVE,
+    _artifacts_are_stale,
+    _hits,
+    _line_of,
+    _record,
+    saved_image_id,
+    saved_image_id_file,
+)
 
 _LAB = "unix"
 _PARENT = DOCKER_HOST
@@ -55,9 +63,16 @@ SOURCES = [
     *(PROJECT_CTR / "src").glob("*.[ch]"),
     PROJECT_CTR / "docker" / "Dockerfile",
     PROJECT_CTR / "build.sh",
+    DOCKER_BUILD_SAVE,
 ]
 _COMMITTED = ["src", "docker", "build.sh", ".otto", "tests"]
-ARTIFACTS = [BUILD / "counter", BUILD / "main.gcno", BUILD / "ops.gcno", RUNTIME_TAR]
+ARTIFACTS = [
+    BUILD / "counter",
+    BUILD / "main.gcno",
+    BUILD / "ops.gcno",
+    RUNTIME_TAR,
+    saved_image_id_file(RUNTIME_TAR),
+]
 # `name=<value>`: never `[...]`, which otto's Rich log console reads as
 # markup and drops, and never matched by the command's own echoed line,
 # which shows `=<$(` instead of a value.
@@ -82,24 +97,11 @@ def _ensure_artifacts(tmp_path_factory) -> None:
     )
     assert status.returncode == 0, f"git status failed: {status.stderr}"
     assert not status.stdout.strip(), f"commit project_ctr's sources first:\n{status.stdout}"
-    # A pruned local runtime image is as stale as an old tarball: the
-    # fixture compares test3's image id against it.
-    if _artifacts_are_stale(ARTIFACTS, SOURCES) or not _local_image_id():
+    if _artifacts_are_stale(ARTIFACTS, SOURCES):
         build = subprocess.run(
             [str(PROJECT_CTR / "build.sh")], check=False, capture_output=True, text=True
         )
         assert build.returncode == 0, f"build.sh failed:\n{build.stdout}\n{build.stderr}"
-
-
-def _local_image_id() -> str:
-    """Return the dev VM's runtime image id, or ``""`` when the image is not there."""
-    out = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", RUNTIME_IMAGE],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return out.stdout.strip() if out.returncode == 0 else ""
 
 
 class _Otto:
@@ -132,9 +134,13 @@ class _Otto:
 
 
 def _ensure_runtime_image(otto: _Otto) -> None:
-    """Make test3 hold the runtime image the dev VM built, leaving no tarball behind."""
-    want = _local_image_id()
-    assert want, f"{RUNTIME_IMAGE} is missing on the dev VM after the build"
+    """Make test3 hold the runtime image this checkout's tarball carries, leaving no tarball behind.
+
+    The id compared is the one recorded when this checkout saved the tarball,
+    never the dev box daemon's tag, which another checkout's build may have
+    moved since (#1813).
+    """
+    want = saved_image_id(RUNTIME_TAR)
     have = otto.marked(
         f"echo \"image=<$(docker image inspect --format '{{{{.Id}}}}' {RUNTIME_IMAGE} "
         '2>/dev/null)>"'

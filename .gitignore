@@ -171,10 +171,11 @@ tests/project5/kmod/**/*.symvers
 # project5's container-image product builds in place too (tests/project5/docker/):
 # the compiled binary and its .gcno files stay out of tree in docker/build/
 # (its committed sources sit right beside it, under docker/src/), and the
-# saved image tarball is a build product of docker/build.sh, not a fixture
-# input.
+# saved image tarball (and the image id recorded beside it, *.tar.id) is a
+# build product of docker/build.sh, not a fixture input.
 tests/project5/docker/build/
 # docker/build.sh's two out-of-image builds: build-bind/ (the bind-mounted
 # product) and build-unit/ (the unit test and its counters).
 tests/project5/docker/build-*/
 tests/project5/docker/*.tar
+tests/project5/docker/*.tar.id
