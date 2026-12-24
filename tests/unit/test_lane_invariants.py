@@ -2526,7 +2526,11 @@ def test_the_family_runs_on_the_primary_interpreter_only_in_the_release_rows(
 VIEW_LEASE_TARGETS = ["bed-reap", "vm-health", "qemu-restart", "console-logout"]
 """The targets that take the lease with ``bed_acquire_view``: they read or reap hosts, so a view
 is theirs to honour."""
-VIEW_SUITE_LANES = {"coverage-bed-unix": "unix", "conformance-bed-unix": "unix"}
+VIEW_SUITE_LANES = {
+    "coverage-bed-unix": "unix",
+    "conformance-bed-unix": "unix",
+    "stability-tunnel": "unix",
+}
 """The suites that accept a view, each with the lab it needs. They touch only that lab's hosts,
 so they take ``bed_acquire_lab``, which refuses a view without it. Every other leased suite
 takes ``bed_acquire``, which refuses any view."""
@@ -2980,6 +2984,52 @@ def test_the_conformance_parts_are_the_venues_parts_and_only_the_unix_one_takes_
     for target in _CONFORMANCE_PARTS:
         assert f"{target} " in _MAKEFILE_TEXT.split(".PHONY:", 1)[1].splitlines()[0] + " "
     assert gs.LANE_PARTS["make conformance-bed"] == [f"make {t}" for t in _CONFORMANCE_PARTS]
+
+
+def test_the_tunnel_soak_touches_only_the_unix_labs_hosts() -> None:
+    """`stability-tunnel` takes a view that holds the unix lab, so no string its tests spell, nor
+    any its helpers spell, may name a host outside it: `bed_parts` says what names one
+    (`lab_guest_tokens`: element, address and host id, from the lab file) and reads strings as the
+    coverage-bed guard does (`file_evidence`: no docstring, keyword and dict entries as written)."""
+    from tests._fixtures import bed_parts
+
+    soak = CHECKOUT_ROOT / "tests" / "e2e" / "tunnel_stability"
+    files = [
+        *sorted(soak.glob("*.py")),
+        CHECKOUT_ROOT / "tests" / "_fixtures" / "tunnel_bed.py",
+    ]
+    assert len(files) >= 8, "the six test modules, the harness, the conftest and tunnel_bed.py"
+    pattern = bed_parts._token_pattern(bed_parts.lab_guest_tokens())
+    for path in files:
+        assert bed_parts.file_evidence(path, pattern) is None, path.name
+    named: "set[str]" = set()
+    for path in files:
+        tree = bed_parts._tree_of(path)
+        assert tree is not None, path.name
+        for text, _line in bed_parts._strings(tree):
+            named |= set(re.findall(r"\btest[0-9]\b", text))
+    assert named <= bed_parts.unix_lab_elements(), sorted(named - bed_parts.unix_lab_elements())
+    assert "stability-tunnel" in VIEW_SUITE_LANES
+
+
+def test_the_tunnel_soak_guard_sees_a_guest_where_one_is_spelled(tmp_path: Path) -> None:
+    """The guard above is not vacuous: each kind of token `lab_guest_tokens` holds is found when a
+    string spells it, and a docstring that spells it is not a use."""
+    from tests._fixtures import bed_parts
+
+    tokens = bed_parts.lab_guest_tokens()
+    assert tokens, "the lab has hosts outside the unix lab"
+    pattern = bed_parts._token_pattern(tokens)
+    for token in sorted(tokens):
+        spelled = tmp_path / "spelled.py"
+        spelled.write_text(f"HOST = {token!r}\n")
+        found = bed_parts.file_evidence(spelled, pattern)
+        assert found is not None, token
+        assert found[0] == token, token
+        quoted = tmp_path / "quoted.py"
+        quoted.write_text(f'"""Not a use of {token}."""\n')
+        bed_parts._tree_of.cache_clear()
+        assert bed_parts.file_evidence(quoted, pattern) is None, token
 
 
 def test_make_help_expands_to_valid_shell() -> None:

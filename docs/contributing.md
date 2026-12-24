@@ -106,16 +106,53 @@ it, for example `OTTO_LAB_BOOT_TIMEOUT=1800 vagrant up test1 test2`.
 
 ### Files required at provision time
 
-Most provisioning is self-contained (inline shell in the `Vagrantfile`),
-but the `zephyr` VM's build step reads files from the repository checkout
-through the `/vagrant` synced folder. These **must be present in your local
-checkout before `vagrant up zephyr`** (a fresh `git clone` has them all —
+The Unix hosts `test1` to `test3` (and what `zephyr` shares with them) are
+provisioned by the scripts in `scripts/bed/provision/`, which the `Vagrantfile`
+runs through the `/vagrant` synced folder. What differs per host is
+`scripts/bed/hosts.json`, which the `Vagrantfile` reads with Ruby's own JSON (no
+Python is needed on the host machine) and the scripts read through
+`scripts/bed/hosts.py`; the file's fields are described in that module's
+docstring. A missing field or an unknown role stops that host's `vagrant`
+command, naming the host and the field.
+
+Each script takes `install` or `start` and can be run again: a run that changes
+nothing writes no file and restarts no unit. A script needs the `vagrant` login,
+with passwordless sudo, on the machine it runs on, and it says so when that is
+missing. It refreshes apt's package lists itself before it installs anything.
+
+The host machine's directory is usually a copy, not a checkout. Everything any
+VM's provisioning reads comes with this one command, run in the checkout that
+has the change, for a first copy and for an update alike, whole and never file by
+file:
+
+```bash
+rsync -a --relative Vagrantfile .nvmrc scripts tests/_ambient_env.py tests/_fixtures tests/firmware HOST:/path/to/otto-sh/
+```
+
+A script deleted in the checkout stays in the copy until it is removed by hand.
+Loading the `Vagrantfile`, and every command for another VM, keep working
+whatever the copy lacks. A `scripts/bed/hosts.json` that is missing, unreadable
+or of the wrong shape (not an object, or `host` not an object) makes it warn and
+define no `test1` to `test4`; a bad row (a missing field, an unknown role, an id
+that is not a plain word) warns, naming the host and the field, and leaves only that
+host out. Asking Vagrant for the host it did not define says it does not exist,
+right after the warning. Provisioning a VM needs the files its own provisioners
+read, `dev` and `playground` included (`docker.sh` and `_lib.sh`): each provisioner
+checks them first and, if one is missing, fails that provisioning alone, naming the
+file and the copy command above.
+
+The rest of the provisioning is self-contained (inline shell in the
+`Vagrantfile`), and the `zephyr` VM's build step reads files from the repository
+checkout through the `/vagrant` synced folder. These **must be present in your
+local checkout before `vagrant up zephyr`** (a fresh `git clone` has them all —
 this matters mainly if you iterate on overlays from outside the host
 checkout; see the next subsection):
 
 | File                                                                | Used for                                                          |
 |---------------------------------------------------------------------|-------------------------------------------------------------------|
 | `Vagrantfile`                                                       | The provisioning definition itself                                |
+| `scripts/bed/hosts.json`, `scripts/bed/hosts.py`                    | The per-host table the `Vagrantfile` and the scripts read         |
+| `scripts/bed/provision/*.sh`                                        | What a Unix bed host is, run by the `Vagrantfile` in the guest    |
 | `tests/firmware/zephyr/common/otto-overlay.conf`                    | Shared Kconfig overlay, applied to every build                    |
 | `tests/firmware/zephyr/common/otto-overlay-v3_7.conf`               | Zephyr 3.7 supplement (applied when present)                      |
 | `tests/firmware/zephyr/common/otto-overlay-v4_4.conf`               | Zephyr 4.4 supplement                                             |
@@ -134,7 +171,7 @@ tree. A script in the checkout,
 `tests/_fixtures/guest/ftp_jail.sh`, provisions it and states its port and
 paths. On a `test3` built before the script existed, run
 `vagrant provision test3 --provision-with "test3 ftp-jail"`; it restarts
-only that server, never the guest.
+only that server, and only when a file of it changed, never the guest.
 
 The `zephyr` VM builds **unmodified** Zephyr samples seven times, once per
 guest. The four x86 guests build `samples/subsys/shell/shell_module`, layering
@@ -155,6 +192,137 @@ the test hosts but is not needed for `vagrant up` itself. It is a Jsonnet entry,
 never raw JSON: its Ubuntu VMs come from one function, and every script and test
 reads it through otto (`scripts/_lab_document.py`, `tests/_fixtures/labdata.py`).
 
+### Rebuilding a test host
+
+Rebuild `test3`, `test2` and `test1` from the base box one VM at a time, in that
+order: `test1` is last because it runs the BusyBox and kernel-module guests, which
+take the longest to come back. Finish one before starting the next. While one half of
+the console pair (`test1` serves, `test2` hosts) is down, the other keeps retrying and
+reconnects by itself. Each step says where it is typed: in a shell on the `dev` VM, in
+the checkout, or on the host machine (the one that runs Vagrant).
+
+:::{warning}
+`vagrant destroy` without a VM name destroys every VM, `dev` included, and `dev`
+cannot be rebuilt. Always name the VM: `vagrant destroy -f test3`.
+:::
+
+**Before anything is destroyed**
+
+1. In a shell on the `dev` VM, in the checkout, take the bed hold and keep that
+   shell open until the last step: `make bed-lease PURPOSE="rebuilding test hosts"`
+   ([The bed lease](#the-bed-lease) says what the hold is). No lane starts on a host
+   you are rebuilding while it lasts.
+2. All three test hosts must be up, so that the key clean-up and the health check can
+   reach them. On the host machine, `vagrant status` lists `test1`, `test2` and
+   `test3` as running; in the holding shell, `make vm-health BED_LABS=unix` reports
+   every host of the unix lab.
+3. In the holding shell, copy the tree with the command above, so the host directory
+   holds the current scripts.
+
+**For each VM, `test3` first**
+
+4. On the host machine, `vagrant destroy -f <vm>` and `vagrant up <vm>`; a rebuild is
+   one `up`, in the order the `Vagrantfile` gives. If an apt step fails because the box
+   was still running its own apt job, run `vagrant provision <vm>`. The provisioning
+   also downloads the docker images the host's tests use (its `images` row in
+   `scripts/bed/hosts.json`) and fails naming the image if a download does.
+5. On the host machine, `vagrant ssh <vm> -c "uname -r"` must print what `uname -r`
+   prints in the holding shell: the module tests build for the `dev` VM's running kernel
+   and load the module on the test hosts. The `Vagrantfile` names the box release `dev`
+   was built from, so they agree. If they do not, stop here and rebuild no other VM.
+6. A rebuilt VM has new ssh host keys, which anything that remembers the old ones
+   refuses or warns about. In the holding shell and on the host machine,
+   `ssh-keygen -R <name>` (and `-R` each of its two addresses from `hosts.json`). The
+   tunnel tests record keys too: each other test host holds the rebuilt one's key in
+   `~/.ssh/otto-tunnel.known_hosts` ([the tunnel carriers' page](cli/tunnel/carriers.md)
+   has the message), under its name and under each address a hop reached it by. On the
+   host machine, one command per other host removes all three and looks them up again
+   (here `test3` was rebuilt, so the others are `test1` and `test2`):
+
+   ```bash
+   addresses="test3 10.10.200.13 192.168.1.13"
+   for other in test1 test2; do
+       vagrant ssh "$other" -c "f=~/.ssh/otto-tunnel.known_hosts; [ -e \$f ] || exit 0; for a in $addresses; do ssh-keygen -R \$a -f \$f || exit 1; ssh-keygen -F \$a -f \$f; [ \$? -eq 1 ] || exit 1; done" \
+           && echo "$other: clean" || echo "$other: NOT clean"
+   done
+   ```
+
+   Each host must print `clean`. A host that has no such file has nothing to remove and
+   is clean.
+7. In the holding shell, `make vm-health BED_LABS=unix` must report every host of
+   the unix lab clean before the next VM is started.
+
+**At the end**
+
+8. In the holding shell, `make vm-health BED_LABS=unix,busybox` also checks the BusyBox
+   guests, which run on `test1`. When it is clean, release the hold:
+   `make bed-release` (or end the shell).
+
+### The host image for a runner
+
+On a GitHub-hosted runner `test1`, `test2` and `test3` are containers of one image,
+`scripts/bed/image/Dockerfile`, which every job builds from its own checkout (about a
+minute) and nothing publishes, so it is always the image of the code under test. The
+build runs `scripts/bed/provision/*.sh packages`, which installs each role's packages;
+at boot `otto-bed.service` runs the host's own `install` and `start`, for the row of
+`scripts/bed/hosts.json` that the container's hostname names. The unit reads `active`
+once every role is done (for a docker host that includes pulling its `images`), and the
+journal says which role a stuck boot is in.
+`scripts/bed/runner_bed.py` builds it and brings the hosts up. What a VM's box and its
+global provisioner give every test host (timezone, locale, the `python` link, `make`,
+`tree`, `nc`, vi editing mode, the `vagrant` login's groups) is in `base.sh`, so a
+container gets the same from the same lines.
+
+### The bed on GitHub
+
+The `bed` workflow runs the Unix part of the lab bed on a GitHub runner. Three lanes run,
+each in a job of its own with its own bed (`test1` to `test3` as containers): `coverage-bed-unix`,
+`conformance-bed-unix` and `stability-tunnel` (once, two cycles). A red job names its lane.
+
+It reports and does not block. Nothing requires it, and it is a workflow of its own, so a red
+run holds no merge and no Dependabot bump. It starts on every pull request to `main`, once the
+local gate of the head has posted its status (the same wait as `ci.yml`'s `gate-admission`).
+
+To start it by hand, open Actions, pick `bed` and run it on a branch with `runs` set to a
+number from 1 to 10. Each copy runs all three lanes on fresh runners, so ten copies are thirty
+jobs. From a terminal: `gh workflow run bed.yml --ref <branch> -f runs=3`.
+
+Every job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
+files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
+units, the container's own log, addresses, routes, peak memory and disk. It also holds
+`reports/conformance-part-observations`, but only for a red conformance lane: a green one
+removes its records, so a green run keeps none. The upload and the diagnostics step are
+allowed to fail without failing the job, so a red or missing artifact never turns a green lane
+red, and a lane that is red stays red whatever they did. A job that leaves the working tree
+changed is red, but the check reads `git status`, so it does not see a file `.gitignore`
+ignores: everything under `reports/` is ignored by design.
+
+The lane step is one command, `runner_bed run --log reports/bed/lane.txt -- make <lane>`: it
+copies the output to the screen and the file and returns the lane's own status, so no pipe can
+hide a red lane, and it has a time limit below the job's so that the diagnostics always run.
+`run` also drops from the lane's environment what a lane never inherits
+(`scripts.gate_tip.LANE_KNOBS`, `PYTEST_ADDOPTS` among them).
+
+To run a lane by hand on a machine that is a runner (the hostless setup done, Docker and sudo
+available), this is one sequence. It stops when `setup` or `up` fails, runs the lane with the bed
+up, saves the diagnostics, takes the bed down and ends with the lane's status:
+
+```bash
+set -e
+export BED_LABS=unix
+bed="uv run python -m scripts.bed.runner_bed"
+$bed setup
+$bed up
+trap '$bed down' EXIT
+status=0
+$bed run --log reports/bed/lane.txt -- make coverage-bed-unix || status=$?
+$bed diagnostics --out reports/bed/diag || echo "the diagnostics are incomplete"
+exit $status
+```
+
+When `up` fails it leaves what it made, so that you can look at it. `$bed down` removes the bed
+by its names, whoever made it, so run it only when no other lane uses that bed.
+
 ### Iterating on overlays from outside the host checkout
 
 `vagrant up zephyr` (and `vagrant provision zephyr`) run on your **host**
@@ -166,9 +334,7 @@ checkout.
 
 The sync mechanism is whatever your workflow already uses for source
 control. With a shared remote: commit + push from where you edited and
-pull on the host. Without one: any file-copy mechanism (`scp`, `rsync`,
-manual copy) that puts the changed `tests/firmware/zephyr/...` and
-`Vagrantfile` files into the host checkout will do. Either way:
+pull on the host. Without one: the copy command above. Either way:
 
 ```bash
 # on the host, in the otto-sh checkout
@@ -831,7 +997,7 @@ check-vocabulary` first among its stamped lanes, at the tip and per commit (see
 | `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, `make check-python`, `make collect-check`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
 | `tests-structural` | a test module that removes or renames a test, adds a marked one, or changes a mark (its arguments too) | the leaf lines plus `make quick-guards` | as `tests-leaf` |
 | `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking` and the static lanes, `make coverage-bed`, the package's bed lane |
-| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`) |
+| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`); a file under `scripts/bed/provision/`, or `hosts.json` or `hosts.py` (`PROVISION_PATHS`), also names `make coverage-bed`, `make conformance-bed` and the tunnel stability pass |
 | `workflow` | every `.github/workflows/` file except `ci.yml`, each a row in `WORKFLOW_ROWS` (a new workflow needs one) | `make quick` over the test modules that read the workflows, `make quick-guards` for those in the `interpreter_agnostic` family | `make check-breaking` |
 | `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make coverage-bed` and the bed lanes |
 | `full` | any path with no row | the full gate | as `escalate` |
@@ -1672,13 +1838,13 @@ An empty `BED_LABS` means the whole bed. `--labs` is the same setting on
 Only the commands that read or clean hosts, and the suites that touch only
 the unix lab's hosts, accept a view: `make bed-reap`, `make vm-health`,
 `make qemu-restart`, `make console-logout`, `make lab-reachability`,
-`make coverage-bed-unix` and `make conformance-bed-unix`. They touch only the view's
-hosts, and the lease reserves only the view's resources. `make coverage-bed-unix` and
-`make conformance-bed-unix` name the lab they need, `unix`: a view that holds it (`unix`, or `unix,embedded`) serves it, and
+`make coverage-bed-unix`, `make conformance-bed-unix` and `make stability-tunnel`. They touch only the view's
+hosts, and the lease reserves only the view's resources. `make coverage-bed-unix`,
+`make conformance-bed-unix` and `make stability-tunnel` name the lab they need, `unix`: a view that holds it (`unix`, or `unix,embedded`) serves it, and
 `BED_LABS=embedded` or `BED_LABS=busybox` is refused before any lease, since
 it would reserve and reap the wrong hosts. Every other target that takes the lease
 refuses a non-empty `BED_LABS` (exported or on the command line) before it takes
-the lease, and names those seven. The reason is that those suites need the whole
+the lease, and names those eight. The reason is that those suites need the whole
 bed: some go through `test4`, the VM in front of the embedded and chaos guests, so
 a view that left it out would run them against hosts the lease never reserved, and
 `make coverage-bed-modules` loads kernel modules on the unix hosts and is not

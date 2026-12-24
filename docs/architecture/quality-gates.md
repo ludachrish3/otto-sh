@@ -297,6 +297,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | browser e2e | `dashboard` (Chromium; `dashboard-all` for all three) | `dashboard` (all three, serially) | `dashboard` (one parallel job per engine) |
 | docs | `docs` | `docs` | `docs` |
 | vendored-UI upstream drift | — | — | `untitledui-drift.yml` (its own workflow) |
+| the Unix part of the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`): reports, blocks nothing | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub") |
 | Actions cache room: only `main` saves uv's cache, every `setup-uv` step restoring it elsewhere (pinned by `tests/unit/test_ci_uv_version.py`), and the caches a closed pull request's runs saved are deleted daily (`scripts/prune_actions_caches.py`) | — | — | `actions-cache-prune.yml` (its own workflow) |
 | Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` trusts the coverage stamp (`make coverage` passed on the released tree under this venv, with these assets) or runs `make coverage` itself first |
 | the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | **not in CI** — every `BED_REACH` tip's stamped lane; the pull request's CI runs the hostless half |

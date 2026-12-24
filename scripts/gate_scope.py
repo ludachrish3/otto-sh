@@ -412,6 +412,20 @@ Any other script does not select `make coverage-bed`: what it can break, CI can 
 includes the scripts that build the web bundle the lane depends on (`make web` runs in
 CI's own jobs). A script with a special row (the docs-capture scripts) still selects that
 row's bed lane."""
+PROVISION_PATHS = ("scripts/bed/provision/", "scripts/bed/hosts.json", "scripts/bed/hosts.py")
+"""What sets up the Unix bed hosts on a VM as well as in a container: the provisioning scripts and
+the table they read (``hosts.py`` reads it, and every script calls ``hosts.py``). A change to a
+path here, a deleted or renamed one included, selects :data:`PROVISION_LANES`, wherever those
+lanes run. The rest of ``scripts/bed/`` (the container image, the runner's bring-up) is run by no
+VM, so it selects no local lane.
+
+The row is its own, not :data:`BED_SCRIPTS`: that set is what the bed half *imports* and sends
+only `make coverage-bed`, and these are shell and data the hosts run, which a hostless test
+reads but no bed test imports. A directory and two files need no list upkeep."""
+PROVISION_LANES = ["make coverage-bed", "make conformance-bed", STABILITY_TUNNEL]
+"""The lanes a provisioning change reaches: the whole lanes, as the oracle always names them.
+The Unix parts of the first two (:data:`LANE_PARTS`) are what a host change moves, and they
+stand in for their lanes only once a part is held back (:func:`expand_parts`)."""
 GUARD_RIDERS = [
     "tests/unit/test_error_base.py",
     "tests/unit/test_declared_additions.py",
@@ -445,6 +459,7 @@ WORKFLOW_READERS = [
     "tests/unit/scripts/test_owner_approval.py",
     "tests/unit/scripts/test_prune_actions_caches.py",
     "tests/unit/test_changed_repeat_lanes.py",
+    "tests/unit/test_ci_bed_workflow.py",
     "tests/unit/test_ci_color_env.py",
     "tests/unit/test_ci_gate_admission.py",
     "tests/unit/test_ci_playwright_container.py",
@@ -466,6 +481,7 @@ enumerate every workflow and are outside the `interpreter_agnostic` family, so e
 the others to `make quick`."""
 WORKFLOW_ROWS = {
     ".github/workflows/actions-cache-prune.yml": WORKFLOW_READERS,
+    ".github/workflows/bed.yml": WORKFLOW_READERS,
     ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
     ".github/workflows/kmodcov-guest-images.yml": WORKFLOW_READERS,
     ".github/workflows/nightly.yml": WORKFLOW_READERS,
@@ -491,6 +507,7 @@ CONFIG_ROWS = {
         "tests/unit/test_make_release_lanes.py",
     ],
     ".python-versions": [
+        "tests/unit/test_ci_bed_workflow.py",
         "tests/unit/test_python_matrix_tiering.py",
         "tests/unit/test_workflow_interpreter_selection.py",
     ],
@@ -1661,6 +1678,16 @@ def bed_reach(scope: Scope) -> bool:
     )
 
 
+def _path_bed_lanes(path: str) -> "list[str]":
+    """Return the bed lanes the place of one path selects.
+
+    Its source package's (:data:`BED_LANES`), or the provisioning row's
+    (:data:`PROVISION_LANES`).
+    """
+    lanes = BED_LANES.get(_src_key(path), []) if _is_src(path) else []
+    return lanes + (PROVISION_LANES if path.startswith(PROVISION_PATHS) else [])
+
+
 def classify(
     changes: "list[Change]",
     read: Reader,
@@ -1699,8 +1726,7 @@ def classify(
     for change in changes:
         path = change.path
         paths.add(path)
-        if _is_src(path):
-            bed.update(BED_LANES.get(_src_key(path), []))
+        bed.update(_path_bed_lanes(path))
         special_tip.update(_captures_lane(path))
         cls = classify_path(path)
         for lane in _owning_tree_lanes(path):

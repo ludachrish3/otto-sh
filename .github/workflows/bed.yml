@@ -1,0 +1,155 @@
+# The Unix part of the lab bed, run on a GitHub runner: test1, test2 and test3 are containers
+# of one image built from the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and
+# three lanes run against them, each in its own job with its own bed: `coverage-bed-unix`,
+# `conformance-bed-unix` and `stability-tunnel`. This workflow REPORTS: nothing requires it,
+# a red run holds no merge, and it is a workflow of its own so that a red run cannot hold a
+# Dependabot bump, which waits on ci.yml alone. A lane is named by its job.
+#
+# It starts on a pull request to main, and by hand with `runs` fresh copies (1 to 10) of all
+# three lanes, each copy on a bed of its own. No image is published and no job writes anything
+# but its own artifacts: the permissions are read-only, and `statuses: read` is held by the
+# first job alone.
+#
+# The Python is the one the local bed runs, the first line of .python-versions (3.10).
+name: bed
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "How many fresh copies of the three lanes to run (1 to 10), each on its own bed"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+env:
+  # As ci.yml's: styled output split flag names on a runner and broke assertions.
+  NO_COLOR: "1"
+  TERM: dumb
+
+concurrency:
+  group: bed-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ci.yml's gate-admission, step for step and with the same time limit (a test compares them
+  # all): the bed lanes wait for the local-gate status of the head, so that a pull request that is
+  # still being gated does not start them. A manual run has no pull request and no status to await,
+  # and a Dependabot pull request has none either (ci.yml's own rule, in AWAIT_LOCAL_GATE). Its
+  # first step, which ci.yml lacks, turns `runs` into the list of copies.
+  admission:
+    name: admission
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      statuses: read
+      contents: read
+    outputs:
+      copies: ${{ steps.copies.outputs.copies }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
+      RUNS: ${{ inputs.runs || '1' }}
+    steps:
+      - name: The copies to run
+        id: copies
+        run: |
+          set -euo pipefail
+          [[ "$RUNS" =~ ^([1-9]|10)$ ]] || { echo "runs must be a whole number from 1 to 10, not '$RUNS'" >&2; exit 1; }
+          echo "copies=[$(seq -s, 1 "$RUNS")]" >> "$GITHUB_OUTPUT"
+      - name: A push to main or a Dependabot pull request awaits no local-gate status
+        if: env.AWAIT_LOCAL_GATE != 'true'
+        run: echo "$GITHUB_EVENT_NAME — no local-gate status to await"
+      - uses: actions/checkout@v7.0.1
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      # No uv cache: this job runs only `uv run --no-project` with a package or two
+      # (playwright-version's comment says why a near-empty cache must not save).
+      - name: Set up uv
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
+      - name: Set up Python 3.10
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        run: uv python install 3.10
+      - name: Wait for the local-gate status that matches this head
+        if: env.AWAIT_LOCAL_GATE == 'true'
+        run: |
+          base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
+          uv run --no-project --with tomli python scripts/local_gate_status.py await --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.pull_request.head.sha }}" --base "$base"
+
+  lane:
+    name: ${{ matrix.lane }} (copy ${{ matrix.copy }})
+    needs: [admission]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [coverage-bed-unix, conformance-bed-unix, stability-tunnel]
+        copy: ${{ fromJSON(needs.admission.outputs.copies) }}
+    env:
+      BED_LABS: unix
+      UV_PYTHON: "3.10"
+      COVERAGE_WORKERS: "4"
+      LANE: ${{ matrix.lane }}
+      # What a lane takes besides the target: the tunnel soak runs once, with two cycles a test.
+      LANE_ARGS: ${{ matrix.lane == 'stability-tunnel' && 'COUNT=1 CYCLES=2' || '' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: ./.github/actions/hostless-setup
+        with:
+          python: "3.10"
+
+      - name: Install what the lanes need beyond the hostless setup
+        run: uv run python -m scripts.bed.runner_bed setup
+
+      - name: Bring the bed up
+        run: uv run python -m scripts.bed.runner_bed up
+
+      # `reports/` is ignored by .gitignore, so the lane's output and these files leave the tree
+      # clean. `run` copies the output to the screen and reports/bed/lane.txt and returns the lane's
+      # own status, so no pipe is needed; this step has no `if:` and no continue-on-error, and its
+      # time limit is below the job's so that the diagnostics always run. LANE_ARGS is words on
+      # purpose: it holds NAME=VALUE pairs for make.
+      - name: Run the lane
+        timeout-minutes: 85
+        run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- make "$LANE" $LANE_ARGS
+
+      - name: A lane that leaves the tree changed is red
+        if: always()
+        run: |
+          changed="$(git status --porcelain)"
+          if [ -n "$changed" ]; then
+            echo "the lane changed the tree:" >&2
+            echo "$changed" >&2
+            exit 1
+          fi
+
+      - name: Diagnostics, peak memory and disk
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        run: uv run python -m scripts.bed.runner_bed diagnostics --out reports/bed/diag
+
+      - name: Keep the results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: bed-${{ matrix.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
+          path: |
+            reports/junit
+            reports/bed
+            reports/conformance-part-observations
+          if-no-files-found: warn
