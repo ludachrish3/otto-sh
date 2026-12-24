@@ -5047,7 +5047,7 @@ _FRAME_OUTPUT_CONTRACT = (
 )
 
 #: Each bed element's proxied-leg facts: ``(password_sudo, switch_user,
-#: switch_user_may_sudo, login_sudo)``, from the Vagrantfile's `sudo_policy`
+#: switch_user_may_sudo, login_sudo)``, from `sudo` in scripts/bed/hosts.json
 #: (`BED_SUDO`): test1 asks and keeps sudo's timestamp, test3 asks every time,
 #: test2 and test4 ask and then refuse.
 _BED_LEG_FACTS = {

@@ -1,0 +1,72 @@
+{
+  "bed": {
+    "nat_if": "eth0",
+    "nat_subnet": "10.0.2.0/24",
+    "mgmt_if": "eth1",
+    "mgmt_subnet": "10.10.200.0/24",
+    "data_if": "eth2",
+    "data_subnet": "192.168.1.0/24",
+    "runner_mgmt_ip": "10.10.200.100",
+    "runner_data_ip": "192.168.1.100"
+  },
+  "console": {
+    "host": "test2",
+    "server": "test1",
+    "port": 4001,
+    "link_port": 4102
+  },
+  "host": {
+    "test1": {
+      "name": "test1",
+      "group": "unix",
+      "mgmt_ip": "10.10.200.11",
+      "data_ip": "192.168.1.11",
+      "sudo": [
+        "test ALL=(ALL:ALL) ALL"
+      ],
+      "roles": [
+        "docker",
+        "mysql",
+        "console_server"
+      ],
+      "images": ["alpine:3.20", "centos:7"]
+    },
+    "test2": {
+      "name": "test2",
+      "group": "unix",
+      "mgmt_ip": "10.10.200.12",
+      "data_ip": "192.168.1.12",
+      "sudo": [],
+      "roles": [
+        "docker",
+        "mysql",
+        "console_host"
+      ],
+      "images": []
+    },
+    "test3": {
+      "name": "test3",
+      "group": "unix",
+      "mgmt_ip": "10.10.200.13",
+      "data_ip": "192.168.1.13",
+      "sudo": [
+        "Defaults:test timestamp_timeout=0",
+        "test ALL=(ALL:ALL) ALL"
+      ],
+      "roles": [
+        "docker",
+        "mysql",
+        "ftp_jail"
+      ],
+      "images": ["alpine:3.20", "ubuntu:22.04"]
+    },
+    "test4": {
+      "name": "zephyr",
+      "group": "embedded",
+      "mgmt_ip": "10.10.200.14",
+      "data_ip": "192.168.1.14",
+      "sudo": [],
+      "roles": []
+    }
+  }
+}

@@ -10,12 +10,12 @@
 project_ctr's ``[coverage] hosts`` fullmatches only ``test3.covctr.app``,
 so every coverage walk must include container hosts to find anything.
 
-Prerequisites: test3 up with docker; docker on the dev VM with the kmodcov
-5.15 column's compiler image and ``arm64v8/ubuntu:22.04`` (both already
-provisioned for the kmodcov matrix). ``tests/project_ctr/build.sh`` builds
-the product and the runtime image's tarball here when missing or stale;
-test3 has no internet, so the module fixture ``docker load``\\ s that
-tarball there unless test3 already holds the same image id. The stack's
+Prerequisites: test3 up with docker; docker on the machine that runs pytest.
+``tests/project_ctr/build.sh`` builds the product and the runtime image's
+tarball there, in two stages of one Ubuntu native to that machine (the first
+build fetches the base and gcc), when missing or stale;
+The image exists only here, so the module fixture ``docker load``\\ s that
+tarball onto test3 unless test3 already holds an image of the same layers and command. The stack's
 compose project carries a fresh ``e2e-<hex>`` suffix, and its teardown —
 ``compose down``, then a label-scoped sweep of containers and networks —
 is armed before ``compose up``, while the test3 lease is held. The
@@ -83,18 +83,18 @@ def _ensure_artifacts(tmp_path_factory) -> None:
     assert status.returncode == 0, f"git status failed: {status.stderr}"
     assert not status.stdout.strip(), f"commit project_ctr's sources first:\n{status.stdout}"
     # A pruned local runtime image is as stale as an old tarball: the
-    # fixture compares test3's image id against it.
-    if _artifacts_are_stale(ARTIFACTS, SOURCES) or not _local_image_id():
+    # fixture compares test3's image against it.
+    if _artifacts_are_stale(ARTIFACTS, SOURCES) or not _local_image():
         build = subprocess.run(
             [str(PROJECT_CTR / "build.sh")], check=False, capture_output=True, text=True
         )
         assert build.returncode == 0, f"build.sh failed:\n{build.stdout}\n{build.stderr}"
 
 
-def _local_image_id() -> str:
-    """Return the dev VM's runtime image id, or ``""`` when the image is not there."""
+def _local_image() -> str:
+    """Return this machine's runtime image as ``_IMAGE_FORMAT``, or ``""`` when it is not there."""
     out = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", RUNTIME_IMAGE],
+        ["docker", "image", "inspect", "--format", _IMAGE_FORMAT, RUNTIME_IMAGE],
         check=False,
         capture_output=True,
         text=True,
@@ -131,24 +131,31 @@ class _Otto:
         return {k: v.strip() for k, v in _MARKED.findall(result.stdout + result.stderr)}
 
 
+_IMAGE_FORMAT = "{{range .RootFS.Layers}}{{.}} {{end}}{{range .Config.Cmd}}{{.}} {{end}}"
+"""What makes two daemons' images the same one: the digests of the layers, and the command.
+
+Not its id: a daemon with the containerd image store reports the manifest's digest there and one
+with the older store the config's, so one image has two ids. Not its creation time either, which
+each daemon prints in its own timezone.
+"""
+
+_REMOTE_IMAGE = (
+    f"echo \"image=<$(docker image inspect --format '{_IMAGE_FORMAT}' {RUNTIME_IMAGE} "
+    '2>/dev/null)>"'
+)
+
+
 def _ensure_runtime_image(otto: _Otto) -> None:
     """Make test3 hold the runtime image the dev VM built, leaving no tarball behind."""
-    want = _local_image_id()
+    want = _local_image()
     assert want, f"{RUNTIME_IMAGE} is missing on the dev VM after the build"
-    have = otto.marked(
-        f"echo \"image=<$(docker image inspect --format '{{{{.Id}}}}' {RUNTIME_IMAGE} "
-        '2>/dev/null)>"'
-    )
+    have = otto.marked(_REMOTE_IMAGE)
     if have.get("image") == want:
         return
     remote = f"/tmp/{RUNTIME_TAR.name}"
     try:
         otto("host", _PARENT, "put", str(RUNTIME_TAR), "/tmp", timeout=PREPARATION_TIMEOUT)
-        loaded = otto.marked(
-            f"docker load -i {remote} >/dev/null; "
-            f"echo \"image=<$(docker image inspect --format '{{{{.Id}}}}' {RUNTIME_IMAGE} "
-            '2>/dev/null)>"'
-        )
+        loaded = otto.marked(f"docker load -i {remote} >/dev/null; {_REMOTE_IMAGE}")
     finally:
         # A put that lands and a load that fails must not leave ~27 MB in test3's /tmp.
         otto("host", _PARENT, "exec", f"rm -f {remote}", timeout=120, check=False)

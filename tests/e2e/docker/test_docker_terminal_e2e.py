@@ -5,8 +5,8 @@ parent's pty is, so a program in a container used to colour and redraw its
 prompt where the same program on an ssh session wrote plain lines: Python
 3.13's REPL never matched an application shell's ``>>> \\Z``, and bash wrapped
 every reply in bracketed-paste sequences. Each test here drives a throwaway
-``ubuntu:22.04`` container on test3 (pre-pulled by the bed's warm-up; test3
-has no internet) and checks that the container's terminal is
+``ubuntu:22.04`` container on test3 (which test3's own setup
+pulls, ``images`` of scripts/bed/hosts.json) and checks that the container's terminal is
 :data:`~otto.host.terminal_mapping.SESSION_TERM`, as every other session's is,
 from ``run``, a named session and an application shell, and that bash in an
 application shell answers with plain text.
@@ -26,12 +26,13 @@ import pytest
 
 from otto import AppShell
 from otto.host.terminal_mapping import SESSION_TERM
+from tests._fixtures.bed_images import UBUNTU
 
 from ._containers import on_container, throwaway_container
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
-_IMAGE = "ubuntu:22.04"
+_IMAGE = UBUNTU
 _CALL_TIMEOUT = 20.0
 _PROMPT_TIMEOUT = 15.0
 

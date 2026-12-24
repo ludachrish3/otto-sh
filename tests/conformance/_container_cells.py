@@ -54,6 +54,7 @@ import pytest
 
 from otto.host.host import BaseHost
 from otto.logger.mode import LogMode
+from tests._fixtures.bed_images import ALPINE, CENTOS
 from tests._fixtures.docker_reap import REAP_FIXTURE
 from tests._fixtures.profiles import Cell
 from tests.conformance._bed import _POSIX_SCRATCH_DIR, _opener_for, _scratch_for, ssh_default_cell
@@ -87,7 +88,7 @@ class ContainerCell:
     """The cell's element: no ``:``, which a cell label separates its fields with."""
 
     image: str
-    """The image the container runs; the parent holds it (the guests reach no registry)."""
+    """The image the container runs; the parent's setup pulls it (``images`` in hosts.json)."""
 
     parent: str
     """The bed element whose docker daemon runs the container, reached over ``ssh``."""
@@ -99,9 +100,9 @@ class ContainerCell:
 
 CONTAINER_CELLS: "tuple[ContainerCell, ...]" = (
     ContainerCell(
-        element="alpine320-on-test3", image="alpine:3.20", parent="test3", userland="busybox-1.36.1"
+        element="alpine320-on-test3", image=ALPINE, parent="test3", userland="busybox-1.36.1"
     ),
-    ContainerCell(element="centos7-on-test1", image="centos:7", parent="test1", userland="gnu"),
+    ContainerCell(element="centos7-on-test1", image=CENTOS, parent="test1", userland="gnu"),
 )
 
 

@@ -62,8 +62,8 @@ async def start_container(
 ) -> str:
     """Start a container of *image* named *name* on *parent*, running ``sleep``; return its id.
 
-    *image* must already be on *parent* (the bed's warm-up pulls it; the
-    guests have no internet). *sleep_s* is how long the container lives if
+    *image* must already be on *parent* (the host's own setup pulls it:
+    ``images`` of scripts/bed/hosts.json). *sleep_s* is how long the container lives if
     nothing removes it. *user*, when given, is ``docker run --user``'s value
     (``"1000:1000"``); otherwise the image's default user runs it.
 
@@ -147,8 +147,8 @@ def container_host(
 def throwaway_container(prefix: str, image: str) -> Iterator[str]:
     """Lease test3 and start a container of *image* named ``<prefix><random>``; remove it after.
 
-    Yields the container's name. *image* must already be on test3 (the bed's
-    warm-up pulls it; test3 has no internet).
+    Yields the container's name. *image* must already be on test3 (test3's own
+    setup pulls it: ``images`` of scripts/bed/hosts.json).
     """
     name = f"{prefix}{uuid.uuid4().hex[:8]}"
 

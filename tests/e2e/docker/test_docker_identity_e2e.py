@@ -14,8 +14,8 @@ TRAP in place of ``sudo`` and ``su``: a script that records its call and then
 waits for a password nobody will type. otto typing either one therefore shows
 twice: the call hangs until its timeout, and the trap's log is not empty. That
 is the hang the issue reports (``--user`` "hung up on user credentials"), and
-every test asserts the log stays empty. test3 has no internet, so a real
-``sudo`` cannot be installed; the trap needs none.
+every test asserts the log stays empty. a real ``sudo`` is not in the
+image and installing one would need a network; the trap needs none.
 
 The containers are removed whatever a test did; their names carry an
 ``otto-ident-e2e-`` prefix and a random suffix.
@@ -33,6 +33,7 @@ import pytest
 
 from tests._fixtures._host_pool import DOCKER_HOST, docker_host_lease
 from tests._fixtures.app_shells import InteractiveSh
+from tests._fixtures.bed_images import ALPINE
 from tests._fixtures.labdata import make_host
 
 from ._cli import _PROJECT1_USE_CASE, _run_otto
@@ -47,7 +48,7 @@ from ._containers import (
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
-_IMAGE = "alpine:3.20"
+_IMAGE = ALPINE
 _TRAP_LOG = "/tmp/otto-trap.log"
 # Records the call, then waits for a password: what a real sudo or su does to a
 # caller with no credentials. `read` with nothing typed never returns.

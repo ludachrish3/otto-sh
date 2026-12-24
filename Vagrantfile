@@ -186,6 +186,79 @@ def uv_install_snippet
   SNIPPET
 end
 
+# What differs per host on the lab bed (names, addresses, the `test` login's sudo policy, the
+# roles each host runs) is scripts/bed/hosts.json, read here by Ruby's own JSON (no Python is
+# needed on this machine) and by the provision scripts and the image build through
+# scripts/bed/hosts.py. Nothing about a Unix host is spelled here a second time. Each
+# script is told only the host's id, which is checked below to be a plain word, so no value
+# of the file reaches a shell from here.
+#
+# This directory is often a hand copy, not a checkout (docs/contributing.md, "Files required
+# at provision time", gives the copy command). Loading this file and every command for another
+# VM keep working whatever the copy lacks: hosts.json that cannot be used, or a bad row, only
+# warns and defines no bed host (or not that one). Provisioning a VM needs the files its own
+# provisioners read, and each provisioner checks them in its own shell, where a missing one fails
+# that provisioning alone and names the file and the copy command.
+require "json"
+require "shellwords"
+
+# The provisioner each role of hosts.json is run as, named so that
+# `vagrant provision <vm> --provision-with "<name>"` re-runs one alone.
+def bed_role_names
+    {
+        "docker" => "%s docker",
+        "mysql" => "%s mysql",
+        "ftp_jail" => "%s ftp-jail",
+        "console_host" => "console host",
+        "console_server" => "console server",
+    }
+end
+
+def bed_host_fields
+    %w[name group mgmt_ip data_ip sudo roles]
+end
+
+# The `host` object of hosts.json, read once. hosts.json is a committed file, whose shape one unit
+# test proves; here only one guard remains, so that nothing about a copy of it can stop a command
+# for another VM: any error reading it warns and defines no bed host.
+def bed_hosts
+    @bed_hosts ||= begin
+        path = File.expand_path("scripts/bed/hosts.json", __dir__)
+        hosts = JSON.parse(File.read(path)).fetch("host")
+        raise TypeError, "\"host\" is not an object" unless hosts.is_a?(Hash)
+        hosts
+    rescue StandardError => e
+        warn("#{path} cannot be used (#{e.class}: #{e.message}), so test1 to test4 are not defined. Copy " \
+             "everything in docs/contributing.md, \"Files required at provision time\".")
+        {}
+    end
+end
+
+# One host's row of hosts.json, by the lab's id for it (test1 to test4), or nil: the one place a row
+# is read and checked. A row that cannot be used warns, naming the host and what the error says,
+# and leaves that host out; the other VMs' commands go on.
+def bed_host(key)
+    @bed_rows ||= {}
+    return @bed_rows[key] if @bed_rows.key?(key)
+    @bed_rows[key] = begin
+        row = bed_hosts[key]
+        if row
+            raise ArgumentError, "the id is not a plain word" unless key.match?(/\A\w+\z/)
+            bed_host_fields.each { |field| row.fetch(field) }
+            row.fetch("roles").each { |role| bed_role_names.fetch(role) }
+        end
+        row
+    rescue StandardError => e
+        warn("scripts/bed/hosts.json: host #{key} cannot be used (#{e.class}: #{e.message}), so it is not defined")
+        nil
+    end
+end
+
+# The ids of the hosts of one group whose rows are good.
+def bed_host_ids(group)
+    bed_hosts.keys.select { |key| (host = bed_host(key)) && host["group"] == group }
+end
+
 Vagrant.configure("2") do |config|
 
   config.vm.box = "bento/ubuntu-24.04"
@@ -562,34 +635,31 @@ Vagrant.configure("2") do |config|
 
     # Three interchangeable Unix test VMs — test1 / test2 / test3, named for the
     # `unix` lab host ids they serve. Identical provisioning (SSH + telnet + FTP
-    # via provision_test_vm, plus docker via provision_docker), so the test suite
+    # via provision_test_vm, plus the roles scripts/bed/hosts.json gives each:
+    # docker, mysql, and one of the console and ftp-jail roles), so the test suite
     # can lease whichever is free; only the name and private-network IP differ.
-    # Add a peer = one row here.
-    {
-        "test1" => "10.10.200.11",
-        "test2" => "10.10.200.12",
-        "test3" => "10.10.200.13",
-    }.each do |name, ip|
-        config.vm.define name, autostart: false do |node|
-            node.vm.network "private_network", ip: ip
+    # Add a peer = one row in hosts.json.
+    bed_host_ids("unix").each do |key|
+        host = bed_host(key)
+        config.vm.define host.fetch("name"), autostart: false do |node|
+            # The box release `dev` was built from. The kernel-module tests build for dev's
+            # running kernel and load the module here, so a rebuilt host has to boot the same
+            # one. A newer box goes with a new dev VM, never into this line alone.
+            node.vm.box_version = "202510.26.0"
+            node.vm.network "private_network", ip: host.fetch("mgmt_ip")
             # Dedicated data-plane NIC (eth2). An *internal* network, not
             # host-only: no host adapter joins the wire, so a real
             # 192.168.1.0/24 LAN on the host can't clash and VirtualBox's
             # host-only range whitelist (/etc/vbox/networks.conf) is never
-            # consulted. See provision_data_plane below for the full story.
+            # consulted. base.sh checks that it came up (see its start).
             node.vm.network "private_network",
-                ip: "192.168.1.#{ip.split('.').last}",
+                ip: host.fetch("data_ip"),
                 virtualbox__intnet: "otto-dataplane"
-            provision_test_vm(node, name)
-            provision_data_plane(node, ip)
-            provision_docker(node, name)
-            provision_mysql(node, name)
-            provision_ftp_jail(node, name) if name == "test3"
+            provision_test_vm(node, key)
 
-            # test2's serial console, served by ser2net on test1 over a socat
-            # null-modem across the lab network (see provision_console_host).
-            provision_console_server(node) if name == "test1"
-            provision_console_host(node) if name == "test2"
+            # test2's serial console is served from test1 over a socat
+            # null-modem across the lab network (console_server.sh, console_host.sh).
+            provision_bed_roles(node, key)
 
             # test1 additionally hosts the BusyBox QEMU bed (spec
             # 2026-08-20-busybox-bed-and-tier-migration-design.md): five
@@ -597,7 +667,7 @@ Vagrant.configure("2") do |config|
             # emulation + five resident guests need headroom beyond the
             # 1552 MB test-VM default (a provider block later in the
             # define wins over provision_test_vm's).
-            if name == "test1"
+            if key == "test1"
                 node.vm.provider "virtualbox" do |vb|
                     vb.memory = 2560
                 end
@@ -614,23 +684,22 @@ Vagrant.configure("2") do |config|
     # First provisioning is slow (~10+ min): the Zephyr SDK download is large
     # and the toolchain install runs an x86_64-zephyr-elf setup. After that,
     # `vagrant provision zephyr` re-runs only the changed steps.
-    config.vm.define "zephyr", autostart: false do |zephyr|
-        zephyr.vm.network "private_network", ip: "10.10.200.14"
+    # (Without hosts.json no bed host is defined, and bed_hosts has warned.)
+    if bed_host("test4")
+    config.vm.define bed_host("test4").fetch("name"), autostart: false do |zephyr|
+        zephyr.vm.network "private_network", ip: bed_host("test4").fetch("mgmt_ip")
 
         # Data-plane NIC (eth2, 192.168.1.14), same wire as the test peers:
         # test4 is the embedded lab's member on the shared data plane, so
         # inter-lab tunnels (e.g. unix+embedded) can bind a test4 endpoint
         # there. Internal network — see the test-VM block's comment.
         zephyr.vm.network "private_network",
-            ip: "192.168.1.14",
+            ip: bed_host("test4").fetch("data_ip"),
             virtualbox__intnet: "otto-dataplane"
 
         # Standard SSH/telnet/FTP baseline (also sets the hostname). Lets otto
         # use this VM as the SSH hop to reach the Zephyr QEMU instance.
-        provision_test_vm(zephyr, "zephyr")
-
-        # Legacy-drop-in cleanup + eth2 assertion for the data plane above.
-        provision_data_plane(zephyr, "10.10.200.14")
+        provision_test_vm(zephyr, "test4")
 
         # Override the 1552 MB default — Zephyr SDK install and `west build`
         # need more headroom, and one QEMU process runs per built config.
@@ -1514,6 +1583,7 @@ EOF
 
         provision_chaos_guest(zephyr)
     end
+    end # if the bed names test4
 
     # Lightweight playground VM for testing otto as a *user* would
     # experience it, rather than as a dev workstation. Deliberately thin:
@@ -1523,7 +1593,7 @@ EOF
     # network as the dev VM (10.10.200.0/24) so it can reach
     # test1/test2/test3/zephyr; no dedicated data-plane NIC — the dev VM
     # doesn't have one either, since that NIC is only for the lab hosts otto
-    # connects TO (see provision_data_plane below).
+    # connects TO (see base.sh).
     config.vm.define "playground", autostart: false do |playground|
 
         playground.vm.provider "virtualbox" do |vb|
@@ -1626,56 +1696,13 @@ EOF
         SHELL
     end
 
-    # Data-plane address 192.168.1.<last-octet> — a DEDICATED second NIC
-    # (eth2) on the VirtualBox internal network "otto-dataplane", declared as
-    # a private_network in each peer's define block (vagrant writes the
-    # netplan for it; nothing to configure here). It used to be stacked onto
-    # eth1 alongside the 10.10.200.x management address, which made the mgmt
-    # netdev and the data plane inseparable: `otto link impair` refuses any
-    # placement on the netdev carrying the management ip (the self-lockout
-    # guard in src/otto/link/placement.py), so the data plane could never be
-    # impaired. On its own NIC it can. otto's lab data
-    # (tests/_fixtures/lab_data/tech1/lab.jsonnet) declares eth2 = 192.168.1.x
-    # to match.
-    #
-    # This provisioner now does two things:
-    #   (a) removes the stacked-address era's netplan drop-in. netplan
-    #       REPLACES, not merges, per-interface address lists across files —
-    #       a stale 60- file would override vagrant's own eth1 entry and put
-    #       192.168.1.x on BOTH netdevs after a `vagrant reload --provision`.
-    #   (b) fails the provision LOUDLY if eth2 didn't come up with the
-    #       declared address — adding a NIC needs a full `vagrant reload`
-    #       (halt + up), not just re-provisioning a running VM.
-    def provision_data_plane(vm, mgmt_ip)
-        octet = mgmt_ip.split(".").last
-        vm.vm.provision "shell", name: "data plane 192.168.1.#{octet} (eth2)", keep_color: true, inline: <<-SHELL
-            set -e
-            if [ -f /etc/netplan/60-otto-dataplane.yaml ]; then
-                rm -f /etc/netplan/60-otto-dataplane.yaml
-                netplan apply
-            fi
-            if ! ip -o addr show dev eth2 2>/dev/null | grep -q "192.168.1.#{octet}/24"; then
-                echo "ERROR: eth2 is missing 192.168.1.#{octet}/24 — the data-plane NIC" >&2
-                echo "needs a full 'vagrant reload' (halt + up) to attach, not a bare" >&2
-                echo "'vagrant provision'." >&2
-                exit 1
-            fi
-            ip -o addr show dev eth2 | head -1
-        SHELL
-    end
-
-    # Run common test VM provisioning steps
-    def provision_test_vm(vm, name)
-        set_hostname(vm, name)
-
-        # The sudo policy of the 'test' login, per VM. Some VMs ask 'test' for
-        # its password so password sudo is tested on a real sudo: test1 with
-        # sudo's default timestamp, test3 asking every time. Elsewhere 'test'
-        # is not a sudoer, so a refused account stays testable too.
-        sudo_policy = {
-            "test1" => ["test ALL=(ALL:ALL) ALL"],
-            "test3" => ["Defaults:test timestamp_timeout=0", "test ALL=(ALL:ALL) ALL"],
-        }.fetch(name, [])
+    # Run common test VM provisioning steps: the hostname (a VM's own: a container has its name
+    # from the runtime) and its memory, then base.sh. The rest of what a Unix host is lives in
+    # scripts/bed/provision/ and scripts/bed/hosts.json, shared with the container image the
+    # hosted bed uses; see provision_bed_script.
+    def provision_test_vm(vm, key)
+        host = bed_host(key)
+        set_hostname(vm, host.fetch("name"))
 
         # The test VMs idle well under 2 GB, so reduce the amount per VM
         # to ease memory pressure on the host.
@@ -1683,301 +1710,42 @@ EOF
             vb.memory = 1552
         end
 
-        vm.vm.provision "shell", name: "common test", keep_color: true, inline: <<-SHELL
+        provision_bed_script(vm, "base", key, "common test")
+    end
 
-            # install SSH and Telnet server, plus socat + python3 for the
-            # `otto link` tunnel e2e (tests/e2e/test_link_tunnels_e2e.py): socat is
-            # the tunnel data plane (the host-resident ingress/egress bridge otto
-            # spawns), and python3 is the e2e harness's UDP listener + datagram-send
-            # helper (a test-bed convenience only — never an otto host requirement).
-            apt -y install  net-tools \
-                            telnetd   \
-                            vsftpd    \
-                            socat     \
-                            python3   \
-
-            # Uncomment telnet from the inetd config file, then start and enable inetd
-            sed -i 's/#<off># *//' /etc/inetd.conf
-            systemctl enable --now inetutils-inetd.service
-
-            # Enable FTP write access (needed for uploads) and disable the seccomp
-            # sandbox (vsftpd 3.0.5+ on Ubuntu 24.04 blocks writes by default),
-            # then start and enable vsftpd. ``restart`` (not ``enable --now``)
-            # is required because the package installer above already started
-            # the service with the unedited default config — ``--now`` is a
-            # no-op on an already-running service, so without an explicit
-            # restart the conf edits don't take effect and FTP uploads return
-            # 550 Permission denied.
-            sed -i 's/#write_enable=YES/write_enable=YES/' /etc/vsftpd.conf
-            grep -q seccomp_sandbox /etc/vsftpd.conf || echo 'seccomp_sandbox=NO' >> /etc/vsftpd.conf
-            systemctl enable vsftpd
-            systemctl restart vsftpd
-
-            # Set the vagrant user's password to 'vagrant' for SSH/telnet access
-            echo 'vagrant:vagrant' | sudo chpasswd
-
-            # Create an additional user 'test' for SSH and telnet access.
-            useradd -m -s /bin/bash test
-            echo 'test:Password1' | chpasswd
-
-            # Password sudo for 'test' on some VMs (sudo_policy above):
-            # 'vagrant' keeps sudo without a password everywhere, because
-            # Vagrant itself needs it. Checked by visudo before it is installed,
-            # so a bad line can never lock sudo; removed where no policy is set.
-            rm -f /etc/sudoers.d/otto-test-password
-            if [ -n '#{sudo_policy.join}' ]; then
-                printf '%s\n' #{sudo_policy.map { |line| "'#{line}'" }.join(" ")} > /etc/sudoers.d/otto-test-password.new
-                chmod 0440 /etc/sudoers.d/otto-test-password.new
-                visudo -cf /etc/sudoers.d/otto-test-password.new \
-                    && mv /etc/sudoers.d/otto-test-password.new /etc/sudoers.d/otto-test-password \
-                    || { rm -f /etc/sudoers.d/otto-test-password.new; exit 1; }
-            fi
+    # One script of scripts/bed/provision/, install then start. `key` is the host's row in
+    # hosts.json (nil where the script reads none). Each is its own provisioner, named as
+    # before, so `vagrant provision <vm> --provision-with "<name>"` re-runs one alone, and a
+    # rerun that changes nothing restarts nothing (the scripts say how).
+    def provision_bed_script(vm, script, key, name)
+        path = "/vagrant/scripts/bed/provision/#{script}.sh"
+        # The files this provisioner reads are checked in its own shell, so a bad copy fails this
+        # provisioning alone and names what is missing, for dev and playground (no key) as for a
+        # bed host; hosts.json and hosts.py are read only when a host is named.
+        needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/provision/#{script}.sh"]
+        needs += ["scripts/bed/hosts.json", "scripts/bed/hosts.py"] if key
+        needs << "tests/_fixtures/guest/ftp_jail.sh" if script == "ftp_jail"
+        check = "for f in #{needs.shelljoin}; do [ -f /vagrant/$f ] || missing=\"$missing $f\"; done\n" \
+                "            [ -z \"$missing\" ] || { echo \"missing under /vagrant:$missing: copy the whole list in " \
+                "docs/contributing.md, 'Files required at provision time'\" >&2; exit 1; }"
+        vm.vm.provision "shell", name: name, keep_color: true, inline: <<-SHELL
+            set -e
+            #{check}
+            bash #{path} install #{key.to_s.shellescape}
+            bash #{path} start #{key.to_s.shellescape}
         SHELL
     end
 
-    # Install Docker engine + compose v2 so otto's docker container hosts can
-    # use this VM as their parent. All three Unix test VMs (test1/test2/test3)
-    # get docker, so the docker e2e suite can lease whichever is free and run
-    # against its own daemon — spreading the docker chain off a single host.
-    # A host advertises itself as a docker parent via `docker_capable: true` in
-    # tests/_fixtures/lab_data/tech1/lab.jsonnet (flipped on for test1+test2
-    # alongside the docker-e2e pooling test work).
+    # docker.sh names no host: the dev and playground VMs run it too.
     def provision_docker(vm, name)
-        vm.vm.provision "shell", name: "#{name} docker", keep_color: true, inline: <<-SHELL
-
-            # Install docker engine + compose v2 plugin from Ubuntu's repos.
-            # `docker-compose-v2` provides `docker compose` (v2 plugin) which
-            # is the spelling otto uses; the legacy `docker-compose` binary
-            # is intentionally not installed. `docker-buildx` makes `docker
-            # build` use BuildKit: without it docker falls back to the
-            # deprecated legacy builder, prints a DEPRECATED warning into every
-            # build (and so into the docs captures), and keeps no BuildKit cache
-            # for `docker buildx du` / `docker builder prune --filter id=` to
-            # list or prune, which the docker quickstart's capture teardown uses.
-            #
-            # qemu-user-static registers binfmt handlers so this daemon can run
-            # an image built for another architecture: project_ctr's runtime
-            # image (tests/project_ctr/build.sh) is arm64, FROM the kmodcov 5.15
-            # column's Ubuntu, and the container-coverage e2e runs it here. On an
-            # arm64 host it is native and the package is a no-op for it; on an
-            # x86_64 host, without it, the container exits "exec format error".
-            apt -y install  docker.io                \
-                            docker-compose-v2        \
-                            docker-buildx            \
-                            qemu-user-static
-
-            # Let the `vagrant` user (the credential otto authenticates as)
-            # talk to the docker socket without sudo. Otto authenticates as
-            # `vagrant` per tests/_fixtures/lab_data/tech1/lab.jsonnet.
-            usermod -aG docker vagrant
-
-            systemctl enable --now docker
-        SHELL
+        provision_bed_script(vm, "docker", nil, "#{name} docker")
     end
 
-    # MySQL server + the login-proxy e2e target account (see
-    # docs/superpowers/specs/2026-07-04-login-proxy-and-app-shell-design.md §14).
-    # The packaged `mysql` Unix user is the proxy target: it keeps its
-    # restricted shell (/bin/false) and is DenyUsers-blocked in sshd, so direct
-    # SSH must FAIL — the only way to become it is a login proxy. NB: the proxy
-    # must be root-mediated (`sudo su -s /bin/bash mysql`): util-linux `su`
-    # silently ignores `-s` for NON-root callers when the target's shell is not
-    # in /etc/shells, so a plain `su -s ... mysql` + password lands in
-    # /bin/false and exits.
-    # A socket-auth MySQL account for that Unix user plus an `otto_test`
-    # database completes the REPL path for the AppShell e2e (become mysql ->
-    # `mysql` -> REPL). All three Unix test VMs get it, matching provision_docker,
-    # so the suite can lease whichever is free.
-    def provision_mysql(vm, name)
-        vm.vm.provision "shell", name: "#{name} mysql", keep_color: true, inline: <<-SHELL
-
-            apt -y install mysql-server
-
-            # Known password so a `su mysql` proxy step can exercise the
-            # password expect/send path (su prompts for the TARGET user's
-            # password). The nologin shell is left in place deliberately —
-            # proxies must supply a shell (`su -s /bin/bash`), and the plain
-            # built-in `su` proxy must NOT be able to reach this user.
-            echo 'mysql:Password1' | chpasswd
-
-            # Hard-deny remote logins: nologin already ends any session
-            # immediately, but DenyUsers rejects the auth itself so the e2e
-            # can assert that direct SSH login fails outright.
-            grep -q '^DenyUsers mysql' /etc/ssh/sshd_config || echo 'DenyUsers mysql' >> /etc/ssh/sshd_config
-            systemctl restart ssh
-
-            # Socket-auth MySQL account for the mysql Unix user + a test
-            # database it owns. auth_socket maps the connecting Unix user to
-            # the same-named MySQL account, so once proxied to `mysql` the
-            # bare `mysql` command drops straight into the REPL.
-            systemctl enable --now mysql
-            mysql <<'SQL'
-CREATE USER IF NOT EXISTS 'mysql'@'localhost' IDENTIFIED WITH auth_socket;
-CREATE DATABASE IF NOT EXISTS otto_test;
-GRANT ALL PRIVILEGES ON otto_test.* TO 'mysql'@'localhost';
-FLUSH PRIVILEGES;
-SQL
-        SHELL
-    end
-
-    # A second vsftpd whose logins are chrooted, beside the one on port 21: the
-    # conformance bed's ftp server whose root is not the host's. The script
-    # holds its port and paths and is idempotent; on a guest built before it
-    # existed: `vagrant provision test3 --provision-with "test3 ftp-jail"`.
-    def provision_ftp_jail(vm, name)
-        vm.vm.provision "shell", name: "#{name} ftp-jail", keep_color: true,
-            path: "tests/_fixtures/guest/ftp_jail.sh"
-    end
-
-    # test2's serial console, as a virtual null-modem built inside the guests.
-    # On an arm64 host VirtualBox exposes no UART to the aarch64 guests (its
-    # UART is an x86 16550A at I/O 0x3f8, and the guests have no ISA bus), so
-    # the "cable" is socat over the lab network, and the lab is built the same
-    # way on an x86_64 host so it has one shape: test2 (the console HOST)
-    # holds a pty at /dev/ttyV0 with a getty on it and listens for its far end
-    # on 10.10.200.12:4102; test1 (the console SERVER) dials that listener,
-    # holds its own /dev/ttyV0, and serves it with ser2net on port 4001. otto
-    # sees exactly what a real UART behind a console server looks like: the
-    # lab data says `console_options: {"server": "test1", "port": 4001}`.
-    #
-    # The listener binds the lab address only, never the NAT or data-plane
-    # NICs. No `fork`: a serial line has one peer. (With `fork` the pty is
-    # opened once in the parent and each connection's child unlinks
-    # /dev/ttyV0 on exit, so the next getty respawn waits for a link that
-    # never comes back.) Without it socat exits when test1 disconnects, its
-    # unit restarts and makes a new pty and link, and the getty follows. A
-    # logged-in console session dies with the link; that is acceptable here.
-    #
-    # Both TCP ends carry keepalives. An idle console sends nothing, so a
-    # hard-stopped peer (an aborted VM, `vagrant halt -f`) never produces a
-    # RST: the surviving socat would hold a dead socket forever and the
-    # console would go silent. With keepidle=10/keepintvl=5/keepcnt=3 the
-    # peer is declared dead ~25 s into the silence, socat exits, and its
-    # unit's restart recovers.
-    #
-    # The getty is a full instance unit, not the serial-getty@ template: the
-    # template BindsTo dev-%i.device, and a socat pty link is no udev device,
-    # so dev-ttyV0.device would never appear and the getty would never start.
-    # It survives socat restarts by a Restart= policy rather than BindsTo: a
-    # socat restart replaces the pty, agetty exits on the hangup, and
-    # Restart=always brings it back once ExecStartPre sees the new link.
-    # (BindsTo would stop the getty with socat, and nothing would restart it
-    # after socat's own automatic restart.)
-    def provision_console_host(vm)
-        vm.vm.provision "shell", name: "console host", keep_color: true, inline: <<-SHELL
-            set -e
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install socat
-
-            cat > /etc/systemd/system/console-link.service <<'EOF'
-[Unit]
-Description=test2 serial console: pty /dev/ttyV0 listening for test1 on 10.10.200.12:4102
-Wants=network-online.target
-After=network-online.target
-StartLimitIntervalSec=0
-
-[Service]
-ExecStartPre=-/bin/rm -f /dev/ttyV0
-ExecStart=/usr/bin/socat -d -d pty,raw,echo=0,link=/dev/ttyV0 tcp-listen:4102,bind=10.10.200.12,reuseaddr,keepalive,keepidle=10,keepintvl=5,keepcnt=3
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-            cat > /etc/systemd/system/serial-getty@ttyV0.service <<'EOF'
-[Unit]
-Description=Serial getty on the socat console pty /dev/ttyV0
-Wants=console-link.service
-After=console-link.service
-After=systemd-user-sessions.service
-Before=getty.target
-Conflicts=rescue.service
-Before=rescue.service
-StartLimitIntervalSec=0
-
-[Service]
-ExecStartPre=/usr/bin/timeout 10 /bin/sh -c 'until [ -e /dev/ttyV0 ]; do sleep 0.2; done'
-ExecStart=-/sbin/agetty -L 115200 ttyV0 vt220
-Type=idle
-Restart=always
-RestartSec=1
-UtmpIdentifier=ttyV0
-KillMode=process
-IgnoreSIGPIPE=no
-SendSIGHUP=yes
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-            systemctl daemon-reload
-            systemctl enable console-link.service
-            systemctl enable serial-getty@ttyV0.service
-            systemctl restart console-link.service
-            systemctl restart serial-getty@ttyV0.service
-        SHELL
-    end
-
-    # test1 serves test2's serial console over telnet (see
-    # provision_console_host for the null-modem). The socat unit dials test2's
-    # listener; test2 may boot after test1 (or be halted), so a failed dial
-    # just exits and Restart=always tries again. ser2net serves the pty on
-    # port 4001, bound on every address so both console dial modes ("ssh"
-    # forwards localhost:4001 from inside test1, "direct" dials
-    # 10.10.200.11:4001) meet one listener. max-connections 1: a serial line
-    # is single-client.
-    def provision_console_server(vm)
-        vm.vm.provision "shell", name: "console server", keep_color: true, inline: <<-SHELL
-            set -e
-            export DEBIAN_FRONTEND=noninteractive
-            # force-conf*: /etc/ser2net.yaml is a dpkg conffile we overwrite, and
-            # DEBIAN_FRONTEND does not cover dpkg's conffile prompt, so a later
-            # ser2net upgrade would otherwise stop there and abort the provision.
-            apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install socat ser2net
-
-            cat > /etc/systemd/system/console-link.service <<'EOF'
-[Unit]
-Description=test2 serial console, far end: pty /dev/ttyV0 dialled to test2 at 10.10.200.12:4102
-Wants=network-online.target
-After=network-online.target
-StartLimitIntervalSec=0
-
-[Service]
-ExecStartPre=-/bin/rm -f /dev/ttyV0
-ExecStart=/usr/bin/socat pty,raw,echo=0,link=/dev/ttyV0 tcp:10.10.200.12:4102,keepalive,keepidle=10,keepintvl=5,keepcnt=3
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-            cat > /etc/ser2net.yaml <<'EOF'
-%YAML 1.1
----
-connection: &test2_console
-    accepter: telnet(rfc2217),tcp,4001
-    connector: serialdev,/dev/ttyV0,115200n81,local
-    options:
-      kickolduser: false
-      max-connections: 1
-EOF
-
-            mkdir -p /etc/systemd/system/ser2net.service.d
-            cat > /etc/systemd/system/ser2net.service.d/console-link.conf <<'EOF'
-[Unit]
-Wants=console-link.service
-After=console-link.service
-EOF
-
-            systemctl daemon-reload
-            systemctl enable console-link.service
-            systemctl enable ser2net
-            systemctl restart console-link.service
-            systemctl restart ser2net
-        SHELL
+    # The roles hosts.json gives one host, in its order, after base.sh.
+    def provision_bed_roles(vm, key)
+        bed_host(key).fetch("roles").each do |role|
+            provision_bed_script(vm, role, key, format(bed_role_names.fetch(role), bed_host(key).fetch("name")))
+        end
     end
 
     # BusyBox QEMU bed on test1 (spec 2026-08-20-busybox-bed-and-tier-

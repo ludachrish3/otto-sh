@@ -102,7 +102,7 @@ async def test_exec_sudo_user_answers_with_that_users_own_password() -> None:
     """``exec(sudo=True, user="test")`` must not be told it typed the wrong password.
 
     ``test`` has a password of its own and is a sudoer on only some lab VMs
-    (the Vagrantfile's ``sudo_policy``), so the assertion is about the
+    (``sudo`` in ``scripts/bed/hosts.json``), so the assertion is about the
     challenge, not the outcome: sudo may still refuse the account where it
     is not one, but it must never come back ``Sorry, try again`` —
     that string is sudo saying the password it was handed (pre-fix: the
@@ -158,7 +158,7 @@ async def test_an_own_sudo_exec_answers_on_fd3_under_aliases(aliasing_hook: str)
 
 
 # The sudo form of `exec(sudo=True)` against the lab's password sudo, run as
-# `test` (password Password1). The Vagrantfile's `sudo_policy`: on test1 `test`
+# `test` (password Password1). The bed's `sudo` (scripts/bed/hosts.json): on test1 `test`
 # is a sudoer with sudo's default timestamp, on test3 a sudoer with
 # `timestamp_timeout=0`, on test2 not a sudoer. Every password typed here is
 # the right one: a wrong one counts toward the account's lockout.

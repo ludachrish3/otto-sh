@@ -20,6 +20,7 @@ from otto.docker import build_images
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
+from tests._fixtures.bed_images import ALPINE
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.paths import TESTS_ROOT
 from tests._fixtures.scope_boundary import held_for_scope
@@ -89,7 +90,7 @@ async def test_context_files_reach_the_build(parent, tmp_path):
     """
     context = tmp_path / "ctx"
     context.mkdir()
-    (context / "Dockerfile").write_text("FROM alpine:3.20\nCOPY vendor/payload.txt /payload.txt\n")
+    (context / "Dockerfile").write_text(f"FROM {ALPINE}\nCOPY vendor/payload.txt /payload.txt\n")
     payload = tmp_path / "outside" / "payload.txt"
     payload.parent.mkdir()
     payload.write_text("context-files-payload\n")
