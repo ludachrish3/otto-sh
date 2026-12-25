@@ -92,8 +92,10 @@ One runner is one bed. The runner plays the dev VM: it runs pytest and answers a
 - QEMU guests start inside the container that replaces their VM, on TAPs, at today's addresses. The four networked Zephyr
   guests keep the SDK's own QEMU; the three serial-only ARM ones keep their consoles on `test4`'s loopback. Unit names and
   SNMP relays stay as they are. KVM is chosen per guest, only where the guest is shown to work under it.
-- Runners download published Zephyr firmware, products and toolchains; they do not build the workspaces. The local VM keeps
-  building them, from the same scripts and pins.
+- A job builds the Zephyr firmware from the checkout, with the scripts and pins the local VM uses, keeps it in the Actions
+  cache under a hash of every input of the build, and hands the guests lanes the seven images as an artifact of the run.
+  Nothing is downloaded from a published release of firmware; the toolchains and workspaces are the build job's, and a lane
+  job fetches only the finished images (section 4 gives the reason).
 - Paths under `/home/vagrant` that tests and lab data name exist on the runner. That is smaller than rewriting them.
 
 ### 2. One lab file, one view per job
@@ -124,6 +126,17 @@ Each job builds the host image from its own checkout, and nothing is published. 
 its token, a hash of the scripts and a pull request for every new digest. The image is also always the one the checkout
 describes. The cost is that every job needs the package archive and Docker Hub to answer. If that proves unreliable
 during the proving period, publishing comes back.
+
+Each kind of host has the image it needs, built from the same checkout: the plain host image for `test1` to `test3`, the
+same plus the BusyBox guests' files for a `test1` that runs them, and one for `test4` that holds QEMU, the SDK's host tools
+and the guest scripts. A job builds the kinds its view holds.
+
+The firmware follows the same rule as the image: it is built, not published, so it is always the firmware the checkout
+describes. A published binary would need a job, a token and a rule for which pins it was built from; the cache, keyed by a
+hash of the inputs, saves the clean build of about nine minutes on every later run that can read the entry, and a restored directory is
+verified against the checkout's inputs before any guest starts, so firmware from before a change is never run.
+A pull request's cache belongs to that pull request: its first run builds, and later pushes with the same inputs hit. An
+entry that every pull request can use needs a run on `main`; until the lanes run there after a merge, someone starts it by hand.
 
 A provisioning change selects the hosted bed jobs, and the local lanes only if it also changes the local VMs.
 
