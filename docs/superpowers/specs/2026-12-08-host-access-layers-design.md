@@ -2510,8 +2510,9 @@ transfer protocol has its own credential are later parts.
   rather than answer `su`'s prompt. That refusal is asserted as designed.
   What follows it is a defect: a `run`, and an `exec` on the serial
   console, leave the session at the prompt and the next command times
-  out (#2211). The follow-up is the surface's one expected failure, and
-  the item logs the console out again afterwards.
+  out, or is reported as never run (#2211). The follow-up is the
+  surface's one expected failure, and the item logs the console out
+  again afterwards.
 - `sudo=True` with the second user's name runs as root with that user as
   `SUDO_USER` on `test1` and `test3`, and is refused on `test2` and
   `test4`. `test1`'s `sudo` keeps its timestamp, so the item runs
@@ -2883,7 +2884,7 @@ parts owed.
   | `otto login --user`, the login from Python | refused by otto before it dials, as a direct login it cannot start; the server is not asked (#1823) |
   | `exec(user=)` over `ssh`; `scp`, `sftp`; `nc` on an `ssh` login | denied, naming the user, as owed |
   | `run(user=)`; `as_user()` with `run` and `exec`; `exec(user=)` over `telnet` and the console; `nc` on a `telnet` login | `su - nocred` is typed and the call fails on its password prompt (#1823) |
-  | after `run`, and after `exec` on the console | the session is left at `su`'s prompt and the next call times out (#2211) |
+  | after `run`, and after `exec` on the console | the session is left at `su`'s prompt and the next call times out, or is reported as never run (#2211) |
   | `ftp` | refused before dialling, with an error that does not name the user (#2284) |
 
   Each transfer and verb owes one form of the denial, set by where the
