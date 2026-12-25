@@ -10,15 +10,18 @@ scripted terminal, each in the direction that passes and the one that must not.
 import ast
 import contextlib
 import dataclasses
+import importlib.util
 import inspect
 import re
+import traceback
 from pathlib import Path, PurePosixPath
 
+import asyncssh
 import pytest
 
 from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import _SU_PROMPT
-from otto.result import CommandResult, Result
+from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from tests._fixtures import labdata
 from tests._fixtures.profiles import Cell
@@ -26,9 +29,11 @@ from tests.conformance import _login_seen, _login_session, _vocabulary
 from tests.conformance import test_answer_expect_contract as answer_expect
 from tests.conformance import test_identity_login_contract as login_contract
 from tests.conformance._entry import PROXIED
-from tests.conformance._identity import passing_directions
+from tests.conformance._identity import passing_directions, telnet_denial
 from tests.conformance._known_failure import LEFT_LOGIN_ISSUE, LOGIN_USER_ISSUE
-from tests.conformance._owned_files import OwnedFile, read_refusal
+from tests.conformance._login_seen import Printer
+from tests.conformance._mints import watch_mints
+from tests.conformance._owned_files import OwnedFile, OwnedFileError, read_refusal
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._vocabulary import BUSYBOX, POSIX, vocabulary_for
 
@@ -91,6 +96,440 @@ def test_the_table_asks_the_login_each_named_user_and_root_s_prompt_in_order():
         f"{_PROXY}/login/left",
         "root/login/prompted",
     ]
+
+
+_BARE = "scripted-bare"
+
+
+def _bare_cell(term: str = "ssh", **facts) -> ResolvedCell:
+    """:func:`_cell` declaring a login the server refuses, on one of the bed's hosts."""
+    cell = Cell("test4", term, "transfer")
+    return _cell(server_refused_users=(_BARE,), cell=cell, **facts)
+
+
+def _bare_asked(resolved: ResolvedCell) -> "login_contract.Asked":
+    return next(a for a in login_contract.logins_asked(resolved) if a.user == _BARE)
+
+
+_BARE_REFUSED = _login_seen.LoginSeen(
+    entered=False,
+    code=1,
+    terminal=f"error: scripted: login is authenticated as {_LOGIN!r}, but --user {_BARE!r} \r\n"
+    f"resolves to a direct login of {_BARE!r}; starting a fresh connection as\r\n{_BARE!r} is not "
+    "\r\nsupported.\r\n\r\nOutput directory: /tmp/run/xdir/host/login\r\n",
+)
+"""What otto shows today for a declared login the server refuses: it never dials.
+Folded, and followed by the run's directory, as the bed's terminals were."""
+
+_BARE_LINE = f"Permission denied for user {_BARE} on host 192.0.2.7"
+
+_BARE_DENIED = dataclasses.replace(
+    _BARE_REFUSED,
+    terminal="\x1b[31m│\x1b[0m   conn = await conns.ssh()\r\n\x1b[1;31mPermissionDenied: \x1b[0m"
+    f"Permission denied for user \r\n{_BARE} on host 192.0.2.7\r\n"
+    "\r\nOutput directory: /tmp/run/xdir/host/login\r\n",
+)
+"""The server's own denial, as the ssh library words it, at the end of a crash's traceback."""
+
+
+def _after(seen: "_login_seen.LoginSeen", printed: str) -> "_login_seen.LoginSeen":
+    """*seen*, with *printed* on its terminal before the run's directory."""
+    said, directory = seen.terminal.split("\r\n\r\nOutput")
+    terminal = f"{said}\r\n{printed}\r\n\r\nOutput{directory}"
+    return dataclasses.replace(seen, terminal=terminal)
+
+
+def _before(seen: "_login_seen.LoginSeen", printed: str) -> "_login_seen.LoginSeen":
+    """*seen*, with *printed* on its terminal first."""
+    return dataclasses.replace(seen, terminal=f"{printed}\r\n{seen.terminal}")
+
+
+@pytest.mark.parametrize("sudo", [True, False])
+def test_a_user_the_server_refuses_is_owed_a_refusal_whatever_the_login_may_sudo(sudo):
+    """One login, one part, asked before root; and declared broken, since otto never dials."""
+    resolved = _bare_cell(login_sudo=SudoFact(True, sudo, True))
+    asked = login_contract.logins_asked(resolved)
+    assert [a.user for a in asked] == [None, _OTHER, _PROXY, _BARE, ROOT_LOGIN]
+    bare = _bare_asked(resolved)
+    assert bare.owed == _login_seen.RefusedLogin()
+    assert (bare.by_exit, bare.denied) == (False, False)
+    assert login_contract.part_names(bare) == [f"{_BARE}/login/refused"]
+    known = login_contract.expected_item_failure(resolved, _ITEM)
+    assert known is not None
+    assert f"{_BARE}/login/refused" in known.raises.parts
+    assert f"#{LOGIN_USER_ISSUE}" in known.reason
+
+
+def _bare_judged(seen: "_login_seen.LoginSeen", term: str = "ssh") -> "tuple[bool, bool]":
+    """Whether *seen* passes the part, and whether the filed defect absorbs its failure."""
+    resolved = _bare_cell(term)
+    asked = _bare_asked(resolved)
+    (judge,) = login_contract.part_judges(resolved, asked, seen, None).values()
+    absorbed = login_contract.surprise(resolved, asked, seen, None) is None
+    return _login_seen.passes(judge), absorbed
+
+
+def test_only_the_server_s_denial_passes_and_only_otto_s_own_refusal_is_absorbed():
+    assert _bare_judged(_BARE_DENIED) == (True, True)
+    spaced = _BARE_DENIED.terminal.replace("/tmp/run/", "/tmp/my run dir/")
+    assert _bare_judged(dataclasses.replace(_BARE_DENIED, terminal=spaced)) == (True, True)
+    assert _bare_judged(_BARE_REFUSED) == (False, True)
+
+
+_SOURCE = """\
+def typed(command, *rest, sudo=None, user=None):
+    raise PermissionError("denied")
+
+
+def login(sudo=None):
+    return typed(
+        "id",
+        1,
+        2,
+        3,
+
+        typed.__name__, "su", user="nocred"
+    )
+
+
+def outer(sudo=None):
+    typed_as = login(
+        sudo=sudo,
+    )
+    return typed_as
+
+
+outer()
+"""
+"""A file whose frames name ``sudo`` and ``su`` on the later lines of a statement."""
+
+_FIRST_LINES = """\
+Traceback (most recent call last):
+  File "{path}", line 23, in <module>
+    outer()
+  File "{path}", line 17, in outer
+    typed_as = login(
+  File "{path}", line 18, in outer
+    sudo=sudo,
+  File "{path}", line 6, in login
+    return typed(
+           ^^^^^^
+"""
+"""Its traceback with one source line a frame, as Python before 3.13 prints one."""
+
+_WHOLE_STATEMENTS = """\
+Traceback (most recent call last):
+  File "{path}", line 23, in <module>
+    outer()
+    ~~~~~^^
+  File "{path}", line 17, in outer
+    typed_as = login(
+        sudo=sudo,
+    )
+  File "{path}", line 6, in login
+    return typed(
+        "id",
+    ...<4 lines>...
+        typed.__name__, "su", user="nocred"
+    )
+"""
+"""Its traceback as Python 3.13 and 3.14 printed it, but for the last frame."""
+
+_MARKED_STATEMENTS = """\
+Traceback (most recent call last):
+  File "{path}", line 17, in outer
+    typed_as = login(
+               ^^^^^^
+        sudo=sudo,
+        ^^^^^^^^^^
+    )
+    ^
+"""
+"""The same where Python marks each line of the statement."""
+
+_BOXED = (
+    "\u256d\u2500 Traceback (most recent call last) \u2500\u256e\n"
+    "\u2502 await typed(command, sudo=sudo)  # as su does \u2502\n"
+    "\u2570\u2500\u2500\u256f\n"
+)
+
+
+@pytest.fixture(
+    params=[_BOXED, _FIRST_LINES, _WHOLE_STATEMENTS, _MARKED_STATEMENTS],
+    ids=["the command line's", "first lines", "whole statements", "marked statements"],
+)
+def frames(request, tmp_path) -> str:
+    """The frames of a traceback whose source names ``sudo``, as a terminal shows them."""
+    path = tmp_path / "source.py"
+    path.write_text(_SOURCE)
+    return request.param.replace("{path}", str(path)).replace("\n", "\r\n")
+
+
+def test_a_source_line_in_a_traceback_is_no_other_road(frames):
+    """A line of otto's own source that names sudo is no sign that sudo was asked. What came
+    before the traceback is read, and so is the error that ends it."""
+    told = dataclasses.replace(_BARE_DENIED, terminal=f"{frames}PermissionDenied: {_BARE_LINE}\r\n")
+    assert _bare_judged(told) == (True, True)
+    assert _bare_judged(_before(told, f"su - {_BARE}")) == (False, False)
+    assert _bare_judged(_before(told, "sudo: a password is required")) == (False, False)
+    more = told.terminal.replace(_BARE_LINE, f"{_BARE_LINE} once sudo was asked")
+    assert _bare_judged(dataclasses.replace(told, terminal=more)) == (False, False)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        f"LoginProxyError: h: becoming {_BARE!r} asked for a password",
+        f"LoginProxyError: h: becoming\r\n{_BARE!r} asked for a password",
+        "RuntimeError: the switch ended:\r\n  sudo: a password is required",
+        f"RuntimeError: [otto] proxying to\r\n{_BARE}...",
+    ],
+)
+def test_every_error_of_a_chain_is_read_for_another_road(first, frames):
+    """Only the frames are dropped: an earlier error that tells of a switch is still seen."""
+    between = "\r\n\r\nDuring handling of the above exception, another exception occurred:\r\n\r\n"
+    last = f"{frames}PermissionDenied: {_BARE_LINE}\r\n"
+    chained = dataclasses.replace(_BARE_DENIED, terminal=f"{frames}{first}{between}{last}")
+    assert _bare_judged(chained) == (False, False)
+    harmless = f"{frames}KeyError: 'h'{between}{last}"
+    assert _bare_judged(dataclasses.replace(chained, terminal=harmless)) == (True, True)
+
+
+@pytest.mark.parametrize(
+    "printed", [f"  [otto] proxying to {_BARE}...", f"  su - {_BARE}", "  sudo: a password", "  su"]
+)
+def test_a_line_printed_among_the_frames_is_no_frame(printed):
+    """A frame is its ``File`` line and the source under it, not whatever is indented."""
+    among = (
+        'Traceback (most recent call last):\r\n  File "x.py", line 1, in login\r\n'
+        f"    await login()\r\n{printed}\r\nPermissionDenied: {_BARE_LINE}\r\n"
+    )
+    assert _bare_judged(dataclasses.replace(_BARE_DENIED, terminal=among)) == (False, False)
+
+
+def test_this_python_s_own_traceback_is_no_other_road(tmp_path):
+    """Whichever way the Python that runs this lays a statement out."""
+    path = tmp_path / "source.py"
+    path.write_text(_SOURCE)
+    spec = importlib.util.spec_from_file_location("login_source", path)
+    assert spec is not None
+    assert spec.loader is not None
+    with pytest.raises(PermissionError) as raised:
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    tb = raised.value.__traceback__
+    assert tb is not None
+    printed = "".join(traceback.format_exception(None, raised.value, tb.tb_next))
+    assert "in login" in printed
+    assert _login_seen.other_road(printed) is None
+    assert _login_seen.raised_last(printed, PermissionError, Printer.PYTHON) == "denied"
+
+
+_HEADER = "Traceback (most recent call last):\r\n"
+_SWITCHED = f"    su - {_BARE}\r\n"
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        f'{_HEADER}  File "<string>", line 1, in <module>\r\n{_SWITCHED}',
+        f'{_HEADER}  File "/no/such/file.py", line 1, in login\r\n{_SWITCHED}',
+        f'{_HEADER}  File "{{path}}", line 23, in <module>\r\n{_SWITCHED}',
+        f'{_HEADER}  File "{{path}}", line 23, in <module>\r\n    outer()\r\n{_SWITCHED}',
+        f'{_HEADER}  File "{{path}}", line 900, in <module>\r\n{_SWITCHED}',
+        '  File "{path}", line 18, in outer\r\n    sudo=sudo,\r\n',
+        f'{_HEADER}KeyError: 1\r\n  File "{{path}}", line 18, in outer\r\n    sudo=sudo,\r\n',
+        _BOXED.split("\u2570", maxsplit=1)[0],
+        _BOXED.replace("\u2570", "su - x\n\u2570"),
+    ],
+    ids=[
+        *("no source", "a file not there", "for its source", "after its source", "past its end"),
+        *("no header", "in a message", "an unclosed box", "a line in the box"),
+    ],
+)
+def test_what_is_no_frame_is_read_for_another_road(shown, tmp_path):
+    """A frame is what a traceback's block, or a closed box, holds, and its source is what the
+    file it names says there."""
+    path = tmp_path / "source.py"
+    path.write_text(_SOURCE)
+    told = f"{shown.replace('{path}', str(path))}PermissionDenied: {_BARE_LINE}\r\n"
+    assert _login_seen.other_road(told) is not None
+    assert _bare_judged(dataclasses.replace(_BARE_DENIED, terminal=told)) == (False, False)
+
+
+@pytest.mark.parametrize("by", Printer)
+def test_an_error_s_later_line_is_its_message_and_no_error(frames, by):
+    """The error that ended a login is the first line after its traceback's frames."""
+    said = f"PermissionDenied: {_BARE_LINE}\r\n"
+    read = _login_seen.raised_last
+    assert read(f"{frames}{said}", asyncssh.PermissionDenied, by) == _BARE_LINE
+    wrapped = f"{frames}RuntimeError: wrapper failed\r\n{said}"
+    assert read(wrapped, asyncssh.PermissionDenied, by) is None
+    chained = f"{frames}KeyError: 1\r\n\r\nDuring handling:\r\n\r\n{frames}{said}"
+    assert read(chained, asyncssh.PermissionDenied, by) == _BARE_LINE
+
+
+@pytest.mark.parametrize(
+    "head", ["re.error", "other.PermissionDenied", "misc.PermissionDenied", "asyncssh.error"]
+)
+def test_a_class_of_the_same_name_from_elsewhere_is_not_the_denial(head):
+    said = dataclasses.replace(_BARE_DENIED, terminal=f"{head}: {_BARE_LINE}\r\n")
+    assert _bare_judged(said) == (False, False)
+    known = _BARE_REFUSED.terminal
+    assert known.startswith("error: ")
+    other = dataclasses.replace(_BARE_REFUSED, terminal=known.replace("error", "re.error", 1))
+    assert _bare_judged(other) == (False, False)
+
+
+@pytest.mark.parametrize("head", ["PermissionDenied", "asyncssh.misc.PermissionDenied", "error"])
+def test_a_denial_is_read_under_each_head_an_error_is_printed_with(head):
+    said = dataclasses.replace(_BARE_DENIED, terminal=f"{head}: {_BARE_LINE}\r\n")
+    assert _bare_judged(said) == (True, True)
+
+
+def test_a_console_owes_its_own_refusal_of_what_was_typed_and_telnet_another():
+    typed = f"error: h: console s:4001 (dial=raw) login refused for {_BARE!r}\r\n"
+    console = dataclasses.replace(_BARE_DENIED, terminal=typed)
+    no_shell = f"ConnectionError: {telnet_denial(_BARE).spoken('h')}\r\n"
+    telnet = dataclasses.replace(_BARE_DENIED, terminal=no_shell)
+    own = {"ssh": _BARE_DENIED, "console": console, "telnet": telnet}
+    for term in own:
+        for route, seen in own.items():
+            assert _bare_judged(seen, term) == ((route == term,) * 2), (term, route)
+
+
+@pytest.mark.parametrize(
+    "seen",
+    [
+        dataclasses.replace(
+            _BARE_REFUSED,
+            entered=True,
+            code=0,
+            terminal=f"{login_contract._BANNER}{_BARE}@h:~$ ",
+            escaped=True,
+        ),
+        dataclasses.replace(
+            _BARE_REFUSED,
+            terminal=f"[otto] proxying to {_BARE}...\r\n{login_contract._BANNER}Password: ",
+            code=0,
+            escaped=True,
+        ),
+        dataclasses.replace(
+            _BARE_REFUSED,
+            terminal=f"[otto] proxying to {_BARE}...\r\nError: becoming {_BARE!r} asked for a "
+            "password and this cred has none\r\n",
+        ),
+        dataclasses.replace(_BARE_REFUSED, terminal="Error: Connection refused\r\n"),
+        dataclasses.replace(_BARE_REFUSED, terminal=f"ConnectionError: {_BARE}\r\n"),
+        dataclasses.replace(_BARE_DENIED, code=0),
+        dataclasses.replace(_BARE_REFUSED, code=0),
+        dataclasses.replace(_BARE_REFUSED, code=None),
+        dataclasses.replace(
+            _BARE_DENIED, terminal=f"su - {_BARE}\r\nPassword: \r\n{_BARE_DENIED.terminal}"
+        ),
+        dataclasses.replace(
+            _BARE_REFUSED, terminal=f"su - {_BARE}\r\nPassword: \r\n{_BARE_REFUSED.terminal}"
+        ),
+        _before(_BARE_DENIED, "sudo: a password is required"),
+        _before(_BARE_REFUSED, "sudo: a password is required"),
+        _after(_BARE_DENIED, "RuntimeError: closing failed"),
+        _after(_BARE_DENIED, "\r\nRuntimeError: closing failed"),
+        _after(_BARE_REFUSED, "RuntimeError: closing failed"),
+        _after(_BARE_REFUSED, "\r\nRuntimeError: closing failed"),
+        dataclasses.replace(
+            _BARE_DENIED, terminal=f"RuntimeError: PermissionDenied: {_BARE_LINE}\r\n"
+        ),
+        dataclasses.replace(_BARE_DENIED, code=-15),
+        dataclasses.replace(_BARE_REFUSED, code=143),
+        dataclasses.replace(
+            _BARE_REFUSED,
+            terminal=_BARE_REFUSED.terminal.replace(f"of {_BARE!r}", "of 'root'").replace(
+                f"{_BARE!r} is not", "'root' is not"
+            ),
+        ),
+        dataclasses.replace(
+            _BARE_REFUSED, terminal=_BARE_REFUSED.terminal.replace(repr(_LOGIN), "'someone'")
+        ),
+    ],
+    ids=[
+        *("a shell", "su's prompt", "su started, then refused", "another error"),
+        *("an error naming them", "denied with 0", "refused with 0", "no end"),
+        *("su typed, then denied", "su typed, then refused"),
+        *("sudo asked, then denied", "sudo asked, then refused"),
+        *("denied, then a fault", "denied, then a fault apart"),
+        *("refused, then a fault", "refused, then a fault apart"),
+        *("the denial in another error", "denied, ended by a signal", "refused, with 143"),
+        *("a chain from root", "another connection"),
+    ],
+)
+def test_anything_else_fails_the_part_and_is_never_absorbed(seen):
+    assert _bare_judged(seen) == (False, False)
+
+
+@pytest.mark.asyncio
+async def test_the_refused_login_s_wrong_offers_are_all_refused_and_a_lax_judge_is_caught(
+    monkeypatch,
+):
+    honest = dataclasses.replace(_SEEN, whoami=_value(_LOGIN))
+    offers = login_contract._control_offered(_bare_cell(), honest)
+    named = [name for name in offers if name.endswith(f"offered as the refusal of {_BARE}")]
+    assert len(named) == 26
+    assert await passing_directions(offers) == []
+    monkeypatch.setattr(_login_seen, "judge_refused_login", lambda *_args, **_by: None)
+    assert await passing_directions(offers) == named
+    without = login_contract._control_offered(_cell(), honest)
+    assert not [name for name in without if "offered as the refusal of" in name]
+
+
+class _AccountHost:
+    """A host whose account database answers *retcode* for every account."""
+
+    def __init__(self, retcode: int) -> None:
+        self.retcode, self.asked = retcode, []
+
+    async def run(self, command: str, **_kwargs) -> Results:
+        self.asked.append(command)
+        output = _LOGIN if command == POSIX.whoami_command else ""
+        code = 0 if command == POSIX.whoami_command else self.retcode
+        status = Status.Success if code == 0 else Status.Failed
+        return Results.collect(
+            items=[CommandResult(status=status, output=output, command=command, retcode=code)]
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_missing_account_fails_the_login_item_before_any_login(monkeypatch, tmp_path):
+    watch_mints()
+    host = _AccountHost(2)
+
+    async def no_login(*_args):
+        raise AssertionError("a login was made")
+
+    monkeypatch.setattr(login_contract, "see_login", no_login)
+    resolved = _bare_cell(open_host=lambda: contextlib.nullcontext(host))
+    with pytest.raises(OwnedFileError, match='vagrant provision zephyr --provision-with "common'):
+        await login_contract.test_a_login_lands_as_the_user_it_names(
+            resolved, Path("/scripted-scratch"), tmp_path, lambda _note: None
+        )
+    assert any(command == f"getent passwd {_BARE}" for command in host.asked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("term", ["ssh", "console"])
+async def test_the_account_check_leaves_a_console_s_line_as_found(monkeypatch, term):
+    watch_mints()
+    line = _ConsoleLine("shell")
+    monkeypatch.setattr(labdata, "make_console_host", line.host)
+    host = _AccountHost(0)
+    resolved = _bare_cell(term, open_host=lambda: contextlib.nullcontext(host))
+    found: "list[str]" = []
+    await login_contract.check_accounts(resolved, found)
+    assert found == []
+    assert line.resets == (1 if term == "console" else 0)
+
+
+@pytest.mark.asyncio
+async def test_a_cell_declaring_no_such_user_opens_no_host_to_check():
+    await login_contract.check_accounts(_cell(), [])
 
 
 def test_root_with_a_declared_password_is_asked_by_name():
@@ -471,10 +910,11 @@ def _refused_with(text: str, code: "int | None" = 1) -> "_login_seen.LoginSeen":
 
 
 _DIRECT = (
-    f"Error: scripted: login is authenticated as 'scripted', but --user '{_OTHER}' "
-    "resolves to a direct login of 'scripted-other'; starting a fresh connection"
+    f"error: scripted: login is authenticated as 'scripted', but --user '{_OTHER}' resolves to\r\n"
+    "a direct login of 'scripted-other'; starting a fresh connection as 'scripted-other' is not "
+    "\r\nsupported.\r\n\r\nOutput directory: /tmp/run/xdir/host/login\r\n"
 )
-_UNKNOWN = "Error: unknown login 'root'; creds define: scripted, scripted-other\r\n"
+_UNKNOWN = "error: unknown login 'root'; creds define: scripted, scripted-other\r\n"
 
 
 def test_otto_s_measured_refusal_is_the_known_defect():
@@ -488,6 +928,11 @@ def test_otto_s_measured_refusal_is_the_known_defect():
         (_SECOND, dataclasses.replace(_SEEN, whoami=_value(_LOGIN))),
         (_SECOND, _refused_with("Traceback: something else\r\n")),
         (_SECOND, _refused_with(f"{_BANNER}v@h:~$ \r\n{_DIRECT}")),
+        (_SECOND, _refused_with(_DIRECT.replace("login of 'scripted-other'", "login of 'root'"))),
+        (_SECOND, _refused_with(_DIRECT.replace("\r\n\r\nO", "\r\nRuntimeError: x\r\n\r\nO"))),
+        (_SECOND, _refused_with(f"[sudo] password for v: \r\n{_DIRECT}")),
+        (_SECOND, _refused_with(_DIRECT, code=-9)),
+        (_ROOT, _refused_with(f"{_UNKNOWN}RuntimeError: closing failed\r\n")),
         (_ROOT, _refused_with(_UNKNOWN, code=0)),
         (_ROOT, _refused_with(_UNKNOWN, code=None)),
         (_ROOT, dataclasses.replace(_PROMPTED, code=None)),
@@ -497,6 +942,11 @@ def test_otto_s_measured_refusal_is_the_known_defect():
         "a-shell-as-another-account",
         "another-crash",
         "a-banner-then-the-refusal",
+        "a-chain-from-root",
+        "the-refusal-then-a-fault",
+        "the-refusal-after-sudo",
+        "the-refusal-ended-by-a-signal",
+        "unknown-then-a-fault",
         "status-zero",
         "never-ended",
         "a-prompt-whose-login-did-not-end",
@@ -1412,8 +1862,8 @@ def test_root_through_a_proxy_from_another_account_is_refused_as_a_direct_login(
     assert login_contract.root_route(resolved) == login_contract.ROOT_THROUGH_PROXY
     root = next(a for a in login_contract.logins_asked(resolved) if a.user == ROOT_LOGIN)
     direct = _refused_with(
-        f"Error: login is authenticated as 'scripted', but --user 'root' resolves to a "
-        f"direct login of {_OTHER!r}"
+        "error: scripted: login is authenticated as 'scripted', but --user 'root' resolves to a "
+        f"direct login of {_OTHER!r}; starting a fresh connection as {_OTHER!r} is not supported."
     )
     assert login_contract.surprise(resolved, root, direct, _FILES) is None
     assert login_contract.surprise(resolved, root, _refused_with(_UNKNOWN), _FILES) is not None

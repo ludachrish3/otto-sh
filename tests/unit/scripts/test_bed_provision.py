@@ -723,6 +723,7 @@ def test_a_second_run_writes_no_file_and_restarts_nothing(key, tmp_path):
         "systemctl enable ",
         "apt-get",
         "chpasswd",
+        "passwd -l",
         "useradd",
         "usermod",
     ):
@@ -751,6 +752,7 @@ _BASE_PACKAGES = {
 _DOCKER_PACKAGES = {"docker.io", "docker-compose-v2", "docker-buildx"}
 
 _LOGINS = ["vagrant vagrant", "test Password1"]
+_REFUSED_KEY_LOGIN = "nocred"
 _MYSQL_LOGINS = [*_LOGINS, "mysql Password1"]
 
 _EXPECTED = {
@@ -843,7 +845,7 @@ def test_a_host_ends_up_with_the_packages_logins_and_units_the_table_says(key, t
     bed = Bed(tmp_path, data_ip=hosts.read_hosts()["host"][key]["data_ip"])
     first = _summary(_provision(bed, key))
     assert first["packages"] == expected["packages"]
-    assert first["users"] == ["-m -s /bin/bash test"]
+    assert first["users"] == ["-m -s /bin/bash test", f"-m -s /bin/bash {_REFUSED_KEY_LOGIN}"]
     assert first["groups"] == expected["groups"]
     assert first["passwords"] == expected["passwords"]
     assert first["enabled"] == expected["enabled"]
@@ -856,6 +858,63 @@ def test_a_host_ends_up_with_the_packages_logins_and_units_the_table_says(key, t
     assert second["reloads"] == 0
     assert second["packages"] == set()
     assert second["passwords"] == []
+    assert second["users"] == []
+    assert second["groups"] == []
+
+
+@pytest.mark.parametrize("key", _HOSTS)
+def test_the_refused_key_login_stays_locked_and_no_policy_names_it(key, tmp_path):
+    """Nothing but root reaches it: no password is ever set, first run or rerun, it is in no
+    supplementary group, and neither sudo nor sshd has a line about it."""
+    bed = Bed(tmp_path, data_ip=hosts.read_hosts()["host"][key]["data_ip"])
+    runs = [*_provision(bed, key), *_provision(bed, key)]
+    naming = [call for _s, _v, run in runs for call in run.calls if _REFUSED_KEY_LOGIN in call]
+    assert naming == [f"useradd -m -s /bin/bash {_REFUSED_KEY_LOGIN}"]
+    assert (bed.state / "shadow" / _REFUSED_KEY_LOGIN).read_text() == "!"
+    policies = [path.read_text() for path in (bed.root / "etc/sudoers.d").iterdir()]
+    for text in (*policies, bed.read("/etc/ssh/sshd_config")):
+        assert _REFUSED_KEY_LOGIN not in text
+
+
+@pytest.mark.parametrize("hash_", ["$6$salt$hash", ""], ids=["a password", "an empty password"])
+def test_a_rerun_locks_the_refused_key_login_again_and_touches_nothing_of_its_home(hash_, tmp_path):
+    """A host where someone gave it a password ends with none, as a new one is, and the run
+    after that changes nothing. Root does nothing in its home, a key someone put there or a
+    link to another account's included."""
+    bed = Bed(tmp_path)
+    assert bed.run("base", "install", "test1").returncode == 0
+    shadow, home = bed.state / "shadow" / _REFUSED_KEY_LOGIN, bed.root / "home/nocred"
+    shadow.write_text(hash_)
+    theirs = bed.root / "home/vagrant/.ssh"
+    theirs.mkdir()
+    (theirs / "authorized_keys").write_text("ssh-ed25519 AAAA someone\n")
+    home.mkdir(parents=True)
+    (home / ".ssh").symlink_to(theirs)
+    before = bed.snapshot()
+    run = bed.run("base", "install", "test1")
+    assert run.returncode == 0, run.stderr
+    assert [call for call in run.calls if _REFUSED_KEY_LOGIN in call] == [
+        f"passwd -l {_REFUSED_KEY_LOGIN}"
+    ]
+    assert shadow.read_text() == f"!{hash_}"
+    assert bed.snapshot() == before
+    again = bed.run("base", "install", "test1")
+    assert not [call for call in again.calls if _REFUSED_KEY_LOGIN in call]
+    assert bed.snapshot() == before
+
+
+def test_the_lab_declares_the_refused_key_login_on_every_host_base_runs_on():
+    """Declared, so it may be named, and with its name alone: a password, a proxy or a scope
+    would make it another kind of user. No other host of the lab declares it, the chaos guest
+    included, whose accounts are its own."""
+    declaring = {
+        name: cred
+        for name, element in _elements().items()
+        for host in element["hosts"]
+        for cred in host.get("creds", [])
+        if cred["login"] == _REFUSED_KEY_LOGIN
+    }
+    assert declaring == {key: {"login": _REFUSED_KEY_LOGIN} for key in hosts.read_hosts()["host"]}
 
 
 def _lacking(path: str, old: str, new: str):

@@ -10,6 +10,7 @@ someone else, or fails another way than the known one fails the parts that judge
 
 import contextlib
 import dataclasses
+import itertools
 import re
 import shlex
 import subprocess
@@ -34,6 +35,7 @@ from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
     OWN_CREDENTIAL_TRANSFER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
+    TILDE_ISSUE,
 )
 from tests.conformance._mints import watch_mints
 from tests.conformance._owned_files import LISTED, OwnedFileError
@@ -94,6 +96,14 @@ class Device:
     (otto's refusal on a console, raised), and ``refused-after``, raised once the transfer was
     made as the login.
 
+    A path under ``~`` is its user's home too, honest, and a lie of the parts ``put-tilde``
+    and ``get-tilde`` is any above; or ``bare-tilde`` (the put's bytes land in a file named
+    ``~`` in the user's home), ``tilde-directory`` (the put makes a directory of that name
+    there and lands in it), ``empty-tilde`` and ``cut-tilde`` (the call fails as for
+    ``unexpanded``, with an empty file of that name left, or one short of a byte) and
+    ``unexpanded`` (the ``~`` is sent as written and is not there:
+    the call fails as :data:`_UNEXPANDED_SAID` words it for :attr:`carrier`).
+
     A fixture command sent inside ``as_user()`` is refused: the item's setup road must not
     be the switched session. *keeps* makes ``rm`` of a path holding it fail,
     :attr:`unsearchable` a search for that name alone, and :attr:`refuses_switch` the
@@ -105,6 +115,7 @@ class Device:
     def __init__(self, lies: "dict[str, str] | None" = None, *, keeps: str = "") -> None:
         self.lies = lies or {}
         self.keeps = keeps
+        self.carrier = "nc"
         self.homes = dict(_HOMES)
         self.files: "dict[str, File]" = {}
         self.made_dirs: "set[str]" = set()
@@ -151,13 +162,16 @@ class Device:
         if words[:2] == ["sh", "-c"]:
             return self._script(words[2])
         if there := re.fullmatch(r"test -e (\S+)", command):
-            return "", 0 if there[1] in self.files or there[1] in self._dirs() else 1
+            path = shlex.split(there[1])[0]
+            return "", 0 if path in self.files or path in {*self._dirs(), *self.made_dirs} else 1
         if removed := re.fullmatch(r"rm (-rf )?(\S+)", command):
-            return self._removed(removed[2], whole=removed[1] is not None)
+            return self._removed(shlex.split(removed[2])[0], whole=removed[1] is not None)
         if read := re.fullmatch(r"cat (\S+)", command):
-            return command_value(self.files[read[1]].content.decode()), 0
+            return command_value(self.files[shlex.split(read[1])[0]].content.decode()), 0
+        if emptied := re.fullmatch(r"rmdir (\S+)", command):
+            return self._emptied(shlex.split(emptied[1])[0])
         if stat := re.fullmatch(r"stat -c '%U %a( %s)?' (\S+)", command):
-            file = self.files[stat[2]]
+            file = self.files[shlex.split(stat[2])[0]]
             size = f" {len(file.content)}" if stat[1] else ""
             return f"{file.owner} {file.mode:o}{size}", 0
         raise AssertionError(f"a command the device does not model: {command!r}")
@@ -180,6 +194,13 @@ class Device:
             self.links.remove(path)
             return "", 0
         return ("", 0) if self.files.pop(path, None) or whole else refused
+
+    def _emptied(self, path: str) -> "tuple[str, int]":
+        self.removals.append(path)
+        if path not in self.made_dirs or any(held.startswith(f"{path}/") for held in self.files):
+            return "rmdir: failed to remove", 1
+        self.made_dirs.remove(path)
+        return "", 0
 
     def _found(self, directories: "list[str]", names: "list[str]") -> "list[str]":
         """What the search answers: ``<kind> <path>`` for each name in one of
@@ -205,7 +226,7 @@ class Device:
             file.owner, file.mode = owned[1], int(owned[3], 8)
             return "", 0
         if asked := re.match(r"for d in (.+?); do for n in (.+?); do ", script):
-            directories, names = asked[1].split(), asked[2].split()
+            directories, names = shlex.split(asked[1]), shlex.split(asked[2])
             if names == [self.unsearchable]:
                 return "find: modelled fault", 1
             found = self._found(directories, names)
@@ -227,7 +248,7 @@ class Device:
             self.scope = None
 
     def _acting(
-        self, verb: str, user: "str | None", leg: "LegHost | None"
+        self, verb: str, user: "str | None", leg: "LegHost | None", *, tilde: bool = False
     ) -> "tuple[str, str, str]":
         """Who the call is as, whom a wrong road makes it, and how it departs from honest."""
         prefix = user if user is not None else f"as-user/{self.scope}"
@@ -235,6 +256,7 @@ class Device:
             assert user is None, "a leg is asked naming no user"
             assert self.scope is None, "a leg is asked outside as_user()"
             prefix = f"{leg.leg}/login"
+            verb += "-tilde" if tilde else ""
         self.asked.append(f"{prefix}/{verb}")
         lie = self.lies.get(f"{prefix}/{verb}", "")
         if lie == "raises":
@@ -275,14 +297,21 @@ class Device:
             "wrong-bytes": [(*owed[:2], first_byte_changed(data))],
             "truncated": [(*owed[:2], data[:-1])],
             "nothing": [],
+            "tilde-directory": [(f"{owed[0]}/~", account, data)],
         }[lie]
 
     async def put(
         self, src: Path, dest: Path, *, user=None, show_progress=True, leg=None
     ) -> Result:
-        assert dest == Path()
-        account, wrong, lie = self._acting("put", user, leg)
+        assert dest == Path() or (dest == Path("~") and leg is not None)
+        account, wrong, lie = self._acting("put", user, leg, tilde=dest == Path("~"))
         data, home = src.read_bytes(), self.homes[account]
+        if lie in ("unexpanded", "empty-tilde", "cut-tilde"):
+            if lie != "unexpanded":
+                held = b"" if lie == "empty-tilde" else data[:-1]
+                self.files[f"{home}/~"] = File(account, 0o644, held)
+            said = _UNEXPANDED_SAID[self.carrier, "put"].format(source=src, path=dest / src.name)
+            return _transferred.failed_result(src, said)
         if lie == "lost":
             return _transferred.failed_result(src, f"{src}: Connection lost")
         if home == _NO_HOME:
@@ -299,6 +328,11 @@ class Device:
         if lie in ("directory", "dangling"):
             (self.made_dirs if lie == "directory" else self.links).add(f"{home}/{src.name}")
             return done_result(src)
+        if lie == "bare-tilde":
+            self.files[f"{home}/~"] = File(account, 0o644, data)
+            return done_result(src)
+        if lie == "tilde-directory":
+            self.made_dirs.add(f"{home}/~")
         for directory, owner, held in self._copies(account, wrong, lie, data):
             self.files[f"{directory}/{src.name}"] = File(owner, 0o644, held)
         if lie == "raises-after":
@@ -311,7 +345,10 @@ class Device:
         self, src: Path, dest: Path, *, user=None, show_progress=True, leg=None
     ) -> Result:
         assert not src.is_absolute()
-        account, wrong, lie = self._acting("get", user, leg)
+        account, wrong, lie = self._acting("get", user, leg, tilde=src.parent == Path("~"))
+        if lie == "unexpanded":
+            said = _UNEXPANDED_SAID[self.carrier, "get"].format(path=src)
+            return _transferred.failed_result(src, said)
         home = self.homes[wrong if lie.startswith("other-home") else account]
         if lie == "lost":
             return _transferred.failed_result(src, f"{src}: Connection lost")
@@ -401,6 +438,8 @@ def _with_legs(
     through the login and through two accounts, and, over ``ftp``, the login whose transfer
     signs in as the second user. *prepared* is given each leg's host as it is opened."""
     base = _cell(device, transfer)
+    if device is not None:
+        device.carrier = transfer
 
     def leg(name: str, login: str, wrong: str) -> ResolvedCell:
         @contextlib.asynccontextmanager
@@ -473,9 +512,38 @@ def _today() -> "dict[str, str]":
 
 def _today_on_legs(transfer: str) -> "dict[str, str]":
     """What *transfer* does today on a cell with legs."""
+    by_tilde = {
+        part: "unexpanded" if part in _unexpanded(transfer) else "other-home"
+        for part in _by_tilde(transfer)
+    }
     if transfer == "nc":
-        return {}
-    return {**_today(), **dict.fromkeys(_leg_parts(transfer), "other-home")}
+        return by_tilde
+    return {**_today(), **dict.fromkeys(_leg_parts(transfer), "other-home"), **by_tilde}
+
+
+_UNEXPANDED_SAID = {
+    ("scp", "put"): "{source}: scp: {path}: No such file or directory",
+    ("sftp", "put"): "{source}: No such file",
+    ("sftp", "get"): "{path}: No such file",
+    ("nc", "put"): (
+        "nc put to {path}: the listener on test2 port 10443 ended before the transfer started: "
+        "the listener command exited with status 1 (two attempts were made)"
+    ),
+    ("nc", "get"): (
+        "nc get of {path}: could not stat the remote file (stat -L -c '%s %F' answered rc=1); "
+        "a size is required to bound the transfer"
+    ),
+}
+"""What each transfer says today where it sent a ``~`` as written, as measured."""
+
+
+def _unexpanded(transfer: str) -> "list[str]":
+    """The parts by ``~`` that fail so over *transfer*; the others land in the other home."""
+    return [
+        part
+        for part in _by_tilde(transfer)
+        if (transfer, part.rsplit("/", 1)[1].removesuffix("-tilde")) in _UNEXPANDED_SAID
+    ]
 
 
 # --------------------------------------------------------------------------
@@ -495,6 +563,13 @@ def _leg_parts(transfer: str) -> "list[str]":
     return [f"{leg}/login/{verb}" for leg in legs for verb in ("put", "get")]
 
 
+def _all_leg_parts(transfer: str) -> "list[str]":
+    """:func:`_leg_parts` with each leg's parts by ``~`` after its own."""
+    legs = [part.removesuffix("/put") for part in _leg_parts(transfer) if part.endswith("/put")]
+    verbs = ("put", "get", "put-tilde", "get-tilde")
+    return [f"{leg}/{verb}" for leg in legs for verb in verbs]
+
+
 def test_each_target_is_asked_by_user_and_an_own_login_inside_as_user_too():
     assert contract.part_names(_cell()) == [*_USER_PARTS, *_AS_USER_PARTS, "left-clean"]
 
@@ -509,31 +584,32 @@ def test_each_leg_s_login_is_asked_naming_no_user(transfer):
     assert contract.part_names(_with_legs(transfer=transfer)) == [
         *named,
         *_AS_USER_PARTS,
-        *_leg_parts(transfer),
+        *_all_leg_parts(transfer),
         "left-clean",
     ]
 
 
-@pytest.mark.parametrize("transfer", ["scp", "sftp", "ftp"])
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "nc", "ftp"])
 def test_each_leg_s_login_is_expected_to_fail_by_its_own_defect(transfer):
     known = contract.expected_item_failure(_with_legs(transfer=transfer), contract._ITEM)
     assert known is not None
-    assert known.raises.parts == {*_AS_USER_PARTS, *_leg_parts(transfer)}
-    issues = [AS_USER_HOME_ISSUE, PROXIED_TRANSFER_ISSUE]
-    issues += [OWN_CREDENTIAL_TRANSFER_ISSUE] if transfer == "ftp" else []
+    # nc runs on the leg's own session, so only its paths by ~ fail.
+    connects = [] if transfer == "nc" else [*_AS_USER_PARTS, *_leg_parts(transfer)]
+    assert known.raises.parts == {*connects, *_by_tilde(transfer)}
+    issues = [] if transfer == "nc" else [AS_USER_HOME_ISSUE, PROXIED_TRANSFER_ISSUE]
+    issues += [OWN_CREDENTIAL_TRANSFER_ISSUE] if transfer == "ftp" else [TILDE_ISSUE]
     assert re.findall(r"#(\d+)", known.reason) == [str(issue) for issue in issues]
-    assert "on the proxied and the chained login" in known.reason
-
-
-def test_no_leg_is_expected_to_fail_over_a_transfer_on_its_own_session():
-    assert contract.expected_item_failure(_with_legs(), contract._ITEM) is None
+    assert ("on the proxied and the chained login" in known.reason) is (transfer != "nc")
 
 
 def test_the_page_names_the_defects_the_contract_declares():
-    known = contract.expected_item_failure(_with_legs(transfer="ftp"), contract._ITEM)
-    assert known is not None
+    declared: "set[str]" = set()
+    for transfer in ("scp", "sftp", "nc", "ftp"):
+        known = contract.expected_item_failure(_with_legs(transfer=transfer), contract._ITEM)
+        assert known is not None
+        declared |= set(re.findall(r"#(\d+)", known.reason))
     defects = VOICE["transfer-path-relative-user"].defects
-    assert re.findall(r"#(\d+)", known.reason) == [str(defect.issue) for defect in defects]
+    assert {str(defect.issue) for defect in defects} == declared
 
 
 def test_a_console_is_not_asked_by_user_what_it_refuses_and_owes_the_refusal_inside_as_user():
@@ -833,7 +909,7 @@ async def test_today_s_result_inside_as_user_is_what_the_declaration_absorbs(tra
     assert device.left() == []
 
 
-@pytest.mark.parametrize("transfer", ["scp", "sftp", "ftp"])
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "nc", "ftp"])
 @pytest.mark.asyncio
 async def test_today_s_result_on_the_legs_is_what_the_declaration_absorbs(transfer, tmp_path):
     device = Device(_today_on_legs(transfer))
@@ -845,13 +921,180 @@ async def test_today_s_result_on_the_legs_is_what_the_declaration_absorbs(transf
     assert device.left() == []
 
 
-@pytest.mark.parametrize("fixed", _leg_parts("ftp"))
+def _by_tilde(transfer: str) -> "list[str]":
+    return [part for part in _all_leg_parts(transfer) if part.endswith("-tilde")]
+
+
+@pytest.mark.parametrize(
+    ("transfer", "verb", "lie"),
+    [
+        *itertools.product(("scp", "sftp", "nc", "ftp"), ("put", "get"), ("nothing", "lost")),
+        *((transfer, verb, "other-home") for transfer, verb in _UNEXPANDED_SAID),
+    ],
+)
+@pytest.mark.asyncio
+async def test_another_failure_of_a_path_under_tilde_is_not_absorbed(transfer, verb, lie, tmp_path):
+    """Nor is the other defect's: a file in the other account's home where the ``~`` is sent as
+    written."""
+    part = f"proxied/login/{verb}-tilde"
+    today = _today_on_legs(transfer)
+    device = Device({**today, part: lie})
+    failed = await _failed_parts(_with_legs(device, transfer), tmp_path)
+    assert failed == set(today) - {part} | {part + NOT_THE_KNOWN}
+    assert device.left() == []
+
+
+@pytest.mark.parametrize("lie", ["bare-tilde", "tilde-directory", "empty-tilde", "cut-tilde"])
+@pytest.mark.asyncio
+async def test_a_tilde_no_shell_expanded_fails_the_put_and_what_it_left_is_removed(lie, tmp_path):
+    device = Device({"proxied/login/put-tilde": lie})
+    with pytest.raises(PartsFailed) as failed:
+        await _item(_with_legs(device), tmp_path)
+    assert failed.value.parts == {"proxied/login/put-tilde" + NOT_THE_KNOWN}
+    assert "/home/modelled-other/~" in str(failed.value)
+    assert device.left() == []
+
+
+@pytest.mark.asyncio
+async def test_a_get_of_a_tilde_no_shell_expanded_fails_its_part(tmp_path):
+    device = Device({"chained/login/get-tilde": "unexpanded"})
+    assert await _failed_parts(_with_legs(device), tmp_path) == {"chained/login/get-tilde"}
+    assert device.left() == []
+
+
+@pytest.mark.parametrize("held", ["file", "directory"])
+@pytest.mark.asyncio
+async def test_what_is_already_named_tilde_is_refused_before_anything_is_sent(held, tmp_path):
+    """An unexpanded put would write over a file of that name, or land in a directory of it:
+    the item asks no put at all, and what was there is as it was."""
+    device = Device({"proxied/login/put-tilde": "bare-tilde"})
+    there = "/home/modelled-other/~"
+    if held == "file":
+        device.files[there] = File(_OTHER, 0o644, b"theirs\n")
+    else:
+        device.made_dirs.add(there)
+    with pytest.raises(OwnedFileError, match=r"/~'\] already there, where a put by an unexpanded"):
+        await _item(_with_legs(device), tmp_path)
+    assert device.asked == []
+    assert device.left() == [there]
+    assert there not in device.removals
+    if held == "file":
+        assert device.files[there] == File(_OTHER, 0o644, b"theirs\n")
+
+
+@pytest.mark.asyncio
+async def test_what_is_named_tilde_by_the_time_of_the_put_stops_it(tmp_path):
+    """It came after the item looked and before the put: nothing says whose it is, so the put
+    is not made, and it stays."""
+    there = "/home/modelled-other/~"
+
+    class Shared(Device):
+        def attempted(self) -> None:
+            if self.asked[-1] == "proxied/login/get":
+                self.files[there] = File(_OTHER, 0o644, b"another\n")
+
+    device = Shared()
+    with pytest.raises(OwnedFileError, match=r"/~'\] already there"):
+        await _item(_with_legs(device), tmp_path)
+    assert "proxied/login/put-tilde" not in device.asked
+    assert device.left() == [there]
+
+
+@pytest.mark.asyncio
+async def test_what_is_named_tilde_does_not_stop_an_item_that_asks_no_put_by_it(tmp_path):
+    device = Device()
+    device.files["/home/modelled-other/~"] = File(_OTHER, 0o644, b"theirs\n")
+    await _item(_cell(device), tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("transfer", "verb", "said"),
+    [
+        ("nc", "put", ("status 1", "status 2")),
+        ("nc", "put", (" (two attempts were made)", "")),
+        ("nc", "put", ("attempts were made)", "attempts were made); and more")),
+        ("nc", "get", ("rc=1", "rc=2")),
+        ("nc", "get", ("bound the transfer", "bound the transfer; and more")),
+        ("scp", "put", ("No such file or directory", "No such file or directory (else)")),
+        ("sftp", "get", ("No such file", "No such file or access")),
+    ],
+)
+def test_an_unexpanded_path_is_known_by_the_whole_measured_message_alone(transfer, verb, said):
+    key, name = Path("/there/n") if verb == "put" else Path("~/n"), "n"
+    measured = _UNEXPANDED_SAID[transfer, verb].format(source=key, path=f"~/{name}")
+    old, new = said
+    assert old in measured
+
+    def known(text: str) -> bool:
+        return contract.sent_unexpanded(
+            _transferred.failed_result(key, text), transfer, verb, key, name
+        )
+
+    assert known(measured)
+    assert not known(measured.replace(old, new))
+    beside = _transferred.failed_result(key, measured)
+    beside.value[Path("beside")] = beside.value[key]
+    assert not contract.sent_unexpanded(beside, transfer, verb, key, name)
+    whole = _transferred.failed_result(key, measured)
+    for text in ("", f"{measured}; and closing the session failed", "closing the session failed"):
+        more = dataclasses.replace(whole, msg=text)
+        assert not contract.sent_unexpanded(more, transfer, verb, key, name), text
+
+
+@pytest.mark.parametrize("held", ["file", "directory"])
+@pytest.mark.asyncio
+async def test_what_another_item_named_tilde_meanwhile_is_left_alone(held, tmp_path):
+    """Another item on the host shares the name: its file has other bytes, and its file keeps
+    the directory from being empty, which is reported."""
+    there = "/home/modelled-other/~"
+
+    class Shared(Device):
+        def attempted(self) -> None:
+            if self.asked[-1] != "chained/login/get-tilde":
+                return
+            path = there if held == "file" else f"{there}/another"
+            self.files[path] = File(_OTHER, 0o644, b"another\n")
+
+    lies = {} if held == "file" else {"chained/login/put-tilde": "tilde-directory"}
+    device = Shared(lies)
+    resolved = _with_legs(device)
+    if lies:
+        broken = {part + NOT_THE_KNOWN for part in lies}
+        assert await _failed_parts(resolved, tmp_path) == {*broken, "left-clean"}
+        assert device.left() == sorted([there, f"{there}/another"])
+    else:
+        await _item(resolved, tmp_path)
+        assert device.left() == [there]
+
+
+@pytest.mark.asyncio
+async def test_a_missing_account_fails_naming_the_command(tmp_path):
+    device = Device()
+    resolved = dataclasses.replace(
+        _cell(device), server_refused_users=("modelled-bare",), cell=Cell("test1", "ssh", "nc")
+    )
+    with pytest.raises(OwnedFileError, match='vagrant provision test1 --provision-with "common'):
+        await _item(resolved, tmp_path)
+    assert device.asked == []
+
+
+@pytest.mark.asyncio
+async def test_the_home_of_a_user_the_server_refuses_is_searched_and_never_asked(tmp_path):
+    device = Device()
+    device.homes["modelled-bare"] = "/home/modelled-bare"
+    resolved = dataclasses.replace(_cell(device), server_refused_users=("modelled-bare",))
+    assert contract.part_names(resolved) == contract.part_names(_cell())
+    await _item(resolved, tmp_path)
+    assert "modelled-bare" in device.home_reads
+
+
+@pytest.mark.parametrize("fixed", _all_leg_parts("ftp"))
 @pytest.mark.asyncio
 async def test_one_leg_s_half_fixed_is_no_longer_the_expected_failure(fixed, tmp_path):
     lies = _today_on_legs("ftp")
     del lies[fixed]
     failed = await _failed_parts(_with_legs(Device(lies), "ftp"), tmp_path)
-    assert failed == {*_AS_USER_PARTS, *_leg_parts("ftp")} - {fixed}
+    assert failed == {*_AS_USER_PARTS, *_all_leg_parts("ftp")} - {fixed}
 
 
 @pytest.mark.asyncio

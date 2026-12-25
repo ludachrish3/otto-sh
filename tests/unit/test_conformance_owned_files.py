@@ -6,9 +6,13 @@ body, the body's own error after it, and a cleanup failure only once the body
 has passed.
 """
 
+import asyncio
 import contextlib
+import dataclasses
+import gc
 import logging
 import re
+import weakref
 from pathlib import Path
 from typing import cast
 
@@ -17,15 +21,17 @@ import pytest
 from otto.host.host import BaseHost
 from otto.result import CommandResult, NotRunResult, Results, Status
 from tests._fixtures.profiles import Cell
-from tests.conformance import _owned_files
+from tests.conformance import _identity, _owned_files
 from tests.conformance._mints import watch_mints
 from tests.conformance._owned_files import (
     OWNER_AND_MODE_TEMPLATE,
     OwnedFile,
     OwnedFileError,
+    UnrecoveredError,
     judge_read,
     judge_refused,
     opened_up,
+    owned_dir,
     owned_file,
     owner_and_mode,
 )
@@ -128,7 +134,7 @@ class _RecordingHost:
             token, _, owner = self.files[chmod[1]]
             self.files[chmod[1]] = (token, 0o644, owner)
             return "", 0
-        if removed := re.fullmatch(r"rm (\S+)", command):
+        if removed := re.fullmatch(r"rm (?:-r )?(\S+)", command):
             return ("", 0) if self.files.pop(removed[1], None) else ("rm: cannot remove", 1)
         if there := re.fullmatch(r"test -e (\S+)", command):
             return "", 0 if there[1] in self.files else 1
@@ -351,3 +357,301 @@ async def test_a_removal_judged_absent_only_on_the_userland_s_own_no() -> None:
     with pytest.raises(OwnedFileError, match=r"removing|asking whether"):
         async with _owned(host, owner=_LOGIN):
             pass
+
+
+class _DirsToo(_RecordingHost):
+    """The same, which makes and lists an empty directory too, kept among the files."""
+
+    def _answer(self, command: str, *, root: bool) -> "tuple[str, int]":
+        if made := re.fullmatch(r"sh -c 'umask 077 && mkdir (\S+)'", command):
+            self.files[made[1]] = ("", 0o700, "root")
+            return "", 0
+        if command.startswith("sh -c 'ls -1A "):
+            return _owned_files.LISTED, 0
+        return super()._answer(command, root=root)
+
+
+class _Device:
+    """A host with one set of files, and what was sent to it through each connection: the
+    judged one, and any opened anew, which answers as *login*, cannot open where not *opens*,
+    cannot remove where not *removes*, and fails to close where not *closes*."""
+
+    def __init__(
+        self,
+        term: str,
+        *,
+        login: str = _LOGIN,
+        opens: bool = True,
+        removes: bool = True,
+        closes: bool = True,
+    ) -> None:
+        self.judged = _DirsToo()
+        self.apart: "list[_RecordingHost]" = []
+        self.opens = opens
+        self.closes = closes
+        self.answers = {"id": (login, 0)} | ({} if removes else {"rm": ("rm: refused", 1)})
+        self.resolved = dataclasses.replace(
+            _resolved(), cell=Cell("recorded", term, "scp"), open_host=self.opened
+        )
+
+    @contextlib.asynccontextmanager
+    async def opened(self):
+        if not self.opens:
+            raise ConnectionError("no second connection")
+        host = _DirsToo(self.answers)
+        host.files = self.judged.files
+        self.apart.append(host)
+        yield host
+        if not self.closes:
+            raise ConnectionError("the close failed")
+
+
+_STOPPED = "the session was not left as found"
+
+
+def _not_recovered(host: _RecordingHost) -> UnrecoveredError:
+    """What stops an item once *host*'s session could not be left as found, as recorded."""
+    state = _owned_files.record_unrecovered(cast("BaseHost", host), OSError("closing failed"))
+    return UnrecoveredError(_STOPPED, state)
+
+
+async def _stopped_in(
+    placing, setup: _RecordingHost, resolved: ResolvedCell, judged: "_RecordingHost | None" = None
+) -> "tuple[UnrecoveredError, str, list[str]]":
+    """What a placement of *placing* raises where its body could not leave the session as
+    found, *judged*'s, or *setup*'s where that is the one: the error, the path placed, and the
+    first words sent through *setup* after it."""
+    path, calls = "", 0
+
+    async def stopped() -> None:
+        nonlocal path, calls
+        host = cast("BaseHost", setup)
+        async with placing(host, resolved, _SCRATCH, owner=_LOGIN, mode=0o700) as placed:
+            path, calls = str(placed.path), len(setup.calls)
+            raise _not_recovered(judged or setup)
+
+    with pytest.raises(UnrecoveredError, match=_STOPPED) as failed:
+        await stopped()
+    return failed.value, path, setup.words()[calls:]
+
+
+_PLACING = pytest.mark.parametrize("placing", [owned_file, owned_dir])
+
+
+@_PLACING
+async def test_after_an_unrecovered_session_a_new_connection_removes_what_was_placed(
+    placing,
+) -> None:
+    """On a base cell, whose judged host is its setup road: proved to be the login first."""
+    device = _Device("ssh")
+    error, _path, sent = await _stopped_in(placing, device.judged, device.resolved)
+    assert sent == [], "sent through the unrecovered session"
+    assert [host.words() for host in device.apart] == [["id", "rm", "test"]]
+    assert device.judged.files == {}
+    assert str(error) == _STOPPED
+
+
+@_PLACING
+@pytest.mark.parametrize(
+    ("facts", "asked"),
+    [
+        ({"opens": False}, []),
+        ({"removes": False}, [["id", "rm"]]),
+        ({"login": "someone"}, [["id"]]),
+    ],
+    ids=["no connection", "no removal", "someone else"],
+)
+async def test_what_a_new_connection_could_not_remove_is_named_in_the_error(
+    placing, facts, asked
+) -> None:
+    device = _Device("ssh", **facts)
+    error, path, sent = await _stopped_in(placing, device.judged, device.resolved)
+    assert sent == []
+    assert [host.words() for host in device.apart] == asked
+    assert [*device.judged.files] == [path]
+    assert path in str(error)
+
+
+@_PLACING
+async def test_a_fault_closing_the_new_connection_is_logged_beside_its_removal(
+    placing, caplog
+) -> None:
+    """What was placed is gone, so nothing says that it may still be there."""
+    device = _Device("ssh", closes=False)
+    with caplog.at_level(logging.ERROR):
+        error, path, _sent = await _stopped_in(placing, device.judged, device.resolved)
+    assert device.judged.files == {}
+    assert str(error) == _STOPPED
+    assert f"{path} was removed" in caplog.text
+    assert "the close failed" in caplog.text
+
+
+@_PLACING
+async def test_the_new_connection_is_opened_as_the_cell_s_kind_needs(placing) -> None:
+    """A hooked cell's plain opener is not its road."""
+    device = _Device("ssh")
+
+    def plain():
+        raise AssertionError("a hooked cell was opened without its hook")
+
+    hooked = dataclasses.replace(
+        device.resolved, hooked=True, open_shell_host=device.opened, open_host=plain
+    )
+    await _stopped_in(placing, device.judged, hooked)
+    assert [host.words() for host in device.apart] == [["id", "rm", "test"]]
+    assert device.judged.files == {}
+
+
+@_PLACING
+async def test_after_an_unrecovered_session_a_console_is_sent_nothing(placing) -> None:
+    """Its one client is the session that could not be left as found."""
+    device = _Device("console")
+    error, path, sent = await _stopped_in(placing, device.judged, device.resolved)
+    assert (sent, device.apart) == ([], [])
+    assert [*device.judged.files] == [path]
+    assert path in str(error)
+
+
+@_PLACING
+@pytest.mark.parametrize("term", ["ssh", "console"])
+async def test_after_an_unrecovered_session_a_leg_s_setup_road_removes_what_was_placed(
+    placing, term
+) -> None:
+    """It is a host of its own, so the session that was not left as found is not its."""
+    device, road = _Device(term), _DirsToo()
+    leg = dataclasses.replace(device.resolved, open_setup_host=device.opened)
+    error, _path, sent = await _stopped_in(placing, road, leg, device.judged)
+    assert sent == ["rm", "test"]
+    assert device.apart == []
+    assert road.files == {}
+    assert str(error) == _STOPPED
+
+
+async def test_everything_left_by_an_unrecovered_session_is_named() -> None:
+    """Placements one in the other, on a console: the one error names both."""
+    device = _Device("console")
+    setup, paths = cast("BaseHost", device.judged), []
+
+    async def stopped() -> None:
+        async with (
+            owned_file(setup, device.resolved, _SCRATCH, owner=_LOGIN) as file,
+            owned_dir(setup, device.resolved, _SCRATCH, owner=_LOGIN, mode=0o700) as folder,
+        ):
+            paths.extend([str(folder.path), str(file.path)])
+            raise _not_recovered(device.judged)
+
+    with pytest.raises(UnrecoveredError) as failed:
+        await stopped()
+    assert len(failed.value.state.outstanding) == len(paths)
+    assert all(path in str(failed.value) for path in paths)
+
+
+@pytest.mark.parametrize("term", ["ssh", "console"])
+@pytest.mark.parametrize("during", ["the refused call", "the recovery"])
+@pytest.mark.parametrize("then", ["nothing", "a second cancellation", "another error"])
+async def test_no_cleanup_goes_through_a_session_that_was_not_recovered(
+    then, during, term, monkeypatch
+) -> None:
+    """Whatever is on its way out by then: the call is cancelled, or cancelled while the device
+    is left as found, and something between the two placements may raise over that."""
+    device, cancelled = _Device(term), asyncio.CancelledError("first")
+    setup, sent = cast("BaseHost", device.judged), []
+    over = {
+        "nothing": None,
+        "a second cancellation": asyncio.CancelledError("second"),
+        "another error": OSError("something else"),
+    }[then]
+
+    async def refused() -> None:
+        sent.append(len(device.judged.calls))
+        raise cancelled if during == "the refused call" else ConnectionError("lost")
+
+    async def recover(*_args) -> None:
+        raise ConnectionError("closing failed") if during == "the refused call" else cancelled
+
+    @contextlib.asynccontextmanager
+    async def between():
+        try:
+            yield
+        finally:
+            if over is not None:
+                raise over
+
+    async def stopped() -> None:
+        async with (
+            owned_dir(setup, device.resolved, _SCRATCH, owner=_LOGIN, mode=0o700),
+            between(),
+            owned_file(setup, device.resolved, _SCRATCH, owner=_LOGIN),
+        ):
+            await _identity.after_refusal(setup, device.resolved, refused)
+
+    monkeypatch.setattr(_identity, "leave_as_found", recover)
+    with pytest.raises(type(over or cancelled)) as failed:
+        await stopped()
+    assert failed.value is (over or cancelled)
+    assert sent == [len(device.judged.calls)], "sent through the unrecovered session"
+    if term == "ssh":
+        assert [host.words() for host in device.apart] == [["id", "rm", "test"]] * 2
+        assert device.judged.files == {}
+        return
+    state = _owned_files.unrecovered(setup)
+    assert state is not None
+    assert device.apart == []
+    assert len(state.outstanding) == len(device.judged.files) == 2
+    assert all(path in "\n".join(state.outstanding) for path in device.judged.files)
+
+
+async def test_a_cleanup_that_is_cancelled_names_what_it_may_leave(caplog) -> None:
+    """The inner removal is stopped: its path is reported, and the outer one still goes apart."""
+    device, setup_calls = _Device("ssh"), []
+    setup = cast("BaseHost", device.judged)
+    honest = device.opened
+
+    @contextlib.asynccontextmanager
+    async def opened():
+        async with honest() as host:
+            if len(device.apart) == 1:
+                raise asyncio.CancelledError("second")
+            yield host
+
+    async def stopped() -> None:
+        resolved = dataclasses.replace(device.resolved, open_host=opened)
+        async with (
+            owned_dir(setup, resolved, _SCRATCH, owner=_LOGIN, mode=0o700),
+            owned_file(setup, resolved, _SCRATCH, owner=_LOGIN) as file,
+        ):
+            setup_calls.extend([str(file.path), len(device.judged.calls)])
+            _owned_files.record_unrecovered(setup, ConnectionError("closing failed"))
+            raise asyncio.CancelledError("first")
+
+    with caplog.at_level(logging.ERROR), pytest.raises(asyncio.CancelledError):
+        await stopped()
+    path, calls = setup_calls
+    assert len(device.judged.calls) == calls
+    assert [host.words() for host in device.apart] == [[], ["id", "rm", "test"]]
+    state = _owned_files.unrecovered(setup)
+    assert state is not None
+    assert [path in left for left in state.outstanding] == [True]
+    assert path in caplog.text
+
+
+async def test_what_is_recorded_of_a_host_is_that_host_s_and_goes_with_it(monkeypatch) -> None:
+    """Kept by identity, since a product host is a dataclass equal to any built alike."""
+
+    @dataclasses.dataclass
+    class Alike:
+        name: str = "h"
+
+    host, other = Alike(), Alike()
+    assert host == other
+    state = _owned_files.record_unrecovered(cast("BaseHost", host), OSError("closing failed"))
+    assert _owned_files.unrecovered(cast("BaseHost", host)) is state
+    assert _owned_files.unrecovered(cast("BaseHost", other)) is None
+    # An identity used again once its host is gone, whose record is not yet dropped.
+    stale = (weakref.ref(cast("BaseHost", host)), state)
+    monkeypatch.setitem(_owned_files._UNRECOVERED, id(other), stale)
+    assert _owned_files.unrecovered(cast("BaseHost", other)) is None
+    monkeypatch.undo()
+    del host, stale
+    gc.collect()
+    assert all(one is not state for _host, one in _owned_files._UNRECOVERED.values())

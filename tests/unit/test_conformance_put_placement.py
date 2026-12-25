@@ -27,7 +27,7 @@ from otto.utils import Status
 from scripts.render_support_matrix import VOICE
 from tests._fixtures import witness_shell
 from tests._fixtures.profiles import Cell
-from tests.conformance import _transferred
+from tests.conformance import _file_results, _transferred
 from tests.conformance import test_put_placement_contract as contract
 from tests.conformance._known_failure import NC_LINK_SIZE_ISSUE
 from tests.conformance._mints import watch_mints
@@ -838,7 +838,7 @@ def test_a_listing_that_ended_with_its_sentinel_lists_its_names():
     ],
 )
 def test_only_a_transfer_that_ran_and_failed_reads_as_failed(status, is_failure):
-    assert _transferred.failed(Result(status=status)) is is_failure
+    assert _file_results.failed(Result(status=status)) is is_failure
 
 
 def test_a_refusal_whose_own_entry_did_not_fail_is_no_refusal():

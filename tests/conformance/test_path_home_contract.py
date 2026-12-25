@@ -49,7 +49,7 @@ from tests.conformance._halves import (
     placed_bytes,
     refuses,
 )
-from tests.conformance._known_failure import KnownFailure
+from tests.conformance._known_failure import TILDE_ISSUE, KnownFailure
 from tests.conformance._parts import Parts
 from tests.conformance._path_domain import (
     Known,
@@ -76,20 +76,20 @@ _NAMED_HOME_BREAK = "a remote path `~name` is taken as a directory of that name"
 
 _KNOWN: "dict[tuple[str, str], Known]" = {
     (_TILDE_TEST, "scp"): Known(
-        issue="#1722",
+        issue=f"#{TILDE_ISSUE}",
         what=f"{_TILDE_BREAK}, and scp's get takes `~name` as a directory of that name",
         parts=("put", "put-default-dir", "name-put", "name-get"),
     ),
     **{
         (_TILDE_TEST, transfer): Known(
-            issue="#1722",
+            issue=f"#{TILDE_ISSUE}",
             what=f"{_TILDE_BREAK}, and {_NAMED_HOME_BREAK}",
             parts=("put", "get", "put-default-dir", "get-default-dir", "name-put", "name-get"),
         )
         for transfer in ("sftp", "nc", "shell")
     },
     (_TILDE_TEST, "ftp"): Known(
-        issue="#1722",
+        issue=f"#{TILDE_ISSUE}",
         what=f"with `default_dest_dir` set, ftp joins a `~` destination onto it, and "
         f"{_NAMED_HOME_BREAK}",
         parts=("put-default-dir", "name-put", "name-get"),

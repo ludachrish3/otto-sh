@@ -32,6 +32,11 @@ parts (:class:`~tests.conformance._parts.Parts`):
   end of the terminal or for a live shell prompt of the cell's own shape at
   its end, whichever comes first: that prompt is the drop, and the login is
   then left with otto's escape at once;
+- ``<user>/login/refused``: ``--user`` naming a login the lab declares and the
+  server refuses (:func:`~tests.conformance._options.server_refused_targets`)
+  is denied by that server, by name, and otto starts no ``su`` for the person to answer
+  (:func:`~tests.conformance._login_seen.judge_refused_login`). otto's own refusal, before
+  it dials, is not that denial. The account is first proved to be on the host;
 - ``root/login/prompted``: where the login is not root and the cell declares
   no credential for root
   (:func:`~tests.conformance._identity.root_prompt_owed`, whatever the login
@@ -56,7 +61,7 @@ unless its outcome is one known to leave the line free
 (:func:`leaves_the_line_free`).
 
 A login is a person's, so the cost is counted in logins: one per user asked,
-and none more (a bed GNU/Linux machine makes up to four; a cell whose login is
+and none more (a bed GNU/Linux machine makes up to five; a cell whose login is
 root and reaches no one, a BusyBox device, owes only the plain login).
 Bed venue only (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``): a
 hermetic cell is in no lab the command line can name.
@@ -76,11 +81,13 @@ from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import _SU_PROMPT
 from otto.utils import strip_escape_sequences
 from tests._fixtures.labdata import reset_console_line
-from tests.conformance._entry import is_leg, on_console, opened
+from tests.conformance._entry import closed_beside, is_leg, on_console, opened
 from tests.conformance._identity import (
+    accounts_proved,
     can_name_and_hold,
     passing_directions,
     root_prompt_owed,
+    server_refusal,
     whoami_command,
 )
 from tests.conformance._known_failure import LEFT_LOGIN_ISSUE, LOGIN_USER_ISSUE, KnownFailure
@@ -88,19 +95,28 @@ from tests.conformance._login_capture import LoginCapture
 from tests.conformance._login_seen import (
     IS_USER,
     LEFT,
+    REFUSED,
     LoginSeen,
+    Printer,
+    RefusedLogin,
+    banner_at,
     cell_prompt,
+    direct_login_refusal,
     ended_or_left,
     enter_and_ask,
     judge_entered_as,
     judge_left,
+    judge_refused_login,
     known_drop,
     left_anyway,
     part_name,
     passes,
+    refused_undialled,
     reported_beside,
     seen_to_its_end,
+    switch_targets,
     way_out_owed,
+    wrong_refusals,
     wrong_ways_out,
 )
 from tests.conformance._login_session import (
@@ -118,6 +134,7 @@ from tests.conformance._options import (
     Answer,
     named_targets,
     proves_files,
+    server_refused_targets,
 )
 from tests.conformance._owned_files import (
     OwnedFile,
@@ -144,16 +161,21 @@ from tests.e2e.host._pty_driver import BANNER
 # _REAP_TIMEOUT, 5 s each, and a 2 s final read, 82 s); and the console reset after
 # it, whose bounded reset waits up to nine times for the console's login timeout of
 # 10 s (otto.host.console, ``reset``), with the dial and login beside it: 100 s. That
-# is 453.5 s a login, and the largest table on the bed's cells asks four logins:
-# 1814 s.
+# is 453.5 s a login, and the largest table on the bed's cells asks five logins:
+# 2267.5 s.
 #
-# The files: two placed, proved, opened up and removed through the setup road, about
-# fourteen elevated calls, each within the 30 s command timeout: 420 s; and the console
-# reset after them, as after a login: 100 s.
+# The files: the host and the setup road opened, each behind its connection probe (60 s,
+# tests/conformance/_bed.py), 120 s; two placed, proved, opened up and removed, about
+# fourteen elevated calls, and the setup road's who-am-I, each within the 30 s command
+# timeout, 450 s; and the console reset after them, as after a login, 100 s: 670 s.
 #
-# 2334 s in all. A refused login ends at once and a healthy one in seconds, so the
-# mark is the arithmetic, not the run.
-pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(2340)]
+# The account check before them: the same two opened, 120 s; the who-am-I and one read of
+# the account database, 60 s; and a console reset, 100 s: 280 s.
+#
+# 3217.5 s in all; the mark leaves a tenth over it for what no bound covers (closing the
+# hosts, starting the children). A refused login ends at once and a healthy one in seconds,
+# so the mark is the arithmetic, not the run.
+pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(3600)]
 
 _LOG = logging.getLogger(__name__)
 
@@ -166,13 +188,6 @@ PASSWORD_PROMPT = at_the_end(_SU_PROMPT.encode())
 
 _STANDALONE_PASSWORD = re.compile(r"(?:\A|[\r\n])" + _SU_PROMPT + r" ?\Z")
 """``su``'s password prompt alone on the last line of a text, as ``su`` prints it."""
-
-
-_PROXYING = re.compile(r"\[otto\] proxying to ([\w.-]+)\.\.\.")
-"""otto's own line naming the account a login proxy switches to."""
-
-_SU_LINE = re.compile(r"\bsu\b((?:[ \t]+\S+)*)[ \t]*\r?$", re.MULTILINE)
-"""A ``su`` command line echoed on the terminal, its arguments captured."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -235,8 +250,9 @@ class Asked:
     user: "str | None"
     """``--user``'s value; ``None`` for a login naming no user."""
 
-    owed: "Answer | Prompted"
-    """The who-am-I answer the login owes, or the password prompt left to the person."""
+    owed: "Answer | Prompted | RefusedLogin"
+    """The who-am-I answer the login owes, the password prompt left to the person, or the
+    server's denial."""
 
     denied: bool = False
     """Whether the file reads are asked in it (``<user>/login/denied``)."""
@@ -250,7 +266,7 @@ class Asked:
         """Whether it is left with ``exit`` and judged on how it ends (``<user>/login/left``):
         a login owed a shell and its way out
         (:func:`~tests.conformance._login_seen.way_out_owed`)."""
-        return not isinstance(self.owed, Prompted) and way_out_owed(self.switched_from)
+        return isinstance(self.owed, Answer) and way_out_owed(self.switched_from)
 
     @property
     def prefix(self) -> str:
@@ -276,7 +292,9 @@ def logins_asked(resolved: ResolvedCell) -> "list[Asked]":
     (:func:`~tests.conformance._options.named_targets`, root among them where
     the cell declares a proxy for root), then root by its other route
     (:func:`root_route`): answered by name where the cell declares root's
-    password, else left at ``su``'s password prompt. Every login reached
+    password, else left at ``su``'s password prompt. Between them, each user
+    whose declared login the server refuses, whose ``--user`` is refused
+    (:func:`~tests.conformance._options.server_refused_targets`). Every login reached
     by a switch from an account that is not root owes its way out with ``exit``
     (:attr:`Asked.by_exit`).
     """
@@ -291,6 +309,7 @@ def logins_asked(resolved: ResolvedCell) -> "list[Asked]":
         )
         for target in named_targets(resolved)
     ]
+    asked += [Asked(target.user, RefusedLogin()) for target in server_refused_targets(resolved)]
     route = root_route(resolved)
     if route == ROOT_BY_NAME:
         asked.append(Asked(ROOT_LOGIN, Answer(ROOT_LOGIN), switched_from=resolved.login))
@@ -329,6 +348,8 @@ def part_kinds(asked: Asked) -> "list[str]":
     """The kinds of part *asked* is judged in, in order."""
     if isinstance(asked.owed, Prompted):
         return [PROMPTED]
+    if isinstance(asked.owed, RefusedLogin):
+        return [REFUSED]
     return [IS_USER, *([DENIED] if asked.denied else []), *([LEFT] if asked.by_exit else [])]
 
 
@@ -359,14 +380,15 @@ def reached_from_the_login(resolved: ResolvedCell, user: "str | None") -> bool:
 
 
 def known_refusal(resolved: ResolvedCell, user: str) -> str:
-    """The words otto refuses ``--user`` *user* with under the filed defect, as
+    """The whole refusal of ``--user`` *user* under the filed defect, a regex, as
     ``otto.host.unix_host`` and ``otto.host.login_proxy`` raise them: a user with a credential
     of their own, or reached from an account that is not the connection's, resolves to a
     direct login that is not the connection's; root at ``su``'s prompt
     (:func:`root_route`), with no credential at all, is an unknown login."""
     if user == ROOT_LOGIN and root_route(resolved) == ROOT_PROMPTED:
-        return f"unknown login {user!r}; creds define"
-    return f"--user {user!r} resolves to a direct login of"
+        return rf"unknown login {re.escape(repr(user))}; creds define: [^:]+"
+    direct = direct_account(resolved, user)
+    return direct_login_refusal(user, direct=direct, login=resolved.login or "")
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
@@ -376,8 +398,9 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     (:func:`reached_from_the_login`: root by name or at the prompt always is, and
     root through a proxy is where its chain starts from another account), and the
     ``left`` part of every login that does land
-    and is left with ``exit``. Only those defects' own evidence fails as these
-    parts (:func:`surprise`).
+    and is left with ``exit``. A login the server refuses is among the first: otto
+    refuses it before it dials, so the server is never asked. Only
+    those defects' own evidence fails as these parts (:func:`surprise`).
     """
     if test_name != _ITEM or not applicable_cell(resolved):
         return None
@@ -394,7 +417,8 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     if refused:
         why.append(
             f"login --user is refused for a user whose chain does not start from the login, "
-            f"root included, where root's prompt is owed (#{LOGIN_USER_ISSUE})"
+            f"root included, where root's prompt is owed, and a login the server refuses, "
+            f"where its denial is (#{LOGIN_USER_ISSUE})"
         )
     if left:
         why.append(
@@ -404,37 +428,12 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     return KnownFailure(reason="; ".join(why), raises=parts_failed(*refused, *left))
 
 
-def banner_at(text: str) -> int:
-    """THE ONE READING of where otto's banner (:data:`~tests.e2e.host._pty_driver.BANNER`)
-    starts in *text*; ``-1`` where it never showed."""
-    return text.find(BANNER.decode())
-
-
-def banner_shown(text: str) -> bool:
-    """Whether otto's banner is in *text* (:func:`banner_at`): the bridge opened."""
-    return banner_at(text) >= 0
-
-
 @dataclasses.dataclass(frozen=True)
 class Files:
     """The two files of the login's a ``denied`` part reads: one at 600, one at 644."""
 
     secret: OwnedFile
     readable: OwnedFile
-
-
-def switch_targets(terminal: str) -> "list[str]":
-    """The accounts *terminal* names as a switch's target: otto's proxying line, and each
-    ``su`` line echoed after otto's banner (its first argument that is not an option, or root
-    where it has none). Read with terminal escape sequences removed."""
-    text = strip_escape_sequences(terminal)
-    named = [match.group(1) for match in _PROXYING.finditer(text)]
-    start = banner_at(text)
-    if start >= 0:
-        for match in _SU_LINE.finditer(text, start):
-            words = [word for word in match.group(1).split() if not word.startswith("-")]
-            named.append(words[0] if words else ROOT_LOGIN)
-    return named
 
 
 def _seen_at_the_prompt(capture: LoginCapture, resolved: ResolvedCell) -> LoginSeen:
@@ -460,10 +459,13 @@ def log_in(
     """Make *asked*'s login on *capture* (already started) and see what it shows.
 
     One that owes a shell is asked who it is, then reads *files* where *asked* says, then
-    is left (:func:`~tests.conformance._login_seen.enter_and_ask`).
+    is left (:func:`~tests.conformance._login_seen.enter_and_ask`). One owed a refusal is
+    waited on as one owed a shell, with nothing to type: a refusal ends it at once.
     """
     if isinstance(asked.owed, Prompted):
         return _seen_at_the_prompt(capture, resolved)
+    if isinstance(asked.owed, RefusedLogin):
+        return enter_and_ask(capture, resolved, {}, by_exit=False)
     typed = {"whoami": whoami_command(resolved)}
     if asked.denied:
         assert files is not None, f"{cell_label(resolved)}: no files were placed to read"
@@ -474,15 +476,12 @@ def log_in(
 
 
 def refused_before_dial(resolved: ResolvedCell, asked: Asked, seen: LoginSeen) -> bool:
-    """THE ONE READING of a login otto refused before it dialled: a user named, no banner,
-    a non-zero status, and otto's refusal of that user (:func:`known_refusal`) on the
-    terminal. ``otto.host.unix_host`` raises it, and ``resolve_chain`` its unknown login,
-    before any connection is opened for the login."""
-    return (
-        asked.user is not None
-        and not banner_shown(seen.terminal)
-        and seen.code not in (None, 0)
-        and known_refusal(resolved, asked.user) in " ".join(seen.terminal.split())
+    """Whether *seen* is *asked*, a login naming a user, refused by otto before it dialled
+    (:func:`~tests.conformance._login_seen.refused_undialled`), in the words of the filed
+    defect (:func:`known_refusal`). ``otto.host.unix_host`` raises it, and ``resolve_chain``
+    its unknown login, before any connection is opened for the login."""
+    return asked.user is not None and refused_undialled(
+        seen, known_refusal(resolved, asked.user), by=Printer.COMMAND_LINE
     )
 
 
@@ -546,6 +545,13 @@ def part_judges(
         DENIED: lambda: judge_denied(seen, files, label, what),  # type: ignore[arg-type]
         LEFT: lambda: judge_left(resolved, seen, label, what),
         PROMPTED: lambda: judge_prompted(seen, label, what),
+        REFUSED: lambda: judge_refused_login(
+            seen,
+            server_refusal(resolved, asked.user or ""),
+            label,
+            what,
+            by=Printer.COMMAND_LINE,
+        ),
     }
     return {kind: judges[kind] for kind in part_kinds(asked)}
 
@@ -576,8 +582,8 @@ def surprise(
         if failed == [LEFT] and known_drop(resolved, asked.switched_from, seen):
             return None
         return (
-            f"{label}: {what} is neither otto's known refusal "
-            f"{known_refusal(resolved, asked.user)!r} nor whole (failed {failed}, status "
+            f"{label}: {what} is neither otto's known refusal, all it says "
+            f"/{known_refusal(resolved, asked.user)}/, nor whole (failed {failed}, status "
             f"{seen.code}): {shown_text(seen.terminal)}"
         )
     if LEFT not in failed or known_drop(resolved, asked.switched_from, seen):
@@ -614,6 +620,19 @@ async def leave_line_as_found(resolved: ResolvedCell) -> None:
 def files_owed(asked: "list[Asked]") -> bool:
     """Whether any login in *asked* reads the files, so they are placed."""
     return any(login.denied for login in asked)
+
+
+async def check_accounts(resolved: ResolvedCell, found: "list[str]") -> None:
+    """:func:`~tests.conformance._identity.accounts_proved`, asked before the logins, and a
+    console's line then left as found (:func:`reset_line`) where a host was opened to ask."""
+    if not server_refused_targets(resolved):
+        return
+    ended = False
+    try:
+        await accounts_proved(resolved)
+        ended = True
+    finally:
+        await reset_line(resolved, found, after="the account check", ended=ended)
 
 
 async def reset_line(
@@ -654,7 +673,7 @@ async def placed_files(
     ended = False
     try:
         async with (
-            opened(resolved) as host,
+            closed_beside(opened(resolved), cell_label(resolved)) as host,
             setup_host(host, resolved) as setup,
             owned_file(setup, resolved, scratch, owner=resolved.login) as secret,
             owned_file(setup, resolved, scratch, owner=resolved.login) as readable,
@@ -722,7 +741,9 @@ def finish(parts: "Parts | None", found: "list[str]") -> None:
     "password -- the who-am-I command typed at its prompt answers exactly that user, and "
     "where file permissions are real a mode-600 file of the login's is refused beside a "
     "mode-644 one it reads; a login reached by a switch from a login that is not root "
-    "ends when it is left with exit; where the host declares no credential for root, "
+    "ends when it is left with exit; --user naming a declared login the server refuses is "
+    "denied by that server, by name, and no switch is started; where the host declares no "
+    "credential for root, "
     "--user root shows the switch's password prompt for the person to answer"
 )
 async def test_a_login_lands_as_the_user_it_names(
@@ -740,6 +761,7 @@ async def test_a_login_lands_as_the_user_it_names(
     if narrowed is not None:
         note_observable(narrowed)
     with reported_beside(found, parts):
+        await check_accounts(resolved, found)
         async with placed_files(resolved, remote_scratch, files_owed(asked), found) as files:
             for index, login in enumerate(asked):
                 directory = tmp_path / f"login-{index}"
@@ -885,7 +907,8 @@ _BANNER = f"{BANNER.decode()} host (ssh). Press Ctrl+] to disconnect.\r\n"
 def _control_offered(resolved: ResolvedCell, seen: LoginSeen) -> "dict[str, Callable[[], None]]":
     """The prompt and way-out judges on the states a login can end in: the honest ones pass,
     and the wrong ones, one reaching each assertion of :func:`judge_prompted`, and those of
-    the way out (:func:`~tests.conformance._login_seen.wrong_ways_out`), are returned. The
+    the way out (:func:`~tests.conformance._login_seen.wrong_ways_out`) and of a refused login
+    (:func:`~tests.conformance._login_seen.wrong_refusals`), are returned. The
     one whose capture could not end is a judge proof only: that fault is the suite's own
     capture's, not a state the product produces."""
     label = cell_label(resolved)
@@ -914,13 +937,28 @@ def _control_offered(resolved: ResolvedCell, seen: LoginSeen) -> "dict[str, Call
         terminal=f"{_BANNER}{cell_prompt(resolved, login)}su - {REFUSED_USER}\r\nPassword: ",
     )
     challenged = dataclasses.replace(prompted, terminal=f"{_BANNER}{login}@host's password: ")
-    return {
-        "otto's refusal offered as the prompt": lambda: judge_prompted(refused, label, "c"),
-        "the connection's own password challenge": lambda: judge_prompted(challenge, label, "c"),
-        "a prompt that never settled": lambda: judge_prompted(unsettled, label, "c"),
-        "an answered prompt": lambda: judge_prompted(answered, label, "c"),
-        "a prompt whose login did not end once left": lambda: judge_prompted(unended, label, "c"),
-        "a prompt whose capture could not end": lambda: judge_prompted(stuck, label, "c"),
-        "su's prompt for another account": lambda: judge_prompted(to_another, label, "c"),
-        "a connection's challenge after the banner": lambda: judge_prompted(challenged, label, "c"),
-    } | wrong_ways_out(resolved, seen, login)
+    refusals: "dict[str, Callable[[], None]]" = {}
+    for target in server_refused_targets(resolved):
+        refusals |= wrong_refusals(
+            seen, server_refusal(resolved, target.user), label, by=Printer.COMMAND_LINE
+        )
+    return (
+        refusals
+        | {
+            "otto's refusal offered as the prompt": lambda: judge_prompted(refused, label, "c"),
+            "the connection's own password challenge": lambda: judge_prompted(
+                challenge, label, "c"
+            ),
+            "a prompt that never settled": lambda: judge_prompted(unsettled, label, "c"),
+            "an answered prompt": lambda: judge_prompted(answered, label, "c"),
+            "a prompt whose login did not end once left": lambda: judge_prompted(
+                unended, label, "c"
+            ),
+            "a prompt whose capture could not end": lambda: judge_prompted(stuck, label, "c"),
+            "su's prompt for another account": lambda: judge_prompted(to_another, label, "c"),
+            "a connection's challenge after the banner": lambda: judge_prompted(
+                challenged, label, "c"
+            ),
+        }
+        | wrong_ways_out(resolved, seen, login)
+    )

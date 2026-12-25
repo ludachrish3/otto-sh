@@ -76,6 +76,7 @@ from otto.host.identity import ROOT_LOGIN
 from otto.utils import WaitTimeoutError, wait_for_async
 from tests._fixtures.witness_shell import running_program_template
 from tests.conformance._entry import UNIX
+from tests.conformance._file_results import Got, failed, failed_saying, keyed_by, shape_pattern
 from tests.conformance._framing import clean
 from tests.conformance._halves import md5_of, md5sum_answer
 from tests.conformance._identity import passing_directions, refused_on_console, root_target
@@ -101,14 +102,9 @@ from tests.conformance._transfer import signs_in_for_itself
 from tests.conformance._transferred import (
     FTP_PUT_REFUSAL,
     NC_PUT_REFUSAL,
-    Got,
-    failed,
     failed_result,
-    failed_saying,
     judge_transferred,
-    keyed_by,
     refused_unchanged,
-    shape_pattern,
     succeeded,
     token_source,
     transfer_call,

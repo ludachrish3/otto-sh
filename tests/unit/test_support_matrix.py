@@ -10304,9 +10304,9 @@ def test_control_a_mark_that_is_not_strict_is_refused(monkeypatch):
 
 
 def test_the_identity_defect_names_the_issue_its_expected_failure_names():
-    """The contract's strict expected failure names the command pages' filed defect: both
-    read one constant, and the reason carries the defect's issue mark."""
-    (defect,) = VOICE["identity-command"].defects
+    """The contract's strict expected failure names the command pages' filed defects: both
+    read one constant for each, and the reason carries each defect's issue mark."""
+    defects = VOICE["identity-command"].defects
     cell = next(
         with_entry(rc, "run")
         for rc in bed_space()
@@ -10316,7 +10316,7 @@ def test_the_identity_defect_names_the_issue_its_expected_failure_names():
         cell, "test_a_command_runs_as_the_user_it_names"
     )
     assert known is not None
-    assert f"#{defect.issue})" in known.reason
+    assert set(re.findall(r"#(\d+)\)", known.reason)) == {str(one.issue) for one in defects}
 
 
 def test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries():
@@ -10434,6 +10434,7 @@ def test_the_transfer_defect_is_the_one_its_contract_declares():
     assert "is refused" in naming_one.text
     assert "naming no user runs as that account" in own_credential.text
     assert "`NotImplementedError`" in own_sign_in.text
+    assert "types `su` instead of being denied" in naming_one.text
     assert "the account you connected as" in VOICE["identity-transfer"].capability
 
 

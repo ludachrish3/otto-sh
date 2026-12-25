@@ -60,14 +60,16 @@ the leg (:data:`~tests.conformance._sample.PROXIED_SUFFIX`).
 """
 
 import ast
+import asyncio
 import contextlib
 import contextvars
 import copy
 import dataclasses
 import functools
+import logging
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
-from typing import Any
+from typing import Any, TypeVar
 
 from otto.host.docker_host import DockerContainerHost
 from otto.host.embedded_host import EmbeddedHost
@@ -83,6 +85,8 @@ from tests.conformance._framing import clean, clean_labelled
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import signs_in_for_itself
+
+_LOG = logging.getLogger(__name__)
 
 RUN, EXEC = "run", "exec"
 """The two ways a command is issued: ``run`` and ``exec``."""
@@ -685,7 +689,8 @@ def _built_leg(
     Every fact of the leg is read off the TRANSFORMED entry by the readers the
     base cell's facts come from (:func:`login_on`, :func:`proxied_on`,
     :func:`switch_user_on`, :func:`password_sudo_on`, :func:`proxy_users_on`,
-    :func:`transfer_login_on`); nothing the entry answers is copied from *base*.
+    :func:`server_refused_users_on`, :func:`transfer_login_on`); nothing the entry answers is
+    copied from *base*.
     ``None`` where *sudo* has no row the leg's facts need.
 
     Raises:
@@ -732,6 +737,7 @@ def _built_leg(
         switch_user_stand_in=False,
         switch_user_sudo=facts.switch_user_sudo,
         proxy_users=proxy_users_on(transformed, term, family=family),
+        server_refused_users=server_refused_users_on(transformed, term, family=family),
         login_stand_in=stand_in,
         login=leg_login,
         login_sudo=facts.login_sudo,
@@ -815,6 +821,51 @@ def space_for(contract: str, space: "list[ResolvedCell]") -> "list[ResolvedCell]
                 if derived is not None:
                     crossed.append(derived)
     return crossed
+
+
+_Opened = TypeVar("_Opened")
+
+
+@contextlib.asynccontextmanager
+async def closed_beside(
+    opening: "AbstractAsyncContextManager[_Opened]",
+    label: str,
+    *,
+    declared: "type[BaseException] | None" = None,
+) -> AsyncIterator[_Opened]:
+    """*opening*, a host's own, where a fault closing it is reported beside what the body raised
+    and never instead of it: THE ONE TEARDOWN RULE of the identity contracts' hosts.
+
+    The body's error keeps propagating, the same object, and the fault is logged; where the
+    body passed, the fault is the failure. A cancellation goes before any other error,
+    whichever of the two it is, and the first of two before the second. Where the body's error
+    is a *declared* one, an expected failure, it is raised joined with the fault as a plain
+    AssertionError, so the expected failure never absorbs the fault. A fault that is neither an
+    error nor a cancellation (an interrupt, an exit, an outcome of pytest's) ends the run
+    whatever the body raised.
+    """
+    body: "BaseException | None" = None
+    try:
+        async with opening as host:
+            try:
+                yield host
+            except BaseException as failed:
+                body = failed
+                raise
+    except BaseException as closing:
+        if body is None or closing is body:
+            raise
+        _LOG.error("%s: closing the host failed beside %r: %r", label, body, closing)
+        if not isinstance(closing, (Exception, asyncio.CancelledError)):
+            raise
+        if isinstance(body, Exception) and not isinstance(closing, Exception):
+            raise
+        if declared is not None and isinstance(body, declared):
+            joined = AssertionError(f"{body}\nand closing the host failed: {closing!r}")
+            raise joined from closing
+    if body is not None:
+        # Raised out of the handler: in it, the fault would become the error's own context.
+        raise body
 
 
 def opened(resolved: ResolvedCell) -> "AbstractAsyncContextManager[BaseHost]":
@@ -932,15 +983,27 @@ def entry_creds(entry: "dict[str, Any]") -> "list[Cred]":
     return [CredSpec.model_validate(cred).to_cred() for cred in entry.get("creds", [])]
 
 
-def _login_cred(entry: "dict[str, Any]", term: str, *, family: str) -> "dict[str, Any] | None":
-    """The cred a login over *term* uses, read off *entry*; ``None`` where none applies.
+@dataclasses.dataclass(frozen=True)
+class _Accounts:
+    """The accounts a lab entry has over one term (:func:`_accounts_on`)."""
 
-    The cred of the first account with a cred that applies to *term*, by
+    login: "dict[str, Any] | None"
+    """The cred a login over the term uses, one of *creds*; ``None`` where none applies."""
+
+    creds: "list[dict[str, Any]]"
+    """The one cred of each account, in cred order (:func:`_creds_on`)."""
+
+
+def _accounts_on(entry: "dict[str, Any]", term: str, *, family: str) -> _Accounts:
+    """The accounts *entry* has over *term*, each login's cred resolved once, and which of
+    them a login is.
+
+    It is the first account with a cred that applies to *term*, by
     :func:`cred_of`'s precedence (:func:`applies_to`;
     docs/configuration/host-sources.md, "Scoping a cred to a protocol"), read
     off the entry by this suite and never by the product's resolver it checks.
-    A local or embedded host logs in with no cred, so it answers ``None``
-    without reading anything.
+    A local or embedded host logs in with no cred, so it has no account here
+    and nothing is read.
 
     Raises:
         LookupError: *entry* is a unix host's and declares no ``creds``, so
@@ -948,14 +1011,21 @@ def _login_cred(entry: "dict[str, Any]", term: str, *, family: str) -> "dict[str
         ValueError: *family* is none this suite builds.
     """
     if family in (LOCAL_FAMILY, EMBEDDED):
-        return None
+        return _Accounts(login=None, creds=[])
     if family != UNIX:
         raise ValueError(f"unknown family {family!r}: cannot read its login's cred")
     creds = entry.get("creds")
     if creds is None:
         raise LookupError(f"lab entry {entry.get('name', entry)!r} declares no creds")
-    first = next((cred for cred in creds if applies_to(cred, term)), None)
-    return None if first is None else cred_of(creds, first.get("login"), term)
+    won = _creds_on(entry, term)
+    first = next((cred.get("login") for cred in creds if applies_to(cred, term)), None)
+    login = next((cred for cred in won if cred.get("login") == first), None)
+    return _Accounts(login=login, creds=won)
+
+
+def _login_cred(entry: "dict[str, Any]", term: str, *, family: str) -> "dict[str, Any] | None":
+    """The cred a login over *term* uses, read off *entry* (:func:`_accounts_on`)."""
+    return _accounts_on(entry, term, family=family).login
 
 
 def applies_to(cred: "dict[str, Any]", protocol: str) -> bool:
@@ -983,23 +1053,30 @@ def password_sudo_on(entry: "dict[str, Any]", term: str, *, family: str) -> bool
     return pick is not None and bool(pick.get("password")) and pick.get("login") != ROOT_LOGIN
 
 
+def _creds_on(entry: "dict[str, Any]", term: str) -> "list[dict[str, Any]]":
+    """The one cred each account of *entry* has over *term* (:func:`cred_of`), in cred order:
+    THE ONE LIST the readers below class an account by, so none is of two classes."""
+    creds = entry.get("creds", [])
+    logins = dict.fromkeys(cred.get("login") for cred in creds)
+    won = {id(cred_of(creds, login, term)) for login in logins}
+    return [cred for cred in creds if id(cred) in won]
+
+
 def switch_user_on(entry: "dict[str, Any]", term: str, *, family: str) -> "str | None":
     """A second user *entry*'s login over *term* can become, or ``None``.
 
     Read off the lab entry, as :func:`proxied_on` reads the login: the first
-    cred applying to *term* that is not the login's own, names a login other
+    account's cred over *term* (:func:`_creds_on`) that names a login other
     than root and the login's, carries a password and names no ``proxy`` --
     a plain account a session can be opened as, by its own ssh login or by
     ``su`` with that password. A local or embedded host has none.
     """
-    login = _login_cred(entry, term, family=family)
-    if login is None:
+    accounts = _accounts_on(entry, term, family=family)
+    if accounts.login is None:
         return None
-    for cred in entry.get("creds", []):
-        if not applies_to(cred, term) or cred is login:
-            continue
+    for cred in accounts.creds:
         name = cred.get("login")
-        if name in (ROOT_LOGIN, login.get("login")) or "proxy" in cred:
+        if name in (ROOT_LOGIN, accounts.login.get("login")) or "proxy" in cred:
             continue
         if cred.get("password"):
             return name
@@ -1010,8 +1087,8 @@ def root_cred_on(entry: "dict[str, Any]", term: str, *, family: str) -> bool:
     """Whether *entry* declares root over *term* with a password, so ``user="root"`` can be
     answered.
 
-    Read off the lab entry, as :func:`switch_user_on` is: a cred that applies to
-    *term*, names ``root``, carries a password and no ``proxy``. Where none is
+    Read off the lab entry, as :func:`switch_user_on` is: root's cred over
+    *term* carries a password and no ``proxy``. Where none is
     declared otto refuses ``user="root"`` once ``su`` asks for a password
     (``LoginProxyError``), by design. A local or embedded host has none.
     """
@@ -1019,27 +1096,51 @@ def root_cred_on(entry: "dict[str, Any]", term: str, *, family: str) -> bool:
         return False
     return any(
         cred.get("login") == ROOT_LOGIN and cred.get("password") and "proxy" not in cred
-        for cred in entry.get("creds", [])
-        if applies_to(cred, term)
+        for cred in _creds_on(entry, term)
     )
 
 
 def proxy_users_on(entry: "dict[str, Any]", term: str, *, family: str) -> "tuple[ProxyUser, ...]":
     """Every user *entry* declares as reachable over *term* only through a proxy, in cred order.
 
-    Read off the lab entry, as :func:`switch_user_on` is: a cred that applies
-    to *term* (:func:`applies_to`), names a
-    ``proxy``, and is not the login's own cred. Its ``via`` is the login's
+    Read off the lab entry, as :func:`switch_user_on` is: an account's cred
+    over *term* (:func:`_creds_on`) that names a ``proxy`` and is not the
+    login's. Its ``via`` is the login's
     name where the cred names none: the user the proxy is typed from is then
     whoever the session logged in as. A local or embedded host has none.
     """
-    login = _login_cred(entry, term, family=family)
+    accounts = _accounts_on(entry, term, family=family)
+    login = accounts.login
     if login is None:
         return ()
     return tuple(
         ProxyUser(login=cred["login"], proxy=cred["proxy"], via=proxy_via(cred, login["login"]))
-        for cred in entry.get("creds", [])
-        if applies_to(cred, term) and "proxy" in cred and cred.get("login") != login["login"]
+        for cred in accounts.creds
+        if "proxy" in cred and cred.get("login") != login["login"]
+    )
+
+
+def server_refused_users_on(
+    entry: "dict[str, Any]", term: str, *, family: str
+) -> "tuple[str, ...]":
+    """Every user *entry* declares over *term* as a login its server refuses, in cred order.
+
+    Read off the lab entry, as :func:`switch_user_on` is: the account's cred over *term*
+    (:func:`_creds_on`) carries no password and names no ``proxy``, which declares a login by
+    ssh key or agent, and the account is neither root nor the login. The bed gives no such
+    account a key, so its server refuses each one; this reads the bed's entries alone. A
+    local or embedded host has none.
+    """
+    accounts = _accounts_on(entry, term, family=family)
+    login = accounts.login
+    if login is None:
+        return ()
+    return tuple(
+        cred["login"]
+        for cred in accounts.creds
+        if not cred.get("password")
+        and "proxy" not in cred
+        and cred["login"] not in (ROOT_LOGIN, login.get("login"))
     )
 
 

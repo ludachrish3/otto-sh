@@ -18,13 +18,13 @@ def test_a_bed_host_built_for_a_login_puts_that_login_first(login: str) -> None:
     with bed_lab_context(BED_TECH):
         host = build_bed_host(_cell("test1", "ssh"), login=login)
     assert host.creds[0].login == login
-    assert sorted(c.login for c in host.creds) == ["mysql", "test", "vagrant"]
+    assert sorted(c.login for c in host.creds) == ["mysql", "nocred", "test", "vagrant"]
 
 
 def test_no_login_keeps_the_lab_s_order() -> None:
     with bed_lab_context(BED_TECH):
         host = build_bed_host(_cell("test1", "ssh"))
-    assert [c.login for c in host.creds] == ["vagrant", "test", "mysql"]
+    assert [c.login for c in host.creds] == ["vagrant", "test", "nocred", "mysql"]
 
 
 def test_a_login_the_lab_entry_lacks_is_refused() -> None:
@@ -33,7 +33,8 @@ def test_a_login_the_lab_entry_lacks_is_refused() -> None:
 
 
 def test_the_measurement_logs_in_only_as_creds_with_a_login_of_their_own() -> None:
-    """A cred naming a ``proxy`` (``mysql``) is reached through its ``via``: not measured."""
+    """A cred naming a ``proxy`` (``mysql``) is reached through its ``via``, and one with no
+    password (``nocred``) is refused by its server: neither is measured."""
     from tests.measurements.a2_exec_frame import direct_logins
 
     for element in ("test1", "test2", "test3"):

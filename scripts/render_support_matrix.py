@@ -67,6 +67,7 @@ from tests.conformance._entry import entries_declared
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
     AS_USER_LOGIN_ISSUE,
+    EMBEDDED_LOGIN_ISSUE,
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     NAMED_USER_TRANSFER_ISSUE,
@@ -74,7 +75,9 @@ from tests.conformance._known_failure import (
     OWN_CREDENTIAL_TRANSFER_ISSUE,
     OWN_SIGN_IN_USER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
+    REFUSED_LOGIN_ISSUE,
     ROOT_REFUSAL_ISSUE,
+    TILDE_ISSUE,
 )
 
 if TYPE_CHECKING:
@@ -340,7 +343,12 @@ _LOGIN_FILE_REFUSED = (
     "read is refused to that user"
 )
 
-_IDENTITY_LOGIN = f"{_LOGIN_LANDS}, and, {_LOGIN_FILE_REFUSED}"
+_LOGIN_DENIED = (
+    "`--user` naming a user whose own login the server refuses is denied by name, and otto "
+    "starts no `su` in its place"
+)
+
+_IDENTITY_LOGIN = f"{_LOGIN_LANDS}, and, {_LOGIN_FILE_REFUSED}; {_LOGIN_DENIED}"
 
 KNOWN_GAPS_HEADING = "Known gaps (not device limitations)"
 """The heading over an entry's filed defects, on its command page and under its promise."""
@@ -355,7 +363,9 @@ _IDENTITY_CAPABILITY = (
     '`user="root"` runs '
     "as root where the host declares a password for root; where it declares none, otto "
     "refuses the call with `LoginProxyError` rather than answer the password prompt "
-    "itself, and the next command answers as the login"
+    "itself, and the next command answers as the login. A user whose own login the server "
+    "refuses is denied by name: the call does not go through root or `su`, and the next "
+    "command answers as the login"
 )
 """What the identity contract lets a page say where the host has another user to reach."""
 
@@ -828,6 +838,22 @@ VOICE: "dict[str, Voice]" = {
                     "session would be a second client."
                 ),
             ),
+            Unproven(
+                short="a named session as a login the server refuses",
+                text=(
+                    "A user the lab declares by login name alone signs in by ssh key or agent. "
+                    "That the call is denied where the server refuses that login is checked "
+                    "with `user=` and inside `as_user()` on the GNU/Linux machines, not by "
+                    "`switch_user` on a named session."
+                ),
+            ),
+            Unproven(
+                short="a declared user with no credential, reached through root (issue #2343)",
+                text=(
+                    "The lab format has no way yet to declare a user who has no credential and "
+                    "is to be reached through root (issue #2343), so no call as one is checked."
+                ),
+            ),
         ],
         defects=(
             Defect(
@@ -837,6 +863,15 @@ VOICE: "dict[str, Voice]" = {
                     "for, a `run`, or an `exec` over a serial console, leaves its session at "
                     "`su`'s password prompt: the next command on that session times out, and "
                     "a serial console stays logged in until it is logged out"
+                ),
+            ),
+            Defect(
+                issue=REFUSED_LOGIN_ISSUE,
+                text=(
+                    "For a user the lab declares by login name alone, whose login the server "
+                    "refuses, only `exec` with `user=` over `ssh` is denied as that login; "
+                    "`run`, `as_user()`, and `exec` over `telnet` or a serial console type `su` "
+                    "instead, and fail on its password prompt"
                 ),
             ),
         ),
@@ -854,7 +889,8 @@ VOICE: "dict[str, Voice]" = {
             Branch(
                 marker="no login here reads a file",
                 capability=(
-                    f"{_LOGIN_LANDS}; where the host declares no credential for root, "
+                    f"{_LOGIN_LANDS}; {_LOGIN_DENIED}; where the host declares no credential "
+                    "for root, "
                     "`--user root` shows you `su`'s password prompt for root"
                 ),
             ),
@@ -891,11 +927,13 @@ VOICE: "dict[str, Voice]" = {
             Defect(
                 issue=LOGIN_USER_ISSUE,
                 text=(
-                    "`--user` is refused for a different account with a credential of its own, "
+                    "`--user` is refused by otto, before it connects, for a different account "
+                    "with a credential of its own (so where the server would refuse that login, "
+                    "the server is not asked), "
                     "for a user otto would reach by switching from an account other than the "
-                    "one you connected as, and for one with no credential at all (for root, "
-                    "you should get `su`'s password prompt instead). `--user` works for the "
-                    "account you connected as and for a user otto reaches by switching from it"
+                    "one you connected as, and for root where the host declares no credential "
+                    "for it (you should get `su`'s password prompt instead). `--user` works for "
+                    "the account you connected as and for a user otto reaches by switching from it"
                 ),
             ),
             Defect(
@@ -914,13 +952,13 @@ VOICE: "dict[str, Voice]" = {
             "it is for. Where the host's own login is reached through a login proxy, by one "
             "switch or two, that is the proxied login: asking who you are answers it, the shell "
             "was reached through each account the host declares on the way, and the login ends "
-            "when you type `exit`. Inside `as_user()` it is the user the block names"
+            "when you type `exit`. `host.login(user=)` naming a user whose own login the server "
+            "refuses is denied by name, with no `su`. Inside `as_user()` it is the user the "
+            "block names. An embedded "
+            "board has no accounts: there a login naming no user opens the board's shell, and a "
+            "command typed at its prompt is answered"
         ),
         not_observable_here={
-            "zephyr-": (
-                "**Refused here.** An embedded board has no other user to log in as: entering "
-                "`as_user()` on it raises `NotImplementedError`."
-            ),
             "busybox-": (
                 "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
                 "device logs in as root and declares no other user, so there is no one else for "
@@ -928,23 +966,24 @@ VOICE: "dict[str, Voice]" = {
             ),
         },
         narrowed=(
-            "the contract declares a host outside its own domain that a person does not log "
-            "in to (`cli_login_cell`), that is `hooked`, whose console serves one client "
-            "(`opens_a_single_client_console`), or that has no proxied login and no user to "
-            "name (`logins_made`)"
+            "the contract declares a host outside its own domain that is not embedded and that "
+            "a person does not log in to (`cli_login_cell`), that is `hooked`, whose console "
+            "serves one client (`opens_a_single_client_console`), or that has no proxied login "
+            "and no user to name (`logins_made`)"
         ),
         reader_narrowed=(
-            "the host is reached over a console, which serves one client, or has no other user "
-            "to log in as: a BusyBox device logs in as root and declares no second user, and an "
-            "embedded board has no accounts"
+            "the host is a unix machine reached over a console, which serves one client, or has "
+            "no other user to log in as: a BusyBox device logs in as root and declares no second "
+            "user"
         ),
         unpaged_not_checked=(
             (
-                "Not checked over a console, which serves one client, nor on a BusyBox device, "
-                "which logs in as root and declares no other user."
+                "Not checked on a GNU/Linux machine over a console, which serves one client, nor "
+                "on a BusyBox device, which logs in as root and declares no other user."
             ),
             (
-                "Inside `as_user()` it is checked for one user on each host, one with a login "
+                "Inside `as_user()` it is checked for one user on each GNU/Linux machine, "
+                "one with a login "
                 "of their own, from a login that is not itself reached through a proxy."
             ),
         ),
@@ -962,6 +1001,21 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Inside `as_user()`, `host.login()` opens a shell that is the host's login, "
                     "not the user the block names"
+                ),
+            ),
+            Defect(
+                issue=LOGIN_USER_ISSUE,
+                text=(
+                    "`host.login(user=)` naming a different account with a credential of its own "
+                    "is refused by otto before it connects, so where the server would refuse "
+                    "that login, the server is not asked"
+                ),
+            ),
+            Defect(
+                issue=EMBEDDED_LOGIN_ISSUE,
+                text=(
+                    "On an embedded board, `host.login()` raises `NotImplementedError` instead of "
+                    "opening the board's shell"
                 ),
             ),
         ),
@@ -991,7 +1045,9 @@ VOICE: "dict[str, Voice]" = {
             "account's file that a user other than root overwrites keeps its owner and its "
             "mode. As root, a "
             "place only root may reach is reached. With no user named, a put onto another "
-            "account's file obeys the login's own permissions. Over a serial console, a "
+            "account's file obeys the login's own permissions. As a user whose own login the "
+            "server refuses, the call is denied by name and moves nothing. Over a serial "
+            "console, a "
             "user otto would sign in as, and root where the host declares root's credential, "
             "is refused, since the console carries every transfer as its login, and so is a "
             "transfer inside such a user's `as_user()` block. Through a "
@@ -1028,7 +1084,9 @@ VOICE: "dict[str, Voice]" = {
                 issue=NAMED_USER_TRANSFER_ISSUE,
                 text=(
                     "Through a login proxy, a put or get naming root, or a user the host "
-                    "declares as reached through another account, is refused"
+                    "declares as reached through another account, is refused; over `nc` on a "
+                    "`telnet` login, one naming a user whose declared login the server refuses "
+                    "types `su` instead of being denied as that login"
                 ),
             ),
             Defect(
@@ -1041,7 +1099,8 @@ VOICE: "dict[str, Voice]" = {
             Defect(
                 issue=OWN_SIGN_IN_USER_ISSUE,
                 text=(
-                    "Over `ftp`, a put or get naming any user is refused with `NotImplementedError`"
+                    "Over `ftp`, a put or get naming any user is refused with "
+                    "`NotImplementedError`, which does not name the user"
                 ),
             ),
             Defect(
@@ -1070,6 +1129,21 @@ VOICE: "dict[str, Voice]" = {
                     "user with a login of their own, not for one reached through a proxy, nor "
                     "for root. It is not checked from a login that is itself reached through a "
                     "proxy."
+                ),
+            ),
+            Unproven(
+                short="a login the server refuses, inside `as_user()`",
+                text=(
+                    "A put or get as a user the lab declares by login name alone, a login by "
+                    "ssh key or agent, must be denied by name and move nothing where the server "
+                    "refuses that login. That is checked with `user=`, not inside `as_user()`."
+                ),
+            ),
+            Unproven(
+                short="a declared user with no credential, reached through root (issue #2343)",
+                text=(
+                    "The lab format has no way yet to declare a user who has no credential and "
+                    "is to be reached through root (issue #2343), so no call as one is checked."
                 ),
             ),
         ],
@@ -1468,7 +1542,9 @@ VOICE: "dict[str, Voice]" = {
             "with `user=` fail, naming the home, and nothing is left on the host or locally. "
             "With no user named, through a login proxy, the home is the proxied login's, not that "
             "of the account you connected as, through one hop or two; and where the host gives "
-            "`ftp` a credential of another account, it is still the login's"
+            "`ftp` a credential of another account, it is still the login's. On both kinds of "
+            "login a path that starts with `~`, a put to `~` or a get of a file under it, means "
+            "that same home"
         ),
         not_observable_here={
             "zephyr-": (
@@ -1511,15 +1587,24 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Through a login proxy, a put or get naming no user over `scp`, `sftp` or "
                     "`ftp` takes a relative path from the home of the account you connected "
-                    "as, and moves the file as that account"
+                    "as, and moves the file as that account; so do a get by `scp`, and a put or "
+                    "get by `ftp`, of a path that spells the home `~`"
                 ),
             ),
             Defect(
                 issue=OWN_CREDENTIAL_TRANSFER_ISSUE,
                 text=(
                     "Where the host gives `ftp` a credential of another account, a put or get "
-                    "naming no user takes a relative path from that account's home, and moves "
-                    "the file as that account"
+                    "naming no user takes a relative path, or one that spells the home `~`, "
+                    "from that account's home, and moves the file as that account"
+                ),
+            ),
+            Defect(
+                issue=TILDE_ISSUE,
+                text=(
+                    "Through a login proxy, a put to `~` over `scp`, `sftp` or `nc`, and a get "
+                    "from under `~` over `sftp` or `nc`, fail: the `~` is sent as written, and "
+                    "no file or directory has that name"
                 ),
             ),
         ),
@@ -1530,6 +1615,15 @@ VOICE: "dict[str, Voice]" = {
                     "Inside `as_user()`, a relative path is checked only for a user with a "
                     "login of their own: one reached through a login proxy, and root, are "
                     "checked on no host."
+                ),
+            ),
+            Unproven(
+                short="a login the server refuses, and `~` for a named user",
+                text=(
+                    "A relative path as a user the lab declares by login name alone, whose "
+                    "login the server refuses, is checked on no host. A path that spells the "
+                    "home `~` is checked with no user named, not with `user=` or inside "
+                    "`as_user()`."
                 ),
             ),
             Unproven(

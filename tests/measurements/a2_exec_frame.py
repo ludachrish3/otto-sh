@@ -179,11 +179,13 @@ def direct_logins(element: str) -> "list[dict]":
     A cred that names a ``proxy`` (the unix guests' ``mysql``) has no login of
     its own: it is reached from its ``via`` account, so opening a cell "as"
     it would dial its ``via`` and measure that account's policy under its name.
+    Nor has one with no password (their ``nocred``): its server refuses it.
     """
     from tests._fixtures.labdata import host_data
     from tests.conformance._bed import BED_TECH
 
-    return [cred for cred in host_data(element, BED_TECH)["creds"] if "proxy" not in cred]
+    creds = host_data(element, BED_TECH)["creds"]
+    return [cred for cred in creds if "proxy" not in cred and cred.get("password")]
 
 
 async def measure_bed(out_dir: Path) -> None:

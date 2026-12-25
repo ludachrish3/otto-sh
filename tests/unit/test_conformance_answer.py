@@ -24,6 +24,7 @@ from tests.conformance._answer import (
 )
 from tests.conformance._framing import polluted
 from tests.conformance._halves import refuses
+from tests.conformance._identity import timed_out_line
 from tests.conformance._mints import ids_since, mint_mark, watch_mints
 from tests.conformance._parts import Parts, PartsFailed
 from tests.conformance._resolved import ResolvedCell
@@ -119,7 +120,7 @@ def _calls(
         if timed_out:
             got = CommandResult(
                 status=Status.Error,
-                output="Command timed out after 20.0s",
+                output=timed_out_line(20.0),
                 command=case.command,
                 retcode=-1,
                 timed_out=True,

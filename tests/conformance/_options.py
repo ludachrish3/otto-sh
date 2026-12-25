@@ -18,25 +18,33 @@ cell's entry, and :func:`arm_mismatch` is the one comparison, shared by the
 contract and its control.
 """
 
+import ast
 import dataclasses
 import re
 import secrets
+from pathlib import PurePath
 from typing import Any
 
+from typing_extensions import Self
+
+from otto.errors import OttoError
 from otto.host.errors import PasswordRefusedError, UnsupportedOptionError
 from otto.host.host import BaseHost, ShellCommand
 from otto.host.identity import ROOT_LOGIN
+from otto.host.login_proxy import LoginProxyError
 from otto.host.privilege import SUDO_PROMPT_SHAPE
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
 from tests.conformance._cells import RUNNER_LOCAL_KINDS
 from tests.conformance._entry import EXEC, RUN, issue
+from tests.conformance._file_results import entry_said, only_failed_saying
 from tests.conformance._log import logged_output, records_containing
 from tests.conformance._resolved import (
     ELEVATION,
     OWN_LOGIN,
     PROXY,
+    SERVER_REFUSED,
     STAND_IN,
     ResolvedCell,
     SudoFact,
@@ -93,8 +101,12 @@ def naming_another(text: str, account: str, other: str = "") -> str:
     return renamed
 
 
-NO_PASSWORD_SENTENCE = ": becoming '{account}' asked for a password and this cred has none."
-"""otto's refusal to become an account whose cred has no password, as
+NO_PASSWORD_SENTENCE = (
+    ": becoming '{account}' asked for a password and this cred has none. Give the '{account}' "
+    "cred a 'password', or use a login proxy that does not need one — otto will not answer a "
+    "credential prompt with its own probes."
+)
+"""otto's refusal to become an account whose cred has no password, advice and all, as
 ``otto.host.login_proxy`` words it after the host's id."""
 
 SUDO_REFUSED_SENTENCE = ": sudo refused '{account}'."
@@ -105,6 +117,15 @@ CREDENTIAL_REFUSED_SENTENCE = "password refused for {account} on "
 """otto's refusal when a credential prompt came back after its one answer, as
 ``otto.host.session`` words it, at the start of the message. Raised for ANY refused
 credential prompt, ``su``'s as well as ``sudo``'s: the sentence cannot tell them apart."""
+
+
+_AFTER_A_NAME = (":", " ")
+"""How a sentence begins that the product puts after a host's or a connection's name; any
+other starts its message."""
+
+NAME = r"\S+"
+"""That name as a regex, where all of a message is matched: one word, so no other text before
+a sentence is ever read as it. THE ONE SPELLING, for every shape a name starts."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -120,36 +141,211 @@ class Refusal:
     another account, naming this account elsewhere (in a host id, say), is
     not this refusal. A sentence with no ``{account}`` is a refusal the product words
     the same for every account, matched as written.
+
+    Where :attr:`whole`, the sentence is all the product says after a name with no space in
+    it, so an error that goes on to report anything else is not this refusal.
     """
 
     raises: "type[BaseException]"
     account: str
     sentences: "tuple[str, ...]"
+    whole: bool = dataclasses.field(default=False, kw_only=True)
 
     def _patterns(self) -> "list[str]":
         patterns = []
         for sentence in self.sentences:
-            before, named, after = sentence.partition("{account}")
-            account = self.account if named else ""
-            body = re.escape(before) + re.escape(account) + re.escape(after)
-            patterns.append("^" + body if not before.startswith(":") else body)
+            body = re.escape(self.account).join(map(re.escape, sentence.split("{account}")))
+            named = sentence.startswith(_AFTER_A_NAME)
+            if self.whole:
+                patterns.append(rf"^{NAME if named else ''}{body}\Z")
+            else:
+                patterns.append(body if named else "^" + body)
         return patterns
 
-    def matches(self, error: "BaseException | None") -> bool:
-        """Whether *error* is this refusal."""
-        if not isinstance(error, self.raises):
+    def matches(self, got: Any) -> bool:
+        """Whether *got*, a call's value or the error it raised, is this refusal: an error."""
+        if not isinstance(got, self.raises):
             return False
-        text = str(error)
+        text = str(got)
         return any(re.search(pattern, text) for pattern in self._patterns())
+
+    def about(self, verb: str, *files: PurePath) -> "Self":
+        """This refusal, of a transfer, a *verb* of *files*: itself, where it is only ever
+        raised (:class:`FileRefusal` reads them)."""
+        return self
 
     def spoken(self, host_id: str) -> str:
         """The refusal's first sentence as otto says it about *host_id* (its advice left out)."""
         sentence = self.sentences[0].format(account=self.account)
-        return f"{host_id}{sentence}" if sentence.startswith(":") else sentence + host_id
+        return f"{host_id}{sentence}" if sentence.startswith(_AFTER_A_NAME) else sentence + host_id
 
     def __str__(self) -> str:
         said = " or ".join(repr(one.format(account=self.account)) for one in self.sentences)
         return f"{self.raises.__name__} saying {said}"
+
+
+SWITCH_BEGUN = re.compile(r"\bbecoming '|\b(?:su|sudo)\b")
+"""What otto's text says of another road to an account than a login as them: a switch, which
+``otto.host.login_proxy`` words ``becoming '<account>'``, or a command that makes one."""
+
+QUOTED = r"""(?P<quote>['"])(?:\\.|(?!(?P=quote)|\\).)*(?P=quote)"""
+"""What a host printed, as otto quotes it: a ``repr`` (``otto.host.console``), as a regex."""
+
+_SEEN = re.compile(rf"(?<=\bSeen: )(?:{QUOTED}|['\"].*)", re.DOTALL)
+"""Such a quote in one of otto's messages, or what is left of one that was cut."""
+
+_HEX = "[0-9a-f]"
+_WHOLE_QUOTE = re.compile(
+    rf"(['\"])(?:[^\\\x00-\x1f]|\\(?:[\\'\"nrt]|x{_HEX}{{2}}|u{_HEX}{{4}}"
+    rf"|U000{_HEX}{{5}}|U0010{_HEX}{{4}}))*\1"
+)
+"""A ``repr`` of a text, whole: no other text is one, and it always parses."""
+
+_ESCAPE = re.compile(
+    rf"\\(\\)|\\ ?(?:[abfnrtv]|x(?: ?{_HEX}){{2}}|u(?: ?{_HEX}){{4}}|U(?: ?{_HEX}){{8}})"
+)
+"""An escape in what is not one whole, a blank within it where a fold came there; or a
+backslash of the host's own, group 1."""
+
+
+def _as_printed(text: str) -> str:
+    """*text* with each quote in it (:data:`_SEEN`) as the host printed it, so its line ends and
+    control characters are themselves, and a backslash of the host's own is only that. In a
+    quote that is no longer whole, cut or folded, every escape is a blank instead."""
+
+    def printed(quote: "re.Match[str]") -> str:
+        said = quote.group()
+        if _WHOLE_QUOTE.fullmatch(said):
+            return ast.literal_eval(said)
+        return _ESCAPE.sub(lambda escape: escape.group(1) or " ", said)
+
+    return _SEEN.sub(printed, text)
+
+
+def fell_back(text: str) -> bool:
+    """Whether *text* reports another road to an account than a login as them
+    (:data:`SWITCH_BEGUN`), whichever account it is to, what it quotes of a host read as the
+    host printed it (:func:`_as_printed`). THE ONE DECISION of what counts as one."""
+    return SWITCH_BEGUN.search(_as_printed(text)) is not None
+
+
+@dataclasses.dataclass(frozen=True)
+class FileRefusal(Refusal):
+    """A refusal some transfer answers for its file, in a failed result, where another call
+    raises it."""
+
+    entry: "str | None" = None
+    """The whole of what the file's entry then says after its own ``<file>: ``, as a regex;
+    ``None`` where the refusal is raised."""
+
+    files: "tuple[PurePath, ...]" = ()
+    """The files the call was asked to move (:meth:`Refusal.about`)."""
+
+    def about(self, verb: str, *files: PurePath) -> "Self":
+        """This refusal, of a transfer, a *verb* of *files* and nothing else."""
+        return dataclasses.replace(self, files=files)
+
+    def answered(self, got: Any) -> bool:
+        """Whether *got* is a transfer that answered this refusal: a failure, with a failed
+        entry for each of :attr:`files` and no other, each saying it of its own file, and the
+        whole result saying nothing else
+        (:func:`~tests.conformance._file_results.only_failed_saying`). A command's value is
+        never it: that command ran, whatever it printed."""
+        if self.entry is None or isinstance(got, CommandResult):
+            return False
+        of = {file: rf"^{re.escape(str(file))}: {self.entry}\Z" for file in self.files}
+        return only_failed_saying(got, of)
+
+
+def switch_tried(account: str) -> Refusal:
+    """What otto does today, on some roads, as a declared login the server refuses: it types
+    ``su`` for them, and raises its refusal of the password prompt it is asked, whole."""
+    return Refusal(LoginProxyError, account, (NO_PASSWORD_SENTENCE,), whole=True)
+
+
+@dataclasses.dataclass(frozen=True)
+class SwitchAnswered(FileRefusal):
+    """The same (:func:`switch_tried`), as ``nc``'s put answers it: in a failed result, and
+    never raised."""
+
+    def matches(self, got: Any) -> bool:
+        """Whether *got* answered it for its file."""
+        return self.answered(got)
+
+
+def switch_answered(account: str) -> SwitchAnswered:
+    """:class:`SwitchAnswered` for *account*: the file's entry is all that
+    :func:`switch_tried` raises."""
+    said = re.escape(NO_PASSWORD_SENTENCE.format(account=account))
+    return SwitchAnswered(
+        LoginProxyError, account, (NO_PASSWORD_SENTENCE,), whole=True, entry=NAME + said
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class ServerRefusal(FileRefusal):
+    """What a call owes as a declared login the server refuses: the denial its route gives,
+    naming the account, with no other road tried (:func:`fell_back`).
+
+    One denial a route, whole, of exactly one class, and nothing else is one
+    (:func:`~tests.conformance._identity.server_refusal` gives each route's): another error
+    that names the account, a denial of another account that mentions this one, or another
+    file's denial is not. Every error of the call is an answer for this to read
+    (:attr:`raises`). :attr:`sentences` holds one denial as its route words it, ``{host}`` and
+    ``{account}`` to fill in, for a control to offer and a failure to show.
+    """
+
+    denies: "type[BaseException]" = OttoError
+    """The class the denial itself has."""
+
+    shape: str = ""
+    """The whole denial as a regex, ``{account}`` where the product names the account."""
+
+    answering: "frozenset[str]" = frozenset()
+    """The verbs of a transfer that meets the denial while it moves one file, and so answers it
+    for that file; every other call meets it before that, and raises it."""
+
+    def about(self, verb: str, *files: PurePath) -> "Self":
+        """This denial, of a transfer, a *verb* of *files* and nothing else, in the one form
+        that *verb* gives it (:attr:`answering`)."""
+        entry = self._shaped() if verb in self.answering else None
+        return dataclasses.replace(self, files=files, entry=entry)
+
+    def _shaped(self) -> str:
+        """:attr:`shape` for :attr:`account`."""
+        return self.shape.replace("{account}", re.escape(self.account))
+
+    def answered(self, got: Any) -> bool:
+        """Whether *got* is a transfer that answered this denial (:meth:`FileRefusal.answered`),
+        what each file's entry says of its own file being it (:meth:`worded`)."""
+        return super().answered(got) and all(
+            self.worded(entry_said(got, file).removeprefix(f"{file}: ")) for file in self.files
+        )
+
+    def matches(self, got: Any) -> bool:
+        """Whether *got* is that denial, in the form the call gives it: answered for each file
+        where :attr:`entry` is set, and else raised."""
+        if self.entry is not None:
+            return self.answered(got)
+        return type(got) is self.denies and self.worded(str(got))
+
+    def worded(self, text: str) -> bool:
+        """Whether *text* is the whole denial, saying of no other road (:func:`fell_back`), the
+        host's own quoted words included. THE ONE PREDICATE, for an error and for a file's
+        entry, which what the transfer says of the whole call repeats."""
+        return re.fullmatch(self._shaped(), text) is not None and not fell_back(text)
+
+    def spoken(self, host_id: str) -> str:
+        """The denial as its route words it about *host_id*."""
+        return self.sentences[0].format(host=host_id, account=self.account)
+
+    def error(self, host_id: str) -> BaseException:
+        """The denial as its route raises it about *host_id*, for a control to offer."""
+        return self.denies(self.spoken(host_id))
+
+    def __str__(self) -> str:
+        said = self.spoken("<host>")
+        return f"{self.denies.__name__} saying {said!r}, with no switch or sudo tried"
 
 
 def owed_refusal(owed: "object") -> "Refusal | None":
@@ -416,12 +612,24 @@ def login_elevation_owed(resolved: ResolvedCell, word: str) -> "Answer | Denied"
 
 
 def named_targets(resolved: ResolvedCell) -> "list[Target]":
-    """The targets reached by name: every one but root, which is reached by elevation.
+    """The targets reached by name: every one but root, which is reached by elevation, and a
+    login the server refuses, which nothing reaches (:func:`server_refused_targets`).
 
     THE ONE SELECTION of the users a ``user=`` or ``as_user()`` road names, for
     the options table (:func:`identity_roads`) and the identity contract.
     """
-    return [target for target in resolved.targets if target.reached_by != ELEVATION]
+    others = (ELEVATION, SERVER_REFUSED)
+    return [target for target in resolved.targets if target.reached_by not in others]
+
+
+def server_refused_targets(resolved: ResolvedCell) -> "list[Target]":
+    """The targets the lab entry declares as a login their server refuses.
+
+    THE ONE SELECTION of them, for the contracts that ask one beside the users of
+    :func:`named_targets`: every call as one owes :class:`ServerRefusal`, whatever the login
+    may elevate to.
+    """
+    return [target for target in resolved.targets if target.reached_by == SERVER_REFUSED]
 
 
 def as_user_targets(resolved: ResolvedCell) -> "list[Target]":

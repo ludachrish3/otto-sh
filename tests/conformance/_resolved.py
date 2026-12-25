@@ -90,24 +90,28 @@ PROXY = "proxy"
 ELEVATION = "elevation"
 """root, reached by elevating the cell's login."""
 
+SERVER_REFUSED = "server-refused"
+"""A target the lab entry declares by its login name alone, which the format reads as a login by
+ssh key or agent, and whose server takes neither: the account has no password and no key."""
+
 STAND_IN = "stand-in"
 """The hermetic venue's simulated user: a name ``id`` reports, with no account behind it."""
 
 
 @dataclass(frozen=True)
 class Target:
-    """A user a cell's login can reach other than itself, as the cell's facts declare it."""
+    """A user a cell's login can name other than itself, as the cell's facts declare it."""
 
     user: str
     """The account's name."""
 
     reached_by: str
-    """How the cell reaches it: :data:`OWN_LOGIN`, :data:`PROXY`, :data:`ELEVATION` or
-    :data:`STAND_IN`."""
+    """How the cell reaches it: :data:`OWN_LOGIN`, :data:`PROXY`, :data:`SERVER_REFUSED`,
+    :data:`ELEVATION` or :data:`STAND_IN`."""
 
     sudo: "SudoFact | None" = None
     """What sudo does for this account, from the venue's table; ``None`` where the venue
-    has no fact for it (a proxy user, and root, who needs none)."""
+    has no fact for it (a proxy user, one the server refuses, and root, who needs none)."""
 
     via: "str | None" = None
     """The account a :data:`PROXY` target's proxy is typed from; ``None`` for any other."""
@@ -221,6 +225,11 @@ class ResolvedCell:
     the lab entry (:func:`~tests.conformance._entry.proxy_users_on`). Set by the
     bed venue; empty on a hermetic cell, whose resolved entry declares none (the
     stand-in's cred is added by its opener, after resolution)."""
+
+    server_refused_users: tuple[str, ...] = ()
+    """The users the lab entry declares as a login their server refuses, read off it
+    (:func:`~tests.conformance._entry.server_refused_users_on`). Set by the bed venue, on a leg
+    from its transformed entry; empty on a hermetic cell, whose entry declares none."""
 
     switch_user_direct: bool = False
     """Whether :attr:`switch_user` has a login of its own (a proxy-less cred), so a
@@ -351,11 +360,12 @@ class ResolvedCell:
 
     @property
     def targets(self) -> "tuple[Target, ...]":
-        """The users this cell's login can reach other than itself, derived from its facts.
+        """The users this cell's login can name other than itself, derived from its facts.
 
         The second user (:attr:`switch_user`; :data:`STAND_IN` where it is the
         hermetic stand-in, else :data:`OWN_LOGIN`, since a venue names no other
-        kind), then each proxy user in cred order (:attr:`proxy_users`), then root
+        kind), then each proxy user in cred order (:attr:`proxy_users`), then each user the
+        server refuses (:attr:`server_refused_users`), then root
         (:data:`ELEVATION`) where the cell's login is known, is not root, and may
         sudo (:attr:`login_sudo`). A cell whose login is root, or that has none,
         has no root target. Derived on every read, so it can never disagree with
@@ -371,6 +381,7 @@ class ResolvedCell:
                 )
             )
         found += [Target(proxy.login, PROXY, via=proxy.via) for proxy in self.proxy_users]
+        found += [Target(user, SERVER_REFUSED) for user in self.server_refused_users]
         if self.login is not None and self.login != ROOT_LOGIN and may_sudo(self.login_sudo):
             found.append(Target(ROOT_LOGIN, ELEVATION))
         return tuple(found)
