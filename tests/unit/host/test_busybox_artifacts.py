@@ -320,6 +320,35 @@ def test_a_matching_pin_passes_and_a_missing_one_is_tolerated(tmp_path, monkeypa
     busybox._verify(release, artifact)  # unpinned: tolerated, per the docstring
 
 
+@pytest.mark.parametrize(
+    "pins", [None, {}, {"busybox-1.16.1-i686": ""}], ids=["no-file", "no-entry", "empty"]
+)
+def test_require_pin_refuses_a_missing_file_a_missing_entry_and_an_empty_one(
+    tmp_path, monkeypatch, pins
+):
+    """The strict rule verify_busybox and the guest image builder share; the cache's own check
+    tolerates all three."""
+    release = BUSYBOX_MATRIX[0]
+    pins_file = tmp_path / "pins.json"
+    if pins is not None:
+        pins_file.write_text(json.dumps(pins))
+    monkeypatch.setattr(busybox, "_PINS", pins_file)
+    with pytest.raises(busybox.BusyBoxDriftError, match="no pin"):
+        busybox.require_pin(release)
+    artifact = tmp_path / release.filename
+    artifact.write_bytes(b"x")
+    with pytest.raises(busybox.BusyBoxDriftError, match="no pin"):
+        busybox.verify_busybox(release, artifact)
+
+
+def test_require_pin_accepts_a_pinned_release(tmp_path, monkeypatch):
+    release = BUSYBOX_MATRIX[0]
+    pins_file = tmp_path / "pins.json"
+    pins_file.write_text(json.dumps({release.filename: "ab" * 32}))
+    monkeypatch.setattr(busybox, "_PINS", pins_file)
+    busybox.require_pin(release)
+
+
 def test_the_cache_override_is_a_declared_harness_opt_in(tmp_path, monkeypatch):
     """The override must be declared, or it is stripped and does nothing.
 

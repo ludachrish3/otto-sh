@@ -797,182 +797,13 @@ Vagrant.configure("2") do |config|
             fi
         BEFORE
 
-        # Per-config systemd units running each Zephyr image under QEMU.
-        #
-        # Why hand-rolled QEMU (vs `west build -t run`): running multiple
-        # Zephyr instances concurrently requires each to attach to a distinct
-        # TAP. Zephyr's qemu_x86 board.cmake hard-codes the TAP name (`zeth`)
-        # in its QEMU args, with no Kconfig knob to override it. So otto
-        # invokes qemu-system-i386 directly, parametrizing the TAP name and
-        # the build directory per config. The flags below are the qemu_x86
-        # invocation Zephyr 3.7 LTS uses: `-cpu qemu32,+nx,+pae` is
-        # load-bearing (without PAE the guest triple-faults before the kernel
-        # runs); `q35` is the PCIe-capable machine the e1000 NIC requires.
-        # **Build-verify these flags on first provision** — the exact set
-        # may differ slightly from what `west build -t run` would produce.
-        #
-        # Each instance gets its own TAP (`zeth-<id>`) created in-band by an
-        # `ExecStartPre=ip tuntap add ...` (more compact and easier to
-        # parametrize than net-tools' `zeth.conf`), its own host-side IP on
-        # 192.0.2.0/24 (.2, .4, .6) matching the Zephyr-side IP set in its
-        # config's overlay.conf (.1, .3, .5), and its own systemd unit
-        # (`zephyr-qemu-<id>.service`) so any one can be restarted
-        # independently — useful when iterating on a single config's overlays.
-        zephyr.vm.provision "shell", name: "zephyr-qemu", keep_color: true, inline: <<-SHELL
-
-            # `cfg:short:host_ip` per entry. The `short` is a TAP-friendly id
-            # (Linux IFNAMSIZ caps interface names at 15 chars, so the long
-            # cfg ids like `v3_7_fat_ram` overflow `zeth-${cfg}` — confirmed
-            # by `Error: argument "zeth-v3_7_fat_ram" is wrong: "name" not a
-            # valid ifname`). Build dirs and systemd unit names use the long
-            # cfg id; only the kernel-visible TAP name uses the short.
-            #
-            # Each instance gets its own /30 subnet so the host's routing
-            # table has a distinct route per TAP — instances on a shared
-            # /24 produce overlapping routes, the kernel picks one, and the
-            # others are unreachable. Multi-LTS /30 layout (Zephyr/host):
-            #   3.7  FAT:    .1/.2    (192.0.2.0/30)
-            #   3.7  LFS:    .5/.6    (192.0.2.4/30)
-            #   3.7  no_fs:  migrated to ARM serial — see ARM_INSTANCES (no_fs_arm)
-            #   2.7  FAT:    .13/.14  (192.0.2.12/30)
-            #   4.4  LFS:    .29/.30  (192.0.2.28/30)
-            # Resolve the Zephyr-SDK qemu binary ONCE here and bake the
-            # absolute path into each wrapper script below. An earlier draft
-            # tried to defer this to wrapper-run time (``SDK_QEMU=\$(ls
-            # ...)`` inside the heredoc), but Ruby's <<-SHELL heredoc strips
-            # the backslash from ``\$`` before bash ever sees it — the ``ls``
-            # then ran at provision time anyway *and* the ``\$SDK_QEMU``
-            # expansion in ``exec`` became ``$SDK_QEMU`` (empty), yielding
-            # ``exec ""`` in the wrapper.
-            SDK_QEMU=$(ls /home/vagrant/zephyr-sdk-*/sysroots/*/usr/bin/qemu-system-i386 | head -1)
-            if [ -z "$SDK_QEMU" ]; then
-                echo "ERROR: zephyr-sdk qemu-system-i386 not found under /home/vagrant/zephyr-sdk-*/" >&2
-                exit 1
-            fi
-
-            for cfg_entry in "v3_7_fat_ram:fat:192.0.2.2"      \
-                             "v3_7_lfs:lfs:192.0.2.6"          \
-                             "v2_7_fat_ram:27fat:192.0.2.14"   \
-                             "v4_4_lfs:44lfs:192.0.2.30"; do
-                cfg=$(echo "$cfg_entry" | cut -d: -f1)
-                short=$(echo "$cfg_entry" | cut -d: -f2)
-                host_ip=$(echo "$cfg_entry" | cut -d: -f3)
-                tap_name="zeth-${short}"
-
-                # qemu_x86's emulated machine model differs by Zephyr era: the
-                # board moved from i440FX (qemu's default `pc` machine) to `q35`
-                # in Zephyr 3.0. 2.7 page-faults in early boot if launched on
-                # q35 (its kernel/page-tables assume i440FX), so it must use the
-                # default machine + `-no-acpi`; 3.7 and 4.4 use `q35,acpi=off`.
-                # These mirror each version's own `west build -t run` flags —
-                # hardcoding q35 for all silently crash-loops 2.7 at boot. (The
-                # version is the `cfg` prefix; see the wiki principle
-                # "delegate to the build system's run target".)
-                case "$cfg" in
-                    v2_7_*) machine_flags="-no-acpi" ;;
-                    *)      machine_flags="-machine q35,acpi=off" ;;
-                esac
-
-                cat > /home/vagrant/run-zephyr-qemu-${cfg}.sh <<EOF
-#!/usr/bin/env bash
-# Launch the ${cfg} Zephyr image under QEMU on TAP ${tap_name}. Hand-rolled
-# QEMU invocation (vs west build -t run) so each instance can take a
-# distinct TAP — Zephyr's run target hard-codes ifname=zeth.
-#
-# Uses the Zephyr-SDK-bundled qemu-system-i386 (v7.0.0), not the
-# apt-installed system one (v8.2.2). Something in e1000 emulation
-# changed between those versions that breaks Zephyr 3.7's e1000 driver:
-# the guest boots and shell_telnet inits, but ARP replies never make it
-# back through to the host (TX increments, RX never moves). The SDK
-# binary is what 'west build -t run' uses, and is the known-good one.
-#
-# The SDK qemu path is resolved at provision time (above) and baked in
-# here so we never have to wrangle backslash escaping across Ruby /
-# bash / heredoc layers.
-#
-# Flags mirror Zephyr's own qemu_x86 build verbatim, with only the TAP
-# ifname diverging:
-#   -m 256             Zephyr kernel + network stack + shell need ~10 MB;
-#                      the rest is headroom for the FAT/RAM and LittleFS
-#                      flash-sim partitions, which are both RAM-backed
-#                      and sized at 100 MiB (see configs/v3_7_fat_ram/
-#                      app.overlay and configs/v3_7_lfs/app.overlay).
-#                      qemu_x86 is 32-bit (4 GiB max); 256 MiB is well
-#                      under that and leaves room for future growth.
-#   machine model    Per-version (baked in above): 3.x+ qemu_x86 is q35
-#                      without ACPI; 2.7 is i440FX (qemu's default 'pc'
-#                      machine) and faults on q35, so it gets -no-acpi only.
-#   -chardev/-serial/-mon  Zephyr's preferred serial+monitor multiplex
-#                      on stdio.
-set -euo pipefail
-exec ${SDK_QEMU} \\
-    -m 256 \\
-    -cpu qemu32,+nx,+pae \\
-    ${machine_flags} \\
-    -device isa-debug-exit,iobase=0xf4,iosize=0x04 \\
-    -no-reboot \\
-    -nographic \\
-    -chardev stdio,id=con,mux=on \\
-    -serial chardev:con \\
-    -mon chardev=con,mode=readline \\
-    -nic tap,model=e1000,script=no,downscript=no,ifname=${tap_name} \\
-    -kernel /home/vagrant/build/${cfg}/zephyr/zephyr.elf
-EOF
-                chown vagrant:vagrant /home/vagrant/run-zephyr-qemu-${cfg}.sh
-                chmod +x /home/vagrant/run-zephyr-qemu-${cfg}.sh
-
-                cat > /etc/systemd/system/zephyr-qemu-${cfg}.service <<EOF
-[Unit]
-Description=Zephyr shell sample (${cfg}) under QEMU on ${tap_name}
-After=network.target
-
-[Service]
-Type=simple
-User=vagrant
-ExecStartPre=+/bin/sh -c 'ip link del ${tap_name} 2>/dev/null; ip tuntap add ${tap_name} mode tap user vagrant && ip link set ${tap_name} up && ip addr add ${host_ip}/30 dev ${tap_name}'
-ExecStart=/home/vagrant/run-zephyr-qemu-${cfg}.sh
-ExecStopPost=+/bin/sh -c 'ip link set ${tap_name} down 2>/dev/null; ip tuntap del ${tap_name} mode tap 2>/dev/null; true'
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-EOF
-            done
-
-            systemctl daemon-reload
-
-            # Clean up the legacy single-instance unit from a prior provision
-            # (it was named `zephyr-qemu.service` before the multi-config
-            # refactor). Safe to run when it doesn't exist.
-            systemctl stop zephyr-qemu.service 2>/dev/null || true
-            systemctl disable zephyr-qemu.service 2>/dev/null || true
-            rm -f /etc/systemd/system/zephyr-qemu.service /home/vagrant/run-zephyr-qemu.sh
-
-            # Stale TAPs from prior provisions — both the legacy single-
-            # instance `zeth` and the pre-shortening long names from before
-            # the IFNAMSIZ fix. Each `ip link del` is a no-op if absent.
-            # Without this, a previously-running service holds the OLD TAP
-            # name (since `systemctl enable --now` does not restart already-
-            # running units to pick up an updated unit file).
-            for iface in zeth                                                       \
-                         zeth-v3_7_fat_ram zeth-v3_7_lfs zeth-v3_7_no_fs            \
-                         zeth-fat zeth-lfs zeth-nofs                                \
-                         zeth-27fat zeth-27lfs zeth-27nofs                          \
-                         zeth-44fat zeth-44lfs zeth-44nofs; do
-                ip link del "$iface" 2>/dev/null || true
-            done
-
-            # `restart` (not just `enable --now`) so already-running services
-            # actually pick up the regenerated unit file, wrapper script, and
-            # — critically — the fresh TAPs the new ExecStartPre creates.
-            for cfg in v3_7_fat_ram v3_7_lfs   \
-                       v2_7_fat_ram                        \
-                       v4_4_lfs; do
-                systemctl enable zephyr-qemu-${cfg}.service
-                systemctl restart zephyr-qemu-${cfg}.service
-            done
-        SHELL
+        # The x86 guests: one systemd unit each (`zephyr-qemu-<id>.service`, so any one can be
+        # restarted alone), on its own TAP and /30, running the firmware the two build steps above
+        # leave in the table's firmware_dir. Their wrappers, units, the retired-TAP clean-up and
+        # the rule for when a guest restarts are in scripts/bed/guests/zephyr.sh, which the
+        # hosted bed's containers run too; the guests and their addresses are
+        # scripts/bed/zephyr_guests.json's.
+        provision_zephyr_guests(zephyr, "zephyr-qemu", "guests", "x86")
 
         # ARM mps2_an385 Zephyr beds, each driven over a QEMU `-serial telnet:`
         # bridge (NOT the in-guest NIC — the mps2 LAN9118 wedges on a multi-frame
@@ -987,30 +818,15 @@ EOF
         #     docs/superpowers/plans/2026-06-05-embedded-arm-bed-migration.md).
         # otto reaches each via the test4 SSH hop, then telnets its port. Unlike
         # the x86 net beds they need no TAP / /30 / SNMP relay — the serial bridge
-        # carries the whole console. Adding an instance = one row in the
-        # ARM_INSTANCES table below (and its row in scripts/bed/zephyr_guests.json, which the
-        # firmware build reads).
+        # carries the whole console. Adding an instance = one row in
+        # scripts/bed/zephyr_guests.json (the firmware build and scripts/bed/guests/zephyr.sh read
+        # it, and the latter says what each port and the loopback alias are for).
         #
         # Two builds back the coverage flow, on two machines: the dev VM builds
         # the instrumented *extension* (.llext, loaded at runtime, version-matched
         # to each host's Zephyr version) and runs the cross-gcov report; THIS VM
         # builds + runs the stock *base image* the extension loads into. The split
         # mirrors the x86 beds (this VM runs images; the dev VM builds + reports).
-        #
-        # ARM_INSTANCES columns: id | zver | zsdk | zephyr-board | build-dir | lo-addr | port | pport | sample | overlay-config
-        # `pport` is the raw-TCP *protocol* serial port (QEMU's second -serial,
-        # which lands on uart1 = the zephyr,uart-pipe device); `-` = console
-        # only. Raw tcp:, not telnet:, because protocol frames are binary and
-        # telnet IAC-escapes 0xFF. Added for the basecamp LLEXT product
-        # (todo/testbed-request.md); ports mirror the console's (23xx -> 24xx).
-        # `lo-addr` no longer names the console listener (UART0's telnet now
-        # binds 127.0.0.1 — see the unit step below); it carries only the lo
-        # alias the raw uart1 `tcp:` protocol port (`pport`) binds to.
-        # NB: lo-addr must be a *host* address — not the network/broadcast of a
-        # /30 owned by a zeth-* TAP. Those route to the (linkdown) TAP rather than
-        # the /32 the unit adds to lo, so TCP connects fail "Network unreachable".
-        # The cov /30 is 192.0.2.32/30 (.33/.34 = cov/cov44; .35 = its broadcast),
-        # so no_fs_arm uses .37, the first host of the otherwise-free 192.0.2.36/30.
         #
         # The ARM guests' firmware: the same recipe as the x86 guests', for the group's own versions,
         # SDK toolchains and overlays (scripts/bed/zephyr_guests.json; each row's `sample` and
@@ -1020,178 +836,20 @@ EOF
         # only a VM's provisioner may take such directories over.
         provision_zephyr_build(zephyr, "zephyr-qemu-cov-build", "build", "arm", "--adopt", privileged: false)
 
-        # Root step: write each cov QEMU run-script + systemd unit (the build
-        # above runs unprivileged, like zephyr-workspace; unit files need root).
-        zephyr.vm.provision "shell", name: "zephyr-qemu-cov-unit", keep_color: true, inline: <<-SHELL
+        # The ARM guests' wrappers and units (the build above runs unprivileged, like
+        # zephyr-workspace; unit files need root). Serial telnet, no NIC, no TAP: the serial
+        # bridge carries the whole console, and the guests are reached through the test4 SSH hop.
+        provision_zephyr_guests(zephyr, "zephyr-qemu-cov-unit", "guests", "arm")
 
-            # apt's qemu-system-arm (8.2.2) is the binary the feasibility gate
-            # proved for the serial mps2 instance. The SDK qemu was needed only
-            # on x86 (its e1000 emulation differs); the serial bridge uses no
-            # NIC, so the system qemu is fine here. Both versions share the QEMU
-            # machine name `mps2-an385` (independent of the Zephyr board string).
-            QEMU_ARM=$(command -v qemu-system-arm || true)
-            if [ -z "$QEMU_ARM" ]; then
-                echo "ERROR: qemu-system-arm not found (add it to zephyr-deps)" >&2
-                exit 1
-            fi
+        # SNMP UDP relay: bridges otto's SNMP manager to each x86 guest's agent (UDP/161), over a
+        # channel that does not contend with the guest's single telnet shell session. The guests
+        # live on TAP-side /30s that only this VM reaches, and SSH forwards TCP only, so a socat
+        # relay on this VM's private-network address does what a UDP hop would.
+        provision_zephyr_guests(zephyr, "zephyr-snmp-relay", "relays")
 
-            # UART0 → telnet on 127.0.0.1:<port> (the console term tunnels into
-            # this VM and forwards localhost:port); the lo alias ${addr} remains
-            # for the raw uart1 protocol port (ports use 23xx because 23 is
-            # privileged + already taken).
-            while IFS='|' read -r id zver zsdk board build_dir addr port pport sample overlay; do
-                [ -z "$id" ] && continue
-
-                # Rows with a pport get a second -serial: QEMU hands -serial
-                # args to the machine's CMSDK UARTs in order, so it lands on
-                # uart1 — the zephyr,uart-pipe device the ext_svc accessor
-                # returns. Raw tcp:, NOT telnet: — extension protocols carry
-                # arbitrary binary and telnet would IAC-escape 0xFF bytes.
-                proto_serial=""
-                if [ "${pport}" != "-" ]; then
-                    proto_serial="-serial tcp:${addr}:${pport},server=on,wait=off "
-                fi
-
-                cat > /home/vagrant/run-zephyr-qemu-${id}.sh <<EOF
-#!/usr/bin/env bash
-# Launch the ${id} instance (zephyr ${zver}, ${board}) under QEMU, bridging UART
-# to a telnet listener on 127.0.0.1:${port} (the console term tunnels into this
-# VM and forwards localhost:port). Serial-telnet (no NIC): the mps2 LAN9118
-# can't receive a multi-frame load_hex line, and a serial console needs no
-# in-guest networking anyway. See tests/project3/docs/feasibility.md ("pivot to
-# serial-telnet"). A second -serial (raw tcp, binary-safe) bridges uart1 for
-# extension protocols where the instance table defines a pport.
-set -euo pipefail
-exec ${QEMU_ARM} \\
-    -machine mps2-an385 \\
-    -display none \\
-    -monitor none \\
-    -serial telnet:127.0.0.1:${port},server,nowait \\
-    ${proto_serial}\\
-    -kernel ${build_dir}/zephyr/zephyr.elf
-EOF
-                chown vagrant:vagrant /home/vagrant/run-zephyr-qemu-${id}.sh
-                chmod +x /home/vagrant/run-zephyr-qemu-${id}.sh
-
-                cat > /etc/systemd/system/zephyr-qemu-${id}.service <<EOF
-[Unit]
-Description=Zephyr ${zver} serial-telnet instance (${board}) under QEMU
-After=network.target
-
-[Service]
-Type=simple
-User=vagrant
-# Put the telnet listen address on lo so the hop's in-VM telnet can reach it.
-ExecStartPre=+/bin/sh -c 'ip addr add ${addr}/32 dev lo 2>/dev/null; true'
-ExecStart=/home/vagrant/run-zephyr-qemu-${id}.sh
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-EOF
-                systemctl enable zephyr-qemu-${id}.service
-            done <<'ARM_INSTANCES'
-cov|v3_7|0.16.8|mps2_an385|/home/vagrant/build/cov_base|192.0.2.33|2323|2423|samples/subsys/llext/shell_loader|cov_an385
-cov44|v4_4|1.0.1|mps2/an385|/home/vagrant/build/cov_base_v4_4|192.0.2.34|2324|2424|samples/subsys/llext/shell_loader|cov_an385
-no_fs_arm|v3_7|0.16.8|mps2_an385|/home/vagrant/build/no_fs_arm|192.0.2.37|2325|-|samples/subsys/shell/shell_module|v3_7_no_fs_arm
-ARM_INSTANCES
-
-            systemctl daemon-reload
-            # `restart` (not just `enable --now`) so a re-provision picks up a
-            # regenerated unit/run-script, matching the x86 loop's behavior.
-            for id in cov cov44 no_fs_arm; do
-                systemctl restart zephyr-qemu-${id}.service
-            done
-        SHELL
-
-        # SNMP UDP relay — bridges otto's SNMP manager to each Zephyr
-        # instance's agent (UDP/161) over a channel that does NOT contend with
-        # the single telnet shell session.
-        #
-        # Topology note: the dev VM (10.10.200.100) and this zephyr VM
-        # (10.10.200.14) share the private /24, but the Zephyr instances live
-        # on TAP-side /30s (192.0.2.x) that are reachable ONLY from inside this
-        # VM. So a socat relay bound to this VM's private-network address lets
-        # otto's pysnmp reach each agent directly over 10.10.200.0/24 — no
-        # SSH-UDP tunnelling (SSH forwards TCP only). Each instance gets a
-        # distinct relay port on 10.10.200.14; the host's lab data points its
-        # `snmp` block at 10.10.200.14:<port>. (A general "UDP over an SSH hop"
-        # otto feature — for real targets genuinely behind an SSH-only hop — is
-        # tracked in todo/udp_hop_forwarding.md and would retire this relay.)
-        #
-        # `cfg:zephyr_ip:relay_port` — zephyr_ip is the device side of each
-        # /30 (host_ip - 1; see the zephyr-qemu /30 table above).
-        zephyr.vm.provision "shell", name: "zephyr-snmp-relay", keep_color: true, inline: <<-SHELL
-            for relay_entry in "v3_7_fat_ram:192.0.2.1:16101"   \
-                               "v3_7_lfs:192.0.2.5:16102"        \
-                               "v2_7_fat_ram:192.0.2.13:16104"   \
-                               "v4_4_lfs:192.0.2.29:16108"; do
-                cfg=$(echo "$relay_entry" | cut -d: -f1)
-                zephyr_ip=$(echo "$relay_entry" | cut -d: -f2)
-                relay_port=$(echo "$relay_entry" | cut -d: -f3)
-
-                cat > /etc/systemd/system/zephyr-snmp-relay-${cfg}.service <<EOF
-[Unit]
-Description=SNMP UDP relay for Zephyr ${cfg} (10.10.200.14:${relay_port} -> ${zephyr_ip}:161)
-# The relay only makes sense while the instance is up; pull it along with the
-# QEMU unit so a restart of the instance re-establishes the relay's peer.
-After=zephyr-qemu-${cfg}.service
-Requires=zephyr-qemu-${cfg}.service
-
-[Service]
-Type=simple
-# UDP4-LISTEN,fork spawns a child per client so concurrent pollers don't
-# serialize; -T15 reaps idle children. reuseaddr survives quick restarts.
-ExecStart=/usr/bin/socat -T15 UDP4-LISTEN:${relay_port},bind=10.10.200.14,fork,reuseaddr UDP4:${zephyr_ip}:161
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-EOF
-            done
-
-            systemctl daemon-reload
-            for cfg in v3_7_fat_ram v3_7_lfs   \
-                       v2_7_fat_ram                        \
-                       v4_4_lfs; do
-                systemctl enable zephyr-snmp-relay-${cfg}.service
-                systemctl restart zephyr-snmp-relay-${cfg}.service
-            done
-        SHELL
-
-        # Optional TFTP path — deferred per the embedded plan but provisioned
-        # for future use. Bound to zeth-v3_7_fat_ram's host side (192.0.2.2)
-        # only, so it is reachable from the FAT Zephyr instance but not
-        # exposed on the private network. Ordered After=/Requires= the FAT
-        # service so tftpd binds after that TAP exists. (Future: a parallel
-        # set of unit drop-ins per Zephyr instance, if TFTP becomes the
-        # default transfer for any of them.)
-        zephyr.vm.provision "shell", name: "zephyr-tftp", keep_color: true, inline: <<-SHELL
-
-            apt -y install tftpd-hpa
-
-            mkdir -p /srv/tftp
-            chmod 777 /srv/tftp
-
-            cat > /etc/default/tftpd-hpa <<EOF
-TFTP_USERNAME="tftp"
-TFTP_DIRECTORY="/srv/tftp"
-TFTP_ADDRESS="192.0.2.2:69"
-TFTP_OPTIONS="--secure --create --permissive"
-EOF
-
-            mkdir -p /etc/systemd/system/tftpd-hpa.service.d
-            cat > /etc/systemd/system/tftpd-hpa.service.d/override.conf <<EOF
-[Unit]
-After=zephyr-qemu-v3_7_fat_ram.service
-Requires=zephyr-qemu-v3_7_fat_ram.service
-EOF
-
-            systemctl daemon-reload
-            systemctl enable tftpd-hpa
-        SHELL
+        # Optional TFTP path, provisioned for future use: bound to the first x86 guest's host side
+        # only, so that it is reachable from that guest and not from the private network.
+        provision_zephyr_guests(zephyr, "zephyr-tftp", "tftp")
 
         provision_chaos_guest(zephyr)
     end
@@ -1257,6 +915,7 @@ EOF
         # provisioning alone and names what is missing, for dev (no key) as for a
         # bed host; hosts.json and hosts.py are read only when a host is named.
         needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/#{dir}/#{script}.sh"]
+        needs << "scripts/bed/guests/_lib.sh" if dir == "guests"
         needs += ["scripts/bed/hosts.json", "scripts/bed/hosts.py"] if key
         needs << "tests/_fixtures/guest/ftp_jail.sh" if script == "ftp_jail"
         needs += reads
@@ -1282,13 +941,34 @@ EOF
     # run first. What the build reads under tests/firmware/zephyr is checked by the build itself, which
     # names a missing file before it downloads anything.
     def provision_zephyr_build(vm, name, *args, privileged:, before: "")
-        needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/guests/zephyr_build.sh",
-                 "scripts/bed/zephyr_guests.py", "scripts/bed/zephyr_guests.json", "scripts/bed/hosts.py"]
+        needs = zephyr_bed_files
         vm.vm.provision "shell", name: name, privileged: privileged, keep_color: true, inline: <<-SHELL
             set -e
             #{bed_files_check(needs)}
             #{before}
             bash /vagrant/scripts/bed/guests/zephyr_build.sh #{args.shelljoin}
+        SHELL
+    end
+
+    # What every Zephyr guest provisioner reads under /vagrant from scripts/bed.
+    def zephyr_bed_files
+        ["scripts/bed/provision/_lib.sh", "scripts/bed/guests/zephyr_build.sh",
+         "scripts/bed/zephyr_guests.py", "scripts/bed/zephyr_guests.json", "scripts/bed/hosts.py"]
+    end
+
+    # One part of `zephyr.sh`, install then start, as root: `part` is guests, relays or tftp, and
+    # `groups` (guests only) the groups of the table whose guests it sets up. The firmware they run is
+    # what the build provisioners left in the table's firmware_dir; zephyr.sh asks the build script
+    # whether it is whole, so the check of what the build reads under tests/firmware is the build's.
+    def provision_zephyr_guests(vm, name, part, *groups)
+        needs = zephyr_bed_files + ["scripts/bed/guests/_lib.sh", "scripts/bed/guests/zephyr.sh",
+                                    "scripts/bed/hosts.json"]
+        args = groups.shelljoin
+        vm.vm.provision "shell", name: name, keep_color: true, inline: <<-SHELL
+            set -e
+            #{bed_files_check(needs)}
+            bash /vagrant/scripts/bed/guests/zephyr.sh install-#{part} #{args}
+            bash /vagrant/scripts/bed/guests/zephyr.sh start-#{part} #{args}
         SHELL
     end
 

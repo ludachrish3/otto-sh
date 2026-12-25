@@ -519,3 +519,82 @@ def test_main_rebuilds_and_announces_only_what_the_stamps_say_changed(
     (dest / "initramfs-1.31.0.cpio.gz").unlink()
     assert run() == ["1.31.0"]
     assert (dest / "initramfs-1.31.0.cpio.gz").read_bytes() == built["1.31.0"]
+
+
+# --- the stamp is withdrawn before the image is replaced -------------------------------------
+
+
+def _fake_artifacts(tmp_path, monkeypatch, salt: "dict[str, str]"):
+    def fake_busybox_binary(release):
+        artifact = tmp_path / f"busybox-{release.version}"
+        artifact.write_bytes(
+            f"\x7fELF-fake-{release.version}-{salt.get(release.version, '')}".encode()
+        )
+        return artifact
+
+    monkeypatch.setattr("scripts.build_busybox_guest_images.busybox_binary", fake_busybox_binary)
+
+
+def test_a_cut_between_the_image_and_its_stamp_is_rebuilt_after_the_input_reverts(
+    tmp_path, monkeypatch, capsys
+):
+    """Image B replaced, stamp A still there, then the input goes back to A: the stamp must not
+    vouch for A over the image B that is on disk."""
+    dest = tmp_path / "bed"
+    module = tmp_path / "e1000.ko"
+    module.write_bytes(b"module")
+    argv = [
+        "--dest", str(dest), "--kernel-module", str(module), "--only", "1.28.1",
+    ]  # fmt: skip
+    salt: "dict[str, str]" = {}
+    _fake_artifacts(tmp_path, monkeypatch, salt)
+    assert main(argv) == 0
+    image = dest / "initramfs-1.28.1.cpio.gz"
+    stamp = dest / "initramfs-1.28.1.sha256"
+    image_a = image.read_bytes()
+
+    salt["1.28.1"] = "b"
+    real_write_text = Path.write_text
+
+    def cut_before_the_stamp(self, *args, **kwargs):
+        if self.name.endswith(".sha256"):
+            raise KeyboardInterrupt("cut off")
+        return real_write_text(self, *args, **kwargs)
+
+    with monkeypatch.context() as cut:
+        cut.setattr(Path, "write_text", cut_before_the_stamp)
+        with pytest.raises(KeyboardInterrupt):
+            main(argv)
+    assert image.read_bytes() != image_a, "image B was published"
+
+    salt.clear()
+    capsys.readouterr()
+    assert main(argv) == 0
+    assert "1.28.1: rebuilt" in capsys.readouterr().out
+    assert image.read_bytes() == image_a
+    assert stamp.read_text().strip() == hashlib.sha256(image_a).hexdigest()
+
+
+# --- every release the images need has a pin ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "pins", [None, "{}", '{"busybox-1.28.1-x86_64": ""}'], ids=["no-file", "no-entry", "empty"]
+)
+def test_the_builder_refuses_a_release_without_a_pin_before_building_anything(
+    tmp_path, monkeypatch, capsys, pins
+):
+    from tests._fixtures import busybox
+
+    pins_file = tmp_path / "pins.json"
+    if pins is not None:
+        pins_file.write_text(pins)
+    monkeypatch.setattr(busybox, "_PINS", pins_file)
+    _fake_artifacts(tmp_path, monkeypatch, {})
+    module = tmp_path / "e1000.ko"
+    module.write_bytes(b"module")
+    dest = tmp_path / "bed"
+    assert main(["--check-pins"]) == 2
+    assert "no pin" in capsys.readouterr().err
+    assert main(["--dest", str(dest), "--kernel-module", str(module), "--only", "1.28.1"]) == 2
+    assert not dest.exists(), "nothing is written for a release without a pin"

@@ -57,7 +57,12 @@ _tests_pkg.__spec__ = ModuleSpec("tests", loader=None, is_package=True)
 _tests_pkg.__spec__.submodule_search_locations = _tests_pkg.__path__
 sys.modules.setdefault("tests", _tests_pkg)
 
-from tests._fixtures.busybox import BUSYBOX_MATRIX, busybox_binary  # noqa: E402
+from tests._fixtures.busybox import (  # noqa: E402
+    BUSYBOX_MATRIX,
+    BusyBoxDriftError,
+    busybox_binary,
+    require_pin,
+)
 
 # Generated once with `openssl passwd -1 -salt bb otto` and pinned —
 # deterministic, and BusyBox login supports $1$ (MD5-crypt) on every
@@ -370,6 +375,11 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument(
         "--dropbear-pin", action="store_true", help="print the dropbear pin and stop"
     )
+    parser.add_argument(
+        "--check-pins",
+        action="store_true",
+        help="refuse (exit 2) unless every guest's BusyBox release has a pin, and stop",
+    )
     parser.add_argument("--only", default=None, help="build a single version")
     parser.add_argument(
         "--dropbear", type=Path, default=None, help="static x86_64 dropbear for the sshd guest"
@@ -383,11 +393,19 @@ def main(argv: "list[str] | None" = None) -> int:
         if args.dropbear_pin:
             print(f"{DROPBEAR_PIN.version}\t{DROPBEAR_PIN.sha256}\t{DROPBEAR_PIN.url}")
         return 0
-    if args.dest is None or args.kernel_module is None:
+    if not args.check_pins and (args.dest is None or args.kernel_module is None):
         parser.error("--dest and --kernel-module are required to build")
-    args.dest.mkdir(parents=True, exist_ok=True)
     by_version = {r.version: r for r in BUSYBOX_MATRIX}
     selected = [g for g in GUEST_TABLE if not args.only or g.version == args.only]
+    try:
+        for guest in GUEST_TABLE if args.check_pins else selected:
+            require_pin(by_version[guest.version])
+    except BusyBoxDriftError as exc:
+        print(f"build_busybox_guest_images: {exc}", file=sys.stderr)
+        return 2
+    if args.check_pins:
+        return 0
+    args.dest.mkdir(parents=True, exist_ok=True)
     needs_sshd = [g.element for g in selected if g.sshd == "dropbear"]
     if needs_sshd and (args.dropbear is None or args.dropbear_host_key is None):
         print(
@@ -415,6 +433,9 @@ def main(argv: "list[str] | None" = None) -> int:
             continue
         tmp = image.with_suffix(".gz.tmp")
         tmp.write_bytes(blob)
+        # The stamp goes first: a run cut off between the two leaves an image no stamp vouches
+        # for, which the next run rebuilds, never a stamp that vouches for another image.
+        stamp.unlink(missing_ok=True)
         tmp.replace(image)
         stamp.write_text(digest + "\n")
         print(f"{guest.version}: rebuilt ({digest[:12]})")

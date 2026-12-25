@@ -7,9 +7,9 @@ from the script.
 """
 
 import hashlib
-import platform
 import re
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -21,7 +21,8 @@ from tests.unit.scripts._zephyr_build_harness import FIRMWARE, ZephyrBed
 
 pytestmark = pytest.mark.interpreter_agnostic
 
-HOST = {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64"}[platform.machine()]
+HOST = "linux-x86_64"
+"""The architecture of the harness's ``uname`` stub, not of the machine the tests run on."""
 SDK_URL = "https://github.com/zephyrproject-rtos/sdk-ng/releases/download"
 X86 = ["v3_7_fat_ram", "v3_7_lfs", "v2_7_fat_ram", "v4_4_lfs"]
 """The x86 units in the table's order, which is the order of the checksum file."""
@@ -261,11 +262,13 @@ def test_a_run_cut_off_after_the_sdk_was_unpacked_leaves_no_sdk_for_the_next_run
     run = bed.run_script("build", "x86", kill_after_tar=True)
     assert run.returncode != 0
     assert not (bed.home / "zephyr-sdk-0.16.8").exists()
-    assert list(bed.home.glob(".zephyr-sdk.*")), "the oracle: the unpacked tree was left behind"
+    assert list(bed.home.glob(".otto-zephyr-sdk.*")), (
+        "the oracle: the unpacked tree was left behind"
+    )
     again = bed.run_script("build", "x86")
     assert again.returncode == 0, again.stderr
     assert "setup.sh -t x86_64-zephyr-elf -h -c" in again.calls
-    assert not list(bed.home.glob(".zephyr-sdk.*"))
+    assert not list(bed.home.glob(".otto-zephyr-sdk.*"))
 
 
 def test_each_build_is_pointed_at_its_versions_sdk(bed):
@@ -381,20 +384,21 @@ def test_a_west_update_that_fails_twice_is_tried_again_and_a_third_failure_ends_
 def test_a_first_build_cut_off_after_two_guests_leaves_no_manifest_and_no_checksums(bed):
     run = bed.run_script("build", "x86", kill_when="-d " + f"{bed.home}/build/v3_7_lfs")
     assert run.returncode != 0
-    assert (bed.out / "v2_7_fat_ram.elf").is_file()
+    assert not list(bed.out.glob("*.elf")), "nothing is published before every unit is built"
     assert not (bed.out / "x86.manifest").exists()
     assert not (bed.out / "x86.sha256").exists()
     assert bed.run_script("verify", "x86").returncode == 1
 
 
-def test_a_rebuild_cut_off_after_it_replaced_an_elf_no_longer_verifies(bed):
+def test_a_rebuild_cut_off_leaves_the_old_elves_in_place_and_verify_refusing(bed):
     _built(bed, "x86")
     assert bed.run_script("verify", "x86").returncode == 0
+    before = {u: (bed.out / f"{u}.elf").read_bytes() for u in X86}
     patch = bed.checkout / FIRMWARE / "patches" / "v2_7-first.patch"
     patch.write_text(patch.read_text().replace("patched by", "again patched by"))
     run = bed.run_script("build", "x86", kill_when=f"-d {bed.home}/build/v3_7_fat_ram")
     assert run.returncode != 0
-    assert "again patched" in _elf(bed, "v2_7_fat_ram"), "the oracle: one elf was replaced"
+    assert {u: (bed.out / f"{u}.elf").read_bytes() for u in X86} == before
     assert not (bed.out / "x86.manifest").exists()
     verdict = bed.run_script("verify", "x86")
     assert verdict.returncode == 1
@@ -615,13 +619,21 @@ def test_out_dot_over_an_earlier_build_with_a_patch_edited_holds_the_new_firmwar
     assert bed.run_script("verify", "arm", "--out", ".", cwd=here).returncode == 0
 
 
-def test_a_build_that_fails_leaves_no_elf_of_the_groups_it_was_to_replace(bed):
+def test_a_build_that_fails_keeps_the_old_elves_and_verify_refuses(bed):
+    """A bootable elf is never removed before its replacement is complete."""
     _built(bed)
-    run = bed.run_script("build", "x86", fail_build="build/v2_7_fat_ram")
+    before = {u: (bed.out / f"{u}.elf").read_bytes() for u in X86}
+    run = bed.run_script("build", "x86", fail_build="build/v4_4_lfs")
     assert run.returncode != 0
-    assert not list(bed.out.glob("v*_*.elf")), "no elf of the x86 group from before the run"
+    assert {u: (bed.out / f"{u}.elf").read_bytes() for u in X86} == before
     assert bed.run_script("verify", "x86").returncode == 1
     assert bed.run_script("verify", "arm").returncode == 0, "the other group is not touched"
+
+
+def test_the_elves_are_published_only_once_every_unit_of_the_run_is_built(bed):
+    run = bed.run_script("build", "x86", "arm", fail_build="build/no_fs_arm")
+    assert run.returncode != 0
+    assert not list(bed.out.glob("*.elf"))
 
 
 # --- the reader's group list is asked for, and its failure ends the run -------------------------
@@ -1010,23 +1022,23 @@ def test_a_workspace_is_renamed_to_a_name_of_the_scripts_own_before_it_is_delete
     run = _built(bed, "x86")
     moves = [c for c in run.calls if c.startswith("mv ") and "zephyrproject-v4_4 " in c]
     assert len(moves) == 1, moves
-    assert re.search(r"/\.zephyr-trash\.\w+/gone$", moves[0])
-    assert not list(bed.home.glob(".zephyr-trash.*")), "and removed after"
+    assert re.search(r"/\.otto-zephyr-trash\.\w+/gone$", moves[0])
+    assert not list(bed.home.glob(".otto-zephyr-trash.*")), "and removed after"
 
 
 def test_what_a_run_cut_off_during_a_removal_left_is_removed_by_the_next_run(bed):
-    left = bed.home / ".zephyr-trash.abc123" / "gone" / "zephyr"
+    left = bed.home / ".otto-zephyr-trash.abc123" / "gone" / "zephyr"
     left.mkdir(parents=True)
     (left / "half").write_text("a workspace being deleted\n")
     _built(bed, "arm")
-    assert not list(bed.home.glob(".zephyr-trash.*"))
+    assert not list(bed.home.glob(".otto-zephyr-trash.*"))
 
 
 def test_an_sdk_set_up_that_did_not_finish_is_renamed_away_whole(bed):
     bed.run_script("build", "x86", STUB_SETUP_FAIL="1")
     run = _built(bed, "x86")
     assert [c for c in run.calls if c.startswith("mv ") and c.endswith("/gone")], run.calls
-    assert not list(bed.home.glob(".zephyr-trash.*"))
+    assert not list(bed.home.glob(".otto-zephyr-trash.*"))
 
 
 def test_an_empty_or_unreadable_setup_mark_starts_that_sdk_again(bed):
@@ -1437,3 +1449,169 @@ def test_a_workspace_with_an_empty_west_directory_and_a_clone_at_the_tag_is_made
     run = _built(bed, "arm")
     assert config.is_file()
     assert f"west init -l {bed.home}/zephyrproject-v3_7/zephyr" in run.calls
+
+
+# --- scratch names of the script's own ----------------------------------------------------------
+
+
+def test_what_a_stranger_left_under_the_old_scratch_names_is_not_removed(bed):
+    (bed.out / ".building").mkdir(parents=True)
+    (bed.out / ".building/theirs").write_text("a stranger's work\n")
+    for name in (".zephyr-trash.mine", ".zephyr-sdk.backup"):
+        (bed.home / name).mkdir()
+        (bed.home / name / "theirs").write_text("keep\n")
+    before = _snapshot(bed.out / ".building", bed.home / ".zephyr-trash.mine")
+    before |= _snapshot(bed.home / ".zephyr-sdk.backup")
+    _built(bed)
+    after = _snapshot(bed.out / ".building", bed.home / ".zephyr-trash.mine")
+    after |= _snapshot(bed.home / ".zephyr-sdk.backup")
+    assert after == before
+
+
+def test_the_scratch_directory_has_a_name_of_the_scripts_own_and_is_gone_after_a_build(bed):
+    run = bed.run_script("build", "arm", kill_when=f"-d {bed.home}/build/cov_base")
+    assert run.returncode != 0
+    assert (bed.out / ".otto-zephyr-building").is_dir()
+    _built(bed, "arm")
+    assert not (bed.out / ".otto-zephyr-building").exists()
+
+
+# --- --out: only characters that need no quoting ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "out", ["a b", "a;b", "a'b", "a$b", "a\nb", "caf\u00e9", "a`b`", "a*b", "a(b)", ""]
+)
+@pytest.mark.parametrize("verb", ["build", "verify"])
+def test_an_out_with_a_character_outside_the_safe_set_is_refused_before_any_change(
+    bed, tmp_path, out, verb
+):
+    before = _snapshot(bed.home)
+    run = bed.run_script(verb, "arm", "--out", out)
+    assert run.returncode == 1
+    assert "--out" in run.stderr
+    assert run.calls == []
+    assert _snapshot(bed.home) == before
+    assert not (bed.home / _LOCK).exists()
+
+
+def test_the_rule_applies_to_the_resolved_out_and_so_to_the_working_directory(bed, tmp_path):
+    spaced = tmp_path / "has space"
+    spaced.mkdir()
+    run = bed.run_script("build", "arm", "--out", "fw", cwd=spaced)
+    assert run.returncode == 1
+    assert "has space" in run.stderr
+    assert run.calls == []
+    assert not (spaced / "fw").exists()
+    assert bed.run_script("verify", "arm", "--out", "fw", cwd=spaced).returncode == 1
+
+
+def test_an_out_of_the_safe_characters_is_accepted(bed):
+    run = bed.run_script("build", "arm", "--out", "./fw/a_b-c+d.e")
+    assert run.returncode == 0, run.stderr
+    assert (bed.home / "fw/a_b-c+d.e/cov.elf").is_file()
+
+
+# --- --adopt is for a bed host's own provisioner only -------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["otto", "otto.dev", "", "nobody", "zephyr2"])
+@pytest.mark.parametrize("group", ["x86", "arm"])
+def test_adopt_on_a_machine_that_is_not_a_bed_host_touches_nothing(bed, name, group):
+    """The dev VM is named `otto`: the provisioner's own arguments must not reach its home."""
+    (bed.home / "zephyrproject-v3_7").mkdir()
+    (bed.home / "zephyrproject-v3_7/theirs").write_text("a developer's workspace\n")
+    before = _snapshot(bed.home)
+    run = bed.run_script("build", group, "--adopt", STUB_NODENAME=name)
+    assert run.returncode == 1
+    assert "not a host of the bed" in run.stderr
+    assert run.calls == []
+    assert _snapshot(bed.home) == before
+    assert not (bed.home / _LOCK).exists(), "refused before the lock is taken"
+
+
+@pytest.mark.parametrize("name", ["zephyr", "zephyr.lab.example", "test1"])
+def test_adopt_on_a_bed_host_goes_on(bed, name):
+    run = bed.run_script("build", "arm", "--adopt", STUB_NODENAME=name)
+    assert run.returncode == 0, run.stderr
+
+
+def test_without_adopt_the_machines_name_does_not_matter(bed):
+    """A runner's firmware job is not a bed host: the ownership marks are what protect a home."""
+    run = bed.run_script("build", "arm", STUB_NODENAME="otto")
+    assert run.returncode == 0, run.stderr
+
+
+# --- the architecture is the harness's, not the machine's ---------------------------------------
+
+
+def test_an_aarch64_host_downloads_the_aarch64_tarballs(bed):
+    run = bed.run_script("build", "arm", STUB_MACHINE="aarch64")
+    assert run.returncode == 0, run.stderr
+    urls = [c for c in run.calls if c.startswith("wget")]
+    assert urls
+    assert all("linux-aarch64" in u and "linux-x86_64" not in u for u in urls)
+
+
+def test_a_host_of_another_architecture_is_refused_before_anything_is_downloaded(bed):
+    run = bed.run_script("build", "arm", STUB_MACHINE="riscv64")
+    assert run.returncode == 1
+    assert "riscv64" in run.stderr
+    assert not [c for c in run.calls if c.startswith("wget")]
+
+
+# --- cuts while the elf files are published, and between the files that certify them -------------
+
+
+def _stale_x86(bed: ZephyrBed) -> "dict[str, bytes]":
+    """A complete x86 build, then another build id, so that no unit's next elf equals its last."""
+    bed.set_build_id("first")
+    _built(bed, "x86")
+    old = {u: (bed.out / f"{u}.elf").read_bytes() for u in X86}
+    bed.set_build_id("second")
+    return old
+
+
+def test_a_cut_during_the_publication_leaves_each_elf_whole_and_verify_refusing(bed):
+    old = _stale_x86(bed)
+    run = bed.run_script(
+        "build", "x86", STUB_KILL_BEFORE_MV="/.otto-zephyr-building/v2_7_fat_ram.elf"
+    )
+    assert run.returncode == -signal.SIGKILL
+    got = {u: (bed.out / f"{u}.elf").read_bytes() for u in X86}
+    built = {u: (bed.home / f"build/{u}/zephyr/zephyr.elf").read_bytes() for u in X86}
+    assert all(built[u] != old[u] for u in X86), "the oracle: every unit's bytes changed"
+    assert got["v3_7_fat_ram"] == built["v3_7_fat_ram"]
+    assert got["v3_7_lfs"] == built["v3_7_lfs"]
+    assert got["v2_7_fat_ram"] == old["v2_7_fat_ram"], "the cut: not yet replaced"
+    assert got["v4_4_lfs"] == old["v4_4_lfs"]
+    scratch = bed.out / ".otto-zephyr-building"
+    assert sorted(p.name for p in scratch.glob("*.elf")) == ["v2_7_fat_ram.elf", "v4_4_lfs.elf"]
+    assert (scratch / "v2_7_fat_ram.elf").read_bytes() == built["v2_7_fat_ram"]
+    assert not (bed.out / "x86.manifest").exists()
+    assert not (bed.out / "x86.sha256").exists()
+    assert bed.run_script("verify", "x86").returncode == 1
+
+
+def test_a_cut_between_the_checksums_and_the_manifest_is_refused(bed):
+    _stale_x86(bed)
+    run = bed.run_script("build", "x86", STUB_KILL_BEFORE_MV="/.otto-zephyr-building/x86.manifest")
+    assert run.returncode != 0
+    assert (bed.out / "x86.sha256").is_file(), "the oracle: the checksums were published"
+    assert not (bed.out / "x86.manifest").exists()
+    verdict = bed.run_script("verify", "x86")
+    assert verdict.returncode == 1
+    assert "x86.manifest" in verdict.stderr
+
+
+def test_a_cut_between_two_groups_leaves_the_first_complete_and_the_second_refused(bed):
+    run = bed.run_script(
+        "build", "x86", "arm", STUB_KILL_BEFORE_MV="/.otto-zephyr-building/cov.elf"
+    )
+    assert run.returncode != 0
+    assert bed.run_script("verify", "x86").returncode == 0
+    assert bed.run_script("verify", "arm").returncode == 1
+    assert not (bed.out / "arm.manifest").exists()
+    again = bed.run_script("build", "x86", "arm")
+    assert again.returncode == 0, again.stderr
+    assert bed.run_script("verify").returncode == 0

@@ -2,8 +2,8 @@
 
 The table replaces the guest tables that the Vagrantfile spelled four times and the version map it
 spelled twice. What the lab file states about a guest (address, ports, SNMP port, version) is held
-equal to ``lab.jsonnet``'s rendering; the tables that still stand inline in the Vagrantfile until
-the guest installer moves are held equal to the table, and those guards go with them.
+equal to ``lab.jsonnet``'s rendering; what the guest script writes from the table is tested in
+``test_bed_guest_zephyr``.
 """
 
 import json
@@ -40,17 +40,6 @@ def _lab_elements() -> "dict[str, dict]":
 
 def _vagrantfile() -> str:
     return (CHECKOUT_ROOT / "Vagrantfile").read_text()
-
-
-def _provisioner(name: str) -> str:
-    """The shell text of the zephyr VM's provisioner *name*, up to the next provisioner."""
-    text = _vagrantfile()
-    start = text.index(f'name: "{name}"')
-    ends = [
-        text.find(marker, start) for marker in ("zephyr.vm.provision", "provision_zephyr_build(")
-    ]
-    end = min((e for e in ends if e != -1), default=len(text))
-    return text[start:end]
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess:
@@ -139,109 +128,35 @@ def test_the_hop_journals_unit_table_is_the_tables_x86_units():
     assert named == {g["unit"] for g in _guests() if g["group"] == "x86"}
 
 
-# --- the table against the inline tables that stand until the installer moves ------------------
+# --- what the table says that the guest script and the build rely on ---------------------------
 
 
-def test_the_x86_units_taps_and_host_addresses_are_the_zephyr_qemu_tables():
-    inline = re.findall(r'"(\w+):(\w+):([\d.]+)"', _provisioner("zephyr-qemu"))
-    assert inline, "the zephyr-qemu table is not found"
-    x86 = [g for g in _guests() if g["group"] == "x86"]
-    assert [(g["unit"], g["tap"], g["host_ip"]) for g in x86] == [
-        (unit, f"zeth-{short}", host_ip) for unit, short, host_ip in inline
-    ]
-
-
-def test_the_x86_machine_flags_are_the_ones_the_wrapper_picks_by_version():
-    text = _provisioner("zephyr-qemu")
-    assert 'v2_7_*) machine_flags="-no-acpi"' in text
-    assert '*)      machine_flags="-machine q35,acpi=off"' in text
+def test_the_x86_machine_flags_are_the_ones_each_zephyr_era_needs():
+    """qemu_x86 moved from i440FX (qemu's default machine) to q35 in Zephyr 3.0: 2.7 faults on
+    q35, so it gets ``-no-acpi`` alone; 3.7 and 4.4 get ``q35,acpi=off``."""
     for guest in _guests():
         if guest["group"] == "x86":
             expected = ["-no-acpi"] if guest["version"] == "v2_7" else ["-machine", "q35,acpi=off"]
             assert guest["qemu_machine"] == expected, guest["unit"]
 
 
-def test_the_relay_ports_and_device_addresses_are_the_snmp_relay_table():
-    inline = re.findall(r'"(\w+):([\d.]+):(\d+)"', _provisioner("zephyr-snmp-relay"))
-    assert inline
-    x86 = [g for g in _guests() if g["group"] == "x86"]
-    assert [(g["unit"], g["address"], g["snmp_relay_port"]) for g in x86] == [
-        (unit, address, int(port)) for unit, address, port in inline
-    ]
-
-
-def test_the_arm_rows_are_the_cov_unit_table():
-    section = _provisioner("zephyr-qemu-cov-unit")
-    rows = re.search(r"<<'ARM_INSTANCES'\n(.*?)\nARM_INSTANCES\n", section, re.DOTALL)
-    assert rows, "the ARM_INSTANCES table is not found"
-    versions = _table()["versions"]
-    expected = []
-    for row in rows.group(1).splitlines():
-        unit, version, sdk, board, build_dir, address, port, protocol, sample, overlay = row.split(
-            "|"
-        )
-        assert versions[version]["sdk"] == sdk
-        expected.append(
-            (
-                unit,
-                version,
-                board,
-                build_dir,
-                address,
-                int(port),
-                None if protocol == "-" else int(protocol),
-                sample,
-                [f"configs/{overlay}/overlay.conf"],
-            )
-        )
-    arm = [g for g in _guests() if g["group"] == "arm"]
-    assert [
-        (
-            g["unit"],
-            g["version"],
-            g["board"],
-            f"{_table()['install_root']}/{g['build_dir']}",
-            g["address"],
-            g["console_port"],
-            g["protocol_port"],
-            f"{g['sample']}",
-            g["overlays"],
-        )
-        for g in arm
-    ] == [
-        (unit, version, board, build_dir, address, port, protocol, sample, overlays)
-        for unit, version, board, build_dir, address, port, protocol, sample, overlays in expected
-    ]
-    assert all(g["qemu_machine"] == ["-machine", "mps2-an385"] for g in arm)
-    assert "-machine mps2-an385" in section
-
-
-def test_the_x86_build_dirs_are_the_ones_the_unit_wrappers_boot_from():
-    text = _provisioner("zephyr-qemu")
-    assert "-kernel /home/vagrant/build/${cfg}/zephyr/zephyr.elf" in text
+def test_the_x86_build_dirs_are_named_for_their_units():
     for guest in _guests():
         if guest["group"] == "x86":
             assert guest["build_dir"] == f"build/{guest['unit']}"
 
 
-def test_the_tftp_unit_and_address_are_the_fat_guests():
+def test_the_tftp_unit_is_the_fat_guest():
     tftp = _table()["tftp"]
-    section = _provisioner("zephyr-tftp")
     (guest,) = [g for g in _guests() if g["unit"] == tftp["unit"]]
-    assert f'TFTP_ADDRESS="{guest["host_ip"]}:{tftp["port"]}"' in section
-    assert f"After=zephyr-qemu-{guest['unit']}.service" in section
     assert guest["element"] == "zephyr37_fat"
+    assert guest["host_ip"], "the server binds the host side of that guest's /30"
 
 
-def test_the_retired_taps_are_what_the_clean_up_loop_names_less_the_live_ones():
-    """The loop deletes four TAPs that a guest is running on; the table names only the retired."""
-    loop = re.search(r"for iface in (.*?); do", _provisioner("zephyr-qemu"), re.DOTALL)
-    assert loop
-    named = loop.group(1).replace("\\", " ").split()
+def test_the_retired_taps_are_named_apart_from_every_live_one():
     live = {g["tap"] for g in _guests() if g["tap"]}
-    assert live < set(named), "the inline loop no longer holds the live ones; this guard has lapsed"
     retired = _table()["retired_taps"]
-    assert set(retired) == set(named) - live
+    assert retired
     assert not set(retired) & live
 
 
@@ -266,6 +181,32 @@ def test_the_listed_overlays_are_exactly_the_files_the_old_implicit_rule_picked(
     if (FIRMWARE / config / "app.overlay").is_file():
         expected.append(f"{config}/app.overlay")
     assert guest["overlays"] == expected
+
+
+_BUILT_AS = {
+    # unit: (board, sample below zephyr/, the directory under configs/ that holds its overlays)
+    "v3_7_fat_ram": ("qemu_x86", "samples/subsys/shell/shell_module", "v3_7_fat_ram"),
+    "v3_7_lfs": ("qemu_x86", "samples/subsys/shell/shell_module", "v3_7_lfs"),
+    "v2_7_fat_ram": ("qemu_x86", "samples/subsys/shell/shell_module", "v2_7_fat_ram"),
+    "v4_4_lfs": ("qemu_x86", "samples/subsys/shell/shell_module", "v4_4_lfs"),
+    "cov": ("mps2_an385", "samples/subsys/llext/shell_loader", "cov_an385"),
+    "cov44": ("mps2/an385", "samples/subsys/llext/shell_loader", "cov_an385"),
+    "no_fs_arm": ("mps2_an385", "samples/subsys/shell/shell_module", "v3_7_no_fs_arm"),
+}
+"""What each guest is built as, written out from the provisioners' old tables (the x86 loop's
+shell_module sample and per-config directory; the ARM table's board, sample and overlay column)."""
+
+
+def test_each_guests_board_sample_and_config_directory_are_the_ones_it_was_always_built_as():
+    found = {
+        g["unit"]: (
+            g["board"],
+            g["sample"],
+            {o.split("/")[1] for o in g["overlays"] if o.startswith("configs/")},
+        )
+        for g in _guests()
+    }
+    assert found == {unit: (b, s, {d}) for unit, (b, s, d) in _BUILT_AS.items()}
 
 
 def test_every_listed_overlay_exists():
@@ -404,6 +345,80 @@ def test_the_guest_rows_print_one_tab_separated_line_each_in_the_tables_order():
     both = _cli("guests", "x86", "arm").stdout.splitlines()
     assert [row.split("\t")[0] for row in both] == [g["unit"] for g in _guests()]
     assert _cli("guests").stdout.splitlines() == both, "no group names both"
+
+
+def test_the_unit_rows_print_what_a_host_needs_one_line_each_with_a_dash_for_none():
+    result = _cli("units")
+    assert result.returncode == 0, result.stderr
+    rows = [line.split("\t") for line in result.stdout.splitlines()]
+
+    def cell(value) -> str:
+        if value is None:
+            return "-"
+        return " ".join(value) if isinstance(value, list) else str(value)
+
+    fields = (
+        "unit",
+        "group",
+        "version",
+        "board",
+        "tap",
+        "host_ip",
+        "address",
+        "qemu_machine",
+        "console_port",
+        "protocol_port",
+        "snmp_relay_port",
+    )
+    pins = {name: group.get("qemu_sdk") for name, group in _table()["groups"].items()}
+    assert rows == [
+        [*(cell(g[field]) for field in fields), cell(pins[g["group"]])] for g in _guests()
+    ]
+    assert all(len(row) == 12 and all(row) for row in rows)
+    assert {row[-1] for row in rows if row[1] == "x86"} == {"0.16.8"}, "the pin is in the row"
+    assert {row[-1] for row in rows if row[1] == "arm"} == {"-"}, "a group with none has a dash"
+    arm = _cli("units", "arm").stdout.splitlines()
+    arm_units = [g["unit"] for g in _guests() if g["group"] == "arm"]
+    assert [line.split("\t")[0] for line in arm] == arm_units
+    assert _cli("units", "x86", "arm").stdout == result.stdout
+
+
+def test_each_guests_tap_is_a_slash_30_of_its_own_whose_two_hosts_are_the_guest_and_the_host():
+    """Nothing else holds the addresses against the table they come from: the unit and wrapper
+    tests read it too."""
+    import ipaddress
+
+    taps = [g for g in _guests() if g["tap"]]
+    networks = []
+    for guest in taps:
+        network = ipaddress.ip_network(f"{guest['address']}/30", strict=False)
+        assert set(network.hosts()) == {
+            ipaddress.ip_address(guest["address"]),
+            ipaddress.ip_address(guest["host_ip"]),
+        }, guest["unit"]
+        networks.append(network)
+    assert not [(a, b) for i, a in enumerate(networks) for b in networks[i + 1 :] if a.overlaps(b)]
+    reserved = {n.network_address for n in networks} | {n.broadcast_address for n in networks}
+    for guest in (g for g in _guests() if not g["tap"]):
+        alias = ipaddress.ip_address(guest["address"])
+        assert alias not in reserved, f"{guest['unit']}'s alias is a TAP /30's network or broadcast"
+        assert not any(alias in n for n in networks), guest["unit"]
+
+
+def test_the_arm_guests_run_the_mps2_an385_machine_and_the_x86_ones_a_q35_or_the_default():
+    for guest in _guests():
+        if guest["group"] == "arm":
+            assert guest["qemu_machine"] == ["-machine", "mps2-an385"], guest["unit"]
+        elif guest["version"].startswith("v2_7"):
+            assert guest["qemu_machine"] == ["-no-acpi"], guest["unit"]
+        else:
+            assert guest["qemu_machine"] == ["-machine", "q35,acpi=off"], guest["unit"]
+
+
+def test_the_unit_rows_of_an_unknown_group_are_refused_naming_it():
+    result = _cli("units", "mips")
+    assert result.returncode == 2
+    assert "mips" in result.stderr
 
 
 def test_the_groups_print_in_the_tables_order():

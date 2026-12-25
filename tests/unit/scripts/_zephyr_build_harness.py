@@ -14,7 +14,9 @@ is stood in for:
   logs its arguments and makes the toolchain directory, flat for 0.16 and under ``gnu/`` for 1.0);
 - ``west``: logs, makes ``.west``, fails ``update`` a set number of times, and writes an ``elf``
   whose bytes are the build arguments, the SDK, and the marker files of the tree it was run in;
-- ``python3 -m venv`` and ``pip``: a directory with an ``activate``, and a log line.
+- ``python3 -m venv`` and ``pip``: a directory with an ``activate``, and a log line;
+- ``uname``: ``-n`` names a bed host (``STUB_NODENAME``) and ``-m`` an architecture
+  (``STUB_MACHINE``, x86_64), so that no result depends on the machine the tests run on.
 
 A run can be cut off, as by a power loss: ``kill_when`` names a fragment of a ``west build`` line,
 and the stub kills the script and every process it started (SIGKILL, no trap) instead of
@@ -40,6 +42,8 @@ FIRMWARE = "tests/firmware/zephyr"
 COPIED = (
     "scripts/bed/zephyr_guests.py",
     "scripts/bed/hosts.py",
+    "scripts/bed/hosts.json",
+    "scripts/bed/guests/_lib.sh",
     SCRIPT,
     "scripts/bed/provision/_lib.sh",
     FIRMWARE,
@@ -73,7 +77,6 @@ if [ "$1" = clone ]; then
     for arg in "$@"; do
         case "$arg" in
         https://github.com/zephyrproject-rtos/zephyr.git) arg=file://$STUB_STATE/zephyr-origin ;;
-        https://github.com/zephyrproject-rtos/net-tools.git) arg=file://$STUB_STATE/zephyr-origin ;;
         esac
         args+=("$arg")
     done
@@ -142,6 +145,7 @@ build)
         echo "args: $all"
         echo "sdk: $ZEPHYR_SDK_INSTALL_DIR"
         echo "cwd: $(basename "$PWD")"
+        echo "build-id: $(cat "$STUB_STATE/build-id" 2>/dev/null)"
         names='BOARD|BOARD_ROOT|CONF_FILE|DTC_OVERLAY_FILE|EXTRA_[A-Z_]*|OVERLAY_CONFIG'
         names="$names|SHIELD|SNIPPET|ZEPHYR_[A-Z_]*"
         echo "env: $(env | sort | grep -E "^($names)=" | tr '\\n' ' ')"
@@ -156,6 +160,11 @@ exit 0
 """,
     "mv": """
 echo "mv $*" >> "$STUB_STATE/log"
+if [ -n "${STUB_KILL_BEFORE_MV:-}" ]; then
+    case "$*" in
+    *"$STUB_KILL_BEFORE_MV"*) kill -9 -- "-$(cat "$STUB_STATE/pid")"; exit 1 ;;
+    esac
+fi
 [ ! -f "$1/cmake/.otto-zephyr-setup" ] || echo "mv-found-setup-marker $1" >> "$STUB_STATE/log"
 exec /usr/bin/mv "$@"
 """,
@@ -170,6 +179,13 @@ echo "pip $*" >> "$STUB_STATE/log"
 """,
     "sleep": """
 echo "sleep $*" >> "$STUB_STATE/log"
+""",
+    "uname": """
+case "$1" in
+-n) echo "${STUB_NODENAME-zephyr}" ;;
+-m) echo "${STUB_MACHINE:-x86_64}" ;;
+*) exec /usr/bin/uname "$@" ;;
+esac
 """,
     "id": """
 case "$1" in
@@ -338,6 +354,11 @@ class ZephyrBed(Bed):
 
     def script_path(self) -> Path:
         return self.checkout / SCRIPT
+
+    def set_build_id(self, value: str) -> None:
+        """What every elf the west stub writes says it is: change it between two builds and no
+        unit's bytes are the same in both, whichever patches its version has."""
+        (self.state / "build-id").write_text(value)
 
     def _stub_files(self, kill_when: str, fail_build: str, edit_file: str) -> None:
         """What the west stub is asked to do: files, because west runs without the environment."""

@@ -8,7 +8,7 @@ by tests of the files the script writes from that table.
 
 import hashlib
 import re
-import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,7 +16,13 @@ import pytest
 
 from scripts.build_busybox_guest_images import DROPBEAR_PIN, GUEST_TABLE
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.unit.scripts._bed_guest_harness import BED_DIR, GuestBed, dropbear_tarball
+from tests.unit.scripts._bed_guest_harness import (
+    BED_DIR,
+    GuestBed,
+    dropbear_tarball,
+    exec_command,
+    restarts,
+)
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -24,15 +30,27 @@ SCRIPT = CHECKOUT_ROOT / "scripts" / "bed" / "guests" / "busybox.sh"
 UNITS = [f"busybox-qemu-{g.version}.service" for g in GUEST_TABLE]
 
 
-@pytest.fixture
-def bed(tmp_path: Path) -> GuestBed:
-    found = GuestBed(tmp_path)
-    found.seed()
+def _new_bed(tmp_path: Path, **kwargs) -> GuestBed:
+    """A scratch bed whose machine is a bed host: the scripts refuse any other."""
+    found = GuestBed(tmp_path, **kwargs)
+    hosts = found.checkout / "scripts" / "bed" / "hosts.json"
+    if not hosts.exists():
+        shutil.copy(CHECKOUT_ROOT / "scripts" / "bed" / "hosts.json", hosts)
+    _set_machine_name(found, "test1")
     return found
 
 
-def _restarts(run) -> "list[str]":
-    return [call.split()[-1] for call in run.calls if call.startswith("systemctl restart")]
+def _set_machine_name(bed: GuestBed, name: str) -> None:
+    stub = bed.stubs / "uname"
+    stub.write_text(f"#!/bin/sh\necho {name}\n")
+    stub.chmod(0o755)
+
+
+@pytest.fixture
+def bed(tmp_path: Path) -> GuestBed:
+    found = _new_bed(tmp_path)
+    found.seed()
+    return found
 
 
 def _written(bed: GuestBed) -> "dict[str, tuple[int, str]]":
@@ -54,15 +72,6 @@ def test_a_first_run_writes_every_guests_image_wrapper_and_unit(bed):
         assert (bed.state / "enabled" / unit.name).exists()
 
 
-def _exec_command(wrapper: str) -> "list[str]":
-    """The wrapper's one command as the shell reads it: continuation lines joined."""
-    code = "\n".join(
-        line for line in wrapper.splitlines() if not line.startswith("#") and line.strip()
-    )
-    joined = code.replace("\\\n", " ")
-    return shlex.split(joined.splitlines()[-1])
-
-
 @pytest.mark.parametrize("guest", GUEST_TABLE, ids=lambda g: g.element)
 def test_each_wrapper_runs_qemu_on_the_guests_own_tap_and_files(bed, guest):
     bed.converge()
@@ -74,7 +83,7 @@ def test_each_wrapper_runs_qemu_on_the_guests_own_tap_and_files(bed, guest):
         if guest.console_port
         else []
     )
-    assert _exec_command(wrapper) == [
+    assert exec_command(wrapper) == [
         "exec",
         "qemu-system-x86_64",
         "-m",
@@ -103,7 +112,7 @@ def test_no_wrapper_gives_a_guest_user_mode_networking(bed):
     configures whichever the kernel enumerates as eth0."""
     bed.converge()
     for guest in GUEST_TABLE:
-        command = _exec_command(
+        command = exec_command(
             (bed.root / f"home/vagrant/run-busybox-qemu-{guest.version}.sh").read_text()
         )
         nics = [command[i + 1] for i, word in enumerate(command) if word == "-nic"]
@@ -162,14 +171,14 @@ def test_start_is_where_every_guest_is_loaded_and_started(bed):
     start = bed.run_guest("start")
     assert start.returncode == 0, start.stderr
     assert "systemctl daemon-reload" in start.calls
-    assert _restarts(start) == UNITS
+    assert restarts(start) == UNITS
     assert start.calls.index("systemctl daemon-reload") < start.calls.index(
         f"systemctl restart {UNITS[0]}"
     )
 
 
 def test_the_guest_script_has_the_roles_contract_and_installs_what_it_names(tmp_path):
-    bed = GuestBed(tmp_path)  # unseeded: nothing is installed yet
+    bed = _new_bed(tmp_path)  # unseeded: nothing is installed yet
     packages = bed.run_guest("packages")
     assert packages.returncode == 0
     wanted = (bed.state / "installed").read_text().split()
@@ -187,7 +196,7 @@ def test_a_second_run_writes_no_file_and_restarts_no_guest(bed):
     install, start = bed.converge()
     assert (install.returncode, start.returncode) == (0, 0)
     assert _written(bed) == before
-    assert _restarts(start) == []
+    assert restarts(start) == []
     assert not [call for call in start.calls if call.startswith("systemctl daemon-reload")]
     assert [c for c in install.calls if c.startswith(("curl", "apt-get download"))] == []
 
@@ -199,13 +208,13 @@ def test_only_the_guest_whose_image_changed_is_restarted(bed):
     bed.converge()
     install, start = bed.converge(FAKE_SALT_VERSION="1.28.1")
     assert (install.returncode, start.returncode) == (0, 0)
-    assert _restarts(start) == ["busybox-qemu-1.28.1.service"]
+    assert restarts(start) == ["busybox-qemu-1.28.1.service"]
 
 
 def test_only_the_guest_whose_unit_changed_is_restarted_after_a_reload(bed):
     bed.converge()
     _install, start = bed.converge(FAKE_TAP_SUFFIX="x")
-    assert _restarts(start) == [f"systemctl restart {UNITS[0]}".split()[-1]]
+    assert restarts(start) == [f"systemctl restart {UNITS[0]}".split()[-1]]
     assert "systemctl daemon-reload" in start.calls
     assert (
         f"ip link del {GUEST_TABLE[0].tap}x"
@@ -224,7 +233,7 @@ def test_start_restarts_a_guest_whose_unit_or_wrapper_differs_from_its_record_af
     }[kind]
     edited.write_text(edited.read_text() + "# edited\n")
     start = bed.run_guest("start")
-    assert _restarts(start) == [UNITS[3]]
+    assert restarts(start) == [UNITS[3]]
     assert "systemctl daemon-reload" in start.calls
 
 
@@ -232,27 +241,26 @@ def test_a_changed_kernel_restarts_every_guest(bed):
     bed.converge()
     (bed.bed / "vmlinuz").write_text("a newer kernel")
     start = bed.run_guest("start")
-    assert _restarts(start) == UNITS
+    assert restarts(start) == UNITS
 
 
 def test_a_stopped_guest_is_restarted_and_the_others_are_left_alone(bed):
     bed.converge()
     bed.set_active(UNITS[2], False)
     start = bed.run_guest("start")
-    assert _restarts(start) == [UNITS[2]]
+    assert restarts(start) == [UNITS[2]]
 
 
 def test_a_guest_that_did_not_come_up_is_not_recorded_as_started(bed):
     bed.run_guest("install")
     (bed.state / "active").mkdir(exist_ok=True)
-    # a systemctl whose restart leaves the unit down
-    stub = bed.stubs / "systemctl"
-    stub.write_text(stub.read_text().replace("start | restart)", "start)"))
-    start = bed.run_guest("start")
-    assert start.returncode == 0
+    start = bed.run_guest("start", restart_leaves_down=True)
+    assert start.returncode == 1, "a guest left down is a failed provision"
+    for unit in UNITS:
+        assert f"{unit} is not active after its restart" in start.stderr
     assert not list(bed.bed.glob("started-*"))
     again = bed.run_guest("start")
-    assert _restarts(again) == UNITS
+    assert restarts(again) == UNITS
 
 
 # --- an interrupted run is repaired by the next ---------------------------------------------
@@ -300,9 +308,9 @@ def test_a_run_cut_off_after_a_file_was_replaced_is_repaired_by_the_next(bed, ch
         assert install.returncode == -9, install.stderr
     install, start = bed.converge(**env)
     assert (install.returncode, start.returncode) == (0, 0), (install.stderr, start.stderr)
-    assert _restarts(start) == [changed_unit]
+    assert restarts(start) == [changed_unit]
     settled = bed.converge(**env)
-    assert _restarts(settled[1]) == []
+    assert restarts(settled[1]) == []
 
 
 _RESTART_1161 = "systemctl restart busybox-qemu-1.16.1.service"
@@ -329,7 +337,7 @@ def test_a_start_cut_off_after_the_restart_then_a_revert_restarts_the_guest_agai
     cut = bed.run_guest("start", kill_after=_RESTART_1161, FAKE_TAP_SUFFIX="x")
     assert cut.returncode == -9
     _install, start = bed.converge()
-    assert _restarts(start) == [UNITS[0]]
+    assert restarts(start) == [UNITS[0]]
     assert "systemctl daemon-reload" in start.calls
 
 
@@ -377,9 +385,9 @@ def test_a_run_cut_off_between_two_restarts_restarts_only_the_rest(bed):
         "start", kill_on="systemctl restart busybox-qemu-1.28.1.service", FAKE_TAP_SUFFIX="x"
     )
     assert cut.returncode == -9
-    assert _restarts(cut) == ["busybox-qemu-1.16.1.service", "busybox-qemu-1.28.1.service"]
+    assert restarts(cut) == ["busybox-qemu-1.16.1.service", "busybox-qemu-1.28.1.service"]
     again = bed.run_guest("start", FAKE_TAP_SUFFIX="x")
-    assert _restarts(again) == ["busybox-qemu-1.28.1.service"]
+    assert restarts(again) == ["busybox-qemu-1.28.1.service"]
 
 
 # --- absent pins and a malformed table are refused before anything is written ---------------
@@ -398,7 +406,7 @@ def test_a_run_cut_off_between_two_restarts_restarts_only_the_rest(bed):
 def test_an_absent_or_malformed_pin_or_table_is_refused_and_nothing_is_written(
     tmp_path, mode, says
 ):
-    bed = GuestBed(tmp_path)  # nothing seeded: a run that went on would download everything
+    bed = _new_bed(tmp_path)  # nothing seeded: a run that went on would download everything
     before = _written(bed)
     run = bed.run_guest("install", FAKE_BUILDER_MODE=mode)
     assert run.returncode == 1
@@ -420,7 +428,7 @@ def test_start_refuses_a_malformed_table_without_touching_a_guest(bed):
 
 
 def test_a_missing_kernel_is_fetched_for_amd64_through_the_unqualified_version(tmp_path):
-    bed = GuestBed(tmp_path)
+    bed = _new_bed(tmp_path)
     bed.seed(kernel=False)
     run = bed.run_guest("install")
     assert run.returncode == 0, run.stderr
@@ -446,7 +454,7 @@ def test_a_present_kernel_is_not_fetched_again_and_the_lists_are_not_refreshed(b
 
 
 def test_on_an_arm64_host_amd64_is_a_foreign_arch_from_its_own_source(tmp_path):
-    bed = GuestBed(tmp_path, arch="arm64")
+    bed = _new_bed(tmp_path, arch="arm64")
     bed.seed()
     run = bed.run_guest("install")
     assert run.returncode == 0, run.stderr
@@ -461,7 +469,7 @@ def test_on_an_arm64_host_amd64_is_a_foreign_arch_from_its_own_source(tmp_path):
 
 
 def test_an_arm64_setup_left_by_an_earlier_run_is_undone_on_an_amd64_host(tmp_path):
-    bed = GuestBed(tmp_path)
+    bed = _new_bed(tmp_path)
     bed.seed()
     sources = bed.root / "etc/apt/sources.list.d"
     (sources / "ubuntu.sources").write_text("Types: deb\nComponents: main\nArchitectures: arm64\n")
@@ -480,7 +488,7 @@ def _sha(data: bytes) -> str:
 
 
 def test_dropbear_is_built_from_the_pinned_tarball_once_and_its_key_is_minted_once(tmp_path):
-    bed = GuestBed(tmp_path)
+    bed = _new_bed(tmp_path)
     bed.seed(dropbear=False)
     pin = {"FAKE_PIN_SHA256": _sha(dropbear_tarball())}
     run = bed.run_guest("install", **pin)
@@ -506,7 +514,7 @@ def test_dropbear_is_built_from_the_pinned_tarball_once_and_its_key_is_minted_on
 
 
 def test_a_tarball_that_misses_its_checksum_is_refused_removed_and_nothing_is_built(tmp_path):
-    bed = GuestBed(tmp_path)
+    bed = _new_bed(tmp_path)
     bed.seed(dropbear=False)
     run = bed.run_guest("install", FAKE_PIN_SHA256="0" * 64)
     assert run.returncode == 1
@@ -539,3 +547,96 @@ def test_the_script_parses_and_its_install_verb_never_starts_a_guest():
     install = text[text.index("role_install()") : text.index("role_start()")]
     for word in ("systemctl start", "systemctl restart", "systemctl daemon-reload", "bed_up"):
         assert word not in install
+
+
+# --- a machine that is not a bed host is refused -------------------------------------------
+
+
+@pytest.mark.parametrize("verb", ["install", "start"])
+@pytest.mark.parametrize("name", ["otto", "otto.dev", "", "nobody"])
+def test_install_and_start_refuse_a_machine_that_is_not_a_bed_host_before_changing_anything(
+    tmp_path, verb, name
+):
+    bed = _new_bed(tmp_path)
+    bed.seed()
+    _set_machine_name(bed, name)
+    before = bed.snapshot()
+    run = bed.run_guest(verb)
+    assert run.returncode == 1
+    assert "not a host of the bed" in run.stderr
+    assert bed.snapshot() == before
+    assert run.calls == []
+
+
+@pytest.mark.parametrize("name", ["buildkitsandbox", "otto", ""])
+def test_packages_runs_on_any_machine_because_an_image_build_runs_it(tmp_path, name):
+    bed = _new_bed(tmp_path)
+    _set_machine_name(bed, name)
+    run = bed.run_guest("packages")
+    assert run.returncode == 0, run.stderr
+    assert "not a host of the bed" not in run.stderr
+
+
+# --- the kernel and its module are one publication -----------------------------------------
+
+
+def test_a_run_cut_off_between_the_kernel_and_module_moves_fetches_both_the_next_time(tmp_path):
+    """The module of another kernel is in place and the kernel is missing: a cut after the
+    kernel's move must not leave a pair that both exist and do not belong together."""
+    bed = _new_bed(tmp_path)
+    bed.seed(kernel=False)
+    (bed.bed / "e1000.ko").write_text("the module of another kernel")
+    mv = bed.stubs / "mv"
+    mv.write_text(
+        '#!/bin/sh\necho "mv $*" >> "$STUB_STATE/log"\n'
+        'if [ "mv $*" = "$STUB_KILL_ON" ]; then kill -9 $PPID; exit 1; fi\n'
+        'exec /bin/mv "$@"\n'
+    )
+    mv.chmod(0o755)
+    cut = bed.run_guest("install", kill_on=f"mv {bed.bed}/e1000.ko.part {bed.bed}/e1000.ko")
+    assert cut.returncode != 0
+    assert (bed.bed / "vmlinuz").exists(), "the kernel was moved before the cut"
+    assert (bed.bed / "e1000.ko.part").exists(), "the module's move did not happen"
+    assert not (bed.bed / "e1000.ko").exists(), "the old module went before the first move"
+    again = bed.run_guest("install")
+    assert again.returncode == 0, again.stderr
+    assert (bed.bed / "vmlinuz").read_text() == "kernel"
+    assert (bed.bed / "e1000.ko").read_text() == "module"
+
+
+# --- every release has a pin before anything changes -----------------------------------------
+
+
+def _pins_from(bed: GuestBed) -> None:
+    """The stand-in builder reads the pins file named by FAKE_PINS."""
+    path = bed.checkout / "scripts" / "build_busybox_guest_images.py"
+    text = path.read_text()
+    marker = "args = sys.argv[1:]"
+    assert marker in text
+    path.write_text(
+        text.replace(
+            marker,
+            'if os.environ.get("FAKE_PINS"):\n'
+            '    sys.modules["tests._fixtures.busybox"]._PINS = Path(os.environ["FAKE_PINS"])\n'
+            + marker,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "pins", [None, "{}", '{"busybox-1.28.1-x86_64": ""}'], ids=["no-file", "no-entry", "empty"]
+)
+def test_install_refuses_a_release_without_a_pin_before_changing_anything(tmp_path, pins):
+    bed = _new_bed(tmp_path)  # nothing seeded: a run that went on would download everything
+    _pins_from(bed)
+    pins_file = tmp_path / "pins.json"
+    if pins is not None:
+        pins_file.write_text(pins)
+    before = _written(bed)
+    run = bed.run_guest("install", FAKE_PINS=str(pins_file))
+    assert run.returncode == 1
+    assert "no pin" in run.stderr
+    assert _written(bed) == before
+    assert [
+        c for c in run.calls if c.startswith(("curl", "apt-get download", "make", "sudo"))
+    ] == []
