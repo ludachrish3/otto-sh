@@ -20,4 +20,12 @@ otto_kmod_demo-y := kmodcov_begin.o demo_main.o demo_parse.o demo_policy.o kmodc
 CFLAGS_demo_main.o += $(KMODCOV_CFLAGS)
 CFLAGS_demo_parse.o += $(KMODCOV_CFLAGS)
 CFLAGS_demo_policy.o += $(KMODCOV_CFLAGS)
+# On a kernel with the fault injector, demo_main.c's registration call goes
+# through demo_fail.c, which can make its allocations fail (fail_register=1, fail_nth=<n>).
+# It has a directory of its own because the script that builds a consumer
+# without kbuild compiles and instruments every .c file beside the units.
+ifeq ($(CONFIG_FAULT_INJECTION),y)
+otto_kmod_demo-y := kmodcov_begin.o demo_main.o demo_parse.o demo_policy.o fault_injection/demo_fail.o kmodcov_end.o
+CFLAGS_demo_main.o += -Dkmodcov_register=demo_kmodcov_register
+endif
 endif

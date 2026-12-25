@@ -1273,7 +1273,13 @@ def _demo_and_kmodcov_sources() -> list[Path]:
         *(
             p
             for src in (DEMO_SRC, DEMO2_SRC)
-            for p in (*src.glob("*.c"), *src.glob("*.h"), src / "Kbuild", src / "Makefile")
+            for p in (
+                *src.glob("*.c"),
+                *src.glob("fault_injection/*.c"),
+                *src.glob("*.h"),
+                src / "Kbuild",
+                src / "Makefile",
+            )
             if not p.name.endswith(".mod.c")
         ),
         KMOD_BUILD,

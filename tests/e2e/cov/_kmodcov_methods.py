@@ -28,6 +28,8 @@ DEMO_UNITS = tuple(
     )
 )
 """The units the comparison reads: the demo's own sources, the ones both builds compile.
+``fault_injection/demo_fail.c`` is not one: it is never instrumented, and only a
+kernel with the fault injector links it.
 
 A build leaves kbuild's generated ``*.mod.c`` beside them; ``kmodcov_begin.c``
 and ``kmodcov_end.c`` bracket the library's constructor table and are built

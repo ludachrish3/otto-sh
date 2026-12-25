@@ -80,6 +80,32 @@ def test_the_default_kbuild_is_todays(tmp_path):
     }
 
 
+def test_a_kernel_with_the_fault_injector_registers_through_demo_fail(tmp_path):
+    plain = _kbuild(tmp_path)
+    got = _kbuild(tmp_path, "CONFIG_FAULT_INJECTION=y")
+    assert got == {
+        **plain,
+        "objs": (
+            "kmodcov_begin.o demo_main.o demo_parse.o demo_policy.o "
+            "fault_injection/demo_fail.o kmodcov_end.o"
+        ),
+        "cflags": (
+            "-DSTUB_CONSUMER -Dkmodcov_register=demo_kmodcov_register"
+            "|-DSTUB_CONSUMER|-DSTUB_CONSUMER"
+        ),
+    }
+
+
+def test_every_source_beside_the_units_is_built_on_every_kernel(tmp_path):
+    """The script that builds a consumer without kbuild compiles every ``.c`` it finds there."""
+    beside = {p.stem + ".o" for p in DEMO_SRC.glob("*.c") if not p.name.endswith(".mod.c")}
+    assert beside == set(_kbuild(tmp_path)["objs"].split())
+
+
+def test_the_fault_injector_changes_nothing_in_a_kernel_gcov_build(tmp_path):
+    assert _kbuild(tmp_path, KERNEL, "CONFIG_FAULT_INJECTION=y") == _kbuild(tmp_path, KERNEL)
+
+
 def test_the_kernel_kbuild_uses_kernel_gcov_and_no_library(tmp_path):
     got = _kbuild(tmp_path, KERNEL)
     assert got == {
