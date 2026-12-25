@@ -51,6 +51,7 @@ from otto.result import Result, Status
 from tests._fixtures.profiles import Cell
 from tests.conformance._controls import assert_bed_left_clean, remove_landed
 from tests.conformance._framing import clean
+from tests.conformance._halves import ensure_mounted
 from tests.conformance._halves import regular_file_at as host_regular_file_at
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._roundtrip import MODE as _MODE
@@ -448,21 +449,26 @@ async def test_put_get_batch_lands_every_file_in_both_modes(
                     f"{got.status!r} -- {got.msg!r}"
                 )
             finally:
-                # Best-effort and UNASSERTED, the rule the recursive contract's
+                # The `finally` asserts NOTHING, the rule the recursive contract's
                 # own cleanup states: an assertion raised from a `finally`
                 # replaces the failure already on its way out, and would report
                 # a cleanup problem for a cell whose real defect was that half
-                # the batch never landed. `remove_landed` never raises, and the
-                # spelling is the cell's own vocabulary rather than `rm -f`,
-                # which an embedded userland refuses.
-                for path in landed:
-                    await remove_landed(host, words, path)
+                # the batch never landed. `remove_landed` never raises (an error
+                # is answered as a failed result), and the spelling is the cell's
+                # own vocabulary rather than `rm -f`, which an embedded userland
+                # refuses. Every answer is kept and judged just below, on the
+                # success path only, in this pass, so a later one cannot hide it.
+                removed = [await remove_landed(host, words, path) for path in landed]
             for i, src in enumerate(sources):
                 back = retrieved_dir / src.name
                 assert back.read_bytes() == _indexed_payload(i), (
                     f"{cell}: file {i} of the {tag} batch of {count} is not the bytes that "
                     f"were sent under that name"
                 )
+            # After the contract's own assertions, so wrong bytes are never reported
+            # as a removal that failed.
+            for result, path in zip(removed, landed, strict=True):
+                assert_bed_left_clean(result, path, cell, words)
 
 
 @pytest.mark.observable(
@@ -632,14 +638,21 @@ async def _local_regular_file_at(path: Path) -> bool:
 
 
 async def _clear_missing_dir(host: BaseHost, missing_dir: Path, name: str) -> None:
-    """Remove whatever a transfer into *missing_dir* left on *host*, best-effort and unasserted.
+    """Remove whatever a transfer into *missing_dir* left on *host*; it asserts nothing itself.
 
     The file inside first and the path itself second, so a directory a backend
     created is empty by the time it is removed -- Zephyr's ``fs rm`` removes only
     an empty one -- and a regular file the scp defect left AS the directory is
-    removed by the second call. Never raises, for the reason the other
-    contracts' cleanups give: it runs from a ``finally``.
+    removed by the second call.
+
+    A step that raises is not caught here: the error propagates. Called from a
+    ``finally``, it is chained to the test's own failure, so the test stays red
+    and the traceback shows both errors; the one-line summary recorded for the
+    failure names the clean-up's error, not the test's. The disk of a fresh FAT
+    guest is mounted first (:func:`~tests.conformance._halves.ensure_mounted`), or
+    this clean-up would run before the mount and its failure would be discarded.
     """
+    await ensure_mounted(host)
     await host.rm(missing_dir / name, recursive=True, force=True)
     await host.rm(missing_dir, recursive=True, force=True)
 
@@ -711,7 +724,7 @@ async def test_put_and_get_into_a_missing_directory_tell_the_truth(
             )
             got = await host.get(landed, local_missing_dir)
         finally:
-            await remove_landed(host, words, landed)
+            removed = await remove_landed(host, words, landed)
 
     await assert_missing_dir_answer_is_true(
         got,
@@ -720,6 +733,9 @@ async def test_put_and_get_into_a_missing_directory_tell_the_truth(
         regular_file_at=_local_regular_file_at,
         label=f"{cell}: get",
     )
+    # After the contract's own assertion, so a wrong answer is never reported as a
+    # removal that failed.
+    assert_bed_left_clean(removed, landed, cell, words)
 
 
 # ==========================================================================

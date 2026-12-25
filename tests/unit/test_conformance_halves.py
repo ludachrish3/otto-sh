@@ -5,13 +5,26 @@ the instrument makes is checked for what it concludes from an answer: a
 checksum, an absent file, or a malformed reply.
 """
 
+import asyncio
+import contextlib
+import dataclasses
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
-from otto.result import CommandResult, Results, Status
+from otto.host import ZephyrHost
+from otto.host.element import Element
+from otto.host.embedded_filesystem import (
+    EmbeddedFileSystem,
+    FatRamFileSystem,
+    LittleFsFileSystem,
+)
+from otto.logger.mode import LogMode
+from otto.result import CommandResult, Result, Results, Status
 from tests._fixtures.profiles import Cell
-from tests.conformance._controls import remove_all
+from tests.conformance._controls import assert_bed_left_clean, remove_all, remove_landed
 from tests.conformance._halves import (
     PLACED_MAX,
     InstrumentError,
@@ -510,3 +523,337 @@ async def test_assert_put_landed(tmp_path: Path) -> None:
     )
     with pytest.raises(AssertionError, match="absent"):
         await assert_put_landed(absent, _cell(POSIX), source=source, landed=_PATH, label="cell")
+
+
+_MOUNT = "fs mount fat /RAM:"
+_PLACED = PurePosixPath("/RAM:/placed.bin")
+
+
+class _ZephyrGuest:
+    """A guest shell that answers ``-2`` to ``fs`` until its FAT disk is mounted.
+
+    The host's own transfer backend and the suite's ``run`` share its one
+    console, as on the bed, so a mount either of them issues is counted once.
+    """
+
+    def __init__(self, filesystem: EmbeddedFileSystem, *, mounted: bool) -> None:
+        self.filesystem = filesystem
+        self.mounted = mounted
+        self.commands: "list[str]" = []
+        self.store: "dict[str, bytes]" = {}
+
+    @property
+    def mounts(self) -> int:
+        return self.commands.count(_MOUNT)
+
+    async def exec_cmd(self, command: str, timeout: "float | None" = None) -> CommandResult:
+        self.commands.append(command)
+        words = command.split()
+        status, output, code = Status.Success, "", 0
+        if command == "fs ls /":
+            output = "RAM:/" if self.mounted else ""
+        elif command == _MOUNT:
+            if self.mounted:
+                status, output, code = Status.Failed, "Error mounting FAT fs [-16]", -16
+            self.mounted = True
+        elif not self.mounted:
+            status, output, code = Status.Failed, f"Failed to open {words[2]} (-2)", -2
+        elif words[:2] == ["fs", "write"]:
+            self.store[words[2]] = bytes(int(token, 16) for token in words[5:])
+        elif words[:2] == ["fs", "read"]:
+            data = self.store[words[2]]
+            hexed = " ".join(f"{byte:02x}" for byte in data)
+            output = f"File size: {len(data)}\n00000000  {hexed:<48} {data.decode()}"
+        return CommandResult(status=status, output=output, command=command, retcode=code)
+
+
+def _zephyr_host(guest: _ZephyrGuest) -> ZephyrHost:
+    """A real ``ZephyrHost`` of the guest's filesystem whose console session is the guest.
+
+    ``run`` and the transfer backend's own commands both reach it through the host's
+    session manager, as on the bed, so the mount otto sends is the one counted.
+    """
+    host = ZephyrHost(
+        ip="192.0.2.1",
+        element=Element(name="scripted"),
+        log=LogMode.QUIET,
+        filesystem=guest.filesystem,
+    )
+
+    async def run_cmd(*, cmd: str, **_: object) -> CommandResult:
+        return await guest.exec_cmd(cmd)
+
+    host._session_mgr = AsyncMock()
+    host._session_mgr.ambient_user = None
+    host._session_mgr.run_cmd.side_effect = run_cmd
+    host._connections = None  # type: ignore[assignment]  # nothing to close at collection
+    return host
+
+
+@pytest.mark.asyncio
+async def test_an_unmounted_fat_guest_is_mounted_once_before_the_first_placement() -> None:
+    guest = _ZephyrGuest(FatRamFileSystem(), mounted=False)
+    host = _zephyr_host(guest)
+    await place_on_host(host, _cell(_ZEPHYR), _PLACED, b"ABC", label="cell")
+    await place_on_host(host, _cell(_ZEPHYR), _PLACED, b"XYZ", label="cell")
+    assert guest.mounts == 1
+    first_write = next(i for i, c in enumerate(guest.commands) if c.startswith("fs write"))
+    assert guest.commands.index(_MOUNT) < first_write
+
+
+@pytest.mark.asyncio
+async def test_an_already_mounted_fat_guest_gets_no_mount() -> None:
+    guest = _ZephyrGuest(FatRamFileSystem(), mounted=True)
+    host = _zephyr_host(guest)
+    await place_on_host(host, _cell(_ZEPHYR), _PLACED, b"ABC", label="cell")
+    assert guest.mounts == 0
+
+
+@pytest.mark.asyncio
+async def test_a_fat_guest_with_a_transfer_that_cannot_mount_it_is_refused() -> None:
+    guest = _ZephyrGuest(FatRamFileSystem(), mounted=False)
+    host = _zephyr_host(guest)
+    host._file_transfer = AsyncMock()
+    with pytest.raises(InstrumentError, match=r"fs mount fat /RAM:.*transfer 'console'"):
+        await place_on_host(host, _cell(_ZEPHYR), _PLACED, b"ABC", label="cell")
+    assert guest.commands == []
+
+
+@pytest.mark.asyncio
+async def test_a_guest_with_no_mount_command_and_another_transfer_is_left_alone() -> None:
+    guest = _ZephyrGuest(LittleFsFileSystem(), mounted=True)
+    host = _zephyr_host(guest)
+    host._file_transfer = AsyncMock()
+    await place_on_host(host, _cell(_ZEPHYR), _PLACED, b"ABC", label="cell")
+    assert guest.mounts == 0
+
+
+@pytest.mark.asyncio
+async def test_a_filesystem_with_no_mount_command_gets_none() -> None:
+    guest = _ZephyrGuest(LittleFsFileSystem(), mounted=True)
+    host = _zephyr_host(guest)
+    await place_on_host(host, _cell(_ZEPHYR), _PLACED, b"ABC", label="cell")
+    assert guest.mounts == 0
+    assert "fs ls /" not in guest.commands
+
+
+def _first_mount_precedes_every_removal(guest: _ZephyrGuest) -> None:
+    removals = [i for i, c in enumerate(guest.commands) if c.startswith("fs rm")]
+    assert removals, guest.commands
+    assert guest.mounts == 1
+    assert guest.commands.index(_MOUNT) < removals[0], guest.commands
+
+
+@pytest.mark.asyncio
+async def test_remove_all_mounts_a_fresh_fat_guest_before_its_first_removal() -> None:
+    guest = _ZephyrGuest(FatRamFileSystem(), mounted=False)
+    await remove_all(_zephyr_host(guest), _cell(_ZEPHYR), [_PLACED])
+    _first_mount_precedes_every_removal(guest)
+
+
+@pytest.mark.asyncio
+async def test_remove_landed_mounts_a_fresh_fat_guest_before_its_removal() -> None:
+    guest = _ZephyrGuest(FatRamFileSystem(), mounted=False)
+    await remove_landed(_zephyr_host(guest), _ZEPHYR, Path(_PLACED))
+    _first_mount_precedes_every_removal(guest)
+
+
+@pytest.mark.asyncio
+async def test_the_missing_directory_clean_up_mounts_a_fresh_fat_guest_before_its_rm() -> None:
+    from tests.conformance.test_transfer_contract import _clear_missing_dir
+
+    guest = _ZephyrGuest(FatRamFileSystem(), mounted=False)
+    await _clear_missing_dir(_zephyr_host(guest), Path("/RAM:/gone"), "f.bin")
+    assert guest.commands == ["fs ls /", _MOUNT, "fs rm /RAM:/gone/f.bin", "fs rm /RAM:/gone"]
+
+
+class _FailingRunHost(_TableHost):
+    """Raises *error* for every command: a console that is gone."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__({})
+        self.error = error
+
+    async def run(self, command: str) -> Results:
+        self.commands.append(command)
+        raise self.error
+
+
+@pytest.mark.asyncio
+async def test_a_removal_that_raises_is_answered_as_a_failed_result_and_the_next_still_runs() -> (
+    None
+):
+    host = _FailingRunHost(ConnectionError("console gone"))
+    first = await remove_landed(host, POSIX, _PATH / "a")
+    second = await remove_landed(host, POSIX, _PATH / "b")
+    assert [first.is_ok, second.is_ok] == [False, False]
+    assert host.commands == [f"rm {_PATH / 'a'}", f"rm {_PATH / 'b'}"]
+    assert "ConnectionError: console gone" in first.output
+
+
+@pytest.mark.asyncio
+async def test_a_body_that_failed_keeps_its_own_failure_through_a_removal_that_raises() -> None:
+    host = _FailingRunHost(ConnectionError("console gone"))
+
+    async def body_then_cleanup() -> None:
+        try:
+            raise ValueError("the transfer failed")
+        finally:
+            await remove_landed(host, POSIX, _PATH / "a")
+
+    with pytest.raises(ValueError, match="the transfer failed"):
+        await body_then_cleanup()
+
+
+@pytest.mark.asyncio
+async def test_a_removal_that_raised_fails_the_check_of_a_body_that_passed() -> None:
+    host = _FailingRunHost(ConnectionError("console gone"))
+    removed = await remove_landed(host, POSIX, _PATH / "a")
+    with pytest.raises(AssertionError, match=r"could not remove .*ConnectionError: console gone"):
+        assert_bed_left_clean(removed, _PATH / "a", _cell(POSIX).cell, POSIX)
+
+
+@pytest.mark.asyncio
+async def test_cancellation_is_not_swallowed_by_a_removal() -> None:
+    host = _FailingRunHost(asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
+        await remove_landed(host, POSIX, _PATH / "a")
+    with pytest.raises(asyncio.CancelledError):
+        await remove_all(host, _cell(POSIX), [_PATH / "a"])
+
+
+@pytest.mark.asyncio
+async def test_a_mount_step_that_cannot_reach_the_backend_is_an_instrument_error() -> None:
+    host = _zephyr_host(_ZephyrGuest(FatRamFileSystem(), mounted=False))
+    host._file_transfer = None  # type: ignore[assignment]
+    with pytest.raises(InstrumentError, match="exposes no `_file_transfer`"):
+        await place_on_host(host, _cell(_ZEPHYR), _PLACED, b"ABC", label="cell")
+
+
+@pytest.mark.asyncio
+async def test_a_mount_step_that_raises_is_a_failed_removal_not_a_raise() -> None:
+    host = _zephyr_host(_ZephyrGuest(FatRamFileSystem(), mounted=False))
+    host._file_transfer = None  # type: ignore[assignment]
+    removed = await remove_landed(host, _ZEPHYR, Path(_PLACED))
+    assert not removed.is_ok
+    assert "InstrumentError" in removed.output
+
+
+class _ContractHost:
+    """A host the two transfer contracts can run on, whose transfers succeed (or are refused,
+    for a missing directory) and whose removals raise for one command, when told to.
+
+    ``get`` of a batch writes each file's own bytes, as the contract reads them back.
+    """
+
+    def __init__(self, *, raising_removal: int | None = None, put_ok: bool = True) -> None:
+        self.removals: "list[str]" = []
+        self.raised: "list[str]" = []
+        self.raising_removal = raising_removal
+        self.put_ok = put_ok
+        self._file_transfer = SimpleNamespace(concurrency_limit=1)
+
+    def _result(self, sources: "list[Path]", ok: bool) -> Result:
+        status = Status.Success if ok else Status.Failed
+        return Result(
+            status=status, value={s: Result(status=status, msg="scripted") for s in sources}
+        )
+
+    async def put(self, src, dest, **_: object) -> Result:
+        sources = list(src) if isinstance(src, list) else [src]
+        # Into a directory that is not there the guest refuses; into the scratch directory, not.
+        return self._result(sources, self.put_ok and "nodir" not in Path(dest).name)
+
+    async def get(self, src, dest, **_: object) -> Result:
+        from tests.conformance.test_transfer_contract import _indexed_payload
+
+        sources = list(src) if isinstance(src, list) else [src]
+        landing = Path(dest).name != "absent"
+        if landing:
+            for index, path in enumerate(sources):
+                (Path(dest) / Path(path).name).write_bytes(_indexed_payload(index))
+        return self._result(sources, landing)
+
+    async def rm(self, *_: object, **__: object) -> None:
+        return None
+
+    async def run(self, command: str) -> Results:
+        if command.startswith("rm "):
+            self.removals.append(command)
+            if len(self.removals) == self.raising_removal:
+                self.raised.append(command)
+                raise ConnectionError("console gone")
+        if command.startswith("test -f"):
+            entry = CommandResult(status=Status.Failed, output="", command=command, retcode=1)
+        else:
+            entry = CommandResult(status=Status.Success, output="", command=command, retcode=0)
+        return Results(status=entry.status, _entries=[entry])
+
+
+def _contract_cell(host: _ContractHost) -> ResolvedCell:
+    @contextlib.asynccontextmanager
+    async def open_host():
+        yield host
+
+    return dataclasses.replace(_cell(POSIX), open_host=open_host)
+
+
+@pytest.mark.asyncio
+async def test_the_batch_contract_fails_naming_the_file_whose_removal_raised(tmp_path) -> None:
+    from tests.conformance.test_transfer_contract import (
+        test_put_get_batch_lands_every_file_in_both_modes as batch,
+    )
+
+    host = _ContractHost(raising_removal=2)
+    with pytest.raises(AssertionError, match="could not remove") as failed:
+        await batch(_contract_cell(host), Path("/tmp/scratch"), tmp_path, "gw0")
+    [named] = host.raised
+    assert named.removeprefix("rm ") in str(failed.value)
+    assert len(host.removals) == 4, "the removals after the raised one still ran"
+
+
+@pytest.mark.asyncio
+async def test_the_batch_contract_with_every_removal_answering_passes(tmp_path) -> None:
+    from tests.conformance.test_transfer_contract import (
+        test_put_get_batch_lands_every_file_in_both_modes as batch,
+    )
+
+    host = _ContractHost()
+    await batch(_contract_cell(host), Path("/tmp/scratch"), tmp_path, "gw0")
+    assert len(host.removals) == 8
+
+
+@pytest.mark.asyncio
+async def test_the_missing_directory_contract_fails_naming_the_file_whose_removal_raised(
+    tmp_path,
+) -> None:
+    from tests.conformance.test_transfer_contract import (
+        test_put_and_get_into_a_missing_directory_tell_the_truth as missing,
+    )
+
+    host = _ContractHost(raising_removal=1)
+    with pytest.raises(AssertionError, match="could not remove") as failed:
+        await missing(_contract_cell(host), Path("/tmp/scratch"), tmp_path, "gw0")
+    [named] = host.raised
+    assert named.removeprefix("rm ") in str(failed.value)
+
+
+@pytest.mark.asyncio
+async def test_the_missing_directory_contract_with_the_removal_answering_passes(tmp_path) -> None:
+    from tests.conformance.test_transfer_contract import (
+        test_put_and_get_into_a_missing_directory_tell_the_truth as missing,
+    )
+
+    await missing(_contract_cell(_ContractHost()), Path("/tmp/scratch"), tmp_path, "gw0")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_body_is_the_error_reported_when_the_removal_raises_too(tmp_path) -> None:
+    from tests.conformance.test_transfer_contract import (
+        test_put_get_batch_lands_every_file_in_both_modes as batch,
+    )
+
+    host = _ContractHost(raising_removal=1, put_ok=False)
+    with pytest.raises(AssertionError, match=r"put\(concurrent=True\) of 4 files reported"):
+        await batch(_contract_cell(host), Path("/tmp/scratch"), tmp_path, "gw0")
+    assert host.raised, "the removal did raise, and did not replace the body's failure"
