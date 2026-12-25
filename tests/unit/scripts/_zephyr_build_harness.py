@@ -240,6 +240,28 @@ def _tarball(version: str) -> bytes:
     return raw.getvalue()
 
 
+def _hosttools(arch: str) -> bytes:
+    """A stand-in ``hosttools`` tarball: the SDK's qemu at its path below ``sysroots`` and the
+    installer the real one carries, which logs its arguments and fails when ``STUB_INSTALLER_FAIL``
+    is set."""
+    machine = arch.removeprefix("linux-")
+    qemu = b"#!/bin/sh\nexit 0\n"
+    installer = (
+        b'#!/bin/sh\necho "hosttools-installer $*" >> "$STUB_STATE/log"\n'
+        b'[ -z "${STUB_INSTALLER_FAIL:-}" ] || exit 1\n'
+    )
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:xz") as tar:
+        for name, body in (
+            (f"sysroots/{machine}-pokysdk-linux/usr/bin/qemu-system-i386", qemu),
+            ("zephyr-sdk-x86_64-hosttools-standalone-0.9.sh", installer),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(body), 0o755
+            tar.addfile(info, io.BytesIO(body))
+    return raw.getvalue()
+
+
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
         ["git", "-C", str(repo), *args],
@@ -327,6 +349,10 @@ class ZephyrBed(Bed):
             for arch, sums in hosts.items():
                 sums["minimal"] = digest
                 (self.state / "sdk" / f"zephyr-sdk-{sdk}_{arch}_minimal.tar.xz").write_bytes(data)
+                if "hosttools" in sums:
+                    tools = _hosttools(arch)
+                    sums["hosttools"] = hashlib.sha256(tools).hexdigest()
+                    (self.state / "sdk" / f"hosttools_{arch}.tar.xz").write_bytes(tools)
         self.save_table()
         _make_origin(self.state / "zephyr-origin")
         for name, body in _STUBS.items():

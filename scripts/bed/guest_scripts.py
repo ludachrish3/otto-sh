@@ -6,19 +6,16 @@ view needs a script on a host when it holds a guest of the script's lab whose ``
 What a view holds, and what a lab holds, is read through :mod:`scripts._lab_document` alone, so
 the answer is otto's own reading of the lab file and no table here repeats it.
 
-This imports otto, so it runs on the runner only; a container is handed the result::
-
-    uv run python -m scripts.bed.guest_scripts LAB_FILE --labs busybox
-
-prints one line per host, the host's id then its scripts in the order they run.
+This imports otto, so it runs on the runner only; a container is handed the result.
+:func:`bed_view` is the one reading: the hosts a view brings up, the guests inside them and, per
+host, the scripts it runs in order (``BedView.scripts``).
 """
 
-import argparse
-import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from scripts._lab_document import add_labs_argument, cell_hosts, entry_host_id
+from scripts._lab_document import cell_hosts, entry_host_id
 
 
 @dataclass(frozen=True)
@@ -42,42 +39,60 @@ with no argument: a host argument would be read as a group by ``zephyr.sh``. ``c
 so that the reboot guest starts after the Zephyr guests on ``test4``."""
 
 
-def guest_scripts(path: Path, labs: "list[str] | None" = None) -> "dict[str, list[str]]":
-    """Return, per host id, the guest scripts it runs for the view *labs*, in run order.
+@dataclass(frozen=True)
+class ViewGuest:
+    """One guest of a view: the script that starts it, the host it hops through, its lab entry."""
 
-    A host appears only when it has a script to run. ``None`` is the whole bed, as everywhere
-    else (:func:`scripts._lab_document.resolve_labs`).
+    script: str
+    hop: str
+    entry: "dict[str, Any]"
+
+
+@dataclass(frozen=True)
+class BedView:
+    """What a view brings up on the bed: its hosts and the guests inside them."""
+
+    hosts: "frozenset[str]"
+    """The ids of the hosts the view holds, and of the hosts its guests hop through."""
+
+    guests: "tuple[ViewGuest, ...]"
+    """Every guest the view holds that a guest script starts, in the scripts' run order."""
+
+    unserved: "tuple[str, ...]" = ()
+    """The ids of the guests the view holds behind a hop that no guest script starts (kmodcov's are
+    started on demand by the suite): a bed brought up for them would lack those guests."""
+
+    def scripts(self) -> "dict[str, list[str]]":
+        """Return, per host id, its guest scripts in run order; a host with none is absent."""
+        found: "dict[str, list[str]]" = {}
+        for guest in self.guests:
+            names = found.setdefault(guest.hop, [])
+            if guest.script not in names:
+                names.append(guest.script)
+        return found
+
+
+def bed_view(path: Path, labs: "list[str] | None" = None) -> BedView:
+    """Return what the view *labs* of the lab file *path* brings up (``None``: the whole bed).
+
+    The one reading of a view that the bed's hosts and guests are decided from; what a view
+    holds is :func:`scripts._lab_document.cell_hosts`'s own.
 
     Raises:
         LabRepositoryError: The view or a script's lab cannot be read (see ``cell_hosts``).
     """
-    held = {entry_host_id(host) for host in cell_hosts(path, labs)}
-    scripts: "dict[str, list[str]]" = {}
-    for script in GUEST_SCRIPTS:
-        for guest in cell_hosts(path, [script.lab]):
-            hop = guest.get("hop")
-            if hop and entry_host_id(guest) in held and script.name not in scripts.get(hop, []):
-                scripts.setdefault(hop, []).append(script.name)
-    return scripts
-
-
-def main(argv: "list[str] | None" = None) -> int:
-    """Print ``<host> <script>...`` for each host that has a guest script to run; 0 read, 1 not."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("lab", type=Path, help="the cell's lab file (lab.jsonnet)")
-    add_labs_argument(parser)
-    args = parser.parse_args(argv)
-    from otto.labs.errors import LabRepositoryError
-
-    try:
-        found = guest_scripts(args.lab, args.labs)
-    except LabRepositoryError as exc:
-        print(f"guest_scripts: {exc}", file=sys.stderr)
-        return 1
-    for host, names in found.items():
-        print(host, *names)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    held = {entry_host_id(host): host for host in cell_hosts(path, labs)}
+    if not any(host.get("hop") for host in held.values()):
+        return BedView(frozenset(held), ())  # no guest: a guest lab's own trouble is not its own
+    guests = [
+        ViewGuest(script.name, guest["hop"], guest)
+        for script in GUEST_SCRIPTS
+        for guest in cell_hosts(path, [script.lab])
+        if guest.get("hop") and entry_host_id(guest) in held
+    ]
+    hops = {guest.hop for guest in guests} | {
+        host["hop"] for host in held.values() if host.get("hop")
+    }
+    served = {entry_host_id(guest.entry) for guest in guests}
+    unserved = tuple(i for i, host in held.items() if host.get("hop") and i not in served)
+    return BedView(frozenset(held) | hops, tuple(guests), unserved)

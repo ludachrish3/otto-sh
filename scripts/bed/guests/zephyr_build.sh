@@ -15,6 +15,14 @@
 #                         whether DIR holds a complete build of each group, of this checkout's
 #                         inputs: the one definition of "complete" that an installer asks.
 #   inputs [GROUP...]     the manifest of everything the groups' firmware is built from.
+#   qemu                  install only the qemu the x86 guests run: the `hosttools` tarball of the SDK
+#                         that `groups.x86.qemu_sdk` pins, held to the table's checksum and unpacked
+#                         (and relocated by the installer it carries) at the install root's SDK path,
+#                         where zephyr.sh looks for the qemu. The install root is the table's, not
+#                         $HOME. It installs into a directory that does not exist, and refuses
+#                         any that does, empty or not, naming it: a whole SDK, a person's directory
+#                         or what a failed installer left. `build` without --adopt refuses a
+#                         directory that holds only the qemu by its ordinary preflight, as not its own.
 #
 # The guests, versions, SDKs and every list of files are in scripts/bed/zephyr_guests.json and are
 # read through scripts/bed/zephyr_guests.py; this script restates none of them.
@@ -100,7 +108,7 @@ zephyr_table() {
 }
 
 zephyr_usage() {
-    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...]" >&2
+    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...] | qemu" >&2
     exit 2
 }
 
@@ -263,17 +271,12 @@ zephyr_west() {
     env -i ${keep[@]+"${keep[@]}"} WEST_CONFIG_GLOBAL=/dev/null WEST_CONFIG_SYSTEM=/dev/null west "$@"
 }
 
-# zephyr_sdk_unpack SDK TOOLCHAIN: download the minimal tarball, hold it to the table's checksum, and
-# move the unpacked tree into place only once whole, so a cut-off run never leaves a directory that
-# the next run takes for an installed SDK. The tree carries its marks when it is moved: that this
-# script made it, and that `setup.sh` (which runs in place, after the move) has not yet finished.
-zephyr_sdk_unpack() {
-    local sdk=$1 toolchain=$2 host want got tarball part scratch
-    host=$(zephyr_sdk_host)
-    want=$(zephyr_table sdk-sum "$sdk" "$host" minimal)
-    tarball=zephyr-sdk-${sdk}_${host}_minimal.tar.xz
-    part=$HOME/$tarball.part
-    echo "=== installing Zephyr SDK $sdk ==="
+# zephyr_sdk_download SDK KIND TARBALL PART: download TARBALL of the SDK to PART and hold it to the
+# table's KIND (minimal, hosttools) checksum for this host; a download that fails or does not match
+# is removed and refused. The one download-and-check of every SDK tarball.
+zephyr_sdk_download() {
+    local sdk=$1 kind=$2 tarball=$3 part=$4 want got
+    want=$(zephyr_table sdk-sum "$sdk" "$(zephyr_sdk_host)" "$kind")
     if ! wget -q -O "$part" "$SDK_URL/v$sdk/$tarball"; then
         rm -f "${part:?}"
         bed_fail "the Zephyr SDK $sdk cannot be downloaded"
@@ -284,6 +287,18 @@ zephyr_sdk_unpack() {
         rm -f "${part:?}"
         bed_fail "the Zephyr SDK $sdk download has the wrong checksum: $got, the table pins $want"
     fi
+}
+
+# zephyr_sdk_unpack SDK TOOLCHAIN: download the minimal tarball, hold it to the table's checksum, and
+# move the unpacked tree into place only once whole, so a cut-off run never leaves a directory that
+# the next run takes for an installed SDK. The tree carries its marks when it is moved: that this
+# script made it, and that `setup.sh` (which runs in place, after the move) has not yet finished.
+zephyr_sdk_unpack() {
+    local sdk=$1 toolchain=$2 tarball part scratch
+    tarball=zephyr-sdk-${sdk}_$(zephyr_sdk_host)_minimal.tar.xz
+    part=$HOME/$tarball.part
+    echo "=== installing Zephyr SDK $sdk ==="
+    zephyr_sdk_download "$sdk" minimal "$tarball" "$part"
     # What an earlier run cut off between unpacking and moving left here.
     rm -rf "${HOME:?}/$SDK_STAGE_PREFIX".*
     scratch=$(mktemp -d "$HOME/$SDK_STAGE_PREFIX.XXXXXX")
@@ -293,6 +308,34 @@ zephyr_sdk_unpack() {
     zephyr_set_mark "$(zephyr_sdk_mark "$scratch/zephyr-sdk-$sdk" "$SETUP_MARK")" "first $toolchain"
     mv "$scratch/zephyr-sdk-$sdk" "$HOME/zephyr-sdk-$sdk"
     rmdir "$scratch"
+}
+
+# zephyr_qemu: the `qemu` verb (see the header). The tarball relocates itself with the installer it
+# carries, which names the final directory, so it is unpacked in place.
+zephyr_qemu() {
+    local sdk root dir qemu tarball part installer
+    zephyr_guest_lib
+    sdk=$(zephyr_table get groups.x86.qemu_sdk) || exit $?
+    root=$(zephyr_table get install_root) || exit $?
+    dir=$root/zephyr-sdk-$sdk
+    qemu=$(guest_sdk_qemu "$root" "$sdk")
+    [ ! -e "$dir" ] || bed_fail "$dir exists: the qemu verb installs into a directory that does not, and leaves this one as it is"
+    tarball=hosttools_$(zephyr_sdk_host).tar.xz
+    part=$root/$tarball.part
+    mkdir -p "$root"
+    echo "=== installing the qemu of Zephyr SDK $sdk ==="
+    zephyr_sdk_download "$sdk" hosttools "$tarball" "$part"
+    mkdir "$dir"
+    tar xf "$part" -C "$dir"
+    rm -f "${part:?}"
+    for installer in "$dir"/*hosttools*standalone*.sh; do
+        [ -e "$installer" ] || continue
+        bash "$installer" -y -d "$dir"
+    done
+    [ -x "$qemu" ] || bed_fail "the host tools of Zephyr SDK $sdk have no $qemu"
+    if [ "$(id -u)" -eq 0 ]; then
+        chown -R --reference="$root" "$dir"
+    fi
 }
 
 # zephyr_sdk_has DIR TOOLCHAIN: whether the SDK at DIR has the toolchain. The SDK lays it out flat
@@ -676,6 +719,10 @@ verify)
 inputs)
     shift
     zephyr_table inputs "$@"
+    ;;
+qemu)
+    [ "$#" -eq 1 ] || zephyr_usage
+    zephyr_qemu
     ;;
 *) zephyr_usage ;;
 esac

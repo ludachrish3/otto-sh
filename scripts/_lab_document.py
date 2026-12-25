@@ -195,7 +195,7 @@ def management_addresses(path: Path, labs: "list[str] | None" = None) -> list[st
     return [host["ip"] for host in cell_hosts(path, labs) if "ip" in host]
 
 
-def _lab_names(raw: str) -> list[str]:
+def lab_names(raw: str) -> list[str]:
     """Split a ``--labs`` value on commas; an empty value is the empty (refused) view."""
     return raw.split(",") if raw else []
 
@@ -204,7 +204,7 @@ def add_labs_argument(parser: argparse.ArgumentParser) -> None:
     """``--labs a,b``: the labs a run's bed has (the view); absent is the whole bed."""
     parser.add_argument(
         "--labs",
-        type=_lab_names,
+        type=lab_names,
         default=None,
         metavar="a,b",
         help="the labs this run's bed has, from the lab file's `labs` table (default: all of them)",

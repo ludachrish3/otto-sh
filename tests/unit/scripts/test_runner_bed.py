@@ -8,6 +8,7 @@ import io
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -16,15 +17,33 @@ from pathlib import Path
 
 import pytest
 
+from otto.host.survey import snmp_check
+from otto.snmp import SnmpGet
 from scripts.bed import hosts, runner_bed
 from scripts.bed.runner_bed import BedError, Need
 from tests._fixtures import bed_images
+from tests._fixtures.labdata import flat_hosts
 from tests._fixtures.lane_labs import needed_labs
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 TABLE = hosts.read_hosts()
 HOSTS = ["test1", "test2", "test3"]
 ROLES = {"test1": "docker mysql console_server", "test2": "docker mysql console_host"}
+SNMP_ASKED: "list[tuple[int, list[str]]]" = []
+
+
+@pytest.fixture(autouse=True)
+def _a_bed_of_no_guests_that_writes_under_tmp(monkeypatch, tmp_path):
+    """The default view, the run files under *tmp_path*, and every SNMP agent answering."""
+    monkeypatch.delenv("BED_LABS", raising=False)
+    monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
+    SNMP_ASKED.clear()
+
+    async def answered(address, port, community, version, oids, **_):
+        SNMP_ASKED.append((port, list(oids)))
+        return SnmpGet(outcome="answered", values=dict.fromkeys(oids, 4242))
+
+    monkeypatch.setattr(snmp_check, "snmp_get", answered)
 
 
 def _done(stdout: str = "", returncode: int = 0) -> "subprocess.CompletedProcess[str]":
@@ -85,9 +104,9 @@ def _interfaces(name: str, mgmt: str = "") -> str:
     )
 
 
-def _happy() -> Recorder:
+def _happy(names: "Sequence[str]" = HOSTS) -> Recorder:
     rec = Recorder()
-    for name in HOSTS:
+    for name in names:
         rec.rules.append(
             (
                 lambda c, n=name: c[:3] == ["docker", "exec", n] and "ip" in c,
@@ -95,7 +114,25 @@ def _happy() -> Recorder:
             )
         )
     rec.rules.append((lambda c: "ActiveState" in c, _done("ActiveState=active\n")))
+    rec.rules.append((lambda c: "python3" in c and "-c" in c, _done("OK login\n")))
     return rec
+
+
+def _runs(rec: Recorder) -> "list[list[str]]":
+    return [call for call in rec.calls if call[:3] == ["docker", "run", "-d"]]
+
+
+def _named(command: "list[str]") -> str:
+    return command[command.index("--name") + 1]
+
+
+def _view(monkeypatch, view: str) -> None:
+    monkeypatch.setenv("BED_LABS", view)
+
+
+def _guest_entries(lab: str) -> "list[dict]":
+    """The lab file's own guests of *lab* (the oracle: no code under test reads them)."""
+    return [h for h in flat_hosts("tech1", with_labs=True) if lab in h["labs"] and h.get("hop")]
 
 
 def test_the_networks_are_the_beds_three_with_named_bridges():
@@ -111,10 +148,14 @@ def test_the_networks_are_the_beds_three_with_named_bridges():
 
 def test_a_container_is_started_with_exactly_these_arguments():
     ifname = "driver-opt=com.docker.network.endpoint.ifname"
-    assert runner_bed.container_command(TABLE, "test2", "otto-bed:runner") == [
+    command = runner_bed.container_command(
+        TABLE, "test2", "otto-bed:runner", run_file=Path("/w/run/test2")
+    )
+    assert command == [
         "docker", "run", "-d", "--privileged", "--sysctl", "net.ipv4.ip_forward=0",
         "--cgroupns=private", "--tmpfs", "/run",
         "-v", "/var/lib/docker", "-v", "/var/lib/containerd",
+        "-v", "/w/run/test2:/etc/otto-bed/run:ro",
         "--network", f"name=otto-bed-nat,gw-priority=1,{ifname}=eth0",
         "--network", f"name=otto-bed-mgmt,ip=10.10.200.12,{ifname}=eth1",
         "--network", f"name=otto-bed-data,ip=192.168.1.12,{ifname}=eth2",
@@ -147,12 +188,19 @@ def test_up_runs_its_steps_in_order_with_the_runner_addresses_and_modules():
     assert ["ip", "addr", "add", "192.168.1.100/24", "dev", "otto-bed-data"] in rec.privileged
     assert not [c for c in rec.privileged if c[:2] == ["ip", "addr"] and "otto-bed-nat" in c]
     assert sum(1 for line in lines if line.startswith("docker run -d")) == 3
+    assert all("/etc/otto-bed/run:ro" in line for line in lines if line.startswith("docker run -d"))
+    assert not [line for line in lines if "firmware" in line or "docker exec test1 timeout" in line]
     assert not [line for line in lines if "docker pull" in line or "image inspect" in line], (
         "the hosts pull their own images; the bring-up seeds nothing"
     )
-    assert lines[0] == ("docker build --file scripts/bed/image/Dockerfile --tag otto-bed:runner .")
+    assert lines[0] == (
+        "docker build --file scripts/bed/image/Dockerfile --target host"
+        " --tag otto-bed:runner-host ."
+    )
     assert all(
-        call[-1] == "otto-bed:runner" for call in rec.calls if call[:3] == ["docker", "run", "-d"]
+        call[-1] == "otto-bed:runner-host"
+        for call in rec.calls
+        if call[:3] == ["docker", "run", "-d"]
     )
 
 
@@ -173,7 +221,7 @@ def test_a_wrong_interface_name_or_address_stops_up_naming_the_host_and_interfac
 def test_only_the_nat_network_asks_for_the_default_route():
     """The default route is eth0 on the VMs: only the NAT network has the gateway priority."""
     for key in HOSTS:
-        command = runner_bed.container_command(TABLE, key, "img")
+        command = runner_bed.container_command(TABLE, key, "img", run_file=Path("/x"))
         networks = [word for word in command if word.startswith("name=otto-bed-")]
         assert [("gw-priority=1" in word) for word in networks] == [True, False, False], key
 
@@ -266,6 +314,7 @@ def test_down_removes_the_containers_and_networks_and_skips_what_is_absent():
         "docker rm -f -v test1",
         "docker rm -f -v test2",
         "docker rm -f -v test3",
+        "docker rm -f -v zephyr",
         "docker network rm otto-bed-nat",
         "docker network rm otto-bed-mgmt",
         "docker network rm otto-bed-data",
@@ -430,9 +479,9 @@ def test_the_bed_networks_hold_the_hosts_and_the_runner():
     assert [nets[k].ifname for k in ("nat", "mgmt", "data")] == ["eth0", "eth1", "eth2"]
 
 
-def test_an_unknown_lab_is_refused():
-    with pytest.raises(BedError, match="no host in the group"):
-        runner_bed.hosts_of(TABLE, "nope")
+def test_a_view_with_none_of_the_beds_hosts_is_refused():
+    with pytest.raises(BedError, match="none of the hosts"):
+        runner_bed.hosts_of(TABLE, {"bb1161-qemu"})
 
 
 def test_a_lane_runs_in_a_pid_namespace_of_its_own_as_the_runners_user(monkeypatch):
@@ -627,3 +676,476 @@ def test_a_lane_loses_the_knobs_the_gate_strips_and_keeps_the_bed_view():
     assert "PYTEST_ADDOPTS" in gate_tip.LANE_KNOBS
     assert "BED_LABS" not in gate_tip.LANE_KNOBS
     assert set(gate_tip.LANE_KNOBS) < set(gate_tip._STRIPPED)
+
+
+# --- the labs a job names ------------------------------------------------------------------
+
+
+def test_the_view_is_bed_labs_and_unix_when_it_is_not_set():
+    assert runner_bed.view_labs({}) == ["unix"]
+    assert runner_bed.view_labs({"BED_LABS": ""}) == ["unix"]
+    assert runner_bed.view_labs({"BED_LABS": "chaos,busybox"}) == ["chaos", "busybox"]
+
+
+def test_a_lab_the_file_does_not_declare_is_refused_naming_it():
+    with pytest.raises(BedError, match="nope"):
+        runner_bed.view_labs({"BED_LABS": "unix,nope"})
+
+
+def test_the_targets_are_the_dockerfiles_stages_after_base():
+    text = (CHECKOUT_ROOT / "scripts/bed/image/Dockerfile").read_text()
+    stages = re.findall(r"(?m)^FROM \S+ AS (\w+)$", text)
+    assert stages == ["base", *(target.name for target in runner_bed.TARGETS)]
+    command = runner_bed.build_command(runner_bed.TARGETS[1])
+    assert command[4:8] == ["--target", "busybox", "--tag", "otto-bed:runner-busybox"]
+
+
+@pytest.mark.parametrize(
+    ("view", "expected"),
+    [
+        ("unix", {"test1": "host", "test2": "host", "test3": "host"}),
+        ("busybox", {"test1": "busybox"}),
+        ("chaos", {"test4": "zephyr"}),
+        ("embedded", {"test4": "zephyr"}),
+        (
+            "unix,busybox,embedded,chaos",
+            {"test1": "busybox", "test2": "host", "test3": "host", "test4": "zephyr"},
+        ),
+    ],
+)
+def test_each_host_is_made_from_the_target_its_roles_and_guest_scripts_fit(view, expected):
+    bed = runner_bed.bed_view(runner_bed.view_labs({"BED_LABS": view}))
+    chosen = runner_bed.hosts_of(TABLE, bed.hosts)
+    found = {
+        key: runner_bed.target_of(key, row, bed.scripts().get(key, [])).name
+        for key, row in chosen.items()
+    }
+    assert found == expected
+
+
+def test_a_combination_no_target_serves_is_refused_naming_the_host():
+    table = TABLE["host"]
+    with pytest.raises(BedError, match=r"test1.*roles docker mysql console_server.*zephyr"):
+        runner_bed.target_of("test1", table["test1"], ["zephyr"])
+    with pytest.raises(BedError, match=r"test4.*roles \(none\).*busybox"):
+        runner_bed.target_of("test4", table["test4"], ["busybox"])
+    with pytest.raises(BedError, match="test2"):
+        runner_bed.target_of("test2", table["test2"], ["chaos"])
+
+
+def test_the_choice_reads_roles_and_scripts_and_no_host_name():
+    row = {"roles": [], "name": "test1"}
+    assert runner_bed.target_of("test1", row, ["chaos"]).name == "zephyr"
+    row = {"roles": ["docker"], "name": "zephyr"}
+    assert runner_bed.target_of("zephyr", row, []).name == "host"
+
+
+def test_the_full_view_builds_each_target_once_and_starts_each_host_from_its_own(
+    monkeypatch, tmp_path
+):
+    _view(monkeypatch, "unix,busybox,embedded,chaos")
+    rec = _happy([*HOSTS, "zephyr"])
+    runner_bed.up(rec, firmware=_firmware(tmp_path), timeout_s=5, poll_s=0.01)
+    builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
+    assert [c[c.index("--target") + 1] for c in builds] == ["host", "busybox", "zephyr"]
+    assert [_named(c) for c in _runs(rec)] == ["test1", "test2", "test3", "zephyr"]
+    assert [c[-1] for c in _runs(rec)] == [
+        "otto-bed:runner-busybox",
+        "otto-bed:runner-host",
+        "otto-bed:runner-host",
+        "otto-bed:runner-zephyr",
+    ]
+    last_build = max(i for i, c in enumerate(rec.calls) if c[:2] == ["docker", "build"])
+    assert last_build < min(i for i, c in enumerate(rec.calls) if c[:3] == ["docker", "run", "-d"])
+
+
+def test_unix_alone_is_the_beds_old_containers_and_image_steps(monkeypatch, tmp_path):
+    _view(monkeypatch, "unix")
+    rec = _happy()
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert [_named(c) for c in _runs(rec)] == ["test1", "test2", "test3"]
+    assert rec.lines()[0].endswith("--target host --tag otto-bed:runner-host .")
+    for key in HOSTS:
+        assert (tmp_path / "run" / key).read_text() == f"{key}\n"
+    assert not [c for c in rec.calls if "python3" in c or "grep" in c], "no guest is asked for"
+
+
+def test_busybox_alone_brings_up_test1_and_its_guests_with_the_guests_image(monkeypatch, tmp_path):
+    _view(monkeypatch, "busybox")
+    rec = _happy(["test1"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert [_named(c) for c in _runs(rec)] == ["test1"]
+    builds = [line for line in rec.lines() if line.startswith("docker build")]
+    assert len(builds) == 1
+    assert builds[0].endswith("--target busybox --tag otto-bed:runner-busybox .")
+    assert (tmp_path / "run" / "test1").read_text() == "test1 busybox\n"
+    asked = [c for c in rec.calls if c[:3] == ["docker", "exec", "test1"] and "python3" in c]
+    assert sorted(c[-2] for c in asked) == sorted(g["ip"] for g in _guest_entries("busybox"))
+    assert {c[-1] for c in asked} == {"23"}
+    assert rec.lines()[-1].endswith("scripts/lab_health.py --labs busybox")
+
+
+def test_chaos_alone_brings_up_test4_by_its_machine_name_and_asks_cloud_init(monkeypatch, tmp_path):
+    _view(monkeypatch, "chaos")
+    rec = _happy(["zephyr"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    [run] = _runs(rec)
+    assert _named(run) == "zephyr"
+    assert run[run.index("--hostname") + 1] == "zephyr"
+    assert (
+        "name=otto-bed-mgmt,ip=10.10.200.14,driver-opt=com.docker.network.endpoint.ifname=eth1"
+        in run
+    )
+    assert (tmp_path / "run" / "test4").read_text() == "test4 chaos\n"
+    assert not [c for c in run if "firmware" in c], "no Zephyr guest, no firmware"
+    [grep] = [c for c in rec.calls if c[:5] == ["docker", "exec", "zephyr", "grep", "-q"]]
+    assert grep[-1] == "/home/vagrant/chaos-guest/console.log"
+    assert "finished at" in grep[-2]
+    assert not [c for c in rec.calls if "python3" in c]
+
+
+def _firmware(tmp_path: Path) -> Path:
+    directory = tmp_path / "firmware"
+    directory.mkdir()
+    return directory
+
+
+def test_the_full_view_brings_up_all_four_hosts_zephyr_at_its_address(monkeypatch, tmp_path):
+    _view(monkeypatch, "unix,busybox,embedded,chaos")
+    firmware = _firmware(tmp_path)
+    rec = _happy([*HOSTS, "zephyr"])
+    runner_bed.up(rec, firmware=firmware, timeout_s=5, poll_s=0.01)
+    assert [_named(c) for c in _runs(rec)] == ["test1", "test2", "test3", "zephyr"]
+    zephyr = _runs(rec)[3]
+    assert "ip=10.10.200.14" in " ".join(zephyr)
+    assert [(tmp_path / "run" / k).read_text() for k in ("test1", "test2", "test3", "test4")] == [
+        "test1 busybox\n",
+        "test2\n",
+        "test3\n",
+        "test4 zephyr chaos\n",
+    ]
+    mount = f"{firmware.resolve()}:/home/vagrant/firmware:ro"
+    assert [mount in c for c in _runs(rec)] == [False, False, False, True]
+    assert rec.lines()[-1].endswith("scripts/lab_health.py --labs unix,busybox,embedded,chaos")
+
+
+def test_the_firmware_is_verified_by_the_recipes_own_verb_before_anything_starts(
+    monkeypatch, tmp_path
+):
+    _view(monkeypatch, "embedded")
+    firmware = _firmware(tmp_path)
+    rec = _happy(["zephyr"])
+    runner_bed.up(rec, firmware=firmware, timeout_s=5, poll_s=0.01)
+    assert rec.calls[0] == [
+        "bash", "scripts/bed/guests/zephyr_build.sh", "verify", "--out", str(firmware.resolve()),
+    ]  # fmt: skip
+    assert rec.lines()[1].startswith("docker build")
+
+
+def test_a_firmware_directory_that_does_not_verify_ends_up_before_any_container(
+    monkeypatch, tmp_path
+):
+    """The verb names the file (missing, cut short, misnamed or another build's); `up` stops."""
+    _view(monkeypatch, "embedded")
+    rec = _happy(["zephyr"])
+    rec.rules.insert(0, (lambda c: "verify" in c, _done("v3_7_lfs.elf is missing", 1)))
+    with pytest.raises(BedError):
+        runner_bed.up(rec, firmware=_firmware(tmp_path), timeout_s=5, poll_s=0.01)
+    assert [c[0] for c in rec.calls] == ["bash"], "nothing but the check ran"
+
+
+def test_a_view_with_zephyr_guests_needs_firmware_and_one_without_takes_none(monkeypatch, tmp_path):
+    _view(monkeypatch, "embedded")
+    rec = _happy(["zephyr"])
+    with pytest.raises(BedError, match="--firmware"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    _view(monkeypatch, "unix")
+    with pytest.raises(BedError, match="no Zephyr guest"):
+        runner_bed.up(rec, firmware=_firmware(tmp_path), timeout_s=5, poll_s=0.01)
+    assert rec.calls == []
+
+
+def test_the_guests_are_waited_for_after_the_roles_and_before_the_health_check(monkeypatch):
+    _view(monkeypatch, "busybox")
+    rec = _happy(["test1"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    lines = rec.lines()
+    roles = max(i for i, line in enumerate(lines) if "systemctl show" in line)
+    first_guest = min(i for i, line in enumerate(lines) if "docker exec test1 timeout" in line)
+    health = next(i for i, line in enumerate(lines) if "lab_health" in line)
+    assert roles < first_guest < health
+
+
+def test_a_guest_that_has_not_a_prompt_yet_is_asked_again_until_it_has(monkeypatch):
+    _view(monkeypatch, "busybox")
+    rec = _happy(["test1"])
+    asked = {"n": 0}
+
+    def not_yet(command: "list[str]") -> bool:
+        if "python3" not in command or "-c" not in command:
+            return False
+        asked["n"] += 1
+        return asked["n"] <= 7
+
+    rec.rules.insert(0, (not_yet, _done("NOOUT\n")))
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert asked["n"] > 7, "the five guests were asked again until each answered"
+    assert [c for c in rec.calls if "lab_health" in " ".join(c)], "and then the health check ran"
+
+
+def test_the_arm_guests_are_dialled_on_their_hops_loopback_at_their_console_port(monkeypatch):
+    _view(monkeypatch, "embedded")
+    rec = _happy(["zephyr"])
+    runner_bed.up(rec, firmware=Path("/fw"), timeout_s=5, poll_s=0.01)
+    asked = [
+        (c[-2], c[-1])
+        for c in rec.calls
+        if c[:3] == ["docker", "exec", "zephyr"] and "python3" in c
+    ]
+    consoles = [h for h in _guest_entries("embedded") if h.get("console_options")]
+    assert len(consoles) == 3
+    for entry in consoles:
+        assert ("127.0.0.1", str(entry["console_options"]["port"])) in asked
+    others = [h for h in _guest_entries("embedded") if not h.get("console_options")]
+    for entry in others:
+        assert (entry["ip"], "23") in asked
+
+
+def test_each_declared_snmp_agent_is_asked_sysuptime_until_it_answers(monkeypatch):
+    _view(monkeypatch, "embedded")
+    agents = [h["snmp"]["port"] for h in _guest_entries("embedded") if "snmp" in h]
+    assert len(agents) == 3, "premise: the 2.7 guest has none"
+    seen: "list[int]" = []
+
+    async def lossy(address, port, community, version, oids, **_):
+        seen.append(port)
+        first = seen.count(port) == 1
+        SNMP_ASKED.append((port, list(oids)))
+        return SnmpGet(outcome="silence") if first else SnmpGet("answered", {oids[0]: 7})
+
+    monkeypatch.setattr(snmp_check, "snmp_get", lossy)
+    rec = _happy(["zephyr"])
+    runner_bed.up(rec, firmware=Path("/fw"), timeout_s=5, poll_s=0.01)
+    assert sorted(set(seen)) == sorted(agents)
+    assert all(seen.count(port) == 2 for port in agents), "the first packet was lost; asked again"
+    assert {tuple(oids) for _, oids in SNMP_ASKED} == {("1.3.6.1.2.1.1.3.0",)}
+
+
+def test_a_guest_that_is_not_ready_ends_up_naming_it_with_its_units_journal(monkeypatch):
+    _view(monkeypatch, "busybox")
+    rec = _happy(["test1"])
+    rec.rules.insert(
+        0, (lambda c: runner_bed._UNIT_TAILS in c, _done("busybox-qemu-1211: no network\n"))
+    )
+    rec.rules.insert(0, (lambda c: "python3" in c and c[-2] == "198.51.100.5", _done("NOOUT\n")))
+    with pytest.raises(BedError) as raised:
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05)
+    text = str(raised.value)
+    [slow] = [g for g in _guest_entries("busybox") if g["ip"] == "198.51.100.5"]
+    assert slow["element"] in text
+    assert "busybox-qemu-1211: no network" in text
+    assert text.count("no network") == 1, "one journal for a kind of guest, however many are late"
+    assert [
+        g["element"] for g in _guest_entries("busybox") if g != slow and g["element"] in text
+    ] == []
+    assert not [line for line in rec.lines() if "lab_health" in line]
+
+
+def test_a_reboot_guest_that_has_not_finished_cloud_init_ends_up_naming_it(monkeypatch):
+    _view(monkeypatch, "chaos")
+    rec = _happy(["zephyr"])
+    rec.rules.insert(0, (lambda c: "grep" in c, _done("", 1)))
+    rec.rules.insert(0, (lambda c: runner_bed._UNIT_TAILS in c, _done("chaos: qemu died\n")))
+    with pytest.raises(BedError, match=r"ubu2404 \(in test4\)[\s\S]*chaos: qemu died"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05)
+    assert any(c[-1] == "chaos-qemu-*.service" for c in rec.calls)
+    assert any("tail" in c and c[-1].endswith("console.log") for c in rec.calls)
+
+
+def test_diagnostics_adds_the_guest_units_journal_of_the_hosts_that_run_guests(
+    monkeypatch, tmp_path
+):
+    _view(monkeypatch, "unix,busybox,chaos")
+    rec = Recorder()
+    runner_bed.diagnostics(rec, tmp_path)
+    assert (tmp_path / "test1" / "guest-units.txt").is_file()
+    assert (tmp_path / "zephyr" / "guest-units.txt").is_file()
+    assert not (tmp_path / "test2" / "guest-units.txt").exists()
+    assert not (tmp_path / "test3" / "guest-units.txt").exists()
+    text = (tmp_path / "zephyr" / "guest-units.txt").read_text()
+    assert "busybox-qemu-*.service chaos-qemu-*.service" in text
+    assert "docker exec zephyr sh -c" in text
+    assert "console.log" in (tmp_path / "zephyr" / "reboot-guest-console.txt").read_text()
+    assert not (tmp_path / "test1" / "reboot-guest-console.txt").exists()
+
+
+def test_the_guest_units_tails_are_taken_a_unit_at_a_time(tmp_path):
+    """A talkative guest's journal must not push a failed one's last words out."""
+    (tmp_path / "systemctl").write_text(
+        "#!/bin/sh\necho 'busybox-qemu-1161.service loaded active running a guest'\n"
+        "echo 'busybox-qemu-1211.service loaded failed failed a guest'\n"
+    )
+    (tmp_path / "journalctl").write_text('#!/bin/sh\necho "$*"\n')
+    for stub in ("systemctl", "journalctl"):
+        (tmp_path / stub).chmod(0o755)
+    command = runner_bed._journal_command("test1", ["busybox-qemu-*.service"], 25)
+    assert command[:3] == ["docker", "exec", "test1"]
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    said = subprocess.run(command[3:], env=env, capture_output=True, text=True, check=True).stdout
+    assert said.splitlines() == [
+        "== busybox-qemu-1161.service",
+        "--no-pager -o cat -n 25 -u busybox-qemu-1161.service",
+        "== busybox-qemu-1211.service",
+        "--no-pager -o cat -n 25 -u busybox-qemu-1211.service",
+    ]
+
+
+def test_up_takes_the_firmware_directory_from_its_option(monkeypatch):
+    seen = []
+    monkeypatch.setattr(runner_bed, "up", lambda shell, firmware=None: seen.append(firmware))
+    assert runner_bed.main(["up", "--firmware", "build/firmware"]) == 0
+    assert runner_bed.main(["up"]) == 0
+    assert seen == [Path("build/firmware"), None]
+
+
+def test_a_run_file_is_the_hosts_id_and_its_guest_scripts_in_order():
+    assert (
+        runner_bed.run_file_text("test4", {"test4": ["zephyr", "chaos"]}) == "test4 zephyr chaos\n"
+    )
+    assert runner_bed.run_file_text("test2", {"test4": ["zephyr", "chaos"]}) == "test2\n"
+
+
+# --- the console probe, run for real against a guest -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answer", "ready"),
+    [
+        (b"\r\nbb login: ", True),
+        # A Zephyr shell over telnet and one on a serial line show different prompts.
+        (b"\r\n~$ kernel uptime\r\nUptime: 4210 ms\r\n~$ ", True),
+        (b"\r\nuart:~$ kernel uptime\r\nUptime: 4210 ms\r\nuart:~$ ", True),
+        (b"Booting from ROM..", False),
+        (b"", False),
+    ],
+)
+def test_a_guest_is_ready_when_the_health_checks_probe_gets_an_answer(answer, ready):
+    """#1375: a console serves one client, so the probe must not hold it after it answers."""
+    guest = next(g for g in runner_bed.bed_view(["busybox"]).guests if g.script == "busybox")
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        server.settimeout(10)
+        port = server.getsockname()[1]
+
+        class OnThisMachine(Recorder):
+            def run(self, argv, **_):
+                script = argv[argv.index("python3") + 1 : -2]
+                here = [sys.executable, "-I", *script, "127.0.0.1", str(port)]
+                probe = subprocess.Popen(here, stdout=subprocess.PIPE, text=True)
+                client, _addr = server.accept()
+                with client:
+                    client.settimeout(5)
+                    client.recv(64)
+                    client.sendall(answer)
+                    client.shutdown(socket.SHUT_WR)
+                    out = probe.communicate(timeout=10)[0]
+                    assert client.recv(16) == b"", "the probe closed what it opened"
+                return _done(out)
+
+        assert runner_bed.guest_ready(OnThisMachine(), TABLE, guest) is ready
+
+
+# --- what the review asked for ------------------------------------------------------------
+
+
+def test_a_probe_runs_under_timeout_inside_its_container_so_it_cannot_hold_a_console(monkeypatch):
+    _view(monkeypatch, "busybox")
+    rec = _happy(["test1"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    probes = [c for c in rec.calls if "python3" in c and "-c" in c]
+    assert probes
+    for probe in probes:
+        assert probe[:5] == ["docker", "exec", "test1", "timeout", str(runner_bed.PROBE_LIMIT_S)]
+    assert runner_bed.PROBE_LIMIT_S < runner_bed.GUEST_PROBE_TIMEOUT_S
+
+
+def test_the_roles_of_a_view_with_guests_get_the_longer_limit_which_exceeds_the_units_own(
+    monkeypatch,
+):
+    unit = (CHECKOUT_ROOT / "scripts/bed/image/otto-bed.service").read_text()
+    [start] = re.findall(r"TimeoutStartSec=(\d+)", unit)
+    assert int(start) < runner_bed.GUEST_SETUP_TIMEOUT_S, "the unit fails first, with its journal"
+    seen: "list[float]" = []
+    real = runner_bed.wait_for_roles
+
+    def watch(shell, names, **kwargs):
+        seen.append(kwargs["timeout_s"])
+        return real(shell, names, **kwargs)
+
+    monkeypatch.setattr(runner_bed, "wait_for_roles", watch)
+    _view(monkeypatch, "busybox")
+    runner_bed.up(_happy(["test1"]), poll_s=0.01)
+    _view(monkeypatch, "unix")
+    runner_bed.up(_happy(), poll_s=0.01)
+    assert seen == [runner_bed.GUEST_SETUP_TIMEOUT_S, runner_bed.ROLES_TIMEOUT_S]
+
+
+def test_a_failed_roles_unit_adds_the_journal_of_that_hosts_guest_units(monkeypatch):
+    _view(monkeypatch, "busybox")
+    rec = _happy(["test1"])
+    rec.rules.insert(0, (lambda c: "ActiveState" in c, _done("ActiveState=failed\n")))
+    rec.rules.insert(
+        0, (lambda c: runner_bed._UNIT_TAILS in c, _done("busybox-qemu-1161: no kernel\n"))
+    )
+    with pytest.raises(BedError) as raised:
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    text = str(raised.value)
+    assert "test1: otto-bed.service failed" in text
+    assert "busybox-qemu-1161: no kernel" in text
+    assert any("busybox-qemu-*.service" in " ".join(c) for c in rec.calls)
+
+
+def test_the_firmware_refusal_carries_the_name_of_the_file_to_the_user(tmp_path):
+    """The real shell and the real verb, on a directory with no build: the message names it."""
+    shell = runner_bed.RealShell(sudo=())
+    with pytest.raises(BedError) as raised:
+        runner_bed.verify_firmware(shell, tmp_path)
+    assert str(tmp_path.resolve() / "x86.manifest") in str(raised.value)
+
+
+def test_a_view_that_holds_guests_no_script_starts_is_refused_naming_them(monkeypatch):
+    _view(monkeypatch, "unix,kmodcov")
+    rec = _happy()
+    with pytest.raises(BedError, match=r"no guest script starts: kg2616-64-qemu"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert rec.calls == []
+
+
+def test_the_health_row_and_the_bring_up_dial_a_console_at_the_same_place(monkeypatch):
+    """One entry with a telnet port of its own: both read it through ``console_target``."""
+    from scripts import lab_health
+    from scripts.bed.guest_scripts import ViewGuest
+
+    entry = {
+        "element": "g1",
+        "ip": "198.51.100.77",
+        "hop": "test1",
+        "creds": [{"login": "root", "password": "otto"}],
+        "telnet_options": {"port": 2323},
+    }
+    assert lab_health.console_target(entry) == ("test1", "198.51.100.77", 2323)
+    dialled: "list[tuple[str, ...]]" = []
+
+    def row_probe(hop, program, *args, **_):
+        dialled.append(("row", hop["name"], *args[:2]))
+        return 0, "OK login", ""
+
+    monkeypatch.setattr(lab_health, "_run_probe_on_hop", row_probe)
+    lab_health._check_embedded(entry, {"test1": {"name": "test1"}})
+    rec = _happy(["test1"])
+    assert runner_bed.guest_ready(rec, TABLE, ViewGuest("busybox", "test1", entry))
+    [probe] = [c for c in rec.calls if "python3" in c]
+    dialled.append(("bed", probe[2], probe[-2], probe[-1]))
+    assert dialled[0][2:] == dialled[1][2:] == ("198.51.100.77", "2323")
+    assert dialled[0][1] == dialled[1][1] == "test1"

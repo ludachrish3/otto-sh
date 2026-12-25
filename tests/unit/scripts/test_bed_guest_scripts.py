@@ -1,17 +1,14 @@
-"""scripts/bed/guest_scripts.py: the guest scripts a host runs for a view.
+"""scripts/bed/guest_scripts.py: the hosts, guests and guest scripts of a view.
 
 The cell is the real ``tech1`` lab file. ``flat_hosts(with_labs=True)`` reads the declared
 memberships without loading a lab, so the oracle below shares no decision with the code under test.
 """
 
-import subprocess
-import sys
-
 import pytest
 
 from otto.labs.errors import LabRepositoryError
 from scripts.bed import guest_scripts as module
-from scripts.bed.guest_scripts import GUEST_SCRIPTS, GuestScript, guest_scripts, main
+from scripts.bed.guest_scripts import GUEST_SCRIPTS, GuestScript, bed_view
 from tests._fixtures.labdata import flat_hosts, lab_data_path
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -29,15 +26,15 @@ def _hops_of(lab: str) -> "list[str]":
 
 def test_the_busybox_guests_are_started_inside_the_host_they_hop_through():
     assert _hops_of("busybox") == ["test1"], "the oracle: every BusyBox guest hops through test1"
-    assert guest_scripts(LAB, ["busybox"]) == {"test1": ["busybox"]}
+    assert bed_view(LAB, ["busybox"]).scripts() == {"test1": ["busybox"]}
 
 
 def test_the_zephyr_and_reboot_guests_are_started_inside_test4_zephyr_first():
     assert _hops_of("embedded") == ["test4"], "the oracle: every Zephyr guest hops through test4"
     assert _hops_of("chaos") == ["test4"], "the oracle: the reboot guest hops through test4"
-    assert guest_scripts(LAB, ["embedded"]) == {"test4": ["zephyr"]}
-    assert guest_scripts(LAB, ["chaos"]) == {"test4": ["chaos"]}
-    assert guest_scripts(LAB, ["embedded", "chaos"]) == {"test4": ["zephyr", "chaos"]}
+    assert bed_view(LAB, ["embedded"]).scripts() == {"test4": ["zephyr"]}
+    assert bed_view(LAB, ["chaos"]).scripts() == {"test4": ["chaos"]}
+    assert bed_view(LAB, ["embedded", "chaos"]).scripts() == {"test4": ["zephyr", "chaos"]}
 
 
 def test_the_reboot_guest_is_the_last_script_of_its_host():
@@ -59,17 +56,73 @@ def test_the_reboot_guest_is_the_last_script_of_its_host():
     ],
 )
 def test_a_view_runs_the_scripts_of_the_guests_it_holds_and_no_others(view, expected):
-    assert guest_scripts(LAB, view) == expected
+    assert bed_view(LAB, view).scripts() == expected
 
 
 @pytest.mark.parametrize("view", [["unix"], ["kmodcov"]])
 def test_a_view_that_holds_none_of_the_guests_runs_nothing(view):
-    assert guest_scripts(LAB, view) == {}
+    assert bed_view(LAB, view).scripts() == {}
+
+
+_BED_HOSTS = {"test1", "test2", "test3", "test4"}
+
+
+@pytest.mark.parametrize(
+    ("view", "expected"),
+    [
+        (["unix"], {"test1", "test2", "test3"}),
+        (["busybox"], {"test1"}),
+        (["chaos"], {"test4"}),
+        (["embedded"], {"test4"}),
+        (["unix", "chaos"], {"test1", "test2", "test3", "test4"}),
+        (["unix", "busybox", "embedded", "chaos"], _BED_HOSTS),
+    ],
+)
+def test_a_view_brings_up_the_hosts_it_holds_and_those_its_guests_hop_through(view, expected):
+    assert bed_view(LAB, view).hosts & _BED_HOSTS == expected
+
+
+@pytest.mark.parametrize("view", [["unix"], ["busybox", "chaos"]])
+def test_a_view_of_guests_the_scripts_start_has_none_unserved(view):
+    assert bed_view(LAB, view).unserved == ()
+
+
+@pytest.mark.parametrize("view", [["kmodcov"], ["unix", "kmodcov"]])
+def test_the_view_names_the_guests_no_script_starts(view):
+    declared = [
+        h["element"]
+        for h in flat_hosts("tech1", with_labs=True)
+        if "kmodcov" in h["labs"] and h.get("hop")
+    ]
+    unserved = bed_view(LAB, view).unserved
+    assert declared
+    assert len(unserved) == len(declared)
+    assert all(host.startswith("kg") for host in unserved)
+
+
+def test_a_view_with_no_guest_reads_no_guest_lab(monkeypatch):
+    """A guest lab that does not load must not stop a bed that has no guest."""
+    asked = []
+    real = module.cell_hosts
+
+    def watch(path, labs):
+        asked.append(labs)
+        return real(path, labs)
+
+    monkeypatch.setattr(module, "cell_hosts", watch)
+    assert bed_view(LAB, ["unix"]).hosts == {"test1", "test2", "test3"}
+    assert asked == [["unix"]]
+
+
+def test_the_view_holds_each_guest_with_its_script_hop_and_lab_entry():
+    guests = bed_view(LAB, ["busybox", "chaos"]).guests
+    assert [(g.script, g.hop) for g in guests] == [("busybox", "test1")] * 5 + [("chaos", "test4")]
+    assert {g.entry["ip"] for g in guests if g.script == "chaos"} == {"203.0.113.1"}
 
 
 def test_an_unknown_lab_is_refused_by_the_one_reader_of_views():
     with pytest.raises(LabRepositoryError, match="nope"):
-        guest_scripts(LAB, ["unix", "nope"])
+        bed_view(LAB, ["unix", "nope"]).scripts()
 
 
 def test_the_table_names_a_script_file_that_exists_for_each_row():
@@ -89,35 +142,6 @@ def test_another_lab_and_script_is_a_row_of_the_table_and_runs_in_the_tables_ord
         ),
     )
     assert _hops_of("chaos") == ["test4"]
-    assert guest_scripts(LAB, None) == {"test4": ["first", "last"], "test1": ["busybox"]}
-    assert guest_scripts(LAB, ["chaos"]) == {"test4": ["first", "last"]}
-    assert guest_scripts(LAB, ["unix"]) == {}
-
-
-def test_the_command_prints_one_line_per_host_with_its_scripts_in_order(capsys):
-    assert main([str(LAB), "--labs", "unix,busybox"]) == 0
-    assert capsys.readouterr().out == "test1 busybox\n"
-    assert main([str(LAB), "--labs", "unix"]) == 0
-    assert capsys.readouterr().out == ""
-    assert main([str(LAB), "--labs", "embedded,chaos"]) == 0
-    assert capsys.readouterr().out == "test4 zephyr chaos\n"
-
-
-def test_the_command_refuses_an_unknown_lab_on_stderr(capsys):
-    assert main([str(LAB), "--labs", "nope"]) == 1
-    assert "nope" in capsys.readouterr().err
-
-
-def test_the_command_runs_as_the_module_documents_it():
-    """The documented line, with the interpreter of this run, from the checkout's root."""
-    line = next(
-        line.strip()
-        for line in (module.__doc__ or "").splitlines()
-        if "guest_scripts" in line and line.strip().startswith(("uv run python", "python"))
-    )
-    argv = line.removeprefix("uv run ").split()
-    argv[0] = sys.executable
-    argv = [str(LAB) if word == "LAB_FILE" else word for word in argv]
-    done = subprocess.run(argv, capture_output=True, text=True, cwd=CHECKOUT_ROOT, check=False)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == "test1 busybox\n"
+    assert bed_view(LAB, None).scripts() == {"test4": ["first", "last"], "test1": ["busybox"]}
+    assert bed_view(LAB, ["chaos"]).scripts() == {"test4": ["first", "last"]}
+    assert bed_view(LAB, ["unix"]).scripts() == {}

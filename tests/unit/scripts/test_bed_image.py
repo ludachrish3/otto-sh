@@ -4,14 +4,18 @@ Nothing here builds an image. Each test fails when a line the image needs is del
 and its sudo, the boot unit, the files the scripts read, the order of the clean-up steps.
 """
 
+import json
 import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from scripts.bed import hosts
+from scripts.bed import hosts, runner_bed
+from scripts.bed.guest_scripts import GUEST_SCRIPTS, bed_view
+from tests._fixtures.labdata import lab_data_path
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_provision_harness import PROVISION, Bed
 
@@ -23,12 +27,43 @@ _TABLE = hosts.read_hosts()
 _APP = "/opt/otto-bed/"
 
 
-def _steps() -> "list[str]":
+def _all_steps() -> "list[str]":
     """The Dockerfile's instructions, each with its continuation lines joined, comments gone."""
     text = "\n".join(
         line for line in _DOCKERFILE.read_text().splitlines() if not line.lstrip().startswith("#")
     )
+    text = text.replace("\\\n", " ")
     return [" ".join(part.split()) for part in re.split(r"\n(?=[A-Z]+ )", text) if part.strip()]
+
+
+def _stage(name: str) -> "list[str]":
+    """The instructions of the stage *name*, its own FROM line first."""
+    found: "list[str]" = []
+    inside = False
+    for step in _all_steps():
+        if step.startswith("FROM "):
+            inside = step.endswith(f" AS {name}")
+        if inside:
+            found.append(step)
+    return found
+
+
+def _chain(name: str) -> "list[str]":
+    """The stages that make the target *name*, the first FROM's stage first."""
+    parents = {
+        step.split()[-1]: step.split()[1]
+        for step in _all_steps()
+        if step.startswith("FROM ") and " AS " in step
+    }
+    chain = [name]
+    while chain[-1] in parents and parents[chain[-1]] in parents:
+        chain.append(parents[chain[-1]])
+    return chain[::-1]
+
+
+def _steps(target: str = "host") -> "list[str]":
+    """The instructions that make the target *target*: its stages' own, parents first."""
+    return [step for stage in _chain(target) for step in _stage(stage)]
 
 
 def _run_steps() -> "list[str]":
@@ -43,9 +78,17 @@ def _step_with(*words: str) -> int:
 
 
 def test_the_base_is_one_ubuntu_named_by_its_multi_platform_index_digest():
-    froms = [step for step in _steps() if step.startswith("FROM ")]
-    assert len(froms) == 1
-    assert re.fullmatch(r"FROM ubuntu:24\.04@sha256:[0-9a-f]{64}", froms[0]), froms
+    froms = [step for step in _all_steps() if step.startswith("FROM ")]
+    assert re.fullmatch(r"FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS base", froms[0]), froms
+    assert len([f for f in froms if "ubuntu" in f]) == 1
+
+
+def test_the_image_has_a_base_and_one_stage_for_each_target_the_runner_builds():
+    names = [step.split()[-1] for step in _all_steps() if step.startswith("FROM ")]
+    assert names == ["base", *(target.name for target in runner_bed.TARGETS)]
+    assert _chain("host") == ["base", "host"]
+    assert _chain("busybox") == ["base", "host", "busybox"]
+    assert _chain("zephyr") == ["base", "zephyr"], "test4's target has no role's stage"
 
 
 def test_the_image_has_the_vagrant_login_with_passwordless_sudo_and_the_enabled_units():
@@ -57,32 +100,45 @@ def test_the_image_has_the_vagrant_login_with_passwordless_sudo_and_the_enabled_
     assert "systemctl enable ssh otto-bed.service" in login
 
 
-def test_the_machine_id_is_emptied_so_each_container_makes_its_own():
-    assert ": > /etc/machine-id" in _run_steps()[_step_with("useradd")]
+@pytest.mark.parametrize("target", [t.name for t in runner_bed.TARGETS])
+def test_the_machine_id_is_emptied_by_the_last_command_of_every_targets_last_run(target):
+    """So that systemd makes one per container at its first boot, whatever a package left."""
+    last = [step for step in _steps(target) if step.startswith("RUN ")][-1]
+    assert last.endswith(": > /etc/machine-id")
+    assert last.count("machine-id") == 1
 
 
 def test_every_role_installs_its_packages_and_no_layer_keeps_an_ssh_host_key():
-    packages = _run_steps()[_step_with("packages")]
+    packages = _run_steps()[_step_with("[!_]*.sh")]
     assert "set -e;" in packages
-    assert "[!_]*.sh" in packages
-    assert "rm -f /etc/ssh/ssh_host_*" in packages
     assert packages.index('"$script" packages') < packages.index("rm -f /etc/ssh/ssh_host_")
+    for target in runner_bed.TARGETS:
+        for step in _steps(target.name):
+            if step.startswith("RUN ") and "bed/provision/" in step and "packages" in step:
+                assert "rm -f /etc/ssh/ssh_host_*" in step, (target.name, step)
 
 
-def test_policy_rc_d_goes_after_every_package_is_installed_and_never_before():
-    removal = _step_with("rm -f /usr/sbin/policy-rc.d")
-    assert removal > _step_with("packages")
-    assert removal > _step_with("apt-get install")
+@pytest.mark.parametrize("target", ["host", "zephyr"])
+def test_policy_rc_d_stays_while_a_target_installs_its_packages_and_goes_at_its_end(target):
+    runs = [step for step in _steps(target) if step.startswith("RUN ")]
+    removals = [i for i, step in enumerate(runs) if "rm -f" in step and "policy-rc.d" in step]
+    installs = [i for i, step in enumerate(runs) if "packages" in step or "apt-get install" in step]
+    assert len(removals) == 1
+    assert max(installs) <= removals[0], "no package installs after it is gone"
+    step = runs[removals[0]]
+    for work in (" packages", "zephyr_build.sh qemu"):
+        if work in step:
+            assert step.rindex(work) < step.index("policy-rc.d"), work
 
 
 def test_the_image_leaves_ip_forwarding_to_docker():
     assert "ip_forward" not in "\n".join(_steps())
 
 
-def _copies() -> "dict[str, str]":
-    """Destination of every file the COPY lines take, by source path under the checkout."""
+def _copies(*targets: str) -> "dict[str, str]":
+    """Destination of every file the COPY lines that make *targets* (``host``) take, by source."""
     taken = {}
-    for step in _steps():
+    for step in [step for target in targets or ("host",) for step in _steps(target)]:
         if not step.startswith("COPY "):
             continue
         *sources, destination = step.split()[1:]
@@ -106,7 +162,7 @@ def _copies() -> "dict[str, str]":
 
 
 def test_every_file_a_copy_names_exists():
-    for step in _steps():
+    for step in _all_steps():
         if step.startswith("COPY "):
             for source in step.split()[1:-1]:
                 assert (CHECKOUT_ROOT / source).exists(), source
@@ -150,6 +206,139 @@ def test_ssh_makes_its_host_keys_before_its_own_check():
         "ExecStartPre=/usr/bin/ssh-keygen -A",
         "ExecStartPre=/usr/sbin/sshd -t",
     ]
+
+
+# --- what each target holds ---------------------------------------------------------------
+
+LAB = lab_data_path("tech1")
+_VIEWS = {
+    "unix": ["unix"],
+    "busybox": ["busybox"],
+    "chaos": ["chaos"],
+    "embedded": ["embedded"],
+    "full": ["unix", "busybox", "embedded", "chaos"],
+}
+_GUESTS_DIR = CHECKOUT_ROOT / "scripts" / "bed" / "guests"
+
+
+def _hosts_by_target() -> "dict[str, list[tuple[str, list[str]]]]":
+    """Each target with the hosts of the bed's views that run from it, and their guest scripts."""
+    found: "dict[str, list[tuple[str, list[str]]]]" = {t.name: [] for t in runner_bed.TARGETS}
+    for labs in _VIEWS.values():
+        view = bed_view(LAB, labs)
+        scripts = view.scripts()
+        for key, row in _TABLE["host"].items():
+            if key in view.hosts:
+                mine = scripts.get(key, [])
+                found[runner_bed.target_of(key, row, mine).name].append((key, mine))
+    return found
+
+
+def _packaged(target: str) -> "tuple[set[str], set[str]]":
+    """The provision scripts and the guest scripts whose `packages` the target's stages run, read
+    from the Dockerfile (a glob is expanded against the checkout)."""
+    provision: "set[str]" = set()
+    guests: "set[str]" = set()
+    for step in _steps(target):
+        plain = re.findall(r"bash (/opt/\S+\.sh) packages", step)
+        looped = re.findall(r'for script in (/opt/\S+); do bash "\$script" packages', step)
+        for path in [*plain, *looped]:
+            where = CHECKOUT_ROOT / Path(path).parent.relative_to(_APP)
+            names = {p.stem for p in where.glob(Path(path).name)}
+            (guests if "/guests/" in path else provision).update(names)
+    return provision, guests
+
+
+@pytest.mark.parametrize("target", [t.name for t in runner_bed.TARGETS])
+def test_a_targets_packages_are_those_of_its_hosts_roles_and_guest_scripts(target):
+    served = _hosts_by_target()[target]
+    assert served, "premise: some view of the bed runs a host from this target"
+    provision, guests = _packaged(target)
+    roles = {"base"} | {role for key, _ in served for role in _TABLE["host"][key]["roles"]}
+    scripts = {name for _, mine in served for name in mine}
+    own = {s for t in runner_bed.TARGETS if t.name == target for s in t.scripts}
+    assert guests == scripts, "the guest scripts' packages are exactly those its hosts run"
+    assert scripts <= own
+    if runner_bed.TARGETS[[t.name for t in runner_bed.TARGETS].index(target)].roles:
+        assert roles <= provision, "every role of its hosts has its packages"
+    else:
+        assert provision == {"base"}, "a host with no role has base.sh's packages and no more"
+
+
+def test_the_target_of_test4_holds_no_roles_package_at_all():
+    text = " ".join(step for step in _steps("zephyr") if step.startswith("RUN "))
+    for role in (r for r in _ROLES if r != "base"):
+        assert f"/provision/{role}.sh" not in text
+    assert "[!_]*.sh" not in text
+
+
+def _refs(*scripts: Path) -> "set[str]":
+    return {
+        rel
+        for script in scripts
+        for rel in re.findall(r"\$BED_ROOT/([\w./-]+)", script.read_text())
+    }
+
+
+def _vagrant_reads(*methods: str) -> "set[str]":
+    """The files under the checkout the Vagrantfile's *methods* say a provisioner reads."""
+    text = (CHECKOUT_ROOT / "Vagrantfile").read_text()
+    found: "set[str]" = set()
+    for method in methods:
+        body = re.search(rf"def {method}\b(.*?)\n    end", text, flags=re.DOTALL).group(1)
+        found |= set(re.findall(r'"([\w./-]+\.\w+)"', body))
+    return found
+
+
+_READS = {
+    "busybox": ("provision_busybox_bed",),
+    "zephyr": ("provision_chaos_guest", "zephyr_bed_files"),
+}
+
+
+@pytest.mark.parametrize("target", ["busybox", "zephyr"])
+def test_every_file_a_targets_guest_scripts_read_is_copied_to_the_same_place(target):
+    held = next(t.scripts for t in runner_bed.TARGETS if t.name == target)
+    scripts = [_GUESTS_DIR / f"{name}.sh" for name in sorted(held)]
+    copied = {dest for dest in _copies(target).values() if dest.startswith(_APP)}
+    wanted = _refs(_GUESTS_DIR / "_lib.sh", *scripts) | _vagrant_reads(*_READS[target])
+    wanted |= {f"scripts/bed/guests/{script.name}" for script in scripts}
+    if target == "busybox":
+        assert "tests/_fixtures/busybox_pins.json" in wanted, "premise: the pins are listed"
+    else:
+        assert "scripts/render_chaos_guest_seed.py" in wanted
+        wanted |= {
+            p.relative_to(CHECKOUT_ROOT).as_posix()
+            for p in (CHECKOUT_ROOT / "tests/firmware/zephyr").rglob("*")
+            if p.is_file()
+        }
+    for rel in sorted(wanted):
+        assert _APP + rel in copied, rel
+    others = {s for t in runner_bed.TARGETS for s in t.scripts} - held
+    for name in others:
+        assert _APP + f"scripts/bed/guests/{name}.sh" not in copied, name
+
+
+def test_no_dockerfile_line_restates_the_sdk_version_its_url_or_a_checksum():
+    table = json.loads((CHECKOUT_ROOT / "scripts/bed/zephyr_guests.json").read_text())
+    sdk = table["groups"]["x86"]["qemu_sdk"]
+    text = _DOCKERFILE.read_text()
+    assert sdk not in text
+    assert "github.com" not in text
+    assert not re.search(r"[0-9a-f]{64}", text.replace(_BASE_DIGEST, ""))
+
+
+_BASE_DIGEST = re.search(r"sha256:([0-9a-f]{64})", _DOCKERFILE.read_text()).group(1)
+
+
+def test_the_zephyr_target_gets_the_sdk_qemu_from_the_recipes_own_verb_after_the_packages():
+    [step] = [step for step in _stage("zephyr") if step.startswith("RUN ") and "packages" in step]
+    assert "guests/zephyr_build.sh qemu" in step
+    assert step.rindex(" packages") < step.index("zephyr_build.sh qemu")
+    installed = re.search(r"apt-get install ([^;]*);", step)
+    assert installed is not None
+    assert {"file", "wget", "xz-utils"} <= set(installed.group(1).split())
+    assert not (_IMAGE / "sdk_qemu.sh").exists(), "the download has one home: zephyr_build.sh"
 
 
 # --- the packages part of each role -------------------------------------------------
@@ -244,19 +433,21 @@ def test_the_boot_script_parses_and_the_shell_linter_is_clean_on_it():
     assert result.returncode == 0, result.stdout
 
 
-def _boot(bed: Bed, hostname: str) -> "subprocess.CompletedProcess[str]":
-    stub = bed.stubs / "hostname"
-    stub.write_text(f"#!/bin/sh\necho {hostname}\n")
-    stub.chmod(0o755)
+def _boot(bed: Bed, key: str, guests: str = "", *, app: "Path | None" = None):
+    """Run the boot script of the tree *app* (the checkout's own by default) with a run file, with
+    no HOME, as systemd runs a system service."""
+    run_file = bed.root / "etc" / "otto-bed" / "run"
+    run_file.parent.mkdir(parents=True, exist_ok=True)
+    run_file.write_text(f"{key} {guests}".rstrip() + "\n")
     env = {
         "PATH": f"{bed.stubs}:/usr/bin:/bin",
         "BED_SYSROOT": str(bed.root),
         "STUB_STATE": str(bed.state),
         "LC_ALL": "C",
-        "HOME": str(bed.root),
     }
+    boot = _BOOT if app is None else app / "scripts/bed/image/boot.sh"
     return subprocess.run(
-        ["bash", str(_BOOT)], capture_output=True, text=True, check=False, env=env, cwd=bed.root
+        ["bash", str(boot)], capture_output=True, text=True, check=False, env=env, cwd=bed.root
     )
 
 
@@ -275,8 +466,74 @@ def test_the_boot_script_runs_base_then_the_hosts_roles_each_install_then_start(
     assert steps == [*expected, f"otto-bed: {name} done"]
 
 
-def test_a_hostname_that_is_no_host_of_the_table_fails_before_any_role(tmp_path):
+def _tree_with_stub_guests(tmp_path: Path) -> Path:
+    """A copy of the image's scripts whose guest scripts only say what they were asked."""
+    app = tmp_path / "app"
+    bed = app / "scripts" / "bed"
+    shutil.copytree(CHECKOUT_ROOT / "scripts/bed/provision", bed / "provision")
+    (bed / "image").mkdir(parents=True)
+    shutil.copy(_BOOT, bed / "image" / "boot.sh")
+    shutil.copy(CHECKOUT_ROOT / "scripts/bed/hosts.py", bed)
+    shutil.copy(CHECKOUT_ROOT / "scripts/bed/hosts.json", bed)
+    (bed / "guests").mkdir()
+    for script in GUEST_SCRIPTS:
+        (bed / "guests" / f"{script.name}.sh").write_text(
+            f'#!/bin/bash\necho "guest {script.name} $1 '
+            'kvm=${BED_KVM:-} home=$HOME host=$(hostname)"\n'
+        )
+    return app
+
+
+def test_the_boot_script_runs_test4_by_the_run_file_though_its_hostname_is_zephyr(tmp_path):
+    table = _TABLE["host"]["test4"]
+    assert table["name"] == "zephyr", "premise: the hostname is not the host's id"
+    bed = Bed(tmp_path, data_ip=table["data_ip"], container=True)
+    (bed.stubs / "hostname").write_text("#!/bin/sh\necho zephyr\n")
+    (bed.stubs / "hostname").chmod(0o755)
+    app = _tree_with_stub_guests(tmp_path)
+    done = _boot(bed, "test4", "zephyr chaos", app=app)
+    assert done.returncode == 0, done.stderr
+    steps = [line for line in done.stdout.splitlines() if line.startswith("otto-bed: ")]
+    assert steps == [
+        "otto-bed: base install",
+        "otto-bed: base start",
+        "otto-bed: zephyr install",
+        "otto-bed: zephyr start",
+        "otto-bed: chaos install",
+        "otto-bed: chaos start",
+        "otto-bed: test4 done",
+    ]
+    # Each guest script is run by its verb alone, the container asks for KVM, and the script
+    # sees the container's own hostname.
+    assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
+        "guest zephyr install kvm=1 home=/root host=zephyr",
+        "guest zephyr start kvm=1 home=/root host=zephyr",
+        "guest chaos install kvm=1 home=/root host=zephyr",
+        "guest chaos start kvm=1 home=/root host=zephyr",
+    ]
+
+
+def test_a_host_with_no_guest_script_runs_none(tmp_path):
+    app = _tree_with_stub_guests(tmp_path)
+    table = _TABLE["host"]["test1"]
+    done = _boot(Bed(tmp_path, data_ip=table["data_ip"], container=True), "test1", app=app)
+    assert done.returncode == 0, done.stderr
+    assert "guest " not in done.stdout
+
+
+def test_a_run_file_that_names_no_host_of_the_table_fails_before_any_role(tmp_path):
     bed = Bed(tmp_path, container=True)
     done = _boot(bed, "test9")
     assert done.returncode != 0
+    assert "otto-bed:" not in done.stdout
+
+
+def test_a_missing_run_file_fails_before_any_role(tmp_path):
+    bed = Bed(tmp_path, container=True)
+    env = {"PATH": f"{bed.stubs}:/usr/bin:/bin", "BED_SYSROOT": str(bed.root), "LC_ALL": "C"}
+    done = subprocess.run(
+        ["bash", str(_BOOT)], capture_output=True, text=True, check=False, env=env, cwd=bed.root
+    )
+    assert done.returncode != 0
+    assert "run file" in done.stderr
     assert "otto-bed:" not in done.stdout

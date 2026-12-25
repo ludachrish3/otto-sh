@@ -29,8 +29,8 @@ import pytest
 
 from scripts import lab_health
 from scripts.lab_health import (
-    _CONSOLE_PROBE,
     _CONSOLE_STATE_PROBE,
+    CONSOLE_PROBE,
     DEFAULT_HOSTS,
     _hop_index,
     _host_id,
@@ -223,7 +223,7 @@ def test_the_console_probe_reports_a_login_prompt_as_ok():
     thread.start()
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", _CONSOLE_PROBE, "127.0.0.1", str(port)],
+            [sys.executable, "-c", CONSOLE_PROBE, "127.0.0.1", str(port)],
             capture_output=True,
             text=True,
             timeout=30,
@@ -356,9 +356,9 @@ def _scripted_console(script, *, hold=False):
 
 
 def _run_probe(port, *creds, timeout=60):
-    """Drive the real ``_CONSOLE_PROBE`` script as a subprocess, as the hop does."""
+    """Drive the real ``CONSOLE_PROBE`` script as a subprocess, as the hop does."""
     proc = subprocess.run(
-        [sys.executable, "-c", _CONSOLE_PROBE, "127.0.0.1", str(port), *creds],
+        [sys.executable, "-c", CONSOLE_PROBE, "127.0.0.1", str(port), *creds],
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -424,7 +424,7 @@ def test_a_console_that_never_challenges_for_a_password_gets_no_password():
     ``hold=True`` is load-bearing for that: the server stays up and silent (a
     wedged guest holds its socket open, it does not close it), so the tail
     records anything the probe says next. The short step budget only shortens
-    the wait — see the argv[5] note in ``_CONSOLE_PROBE``.
+    the wait — see the argv[5] note in ``CONSOLE_PROBE``.
     """
     port, srv, thread, tail = _scripted_console([b"\xff\xfd\x18bb1161 login: ", None], hold=True)
     try:
@@ -520,7 +520,7 @@ def test_a_console_silent_after_the_password_keeps_the_login_fallback():
     ``hold=True`` is load-bearing — a wedged guest holds its socket open rather
     than closing it, and closing would hand the probe an EOF, a different
     stimulus. The short step budget only shortens the wait (see the argv[5]
-    note in ``_CONSOLE_PROBE``).
+    note in ``CONSOLE_PROBE``).
     """
     port, srv, thread, _tail = _scripted_console(
         [
@@ -1263,7 +1263,7 @@ def test_an_empty_creds_list_reads_as_no_creds_at_every_routing_site(creds):
         entry["creds"] = creds
     assert not lab_health._is_ssh_host(entry)
     assert not lab_health._is_hopped_unix({**entry, "hop": "test4"})
-    assert lab_health._own_row_dials_console(entry)
+    assert lab_health.own_row_dials_console(entry)
     assert not lab_health._has_console_row(entry)
 
 

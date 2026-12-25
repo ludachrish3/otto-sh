@@ -36,9 +36,9 @@ The file's fields. ``install_root``: where the guests live on the host that runs
 ``versions``: per Zephyr version id (it composes into workspace, venv and unit names), the release
 ``tag`` (never a branch: a branch tip moves on and the guest then fails the exact-output contract)
 and the ``sdk``. ``sdks``: per SDK release and host architecture, the sha256 of the minimal tarball
-a build downloads and, for the SDK whose qemu the x86 guests run, of the hosttools tarball (for the
-firmware job of a runner, which will install that qemu itself: nothing yet downloads or checks it,
-and on the VM the SDK's own ``setup.sh -h`` fetches it unchecked).
+a build downloads and, for the SDK whose qemu the x86 guests run, of the hosttools tarball, which
+``zephyr_build.sh qemu`` (the image build of a runner) downloads and holds to it; on the VM the
+SDK's own ``setup.sh -h`` fetches it unchecked.
 ``groups``: per group (``x86``, ``arm``) the ``toolchain`` its builds need, the out-of-tree
 ``modules`` they register and, for x86, the ``qemu_sdk`` whose qemu runs the guests. ``guests``: per
 guest the lab ``element``, the systemd ``unit`` id, ``group``, ``version``, ``board``, ``sample``

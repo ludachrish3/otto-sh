@@ -89,6 +89,13 @@ guest_firmware_dir() {
     echo "$dir"
 }
 
+# guest_sdk_qemu ROOT SDK: the path of the qemu-system-i386 that the host tools of Zephyr SDK SDK
+# hold below the install root ROOT. The one place that spells it: zephyr.sh runs the x86 guests
+# from it and `zephyr_build.sh qemu` leaves it there.
+guest_sdk_qemu() {
+    echo "$1/zephyr-sdk-$2/sysroots/$(uname -m)-pokysdk-linux/usr/bin/qemu-system-i386"
+}
+
 # guest_recorded NAME: the hash the guest was last started with, empty when it never was.
 guest_recorded() {
     cat "$BED_SYSROOT$GUEST_RECORDS/started-$1" 2>/dev/null || true

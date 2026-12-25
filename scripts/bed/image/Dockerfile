@@ -1,11 +1,21 @@
-# One image for the lab bed's Unix hosts test1, test2 and test3 on a runner: a systemd
-# container that is whichever of them its hostname says. It is built from the checkout by
-# every job that needs it (`docker build --file scripts/bed/image/Dockerfile .`, in
-# scripts/bed/runner_bed.py) and published nowhere, so it is always the image of that checkout.
+# The images of the lab bed's hosts on a runner: systemd containers that are whichever host the
+# run file mounted at /etc/otto-bed/run names (scripts/bed/runner_bed.py). Each host's container
+# is made from the target that fits it, and `target_of` there chooses it from the host's roles in
+# hosts.json and its guest scripts. They are built from the checkout by every job that needs them
+# (`docker build --file scripts/bed/image/Dockerfile --target NAME .`) and published nowhere, so
+# they are always the images of that checkout:
+#
+#   base     what every host has: systemd, the tools, base.sh's packages, the login, the units and
+#            boot.sh. It serves no host by itself.
+#   host     base and every role's packages: test1 to test3 as they are.
+#   busybox  host and the BusyBox guest script's files and packages: test1 when it runs them.
+#   zephyr   base and the Zephyr and reboot guest scripts' files and packages, and the SDK's qemu:
+#            test4, which has no role, so none of a role's packages (the bed reap reads a host
+#            with the docker command as a docker host).
 #
 # The base is named by its multi-platform index digest (amd64 and arm64: the runner builds
 # one, the local bed the other), so the same text gives the same base on both.
-FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS base
 
 # Nothing here sets net.ipv4.ip_forward: a container starts with forwarding off, so that
 # Docker, which turns it on when its daemon starts, sets its own FORWARD policy.
@@ -25,29 +35,76 @@ COPY scripts/bed/image/boot.sh /opt/otto-bed/scripts/bed/image/boot.sh
 COPY scripts/bed/image/otto-bed.service /etc/systemd/system/otto-bed.service
 COPY scripts/bed/image/ssh-host-keys.conf /etc/systemd/system/ssh.service.d/host-keys.conf
 
-# Every role's packages, by the scripts that name them (`packages` needs no host and no
-# systemd). The ssh host keys the ssh package makes go in this same step, so no layer holds
-# one; each container makes its own at boot (ssh-host-keys.conf).
+# base.sh's packages (`packages` needs no host and no systemd). The ssh host keys the ssh
+# package makes go in this same step, so no layer holds one; each container makes its own at boot
+# (ssh-host-keys.conf).
 RUN set -e; \
-    for script in /opt/otto-bed/scripts/bed/provision/[!_]*.sh; do bash "$script" packages; done; \
+    bash /opt/otto-bed/scripts/bed/provision/base.sh packages; \
     rm -f /etc/ssh/ssh_host_*
 
 # The `vagrant` login, with the password and passwordless sudo the Vagrant box gave it: otto
 # authenticates as it, and the scripts ask for it. Ubuntu's own `ubuntu` login holds uid 1000
-# and goes, so `vagrant` has it as on the box. The boot unit is enabled, and so is ssh. The
-# machine id is emptied, so that systemd makes one per container at its first boot.
+# and goes, so `vagrant` has it as on the box. The boot unit is enabled, and so is ssh.
 #
-# Ubuntu's image ships /usr/sbin/policy-rc.d, which keeps a package from starting its
-# service. It stays while the packages above install, where no service should start, and goes
-# last: a package apt fetches in a running container (a script finds one missing) must start
-# its service.
+# Ubuntu's image ships /usr/sbin/policy-rc.d, which keeps a package from starting its service.
+# It stays in this stage and goes at the end of each target that is made from it, after that
+# target's packages install, where no service should start: a package apt fetches in a running
+# container (a script finds one missing) must start its service.
 RUN if getent passwd ubuntu >/dev/null; then userdel -r ubuntu; fi \
  && useradd -m -s /bin/bash vagrant \
  && echo 'vagrant ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/vagrant \
  && chmod 0440 /etc/sudoers.d/vagrant \
- && systemctl enable ssh otto-bed.service \
- && : > /etc/machine-id \
- && rm -f /usr/sbin/policy-rc.d
+ && systemctl enable ssh otto-bed.service
 
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
+
+
+FROM base AS host
+
+# Every role's packages, by the scripts that name them. The last RUN of every target empties the
+# machine id, so that systemd makes one per container at its first boot.
+RUN set -e; \
+    for script in /opt/otto-bed/scripts/bed/provision/[!_]*.sh; do bash "$script" packages; done; \
+    rm -f /etc/ssh/ssh_host_* /usr/sbin/policy-rc.d; \
+    : > /etc/machine-id
+
+
+FROM host AS busybox
+
+# The BusyBox guest script and what it reads from the checkout (the Vagrantfile's `reads` of that
+# provisioner): the builder with its pins.
+COPY scripts/bed/guests/_lib.sh scripts/bed/guests/busybox.sh /opt/otto-bed/scripts/bed/guests/
+COPY scripts/build_busybox_guest_images.py /opt/otto-bed/scripts/
+COPY tests/_ambient_env.py /opt/otto-bed/tests/_ambient_env.py
+COPY tests/_fixtures/busybox.py tests/_fixtures/busybox_pins.json /opt/otto-bed/tests/_fixtures/
+
+# `policy-rc.d` is already gone (host removed it): this script's packages start no service.
+RUN set -e; \
+    bash /opt/otto-bed/scripts/bed/guests/busybox.sh packages; \
+    : > /etc/machine-id
+
+
+FROM base AS zephyr
+
+# The Zephyr and reboot guest scripts and what they read from the checkout: the reboot guest's
+# renderer, the Zephyr table, the recipe and the firmware recipe's inputs, which `zephyr.sh
+# install` has `zephyr_build.sh verify` hash again.
+COPY scripts/bed/guests/_lib.sh scripts/bed/guests/zephyr.sh scripts/bed/guests/zephyr_build.sh \
+     scripts/bed/guests/chaos.sh /opt/otto-bed/scripts/bed/guests/
+COPY scripts/bed/zephyr_guests.py scripts/bed/zephyr_guests.json /opt/otto-bed/scripts/bed/
+COPY scripts/render_chaos_guest_seed.py /opt/otto-bed/scripts/
+COPY tests/firmware/zephyr/ /opt/otto-bed/tests/firmware/zephyr/
+
+# Each guest script's packages, then the SDK's qemu by the recipe's own verb: it needs `wget` and
+# `xz-utils` (its tarball), `file` (the tarball's relocation step calls it) and the two libraries
+# that zephyr.sh's packages bring. The SDK's version, URL and checksum are the recipe's and the
+# table's: nothing here restates them. No role's package is installed here.
+RUN set -e; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends file wget xz-utils; \
+    bash /opt/otto-bed/scripts/bed/guests/zephyr.sh packages; \
+    bash /opt/otto-bed/scripts/bed/guests/chaos.sh packages; \
+    bash /opt/otto-bed/scripts/bed/guests/zephyr_build.sh qemu; \
+    rm -f /usr/sbin/policy-rc.d; \
+    : > /etc/machine-id

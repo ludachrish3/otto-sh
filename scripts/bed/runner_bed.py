@@ -1,19 +1,35 @@
-"""Bring the lab bed's Unix hosts up on a GitHub runner, check them, and read them when they fail.
+"""Bring the lab bed's hosts up on a GitHub runner, check them, and read them when they fail.
 
 The runner plays the dev VM: it runs pytest and answers as ``10.10.200.100``. ``test1`` to
-``test3`` are containers of the one image of ``scripts/bed/image/`` on three Docker networks,
+``test4`` are containers of the images of ``scripts/bed/image/`` on three Docker networks,
 at the bed's addresses, with every name and address read from ``scripts/bed/hosts.json``.
+
+``up`` and ``diagnostics`` read ``BED_LABS`` (a comma list of labs, ``unix`` when unset), the view
+of the bed this run has, and work on the hosts the view holds and the hosts its guests hop through
+(``scripts.bed.guest_scripts.bed_view``, which reads the lab file through
+``scripts._lab_document``; a view that holds guests no guest script starts is refused, naming
+them). ``down`` removes every host of hosts.json, whatever the view.
+A view that holds guests brings them up too: the BusyBox guests inside ``test1``, the Zephyr and
+reboot guests inside ``test4``, each started by its guest script of ``scripts/bed/guests/`` when
+the container boots.
 
 Run it under uv, from the checkout, because it imports otto (``otto.utils.wait_for``) and the
 bed's own scripts: ``uv run python -m scripts.bed.runner_bed <command>``, with the commands
 ``setup``, ``preflight``, ``up``, ``down``, ``diagnostics`` and ``run``. The sequence a job (or a
 person) runs is in docs/contributing.md, "The bed on GitHub".
 
-``up`` builds the host image from the checkout, loads the kernel modules, makes the networks,
-starts the containers, checks that every interface (eth0 to eth2) has its name and an address in
-its network, waits for every host's roles to finish (``otto-bed.service`` is ``active``; a role
-includes the docker host's image pulls; ``failed`` ends the wait at once, with that host's
-journal) and runs ``scripts/lab_health.py``. ``setup`` returns ``preflight``'s status, so there is
+``up [--firmware DIR]`` builds the image targets the view needs from the checkout, each once
+(``target_of`` chooses a host's from its roles and guest scripts: ``host`` for test1 to test3,
+``busybox`` for test1 with its guests, ``zephyr`` for test4, which has no role), loads the kernel
+modules, makes the networks, starts the containers (each from its own target's image, with a
+one-line run file mounted: its host id and its guest scripts), checks that every
+interface (eth0 to eth2) has its name and an address in its network, waits for every host's roles
+to finish (``otto-bed.service`` is ``active``; a role includes the docker host's image pulls and
+the guest scripts' installs; ``failed`` ends the wait at once, with that host's journal), waits
+for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP answer) and
+runs ``scripts/lab_health.py``. A view with Zephyr guests needs ``--firmware DIR``: the firmware
+job's output, checked by ``zephyr_build.sh verify`` before anything starts and mounted read-only
+where ``zephyr.sh`` looks for it. ``setup`` returns ``preflight``'s status, so there is
 no separate preflight step. ``diagnostics`` never opens a console: the console server is
 single-client, and a read would take the test's place, and every command it runs has a time limit.
 
@@ -28,6 +44,7 @@ own processes, with ``docker-init`` as PID 1 to reap them, and runs again as the
 """
 
 import argparse
+import asyncio
 import getpass
 import ipaddress
 import os
@@ -35,34 +52,107 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+from otto.host.option_specs import SnmpOptionsSpec
+from otto.host.survey.snmp_check import check_snmp
+from otto.host.survey.verdict import SNMP_RETRIES, SNMP_TIMEOUT_S
 from otto.utils import WaitTimeoutError, wait_for
+from scripts._lab_document import lab_names, resolve_labs
+from scripts.bed import guest_scripts as guest_view
 from scripts.bed import hosts as hosts_table
+from scripts.bed import zephyr_guests
+from scripts.bed.guest_scripts import BedView, ViewGuest
 from scripts.gate_tip import LANE_KNOBS
+from scripts.lab_health import (
+    CONSOLE_PROBE,
+    DEFAULT_HOSTS,
+    GUEST_UNIT_GLOBS_BY_LAB,
+    console_target,
+    guest_unit_globs,
+)
+from scripts.render_chaos_guest_seed import console_log
 
 ROOT = Path(__file__).resolve().parents[2]
 
 LAB = "unix"
-"""The one lab a runner serves, the ``group`` of hosts.json that is brought up: the default of
-``up``, ``down`` and ``diagnostics``."""
-IMAGE_TAG = "otto-bed:runner"
-"""The local name of the image a build makes."""
-BUILD = [
-    "docker",
-    "build",
-    "--file",
-    "scripts/bed/image/Dockerfile",
-    "--tag",
-    IMAGE_TAG,
-    ".",
-]
-"""The one command that makes the host image, from the checkout. Nothing publishes the image: every
-job builds the image of its own checkout, about a minute on a runner."""
+"""The lab a run's view is when ``BED_LABS`` is not set."""
+LAB_FILE = ROOT / DEFAULT_HOSTS
+"""The cell's lab file: the Makefile's ``LAB_FILE``."""
+IMAGE_REPOSITORY = "otto-bed"
+
+
+@dataclass(frozen=True)
+class Target:
+    """One image target of ``scripts/bed/image/Dockerfile`` and the hosts it serves."""
+
+    name: str
+    roles: bool
+    """Whether it holds every role's packages: a host with roles in hosts.json needs them, and
+    one with none must not have them (test4 runs no Docker, MySQL or ser2net: the bed reap
+    reads a host that has the docker command as a docker host)."""
+    scripts: "frozenset[str]"
+    """The guest scripts whose files and packages it holds; a host runs these or fewer."""
+
+
+TARGETS = (
+    Target("host", True, frozenset()),
+    Target("busybox", True, frozenset({"busybox"})),
+    Target("zephyr", False, frozenset({"zephyr", "chaos"})),
+)
+"""Every image target a host's container can be made from, in the order the first that serves a
+host is chosen. ``base`` (what every host has) is the Dockerfile's own and serves none."""
+
+
+def target_of(key: str, row: "dict[str, Any]", scripts: "Sequence[str]") -> Target:
+    """Return THE target host *key* (its hosts.json row) runs from, given its guest *scripts*.
+
+    The rule reads the host's roles and scripts, never its name.
+
+    Raises:
+        BedError: No target holds exactly that combination of roles and guest scripts.
+    """
+    for target in TARGETS:
+        if target.roles == bool(row["roles"]) and set(scripts) <= target.scripts:
+            return target
+    raise BedError(
+        f"no image target serves {key}: roles {' '.join(row['roles']) or '(none)'}, "
+        f"guest scripts {' '.join(scripts) or '(none)'}"
+    )
+
+
+def image_tag(target: Target) -> str:
+    """Return the local name of the image of *target*."""
+    return f"{IMAGE_REPOSITORY}:runner-{target.name}"
+
+
+def build_command(target: Target) -> "list[str]":
+    """Return the one command that makes the image of *target*, from the checkout.
+
+    Nothing publishes the image: every job builds the images of its own checkout, about a minute
+    on a runner for ``host``.
+    """
+    return [
+        "docker",
+        "build",
+        "--file",
+        "scripts/bed/image/Dockerfile",
+        "--target",
+        target.name,
+        "--tag",
+        image_tag(target),
+        ".",
+    ]
+
+
+RUN_FILE = "/etc/otto-bed/run"
+"""Where a container finds its run file (``scripts/bed/image/boot.sh`` reads it)."""
+RUN_DIR = ROOT / "reports" / "bed" / "run"
+"""Where the runner writes the run files it mounts, one per host."""
 MODULES = ("sch_netem", "sch_prio", "cls_u32", "8021q", "tun")
 """The kernel modules the link-impairment, VLAN and tunnel tests need on the runner."""
 ROLES_UNIT = "otto-bed.service"
@@ -71,9 +161,27 @@ ROLES_TIMEOUT_S = 300
 included; the rest is room for a slow registry. ``otto-bed.service``'s own start timeout is
 900 s, so this ends the wait first, naming each host and the role it is in; a failed pull ends it
 sooner, naming the image."""
+GUEST_SETUP_TIMEOUT_S = 960
+"""How long the roles may take when the view holds guests: ``otto-bed.service`` runs their guest
+scripts, which build the BusyBox images and fetch the reboot guest's 600 MB image. The unit's own
+start timeout (900 s) ends first, with that host's journal."""
 DIAGNOSTIC_TIMEOUT_S = 10
 """How long one diagnostic command may run: a wedged host, whose every command overruns, must
 leave time for the others within the step's limit in bed.yml."""
+GUESTS_TIMEOUT_S = 300
+"""How long every guest may take to answer after the roles are done. The slowest measured on a
+runner is the reboot guest's first boot, which runs cloud-init; the rest is room."""
+GUEST_PROBE_TIMEOUT_S = 15
+"""How long one readiness command may run, as the shell sees it."""
+PROBE_LIMIT_S = 12
+"""How long a console probe may run inside its container, under ``timeout``: a console serves one
+client (#1375), so a probe the runner abandons must not go on holding it. The probe itself holds
+the console about 5 s."""
+CLOUD_INIT_DONE = r"Cloud-init v\. .* finished at"
+"""What cloud-init prints to the console when it is done, a ``grep`` pattern."""
+_CONSOLE_READY = re.compile(r"OK (?:login|\d+)")
+"""What ``lab_health``'s console probe prints for a guest at its login prompt, or whose Zephyr shell
+answered with an uptime."""
 NAT_GW_PRIORITY = 1
 """Docker (28.0 and later) takes the default gateway from the network of the highest priority.
 Without it the choice is Docker's own, and interfaces attach in name order, not the given one."""
@@ -242,11 +350,45 @@ def networks(table: "dict[str, Any]") -> "list[Network]":
     ]
 
 
-def hosts_of(table: "dict[str, Any]", labs: str) -> "dict[str, dict[str, Any]]":
-    """Return the rows of hosts.json whose group is the lab *labs*, by host id."""
-    chosen = {key: row for key, row in table["host"].items() if row["group"] == labs}
+def view_labs(environ: "Mapping[str, str]" = os.environ) -> "list[str]":
+    """Return the labs of this run's view: ``BED_LABS``, or :data:`LAB` when it is not set.
+
+    Raises:
+        BedError: The lab file does not declare a lab the view names.
+    """
+    from otto.labs.errors import LabRepositoryError
+
+    raw = environ.get("BED_LABS", "")
+    try:
+        return resolve_labs(LAB_FILE, lab_names(raw) if raw else [LAB])
+    except LabRepositoryError as exc:
+        raise BedError(str(exc)) from exc
+
+
+def bed_view(labs: "list[str]") -> BedView:
+    """Return what the view *labs* brings up: its hosts and the guests inside them.
+
+    Raises:
+        BedError: The lab file cannot be read for the view.
+    """
+    from otto.labs.errors import LabRepositoryError
+
+    try:
+        view = guest_view.bed_view(LAB_FILE, labs)
+    except LabRepositoryError as exc:
+        raise BedError(str(exc)) from exc
+    if view.unserved:
+        raise BedError(
+            f"the view holds guests that no guest script starts: {', '.join(view.unserved)}"
+        )
+    return view
+
+
+def hosts_of(table: "dict[str, Any]", ids: "Collection[str]") -> "dict[str, dict[str, Any]]":
+    """Return the rows of hosts.json whose id is in *ids*, by host id, in the file's order."""
+    chosen = {key: row for key, row in table["host"].items() if key in ids}
     if not chosen:
-        raise BedError(f"hosts.json has no host in the group {labs!r}")
+        raise BedError(f"hosts.json has none of the hosts {', '.join(sorted(ids)) or '(none)'}")
     return chosen
 
 
@@ -267,13 +409,21 @@ def network_commands(table: "dict[str, Any]") -> "list[list[str]]":
     ]
 
 
-def container_command(table: "dict[str, Any]", key: str, image: str) -> "list[str]":
+def container_command(
+    table: "dict[str, Any]",
+    key: str,
+    image: str,
+    *,
+    run_file: Path,
+    firmware: "Path | None" = None,
+) -> "list[str]":
     """Return the ``docker run`` command of host *key*.
 
     Privileged with a private cgroup namespace and its own docker and containerd state
     (systemd, the docker daemon and its containers run inside), forwarding off so that the
     inner Docker sets its own firewall policy, and each network under its interface name at
-    the host's address.
+    the host's address. *run_file* is mounted where the boot script reads it; *firmware*, for
+    the host that runs the Zephyr guests, where ``zephyr.sh`` looks for the elf files, read-only.
     """
     row = table["host"][key]
     addresses = {"mgmt": row["mgmt_ip"], "data": row["data_ip"]}
@@ -291,7 +441,11 @@ def container_command(table: "dict[str, Any]", key: str, image: str) -> "list[st
         "/var/lib/docker",
         "-v",
         "/var/lib/containerd",
+        "-v",
+        f"{run_file}:{RUN_FILE}:ro",
     ]
+    if firmware is not None:
+        argv += ["-v", f"{firmware}:{firmware_mount()}:ro"]
     for net in networks(table):
         option = f"name={net.name}"
         if net.kind in addresses:
@@ -300,6 +454,17 @@ def container_command(table: "dict[str, Any]", key: str, image: str) -> "list[st
             option += f",gw-priority={NAT_GW_PRIORITY}"
         argv += ["--network", f"{option},driver-opt={IFNAME_OPT}={net.ifname}"]
     return [*argv, "--name", row["name"], "--hostname", row["name"], image]
+
+
+def firmware_mount() -> str:
+    """Return where ``zephyr.sh`` looks for the firmware in a host: the table's own default."""
+    table = zephyr_guests.read_table()
+    return f"{table['install_root']}/{table['firmware_dir']}"
+
+
+def run_file_text(key: str, scripts: "Mapping[str, list[str]]") -> str:
+    """Return the run file of host *key*: its id, then its guest scripts in run order."""
+    return " ".join([key, *scripts.get(key, [])]) + "\n"
 
 
 def interface_addresses(text: str) -> "dict[str, str]":
@@ -337,7 +502,9 @@ def _check_interfaces(shell: Shell, table: "dict[str, Any]", key: str) -> None:
 def _role_state(shell: Shell, name: str) -> str:
     """Return the roles unit's ActiveState in container *name* ('' while it cannot be asked)."""
     done = shell.run(
-        ["docker", "exec", name, "systemctl", "show", "-p", "ActiveState", ROLES_UNIT], check=False
+        ["docker", "exec", name, "systemctl", "show", "-p", "ActiveState", ROLES_UNIT],
+        check=False,
+        timeout_s=DIAGNOSTIC_TIMEOUT_S,
     )
     line = done.stdout.strip()
     return line.partition("=")[2] if done.returncode == 0 and "=" in line else ""
@@ -347,6 +514,7 @@ def _journal(shell: Shell, name: str) -> str:
     return shell.run(
         ["docker", "exec", name, "journalctl", "-u", ROLES_UNIT, "--no-pager", "-o", "cat"],
         check=False,
+        timeout_s=DIAGNOSTIC_TIMEOUT_S,
     ).stdout
 
 
@@ -357,13 +525,20 @@ def _stopped_at(shell: Shell, name: str) -> str:
 
 
 def wait_for_roles(
-    shell: Shell, names: Sequence[str], *, timeout_s: float = ROLES_TIMEOUT_S, poll_s: float = 2
+    shell: Shell,
+    names: Sequence[str],
+    *,
+    timeout_s: float = ROLES_TIMEOUT_S,
+    poll_s: float = 2,
+    guest_units: "Mapping[str, Sequence[str]] | None" = None,
 ) -> None:
     """Wait until every container's roles unit is ``active``.
 
+    *guest_units* maps a host that runs guests to the unit globs of those guests.
+
     Raises:
-        BedError: a unit is ``failed`` (with that host's journal), or the time ran out (naming
-            each host still running and the role it is in).
+        BedError: a unit is ``failed`` (with that host's journal and that of its guest units), or
+            the time ran out (naming each host still running and the role it is in).
     """
     pending = list(names)
 
@@ -371,9 +546,14 @@ def wait_for_roles(
         for name in list(pending):
             state = _role_state(shell, name)
             if state == "failed":
+                guests = ""
+                if guest_units and name in guest_units:
+                    command = _journal_command(name, guest_units[name], 25)
+                    said = shell.run(command, check=False, timeout_s=DIAGNOSTIC_TIMEOUT_S).stdout
+                    guests = f"\nits guest units' journal:\n{said}"
                 raise BedError(
                     f"{name}: {ROLES_UNIT} failed, at {_stopped_at(shell, name)}:\n"
-                    f"{_journal(shell, name)}"
+                    f"{_journal(shell, name)}{guests}"
                 )
             if state == "active":
                 pending.remove(name)
@@ -390,16 +570,180 @@ def wait_for_roles(
         raise BedError(str(exc)) from exc
 
 
+def _guest_name(guest: ViewGuest) -> str:
+    return str(guest.entry.get("element") or guest.entry.get("name") or guest.entry["ip"])
+
+
+def _snmp_answers(entry: "dict[str, Any]") -> bool:
+    """Say whether the SNMP agent a guest's entry declares answers ``sysUpTime`` now.
+
+    The check is the survey's own (``check_snmp``), with the entry's block read as otto reads it.
+    A guest's agent is reached through its hop's relay, which a stale neighbour entry can make
+    lose the first packets after a start: the wait that calls this asks again.
+    """
+    options = SnmpOptionsSpec.model_validate(entry["snmp"]).to_runtime()
+    verdict = asyncio.run(
+        check_snmp(
+            address=options.address or entry["ip"],
+            port=options.port,
+            community=options.community,
+            version=options.version,
+            vantage="runner",
+            timeout=SNMP_TIMEOUT_S,
+            retries=SNMP_RETRIES,
+        )
+    )
+    return verdict.state == "supported"
+
+
+def guest_ready(shell: Shell, table: "dict[str, Any]", guest: ViewGuest) -> bool:
+    """Say whether *guest* is ready: THE one decision of a guest's readiness.
+
+    The reboot guest is ready when cloud-init has printed that it finished (its console is the
+    file the unit writes in its hop); every other guest, when the health check's own console
+    probe, dialled where the health check dials it, finds a login prompt or a shell that answers
+    with its uptime and, where the lab declares an SNMP agent, the agent answers. Nothing here is
+    a test's retry: it is asked again until the wait's time is out.
+    """
+    if guest.script == "chaos":
+        hop = table["host"][guest.hop]["name"]
+        done = shell.run(
+            ["docker", "exec", hop, "grep", "-q", CLOUD_INIT_DONE, console_log()],
+            check=False,
+            timeout_s=GUEST_PROBE_TIMEOUT_S,
+        )
+        return done.returncode == 0
+    server, address, port = console_target(guest.entry)
+    probe = shell.run(
+        [
+            "docker",
+            "exec",
+            table["host"][server]["name"],
+            "timeout",
+            str(PROBE_LIMIT_S),
+            "python3",
+            "-c",
+            CONSOLE_PROBE,
+            address,
+            str(port),
+        ],
+        check=False,
+        timeout_s=GUEST_PROBE_TIMEOUT_S,
+    )
+    if not _CONSOLE_READY.fullmatch(probe.stdout.strip()):
+        return False
+    return "snmp" not in guest.entry or _snmp_answers(guest.entry)
+
+
+_UNIT_TAILS = (
+    'n=$1; shift; for unit in $(systemctl list-units --all --plain --no-legend "$@" | '
+    'cut -d" " -f1); do echo "== $unit"; journalctl --no-pager -o cat -n "$n" -u "$unit"; done'
+)
+"""Prints the last lines of each unit that matches the globs, a unit at a time: one journal of them
+all would let a talkative guest push the failed one's last words out."""
+
+
+def _journal_command(container: str, globs: "Sequence[str]", lines: int) -> "list[str]":
+    """Return the command that prints the last *lines* of each unit of *globs* in *container*.
+
+    The one spelling of it, for a failed wait, a guest not ready and the diagnostics.
+    """
+    return ["docker", "exec", container, "sh", "-c", _UNIT_TAILS, "sh", str(lines), *globs]
+
+
+def _guests_journal(shell: Shell, table: "dict[str, Any]", script: str, hop: str) -> str:
+    """Return the last lines of each unit that runs *script*'s guests in the host *hop*.
+
+    For the reboot guest, its console too: cloud-init speaks there and not in the unit's journal.
+    """
+    lab = next(row.lab for row in guest_view.GUEST_SCRIPTS if row.name == script)
+    container = table["host"][hop]["name"]
+    commands = [_journal_command(container, GUEST_UNIT_GLOBS_BY_LAB[lab], 25)]
+    if script == "chaos":
+        commands.append(["docker", "exec", container, "tail", "-n", "25", console_log()])
+    return "\n".join(
+        shell.run(command, check=False, timeout_s=DIAGNOSTIC_TIMEOUT_S).stdout
+        for command in commands
+    )
+
+
+def wait_for_guests(
+    shell: Shell,
+    table: "dict[str, Any]",
+    guests: "Sequence[ViewGuest]",
+    *,
+    timeout_s: float = GUESTS_TIMEOUT_S,
+    poll_s: float = 2,
+) -> None:
+    """Wait until every guest is ready (:func:`guest_ready`).
+
+    The time is looked at between rounds. Each question of a round has its own limit, so the wait
+    ends at most one round late.
+
+    Raises:
+        BedError: The time ran out, naming each guest that was not ready and its hop, with the
+            last lines of the units that run its kind of guest there.
+    """
+    pending = list(guests)
+
+    def done() -> bool:
+        pending[:] = [guest for guest in pending if not guest_ready(shell, table, guest)]
+        return not pending
+
+    def message() -> str:
+        late = ", ".join(f"{_guest_name(guest)} (in {guest.hop})" for guest in pending)
+        kinds = dict.fromkeys((guest.script, guest.hop) for guest in pending)
+        said = "\n".join(_guests_journal(shell, table, script, hop) for script, hop in kinds)
+        return f"{timeout_s:g} s passed and these guests were not ready: {late}\n{said}"
+
+    try:
+        wait_for(done, timeout_s, interval=poll_s, on_timeout=message)
+    except WaitTimeoutError as exc:
+        raise BedError(str(exc)) from exc
+
+
+def verify_firmware(shell: Shell, firmware: Path) -> Path:
+    """Refuse a firmware directory that is not a whole build of this checkout's inputs.
+
+    The check is ``zephyr_build.sh verify``'s, the one definition of a complete directory: it
+    recomputes the manifest, compares it with the directory's, and checks each elf against its
+    recorded checksum, naming the file that fails. Returns the directory as an absolute path.
+    """
+    absolute = firmware.resolve()
+    shell.run(["bash", "scripts/bed/guests/zephyr_build.sh", "verify", "--out", str(absolute)])
+    return absolute
+
+
 def up(
     shell: Shell,
     *,
-    timeout_s: float = ROLES_TIMEOUT_S,
+    firmware: "Path | None" = None,
+    timeout_s: "float | None" = None,
     poll_s: float = 2,
+    guests_timeout_s: float = GUESTS_TIMEOUT_S,
 ) -> None:
-    """Bring the bed up: see the module docstring for the order."""
+    """Bring the bed up: see the module docstring for the order.
+
+    *timeout_s* is how long the roles may take: :data:`ROLES_TIMEOUT_S`, or with guests
+    :data:`GUEST_SETUP_TIMEOUT_S`, since the boot script runs each guest script's install and
+    start in them.
+    """
     table = hosts_table.read_hosts()
-    chosen = hosts_of(table, LAB)
-    shell.run(BUILD)
+    labs = view_labs()
+    view = bed_view(labs)
+    chosen = hosts_of(table, view.hosts)
+    scripts = view.scripts()
+    mounted: "Path | None" = None
+    if any("zephyr" in names for names in scripts.values()):
+        if firmware is None:
+            raise BedError("the view holds Zephyr guests: `up` needs --firmware DIR")
+        mounted = verify_firmware(shell, firmware)
+    elif firmware is not None:
+        raise BedError("--firmware was given, and the view holds no Zephyr guest")
+    targets = {key: target_of(key, row, scripts.get(key, [])) for key, row in chosen.items()}
+    for target in TARGETS:
+        if target in targets.values():
+            shell.run(build_command(target))
     for module in MODULES:
         shell.run(["modprobe", module], privileged=True)
     for command in network_commands(table):
@@ -412,18 +756,37 @@ def up(
                 privileged=True,
             )
     names = {key: row["name"] for key, row in chosen.items()}
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
     for key in chosen:
-        shell.run(container_command(table, key, IMAGE_TAG))
+        run_file = RUN_DIR / key
+        run_file.write_text(run_file_text(key, scripts), encoding="utf-8")
+        has_zephyr = "zephyr" in scripts.get(key, [])
+        shell.run(
+            container_command(
+                table,
+                key,
+                image_tag(targets[key]),
+                run_file=run_file.resolve(),
+                firmware=mounted if has_zephyr else None,
+            )
+        )
     for key in chosen:
         _check_interfaces(shell, table, key)
-    wait_for_roles(shell, list(names.values()), timeout_s=timeout_s, poll_s=poll_s)
-    shell.run([sys.executable, "scripts/lab_health.py", "--labs", LAB])
+    wait_for_roles(
+        shell,
+        list(names.values()),
+        timeout_s=timeout_s or (GUEST_SETUP_TIMEOUT_S if scripts else ROLES_TIMEOUT_S),
+        poll_s=poll_s,
+        guest_units={table["host"][key]["name"]: guest_unit_globs(labs) for key in scripts},
+    )
+    wait_for_guests(shell, table, view.guests, timeout_s=guests_timeout_s, poll_s=poll_s)
+    shell.run([sys.executable, "scripts/lab_health.py", "--labs", ",".join(labs)])
 
 
 def down(shell: Shell) -> None:
-    """Remove the containers (and their volumes) and the networks; what is absent is skipped."""
+    """Remove every host's container (and volumes) and the networks; what is absent is skipped."""
     table = hosts_table.read_hosts()
-    for row in hosts_of(table, LAB).values():
+    for row in table["host"].values():
         shell.run(["docker", "rm", "-f", "-v", row["name"]], check=False)
     for net in networks(table):
         shell.run(["docker", "network", "rm", net.name], check=False)
@@ -447,7 +810,8 @@ def diagnostics(shell: Shell, out: Path) -> None:
 
     The runner's own come first, since a wedged host costs time. Per host: the boot journal, every
     process with what it waits for, failed units, the container's own log, addresses, peak memory
-    and disk.
+    and disk, for a host that runs guests the last lines of its guest units' journal, and for the
+    reboot guest's host the end of the file its console is written to.
     Nothing here opens a host's console or logs in over its serial line.
     """
     _save(shell, out / "runner" / "ip-addr.txt", ["ip", "addr"])
@@ -457,7 +821,9 @@ def diagnostics(shell: Shell, out: Path) -> None:
     _save(shell, out / "runner" / "docker-ps.txt", ["docker", "ps", "-a"])
     _save(shell, out / "runner" / "dmesg.txt", ["sudo", "-n", "dmesg", "-T"])
     table = hosts_table.read_hosts()
-    for row in hosts_of(table, LAB).values():
+    labs = view_labs()
+    view = bed_view(labs)
+    for key, row in hosts_of(table, view.hosts).items():
         name, where = row["name"], out / row["name"]
 
         def inside(*cmd: str, name: str = name) -> "list[str]":
@@ -479,6 +845,18 @@ def diagnostics(shell: Shell, out: Path) -> None:
             inside("cat", "/sys/fs/cgroup/memory.peak", "/sys/fs/cgroup/memory.current"),
         )
         _save(shell, where / "disk.txt", inside("df", "-h"))
+        if key in view.scripts():
+            _save(
+                shell,
+                where / "guest-units.txt",
+                _journal_command(name, guest_unit_globs(labs), 500),
+            )
+        if "chaos" in view.scripts().get(key, ()):
+            _save(
+                shell,
+                where / "reboot-guest-console.txt",
+                inside("tail", "-n", "500", console_log()),
+            )
 
 
 @dataclass(frozen=True)
@@ -605,8 +983,13 @@ def main(argv: "list[str] | None" = None) -> int:
     """Run the command line; return its exit status."""
     parser = argparse.ArgumentParser(prog="runner_bed", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("up", "preflight", "down", "setup"):
+    for name in ("preflight", "down", "setup"):
         sub.add_parser(name)
+    sub.add_parser("up").add_argument(
+        "--firmware",
+        type=Path,
+        help="the firmware job's directory of Zephyr elf files (a view with Zephyr guests)",
+    )
     sub.add_parser("diagnostics").add_argument("--out", type=Path, required=True)
     run_parser = sub.add_parser("run")
     run_parser.add_argument("--log", type=Path)
@@ -615,7 +998,7 @@ def main(argv: "list[str] | None" = None) -> int:
     shell = RealShell()
     try:
         if args.command == "up":
-            up(shell)
+            up(shell, firmware=args.firmware)
         elif args.command == "down":
             down(shell)
         elif args.command == "diagnostics":
