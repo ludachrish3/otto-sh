@@ -255,6 +255,7 @@ UNIT_TREES = {
         "tests/unit/data/kmod_stub",
         "tests/unit/test_kmodcov_nokbuild_example.py",
         "tests/unit/test_kmodcov_observation.py",
+        "tests/unit/test_kmodcov_override.py",
         "tests/unit/test_kmodcov_plt32_rewrite.py",
         "tests/unit/test_kmodcov_toolchain.py",
         "tests/unit/test_provision_kmodcov_kernels.py",
