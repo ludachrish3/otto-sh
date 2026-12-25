@@ -982,6 +982,11 @@ Vagrant.configure("2") do |config|
                 #     event for a fatal error, restarted its server, and gave
                 #     up for good when the immediate bind returned -112. The
                 #     event is dropped and the bind is tried again.
+                #   - v3_7-shell-telnet-workqueue-deadlock: a deferred send that
+                #     failed ended the client connection from the system work
+                #     queue and then waited for itself there, so the queue
+                #     blocked and the console stayed dead. It now cancels
+                #     without waiting on that thread.
                 # The glob is version-gated, so each iteration finds only its
                 # own version's patches.
                 #
