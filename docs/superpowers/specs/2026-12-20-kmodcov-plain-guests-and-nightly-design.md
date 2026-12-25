@@ -364,18 +364,46 @@ One test per guest image (plain and debug), one boot per test:
     two scans more than five seconds apart report nothing, and it is unmounted again (the
     rounds themselves run with it unmounted, except during the allocation-failure scenario of
     5.5). On 3.13 and 4.4 the leak detector switches itself off for the rest of the boot when
-    one of its own records cannot be allocated, and a slab failure in the filtered task does
-    that (measured in the dump rounds, 5.5). On those two kernels the end-of-boot checks of the allocation-failure
-    scenario's boot (every chaos scenario has its own, 5.5) leave the leak scan out; the page
-    says so. From
-    5.4 the detector keeps a reserve and stayed on;
-  - memory: coverage files deleted and caches dropped, then growth between round 50 and the
-    last round compared with an allowance measured on that image over ten boots, against a
-    control boot that runs the same rounds with an uninstrumented module. Before an allowance
+    one of its own records cannot be allocated, so on those two the injector spares the
+    detector's caches (5.5) and the scan runs there as elsewhere. A detector that has switched
+    itself off refuses the scan request and its file reads empty (measured on 3.13 and 4.4), so
+    both requests must succeed and the file is read only after the second; a refused request is a
+    failure, never a pass. On every image with the detector the test module that leaks a known
+    amount (next item) must also make this check fail, once per night. It is loaded four
+    times: the detector also reads every task's stack, where an old copy of the pointer can hide
+    one block (2.6.32 missed single blocks often, 5.4 one in 20). From 5.4 the detector
+    keeps a reserve and stayed on. What the kernel lost before the library's first load is
+    scanned for, kept in the boot's records and then cleared (the detector's own command for
+    testing one section): 4.4 now and then loses the process id of a login shell. It was seen
+    twice, the second time by this scan, before any load of the library; 450 connections in a row
+    lost none (2026-12-30);
+  - memory: coverage files deleted and caches dropped (not on the 2.6.16 images, which were
+    built without `/proc/sys`; their control boot keeps its caches too), then growth between round 50 and the
+    last round compared with an allowance measured on that image, against a control boot that
+    runs the same rounds with uninstrumented modules in the places of the library and both consumers. Its script writes and handles as many
+    files as a round's dumps leave: over 600 rounds on 6.17 a boot with the library lost 716 KiB
+    after round 50, a control boot with that file work 732 and one without it 360, slowed down
+    to last as long; on 5.4 it was 372, 352 and, not slowed down, 96 (measured 2026-12-29).
+    A figure is read once free memory has
+    stopped rising: the older kernels' allocator gives its empty blocks back over the 40 seconds
+    after the last round (measured on 2.6.25, 2026-12-28), and it includes the free pages each
+    processor keeps for itself, which `MemFree` leaves out. From 2.6.28 on a test module first has
+    the kernel give back the vmalloc areas already freed: it gathers them until 64 MB of
+    addresses are waiting, and their records grew to about 6,000 over some 300 loads of the demo
+    before they went at once (measured on 2.6.32, 2026-12-28). From 3.13 on each reading
+    also has the allocator give back its empty and per-processor blocks. A debug guest's kernel
+    gives back over a megabyte in up to a dozen readings, with pauses between, and single
+    readings differ by 100 KiB and more (measured on 5.4, 4.4 and 5.15, 2026-12-29). The figure is
+    therefore the highest reading, taken once six in a row bring no clear rise. The allowance
+    comes from the first full run of the lane: the larger loss of the image's two boots times 1.5, and at least 256 KiB.
+    An image whose two boots differ by more than 100 KiB is booted six times in all, and the
+    largest of the six losses counts. That was so for four of the 22 images, and the result is
+    324 KiB for the 4.4 debug guest and 256 KiB for every other (measured 2026-12-30). The run that sets an allowance cannot also judge the library, so a loss
+    that keeps growing with the rounds is investigated and never allowed for. Before an allowance
     is trusted, a test module that leaks a known amount per round must make the check fail. The page states
-    the smallest per-round leak each image's check can see. On a plain image this catches a
-    gross leak only; the checked images are where a small one is found (slab debugging on all
-    of them, the leak detector from 2.6.32).
+    the smallest per-round leak each image's check can see. On a plain image, and on
+    the debug images before 2.6.32, this catches a gross leak only; from 2.6.32 the debug images'
+    leak detector finds a small one.
 
 ### 5.5 The chaos lane
 
@@ -389,7 +417,10 @@ registration and unregistration; the exercise does not take it, and a dump adds 
 counters and clears them in two steps, so an increment that lands between them, or a reset
 that lands mid-exercise, changes a total by design. So each scenario runs in epochs: the
 contending work starts and stops at barriers, counts how many of its operations overlapped the
-rounds (an epoch with no overlap fails as vacuous), and exact totals are checked only at
+rounds (an epoch with no overlap fails as vacuous; the guest's clock has steps of 10 ms and an old
+kernel dumps or loads in less, so an epoch contends in bursts of a second until an overlap was seen, looking
+only when the contenders have stopped, up to a fixed number of bursts, and an answer that only a race can give counts as overlap: `ENODEV` (before 2.6.23 also `EINVAL`) to a dump, `EEXIST` to a load that began with the unload
+and ended before the module was back), and exact totals are checked only at
 quiescent checkpoints, after the contenders stop. What may differ during an epoch is stated per
 scenario; a total that is wrong at a quiescent checkpoint is a lost update and a failure.
 
@@ -409,12 +440,12 @@ this.
 |---|---|---|
 | writers | four processes writing `dump` and `reset` in a loop | counts exact after the writers stop and one reset |
 | two consumers | both consumers loaded at the same moment; then the second loads and unloads in a loop while the first dumps | both register; the first consumer's counts exact at each checkpoint |
-| unload races | `rmmod` of the consumer while a `dump` write is in flight; `insmod` while the previous `rmmod` finishes | the write returns success or `-ENODEV`, or opening `dump` fails with `ENOENT`; the unload dump holds the totals |
+| unload races | `rmmod` of the consumer while a `dump` write is in flight; `insmod` while the previous `rmmod` finishes | the write returns success or `-ENODEV`, or opening `dump` fails with `ENOENT`, `EACCES`, `ENODEV` or, before 2.6.23, `EINVAL`; the unload dump holds the totals |
 | churn | eight writers creating, filling and deleting files beside the coverage directory, on a sized tmpfs so the guest's memory is not exhausted | counts exact |
 | full | a filler that keeps the coverage tmpfs full while a dump rewrites valid files | at least one unit fails with `-ENOSPC` and its earlier file is lost (below); the counts in memory are kept; after space is freed the next dump is exact for every unit |
 | read-only | remounted read-only before a dump, read-write after | the dump fails with `-EROFS`, the files are untouched, counts are kept, the next dump holds the totals |
-| removed | the coverage directory removed while a dump is writing | the dump succeeds, with or without a file left, or fails with `-ENOENT` (below); the next dump recreates the directory and holds the totals |
-| allocation failure | allocations of the loading and dumping tasks made to fail (every debug image; the method per kernel is in 5.5) | load or dump fails with `-ENOMEM` or completes; nothing leaks; a later round is exact |
+| removed | the coverage directory removed by one process while another dumps | the dump succeeds, with or without a file left, or fails with `-ENOENT` (below); the next dump recreates the directory and holds the totals |
+| allocation failure | allocations of the loading and dumping tasks made to fail (every debug image; the method per kernel is in 5.5) | load or dump fails with `-ENOMEM` or completes, or a dump fails with `-ENOSPC` or `-ENFILE` where the report explains it (5.5); nothing leaks; a later round is exact |
 
 - **The error list.** The reference has prose for three errors and no table. The lanes'
   pull request writes the table, per operation (load, dump, reset, unload), including the
@@ -451,7 +482,10 @@ this.
 - **A removed directory.** The library recreates the directory and then opens the file, and the
   directory can vanish between the two or after the open. A dump in this scenario may succeed
   with the file present, succeed with no file left (unlinked after the open), or fail with
-  `-ENOENT`. The end state is the same for all three. Measured 2026-12-23 on the same three
+  `-ENOENT`. The end state is the same for all three. An epoch counts when a removal and a dump
+  overlapped by the clock. That shows two commands at work at once, not a directory that went
+  between the library's steps: in the runs up to 2026-12-30 a dump failed with `ENOENT` in 5 of
+  55 epochs, too few to require one. Measured 2026-12-23 on the same three
   guests, with the directory removed between dumps and not during one: the next dump recreates
   the directory and all three files.
 - **Unload.** The unload dump's result is discarded. A failure to write is logged; a failed
@@ -460,7 +494,9 @@ this.
   counts, the exit line among them. The old BusyBox `rmmod` exits 0 when the loader refused, so
   `/proc/modules` is read, never `rmmod`'s status alone.
 - **Unload races.** Once the module's sysfs group is gone, opening `dump` fails in the shell with
-  `ENOENT`; the error table lists it beside `-ENODEV`.
+  `ENOENT`; the error table lists it beside `-ENODEV`. A dump beside the unload may add the live
+  counters and then clear them around the exit line, so after each such unload that line may count
+  0 or 1; every other line there is exact. The exit line is proven exactly in every other unload.
 - **Allocation failures.** The kernel's injector needs `CONFIG_FAULT_INJECTION_DEBUG_FS` and
   debugfs mounted: the per-task filter and failing allocations that may sleep (every allocation the
   library makes may) are debugfs settings, and a boot parameter alone would fail allocations of the
@@ -470,14 +506,25 @@ this.
   | Kernel | A load (registration) | A dump | What the kernel does with other failures |
   |---|---|---|---|
   | 5.4, 5.15 (both word sizes), 6.17 | injector | injector | nothing found in the kernel (the lock prover's report on 5.4 is the library's, 8) |
-  | 4.4 | injector, slab only, switched on by the test module | injector, slab only; override for the large buffers | the OOM killer ends the `insmod` whose page fault failed |
-  | 3.13 | injector, slab only, switched on by the test module | injector, slab only; override for the large buffers | the OOM killer ends the shell, the session's among them |
+  | 4.4 | injector, slab only, leak detector's caches spared, switched on by the test module | injector, slab only, leak detector's caches spared; override for the large buffers | the OOM killer ends the `insmod` whose page fault failed |
+  | 3.13 | injector, slab only, leak detector's caches spared, switched on by the test module | injector, slab only, leak detector's caches spared; override for the large buffers | the OOM killer ends the shell, the session's among them |
   | 2.6.25 (both word sizes) | injector, slab only, switched on by the test module | injector, slab only; override for the large buffers | the module loader dereferences a null pointer after a failed allocation of its own |
   | 2.6.32 | override | override | a failed allocation inside `vmalloc` leaves the kernel writing to a structure it has freed; a slab failure reaches it too, and the guest stops |
   | 2.6.16 (both word sizes) | override | override | no injector |
 
-  - From 4.14 the scenario sweeps deterministically with the per-task fail-nth file, slab and page
-    allocations, and then runs a probability with the task filter.
+  - From 4.14 the scenario sweeps deterministically with the kernel's per-task count (fail-nth),
+    slab and page allocations, and then runs a probability. For a dump the shell that writes
+    `dump` sets both for itself, once it has the file open. A dump is swept twice, each time from
+    one state: a consumer just loaded with no files yet, and a seeded one over valid files. For a
+    load the test module sets them around its registration
+    call (next item but one). The sweep ends when the count holds a remainder after the
+    operation: from 6.0 the injector fails an allocation that asks for no warning without a
+    report, so the log cannot tell the end. Measured on 2026-12-27: a sweep of the whole
+    `insmod` passed on 5.4 and 5.15 (460 to 550 loads), but on 6.17 more than 25 loads in a row
+    brought no report; and with a probability of 10% on the whole `insmod` none of 40 loads on
+    5.4 reached the library. An injected failure can also cost the shell its own error message
+    after the library has failed; the check accepts a bare exit status only when the last
+    report is the shell's.
   - On 2.6.25, 3.13 and 4.4 the injector fails slab allocations only, with a probability and the
     task filter on the shell that writes `dump`, and nothing else is injected in that task. Measured:
     300 rounds or more on each, 98 to 212 injected failures reported, every dump after a failed
@@ -501,7 +548,9 @@ this.
     the injector's reports the log held the kernel's own report of a failed `vmalloc` (4.4), its
     report of a failed `kobject_add` with a stack (4.4 and 2.6.25), and the lock prover's report of the
     library (4.4 and 3.13, see 8), at which the probe stopped: hence 75 rounds on 3.13. The override
-    stays the fallback for registration on these kernels if the lane's own first runs disagree.
+    stays the fallback for registration on these kernels, only when the method or the guest's kernel is
+    diagnosed as the cause; a leak, a lock report or a wrong count is treated as the library's
+    until its evidence shows otherwise.
   - 4.4 refuses `-1` in the injector's `times` file; the scenario writes a large count on every
     kernel.
   - The override is a `kmodcov_local.h` that the lane puts beside a copy of the library's sources:
@@ -526,12 +575,8 @@ this.
     reverse. The injector's proof is its report with a library function in the stack; the
     override's is its own log line.
   - Under the injector a load attempt counts as a failed registration only when a report has
-    the library's registration in its stack. Where the shell sets the task filter (from 5.4), the injector also
-    fails allocations before the module's code runs:
-    the shell cannot start `insmod` (status 126), `insmod` is ended by a signal (139) or reports
-    an error of its own (2). Whatever the status, those
-    attempts prove nothing about the library and are not counted; after any attempt the module is
-    either absent or loaded and exact.
+    the library's registration in its stack, and after any attempt the module is either absent
+    or loaded and exact.
 - **Where an allocation failed.** Where the injector is used, the scenario leaves its stack dump
   on. Several of the library's allocation failures are not logged, and the newer BusyBox makes two
   load calls per `insmod`, so the injector's report, with a library function in its stack, is the
@@ -539,19 +584,43 @@ this.
   scenario reads and clears the kernel log after every attempt (the probe's log wrapped within 25
   rounds), and its check expects exactly those reports and the two the kernel adds of its own: its
   allocation-failure report for a failed `vmalloc`, and its report of a failed `kobject_add`.
-  It also expects the leak detector's own messages when one of the detector's allocations fails:
-  on 3.13 and 4.4 that it cannot allocate a record and has switched itself off, from 5.4 that it
-  cannot allocate a scan area and scans the whole object. Anything else the fault patterns match is a failure. 2.6.25 on x86_64 prints a module's frame as `:otto_kmodcov:function`, the others as
+  From 5.4 it also expects the leak detector's message that it cannot allocate a scan area and
+  scans the whole object. On 3.13 and 4.4 any message from the detector during the
+  rounds is a failure (next item). Anything else the fault patterns match is a failure. 2.6.25 on x86_64 prints a module's frame as `:otto_kmodcov:function`, the others as
   `function [otto_kmodcov]`. Where the override is used, its own log line is that proof. A failed
   `vmalloc` prints the kernel's allocation-failure report with a call trace whatever the injector's
   setting, and a slab failure alone can fail one, so the check expects that report wherever the
   injector is used.
+- **Other errors under injection.** The kernel turns some failed allocations into another error, and
+  the library passes that on. In the probes a dump failed with `ENOSPC` when the coverage
+  filesystem could not allocate an inode (2.6.25, 2.6.32, 3.13), and with `ENFILE` when 2.6.25 could
+  not allocate the open file. In this scenario a dump may end with one of these two only when an
+  injector's report inside that dump explains it: a stack below the library's dump that holds the
+  creation of a directory or file for `ENOSPC`, the opening of a file for `ENFILE` (2.6.25 only).
+  Without that report it is a failure, and the file and recovery checks apply unchanged.
+- **Sparing the leak detector on 3.13 and 4.4.** The slab injector's `cache-filter` is switched on,
+  and every cache under `/sys/kernel/slab` is opened to failures except `kmemleak_object` and
+  `kmemleak_scan_area`, which are written 0 and read back. This is done once, before the first
+  injected attempt. The scenario fails if either of the two is missing, or if any other cache has no
+  `failslab` file or refuses the write. It depends on the guests' allocator being SLUB with its
+  debug option, as their configuration has it, and on page failures staying off there.
+  Measured on 2026-12-25 on the probe images (5%, slab only): registration, 50 rounds on 4.4 and 175
+  on 3.13; dump, 325 rounds on each. Of the injector's reports that survived in the log, these had
+  the library's registration or dump in their stack: 54 of 54 (4.4) and 373 of 373 (3.13) for a
+  registration, 270 of 393 and 193 of 359 for a dump. The first load failed in 47 of 50 and 170 of
+  175 rounds, the injected write to `dump` in 323 and 295 of 325. At the end two scan requests were
+  made six seconds apart; the first returned success and the file read after the second was empty. Two controls: without the filter the same
+  dump rounds ended with the scan refused on both kernels; with the filter, a leak planted in the
+  test module's load was reported on both (registration rounds only, 25 on 4.4 and 200 on 3.13). The
+  registration rounds ended early because the lock prover had switched itself off: on 3.13 with the
+  report of 8, on 4.4 no report survived the wrapped log.
 - **Interleaving.** Every guest has two CPUs and preemption. Under emulation on the arm64 dev
   VM the two virtual CPUs take turns on one thread; on the hosted x86_64 machine they run in
   parallel. A night's failure may therefore not reproduce on test1. Every observation records
   the accelerator and the host architecture.
-- The removed and full scenarios state how the fault is witnessed (the script confirms the
-  directory was gone, or the filesystem full, while a dump was in flight) and end by restoring
+- The removed and full scenarios state how the fault is witnessed (for the full one the script
+  confirms that the filesystem was full while a dump was in flight; for the removed one that a
+  removal and a dump overlapped) and end by restoring
   writable storage, dumping again and checking the kept counts.
 - A failing scenario keeps the console log (drained continuously), the kernel log and where
   each task was: a task listing through sysrq where the image has it (plain images and the
@@ -776,7 +845,8 @@ Measured first, because each can change the shape above:
    comparisons are promised.
 6. Whether the 2.6.25 and 2.6.32 debug guests build on a hosted machine, and how long 16 guests
    take (5.9).
-7. The memory allowance per image over ten boots, and that a known leak fails the check (5.4).
+7. The memory allowance per image, from the first full run, and that a known leak fails the
+   check (5.4).
 8. A removal of the coverage directory during a dump, and a filler racing a dump on a full
    filesystem (5.5).
 
@@ -831,7 +901,8 @@ Made by the owner on 2026-12-24 and 2026-12-25, from the probe measurements (5.5
 - On 2.6.25, 3.13 and 4.4 a registration is failed by the kernel's injector, switched on by the
   test module around its own registration call. The probe of that method ran without the
   kernel breaking (5.5); it did not compare files or reload without injection, which the lane
-  does. The override stays the fallback there if the lane's first runs disagree.
+  does. The override is the fallback there only under the rule of 5.5, and with the
+  owner's agreement.
 - The lock prover reports the library's registration when the creation of its sysfs files fails:
   the files are created and rolled back under the lock their handlers take. The prover then
   switches itself off for the rest of the boot. That is a defect of the library, and it is fixed as
@@ -839,13 +910,15 @@ Made by the owner on 2026-12-24 and 2026-12-25, from the probe measurements (5.5
   on 5.4, 4.4 and 3.13; its absence elsewhere is not evidence that the path is sound there. The
   fix is committed before the scenario, and the `debug_locks` check of 5.4 fails if it regresses.
 
-Three changes made after that approval, to be pointed out to the owner in the pull request:
+Made by the owner on 2026-12-26: the memory allowances are set from the first full run of the
+stability lane, not from ten boots per image (5.4). Two boots of the 5.4 debug guest at 100 rounds
+lost 220 and 224 KiB beyond their control. The rule that a loss growing with the rounds is
+investigated was added while writing this down. On 2026-12-31 the owner approved six boots for an
+image whose first two differ by more than 100 KiB, and the allowances that came of it.
+
+Two changes made after that approval, to be pointed out to the owner in the pull request:
 
 - The allocation-failure scenario leaves the injector's stack dump on and uses it as evidence
   (5.5).
-- On 3.13 and 4.4 the allocation-failure scenario's boot ends without the leak scan, because a
-  failed slab allocation switches the leak detector off there (5.4). What the library does after
-  a failed allocation is checked for leaks by the detector on 2.6.32 (the override fails none of
-  the detector's allocations) and from 5.4 up, not on 3.13 and 4.4.
 - The lanes' work is proposed as two pull requests, 2a and 2b (6). The owner is asked to confirm
   the split.
