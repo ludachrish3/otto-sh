@@ -1682,8 +1682,10 @@ files and talking to it over its socket. So:
   every one. The identity checks of landing 2 use it as the user reached by
   a declared chain, with a denied case as it.
 - Declaring `mysql` takes away landing 2's witness for a user with no
-  credential. That witness is a second restricted account, provisioned
-  beside `mysql` the same way and declared nowhere.
+  credential. A second restricted account, `nocred`, is provisioned on the
+  Unix hosts with no password and no key, and declared for each host by a
+  bare login name. That entry is a key login the server refuses, not a
+  user with no credential; see "As built, part 11".
 - Each proxy user's checks assert outcome and confinement: `id -un` is the
   user, a file another account owns is not readable, and the work is not
   done as the login or as root.
@@ -2852,6 +2854,61 @@ Python.
   through a proxy, or for root; more files than one call has in flight,
   over the transfers that move several at once (`nc`, `scp`, `sftp`); the
   `shell` transfer, which only BusyBox guests carry.
+
+**As built, part 11: a login the server refuses, `~/` on the legs, and a
+login with no user (2026-12-24).** No new surface. Three checks the earlier
+parts owed.
+
+- **What a bare login name means (ruled 2026-12-24).** A lab credential
+  holding only a login name is a login by ssh key or agent: otto dials the
+  host as that user. It is not "a user with no credential, reached through
+  root". The lab format has no spelling for that user yet (#2343), so the
+  2026-12-09 ruling, that a declared user needs no credential where the
+  login can reach it by `sudo`, is checked on no device.
+- **The witness.** `nocred` has a shell and a home, no password, no key and
+  no sudo rule, on `test1` to `test4`. Its lab entry is a bare login name,
+  so it is a login the server refuses. A host without the account fails
+  the item, naming the provisioning command.
+- **What every verb owes for it.** One outcome on every cell and leg,
+  whatever the login may `sudo`: the call is denied, the error names the
+  user, and there is no sign of `su` or `sudo`. After a command, and after
+  each transfer verb, the next call still answers as the login. A put
+  leaves the host as it was; a get brings nothing to the local side.
+  `otto login --user` and the login from Python owe the same: otto dials
+  as the user and the server's own denial is shown, with no `su` started.
+- **Measured.**
+
+  | Call | Answer for `nocred` |
+  |---|---|
+  | `otto login --user`, the login from Python | refused by otto before it dials, as a direct login it cannot start; the server is not asked (#1823) |
+  | `exec(user=)` over `ssh`; `scp`, `sftp`; `nc` on an `ssh` login | denied, naming the user, as owed |
+  | `run(user=)`; `as_user()` with `run` and `exec`; `exec(user=)` over `telnet` and the console; `nc` on a `telnet` login | `su - nocred` is typed and the call fails on its password prompt (#1823) |
+  | after `run`, and after `exec` on the console | the session is left at `su`'s prompt and the next call times out (#2211) |
+  | `ftp` | refused before dialling, with an error that does not name the user (#2284) |
+
+  Each transfer and verb owes one form of the denial, set by where the
+  product dials, and the other form fails: `nc`'s put answers it in the
+  file's own entry of a failed result; `nc`'s get, `scp`, `sftp` and `ftp`
+  raise it. Over `ssh` the denial is the ssh library's own sentence naming
+  the user, whole. On a console that serves one client, `scp` and `sftp`
+  owe otto's refusal of a second login there, not the server's denial.
+- **`~/` on the legs.** The relative path contract also asks each proxied,
+  chained and own-credential leg one put and one get under `~/`. A part
+  passes when the file is in the leg's own login's home, theirs, byte for
+  byte, and in neither the access account's home nor a directory named
+  `~`. Measured: `sftp` and `nc` fail both, and `scp` fails the put, with
+  `~` taken literally (#1722); `scp`'s get expands `~` in the connecting
+  account's home (#2275); `ftp` uses the other account's home (#2275, and
+  #2283 on the own-credential leg). No transfer passes on a leg today.
+- **A login with no user on a host without accounts (ruled 2026-12-23:
+  naming no user is valid there).** The login from Python is asked on each
+  of the seven Zephyr boards with no user named. It is not built for an
+  embedded host (#1836): a strict expected failure, absorbed only as
+  otto's own "not implemented" answer with no banner read.
+- Checked on no device: a declared user with no credential reached through
+  root (#2343); `nocred` on a BusyBox guest or in a container. By a later
+  ruling the test VMs take no further accounts, and these checks move to a
+  QEMU guest (#2344).
 
 ## Landing 3 — sessions and terminal mode: the record and the page
 
