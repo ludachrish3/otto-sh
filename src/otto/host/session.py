@@ -36,7 +36,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
-from pydantic import SecretStr
+from pydantic import SecretBytes, SecretStr
 from typing_extensions import Never, Self, override
 
 from ..cancel_safe import result_within
@@ -53,6 +53,7 @@ from .command_frame import (
     SessionMarkers,
     WorkShellLines,
     _launch_is_bracketed,
+    _types_begin_first,
     begin_line_ending,
     command_value,
     frame_or_default,
@@ -98,7 +99,7 @@ from .output_codec import (
     output_decoder,
     reconstructed_match,
 )
-from .secret_wire import reveal, settle_before_password, shown
+from .secret_wire import reveal, reveal_bytes, settle_before_password, shown
 from .shell_liveness import SESSION_ID_LEN as _SESSION_ID_LEN
 from .shell_liveness import Liveness, confirm_live, new_session_id
 from .telnet import (
@@ -4025,7 +4026,11 @@ class ShellSession(ABC, _ReadHookGuard):
         record. The BEGIN line and the END record are looked for in the line
         in progress, so a read an expect's match cut inside one still finds
         it, and no expect is answered from otto's own marker text
-        (:meth:`_otto_text_in`). *typed* runs once *payload* is written. Every chunk read is
+        (:meth:`_otto_text_in`). *typed* runs once *payload* is written. On a
+        frame that types its BEGIN line first
+        (:attr:`~otto.host.command_frame.CommandFrame.types_begin_first`) a gated
+        read writes that line, and the rest once the line is answered:
+        *write_progress* follows the rest. Every chunk read is
         fed to *read*, which the caller still holds when a timeout cancels
         this read; whatever ends the read early, the complete lines
         *line_log* holds are logged.
@@ -4045,18 +4050,25 @@ class ShellSession(ABC, _ReadHookGuard):
         # Built before the write, so a caller pattern it refuses
         # (scoped_source) sends nothing.
         combined = self._build_combined_pattern(expects, end)
-        self._write_progress = write_progress
-        # An empty payload writes nothing: the read takes what already arrived.
-        try:
-            if payload:
-                # From here part of the payload may be with the shell or the
-                # application, even if the write is cancelled before it returns.
-                self._line_started = True
-                await self.write_transport(data=payload)
-        finally:
-            self._write_progress = None
-        if typed is not None:
-            typed()
+
+        async def type_payload(text: str, *, last: bool) -> None:
+            self._write_progress = write_progress if last else None
+            # An empty payload writes nothing: the read takes what already arrived.
+            try:
+                if text:
+                    # From here part of the payload may be with the shell or the
+                    # application, even if the write is cancelled before it returns.
+                    self._line_started = True
+                    await self.write_transport(data=text)
+            finally:
+                self._write_progress = None
+            if last and typed is not None:
+                typed()
+
+        first = self._typed_first(payload) if end.gated else payload
+        # What is still to type once the BEGIN line is answered.
+        rest = payload[len(first) :]
+        await type_payload(first, last=not rest)
 
         # Read loop: handle expect responses; *read* accumulates every chunk
         # read, so a timeout that cancels this loop keeps them. A read that is
@@ -4120,6 +4132,13 @@ class ShellSession(ABC, _ReadHookGuard):
                     offer_at = start - len(held)
 
                     end_at = self._end_match_in(line) if end.record else None
+                    if end_at is not None and rest:
+                        # An END record for a command not typed yet is not
+                        # this command's: the session is stopped as on a
+                        # timeout.
+                        read.feed(data)
+                        logger.debug(f"{self._log_tag}: END record before the command was typed")
+                        raise asyncio.TimeoutError  # noqa: TRY301 — the outer handler logs the lines held, as for a real timeout
                     if end_at is not None:
                         # Nothing at or after the END record is ever logged,
                         # whatever the read spans (an expect match can carry
@@ -4176,6 +4195,9 @@ class ShellSession(ABC, _ReadHookGuard):
                         begin_ending = self._begin_ending(ended_lines)
                         if live:
                             self._begin_line_log(line_log, begin_ending)
+                        if rest:
+                            await type_payload(rest, last=True)
+                            rest = ""
 
                     # The expects are offered the text read since the last
                     # offer, otto's marker text left out; what may begin a
@@ -4226,6 +4248,19 @@ class ShellSession(ABC, _ReadHookGuard):
             tail=before_end.tail() if ended_on is not None else before_prompt,
             body="" if end.gated else read.raw()[echo_len:body_end],
         )
+
+    def _typed_first(self, payload: str) -> str:
+        """Return what of a framed *payload* is typed before the shell answers its BEGIN line.
+
+        The BEGIN line on a frame that types it first
+        (:attr:`~otto.host.command_frame.CommandFrame.types_begin_first`), else all
+        of it: also where the payload does not open with that line (a frame
+        that types a line of its own ahead of it), since nothing would answer.
+        """
+        if not _types_begin_first(type(self._frame)):
+            return payload
+        first = payload.splitlines(keepends=True)[:1]
+        return first[0] if first and self._markers.begin in first[0] else payload
 
     def _begun_before_end(self, buffer: str) -> bool:
         """Whether a line of *buffer* before its end record is the BEGIN marker's (marks_begin).
@@ -4815,6 +4850,42 @@ async def _readuntil_raising_limit(
             reader._limit = original  # noqa: SLF001 — as above
 
 
+async def write_paced(
+    write: Callable[[bytes], object],
+    data: bytes | SecretBytes,
+    *,
+    chunk_size: int,
+    chunk_delay: float,
+    progress: Callable[[int, int], None] | None = None,
+) -> None:
+    """Write *data* as the term's ``write_chunk_size`` and ``write_chunk_delay`` say.
+
+    A *chunk_size* of 0 is one write; else pieces of at most that many bytes,
+    each followed by *chunk_delay* seconds when there is more than one. The one
+    paced write of a telnet or console stream: a session's
+    (:class:`TelnetSession`) and what otto types itself in an interactive
+    login. *progress* is given the bytes written so far and the total after each write.
+
+    A secret is one short line: never cut, unwrapped only inside the write, and
+    not reported to *progress*.
+    """
+    if isinstance(data, SecretBytes):
+        write(reveal_bytes(data))
+        return
+    total = len(data)
+    if not chunk_size or total <= chunk_size:
+        write(data)
+        if progress is not None:
+            progress(total, total)
+        return
+    for i in range(0, total, chunk_size):
+        write(data[i : i + chunk_size])
+        if progress is not None:
+            progress(min(i + chunk_size, total), total)
+        if chunk_delay:
+            await asyncio.sleep(chunk_delay)
+
+
 @final
 class TelnetSession(ShellSession):
     """Telnet persistent shell session via telnetlib3 streams.
@@ -4910,26 +4981,18 @@ class TelnetSession(ShellSession):
     @override
     async def write_transport(self, *, data: str | SecretStr) -> None:
         # Line ends are TELNET_EOL (CR alone); see its docstring for why.
-        if isinstance(data, SecretStr):
-            # A password is one short line: never chunked, and unwrapped only
-            # inside the write itself.
-            self._writer.write(reveal(data, TELNET_EOL).encode())
-            return
-        data = telnet_line_ends(data)
-        encoded = data.encode()
-        total = len(encoded)
-        chunk = self._write_chunk_size
-        if chunk and total > chunk:
-            for i in range(0, total, chunk):
-                self._writer.write(encoded[i : i + chunk])
-                if self._write_progress is not None:
-                    self._write_progress(min(i + chunk, total), total)
-                if self._write_chunk_delay:
-                    await asyncio.sleep(self._write_chunk_delay)
-        else:
-            self._writer.write(encoded)
-            if self._write_progress is not None:
-                self._write_progress(total, total)
+        wire = (
+            SecretBytes(reveal(data, TELNET_EOL).encode())
+            if isinstance(data, SecretStr)
+            else telnet_line_ends(data).encode()
+        )
+        await write_paced(
+            self._writer.write,
+            wire,
+            chunk_size=self._write_chunk_size,
+            chunk_delay=self._write_chunk_delay,
+            progress=self._write_progress,
+        )
 
     @override
     async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:

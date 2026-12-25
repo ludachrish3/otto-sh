@@ -216,7 +216,7 @@
                     "max_filename_len": 32,
                     "is_virtual": true,
                     "valid_terms": ["console"],
-                    "console_options": {"server": "test4", "port": 2325, "write_chunk_size": 64, "write_chunk_delay": 0.015},
+                    "console_options": {"server": "test4", "port": 2325, "write_chunk_size": 16, "write_chunk_delay": 0.015},
                     "hop": "test4"
                 }
             ]

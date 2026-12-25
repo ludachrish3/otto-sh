@@ -1031,7 +1031,7 @@
             "server": "test4",
             "settle": 0.5,
             "write_chunk_delay": 0.015,
-            "write_chunk_size": 64
+            "write_chunk_size": 16
           },
           "element": "zephyr37-nofs",
           "hop": "test4",

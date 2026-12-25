@@ -82,7 +82,7 @@ frame's dialect.
 | Name | Class | Notes |
 |------|-------|-------|
 | `zephyr` | `ZephyrFrame` | Stock Zephyr `retval` shell (3.7 / 4.4 LTS).  Default for `ZephyrHost`. |
-| `zephyr-serial` | `ZephyrSerialFrame` | Same framing as `zephyr`; differs only in handshake.  For a UART shell behind a telnet bridge — QEMU `-serial telnet:` or a console server — rather than the in-guest `SHELL_BACKEND_TELNET`. |
+| `zephyr-serial` | `ZephyrSerialFrame` | Same framing as `zephyr`, with its own handshake. otto first types a marker line and waits for the shell to reject it, then types the command, `retval` and a closing marker together.  For a UART shell behind a telnet bridge — QEMU `-serial telnet:` or a console server — rather than the in-guest `SHELL_BACKEND_TELNET`. |
 | `bash` | `BashFrame` | POSIX bash; used internally by SSH/telnet Unix sessions. |
 | `ash` | `AshFrame` | BusyBox `ash`.  Uses `BashFrame`'s framing unchanged. |
 | `raw` | `RawFrame` | landing-only, no handshake and no framing, for a console whose landing state answers no frame; only valid as `landing_frame` with a `session_setup` hook; see {ref}`per-host-session-setup`. |
@@ -105,7 +105,7 @@ separately:
             "console_options": {
                 "server": "test4",
                 "port": 2325,
-                "write_chunk_size": 64,
+                "write_chunk_size": 16,
                 "write_chunk_delay": 0.015
             }
         }
@@ -113,8 +113,22 @@ separately:
 }
 ```
 
-`write_chunk_size` / `write_chunk_delay` pace long writes so the UART's
-receive buffer does not overrun (see {ref}`console-term`).
+`write_chunk_size` / `write_chunk_delay` pace what otto types so the UART's
+receive buffer does not overrun (see {ref}`console-term`). That buffer holds
+64 bytes on a default Zephyr build, and the shell drops what does not fit.
+When the closing marker is cut, otto never sees the command end, and the
+command times out.
+
+Choose the piece size from your firmware's
+`CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE`:
+
+- **64 bytes, the default:** use pieces of 16, as above. Pieces of 64 fill the
+  buffer on their own, so two that arrive together after a short stall lose
+  characters.
+- **Several KB:** use 64. It sends about 4 KB a second instead of 1 KB, which
+  matters when otto loads a module over the console.
+- **In between:** start with a quarter of the buffer, so a few pieces that
+  arrive together still fit.
 
 ## Embedded filesystems
 

@@ -4,8 +4,8 @@ An embedded target speaks whatever its firmware's shell speaks, and otto has
 to bracket every command so it can tell where output starts, where it ends,
 and what the exit code was. That bracket is the **command frame**. The
 built-in `zephyr` frame is right for Zephyr 3.x and later — three of the bed's
-targets name `zephyr-serial` instead, the same framing with a different
-handshake for a UART shell bridged through QEMU
+targets name `zephyr-serial` instead, for a UART shell bridged through QEMU:
+the same framing with a different handshake, and its first line typed ahead of the rest
 ({doc}`../../../cli/host/embedded` lists every built-in frame). This page
 shows how to see one working, and how to define one when none of them fits.
 

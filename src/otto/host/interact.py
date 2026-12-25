@@ -65,6 +65,7 @@ from .session import (
     _PatternReaderTransport,
     _SessionProxyIO,
     identity_fold,
+    write_paced,
 )
 from .telnet import TELNET_EOL, telnet_line_ends
 
@@ -1059,6 +1060,15 @@ async def run_telnet_login(
     async def write_remote(data: bytes | SecretBytes) -> None:
         writer.write(reveal_bytes(data))
 
+    async def write_paced_remote(data: bytes | SecretBytes) -> None:
+        # What otto types itself, paced as the term's options say.
+        await write_paced(
+            writer.write,
+            data,
+            chunk_size=client.options.write_chunk_size,
+            chunk_delay=client.options.write_chunk_delay,
+        )
+
     async def read_remote() -> bytes:
         try:
             return await reader.read(4096)
@@ -1103,7 +1113,7 @@ async def run_telnet_login(
         prelude: bytes | None = None
         if bridge_setup is None:
             prelude = await _replay_proxy_hops(
-                write_remote=write_remote,
+                write_remote=write_paced_remote,
                 read_remote=read_remote,
                 newline=_TELNET_NEWLINE,
                 proxy_hops=proxy_hops,
@@ -1112,7 +1122,7 @@ async def run_telnet_login(
             )
         else:
             prelude = await _run_session_setup_on_bridge(
-                write_remote=write_remote,
+                write_remote=write_paced_remote,
                 read_remote=read_remote,
                 newline=_TELNET_NEWLINE,
                 host_name=host_name,

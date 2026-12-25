@@ -307,6 +307,7 @@ def _scripted_shell_class() -> "type[MockSession]":
             self._hang = hang
             self._refuses_fd0_dup = refuses_fd0_dup
             self._interrupted = False
+            self._begin_line = ""
             self._never = asyncio.Event()
             self._feeders: set[asyncio.Task[None]] = set()
             self.began = asyncio.Event()
@@ -334,6 +335,7 @@ def _scripted_shell_class() -> "type[MockSession]":
                 return
             if data == "\x03":
                 self._interrupted = True
+                self._begin_line = ""
                 if self._after_interrupt:
                     self.feed(self._after_interrupt)
                 return
@@ -352,11 +354,19 @@ def _scripted_shell_class() -> "type[MockSession]":
                 else:
                     self.feed(_probe_answer(self._frame, self._markers))
                 return
+            if self._frame.types_begin_first and data == f"{self._markers.begin}\r":
+                # The rest of the frame is typed once this line is answered.
+                self._begin_line = data
+                self.feed(_begin_lines(self._frame, self._markers))
+                return
+            begin_line, self._begin_line = self._begin_line, ""
+            data = begin_line + data
             cmd = _frame_command(self._frame, self._markers, data)
             if cmd is not None:
                 self.written_frames.append(data)
                 self._interrupted = False
-                self.feed(_begin_lines(self._frame, self._markers))
+                if not begin_line:
+                    self.feed(_begin_lines(self._frame, self._markers))
                 if cmd in self._hang:
                     self.began.set()
                     if self._prompt_twice is not None:

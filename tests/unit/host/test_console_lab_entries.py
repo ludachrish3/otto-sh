@@ -13,9 +13,13 @@ def test_test2_and_bb1350_offer_a_console_on_test1():
 
 
 def test_the_arm_zephyr_guests_are_console_hosts_on_test4():
-    for ne, port in (("zephyr37_nofs", 2325), ("zephyr37_llext", 2323), ("zephyr44_llext", 2324)):
+    for ne, port, piece in (
+        ("zephyr37_nofs", 2325, 16),  # its receive buffer is Zephyr's default 64 bytes
+        ("zephyr37_llext", 2323, 64),
+        ("zephyr44_llext", 2324, 64),
+    ):
         h = create_host_from_dict(host_data(ne), element=element_for(ne))
         assert h.term == "console"
         assert (h.console_options.server, h.console_options.port) == ("test4", port)
-        assert h.console_options.write_chunk_size == 64
+        assert h.console_options.write_chunk_size == piece
         assert h._connections.console_options.login is False
