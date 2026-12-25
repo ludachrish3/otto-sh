@@ -184,7 +184,7 @@ zephyr_resolve_qemu() {
         group=$z_group
         sdk=$z_sdk
         if [ "$sdk" != - ]; then
-            path=$INSTALL_ROOT/zephyr-sdk-$sdk/sysroots/$(uname -m)-pokysdk-linux/usr/bin/qemu-system-i386
+            path=$(guest_sdk_qemu "$INSTALL_ROOT" "$sdk")
             [ -x "$BED_SYSROOT$path" ] ||
                 bed_fail "the qemu of Zephyr SDK $sdk is not at $path; the $group guests run that one and no other"
             QEMU_OF[$group]=$path

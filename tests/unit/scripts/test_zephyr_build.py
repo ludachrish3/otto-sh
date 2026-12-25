@@ -944,6 +944,81 @@ def test_an_sdk_with_no_mark_of_a_set_up_is_never_taken_for_half_made(bed):
     assert _snapshot(*bed.home.glob("zephyr-sdk-*")) == before
 
 
+# --- the qemu verb: only the qemu of the x86 guests' SDK -----------------------------------------
+
+QEMU = "sysroots/x86_64-pokysdk-linux/usr/bin/qemu-system-i386"
+
+
+def _qemu_at_home(bed: ZephyrBed) -> Path:
+    """Make the install root the scratch home, and return the qemu SDK's directory."""
+    bed.edit_table(lambda table: table.__setitem__("install_root", str(bed.home)))
+    return bed.home / f"zephyr-sdk-{bed.table['groups']['x86']['qemu_sdk']}"
+
+
+def test_the_qemu_verb_downloads_the_hosttools_checks_them_and_runs_their_installer(bed):
+    sdk = _qemu_at_home(bed)
+    run = bed.run_script("qemu")
+    assert run.returncode == 0, run.stderr
+    assert (sdk / QEMU).is_file()
+    assert (sdk / QEMU).stat().st_mode & 0o111
+    downloads = [c for c in run.calls if c.startswith("wget")]
+    assert len(downloads) == 1
+    assert downloads[0].endswith(f"{SDK_URL}/v0.16.8/hosttools_{HOST}.tar.xz")
+    assert f"hosttools-installer -y -d {sdk}" in run.calls
+    assert not [c for c in run.calls if c.startswith("setup.sh")]
+    assert not list(bed.home.glob("*.part"))
+
+
+def test_the_qemu_verb_fails_when_the_installer_of_the_tarball_fails(bed):
+    sdk = _qemu_at_home(bed)
+    run = bed.run_script("qemu", STUB_INSTALLER_FAIL="1")
+    assert run.returncode != 0
+    again = bed.run_script("qemu")
+    assert again.returncode != 0, "what the failed installer left is refused, not taken for done"
+    assert str(sdk) in again.stderr
+
+
+def test_the_qemu_verb_refuses_a_download_that_is_not_the_pinned_one(bed):
+    sdk = _qemu_at_home(bed)
+    bed.edit_table(lambda t: t["sdks"]["0.16.8"]["linux-x86_64"].__setitem__("hosttools", "0" * 64))
+    run = bed.run_script("qemu")
+    assert run.returncode != 0
+    assert "wrong checksum" in run.stderr
+    assert not sdk.exists()
+    assert not list(bed.home.glob("*.part"))
+
+
+def test_the_qemu_verb_refuses_every_existing_directory_naming_it_and_leaves_it(bed):
+    sdk = _qemu_at_home(bed)
+    _built(bed, "x86")
+    assert (sdk / QEMU).is_file(), "the oracle: a whole SDK has its qemu"
+    before = _snapshot(sdk)
+    run = bed.run_script("qemu")
+    assert run.returncode != 0
+    assert str(sdk) in run.stderr
+    assert not [c for c in run.calls if c.startswith("wget")]
+    assert _snapshot(sdk) == before
+
+
+def test_build_refuses_a_directory_that_holds_only_the_qemu_before_it_touches_anything(bed):
+    sdk = _qemu_at_home(bed)
+    assert bed.run_script("qemu").returncode == 0
+    before = _snapshot(bed.home)
+    run = bed.run_script("build", "x86")
+    assert run.returncode != 0
+    assert str(sdk) in run.stderr
+    assert "not made by this script" in run.stderr
+    assert not [c for c in run.calls if c.startswith(("setup.sh", "git", "west", "wget"))]
+    assert _snapshot(bed.home) == before, "no workspace, venv, manifest or output was made"
+
+
+def test_the_qemu_verb_takes_no_argument(bed):
+    run = bed.run_script("qemu", "x86")
+    assert run.returncode == 2
+    assert "usage" in run.stderr
+    assert run.calls == []
+
+
 # --- a venv is under the same rule: marks inside it, refused when not the script's -------------
 
 _VENV_MARK = ".otto-zephyr-build"

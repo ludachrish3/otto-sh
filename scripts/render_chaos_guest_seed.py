@@ -173,6 +173,11 @@ def image_pin(arch: str) -> ImagePin:
     raise SystemExit(2)
 
 
+def console_log() -> str:
+    """Return the file the guest's serial console is written to, on its hop."""
+    return f"{CHAOS_GUEST.home}/console.log"
+
+
 def hold_unit_text() -> str:
     """Return the systemd unit that holds shutdown for the seconds in the hold file."""
     g = CHAOS_GUEST
@@ -282,7 +287,7 @@ def qemu_argv(arch: str, accel: str = "tcg") -> list[str]:
     machine, cpu, accelerator = _accel_args(arch, accel)
     argv = [binary, "-M", machine, "-cpu", cpu, "-accel", accelerator]
     argv += ["-smp", str(g.cpus), "-m", str(g.memory_mb), "-display", "none"]
-    argv += ["-serial", f"file:{g.home}/console.log"]
+    argv += ["-serial", f"file:{console_log()}"]
     argv += ["-monitor", f"unix:{g.home}/monitor.sock,server,nowait"]
     if arch == "arm64":
         argv += ["-drive", f"if=pflash,format=raw,readonly=on,file={_AAVMF_CODE}"]

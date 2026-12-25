@@ -185,7 +185,7 @@ print("OK", line) if line.startswith("SSH-") else print("NOBANNER")
 # The credential-less call is untouched, byte for byte. The Zephyr consoles
 # reach this same script and have no login to offer; typing a username at that
 # shell is the regression this arrangement exists to prevent.
-_CONSOLE_PROBE = r"""
+CONSOLE_PROBE = r"""
 import re, socket, sys, time
 ip = sys.argv[1]
 port = int(sys.argv[2])
@@ -635,7 +635,7 @@ def wait_for_hopped_ssh(
     return result
 
 
-def _own_row_dials_console(host: dict) -> bool:
+def own_row_dials_console(host: dict) -> bool:
     """Say whether *host*'s own row probes its serial console rather than an in-guest telnetd.
 
     True for a credential-less entry with ``console_options`` (the Zephyr
@@ -644,6 +644,20 @@ def _own_row_dials_console(host: dict) -> bool:
     entry gets no separate console row — see :func:`_has_console_row`.
     """
     return bool(host.get("console_options")) and not _has_creds(host)
+
+
+def console_target(host: dict) -> tuple[str, str, int]:
+    """Return ``(server, address, port)``: where a guest's console is dialled, from *server*.
+
+    THE one decision of it, for the health row and for the bed's bring-up. A guest whose own row
+    dials a serial console answers on its console server's loopback at the console's port; any
+    other, at its own address over its hop, on its in-guest telnetd (:23 unless the entry's
+    ``telnet_options`` name another port).
+    """
+    if own_row_dials_console(host):
+        console = host["console_options"]
+        return console["server"], "127.0.0.1", console["port"]
+    return host.get("hop", ""), host["ip"], host.get("telnet_options", {}).get("port", 23)
 
 
 def _check_embedded(host: dict, hops: dict[str, dict]) -> dict:
@@ -658,28 +672,17 @@ def _check_embedded(host: dict, hops: dict[str, dict]) -> dict:
     # telnetd probe here and gets a separate console row from
     # `_check_console`. Creds is what discriminates the shapes, same as
     # `_is_ssh_host`'s rule: both entries list `console` in `valid_terms`, so
-    # the term menu cannot tell them apart. `_own_row_dials_console` is that
+    # the term menu cannot tell them apart. `own_row_dials_console` is that
     # rule, and `_has_console_row` reads it too, so the credential-less
     # console this row dials is never dialled a second time.
     stopped = _on_demand_stopped(host, hops)
     if stopped is not None:
         return stopped
-    if _own_row_dials_console(host):
-        console = host["console_options"]
-        hop_name = console["server"]
-        hop = hops.get(hop_name)
-        addr, port = "127.0.0.1", console["port"]
-        missing = f"console server {hop_name!r} not in lab"
-    else:
-        hop_name = host.get("hop", "")
-        hop = hops.get(hop_name)
-        # The in-guest telnetd, reached over the guest's own TAP from the hop:
-        # :23 unless the entry's telnet_options name another port (no lab
-        # entry does today; the ARM consoles moved to console_options above).
-        addr, port = host["ip"], host.get("telnet_options", {}).get("port", 23)
-        missing = f"hop {hop_name!r} not in lab"
+    hop_name, addr, port = console_target(host)
+    hop = hops.get(hop_name)
     if hop is None:
-        return {"ok": False, "status": "NO-HOP", "info": missing}
+        kind = "console server" if own_row_dials_console(host) else "hop"
+        return {"ok": False, "status": "NO-HOP", "info": f"{kind} {hop_name!r} not in lab"}
     probe_args = [addr, str(port)]
     # A guest carrying creds of ITS OWN can be logged into for a real uptime;
     # that is the BusyBox bed's shape. A Zephyr console carries none (it
@@ -694,10 +697,10 @@ def _check_embedded(host: dict, hops: dict[str, dict]) -> dict:
         guest_login = guest_user
         probe_args += [guest_user, guest_password]
         rc, out, err = _run_probe_on_hop(
-            hop, _CONSOLE_PROBE, *probe_args, timeout=_LOGIN_PROBE_SSH_TIMEOUT_S
+            hop, CONSOLE_PROBE, *probe_args, timeout=_LOGIN_PROBE_SSH_TIMEOUT_S
         )
     else:
-        rc, out, err = _run_probe_on_hop(hop, _CONSOLE_PROBE, *probe_args)
+        rc, out, err = _run_probe_on_hop(hop, CONSOLE_PROBE, *probe_args)
     if rc != 0:
         return {"ok": False, "status": "HOP-FAIL", "info": err or f"rc={rc}"}
     if out.startswith("OK"):
@@ -769,7 +772,7 @@ def _has_console_row(host: dict) -> bool:
 
     It must offer ``console`` in its term menu and name where it is served,
     and its own row must not already have dialled that console
-    (:func:`_own_row_dials_console`): a second dial of a single-client port
+    (:func:`own_row_dials_console`): a second dial of a single-client port
     would hold it for another settle plus the full budget, during which any
     otto run sees the line busy, to report nothing the own row's uptime did
     not already show.
@@ -777,7 +780,7 @@ def _has_console_row(host: dict) -> bool:
     return (
         bool(host.get("console_options"))
         and "console" in host.get("valid_terms", [])
-        and not _own_row_dials_console(host)
+        and not own_row_dials_console(host)
     )
 
 
@@ -826,7 +829,7 @@ def _check_console(host: dict, hops: dict[str, dict], *, logout: bool) -> dict:
             shell; :func:`_has_console_row` never routes one here, so a call
             that does is a routing defect to fix, not a row to report.
     """
-    if _own_row_dials_console(host):
+    if own_row_dials_console(host):
         msg = f"{host.get('element', '?')}: a credential-less console is probed by its own row"
         raise ValueError(msg)
     stopped = _on_demand_stopped(host, hops)

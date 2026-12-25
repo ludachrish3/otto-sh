@@ -1,27 +1,51 @@
 #!/bin/bash
-# What a container of the bed image does at boot: be the host its hostname names (the hostname
-# is the host's id, test1 to test3). The unit otto-bed.service runs it once; the unit is
-# `active` when every role is done, `activating` while one runs and `failed` when one did not,
-# and the journal names each step as it starts (`otto-bed: <role> <install|start>`), so a wait
-# that ends names the role it stopped at.
+# What a container of the bed image does at boot: be the host the run file names, and start the
+# guests that host runs. The unit otto-bed.service runs it once; the unit is `active` when every
+# role and guest script is done, `activating` while one runs and `failed` when one did not, and
+# the journal names each step as it starts (`otto-bed: <role> <install|start>`), so a wait that
+# ends names the step it stopped at.
 #
-# The image carries every role's packages (the build ran `<script> packages`), so `install`
-# here finds them and fetches nothing; it writes the host's files and enables its units, then
-# `start` brings them up, base first and then the roles of hosts.json in its order, each
-# script's install and then its start, as the Vagrantfile runs them on a VM. That is the whole
-# of the per-host difference: one image, and the row of hosts.json the hostname selects.
+# The run file is /etc/otto-bed/run, which scripts/bed/runner_bed.py mounts: one line, the host's
+# id (test1 to test4, a row of hosts.json) and then the guest scripts of scripts/bed/guests/ the
+# host runs, in order. The hostname is no key: test4's is `zephyr`. The runner works the line out
+# from the lab file; the image has no otto.
+#
+# The image (a target of the Dockerfile here, chosen by what the host runs) carries the packages
+# of the host's roles and guest scripts: the build ran `<script> packages`. So `install` fetches
+# no package. It writes the host's files, enables its units and downloads what a guest boots
+# from (the BusyBox kernel, the reboot guest's image); then `start` brings them up: base first,
+# then the roles of hosts.json in its order, and last the guest scripts of the line, as the
+# Vagrantfile runs them on a VM.
 set -euo pipefail
 
 bed=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 hosts=$bed/scripts/bed/hosts.py
+run_file=${BED_SYSROOT:-}/etc/otto-bed/run
 
-key=$(hostname)
+[ -r "$run_file" ] || {
+    echo "otto-bed: the run file $run_file is missing" >&2
+    exit 1
+}
+read -r key guests <"$run_file" || [ -n "$key" ]
 roles=$(python3 "$hosts" get "host.$key.roles")
 
 for role in base $roles; do
     for verb in install start; do
         echo "otto-bed: $role $verb"
         bash "$bed/scripts/bed/provision/$role.sh" "$verb" "$key"
+    done
+done
+
+# The reboot guest needs KVM (a reboot under TCG is slower than its own limit): a container asks
+# for it, and chaos.sh joins the device's group or fails naming /dev/kvm. The other scripts
+# ignore it.
+export BED_KVM=1
+# systemd gives a system service no HOME, which a login on a VM always has.
+export HOME=${HOME:-/root}
+for script in $guests; do
+    for verb in install start; do
+        echo "otto-bed: $script $verb"
+        bash "$bed/scripts/bed/guests/$script.sh" "$verb"
     done
 done
 echo "otto-bed: $key done"

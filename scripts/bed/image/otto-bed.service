@@ -1,5 +1,5 @@
 [Unit]
-Description=Provision this container as the lab bed host its hostname names
+Description=Provision this container as the lab bed host the run file names
 After=network.target
 
 [Service]
