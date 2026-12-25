@@ -1,0 +1,48 @@
+diff --git a/subsys/shell/shell_telnet.c b/subsys/shell/shell_telnet.c
+--- a/subsys/shell/shell_telnet.c
++++ b/subsys/shell/shell_telnet.c
+@@ -216,6 +216,33 @@ unref:
+ 	net_pkt_unref(pkt);
+ }
+ 
++/* otto bed patch (otto issue 1850): a client this backend refuses is released
++ * from the system work queue, never from inside telnet_accept(). The TCP stack
++ * calls telnet_accept() from tcp_in() while it still holds the new connection,
++ * and keeps using that connection after the callback returns. A put inside the
++ * callback drops the context's only reference, which frees the connection
++ * (tcp_conn_unref() zeroes it and returns it to the slab). If the segment that
++ * completed the handshake also carried data, tcp_in() then reads
++ * conn->context->recv_cb through the zeroed pointer and the rx_q thread
++ * page-faults at 0x50. Released here, after tcp_in() has finished, the context
++ * is put as any established connection is: the client gets a FIN.
++ * A net_context's first member is reserved for k_fifo use.
++ */
++static K_FIFO_DEFINE(telnet_refused);
++
++static void telnet_put_refused(struct k_work *work)
++{
++	struct net_context *client;
++
++	ARG_UNUSED(work);
++
++	while ((client = k_fifo_get(&telnet_refused, K_NO_WAIT)) != NULL) {
++		(void)net_context_put(client);
++	}
++}
++
++static K_WORK_DEFINE(telnet_refused_work, telnet_put_refused);
++
+ static void telnet_accept(struct net_context *client,
+ 			  struct sockaddr *addr,
+ 			  socklen_t addrlen,
+@@ -247,7 +274,9 @@ static void telnet_accept(struct net_context *client,
+ 
+ 	return;
+ error:
+-	net_context_put(client);
++	/* otto bed patch (otto issue 1850): see telnet_put_refused(). */
++	k_fifo_put(&telnet_refused, client);
++	k_work_submit(&telnet_refused_work);
+ }
+ 
+ static void telnet_setup_server(struct net_context **ctx, sa_family_t family,
