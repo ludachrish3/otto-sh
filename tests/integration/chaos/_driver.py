@@ -21,7 +21,12 @@ from pathlib import Path
 
 from otto.utils import wait_for
 from scripts.process_group import group_alive
-from tests.e2e._otto_subprocess import CHECKOUT_ROOT, OTTO_BIN, otto_subprocess_env
+from tests.e2e._otto_subprocess import (
+    CHECKOUT_ROOT,
+    OTTO_BIN,
+    otto_subprocess_env,
+    verbose_log_text,
+)
 
 from ._target import ChaosTarget
 
@@ -108,9 +113,7 @@ class OttoProc:
         return self._wait_for(self.stderr_text, pattern, timeout, "stderr")
 
     def _log_text(self) -> str:
-        return "\n".join(
-            p.read_text(errors="replace") for p in sorted(self.xdir.rglob("verbose.log"))
-        )
+        return verbose_log_text(self.xdir)
 
     def wait_for_log(self, pattern: str, timeout: float) -> str:
         return self._wait_for(self._log_text, pattern, timeout, "verbose.log")
