@@ -107,7 +107,7 @@ What is never measured, so not promised, for `exec` as for every command:
 ### Known gaps (not device limitations)
 
 - `failure-long-exec`: A line typed into a shell through a terminal is SILENTLY CUT past 4095 characters -- the kernel holds one typed line in a 4096-byte buffer, its newline included -- so a different, shorter command runs and its success is reported as the caller's ([`run-command-line-length`](../architecture/subsystems/busybox-support.md#run-command-line-length)).
-- `identity-command`: After otto refuses `user=` for a user the host declares no password for, a `run`, or an `exec` over a serial console, leaves its session at `su`'s password prompt: the next command on that session times out, and a serial console stays logged in until it is logged out (issue #2211).
+- `identity-command`: After otto refuses `user=` for a user the host declares no password for, a `run`, or an `exec` over a serial console, leaves its session at `su`'s password prompt: the next command on that session times out or is reported as never run, and a serial console stays logged in until it is logged out (issue #2211).
 - `identity-command`: For a user the lab declares by login name alone, whose login the server refuses, only `exec` with `user=` over `ssh` is denied as that login; `run`, `as_user()`, and `exec` over `telnet` or a serial console type `su` instead, and fail on its password prompt (issue #1823).
 
 (command-contract-exec-host-forms)=
