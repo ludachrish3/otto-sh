@@ -66,7 +66,7 @@ struct kmodcov_client {
 	struct kmodcov_object *objs;
 	size_t cap; /* objs' capacity: one per constructor between the sentinels */
 	int err; /* first failure while the constructors ran */
-	struct kobject *kobj; /* /sys/module/<mod>/kmodcov; set under kmodcov_lock when published */
+	struct kobject *kobj; /* /sys/module/<mod>/kmodcov; set before the client is listed */
 };
 
 static LIST_HEAD(kmodcov_clients);
@@ -288,8 +288,8 @@ static void kmodcov_free_client(struct kmodcov_client *c)
 /* ---- sysfs: /sys/module/<module>/kmodcov/{dump,reset} -------------------- */
 
 /*
- * The client whose directory is KOBJ, or NULL once unregister has unlisted
- * it. Caller holds kmodcov_lock.
+ * The client whose directory is KOBJ, or NULL before register has listed it
+ * and once unregister has unlisted it. Caller holds kmodcov_lock.
  */
 static struct kmodcov_client *kmodcov_client_of(struct kobject *kobj)
 {
@@ -469,26 +469,37 @@ int kmodcov_register(struct module *mod, const kmodcov_ctor_fn *begin,
 	}
 	if (!kmodcov_version)
 		kmodcov_version = gcov_info_version(c->objs[0].live);
-	list_add(&c->node, &kmodcov_clients);
 	/*
-	 * Published and given its files under the lock, so a store finds a
-	 * fully built client or none. The module kobject exists: the loader
-	 * sets it up before the init routine that brought us here.
+	 * The module kobject exists: the loader sets it up before the init
+	 * routine that brought us here.
 	 */
 	c->kobj = KMODCOV_SYSFS_DIR("kmodcov", &mod->mkobj.kobj);
-	err = c->kobj ? KMODCOV_SYSFS_GROUP(c->kobj, &kmodcov_group) : -ENOMEM;
-	if (err) {
-		list_del(&c->node);
+	if (!c->kobj) {
 		KMODCOV_UNLOCK(&kmodcov_lock);
-		pr_err("%s: cannot create /sys/module/%s/kmodcov (%d)\n", mod->name, mod->name,
-		       err);
-		if (c->kobj)
-			KMODCOV_SYSFS_DIR_PUT(c->kobj);
-		goto fail;
+		err = -ENOMEM;
+		goto no_files;
 	}
+	KMODCOV_UNLOCK(&kmodcov_lock);
+	/*
+	 * The files are created outside the lock: when the second one fails,
+	 * sysfs removes the first and waits for a store in flight on it, and
+	 * that store may be waiting for the lock. (Old sysfs does not wait; the
+	 * open file then pins the directory and this module.) The client is
+	 * listed only once both exist. A store before that finds no client
+	 * (-ENODEV), so a registration that fails has written no counter file.
+	 */
+	err = KMODCOV_SYSFS_GROUP(c->kobj, &kmodcov_group);
+	if (err) {
+		KMODCOV_SYSFS_DIR_PUT(c->kobj);
+		goto no_files;
+	}
+	KMODCOV_LOCK(&kmodcov_lock);
+	list_add(&c->node, &kmodcov_clients);
 	KMODCOV_UNLOCK(&kmodcov_lock);
 	pr_info("%s: %zu instrumented object(s), .gcda under %s\n", mod->name, c->n_objs, dir);
 	return 0;
+no_files:
+	pr_err("%s: cannot create /sys/module/%s/kmodcov (%d)\n", mod->name, mod->name, err);
 fail:
 	kmodcov_free_client(c);
 	return err;
