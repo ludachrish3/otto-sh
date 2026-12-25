@@ -306,7 +306,9 @@ static inline void kmodcov_compat_sysfs_dir_put(struct kobject *kobj)
  * The control files: /sys/module/<module>/kmodcov/{dump,reset}, a child of
  * the consumer's own module kobject. From 2.6.25 through 6.17 these four are
  * the kernel's own calls; below 2.6.25 the directory pair is the shim above.
- * KMODCOV_SYSFS_DIR returns NULL on failure; KMODCOV_SYSFS_GROUP returns 0
+ * KMODCOV_SYSFS_DIR returns NULL on failure and is called with kmodcov_lock
+ * held. The other three are called without it, since the kernel waits in
+ * them for a store that may want it. KMODCOV_SYSFS_GROUP returns 0
  * or a negative errno; KMODCOV_SYSFS_GROUP_REMOVE must wait for a store in
  * flight before it returns, as the default does. Below about 2.6.23 sysfs
  * does not drain stores, and the default does not wait; what makes it safe

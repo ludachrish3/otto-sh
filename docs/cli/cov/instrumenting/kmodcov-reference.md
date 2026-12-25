@@ -38,7 +38,9 @@ running total and the live counters start over every time, two dumps in
 one load add correctly instead of double-counting. Writing to `reset` zeroes
 both. A module registered twice without an unregister between is refused
 (`-EBUSY`), and a control file that cannot be created fails the
-registration, so an `insmod` that succeeds has both files.
+registration, so an `insmod` that succeeds has both files. A consumer that calls
+the two functions itself must not call `kmodcov_unregister` for a module until
+its `kmodcov_register` has returned 0.
 
 A dump that cannot write a `.gcda` file fails the write to `dump` with that
 error, and the kernel log names each file, as in
