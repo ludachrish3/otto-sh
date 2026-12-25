@@ -95,6 +95,8 @@ collect_marker_sets = _lane_invariants.collect_marker_sets
         (".coveragerc", gs.ESCALATE),
         (".github/workflows/ci.yml", gs.ESCALATE),
         (".github/workflows/bed.yml", gs.WORKFLOW),
+        (".github/actions/bed-setup/action.yml", gs.WORKFLOW),
+        (".github/actions/bed-tree-clean/action.yml", gs.WORKFLOW),
         (".github/workflows/nightly.yml", gs.WORKFLOW),
         (".github/workflows/release.yml", gs.WORKFLOW),
         (".github/workflows/release-testpypi.yml", gs.WORKFLOW),
@@ -1197,8 +1199,8 @@ def test_every_workflow_file_has_a_row():
     assert workflows, "premise: the checkout has workflow files"
     stray = [p for p in workflows if p not in gs.WORKFLOW_ROWS and p not in gs.BUILD_FILES]
     assert stray == [], f"workflows with no row: {stray}"
-    gone = sorted(set(gs.WORKFLOW_ROWS) - set(workflows))
-    assert gone == [], f"rows naming workflows that do not exist: {gone}"
+    gone = sorted(path for path in gs.WORKFLOW_ROWS if not (CHECKOUT_ROOT / path).is_file())
+    assert gone == [], f"rows naming files that do not exist: {gone}"
 
 
 def test_the_workflow_readers_row_is_every_reader_in_the_test_tree():
@@ -2967,6 +2969,15 @@ def test_the_bed_workflow_selects_no_local_lane():
     assert scope.special == []
 
 
+@pytest.mark.parametrize("name", ["bed-setup", "bed-tree-clean"])
+def test_the_bed_workflows_composite_actions_select_no_local_lane(name):
+    """As the workflow that uses them: they run on a runner, so no local bed is held."""
+    scope = _scope([gs.Change(f".github/actions/{name}/action.yml", "M")])
+    assert scope.classes == [gs.WORKFLOW]
+    assert scope.bed_lanes == []
+    assert scope.special == []
+
+
 def test_the_image_and_the_runner_bring_up_select_no_local_lane():
     """No VM runs them, so a change to one holds no local bed."""
     for path in (
@@ -3564,6 +3575,17 @@ def test_the_runners_tunnel_soak_runs_once_as_the_gate_runs_it():
     assert workflow["jobs"]["lane"]["env"]["LANE_ARGS"] == (
         f"${{{{ matrix.lane == 'stability-tunnel' && '{' '.join(words)}' || '' }}}}"
     )
+
+
+def test_the_runners_guests_lanes_take_the_gates_arguments_and_stay_local_for_the_gate():
+    workflow = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())
+    records = workflow["jobs"]["guests-lane"]["strategy"]["matrix"]["record"]
+    assert records
+    for record in records:
+        lane = record["lane"]
+        once = gs.stability_once(lane).split()[2:] if lane.startswith("stability-") else []
+        assert record["args"] == " ".join(once), lane
+        assert not [key for key in gs.HOSTED_LANES if lane in key], lane
 
 
 # --- LANE_PARTS: one table says what a bed lane's parts are --------------------------------

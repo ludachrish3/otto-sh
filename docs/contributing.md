@@ -325,29 +325,90 @@ On a GitHub-hosted runner `test1`, `test2` and `test3` are containers of one ima
 minute) and nothing publishes, so it is always the image of the code under test. The
 build runs `scripts/bed/provision/*.sh packages`, which installs each role's packages;
 at boot `otto-bed.service` runs the host's own `install` and `start`, for the row of
-`scripts/bed/hosts.json` that the container's hostname names. The unit reads `active`
+`scripts/bed/hosts.json` that the one-line run file `/etc/otto-bed/run` names (`test4`'s
+hostname is `zephyr`, so the hostname is no key). The unit reads `active`
 once every role is done (for a docker host that includes pulling its `images`), and the
 journal says which role a stuck boot is in.
-`scripts/bed/runner_bed.py` builds it and brings the hosts up. What a VM's box and its
-global provisioner give every test host (timezone, locale, the `python` link, `make`,
-`tree`, `nc`, vi editing mode, the `vagrant` login's groups) is in `base.sh`, so a
+`scripts/bed/runner_bed.py` builds it and brings the hosts up.
+
+The Dockerfile has a `base` stage (systemd, the tools, `base.sh`'s packages, the login, the
+units and `boot.sh`) and three targets:
+
+- `host` is `base` and every role's packages, the image above: `test1` to `test3`.
+- `busybox` is `host` and the BusyBox guest script's files and packages: `test1` when it runs that
+  script.
+- `zephyr` is `base` and the Zephyr and reboot guest scripts' files and packages, with the SDK's
+  `qemu-system-i386` (the image build runs `zephyr_build.sh qemu`, which holds the download to the
+  checksum of `scripts/bed/zephyr_guests.json`): `test4`. That host has no role in `hosts.json` and
+  so none of a role's packages: the bed reap reads a host with the docker command as a docker host.
+
+`target_of` in `runner_bed.py` chooses a host's target from its roles and its guest scripts, by no
+name, and refuses a combination no target serves; `up` builds each target its view needs once.
+What a VM's box and its global provisioner give every test host (timezone, locale, the `python`
+link, `make`, `tree`, `nc`, vi editing mode, the `vagrant` login's groups) is in `base.sh`, so a
 container gets the same from the same lines.
+
+`up` and `diagnostics` read `BED_LABS` (default `unix`) and work on the hosts the view holds and the
+hosts its guests hop through: `busybox` is `test1`, `chaos` and `embedded` are `test4`. The run file
+mounted in each container holds the host's id and the guest scripts it runs, in order, from the lab
+file's own membership (`scripts/bed/guest_scripts.py`). `boot.sh` runs each one's `install` and then
+`start` after the host's roles, with `BED_KVM=1` for the reboot guest, which needs `/dev/kvm` on the
+runner and fails naming it when it is missing. A view with Zephyr guests takes `up --firmware DIR`,
+the firmware job's directory: `zephyr_build.sh verify` checks it against this checkout's inputs
+before anything starts, and it is mounted read-only where `zephyr.sh` looks for it.
+
+`up` then waits for every guest, about 300 s at most: a login or shell prompt, finished cloud-init
+for the reboot guest, and an answer to `sysUpTime` from each declared SNMP agent. A guest that is
+not ready ends `up` naming it, with the last lines of each unit of its kind. `diagnostics` saves
+those journals for each host that runs guests, and the reboot guest's console.
 
 ### The bed on GitHub
 
-The `bed` workflow runs the Unix part of the lab bed on a GitHub runner. Three lanes run,
+The `bed` workflow runs the lab bed on a GitHub runner, in two parts. Three Unix lanes run,
 each in a job of its own with its own bed (`test1` to `test3` as containers): `coverage-bed-unix`,
 `conformance-bed-unix` and `stability-tunnel` (once, two cycles). A red job names its lane.
+
+The guests part is two jobs. `firmware` builds the seven Zephyr firmware images from the
+checkout (about nine minutes cold) and keeps them as the artifact `firmware` of the run.
+`guests-lane` runs `conformance-bed-guests` on all four containers and the QEMU guests in
+them, from that artifact; it brings the bed up with `up --firmware`, which checks the directory
+against the checkout's inputs before any container starts. The Unix jobs wait for neither.
 
 It reports and does not block. Nothing requires it, and it is a workflow of its own, so a red
 run holds no merge and no Dependabot bump. It starts on every pull request to `main`, once the
 local gate of the head has posted its status (the same wait as `ci.yml`'s `gate-admission`).
 
 To start it by hand, open Actions, pick `bed` and run it on a branch with `runs` set to a
-number from 1 to 10. Each copy runs all three lanes on fresh runners, so ten copies are thirty
-jobs. From a terminal: `gh workflow run bed.yml --ref <branch> -f runs=3`.
+number from 1 to 10. Each copy runs every lane on fresh runners (the firmware job runs once,
+whatever `runs` is), so ten copies are forty jobs besides it and `admission`. From a terminal:
+`gh workflow run bed.yml --ref <branch> -f runs=3`.
 
-Every job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
+The firmware is cached under `bed-firmware-<runner OS>-<architecture>-<hash>`, where the hash
+is that of `bash scripts/bed/guests/zephyr_build.sh inputs`: every file and recipe line the
+firmware is built from. There is no fallback key, so a changed input is a miss and a build.
+A pull request's cache belongs to that pull request: its first run builds, and later pushes
+with the same inputs hit. An entry that every pull request can use needs a run on `main`, which
+only happens when someone starts the workflow there by hand, and GitHub deletes an entry that
+nobody has used for a week.
+After a restore or a build alike, `zephyr_build.sh verify` runs before the artifact is
+uploaded, and a directory that does not verify fails the job naming the file; it is never
+rebuilt in silence. Only a build that verified saves the cache.
+
+A red `firmware` job turns every `guests-lane` job red (not skipped): its first step fails,
+naming the firmware job's result, and the Unix jobs still run. Such a guests job has no bed, so
+it keeps no artifact. Re-running only a guests lane stays red while the firmware job is red.
+By case:
+
+- Red at the build: read the job's log, fix the cause and re-run the failed jobs.
+- Red at the verify after a restore: a re-run restores the same entry. Delete the entry that
+  the restore step's log names (`gh cache delete <key>`, or the Actions caches page of the project),
+  then re-run.
+- To look at the files of a run that verified, download its `firmware` artifact. A run that did
+  not verify uploads none: the verify step names the file that failed.
+
+The local gate still runs the guests lanes: the `bed` workflow reports and replaces nothing yet.
+
+Every lane job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
 files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
 units, the container's own log, addresses, routes, peak memory and disk. It also holds
 `reports/conformance-part-observations`, but only for a red conformance lane: a green one
@@ -382,6 +443,18 @@ exit $status
 
 When `up` fails it leaves what it made, so that you can look at it. `$bed down` removes the bed
 by its names, whoever made it, so run it only when no other lane uses that bed.
+
+A guests lane is the same sequence with four differences, and needs `/dev/kvm`. The view names every
+lab, the firmware is built first (outside the checkout, so the tree stays clean), `up` is given it,
+and the lane is `conformance-bed-guests`:
+
+```bash
+export BED_LABS=unix,busybox,embedded,chaos
+sudo bash scripts/bed/guests/zephyr_build.sh packages
+firmware=$(mktemp -d)
+bash scripts/bed/guests/zephyr_build.sh build --out "$firmware"
+$bed up --firmware "$firmware"
+```
 
 ### Iterating on overlays from outside the host checkout
 

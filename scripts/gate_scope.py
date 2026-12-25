@@ -527,6 +527,8 @@ enumerate every workflow and are outside the `interpreter_agnostic` family, so e
 the others to `make quick`."""
 WORKFLOW_ROWS = {
     ".github/workflows/actions-cache-prune.yml": WORKFLOW_READERS,
+    ".github/actions/bed-setup/action.yml": WORKFLOW_READERS,
+    ".github/actions/bed-tree-clean/action.yml": WORKFLOW_READERS,
     ".github/workflows/bed.yml": WORKFLOW_READERS,
     ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
     ".github/workflows/kmodcov-guest-images.yml": WORKFLOW_READERS,
@@ -548,6 +550,7 @@ CONFIG_ROWS = {
         "tests/unit/scripts/test_release_record.py",
         "tests/unit/scripts/test_release_stages.py",
         "tests/unit/test_changed_repeat_lanes.py",
+        "tests/unit/test_ci_bed_workflow.py",
         "tests/unit/test_ci_gate_admission.py",
         "tests/unit/test_landing_ruleset.py",
         "tests/unit/test_make_release_lanes.py",

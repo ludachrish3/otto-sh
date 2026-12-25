@@ -1,0 +1,15 @@
+name: bed tree clean
+description: Red when a lane left the working tree changed. It reads `git status`, so a file .gitignore ignores (everything under reports/) is not seen, by design.
+
+runs:
+  using: composite
+  steps:
+    - name: Fail on a changed tree
+      shell: bash
+      run: |
+        changed="$(git status --porcelain)"
+        if [ -n "$changed" ]; then
+          echo "the lane changed the tree:" >&2
+          echo "$changed" >&2
+          exit 1
+        fi
