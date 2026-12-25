@@ -3,8 +3,11 @@
 A put is read back on the host by a checksum the host computes, never by a
 get; a get fetches a file the host's own shell placed, never one a put
 landed. So a break in one half cannot hide behind, or be blamed on, the
-other. Every command reaches the host through ``run`` and every value read
-passes :func:`~tests.conformance._framing.clean`.
+other. Every command of the instrument reaches the host through ``run`` and every value
+read passes :func:`~tests.conformance._framing.clean`; the one command of otto's own,
+the mount of a Zephyr FAT disk, goes through the host's transfer backend (see
+:func:`ensure_mounted`). Removals are not here: they go through
+:mod:`tests.conformance._controls`, which mounts the disk the same way.
 
 A read the instrument cannot make sense of raises :class:`InstrumentError`,
 which is not an ``AssertionError``: no part absorbs it and no expected
@@ -17,11 +20,14 @@ import shlex
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from pathlib import Path, PurePath, PurePosixPath
 
+from otto.host.embedded_host import EmbeddedHost
 from otto.host.host import BaseHost
+from otto.host.transfer.console import ConsoleFileTransfer
 from otto.result import CommandResult, Result
 from tests.conformance._framing import clean
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
+from tests.conformance._transfer import transfer_backend_of
 from tests.conformance._vocabulary import Vocabulary, quoted
 
 PLACED_MAX = 24
@@ -119,8 +125,44 @@ def _bytes_command(template: str, words: Vocabulary, path: PurePath, data: bytes
     return template.format(path=quoted(words, path), octal=_octal(data), hex=_hex(data))
 
 
+async def ensure_mounted(host: BaseHost) -> None:
+    """Have *host* mount its filesystem, by otto's own rule, before the suite touches it.
+
+    A Zephyr FAT disk is mounted by the host's first transfer, not at boot, so
+    a read or write the suite makes with the guest's own shell before any
+    transfer answers ``-2``. The host's transfer backend already decides whether
+    a mount is due (a read-only probe first, never a mount that may fail, and
+    no mount for a filesystem that has none); this asks it, and states nothing
+    of the probe or the command. A host that is not an embedded one (every unix cell) has
+    nothing to mount. An embedded host whose transfer backend is not a console one cannot
+    be asked: if its filesystem has a mount command that is an :class:`InstrumentError`
+    naming the transfer, and if it has none there is nothing to mount.
+    """
+    if not isinstance(host, EmbeddedHost):
+        return
+    try:
+        transfer = transfer_backend_of(
+            host, str(host.name), refusal_tail="the suite cannot ask it to mount the filesystem"
+        )
+    except AssertionError as unreadable:
+        raise InstrumentError(str(unreadable)) from unreadable
+    if isinstance(transfer, ConsoleFileTransfer):
+        await transfer._ensure_mounted()
+    elif host.filesystem.mount_cmd is not None:
+        raise InstrumentError(
+            f"{host.name}: its filesystem needs {host.filesystem.mount_cmd!r} but its transfer "
+            f"{host.transfer!r} is not the console's, so nothing here can mount it"
+        )
+
+
 async def _read(host: BaseHost, resolved: ResolvedCell, command: str) -> CommandResult:
-    """*command*'s answer on *host*, once judged clean."""
+    """*command*'s answer on *host*, once judged clean.
+
+    Every read and write this module makes of a host's filesystem passes here
+    (:func:`_run` calls it), so the filesystem is mounted first. Removals mount it the
+    same way (:func:`tests.conformance._controls.removal_answers`).
+    """
+    await ensure_mounted(host)
     try:
         return clean((await host.run(command)).only, resolved, command)
     except AssertionError as unclean:

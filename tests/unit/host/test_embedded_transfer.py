@@ -302,6 +302,23 @@ class TestMountBehavior:
         assert fake.mounted
 
     @pytest.mark.asyncio
+    async def test_a_get_from_an_unmounted_fs_mounts_it_once_first(self, tmp_path):
+        """A get mounts the disk itself, as a put does: the conformance suite mounts first,
+        so only this test notices a get that stops asking."""
+        fake = FakeZephyrFs(mounted=False)
+        fake.store["/RAM:/f.bin"] = bytearray(b"hi")
+        transfer = _console_transfer(fake)
+
+        result = await transfer.get_files(src_files=[Path("/RAM:/f.bin")], dest_dir=tmp_path)
+
+        assert result.status == Status.Success, result.msg
+        mounts = [c for c in fake.calls if c.startswith("fs mount")]
+        assert mounts == ["fs mount fat /RAM:"]
+        assert fake.calls.index("fs mount fat /RAM:") < min(
+            i for i, c in enumerate(fake.calls) if c.startswith("fs read")
+        )
+
+    @pytest.mark.asyncio
     async def test_a_put_onto_an_unmounted_fs_runs_no_failing_command(self, tmp_path):
         """A freshly booted device: the put mounts the FS and fails nothing on the way (#1684).
 

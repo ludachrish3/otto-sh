@@ -60,19 +60,24 @@ pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 
 import ast
 import functools
-from collections.abc import Iterator, Sequence
+from collections.abc import Awaitable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath
+from typing import TypeVar
 
 import pytest
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
+from otto.utils import Status
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
 from tests.conformance._framing import assert_clean_output, remove_keeping_value
+from tests.conformance._halves import ensure_mounted
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._vocabulary import Vocabulary, quoted
+
+_T = TypeVar("_T")
 
 CONTROL_MARK = "positive_control"
 """The marker a positive control carries, with the surface id it vouches for.
@@ -422,6 +427,32 @@ def remove_dir_command(words: Vocabulary, path: PurePath) -> str:
     return words.remove_dir_template.format(path=quoted(words, path))
 
 
+async def captured(step: "Awaitable[_T]") -> "_T | Exception":
+    """Await a clean-up *step*; answer its value, or the ``Exception`` it raised.
+
+    The one rule for a clean-up that must not replace the failure already on its way
+    out: every ``Exception`` is an answer, and cancellation (a ``BaseException``)
+    propagates, as it must for a run that is being stopped.
+    """
+    try:
+        return await step
+    except Exception as error:  # noqa: BLE001 - a clean-up never raises what the body did not
+        return error
+
+
+async def _remove_one(
+    host: BaseHost,
+    command: str,
+    removals: "list[tuple[CommandResult, str]]",
+    *,
+    sudo: bool,
+) -> CommandResult:
+    """One removal, the disk of a fresh FAT guest mounted first (it answers -2 until it is)."""
+    await ensure_mounted(host)
+    await remove_keeping_value(host, command, removals, on_run=True, sudo=sudo)
+    return removals[-1][0]
+
+
 async def removal_answers(
     host: BaseHost, commands: "dict[PurePath, str]", *, sudo: bool = False
 ) -> "dict[PurePath, CommandResult | BaseException]":
@@ -431,12 +462,7 @@ async def removal_answers(
     answers: "dict[PurePath, CommandResult | BaseException]" = {}
     for path, command in commands.items():
         removals: "list[tuple[CommandResult, str]]" = []
-        try:
-            await remove_keeping_value(host, command, removals, on_run=True, sudo=sudo)
-        except Exception as error:  # noqa: BLE001 - a cleanup tries every path and never raises
-            answers[path] = error
-            continue
-        answers[path] = removals[-1][0]
+        answers[path] = await captured(_remove_one(host, command, removals, sudo=sudo))
     return answers
 
 
@@ -490,9 +516,27 @@ async def remove_landed(host: BaseHost, words: Vocabulary, path: Path) -> "Comma
     statements for any failing put, so the removal runs whatever the put did;
     a control that skipped it whenever the put failed would leave litter
     behind every such failure.
+
+    An error the removal itself raises (the mount step, the session) is answered as a
+    failed result, by the rule of :func:`captured`; cancellation propagates.
     """
-    removed = await host.run(remove_command(words, path))  # value judged by assert_bed_left_clean
-    return removed.only
+    command = remove_command(words, path)
+
+    async def remove() -> CommandResult:
+        await ensure_mounted(host)
+        return (await host.run(command)).only  # value judged by assert_bed_left_clean
+
+    got = await captured(remove())
+    if isinstance(got, CommandResult):
+        return got
+    # An error is an answer too, so a body that passed still fails on it, in
+    # assert_bed_left_clean, and a body that failed keeps its own failure.
+    return CommandResult(
+        status=Status.Error,
+        output=f"the removal raised {type(got).__name__}: {got}",
+        command=command,
+        retcode=-1,
+    )
 
 
 def assert_bed_left_clean(
