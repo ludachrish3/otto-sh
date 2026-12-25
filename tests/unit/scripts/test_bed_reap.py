@@ -662,6 +662,30 @@ def test_a_docker_failure_names_the_parent_and_the_reap_goes_on(
     assert doubles.leased[-1] == ("exit", "test1")
 
 
+def _half_built(tmp_path):
+    """A declared build with its directory and without its artifact: a cut build's remains."""
+    build_dir = tmp_path / "b"
+    (build_dir / "zephyr").mkdir(parents=True)
+    return types.SimpleNamespace(
+        os_version="3.7", build_dir=str(build_dir), zver="v3_7", artifact=build_dir / "zephyr/x"
+    )
+
+
+def test_a_declared_build_that_was_never_started_is_left_alone(
+    cell, doubles, lab, tmp_path, capsys
+):
+    doubles.builds = [
+        types.SimpleNamespace(
+            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
+        )
+    ]
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert "build_extension" not in _names(doubles)
+    assert not (tmp_path / "b").exists()
+    assert "product" not in out
+
+
 def test_a_declared_build_whose_artifact_is_missing_is_rebuilt_from_scratch(
     cell, doubles, lab, tmp_path, capsys
 ):
@@ -702,11 +726,7 @@ def test_a_rebuild_that_fails_is_reported_as_failed(
         raise RuntimeError("west: no toolchain")
 
     monkeypatch.setattr(bed_reap._builds(), "build_extension", boom)
-    doubles.builds = [
-        types.SimpleNamespace(
-            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
-        )
-    ]
+    doubles.builds = [_half_built(tmp_path)]
     status, out = _reap(cell, capsys)
     assert status == bed_reap.EXIT_DIRTY
     assert "bed-reap: failed product 3.7: west: no toolchain" in out
@@ -1379,11 +1399,7 @@ def hopped(monkeypatch, doubles):
 def test_the_unix_view_reaps_test1_test2_test3_and_nothing_else(
     tmp_path, doubles, whole_lab, hopped, capsys
 ):
-    doubles.builds = [
-        types.SimpleNamespace(
-            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
-        )
-    ]
+    doubles.builds = [_half_built(tmp_path)]
     status, out = _reap(_view_cell(tmp_path, "unix"), capsys)
     assert status == 0, out
     assert set(doubles.link_state) == {"test1", "test2", "test3"}
@@ -1399,11 +1415,7 @@ def test_the_unix_view_reaps_test1_test2_test3_and_nothing_else(
 def test_the_embedded_view_rebuilds_the_product_and_reads_its_own_units(
     tmp_path, doubles, whole_lab, hopped, capsys
 ):
-    doubles.builds = [
-        types.SimpleNamespace(
-            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
-        )
-    ]
+    doubles.builds = [_half_built(tmp_path)]
     status, out = _reap(_view_cell(tmp_path, "embedded"), capsys)
     assert status == 0, out
     assert set(doubles.link_state) == {"test4"}
@@ -1414,11 +1426,7 @@ def test_the_embedded_view_rebuilds_the_product_and_reads_its_own_units(
 def test_the_chaos_view_waits_for_its_guest_and_rebuilds_no_product(
     tmp_path, doubles, whole_lab, hopped, capsys
 ):
-    doubles.builds = [
-        types.SimpleNamespace(
-            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
-        )
-    ]
+    doubles.builds = [_half_built(tmp_path)]
     status, out = _reap(_view_cell(tmp_path, "chaos"), capsys)
     assert status == 0, out
     assert set(doubles.link_state) == {"test4", "ubu2404-qemu"}
@@ -1431,11 +1439,7 @@ def test_no_view_reaps_every_host_and_calls_what_it_always_called(
     tmp_path, doubles, whole_lab, hopped, capsys
 ):
     """The differential: none of the lab_health calls is narrowed, the product is checked."""
-    doubles.builds = [
-        types.SimpleNamespace(
-            os_version="3.7", build_dir=str(tmp_path / "b"), zver="v3_7", artifact=tmp_path / "b/x"
-        )
-    ]
+    doubles.builds = [_half_built(tmp_path)]
     cell = bed_lease.Cell("tech1", LAB, ["unix", "embedded"], [], tmp_path / "lease")
     status, out = _reap(cell, capsys)
     assert status == 0, out

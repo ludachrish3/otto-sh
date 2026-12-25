@@ -791,8 +791,10 @@ def _parser() -> argparse.ArgumentParser:
     needs.add_argument(
         "--needs-lab",
         metavar="LAB",
+        action="append",
         help="refuse a named view without LAB: the lane touches only that lab's hosts, "
-        "so any view holding it serves (no view is the whole bed)",
+        "so any view holding it serves (no view is the whole bed); repeat it for a lane "
+        "that touches several labs, and the view must hold every one",
     )
     rel = verbs.add_parser("release", help="release the lease PID's run holds")
     add_run_arguments(rel, skip_help="do nothing when every PATH after `--` is under DIR")
@@ -835,10 +837,15 @@ VIEW_COMMANDS = (
     "make coverage-bed-unix",
     "make conformance-bed-unix",
     "make stability-tunnel",
+    "make coverage-bed-guests",
+    "make conformance-bed-guests",
+    "make stability-unix",
+    "make stability-embedded",
 )
 """The commands that accept a view: they read or reap hosts, or run a suite that touches only
-the unix lab's hosts (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`), so a bed
-with only those hosts serves it."""
+the hosts of the labs it names (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`:
+the unix lab; the guests parts and the two stability soaks: several), so a bed whose view holds
+those labs serves it."""
 
 
 def refuse_view_the_lane_cannot_use(args: argparse.Namespace) -> None:
@@ -846,8 +853,9 @@ def refuse_view_the_lane_cannot_use(args: argparse.Namespace) -> None:
 
     ``--whole-bed``: the lane needs the whole bed (hosts outside any view, as today's suites
     that go through test4 do, or work not yet split out to run on a narrower bed), so no view may
-    start it. ``--needs-lab LAB``: the lane touches only LAB's hosts, so a view
-    holding LAB serves it and a view without LAB would reserve and reap the wrong hosts. No
+    start it. ``--needs-lab LAB`` (once per lab): the lane touches only those labs' hosts, so a
+    view holding every one serves it and a view missing one would reserve and reap the wrong
+    hosts; the refusal names the labs it lacks. No
     view named is the whole bed, which always serves. Runs after the classifier that skips a
     lane with no bed path (``make quick`` on unit tests only), which takes no lease.
     """
@@ -859,11 +867,13 @@ def refuse_view_the_lane_cannot_use(args: argparse.Namespace) -> None:
             "outside any view, or is not split out to run on a narrower bed yet); run it "
             f"without BED_LABS. Commands that accept a view: {', '.join(VIEW_COMMANDS)}"
         )
-    if args.needs_lab and args.labs and not view_holds(args.labs, [args.needs_lab]):
+    if args.needs_lab and args.labs and not view_holds(args.labs, args.needs_lab):
+        lacking = [lab for lab in args.needs_lab if lab not in args.labs]
+        needed = ", ".join(args.needs_lab)
         raise UsageError(
             f"BED_LABS names {', '.join(args.labs)}, and this lane runs tests on the "
-            f"{args.needs_lab} lab's hosts; name a view that holds {args.needs_lab}, or run it "
-            "without BED_LABS"
+            f"hosts of the labs {needed}; the view lacks {', '.join(lacking)}: name a view "
+            f"that holds {needed}, or run it without BED_LABS"
         )
 
 

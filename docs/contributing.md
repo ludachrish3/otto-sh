@@ -1231,7 +1231,7 @@ parts that are not held back run on the local bed. A lane suspended as a whole s
 |---|---|---|---|
 | `make coverage-bed-unix` | the bed half without `embedded`, `bed_guests` and `bed_modules` | `test1` to `test3` | takes a `BED_LABS` view that holds `unix` (`unix`, `unix,embedded`); refuses one without it ([the bed lease](#bed-lease)) |
 | `make coverage-bed-modules` | the items marked `bed_modules`: they load or unload a kernel module on a host | `test1` and `test2`; not split out to run on a narrower bed yet | the whole bed |
-| `make coverage-bed-guests` | the items marked `embedded` or `bed_guests`: they reach a guest outside the unix lab (the Zephyr boards, the BusyBox guests, `test4`, `ubu2404`) | the whole bed | the whole bed |
+| `make coverage-bed-guests` | the items marked `embedded` or `bed_guests`: they reach a guest outside the unix lab (the Zephyr boards, the BusyBox guests, `test4`, `ubu2404`) | `test1` to `test4`, the Zephyr boards, the BusyBox guests and `ubu2404` | takes a `BED_LABS` view that holds `unix`, `busybox`, `embedded` and `chaos`; refuses one missing any of them |
 
 The three are disjoint and add up to the bed half, counted per leg (the parallel
 leg, and the `serial_timing` twin run with `-n0`). `tests/unit/test_lane_invariants.py`
@@ -1241,23 +1241,28 @@ since no module test carries that mark, and the same file fails the day one does
 A new bed test needs no mark unless it reaches a guest or loads a module. When it does,
 put `@pytest.mark.bed_guests` or `@pytest.mark.bed_modules` on it (or on its
 module's `pytestmark`). A guard in the root conftest (`tests/_fixtures/bed_parts.py`)
-refuses the collection, naming the test, in four cases:
+refuses the collection, naming the test, in five cases:
 
 - a test that names a host outside the unix lab, in its parameters, its xdist group, its
   function, a fixture it uses or a `tests/` function those call by name, without a guest mark;
 - a test that carries the marks of two parts;
+- a test, whatever its marks, that names a guest in none of the labs the guests part reserves
+  (`GUESTS_LABS` in the Makefile). Today those are the old-kernel guests: mark such a test
+  `kmodcov`, which takes it out of `coverage-bed`;
 - a test without `bed_modules` that calls `insmod`, `rmmod` or `modprobe`, or installs a `kmod`
   product, in the same places;
 - a bed test file that writes a guest name or such a command anywhere outside a docstring (a
   mapping, an f-string, a class attribute, a method, `kind="kmod"`, `{"kind": "kmod"}`) while
-  none of its bed tests carries the matching mark. The refusal names the string and its line.
+  none of its bed tests carries the matching mark, or that writes a guest outside `GUESTS_LABS`,
+  whatever its marks. The refusal names the string and its line.
   Only a run that collects whole files on purpose judges this case: `--collect-only` with no
   node id and no `--lf` or `--ff`, as `make collect-check` does at every Python tip.
 
 It does not read a guest that only a conftest's autouse fixture reaches, a guest or a module
 command that only a shared helper's constant holds, a wrong test in a file that already has the
 mark, a lab chosen by name, a `kmod` product declared in a settings file, a name built at run
-time, or code outside `tests/`. Such a test passes on the full bed and fails on a smaller one,
+time, a guest outside `GUESTS_LABS` that only a helper module without bed tests writes, or code
+outside `tests/`. Such a test passes on the full bed and fails on a smaller one,
 where it shows. A misplaced test fails the collection of a run that runs in one process or only
 collects (`make collect-check` does, over the whole tree); under xdist it fails at setup with
 the message, even when `-m` deselected it, because an exception raised at collection in a
@@ -1293,8 +1298,8 @@ placed once, by one function (`part_of_item` in `tests/conformance/conftest.py`)
 | the BusyBox opener witness | `guests` (it carries `bed_guests`) |
 | an item with no cell (a pure control, the test2 opener witness) | `unix` |
 
-The unix part takes a `BED_LABS` view that holds `unix`; the guests part needs the
-whole bed. The two are disjoint and add up to the whole selection, in its order
+The unix part takes a `BED_LABS` view that holds `unix`; the guests part takes one that
+holds `unix`, `busybox`, `embedded` and `chaos`. The two are disjoint and add up to the whole selection, in its order
 (`tests/unit/test_conformance_bed.py` holds that over real collections).
 
 **Judging a part.** Each part is judged on its own records against the committed
@@ -1864,15 +1869,29 @@ An empty `BED_LABS` means the whole bed. `--labs` is the same setting on
 `scripts/bed_lease.py` and the other scripts (there, an empty value is refused).
 
 Only the commands that read or clean hosts, and the suites that touch only
-the unix lab's hosts, accept a view: `make bed-reap`, `make vm-health`,
+the hosts of the labs they name, accept a view: `make bed-reap`, `make vm-health`,
 `make qemu-restart`, `make console-logout`, `make lab-reachability`,
-`make coverage-bed-unix`, `make conformance-bed-unix` and `make stability-tunnel`. They touch only the view's
-hosts, and the lease reserves only the view's resources. `make coverage-bed-unix`,
-`make conformance-bed-unix` and `make stability-tunnel` name the lab they need, `unix`: a view that holds it (`unix`, or `unix,embedded`) serves it, and
-`BED_LABS=embedded` or `BED_LABS=busybox` is refused before any lease, since
-it would reserve and reap the wrong hosts. Every other target that takes the lease
+`make coverage-bed-unix`, `make conformance-bed-unix`, `make stability-tunnel`,
+`make coverage-bed-guests`, `make conformance-bed-guests`, `make stability-unix` and
+`make stability-embedded`. They touch only the view's
+hosts, and the lease reserves only the view's resources. Each names the labs it
+needs, and a view that holds every one serves it:
+
+| Lane | Needs |
+|---|---|
+| `coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel` | `unix` |
+| `coverage-bed-guests`, `conformance-bed-guests` | `unix`, `busybox`, `embedded`, `chaos` |
+| `stability-unix` | `unix`, `busybox` |
+| `stability-embedded` | `embedded` |
+
+A view that lacks any one (`BED_LABS=embedded` for `make conformance-bed-unix`, or
+`BED_LABS=unix,busybox` for `make conformance-bed-guests`) is refused before any lease,
+naming the labs it lacks, since it would reserve and reap the wrong hosts. The
+Makefile spells each list once (`GUESTS_LABS`, `STABILITY_UNIX_LABS`,
+`STABILITY_EMBEDDED_LABS`) and passes it to `scripts/bed_lease.py` as one
+`--needs-lab` per lab. Every other target that takes the lease
 refuses a non-empty `BED_LABS` (exported or on the command line) before it takes
-the lease, and names those eight. The reason is that those suites need the whole
+the lease, and names the commands that accept one. The reason is that those suites need the whole
 bed: some go through `test4`, the VM in front of the embedded and chaos guests, so
 a view that left it out would run them against hosts the lease never reserved, and
 `make coverage-bed-modules` loads kernel modules on the unix hosts and is not
@@ -2090,10 +2109,11 @@ again. An interrupted `make gate-tip` runs the same reap by itself
 The reap is quick when the bed is clean: a probe per host, and a probe per
 console that logs in (about 2.5 s each, so about 5 s on tech1). One step is
 not: the embedded coverage product (`tests/project3/product`) is rebuilt when a
-declared build's artifact is missing, which a `west build` cut mid-way
-leaves behind, and that build takes minutes. It runs at every lane's start,
-whether or not that lane loads the product, so a missing artifact costs the
-next lane the rebuild once.
+declared build's directory exists without its artifact, which a `west build` cut
+mid-way leaves behind, and that build takes minutes. A directory that does not
+exist was never started, so it is left alone. The step runs at the start of every
+lane whose view is the whole bed or holds `embedded`, whether or not that lane loads
+the product, so a cut build costs the next such lane the rebuild once.
 
 ### The scoped lanes
 

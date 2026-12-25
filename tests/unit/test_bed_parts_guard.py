@@ -31,6 +31,7 @@ markers =
     stability
     bed_guests
     bed_modules
+    kmodcov
     xdist_group(name)
 """
 
@@ -644,3 +645,106 @@ def test_the_real_root_conftest_refuses_a_member_of_every_guest_group(
     assert "zephyr_fanout" in groups
     for number, group in enumerate(groups):
         assert f"test_member_{number}: it joins the guest xdist group {group}" in combined, group
+
+
+_KMODCOV_BODIES = {
+    "a parameter": """
+        @pytest.mark.parametrize("ne", ["kg515-64"])
+        def test_x(ne): pass
+        """,
+    "a string": """
+        def test_x():
+            return "kg515-64"
+        """,
+}
+
+
+@pytest.mark.parametrize("how", list(_KMODCOV_BODIES))
+@pytest.mark.parametrize("marks", ["", "pytest.mark.bed_guests"])
+def test_an_item_naming_a_guest_no_coverage_lane_reserves_is_refused_whatever_its_marks(
+    pytester: pytest.Pytester, how: str, marks: str
+) -> None:
+    extra = f", {marks}" if marks else ""
+    source = f"import pytest\npytestmark = [pytest.mark.integration{extra}]\n" + textwrap.dedent(
+        _KMODCOV_BODIES[how]
+    )
+    problems = _problems(pytester, test_old_kernel=source)
+    _lone(problems, "test_old_kernel.py::test_x", "kg515-64", "does not reserve")
+    assert "`kmodcov`" in problems[0]
+    assert "GUESTS_LABS" in problems[0]
+
+
+def test_an_item_naming_a_guest_no_coverage_lane_reserves_through_a_helper_is_refused(
+    pytester: pytest.Pytester,
+) -> None:
+    problems = _problems(
+        pytester,
+        helper="""
+        def reach():
+            return "kg515-64"
+        """,
+        test_via="""
+        import pytest
+        from helper import reach
+        pytestmark = [pytest.mark.integration, pytest.mark.bed_guests]
+
+        def test_x():
+            reach()
+        """,
+    )
+    _lone(problems, "test_via.py::test_x", "kg515-64", "does not reserve")
+
+
+def test_the_same_item_marked_with_its_own_tier_is_not_refused(pytester: pytest.Pytester) -> None:
+    assert not _problems(
+        pytester,
+        test_old_kernel="""
+        import pytest
+        pytestmark = [pytest.mark.integration, pytest.mark.kmodcov]
+
+        def test_x():
+            return "kg515-64"
+        """,
+    )
+
+
+@pytest.mark.parametrize("host", ["bb1161", "zephyr37_llext", "test4", "ubu2404"])
+def test_a_guest_a_coverage_lane_reserves_is_not_refused_for_its_lab(
+    pytester: pytest.Pytester, host: str
+) -> None:
+    assert not _problems(
+        pytester,
+        test_reserved=f"""
+        import pytest
+        pytestmark = [pytest.mark.integration, pytest.mark.bed_guests]
+
+        def test_x():
+            return "{host}"
+        """,
+    )
+
+
+def test_a_bed_file_that_writes_an_unreserved_guest_is_refused_even_with_every_mark(
+    pytester: pytest.Pytester,
+) -> None:
+    """Only the file rule can see a name held by a class attribute, whatever the marks say."""
+    problems = _problems(
+        pytester,
+        test_attr="""
+        import pytest
+        pytestmark = [pytest.mark.integration, pytest.mark.bed_guests]
+
+        class Kernels:
+            GUEST = "kg515-64"
+
+        def test_x():
+            assert Kernels
+        """,
+    )
+    _lone(problems, "test_attr.py", "writes 'kg515-64' at line 5", "does not reserve")
+
+
+def test_the_lab_file_s_unreserved_guests_are_the_kmodcov_ones() -> None:
+    tokens = bed_parts.unreserved_guest_tokens()
+    assert {"kg515-64", "kg2616-32"} <= tokens
+    assert not {"test1", "test4", "bb1161", "ubu2404", "zephyr37_fat"} & tokens

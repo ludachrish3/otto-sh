@@ -5,6 +5,7 @@ seam, and the tests hand it a recorder that answers each command and keeps the l
 """
 
 import io
+import os
 import re
 import signal
 import subprocess
@@ -18,6 +19,7 @@ import pytest
 from scripts.bed import hosts, runner_bed
 from scripts.bed.runner_bed import BedError, Need
 from tests._fixtures import bed_images
+from tests._fixtures.lane_labs import needed_labs
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 TABLE = hosts.read_hosts()
@@ -557,6 +559,44 @@ def test_the_streamed_output_is_kept_in_the_log_and_shown_on_the_screen(tmp_path
     assert "err-line" in kept
     shown = screen.buffer.getvalue().decode()  # type: ignore[attr-defined]
     assert shown == kept
+
+
+GUESTS = needed_labs("GUESTS_LABS")
+
+
+@pytest.mark.parametrize(
+    ("lane", "view", "needs"),
+    [
+        ("conformance-bed-unix", "unix", ["unix"]),
+        ("conformance-bed-guests", "unix,busybox,embedded,chaos", GUESTS),
+        ("coverage-bed-guests", "chaos,embedded,busybox,unix,kmodcov", GUESTS),
+        ("stability-unix", "unix,busybox", needed_labs("STABILITY_UNIX_LABS")),
+        ("stability-embedded", "embedded", needed_labs("STABILITY_EMBEDDED_LABS")),
+    ],
+)  # fmt: skip
+def test_a_real_make_of_a_lane_through_the_runners_wrapper_keeps_the_view_and_the_labs(
+    lane, view, needs
+):
+    """What the wrapped command's ``env`` hands ``make`` still names the view, and the lane's own
+    lease line asks for each of its labs: proved by ``make -n`` under that ``env``."""
+    wrapped = runner_bed.isolated_command(
+        ["make", "-n", lane], user="u", path=os.environ["PATH"], home="/tmp", init="/x"
+    )
+    inner = wrapped[wrapped.index("env") :]
+    done = subprocess.run(
+        inner,
+        env={**os.environ, "BED_LABS": view},
+        cwd=CHECKOUT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    [acquire] = [
+        ln for ln in done.stdout.splitlines() if "bed_lease.py" in ln and " acquire " in ln
+    ]
+    assert f"--labs='{view}'" in acquire, acquire
+    assert re.findall(r"--needs-lab (\S+)", acquire) == needs, acquire
 
 
 def test_a_lane_loses_the_knobs_the_gate_strips_and_keeps_the_bed_view():

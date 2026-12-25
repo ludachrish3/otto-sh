@@ -18,6 +18,7 @@ import pytest
 
 from otto.utils import wait_for
 from scripts.process_group import group_alive, signal_group
+from tests._fixtures.lane_labs import needed_labs
 from tests._fixtures.lease_env import lease_free_environ
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -129,6 +130,11 @@ def extra(tmp_path: Path) -> Path:
         "view-suite:\n"
         "\t$(call bed_acquire_view,view-suite)\n"
         f"\t@touch {tmp_path / 'suite-ran'}\n"
+        "\t$(call bed_release)\n"
+        "\n"
+        "no-labs:\n"
+        "\t$(call bed_acquire_lab,no-labs,)\n"
+        f"\t@touch {tmp_path / 'no-labs-ran'}\n"
         "\t$(call bed_release)\n"
         "\n"
         "view-inner:\n"
@@ -358,3 +364,67 @@ def test_a_killed_lane_keeps_the_bed_while_its_group_survives(root, extra):
         signal_group(lane.pid, signal.SIGKILL)
         if lane.stdout is not None:
             lane.stdout.close()
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize(
+    ("lane", "labs"),
+    [
+        ("conformance-bed-guests", needed_labs("GUESTS_LABS")),
+        ("coverage-bed-guests", needed_labs("GUESTS_LABS")),
+        ("stability-unix", needed_labs("STABILITY_UNIX_LABS")),
+        ("stability-embedded", needed_labs("STABILITY_EMBEDDED_LABS")),
+        ("conformance-bed-unix", ["unix"]),
+    ],
+)
+def test_a_lane_asks_the_lease_for_one_needs_lab_per_lab_it_touches(root, lane, labs):
+    """The Makefile's space-separated list reaches the script as one ``--needs-lab`` each."""
+    dry = _make(root, "-n", lane)
+    assert dry.returncode == 0, dry.stderr
+    [acquire] = [ln for ln in dry.stdout.splitlines() if "bed_lease.py" in ln and " acquire " in ln]
+    words = shlex.split(acquire)
+    assert words[words.index("acquire") + 1 :] == [
+        *[arg for lab in labs for arg in ("--needs-lab", lab)],
+        "--pid",
+        "$PPID",
+        "--purpose",
+        lane,
+    ]
+
+
+_NEEDS_VARIABLES = {
+    "conformance-bed-guests": ("GUESTS_LABS", needed_labs("GUESTS_LABS")),
+    "coverage-bed-guests": ("GUESTS_LABS", needed_labs("GUESTS_LABS")),
+    "stability-unix": ("STABILITY_UNIX_LABS", needed_labs("STABILITY_UNIX_LABS")),
+    "stability-embedded": ("STABILITY_EMBEDDED_LABS", needed_labs("STABILITY_EMBEDDED_LABS")),
+}
+
+
+def _needs_of(dry: "subprocess.CompletedProcess[str]") -> "list[str]":
+    assert dry.returncode == 0, dry.stderr
+    [acquire] = [ln for ln in dry.stdout.splitlines() if "bed_lease.py" in ln and " acquire " in ln]
+    words = shlex.split(acquire)
+    return [words[i + 1] for i, word in enumerate(words) if word == "--needs-lab"]
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("value", ["", "unix", "other busybox"])
+@pytest.mark.parametrize("how", ["command line", "environment", "make -e"])
+@pytest.mark.parametrize("lane", list(_NEEDS_VARIABLES))
+def test_a_lanes_needed_labs_cannot_be_narrowed_from_outside(root, lane, how, value):
+    """A value for the list's variable, however given, changes no ``--needs-lab``."""
+    variable, labs = _NEEDS_VARIABLES[lane]
+    args = ["-n", lane, f"{variable}={value}"] if how == "command line" else ["-n", lane]
+    if how == "make -e":
+        args.insert(0, "-e")
+    env = {variable: value} if how != "command line" else None
+    assert _needs_of(_make(root, *args, env=env)) == labs
+
+
+@pytest.mark.timeout(300)
+def test_a_lane_that_names_no_lab_stops_before_the_lease_and_the_suite(root, extra, tmp_path):
+    done = _make(root, "no-labs", extra=extra)
+    assert done.returncode != 0, done.stdout
+    assert "no-labs names no lab" in done.stderr, done.stderr
+    assert not (tmp_path / "no-labs-ran").exists()
+    assert not (root / "tech1.json").exists(), "a lease was taken"

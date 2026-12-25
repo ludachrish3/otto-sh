@@ -6,7 +6,9 @@ it waits for the local-gate status through the same step as ``ci.yml``; it holds
 read permissions and publishes nothing.
 """
 
+import os
 import re
+import subprocess
 from typing import Any
 
 import pytest
@@ -120,6 +122,31 @@ def test_the_view_the_python_and_the_workers_are_the_local_beds():
     floor = (CHECKOUT_ROOT / ".python-versions").read_text().split()[0]
     assert env["UV_PYTHON"] == floor
     assert any(s.get("with", {}).get("python") == floor for s in STEPS if "uses" in s)
+
+
+def _labs_a_lane_needs(lane: str) -> "list[str]":
+    """The labs *lane*'s lease line asks for, as a real ``make -n`` reads the Makefile's list."""
+    done = subprocess.run(
+        ["make", "-n", lane],
+        cwd=CHECKOUT_ROOT,
+        env={k: v for k, v in os.environ.items() if k not in ("BED_LABS", "MAKEFLAGS")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    [acquire] = [
+        ln for ln in done.stdout.splitlines() if "bed_lease.py" in ln and " acquire " in ln
+    ]
+    return re.findall(r"--needs-lab (\S+)", acquire)
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_the_view_is_exactly_the_labs_each_lane_it_runs_needs(lane):
+    """The workflow's view equals the Makefile's list, which is the list's only copy."""
+    needs = _labs_a_lane_needs(lane)
+    assert needs, f"{lane} names no lab"
+    assert set(LANE_JOB["env"]["BED_LABS"].split(",")) == set(needs)
 
 
 def test_the_bed_comes_up_before_the_lane_and_what_explains_it_is_kept_after_whatever_it_did():

@@ -19,6 +19,10 @@ the item:
 
 - an item that names a guest outside the unix lab and carries neither guest mark;
 - an item that carries the marks of two parts;
+- an item, whatever its marks, that names a guest sharing no lab with the Makefile's
+  `GUESTS_LABS` (the old-kernel `kmodcov` guests): the guests part's bed holds exactly those
+  labs, so it does not reserve that host; its own tier (`kmodcov`) takes it out of the
+  bed half, or the lab joins the list;
 - an item without `bed_modules` that loads or unloads a kernel module, or installs a `kmod`
   product, in its own function or in a fixture or helper it uses from `tests/`.
 
@@ -33,20 +37,27 @@ What a test names is read independently of the marks it is checked against. Read
 And, for each bed test file: a guest name or a module command written anywhere in it outside
 a docstring (a mapping, an f-string, a class attribute, a method reached through `self`) needs
 at least one of the file's bed tests to carry the matching mark; otherwise the file is
-refused, naming the string and its line. This rule runs only where whole files were collected
-on purpose (`--collect-only` with no node id and no `--lf`/`--ff`), since a node id leaves out
-the marked siblings it counts; `make collect-check` runs it at every Python tip. A keyword
-argument or a dict entry with a string value reads as `name = "value"`, so
-`DeclaredEntry(kind="kmod")` and `{"kind": "kmod"}` are module declarations.
+refused, naming the string and its line. A guest of a lab outside `GUESTS_LABS` written in a
+bed test file is refused whatever the file's marks, since no mark of a sibling makes it
+reachable and a test that really reaches it belongs in its own tier. This rule runs only
+where whole files were collected on purpose (`--collect-only` with no node id and no
+`--lf`/`--ff`), since a node id leaves out the marked siblings it counts;
+`make collect-check` runs it at every Python tip. A keyword argument or a dict entry with a
+string value reads as `name = "value"`, so `DeclaredEntry(kind="kmod")` and
+`{"kind": "kmod"}` are module declarations.
 
 The guest tokens come from the lab file, not from a list: every element and host
 `tests/_fixtures/lab_data/tech1/lab.jsonnet` puts outside the `unix` lab, by name, address and
-host id, plus the parameter spellings `tests/conftest.py` gives them.
+host id, plus the parameter spellings `tests/conftest.py` gives them. The tokens of the
+guests outside `GUESTS_LABS` are the same tokens, kept to the hosts none of whose labs is on
+that list (:func:`unreserved_guest_tokens`).
 
 Missed, and not tried: a guest that only a conftest's autouse fixture reaches (those fixtures
 are not read); a guest or a module command that only a shared helper's constant holds; a wrong
 test in a file that already has the mark; a lab chosen by name; a `kmod` product declared in a
-settings file; a name built at run time; and any code outside `tests/`. Such a test passes on
+settings file; a name built at run time; a guest outside `GUESTS_LABS` that only a helper
+module with no bed test of its own spells (the file rule reads bed test files); and any code
+outside `tests/`. Such a test passes on
 the full bed and fails on one without that host, where it shows.
 """
 
@@ -124,11 +135,15 @@ def unix_lab_elements(tech: str = "tech1") -> frozenset[str]:
 
 
 @functools.cache
-def lab_guest_tokens(tech: str = "tech1") -> frozenset[str]:
+def lab_guest_tokens(
+    tech: str = "tech1", *, sharing_no_lab_with: frozenset[str] | None = None
+) -> frozenset[str]:
     """Return the names, addresses and host ids of every host *tech*'s lab file keeps out of `unix`.
 
     A host id is what the loader makes of the element, board and slot (`zephyr37-llext`), made
-    by the function that makes it (`otto.host.remote_host.make_host_id`).
+    by the function that makes it (`otto.host.remote_host.make_host_id`). With
+    *sharing_no_lab_with*, only the hosts none of whose labs is among those: the guests a view
+    holding exactly those labs does not carry (:func:`unreserved_guest_tokens`).
     """
     from otto.host.remote_host import make_host_id
     from tests._fixtures.labdata import flat_hosts
@@ -136,6 +151,8 @@ def lab_guest_tokens(tech: str = "tech1") -> frozenset[str]:
     tokens: set[str] = set()
     for host in flat_hosts(tech, with_labs=True):
         if in_unix_lab(host):
+            continue
+        if sharing_no_lab_with is not None and sharing_no_lab_with & set(host.get("labs", [])):
             continue
         for key in ("element", "name", "ip"):
             value = host.get(key)
@@ -267,6 +284,18 @@ def _spelled(function: Callable[..., Any], pattern: re.Pattern[str], root: Path)
     return None
 
 
+def unreserved_guest_tokens(tech: str = "tech1") -> frozenset[str]:
+    """Return the tokens of the guests whose lab the guests part does not reserve.
+
+    The guests part runs on a bed whose view is the Makefile's ``GUESTS_LABS``
+    (``scripts/bed_lease.py`` refuses a narrower one), so a host sharing no lab with that list
+    is not on it. The list is read from the Makefile, the tokens from :func:`lab_guest_tokens`.
+    """
+    from tests._fixtures.lane_labs import needed_labs
+
+    return lab_guest_tokens(tech, sharing_no_lab_with=frozenset(needed_labs("GUESTS_LABS")))
+
+
 def _marks(item: Any) -> set[str]:
     return {mark.name for mark in item.iter_markers()}
 
@@ -344,9 +373,16 @@ def file_evidence(path: Path, pattern: re.Pattern[str]) -> tuple[str, int] | Non
 
 
 def _file_problems(
-    bed: list[Any], guest_pattern: re.Pattern[str], root: Path
+    bed: list[Any],
+    guest_pattern: re.Pattern[str],
+    root: Path,
+    unreserved_pattern: re.Pattern[str] | None = None,
 ) -> list[tuple[Any, str]]:
-    """Refuse a bed test file that writes a guest or a module command and has no matching mark."""
+    """Refuse a bed test file that writes a guest or a module command and has no matching mark.
+
+    And one that writes a guest the guests part does not reserve, whatever its marks: a mark on the
+    file's other tests cannot make that host reachable, so only the file's own tier can.
+    """
     by_file: dict[Path, list[Any]] = {}
     for item in bed:
         path = Path(str(item.path))
@@ -366,7 +402,19 @@ def _file_problems(
                 found.append(
                     (members[0], f"{members[0].nodeid}: {why}but none of its bed tests has {mark}")
                 )
+        hit = file_evidence(path, unreserved_pattern) if unreserved_pattern is not None else None
+        if hit:
+            text, line = hit
+            why = f"its file writes {text!r} at line {line}"
+            found.append((members[0], f"{members[0].nodeid}: {why}{_UNRESERVED_TAIL}"))
     return found
+
+
+_UNRESERVED_TAIL = (
+    ", a guest in no lab of GUESTS_LABS, so the guests part does not reserve it. Mark the test "
+    "with its own tier (`kmodcov` for the old-kernel guests), or add the lab to GUESTS_LABS "
+    "in the Makefile"
+)
 
 
 def parts_of(item: Any) -> list[str]:
@@ -394,9 +442,15 @@ def guard_items(
     if not bed:
         return []
     tokens = lab_guest_tokens() | frozenset(extra_tokens)
+    unreserved = unreserved_guest_tokens()
     groups = frozenset(guest_groups)
     found: list[tuple[Any, str]] = []
     for item in bed:
+        # No xdist group: those are the reserved guests' locks.
+        away = guest_evidence(item, unreserved, frozenset(), root) if unreserved else None
+        if away:
+            found.append((item, f"{item.nodeid}: {away}{_UNRESERVED_TAIL}"))
+            continue
         held = parts_of(item)
         if len(held) > 1:
             line = f"{item.nodeid}: it carries the marks of two parts, {' and '.join(held)}"
@@ -416,7 +470,9 @@ def guard_items(
         return found
     refused = {str(item.nodeid).partition("::")[0] for item, _line in found}
     rest = [item for item in bed if str(item.nodeid).partition("::")[0] not in refused]
-    return found + _file_problems(rest, _token_pattern(tokens), root)
+    return found + _file_problems(
+        rest, _token_pattern(tokens), root, _token_pattern(unreserved) if unreserved else None
+    )
 
 
 def report(problems: list[str]) -> str:

@@ -209,9 +209,10 @@ M_COVERAGE_BED := (integration or embedded) and $(M_COVERAGE)
 # test2 and test3 and loads no kernel module, so a bed with only those hosts serves it.
 # The modules part is every item marked `bed_modules`, which loads a module on a host. The
 # guests part is every item that reaches a guest outside the unix lab (`embedded`: the
-# Zephyr boards; `bed_guests`: the BusyBox guests, test4, ubu2404), which only the whole bed
-# has. Each is a complement of the other two within M_COVERAGE_BED, so together they select
-# it exactly, once (tests/unit/test_lane_invariants.py pins the spelling and a real
+# Zephyr boards; `bed_guests`: the BusyBox guests, test4, ubu2404), which a view holding
+# the unix, busybox, embedded and chaos labs serves. Each is a complement of the other
+# two within M_COVERAGE_BED, so together they select it exactly, once
+# (tests/unit/test_lane_invariants.py pins the spelling and a real
 # collection); tests/_fixtures/bed_parts.py fails a misplaced item at collection.
 M_COVERAGE_BED_UNIX := $(M_COVERAGE_BED) and not embedded and not bed_guests and not bed_modules
 M_COVERAGE_BED_MODULES := bed_modules and $(M_COVERAGE_BED)
@@ -368,11 +369,19 @@ BED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE_ARG) $(BED_LABS
 # work not yet split out to run on a narrower bed): `--whole-bed`
 # refuses a named view, exported or on the command line, before any lease is taken, and says
 # which commands accept one. The four that read or reap hosts take `bed_acquire_view`. A suite
-# that touches only one lab's hosts (`coverage-bed-unix`: the unix lab) takes
-# `bed_acquire_lab`, which names that lab: a view without it is refused before any lease.
+# that touches only some labs' hosts (`coverage-bed-unix`: the unix lab; the guests parts
+# and the stability soaks: several) takes
+# `bed_acquire_lab`, which names those labs (a space-separated list, expanded to one
+# `--needs-lab` each: a comma would end the macro's argument): a view without any one of
+# them is refused before any lease. The lists are spelled once, here.
+# `override`: a command-line or environment value (`make -e` too) cannot narrow a list, and an
+# empty list is an error, so no lane can take a lease that asks for fewer labs than it uses.
+override GUESTS_LABS := unix busybox embedded chaos
+override STABILITY_UNIX_LABS := unix busybox
+override STABILITY_EMBEDDED_LABS := embedded
 bed_acquire = @$(BED_LEASE) acquire --whole-bed --pid $$PPID --purpose "$(1)"
 bed_acquire_view = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"
-bed_acquire_lab = @$(BED_LEASE) acquire --needs-lab $(2) --pid $$PPID --purpose "$(1)"
+bed_acquire_lab = @$(BED_LEASE) acquire $(if $(strip $(2)),$(foreach lab,$(2),--needs-lab $(lab)),$(error bed_acquire_lab: $(1) names no lab)) --pid $$PPID --purpose "$(1)"
 bed_release = @$(BED_LEASE) release --pid $$PPID $(1)
 # The bed reap (docs/contributing.md, "The bed reap"; scripts/bed_reap.py): every
 # lane reaps what an earlier run left right after its acquire, and again at a
@@ -1302,7 +1311,7 @@ coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection 
 # The unix part touches only the unix lab's hosts, so it takes `bed_acquire_lab` and
 # BED_LABS=unix (or any view holding unix) serves it. The modules part loads kernel
 # modules on the unix hosts and is not split out to run on a narrower bed yet, so it takes
-# `bed_acquire` like the guests part (which does need hosts outside any view). No module
+# `bed_acquire`. No module
 # test is `serial_timing`, so the modules part runs one leg, which names no serial_timing
 # at all (a -n0 twin would select nothing and exit 5);
 # tests/unit/test_lane_invariants.py fails the day a module test carries the mark.
@@ -1324,8 +1333,8 @@ coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#176
 	$(call bed_reap)
 	$(call bed_release)
 
-coverage-bed-guests: $(COVAPP_DIST) ## The guests part of `coverage-bed` (#1769): the bed-half tests marked `embedded` or `bed_guests` (the Zephyr boards, the BusyBox guests, test4, ubu2404), which only the whole bed serves. Uninstrumented, pass/fail. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-guests/ and reports/junit/coverage-bed-guests-serial/.
-	$(call bed_acquire,coverage-bed-guests)
+coverage-bed-guests: $(COVAPP_DIST) ## The guests part of `coverage-bed` (#1769): the bed-half tests marked `embedded` or `bed_guests` (the Zephyr boards, the BusyBox guests, test4, ubu2404), which a view holding the unix, busybox, embedded and chaos labs serves. Uninstrumented, pass/fail. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-guests/ and reports/junit/coverage-bed-guests-serial/.
+	$(call bed_acquire_lab,coverage-bed-guests,$(GUESTS_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: the guests part of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED_GUESTS) and not serial_timing" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed-guests) $(call bed_fail)
@@ -1700,8 +1709,8 @@ conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items o
 	$(call bed_reap)
 	$(call bed_release)
 
-conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which only the whole bed serves. Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). JUnit XML lands in reports/junit/conformance-bed-guests/.
-	$(call bed_acquire,conformance-bed-guests)
+conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which a view holding the unix, busybox, embedded and chaos labs serves. Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). JUnit XML lands in reports/junit/conformance-bed-guests/.
+	$(call bed_acquire_lab,conformance-bed-guests,$(GUESTS_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue, the guests part (real lab hosts)"
 	@$(call conformance_part,guests) $(call bed_fail)
@@ -1934,7 +1943,7 @@ stability-cut-sweep: ## Run the nightly every-offset probe-line cut sweep (#853,
 	    $(call junitxml,stability-cut-sweep)
 
 stability-unix: ## Real telnet/SSH soak against the Unix Vagrant VMs (incl. multi-hop). Requires lab VMs. JUnit XML in reports/junit/stability-unix/. Override iterations with COUNT=N (default 10).
-	$(call bed_acquire,stability-unix)
+	$(call bed_acquire_lab,stability-unix,$(STABILITY_UNIX_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest soak: real telnet/SSH on the Unix VMs (x$(STABILITY_UNIX_COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
@@ -1972,7 +1981,7 @@ stability-tunnel: ## Tunnel soak against the live bed (churn/concurrency/traffic
 	$(call bed_release)
 
 stability-embedded: ## Cross-OS stability contract against real telnet/SSH targets (Zephyr). Requires Vagrant lab up. JUnit XML lands in reports/junit/stability-embedded/. Override iterations with COUNT=N (default 1).
-	$(call bed_acquire,stability-embedded)
+	$(call bed_acquire_lab,stability-embedded,$(STABILITY_EMBEDDED_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest soak: cross-OS contract incl. Zephyr (x$(STABILITY_EMBEDDED_COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
