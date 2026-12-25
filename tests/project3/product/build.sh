@@ -20,8 +20,9 @@
 #   ZVER                     Zephyr version tag                (v3_7)
 #   ZEPHYR_VENV              python venv with west            (~/zephyr-venv-<zver>)
 #   ZEPHYR_WORKSPACE         the Zephyr west workspace        (~/zephyrproject-<zver>)
+#   ZSDK                     the Zephyr SDK release           (versions.<zver>.sdk of scripts/bed/zephyr_guests.json)
 #   ZEPHYR_SDK_INSTALL_DIR   the Zephyr SDK                   (~/zephyr-sdk-<ver>)
-#   BOARD                    board name passed to west build   (mps2_an385 or mps2/an385)
+#   BOARD                    board name passed to west build   (the table's ARM board for <zver>; none for v2_7)
 #
 # SDK layout note: SDK 0.16.8 (used for 2.7/3.7) has a flat layout:
 #   arm-zephyr-eabi/bin/arm-zephyr-eabi-objcopy
@@ -63,17 +64,26 @@ fi
 
 ZEPHYR_VENV="${ZEPHYR_VENV:-$HOME/zephyr-venv-${ZVER}}"
 ZEPHYR_WORKSPACE="${ZEPHYR_WORKSPACE:-$HOME/zephyrproject-${ZVER}}"
-case "${ZVER}" in
-    v4_4) ZSDK="${ZSDK:-1.0.1}"  ;;
-    *)    ZSDK="${ZSDK:-0.16.8}" ;;
-esac
+# The SDK of each Zephyr version is in scripts/bed/zephyr_guests.json, the one copy of the version
+# map; ask its reader rather than restate it. An unknown version is refused, by name.
+if [ -z "${ZSDK:-}" ]; then
+    ZSDK="$(python3 -B "$TOPLEVEL/scripts/bed/zephyr_guests.py" get "versions.${ZVER}.sdk")" || {
+        echo "ERROR: ${ZVER} is not a Zephyr version of scripts/bed/zephyr_guests.json." >&2
+        exit 1
+    }
+fi
 ZEPHYR_SDK_INSTALL_DIR="${ZEPHYR_SDK_INSTALL_DIR:-$HOME/zephyr-sdk-${ZSDK}}"
 export ZEPHYR_SDK_INSTALL_DIR
 
-case "${ZVER}" in
-    v4_4) BOARD="${BOARD:-mps2/an385}" ;;
-    *)    BOARD="${BOARD:-mps2_an385}" ;;
-esac
+# The extension is built for the board of the base image it loads into: the one board the table's
+# ARM guests of this version are built for. A version with no ARM guest (2.7 predates LLEXT) has
+# none to name, so BOARD must be given.
+if [ -z "${BOARD:-}" ]; then
+    BOARD="$(python3 -B "$TOPLEVEL/scripts/bed/zephyr_guests.py" board arm "${ZVER}")" || {
+        echo "ERROR: no ARM board for ${ZVER} in scripts/bed/zephyr_guests.json; set BOARD." >&2
+        exit 1
+    }
+fi
 
 # `|| true` keeps `set -e`/`pipefail` from aborting before the guard below can
 # fire its actionable message (e.g. a missing/wrong SDK dir makes `find` exit 1).

@@ -1,0 +1,234 @@
+{
+  "install_root": "/home/vagrant",
+  "firmware_dir": "firmware",
+  "versions": {
+    "v2_7": {
+      "tag": "v2.7.6",
+      "sdk": "0.16.8"
+    },
+    "v3_7": {
+      "tag": "v3.7.2",
+      "sdk": "0.16.8"
+    },
+    "v4_4": {
+      "tag": "v4.4.1",
+      "sdk": "1.0.1"
+    }
+  },
+  "sdks": {
+    "0.16.8": {
+      "linux-x86_64": {
+        "minimal": "c323afcd22149ef0f217759a478bf8b3a42d2e36c89b653a0b875db88d7677e4",
+        "hosttools": "9fc16936f1697341b3c64255f39aec2a78cc3e9a1d71b6edc9ebadb7eb781882"
+      },
+      "linux-aarch64": {
+        "minimal": "260e799e4775fddf97e8786da194763d76269c46fb3328eb7b150a544878473c",
+        "hosttools": "1e1170da6c0eba42b982c5c889acff5357da70f3e37cc3bcbe21c1cf12909e0f"
+      }
+    },
+    "1.0.1": {
+      "linux-x86_64": {
+        "minimal": "ca9bc0ff66fafca1dac9d592a36d953cf16d096a9d09b1c0357f021cf9f6a7eb"
+      },
+      "linux-aarch64": {
+        "minimal": "d79c5bfc68e679488659bea289a4026e52a64f03338875c8c9c850fff13cee30"
+      }
+    }
+  },
+  "groups": {
+    "x86": {
+      "toolchain": "x86_64-zephyr-elf",
+      "modules": [
+        "tests/firmware/zephyr/snmp_agent"
+      ],
+      "qemu_sdk": "0.16.8"
+    },
+    "arm": {
+      "toolchain": "arm-zephyr-eabi",
+      "modules": [
+        "tests/firmware/zephyr/ext_svc"
+      ]
+    }
+  },
+  "guests": [
+    {
+      "element": "zephyr37_fat",
+      "unit": "v3_7_fat_ram",
+      "group": "x86",
+      "version": "v3_7",
+      "board": "qemu_x86",
+      "sample": "samples/subsys/shell/shell_module",
+      "overlays": [
+        "common/otto-overlay.conf",
+        "common/otto-overlay-v3_7.conf",
+        "configs/v3_7_fat_ram/overlay.conf",
+        "configs/v3_7_fat_ram/app.overlay"
+      ],
+      "build_dir": "build/v3_7_fat_ram",
+      "tap": "zeth-fat",
+      "host_ip": "192.0.2.2",
+      "address": "192.0.2.1",
+      "qemu_machine": [
+        "-machine",
+        "q35,acpi=off"
+      ],
+      "console_port": null,
+      "protocol_port": null,
+      "snmp_relay_port": 16101
+    },
+    {
+      "element": "zephyr37_lfs",
+      "unit": "v3_7_lfs",
+      "group": "x86",
+      "version": "v3_7",
+      "board": "qemu_x86",
+      "sample": "samples/subsys/shell/shell_module",
+      "overlays": [
+        "common/otto-overlay.conf",
+        "common/otto-overlay-v3_7.conf",
+        "configs/v3_7_lfs/overlay.conf",
+        "configs/v3_7_lfs/app.overlay"
+      ],
+      "build_dir": "build/v3_7_lfs",
+      "tap": "zeth-lfs",
+      "host_ip": "192.0.2.6",
+      "address": "192.0.2.5",
+      "qemu_machine": [
+        "-machine",
+        "q35,acpi=off"
+      ],
+      "console_port": null,
+      "protocol_port": null,
+      "snmp_relay_port": 16102
+    },
+    {
+      "element": "zephyr27_fat",
+      "unit": "v2_7_fat_ram",
+      "group": "x86",
+      "version": "v2_7",
+      "board": "qemu_x86",
+      "sample": "samples/subsys/shell/shell_module",
+      "overlays": [
+        "common/otto-overlay.conf",
+        "configs/v2_7_fat_ram/overlay.conf",
+        "configs/v2_7_fat_ram/app.overlay"
+      ],
+      "build_dir": "build/v2_7_fat_ram",
+      "tap": "zeth-27fat",
+      "host_ip": "192.0.2.14",
+      "address": "192.0.2.13",
+      "qemu_machine": [
+        "-no-acpi"
+      ],
+      "console_port": null,
+      "protocol_port": null,
+      "snmp_relay_port": 16104
+    },
+    {
+      "element": "zephyr44_lfs",
+      "unit": "v4_4_lfs",
+      "group": "x86",
+      "version": "v4_4",
+      "board": "qemu_x86",
+      "sample": "samples/subsys/shell/shell_module",
+      "overlays": [
+        "common/otto-overlay.conf",
+        "common/otto-overlay-v4_4.conf",
+        "configs/v4_4_lfs/overlay.conf",
+        "configs/v4_4_lfs/app.overlay"
+      ],
+      "build_dir": "build/v4_4_lfs",
+      "tap": "zeth-44lfs",
+      "host_ip": "192.0.2.30",
+      "address": "192.0.2.29",
+      "qemu_machine": [
+        "-machine",
+        "q35,acpi=off"
+      ],
+      "console_port": null,
+      "protocol_port": null,
+      "snmp_relay_port": 16108
+    },
+    {
+      "element": "zephyr37_llext",
+      "unit": "cov",
+      "group": "arm",
+      "version": "v3_7",
+      "board": "mps2_an385",
+      "sample": "samples/subsys/llext/shell_loader",
+      "overlays": [
+        "configs/cov_an385/overlay.conf"
+      ],
+      "build_dir": "build/cov_base",
+      "tap": null,
+      "host_ip": null,
+      "address": "192.0.2.33",
+      "qemu_machine": [
+        "-machine",
+        "mps2-an385"
+      ],
+      "console_port": 2323,
+      "protocol_port": 2423,
+      "snmp_relay_port": null
+    },
+    {
+      "element": "zephyr44_llext",
+      "unit": "cov44",
+      "group": "arm",
+      "version": "v4_4",
+      "board": "mps2/an385",
+      "sample": "samples/subsys/llext/shell_loader",
+      "overlays": [
+        "configs/cov_an385/overlay.conf"
+      ],
+      "build_dir": "build/cov_base_v4_4",
+      "tap": null,
+      "host_ip": null,
+      "address": "192.0.2.34",
+      "qemu_machine": [
+        "-machine",
+        "mps2-an385"
+      ],
+      "console_port": 2324,
+      "protocol_port": 2424,
+      "snmp_relay_port": null
+    },
+    {
+      "element": "zephyr37_nofs",
+      "unit": "no_fs_arm",
+      "group": "arm",
+      "version": "v3_7",
+      "board": "mps2_an385",
+      "sample": "samples/subsys/shell/shell_module",
+      "overlays": [
+        "configs/v3_7_no_fs_arm/overlay.conf"
+      ],
+      "build_dir": "build/no_fs_arm",
+      "tap": null,
+      "host_ip": null,
+      "address": "192.0.2.37",
+      "qemu_machine": [
+        "-machine",
+        "mps2-an385"
+      ],
+      "console_port": 2325,
+      "protocol_port": null,
+      "snmp_relay_port": null
+    }
+  ],
+  "retired_taps": [
+    "zeth",
+    "zeth-v3_7_fat_ram",
+    "zeth-v3_7_lfs",
+    "zeth-v3_7_no_fs",
+    "zeth-nofs",
+    "zeth-27lfs",
+    "zeth-27nofs",
+    "zeth-44fat",
+    "zeth-44nofs"
+  ],
+  "tftp": {
+    "unit": "v3_7_fat_ram",
+    "port": 69
+  }
+}

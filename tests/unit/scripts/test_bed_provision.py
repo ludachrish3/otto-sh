@@ -30,6 +30,7 @@ from tests._fixtures.paths import CHECKOUT_ROOT, TECH1_GOLDEN
 from tests.conformance._bed import BED_SUDO
 from tests.e2e.test_tunnel_e2e import _INGRESS
 from tests.unit.scripts._bed_provision_harness import PROVISION, Bed, Run
+from tests.unit.scripts._zephyr_build_harness import ZephyrBed
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -38,6 +39,10 @@ _PROVISION = PROVISION
 _SCRIPTS = sorted(_PROVISION.glob("*.sh"))
 _ROLES = [path for path in _SCRIPTS if not path.name.startswith("_")]
 _GUEST_SCRIPTS = sorted((CHECKOUT_ROOT / "scripts" / "bed" / "guests").glob("*.sh"))
+_NOT_A_ROLE = {"zephyr_build.sh"}
+"""Guest scripts that no host runs as a role: they have their own verbs (tests/unit/scripts/
+test_zephyr_build.py holds them to those)."""
+_GUEST_ROLES = [path for path in _GUEST_SCRIPTS if path.name not in _NOT_A_ROLE]
 _FTP_JAIL_FIXTURE = CHECKOUT_ROOT / "tests" / "_fixtures" / "guest" / "ftp_jail.sh"
 _SHELL_FILES = [*_SCRIPTS, *_GUEST_SCRIPTS, _FTP_JAIL_FIXTURE]
 
@@ -96,7 +101,7 @@ def test_the_roles_are_the_ones_hosts_json_names_and_nothing_else():
     )
 
 
-@pytest.mark.parametrize("path", [*_ROLES, *_GUEST_SCRIPTS], ids=lambda p: p.name)
+@pytest.mark.parametrize("path", [*_ROLES, *_GUEST_ROLES], ids=lambda p: p.name)
 def test_each_role_takes_install_or_start_and_nothing_runs_before_it_is_asked(path):
     text = path.read_text()
     assert text.startswith("#!/bin/bash\n")
@@ -109,6 +114,15 @@ def test_each_role_takes_install_or_start_and_nothing_runs_before_it_is_asked(pa
     for word in ("systemctl start", "systemctl restart", "systemctl daemon-reload", "bed_up"):
         assert word not in install, (path.name, word)
     assert "ip_forward" not in text, "forwarding is Docker's to turn on, never a script's"
+
+
+def test_only_the_firmware_build_is_a_guest_script_that_is_not_a_role():
+    assert {path.name for path in _GUEST_ROLES} == {"busybox.sh"}, "the roles, named"
+    assert {path.name for path in _GUEST_SCRIPTS} == {"busybox.sh", "zephyr_build.sh"}
+    assert {"zephyr_build.sh"} == _NOT_A_ROLE
+    text = (_BED / "guests" / "zephyr_build.sh").read_text()
+    assert "role_install" not in text
+    assert "bed_dispatch" not in text
 
 
 def test_the_library_states_the_usage_and_the_root_check_once():
@@ -374,6 +388,9 @@ ARGV.drop(1).each do |name|
   end
   out["inline"][name] = rec.calls.select { |c| c[0] == :provision && c[2][:inline].is_a?(String) }
                             .map { |c| [c[2][:name], c[2][:inline]] }
+  out["privileged"] ||= {}
+  out["privileged"][name] = rec.calls.select { |c| c[0] == :provision && c[2][:inline] }
+                               .map { |c| [c[2][:name], c[2].fetch(:privileged, true)] }.to_h
   out["box"][name] = rec.calls.select { |c| c[0] == :box_version= }.map { |c| c[1][0] }
 end
 puts JSON.generate(out)
@@ -381,11 +398,16 @@ puts JSON.generate(out)
 
 
 def _evaluate(
-    parent: Path, *names: str, with_bed: bool = True, hosts_text: "str | None" = None
+    parent: Path,
+    *names: str,
+    with_bed: bool = True,
+    hosts_text: "str | None" = None,
+    zephyr_text: "str | None" = None,
 ) -> "tuple[dict, str]":
     """The Vagrantfile in a copy of the host directory, run against a recording stand-in for
     Vagrant: which machines it defines, whether each asked-for one's block runs, and the shell of
-    its provisioners. *hosts_text* replaces hosts.json; the load must never fail."""
+    its provisioners. *hosts_text* replaces hosts.json and *zephyr_text* zephyr_guests.json; the
+    load must never fail."""
     root = Path(tempfile.mkdtemp(dir=parent, prefix="hostdir"))
     shutil.copy(CHECKOUT_ROOT / "Vagrantfile", root / "Vagrantfile")
     shutil.copy(CHECKOUT_ROOT / ".nvmrc", root / ".nvmrc")
@@ -397,6 +419,8 @@ def _evaluate(
         shutil.copy(_FTP_JAIL_FIXTURE, root / "tests" / "_fixtures" / "guest" / "ftp_jail.sh")
         if hosts_text is not None:
             (root / "scripts" / "bed" / "hosts.json").write_text(hosts_text)
+        if zephyr_text is not None:
+            (root / "scripts" / "bed" / "zephyr_guests.json").write_text(zephyr_text)
     driver = parent / "stand_in.rb"
     driver.write_text(_STAND_IN)
     result = subprocess.run(
@@ -525,6 +549,254 @@ def test_the_busybox_provisioner_runs_the_guest_script_and_a_bad_copy_fails_it_a
         assert failed.returncode == 1, (gone, failed.stdout, failed.stderr)
         assert gone in failed.stderr, gone
         assert "Files required at provision time" in failed.stderr, gone
+
+
+# --- the Zephyr guests' provisioners ------------------------------------------------------
+
+_ZEPHYR_BUILD = {
+    "zephyr-deps": ("packages", True),
+    "zephyr-workspace": ("build x86 --adopt", False),
+    "zephyr-qemu-cov-build": ("build arm --adopt", False),
+}
+"""The provisioners that run ``zephyr_build.sh``, the verb each runs, and whether root runs it."""
+_ZEPHYR_ORDER = [
+    "zephyr-deps",
+    "zephyr-workspace",
+    "zephyr-qemu",
+    "zephyr-qemu-cov-build",
+    "zephyr-qemu-cov-unit",
+    "zephyr-snmp-relay",
+    "zephyr-tftp",
+]
+
+
+def test_the_zephyr_vm_runs_its_provisioners_in_the_old_order_and_the_build_ones_call_the_script(
+    tmp_path,
+):
+    _need_tool("ruby")
+    out, warning = _evaluate(tmp_path, "zephyr")
+    assert warning == ""
+    names = [name for name, _inline in out["inline"]["zephyr"]]
+    assert [n for n in names if n in _ZEPHYR_ORDER] == _ZEPHYR_ORDER
+    inline = dict(out["inline"]["zephyr"])
+    for name, (verb, root) in _ZEPHYR_BUILD.items():
+        assert f"bash /vagrant/scripts/bed/guests/zephyr_build.sh {verb}\n" in inline[name], name
+        assert out["privileged"]["zephyr"][name] is root, name
+    for name in ("zephyr-qemu", "zephyr-qemu-cov-unit", "zephyr-snmp-relay", "zephyr-tftp"):
+        assert out["privileged"]["zephyr"][name] is True, name
+        assert "zephyr_build.sh" not in inline[name], name
+
+
+def test_only_the_zephyr_vms_build_provisioners_adopt_the_directories_a_vm_already_has(tmp_path):
+    """``--adopt`` lets the build take over a workspace, SDK or build directory it did not make:
+    the zephyr VM's two build provisioners pass it (their directories were made by the
+    provisioners they replace); no other provisioner, and no document's example, may."""
+    _need_tool("ruby")
+    adopting = {"zephyr-workspace", "zephyr-qemu-cov-build"}
+    for key in ("dev", "test1", "zephyr"):
+        (tmp_path / key).mkdir()
+        out, _warning = _evaluate(tmp_path / key, key)
+        for name, text in out["inline"][key]:
+            assert ("--adopt" in text) == (key == "zephyr" and name in adopting), (key, name)
+    callers = [
+        line.strip()
+        for line in _vagrantfile().splitlines()
+        if "--adopt" in line and not line.lstrip().startswith("#")
+    ]
+    assert len(callers) == 2
+    assert all(line.startswith("provision_zephyr_build(zephyr,") for line in callers), callers
+
+
+def test_the_zephyr_vm_holds_no_second_copy_of_what_the_zephyr_build_does():
+    """The dev VM's own workspace matrix stays as it was; the zephyr VM's block is the script's."""
+    full = _vagrantfile()
+    block = full[
+        full.index('config.vm.define bed_host("test4")') : full.index(
+            "end # if the bed names test4"
+        )
+    ]
+    text = "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
+    for moved in (
+        "west build",
+        "west init",
+        "west update",
+        "zephyr-export",
+        "git apply",
+        "SDK_HOST_ARCH",
+    ):
+        assert moved not in text, moved
+    assert text.count("<<'ARM_INSTANCES'") == 1, "the build's copy of the ARM table is gone"
+    assert "ZEPHYR_VERSIONS" not in text.replace("# ", "")
+
+
+@pytest.mark.parametrize("name", list(_ZEPHYR_BUILD))
+def test_a_bad_copy_fails_a_zephyr_build_provisioner_alone_naming_the_file(name, tmp_path):
+    _need_tool("ruby")
+    out, _warning = _evaluate(tmp_path, "zephyr")
+    inline = dict(out["inline"]["zephyr"])[name]
+    checked = re.search(r"for f in (.*?); do", inline).group(1).split()
+    assert set(checked) >= {
+        "scripts/bed/provision/_lib.sh",
+        "scripts/bed/guests/zephyr_build.sh",
+        "scripts/bed/zephyr_guests.py",
+        "scripts/bed/zephyr_guests.json",
+        "scripts/bed/hosts.py",
+    }
+    end = inline.index("exit 1; }") + len("exit 1; }")
+    for gone in [None, *checked]:
+        mount = tmp_path / f"mount-{name}-{(gone or 'whole').replace('/', '_')}"
+        for item in checked:
+            (mount / item).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(CHECKOUT_ROOT / item, mount / item)
+        shell = inline.replace("/vagrant", str(mount))
+        if gone is None:
+            assert (
+                subprocess.run(
+                    ["bash", "-c", shell[: shell.index("exit 1; }") + 9]], check=False
+                ).returncode
+                == 0
+            )
+            continue
+        (mount / gone).unlink()
+        failed = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, check=False)
+        assert failed.returncode == 1, (gone, failed.stdout, failed.stderr)
+        assert gone in failed.stderr, gone
+        assert "Files required at provision time" in failed.stderr, gone
+    assert end > 0
+
+
+def _inline_builds(inline_text: str) -> "list[str]":
+    """Each elf the provisioners still inline read: the x86 wrappers' ``-kernel`` and the
+    ARM table's build directories, below ``/home/vagrant``."""
+    units = re.findall(r'"(\w+):\w+:[\d.]+"', inline_text["zephyr-qemu"])
+    found = [f"build/{unit}/zephyr/zephyr.elf" for unit in units]
+    arm = re.search(
+        r"<<'ARM_INSTANCES'\n(.*?)\nARM_INSTANCES\n", inline_text["zephyr-qemu-cov-unit"], re.DOTALL
+    )
+    found += [
+        row.split("|")[4].removeprefix("/home/vagrant/") + "/zephyr/zephyr.elf"
+        for row in arm.group(1).splitlines()
+    ]
+    return found
+
+
+def test_from_an_empty_home_the_provisioners_in_the_vagrantfiles_order_each_find_what_they_need(
+    tmp_path,
+):
+    """Run as Vagrant would, with the network and west stood in for: each build provisioner finds
+    what it needs, and the elf files that the provisioners which follow it read are there."""
+    _need_tool("ruby")
+    out, _warning = _evaluate(tmp_path, "zephyr")
+    inline = dict(out["inline"]["zephyr"])
+    bed = ZephyrBed(tmp_path / "bed")
+    for name in _ZEPHYR_ORDER:
+        if name in _ZEPHYR_BUILD:
+            run = bed.run_inline(inline[name])
+            assert run.returncode == 0, (name, run.stderr)
+    wanted = _inline_builds(inline)
+    assert len(wanted) == 7
+    for relative in wanted:
+        assert (bed.home / relative).is_file(), relative
+    for group in ("x86", "arm"):
+        assert (bed.out / f"{group}.manifest").is_file()
+
+
+@pytest.mark.parametrize("name", ["zephyr-workspace", "zephyr-qemu-cov-build"])
+def test_each_zephyr_build_provisioner_run_alone_from_an_empty_home_finds_what_it_needs(
+    name, tmp_path
+):
+    _need_tool("ruby")
+    out, _warning = _evaluate(tmp_path, "zephyr")
+    inline = dict(out["inline"]["zephyr"])
+    bed = ZephyrBed(tmp_path / "bed")
+    run = bed.run_inline(inline[name])
+    assert run.returncode == 0, run.stderr
+    group = "x86" if name == "zephyr-workspace" else "arm"
+    assert (bed.out / f"{group}.manifest").is_file()
+
+
+def test_the_vm_only_steps_of_the_workspace_provisioner_run_before_the_build(tmp_path):
+    _need_tool("ruby")
+    out, _warning = _evaluate(tmp_path, "zephyr")
+    inline = dict(out["inline"]["zephyr"])["zephyr-workspace"]
+    bed = ZephyrBed(tmp_path / "bed")
+    (bed.home / "zephyrproject").mkdir()
+    (bed.home / "zephyr-venv" / "bin").mkdir(parents=True)
+    (bed.home / "zephyr-venv" / "bin" / "activate").write_text("deactivate() { :; }\n")
+    run = bed.run_inline(inline)
+    assert run.returncode == 0, run.stderr
+    assert (bed.home / "zephyrproject-v3_7").is_dir()
+    assert (bed.home / "zephyr-venv-v3_7").is_dir()
+    assert (bed.home / "net-tools").is_dir()
+    clones = [c for c in run.calls if c.startswith("git clone")]
+    assert "net-tools.git" in clones[0], "the VM's own steps come before the build"
+
+
+@pytest.mark.parametrize("name", ["zephyr-workspace", "zephyr-qemu-cov-build"])
+def test_each_zephyr_build_provisioner_takes_over_the_directories_the_old_provisioners_made(
+    name, tmp_path
+):
+    """What a VM already holds carries no mark of the script: the provisioner adopts it, and the
+    same directories are refused to a build that was not asked to."""
+    _need_tool("ruby")
+    out, _warning = _evaluate(tmp_path, "zephyr")
+    inline = dict(out["inline"]["zephyr"])[name]
+    bed = ZephyrBed(tmp_path / "bed")
+    group = "x86" if name == "zephyr-workspace" else "arm"
+    assert bed.run_script("build", group).returncode == 0
+    for mark in [*bed.home.glob("*/.otto-zephyr-build"), *bed.home.glob("build/*.otto-zephyr")]:
+        mark.unlink()
+    refused = bed.run_script("build", group)
+    assert refused.returncode == 1
+    run = bed.run_inline(inline)
+    assert run.returncode == 0, run.stderr
+    assert (bed.out / f"{group}.manifest").is_file()
+
+
+def _dev_inline(tmp_path: Path, **kwargs) -> "dict[str, str]":
+    out, warning = _evaluate(tmp_path, "dev", **kwargs)
+    return dict(out["inline"]["dev"]), warning
+
+
+def test_the_dev_vms_sdks_and_workspaces_are_the_tables_versions(tmp_path):
+    _need_tool("ruby")
+    inline, warning = _dev_inline(tmp_path)
+    assert warning == ""
+    table = json.loads((_BED / "zephyr_guests.json").read_text())["versions"]
+    assert "for ZSDK in 0.16.8 1.0.1; do" in inline["dev-zephyr-sdk"]
+    assert "arm-zephyr-eabi" in inline["dev-zephyr-sdk"]
+    rows = re.search(r"<<'VERS'\n(.*?)\nVERS\n", inline["dev-zephyr-workspace"], re.DOTALL).group(1)
+    assert rows.splitlines() == [f"{key}|{row['tag']}" for key, row in table.items()]
+
+
+def test_a_release_changed_in_the_table_is_the_one_the_dev_vm_provisions(tmp_path):
+    _need_tool("ruby")
+    table = json.loads((_BED / "zephyr_guests.json").read_text())
+    table["versions"]["v4_4"].update(tag="v4.4.2", sdk="1.0.2")
+    inline, _warning = _dev_inline(tmp_path, zephyr_text=json.dumps(table))
+    assert "for ZSDK in 0.16.8 1.0.2; do" in inline["dev-zephyr-sdk"]
+    assert "v4_4|v4.4.2\nVERS" in inline["dev-zephyr-workspace"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [None, "{not json", '{"versions": {}}', '{"versions": {"v1_0": {"tag": "v1;rm", "sdk": "1"}}}'],
+    ids=["absent", "not json", "no version", "a word that is not one"],
+)
+def test_a_table_the_dev_vm_cannot_use_warns_and_fails_its_zephyr_provisioners_naming_the_file(
+    tmp_path, text
+):
+    _need_tool("ruby")
+    inline, warning = _dev_inline(tmp_path, with_bed=text is not None, zephyr_text=text)
+    assert "zephyr_guests.json" in warning
+    assert "Files required at provision time" in warning
+    for name in ("dev-zephyr-sdk", "dev-zephyr-workspace"):
+        failed = subprocess.run(
+            ["bash", "-c", inline[name]], capture_output=True, text=True, check=False
+        )
+        assert failed.returncode == 1, name
+        assert "zephyr_guests.json" in failed.stderr, name
+        assert "Files required at provision time" in failed.stderr, name
 
 
 # --- no half-read pipes ------------------------------------------------------
