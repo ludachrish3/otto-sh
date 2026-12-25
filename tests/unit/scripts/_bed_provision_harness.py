@@ -63,6 +63,12 @@ echo "chpasswd $user $pass" >> "$STUB_STATE/log"
 mkdir -p "$STUB_STATE/shadow"
 perl -e 'print crypt($ARGV[0], q($6$saltsalt$))' "$pass" > "$STUB_STATE/shadow/$user"
 """,
+    "passwd": """
+echo "passwd $*" >> "$STUB_STATE/log"
+[ "$1" = -l ] || exit 2
+printf '!%s' "$(cat "$STUB_STATE/shadow/$2")" > "$STUB_STATE/shadow/$2.new"
+mv "$STUB_STATE/shadow/$2.new" "$STUB_STATE/shadow/$2"
+""",
     "useradd": """
 echo "useradd $*" >> "$STUB_STATE/log"
 for arg in "$@"; do :; done

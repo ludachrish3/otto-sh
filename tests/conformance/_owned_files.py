@@ -51,14 +51,21 @@ import dataclasses
 import logging
 import re
 import shlex
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
+import weakref
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from pathlib import Path, PurePath, PurePosixPath
 from typing import NoReturn
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
 from otto.utils import WaitTimeoutError, wait_for_async
-from tests.conformance._controls import removal_answers, removal_succeeded, remove_command
+from tests.conformance._controls import (
+    removal_answers,
+    removal_succeeded,
+    remove_command,
+    remove_dir_command,
+)
+from tests.conformance._entry import closed_beside, on_console, opened
 from tests.conformance._framing import clean, judge_removals
 from tests.conformance._halves import (
     reads_nothing_there,
@@ -200,7 +207,7 @@ async def setup_host(host: BaseHost, resolved: ResolvedCell) -> AsyncIterator[Ba
     if resolved.open_setup_host is None:
         yield host
         return
-    async with resolved.open_setup_host() as setup:
+    async with closed_beside(resolved.open_setup_host(), cell_label(resolved)) as setup:
         await _prove_setup_login(setup, resolved)
         yield setup
 
@@ -372,7 +379,12 @@ async def _removed(
     ``rm -r`` fails where nothing was there, and :data:`WHOLE_REMOVAL_TEMPLATE` does not.
     Either way the path is read once more after it (:func:`present`): a removal that
     answers success and leaves anything is a failure.
+
+    Every removal of this module is this one, so none goes through a host whose session could
+    not be left as found (:func:`unrecovered`, :func:`_removed_apart`).
     """
+    if unrecovered(setup) is not None:
+        return await _removed_apart(resolved, path, command)
     label = cell_label(resolved)
     try:
         got = (await removal_answers(setup, {path: command}, sudo=True))[path]
@@ -387,26 +399,104 @@ async def _removed(
     return None
 
 
+@dataclasses.dataclass
+class Unrecovered:
+    """What is recorded of a host whose session could not be left as found."""
+
+    fault: str
+    """Why it could not."""
+
+    outstanding: "list[str]" = dataclasses.field(default_factory=list)
+    """Why what was placed is still there, for a person to remove."""
+
+
+_UNRECOVERED: "dict[int, tuple[weakref.ref[BaseHost], Unrecovered]]" = {}
+"""The hosts recorded (:func:`record_unrecovered`), by identity: a host is a dataclass, equal
+to any built alike. Each goes with its host, which an item opens for itself, so nothing is left
+to the next item; no value here holds the host or an error that would keep it."""
+
+
+def record_unrecovered(host: BaseHost, fault: BaseException) -> Unrecovered:
+    """Record that *host*'s session could not be left as found, for *fault*: THE ONE RECORD,
+    made where the recovery fails, that every cleanup reads (:func:`unrecovered`) whatever
+    error, or none, is on its way out by then."""
+    key, state = id(host), unrecovered(host) or Unrecovered(repr(fault))
+    _UNRECOVERED[key] = (weakref.ref(host, lambda _gone: _UNRECOVERED.pop(key, None)), state)
+    return state
+
+
+def unrecovered(host: BaseHost) -> "Unrecovered | None":
+    """What is recorded of *host*, where nothing more may be asked through it; ``None`` of any
+    other host."""
+    recorded = _UNRECOVERED.get(id(host))
+    return recorded[1] if recorded is not None and recorded[0]() is host else None
+
+
+class UnrecoveredError(AssertionError):
+    """What stops an item whose judged host's session could not be left as found. A report
+    alone: what the cleanups do is decided by what is recorded of the host (*state*)."""
+
+    def __init__(self, message: str, state: Unrecovered) -> None:
+        super().__init__(message)
+        self.state = state
+
+    def __str__(self) -> str:
+        return "\n".join([super().__str__(), *self.state.outstanding])
+
+
 @contextlib.asynccontextmanager
 async def _removed_on_exit(
-    path: PurePath, removal: "Callable[[], Awaitable[str | None]]"
+    setup: BaseHost, resolved: ResolvedCell, path: PurePath, command: str
 ) -> AsyncIterator[None]:
-    """Run the body, then await *removal* in ``finally``: THE ONE CLEANUP RULE of this module.
+    """Run the body, then remove *path* with *command* (:func:`_removed`) in ``finally``: THE
+    ONE CLEANUP RULE of this module.
 
-    *removal* answers why *path* is not cleanly gone, or ``None``, and never
-    raises. Its failure is raised once the body passed, and logged beside the
-    body's own failure otherwise. Entered only once this call has created *path*.
+    A failure to remove it is raised once the body passed, and logged beside the
+    body's own failure otherwise, as is a removal that was itself cancelled. Entered only once
+    this call has created *path*. What is still there once *setup*'s session could not be left
+    as found is also kept with that (:attr:`Unrecovered.outstanding`), which
+    :class:`UnrecoveredError` names.
     """
     passed = False
     try:
         yield
         passed = True
     finally:
-        left = await removal()
-        if left is not None and not passed:
-            _LOG.error("after a failure, %s was not cleanly removed: %s", path, left)
+        left: "str | None" = f"{cell_label(resolved)}: {path} may still be there: not removed"
+        ended = False
+        try:
+            left = await _removed(setup, resolved, path, command)
+            ended = True
+        finally:
+            if left is not None and not (passed and ended):
+                _LOG.error("after a failure, %s was not cleanly removed: %s", path, left)
+                state = unrecovered(setup)
+                if state is not None:
+                    state.outstanding.append(left)
     if left is not None:
         raise OwnedFileError(left)
+
+
+async def _removed_apart(resolved: ResolvedCell, path: PurePath, command: str) -> "str | None":
+    """:func:`_removed` where the host it would go through is the judged one, and its session
+    could not be left as found: through a new connection proved to be the login. A console
+    serves one client, that host, so there nothing is sent at all. A fault closing that
+    connection once it removed the file is logged, since nothing is left. Never raises."""
+    label = cell_label(resolved)
+    if on_console(resolved):
+        return f"{label}: {path} is still there, on a console no other connection can reach"
+    asked, left = False, None
+    try:
+        async with closed_beside(opened(resolved), label) as apart:
+            await prove_login(apart, resolved, resolved.login or "", "the cleanup's connection")
+            left = await _removed(apart, resolved, path, command)
+            asked = True
+    except Exception as failed:  # noqa: BLE001 - a cleanup reports, it does not raise here
+        if not asked:
+            return f"{label}: {path} may still be there; removing it apart failed: {failed!r}"
+        became = "was removed" if left is None else "was not cleanly removed"
+        _LOG.error("%s: %s %s; closing its connection failed: %r", label, path, became, failed)
+    return left
 
 
 WHOLE_REMOVAL_TEMPLATE = "rm -rf {path}"
@@ -456,7 +546,7 @@ async def owned_file(
         if removes_anything
         else remove_command(words, file.path)
     )
-    async with _removed_on_exit(file.path, lambda: _removed(setup, resolved, file.path, removal)):
+    async with _removed_on_exit(setup, resolved, file.path, removal):
         await _owned_and_moded(setup, resolved, file)
         await _prove_read(setup, resolved, file)
         yield file
@@ -652,6 +742,12 @@ async def _searched_whole(
     return answers[-1]
 
 
+async def remove_empty_dir(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> "str | None":
+    """Remove the directory at *path*, as root, where it is empty; why it is not cleanly gone,
+    or ``None``. Never raises."""
+    return await _removed(setup, resolved, path, remove_dir_command(resolved.vocabulary, path))
+
+
 async def remove_found(
     setup: BaseHost, resolved: ResolvedCell, found: "Sequence[FoundName]"
 ) -> "list[str]":
@@ -799,9 +895,7 @@ async def owned_dir(
     path = quoted(words, directory.path)
     await _created(setup, resolved, directory.path, f"umask 077 && mkdir {path}")
     removal = DIR_REMOVAL_TEMPLATE.format(path=path)
-    async with _removed_on_exit(
-        directory.path, lambda: _removed(setup, resolved, directory.path, removal)
-    ):
+    async with _removed_on_exit(setup, resolved, directory.path, removal):
         await _owned_and_moded(setup, resolved, directory)
         if await entries(setup, resolved, directory.path) != []:
             raise OwnedFileError(f"{cell_label(resolved)}: {directory.path} is not empty as placed")
@@ -829,7 +923,7 @@ async def owned_link(
     body = f"ln {flag}{quoted(words, target)} {quoted(words, link)}"
     await _created(setup, resolved, link, body)
     removal = remove_command(words, link)
-    async with _removed_on_exit(link, lambda: _removed(setup, resolved, link, removal)):
+    async with _removed_on_exit(setup, resolved, link, removal):
         yield link
 
 
@@ -860,8 +954,6 @@ async def owned_program(
     source = quoted(words, PROGRAM_SOURCE)
     await _created(setup, resolved, program.path, f"umask 077 && set -C && cat {source} > {path}")
     removal = remove_command(words, program.path)
-    async with _removed_on_exit(
-        program.path, lambda: _removed(setup, resolved, program.path, removal)
-    ):
+    async with _removed_on_exit(setup, resolved, program.path, removal):
         await _owned_and_moded(setup, resolved, program)
         yield program

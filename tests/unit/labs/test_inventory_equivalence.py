@@ -5,11 +5,11 @@ flattened dicts — exact, field for field. Then the built hosts must agree on
 the attributes a test can see. A mutation that drops one fill (remove
 ``interfaces`` from ``supplies`` in ``user-settings.toml``) turns both red.
 
-One cred is left out of both comparisons: the ``mysql`` service account tech1's
-unix guests declare for the bed's own tests, reached through the
-``sudo-su-shell`` proxy that only ``tests/custom_hosts`` registers. The twin is
-the inventory guide's worked example, whose ``creds.json`` the guide prints, so
-it does not carry a proxy a reader has never registered.
+Two creds are left out of both comparisons, which tech1's unix guests declare for the bed's
+own tests: the ``mysql`` service account, reached through the ``sudo-su-shell`` proxy that
+only ``tests/custom_hosts`` registers, and ``nocred``, the key login its server refuses. The
+twin is the inventory guide's worked example, whose ``creds.json`` the guide prints, so it
+carries neither.
 """
 
 import pytest
@@ -70,17 +70,15 @@ def _entries(tech):
     }
 
 
-def _is_the_bed_proxy_user(login, proxy) -> bool:
-    """Whether a cred is tech1's ``mysql`` user through ``sudo-su-shell``: the one left out."""
-    return (login, proxy) == ("mysql", SUDO_SU_SHELL)
+_BED_ONLY = [("nocred", None), ("mysql", SUDO_SU_SHELL)]
+"""The login and proxy of each cred left out, in the order tech1 declares them."""
 
 
-def _without_the_bed_proxy_user(entry):
-    """*entry* without its ``mysql`` proxy cred, which must be there exactly once."""
-    # tech1's input lab file gained this cred; the twin's creds.json is printed
-    # on a user docs page, so it does not carry a proxy readers never register.
-    creds = [c for c in entry["creds"] if not _is_the_bed_proxy_user(c["login"], c.get("proxy"))]
-    assert len(creds) == len(entry["creds"]) - 1, "tech1 no longer declares its proxy user"
+def _without_the_bed_only_creds(entry):
+    """*entry* without the creds of :data:`_BED_ONLY`, each of which must be there once."""
+    named = [(c["login"], c.get("proxy")) for c in entry["creds"]]
+    assert [one for one in named if one in _BED_ONLY] == _BED_ONLY
+    creds = [c for c, one in zip(entry["creds"], named, strict=True) if one not in _BED_ONLY]
     return {**entry, "creds": creds}
 
 
@@ -91,7 +89,7 @@ def test_resolved_entries_equal_the_inline_entries(inventory):
         entry, element = referenced[name]
         assert resolve_host_entry(
             entry, inventory=inventory, element=element
-        ).host_data == _without_the_bed_proxy_user(inline[name][0]), name
+        ).host_data == _without_the_bed_only_creds(inline[name][0]), name
 
 
 def test_built_hosts_agree(inventory):
@@ -103,10 +101,8 @@ def test_built_hosts_agree(inventory):
     for name in _UNIX:
         a, b = inline.hosts[name], referenced.hosts[name]
         assert {k: getattr(a, k) for k in _ATTRS} == {k: getattr(b, k) for k in _ATTRS}, name
-        # tech1's input lab file gained the mysql proxy cred; the twin's creds.json
-        # is printed on a user docs page, so it does not carry it.
-        kept = [c for c in a.creds if not _is_the_bed_proxy_user(c.login, c.proxy)]
-        assert len(kept) == len(a.creds) - 1, f"{name}: tech1 no longer declares its proxy user"
+        kept = [c for c in a.creds if (c.login, c.proxy) not in _BED_ONLY]
+        assert len(kept) == len(a.creds) - len(_BED_ONLY), name
         assert [(c.login, c.password) for c in kept] == [(c.login, c.password) for c in b.creds], (
             name
         )

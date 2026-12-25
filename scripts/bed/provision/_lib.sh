@@ -21,8 +21,8 @@
 #
 # What the host or the image supplies before any script runs: the `vagrant` login with its passwordless sudo (the login otto
 # authenticates as, and the one Vagrant itself needs), and root. A script that finds
-# one missing says which and stops. The `test` login, the packages and every file below
-# are made here.
+# one missing says which and stops. The `test` login, the `nocred` account, the
+# packages and every file below are made here.
 #
 # A command that fails stops the script (`set -e`): the first failure ends the host's
 # provisioning, naming the command, where an older text carried on past it.
@@ -130,6 +130,17 @@ bed_password() {
         return 0
     fi
     echo "$1:$2" | chpasswd
+}
+
+# bed_lock_password USER: no password lets USER in. Locked unless it already is (passwd would
+# write a new /etc/shadow on every run).
+bed_lock_password() {
+    local entry
+    entry=$(getent shadow "$1") || bed_fail "the login $1 does not exist"
+    case "$(cut -d: -f2 <<<"$entry")" in
+    '!'* | '*'*) ;;
+    *) passwd -l "$1" ;;
+    esac
 }
 
 # bed_enable UNIT...: enable the ones that are not.

@@ -28,8 +28,10 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest import mock
 
+import asyncssh
 import pytest
 from typing_extensions import Self
 
@@ -38,13 +40,20 @@ from otto.host.command_frame import FRAME_CLASSES, SessionMarkers
 from otto.host.element import Element
 from otto.host.embedded_filesystem import build_filesystem
 from otto.host.embedded_host import EmbeddedHost
-from otto.host.errors import PasswordRefusedError, terminal_refusal
+from otto.host.errors import (
+    ConsoleError,
+    ConsoleLoggedInError,
+    HostUnreachableError,
+    PasswordRefusedError,
+    terminal_refusal,
+)
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import LoginProxyError
 from otto.host.options import UNESCAPED_IAC, ConsoleOptions
 from otto.host.remote_host import RemoteHost
 from otto.host.session import _SESSION_ID_LEN
+from otto.host.transfer.base import aggregate_transfer
 from otto.host.unix_host import UnixHost
 from otto.result import CommandResult, Result, Results, Status
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
@@ -86,8 +95,10 @@ from tests.conformance import (
     _login_seen,
     _options,
     _output_cases,
+    _owned_files,
     _path_domain,
 )
+from tests.conformance import _entry as _entry_module
 from tests.conformance import _vocabulary as _vocabulary_module
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance import test_cancel_contract as _cancel_contract
@@ -137,7 +148,11 @@ from tests.conformance._entry import (
 )
 from tests.conformance._evidence import read_manifest
 from tests.conformance._framing import framing_leak
-from tests.conformance._known_failure import KnownFailure
+from tests.conformance._known_failure import (
+    REFUSED_LOGIN_ISSUE,
+    ROOT_REFUSAL_ISSUE,
+    KnownFailure,
+)
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._mints import watch_mints
 from tests.conformance._observation import (
@@ -146,13 +161,14 @@ from tests.conformance._observation import (
     OBSERVATION,
     domain_exclusions,
 )
-from tests.conformance._owned_files import OwnedFileError
-from tests.conformance._parts import PartsFailed, parts_failed
+from tests.conformance._owned_files import OwnedFileError, UnrecoveredError
+from tests.conformance._parts import NOT_THE_KNOWN, PartsFailed, parts_failed
 from tests.conformance._path_domain import NAME_LIMIT, path_domain
 from tests.conformance._resolved import (
     ELEVATION,
     OWN_LOGIN,
     PROXY,
+    SERVER_REFUSED,
     STAND_IN,
     ProxyUser,
     ResolvedCell,
@@ -160,6 +176,7 @@ from tests.conformance._resolved import (
     Target,
 )
 from tests.conformance._sample import cell_label
+from tests.conformance._transferred import done_result, failed_result
 from tests.conformance._venue import (
     BED_ONLY_MODULES,
     GUESTS,
@@ -2853,8 +2870,11 @@ class _ScriptedHost:
         exec_shares_the_line: bool = False,
         walk: "tuple[str, ...]" = (),
         reads_also: "frozenset[str]" = frozenset(),
+        no_account: "frozenset[str]" = frozenset(),
     ) -> None:
         self._words = words
+        # The accounts the account database does not hold.
+        self._no_account = no_account
         self._lie = lie
         # The accounts the session's shells run as, innermost first, as the vocabulary's
         # ancestry walk reports them; the login alone where empty.
@@ -2867,7 +2887,8 @@ class _ScriptedHost:
         # declares no password for root, and what a `run` session then does:
         # "times-out" (left at su's prompt until closed), "answers" (usable),
         # "answers-as-root" (still root, which no measurement has shown),
-        # "root-then-times-out" (prints root, then runs out of time), "raises"
+        # "root-then-times-out" (prints root, then runs out of time), "root-then-login"
+        # (prints root, then the login, and completes), "raises"
         # (the next run raises), or "cancelled" (the next run is cancelled).
         self._after_root_refusal = after_root_refusal
         self._left_at: "str | None" = None
@@ -2922,6 +2943,14 @@ class _ScriptedHost:
             raise ConnectionError("scripted: the session is gone")
         if self._left_at == "cancelled":
             raise asyncio.CancelledError
+        if self._left_at == "root-then-login":
+            both = f"root\n{self._login_name}"
+            return Results.collect(
+                items=[
+                    CommandResult(status=Status.Success, output=both, command=one, retcode=0)
+                    for one in map(str, commands)
+                ]
+            )
         if self._left_at == "root-then-times-out":
             return Results.collect(
                 items=[self._root_then_timed_out(one, timeout) for one in commands]
@@ -2933,7 +2962,7 @@ class _ScriptedHost:
             ]
         except LoginProxyError:
             # The run session is left where the refusal left it.
-            self._left_at = self._after_root_refusal
+            self._left_at = self._left_at or self._after_root_refusal
             raise
         if self._lie == "stops_after_the_failure":
             entries = self._truncate_at_the_failure(entries)
@@ -2994,19 +3023,12 @@ class _ScriptedHost:
     @classmethod
     def _root_then_timed_out(cls, command, timeout) -> CommandResult:
         """What a session that printed ``root`` and then hung answers: otto keeps the line."""
-        lost = cls._timed_out_at_a_prompt(command, timeout)
-        return dataclasses.replace(lost, output=f"{lost.output}\n{ROOT_LOGIN}")
+        return _identity.timed_out_follow_up(command, ROOT_LOGIN, timeout=timeout)
 
     @staticmethod
     def _timed_out_at_a_prompt(command, timeout) -> CommandResult:
         """What a session left at a password prompt answers: nothing, until its budget ran out."""
-        return CommandResult(
-            status=Status.Error,
-            output=f"Command timed out after {timeout}s",
-            command=command,
-            retcode=-1,
-            timed_out=True,
-        )
+        return _identity.timed_out_follow_up(command, timeout=timeout)
 
     @contextlib.asynccontextmanager
     async def as_user(self, *, user: str):
@@ -3029,8 +3051,7 @@ class _ScriptedHost:
                     "scripted: 'root' asked for a password again after one was sent"
                 )
             raise LoginProxyError(
-                "scripted: becoming 'root' asked for a password and this cred has none. "
-                "Give the 'root' cred a 'password'"
+                f"scripted{_options.NO_PASSWORD_SENTENCE.format(account=ROOT_LOGIN)}"
             )
         if self._left_at == "answers-as-root" and user is None:
             user = ROOT_LOGIN
@@ -3092,6 +3113,11 @@ class _ScriptedHost:
             token, _, owner = self._files[chmod[1]]
             self._files[chmod[1]] = (token, 0o644, owner)
             return self._lied(command, "")
+        if account := re.fullmatch(r"getent passwd (\S+)", command):
+            if account[1] in self._no_account:
+                return self._lied(command, "", 2)
+            entry = f"{account[1]}:x:1002:1002::/home/{account[1]}:/bin/bash"
+            return self._lied(command, entry)
         scratch = re.escape(str(_SCRIPTED_SCRATCH))
         if removed := re.fullmatch(rf"rm ({scratch}/\S+)", command):
             if self._files.pop(removed[1], None) is None:
@@ -3131,7 +3157,7 @@ class _ScriptedHost:
         except LoginProxyError:
             if self._exec_shares_the_line:
                 # A console: exec runs on the one line the refusal left at su's prompt.
-                self._left_at = self._after_root_refusal
+                self._left_at = self._left_at or self._after_root_refusal
             raise
         result = self._own_answer(answer, _own)
         if self._lie == "exec_strips":
@@ -3190,15 +3216,7 @@ class _ScriptedHost:
             if self._lie == "never_times_out":
                 return CommandResult(status=Status.Success, output="", command=command, retcode=0)
             self._timed_out = True
-            # The one timed-out shape (otto.host.session.timed_out_result) for
-            # a command that printed nothing.
-            return CommandResult(
-                status=Status.Error,
-                output=f"Command timed out after {timeout}s",
-                command=command,
-                retcode=-1,
-                timed_out=True,
-            )
+            return self._timed_out_at_a_prompt(command, timeout)
         if self._lie == "wedges_the_session" and self._timed_out:
             return CommandResult(
                 status=Status.Failed, output="", command=command, retcode=1, msg="session is gone"
@@ -4542,6 +4560,105 @@ def test_a_proxy_user_is_a_cred_for_the_term_with_a_proxy_that_is_not_the_login(
     assert proxy_users_on(entry, "ssh", family="embedded") == ()
 
 
+def test_a_user_the_server_refuses_is_a_name_alone_over_the_term() -> None:
+    """No password, no proxy, not root and not the login; a scope that names another term, or
+    a scoped cred that wins over the bare one, leaves the account out."""
+    from tests.conformance._entry import server_refused_users_on
+
+    entry = {
+        "creds": [
+            {"login": "admin", "password": "a"},
+            {"login": "bare"},
+            {"login": "root"},
+            {"login": "db", "proxy": "su"},
+            {"login": "scoped", "protocols": ["telnet"]},
+            {"login": "both"},
+            {"login": "both", "password": "b", "protocols": ["ssh"]},
+        ]
+    }
+    assert server_refused_users_on(entry, "ssh", family="unix") == ("bare",)
+    assert server_refused_users_on(entry, "telnet", family="unix") == ("bare", "scoped", "both")
+    assert server_refused_users_on(entry, "ssh", family="local") == ()
+    keyed = {"creds": [{"login": "admin"}, {"login": "admin", "password": "x"}]}
+    assert server_refused_users_on(keyed, "ssh", family="unix") == (), "the login is no target"
+
+
+def test_each_login_s_cred_is_resolved_once(monkeypatch) -> None:
+    asked: "list[str]" = []
+    honest = _entry_module.cred_of
+
+    def counted(creds, login, protocol):
+        asked.append(login)
+        return honest(creds, login, protocol)
+
+    monkeypatch.setattr(_entry_module, "cred_of", counted)
+    scoped, last = {"login": "a", "protocols": ["ssh"]}, {"login": "b"}
+    entry = {"creds": [{"login": "a"}, scoped, last, {"login": "a", "password": "x"}]}
+    assert _entry_module._creds_on(entry, "ssh") == [scoped, last]
+    assert asked == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    ("reader", "found"),
+    [
+        ("server_refused_users_on", ("bare",)),
+        ("proxy_users_on", (ProxyUser(login="db", proxy="su", via="admin"),)),
+        ("switch_user_on", "plain"),
+        ("root_cred_on", False),
+    ],
+)
+def test_a_reader_resolves_each_login_s_cred_once(monkeypatch, reader, found) -> None:
+    """The login's own among them, listed first and again with a scope."""
+    asked: "list[str]" = []
+    honest = _entry_module.cred_of
+
+    def counted(creds, login, protocol):
+        asked.append(login)
+        return honest(creds, login, protocol)
+
+    monkeypatch.setattr(_entry_module, "cred_of", counted)
+    names = ("admin", "bare", "db", "plain")
+    more = ({"password": "a"}, {}, {"proxy": "su"}, {"password": "p"})
+    creds = [{"login": name} | facts for name, facts in zip(names, more, strict=True)]
+    creds.append({"login": "admin", "password": "s", "protocols": ["ssh"]})
+    assert getattr(_entry_module, reader)({"creds": creds}, "ssh", family="unix") == found
+    assert asked == list(names)
+
+
+@pytest.mark.parametrize("name", ["both", "root"])
+def test_an_account_is_what_its_winning_cred_over_the_term_says(name) -> None:
+    """A scoped cred wins over an unscoped one, whichever is listed first, so an account is
+    reached with a password, through a proxy, or refused by the server, and never two of them."""
+    from tests.conformance._entry import (
+        proxy_users_on,
+        root_cred_on,
+        server_refused_users_on,
+        switch_user_on,
+    )
+
+    def read(*creds: "dict[str, object]") -> "tuple[bool, bool, bool]":
+        entry = {"creds": [{"login": "admin", "password": "a"}, *creds]}
+        by_password = (
+            root_cred_on(entry, "ssh", family="unix")
+            if name == "root"
+            else switch_user_on(entry, "ssh", family="unix") == name
+        )
+        proxied = [one.login for one in proxy_users_on(entry, "ssh", family="unix")]
+        refused = server_refused_users_on(entry, "ssh", family="unix")
+        return by_password, proxied == [name], refused == (name,)
+
+    password = {"login": name, "password": "b"}
+    for scoped, owed in (
+        ({}, (False, False, name != "root")),
+        ({"proxy": "su"}, (False, True, False)),
+    ):
+        over_ssh = {"login": name, "protocols": ["ssh"], **scoped}
+        assert read(password, over_ssh) == owed
+        assert read(over_ssh, password) == owed
+    password_over_ssh = {**password, "protocols": ["ssh"]}
+    assert read({"login": name, "proxy": "su"}, password_over_ssh) == (True, False, False)
+
+
 NEW_STIMULUS_FIELDS = [
     "run_state_set_command",
     "exec_state_set_command",
@@ -5640,12 +5757,14 @@ def test_every_cell_carries_its_login_and_a_leg_is_told_by_its_leg_name() -> Non
 
 #: Each bed unix element's base-cell targets: the second user ``test`` by their
 #: own login, ``mysql`` through ``sudo-su-shell`` from ``vagrant`` where the
-#: guest declares it, and root by elevating ``vagrant``, who may sudo on every
-#: guest.
+#: guest declares it, ``nocred``, whose login the server refuses, and root by elevating
+#: ``vagrant``, who may
+#: sudo on every guest.
 _BED_BASE_TARGETS = {
     element: (
         Target("test", OWN_LOGIN, sudo=_bed.BED_SUDO[(element, "test")]),
         *((Target("mysql", PROXY, via="vagrant"),) if mysql else ()),
+        Target("nocred", SERVER_REFUSED),
         Target(ROOT_LOGIN, ELEVATION),
     )
     for element, mysql in (("test1", True), ("test2", True), ("test3", True), ("test4", False))
@@ -5668,6 +5787,7 @@ def test_a_bed_cell_s_targets_are_read_off_its_facts() -> None:
         )
     assert _bed_base("test4", "ssh").targets == (
         Target("test", OWN_LOGIN, sudo=_bed.BED_SUDO[("test4", "test")]),
+        Target("nocred", SERVER_REFUSED),
         Target(ROOT_LOGIN, ELEVATION),
     )
     root_login = _bed_base("bb1350", "ssh")
@@ -5686,6 +5806,7 @@ def test_a_bed_leg_s_targets_have_root_only_where_its_login_may_sudo() -> None:
         expected = (
             Target("vagrant", OWN_LOGIN, sudo=_bed.BED_SUDO[(element, "vagrant")]),
             *(Target(p.login, PROXY, via=p.via) for p in _BED_LEG_PROXY_USERS[element]),
+            Target("nocred", SERVER_REFUSED),
             *((Target(ROOT_LOGIN, ELEVATION),) if may_elevate[element] else ()),
         )
         assert leg.targets == expected, cell_label(leg)
@@ -6221,16 +6342,27 @@ async def test_console_exec_left_at_su_s_prompt_fails_the_declared_part_and_is_r
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("term", "entry", "recovery"),
-    [("console", EXEC, (1, 0)), ("ssh", EXEC, (0, 0)), ("ssh", RUN, (0, 1))],
+    ("term", "entry", "after", "recovery"),
+    [
+        ("console", EXEC, "answers", (0, 0)),
+        ("ssh", EXEC, "answers", (0, 0)),
+        ("ssh", RUN, "answers", (0, 0)),
+        ("console", EXEC, "times-out", (1, 0)),
+        ("ssh", RUN, "times-out", (0, 1)),
+        ("ssh", RUN, "answers-as-root", (0, 1)),
+        ("ssh", RUN, "root-then-times-out", (0, 1)),
+        ("console", RUN, "root-then-login", (1, 0)),
+        ("ssh", RUN, "root-then-login", (0, 1)),
+    ],
 )
-async def test_the_device_is_left_as_found_only_where_the_session_was_left_at_the_prompt(
-    term, entry, recovery
+async def test_the_device_is_left_as_found_unless_the_next_call_answered_the_login(
+    term, entry, after, recovery
 ) -> None:
-    """The console is reset on ``exec``; ssh ``exec`` is left alone; ssh ``run`` is closed."""
+    """A console is reset and any other term closed, after a timeout or a wrong identity."""
     opened: "list[_ScriptedHost]" = []
-    cell = _bed_shaped_cell(entry, "answers", term, opened)
-    assert await _identity_command_parts(cell) == _bed_shaped_parts(entry)
+    cell = _bed_shaped_cell(entry, after, term, opened)
+    with contextlib.suppress(AssertionError):
+        await _identity_command_parts(cell)
     (host,) = opened
     assert (host.logouts, host.closes) == recovery
 
@@ -6283,6 +6415,540 @@ async def test_without_the_reset_the_second_elevation_fails_alone(monkeypatch) -
         await _identity_command_parts(_sudo_keeping_cell(RUN, leg=True))
     assert set(failed.value.parts) == {"root/sudo/reaches"}, failed.value
     assert "expected a sudo prompt line" in str(failed.value), failed.value
+
+
+_BARE = "nocred"
+_BARE_ROADS = ("user", "as_user")
+_BARE_PARTS = [
+    f"{_BARE}/{road}/{kind}" for road in _BARE_ROADS for kind in ("refused", "then-answers")
+]
+
+
+class _RefusingHost(_ScriptedHost):
+    """A bed shape whose server refuses the login ``nocred``, as every call as it says; or, by
+    *instead*, what otto does in its place: ``su`` (a switch, left at its password prompt),
+    ``su-then-root`` (the same, the session having printed ``root`` before it hung),
+    ``answers`` (the call runs as them), ``login`` (it runs as the login), ``unnamed`` (a refusal
+    that names no one), ``again`` (another error of otto's that names them), ``cancelled`` (the
+    call is cancelled) or ``stuck`` (the right refusal, the session left at a prompt)."""
+
+    instead = ""
+
+    def _answer_as(self, command, timeout, terminal, user, sudo):
+        if _BARE not in (user, self._scope_user) or sudo or self.instead == "answers":
+            return super()._answer_as(command, timeout, terminal, user, sudo)
+        if self.instead == "login":
+            self._scope_user, held = None, self._scope_user
+            answer = super()._answer_as(command, timeout, terminal, None, sudo)
+            self._scope_user = held
+            return answer
+        if self.instead in ("su", "stuck"):
+            self._left_at = "times-out"
+        if self.instead == "su-then-root":
+            self._left_at = "root-then-times-out"
+        if self.instead == "cancelled":
+            raise asyncio.CancelledError
+        if self.instead == "again":
+            raise LoginProxyError(
+                f"scripted: {_BARE!r} asked for a password again after one was sent"
+            )
+        if self.instead in ("su", "su-then-root"):
+            raise LoginProxyError(f"scripted{_options.NO_PASSWORD_SENTENCE.format(account=_BARE)}")
+        named = "a user" if self.instead == "unnamed" else f"user {_BARE}"
+        raise asyncssh.PermissionDenied(f"Permission denied for {named} on host 192.0.2.7")
+
+
+def _refusing_cell(
+    resolved: ResolvedCell,
+    instead: str = "",
+    opened: "list[_ScriptedHost] | None" = None,
+    *,
+    recovery_fails: bool = False,
+    **host,
+) -> ResolvedCell:
+    """*resolved*, a bed shape on test1, declaring a login the server refuses; its host, made
+    here with *host*'s facts, does *instead* (:class:`_RefusingHost`)."""
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        made = _RefusingHost(POSIX, None, **{"after_root_refusal": "answers", **host})
+        made.instead, made.recovery_fails = instead, recovery_fails
+        if opened is not None:
+            opened.append(made)
+        yield made
+
+    return dataclasses.replace(
+        resolved,
+        cell=dataclasses.replace(resolved.cell, element="test1"),
+        server_refused_users=(_BARE,),
+        open_host=opener,
+    )
+
+
+def _refusing_leg(entry: str, instead: str = "") -> ResolvedCell:
+    """The bed's test2 leg shape declaring a login the server refuses: its login may not sudo."""
+    files: "dict[str, tuple[str, int, str]]" = {}
+
+    @contextlib.asynccontextmanager
+    async def setup():
+        yield _ScriptedHost(POSIX, None, files=files)
+
+    leg = _refusing_cell(
+        _login_refused_leg(entry),
+        instead,
+        login="test",
+        sudo_refuses=frozenset({"test"}),
+        walk=("test", _SCRIPTED_LOGIN),
+        files=files,
+    )
+    return dataclasses.replace(leg, open_setup_host=setup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_a_login_the_server_refuses_owes_one_outcome_whatever_the_login_may_sudo(entry):
+    """The denial and the next call's answer, down each road, after every file is gone and
+    before the refusal of root; the same parts on a login that may sudo and on one that may
+    not. The control passes both."""
+    base, leg = _refusing_cell(_bed_shaped_cell(entry, "answers")), _refusing_leg(entry)
+    honest = _bed_shaped_parts(entry)
+    assert await _identity_command_parts(base) == [*honest[:-2], *_BARE_PARTS, *honest[-2:]]
+    asked = await _identity_command_parts(leg)
+    assert [name for name in asked if name.startswith(_BARE)] == _BARE_PARTS
+    for cell in (base, leg):
+        await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
+            cell, _SCRIPTED_SCRATCH
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make", [_refusing_cell, _refusing_leg])
+@pytest.mark.parametrize(
+    ("instead", "kinds"),
+    [
+        ("su", ("refused", "then-answers")),
+        ("answers", (f"refused{NOT_THE_KNOWN}",)),
+        ("login", (f"refused{NOT_THE_KNOWN}",)),
+        ("unnamed", (f"refused{NOT_THE_KNOWN}",)),
+        ("again", (f"refused{NOT_THE_KNOWN}",)),
+        ("stuck", ("then-answers",)),
+    ],
+)
+async def test_anything_but_the_denial_fails_its_own_parts_and_no_other(make, instead, kinds):
+    """A switch, whose session is left at ``su``'s prompt, fails both; a call that runs, as them
+    or as the login, and a refusal that names no one fail the first, under a name no expected
+    failure holds. What the item asks after them still passes, so the session was closed."""
+    entry = RUN if make is _refusing_leg else _bed_shaped_cell(RUN, "answers")
+    with pytest.raises(PartsFailed) as failed:
+        await _identity_command_parts(make(entry, instead))
+    expected = {f"{_BARE}/{road}/{kind}" for road in _BARE_ROADS for kind in kinds}
+    assert failed.value.parts == expected, failed.value
+
+
+_SU_USER, _SU_BLOCK = (f"{_BARE}/{road}/refused" for road in _BARE_ROADS)
+
+
+@pytest.mark.parametrize(
+    ("entry", "term", "refused", "left"),
+    [
+        (RUN, "ssh", {_SU_USER, _SU_BLOCK}, True),
+        (RUN, "telnet", {_SU_USER, _SU_BLOCK}, True),
+        (RUN, "console", {_SU_USER, _SU_BLOCK}, True),
+        (EXEC, "ssh", {_SU_BLOCK}, False),
+        (EXEC, "telnet", {_SU_USER, _SU_BLOCK}, False),
+        (EXEC, "console", {_SU_USER, _SU_BLOCK}, True),
+    ],
+)
+def test_a_refused_login_is_expected_to_fail_on_the_roads_where_su_is_typed(
+    entry, term, refused, left
+) -> None:
+    """Every road but ssh ``exec`` with ``user=``, each defect by its own issue; the next call
+    where the session is left at the prompt, beside the one after ``user="root"``."""
+    cell = _refusing_cell(_bed_shaped_cell(entry, "answers", term))
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    after = {part.replace("refused", "then-answers") for part in refused}
+    assert known.raises.parts == refused | (after | {"root/user/then-answers"} if left else set())
+    issues = [REFUSED_LOGIN_ISSUE, *([ROOT_REFUSAL_ISSUE] if left else [])]
+    assert re.findall(r"#(\d+)", known.reason) == [str(issue) for issue in issues]
+
+
+@pytest.mark.asyncio
+async def test_a_typed_su_is_what_the_expected_failure_of_a_refused_login_absorbs() -> None:
+    """On ``run``, with the session left at the prompt after each, ``user="root"`` included."""
+    shaped = _bed_shaped_cell(RUN, "times-out")
+    cell = _refusing_cell(shaped, "su", after_root_refusal="times-out")
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    with pytest.raises(known.raises):
+        await _identity_command_parts(cell)
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_identity_after_a_refused_login_is_never_the_declared_timeout() -> None:
+    """otto keeps what printed before a timeout: the next call answered as root and then hung.
+    The parts that fail are the declared ones, and the item fails outside them."""
+    cell = _refusing_cell(_bed_shaped_cell(RUN, "times-out"), "su-then-root")
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(cell)
+    assert not isinstance(failed.value, known.raises), failed.value
+    assert "timed out having printed 'root'" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_refused_login_still_leaves_the_device_as_found() -> None:
+    """So a console is not left at ``su``'s prompt for the next item."""
+    opened: "list[_ScriptedHost]" = []
+    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers", "console"), "cancelled", opened)
+    with pytest.raises(asyncio.CancelledError):
+        await _identity_command_parts(cell)
+    (host,) = opened
+    assert (host.logouts, host.closes) == (1, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["the refused call", "the next one"])
+@pytest.mark.parametrize("recovers", [True, False])
+@pytest.mark.parametrize("raised", [ConnectionError, asyncio.CancelledError])
+async def test_a_lost_call_whose_recovery_fails_stops_the_item(
+    raised, recovers, where, monkeypatch
+):
+    """Nothing more goes through a session nobody could leave as found, so the cleanup is told
+    of it too, over the error that lost it; a cancellation stays itself."""
+    host = cast("BaseHost", _ScriptedHost(POSIX, None))
+    lost, recovered = raised("the session is gone"), []
+
+    async def ends(*_args, **_kwargs):
+        raise lost
+
+    async def refused():
+        if where == "the refused call":
+            raise lost
+
+    async def recover(*_args):
+        recovered.append(recovers)
+        if not recovers:
+            raise OSError("closing the host failed")
+
+    monkeypatch.setattr(_identity, "issue_as", ends)
+    monkeypatch.setattr(_identity, "leave_as_found", recover)
+    cell = _bed_shaped_cell(RUN, "answers")
+    stops = not recovers and isinstance(lost, Exception)
+    with pytest.raises(UnrecoveredError if stops else type(lost)) as failed:
+        await _identity.after_refusal(host, cell, refused)
+    assert recovered == [recovers]
+    assert (_owned_files.unrecovered(host) is None) is recovers
+    if stops:
+        assert failed.value.__cause__ is lost
+        assert "closing the host failed" in str(failed.value)
+        assert "the session is gone" in str(failed.value)
+        return
+    assert failed.value is lost
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_fault_after_a_refused_login_is_reported_beside_the_parts() -> None:
+    """Never raised in place of what the parts found, and never absorbed as the declared one."""
+    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), "su", recovery_fails=True)
+    known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
+    assert known is not None
+    with pytest.raises(AssertionError) as failed:
+        await _identity_command_parts(cell)
+    assert not isinstance(failed.value, known.raises), failed.value
+    assert f"{_BARE}/user/refused" in str(failed.value), failed.value
+    assert "leaving the device as found" in str(failed.value), failed.value
+
+
+@pytest.mark.asyncio
+async def test_nothing_more_is_asked_of_a_device_that_could_not_be_left_as_found() -> None:
+    """The first refused call's recovery failed: the other road and root are not asked."""
+    asked: "list[str]" = []
+
+    class Recording(_identity_command_contract.Parts):
+        def part(self, name: str):
+            asked.append(name)
+            return super().part(name)
+
+    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), "su", recovery_fails=True)
+    with (
+        mock.patch.object(_identity_command_contract, "Parts", Recording),
+        pytest.raises(AssertionError),
+    ):
+        await _identity_command_contract.test_a_command_runs_as_the_user_it_names(
+            cell, _SCRIPTED_SCRATCH, lambda note: None
+        )
+    after = [name for name in asked if name.startswith((f"{_BARE}/", "root/user/"))]
+    assert after == [f"{_BARE}/user/refused", f"{_BARE}/user/then-answers"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("instead", "term", "recovered"),
+    [("", "ssh", (0, 0)), ("su", "ssh", (2, 0)), ("su", "console", (0, 2))],
+)
+async def test_the_device_is_left_as_found_only_after_a_call_that_left_a_prompt(
+    instead, term, recovered, monkeypatch
+):
+    """Once for each road; a server's refusal costs no session."""
+    monkeypatch.setattr(_identity_command_contract, "asks_root_refusal", lambda _resolved: False)
+    opened: "list[_ScriptedHost]" = []
+    shaped = _bed_shaped_cell(RUN, "answers", term)
+    cell = _refusing_cell(shaped, instead, opened, exec_shares_the_line=term == "console")
+    with contextlib.suppress(PartsFailed):
+        await _identity_command_parts(cell)
+    (host,) = opened
+    assert (host.closes, host.logouts) == recovered
+
+
+@pytest.mark.asyncio
+async def test_a_missing_account_fails_the_item_naming_the_command_that_provisions_it() -> None:
+    """Never a skip, and not a part: the fixture's fault, with what to run."""
+    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), no_account=frozenset({_BARE}))
+    with pytest.raises(OwnedFileError) as failed:
+        await _identity_command_parts(cell)
+    assert 'vagrant provision test1 --provision-with "common test"' in str(failed.value)
+    in_image = "/opt/otto-bed/scripts/bed/provision"
+    assert f"`bash {in_image}/base.sh install test1`" in str(failed.value)
+    dockerfile = (CHECKOUT_ROOT / "scripts/bed/image/Dockerfile").read_text()
+    assert f"COPY scripts/bed/provision/ {in_image}/" in dockerfile
+    assert repr(_BARE) in str(failed.value)
+
+
+def test_the_provisioner_named_for_a_missing_account_is_the_vagrantfile_s() -> None:
+    """The name the failure gives runs base.sh, on every host the lab declares one on."""
+    from tests.conformance._identity import BASE_PROVISIONER
+
+    text = (CHECKOUT_ROOT / "Vagrantfile").read_text()
+    assert f'provision_bed_script(vm, "base", key, "{BASE_PROVISIONER}")' in text
+
+
+def _denial(term: str, transfer: str = "", verb: str = "get") -> "_options.ServerRefusal":
+    """What ``nocred`` is owed on *term*: by a command, or by a transfer, a *verb* of ``f`` over
+    *transfer*."""
+    shaped = _bed_shaped_cell(RUN, "answers", term)
+    cell = dataclasses.replace(shaped, cell=Cell("test1", term, transfer or "scp"))
+    refusal = _identity.server_refusal(cell, _BARE, transfer=bool(transfer))
+    return refusal.about(verb, Path("f")) if transfer else refusal
+
+
+_DENIED_LINE = "Permission denied for user nocred on host h"
+
+
+@pytest.mark.parametrize(
+    ("got", "is_it"),
+    [
+        (asyncssh.PermissionDenied(_DENIED_LINE), True),
+        (asyncssh.PermissionDenied("Permission denied for user nocred2 on host h"), False),
+        (asyncssh.PermissionDenied("Permission denied for user other on host nocred"), False),
+        (asyncssh.PermissionDenied(f"{_DENIED_LINE}; becoming 'nocred'"), False),
+        (asyncssh.ConnectionLost("nocred: Connection lost"), False),
+        (HostUnreachableError("nocred: connection lost"), False),
+        (LoginProxyError("h: 'nocred' asked for a password again after one was sent"), False),
+        (LoginProxyError("h: --user 'nocred' resolves to a direct login of 'nocred'"), False),
+        (
+            LoginProxyError("h: becoming 'nocred' asked for a password and this cred has none"),
+            False,
+        ),
+        (LoginProxyError(_DENIED_LINE), False),
+        (LoginProxyError("h: ftp login refused for 'nocred' (530)"), False),
+        (failed_result(Path("f"), f"f: {_DENIED_LINE}"), True),
+        (failed_result(Path("f"), "f: /home/nocred/f: Permission denied"), False),
+        (failed_result(Path("f"), "f: h: becoming 'nocred' asked for a password"), False),
+        (failed_result(Path("f"), f"f: {_DENIED_LINE}; sudo refused"), False),
+        (failed_result(Path("g"), f"g: {_DENIED_LINE}"), False),
+        (failed_result(Path("f"), f"g: {_DENIED_LINE}"), False),
+        (dataclasses.replace(failed_result(Path("f"), f"f: {_DENIED_LINE}"), msg="su -"), False),
+        (dataclasses.replace(done_result(Path("f")), msg=_DENIED_LINE), False),
+        (
+            CommandResult(status=Status.Failed, output=_DENIED_LINE, command="c", retcode=1),
+            False,
+        ),
+        (NotImplementedError("h: put(user=...) over ftp"), False),
+        (None, False),
+    ],
+)
+def test_only_the_server_s_own_denial_is_its_refusal(got, is_it) -> None:
+    """nc's put meets it while it moves the file and answers it for that file; any other verb of
+    any transfer, and a command, raises it. Each is refused in the other's form."""
+    answered = isinstance(got, Result)
+    assert _denial("ssh", "nc", "put").matches(got) is (is_it and answered)
+    raising = [
+        _denial("ssh"),
+        _denial("ssh", "nc", "get"),
+        *(_denial("ssh", name, verb) for name in ("scp", "sftp") for verb in ("put", "get")),
+    ]
+    for denial in raising:
+        assert denial.matches(got) is (is_it and not answered), denial
+
+
+def test_an_nc_put_answers_a_telnet_denial_for_its_file() -> None:
+    put, said = _denial("telnet", "nc", "put"), f"f: {_NO_SHELL}"
+    assert put.matches(failed_result(Path("f"), said))
+    assert not put.matches(ConnectionError(_NO_SHELL))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Seen: 'Password: ", "Seen: 'su - nocred "),
+        ("Seen: 'Password: \\r\\n", "Seen: 'Password: \\r\\nsu - nocred\\r\\n"),
+        ("Seen: 'Password: \\r\\n", "Seen: 'Password: \\nsudo -k\\r"),
+        ("Seen: 'Password: ", "Seen: '\\x07su - nocred "),
+        ("Seen: 'Password: ", "Seen: '\\u2028su - nocred "),
+        ("[login as 'nocred']", "[login as other, requested 'nocred']"),
+        ("[login as 'nocred']", "[login as 'other', requested 'nocred']"),
+        ("shell never became", "cleanup failed after shell never became"),
+    ],
+)
+def test_a_telnet_denial_is_read_alike_raised_and_answered(old, new) -> None:
+    """One reading of the whole of it, whichever way the call gives it, and of what the
+    transfer says of all its files."""
+    assert old in _NO_SHELL
+    wrong = _NO_SHELL.replace(old, new)
+    put, name = _denial("telnet", "nc", "put"), Path("f")
+    assert not _denial("telnet").matches(ConnectionError(wrong))
+    assert not put.matches(failed_result(name, f"f: {wrong}"))
+    honest = failed_result(name, f"f: {_NO_SHELL}")
+    assert put.matches(honest)
+    assert not put.matches(dataclasses.replace(honest, msg=f"f: {wrong}"))
+
+
+@pytest.mark.parametrize(
+    ("term", "transfer"), [("ssh", "ftp"), ("console", ""), ("console", "scp"), ("ssh", "")]
+)
+def test_a_denial_after_other_text_is_not_the_denial(term, transfer) -> None:
+    """The host's name before a sentence is one word, so no other text passes for it."""
+    owed = _denial(term, transfer)
+    honest = owed.error("h")
+    assert owed.matches(honest)
+    assert not owed.matches(type(honest)(f"cleanup failed after {honest}"))
+
+
+@pytest.mark.parametrize(
+    ("printed", "switched"),
+    [
+        ("C:\\nsu", False),
+        ("the \\resudo flag", False),
+        ("a\nsu - nocred", True),
+        ("a\u2028su - nocred", True),
+        ('it\'s "quoted"\r\nsudo: a password is required', True),
+        ('it\'s "quoted" and no more', False),
+    ],
+)
+def test_what_a_host_printed_is_judged_as_it_printed_it(printed, switched) -> None:
+    """otto quotes it with ``repr``: a backslash of the host's own is no line's end."""
+    said = f"no shell. Seen: {printed!r}."
+    assert _options.fell_back(said) is switched
+    quoted = f"{printed}\r\nLogin incorrect"
+    denial = _NO_SHELL[: _NO_SHELL.index("Seen: ")] + f"Seen: {quoted!r}."
+    assert _denial("telnet").matches(ConnectionError(denial)) is not switched
+
+
+@pytest.mark.parametrize(
+    ("said", "switched"),
+    [
+        ("Seen: 'a su - nocred", True),
+        (r"Seen: 'a\r\nsu - nocr", True),
+        (r"Seen: 'a\r\ nsu - nocred'.", True),
+        (r"Seen: 'a\x0 asu - nocred'.", True),
+        (r"Seen: '\x su - nocred'", True),
+        (r"Seen: '\x", False),
+        (r"Seen: 'C:\\nsu", False),
+        (r"Seen: 'C:\\nsu\x'", False),
+        (r"Seen: 'a\r\nresudo", False),
+    ],
+)
+def test_a_quote_cut_or_folded_is_read_with_its_escapes_as_blanks(said, switched) -> None:
+    """A long message is cut and folded, inside an escape too; a line's end still is one."""
+    assert _options.fell_back(said) is switched
+
+
+def test_an_entry_and_the_whole_result_that_disagree_are_no_denial() -> None:
+    """What the transfer says of the whole call is what its files' entries say, joined, and
+    not merely something of the same shape."""
+    first, second = Path("f"), Path("g")
+    put = _denial("ssh", "nc", "put")
+    on = {host: f"Permission denied for user nocred on host {host}" for host in ("a", "b")}
+    honest = failed_result(first, f"f: {on['a']}")
+    assert put.matches(honest)
+    assert not put.matches(dataclasses.replace(honest, msg=f"f: {on['b']}"))
+    both = put.about("put", first, second)
+    entries = {
+        file: failed_result(file, f"{file}: {on['a']}").value[file] for file in (first, second)
+    }
+    joined = aggregate_transfer(per_file=entries)
+    assert both.matches(joined)
+    assert not both.matches(dataclasses.replace(joined, msg=f"f: {on['a']}"))
+
+
+def test_a_name_the_telnet_host_printed_is_not_the_denial_s_own() -> None:
+    other = _NO_SHELL.replace("'nocred'", "'other'").replace("test1 login: ", "nocred login: ")
+    assert other != _NO_SHELL
+    assert not _denial("telnet").matches(ConnectionError(other))
+
+
+_NO_SHELL = (
+    f"{_identity.NO_SHELL_SENTENCE} [login as 'nocred'] "
+    "Seen: 'Password: \\r\\nLogin incorrect\\r\\ntest1 login: '."
+)
+
+
+@pytest.mark.parametrize(
+    ("term", "transfer", "error"),
+    [
+        ("ssh", "", asyncssh.PermissionDenied(_DENIED_LINE)),
+        ("telnet", "", ConnectionError(_NO_SHELL)),
+        ("console", "", ConsoleError("h: console s:1 (dial=raw) login refused for 'nocred'")),
+        ("telnet", "scp", asyncssh.PermissionDenied(_DENIED_LINE)),
+        ("telnet", "nc", ConnectionError(_NO_SHELL)),
+        ("ssh", "ftp", LoginProxyError("h: ftp login refused for 'nocred' (530)")),
+        (
+            "console",
+            "scp",
+            ConsoleError(
+                "h: console is single-client; a transfer runs on its one session as "
+                "'scripted', so it cannot run as 'nocred'"
+            ),
+        ),
+    ],
+)
+def test_each_route_owes_its_own_denial_and_no_other_route_s(term, transfer, error) -> None:
+    """Each whole, of exactly its class; an ftp server that is away denies no one."""
+    owed = _denial(term, transfer)
+    assert owed.matches(error)
+    for other in (
+        asyncssh.PermissionDenied(_DENIED_LINE),
+        ConsoleError("h: console s:1 (dial=raw) login refused for 'nocred'"),
+        LoginProxyError("h: ftp login refused for 'nocred' (530)"),
+        ConnectionError(_NO_SHELL),
+        LoginProxyError("h: ftp login refused for 'nocred' (421)"),
+        ConsoleLoggedInError(
+            "h: console s:1 (dial=raw) login refused for 'nocred'", seen="", prompt=""
+        ),
+        ConnectionError(_NO_SHELL.replace(" [login as 'nocred']", "")),
+        ConnectionError(_NO_SHELL.replace("Login incorrect", "")),
+        type(error)(f"{error} and more"),
+    ):
+        same = type(other) is type(error) and str(other) == str(error)
+        assert owed.matches(other) is same, other
+
+
+def test_a_typed_su_is_raised_or_answered_and_never_the_other() -> None:
+    """``nc``'s put answers it for its file; every other call raises it."""
+    said = f"h{_options.NO_PASSWORD_SENTENCE.format(account='nocred')}"
+    raised, answered = LoginProxyError(said), failed_result(Path("f"), f"f: {said}")
+    tried = _options.switch_tried("nocred").about("get", Path("f"))
+    put = _options.switch_answered("nocred").about("put", Path("f"))
+    assert (tried.matches(raised), tried.matches(answered)) == (True, False)
+    assert (put.matches(raised), put.matches(answered)) == (False, True)
+    assert not tried.matches(ConnectionError(said))
+    assert not put.matches(failed_result(Path("g"), f"g: {said}"))
+    assert not put.matches(done_result(Path("f")))
+    for more in (f"{said}; closing failed", f"{said}\nand sudo failed", said[:-1], f"x {said}"):
+        assert not tried.matches(LoginProxyError(more)), more
+        assert not put.matches(failed_result(Path("f"), f"f: {more}")), more
 
 
 def _second_user_refused_cell(entry: str, lie: "str | None" = None) -> ResolvedCell:
@@ -6373,15 +7039,56 @@ async def test_a_follow_up_that_printed_root_and_timed_out_fails_as_itself() -> 
     known = _identity_command_contract.expected_item_failure(cell, _IDENTITY_ITEM)
     assert known is not None
     assert not isinstance(failed.value, known.raises), failed.value
-    assert "timed out having answered as ['root']" in str(failed.value), failed.value
+    assert "timed out having printed 'root'" in str(failed.value), failed.value
     assert "root/user/then-answers" in str(failed.value), failed.value
 
 
+def test_a_silent_timeout_says_so_in_its_message_too() -> None:
+    """The command line prints a failed result's message, which otto gives the same line. The
+    value is built by the product and the line by the suite, so each is held to the other."""
+    for got, line in (
+        (_identity.timed_out_follow_up("c"), _identity.FOLLOW_UP_TIMED_OUT),
+        (_ScriptedHost._timed_out_at_a_prompt("c", 2.0), "Command timed out after 2.0s"),
+    ):
+        assert (got.output, got.msg, got.retcode, got.timed_out) == (line, line, -1, True)
+
+
+def test_a_timed_out_value_ends_as_otto_s_own_does() -> None:
+    """One newline at the end of what was printed is not of the value."""
+    got = _identity.timed_out_follow_up("c", "Password: \n\n", timeout=2.0)
+    assert got.output == f"{_identity.timed_out_line(2.0)}\nPassword: \n"
+    assert got.msg == _identity.timed_out_line(2.0)
+
+
+@pytest.mark.parametrize(
+    ("printed", "passes"),
+    [
+        ("", True),
+        ("Password: ", True),
+        ("password:", True),
+        ("nobody", False),
+        ("Password: \nnobody", False),
+        ("nobody\nPassword: ", False),
+        (_SCRIPTED_LOGIN, False),
+    ],
+)
+def test_a_follow_up_that_timed_out_printed_a_password_prompt_or_nothing(printed, passes) -> None:
+    """Whoever else it named, an account the lab declares or not."""
+    cell = _bed_shaped_cell(RUN, "answers")
+    got = _identity.timed_out_follow_up("id -un", printed)
+    judge = _identity_command_contract.judge_follow_up_user
+    if passes:
+        judge(got, cell, "l")
+        return
+    with pytest.raises(AssertionError, match="timed out having printed"):
+        judge(got, cell, "l")
+
+
 @pytest.mark.asyncio
-async def test_a_recovery_fault_after_a_passing_body_fails_as_itself() -> None:
-    """The body passed, so the fault leaving the device as found is the item's failure."""
-    with pytest.raises(ConnectionError, match="closing the host failed"):
-        await _identity_command_parts(_bed_shaped_cell(RUN, "answers", recovery_fails=True))
+async def test_a_passing_body_leaves_nothing_to_recover() -> None:
+    """The login answered after the refusal, so a host that could not be recovered passes."""
+    cell = _bed_shaped_cell(RUN, "answers", recovery_fails=True)
+    assert await _identity_command_parts(cell) == _bed_shaped_parts(RUN)
 
 
 @pytest.mark.asyncio
@@ -6417,16 +7124,14 @@ async def test_a_setup_road_answering_another_login_than_declared_is_a_fixture_f
 
 
 @pytest.mark.asyncio
-async def test_a_recovery_fault_beside_a_raising_body_is_logged_and_the_body_raised(
-    caplog,
-) -> None:
-    """The follow-up raised and the close failed: the follow-up's error propagates, and the
-    close's fault is logged beside it."""
+async def test_a_recovery_fault_after_a_raising_follow_up_stops_the_item() -> None:
+    """The follow-up raised and the close failed: the item fails as itself, over the
+    follow-up's error, which it names with the close's fault."""
     cell = _bed_shaped_cell(RUN, "raises", recovery_fails=True)
-    with caplog.at_level("ERROR"), pytest.raises(ConnectionError, match="session is gone"):
+    with pytest.raises(UnrecoveredError, match="closing the host failed") as failed:
         await _identity_command_parts(cell)
-    assert "leaving the device as found failed" in caplog.text
-    assert "closing the host failed" in caplog.text
+    assert "session is gone" in str(failed.value)
+    assert isinstance(failed.value.__cause__, ConnectionError)
 
 
 @pytest.mark.asyncio
@@ -6450,6 +7155,98 @@ async def test_a_cancellation_survives_a_raising_close(caplog) -> None:
     (host,) = opened
     assert host.closes == 1
     assert "closing on exit failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_cancellation_survives_a_failed_recovery_and_a_raising_close(caplog) -> None:
+    """Neither fault replaces it, and both are logged."""
+    cell = _bed_shaped_cell(RUN, "cancelled", recovery_fails=True, close_fails=True)
+    with caplog.at_level("ERROR"), pytest.raises(asyncio.CancelledError):
+        await _identity_command_parts(cell)
+    assert "closing on exit failed" in caplog.text
+    assert "leaving the device as found failed" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [ValueError("the body"), asyncio.CancelledError("first")])
+@pytest.mark.parametrize("closing", [OSError("the close"), asyncio.CancelledError("second")])
+async def test_a_fault_closing_a_host_is_reported_beside_the_body_s_own(body, closing, caplog):
+    """The body's error keeps propagating, the same object. A cancellation is lost to nothing,
+    so one that comes while the host closes goes before a body's plain error."""
+
+    @contextlib.asynccontextmanager
+    async def opening():
+        try:
+            yield "the host"
+        finally:
+            raise closing
+
+    async def fails() -> None:
+        async with _entry_module.closed_beside(opening(), "l"):
+            raise body
+
+    first = body if isinstance(body, asyncio.CancelledError) else closing
+    owed = body if isinstance(closing, Exception) else first
+    with caplog.at_level("ERROR"), pytest.raises(type(owed)) as failed:
+        await fails()
+    assert failed.value is owed
+    other = closing if owed is body else body
+    assert repr(other) in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("closing", [KeyboardInterrupt, SystemExit, pytest.fail.Exception])
+@pytest.mark.parametrize("body", [ValueError, asyncio.CancelledError, None])
+@pytest.mark.parametrize("declared", [None, ValueError])
+async def test_what_ends_the_run_while_a_host_closes_is_raised(body, closing, declared) -> None:
+    """An interrupt, an exit or pytest's own outcome is never only logged."""
+    ends = closing("ends")
+
+    @contextlib.asynccontextmanager
+    async def opening():
+        try:
+            yield "the host"
+        finally:
+            raise ends
+
+    async def fails() -> None:
+        async with _entry_module.closed_beside(opening(), "l", declared=declared):
+            if body is not None:
+                raise body("the body")
+
+    with pytest.raises(closing) as failed:
+        await fails()
+    assert failed.value is ends
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_the_body_s_error_keeps_what_it_was_raised_from(explicit) -> None:
+    """A fault closing the host changes nothing of it, an implicit context included."""
+
+    @contextlib.asynccontextmanager
+    async def opening():
+        try:
+            yield "the host"
+        finally:
+            raise OSError("the close")
+
+    first = KeyError("first")
+
+    async def fails() -> None:
+        async with _entry_module.closed_beside(opening(), "l"):
+            try:
+                raise first
+            except KeyError as earlier:
+                if explicit:
+                    raise ValueError("the body") from earlier
+                raise ValueError("the body")  # noqa: B904 - its implicit context is the point
+
+    with pytest.raises(ValueError, match="the body") as failed:
+        await fails()
+    raised = failed.value
+    kept = (raised.__cause__, raised.__context__, raised.__suppress_context__)
+    assert kept == (first if explicit else None, first, explicit)
 
 
 @pytest.mark.asyncio
@@ -6593,6 +7390,7 @@ async def test_the_control_catches_an_answer_judge_that_accepts_sudo_s_refusal(
         ("judge_then_answers", "a follow-up that timed out"),
         ("judge_follow_up_user", "a follow-up answering as root"),
         ("judge_follow_up_user", "a follow-up that printed root, then timed out"),
+        ("judge_follow_up_user", "a follow-up that printed an undeclared user, then timed out"),
     ],
 )
 async def test_the_control_catches_a_follow_up_judge_that_accepts_anything(
@@ -6645,6 +7443,7 @@ _ROOT_REFUSAL_DIRECTIONS = (
     "a follow-up that timed out",
     "a follow-up answering as root",
     "a follow-up that printed root, then timed out",
+    "a follow-up that printed an undeclared user, then timed out",
 )
 _SUDO_ANSWER_DIRECTIONS = ("another SUDO_USER or user", "a success offered as a refusal")
 
@@ -6859,6 +7658,7 @@ def test_the_leg_opens_with_the_venue_s_opener_given_the_proxied_transform() -> 
     assert [(c["login"], c.get("proxy"), c.get("via")) for c in transform(entry)["creds"]] == [
         ("test", "su", "vagrant"),
         ("vagrant", None, None),
+        ("nocred", None, None),
         ("mysql", "sudo-su-shell", "vagrant"),
     ]
 
@@ -6972,7 +7772,7 @@ def test_the_bed_opener_applies_its_transform_to_a_copy_of_the_declared_entry(mo
     declared = host_data("test1", BED_TECH)
     assert seen == [declared]
     assert seen[0] is not declared
-    assert [c.login for c in host.creds] == ["test", "vagrant", "mysql"]
+    assert [c.login for c in host.creds] == ["test", "vagrant", "nocred", "mysql"]
 
 
 def test_the_proxied_leg_follows_its_entry_in_a_contract_s_space() -> None:

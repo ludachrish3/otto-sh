@@ -8,6 +8,7 @@ write in place, or leaves a file after a refused get fails the parts that
 judge it; and each judge made lax lets the control's wrong offer through.
 """
 
+import asyncio
 import contextlib
 import dataclasses
 import logging
@@ -15,11 +16,17 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+import asyncssh
 import pytest
 
-from otto.host.errors import ConsoleError, StagingRefusedError, UnsupportedOnUserlandError
+from otto.host.errors import (
+    ConsoleError,
+    StagingRefusedError,
+    UnsupportedOnUserlandError,
+)
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
+from otto.host.login_proxy import LoginProxyError
 from otto.host.transfer.base import aggregate_transfer
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
@@ -34,9 +41,10 @@ from tests.conformance._known_failure import (
     OWN_CREDENTIAL_TRANSFER_ISSUE,
     OWN_SIGN_IN_USER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
+    REFUSED_LOGIN_ISSUE,
 )
 from tests.conformance._mints import watch_mints
-from tests.conformance._options import as_user_targets
+from tests.conformance._options import NO_PASSWORD_SENTENCE, SwitchAnswered, as_user_targets
 from tests.conformance._owned_files import (
     FileState,
     OwnedFile,
@@ -54,6 +62,7 @@ from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._vocabulary import POSIX
 
 _LOGIN, _OTHER, _PROXY = "modelled", "modelled-other", "modelled-proxy"
+_BARE = "modelled-bare"
 _SCRATCH = PurePosixPath("/modelled-scratch")
 _LABEL = "l"
 
@@ -94,6 +103,8 @@ class Lies:
     block_as_login: "bool | None" = None
     odd_one: "str | None" = None
     takes_away: bool = False
+    unreachable: "BaseException | None" = None
+    no_account: "frozenset[str]" = frozenset()
 
 
 class Device:
@@ -136,7 +147,9 @@ class Device:
     of several in one call there: ``login`` (moved as the login), ``user`` (moved as the
     block's user), ``lost`` (a lost connection), ``changed`` (moved with other bytes) or
     ``skipped`` (not moved, though it answered success). *takes_away* removes the last file
-    of a get of several from the device, whatever the get answered.
+    of a get of several from the device, whatever the get answered. *unreachable* is raised by
+    every transfer naming :data:`_BARE`, and *no_account* names accounts its account database
+    does not hold.
     """
 
     name = "modelled"
@@ -168,6 +181,7 @@ class Device:
             told.carrier == "ftp" if told.block_as_login is None else told.block_as_login
         )
         self.odd_one, self.takes_away = told.odd_one, told.takes_away
+        self.unreachable, self.no_account = told.unreachable, told.no_account
         self.block: "str | None" = None
         self.fetched: "set[tuple[str | None, str]]" = set()
         self.asked: "set[tuple[str, str | None, str]]" = set()
@@ -243,6 +257,9 @@ class Device:
                 return f"{owner} {mode:o}{size}", 0
             owner, mode = self.dirs[path]
             return f"{owner} {mode:o}", 0
+        if account := re.fullmatch(r"getent passwd (\S+)", command):
+            known = account[1] not in self.no_account
+            return (f"{account[1]}:x:1:1::/home/{account[1]}:/bin/sh", 0) if known else ("", 2)
         if read := re.fullmatch(r"cat (\S+)", command):
             return self.files[read[1]][2], 0
         if listed := re.fullmatch(_LISTING, command):
@@ -280,6 +297,8 @@ class Device:
 
     def _enter(self, verb: str, user: "str | None", src: Path) -> "Result | None":
         self.transfers.append((verb, user))
+        if user == _BARE and self.unreachable is not None:
+            raise self.unreachable
         if user is not None and self.carrier == "ftp":
             raise NotImplementedError(
                 self.own_sign_in_said
@@ -948,8 +967,6 @@ _CONSOLE = {"cell": Cell("modelled", "console", "scp")}
             "judge_nothing_left",
             _CONSOLE,
             [
-                f"the refused put of {_OTHER} that left a file",
-                f"the refused get of {_OTHER} that left a file",
                 f"as-user/{_OTHER}'s refused put of several whose files are there",
                 f"as-user/{_OTHER}'s refused get of several whose files are there",
             ],
@@ -1097,6 +1114,414 @@ _ELEVATED_CELL = {
 async def test_a_user_reached_by_elevation_passes_with_the_elevated_denial(tmp_path):
     await _item(Device(elevated=frozenset({_PROXY})), tmp_path, **_ELEVATED_CELL)
     await _control(Device(elevated=frozenset({_PROXY})), tmp_path, **_ELEVATED_CELL)
+
+
+_BARE_CELL = {"server_refused_users": (_BARE,), "cell": Cell("test2", "ssh", "scp")}
+_BARE_REFUSED = {f"{_BARE}/put/refused", f"{_BARE}/get/refused"}
+_BARE_AFTER = {f"{_BARE}/put/then-answers", f"{_BARE}/get/then-answers"}
+_BARE_DENIED = asyncssh.PermissionDenied(f"Permission denied for user {_BARE} on host 192.0.2.7")
+
+
+@pytest.mark.parametrize("term", ["ssh", "console"])
+@pytest.mark.parametrize("may", [True, False])
+def test_a_login_the_server_refuses_owes_the_refusal_whatever_the_login_may_sudo(term, may):
+    """On a console too, whose session cannot be anyone but its login."""
+    cell = Cell("test2", term, "scp")
+    facts = {**_BARE_CELL, "cell": cell, "login_sudo": SudoFact(True, may, True)}
+    names = [name for name in contract.part_names(_cell(**facts)) if name.startswith(_BARE)]
+    verbs = ("put", "get")
+    assert names == [
+        f"{_BARE}/{verb}/{case}" for verb in verbs for case in ("refused", "then-answers")
+    ]
+    assert set(names) == _BARE_REFUSED | _BARE_AFTER
+
+
+@pytest.mark.asyncio
+async def test_a_denial_that_names_the_login_passes_and_moves_nothing(tmp_path):
+    device = Device(unreachable=_BARE_DENIED)
+    await _item(device, tmp_path, **_BARE_CELL)
+    assert ("put", _BARE) in device.transfers
+    assert ("get", _BARE) in device.transfers
+    assert device.files == {}
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        LoginProxyError(f"becoming '{_BARE}' asked for a password and this cred has none"),
+        NotImplementedError("put(user=...) over ftp"),
+        ConnectionError(f"{_BARE}: Connection lost"),
+        LoginProxyError(f"modelled: {_BARE!r} asked for a password again after one was sent"),
+        asyncssh.PermissionDenied(f"Permission denied for user other on host {_BARE}"),
+        ConsoleError(f"modelled: its one session is 'x', so it cannot run as {_BARE!r}"),
+    ],
+    ids=["su", "names-no-one", "transport", "again", "another", "another-route"],
+)
+@pytest.mark.asyncio
+async def test_any_other_error_fails_the_refusals_and_no_other_part(error, tmp_path):
+    """Whatever the call raises is the parts' answer, so the other subjects are still judged."""
+    with pytest.raises(PartsFailed) as failed:
+        await _item(Device(unreachable=error), tmp_path, **_BARE_CELL)
+    assert failed.value.parts == _BARE_REFUSED, failed.value
+    assert str(error) in str(failed.value)
+
+
+@pytest.mark.parametrize("carried_as", [_BARE, None], ids=["root", "login"])
+@pytest.mark.asyncio
+async def test_a_transfer_carried_through_root_or_as_the_login_fails(
+    carried_as, tmp_path, monkeypatch
+):
+    honest = Device._as
+    monkeypatch.setattr(
+        Device, "_as", lambda self, user: honest(self, carried_as if user == _BARE else user)
+    )
+    with pytest.raises(PartsFailed) as failed:
+        await _item(Device(elevated=frozenset({_BARE})), tmp_path, **_BARE_CELL)
+    assert f"{_BARE}/put/refused" in failed.value.parts
+    assert failed.value.parts <= _BARE_REFUSED, failed.value
+
+
+def _put_answers(monkeypatch, said: str) -> None:
+    """A put as :data:`_BARE` answers a failed result saying *said* of its file, as ``nc``'s
+    does; a get raises as told."""
+    honest = Device.put
+
+    async def put(self, src, dest, **kwargs):
+        if kwargs.get("user") == _BARE:
+            self.transfers.append(("put", _BARE))
+            return _transferred.failed_result(src, f"{src}: {said}")
+        return await honest(self, src, dest, **kwargs)
+
+    monkeypatch.setattr(Device, "put", put)
+
+
+@pytest.mark.asyncio
+async def test_a_put_that_answers_the_server_s_denial_for_its_file_passes(tmp_path, monkeypatch):
+    """nc's put alone: it meets the denial while it moves the file. scp opens its connection
+    before any file, so there an answered denial is another failure's shape."""
+    _put_answers(monkeypatch, str(_BARE_DENIED))
+    await _item(Device(carrier="nc", unreachable=_BARE_DENIED), tmp_path, **_bare_on("ssh", "nc"))
+    with pytest.raises(PartsFailed) as failed:
+        await _item(Device(unreachable=_BARE_DENIED), tmp_path, **_BARE_CELL)
+    assert failed.value.parts == {f"{_BARE}/put/refused"}
+
+
+@pytest.mark.asyncio
+async def test_an_nc_put_that_raises_the_denial_fails(tmp_path):
+    with pytest.raises(PartsFailed) as failed:
+        await _item(
+            Device(carrier="nc", unreachable=_BARE_DENIED), tmp_path, **_bare_on("ssh", "nc")
+        )
+    assert failed.value.parts == {f"{_BARE}/put/refused"}
+
+
+def _console_denial() -> ConsoleError:
+    """What a console answers a transfer as the login the server refuses."""
+    return ConsoleError(
+        f"h: console is single-client; a transfer runs on its one session as {_LOGIN!r}, "
+        f"so it cannot run as {_BARE!r}"
+    )
+
+
+def _bare_on(term: str, transfer: str) -> "dict[str, object]":
+    """The facts of a cell on *term* over *transfer* declaring a login the server refuses."""
+    return _BARE_CELL | {"cell": Cell("test2", term, transfer)}
+
+
+@pytest.mark.parametrize(
+    ("term", "transfer", "issue"),
+    [
+        ("ssh", "nc", None),
+        ("telnet", "nc", REFUSED_LOGIN_ISSUE),
+        ("telnet", "scp", None),
+        ("telnet", "sftp", None),
+        ("console", "scp", None),
+        ("ssh", "ftp", OWN_SIGN_IN_USER_ISSUE),
+        ("telnet", "ftp", OWN_SIGN_IN_USER_ISSUE),
+        ("console", "ftp", OWN_SIGN_IN_USER_ISSUE),
+    ],
+)
+def test_a_refused_login_is_expected_to_fail_where_a_known_defect_answers(term, transfer, issue):
+    """Its two refusals and never the next command's answer."""
+    known = contract.expected_item_failure(_cell(**_bare_on(term, transfer)), contract._ITEM)
+    declared = set() if known is None else known.raises.parts
+    assert {part for part in declared if part.startswith(_BARE)} == (
+        set() if issue is None else _BARE_REFUSED
+    )
+    if known is not None:
+        assert (f"as {_BARE} " in known.reason) is (issue is not None)
+        if issue is not None:
+            assert f"(#{issue})" in known.reason.split(f"as {_BARE} ", 1)[1].split(";", 1)[0]
+
+
+_SU_ASKED = LoginProxyError(f"h{NO_PASSWORD_SENTENCE.format(account=_BARE)}")
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.asyncio
+async def test_only_a_typed_su_is_absorbed_over_nc_on_telnet(known, tmp_path, monkeypatch):
+    """The put answers it for its file and the get raises it, as measured."""
+    error = _SU_ASKED if known else ConnectionError(f"{_BARE}: Connection lost")
+    _put_answers(monkeypatch, str(error))
+    facts = _bare_on("telnet", "nc")
+    declared = contract.expected_item_failure(_cell(**facts), contract._ITEM)
+    assert declared is not None
+    with pytest.raises(PartsFailed) as failed:
+        await _item(Device(carrier="nc", unreachable=error), tmp_path, **facts)
+    suffix = "" if known else NOT_THE_KNOWN
+    assert failed.value.parts == {part + suffix for part in _BARE_REFUSED}
+    assert isinstance(failed.value, declared.raises) is known
+
+
+@pytest.mark.asyncio
+async def test_the_transfer_control_offers_the_refused_login_s_judge_wrong_answers(
+    tmp_path, monkeypatch
+):
+    await _control(Device(), tmp_path, **_BARE_CELL)
+    monkeypatch.setattr(contract, "wrong_server_refusals", lambda *_args: {"lax": lambda: None})
+    with pytest.raises(AssertionError, match="lax"):
+        await _control(Device(), tmp_path, **_BARE_CELL)
+
+
+@pytest.mark.parametrize("carrier", ["scp", "nc"])
+@pytest.mark.asyncio
+async def test_the_transfer_control_catches_a_lax_judge_of_the_next_call(
+    carrier, tmp_path, monkeypatch
+):
+    """The call after the refused one passes answered by the login, and neither as another
+    account nor timed out, where the refusal is owed as otto gives it and where a known defect
+    answers in its place."""
+    facts = _BARE_CELL if carrier == "scp" else _bare_on("telnet", "nc")
+    await _control(Device(carrier=carrier), tmp_path, **facts)
+    monkeypatch.setattr(contract, "judge_login_after", lambda *_args: None)
+    with pytest.raises(AssertionError) as failed:
+        await _control(Device(carrier=carrier), tmp_path, **facts)
+    for offer in ("a next call that timed out", "a next call answered as them"):
+        assert offer in str(failed.value)
+
+
+def test_the_known_su_is_answered_by_the_verbs_that_answer_a_denial(monkeypatch):
+    """One table says which verb answers for its file, for the denial and the defect alike."""
+    resolved = _cell(**_bare_on("telnet", "nc"))
+    for answering in (("put",), ("get",), ()):
+        monkeypatch.setattr(contract, "answers_for_its_file", lambda _t, a=answering: frozenset(a))
+        known = contract.wrong_refusal(resolved, _BARE)
+        assert known is not None
+        verbs = {"put": known.put, "get": known.get}
+        assert {v for v, one in verbs.items() if isinstance(one, SwitchAnswered)} == set(answering)
+
+
+@pytest.mark.asyncio
+async def test_the_control_offers_the_known_defect_s_bound_a_leftover_beside_the_error(
+    tmp_path, monkeypatch
+):
+    facts = _bare_on("telnet", "nc")
+    await _control(Device(carrier="nc"), tmp_path, **facts)
+    monkeypatch.setattr(contract.Refused, "untouched", lambda *_args: True)
+    with pytest.raises(AssertionError, match="a put beside a file it placed, taken for the known"):
+        await _control(Device(carrier="nc"), tmp_path, **facts)
+
+
+@pytest.mark.asyncio
+async def test_a_session_left_at_a_prompt_by_the_refusal_fails_the_next_answer(
+    tmp_path, monkeypatch
+):
+    """The next command times out, and the device is left as found before anything else."""
+    left: "list[Device]" = []
+    honest = Device.run
+
+    async def run(self, command, **kwargs):
+        stuck = any(user == _BARE for _verb, user in self.transfers) and not left
+        if stuck and command == POSIX.whoami_command and not kwargs.get("sudo"):
+            return Results.collect(items=[_identity.timed_out_follow_up(command)])
+        return await honest(self, command, **kwargs)
+
+    async def recover(host, _resolved):
+        left.append(host)
+
+    monkeypatch.setattr(Device, "run", run)
+    monkeypatch.setattr(_identity, "leave_as_found", recover)
+    with pytest.raises(PartsFailed) as failed:
+        await _item(Device(unreachable=_BARE_DENIED), tmp_path, **_BARE_CELL)
+    assert failed.value.parts == {f"{_BARE}/put/then-answers"}
+    assert len(left) == 1
+
+
+@pytest.mark.parametrize("how", ["ssh", "refused", "console"])
+@pytest.mark.asyncio
+async def test_a_device_that_could_not_be_left_as_found_is_asked_nothing_more(
+    how, tmp_path, monkeypatch
+):
+    """The put left the session at a prompt and the recovery failed: that fault is the item's
+    failure, at once, with the timeout in it, and never a part's. What was placed goes over a
+    new connection to the host, one for each thing; where none opens, or the host is on a
+    console, which serves one client, the failure names what is still there."""
+    honest, device = Device.run, Device(unreachable=_BARE_DENIED)
+    device.stuck, sent, opens = False, [], []
+    term = "console" if how == "console" else "ssh"
+    if how == "console":
+        device.unreachable = _console_denial()
+
+    class Apart:
+        """A new connection to the same host."""
+
+        async def run(self, command, **kwargs):
+            return await honest(device, command, **kwargs)
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        opens.append(how)
+        if len(opens) > 1 and how == "refused":
+            raise ConnectionError("no second connection")
+        yield device if len(opens) == 1 else Apart()
+
+    async def run(self, command, **kwargs):
+        if self.stuck:
+            sent.append(command)
+        if self.transfers and command == POSIX.whoami_command and not kwargs.get("sudo"):
+            return Results.collect(items=[_identity.timed_out_follow_up(command)])
+        return await honest(self, command, **kwargs)
+
+    async def recover(*_args):
+        device.stuck = True
+        raise ConnectionError("closing the host failed")
+
+    monkeypatch.setattr(Device, "run", run)
+    monkeypatch.setattr(_identity, "leave_as_found", recover)
+    facts = _bare_on(term, "scp") | {"open_host": opener}
+    with pytest.raises(AssertionError, match="closing the host failed") as failed:
+        await _item(device, tmp_path, **facts)
+    assert not isinstance(failed.value, PartsFailed)
+    assert "timed out" in str(failed.value)
+    assert [one for one in device.transfers if one[1] == _BARE] == [("put", _BARE)]
+    assert sent == [], "sent through the session that could not be recovered"
+    assert len(opens) == {"ssh": 3, "refused": 3, "console": 1}[how]
+    assert bool(device.files) is (how != "ssh")
+    assert ("still be there" in str(failed.value)) is (how == "refused")
+    assert ("no other connection can reach" in str(failed.value)) is (how == "console")
+
+
+@pytest.mark.parametrize("on_a_leg", [False, True])
+@pytest.mark.parametrize("term", ["ssh", "console"])
+@pytest.mark.asyncio
+async def test_a_cancelled_transfer_stays_itself_whatever_the_cleanup_and_the_close_do(
+    term, on_a_leg, tmp_path, monkeypatch, caplog
+):
+    """The recovery fails, and so does closing the host: the cancellation is what propagates,
+    the same one, and nothing more is sent through the session."""
+    honest, cancelled, sent = Device.run, asyncio.CancelledError("first"), []
+    device = Device(unreachable=cancelled)
+    device.stuck = False
+
+    class Apart:
+        async def run(self, command, **kwargs):
+            return await honest(device, command, **kwargs)
+
+    opens = []
+
+    @contextlib.asynccontextmanager
+    async def opener():
+        opens.append(term)
+        if len(opens) > 1:
+            yield Apart()
+            return
+        try:
+            yield device
+        finally:
+            raise ConnectionError("closing on exit failed")
+
+    async def run(self, command, **kwargs):
+        if self.stuck:
+            sent.append(command)
+        return await honest(self, command, **kwargs)
+
+    async def recover(*_args):
+        device.stuck = True
+        raise ConnectionError("closing the host failed")
+
+    monkeypatch.setattr(Device, "run", run)
+    monkeypatch.setattr(_identity, "leave_as_found", recover)
+    facts = _bare_on(term, "scp") | {"open_host": opener}
+    if on_a_leg:
+
+        async def ask_there(asker_leg, asked, scratch, work, part):
+            async with contract.opened_leg(asker_leg) as (host, setup):
+                asker = contract.Asker(host, asker_leg, setup, scratch, work)
+                (bare,) = contract.server_refused_subjects(asker_leg)
+                await asker.refused(bare)
+
+        leg = _cell(device, **facts)
+        running = ask_there(leg, [], Path(_SCRATCH), tmp_path, None)
+    else:
+        running = _item(device, tmp_path, **facts)
+    with caplog.at_level("ERROR"), pytest.raises(asyncio.CancelledError) as failed:
+        await running
+    assert failed.value is cancelled
+    assert sent == [], "sent through the session that could not be recovered"
+    assert "closing on exit failed" in caplog.text
+    assert "closing the host failed" in caplog.text
+    assert bool(device.files) is (term == "console")
+
+
+@pytest.mark.asyncio
+async def test_a_put_that_leaves_the_wrong_identity_fails_though_the_get_restores_it(
+    tmp_path, monkeypatch
+):
+    """The next command is asked straight after each verb."""
+    honest = Device.run
+
+    async def run(self, command, **kwargs):
+        after = self.transfers and self.transfers[-1] == ("put", _BARE)
+        if after and command == POSIX.whoami_command and not kwargs.get("sudo"):
+            answered = CommandResult(
+                status=Status.Success, output=_BARE, command=command, retcode=0
+            )
+            return Results.collect(items=[answered])
+        return await honest(self, command, **kwargs)
+
+    async def recover(*_args):
+        return None
+
+    monkeypatch.setattr(Device, "run", run)
+    monkeypatch.setattr(_identity, "leave_as_found", recover)
+    with pytest.raises(PartsFailed) as failed:
+        await _item(Device(unreachable=_BARE_DENIED), tmp_path, **_BARE_CELL)
+    assert failed.value.parts == {f"{_BARE}/put/then-answers"}
+
+
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.asyncio
+async def test_a_file_moved_beside_the_expected_error_is_not_absorbed(verb, tmp_path, monkeypatch):
+    """The known defect's own answer, and a real leftover: the part fails under another name."""
+    _put_answers(monkeypatch, str(_SU_ASKED))
+    honest = getattr(Device, verb)
+
+    async def leaves(self, src, dest, **kwargs):
+        if kwargs.get("user") == _BARE:
+            if verb == "put":
+                self.files[f"{dest}/{src.name}"] = [_BARE, 0o644, "x"]
+            else:
+                (dest / src.name).write_bytes(b"")
+        return await honest(self, src, dest, **kwargs)
+
+    monkeypatch.setattr(Device, verb, leaves)
+    facts = _bare_on("telnet", "nc")
+    declared = contract.expected_item_failure(_cell(**facts), contract._ITEM)
+    assert declared is not None
+    with pytest.raises(PartsFailed) as failed:
+        await _item(Device(carrier="nc", unreachable=_SU_ASKED), tmp_path, **facts)
+    left = f"{_BARE}/{verb}/refused"
+    assert failed.value.parts == _BARE_REFUSED - {left} | {left + NOT_THE_KNOWN}
+    assert not isinstance(failed.value, declared.raises)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_account_fails_the_transfer_item_naming_the_command(tmp_path):
+    """Raised as the fixture's fault, before any transfer."""
+    device = Device(no_account=frozenset({_BARE}))
+    with pytest.raises(OwnedFileError, match='vagrant provision test2 --provision-with "common'):
+        await _item(device, tmp_path, **_BARE_CELL)
+    assert device.transfers == []
 
 
 @pytest.mark.parametrize(
@@ -1625,6 +2050,7 @@ def test_the_own_sign_in_refusal_matches_otto_s_sentence_and_no_other_error(verb
 
     refusal = known.refusal(verb)
     assert refusal.matches(NotImplementedError(said(verb)))
+    assert not refusal.matches(NotImplementedError(f"{said(verb)}; closing failed"))
     assert not refusal.matches(NotImplementedError(said(other_verb))), "the sentences swapped"
     assert not refusal.matches(RuntimeError(said(verb)))
     embedded = "modelled: transfer ownership follows the connection's own identity"

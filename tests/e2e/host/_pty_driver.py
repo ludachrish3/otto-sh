@@ -29,18 +29,21 @@ from typing import Protocol
 
 from typing_extensions import Self
 
+from otto.utils import ESCAPE_SEQUENCE
 from tests._fixtures.controlling_pty import ControllingPty, set_winsize, spawn_on_controlling_pty
 from tests.e2e._otto_subprocess import CHECKOUT_ROOT, OTTO_BIN, otto_subprocess_env
 
 
 def output_line(text: str) -> re.Pattern[bytes]:
-    """A line a shell printed that is exactly *text*: at the start of a line, then the line's end.
+    """A line a shell printed that is exactly *text*: at the start of a line, then the line's
+    end. A shell may colour it: terminal escape sequences may come before and after *text*.
 
     Never the echo of the command that printed it, when that command starts
     with a word of its own (``echo``, ``printf``): the echo carries *text*
     after that word, not at the start of a line.
     """
-    return re.compile(rb"[\r\n]" + re.escape(text.encode()) + rb"\r?\n")
+    escapes = rb"(?:" + ESCAPE_SEQUENCE.encode("ascii") + rb")*"
+    return re.compile(rb"[\r\n]" + escapes + re.escape(text.encode()) + escapes + rb"\r?\n")
 
 
 class Typed(Protocol):

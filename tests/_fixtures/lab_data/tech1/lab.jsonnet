@@ -15,6 +15,11 @@ local creds = [
   { login: 'test', password: 'Password1' },
 ];
 
+// The account every Ubuntu VM has with no password and no key (scripts/bed/provision/base.sh). A
+// login name alone declares a login by ssh key or agent, which its server refuses. The chaos
+// guest has none.
+local refusedKeyLogin = { login: 'nocred' };
+
 // Element test<n>: one Ubuntu VM. Its host entry is the hidden `host` field,
 // so an `extra` reaches it with `host+:`; `labs` and the element's own
 // fields are set by `extra` directly.
@@ -27,7 +32,7 @@ local ubuntuVm(n, extra={}) = {
     valid_transfers: ['scp', 'sftp', 'ftp', 'nc'],
     is_virtual: true,
     netem_capable: true,
-    creds: creds,
+    creds: creds + [refusedKeyLogin],
     interfaces: {
       eth2: { ip: '192.168.1.%d' % (10 + n), subnet: '192.168.1.0/24' },
     },
@@ -38,7 +43,7 @@ local ubuntuVm(n, extra={}) = {
 // The `mysql` service account on the unix regression VMs: no one logs in as
 // it, so it is reached from `vagrant` through `sudo-su-shell`, the proxy the
 // shared tests/custom_hosts module registers (every loader of this lab
-// imports it). Appended after the shared creds, so the login stays the first.
+// imports it). Appended after the VMs' own creds, so the login stays the first.
 local mysqlProxy = { login: 'mysql', password: 'Password1', proxy: 'sudo-su-shell', via: 'vagrant' };
 
 // The unix regression VMs' place in the rack, their docker parent role and
@@ -49,7 +54,7 @@ local unixBed(shelf) = {
     rack: 1,
     shelf: shelf,
     docker_capable: true,
-    creds: creds + [mysqlProxy],
+    creds+: [mysqlProxy],
   },
 };
 

@@ -7,7 +7,7 @@ failure of the get alone: a put that also fails raises a different class,
 which the mark does not absorb.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from typing import ClassVar
 
@@ -83,3 +83,12 @@ class Parts:
         lines = [f"{self._label}: {len(self._failures)} part(s) failed"]
         lines += [f"[{name}] {text}" for name, text in self._failures.items()]
         raise parts_failed(*self._failures)("\n".join(lines))
+
+
+def passes(judge: "Callable[[], object]") -> bool:
+    """Whether *judge* passes: THE ONE READING of a judge as a yes or no."""
+    try:
+        judge()
+    except AssertionError:
+        return False
+    return True

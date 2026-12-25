@@ -142,7 +142,7 @@ DEFAULT_OBSERVATIONS_DIR = CHECKOUT_ROOT / "reports" / "conformance-observations
 RUN_ENV_VAR = "OTTO_CONFORMANCE_RUN"
 """The id of the run, which :func:`run_id` reads. Declared like :data:`OBSERVATIONS_ENV_VAR`."""
 
-RECORD_SUMMARY_LIMIT = 11400
+RECORD_SUMMARY_LIMIT = 14400
 """Cap on ONE record's failure summary. The nodeid a record also carries is how
 a reader reproduces the failure in full, so this exists to bound a pathological
 ``longrepr`` line rather than to shorten a real reason.

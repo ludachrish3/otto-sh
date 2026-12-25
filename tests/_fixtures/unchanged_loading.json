@@ -558,6 +558,7 @@
           "lab_info": "busybox",
           "logins": [
             "mysql",
+            "nocred",
             "test",
             "vagrant"
           ],
@@ -725,6 +726,7 @@
           "ip": "10.10.200.14",
           "lab_info": "chaos",
           "logins": [
+            "nocred",
             "test",
             "vagrant"
           ],
@@ -866,6 +868,7 @@
           "ip": "10.10.200.14",
           "lab_info": "embedded",
           "logins": [
+            "nocred",
             "test",
             "vagrant"
           ],
@@ -2450,6 +2453,7 @@
           "lab_info": "kmodcov",
           "logins": [
             "mysql",
+            "nocred",
             "test",
             "vagrant"
           ],
@@ -2979,6 +2983,7 @@
           "lab_info": "unix",
           "logins": [
             "mysql",
+            "nocred",
             "test",
             "vagrant"
           ],
@@ -3022,6 +3027,7 @@
           "lab_info": "unix",
           "logins": [
             "mysql",
+            "nocred",
             "test",
             "vagrant"
           ],
@@ -3067,6 +3073,7 @@
           "lab_info": "unix",
           "logins": [
             "mysql",
+            "nocred",
             "test",
             "vagrant"
           ],

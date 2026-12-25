@@ -156,15 +156,19 @@ async def login_capture(
 
 
 def library_capture(
-    resolved: ResolvedCell, directory: Path, *, as_user: "str | None" = None
+    resolved: ResolvedCell,
+    directory: Path,
+    *,
+    as_user: "str | None" = None,
+    user: "str | None" = None,
 ) -> LoginCapture:
     """The capture of ``host.login()`` on *resolved*'s own host, a base cell's or a leg's,
-    inside ``as_user()`` where *as_user* is given; not yet started.
+    naming *user* where given and inside ``as_user()`` where *as_user* is; not yet started.
 
-    The child's library form, for a login the command line cannot make: it has no word for a
-    leg nor for ``as_user()``.
+    The child's library form: the command line has no word for a leg nor for ``as_user()``.
     """
-    argv = _login_child.library_argv(resolved, login_run_dir(directory), as_user)
+    run_dir = login_run_dir(directory)
+    argv = _login_child.library_argv(resolved, run_dir, as_user=as_user, user=user)
     return LoginCapture(argv, directory=directory, roots=PROJECT1, form=_login_child.LIBRARY)
 
 

@@ -24,6 +24,7 @@ import pytest
 from otto.utils import Status
 from tests.conformance._entry import RUN, issue, opened
 from tests.conformance._framing import assert_single_line_answer
+from tests.conformance._identity import timed_out_line
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._witness import finished_reads_stopped, witness
 
@@ -165,7 +166,7 @@ async def test_a_command_exceeding_its_budget_fails_the_documented_way(
                 f"{resolved_cell.cell}: the call waited past its budget for a command that "
                 f"closed its output (#1063) -- {detached.status!r} {detached.output!r}"
             )
-            assert detached.output == f"Command timed out after {_BUDGET_S}s", detached.output
+            assert detached.output == timed_out_line(_BUDGET_S), detached.output
         # Off `run` the exec spelling makes the witnessed process the exec's own
         # (the vocabulary says why); under `run` an `exec` would replace the session.
         stimulus = (
@@ -204,7 +205,7 @@ async def test_a_command_exceeding_its_budget_fails_the_documented_way(
     assert timed_out.exit_code == 255, (
         f"{cell}: retcode -1 maps to ssh's 255, got {timed_out.exit_code}"
     )
-    assert timed_out.output == f"Command timed out after {_BUDGET_S}s", (
+    assert timed_out.output == timed_out_line(_BUDGET_S), (
         f"{cell}: the diagnostic names the budget it blew and nothing else for a "
         f"command that printed nothing, got {timed_out.output!r}"
     )

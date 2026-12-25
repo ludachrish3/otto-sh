@@ -41,6 +41,11 @@ NAMED_USER_TRANSFER_ISSUE = LOGIN_USER_ISSUE
 put, get and login, so on a leg a transfer as a user the declared chain reaches is owed,
 and otto refuses it. Read by the transfer identity contract's expected failure."""
 
+REFUSED_LOGIN_ISSUE = LOGIN_USER_ISSUE
+"""The same filed defect, as a declared login the server refuses meets it: otto types ``su``
+for them where it does not open a connection as them, instead of the call being denied. Read
+by the command identity contract's expected failure and the transfer one's."""
+
 LEFT_LOGIN_ISSUE = 1995
 """The filed defect: leaving a login reached through a proxy with ``exit`` drops to the
 login's own shell instead of ending the login. Read as :data:`LOGIN_USER_ISSUE` is."""
@@ -62,6 +67,11 @@ OWN_SIGN_IN_USER_ISSUE = 2284
 itself (ftp) raise ``NotImplementedError`` for every user, nothing placed. Read by the
 transfer identity contract's expected failure."""
 
+TILDE_ISSUE = 1722
+"""The filed defect: a ``~`` in a remote path is sent as written by some transfers, and no
+shell expands it. Read by the tilde contract's expected failure and, on a leg, by the named
+user's path contract's."""
+
 AS_USER_HOME_ISSUE = 2306
 """The filed defect: over a transfer that opens a connection of its own (scp, sftp, ftp), a
 ``put`` or a ``get`` inside ``as_user()`` runs as the login, in the login's home, on a
@@ -73,6 +83,11 @@ each."""
 AS_USER_HOME_TRANSFERS = tuple(filter(opens_its_own_connection, TRANSFER_BACKENDS.names()))
 """The transfers :data:`AS_USER_HOME_ISSUE` is met over: each that opens a connection of its
 own (:func:`~tests.conformance._transfer.opens_its_own_connection`)."""
+
+EMBEDDED_LOGIN_ISSUE = 1836
+"""The filed defect: ``login`` on an embedded host raises ``NotImplementedError`` before it
+dials, though its shell answers every other call. Read by the library login contract's
+expected failure and by its :class:`~scripts.render_support_matrix.Defect`."""
 
 AS_USER_LOGIN_ISSUE = 2320
 """The filed defect: ``host.login()`` inside ``as_user()`` opens as the host's login, not the

@@ -86,6 +86,7 @@ from tests.conformance._entry import (
     proxied_on,
     proxy_users_on,
     root_cred_on,
+    server_refused_users_on,
     switch_user_on,
 )
 from tests.conformance._lab_context import bed_lab_context
@@ -894,6 +895,7 @@ def bed_space() -> "list[ResolvedCell]":
             password_sudo=sudo.password_sudo,
             switch_user=switch_user,
             proxy_users=proxy_users_on(entry, cell.term, family=family_of(host)),
+            server_refused_users=server_refused_users_on(entry, cell.term, family=family_of(host)),
             switch_user_direct=switch_user is not None,
             switch_user_sudo=sudo.switch_user_sudo,
             login=login,

@@ -50,6 +50,7 @@ from otto.host.transfer import BaseFileTransfer
 from otto.result import Result, Status
 from tests._fixtures.profiles import Cell
 from tests.conformance._controls import assert_bed_left_clean, remove_landed
+from tests.conformance._file_results import keyed_by
 from tests.conformance._framing import clean
 from tests.conformance._halves import ensure_mounted
 from tests.conformance._halves import regular_file_at as host_regular_file_at
@@ -58,7 +59,7 @@ from tests.conformance._roundtrip import MODE as _MODE
 from tests.conformance._roundtrip import PAYLOAD as _PAYLOAD
 from tests.conformance._roundtrip import assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
-from tests.conformance._transferred import first_byte_changed, keyed_by
+from tests.conformance._transferred import first_byte_changed
 from tests.conftest import remote_name
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]

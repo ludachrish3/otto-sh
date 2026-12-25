@@ -1,9 +1,9 @@
 #!/bin/bash
 # What every Unix host of the lab bed is: SSH, telnet and FTP servers, the `vagrant` and `test`
-# logins, the `test` login's sudo policy and the data-plane address check. `base.sh install|start
-# HOST`; the Zephyr VM (test4) runs it too and adds nothing. Per-host values (the sudo policy and
-# the data-plane address) come from scripts/bed/hosts.json; see _lib.sh for what install and start
-# are and for the rerun rules.
+# logins, the `nocred` account, the `test` login's sudo policy and the data-plane address check.
+# `base.sh install|start HOST`; the Zephyr VM (test4) runs it too and adds nothing. Per-host
+# values (the sudo policy and the data-plane address) come from scripts/bed/hosts.json; see
+# _lib.sh for what install and start are and for the rerun rules.
 set -euo pipefail
 # shellcheck source=_lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
@@ -90,6 +90,13 @@ role_install() {
     # Create an additional user 'test' for SSH and telnet access.
     id test >/dev/null 2>&1 || useradd -m -s /bin/bash test
     bed_password test Password1
+
+    # The account the lab declares as a key login the server refuses: a real shell and home, and
+    # no password, locked again where it is found with one. No key is ever installed for it. It
+    # is in no supplementary group and no sudoers file, so a call that runs as it can only have
+    # gone through root.
+    id nocred >/dev/null 2>&1 || useradd -m -s /bin/bash nocred
+    bed_lock_password nocred
 
     # Password sudo for 'test' on some hosts (`sudo` in hosts.json):
     # 'vagrant' keeps sudo without a password everywhere, because
