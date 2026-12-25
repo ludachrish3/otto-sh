@@ -106,6 +106,7 @@ from typing import TypeVar
 
 import pytest
 
+from otto.utils import atomic_write_bytes
 from tests._ambient_env import ambient
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import SURFACES, Surface, discover_profiles
@@ -568,11 +569,34 @@ def record_filename(record: dict) -> str:
     return f"{record['kind']}-{surface}-{digest}.json"
 
 
+_OTHER_SIDE_OF_THE_DOMAIN = MappingProxyType(
+    {OBSERVATION: DOMAIN_EXCLUSION, DOMAIN_EXCLUSION: OBSERVATION}
+)
+"""The kind a cell's record cannot stand beside: a contract evaluated the cell, or it
+declared the cell outside its domain."""
+
+
 def write_record(directory: Path, record: dict) -> Path:
-    """Write *record* into *directory*, creating it, and answer the path."""
+    """Write *record* into *directory*, creating it, and answer the path.
+
+    A record replaces the one of its own name (:func:`record_filename`), and an
+    observation and a domain exclusion of one cell replace each other too: a run
+    with no id adds to a directory that keeps what earlier runs left, so the
+    other kind there is from before the cell moved into the contract's domain or
+    out of it. A run with an id (:func:`run_id`) writes a directory of its own,
+    where both kinds of one cell are that run contradicting itself: both stay,
+    for the fold to refuse.
+
+    The write is :func:`otto.utils.atomic_write_bytes`, and the other kind goes only
+    once it is done, so a write that fails leaves the cell the record it had.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / record_filename(record)
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    payload = (json.dumps(record, indent=2) + "\n").encode("utf-8")
+    atomic_write_bytes(path, payload, follow_umask=True)
+    other = _OTHER_SIDE_OF_THE_DOMAIN.get(record["kind"])
+    if other is not None and record.get("run") is None:
+        (directory / record_filename(record | {"kind": other})).unlink(missing_ok=True)
     return path
 
 
