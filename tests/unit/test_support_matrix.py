@@ -6124,10 +6124,14 @@ def test_no_ci_workflow_runs_the_collate_step():
             if not line.lstrip().startswith("#")
         ]
         if path.name == "bed.yml":
-            # The one workflow that runs a bed lane, and only its unix part, which collates
-            # nothing: `tests/unit/test_ci_bed_workflow.py` pins that this file runs exactly the
-            # three lanes it names, and that no other workflow names one.
-            commands = [line.replace("conformance-bed-unix", "") for line in commands]
+            # The one workflow that runs a bed lane, and only the parts that collate nothing
+            # (`conformance-bed-unix` and `conformance-bed-guests`, each judged on its own,
+            # read-only): `tests/unit/test_ci_bed_workflow.py` pins that this file runs exactly
+            # the lanes it names, and that no other workflow names one.
+            commands = [
+                line.replace("conformance-bed-unix", "").replace("conformance-bed-guests", "")
+                for line in commands
+            ]
         for forbidden in (
             "collate_support_matrix",
             "support-matrix",

@@ -1,11 +1,14 @@
-"""The workflow that runs the Unix part of the lab bed on a runner (``.github/workflows/bed.yml``).
+"""The workflow that runs the lab bed on a runner (``.github/workflows/bed.yml``).
 
 It reports and blocks nothing. These guards hold what that depends on: it is the one workflow
-that runs a bed lane and only the three Unix ones, each in a job of its own with its own bed;
-it waits for the local-gate status through the same step as ``ci.yml``; it holds no more than
-read permissions and publishes nothing.
+that runs a bed lane, the three Unix ones and the guests' conformance lane, each in a job of its
+own with its own bed; the guests lane runs from a firmware job's artifact and is red, never
+skipped, when that job is; no required context names a guests lane or the firmware job; it waits
+for the local-gate status through the same step as ``ci.yml``; it holds no more than read
+permissions and publishes nothing.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -20,6 +23,7 @@ pytestmark = pytest.mark.interpreter_agnostic
 
 _WORKFLOWS = CHECKOUT_ROOT / ".github" / "workflows"
 LANES = ["coverage-bed-unix", "conformance-bed-unix", "stability-tunnel"]
+GUESTS_LANES = ["conformance-bed-guests"]
 _BED_LANE_WORDS = re.compile(r"coverage-bed|conformance-bed|stability-tunnel")
 
 
@@ -30,6 +34,19 @@ def _load(name: str) -> "dict[str, Any]":
 BED = _load("bed.yml")
 LANE_JOB = BED["jobs"]["lane"]
 STEPS = LANE_JOB["steps"]
+FIRMWARE_JOB = BED["jobs"]["firmware"]
+GUESTS_JOB = BED["jobs"]["guests-lane"]
+GUESTS_STEPS = GUESTS_JOB["steps"]
+_ACTIONS = CHECKOUT_ROOT / ".github" / "actions"
+
+
+def _composite(name: str) -> "dict[str, Any]":
+    return yaml.safe_load((_ACTIONS / name / "action.yml").read_text(encoding="utf-8"))
+
+
+def _guests_step(name_part: str) -> "dict[str, Any]":
+    [found] = [s for s in GUESTS_STEPS if name_part in s.get("name", "")]
+    return found
 
 
 def _step(name_part: str) -> "dict[str, Any]":
@@ -57,8 +74,10 @@ def test_it_holds_read_permissions_and_only_the_first_job_reads_statuses():
     assert BED["permissions"] == {"contents": "read"}
     assert BED["jobs"]["admission"]["permissions"] == {"statuses": "read", "contents": "read"}
     assert "permissions" not in LANE_JOB
+    granted = [job["permissions"] for job in BED["jobs"].values() if "permissions" in job]
+    assert granted == [BED["jobs"]["admission"]["permissions"]], "no other job asks for more"
     text = (_WORKFLOWS / "bed.yml").read_text()
-    for forbidden in ("packages", "write", "secrets.", "docker login", "docker push"):
+    for forbidden in ("packages:", "secrets.", "docker login", "docker push"):
         assert forbidden not in "\n".join(
             line for line in text.splitlines() if not line.lstrip().startswith("#")
         ), forbidden
@@ -70,8 +89,20 @@ def test_it_uses_only_the_actions_the_other_workflows_pin_the_same_way():
         "actions/checkout@v7.0.1",
         "astral-sh/setup-uv@v10.4.2",
         "actions/upload-artifact@v7",
-        "./.github/actions/hostless-setup",
+        "actions/download-artifact@v8",
+        "actions/cache/restore@v6",
+        "actions/cache/save@v6",
+        "./.github/actions/bed-setup",
+        "./.github/actions/bed-tree-clean",
     }
+    # What the composite actions use is pinned as the other workflows' steps are.
+    inner = {
+        s["uses"]
+        for action in ("bed-setup", "bed-tree-clean")
+        for s in _composite(action)["runs"]["steps"]
+        if "uses" in s
+    }
+    assert inner == {"./.github/actions/hostless-setup"}
 
 
 def test_the_lanes_are_exactly_the_three_unix_ones_each_a_job_with_its_own_bed():
@@ -122,6 +153,9 @@ def test_the_view_the_python_and_the_workers_are_the_local_beds():
     floor = (CHECKOUT_ROOT / ".python-versions").read_text().split()[0]
     assert env["UV_PYTHON"] == floor
     assert any(s.get("with", {}).get("python") == floor for s in STEPS if "uses" in s)
+    assert GUESTS_JOB["env"]["UV_PYTHON"] == floor
+    assert GUESTS_JOB["env"]["COVERAGE_WORKERS"] == "4"
+    assert any(s.get("with", {}).get("python") == floor for s in GUESTS_STEPS if "uses" in s)
 
 
 def _labs_a_lane_needs(lane: str) -> "list[str]":
@@ -163,15 +197,21 @@ def test_the_bed_comes_up_before_the_lane_and_what_explains_it_is_kept_after_wha
         step = _step(name)
         assert step["if"] == "always()", name
         assert names.index(name) > lane
+    setup = names.index("Set up the toolchain and the bed's own commands")
+    assert STEPS[setup]["uses"] == "./.github/actions/bed-setup"
+    assert setup < up
     for name in ("Diagnostics, peak memory and disk", "Keep the results"):
         assert _step(name)["continue-on-error"] is True, name
     assert "reports/conformance-part-observations" in _step("Keep the results")["with"]["path"]
     assert "continue-on-error" not in _step("A lane that leaves the tree changed is red")
+    assert "continue-on-error" not in _composite("bed-tree-clean")["runs"]["steps"][0]
 
 
 def test_a_changed_tree_is_red_by_gitignore_alone():
-    dirty = _step("A lane that leaves the tree changed is red")["run"]
-    assert "git status --porcelain" in dirty
+    step = _step("A lane that leaves the tree changed is red")
+    assert step["uses"] == "./.github/actions/bed-tree-clean"
+    [inner] = _composite("bed-tree-clean")["runs"]["steps"]
+    assert "git status --porcelain" in inner["run"]
     text = (_WORKFLOWS / "bed.yml").read_text()
     assert "info/exclude" not in text
     assert ".gitignore" not in "\n".join(
@@ -209,7 +249,7 @@ def test_no_other_workflow_runs_or_names_a_bed_lane():
         assert not [line for line in code if _BED_LANE_WORDS.search(line)], path.name
 
 
-def test_the_lane_job_names_no_lane_but_those_three():
+def test_the_workflow_names_no_lane_but_the_three_unix_ones_and_the_guests_conformance():
     words = set(_BED_LANE_WORDS.findall((_WORKFLOWS / "bed.yml").read_text()))
     assert words <= {"coverage-bed", "conformance-bed", "stability-tunnel"}
     code = "\n".join(
@@ -218,4 +258,206 @@ def test_the_lane_job_names_no_lane_but_those_three():
         if not line.lstrip().startswith("#")
     )
     named = set(re.findall(r"(?:coverage|conformance)-bed[-\w]*|stability-[\w]+", code))
-    assert named == set(LANES)
+    assert named == set(LANES) | set(GUESTS_LANES)
+
+
+# --- the firmware job and the guests lane ---------------------------------------------------
+
+
+def _firmware_step(name_part: str) -> "dict[str, Any]":
+    [found] = [s for s in FIRMWARE_JOB["steps"] if name_part in s.get("name", "")]
+    return found
+
+
+def test_the_firmware_job_waits_for_admission_and_the_unix_job_never_names_it():
+    assert FIRMWARE_JOB["needs"] == ["admission"]
+    assert "permissions" not in FIRMWARE_JOB
+    assert LANE_JOB["needs"] == ["admission"]
+    assert "firmware" not in yaml.safe_dump(LANE_JOB)
+
+
+def test_the_cache_key_is_the_inputs_hash_and_has_no_fallback_and_one_home():
+    key = _firmware_step("The cache key")
+    assert key["id"] == "key"
+    assert "bash scripts/bed/guests/zephyr_build.sh inputs | sha256sum" in key["run"]
+    assert "bed-firmware-${RUNNER_OS}-${RUNNER_ARCH}-${hash}" in key["run"]
+    restore = _firmware_step("Restore")
+    save = _firmware_step("Keep the firmware")
+    for step in (restore, save):
+        assert step["with"]["key"] == "${{ steps.key.outputs.key }}"
+        assert "restore-keys" not in step["with"]
+        assert step["with"]["path"] == "firmware"
+    text = (_WORKFLOWS / "bed.yml").read_text()
+    assert text.count("bed-firmware-") == 1, "the key is spelled in one step only"
+
+
+def test_the_firmware_is_verified_after_a_hit_and_a_build_and_before_the_upload_and_the_save():
+    names = [s["name"] for s in FIRMWARE_JOB["steps"] if "name" in s]
+    build, verify = _firmware_step("Build the firmware"), _firmware_step("Verify")
+    upload, save = _firmware_step("Hand the firmware"), _firmware_step("Keep the firmware")
+    assert build["if"] == "steps.restore.outputs.cache-hit != 'true'"
+    assert "if" not in verify, "a hit and a miss alike are verified"
+    assert "continue-on-error" not in verify
+    assert verify["run"] == 'bash scripts/bed/guests/zephyr_build.sh verify --out "$PWD/firmware"'
+    assert names.index(build["name"]) < names.index(verify["name"])
+    assert names.index(verify["name"]) < names.index(upload["name"])
+    assert names.index(verify["name"]) < names.index(save["name"])
+    # Saved only by a job that got here: the default `success()` holds the save after a verify
+    # that failed, and a hit has nothing to save.
+    assert save["if"] == "steps.restore.outputs.cache-hit != 'true'"
+    assert "always()" not in yaml.safe_dump(FIRMWARE_JOB)
+    assert "--adopt" not in build["run"]
+    assert build["run"].splitlines() == [
+        "set -euo pipefail",
+        "sudo bash scripts/bed/guests/zephyr_build.sh packages",
+        'bash scripts/bed/guests/zephyr_build.sh build --out "$PWD/firmware"',
+    ]
+
+
+def test_the_artifact_step_runs_on_a_hit_and_a_miss_and_holds_what_the_lane_needs():
+    upload = _firmware_step("Hand the firmware")
+    assert "if" not in upload
+    assert upload["uses"] == "actions/upload-artifact@v7"
+    assert upload["with"]["if-no-files-found"] == "error"
+    paths = upload["with"]["path"].split()
+    assert paths == ["firmware/*.manifest", "firmware/*.sha256", "firmware/*.elf"]
+    assert upload["with"]["name"] == "firmware"
+
+
+def test_the_guests_lane_runs_when_admission_passed_and_is_red_not_skipped_without_firmware():
+    cond = GUESTS_JOB["if"]
+    assert cond == "${{ !cancelled() && needs.admission.result == 'success' }}"
+    assert GUESTS_JOB["needs"] == ["admission", "firmware"]
+    # `!cancelled()` and not `always()`: a cancelled run is not turned into a start; admission
+    # that failed, was cancelled or skipped is not `success`, so no lane starts; firmware that
+    # failed, was cancelled or skipped still starts the job, which its first step fails.
+    first = GUESTS_STEPS[0]
+    assert first["if"] == "needs.firmware.result != 'success'"
+    assert "exit 1" in first["run"]
+    assert "uses" not in first
+    for name in (
+        "A lane that leaves the tree changed is red",
+        "Diagnostics, peak memory and disk",
+        "Keep the results",
+    ):
+        assert _guests_step(name)["if"] == "always() && needs.firmware.result == 'success'", name
+
+
+def test_the_unix_job_has_no_condition_and_the_guests_job_is_the_only_one_with_one():
+    assert "if" not in LANE_JOB
+    assert "if" not in FIRMWARE_JOB
+    assert "if" not in BED["jobs"]["admission"]
+
+
+def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before_the_lane():
+    names = [s.get("name", s.get("uses")) for s in GUESTS_STEPS]
+    fetch = _guests_step("Fetch the firmware")
+    up, lane = _guests_step("Bring the bed up"), _guests_step("Run the lane")
+    assert fetch["uses"] == "actions/download-artifact@v8"
+    assert fetch["with"] == {"name": "firmware", "path": "${{ runner.temp }}/firmware"}
+    assert (
+        up["run"] == 'uv run python -m scripts.bed.runner_bed up --firmware "$RUNNER_TEMP/firmware"'
+    )
+    assert names.index(fetch["name"]) < names.index(up["name"]) < names.index(lane["name"])
+    assert names.index("The firmware job must have succeeded") == 0
+    assert lane["run"].strip() == (
+        "uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt"
+        ' -- make "$LANE" $LANE_ARGS'
+    )
+    assert "if" not in lane
+    assert "continue-on-error" not in lane
+    assert (
+        _guests_step("Bring the bed up")["timeout-minutes"]
+        + lane["timeout-minutes"]
+        + _guests_step("Diagnostics")["timeout-minutes"]
+        < GUESTS_JOB["timeout-minutes"]
+    )
+    kept = _guests_step("Keep the results")
+    assert "reports/conformance-part-observations" in kept["with"]["path"]
+    assert kept["continue-on-error"] is True
+    assert (
+        kept["with"]["name"]
+        == "bed-${{ matrix.record.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}"
+    )
+
+
+def test_the_guests_lane_shares_the_unix_jobs_setup_and_tree_check_and_the_copies():
+    for steps in (STEPS, GUESTS_STEPS):
+        uses = [s["uses"] for s in steps if "uses" in s]
+        assert "./.github/actions/bed-setup" in uses
+        assert "./.github/actions/bed-tree-clean" in uses
+    assert GUESTS_JOB["strategy"]["fail-fast"] is False
+    assert GUESTS_JOB["strategy"]["matrix"]["copy"] == LANE_JOB["strategy"]["matrix"]["copy"]
+    assert GUESTS_JOB["env"]["LANE"] == "${{ matrix.record.lane }}"
+
+
+def test_each_guests_record_holds_the_labs_its_lane_needs():
+    records = GUESTS_JOB["strategy"]["matrix"]["record"]
+    assert [r["lane"] for r in records] == GUESTS_LANES
+    assert GUESTS_JOB["env"]["BED_LABS"] == "${{ matrix.record.labs }}"
+    assert GUESTS_JOB["env"]["LANE_ARGS"] == "${{ matrix.record.args }}"
+    for record in records:
+        assert set(record) == {"lane", "labs", "args"}
+        assert set(record["labs"].split(",")) == set(_labs_a_lane_needs(record["lane"]))
+
+
+def test_no_job_of_the_pull_request_workflow_waits_for_the_guests():
+    ci = _load("ci.yml")
+    for job in ci["jobs"].values():
+        needs = job.get("needs", [])
+        assert not {"firmware", "guests-lane"} & set([needs] if isinstance(needs, str) else needs)
+
+
+def test_the_restore_step_is_named_and_comes_between_the_key_and_the_build():
+    names = [s.get("name") for s in FIRMWARE_JOB["steps"]]
+    key, restore, build = (
+        names.index("The cache key"),
+        names.index(_firmware_step("Restore")["name"]),
+        names.index("Build the firmware"),
+    )
+    assert key < restore < build
+    assert _firmware_step("Restore")["id"] == "restore"
+    assert _firmware_step("Restore")["uses"] == "actions/cache/restore@v6"
+
+
+def test_the_artifact_may_be_replaced_by_a_rerun_of_the_firmware_job():
+    assert _firmware_step("Hand the firmware")["with"]["overwrite"] is True
+
+
+def test_continue_on_error_is_on_the_diagnostics_and_the_results_upload_alone():
+    allowed = {"Diagnostics, peak memory and disk", "Keep the results"}
+    for name, job in BED["jobs"].items():
+        assert "continue-on-error" not in job, name
+        for step in job["steps"]:
+            if "continue-on-error" in step:
+                assert step.get("name") in allowed, (name, step.get("name"))
+                assert step["continue-on-error"] is True
+    for action in ("bed-setup", "bed-tree-clean"):
+        for step in _composite(action)["runs"]["steps"]:
+            assert "continue-on-error" not in step, action
+
+
+def test_the_composites_really_run_the_bed_setup_and_fail_on_a_changed_tree():
+    steps = _composite("bed-setup")["runs"]["steps"]
+    assert [s["run"] for s in steps if "run" in s] == [
+        "uv run python -m scripts.bed.runner_bed setup"
+    ]
+    assert steps[0]["uses"] == "./.github/actions/hostless-setup"
+    [tree] = _composite("bed-tree-clean")["runs"]["steps"]
+    assert "exit 1" in tree["run"]
+    assert tree["shell"] == "bash"
+
+
+def test_the_bed_setup_comes_before_the_bed_goes_up_in_the_guests_lane_too():
+    names = [s.get("name") for s in GUESTS_STEPS]
+    setup = names.index("Set up the toolchain and the bed's own commands")
+    assert GUESTS_STEPS[setup]["uses"] == "./.github/actions/bed-setup"
+    assert setup < names.index("Bring the bed up")
+
+
+def test_no_required_context_names_a_guests_lane_or_the_firmware_job():
+    contexts = json.loads((CHECKOUT_ROOT / ".github" / "required_contexts.json").read_text())
+    for context in contexts:
+        assert "firmware" not in context, context
+        assert "guests" not in context, context
+        assert not _BED_LANE_WORDS.search(context), context

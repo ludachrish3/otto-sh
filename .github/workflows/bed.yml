@@ -1,14 +1,16 @@
-# The Unix part of the lab bed, run on a GitHub runner: test1, test2 and test3 are containers
-# of one image built from the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and
-# three lanes run against them, each in its own job with its own bed: `coverage-bed-unix`,
-# `conformance-bed-unix` and `stability-tunnel`. This workflow REPORTS: nothing requires it,
-# a red run holds no merge, and it is a workflow of its own so that a red run cannot hold a
-# Dependabot bump, which waits on ci.yml alone. A lane is named by its job.
+# The lab bed on a GitHub runner: test1, test2 and test3 are containers of one image built from
+# the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and three Unix lanes run against
+# them, each in its own job with its own bed: `coverage-bed-unix`, `conformance-bed-unix` and
+# `stability-tunnel`. A fourth job, `guests-lane`, runs `conformance-bed-guests` on all four
+# containers and the QEMU guests in them, from the Zephyr firmware that the job `firmware` builds.
+# This workflow REPORTS: nothing requires it, a red run holds no merge, and it is a workflow of
+# its own so that a red run cannot hold a Dependabot bump, which waits on ci.yml alone. A lane is
+# named by its job.
 #
 # It starts on a pull request to main, and by hand with `runs` fresh copies (1 to 10) of all
-# three lanes, each copy on a bed of its own. No image is published and no job writes anything
-# but its own artifacts: the permissions are read-only, and `statuses: read` is held by the
-# first job alone.
+# the lanes, each copy on a bed of its own. No image is published and no job writes anything
+# but its own artifacts and the firmware cache: the permissions are read-only, and
+# `statuses: read` is held by the first job alone.
 #
 # The Python is the one the local bed runs, the first line of .python-versions (3.10).
 name: bed
@@ -19,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       runs:
-        description: "How many fresh copies of the three lanes to run (1 to 10), each on its own bed"
+        description: "How many fresh copies of the lanes to run (1 to 10), each on its own bed"
         required: false
         default: "1"
 
@@ -107,12 +109,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: ./.github/actions/hostless-setup
+      - name: Set up the toolchain and the bed's own commands
+        uses: ./.github/actions/bed-setup
         with:
           python: "3.10"
-
-      - name: Install what the lanes need beyond the hostless setup
-        run: uv run python -m scripts.bed.runner_bed setup
 
       - name: Bring the bed up
         run: uv run python -m scripts.bed.runner_bed up
@@ -128,13 +128,7 @@ jobs:
 
       - name: A lane that leaves the tree changed is red
         if: always()
-        run: |
-          changed="$(git status --porcelain)"
-          if [ -n "$changed" ]; then
-            echo "the lane changed the tree:" >&2
-            echo "$changed" >&2
-            exit 1
-          fi
+        uses: ./.github/actions/bed-tree-clean
 
       - name: Diagnostics, peak memory and disk
         if: always()
@@ -148,6 +142,144 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: bed-${{ matrix.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
+          path: |
+            reports/junit
+            reports/bed
+            reports/conformance-part-observations
+          if-no-files-found: warn
+
+  # The Zephyr guests' firmware: seven images built from the checkout, kept in the Actions cache
+  # and handed to the guests lanes as an artifact of this run. The cache key is the one place that
+  # says what the firmware is built from: the hash of `zephyr_build.sh inputs`, every file and every
+  # recipe line of the build, and no `restore-keys`, so a changed input never meets older bytes.
+  # What comes out of the cache is verified like what a build makes, and a directory that does not
+  # verify fails here, naming the file: it is never rebuilt in silence. Only a build that verified
+  # saves the cache. A clean build takes about nine minutes.
+  firmware:
+    name: firmware
+    needs: [admission]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: The cache key
+        id: key
+        run: |
+          set -euo pipefail
+          hash="$(bash scripts/bed/guests/zephyr_build.sh inputs | sha256sum | cut -d' ' -f1)"
+          echo "key=bed-firmware-${RUNNER_OS}-${RUNNER_ARCH}-${hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the firmware of these inputs
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: firmware
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Build the firmware
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo bash scripts/bed/guests/zephyr_build.sh packages
+          bash scripts/bed/guests/zephyr_build.sh build --out "$PWD/firmware"
+
+      # After a hit and after a build alike: the one definition of a complete directory.
+      - name: Verify the firmware
+        run: bash scripts/bed/guests/zephyr_build.sh verify --out "$PWD/firmware"
+
+      - name: Hand the firmware to the guests lanes
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: |
+            firmware/*.manifest
+            firmware/*.sha256
+            firmware/*.elf
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Keep the firmware for the next run of these inputs
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: firmware
+          key: ${{ steps.key.outputs.key }}
+
+  # The lanes that run on the guests as well: test1 to test4 and the QEMU guests, in one container
+  # each, from this run's firmware. A record names a lane, the labs its view holds and its arguments.
+  # The job runs whenever admission passed, and its first step fails unless the firmware job
+  # succeeded, so a firmware job that failed, ran out of time or was skipped turns every guests lane
+  # red instead of skipping it (a run cancelled as a whole starts no lane); the Unix lanes above wait
+  # for nothing of it. A job that fails there has no bed, so the steps after are for a job that got
+  # past it.
+  guests-lane:
+    name: ${{ matrix.record.lane }} (copy ${{ matrix.copy }})
+    needs: [admission, firmware]
+    if: ${{ !cancelled() && needs.admission.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        record:
+          - lane: conformance-bed-guests
+            labs: unix,busybox,embedded,chaos
+            args: ""
+        copy: ${{ fromJSON(needs.admission.outputs.copies) }}
+    env:
+      BED_LABS: ${{ matrix.record.labs }}
+      UV_PYTHON: "3.10"
+      COVERAGE_WORKERS: "4"
+      LANE: ${{ matrix.record.lane }}
+      LANE_ARGS: ${{ matrix.record.args }}
+    steps:
+      - name: The firmware job must have succeeded
+        if: needs.firmware.result != 'success'
+        run: |
+          echo "the firmware job's result is '${{ needs.firmware.result }}': no guest has firmware to run" >&2
+          exit 1
+
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up the toolchain and the bed's own commands
+        uses: ./.github/actions/bed-setup
+        with:
+          python: "3.10"
+
+      - name: Fetch the firmware
+        uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: ${{ runner.temp }}/firmware
+
+      # `up` checks the directory against this checkout's inputs (zephyr_build.sh verify) before
+      # any container starts, and a file that fails is named. Its time limit, the lane's and the
+      # diagnostics' together are below the job's, so the diagnostics always run.
+      - name: Bring the bed up
+        timeout-minutes: 30
+        run: uv run python -m scripts.bed.runner_bed up --firmware "$RUNNER_TEMP/firmware"
+
+      - name: Run the lane
+        timeout-minutes: 75
+        run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- make "$LANE" $LANE_ARGS
+
+      - name: A lane that leaves the tree changed is red
+        if: always() && needs.firmware.result == 'success'
+        uses: ./.github/actions/bed-tree-clean
+
+      - name: Diagnostics, peak memory and disk
+        if: always() && needs.firmware.result == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: uv run python -m scripts.bed.runner_bed diagnostics --out reports/bed/diag
+
+      - name: Keep the results
+        if: always() && needs.firmware.result == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: bed-${{ matrix.record.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
           path: |
             reports/junit
             reports/bed
