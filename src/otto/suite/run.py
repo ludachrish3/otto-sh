@@ -1156,6 +1156,7 @@ def _pytest_session(
     home: Path | None,
 ) -> _SessionOutcome:
     """Run the pytest session of :func:`_run_pytest_session` over *targets*; return its outcome."""
+    from . import _retry
     from .layout import ArtifactLayout
     from .plugin import OttoPlugin
     from .pytest_plugin import OttoFixturesPlugin
@@ -1286,7 +1287,7 @@ def _pytest_session(
         kept=kept,
         silent=collect_only,
     )
-    plugins: list[object] = [otto_plugin, fixtures_plugin]
+    plugins: list[object] = [otto_plugin, fixtures_plugin, _retry]
     if final_junit is not None:
         from .plugin import JUnitPromotion
 

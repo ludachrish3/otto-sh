@@ -175,11 +175,6 @@
 "step": "channel-open",
 "terminal": true
 },
-"channel-open.9c1be6a6": {
-"channel": "c1.ch6",
-"step": "channel-open",
-"terminal": false
-},
 "channel-open.b0664533": {
 "channel": "c1.ch2",
 "step": "channel-open",
@@ -1548,13 +1543,6 @@
 "step": "nc-connect",
 "to": "10.9.9.9:9001"
 },
-"nc-connect.03df141c": {
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/nested.bin"},
-"channel": "nc1",
-"step": "nc-connect",
-"to": "10.9.9.9:9001"
-},
 "nc-connect.0875cdb2": {
 "as": "carol",
 "carries": {"direction":"put","path":"/tmp/second.bin"},
@@ -1565,6 +1553,13 @@
 "nc-connect.0d9b1ed6": {
 "as": "alice",
 "carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/file.bin"},
+"channel": "nc1",
+"step": "nc-connect",
+"to": "10.9.9.9:9000"
+},
+"nc-connect.0f05900e": {
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/top.bin"},
 "channel": "nc1",
 "step": "nc-connect",
 "to": "10.9.9.9:9000"
@@ -1586,13 +1581,6 @@
 "nc-connect.184ec40e": {
 "as": "root",
 "carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/top.bin"},
-"channel": "nc2",
-"step": "nc-connect",
-"to": "10.9.9.9:9000"
-},
-"nc-connect.20aca168": {
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R5>/in/top.bin"},
 "channel": "nc2",
 "step": "nc-connect",
 "to": "10.9.9.9:9000"
@@ -1639,6 +1627,13 @@
 "step": "nc-connect",
 "to": "10.9.9.9:9000"
 },
+"nc-connect.3921cbc6": {
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R5>/in/nested.bin"},
+"channel": "nc2",
+"step": "nc-connect",
+"to": "10.9.9.9:9001"
+},
 "nc-connect.3dafd18f": {
 "as": "alice",
 "carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/file.bin"},
@@ -1649,20 +1644,6 @@
 "nc-connect.4237073a": {
 "as": "carol",
 "carries": {"direction":"put","path":"/tmp/tree/sub/nested.bin"},
-"channel": "nc1",
-"step": "nc-connect",
-"to": "10.9.9.9:9001"
-},
-"nc-connect.6fe9978d": {
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R4>/in/top.bin"},
-"channel": "nc2",
-"step": "nc-connect",
-"to": "10.9.9.9:9000"
-},
-"nc-connect.708201ff": {
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R0>/in/nested.bin"},
 "channel": "nc1",
 "step": "nc-connect",
 "to": "10.9.9.9:9001"
@@ -1701,6 +1682,13 @@
 "channel": "nc1",
 "step": "nc-connect",
 "to": "10.9.9.10:9000"
+},
+"nc-connect.77a3d118": {
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/top.bin"},
+"channel": "nc1",
+"step": "nc-connect",
+"to": "10.9.9.9:9000"
 },
 "nc-connect.7b3fca0a": {
 "as": "alice",
@@ -1772,6 +1760,13 @@
 "step": "nc-connect",
 "to": "10.9.9.9:9000"
 },
+"nc-connect.d08f6575": {
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R6>/in/nested.bin"},
+"channel": "nc2",
+"step": "nc-connect",
+"to": "10.9.9.9:9001"
+},
 "nc-connect.d5271050": {
 "as": "alice",
 "carries": {"direction":"put","path":"/tmp/second.bin"},
@@ -1821,6 +1816,13 @@
 "step": "nc-sender-connect",
 "to": "10.9.9.1:40001"
 },
+"nc-sender-connect.1d5a24bf": {
+"as": "alice",
+"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R1>/hold/nested.bin"},
+"channel": "nc1",
+"step": "nc-sender-connect",
+"to": "10.9.9.1:40001"
+},
 "nc-sender-connect.1ee03bea": {
 "as": "carol",
 "carries": {"direction":"get","path":"/tmp/tree/top.bin"},
@@ -1863,13 +1865,6 @@
 "step": "nc-sender-connect",
 "to": "10.9.9.1:40001"
 },
-"nc-sender-connect.47a29a3f": {
-"as": "alice",
-"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R1>/hold/nested.bin"},
-"channel": "nc2",
-"step": "nc-sender-connect",
-"to": "10.9.9.1:40001"
-},
 "nc-sender-connect.5129b790": {
 "as": "root",
 "carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R1>/hold/file.bin"},
@@ -1877,17 +1872,17 @@
 "step": "nc-sender-connect",
 "to": "10.9.9.1:40001"
 },
-"nc-sender-connect.544e78b2": {
-"as": "alice",
-"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R2>/hold/top.bin"},
-"channel": "nc1",
-"step": "nc-sender-connect",
-"to": "10.9.9.1:40002"
-},
 "nc-sender-connect.54fea19c": {
 "as": "root",
 "carries": {"direction":"get","path":"/tmp/tree/top.bin"},
 "channel": "nc1",
+"step": "nc-sender-connect",
+"to": "10.9.9.1:40002"
+},
+"nc-sender-connect.60dc1425": {
+"as": "alice",
+"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R2>/hold/top.bin"},
+"channel": "nc2",
 "step": "nc-sender-connect",
 "to": "10.9.9.1:40002"
 },
@@ -2151,13 +2146,6 @@
 "note": "opened",
 "terminal": false
 },
-"note-opened.aab5b0b3": {
-"as_user": "alice",
-"by": "a named session",
-"name": "__exec_pool_5__",
-"note": "opened",
-"terminal": null
-},
 "note-opened.b2dc945e": {
 "as_user": "carol",
 "by": "a named session",
@@ -2186,13 +2174,6 @@
 "note": "opened",
 "terminal": null
 },
-"note-opened.d2823892": {
-"as_user": "alice",
-"by": "a named session",
-"name": "__exec_pool_5__",
-"note": "opened",
-"terminal": false
-},
 "note-opened.d7892195": {
 "as_user": "dave",
 "by": "a named session",
@@ -2204,13 +2185,6 @@
 "as_user": "dave",
 "by": "a named session",
 "name": "__exec_pool_2__",
-"note": "opened",
-"terminal": null
-},
-"note-opened.e24f11a5": {
-"as_user": "alice",
-"by": "a named session",
-"name": "__exec_pool_4__",
 "note": "opened",
 "terminal": null
 },
@@ -2405,13 +2379,6 @@
 "note": "served",
 "plain": false
 },
-"note-served.63e0710a": {
-"by": "a pooled session",
-"key": "alice",
-"name": "__exec_pool_5__",
-"note": "served",
-"plain": false
-},
 "note-served.676d1326": {
 "by": "a pooled session",
 "key": "alice",
@@ -2466,13 +2433,6 @@
 "note": "served",
 "plain": false
 },
-"note-served.c8e88cf1": {
-"by": "a pooled session",
-"key": "alice",
-"name": "__exec_pool_4__",
-"note": "served",
-"plain": false
-},
 "note-served.cdcb9139": {
 "by": "the host's own session",
 "note": "served",
@@ -2519,13 +2479,6 @@
 "name": "__exec_pool_1__",
 "note": "served",
 "plain": false
-},
-"note-served.f9371335": {
-"by": "a pooled session",
-"key": "alice",
-"name": "__exec_pool_5__",
-"note": "served",
-"plain": true
 },
 "note-served.fc3e5f35": {
 "by": "the host's own session",
@@ -2667,12 +2620,6 @@
 "as": "alice",
 "channel": "c2.ch3",
 "command": "OTTO_SESSION=<R9> exec \"${SHELL:-/bin/sh}\" -l 2>&1",
-"step": "opened-with"
-},
-"opened-with.5ac813d8": {
-"as": "alice",
-"channel": "c1.ch6",
-"command": "OTTO_SESSION=<R22> exec \"${SHELL:-/bin/sh}\" -l 2>&1",
 "step": "opened-with"
 },
 "opened-with.5b298476": {
@@ -3730,6 +3677,12 @@
 "command": "( out=$(ss -tln -4 sport = :9000) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9000) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
 "step": "ran"
 },
+"ran.04f2aa5c": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R6> 1000",
+"step": "ran"
+},
 "ran.05872782": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -3758,12 +3711,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R2>",
-"step": "ran"
-},
-"ran.075ef78a": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R5>/in/top.bin /tmp/otto-xfer-root-<R5>/hold/top.bin",
 "step": "ran"
 },
 "ran.076458ae": {
@@ -3802,6 +3749,12 @@
 "command": "chmod 640 -- /tmp/file.bin",
 "step": "ran"
 },
+"ran.08a10b84": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "chmod 600 -- /tmp/otto-xfer-root-<R6>/hold/nested.bin",
+"step": "ran"
+},
 "ran.092202b0": {
 "as": "alice",
 "channel": "t1",
@@ -3830,12 +3783,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin",
-"step": "ran"
-},
-"ran.09ee9c8b": {
-"as": "alice",
-"channel": "c1.ch6",
-"command": "stat -c %s -- /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
 "ran.0a80fe5b": {
@@ -3886,6 +3833,12 @@
 "command": "id -u carol && id -g carol && printf '%s\\n' ~carol",
 "step": "ran"
 },
+"ran.0e30ce90": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "stat -c %s -- /tmp/otto-xfer-root-<R1>/in/top.bin 2>/dev/null || echo MISSING",
+"step": "ran"
+},
 "ran.0f713ca7": {
 "as": "alice",
 "channel": "c2.ch3",
@@ -3902,12 +3855,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "md5sum -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
-"step": "ran"
-},
-"ran.0fe61573": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R4>/in",
 "step": "ran"
 },
 "ran.110b8452": {
@@ -4012,12 +3959,6 @@
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
 "step": "ran"
 },
-"ran.18145f62": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "stat -L -c '%s %F' -- /tmp/otto-xfer-root-<R2>/hold/top.bin",
-"step": "ran"
-},
 "ran.193bbf4e": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -4058,12 +3999,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.1b194ab1": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R0>/hold/nested.bin",
 "step": "ran"
 },
 "ran.1b27afb5": {
@@ -4258,6 +4193,12 @@
 "command": "nc 10.9.9.1 40001 < /tmp/tree/sub/nested.bin 2>/dev/null",
 "step": "ran"
 },
+"ran.2421ac17": {
+"as": "alice",
+"channel": "c1.ch3",
+"command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\" 9000 \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
+"step": "ran"
+},
 "ran.24860152": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4330,6 +4271,12 @@
 "command": "stat -L -c '%s %F' -- /tmp/otto-xfer-root-<R0>/hold/file.bin",
 "step": "ran"
 },
+"ran.2872309c": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R9>",
+"step": "ran"
+},
 "ran.287492ae": {
 "as": "erin",
 "channel": "c1.ch2",
@@ -4354,12 +4301,6 @@
 "command": "md5sum -- /tmp/file.bin",
 "step": "ran"
 },
-"ran.29b42e83": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chmod 600 -- /tmp/otto-xfer-root-<R4>/hold/top.bin",
-"step": "ran"
-},
 "ran.29cd5119": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4376,12 +4317,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R2>/in/nested.bin /tmp/otto-xfer-root-<R2>/hold/nested.bin",
-"step": "ran"
-},
-"ran.2b752e14": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.2b79772e": {
@@ -4414,6 +4349,12 @@
 "command": "chmod 600 -- /tmp/otto-xfer-root-<R0>/hold/nested.bin",
 "step": "ran"
 },
+"ran.2ea89c97": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/top.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.2ebd0420": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -4432,6 +4373,12 @@
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R5>/in",
 "step": "ran"
 },
+"ran.2f2ae384": {
+"as": "alice",
+"channel": "c1.ch4",
+"command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\" 9000 \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
+"step": "ran"
+},
 "ran.2f59969e": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4448,12 +4395,6 @@
 "as": "alice",
 "channel": "c1.ch3",
 "command": "id -u erin && id -g erin && printf '%s\\n' ~erin",
-"step": "ran"
-},
-"ran.31784c72": {
-"as": "erin",
-"channel": "c1.ch2",
-"command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R4>/hold/top.bin /tmp/tree/top.bin",
 "step": "ran"
 },
 "ran.31ae4363": {
@@ -4496,12 +4437,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R0>/in/top.bin /tmp/otto-xfer-root-<R0>/hold/top.bin",
-"step": "ran"
-},
-"ran.3490c2ab": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "mv -- /tmp/otto-xfer-root-<R1>/in/top.bin.otto-00000001 /tmp/otto-xfer-root-<R1>/in/top.bin",
 "step": "ran"
 },
 "ran.35257afe": {
@@ -4678,12 +4613,6 @@
 "command": "chmod 0711 -- /tmp/otto-xfer-root-<R0>/hold",
 "step": "ran"
 },
-"ran.3d54f6d9": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chmod 0711 -- /tmp/otto-xfer-root-<R7>/hold",
-"step": "ran"
-},
 "ran.3e83df6e": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4708,6 +4637,12 @@
 "command": "stat -c %s -- /tmp/tree/top.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
+"ran.3ef618eb": {
+"as": "alice",
+"channel": "c1.ch4",
+"command": "stat -c %s -- /tmp/otto-xfer-root-<R6>/in/nested.bin 2>/dev/null || echo MISSING",
+"step": "ran"
+},
 "ran.3f0f755f": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4718,12 +4653,6 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "id -u erin && id -g erin && printf '%s\\n' ~erin",
-"step": "ran"
-},
-"ran.3f74e23f": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chmod 600 -- /tmp/otto-xfer-root-<R5>/hold/top.bin",
 "step": "ran"
 },
 "ran.3f92010d": {
@@ -4778,6 +4707,12 @@
 "as": "erin",
 "channel": "c1.ch2",
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R2>/in/file.bin",
+"step": "ran"
+},
+"ran.4136ba89": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R9> 1004",
 "step": "ran"
 },
 "ran.414c743e": {
@@ -4870,28 +4805,22 @@
 "command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\"  \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
 "step": "ran"
 },
+"ran.450c4762": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R6>/hold/nested.bin",
+"step": "ran"
+},
 "ran.454eee0e": {
 "as": "erin",
 "channel": "c1.ch2",
 "command": "md5sum -- /tmp/file.bin.otto-00000001",
 "step": "ran"
 },
-"ran.454f189a": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R7>",
-"step": "ran"
-},
 "ran.456fca6b": {
 "as": "carol",
 "channel": "c1.ch2",
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin",
-"step": "ran"
-},
-"ran.45b250a9": {
-"as": "alice",
-"channel": "c1.ch6",
-"command": "( out=$(ss -tln -4 sport = :9001) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9001) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
 "step": "ran"
 },
 "ran.4660045a": {
@@ -4934,12 +4863,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "md5sum -- /tmp/otto-xfer-root-<R1>/hold/file.bin",
-"step": "ran"
-},
-"ran.48ed26d6": {
-"as": "erin",
-"channel": "c1.ch2",
-"command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R7>/in/top.bin",
 "step": "ran"
 },
 "ran.49421a59": {
@@ -5026,6 +4949,12 @@
 "command": "timeout 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
 "step": "ran"
 },
+"ran.4da6ef0d": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "nc 10.9.9.1 40001 < /tmp/otto-xfer-root-<R1>/hold/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.4e196c49": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -5036,12 +4965,6 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.4ecf49eb": {
-"as": "erin",
-"channel": "c1.ch2",
-"command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R5>/hold/top.bin /tmp/tree/top.bin",
 "step": "ran"
 },
 "ran.4f1a4be2": {
@@ -5056,12 +4979,6 @@
 "command": "stat -L -c '%s %F' -- /tmp/tree/sub/nested.bin",
 "step": "ran"
 },
-"ran.4f339671": {
-"as": "alice",
-"channel": "c1.ch4",
-"command": "nc 10.9.9.1 40001 < /tmp/otto-xfer-root-<R1>/hold/nested.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.4f863416": {
 "as": "erin",
 "channel": "c1.ch2",
@@ -5072,6 +4989,12 @@
 "as": "dave",
 "channel": "c1.ch2",
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
+"step": "ran"
+},
+"ran.502d3762": {
+"as": "alice",
+"channel": "c1.ch3",
+"command": "mv -- /tmp/otto-xfer-root-<R6>/in/nested.bin.otto-00000002 /tmp/otto-xfer-root-<R6>/in/nested.bin",
 "step": "ran"
 },
 "ran.504d62a1": {
@@ -5162,12 +5085,6 @@
 "as": "alice",
 "channel": "c1.ch3",
 "command": "( out=$(ss -tln -4 sport = :9001) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9001) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
-"step": "ran"
-},
-"ran.5846d8c9": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R4> 1000",
 "step": "ran"
 },
 "ran.58737f1e": {
@@ -5290,16 +5207,16 @@
 "command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1003",
 "step": "ran"
 },
+"ran.5cc6b2bc": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "chown -h 1000 -- /tmp/otto-xfer-root-<R9>/hold/top.bin",
+"step": "ran"
+},
 "ran.5cd63d6a": {
 "as": "root",
 "channel": "c1.ch1",
 "command": "stat -c %s -- /tmp/tree/sub/nested.bin",
-"step": "ran"
-},
-"ran.5d60e49a": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R1>/in",
 "step": "ran"
 },
 "ran.5d8d0c1b": {
@@ -5338,16 +5255,16 @@
 "command": "chown -h 1000 -- /tmp/otto-xfer-root-<R3>/hold/file.bin",
 "step": "ran"
 },
+"ran.5f624eea": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "md5sum -- /tmp/otto-xfer-root-<R1>/in/nested.bin.otto-00000002",
+"step": "ran"
+},
 "ran.5f6792a9": {
 "as": "alice",
 "channel": "c2.ch1",
 "command": "nc 10.9.9.1 40001 < /tmp/otto-xfer-root-<R1>/hold/file.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.5f84723a": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R5>/hold/top.bin",
 "step": "ran"
 },
 "ran.5fa4a28a": {
@@ -5506,6 +5423,12 @@
 "command": "sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R5>",
 "step": "ran"
 },
+"ran.68579328": {
+"as": "alice",
+"channel": "c1.ch4",
+"command": "( out=$(ss -tln -4 sport = :9001) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9001) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
+"step": "ran"
+},
 "ran.68e756e3": {
 "as": "alice",
 "channel": "c2.ch1",
@@ -5524,10 +5447,10 @@
 "command": "stat -c %s -- /tmp/second.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
-"ran.6a275ef2": {
+"ran.69c413d9": {
 "as": "alice",
-"channel": "c1.ch1",
-"command": "md5sum -- /tmp/otto-xfer-root-<R2>/in/nested.bin.otto-00000002",
+"channel": "c1.ch3",
+"command": "stat -c %s -- /tmp/otto-xfer-root-<R5>/in/nested.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
 "ran.6a30ed8e": {
@@ -5590,6 +5513,12 @@
 "command": "chown -h 0:0 -- /tmp/otto-xfer-root-<R0>/new/file.bin",
 "step": "ran"
 },
+"ran.6e1e5de3": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "stat -c %s -- /tmp/otto-xfer-root-<R0>/in/top.bin 2>/dev/null || echo MISSING",
+"step": "ran"
+},
 "ran.6e52a283": {
 "as": "root",
 "channel": "c1.ch2",
@@ -5612,12 +5541,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "chown -h 1000 -- /tmp/otto-xfer-root-<R1>/hold/top.bin",
-"step": "ran"
-},
-"ran.6f4881b2": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R4>/in/top.bin /tmp/otto-xfer-root-<R4>/hold/top.bin",
 "step": "ran"
 },
 "ran.6f546c72": {
@@ -5728,6 +5651,12 @@
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R3>/in/file.bin",
 "step": "ran"
 },
+"ran.751f7dd7": {
+"as": "erin",
+"channel": "c1.ch2",
+"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R9>/in",
+"step": "ran"
+},
 "ran.75e571df": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -5750,6 +5679,12 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "stat -L -c '%s %F' -- /tmp/otto-xfer-root-<R0>/hold/nested.bin",
+"step": "ran"
+},
+"ran.78a94909": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R6>/in/nested.bin /tmp/otto-xfer-root-<R6>/hold/nested.bin",
 "step": "ran"
 },
 "ran.78f1a882": {
@@ -5816,12 +5751,6 @@
 "as": "alice",
 "channel": "c1.ch3",
 "command": "stat -c %s -- /tmp/tree/sub/nested.bin 2>/dev/null || echo MISSING",
-"step": "ran"
-},
-"ran.7c072c55": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R7>/in/top.bin /tmp/otto-xfer-root-<R7>/hold/top.bin",
 "step": "ran"
 },
 "ran.7c22b92c": {
@@ -5980,6 +5909,12 @@
 "command": "mv -- /tmp/otto-xfer-root-<R1>/in/file.bin.otto-00000001 /tmp/otto-xfer-root-<R1>/in/file.bin",
 "step": "ran"
 },
+"ran.84af4d87": {
+"as": "alice",
+"channel": "c1.ch3",
+"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R5>/in/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.84d125e3": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -6026,6 +5961,12 @@
 "as": "erin",
 "channel": "c1.ch2",
 "command": "stat -L -c '%s %F' -- /tmp/file.bin",
+"step": "ran"
+},
+"ran.88464f27": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "mv -- /tmp/otto-xfer-root-<R1>/in/nested.bin.otto-00000002 /tmp/otto-xfer-root-<R1>/in/nested.bin",
 "step": "ran"
 },
 "ran.887217de": {
@@ -6106,6 +6047,12 @@
 "command": "stat -c %s -- /tmp/file.bin",
 "step": "ran"
 },
+"ran.8adc999d": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "chmod 0711 -- /tmp/otto-xfer-root-<R9>/hold",
+"step": "ran"
+},
 "ran.8b0865e0": {
 "as": "alice",
 "channel": "t2",
@@ -6116,12 +6063,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "port=proc; if command -v ss >/dev/null 2>&1; then port=ss; elif command -v netstat >/dev/null 2>&1; then port=netstat; elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then port=python; fi; listener=proc; if command -v ss >/dev/null 2>&1; then listener=ss; elif command -v netstat >/dev/null 2>&1; then listener=netstat; fi; echo \"$port $listener\"",
-"step": "ran"
-},
-"ran.8b2c117c": {
-"as": "alice",
-"channel": "c1.ch6",
-"command": "id -un",
 "step": "ran"
 },
 "ran.8b63efb4": {
@@ -6136,22 +6077,16 @@
 "command": "md5sum -- /tmp/otto-xfer-root-<R1>/hold/file.bin",
 "step": "ran"
 },
-"ran.8df7bc37": {
-"as": "erin",
-"channel": "c1.ch2",
-"command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R0>/hold/nested.bin /tmp/tree/sub/nested.bin",
-"step": "ran"
-},
 "ran.8e0b0ac1": {
 "as": "carol",
 "channel": "c1.ch1",
 "command": "stat -c %s -- /tmp/file.bin",
 "step": "ran"
 },
-"ran.8f51f072": {
+"ran.8f2ee0cb": {
 "as": "alice",
-"channel": "c1.ch4",
-"command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\"  \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
+"channel": "c1.ch3",
+"command": "md5sum -- /tmp/otto-xfer-root-<R6>/in/nested.bin.otto-00000002",
 "step": "ran"
 },
 "ran.8f5860cd": {
@@ -6170,6 +6105,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\" 9000 \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
+"step": "ran"
+},
+"ran.8fed9560": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R6>",
 "step": "ran"
 },
 "ran.90282f3d": {
@@ -6274,22 +6215,10 @@
 "command": "mv -f -T -- /tmp/otto-xfer-root-<R0>/new/file.bin /tmp/file.bin",
 "step": "ran"
 },
-"ran.941d151b": {
-"as": "alice",
-"channel": "c1.ch6",
-"command": "( out=$(ss -tln -4 sport = :9000) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9000) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
-"step": "ran"
-},
 "ran.9424edfb": {
 "as": "erin",
 "channel": "c1.ch2",
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R8>/in",
-"step": "ran"
-},
-"ran.945ba3bc": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "id -un",
 "step": "ran"
 },
 "ran.953e5792": {
@@ -6308,12 +6237,6 @@
 "as": "root",
 "channel": "c2.ch2",
 "command": "chmod 0711 -- /tmp/otto-xfer-root-<R2>/hold",
-"step": "ran"
-},
-"ran.95aa7432": {
-"as": "erin",
-"channel": "c1.ch2",
-"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R7>/in",
 "step": "ran"
 },
 "ran.960f3783": {
@@ -6430,6 +6353,12 @@
 "command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/top.bin 2>/dev/null",
 "step": "ran"
 },
+"ran.9bb312e0": {
+"as": "alice",
+"channel": "c1.ch5",
+"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R6>/in/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.9ca44b31": {
 "as": "root",
 "channel": "c1.ch1",
@@ -6506,12 +6435,6 @@
 "as": "erin",
 "channel": "c1.ch2",
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R4>/in",
-"step": "ran"
-},
-"ran.a3c08020": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R7> 1004",
 "step": "ran"
 },
 "ran.a3c1abdf": {
@@ -6610,6 +6533,12 @@
 "command": "stat -L -c '%s %F' -- /tmp/tree/top.bin",
 "step": "ran"
 },
+"ran.aa783b8c": {
+"as": "alice",
+"channel": "c1.ch3",
+"command": "mv -- /tmp/otto-xfer-root-<R1>/in/top.bin.otto-00000001 /tmp/otto-xfer-root-<R1>/in/top.bin",
+"step": "ran"
+},
 "ran.aa99ee35": {
 "as": "root",
 "channel": "c1.ch2",
@@ -6688,12 +6617,6 @@
 "command": "pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
-"ran.af40b2ff": {
-"as": "alice",
-"channel": "c1.ch3",
-"command": "md5sum -- /tmp/otto-xfer-root-<R5>/in/nested.bin.otto-00000002",
-"step": "ran"
-},
 "ran.af6607d9": {
 "as": "root",
 "channel": "c1.ch2",
@@ -6754,12 +6677,6 @@
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R3>/in",
 "step": "ran"
 },
-"ran.b36b0557": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R0>/in/nested.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.b3cd98eb": {
 "as": "root",
 "channel": "c1.ch2",
@@ -6808,12 +6725,6 @@
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
-"ran.b611c82d": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R5>/in/top.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.b624f6ab": {
 "as": "alice",
 "channel": "c2.ch1",
@@ -6842,6 +6753,12 @@
 "as": "carol",
 "channel": "c1.ch1",
 "command": "mv -- /tmp/tree/sub/nested.bin.otto-00000002 /tmp/tree/sub/nested.bin",
+"step": "ran"
+},
+"ran.b6e7f0f6": {
+"as": "alice",
+"channel": "c1.ch4",
+"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R6>/in",
 "step": "ran"
 },
 "ran.b703008b": {
@@ -6914,6 +6831,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "stat -c %s -- /tmp/first.bin 2>/dev/null || echo MISSING",
+"step": "ran"
+},
+"ran.bae5fe25": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "chmod 600 -- /tmp/otto-xfer-root-<R9>/hold/top.bin",
 "step": "ran"
 },
 "ran.bafbfe6d": {
@@ -7024,12 +6947,6 @@
 "command": "port=proc; if command -v ss >/dev/null 2>&1; then port=ss; elif command -v netstat >/dev/null 2>&1; then port=netstat; elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then port=python; fi; listener=proc; if command -v ss >/dev/null 2>&1; then listener=ss; elif command -v netstat >/dev/null 2>&1; then listener=netstat; fi; echo \"$port $listener\"",
 "step": "ran"
 },
-"ran.c0ed84ab": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "stat -c %s -- /tmp/otto-xfer-root-<R5>/in/top.bin 2>/dev/null || echo MISSING",
-"step": "ran"
-},
 "ran.c121aeb4": {
 "as": "alice",
 "channel": "t2",
@@ -7100,12 +7017,6 @@
 "as": "alice",
 "channel": "c2.ch1",
 "command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/file.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.c5c6f533": {
-"as": "alice",
-"channel": "c1.ch6",
-"command": "stat -c %s -- /tmp/otto-xfer-root-<R0>/in/nested.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
 "ran.c63cbed1": {
@@ -7228,6 +7139,12 @@
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
+"ran.cb6ef9e5": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R9>/in/top.bin /tmp/otto-xfer-root-<R9>/hold/top.bin",
+"step": "ran"
+},
 "ran.cbcef237": {
 "as": "root",
 "channel": "c1.ch1",
@@ -7294,12 +7211,6 @@
 "command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
-"ran.cd96de65": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
-"step": "ran"
-},
 "ran.cdb152a1": {
 "as": "alice",
 "channel": "t2",
@@ -7328,12 +7239,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "md5sum -- /tmp/file.bin.otto-00000001",
-"step": "ran"
-},
-"ran.cfa25fab": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "stat -c %s -- /tmp/otto-xfer-root-<R4>/in/top.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
 "ran.cfc96ccd": {
@@ -7468,6 +7373,12 @@
 "command": "port=proc; if command -v ss >/dev/null 2>&1; then port=ss; elif command -v netstat >/dev/null 2>&1; then port=netstat; elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then port=python; fi; listener=proc; if command -v ss >/dev/null 2>&1; then listener=ss; elif command -v netstat >/dev/null 2>&1; then listener=netstat; fi; echo \"$port $listener\"",
 "step": "ran"
 },
+"ran.d738ebe2": {
+"as": "erin",
+"channel": "c1.ch2",
+"command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R9>/in/top.bin",
+"step": "ran"
+},
 "ran.d7afc98d": {
 "as": "dave",
 "channel": "c1.ch2",
@@ -7484,6 +7395,12 @@
 "as": "carol",
 "channel": "c1.ch1",
 "command": "chmod 640 -- /tmp/file.bin",
+"step": "ran"
+},
+"ran.d7db8e2e": {
+"as": "alice",
+"channel": "c1.ch3",
+"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R6>/in",
 "step": "ran"
 },
 "ran.d8870aef": {
@@ -7684,12 +7601,6 @@
 "command": "mv -- /tmp/otto-xfer-root-<R1>/in/nested.bin.otto-00000002 /tmp/otto-xfer-root-<R1>/in/nested.bin",
 "step": "ran"
 },
-"ran.e2ed4228": {
-"as": "alice",
-"channel": "c1.ch3",
-"command": "mv -- /tmp/otto-xfer-root-<R5>/in/nested.bin.otto-00000002 /tmp/otto-xfer-root-<R5>/in/nested.bin",
-"step": "ran"
-},
 "ran.e35c8fe6": {
 "as": "carol",
 "channel": "c1.ch2",
@@ -7750,6 +7661,12 @@
 "command": "rm -f -- /tmp/file.bin.otto-00000001",
 "step": "ran"
 },
+"ran.e57a3e78": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/top.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.e5d98929": {
 "as": "root",
 "channel": "c1.ch3",
@@ -7760,12 +7677,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R0> 1004",
-"step": "ran"
-},
-"ran.e66a64c7": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R4>/hold/top.bin",
 "step": "ran"
 },
 "ran.e6a10679": {
@@ -7802,6 +7713,12 @@
 "as": "erin",
 "channel": "c1.ch2",
 "command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R0>/hold/top.bin /tmp/tree/top.bin",
+"step": "ran"
+},
+"ran.e838483f": {
+"as": "alice",
+"channel": "c1.ch4",
+"command": "stat -L -c '%s %F' -- /tmp/otto-xfer-root-<R2>/hold/top.bin",
 "step": "ran"
 },
 "ran.e8795572": {
@@ -7912,12 +7829,6 @@
 "command": "nc 10.9.9.1 40002 < /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
-"ran.ede8020f": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R4>/in/top.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.ee52c298": {
 "as": "root",
 "channel": "c1.ch1",
@@ -7988,12 +7899,6 @@
 "as": "bob",
 "channel": "c1.ch2",
 "command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R1>/hold/file.bin /tmp/file.bin",
-"step": "ran"
-},
-"ran.f06dfc29": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R5>/in",
 "step": "ran"
 },
 "ran.f08f284d": {
@@ -8086,12 +7991,6 @@
 "command": "id -u carol && id -g carol && printf '%s\\n' ~carol",
 "step": "ran"
 },
-"ran.f4c98701": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chown -h 1000 -- /tmp/otto-xfer-root-<R7>/hold/top.bin",
-"step": "ran"
-},
 "ran.f5af69c6": {
 "as": "alice",
 "channel": "t2",
@@ -8102,12 +8001,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
-"step": "ran"
-},
-"ran.f61d6bb4": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "mv -- /tmp/otto-xfer-root-<R2>/in/nested.bin.otto-00000002 /tmp/otto-xfer-root-<R2>/in/nested.bin",
 "step": "ran"
 },
 "ran.f70d568b": {
@@ -8170,22 +8063,28 @@
 "command": "chmod 600 -- /tmp/otto-xfer-root-<R1>/hold/file.bin",
 "step": "ran"
 },
+"ran.f90730c6": {
+"as": "erin",
+"channel": "c1.ch2",
+"command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R6>/hold/nested.bin /tmp/tree/sub/nested.bin",
+"step": "ran"
+},
 "ran.f91ddcdf": {
 "as": "alice",
 "channel": "t1",
 "command": "stat -c %s -- file.bin",
 "step": "ran"
 },
-"ran.f9425c0e": {
-"as": "alice",
-"channel": "c1.ch4",
-"command": "port=proc; if command -v ss >/dev/null 2>&1; then port=ss; elif command -v netstat >/dev/null 2>&1; then port=netstat; elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then port=python; fi; listener=proc; if command -v ss >/dev/null 2>&1; then listener=ss; elif command -v netstat >/dev/null 2>&1; then listener=netstat; fi; echo \"$port $listener\"",
-"step": "ran"
-},
 "ran.f9534717": {
 "as": "alice",
 "channel": "c1.ch1",
 "command": "nc 10.9.9.1 40002 < /tmp/otto-xfer-root-<R1>/hold/top.bin 2>/dev/null",
+"step": "ran"
+},
+"ran.f9df6bce": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "chmod 0711 -- /tmp/otto-xfer-root-<R6>/hold",
 "step": "ran"
 },
 "ran.f9f1645a": {
@@ -8234,12 +8133,6 @@
 "as": "bob",
 "channel": "c1.ch2",
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
-"step": "ran"
-},
-"ran.fd50da97": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "chmod 600 -- /tmp/otto-xfer-root-<R7>/hold/top.bin",
 "step": "ran"
 },
 "ran.fd6fd421": {
@@ -8821,6 +8714,14 @@
 "command": "scp -t -r /tmp/file.bin",
 "step": "scp"
 },
+"scp.808905de": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R9>/hold/top.bin"},
+"channel": "c1.ch5",
+"command": "scp -f -r /tmp/otto-xfer-root-<R9>/hold/top.bin",
+"step": "scp"
+},
 "scp.8629d346": {
 "answer": "ok",
 "as": "root",
@@ -8907,14 +8808,6 @@
 "carries": {"direction":"get","path":"/tmp/file.bin"},
 "channel": "c1.ch2",
 "command": "scp -f -r /tmp/file.bin",
-"step": "scp"
-},
-"scp.a451f982": {
-"answer": "ok",
-"as": "alice",
-"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R7>/hold/top.bin"},
-"channel": "c1.ch5",
-"command": "scp -f -r /tmp/otto-xfer-root-<R7>/hold/top.bin",
 "step": "scp"
 },
 "scp.a68b1dc3": {
@@ -9209,6 +9102,14 @@
 "path": "file.bin",
 "step": "sftp-get"
 },
+"sftp-get.81e12e0c": {
+"answer": "ok",
+"as": "alice",
+"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R9>/hold/top.bin"},
+"channel": "c1.ch4",
+"path": "/tmp/otto-xfer-root-<R9>/hold/top.bin",
+"step": "sftp-get"
+},
 "sftp-get.968c1662": {
 "answer": "Permission denied",
 "as": "alice",
@@ -9303,14 +9204,6 @@
 "carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R3>/hold/file.bin"},
 "channel": "c1.ch3",
 "path": "/tmp/otto-xfer-root-<R3>/hold/file.bin",
-"step": "sftp-get"
-},
-"sftp-get.fdd3e9e6": {
-"answer": "ok",
-"as": "alice",
-"carries": {"direction":"get","path":"/tmp/otto-xfer-root-<R7>/hold/top.bin"},
-"channel": "c1.ch4",
-"path": "/tmp/otto-xfer-root-<R7>/hold/top.bin",
 "step": "sftp-get"
 },
 "sftp-open.2ffbfb69": {
@@ -9845,13 +9738,6 @@
 "command": "printf %s aG9zdC1yZWNvcmQgdHJhbnNmZXIgYnl0ZXMK | base64 -d > /tmp/otto-xfer-root-<R0>/in/file.bin.otto-00000001",
 "step": "shell-put-chunk"
 },
-"shell-put-chunk.0baf4453": {
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R2>/in/nested.bin.otto-00000002"},
-"channel": "c1.ch1",
-"command": "printf %s aG9zdC1yZWNvcmQgbmVzdGVkIGJ5dGVzCg== | base64 -d > /tmp/otto-xfer-root-<R2>/in/nested.bin.otto-00000002",
-"step": "shell-put-chunk"
-},
 "shell-put-chunk.1366c9d0": {
 "as": "root",
 "carries": {"direction":"put","path":"/tmp/tree/sub/nested.bin.otto-00000002"},
@@ -9864,6 +9750,13 @@
 "carries": {"direction":"put","path":"/tmp/file.bin.otto-00000001"},
 "channel": "c2.ch1",
 "command": "printf %s aG9zdC1yZWNvcmQgdHJhbnNmZXIgYnl0ZXMK | base64 -d > /tmp/file.bin.otto-00000001",
+"step": "shell-put-chunk"
+},
+"shell-put-chunk.1bdbc4cc": {
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/nested.bin.otto-00000002"},
+"channel": "c1.ch1",
+"command": "printf %s aG9zdC1yZWNvcmQgbmVzdGVkIGJ5dGVzCg== | base64 -d > /tmp/otto-xfer-root-<R1>/in/nested.bin.otto-00000002",
 "step": "shell-put-chunk"
 },
 "shell-put-chunk.1ca49357": {
@@ -9899,6 +9792,13 @@
 "carries": {"direction":"put","path":"/tmp/tree/sub/nested.bin.otto-00000002"},
 "channel": "t1",
 "command": "printf %s aG9zdC1yZWNvcmQgbmVzdGVkIGJ5dGVzCg== | base64 -d > /tmp/tree/sub/nested.bin.otto-00000002",
+"step": "shell-put-chunk"
+},
+"shell-put-chunk.3f1f1631": {
+"as": "alice",
+"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R6>/in/nested.bin.otto-00000002"},
+"channel": "c1.ch3",
+"command": "printf %s aG9zdC1yZWNvcmQgbmVzdGVkIGJ5dGVzCg== | base64 -d > /tmp/otto-xfer-root-<R6>/in/nested.bin.otto-00000002",
 "step": "shell-put-chunk"
 },
 "shell-put-chunk.44074c04": {
@@ -9971,10 +9871,10 @@
 "command": "printf %s aG9zdC1yZWNvcmQgdHJhbnNmZXIgYnl0ZXMK | base64 -d > /tmp/otto-xfer-root-<R0>/in/file.bin.otto-00000001",
 "step": "shell-put-chunk"
 },
-"shell-put-chunk.9df52967": {
+"shell-put-chunk.9fff8a21": {
 "as": "alice",
 "carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R1>/in/top.bin.otto-00000001"},
-"channel": "c1.ch4",
+"channel": "c1.ch1",
 "command": "printf %s aG9zdC1yZWNvcmQgdHJhbnNmZXIgYnl0ZXMK | base64 -d > /tmp/otto-xfer-root-<R1>/in/top.bin.otto-00000001",
 "step": "shell-put-chunk"
 },
@@ -9983,13 +9883,6 @@
 "carries": {"direction":"put","path":"/tmp/file.bin.otto-00000001"},
 "channel": "t1",
 "command": "printf %s aG9zdC1yZWNvcmQgdHJhbnNmZXIgYnl0ZXMK | base64 -d > /tmp/file.bin.otto-00000001",
-"step": "shell-put-chunk"
-},
-"shell-put-chunk.c8e836fa": {
-"as": "alice",
-"carries": {"direction":"put","path":"/tmp/otto-xfer-root-<R5>/in/nested.bin.otto-00000002"},
-"channel": "c1.ch3",
-"command": "printf %s aG9zdC1yZWNvcmQgbmVzdGVkIGJ5dGVzCg== | base64 -d > /tmp/otto-xfer-root-<R5>/in/nested.bin.otto-00000002",
 "step": "shell-put-chunk"
 },
 "shell-put-chunk.cafc6651": {
@@ -10868,12 +10761,6 @@
 "command": "SUDO_PROMPT='<R17>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R8>/hold",
 "step": "typed"
 },
-"typed.02645501": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R10>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
-"step": "typed"
-},
 "typed.02b6f948": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -10910,16 +10797,22 @@
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /home/erin/file.bin /tmp/otto-xfer-root-<R3>/in/file.bin'",
 "step": "typed"
 },
+"typed.0461c1cd": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R17>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R9>/hold",
+"step": "typed"
+},
 "typed.049ec376": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R3>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R0>/in/file.bin /tmp/otto-xfer-root-<R0>/hold/file.bin",
 "step": "typed"
 },
-"typed.05075dc9": {
+"typed.04d04fde": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R4>/in/top.bin /tmp/otto-xfer-root-<R4>/hold/top.bin",
+"command": "SUDO_PROMPT='<R11>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
 "step": "typed"
 },
 "typed.0538f0d8": {
@@ -10976,18 +10869,6 @@
 "command": "SUDO_PROMPT='<R6>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R0>/hold/file.bin",
 "step": "typed"
 },
-"typed.0adb1b9e": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R6>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R2> 1000",
-"step": "typed"
-},
-"typed.0aefcf47": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R2>/in/nested.bin /tmp/otto-xfer-root-<R2>/hold/nested.bin",
-"step": "typed"
-},
 "typed.0b653393": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -11042,6 +10923,12 @@
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R2>/in/file.bin'",
 "step": "typed"
 },
+"typed.0fe3a2ca": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R8>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R0>/hold/nested.bin",
+"step": "typed"
+},
 "typed.1014d9c1": {
 "as": "root",
 "channel": "c1.ch1",
@@ -11084,6 +10971,12 @@
 "command": "SUDO_PROMPT='<R5>:' sudo -S mv -f -T -- /tmp/otto-xfer-root-<R0>/new/file.bin /tmp/file.bin",
 "step": "typed"
 },
+"typed.1382e255": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R13>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R4>/hold",
+"step": "typed"
+},
 "typed.13cfbaae": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -11120,10 +11013,22 @@
 "command": "SUDO_PROMPT='<R4>:' sudo -S sh -c 'cp -- \"$1\" \"$2\" || exit; exec rm -f -- \"$1\"' sh /tmp/otto-xfer-root-<R0>/hold/file.bin /tmp/otto-xfer-root-<R0>/new/file.bin",
 "step": "typed"
 },
+"typed.14f7eb8a": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R10>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R3>/hold",
+"step": "typed"
+},
 "typed.154f5587": {
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R3>/in'",
+"step": "typed"
+},
+"typed.16926a60": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R9>/in/top.bin'",
 "step": "typed"
 },
 "typed.169e5b76": {
@@ -11138,10 +11043,16 @@
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R4>/in'",
 "step": "typed"
 },
-"typed.19573cbf": {
+"typed.193577d3": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R14>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R1>/hold",
+"command": "SUDO_PROMPT='<R9>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R2>/in/nested.bin /tmp/otto-xfer-root-<R2>/hold/nested.bin",
+"step": "typed"
+},
+"typed.19abe989": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R2> 1004",
 "step": "typed"
 },
 "typed.19b8199e": {
@@ -11162,22 +11073,10 @@
 "command": "su -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R2>/in/file.bin'",
 "step": "typed"
 },
-"typed.1a8547c0": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R16>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R5>/hold/top.bin /tmp/tree/top.bin'",
-"step": "typed"
-},
 "typed.1aa9a91b": {
 "as": "alice",
 "channel": "c2.ch2",
 "command": "su -c 'sh -c '\"'\"'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3'\"'\"' sh /tmp/otto-xfer-root-<R2>/in/file.bin /tmp/otto-xfer-root-<R2>/hold/file.bin'",
-"step": "typed"
-},
-"typed.1b15e386": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R13>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R8>/hold/top.bin",
 "step": "typed"
 },
 "typed.1b955040": {
@@ -11202,12 +11101,6 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R3>:' sudo -S su -s /bin/sh erin -c 'mkdir -p -- /tmp/tree /tmp/tree/sub'",
-"step": "typed"
-},
-"typed.1d8ac11d": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "typed"
 },
 "typed.1db224b4": {
@@ -11246,12 +11139,6 @@
 "command": "SUDO_PROMPT='<R10>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R0>/hold",
 "step": "typed"
 },
-"typed.20d224f6": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R17>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R4>/in'",
-"step": "typed"
-},
 "typed.20dccfc6": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -11264,16 +11151,16 @@
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/sub/nested.bin /tmp/otto-xfer-root-<R0>/in/nested.bin'",
 "step": "typed"
 },
-"typed.21563256": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R0>/hold/nested.bin",
-"step": "typed"
-},
 "typed.2186665f": {
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/file.bin /tmp/file.bin'",
+"step": "typed"
+},
+"typed.21902d8e": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R9>/in'",
 "step": "typed"
 },
 "typed.21d61045": {
@@ -11294,16 +11181,22 @@
 "command": "SUDO_PROMPT='<R8>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R0>/in'",
 "step": "typed"
 },
+"typed.22ab92fc": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R14>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R6>/hold/nested.bin",
+"step": "typed"
+},
+"typed.22b3d773": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R9>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
+"step": "typed"
+},
 "typed.231feaaa": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R5>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/sub/nested.bin /tmp/otto-xfer-root-<R4>/in/nested.bin'",
-"step": "typed"
-},
-"typed.23290618": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R12>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "typed"
 },
 "typed.23ae5507": {
@@ -11378,22 +11271,22 @@
 "command": "sudo -n true </dev/null",
 "step": "typed"
 },
+"typed.27dfe875": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R12>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R9>/in/top.bin /tmp/otto-xfer-root-<R9>/hold/top.bin",
+"step": "typed"
+},
 "typed.282a43b2": {
 "as": "alice",
 "channel": "c2.ch2",
 "command": "SUDO_PROMPT='<R7>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R3>/hold/file.bin",
 "step": "typed"
 },
-"typed.28ac2d1d": {
+"typed.2929c905": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R19>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R2>",
-"step": "typed"
-},
-"typed.28d203ae": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R13>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R7>/hold/top.bin",
+"command": "SUDO_PROMPT='<R9>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R4>/hold/nested.bin",
 "step": "typed"
 },
 "typed.29bf5490": {
@@ -11426,12 +11319,6 @@
 "command": "SUDO_PROMPT='<R0>:' sudo -S id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "typed"
 },
-"typed.2b0e4937": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R10>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/nested.bin",
-"step": "typed"
-},
 "typed.2c2155ca": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -11448,6 +11335,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh carol -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin'",
+"step": "typed"
+},
+"typed.2e26f071": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R10>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R2>/in/top.bin'",
 "step": "typed"
 },
 "typed.2ef90108": {
@@ -11474,16 +11367,22 @@
 "command": "SUDO_PROMPT='<R7>:' sudo -S mv -f -T -- /tmp/otto-xfer-root-<R1>/new/file.bin /tmp/file.bin",
 "step": "typed"
 },
-"typed.31a9e127": {
+"typed.31edca69": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R16>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R3>",
+"command": "SUDO_PROMPT='<R13>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R5>/hold/nested.bin",
 "step": "typed"
 },
 "typed.32ed1556": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /home/erin/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin'",
+"step": "typed"
+},
+"typed.3322890a": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R9> 1004",
 "step": "typed"
 },
 "typed.3370f53c": {
@@ -11534,6 +11433,12 @@
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R1>/hold/nested.bin /tmp/tree/sub/nested.bin'",
 "step": "typed"
 },
+"typed.356deafd": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R10>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R1>/hold/top.bin",
+"step": "typed"
+},
 "typed.35b76fca": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -11582,6 +11487,12 @@
 "line": "su - root",
 "step": "typed"
 },
+"typed.38fc34bf": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1000",
+"step": "typed"
+},
 "typed.39241126": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -11612,16 +11523,22 @@
 "line": "sudo -i -u carol",
 "step": "typed"
 },
-"typed.3b054a97": {
+"typed.3b2c597a": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1004",
+"command": "SUDO_PROMPT='<R11>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "typed"
 },
 "typed.3b713a33": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R16>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R2>/hold",
+"step": "typed"
+},
+"typed.3bb07446": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R11>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R4>/hold/nested.bin",
 "step": "typed"
 },
 "typed.3c53203f": {
@@ -11678,6 +11595,18 @@
 "command": "SUDO_PROMPT='<R14>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
 "step": "typed"
 },
+"typed.40193e05": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R11>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/nested.bin",
+"step": "typed"
+},
+"typed.411a5f56": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R12>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R2>/in/top.bin /tmp/otto-xfer-root-<R2>/hold/top.bin",
+"step": "typed"
+},
 "typed.42d20b56": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -11732,16 +11661,16 @@
 "command": "SUDO_PROMPT='<R5>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/file.bin",
 "step": "typed"
 },
+"typed.4725d22e": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R7>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R2> 1000",
+"step": "typed"
+},
 "typed.480d0ef4": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R4>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R0> 1000",
-"step": "typed"
-},
-"typed.48455e3d": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R20>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R1>",
 "step": "typed"
 },
 "typed.49775e26": {
@@ -11754,6 +11683,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R8>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R3>/hold",
+"step": "typed"
+},
+"typed.4a9eb80b": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R14>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R8>/hold/top.bin",
 "step": "typed"
 },
 "typed.4c442356": {
@@ -11780,10 +11715,10 @@
 "command": "SUDO_PROMPT='<R9>:' sudo -S sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R3>/in",
 "step": "typed"
 },
-"typed.4e62315b": {
-"as": "alice",
+"typed.4e502e37": {
+"as": "root",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R12>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R4>/hold/top.bin",
+"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R6>/hold/nested.bin /tmp/tree/sub/nested.bin'",
 "step": "typed"
 },
 "typed.506095d4": {
@@ -11816,28 +11751,16 @@
 "line": "exit",
 "step": "typed"
 },
-"typed.52a87218": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R10>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R5>/in/nested.bin /tmp/otto-xfer-root-<R5>/hold/nested.bin",
-"step": "typed"
-},
 "typed.52ef07d7": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R7>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/file.bin /tmp/file.bin'",
 "step": "typed"
 },
-"typed.53449d50": {
+"typed.5383c37d": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R1>/hold/top.bin",
-"step": "typed"
-},
-"typed.535f1ee8": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R14>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R1>/hold/nested.bin /tmp/tree/sub/nested.bin'",
+"command": "SUDO_PROMPT='<R14>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R9>/hold/top.bin",
 "step": "typed"
 },
 "typed.540371dc": {
@@ -11868,6 +11791,12 @@
 "as": "carol",
 "channel": "c1.ch11",
 "line": "su - erin",
+"step": "typed"
+},
+"typed.56e48611": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R17>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R6>/hold/nested.bin /tmp/tree/sub/nested.bin'",
 "step": "typed"
 },
 "typed.570e655a": {
@@ -11930,6 +11859,12 @@
 "line": "exit",
 "step": "typed"
 },
+"typed.5a42eb6b": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R5>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R6> 1000",
+"step": "typed"
+},
 "typed.5adb8092": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -11952,12 +11887,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
-"step": "typed"
-},
-"typed.5bd96725": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R10>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R4>/hold/top.bin",
 "step": "typed"
 },
 "typed.5c519580": {
@@ -11994,12 +11923,6 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R8>:' sudo -S su -s /bin/sh carol -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R0>/in'",
-"step": "typed"
-},
-"typed.5e6a67ae": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R10>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R1>/in/top.bin'",
 "step": "typed"
 },
 "typed.5ea94639": {
@@ -12050,22 +11973,10 @@
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R0>/in'",
 "step": "typed"
 },
-"typed.603103e1": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R13>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/nested.bin /tmp/tree/sub/nested.bin'",
-"step": "typed"
-},
 "typed.613f44f0": {
 "as": "alice",
 "channel": "c2.ch2",
 "command": "SUDO_PROMPT='<R9>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R2>",
-"step": "typed"
-},
-"typed.619d4c42": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R7>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1000",
 "step": "typed"
 },
 "typed.61fb0d71": {
@@ -12122,18 +12033,6 @@
 "command": "SUDO_PROMPT='<R3>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R0>/in/file.bin'",
 "step": "typed"
 },
-"typed.665cf11b": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R5>/hold/top.bin /tmp/tree/top.bin'",
-"step": "typed"
-},
-"typed.670c3e04": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R12>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R5>/hold/nested.bin",
-"step": "typed"
-},
 "typed.67466b9b": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -12176,12 +12075,6 @@
 "command": "SUDO_PROMPT='<R6>:' sudo -S chown -h 0:0 -- /tmp/otto-xfer-root-<R1>/new/file.bin",
 "step": "typed"
 },
-"typed.697930f6": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R3>/hold/nested.bin",
-"step": "typed"
-},
 "typed.69c29fc3": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -12216,18 +12109,6 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R2>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R0>/in/file.bin /tmp/otto-xfer-root-<R0>/hold/file.bin",
-"step": "typed"
-},
-"typed.6e08a90d": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/nested.bin /tmp/tree/sub/nested.bin'",
-"step": "typed"
-},
-"typed.6e7e2a36": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R19>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R8>",
 "step": "typed"
 },
 "typed.6ea5aa4a": {
@@ -12276,12 +12157,6 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R3>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1002",
-"step": "typed"
-},
-"typed.7071f3fa": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R0>/hold",
 "step": "typed"
 },
 "typed.70a613e8": {
@@ -12348,6 +12223,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R5>:' sudo -S sh -c 'cp -- \"$1\" \"$2\" || exit; exec rm -f -- \"$1\"' sh /tmp/otto-xfer-root-<R1>/hold/file.bin /tmp/otto-xfer-root-<R1>/new/file.bin",
+"step": "typed"
+},
+"typed.73dc4b2d": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R4>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1000",
 "step": "typed"
 },
 "typed.7417e658": {
@@ -12470,22 +12351,10 @@
 "command": "SUDO_PROMPT='<R2>:' sudo -S true",
 "step": "typed"
 },
-"typed.7a7af836": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R14>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R2>/hold",
-"step": "typed"
-},
 "typed.7aea580b": {
 "as": "alice",
 "channel": "c2.ch2",
 "command": "SUDO_PROMPT='<R1>:' sudo -S true",
-"step": "typed"
-},
-"typed.7b0c09af": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R3>/hold",
 "step": "typed"
 },
 "typed.7b14a378": {
@@ -12536,10 +12405,10 @@
 "command": "SUDO_PROMPT='<R3>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1003",
 "step": "typed"
 },
-"typed.80095855": {
+"typed.7ed1b3af": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R5>/hold/top.bin",
+"command": "SUDO_PROMPT='<R11>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R9>/in/top.bin'",
 "step": "typed"
 },
 "typed.80148835": {
@@ -12552,6 +12421,18 @@
 "as": "carol",
 "channel": "c1.ch2",
 "line": "su - erin",
+"step": "typed"
+},
+"typed.807fd33b": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R14>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/top.bin",
+"step": "typed"
+},
+"typed.80d3aa49": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R10>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/top.bin /tmp/tree/top.bin'",
 "step": "typed"
 },
 "typed.812c3dd3": {
@@ -12576,12 +12457,6 @@
 "as": "alice",
 "channel": "c2.ch2",
 "command": "SUDO_PROMPT='<R9>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
-"step": "typed"
-},
-"typed.8240ec26": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R6>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1000",
 "step": "typed"
 },
 "typed.827dbcac": {
@@ -12620,28 +12495,10 @@
 "command": "SUDO_PROMPT='<R4>:' sudo -S sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R3>/in/file.bin",
 "step": "typed"
 },
-"typed.84e089fe": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R13>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R5>/hold/nested.bin",
-"step": "typed"
-},
 "typed.8513b17d": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R3>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1004",
-"step": "typed"
-},
-"typed.852cbac6": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R7>/in/top.bin'",
-"step": "typed"
-},
-"typed.853f94a5": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R15>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
 "step": "typed"
 },
 "typed.855f357e": {
@@ -12654,12 +12511,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh dave -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin'",
-"step": "typed"
-},
-"typed.86e5f523": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R1>/hold/top.bin",
 "step": "typed"
 },
 "typed.872ac844": {
@@ -12704,6 +12555,12 @@
 "line": "su - carol",
 "step": "typed"
 },
+"typed.883704cb": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R16>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R6>/hold",
+"step": "typed"
+},
 "typed.88506527": {
 "as": "alice",
 "channel": "t1",
@@ -12740,10 +12597,10 @@
 "command": "SUDO_PROMPT='<R6>:' sudo -S chown -h 1002:1002 -- /tmp/otto-xfer-root-<R1>/hold/file.bin",
 "step": "typed"
 },
-"typed.8b675a23": {
+"typed.8ae82987": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R20>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R7>",
+"command": "SUDO_PROMPT='<R14>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R1>/hold/top.bin /tmp/tree/top.bin'",
 "step": "typed"
 },
 "typed.8c1b27fe": {
@@ -12762,12 +12619,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh bob -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin'",
-"step": "typed"
-},
-"typed.8d45ee97": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R13>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/top.bin",
 "step": "typed"
 },
 "typed.8d7490a9": {
@@ -12792,12 +12643,6 @@
 "as": "carol",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R0>:' sudo -S id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
-"step": "typed"
-},
-"typed.8f4dcd21": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R14>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R2>/hold/nested.bin",
 "step": "typed"
 },
 "typed.8f827d11": {
@@ -12830,28 +12675,16 @@
 "command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'mkdir -p -- /tmp/tree /tmp/tree/sub'",
 "step": "typed"
 },
-"typed.923b3928": {
+"typed.924ffa4a": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R10>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R4>/hold/nested.bin",
+"command": "SUDO_PROMPT='<R15>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R2>/hold",
 "step": "typed"
 },
 "typed.92554baf": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin'",
-"step": "typed"
-},
-"typed.931a9d8b": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R4>/hold/top.bin /tmp/tree/top.bin'",
-"step": "typed"
-},
-"typed.93896230": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R1>/in/nested.bin /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "typed"
 },
 "typed.9499e8cb": {
@@ -12920,10 +12753,16 @@
 "command": "SUDO_PROMPT='<R6>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R1>/hold/file.bin",
 "step": "typed"
 },
-"typed.9ce5c16e": {
+"typed.9c8978bf": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R12>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/top.bin /tmp/tree/top.bin'",
+"command": "SUDO_PROMPT='<R18>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R6>",
+"step": "typed"
+},
+"typed.9dae572b": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R10>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R1>/in/nested.bin /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "typed"
 },
 "typed.9db9188b": {
@@ -12950,34 +12789,16 @@
 "line": "exit",
 "step": "typed"
 },
-"typed.9f3a84e7": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R19>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R7>/in'",
-"step": "typed"
-},
 "typed.9f43013c": {
 "as": "alice",
 "channel": "c2.ch2",
 "command": "SUDO_PROMPT='<R2>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R0> 1000",
 "step": "typed"
 },
-"typed.9f64d9ef": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R2>/in/top.bin'",
-"step": "typed"
-},
 "typed.9f883fa8": {
 "as": "carol",
 "channel": "p1",
 "command": "<&3 3<&- SUDO_PROMPT='<R0>:' sudo -S \"${SHELL:-/bin/sh}\" -c 'exec </dev/null; id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"'",
-"step": "typed"
-},
-"typed.a049d8b1": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R5>/in/top.bin /tmp/otto-xfer-root-<R5>/hold/top.bin",
 "step": "typed"
 },
 "typed.a0d18ef6": {
@@ -13028,12 +12849,6 @@
 "command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh bob -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin'",
 "step": "typed"
 },
-"typed.a3ee9146": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R2>/in/nested.bin /tmp/otto-xfer-root-<R2>/hold/nested.bin",
-"step": "typed"
-},
 "typed.a418eab2": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -13044,12 +12859,6 @@
 "as": "bob",
 "channel": "c2.ch1",
 "command": "<&3 3<&- SUDO_PROMPT='<R1>:' sudo -S \"${SHELL:-/bin/sh}\" -c 'exec </dev/null; id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"'",
-"step": "typed"
-},
-"typed.a4919e70": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R17>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R2>/in'",
 "step": "typed"
 },
 "typed.a4d4e799": {
@@ -13094,10 +12903,10 @@
 "command": "su -s /bin/sh erin -c 'mkdir -p -- /tmp/tree /tmp/tree/sub'",
 "step": "typed"
 },
-"typed.a998192c": {
+"typed.a9600773": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R16>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R7>/hold",
+"command": "SUDO_PROMPT='<R9>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1004",
 "step": "typed"
 },
 "typed.a9fc018f": {
@@ -13106,22 +12915,16 @@
 "command": "SUDO_PROMPT='<R19>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R2>/in'",
 "step": "typed"
 },
+"typed.aa128129": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R14>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R5>/hold/nested.bin",
+"step": "typed"
+},
 "typed.aab4bb6b": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R5>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R0>/hold/file.bin",
-"step": "typed"
-},
-"typed.ab102252": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R7>/in/top.bin /tmp/otto-xfer-root-<R7>/hold/top.bin",
-"step": "typed"
-},
-"typed.abf8e50f": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R18>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R5>",
 "step": "typed"
 },
 "typed.acda3ba2": {
@@ -13178,12 +12981,6 @@
 "command": "SUDO_PROMPT='<R7>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
 "step": "typed"
 },
-"typed.b2819a60": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R15>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R7>/hold/top.bin",
-"step": "typed"
-},
 "typed.b313775b": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -13206,12 +13003,6 @@
 "as": "alice",
 "channel": "c1.ch2",
 "line": "sudo -i -u carol",
-"step": "typed"
-},
-"typed.b3d0f500": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R11>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R2>/in/top.bin /tmp/otto-xfer-root-<R2>/hold/top.bin",
 "step": "typed"
 },
 "typed.b422f69f": {
@@ -13244,16 +13035,34 @@
 "line": "exit",
 "step": "typed"
 },
+"typed.b6a15c92": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R7>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R3>/hold/nested.bin",
+"step": "typed"
+},
 "typed.b73ab7e9": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "<&3 3<&- SUDO_PROMPT='<R1>:' sudo -S -l \"${SHELL:-/bin/sh}\" || if sudo -n -v </dev/null 2>/dev/null; then (exit 100); else (exit 101); fi",
 "step": "typed"
 },
+"typed.b73b33cd": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R12>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
+"step": "typed"
+},
 "typed.b77e5ee1": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R10>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R8>/in/top.bin'",
+"step": "typed"
+},
+"typed.b7d6bbc4": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R11>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R1>/in/top.bin'",
 "step": "typed"
 },
 "typed.b90c6d03": {
@@ -13290,12 +13099,6 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R0>:' sudo -S id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
-"step": "typed"
-},
-"typed.bb8dcd3e": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R15>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R1>/hold/top.bin /tmp/tree/top.bin'",
 "step": "typed"
 },
 "typed.bbf12669": {
@@ -13388,6 +13191,12 @@
 "command": "SUDO_PROMPT='<R2>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R3> 1002",
 "step": "typed"
 },
+"typed.c2f11b17": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R15>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R3>",
+"step": "typed"
+},
 "typed.c3223085": {
 "as": "root",
 "channel": "c1.ch2",
@@ -13418,16 +13227,22 @@
 "line": "su - carol",
 "step": "typed"
 },
+"typed.c55edccd": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R20>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R8>",
+"step": "typed"
+},
 "typed.c64783ca": {
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh bob -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R3>/in/file.bin'",
 "step": "typed"
 },
-"typed.c64c53e0": {
-"as": "root",
+"typed.c66d4d38": {
+"as": "alice",
 "channel": "c1.ch2",
-"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R7>/in'",
+"command": "SUDO_PROMPT='<R16>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R9>/hold/top.bin",
 "step": "typed"
 },
 "typed.c6e39d9e": {
@@ -13526,12 +13341,6 @@
 "command": "SUDO_PROMPT='<R2>:' sudo -S \"${SHELL:-/bin/sh}\" -c 'exec </dev/null; id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"'",
 "step": "typed"
 },
-"typed.cff9db0e": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/tree/top.bin /tmp/otto-xfer-root-<R7>/in/top.bin'",
-"step": "typed"
-},
 "typed.d0e882e3": {
 "as": "root",
 "channel": "c1.ch1",
@@ -13562,10 +13371,10 @@
 "command": "SUDO_PROMPT='<R3>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /home/erin/file.bin /tmp/otto-xfer-root-<R2>/in/file.bin'",
 "step": "typed"
 },
-"typed.d456833c": {
+"typed.d574eaeb": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R18>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R8>/in'",
+"command": "SUDO_PROMPT='<R6>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R1>/in/top.bin /tmp/otto-xfer-root-<R1>/hold/top.bin",
 "step": "typed"
 },
 "typed.d6241667": {
@@ -13574,22 +13383,10 @@
 "command": "SUDO_PROMPT='<R1>:' sudo -S true",
 "step": "typed"
 },
-"typed.d6dbceb1": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R3>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R4> 1000",
-"step": "typed"
-},
 "typed.d712ee46": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R9>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
-"step": "typed"
-},
-"typed.d725d0f9": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R0>/hold/nested.bin",
 "step": "typed"
 },
 "typed.d7294777": {
@@ -13616,12 +13413,6 @@
 "line": "su - dave",
 "step": "typed"
 },
-"typed.d8a98077": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R17>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R4>",
-"step": "typed"
-},
 "typed.d913bcf9": {
 "as": "bob",
 "channel": "c2.ch1",
@@ -13646,12 +13437,6 @@
 "command": "SUDO_PROMPT='<R9>:' sudo -S sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R1>/in",
 "step": "typed"
 },
-"typed.da44044c": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R10>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
-"step": "typed"
-},
 "typed.da60c606": {
 "as": "root",
 "channel": "c1.ch2",
@@ -13670,12 +13455,6 @@
 "command": "su -c 'chmod 0711 -- /tmp/otto-xfer-root-<R1>/hold'",
 "step": "typed"
 },
-"typed.dba9dea0": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R6>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R7> 1004",
-"step": "typed"
-},
 "typed.dbace945": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -13692,6 +13471,12 @@
 "as": "alice",
 "channel": "c2.ch2",
 "command": "SUDO_PROMPT='<R7>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R0>/hold",
+"step": "typed"
+},
+"typed.dcc5ee3b": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R16>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R4>/in'",
 "step": "typed"
 },
 "typed.dcdd9195": {
@@ -13718,12 +13503,6 @@
 "command": "su -c 'chmod 0711 -- /tmp/otto-xfer-root-<R2>/hold'",
 "step": "typed"
 },
-"typed.de5c7eb9": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R16>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
-"step": "typed"
-},
 "typed.df39cb1f": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -13736,28 +13515,10 @@
 "command": "SUDO_PROMPT='<R6>:' sudo -S mv -f -T -- /tmp/otto-xfer-root-<R0>/new/file.bin /tmp/file.bin",
 "step": "typed"
 },
-"typed.df7e8c1c": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R14>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R3>/in'",
-"step": "typed"
-},
-"typed.dfdd7915": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R5>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R0> 1000",
-"step": "typed"
-},
 "typed.e0116740": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R8>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R0>/hold/top.bin",
-"step": "typed"
-},
-"typed.e01bce36": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R8>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "typed"
 },
 "typed.e0cdbb8e": {
@@ -13782,6 +13543,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh bob -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R1>/hold/file.bin /tmp/file.bin'",
+"step": "typed"
+},
+"typed.e28ccc8b": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R6>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R4>/in/nested.bin /tmp/otto-xfer-root-<R4>/hold/nested.bin",
 "step": "typed"
 },
 "typed.e33a2d58": {
@@ -13826,6 +13593,12 @@
 "line": "su - carol",
 "step": "typed"
 },
+"typed.e4d0b3ef": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R7>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R0>/hold/top.bin",
+"step": "typed"
+},
 "typed.e4ea3ad9": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -13848,6 +13621,12 @@
 "as": "alice",
 "channel": "c2.ch2",
 "command": "su -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin'",
+"step": "typed"
+},
+"typed.e65ec628": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R18>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R9>/in'",
 "step": "typed"
 },
 "typed.e7a63df5": {
@@ -13886,18 +13665,6 @@
 "command": "SUDO_PROMPT='<R6>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R0>/in/nested.bin /tmp/otto-xfer-root-<R0>/hold/nested.bin",
 "step": "typed"
 },
-"typed.e8c94696": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R12>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R2>/hold/nested.bin",
-"step": "typed"
-},
-"typed.e8d2d70d": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R4>/in/nested.bin /tmp/otto-xfer-root-<R4>/hold/nested.bin",
-"step": "typed"
-},
 "typed.e8ff0bfc": {
 "as": "bob",
 "channel": "p1",
@@ -13920,6 +13687,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh bob -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R1>/in'",
+"step": "typed"
+},
+"typed.ea23ddb2": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R11>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R6>/in/nested.bin /tmp/otto-xfer-root-<R6>/hold/nested.bin",
 "step": "typed"
 },
 "typed.ea70688c": {
@@ -13958,10 +13731,10 @@
 "command": "SUDO_PROMPT='<R9>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R1>",
 "step": "typed"
 },
-"typed.ed055713": {
+"typed.edbf88d3": {
 "as": "alice",
 "channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R17>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R2>/hold/nested.bin /tmp/tree/sub/nested.bin'",
+"command": "SUDO_PROMPT='<R12>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R5>/in/nested.bin /tmp/otto-xfer-root-<R5>/hold/nested.bin",
 "step": "typed"
 },
 "typed.edfdafed": {
@@ -13988,6 +13761,12 @@
 "command": "SUDO_PROMPT='<R9>:' sudo -S su -s /bin/sh dave -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R1>/in'",
 "step": "typed"
 },
+"typed.f01f1f40": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R13>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R6>/hold/nested.bin",
+"step": "typed"
+},
 "typed.f06adf2e": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -14000,16 +13779,16 @@
 "command": "su -c 'chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/file.bin'",
 "step": "typed"
 },
-"typed.f1489f9a": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R13>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R5>/hold/top.bin",
-"step": "typed"
-},
 "typed.f1687bd6": {
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
+"step": "typed"
+},
+"typed.f19a25ee": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R13>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R2>/hold/nested.bin",
 "step": "typed"
 },
 "typed.f1b61da7": {
@@ -14028,12 +13807,6 @@
 "as": "alice",
 "channel": "c1.ch10",
 "line": "su - erin",
-"step": "typed"
-},
-"typed.f25066a6": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R9>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R1>/in/nested.bin /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "typed"
 },
 "typed.f2575444": {
@@ -14072,16 +13845,22 @@
 "line": "su - carol",
 "step": "typed"
 },
+"typed.f37d6f16": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R13>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R3>/in'",
+"step": "typed"
+},
+"typed.f38b9b6b": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R19>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R8>/in'",
+"step": "typed"
+},
 "typed.f3f8a8ee": {
 "as": "bob",
 "channel": "c1.ch1",
 "command": "SUDO_PROMPT='<R0>:' sudo -S id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
-"step": "typed"
-},
-"typed.f40fc503": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R13>:' sudo -S chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/nested.bin",
 "step": "typed"
 },
 "typed.f4fc2917": {
@@ -14090,22 +13869,10 @@
 "command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"'\"'\"' sh /home/erin/file.bin /tmp/otto-xfer-root-<R3>/in/file.bin'",
 "step": "typed"
 },
-"typed.f55aa0f5": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R14>:' sudo -S chmod 0711 -- /tmp/otto-xfer-root-<R4>/hold",
-"step": "typed"
-},
 "typed.f6b02975": {
 "as": "alice",
 "channel": "c2.ch2",
 "command": "SUDO_PROMPT='<R2>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R3> 0",
-"step": "typed"
-},
-"typed.f73bad09": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R15>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R4>/hold/top.bin /tmp/tree/top.bin'",
 "step": "typed"
 },
 "typed.f77ac182": {
@@ -14138,16 +13905,16 @@
 "command": "SUDO_PROMPT='<R8>:' sudo -S su -s /bin/sh bob -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R2>/in'",
 "step": "typed"
 },
-"typed.f9ca1bae": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R12>:' sudo -S chown -h 1000 -- /tmp/otto-xfer-root-<R4>/hold/nested.bin",
-"step": "typed"
-},
 "typed.fa2e0d82": {
 "as": "alice",
 "channel": "c1.ch7",
 "line": "su - erin",
+"step": "typed"
+},
+"typed.fa887310": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R19>:' sudo -S sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R9>",
 "step": "typed"
 },
 "typed.fabcdebe": {
@@ -14214,12 +13981,6 @@
 "as": "alice",
 "channel": "c1.ch6",
 "line": "su - carol",
-"step": "typed"
-},
-"typed.fef035ac": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R7>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R2> 1004",
 "step": "typed"
 },
 "typed.ff7c4f9c": {
