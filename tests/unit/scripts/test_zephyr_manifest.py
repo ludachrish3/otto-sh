@@ -27,16 +27,18 @@ COPIED = (
     "scripts/bed/hosts.py",
     SCRIPT,
     "scripts/bed/provision/_lib.sh",
+    "scripts/bed/guests/_lib.sh",
     "tests/firmware/zephyr",
 )
 FIRMWARE = "tests/firmware/zephyr"
 RECIPE = (
     SCRIPT,
     "scripts/bed/provision/_lib.sh",
+    "scripts/bed/guests/_lib.sh",
     "scripts/bed/zephyr_guests.py",
     "scripts/bed/hosts.py",
 )
-"""The recipe, written out here: the script, the library it sources, the reader and hosts.py."""
+"""The recipe, written out here: the script, the libraries it sources, the reader and hosts.py."""
 
 
 def make_checkout(parent: Path, name: str = "checkout", *, reverse: bool = False) -> Path:
@@ -145,18 +147,23 @@ def test_the_manifest_is_only_the_named_kinds_of_line_each_ending_in_one_newline
 
 
 def test_every_script_and_module_the_recipe_runs_is_in_the_recipe():
-    """The files the script sources or runs and the reader loads, found in their own text."""
+    """The files the script sources or runs and the reader loads, found in their own text. A file
+    is found by the path its text gives (``../provision/_lib.sh``; a bare ``_lib.sh`` is every
+    library of that name), so that one this script begins to source is seen."""
     named = set()
     for rel in (SCRIPT, "scripts/bed/zephyr_guests.py"):
         lines = (CHECKOUT_ROOT / rel).read_text().splitlines()
         code = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
-        named |= set(re.findall(r"\b([\w]+\.(?:sh|py))\b", code))
+        named |= set(re.findall(r"((?:[\w.-]+/)*\w+\.(?:sh|py))\b", code))
     on_disk = {
-        path.name: path.relative_to(CHECKOUT_ROOT).as_posix()
+        path.relative_to(CHECKOUT_ROOT).as_posix()
         for path in (CHECKOUT_ROOT / "scripts" / "bed").rglob("*")
         if path.suffix in {".sh", ".py"}
     }
-    reached = {on_disk[name] for name in named if name in on_disk}
+    reached = set()
+    for token in named:
+        wanted = token.removeprefix("../")
+        reached |= {path for path in on_disk if path.endswith(wanted) or wanted.endswith(path)}
     assert reached == set(RECIPE)
 
 
@@ -476,6 +483,7 @@ def test_every_file_of_the_firmware_tree_is_an_input_or_known_not_to_be():
     [
         SCRIPT,
         "scripts/bed/provision/_lib.sh",
+        "scripts/bed/guests/_lib.sh",
         "scripts/bed/hosts.py",
         f"{FIRMWARE}/common/otto-overlay.conf",
         f"{FIRMWARE}/common/otto-overlay-v3_7.conf",

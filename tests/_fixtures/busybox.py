@@ -802,14 +802,24 @@ def _fetch(release: BusyBoxRelease, target: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def require_pin(release: BusyBoxRelease) -> None:
+    """Raise :class:`BusyBoxDriftError` unless *release* has a non-empty pin.
+
+    A missing pins file, a missing entry and an empty one are all refused: the cache's own check
+    skips the comparison for a release with no pin, so a consumer that must not trust an unpinned
+    artifact asks here first.
+    """
+    if not _load_pins().get(release.filename):
+        raise BusyBoxDriftError(f"BusyBox {release.filename} has no pin in {_PINS.name}")
+
+
 def verify_busybox(release: BusyBoxRelease, target: Path) -> None:
     """Raise :class:`BusyBoxDriftError` unless *release* is pinned and *target*'s bytes match.
 
     Stricter than the cache's own check, which tolerates a release with no pin: a copy
     found outside the cache is trusted only through a pin.
     """
-    if release.filename not in _load_pins():
-        raise BusyBoxDriftError(f"BusyBox {release.filename} has no pin in {_PINS.name}")
+    require_pin(release)
     _verify(release, target)
 
 

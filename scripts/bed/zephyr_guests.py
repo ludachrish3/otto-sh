@@ -4,6 +4,7 @@ The guest scripts, the Vagrantfile (through Ruby's own JSON, for the dev VM's wo
 and the project3 product build read the table; shell asks this module and starts no second reader::
 
     python3 -B scripts/bed/zephyr_guests.py guests x86   # unit, version, board, sample, dir, group
+    python3 -B scripts/bed/zephyr_guests.py units x86    # what a host needs to run each guest
     python3 -B scripts/bed/zephyr_guests.py groups       # the group names, in order
     python3 -B scripts/bed/zephyr_guests.py versions     # version id, release tag, SDK
     python3 -B scripts/bed/zephyr_guests.py overlays UNIT   # kind (conf, dt), absolute path
@@ -35,7 +36,9 @@ The file's fields. ``install_root``: where the guests live on the host that runs
 ``versions``: per Zephyr version id (it composes into workspace, venv and unit names), the release
 ``tag`` (never a branch: a branch tip moves on and the guest then fails the exact-output contract)
 and the ``sdk``. ``sdks``: per SDK release and host architecture, the sha256 of the minimal tarball
-a build downloads and, for the SDK whose qemu the x86 guests run, of the hosttools tarball.
+a build downloads and, for the SDK whose qemu the x86 guests run, of the hosttools tarball (for the
+firmware job of a runner, which will install that qemu itself: nothing yet downloads or checks it,
+and on the VM the SDK's own ``setup.sh -h`` fetches it unchecked).
 ``groups``: per group (``x86``, ``arm``) the ``toolchain`` its builds need, the out-of-tree
 ``modules`` they register and, for x86, the ``qemu_sdk`` whose qemu runs the guests. ``guests``: per
 guest the lab ``element``, the systemd ``unit`` id, ``group``, ``version``, ``board``, ``sample``
@@ -67,10 +70,11 @@ FIRMWARE = "tests/firmware/zephyr"
 RECIPE = (
     "scripts/bed/guests/zephyr_build.sh",
     "scripts/bed/provision/_lib.sh",
+    "scripts/bed/guests/_lib.sh",
     "scripts/bed/zephyr_guests.py",
     "scripts/bed/hosts.py",
 )
-"""The files whose text is the build recipe: the script, the library it sources, and the readers."""
+"""The files whose text is the build recipe: the script, its libraries and the readers."""
 
 _GUEST_FIELDS = (
     "element",
@@ -385,6 +389,47 @@ def _cmd_guests(table: "dict[str, Any]", args: "list[str]") -> "list[str]":
     return ["\t".join(guest[field] for field in fields) for guest in guests_of(table, args)]
 
 
+def _cell(value: Any) -> str:
+    """Return one field of a row that shell reads with tabs: ``-`` where there is none.
+
+    ``read`` would drop an empty field between two tabs.
+    """
+    if value is None:
+        return "-"
+    if isinstance(value, list):
+        return " ".join(str(item) for item in value)
+    return str(value)
+
+
+def _cmd_units(table: "dict[str, Any]", args: "list[str]") -> "list[str]":
+    """Return what the host that runs a guest needs of it, one row per guest.
+
+    The fields are its unit, group, version, board, TAP, the host side of its /30, its address,
+    the qemu machine arguments (one field, separated by spaces), its console, protocol and SNMP
+    relay ports, and the SDK whose qemu its group pins (``-`` for none).
+    """
+    _known_groups(table, args)
+    fields = (
+        "unit",
+        "group",
+        "version",
+        "board",
+        "tap",
+        "host_ip",
+        "address",
+        "qemu_machine",
+        "console_port",
+        "protocol_port",
+        "snmp_relay_port",
+    )
+    rows = []
+    for guest in guests_of(table, args):
+        cells = [_cell(guest[field]) for field in fields]
+        cells.append(_cell(table["groups"][guest["group"]].get("qemu_sdk")))
+        rows.append("\t".join(cells))
+    return rows
+
+
 def _cmd_groups(table: "dict[str, Any]", _args: "list[str]") -> "list[str]":
     return list(table["groups"])
 
@@ -443,6 +488,7 @@ def _cmd_inputs(table: "dict[str, Any]", args: "list[str]") -> "list[str]":
 
 _COMMANDS = {
     "guests": (_cmd_guests, None),
+    "units": (_cmd_units, None),
     "groups": (_cmd_groups, 0),
     "versions": (_cmd_versions, 0),
     "overlays": (_cmd_overlays, 1),
@@ -455,7 +501,7 @@ _COMMANDS = {
 """Each command and the number of arguments it takes (``None``: any number of group names)."""
 
 _USAGE = (
-    "usage: zephyr_guests.py guests|inputs [GROUP...] | groups | versions | overlays UNIT | "
+    "usage: zephyr_guests.py guests|units|inputs [GROUP...] | groups | versions | overlays UNIT | "
     "patches VERSION | board GROUP VERSION | get PATH | sdk-sum SDK HOST KIND"
 )
 

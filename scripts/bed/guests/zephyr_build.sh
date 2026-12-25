@@ -20,13 +20,22 @@
 # read through scripts/bed/zephyr_guests.py; this script restates none of them.
 #
 # A group is complete in DIR when DIR/<group>.manifest is there, and nothing writes that file but the
-# last step of a build that finished every guest of the group: a build starts by removing the
-# group's manifest and checksums, so a run cut off after it replaced one elf never leaves the old
-# claim beside the new file. The manifest recorded is the one read before the build began, so an
-# input edited while the build ran is not recorded as one the elf came from.
+# last step of a build that finished every guest of the group. What holds, exactly: every elf in DIR
+# is whole (it is built in a scratch directory of DIR and moved in), and a group is certified only
+# when it is complete (the build removes the group's manifest and checksums first, so that verify
+# refuses from then on, builds every guest, moves the elf files in one by one, and writes the
+# checksums and then the manifest). So a build that fails before the moves leaves the old elf files
+# as they were; a cut during the moves leaves each elf the old one or the new one, a mix, with verify
+# refusing; a cut between the checksums and the manifest leaves the checksums without a manifest,
+# refused; a cut between two groups leaves the first complete and the second refused. It never
+# leaves an old claim beside a new file. The manifest recorded is the one read before the build
+# began, so an input edited while the build ran is not recorded as one the elf came from.
 #
-# Paths under the home of the user who runs it (workspaces, venvs, SDKs, build directories) are as
-# the old provisioners had them; the checkout's own files are read under BED_ROOT, wherever it is mounted.
+# `build --adopt` is for a bed host's own provisioner: on any other machine it stops, before it
+# touches anything, because it takes over directories that a developer's machine has too.
+#
+# Workspaces, venvs, SDKs and build directories are under the home of the user who runs it; the
+# checkout's own files are read under BED_ROOT, wherever it is mounted.
 #
 # What this script resets, cleans, deletes or adds to is only what it made: a workspace, an SDK and
 # a venv carry a mark file inside them that it writes when it makes them (so the mark goes with the
@@ -55,6 +64,11 @@ INCOMPLETE_MARK=.otto-zephyr-incomplete
 # finds it knows that its own earlier run was cut off there (git leaves `index.lock` behind a kill).
 CHANGING_MARK=.otto-zephyr-changing
 LOCK_FILE=.zephyr-build.lock
+# The scratch names of this script, which nobody else would use: it removes these and no others.
+WORK_NAME=.otto-zephyr-building
+TRASH_PREFIX=.otto-zephyr-trash
+SDK_STAGE_PREFIX=.otto-zephyr-sdk
+WORK=
 # Where an SDK's marks are: in its cmake/ directory, and never at its top level or in gnu/. The
 # SDK's own CMake (cmake/zephyr/generic.cmake in 0.16, cmake/zephyr/gnu/generic.cmake in 1.0) does
 # file(GLOB ... ${TOOLCHAIN_HOME}/*-*zephyr-*) over those two places and takes the first match for
@@ -90,11 +104,19 @@ zephyr_usage() {
     exit 2
 }
 
+# zephyr_guest_lib: the library the guest scripts share, sourced by zephyr_args, the one place, for
+# the verbs that read their arguments. `inputs` does not source it, but it is in the recipe, so its
+# text is hashed there.
+zephyr_guest_lib() {
+    # shellcheck source=_lib.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+}
+
 # zephyr_args ARG...: fill OUT (the default is the table's firmware_dir below the home; a given one
 # is made absolute here, because each guest is built in the directory of its workspace), ADOPT and
 # GROUP_ARGS (every group when none is named). The reader refuses a name that is no group.
 zephyr_args() {
-    local names
+    local names given=
     OUT=
     ADOPT=0
     GROUP_ARGS=()
@@ -102,7 +124,8 @@ zephyr_args() {
         case $1 in
         --out)
             [ "$#" -ge 2 ] || zephyr_usage
-            OUT=$2
+            [ -n "$2" ] || bed_fail "--out is empty"
+            given=$2
             shift 2
             ;;
         --adopt)
@@ -117,13 +140,11 @@ zephyr_args() {
         esac
     done
     zephyr_table guests ${GROUP_ARGS[@]+"${GROUP_ARGS[@]}"} >/dev/null || exit $?
-    if [ -z "$OUT" ]; then
-        OUT=$HOME/$(zephyr_table get firmware_dir)
-    fi
-    case $OUT in
-    /*) ;;
-    *) OUT=$PWD/$OUT ;;
-    esac
+    # The one place that decides the directory, for this script and for the guest script that boots
+    # from it: the given one, else the table's firmware_dir below the home, made absolute.
+    zephyr_guest_lib
+    names=$(zephyr_table get firmware_dir) || exit $?
+    OUT=$(guest_firmware_dir "--out" "$given" "$HOME" "$names") || exit $?
     if [ "${#GROUP_ARGS[@]}" -eq 0 ]; then
         # Asked for apart from the mapfile: a process substitution would drop the reader's status.
         names=$(zephyr_table groups) || exit $?
@@ -140,8 +161,7 @@ zephyr_units() {
     done <<<"$2"
 }
 
-# zephyr_packages: what the build needs (the old zephyr-deps list), from fresh lists, the missing
-# ones only.
+# zephyr_packages: what the build needs, from fresh lists, the missing ones only.
 zephyr_packages() {
     [ "$(id -u)" -eq 0 ] || bed_fail "packages: run as root"
     bed_apt_install qemu-system-x86 qemu-system-arm socat libpcap-dev git cmake ninja-build gperf \
@@ -224,7 +244,7 @@ zephyr_unlock() {
 zephyr_remove() {
     local trash
     [ -e "$1" ] || return 0
-    trash=$(mktemp -d "$HOME/.zephyr-trash.XXXXXX")
+    trash=$(mktemp -d "$HOME/$TRASH_PREFIX.XXXXXX")
     mv "$1" "$trash/gone"
     rm -rf "${trash:?}"
 }
@@ -265,8 +285,8 @@ zephyr_sdk_unpack() {
         bed_fail "the Zephyr SDK $sdk download has the wrong checksum: $got, the table pins $want"
     fi
     # What an earlier run cut off between unpacking and moving left here.
-    rm -rf "${HOME:?}"/.zephyr-sdk.*
-    scratch=$(mktemp -d "$HOME/.zephyr-sdk.XXXXXX")
+    rm -rf "${HOME:?}/$SDK_STAGE_PREFIX".*
+    scratch=$(mktemp -d "$HOME/$SDK_STAGE_PREFIX.XXXXXX")
     tar xf "$part" -C "$scratch"
     rm -f "${part:?}"
     zephyr_claim "$scratch/zephyr-sdk-$sdk" "$(zephyr_sdk_mark "$scratch/zephyr-sdk-$sdk" "$MARK")"
@@ -495,8 +515,7 @@ zephyr_build_guest() {
     zephyr_claim "$build_dir" "$build_dir.otto-zephyr"
     zephyr_west build -p always -b "$board" "zephyr/$sample" -d "$build_dir" -- "${args[@]}" 9>&-
     [ -f "$build_dir/zephyr/zephyr.elf" ] || bed_fail "the build of $unit made no $build_dir/zephyr/zephyr.elf"
-    cp "$build_dir/zephyr/zephyr.elf" "$OUT/.$unit.elf.part"
-    mv "$OUT/.$unit.elf.part" "$OUT/$unit.elf"
+    cp "$build_dir/zephyr/zephyr.elf" "$WORK/$unit.elf"
 }
 
 # zephyr_build_version VERSION TAG SDK ROWS: everything one Zephyr version's guests need, in a
@@ -550,6 +569,12 @@ zephyr_uses() {
 zephyr_build() {
     local work group unit rows version tag sdk versions unit_list
     zephyr_args "$@"
+    if [ "$ADOPT" -eq 1 ]; then
+        # --adopt is the one option that lets this script take over what is already in a home: only
+        # a bed host's own provisioner may, never a developer's machine (the dev VM keeps
+        # workspaces under the same names), so ask first, before anything is touched.
+        guest_need_bed_host
+    fi
     # One build at a time in a home, held by a lock on a file there for the whole run: a second run,
     # or a git or west that outlived a killed run (it inherits the descriptor), stops this one
     # before anything is changed. The kernel drops the lock with the last process that holds it,
@@ -568,20 +593,18 @@ zephyr_build() {
     versions=$(zephyr_table versions)
     zephyr_preflight "$rows"
     # What a run cut off in zephyr_remove left.
-    rm -rf "${HOME:?}"/.zephyr-trash.*
+    rm -rf "${HOME:?}/$TRASH_PREFIX".*
     mkdir -p "$OUT"
-    work=$OUT/.building
+    work=$OUT/$WORK_NAME
     rm -rf "${work:?}"
     mkdir "$work"
-    # Nothing of an earlier build of these groups stays to be summed under the new manifest.
+    WORK=$work
+    # The groups' manifest and checksums are withdrawn first, so that verify refuses from here on;
+    # the elf files of an earlier build stay where they are, bootable, until every unit of the
+    # group has been built again, and are then replaced one by one.
     for group in "${GROUP_ARGS[@]}"; do
         zephyr_table inputs "$group" >"$work/$group.manifest"
         rm -f "${OUT:?}/$group.manifest" "${OUT:?}/$group.sha256"
-        unit_list=$(zephyr_units "$group" "$rows")
-        while IFS= read -r unit; do
-            [ -n "$unit" ] || continue
-            rm -f "${OUT:?}/$unit.elf" "${OUT:?}/.$unit.elf.part"
-        done <<<"$unit_list"
     done
     while IFS=$'\t' read -r version tag sdk; do
         if zephyr_uses "$version" "$rows"; then
@@ -593,8 +616,12 @@ zephyr_build() {
         unit_list=$(zephyr_units "$group" "$rows")
         while IFS= read -r unit; do
             [ -n "$unit" ] || continue
+            [ -f "$work/$unit.elf" ] || bed_fail "the build of $unit left no $work/$unit.elf"
             units+=("$unit.elf")
         done <<<"$unit_list"
+        for unit in "${units[@]}"; do
+            mv "$work/$unit" "$OUT/$unit"
+        done
         (cd "$OUT" && sha256sum "${units[@]}") >"$work/$group.sha256"
         mv "$work/$group.sha256" "$OUT/$group.sha256"
         mv "$work/$group.manifest" "$OUT/$group.manifest"

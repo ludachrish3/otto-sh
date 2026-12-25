@@ -13,20 +13,20 @@
 # The guest table and the dropbear pin are read from scripts/build_busybox_guest_images.py
 # (`--table`, `--dropbear-pin`), and nowhere else; this script restates neither.
 #
-# Whether a guest restarts is decided from what the guest was last started with, not from a mark
-# of what changed: `start` hashes the guest's kernel, image, wrapper and unit file, restarts the
-# guest when that differs from the hash it recorded after its last start (or when its unit is not
-# running), and records the hash once the unit is active. A run cut off after a file was replaced
-# and before the restart therefore leaves the old record behind, and the next run restarts that
-# guest; a mark written beside the file would be lost in that gap.
+# Whether a guest restarts is decided from what the guest was last started with (_lib.sh): `start`
+# hashes the guest's kernel, image, wrapper and unit file, and restarts the guest when that differs
+# from the record it left after its last start.
 set -euo pipefail
 # shellcheck source=../provision/_lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../provision/_lib.sh"
+# shellcheck source=_lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
 BUILDER=$BED_ROOT/scripts/build_busybox_guest_images.py
 GUEST_HOME=/home/vagrant
 BED_DIR=$GUEST_HOME/busybox-bed
 BED=$BED_SYSROOT$BED_DIR
+GUEST_RECORDS=$BED_DIR
 APT_SOURCES=/etc/apt/sources.list.d
 GUESTS=()
 PIN_VERSION=
@@ -134,6 +134,10 @@ busybox_fetch_kernel() {
             tar -xO ./lib/modules/"${kver}"/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst \
                 >e1000.ko.zst
         zstd -d -f e1000.ko.zst -o "$BED/e1000.ko.part"
+        # The pair is one publication: both old files go first, so that a run cut off between the
+        # two moves leaves one missing and the next run fetches both, never a new kernel with the
+        # module of another.
+        rm -f "$BED/vmlinuz" "$BED/e1000.ko"
         mv "$BED/vmlinuz.part" "$BED/vmlinuz"
         mv "$BED/e1000.ko.part" "$BED/e1000.ko"
     )
@@ -242,9 +246,9 @@ After=network.target
 [Service]
 Type=simple
 User=vagrant
-ExecStartPre=+/bin/sh -c 'ip link del ${tap} 2>/dev/null; ip tuntap add ${tap} mode tap user vagrant && ip link set ${tap} up && ip addr add ${hip}/30 dev ${tap}'
+$(guest_tap_up "$tap" "$hip")
 ExecStart=${wrapper}
-ExecStopPost=+/bin/sh -c 'ip link set ${tap} down 2>/dev/null; ip tuntap del ${tap} mode tap 2>/dev/null; true'
+$(guest_tap_down "$tap")
 Restart=always
 RestartSec=2
 
@@ -252,27 +256,6 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
     bed_enable "$unit"
-}
-
-# busybox_inputs_present VERSION: stop, naming the file, when a file the guest is started from is
-# missing: a hash of a missing file would be taken for a changed one and the guest restarted
-# without it.
-busybox_inputs_present() {
-    local ver=$1 element gip hip tap sshd cport unit wrapper file
-    busybox_guest "$(busybox_row "$ver")"
-    for file in "$BED/vmlinuz" "$BED/initramfs-$ver.cpio.gz" "$BED_SYSROOT$wrapper" \
-        "$BED_SYSROOT/etc/systemd/system/$unit"; do
-        [ -f "$file" ] || bed_fail "$file is missing; run install first"
-    done
-}
-
-# busybox_fingerprint VERSION: one hash of every file the guest is started from.
-busybox_fingerprint() {
-    local ver element gip hip tap sshd cport unit wrapper sum
-    busybox_guest "$(busybox_row "$1")"
-    sum=$(cat "$BED/vmlinuz" "$BED/initramfs-$1.cpio.gz" "$BED_SYSROOT$wrapper" \
-        "$BED_SYSROOT/etc/systemd/system/$unit" | sha256sum)
-    echo "${sum%% *}"
 }
 
 # busybox_row VERSION: the table row of that version.
@@ -287,9 +270,20 @@ busybox_row() {
     bed_fail "no guest $1 in the builder's table"
 }
 
-# busybox_recorded VERSION: the hash the guest was last started with, empty when it never was.
-busybox_recorded() {
-    cat "$BED/started-$1" 2>/dev/null || true
+# The two functions _lib.sh asks of a guest script. A guest is named by its version.
+guest_unit_of() {
+    # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads one
+    local ver element gip hip tap sshd cport unit wrapper
+    busybox_guest "$(busybox_row "$1")"
+    echo "$unit"
+}
+
+guest_files_of() {
+    # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads two
+    local ver element gip hip tap sshd cport unit wrapper
+    busybox_guest "$(busybox_row "$1")"
+    printf '%s\n' "$BED/vmlinuz" "$BED/initramfs-$1.cpio.gz" "$BED_SYSROOT$wrapper" \
+        "$BED_SYSROOT/etc/systemd/system/$unit"
 }
 
 role_packages() {
@@ -298,9 +292,12 @@ role_packages() {
 }
 
 role_install() {
+    guest_need_bed_host
     bed_apt_install python3
     busybox_read_table
     busybox_read_pin
+    # Every release the images need must have a pin, before anything is changed.
+    python3 -B "$BUILDER" --check-pins || bed_fail "a BusyBox release has no pin (tests/_fixtures/busybox_pins.json)"
     role_packages
     mkdir -p "$BED"
     busybox_arch_sources
@@ -322,41 +319,14 @@ role_install() {
 }
 
 role_start() {
+    guest_need_bed_host
+    local row names=()
     busybox_read_table
-    # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads some
-    local row ver element gip hip tap sshd cport unit wrapper now reload=
     for row in "${GUESTS[@]}"; do
-        busybox_guest "$row"
-        busybox_inputs_present "$ver"
+        names+=("${row%%$'\t'*}")
     done
-    for row in "${GUESTS[@]}"; do
-        busybox_guest "$row"
-        if [ "$(busybox_fingerprint "$ver")" != "$(busybox_recorded "$ver")" ]; then
-            # The record is withdrawn before anything is loaded or restarted: from here the guest
-            # may run, or systemd may hold, files this record no longer describes, and a revert
-            # of the files must not make the hash equal to it again.
-            rm -f "$BED/started-$ver"
-            reload=1
-        elif ! systemctl is-active --quiet "$unit"; then
-            # A stopped guest is restarted from a freshly loaded unit: what systemd holds may be
-            # older than the file, as after a restart that failed.
-            reload=1
-        fi
-    done
-    if [ -n "$reload" ]; then
-        systemctl daemon-reload
-    fi
-    for row in "${GUESTS[@]}"; do
-        busybox_guest "$row"
-        now=$(busybox_fingerprint "$ver")
-        if [ "$now" != "$(busybox_recorded "$ver")" ] || ! systemctl is-active --quiet "$unit"; then
-            systemctl restart "$unit"
-        fi
-        # Recorded only once the unit is up: a guest that did not come up is restarted by the next run.
-        if systemctl is-active --quiet "$unit"; then
-            bed_put "$BED_DIR/started-$ver" 0644 <<<"$now"
-        fi
-    done
+    guest_start "${names[@]}"
+    guest_finish
 }
 
 bed_dispatch "$@"
