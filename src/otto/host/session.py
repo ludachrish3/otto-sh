@@ -4045,6 +4045,8 @@ class ShellSession(ABC, _ReadHookGuard):
         # Built before the write, so a caller pattern it refuses
         # (scoped_source) sends nothing.
         combined = self._build_combined_pattern(expects, end)
+        # Once the output has begun, with nothing to answer in it.
+        in_output = combined if expects else self._output_lines_pattern(end) or combined
         self._write_progress = write_progress
         # An empty payload writes nothing: the read takes what already arrived.
         try:
@@ -4105,7 +4107,7 @@ class ShellSession(ABC, _ReadHookGuard):
         try:
             over = False
             while not over:
-                matched = await self._read_match(combined)
+                matched = await self._read_match(in_output if seen_begin else combined)
                 pieces = _read_pieces(matched, prompt=end.prompt)
                 for at, (data, kind, match_at) in enumerate(pieces):
                     # Where this piece starts in the line in progress, for a
@@ -4180,7 +4182,10 @@ class ShellSession(ABC, _ReadHookGuard):
                     # The expects are offered the text read since the last
                     # offer, otto's marker text left out; what may begin a
                     # marker still arriving waits for the next read.
-                    offered, held, whole = self._offered_text(line, offer_at)
+                    # With no expects there is nothing to offer.
+                    offered, held, whole = (
+                        self._offered_text(line, offer_at) if expects else ("", "", False)
+                    )
                     answering = (
                         self._matched_expect(
                             # The expect whose match ended the read, when
@@ -4367,6 +4372,27 @@ class ShellSession(ABC, _ReadHookGuard):
         # Recorded only when no caller pattern joined otto's parts: the
         # contract bounded_pattern states is otto's to keep, never a caller's.
         return combined if expects or prompt is not None else bounded_pattern(combined)
+
+    def _output_lines_pattern(self, end: "ReplyEnd") -> re.Pattern[str] | None:
+        r"""Build the pattern of a read in a command's output that takes every line at hand.
+
+        :meth:`_build_combined_pattern`'s without expects, its ``\n``
+        alternative running on over each complete line already there, so the
+        lines a chunk brought are one read, not one read each. It stops
+        before a line that holds the session's marker prefix, so the END
+        record still ends a read of its own and nothing past it is taken.
+
+        ``None``, and the output is read line by line, when a prompt can end
+        the read (it is matched in the line in progress alone), or when the
+        END record is not looked for by the marker prefix (a frame of the
+        user's own).
+        """
+        prefix = re.escape(self._markers.prefix)
+        if end.prompt is not None or not self._end_pattern.pattern.startswith(prefix):
+            return None
+        line = rf"(?![^\n]*{prefix})[^\n]*\n"  # a complete line without the prefix
+        sentinel = f"(?P<sentinel>{self._end_pattern.pattern})|" if end.record else ""
+        return bounded_pattern(re.compile(rf"{sentinel}(?P<newline>\n(?:{line})*)"))
 
     async def _recover_session(self, deadline: float | None = None) -> None:
         """Interrupt the hung command, then confirm the shell is back (echo-proof).
@@ -4709,12 +4735,15 @@ async def _readuntil_past_limit(
     :func:`~otto.host.output_codec.is_bounded` of the pattern it was given)
     picks one of two ways on.
 
-    **Otto's own pattern** (*bounded*): every match is at most
-    :data:`~otto.host.output_codec.MAX_SEPARATOR_LEN` long and needs no
-    context further back, so on each overrun all but the last
-    ``MAX_SEPARATOR_LEN`` bytes of what telnetlib3 reports as ``consumed``
-    (the match's end, or the buffer's length) are taken with ``readexactly``
-    (at least one, so the read always moves), and the read is asked again.
+    **Otto's own pattern** (*bounded*): the last
+    :data:`~otto.host.output_codec.MAX_SEPARATOR_LEN` characters of the
+    unmatched text, or of a match, are enough to find it (the contract of
+    :func:`~otto.host.output_codec.bounded_pattern`), so on each overrun all
+    but the last ``MAX_SEPARATOR_LEN`` bytes of what telnetlib3 reports as
+    ``consumed`` (the match's end, or the buffer's length) are taken with
+    ``readexactly`` (at least one, so the read always moves), and the read is
+    asked again. A match that began in what was taken (a run of lines) is
+    found again in its last line, ending where it ended.
     The buffer telnetlib3 rescans on every feed stays under the limit, so a
     long line costs work in proportion to its length.
 
