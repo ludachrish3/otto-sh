@@ -347,8 +347,11 @@ checks what state the line is in; these fields keep such a device working on
 - ``write_chunk_size`` (default ``0``) — split each command write into
   chunks of at most this many bytes.  ``0`` sends the whole payload in
   one call (correct for a host-terminated shell).  Set a positive value
-  (e.g. ``64``) for a UART-backed RTOS shell that overruns its console
-  RX FIFO on a multi-KB ``llext load_hex`` line.
+  for a UART-backed RTOS shell, whose small receive buffer loses part of a
+  long line, or of a multi-KB ``llext load_hex``: ``16`` for Zephyr's default
+  64-byte buffer ({doc}`../cli/host/embedded` says how to choose).  What otto
+  types itself during ``otto host <id> login`` (a login proxy's lines, a
+  ``session_setup`` hook's commands) is split the same way.
 - ``write_chunk_delay`` (default ``0.0``) — seconds to pause between
   chunks; ignored when ``write_chunk_size`` is ``0``.
 - ``login`` (default ``true``) — set ``false`` for a bare-metal / RTOS

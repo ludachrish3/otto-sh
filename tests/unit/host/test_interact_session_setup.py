@@ -8,12 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretBytes, SecretStr
 
 from otto.host import interact
 from otto.host.command_frame import BashFrame, RawFrame, ZephyrFrame
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
+from otto.host.options import ConsoleOptions
 from otto.host.secret_wire import reveal_bytes
 from otto.host.session import BridgeSetup
 from otto.host.session_setup import SESSION_SETUPS, SessionSetup, register_session_setup
@@ -810,7 +811,7 @@ def _telnet_client() -> MagicMock:
 async def _run_telnet_login_with_hook(**kw):
     """Run ``run_telnet_login`` with a hook, capturing the bridge-setup kwargs."""
     with (
-        patch.object(interact, "_run_bridge", new=AsyncMock()),
+        patch.object(interact, "_run_bridge", new=AsyncMock()) as pumps,
         patch.object(
             interact, "_run_session_setup_on_bridge", new=AsyncMock(return_value=b"")
         ) as setup,
@@ -831,7 +832,7 @@ async def _run_telnet_login_with_hook(**kw):
             ),
             **kw,
         )
-    return setup.await_args.kwargs
+    return {**setup.await_args.kwargs, "persons_write": pumps.await_args.kwargs["write_remote"]}
 
 
 @pytest.mark.asyncio
@@ -884,3 +885,46 @@ async def test_run_ssh_login_names_the_ssh_term_to_the_hook_bridge(hook):
     kw = setup.await_args.kwargs
     assert kw["term"] == "ssh"
     assert kw.get("console_client") is None
+
+
+@pytest.mark.asyncio
+async def test_a_hook_types_at_the_pace_the_term_s_options_set_and_a_person_does_not(
+    hook, monkeypatch
+):
+    """One pace for otto's own typing, on the login bridge as on a session."""
+    client = _telnet_client()
+    client.options = ConsoleOptions(server="s", port=1, write_chunk_size=4, write_chunk_delay=0.015)
+    kw = await _run_telnet_login_with_hook(client=client, transport_label="console")
+    events: list[bytes | float] = []
+    client.writer.write.side_effect = events.append
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay: float) -> None:
+        events.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    await kw["write_remote"](b"0123456789")
+    assert events == [b"0123", 0.015, b"4567", 0.015, b"89", 0.015]
+    events.clear()
+    await kw["write_remote"](SecretBytes(b"a-long-password\r"))
+    await kw["persons_write"](b"0123456789")
+    assert events == [b"a-long-password\r", b"0123456789"]
+
+
+@pytest.mark.asyncio
+async def test_a_login_without_a_hook_replays_its_hops_at_the_same_pace():
+    client = _telnet_client()
+    client.options = ConsoleOptions(server="s", port=1, write_chunk_size=4)
+    with (
+        patch.object(interact, "_run_bridge", new=AsyncMock()),
+        patch.object(interact, "_replay_proxy_hops", new=AsyncMock(return_value=b"")) as hops,
+        patch.object(interact, "_setup_raw_mode", return_value=None),
+        patch.object(interact, "_restore_terminal"),
+        patch.object(interact.sys, "stdin"),
+    ):
+        interact.sys.stdin.isatty = lambda: False
+        interact.sys.stdin.fileno = lambda: 0
+        await interact.run_telnet_login(host_name="h", client=client)
+    await hops.await_args.kwargs["write_remote"](b"0123456789")
+    assert [c.args[0] for c in client.writer.write.call_args_list] == [b"0123", b"4567", b"89"]

@@ -282,7 +282,10 @@ local test4 = ubuntuVm(4, {
           console_options: {
             server: 'test4',
             port: 2325,
-            write_chunk_size: 64,
+            // This guest keeps Zephyr's default 64-byte receive buffer. Pieces of
+            // 16 leave room for the few that arrive together after a short stall;
+            // the loading guests have an 8 KB buffer.
+            write_chunk_size: 16,
             write_chunk_delay: 0.015,
           },
           hop: 'test4',

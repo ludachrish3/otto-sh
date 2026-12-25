@@ -102,9 +102,11 @@ these fields with your own:
   fields; {ref}`Toolchain for embedded coverage <coverage-embedded-toolchain>`
   names them for a board).
 
-`write_chunk_size` and `write_chunk_delay` pace a long line for the UART;
-they are board tuning, so leave them until a load overruns the console
-([Host options](../../configuration/host-options.md)).
+`write_chunk_size` and `write_chunk_delay` pace what otto types for the UART.
+The example's `64` suits firmware that sets
+`CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE` to several KB. On a default
+Zephyr build use `16`, or commands can be cut and time out:
+{doc}`../../cli/host/embedded` explains how to choose.
 
 The captures on this page were made through a {term}`hop`, so their log lines show a
 connection to a local address. Your lab may need none; a console otto

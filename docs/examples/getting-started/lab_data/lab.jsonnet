@@ -64,11 +64,12 @@ local snmp(port) = {
   },
 };
 
-// A UART shell, served by a telnet server on test4.
-local uart(port) = {
+// A UART shell, served by a telnet server on test4. otto types to it in
+// pieces of *piece* bytes: 16 for Zephyr's default 64-byte receive buffer.
+local uart(port, piece) = {
   command_frame: 'zephyr-serial',
   valid_terms: ['console'],
-  console_options: { server: 'test4', port: port, write_chunk_size: 64, write_chunk_delay: 0.015 },
+  console_options: { server: 'test4', port: port, write_chunk_size: piece, write_chunk_delay: 0.015 },
 };
 
 // Loadable extensions, built with the toolchain under *sysroot*.
@@ -225,13 +226,13 @@ local bb1350 = busybox(4, '1.35.0', pin=busyboxPin { timeout_style: 'coreutils' 
     ubuntuVm(4, ['embedded']),
     zephyr37Fat,
     zephyr37Lfs,
-    zephyr('zephyr37_nofs', '192.0.2.37', '3.7', 'none', uart(2325)),
+    zephyr('zephyr37_nofs', '192.0.2.37', '3.7', 'none', uart(2325, 16)),
     zephyr27Fat,
     zephyr('zephyr44_lfs', '192.0.2.29', '4.4', 'littlefs', snmp(16108)),
     zephyr('zephyr37_llext', '192.0.2.33', '3.7', 'none',
-           uart(2323) + llext('/home/vagrant/zephyr-sdk-0.16.8/arm-zephyr-eabi')),
+           uart(2323, 64) + llext('/home/vagrant/zephyr-sdk-0.16.8/arm-zephyr-eabi')),
     zephyr('zephyr44_llext', '192.0.2.34', '4.4', 'none',
-           uart(2324) + llext('/home/vagrant/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi')),
+           uart(2324, 64) + llext('/home/vagrant/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi')),
     bb1161,
     busybox(1, '1.21.1', pin=busyboxPin),
     busybox(2, '1.28.1', pin=busyboxPin),
