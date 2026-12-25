@@ -94,6 +94,7 @@ from noxfile import (
 )
 from scripts import gate_scope as gs
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures.lane_labs import needed_labs
 from tests._fixtures.make_recipes import is_commented_recipe, makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import (
@@ -2530,10 +2531,30 @@ VIEW_SUITE_LANES = {
     "coverage-bed-unix": "unix",
     "conformance-bed-unix": "unix",
     "stability-tunnel": "unix",
+    "coverage-bed-guests": " ".join(needed_labs("GUESTS_LABS")),
+    "conformance-bed-guests": " ".join(needed_labs("GUESTS_LABS")),
+    "stability-unix": " ".join(needed_labs("STABILITY_UNIX_LABS")),
+    "stability-embedded": " ".join(needed_labs("STABILITY_EMBEDDED_LABS")),
 }
-"""The suites that accept a view, each with the lab it needs. They touch only that lab's hosts,
-so they take ``bed_acquire_lab``, which refuses a view without it. Every other leased suite
-takes ``bed_acquire``, which refuses any view."""
+"""The suites that accept a view, each with the labs it needs (space-separated, as the Makefile
+spells them). They touch only those labs' hosts, so they take ``bed_acquire_lab``, which refuses
+a view missing any one. Every other leased suite takes ``bed_acquire``, which refuses any view."""
+
+
+def _with_labs_expanded(line: str) -> str:
+    """*line* with the lab list a ``$(NAME)`` argument stands for written out.
+
+    A lane writes its labs either literally or as ``$(NAME)``, a variable the Makefile
+    defines once with ``override NAME := labs``; the line comes back with the labs in place.
+    """
+    variable = re.fullmatch(r"\$\(call bed_acquire_lab,[^,]+,\$\((\w+)\)\)", line)
+    if variable is None:
+        return line
+    name = variable.group(1)
+    [value] = re.findall(rf"^override {name} := (.+)$", _MAKEFILE_TEXT, flags=re.MULTILINE)
+    return line.replace(f"$({name})", value)
+
+
 LAB_TOOLS = ["vm-health", "qemu-restart", "console-logout"]
 """The console and guest probes: leased (they touch the bed), never reaped (they are the reap's)."""
 BED_TARGETS_DIRECT = [
@@ -2712,6 +2733,7 @@ def test_every_bed_target_takes_the_lease_first_and_releases_it_last(target: str
     assert lines, f"{target} has no live recipe line"
     if target in VIEW_SUITE_LANES:
         expected = f"$(call bed_acquire_lab,{target},{VIEW_SUITE_LANES[target]})"
+        lines = [_with_labs_expanded(lines[0]), *lines[1:]]
     else:
         macro = "bed_acquire_view" if target in VIEW_LEASE_TARGETS else "bed_acquire"
         expected = f"$(call {macro},{target})"
@@ -2973,17 +2995,112 @@ def test_release_matrix_certifies_an_exhaustive_unfiltered_whole_run() -> None:
     assert _assigned(_suite_line(printed))["OTTO_CONFORMANCE_PART"] == ""
 
 
-def test_the_conformance_parts_are_the_venues_parts_and_only_the_unix_one_takes_a_view() -> None:
+def test_the_conformance_parts_are_the_venues_parts_and_each_takes_a_view_that_holds_its_labs() -> (
+    None
+):
     """The Makefile's two targets are `_venue.PARTS`, so a part cannot be added in one place."""
     from tests.conformance._venue import PARTS
 
     assert sorted(_CONFORMANCE_PARTS.values()) == sorted(PARTS)
     assert {t: ln for t, ln in VIEW_SUITE_LANES.items() if t.startswith("conformance")} == {
-        "conformance-bed-unix": "unix"
+        "conformance-bed-unix": "unix",
+        "conformance-bed-guests": " ".join(needed_labs("GUESTS_LABS")),
     }
     for target in _CONFORMANCE_PARTS:
         assert f"{target} " in _MAKEFILE_TEXT.split(".PHONY:", 1)[1].splitlines()[0] + " "
     assert gs.LANE_PARTS["make conformance-bed"] == [f"make {t}" for t in _CONFORMANCE_PARTS]
+
+
+def _labs_of_elements(elements: "set[str]") -> "dict[str, set[str]]":
+    """Each of *elements*' labs, as the lab file declares them."""
+    from tests._fixtures.labdata import flat_hosts
+
+    found = {
+        str(host["element"]): set(host["labs"])
+        for host in flat_hosts("tech1", with_labs=True)
+        if host.get("element") in elements
+    }
+    assert set(found) == elements, sorted(elements - set(found))
+    return found
+
+
+def test_the_conformance_guests_lane_needs_the_labs_its_cells_reach() -> None:
+    """``GUESTS_LABS`` is derived from the lab file, not retyped: the labs of ``_bed.BED_LABS``,
+    of the netcat-only hosts and of each crossed cell's hop, less a lab the bed does not cross.
+    The coverage lane is held per item, by ``tests/_fixtures/bed_parts.py``."""
+    from tests._fixtures.lane_labs import conformance_labs
+    from tests.conformance import _bed
+
+    derived = conformance_labs(_bed.BED_LABS, _bed.LABS_NOT_CROSSED, _bed.NETCAT_ONLY_ELEMENTS)
+    assert derived == set(needed_labs("GUESTS_LABS"))
+
+
+def test_the_conformance_derivation_can_go_red() -> None:
+    """A lab added to the conformance bed, a lab dropped from the Makefile's list, and a hop in
+    a lab the bed does not cross are each a difference the derivation reports."""
+    from tests._fixtures.lane_labs import conformance_labs, labs_by_element
+    from tests.conformance import _bed
+
+    listed = set(needed_labs("GUESTS_LABS"))
+    crossed = (_bed.BED_LABS, _bed.LABS_NOT_CROSSED, _bed.NETCAT_ONLY_ELEMENTS)
+    wider = [*_bed.BED_LABS, "kmodcov"]
+    assert conformance_labs(wider, _bed.LABS_NOT_CROSSED - {"kmodcov"}, crossed[2]) != listed
+    for dropped in sorted(listed):
+        assert conformance_labs(*crossed) != listed - {dropped}
+    # A lab a reached element sits only in may not be left out as "not crossed": the BusyBox
+    # guests are in no other lab, so leaving `busybox` out would leave them unheld.
+    assert labs_by_element()["bb1161"] == {"busybox"}
+    with pytest.raises(AssertionError, match="share no lab"):
+        conformance_labs(["busybox"], frozenset({"busybox"}), ("ubu2404",))
+
+
+def test_every_lab_a_lane_needs_is_declared_by_the_lab_file() -> None:
+    """Each ``*_LABS`` list of the Makefile, and each ``--needs-lab`` it spells by hand, names a
+    lab the lab file declares."""
+    from tests._fixtures.lane_labs import declared_labs, lab_variables
+
+    declared = declared_labs()
+    variables = lab_variables()
+    assert set(variables) == {"GUESTS_LABS", "STABILITY_UNIX_LABS", "STABILITY_EMBEDDED_LABS"}
+    for name, labs in variables.items():
+        assert labs, name
+        assert set(labs) <= declared, (name, sorted(set(labs) - declared))
+    spelled = set(re.findall(r"--needs-lab (?!\$\()(\S+)", _MAKEFILE_TEXT))
+    assert spelled <= declared, sorted(spelled - declared)
+    for target, labs in VIEW_SUITE_LANES.items():
+        assert set(labs.split()) <= declared, (target, labs)
+
+
+def test_stability_embedded_needs_the_labs_of_the_hosts_its_tests_lease() -> None:
+    """The soak leases the Zephyr guests of ``EMBEDDED_BACKENDS`` (``-m "stability and embedded"``),
+    each behind ``test4``; its Makefile list is those guests' labs, and ``test4`` is held by one."""
+    from tests._fixtures.labdata import flat_hosts
+    from tests.conftest import _ZEPHYR_BACKEND_NE
+
+    guests = set(_ZEPHYR_BACKEND_NE.values())
+    held = set().union(*_labs_of_elements(guests).values())
+    hops = {str(h["hop"]) for h in flat_hosts("tech1") if h.get("element") in guests}
+    assert hops == {"test4"}, "every Zephyr guest is behind test4"
+    assert held & _labs_of_elements({"test4"})["test4"], "a lab of the guests holds the hop"
+    assert set(VIEW_SUITE_LANES["stability-embedded"].split()) == held
+
+
+def test_stability_unix_needs_the_labs_of_the_hosts_its_tests_lease() -> None:
+    """The soak leases ``test1`` to ``test3`` (``UNIX_POOL``) and the BusyBox guests of
+    ``_BUSYBOX_STABILITY_BACKENDS``, each behind ``test1``. Every one of them shares a lab
+    with the Makefile's list, and the list holds nothing it could do without."""
+    from tests._fixtures._host_pool import UNIX_POOL
+    from tests.conftest import _BUSYBOX_BACKEND_NE
+    from tests.integration.host.test_host_stability_contract import _BUSYBOX_STABILITY_BACKENDS
+
+    guests = {_BUSYBOX_BACKEND_NE[backend] for backend in _BUSYBOX_STABILITY_BACKENDS}
+    labs_of = _labs_of_elements({*UNIX_POOL, *guests})
+    listed = set(VIEW_SUITE_LANES["stability-unix"].split())
+    for element, labs in labs_of.items():
+        assert labs & listed, f"{element} shares no lab with the list {sorted(listed)}"
+    for lab in sorted(listed):
+        stranded = [e for e, labs in labs_of.items() if not labs & (listed - {lab})]
+        assert stranded, f"the list holds {lab}, which no leased host needs"
 
 
 def test_the_tunnel_soak_touches_only_the_unix_labs_hosts() -> None:
@@ -3116,8 +3233,9 @@ def test_the_lease_macros_are_what_the_recipes_rely_on() -> None:
         "the four commands that read or reap hosts honour one"
     )
     assert (
-        '\nbed_acquire_lab = @$(BED_LEASE) acquire --needs-lab $(2) --pid $$PPID --purpose "$(1)"\n'
-        in text
+        "\nbed_acquire_lab = @$(BED_LEASE) acquire $(if $(strip $(2)),"
+        "$(foreach lab,$(2),--needs-lab $(lab)),$(error bed_acquire_lab: $(1) names no lab))"
+        ' --pid $$PPID --purpose "$(1)"\n' in text
     ), "a suite that touches one lab's hosts names the lab, and a view without it is refused"
     assert "\nbed_release = @$(BED_LEASE) release --pid $$PPID $(1)\n" in text
     # A failing step names the guests that restarted under it (#1389), then releases.
@@ -3149,7 +3267,9 @@ def test_every_leased_target_refuses_a_view_or_is_on_the_short_list_that_accepts
             assert not runs_a_suite, f"{target} runs a suite and takes any view: name its lab"
         elif acquire.startswith("$(call bed_acquire_lab,"):
             assert target in VIEW_SUITE_LANES, f"{target} names a lab the table does not"
-            assert acquire == f"$(call bed_acquire_lab,{target},{VIEW_SUITE_LANES[target]})"
+            assert _with_labs_expanded(acquire) == (
+                f"$(call bed_acquire_lab,{target},{VIEW_SUITE_LANES[target]})"
+            )
         else:
             assert acquire.startswith("$(call bed_acquire,"), (target, acquire)
             assert target not in accepting, f"{target} refuses a view but the script lists it"

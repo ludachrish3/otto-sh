@@ -37,7 +37,8 @@ there was nothing:
 2. Docker, on the cell's container parents, under each host's own pool lease:
    orphan stacks, e2e-labelled images and expired otto scan snapshots.
 3. The embedded coverage product, local to this machine: a declared build
-   whose artifact is missing is rebuilt (a cut ``west build`` left it).
+   whose directory exists without its artifact is rebuilt (a cut ``west build``
+   left it); a directory that does not exist was never started and is left alone.
 4. The consoles that log in (``lab_health.reset_logged_in_consoles``): each
    left logged in is reset to its login prompt, and one that cannot be is a
    failure. With ``--full`` that reset is ``make console-logout``'s own, which
@@ -612,11 +613,10 @@ async def _rebuild_products(out: Outcome) -> None:
         out.failures.append(f"product builds: {exc}")
         return
     for build in declared:
-        if build.artifact.exists():
-            continue
-        if Path(build.build_dir).is_dir():
-            shutil.rmtree(build.build_dir)
-            out.removed.append(f"product build dir {build.build_dir} (artifact missing)")
+        if build.artifact.exists() or not Path(build.build_dir).is_dir():
+            continue  # built, or never started: a cut build leaves a directory, nothing else does
+        shutil.rmtree(build.build_dir)
+        out.removed.append(f"product build dir {build.build_dir} (artifact missing)")
         try:
             await builds.build_extension(build.build_dir, build.zver)
             out.removed.append(f"product {build.os_version} rebuilt into {build.build_dir}")

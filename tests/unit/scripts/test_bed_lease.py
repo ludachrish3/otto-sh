@@ -1091,8 +1091,59 @@ def test_a_lane_that_needs_a_lab_refuses_a_view_without_it_and_takes_no_lease(ro
     assert _run(root, *argv) == bed_lease.EXIT_USAGE
     err = capsys.readouterr().err
     assert f"BED_LABS names {labs.replace(',', ', ')}" in err
-    assert "unix lab's hosts" in err
+    assert "hosts of the labs unix" in err
+    assert "the view lacks unix" in err
     assert not (root / "tech1.json").exists()
+
+
+GUESTS_NEEDS = ["unix", "busybox", "embedded", "chaos"]
+STABILITY_UNIX_NEEDS = ["unix", "busybox"]
+
+
+def _needs(labs: "list[str]") -> "list[str]":
+    return [arg for lab in labs for arg in ("--needs-lab", lab)]
+
+
+@pytest.mark.parametrize("needs", [GUESTS_NEEDS, STABILITY_UNIX_NEEDS, ["embedded"]])
+@pytest.mark.parametrize("how", ["no view", "its own list", "a wider one", "another order"])
+def test_a_lane_that_needs_several_labs_takes_no_view_its_own_list_and_a_wider_one(
+    root, needs, how
+):
+    view = {
+        "no view": None,
+        "its own list": needs,
+        "a wider one": [*needs, "kmodcov"],
+        "another order": list(reversed(needs)),
+    }[how]
+    args = ["--labs", ",".join(view)] if view is not None else []
+    assert _run(root, *args, "acquire", *_needs(needs), "--pid", str(ME)) == 0
+    assert _record(root)["labs"] == view
+
+
+_MISSING_ONE = [
+    pytest.param(needs, missing, id=f"{'+'.join(needs)}-without-{missing}")
+    for needs in (GUESTS_NEEDS, STABILITY_UNIX_NEEDS, ["embedded"])
+    for missing in needs
+]
+
+
+@pytest.mark.parametrize(("needs", "missing"), _MISSING_ONE)
+def test_a_lane_that_needs_several_labs_refuses_a_view_missing_any_one_naming_it(
+    root, capsys, needs, missing
+):
+    """The view is the list less one lab; for a one-lab list, an unrelated lab instead."""
+    view = [lab for lab in needs if lab != missing] or ["kmodcov"]
+    argv = ["--labs", ",".join(view), "acquire", *_needs(needs), "--pid", str(ME)]
+    assert _run(root, *argv) == bed_lease.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert f"the view lacks {missing}:" in err
+    assert not (root / "tech1.json").exists()
+
+
+def test_a_lane_that_needs_several_labs_names_every_lab_a_view_lacks(root, capsys):
+    argv = ["--labs", "unix", "acquire", *_needs(GUESTS_NEEDS), "--pid", str(ME)]
+    assert _run(root, *argv) == bed_lease.EXIT_USAGE
+    assert "the view lacks busybox, embedded, chaos:" in capsys.readouterr().err
 
 
 def test_a_lane_that_needs_a_lab_with_no_view_takes_the_whole_bed(root):
