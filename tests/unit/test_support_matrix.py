@@ -27,6 +27,7 @@ import contextlib
 import copy
 import dataclasses
 import datetime as dt
+import errno
 import itertools
 import json
 import logging
@@ -213,9 +214,11 @@ from tests.conformance._observation import (
     OBSERVATIONS_ENV_VAR,
     PASSED,
     RECORD_SUMMARY_LIMIT,
+    RUN_ENV_VAR,
     SKIPPED,
     XFAILED,
     XPASSED,
+    exclusion_record,
     failure_summary,
     is_evidential,
     observation_record,
@@ -1584,6 +1587,75 @@ def test_re_measuring_one_cell_replaces_its_record_rather_than_adding_one():
         for outcome in (PASSED, FAILED)
     }
     assert len(both) == 1
+
+
+@pytest.fixture
+def cell_records(monkeypatch) -> "dict[str, dict]":
+    """One drawn cell's observation and its domain exclusion, by kind, of a run with no id."""
+    monkeypatch.delenv(RUN_ENV_VAR, raising=False)
+    contract = SURFACES[0].contract
+    cell = _fabricated_cell("bb1161", "telnet", "shell", kind="bed-busybox")
+    observed = observation_record(
+        resolved=cell,
+        venue="bed",
+        contract=contract,
+        nodeid=f"{contract}[{cell_label(cell)}]",
+        outcome=PASSED,
+    )
+    excluded = exclusion_record(resolved=cell, venue="bed", contract=contract)
+    return {record["kind"]: record for record in (observed, excluded)}
+
+
+@pytest.mark.parametrize("last", ["observation", "domain-exclusion"])
+def test_a_cell_that_moved_across_the_domain_keeps_only_the_later_record(
+    tmp_path, cell_records, last
+):
+    """A whole run adds to a directory it does not empty. A cell the last run evaluated is
+    in the contract's domain and one it excluded is not, so what an earlier run left of the
+    other kind says nothing of the cell any more, and the fold would refuse the two."""
+    (earlier,) = set(cell_records) - {last}
+    write_record(tmp_path, cell_records[earlier])
+    write_record(tmp_path, cell_records[last])
+    assert read_records(tmp_path) == [cell_records[last]]
+
+
+@pytest.mark.parametrize("last", ["observation", "domain-exclusion"])
+@pytest.mark.parametrize("earlier", ["observation", "domain-exclusion"])
+def test_a_later_record_that_cannot_be_written_leaves_the_earlier_one(
+    tmp_path, cell_records, monkeypatch, earlier, last
+):
+    """A disk that fills with the later record half written must not cost the cell the
+    evidence it had, whether that is of the same kind or the other."""
+    write_record(tmp_path, cell_records[earlier])
+
+    def full(_fd: int) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("otto.utils.os.fsync", full)
+    with pytest.raises(OSError, match="No space left"):
+        write_record(tmp_path, cell_records[last] | {"as_of": "later"})
+    assert read_records(tmp_path) == [cell_records[earlier]]
+
+
+def test_moving_one_cell_leaves_every_other_record(tmp_path, cell_records):
+    """Only the same contract, venue, cell and entry is replaced: a cell the run did not
+    draw keeps its evidence."""
+    others = [
+        cell_records["domain-exclusion"] | {field: "another"}
+        for field in ("contract", "venue", "cell_label", "element", "entry")
+    ]
+    for record in others:
+        write_record(tmp_path, record)
+    write_record(tmp_path, cell_records["observation"])
+    assert len(read_records(tmp_path)) == len(others) + 1
+
+
+def test_one_run_that_says_both_of_a_cell_keeps_both(tmp_path, cell_records):
+    """A run with an id writes a directory of its own, so both kinds of one cell there are
+    one run contradicting itself, which the fold must see and refuse."""
+    for record in cell_records.values():
+        write_record(tmp_path, _stamped(record))
+    assert {record["kind"] for record in read_records(tmp_path)} == set(cell_records)
 
 
 def test_two_entries_of_one_cell_write_two_records():
@@ -11391,7 +11463,8 @@ def test_a_real_run_leaves_exactly_the_records_it_listed_all_with_its_run_id(
 
 def test_a_run_with_no_id_writes_no_list_and_stamps_nothing(tmp_path):
     """A by-hand run of the whole suite is as it was: no list, no run id on its records."""
-    _selected, records = _run_conformance(tmp_path, _EXEC_CONTRACT)
+    _selected, records = _run_conformance(tmp_path, _EXEC_CONTRACT, env={RUN_ENV_VAR: ""})
+    assert records
     assert all("run" not in record for record in records)
     assert read_manifest(tmp_path / "observations") is None
 
