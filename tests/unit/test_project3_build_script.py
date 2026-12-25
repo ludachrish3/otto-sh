@@ -1,10 +1,13 @@
 """``tests/project3/product/build.sh``: it names the otto whose shipped files it consumes."""
 
+import json
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 BUILD_SH = CHECKOUT_ROOT / "tests" / "project3" / "product" / "build.sh"
@@ -12,7 +15,7 @@ BUILD_SH = CHECKOUT_ROOT / "tests" / "project3" / "product" / "build.sh"
 
 def test_build_refuses_without_an_otto_rather_than_falling_back_to_path(tmp_path: Path):
     """An unset OTTO stops the script before any build step, naming the variable."""
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    env = git_env(tmp_path)
     done = subprocess.run(
         ["bash", str(BUILD_SH), str(tmp_path / "build")],
         env=env,
@@ -28,7 +31,7 @@ def test_build_refuses_without_an_otto_rather_than_falling_back_to_path(tmp_path
 def _build(tmp_path: Path, **env: str) -> "subprocess.CompletedProcess[str]":
     return subprocess.run(
         ["bash", str(BUILD_SH), str(tmp_path / "build")],
-        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), **env},
+        env={**git_env(tmp_path), **env},
         capture_output=True,
         text=True,
         check=False,
@@ -58,6 +61,74 @@ def test_an_otto_with_no_python_beside_it_is_refused_by_name(tmp_path: Path):
     assert done.returncode == 1
     assert "no python beside" in done.stderr
     assert str(bare) in done.stderr
+
+
+def _fake_otto(tmp_path: Path) -> str:
+    """An otto with an interpreter beside it: all the script checks before it needs the SDK."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name in ("otto", "python"):
+        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / name).chmod(0o755)
+    return str(bin_dir / "otto")
+
+
+def _sdk_it_looks_in(tmp_path: Path, zver: str, script: Path = BUILD_SH, **env: str) -> str:
+    """Run the script up to the first thing that needs the SDK and return the SDK directory it
+    names there (no SDK is installed, so it stops and says where it looked)."""
+    done = subprocess.run(
+        ["bash", str(script), str(tmp_path / "build"), zver],
+        env={**git_env(tmp_path), "OTTO": _fake_otto(tmp_path), **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1, done.stderr
+    return done.stderr.split(" under ")[1].split()[0]
+
+
+@pytest.mark.parametrize("zver", ["v2_7", "v3_7", "v4_4"])
+def test_each_versions_sdk_is_the_one_the_guest_table_names(tmp_path: Path, zver):
+    table = json.loads((CHECKOUT_ROOT / "scripts" / "bed" / "zephyr_guests.json").read_text())
+    sdk = table["versions"][zver]["sdk"]
+    board = "mps2_an385"  # given, so that 2.7 (no ARM guest) gets as far as the SDK
+    assert _sdk_it_looks_in(tmp_path, zver, BOARD=board) == f"{tmp_path}/zephyr-sdk-{sdk}"
+
+
+def test_a_release_moved_in_the_table_is_the_sdk_this_script_uses(tmp_path: Path):
+    """The script restates no version map: it reads the table in the checkout it is part of."""
+    checkout = tmp_path / "checkout"
+    for relative in (
+        "tests/project3/product/build.sh",
+        "scripts/bed/zephyr_guests.py",
+        "scripts/bed/hosts.py",
+        "scripts/bed/zephyr_guests.json",
+    ):
+        (checkout / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(CHECKOUT_ROOT / relative, checkout / relative)
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True, env=git_env(tmp_path))
+    path = checkout / "scripts/bed/zephyr_guests.json"
+    table = json.loads(path.read_text())
+    table["versions"]["v3_7"]["sdk"] = "1.0.1"
+    path.write_text(json.dumps(table))
+    found = _sdk_it_looks_in(tmp_path, "v3_7", checkout / "tests/project3/product/build.sh")
+    assert found == f"{tmp_path}/zephyr-sdk-1.0.1"
+
+
+def test_a_version_the_table_does_not_know_is_refused_naming_it(tmp_path: Path):
+    done = subprocess.run(
+        ["bash", str(BUILD_SH), str(tmp_path / "build"), "v9_9"],
+        env={**git_env(tmp_path), "OTTO": _fake_otto(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert "v9_9" in done.stderr
+
+
+def test_an_sdk_named_in_the_environment_still_wins(tmp_path: Path):
+    assert _sdk_it_looks_in(tmp_path, "v3_7", ZSDK="9.9.9") == f"{tmp_path}/zephyr-sdk-9.9.9"
 
 
 def _starter_configured(build_dir: Path, starter: str) -> bool:
@@ -93,3 +164,62 @@ def test_a_dir_configured_for_another_starter_or_none_is_configured(tmp_path: Pa
     assert not _starter_configured(tmp_path, "/otto/starter")
     (tmp_path / "CMakeCache.txt").write_text("OTHER_COV_STARTER_DIR:PATH=/otto/starter\n")
     assert not _starter_configured(tmp_path, "/otto/starter")
+
+
+def _build_run(
+    tmp_path: Path, zver: str, script: Path = BUILD_SH, **env: str
+) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(
+        ["bash", str(script), str(tmp_path / "build"), zver],
+        env={**git_env(tmp_path), "OTTO": _fake_otto(tmp_path), **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_version_with_no_arm_guest_is_refused_for_want_of_a_board_unless_one_is_given(
+    tmp_path: Path,
+):
+    """2.7 predates LLEXT and has no ARM guest, so the table has no board to name for it."""
+    refused = _build_run(tmp_path, "v2_7")
+    assert refused.returncode == 1
+    assert "v2_7" in refused.stderr
+    assert "BOARD" in refused.stderr
+    assert " under " not in refused.stderr, "refused before it looked for the SDK"
+    given = _build_run(tmp_path, "v2_7", BOARD="mps2_an385")
+    assert " under " in given.stderr, "with a board given the script goes on to the SDK"
+
+
+def test_the_arm_board_is_the_one_the_guest_table_names_not_a_second_case(tmp_path: Path):
+    """The board of the base image the extension loads into is the table's row, so the script
+    asks the reader: a table whose v3_7 ARM guests disagree is refused, which a case on the version
+    inside the script could never notice."""
+    checkout = tmp_path / "checkout"
+    for relative in (
+        "tests/project3/product/build.sh",
+        "scripts/bed/zephyr_guests.py",
+        "scripts/bed/hosts.py",
+        "scripts/bed/zephyr_guests.json",
+    ):
+        (checkout / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(CHECKOUT_ROOT / relative, checkout / relative)
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True, env=git_env(tmp_path))
+    path = checkout / "scripts/bed/zephyr_guests.json"
+    table = json.loads(path.read_text())
+    next(g for g in table["guests"] if g["unit"] == "no_fs_arm")["board"] = "other_board"
+    path.write_text(json.dumps(table))
+    done = _build_run(tmp_path, "v3_7", checkout / "tests/project3/product/build.sh")
+    assert done.returncode == 1
+    assert "other_board" in done.stderr
+    assert "mps2_an385" in done.stderr
+    assert " under " not in done.stderr
+
+
+def test_the_script_spells_no_board_of_its_own():
+    code = [
+        line
+        for line in BUILD_SH.read_text().splitlines()
+        if not line.lstrip().startswith("#") and "mps2" in line
+    ]
+    assert code == [], code

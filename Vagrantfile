@@ -3,18 +3,21 @@
 # Must install the vagrant hostmanager plugin
 # vagrant plugin install vagrant-hostmanager
 
-# Shared Zephyr-SDK install step, used by both the dev VM (arm-zephyr-eabi, for
-# building the mps2_an385 coverage product + running the cross-gcov report) and
-# the zephyr VM (the cov base's arm toolchain). Returns an inline shell snippet
-# that installs the given toolchain from each named SDK version, idempotently:
+# The dev VM's Zephyr-SDK install step (arm-zephyr-eabi, for building the
+# mps2_an385 coverage product + running the cross-gcov report). The zephyr VM and
+# the firmware job install their SDKs through scripts/bed/guests/zephyr_build.sh,
+# which does the same and also holds each download to the table's checksum; this
+# one is the dev VM's own and does what it always did. Returns an inline shell
+# snippet that installs the given toolchain from each named SDK version,
+# idempotently:
 #   - SDK dir + toolchain present -> skip.
 #   - SDK dir absent              -> download + unpack the minimal tarball, then
 #                                    `setup.sh -t <toolchain> -h -c` (host tools +
 #                                    register the Zephyr-SDK CMake package).
 #   - SDK dir present, toolchain absent -> add just that toolchain
 #                                    (`setup.sh -t <toolchain> -c`), no re-download.
-#                                    This is how the zephyr VM layers
-#                                    arm-zephyr-eabi onto a 0.16.8 SDK that already
+#                                    This is how an arm-zephyr-eabi toolchain is
+#                                    layered onto a 0.16.8 SDK that already
 #                                    carries x86_64-zephyr-elf.
 # SDK install dirs are version-named (~/zephyr-sdk-<ver>), so multiple SDKs and
 # toolchains coexist. The per-host-arch tarball is resolved at runtime.
@@ -60,24 +63,64 @@ def zephyr_sdk_install(toolchain, versions)
   SHELL
 end
 
+# The Zephyr releases the bed builds against, their SDKs and every guest's row are
+# scripts/bed/zephyr_guests.json, read here by Ruby's own JSON (no Python is needed on this machine)
+# and by the guest scripts and project3's build.sh through scripts/bed/zephyr_guests.py. Only the
+# release table is read here, and a copy of the checkout that lacks the file, or holds one that
+# cannot be used, warns and gives a provisioner that fails naming the file, so that loading this
+# Vagrantfile and every command for another VM keep working.
+def zephyr_versions
+  @zephyr_versions ||= begin
+    path = File.expand_path("scripts/bed/zephyr_guests.json", __dir__)
+    versions = JSON.parse(File.read(path)).fetch("versions")
+    raise TypeError, "\"versions\" is not a non-empty object" unless versions.is_a?(Hash) && !versions.empty?
+    # These words reach a shell unquoted below.
+    versions.each do |id, row|
+      [id, row.fetch("tag"), row.fetch("sdk")].each do |word|
+        raise ArgumentError, "#{word.inspect} is not a plain word" unless word.to_s.match?(/\A[\w.]+\z/)
+      end
+    end
+    versions
+  rescue StandardError => e
+    warn("#{path} cannot be used (#{e.class}: #{e.message}), so the dev VM's Zephyr SDKs and workspaces " \
+         "cannot be provisioned. Copy everything in docs/contributing.md, \"Files required at provision time\".")
+    nil
+  end
+end
+
+# The shell of a provisioner that needs the release table: what the block builds from it, or a
+# script that fails naming what is missing.
+def zephyr_versions_shell
+  versions = zephyr_versions
+  return yield(versions) if versions
+  <<-SHELL
+    echo "scripts/bed/zephyr_guests.json cannot be used: copy everything in docs/contributing.md, 'Files required at provision time'" >&2
+    exit 1
+  SHELL
+end
+
+# The SDK releases the table's versions use, in the table's order, each once.
+def zephyr_sdks(versions)
+  versions.values.map { |row| row.fetch("sdk") }.uniq
+end
+
 # Per-version Zephyr workspaces for *building/testing* against each
-# otto-supported Zephyr version. 3.7 + 4.4 build the project3 coverage product
-# (.llext); 2.7 is for testing only (it predates LLEXT, so it can't do
+# otto-supported Zephyr version. 3.7 + 4.4 build the project3 coverage
+# product (.llext); 2.7 is for testing only (it predates LLEXT, so it can't do
 # coverage). One (venv, workspace) per version, mirroring the zephyr VM's
-# ZEPHYR_VERSIONS table — but with no QEMU/firmware build (this only builds
-# the product on demand; the instances run on the zephyr VM). Needs the
-# arm-zephyr-eabi toolchains from zephyr_sdk_install + the apt build deps
-# (git, cmake, ninja-build, gperf, device-tree-compiler, python3-dev/pip/venv)
-# installed by the caller. First run is slow (clones Zephyr + modules per
-# version); idempotent on re-provision.
-def zephyr_workspace_matrix
+# workspaces (scripts/bed/guests/zephyr_build.sh) — but with no QEMU/firmware
+# build (this only builds the product on demand; the instances run on the
+# zephyr VM). Needs the arm-zephyr-eabi toolchains from zephyr_sdk_install +
+# the apt build deps (git, cmake, ninja-build, gperf, device-tree-compiler,
+# python3-dev/pip/venv) installed by the caller. First run is slow (clones
+# Zephyr + modules per version); idempotent on re-provision.
+def zephyr_workspace_matrix(versions)
   <<-SHELL
     set -e
-    # version_id | release tag. Redirected heredoc (not a pipe) so the loop
-    # body runs in this shell and `set -e` persists (see the zephyr VM
-    # provisioner). 2.7 + 3.7 share SDK 0.16.8; 4.4 uses 1.0.1 — both
-    # installed by the caller's zephyr_sdk_install step. The tags match the
-    # zephyr VM table's (see there for why a tag, never an LTS branch).
+    # version_id | release tag, from scripts/bed/zephyr_guests.json (see there for
+    # why a tag, never an LTS branch). Redirected heredoc (not a pipe) so the loop
+    # body runs in this shell and `set -e` persists. The SDKs are installed by the
+    # caller's zephyr_sdk_install step.
     while IFS='|' read -r ZVER ZREF; do
         [ -n "${ZVER}" ] || continue
         ZWORKSPACE="${HOME}/zephyrproject-${ZVER}"
@@ -158,9 +201,7 @@ def zephyr_workspace_matrix
             fi
         done
     done <<'VERS'
-v2_7|v2.7.6
-v3_7|v3.7.2
-v4_4|v4.4.1
+#{versions.map { |id, row| "#{id}|#{row.fetch("tag")}" }.join("\n")}
 VERS
 
     echo ""
@@ -609,19 +650,19 @@ Vagrant.configure("2") do |config|
         # report gcov MUST be the same GCC that compiled the product's .gcno
         # (gcov's on-disk format is a GCC-internal ABI), so each Zephyr version
         # pins its own SDK: 0.16.8 for 2.7/3.7 (gcc 12.2), 1.0.1 for 4.4.
-        # Installed via the shared zephyr_sdk_install helper (idempotent; defined
-        # at the top of this file and shared with the zephyr VM).
+        # Installed via the zephyr_sdk_install helper (idempotent; defined at the top of
+        # this file), for each SDK the release table names.
         #
         # NOTE: this installs the toolchains only. *Building* the product .llext
         # additionally needs the per-version Zephyr workspaces below.
         dev.vm.provision "shell", name: "dev-zephyr-sdk", privileged: false, keep_color: true,
-            inline: zephyr_sdk_install("arm-zephyr-eabi", ["0.16.8", "1.0.1"])
+            inline: zephyr_versions_shell { |versions| zephyr_sdk_install("arm-zephyr-eabi", zephyr_sdks(versions)) }
 
         # Per-version Zephyr workspace matrix (builds the project3 coverage
         # product) — see zephyr_workspace_matrix's own comment for the why/how.
         # Needs the SDKs from dev-zephyr-sdk + the apt build deps above.
         dev.vm.provision "shell", name: "dev-zephyr-workspace", privileged: false, keep_color: true,
-            inline: zephyr_workspace_matrix
+            inline: zephyr_versions_shell { |versions| zephyr_workspace_matrix(versions) }
 
         # A local docker daemon so the chaos lane's loopback venue
         # (OTTO_CHAOS_DOCKER=loopback — the same slice nightly.yml's
@@ -720,106 +761,26 @@ Vagrant.configure("2") do |config|
             vb.cpus = 4
         end
 
-        # QEMU + Zephyr build dependencies. Package list mirrors the Zephyr
-        # Getting Started guide for Ubuntu — but with the host's gcc-multilib
-        # / g++-multilib DROPPED. Those are only needed when you build Zephyr
-        # against system gcc; we install the Zephyr SDK (with its own
-        # x86_64-zephyr-elf cross-toolchain) so the host gcc is irrelevant.
-        # Dropping them also lets the same Vagrantfile work on arm64 hosts,
-        # where the multilib packages have no installation candidate.
-        # socat + libpcap-dev are pulled by net-tools' loop-* helper scripts
-        # even when we use the Ethernet path.
-        zephyr.vm.provision "shell", name: "zephyr-deps", keep_color: true, inline: <<-SHELL
+        # QEMU + Zephyr build dependencies, from scripts/bed/guests/zephyr_build.sh (the Zephyr
+        # Getting Started guide's list for Ubuntu, with gcc-multilib and g++-multilib dropped: the
+        # SDK brings its own cross-toolchain, and dropping them lets the same Vagrantfile work on
+        # arm64 hosts, where the multilib packages have no installation candidate).
+        provision_zephyr_build(zephyr, "zephyr-deps", "packages", privileged: true)
 
-            apt -y install  qemu-system-x86           \
-                            qemu-system-arm           \
-                            socat                     \
-                            libpcap-dev               \
-                            git                       \
-                            cmake                     \
-                            ninja-build               \
-                            gperf                     \
-                            ccache                    \
-                            dfu-util                  \
-                            device-tree-compiler      \
-                            wget                      \
-                            xz-utils                  \
-                            file                      \
-                            libsdl2-dev               \
-                            libmagic1                 \
-                            python3-dev               \
-                            python3-pip               \
-                            python3-venv              \
-                            python3-setuptools        \
-                            python3-tk                \
-                            python3-wheel
-        SHELL
-
-        # Bootstrap the Zephyr workspace(s) as the unprivileged `vagrant`
-        # user — west and the SDK should not be owned by root.
-        #
-        # Multi-LTS layout: one independent (venv, west workspace, SDK) tuple
-        # per Zephyr version, driven by the ZEPHYR_VERSIONS table below.
-        # Older LTSes pin different west / Python-tooling versions, so each
-        # gets its own venv to avoid cross-version dependency conflicts; the
-        # SDK is per-version because the contemporary SDK shipped with each
-        # LTS is the known-good one for that branch's compiler flags and
-        # toolchain expectations.
-        #
-        # Adding a new Zephyr LTS = one row in ZEPHYR_VERSIONS plus a matching
-        # set of overlay configs under tests/firmware/zephyr/configs/. No
-        # structural changes to this provisioner.
-        zephyr.vm.provision "shell", name: "zephyr-workspace", privileged: false, keep_color: true, inline: <<-SHELL
-            set -e
-
-            # Per-version table — heredoc-fed at the bottom of the version
-            # loop. Fields, pipe-separated:
-            #
-            #   version_id | release tag | SDK version | configs (space-sep)
-            #
-            # version_id  drives the workspace dir (~/zephyrproject-${ver}) and
-            #             the venv dir (~/zephyr-venv-${ver}). Use an
-            #             underscore-only id so it composes safely into systemd
-            #             unit names downstream.
-            # release tag pins the exact Zephyr release each guest runs: the
-            #             one tests/conformance/_vocabulary.py's
-            #             _ZEPHYR_KERNEL_VERSIONS says `kernel version` prints
-            #             (tests/unit/scripts/test_lab_release_pins.py keeps the
-            #             two in step). Never an LTS branch: a branch tip moves
-            #             on (v3.7-branch went from 3.7.2 to 3.7.3-rc1), and every
-            #             guest built from it then fails the exact-output
-            #             contract. Bumping a release = this tag + that table.
-            # SDK version pins the Zephyr-SDK release used for that branch.
-            #             2.7 and 3.7 share 0.16.8 — the SDK is just an
-            #             x86_64-zephyr-elf cross-toolchain that's forward-
-            #             compatible across those branches for `qemu_x86`, and
-            #             the contemporary SDK for 2.7 (0.13.x) doesn't ship the
-            #             aarch64 `_minimal.tar.xz` format this loop downloads.
-            #             4.4 pins 1.0.1: it declares SDK_VERSION 1.0.1 and
-            #             won't accept 0.16.x. Per-version SDKs coexist (install
-            #             dirs are version-named); bump here if a build surfaces
-            #             a real version-incompatibility.
-            #
-            #             (1.14 was evaluated and dropped: its shell/fs/kernel
-            #             command interface is byte-identical to 2.7 from
-            #             otto's side, so it added no test coverage, and the
-            #             2019-era kernel miscompiles under the SDK's gcc 12 —
-            #             the era gcc 8 has no aarch64 build. See git history.)
-            # configs     names the build-config directories under
-            #             tests/firmware/zephyr/configs/ to build for that
-            #             version. Each builds into /home/vagrant/build/${cfg}/.
-            #
-            # The while loop reads from a heredoc *redirected* into the loop
-            # rather than from a pipe (`echo … | while read`). The redirected
-            # form runs the loop body in the current shell, so `set -e` and
-            # any variables set inside persist — the piped form spawns a
-            # subshell that silently drops both.
-
-            # One-time migration from the single-version layout that predates
-            # the ZEPHYR_VERSIONS table (~/zephyrproject and ~/zephyr-venv were
-            # 3.7-only). Renames in place to the per-version paths so the
-            # 10-min `west init`+`west update` doesn't re-run on the first
-            # multi-LTS provision. Safe no-op once the new paths exist.
+        # Bootstrap the Zephyr workspaces as the unprivileged `vagrant` user (west and the SDK should
+        # not be owned by root) and build the four x86 guests. One independent (venv, west
+        # workspace, SDK) tuple per Zephyr version, driven by `versions` in
+        # scripts/bed/zephyr_guests.json, which also lists every guest, its overlays and its
+        # patches; scripts/bed/guests/zephyr_build.sh has the recipe and says what each step is for.
+        # Adding a Zephyr release = one row of that table plus the overlay configs under
+        # tests/firmware/zephyr/configs/. The elf files land in the table's firmware_dir.
+        # --adopt: the workspaces, SDKs and build directories this VM already has were made by the
+        # provisioners this one replaces; only a VM's provisioner may take such directories over.
+        provision_zephyr_build(zephyr, "zephyr-workspace", "build", "x86", "--adopt", privileged: false, before: <<-BEFORE)
+            # One-time migration from the single-version layout that predates the per-version
+            # workspaces (~/zephyrproject and ~/zephyr-venv were 3.7-only). Renames in place to
+            # the per-version paths so the 10-min `west init`+`west update` does not run again on
+            # the first multi-LTS provision. A no-op once the new paths exist.
             if [ -d ~/zephyrproject ] && [ ! -d ~/zephyrproject-v3_7 ]; then
                 echo "=== migrating ~/zephyrproject -> ~/zephyrproject-v3_7 ==="
                 mv ~/zephyrproject ~/zephyrproject-v3_7
@@ -829,317 +790,12 @@ Vagrant.configure("2") do |config|
                 mv ~/zephyr-venv ~/zephyr-venv-v3_7
             fi
 
-            # net-tools provides net-setup.sh (creates the host-side zeth TAP)
-            # and the loop-* helper scripts. Shared across all Zephyr versions
-            # — shallow clone, we only need the tip.
+            # net-tools provides net-setup.sh (creates the host-side zeth TAP) and the loop-*
+            # helper scripts. Shared across all Zephyr versions: a shallow clone, only the tip.
             if [ ! -d ~/net-tools ]; then
                 git clone --depth 1 https://github.com/zephyrproject-rtos/net-tools.git ~/net-tools
             fi
-
-            # SDK tarballs are per-host-arch; resolve once for the loop.
-            SDK_HOST_ARCH="$(uname -m)"
-            case "${SDK_HOST_ARCH}" in
-                x86_64)  SDK_HOST="linux-x86_64"  ;;
-                aarch64) SDK_HOST="linux-aarch64" ;;
-                *) echo "Unsupported host arch: ${SDK_HOST_ARCH}" >&2; exit 1 ;;
-            esac
-
-            while IFS='|' read -r ZVER ZREF ZSDK ZCFGS; do
-                ZWORKSPACE="${HOME}/zephyrproject-${ZVER}"
-                ZVENV="${HOME}/zephyr-venv-${ZVER}"
-                echo ""
-                echo "############################################################"
-                echo "### Zephyr ${ZVER} (${ZREF}, SDK ${ZSDK})"
-                echo "############################################################"
-
-                # Reset to neutral ground before any west command. `west
-                # init` aborts with "already initialized in <dir>" if the
-                # *current directory* is inside an existing workspace — and
-                # the prior iteration ends with cwd inside that version's
-                # workspace (the build step cd's there). west also honors
-                # ZEPHYR_BASE for workspace discovery, which the prior
-                # iteration's `source zephyr-env.sh` sets. Clear both so each
-                # version initializes against its own workspace only.
-                cd "${HOME}"
-                unset ZEPHYR_BASE
-
-                # Per-version venv keeps west / Zephyr Python deps isolated.
-                # Older LTSes pin older west releases with their own dep trees;
-                # sharing one venv would force every version onto whichever
-                # west happened to be installed last.
-                if [ ! -d "${ZVENV}" ]; then
-                    python3 -m venv "${ZVENV}"
-                fi
-                # shellcheck disable=SC1091
-                source "${ZVENV}/bin/activate"
-                pip install --quiet --upgrade pip
-                # setuptools is required for its vendored `distutils` shim:
-                # Python 3.12 (Ubuntu 24.04) removed distutils from the
-                # stdlib (PEP 632), and a fresh 3.12 venv no longer bundles
-                # setuptools. Older Zephyr build scripts still
-                # `from distutils.version import LooseVersion`
-                # (e.g. 2.7's scripts/gen_kobject_list.py), which fails with
-                # ModuleNotFoundError unless setuptools provides the shim.
-                # Harmless for 3.7, whose scripts no longer use distutils.
-                pip install --quiet setuptools west
-
-                # Initialize the Zephyr workspace via the shallow + narrow
-                # fast path. Default `west init`/`west update` clones Zephyr's
-                # full history plus every module in the manifest (every vendor
-                # HAL — atmel, espressif, nordic, st, xtensa, ...) at full
-                # depth, which can take 10+ minutes. The pattern below is what
-                # Zephyr's own CI uses and is roughly an order of magnitude
-                # faster:
-                #   1. shallow-clone Zephyr itself at the pinned release tag,
-                #   2. `west init -l` to register that local clone as the
-                #      workspace's manifest source,
-                #   3. `west update --narrow -o=--depth=1` to fetch each
-                #      module as a shallow clone of just the manifest-pinned
-                #      commit (--narrow skips other branches/tags).
-                # `.west` presence keeps the step idempotent across re-provisions.
-                # A workspace at any other ref (cloned from an LTS branch before
-                # the tags were pinned, or from an older pin) would keep it
-                # forever, so it is re-cloned at this one; the per-config builds
-                # below are -p always, so they follow.
-                if [ -d "${ZWORKSPACE}/.west" ] && \
-                   [ "$(git -C "${ZWORKSPACE}/zephyr" describe --tags --exact-match 2>/dev/null)" != "${ZREF}" ]; then
-                    echo "=== ${ZWORKSPACE} is not at ${ZREF}; re-cloning ==="
-                    rm -rf "${ZWORKSPACE}"
-                fi
-                if [ ! -d "${ZWORKSPACE}/.west" ]; then
-                    # The guard keys on .west, which `west init` only creates
-                    # on success. A prior provision that died between
-                    # `git clone` and `west init` (e.g. the cwd/ZEPHYR_BASE
-                    # bug) leaves a populated zephyr/ checkout but no .west —
-                    # the clone below would then fail with "destination path
-                    # already exists and is not an empty directory". Wipe the
-                    # partial checkout first so re-provisioning self-heals.
-                    # Only the re-fetchable git clone is removed; this branch
-                    # never runs against a healthy workspace (.west present).
-                    rm -rf "${ZWORKSPACE}/zephyr"
-                    mkdir -p "${ZWORKSPACE}"
-                    git clone --depth 1 --branch "${ZREF}" \
-                        https://github.com/zephyrproject-rtos/zephyr.git \
-                        "${ZWORKSPACE}/zephyr"
-                    west init -l "${ZWORKSPACE}/zephyr"
-                fi
-                cd "${ZWORKSPACE}"
-                # Retry west update: it fetches ~90 modules per workspace from
-                # github.com, and across three workspaces in one provision an
-                # occasional transient fetch reset (early EOF / RPC failure) on a
-                # single module would otherwise abort the whole run. west update
-                # is idempotent — already-fetched modules are no-ops — so a retry
-                # only re-attempts the module that got the hiccup. Fail hard only
-                # if it is still failing after three attempts.
-                for attempt in 1 2 3; do
-                    if west update --narrow -o=--depth=1; then
-                        break
-                    elif [ "${attempt}" -eq 3 ]; then
-                        echo "west update still failing after 3 attempts" >&2
-                        exit 1
-                    else
-                        echo "west update failed (attempt ${attempt}/3); retrying in 5s..." >&2
-                        sleep 5
-                    fi
-                done
-                # `west zephyr-export` writes the Zephyr CMake package to
-                # ~/.cmake/packages/Zephyr so find_package(Zephyr) resolves
-                # without ZEPHYR_BASE. It's a Zephyr *extension* command from
-                # the 2.x CMake-package era; both LTSes built here register it.
-                # Guarded on the workspace's command registry so that adding a
-                # future pre-2.0 LTS row (which lacks the command and instead
-                # resolves Zephyr via the ZEPHYR_BASE that zephyr-env.sh sets in
-                # the build step below) self-heals rather than aborting with
-                # "unknown command zephyr-export".
-                if grep -q 'zephyr-export' zephyr/scripts/west-commands.yml 2>/dev/null; then
-                    west zephyr-export
-                fi
-                pip install --quiet -r zephyr/scripts/requirements.txt
-
-                # Apply any per-version source patches before building. otto's
-                # default is STOCK Zephyr (overlays only, no firmware code — see
-                # the build comment below); the deliberate exceptions live in
-                # tests/firmware/zephyr/patches/ (README there has the full
-                # story per patch):
-                #   - v2_7-shell-retcode: 2.7's shell predates `retval`, so a
-                #     one-line patch prints `retCode = <n>` after every command
-                #     for otto's ZephyrInlineRetcodeFrame to parse.
-                #   - v3_7-e1000-rx-ring: multi-descriptor RX ring for the
-                #     qemu_x86 e1000 driver.
-                #   - v{2_7,3_7}-fs-shell-mount-leak: backport of the upstream
-                #     4.x fix — the fs-shell mount commands leaked their
-                #     k_malloc'd mount-point buffer on every failed mount
-                #     (guard before allocating + free on failure). This is
-                #     what slowly drained the FAT instance's 16 KB heap; 4.4
-                #     already ships the fix upstream.
-                #   - v3_7-socket-service-stale-revents: 3.7's socket service
-                #     replayed a socket's old "readable" event after another
-                #     socket's callback, so the telnet backend blocked reading
-                #     the connected client once it had refused a second one.
-                #     4.4's socket service no longer has that code.
-                #   - v3_7-shell-telnet-stale-client-event: after a failed send
-                #     3.7's telnet backend took the closed client socket's last
-                #     event for a fatal error, restarted its server, and gave
-                #     up for good when the immediate bind returned -112. The
-                #     event is dropped and the bind is tried again.
-                # The glob is version-gated, so each iteration finds only its
-                # own version's patches.
-                #
-                # Idempotent: `git apply --reverse --check` succeeds only when
-                # the patch is ALREADY applied, so a re-provision against the
-                # persisted source tree skips it rather than failing "reversed".
-                # A newly-added patch still lands because the reverse-check
-                # fails on an unpatched tree. `-p always` below recompiles the
-                # patched source.
-                for patch in /vagrant/tests/firmware/zephyr/patches/${ZVER}-*.patch; do
-                    [ -f "${patch}" ] || continue
-                    if git -C zephyr apply --reverse --check "${patch}" 2>/dev/null; then
-                        echo "=== patch already applied: $(basename "${patch}") ==="
-                    else
-                        echo "=== applying patch: $(basename "${patch}") ==="
-                        git -C zephyr apply "${patch}"
-                    fi
-                done
-
-                # Install the Zephyr SDK — minimal tarball plus just the
-                # x86_64-zephyr-elf toolchain (all we need for qemu_x86).
-                # SDK install dirs are version-named, so multiple SDKs
-                # coexist without aliasing.
-                SDK_TARBALL="zephyr-sdk-${ZSDK}_${SDK_HOST}_minimal.tar.xz"
-                if [ ! -d "${HOME}/zephyr-sdk-${ZSDK}" ]; then
-                    cd "${HOME}"
-                    wget -q "https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${ZSDK}/${SDK_TARBALL}"
-                    tar xf "${SDK_TARBALL}"
-                    rm "${SDK_TARBALL}"
-                    cd "zephyr-sdk-${ZSDK}"
-                    ./setup.sh -t x86_64-zephyr-elf -h -c
-                fi
-
-                # Build a STOCK Zephyr shell sample with otto's Kconfig + DT
-                # overlays layered on, once per filesystem config. otto ships
-                # no firmware code — not even an empty main.c — so each build
-                # is unmodified Zephyr; the only otto contribution is the
-                # EXTRA_CONF_FILE / EXTRA_DTC_OVERLAY_FILE that flip standard
-                # Kconfig options (telnet shell backend, networking, runtime
-                # stats, filesystem). Same shape as `sshd_config` on a Unix
-                # host. /vagrant is the synced share of the otto-sh checkout
-                # on the host.
-                #
-                # The lone exception is the 2.7 source patch applied above
-                # (`retCode` shell line) — a deliberate, single-line deviation
-                # because 2.7's shell has no exit-code mechanism for otto to
-                # read at all. 3.7 / 4.4 remain fully stock.
-                #
-                # Each config builds into its own dir under ~/build/. The
-                # `no_fs` configs are the only ones without a DT overlay
-                # (they have no filesystem at all).
-                #
-                # `-p always` (pristine rebuild every provision), not
-                # `-p auto`, because `auto` compares the cmake configure-time
-                # *arguments* — the overlay file paths — not the file
-                # *contents*. An overlay edit changes the bytes inside
-                # `overlay.conf` but the cmake args stay the same, so
-                # `-p auto` reports "no work to do" and the binary is stale
-                # (Phase 5.5 found this the hard way: IP assignments moved in
-                # the overlays but the running QEMU kept the old IPs).
-                # `-p always` is slower but correct. The toolchain and
-                # west-managed source caches persist across runs, so the
-                # rebuild is ~30 s per config on a warm VM.
-                cd "${ZWORKSPACE}"
-                # shellcheck disable=SC1091
-                source zephyr/zephyr-env.sh
-
-                # Pin the toolchain to THIS version's declared SDK. Multiple
-                # SDKs coexist (2.7/3.7 on 0.16.8, 4.4 on 1.0.1), and Zephyr's
-                # auto-detection otherwise picks the *highest* installed SDK
-                # meeting the board minimum. On a first provision that happens
-                # to be correct only by install order (1.0.1 isn't present yet
-                # when 2.7/3.7 build); on a re-provision (all SDKs already
-                # installed) 2.7/3.7 would silently build against 1.0.1 — a far
-                # newer gcc than those vintages expect. Pinning makes every
-                # build deterministic and matches the ZSDK column above.
-                export ZEPHYR_SDK_INSTALL_DIR="${HOME}/zephyr-sdk-${ZSDK}"
-
-                # The CMake vars that *append* otto's Kconfig + DT overlays to
-                # the sample's own prj.conf/board overlay were renamed in
-                # Zephyr 3.4: EXTRA_CONF_FILE / EXTRA_DTC_OVERLAY_FILE replaced
-                # the older OVERLAY_CONFIG / DTC_OVERLAY_FILE. 3.7 takes the new
-                # names; 2.7 predates them. Critically, the old CMake
-                # *silently ignores* an unknown -D var — the build still
-                # succeeds but with NONE of otto's overlays applied (no telnet
-                # backend, no networking), so the QEMU instance boots a stock
-                # serial shell otto can't reach. Pick the names the workspace's
-                # CMake actually honors. Both varieties accept the same
-                # "a;b" semicolon list, so only the var name changes.
-                # (OVERLAY_CONFIG layers on top of CONF_FILE just like
-                # EXTRA_CONF_FILE; the shell_module sample ships no auto-applied
-                # board overlay on qemu_x86, so setting DTC_OVERLAY_FILE
-                # outright is equivalent to the additive EXTRA_ form here.)
-                if grep -rq "EXTRA_CONF_FILE" zephyr/cmake; then
-                    conf_var="EXTRA_CONF_FILE"
-                    dtc_var="EXTRA_DTC_OVERLAY_FILE"
-                else
-                    conf_var="OVERLAY_CONFIG"
-                    dtc_var="DTC_OVERLAY_FILE"
-                fi
-
-                # The "extra modules" CMake var — which pulls in otto's SNMP-agent
-                # module — was renamed across the matrix, exactly like the conf var
-                # above: 2.7 only knows ZEPHYR_EXTRA_MODULES; 3.x+ added the
-                # reordered EXTRA_ZEPHYR_MODULES. An unknown -D is silently ignored,
-                # so passing the wrong one leaves the module unregistered — its
-                # OTTO_SNMP_AGENT symbol then stays *undefined*, and the overlay
-                # that assigns it aborts the build with "undefined symbol". Pick the
-                # name this workspace's CMake actually honors.
-                if grep -rq "EXTRA_ZEPHYR_MODULES" zephyr/cmake; then
-                    mod_var="EXTRA_ZEPHYR_MODULES"
-                else
-                    mod_var="ZEPHYR_EXTRA_MODULES"
-                fi
-
-                # Optional per-version supplement layered between the shared
-                # overlay and the per-config overlay. Holds symbols that exist
-                # on this LTS but not the oldest in the matrix (e.g. the
-                # SCHED_THREAD_USAGE* CPU-stat detail and the ETH_DRIVER gate on
-                # 3.7/4.x). Keeps common/otto-overlay.conf a true cross-version
-                # intersection so 2.7 doesn't abort on undefined symbols. Absent
-                # for a version => no supplement (that's the intended 2.7 case).
-                ver_overlay=""
-                if [ -f /vagrant/tests/firmware/zephyr/common/otto-overlay-${ZVER}.conf ]; then
-                    ver_overlay="/vagrant/tests/firmware/zephyr/common/otto-overlay-${ZVER}.conf;"
-                fi
-
-                for cfg in ${ZCFGS}; do
-                    dt_flag=""
-                    if [ -f /vagrant/tests/firmware/zephyr/configs/$cfg/app.overlay ]; then
-                        dt_flag="-D${dtc_var}=/vagrant/tests/firmware/zephyr/configs/$cfg/app.overlay"
-                    fi
-                    echo "=== building zephyr config: $cfg ==="
-                    # ${mod_var} pulls in otto's out-of-tree SNMP-agent module (a
-                    # separate, non-contending monitoring channel — the Zephyr telnet
-                    # shell allows only one session, so metrics can't ride the same
-                    # console as command execution). Registering the module defines
-                    # its CONFIG_OTTO_SNMP_AGENT symbol on every version; the agent is
-                    # only *built* where an overlay sets it =y, which the per-version
-                    # supplements do for 3.7/4.x. 2.7 leaves it off — the agent C
-                    # targets the 3.0+ `zephyr/`-prefixed includes and the newer
-                    # SYS_INIT signature — so there the module registers but compiles
-                    # nothing.
-                    west build -p always -b qemu_x86 \
-                        zephyr/samples/subsys/shell/shell_module \
-                        -d /home/vagrant/build/$cfg \
-                        -- -D${conf_var}="/vagrant/tests/firmware/zephyr/common/otto-overlay.conf;${ver_overlay}/vagrant/tests/firmware/zephyr/configs/$cfg/overlay.conf" \
-                           -D${mod_var}=/vagrant/tests/firmware/zephyr/snmp_agent \
-                           $dt_flag
-                done
-
-                deactivate
-            done <<EOF
-v2_7|v2.7.6|0.16.8|v2_7_fat_ram
-v3_7|v3.7.2|0.16.8|v3_7_fat_ram v3_7_lfs
-v4_4|v4.4.1|1.0.1|v4_4_lfs
-EOF
-        SHELL
+        BEFORE
 
         # Per-config systemd units running each Zephyr image under QEMU.
         #
@@ -1332,8 +988,8 @@ EOF
         # otto reaches each via the test4 SSH hop, then telnets its port. Unlike
         # the x86 net beds they need no TAP / /30 / SNMP relay — the serial bridge
         # carries the whole console. Adding an instance = one row in the
-        # ARM_INSTANCES table (shared by the build + unit steps below); the row's
-        # `sample` + `overlay` columns select the firmware (loader vs shell_module).
+        # ARM_INSTANCES table below (and its row in scripts/bed/zephyr_guests.json, which the
+        # firmware build reads).
         #
         # Two builds back the coverage flow, on two machines: the dev VM builds
         # the instrumented *extension* (.llext, loaded at runtime, version-matched
@@ -1355,56 +1011,14 @@ EOF
         # the /32 the unit adds to lo, so TCP connects fail "Network unreachable".
         # The cov /30 is 192.0.2.32/30 (.33/.34 = cov/cov44; .35 = its broadcast),
         # so no_fs_arm uses .37, the first host of the otherwise-free 192.0.2.36/30.
-        zephyr.vm.provision "shell", name: "zephyr-qemu-cov-build", privileged: false, keep_color: true, inline: <<-SHELL
-            set -e
-
-            # Both coverage images are Cortex-M, so each needs the arm-zephyr-eabi
-            # toolchain in its SDK (the x86 configs fetched only x86_64-zephyr-elf).
-            # The shared helper's "SDK present, toolchain absent" path layers arm
-            # onto each existing SDK (0.16.8 for 3.7, 1.0.1 for 4.4). Subshell so
-            # the helper's `set -u` / cwd changes don't leak into this script.
-            (
-            #{zephyr_sdk_install("arm-zephyr-eabi", ["0.16.8", "1.0.1"])}
-            )
-
-            # Build each instance's firmware: the `sample` column picks the Zephyr
-            # sample (LLEXT shell_loader for the coverage bases, shell_module for
-            # the no_fs contract host) and `overlay` picks its config delta under
-            # tests/firmware/zephyr/configs/ — serial shell either way; cov_an385
-            # adds MPU-off + large LLEXT buffers, v3_7_no_fs_arm the net-less
-            # contract surface. No DT overlay, no SNMP, no networking: the serial
-            # bridge carries the console. The Zephyr board name differs by version
-            # (HWMv2 renamed it): 3.7 is `mps2_an385`, 4.4 is `mps2/an385`.
-            # `-p always` for the same reason the x86 loop uses it (overlay
-            # *content* edits don't move cmake args).
-            # EXTRA_ZEPHYR_MODULES registers otto's ext_svc module (base-owned
-            # service-thread helper for LLEXT extensions — see its README).
-            # Both ARM versions are 3.x+, so no ZEPHYR_EXTRA_MODULES fallback
-            # dance is needed here (unlike the x86 loop). Registering defines
-            # the CONFIG_OTTO_EXT_SVC symbol on every row; only overlays that
-            # set it =y (cov_an385) compile any of it.
-            while IFS='|' read -r id zver zsdk board build_dir addr port pport sample overlay; do
-                [ -z "$id" ] && continue
-                echo "=== cov base: ${id} (zephyr ${zver}, sdk ${zsdk}, ${board}) ==="
-                (
-                    # shellcheck disable=SC1091
-                    source "${HOME}/zephyr-venv-${zver}/bin/activate"
-                    cd "${HOME}/zephyrproject-${zver}"
-                    # shellcheck disable=SC1091
-                    source zephyr/zephyr-env.sh
-                    export ZEPHYR_SDK_INSTALL_DIR="${HOME}/zephyr-sdk-${zsdk}"
-                    west build -p always -b "${board}" \
-                        "zephyr/${sample}" \
-                        -d "${build_dir}" \
-                        -- -DEXTRA_CONF_FILE=/vagrant/tests/firmware/zephyr/configs/${overlay}/overlay.conf \
-                           -DEXTRA_ZEPHYR_MODULES=/vagrant/tests/firmware/zephyr/ext_svc
-                )
-            done <<'ARM_INSTANCES'
-cov|v3_7|0.16.8|mps2_an385|/home/vagrant/build/cov_base|192.0.2.33|2323|2423|samples/subsys/llext/shell_loader|cov_an385
-cov44|v4_4|1.0.1|mps2/an385|/home/vagrant/build/cov_base_v4_4|192.0.2.34|2324|2424|samples/subsys/llext/shell_loader|cov_an385
-no_fs_arm|v3_7|0.16.8|mps2_an385|/home/vagrant/build/no_fs_arm|192.0.2.37|2325|-|samples/subsys/shell/shell_module|v3_7_no_fs_arm
-ARM_INSTANCES
-        SHELL
+        #
+        # The ARM guests' firmware: the same recipe as the x86 guests', for the group's own versions,
+        # SDK toolchains and overlays (scripts/bed/zephyr_guests.json; each row's `sample` and
+        # overlays select the firmware, loader vs shell_module). It sets up its own workspaces, so
+        # no other provisioner has to have run first. --adopt: the workspaces, SDKs and build
+        # directories this VM already has were made by the provisioners this one replaces, and
+        # only a VM's provisioner may take such directories over.
+        provision_zephyr_build(zephyr, "zephyr-qemu-cov-build", "build", "arm", "--adopt", privileged: false)
 
         # Root step: write each cov QEMU run-script + systemd unit (the build
         # above runs unprivileged, like zephyr-workspace; unit files need root).
@@ -1646,14 +1260,35 @@ EOF
         needs += ["scripts/bed/hosts.json", "scripts/bed/hosts.py"] if key
         needs << "tests/_fixtures/guest/ftp_jail.sh" if script == "ftp_jail"
         needs += reads
-        check = "for f in #{needs.shelljoin}; do [ -f /vagrant/$f ] || missing=\"$missing $f\"; done\n" \
-                "            [ -z \"$missing\" ] || { echo \"missing under /vagrant:$missing: copy the whole list in " \
-                "docs/contributing.md, 'Files required at provision time'\" >&2; exit 1; }"
         vm.vm.provision "shell", name: name, keep_color: true, inline: <<-SHELL
             set -e
-            #{check}
+            #{bed_files_check(needs)}
             bash #{path} install #{key.to_s.shellescape}
             bash #{path} start #{key.to_s.shellescape}
+        SHELL
+    end
+
+    # The shell that stops a provisioner before it runs anything when a file it reads is missing from
+    # /vagrant, naming each one and the copy command. Checked in the provisioner's own shell, so a bad
+    # copy fails that provisioning alone.
+    def bed_files_check(needs)
+        "for f in #{needs.shelljoin}; do [ -f /vagrant/$f ] || missing=\"$missing $f\"; done\n" \
+        "            [ -z \"$missing\" ] || { echo \"missing under /vagrant:$missing: copy the whole list in " \
+        "docs/contributing.md, 'Files required at provision time'\" >&2; exit 1; }"
+    end
+
+    # `zephyr_build.sh ARGS`, as the Zephyr guests' firmware provisioners run it: the packages as root,
+    # the builds as `vagrant` (west and the SDK are not root's). `before` is shell the VM alone needs,
+    # run first. What the build reads under tests/firmware/zephyr is checked by the build itself, which
+    # names a missing file before it downloads anything.
+    def provision_zephyr_build(vm, name, *args, privileged:, before: "")
+        needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/guests/zephyr_build.sh",
+                 "scripts/bed/zephyr_guests.py", "scripts/bed/zephyr_guests.json", "scripts/bed/hosts.py"]
+        vm.vm.provision "shell", name: name, privileged: privileged, keep_color: true, inline: <<-SHELL
+            set -e
+            #{bed_files_check(needs)}
+            #{before}
+            bash /vagrant/scripts/bed/guests/zephyr_build.sh #{args.shelljoin}
         SHELL
     end
 
