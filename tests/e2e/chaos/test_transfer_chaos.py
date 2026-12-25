@@ -47,6 +47,7 @@ import pytest
 from otto.logger.mode import LogMode
 from otto.utils import wait_for
 from tests._fixtures.bed_hygiene import _NC_LISTENER_PROBE, probe_lines
+from tests.e2e._otto_subprocess import verbose_log_text
 from tests.e2e.chaos._bed import busybox_probe_text, probe_text, run_probe
 from tests.e2e.chaos._seed import offset_in
 from tests.integration.chaos._driver import BANNER, spawn_otto
@@ -447,9 +448,7 @@ def test_sigint_mid_shell_put_leaves_nothing_behind_on_the_busybox_guest(
         )
 
         # Characterization of the injection window only -- see the docstring.
-        log_text = "\n".join(
-            f.read_text(errors="replace") for f in sorted(tmp_path.rglob("verbose.log"))
-        )
+        log_text = verbose_log_text(tmp_path)
         print(  # noqa: T201 — characterization output is the point; captured on failure/verbose
             "partial-file policy (shell put, interrupted): "
             f"chunk-command echoes before the signal = {log_text.count(_GUEST_CHUNK_MARKER)}, "

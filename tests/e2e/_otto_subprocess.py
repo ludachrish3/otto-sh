@@ -424,6 +424,18 @@ def assert_output_dir(xdir: Path, command: str) -> Path:
     return max(found)
 
 
+def verbose_log_text(xdir: Path) -> str:
+    """What every run under *xdir* has logged so far, a command's runs oldest first.
+
+    Safe beside a live otto: only a run's own ``verbose.log`` is opened. The
+    xdir also holds otto's home, where a running otto publishes by rename, and
+    a walk of the whole tree can meet a directory that is gone by the time it
+    is entered.
+    """
+    logs = (run / "verbose.log" for run in sorted(output_dirs(xdir)))
+    return "\n".join(log.read_text(errors="replace") for log in logs if log.is_file())
+
+
 def junit_files(xdir: Path) -> list[Path]:
     """The ``junit*.xml`` files of the latest ``otto test`` run under *xdir*; empty if none ran."""
     runs = output_dirs(xdir, "test")
