@@ -10,14 +10,19 @@ archive is written in pure Python (newc format) so /dev/console and
 the kernel opens /dev/console from the initramfs BEFORE /init runs, and
 CONFIG_DEVTMPFS_MOUNT does not apply to initramfs boots.
 
-Usage (the Vagrantfile's busybox-qemu provisioner is the caller):
+Usage (scripts/bed/guests/busybox.sh is the caller):
 
     python3 scripts/build_busybox_guest_images.py \
         --dest /home/vagrant/busybox-bed \
         --kernel-module /home/vagrant/busybox-bed/e1000.ko \
         --dropbear /home/vagrant/busybox-bed/dropbear \
-        --dropbear-host-key /home/vagrant/busybox-bed/dropbear_rsa_host_key \
-        --emit-changed /home/vagrant/busybox-bed/changed.txt
+        --dropbear-host-key /home/vagrant/busybox-bed/dropbear_rsa_host_key
+
+    python3 scripts/build_busybox_guest_images.py --table
+    python3 scripts/build_busybox_guest_images.py --dropbear-pin
+
+The last two print what the guest script reads: the guest table and the dropbear
+pin live here and nowhere else.
 """
 
 import argparse
@@ -130,7 +135,7 @@ class DropbearPin:
 # and SHA-1/MD5 MACs. 2013.56 grew ECC and 2013.62 turns it on by default;
 # asyncssh prefers it, so any later release exercises the modern path behind
 # an old banner. Upstream publishes no signature for this release; the
-# checksum was taken on 2026-09-23 and the Vagrantfile carries the same pin.
+# checksum was taken on 2026-09-23.
 DROPBEAR_PIN = DropbearPin(
     version="2012.55",
     sha256="04982af2a10b220fa940f9f72f276d612c9bb643cfbb5ee1416e5a0f00de9b0f",
@@ -331,12 +336,40 @@ def build_initramfs_bytes(
     return gzip.compress(archive, mtime=0)
 
 
+def table_rows() -> "list[str]":
+    """Return the guest table as tab-separated lines for the guest script's shell.
+
+    version, element, guest address, TAP-side address, TAP name, sshd and console port, with
+    ``-`` for a guest that has none.
+    """
+    return [
+        "\t".join(
+            (
+                g.version,
+                g.element,
+                g.ip,
+                g.host_ip,
+                g.tap,
+                g.sshd,
+                "-" if g.console_port is None else str(g.console_port),
+            )
+        )
+        for g in GUEST_TABLE
+    ]
+
+
 def main(argv: "list[str] | None" = None) -> int:
-    """Build every guest image into --dest, rebuilding only what changed."""
+    """Print the guest table or the dropbear pin, or build the guest images into --dest.
+
+    A build rewrites only the images whose content changed.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dest", type=Path, required=True)
-    parser.add_argument("--kernel-module", type=Path, required=True)
-    parser.add_argument("--emit-changed", type=Path, default=None)
+    parser.add_argument("--dest", type=Path)
+    parser.add_argument("--kernel-module", type=Path)
+    parser.add_argument("--table", action="store_true", help="print the guest table and stop")
+    parser.add_argument(
+        "--dropbear-pin", action="store_true", help="print the dropbear pin and stop"
+    )
     parser.add_argument("--only", default=None, help="build a single version")
     parser.add_argument(
         "--dropbear", type=Path, default=None, help="static x86_64 dropbear for the sshd guest"
@@ -344,6 +377,14 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument("--dropbear-host-key", type=Path, default=None)
     args = parser.parse_args(argv)
 
+    if args.table or args.dropbear_pin:
+        if args.table:
+            print("\n".join(table_rows()))
+        if args.dropbear_pin:
+            print(f"{DROPBEAR_PIN.version}\t{DROPBEAR_PIN.sha256}\t{DROPBEAR_PIN.url}")
+        return 0
+    if args.dest is None or args.kernel_module is None:
+        parser.error("--dest and --kernel-module are required to build")
     args.dest.mkdir(parents=True, exist_ok=True)
     by_version = {r.version: r for r in BUSYBOX_MATRIX}
     selected = [g for g in GUEST_TABLE if not args.only or g.version == args.only]
@@ -351,11 +392,10 @@ def main(argv: "list[str] | None" = None) -> int:
     if needs_sshd and (args.dropbear is None or args.dropbear_host_key is None):
         print(
             f"{', '.join(needs_sshd)} declare(s) an sshd: pass --dropbear and "
-            "--dropbear-host-key (see the busybox-qemu provisioner in the Vagrantfile)",
+            "--dropbear-host-key (scripts/bed/guests/busybox.sh passes them)",
             file=sys.stderr,
         )
         return 2
-    changed: "list[str]" = []
     for guest in selected:
         release = by_version[guest.version]
         binary = busybox_binary(release)  # fetch + sha-pin verify (cached)
@@ -377,10 +417,7 @@ def main(argv: "list[str] | None" = None) -> int:
         tmp.write_bytes(blob)
         tmp.replace(image)
         stamp.write_text(digest + "\n")
-        changed.append(guest.version)
         print(f"{guest.version}: rebuilt ({digest[:12]})")
-    if args.emit_changed is not None:
-        args.emit_changed.write_text("".join(v + "\n" for v in changed))
     return 0
 
 

@@ -347,239 +347,56 @@ def test_the_guest_slash_30s_do_not_collide_with_the_zephyr_beds():
         )
 
 
-# --- the Vagrantfile's hand-written copy of the same table -----------------
+# --- what the builder prints for the guest script -------------------------------
 #
-# Each pattern below demands that EVERY item in the shell list match the
-# expected shape, so a malformed, extra or missing-quote entry fails the whole
-# match rather than being quietly skipped by a findall over the file. The
-# separator class allows the line continuations the table is wrapped with.
-_QUAD = (
-    r'"\d+\.\d+\.\d+:\d+\.\d+\.\d+\.\d+:\d+\.\d+\.\d+\.\d+:[a-z0-9-]+:'
-    r'(?:none|dropbear):(?:-|\d+)"'
-)
-_PROVISIONER_QUADS = re.compile(rf"for entry in\s+((?:{_QUAD}[\s\\]*)+);\s*do")
-_PROVISIONER_ENABLE_LIST = re.compile(r'for entry in\s+((?:"\d+\.\d+\.\d+"[\s\\]*)+);\s*do')
-
-# The three templates that consume the table. Spelled against the loop
-# VARIABLES (``${tap}``, ``${hip}``) rather than against any address, because
-# that is the property under test: the table is the one authority and the
-# wrapper/unit must read the row rather than carry a hardcoded copy of it.
-_PROVISIONER_NIC = re.compile(r"-nic tap,model=e1000,script=no,downscript=no,ifname=\$\{tap\}")
-_PROVISIONER_TAP_UP = re.compile(
-    r"ExecStartPre=\+/bin/sh -c 'ip link del \$\{tap\} 2>/dev/null; "
-    r"ip tuntap add \$\{tap\} mode tap user vagrant && "
-    r"ip link set \$\{tap\} up && ip addr add \$\{hip\}/30 dev \$\{tap\}'"
-)
-_PROVISIONER_TAP_DOWN = re.compile(
-    r"ExecStopPost=\+/bin/sh -c 'ip link set \$\{tap\} down 2>/dev/null; "
-    r"ip tuntap del \$\{tap\} mode tap 2>/dev/null; true'"
-)
-# Pins the WHOLE conditional assignment as one block: the loopback bind, the
-# exact -serial telnet flag shape, and the comparison DIRECTION (`!=`, not
-# `=`) all in one match. Any one of those flipped independently either binds
-# the console off loopback (0.0.0.0), turns the flag on for every guest
-# instead of only the one with a console_port, or drops the flag from the
-# guest that should have it — three separate mutants a bare "the string
-# appears somewhere" count cannot tell apart.
-_PROVISIONER_CONSOLE_SERIAL_ASSIGN = re.compile(
-    r'if \[ "\$cport" != "-" \]; then\s*\n'
-    r'\s*console_serial="-serial telnet:127\.0\.0\.1:\$\{cport\},server,nowait "\s*\n'
-    r"\s*fi"
-)
-# Pins the QEMU flag block in ORDER: -display none, -parallel none (device-set
-# parity with the -nographic this replaced), -no-reboot, -serial mon:stdio,
-# then ${console_serial}. The mon:stdio/console_serial adjacency matters on
-# its own — reversing it puts the telnet bridge on ttyS0 and starves the
-# unit's own journal of boot output, which two independent "each flag
-# appears once" counts cannot catch.
-_PROVISIONER_QEMU_FLAGS = re.compile(
-    r"-display none \\\\\n"
-    r"\s*-parallel none \\\\\n"
-    r"\s*-no-reboot \\\\\n"
-    r"\s*-serial mon:stdio \\\\\n"
-    r"\s*\$\{console_serial\}\\\\\n"
-)
-
-# The six ``cut`` bindings, in order and as one contiguous block. This is the
-# JOINT between the table and the templates, and pinning the two ends without
-# it leaves the whole chain forgeable: ``tap=bbeth-1161`` written straight at
-# the binding line satisfies every ``${tap}`` pattern above AND the quad
-# comparison, and strands four guests on one TAP -- the exact accident the
-# template pins were written to prevent. A swapped field number is the same
-# hazard one column over: ``hip=... -f2`` addresses each TAP with its GUEST's
-# address, so every /30 has two ends with the same address and nothing routes.
-# Anchored on ``$entry`` so a binding that stopped reading the loop variable
-# fails too.
-_PROVISIONER_BINDINGS = re.compile(
-    r'ver=\$\(echo "\$entry" \| cut -d: -f1\)\s*\n'
-    r'\s*gip=\$\(echo "\$entry" \| cut -d: -f2\)\s*\n'
-    r'\s*hip=\$\(echo "\$entry" \| cut -d: -f3\)\s*\n'
-    r'\s*tap=\$\(echo "\$entry" \| cut -d: -f4\)'
-    r'\s*\n\s*sshd=\$\(echo "\$entry" \| cut -d: -f5\)'
-    r'\s*\n\s*cport=\$\(echo "\$entry" \| cut -d: -f6\)'
-)
+# busybox.sh reads the table and the dropbear pin from these two outputs and keeps
+# no copy of either; what it writes from them is tested in test_bed_guest_busybox.py.
 
 
-def _busybox_provisioner_text() -> str:
-    """The body of the Vagrantfile's ``provision_busybox_bed``, as committed."""
-    text = (CHECKOUT_ROOT / "Vagrantfile").read_text()
-    start = text.index("def provision_busybox_bed(vm)")
-    return text[start : text.index("\n    end\n", start)]
+def _printed(flag: str, capsys) -> "list[list[str]]":
+    assert main([flag]) == 0
+    return [line.split("\t") for line in capsys.readouterr().out.splitlines()]
 
 
-def test_the_vagrantfile_provisioner_mirrors_the_guest_table():
-    """The provisioner's identity table is a THIRD hand-written copy — pin it.
-
-    ``GUEST_TABLE`` is mirrored by the lab data (guarded by
-    ``tests/unit/host/test_busybox_bed_lab_entries.py``) and again, in shell,
-    by the ``busybox-qemu`` provisioner: the
-    ``version:guest_ip:tap_ip:tap_name:sshd`` quads it builds each guest's TAP and
-    unit from, and the version list the ``systemctl enable`` loop walks. That
-    third copy is the one Chris provisions the bed FROM. A transposed digit
-    there ships a bed whose addresses disagree with lab.json and with the
-    images' own rcS while every hostless gate stays green — only a live bed
-    would ever say so.
-
-    The TEMPLATES that consume the quads are pinned in the same breath, and
-    against the loop variables rather than against any address. A wrapper that
-    hardcoded one ``ifname``, or a unit whose ``ExecStartPre`` addressed a tap
-    the row does not name, would satisfy a table-only comparison exactly as
-    well as the correct one — and would leave four guests sharing one TAP, or
-    a TAP with no address on it, which is a bed that answers nothing.
-
-    And so are the ``cut`` BINDINGS between them, which is the finding that
-    added them: pinning the table and pinning the ``${tap}``-shaped templates
-    still leaves the joint unguarded, and the joint is where the same accident
-    is cheapest to write. ``tap=bbeth-1161`` at the binding line, or ``hip``
-    reading field 2 instead of field 3, satisfies BOTH ends and ships the bed
-    the template pins exist to prevent.
-    """
-    body = _busybox_provisioner_text()
-
-    quad_lists = _PROVISIONER_QUADS.findall(body)
-    assert len(quad_lists) == 1, (
-        "expected exactly one version:guest_ip:tap_ip:tap_name:sshd:console_port list in the "
-        f"busybox-qemu provisioner, found {len(quad_lists)} — the table moved, "
-        "changed shape, or grew an entry that is not a well-formed six-field entry"
-    )
-    provisioned = re.findall(
-        r'"(\d+\.\d+\.\d+):(\d+\.\d+\.\d+\.\d+):(\d+\.\d+\.\d+\.\d+):'
-        r'([a-z0-9-]+):([a-z]+):(-|\d+)"',
-        quad_lists[0],
-    )
-    assert provisioned == [
-        (
+def test_table_prints_one_tab_separated_row_per_guest_in_table_order(capsys):
+    """version, element, address, TAP-side address, TAP name, sshd, console port (``-`` for
+    none): the shell splits on tabs, so no field may hold one or be empty."""
+    rows = _printed("--table", capsys)
+    assert rows == [
+        [
             g.version,
+            g.element,
             g.ip,
             g.host_ip,
             g.tap,
             g.sshd,
             "-" if g.console_port is None else str(g.console_port),
-        )
+        ]
         for g in GUEST_TABLE
-    ], (
-        "Vagrantfile busybox-qemu identity table drifted from GUEST_TABLE in "
-        "scripts/build_busybox_guest_images.py — the bed would stand up TAPs "
-        "and addresses the lab data does not address"
-    )
-
-    enable_lists = _PROVISIONER_ENABLE_LIST.findall(body)
-    assert len(enable_lists) == 1, (
-        f"expected exactly one systemctl-enable version list, found {len(enable_lists)}"
-    )
-    enabled = re.findall(r'"(\d+\.\d+\.\d+)"', enable_lists[0])
-    assert enabled == [g.version for g in GUEST_TABLE], (
-        "the enable/restart loop's version list drifted from GUEST_TABLE — a "
-        "guest would be built and wrapped but never enabled (or vice versa)"
-    )
-    # Stated separately from the two comparisons above so the failure names
-    # the real accident: the two shell lists disagreeing with each other.
-    assert enabled == [version for version, _gip, _hip, _tap, _sshd, _cport in provisioned], (
-        "the provisioner's own two copies disagree: enable list "
-        f"{enabled} vs identity table {[v for v, _g, _h, _t, _s, _c in provisioned]}"
-    )
-
-    for name, pattern in (
-        ("the six cut -d: field bindings, in table order", _PROVISIONER_BINDINGS),
-        ("the qemu -nic tap line", _PROVISIONER_NIC),
-        ("the unit's ExecStartPre TAP setup", _PROVISIONER_TAP_UP),
-        ("the unit's ExecStopPost TAP teardown", _PROVISIONER_TAP_DOWN),
-        ("the console_serial loopback conditional assignment", _PROVISIONER_CONSOLE_SERIAL_ASSIGN),
-        (
-            "the -display/-parallel/-no-reboot/-serial/console_serial flag order",
-            _PROVISIONER_QEMU_FLAGS,
-        ),
-    ):
-        found = pattern.findall(body)
-        assert len(found) == 1, (
-            f"expected exactly one occurrence of {name} in the busybox-qemu "
-            f"provisioner, found {len(found)} — it was edited away, hardcoded "
-            "against something other than the loop's own row, or duplicated"
-        )
-
-    assert f'DROPBEAR_SHA256="{DROPBEAR_PIN.sha256}"' in body, (
-        "the provisioner's dropbear checksum drifted from DROPBEAR_PIN in "
-        "scripts/build_busybox_guest_images.py"
-    )
-    assert f"dropbear-{DROPBEAR_PIN.version}.tar.bz2" in body
-    assert '--dropbear "$BED/dropbear" --dropbear-host-key "$BED/dropbear_rsa_host_key"' in body, (
-        "the provisioner does not hand the builder its dropbear inputs; bb1350 would be "
-        "refused (or, worse, built without its sshd by an older builder)"
-    )
-    assert 'install -d -o vagrant -g vagrant "$BED/cache"' in body, (
-        "the provisioner's cache directory must be created vagrant-owned — this block "
-        "runs as root and the builder later writes into it as vagrant"
-    )
-    assert 'mkdir -p "$BED/cache"' not in body, (
-        "a plain mkdir -p leaves $BED/cache root-owned on a fresh VM, which fails the "
-        "vagrant-run builder's first write into it"
-    )
+    ]
+    assert all(field and " " not in field for row in rows for field in row)
 
 
-def test_the_provisioner_builds_dropbear_only_when_absent_and_never_regenerates_a_key():
-    """A re-provision must be cheap and must keep the guest's host key: the
-    build is skipped when both artifacts exist, and the key is minted only
-    when there is none — a guest whose key changed on every provision would
-    look like a different device to anything that pins host keys."""
-    body = _busybox_provisioner_text()
-    assert '[ ! -x "$BED/dropbear" ] || [ ! -f "$BED/dropbear_rsa_host_key" ]' in body
-    assert '[ -f "$BED/dropbear_rsa_host_key" ] || ' in body
-    assert "dropbearkey -t rsa -f" in body
+def test_dropbear_pin_prints_version_checksum_and_url_on_one_line(capsys):
+    assert _printed("--dropbear-pin", capsys) == [
+        [DROPBEAR_PIN.version, DROPBEAR_PIN.sha256, DROPBEAR_PIN.url]
+    ]
 
 
-def test_the_provisioner_keeps_no_user_mode_networking_behind():
-    """A leftover slirp flag would quietly undo the whole change.
+@pytest.mark.parametrize("flag", ["--table", "--dropbear-pin"])
+def test_the_printing_flags_need_no_build_arguments_and_build_nothing(flag, tmp_path, capsys):
+    """They run before the images exist, on a host that has built nothing."""
+    before = sorted(tmp_path.iterdir())
+    assert main([flag]) == 0
+    assert capsys.readouterr().out.strip()
+    assert sorted(tmp_path.iterdir()) == before
 
-    ``-nic`` and ``-netdev``/``hostfwd`` are not mutually exclusive to QEMU: a
-    guest given both comes up with two interfaces, and the one its rcS
-    configures is whichever the kernel enumerates as ``eth0``. So a half-
-    reverted wrapper — or a commented-out copy of the old table left "for
-    reference" — is a bed that may answer on loopback ports again while every
-    address assertion above still passes. The stronger statement is that the
-    slirp spelling does not appear in this provisioner AT ALL, which is also
-    what makes a shadow copy fail closed rather than parse as documentation.
-    """
-    body = _busybox_provisioner_text()
-    for spelling in ("hostfwd", "netdev", "-net ", "user,", "10.0.2."):
-        assert spelling not in body, (
-            f"{spelling!r} survives in the busybox-qemu provisioner — the bed "
-            "guests are on real TAPs and must have no user-mode networking left"
-        )
-    # A spelling ban alone is a blocklist, and ``-nic user`` — no comma, no
-    # ``netdev``, no ``hostfwd`` — walks straight through one while adding
-    # exactly the second interface the paragraph above is about. So state the
-    # allowlist instead: EVERY ``-nic`` in this provisioner must be a tap.
-    nics = re.findall(r"-nic\s+(\S+)", body)
-    assert nics, (
-        "no -nic flag in the busybox-qemu provisioner at all — the guests have "
-        "no NIC, or the wrapper stopped being generated here"
-    )
-    for spec in nics:
-        assert spec.startswith("tap,"), (
-            f"the provisioner gives a guest `-nic {spec}` — anything but a tap "
-            "is user-mode networking under another name, and a guest handed two "
-            "NICs configures whichever the kernel enumerates as eth0"
-        )
+
+def test_a_build_still_refuses_to_start_without_its_destination_and_module(capsys):
+    with pytest.raises(SystemExit) as refused:
+        main([])
+    assert refused.value.code == 2
+    assert "--dest" in capsys.readouterr().err
 
 
 def test_the_builder_imports_under_bare_python3(tmp_path):
@@ -621,23 +438,20 @@ def test_the_builder_imports_under_bare_python3(tmp_path):
     assert proc.stdout.strip() == "5"
 
 
-def test_main_rebuilds_and_announces_only_what_the_stamps_say_changed(tmp_path, monkeypatch):
-    """``--emit-changed`` is the provisioner's restart decision, so pin it.
+def test_main_rebuilds_and_announces_only_what_the_stamps_say_changed(
+    tmp_path, monkeypatch, capsys
+):
+    """What the builder says it rebuilt is what it rewrote, and nothing else.
 
-    The Vagrantfile's ``busybox-qemu`` provisioner restarts a guest when — and
-    only when — its version appears in this file (or its unit is already
-    down). A builder that always announces "changed" therefore bounces all
-    five guests on every ``vagrant provision``; one that never announces it
-    leaves the OLD image running behind a freshly written file, which is the
-    worse failure because the bed then disagrees with its own artifacts and
-    nothing on the VM says so. Neither shape is visible to the per-image
-    shaping tests above — they never call ``main``.
+    The guest script restarts a guest from what is on disk, never from this output, but a
+    builder that rewrote every image on every run would still change every guest's files,
+    and one that skipped a stale image would leave the old one running behind a fresh stamp.
+    Neither shape is visible to the per-image shaping tests above — they never call ``main``.
 
     Four runs against a fake artifact, one per branch of the skip predicate:
     cold, warm, stamp-corrupted, image-deleted.
     """
     dest = tmp_path / "bed"
-    changed = tmp_path / "changed.txt"
     kernel_module = tmp_path / "e1000.ko"
     kernel_module.write_bytes(b"fake-module")
     dropbear = tmp_path / "dropbear"
@@ -655,24 +469,24 @@ def test_main_rebuilds_and_announces_only_what_the_stamps_say_changed(tmp_path, 
     monkeypatch.setattr("scripts.build_busybox_guest_images.busybox_binary", fake_busybox_binary)
 
     def run() -> "list[str]":
+        """The versions this run rebuilt, from its own report."""
         argv = [
             "--dest",
             str(dest),
             "--kernel-module",
             str(kernel_module),
-            "--emit-changed",
-            str(changed),
             "--dropbear",
             str(dropbear),
             "--dropbear-host-key",
             str(dropbear_host_key),
         ]
         assert main(argv) == 0
-        return changed.read_text().splitlines()
+        report = capsys.readouterr().out.splitlines()
+        return [line.split(":")[0] for line in report if ": rebuilt" in line]
 
     versions = [guest.version for guest in GUEST_TABLE]
 
-    # Cold: every image built, every version announced.
+    # Cold: every image built, every version reported.
     assert run() == versions
     built = {}
     for guest in GUEST_TABLE:
@@ -681,11 +495,14 @@ def test_main_rebuilds_and_announces_only_what_the_stamps_say_changed(tmp_path, 
         built[guest.version] = image.read_bytes()
         assert stamp.read_text().strip() == hashlib.sha256(image.read_bytes()).hexdigest()
 
-    # Warm: nothing rebuilt, and the changed file is TRUNCATED rather than
-    # left holding the previous run's list. The provisioner greps this file
-    # on every run, so a stale one restarts five healthy guests.
+    # Warm: nothing rebuilt, and no image is rewritten.
+    mtimes = {
+        g.version: (dest / f"initramfs-{g.version}.cpio.gz").stat().st_mtime_ns for g in GUEST_TABLE
+    }
     assert run() == []
-    assert changed.read_text() == ""
+    assert mtimes == {
+        g.version: (dest / f"initramfs-{g.version}.cpio.gz").stat().st_mtime_ns for g in GUEST_TABLE
+    }
 
     # A stamp that disagrees with its image rebuilds THAT version alone —
     # this is what makes the skip a content decision rather than a

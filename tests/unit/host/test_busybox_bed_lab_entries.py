@@ -103,8 +103,8 @@ def test_every_busybox_guest_entry_builds_a_telnet_shell_unix_host():
 def test_guest_entries_address_the_ips_the_bed_actually_assigns():
     """Lab data and the image builder's ``GUEST_TABLE`` are two hand-written
     copies of one identity table — the builder's copy is what each guest's own
-    ``rcS`` configures on ``eth0``, and what the Vagrantfile provisioner
-    mirrors into the TAP each guest's QEMU attaches to. A digit wrong on this
+    ``rcS`` configures on ``eth0``, and what ``scripts/bed/guests/busybox.sh``
+    reads from the builder to make the TAP each guest's QEMU attaches to. A digit wrong on this
     side aims otto at an address nothing answers on (or, worse, at the
     neighbouring guest), and every hostless gate stays green: only a live bed
     would show it. Compare the two directly instead."""
