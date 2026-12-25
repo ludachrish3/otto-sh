@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Render the chaos reboot guest's seed, QEMU wrapper and systemd unit.
 
-The Vagrantfile's chaos-guest provisioner calls this on test4 under the
-bare system python3, so it is stdlib-only (no otto, pydantic or yaml
-imports). ``CHAOS_GUEST`` is the ONE place the guest's identity lives:
-every render function below reads it from there. The cloud-config files
-are JSON under a ``#cloud-config`` header, which is valid YAML.
+scripts/bed/guests/chaos.sh calls this on test4 under the bare system
+python3, so it is stdlib-only (no otto, pydantic or yaml imports). ``CHAOS_GUEST`` is the ONE
+place the guest's identity lives: every render function below reads it from there. The
+cloud-config files are JSON under a ``#cloud-config`` header, which is valid YAML.
 
 Its mirrors are pinned by three guards: the test file
 ``tests/unit/scripts/test_render_chaos_guest_seed.py``,
@@ -16,8 +15,9 @@ Usage (exactly one mode per call):
 
     python3 scripts/render_chaos_guest_seed.py --dest DIR
     python3 scripts/render_chaos_guest_seed.py --image-pin ARCH
-    python3 scripts/render_chaos_guest_seed.py --wrapper ARCH
+    python3 scripts/render_chaos_guest_seed.py --wrapper ARCH [--accel tcg|kvm]
     python3 scripts/render_chaos_guest_seed.py --unit
+    python3 scripts/render_chaos_guest_seed.py --facts
 """
 
 import argparse
@@ -136,6 +136,8 @@ CHAOS_GUEST = ChaosGuest(
 )
 
 ARCHES = ("arm64", "amd64")
+ACCELS = ("tcg", "kvm")
+ISO_NAME = "seed.iso"
 
 _HOLD_SCRIPT = "/usr/local/sbin/chaos-shutdown-hold"
 _UNIT_DIR = "/etc/systemd/system"
@@ -144,6 +146,22 @@ _MACHINES = {
     "amd64": ("qemu-system-x86_64", "q35", "max"),
 }
 _AAVMF_CODE = "/usr/share/AAVMF/AAVMF_CODE.fd"
+
+
+def overlay_name() -> str:
+    """Return the file name of the guest's disk overlay under its home."""
+    return f"{CHAOS_GUEST.element}.qcow2"
+
+
+def facts_line() -> str:
+    """Return what chaos.sh needs before it renders anything, tab separated on one line.
+
+    The element, its unit, its home, its wrapper, the overlay's and the seed iso's file names
+    and the overlay's size in GB: so the script restates none of them.
+    """
+    g = CHAOS_GUEST
+    fields = (g.element, g.unit, g.home, g.wrapper, overlay_name(), ISO_NAME, str(g.disk_gb))
+    return "\t".join(fields)
 
 
 def image_pin(arch: str) -> ImagePin:
@@ -245,18 +263,31 @@ def render_network_config() -> str:
     return json.dumps({"version": 2, "ethernets": ethernets}, indent=2) + "\n"
 
 
-def qemu_argv(arch: str) -> list[str]:
-    """Build the QEMU command line; the arch picks only binary, machine, cpu and pflash."""
+def _accel_args(arch: str, accel: str) -> tuple[str, str, str]:
+    """Return the machine, cpu and accelerator arguments: TCG as it always was, or KVM."""
+    _, machine, cpu = _MACHINES[arch]
+    if accel == "kvm":
+        # The host's own cpu; an arm64 virt machine needs the host's interrupt controller.
+        return (machine + ",gic-version=host" if arch == "arm64" else machine), "host", "kvm"
+    return machine, cpu, "tcg,thread=multi"
+
+
+def qemu_argv(arch: str, accel: str = "tcg") -> list[str]:
+    """Build the QEMU command line for ``arch`` on ``accel`` (``tcg`` or ``kvm``).
+
+    The arch picks the binary and pflash; both pick the machine, cpu and accelerator arguments.
+    """
     g = CHAOS_GUEST
-    binary, machine, cpu = _MACHINES[arch]
-    argv = [binary, "-M", machine, "-cpu", cpu, "-accel", "tcg,thread=multi"]
+    binary = _MACHINES[arch][0]
+    machine, cpu, accelerator = _accel_args(arch, accel)
+    argv = [binary, "-M", machine, "-cpu", cpu, "-accel", accelerator]
     argv += ["-smp", str(g.cpus), "-m", str(g.memory_mb), "-display", "none"]
     argv += ["-serial", f"file:{g.home}/console.log"]
     argv += ["-monitor", f"unix:{g.home}/monitor.sock,server,nowait"]
     if arch == "arm64":
         argv += ["-drive", f"if=pflash,format=raw,readonly=on,file={_AAVMF_CODE}"]
-    argv += ["-drive", f"if=virtio,format=qcow2,file={g.home}/{g.element}.qcow2"]
-    argv += ["-drive", f"if=virtio,format=raw,readonly=on,file={g.home}/seed.iso"]
+    argv += ["-drive", f"if=virtio,format=qcow2,file={g.home}/{overlay_name()}"]
+    argv += ["-drive", f"if=virtio,format=raw,readonly=on,file={g.home}/{ISO_NAME}"]
     argv += ["-nic", f"user,model=virtio-net-pci,mac={g.nat.mac}"]
     for nic in (g.mgmt, g.data):
         argv += [
@@ -266,8 +297,8 @@ def qemu_argv(arch: str) -> list[str]:
     return argv
 
 
-def render_wrapper(arch: str) -> str:
-    """Render the bash wrapper that execs the QEMU command for ``arch``."""
+def render_wrapper(arch: str, accel: str = "tcg") -> str:
+    """Render the bash wrapper that execs the QEMU command for ``arch`` on ``accel``."""
     return (
         "#!/usr/bin/env bash\n"
         "# There is no -no-reboot: a kernel reset is the reboot under test, and QEMU\n"
@@ -275,7 +306,7 @@ def render_wrapper(arch: str) -> str:
         "# there is nothing to lose: the removable-media path boots the overlay every\n"
         "# time. Restart=always in the unit still covers a QEMU process that dies.\n"
         "set -euo pipefail\n"
-        f"exec {shlex.join(qemu_argv(arch))}\n"
+        f"exec {shlex.join(qemu_argv(arch, accel))}\n"
     )
 
 
@@ -295,6 +326,8 @@ def render_unit() -> str:
         "Type=simple",
         "User=vagrant",
     ]
+    # These TAP lines are those of guest_tap_up and guest_tap_down in scripts/bed/guests/_lib.sh,
+    # which Python cannot call; a test holds the two equal.
     lines.extend(
         f"ExecStartPre=+/bin/sh -c 'ip link del {nic.tap} 2>/dev/null; "
         f"ip tuntap add {nic.tap} mode tap user vagrant && ip link set {nic.tap} up "
@@ -325,7 +358,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--image-pin", metavar="ARCH", help="print '<url> <sha256> <filename>'")
     mode.add_argument("--wrapper", metavar="ARCH", help="print the QEMU wrapper script")
     mode.add_argument("--unit", action="store_true", help="print the systemd unit")
+    mode.add_argument("--facts", action="store_true", help="print the guest's names, tab separated")
+    parser.add_argument(
+        "--accel", choices=ACCELS, help="the wrapper's accelerator, tcg when not given"
+    )
     args = parser.parse_args(argv)
+    if args.accel is not None and args.wrapper is None:
+        parser.error("--accel goes with --wrapper")
     if args.dest is not None:
         args.dest.mkdir(parents=True, exist_ok=True)
         _write_atomic(args.dest / "user-data", render_user_data())
@@ -336,7 +375,9 @@ def main(argv: list[str] | None = None) -> int:
         print(pin.url, pin.sha256, pin.filename)
     elif args.wrapper is not None:
         image_pin(args.wrapper)  # validates the arch, exit 2 on unknown
-        sys.stdout.write(render_wrapper(args.wrapper))
+        sys.stdout.write(render_wrapper(args.wrapper, args.accel or "tcg"))
+    elif args.facts:
+        print(facts_line())
     else:
         sys.stdout.write(render_unit())
     return 0

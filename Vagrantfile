@@ -7,7 +7,7 @@
 # mps2_an385 coverage product + running the cross-gcov report). The zephyr VM and
 # the firmware job install their SDKs through scripts/bed/guests/zephyr_build.sh,
 # which does the same and also holds each download to the table's checksum; this
-# one is the dev VM's own and does what it always did. Returns an inline shell
+# one is the dev VM's own. Returns an inline shell
 # snippet that installs the given toolchain from each named SDK version,
 # idempotently:
 #   - SDK dir + toolchain present -> skip.
@@ -774,28 +774,9 @@ Vagrant.configure("2") do |config|
         # patches; scripts/bed/guests/zephyr_build.sh has the recipe and says what each step is for.
         # Adding a Zephyr release = one row of that table plus the overlay configs under
         # tests/firmware/zephyr/configs/. The elf files land in the table's firmware_dir.
-        # --adopt: the workspaces, SDKs and build directories this VM already has were made by the
-        # provisioners this one replaces; only a VM's provisioner may take such directories over.
-        provision_zephyr_build(zephyr, "zephyr-workspace", "build", "x86", "--adopt", privileged: false, before: <<-BEFORE)
-            # One-time migration from the single-version layout that predates the per-version
-            # workspaces (~/zephyrproject and ~/zephyr-venv were 3.7-only). Renames in place to
-            # the per-version paths so the 10-min `west init`+`west update` does not run again on
-            # the first multi-LTS provision. A no-op once the new paths exist.
-            if [ -d ~/zephyrproject ] && [ ! -d ~/zephyrproject-v3_7 ]; then
-                echo "=== migrating ~/zephyrproject -> ~/zephyrproject-v3_7 ==="
-                mv ~/zephyrproject ~/zephyrproject-v3_7
-            fi
-            if [ -d ~/zephyr-venv ] && [ ! -d ~/zephyr-venv-v3_7 ]; then
-                echo "=== migrating ~/zephyr-venv -> ~/zephyr-venv-v3_7 ==="
-                mv ~/zephyr-venv ~/zephyr-venv-v3_7
-            fi
-
-            # net-tools provides net-setup.sh (creates the host-side zeth TAP) and the loop-*
-            # helper scripts. Shared across all Zephyr versions: a shallow clone, only the tip.
-            if [ ! -d ~/net-tools ]; then
-                git clone --depth 1 https://github.com/zephyrproject-rtos/net-tools.git ~/net-tools
-            fi
-        BEFORE
+        # --adopt: the workspaces, SDKs and build directories this VM already has carry no mark of the
+        # script; only a VM's provisioner may take such directories over.
+        provision_zephyr_build(zephyr, "zephyr-workspace", "build", "x86", "--adopt", privileged: false)
 
         # The x86 guests: one systemd unit each (`zephyr-qemu-<id>.service`, so any one can be
         # restarted alone), on its own TAP and /30, running the firmware the two build steps above
@@ -851,6 +832,7 @@ Vagrant.configure("2") do |config|
         # only, so that it is reachable from that guest and not from the private network.
         provision_zephyr_guests(zephyr, "zephyr-tftp", "tftp")
 
+        # The reboot guest is always the last provisioner of this VM.
         provision_chaos_guest(zephyr)
     end
     end # if the bed names test4
@@ -917,6 +899,8 @@ Vagrant.configure("2") do |config|
         needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/#{dir}/#{script}.sh"]
         needs << "scripts/bed/guests/_lib.sh" if dir == "guests"
         needs += ["scripts/bed/hosts.json", "scripts/bed/hosts.py"] if key
+        # every guest script first asks hosts.json whether this machine is a bed host
+        needs << "scripts/bed/hosts.json" if dir == "guests" && !key
         needs << "tests/_fixtures/guest/ftp_jail.sh" if script == "ftp_jail"
         needs += reads
         vm.vm.provision "shell", name: name, keep_color: true, inline: <<-SHELL
@@ -937,23 +921,23 @@ Vagrant.configure("2") do |config|
     end
 
     # `zephyr_build.sh ARGS`, as the Zephyr guests' firmware provisioners run it: the packages as root,
-    # the builds as `vagrant` (west and the SDK are not root's). `before` is shell the VM alone needs,
-    # run first. What the build reads under tests/firmware/zephyr is checked by the build itself, which
-    # names a missing file before it downloads anything.
-    def provision_zephyr_build(vm, name, *args, privileged:, before: "")
+    # the builds as `vagrant` (west and the SDK are not root's). What the build reads under
+    # tests/firmware/zephyr is checked by the build itself, which names a missing file before it
+    # downloads anything.
+    def provision_zephyr_build(vm, name, *args, privileged:)
         needs = zephyr_bed_files
         vm.vm.provision "shell", name: name, privileged: privileged, keep_color: true, inline: <<-SHELL
             set -e
             #{bed_files_check(needs)}
-            #{before}
             bash /vagrant/scripts/bed/guests/zephyr_build.sh #{args.shelljoin}
         SHELL
     end
 
     # What every Zephyr guest provisioner reads under /vagrant from scripts/bed.
     def zephyr_bed_files
-        ["scripts/bed/provision/_lib.sh", "scripts/bed/guests/zephyr_build.sh",
-         "scripts/bed/zephyr_guests.py", "scripts/bed/zephyr_guests.json", "scripts/bed/hosts.py"]
+        ["scripts/bed/provision/_lib.sh", "scripts/bed/guests/_lib.sh", "scripts/bed/guests/zephyr_build.sh",
+         "scripts/bed/zephyr_guests.py", "scripts/bed/zephyr_guests.json", "scripts/bed/hosts.py",
+         "scripts/bed/hosts.json"]
     end
 
     # One part of `zephyr.sh`, install then start, as root: `part` is guests, relays or tftp, and
@@ -961,8 +945,7 @@ Vagrant.configure("2") do |config|
     # what the build provisioners left in the table's firmware_dir; zephyr.sh asks the build script
     # whether it is whole, so the check of what the build reads under tests/firmware is the build's.
     def provision_zephyr_guests(vm, name, part, *groups)
-        needs = zephyr_bed_files + ["scripts/bed/guests/_lib.sh", "scripts/bed/guests/zephyr.sh",
-                                    "scripts/bed/hosts.json"]
+        needs = zephyr_bed_files + ["scripts/bed/guests/zephyr.sh"]
         args = groups.shelljoin
         vm.vm.provision "shell", name: name, keep_color: true, inline: <<-SHELL
             set -e
@@ -1143,111 +1126,17 @@ EOF
         SHELL
     end
 
-    # The Ubuntu 24.04 chaos reboot guest behind test4 (#985): a QEMU guest
-    # whose reboot cannot strand a hypervisor VM. Everything the guest IS (its
-    # MACs, addresses, TAPs, QEMU command line, firmware, seed) is printed by
-    # scripts/render_chaos_guest_seed.py; this shell only sequences the steps
-    # and restates the literals a shell provisioner cannot read off the
-    # renderer: the three it needs before any renderer call (the unit name,
-    # the directory, the overlay size) plus the wrapper path and the overlay
-    # and iso file names, each pinned against CHAOS_GUEST by
-    # tests/unit/scripts/test_render_chaos_guest_seed.py. Idempotent: a re-run
-    # repairs a crash between any two steps and restarts the guest only when
-    # the wrapper, the unit or the seed changed.
+    # The Ubuntu 24.04 chaos reboot guest behind test4 (#985): a QEMU guest whose reboot cannot
+    # strand a hypervisor VM. Everything the guest IS, and everything this does to the host, is in
+    # scripts/bed/guests/chaos.sh (which a container is meant to run too) and
+    # scripts/render_chaos_guest_seed.py (the guest's identity); this only runs it. A re-run
+    # repairs a crash between any two steps and restarts the guest only when the wrapper, the
+    # unit or the seed changed. An image that is not the pin is refused, not replaced.
     def provision_chaos_guest(vm)
-        vm.vm.provision "shell", name: "chaos-guest", keep_color: true, inline: <<-SHELL
-            set -e
-            export DEBIAN_FRONTEND=noninteractive
-            arch=$(dpkg --print-architecture)
-            case "$arch" in
-                arm64) qemu_pkg=qemu-system-arm ;;
-                *) qemu_pkg=qemu-system-x86 ;;
-            esac
-            apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-                install cloud-image-utils qemu-utils "$qemu_pkg"
-
-            # The guest's console writes to the journal: cap it.
-            conf=/etc/systemd/journald.conf.d/otto-chaos.conf
-            want="[Journal]
-SystemMaxUse=200M"
-            if [ "$(cat "$conf" 2>/dev/null)" != "$want" ]; then
-                mkdir -p /etc/systemd/journald.conf.d
-                echo "$want" > "$conf"
-                systemctl restart systemd-journald
-            fi
-            journalctl --vacuum-size=200M
-
-            D=/home/vagrant/chaos-guest
-            U=chaos-qemu-ubu2404.service
-            install -d -o vagrant -g vagrant "$D"
-            pin=$(python3 /vagrant/scripts/render_chaos_guest_seed.py --image-pin "$arch") && set -- $pin
-            url=$1; sha=$2; name=$3
-
-            # Disk admission, before anything is downloaded or created.
-            if [ ! -e "$D/$name" ] || [ ! -e "$D/ubu2404.qcow2" ]; then
-                avail=$(df --output=avail -m /home/vagrant | tail -1)
-                if [ "$avail" -lt 3072 ]; then
-                    echo "chaos-guest: need 3072 MB free under /home/vagrant, have ${avail} MB"
-                    exit 1
-                fi
-            fi
-
-            if [ ! -e "$D/$name" ]; then
-                curl -fL -o "$D/$name.part" "$url"
-                echo "$sha  $D/$name.part" | sha256sum -c -
-                mv "$D/$name.part" "$D/$name"
-            else
-                echo "$sha  $D/$name" | sha256sum -c - || exit 1
-            fi
-
-            # Seed, staged. A changed seed is the only way a changed identity
-            # reaches the guest: stop it, drop the overlay and iso, move the
-            # new seed in, rebuild the iso. A crash between any two of these
-            # leaves a state the next run repairs.
-            rm -rf "$D/seed.new"
-            sudo -u vagrant python3 /vagrant/scripts/render_chaos_guest_seed.py --dest "$D/seed.new"
-            reseed=0
-            if [ ! -d "$D/seed" ] || ! diff -rq "$D/seed.new" "$D/seed" >/dev/null; then
-                reseed=1
-            fi
-            if [ "$reseed" = 1 ]; then
-                systemctl stop "$U" 2>/dev/null || true
-                rm -f "$D/ubu2404.qcow2" "$D/seed.iso"
-                rm -rf "$D/seed"
-                mv "$D/seed.new" "$D/seed"
-            else
-                rm -rf "$D/seed.new"
-            fi
-            if [ ! -e "$D/seed.iso" ]; then
-                cloud-localds -N "$D/seed/network-config" "$D/seed.iso" \
-                    "$D/seed/user-data" "$D/seed/meta-data"
-            fi
-
-            if [ ! -e "$D/ubu2404.qcow2" ]; then
-                qemu-img create -f qcow2 -b "$D/$name" -F qcow2 "$D/ubu2404.qcow2" 4G
-            fi
-            chown vagrant:vagrant "$D"/*
-
-            python3 /vagrant/scripts/render_chaos_guest_seed.py --wrapper "$arch" > "$D/wrapper.new"
-            python3 /vagrant/scripts/render_chaos_guest_seed.py --unit > "$D/unit.new"
-            changed=0
-            cmp -s "$D/wrapper.new" /home/vagrant/run-chaos-qemu-ubu2404.sh || {
-                install -m 0755 -o vagrant -g vagrant "$D/wrapper.new" \
-                    /home/vagrant/run-chaos-qemu-ubu2404.sh
-                changed=1
-            }
-            cmp -s "$D/unit.new" "/etc/systemd/system/$U" || {
-                install -m 0644 "$D/unit.new" "/etc/systemd/system/$U"
-                changed=1
-            }
-            rm -f "$D/wrapper.new" "$D/unit.new"
-
-            systemctl daemon-reload
-            systemctl enable "$U"
-            if [ "$reseed" = 1 ] || [ "$changed" = 1 ] || ! systemctl is-active --quiet "$U"; then
-                systemctl restart "$U"
-            fi
-        SHELL
+        provision_bed_script(
+            vm, "chaos", nil, "chaos-guest", dir: "guests",
+            reads: ["scripts/render_chaos_guest_seed.py"]
+        )
     end
 
     # Build and install guest additions if the kernel version changes

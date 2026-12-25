@@ -1,11 +1,11 @@
 # Zephyr source patches for the otto test bed
 
-Version-prefixed patches applied to the Zephyr source trees by both
-provisioners (the dev VM's `zephyrproject-v*` workspaces and the `zephyr`
-VM's build trees — see the `Vagrantfile`). The apply loop globs
-`${ZVER}-*.patch`, so a patch's filename prefix decides which Zephyr
-version it targets, and `git apply --reverse --check` makes re-provisioning
-idempotent.
+Version-prefixed patches applied to the Zephyr source trees by two builds. The guests' firmware
+build, `scripts/bed/guests/zephyr_build.sh`, resets each tree to its release tag and applies every
+`<version>-*.patch` in name order (so a patch deleted here is gone from the next build). The dev
+VM's `zephyrproject-v*` workspaces, set up by the `Vagrantfile`, apply them with a loop that
+skips a patch already applied (`git apply --reverse --check`). Either way a patch's filename
+prefix decides which Zephyr version it targets.
 
 otto's default is **stock Zephyr** (Kconfig/devicetree overlays only, no
 firmware code). Every patch here is a deliberate, documented exception.

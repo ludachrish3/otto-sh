@@ -3,18 +3,21 @@
 import shlex
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 import yaml
 
 from scripts.render_chaos_guest_seed import (
+    ACCELS,
     ARCHES,
     CHAOS_GUEST,
+    ISO_NAME,
+    facts_line,
     hold_script_text,
     hold_unit_text,
     image_pin,
     main,
+    overlay_name,
     qemu_argv,
     reboot_target_override_text,
     render_meta_data,
@@ -239,6 +242,10 @@ def test_main_prints_each_artifact(capsys):
     assert capsys.readouterr().out.split() == [pin.url, pin.sha256, pin.filename]
     assert main(["--wrapper", "amd64"]) == 0
     assert capsys.readouterr().out == render_wrapper("amd64")
+    assert main(["--wrapper", "arm64", "--accel", "kvm"]) == 0
+    assert capsys.readouterr().out == render_wrapper("arm64", "kvm")
+    assert main(["--facts"]) == 0
+    assert capsys.readouterr().out == facts_line() + "\n"
     assert main(["--unit"]) == 0
     assert capsys.readouterr().out == render_unit()
 
@@ -252,10 +259,17 @@ def test_main_refuses_an_unknown_arch_and_two_modes(capsys):
         main(["--unit", "--wrapper", "arm64"])
     with pytest.raises(SystemExit):
         main([])
+    with pytest.raises(SystemExit) as e:
+        main(["--wrapper", "amd64", "--accel", "xen"])
+    assert e.value.code == 2
+    with pytest.raises(SystemExit) as e:
+        main(["--unit", "--accel", "kvm"])
+    assert e.value.code == 2
+    assert "--wrapper" in capsys.readouterr().err
 
 
 def test_the_renderer_imports_under_bare_python3(tmp_path):
-    """The Vagrantfile runs the renderer on test4's bare python3: stdlib only.
+    """chaos.sh runs the renderer on test4's bare python3: stdlib only.
 
     Same technique as test_the_builder_imports_under_bare_python3: a subprocess whose
     ``sys.path`` holds only the repo root and the stdlib, run from ``tmp_path``.
@@ -278,71 +292,114 @@ def test_the_renderer_imports_under_bare_python3(tmp_path):
     assert proc.stdout.strip() == "ubu2404"
 
 
-def _chaos_provisioner_text() -> str:
-    """The body of the Vagrantfile's ``provision_chaos_guest``, as committed."""
-    text = (CHECKOUT_ROOT / "Vagrantfile").read_text()
-    start = text.index("def provision_chaos_guest(vm)")
-    return text[start : text.index("\n    end\n", start)]
+def test_tcg_is_the_default_accelerator_and_its_wrapper_is_what_it_always_was():
+    assert ACCELS == ("tcg", "kvm")
+    for arch in ARCHES:
+        assert qemu_argv(arch) == qemu_argv(arch, "tcg")
+        assert render_wrapper(arch) == render_wrapper(arch, "tcg")
+        argv = qemu_argv(arch)
+        assert argv[argv.index("-accel") + 1] == "tcg,thread=multi"
 
 
-def _rendered_drive_files() -> tuple[str, str]:
-    """The overlay and seed-iso file names ``qemu_argv`` renders (basenames)."""
-    files = [
-        a.rsplit("file=", 1)[1]
-        for a in qemu_argv("amd64")
-        if a.startswith("if=virtio") and "file=" in a
-    ]
-    overlay, iso = files
-    return Path(overlay).name, Path(iso).name
+_LIVE = (
+    "-smp 2 -m 1024 -display none -serial file:/home/vagrant/chaos-guest/console.log "
+    "-monitor unix:/home/vagrant/chaos-guest/monitor.sock,server,nowait"
+)
+_DISKS = (
+    "-drive if=virtio,format=qcow2,file=/home/vagrant/chaos-guest/ubu2404.qcow2 "
+    "-drive if=virtio,format=raw,readonly=on,file=/home/vagrant/chaos-guest/seed.iso "
+    "-nic user,model=virtio-net-pci,mac=52:54:00:c3:04:00 "
+    "-nic tap,model=virtio-net-pci,script=no,downscript=no,ifname=ubeth-mgmt,mac=52:54:00:c3:04:01 "
+    "-nic tap,model=virtio-net-pci,script=no,downscript=no,ifname=ubeth-data,mac=52:54:00:c3:04:02"
+)
+_TCG_COMMANDS = {
+    "amd64": f"exec qemu-system-x86_64 -M q35 -cpu max -accel tcg,thread=multi {_LIVE} {_DISKS}",
+    "arm64": (
+        f"exec qemu-system-aarch64 -M virt -cpu cortex-a72 -accel tcg,thread=multi {_LIVE} "
+        "-drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd "
+        f"{_DISKS}"
+    ),
+}
 
 
-def test_the_vagrantfile_provisioner_renders_everything_and_restates_nothing():
-    text = _chaos_provisioner_text()
+@pytest.mark.parametrize("arch", ARCHES)
+def test_the_tcg_command_is_the_one_the_live_guest_runs_as_text(arch):
+    """The whole command, not a comparison with the renderer's own output: a changed machine, cpu
+    or flag restarts the guest on the live VM, and fails here first."""
+    assert render_wrapper(arch).splitlines()[-1] == _TCG_COMMANDS[arch]
+    assert render_wrapper(arch, "tcg").splitlines()[-1] == _TCG_COMMANDS[arch]
+
+
+def test_the_units_tap_lines_are_those_of_the_guest_scripts_library():
+    """guest_tap_up and guest_tap_down (scripts/bed/guests/_lib.sh) make the TAPs of every other
+    guest; the renderer is Python and cannot call them, so the two must say the same."""
     g = CHAOS_GUEST
-    for mode in ('--image-pin "$arch"', '--dest "$D/seed.new"', '--wrapper "$arch"', "--unit"):
-        assert text.count(f"render_chaos_guest_seed.py {mode}") == 1, mode
-    assert f"U={g.unit}" in text
-    assert f"D={g.home}" in text
-    assert f"{g.disk_gb}G" in text
-    assert text.count(g.wrapper) == 2  # the cmp and the install destination
-    overlay, iso = _rendered_drive_files()
-    assert f'"$D/{overlay}"' in text
-    assert f'"$D/{iso}"' in text
-    for literal in (
-        g.nat.mac,
-        g.mgmt.mac,
-        g.data.mac,
-        g.mgmt.guest_ip,
-        g.data.guest_ip,
-        g.mgmt.tap,
-        g.data.tap,
-        "-no-reboot",
-        "AAVMF",
-    ):
-        assert literal not in text, literal
-    assert "SystemMaxUse=200M" in text
-    assert "journalctl --vacuum-size=200M" in text
-    assert "need 3072 MB free under /home/vagrant" in text
-
-
-def test_the_provisioner_reseeds_only_when_the_seed_changed():
-    text = _chaos_provisioner_text()
-    assert 'diff -rq "$D/seed.new" "$D/seed"' in text
-    overlay, iso = _rendered_drive_files()
-    stop, rm_overlay, mv_seed = (
-        text.index(s)
-        for s in (
-            'systemctl stop "$U"',
-            f'rm -f "$D/{overlay}" "$D/{iso}"',
-            'mv "$D/seed.new" "$D/seed"',
+    script = (
+        f". {CHECKOUT_ROOT}/scripts/bed/provision/_lib.sh;"
+        f". {CHECKOUT_ROOT}/scripts/bed/guests/_lib.sh;"
+        + "".join(
+            f"guest_tap_up {n.tap} {n.host_ip}; guest_tap_down {n.tap};" for n in (g.mgmt, g.data)
         )
     )
-    assert stop < rm_overlay < mv_seed
-    assert text.index("sha256sum -c") < text.index("cloud-localds")
-    assert text.index("need 3072 MB") < text.index("curl -fL")
-    assert (
-        'if [ "$reseed" = 1 ] || [ "$changed" = 1 ] || ! systemctl is-active --quiet "$U"' in text
+    done = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, check=True, cwd=CHECKOUT_ROOT
     )
+    lines = done.stdout.splitlines()
+    unit = render_unit().splitlines()
+    pre = [ln for ln in unit if ln.startswith("ExecStartPre=")]
+    post = [ln for ln in unit if ln.startswith("ExecStopPost=")]
+    assert pre == [lines[0], lines[2]]
+    assert post == [lines[1], lines[3]]
+
+
+@pytest.mark.parametrize("arch", ARCHES)
+def test_kvm_changes_only_the_machine_cpu_and_accelerator(arch):
+    tcg, kvm = qemu_argv(arch, "tcg"), qemu_argv(arch, "kvm")
+    differing = {i for i, (a, b) in enumerate(zip(tcg, kvm, strict=True)) if a != b}
+    assert len(tcg) == len(kvm)
+    named = {tcg[i - 1] for i in differing}
+    # x86: the same machine on both; arm64: virt takes the host's interrupt controller
+    assert named == ({"-M", "-cpu", "-accel"} if arch == "arm64" else {"-cpu", "-accel"})
+    assert kvm[kvm.index("-accel") + 1] == "kvm"
+    assert kvm[kvm.index("-cpu") + 1] == "host"
+    machine = kvm[kvm.index("-M") + 1]
+    assert machine.endswith(",gic-version=host") == (arch == "arm64")
+
+
+def test_the_facts_are_the_names_chaos_sh_reads_in_the_order_it_reads_them():
+    fields = facts_line().split("\t")
+    g = CHAOS_GUEST
+    assert fields == [
+        g.element,
+        g.unit,
+        g.home,
+        g.wrapper,
+        overlay_name(),
+        ISO_NAME,
+        str(g.disk_gb),
+    ]
+    assert qemu_argv("amd64").count(f"if=virtio,format=qcow2,file={g.home}/{overlay_name()}") == 1
+    assert (
+        qemu_argv("amd64").count(f"if=virtio,format=raw,readonly=on,file={g.home}/{ISO_NAME}") == 1
+    )
+
+
+def test_chaos_sh_reads_its_facts_in_the_renderers_order():
+    """The script splits ``--facts`` into these names; a field added in the middle of one and not
+    the other would shift every name after it."""
+    text = (CHECKOUT_ROOT / "scripts" / "bed" / "guests" / "chaos.sh").read_text()
+    assert "read -r ELEMENT UNIT HOME_DIR WRAPPER OVERLAY ISO DISK_GB" in text
+
+
+def test_the_vagrantfile_runs_the_script_and_holds_none_of_the_guest():
+    """The provisioner is a call: its steps are chaos.sh's, tested in test_bed_guest_chaos."""
+    vf = (CHECKOUT_ROOT / "Vagrantfile").read_text()
+    start = vf.index("def provision_chaos_guest(vm)")
+    body = vf[start : vf.index("\n    end\n", start)]
+    assert 'vm, "chaos", nil, "chaos-guest", dir: "guests"' in body
+    assert "scripts/render_chaos_guest_seed.py" in body
+    for word in ("qemu-img", "cloud-localds", "systemctl", "chaos-qemu-ubu2404", "render_chaos"):
+        assert word not in body.replace("scripts/render_chaos_guest_seed.py", ""), word
 
 
 def test_the_zephyr_define_calls_the_provisioner_last():

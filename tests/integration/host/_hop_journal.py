@@ -31,7 +31,7 @@ TELNET_GUESTS: list[str] = [
 ]
 
 # Each telnet guest's systemd unit on its hop, from docs/contributing.md's
-# Zephyr guest table (the Vagrantfile names them zephyr-qemu-<cfg>.service).
+# Zephyr guest table (scripts/bed/guests/zephyr.sh names them zephyr-qemu-<cfg>.service).
 # The repository has no code-level guest-to-unit mapping, and the console-wedge
 # capture in tests/integration/host/conftest.py reads the whole
 # ``zephyr-qemu-*`` glob for that reason. This test needs the guest's OWN
