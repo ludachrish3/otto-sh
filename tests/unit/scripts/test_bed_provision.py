@@ -37,8 +37,9 @@ _BED = CHECKOUT_ROOT / "scripts" / "bed"
 _PROVISION = PROVISION
 _SCRIPTS = sorted(_PROVISION.glob("*.sh"))
 _ROLES = [path for path in _SCRIPTS if not path.name.startswith("_")]
+_GUEST_SCRIPTS = sorted((CHECKOUT_ROOT / "scripts" / "bed" / "guests").glob("*.sh"))
 _FTP_JAIL_FIXTURE = CHECKOUT_ROOT / "tests" / "_fixtures" / "guest" / "ftp_jail.sh"
-_SHELL_FILES = [*_SCRIPTS, _FTP_JAIL_FIXTURE]
+_SHELL_FILES = [*_SCRIPTS, *_GUEST_SCRIPTS, _FTP_JAIL_FIXTURE]
 
 
 def _vagrantfile() -> str:
@@ -95,7 +96,7 @@ def test_the_roles_are_the_ones_hosts_json_names_and_nothing_else():
     )
 
 
-@pytest.mark.parametrize("path", _ROLES, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", [*_ROLES, *_GUEST_SCRIPTS], ids=lambda p: p.name)
 def test_each_role_takes_install_or_start_and_nothing_runs_before_it_is_asked(path):
     text = path.read_text()
     assert text.startswith("#!/bin/bash\n")
@@ -288,7 +289,8 @@ def test_the_vagrantfile_runs_the_roles_and_states_none_of_them():
     assert "scripts/bed/hosts.json" in text
     assert "IO.popen" not in text, "the Vagrantfile starts no process to read the table"
     assert "shellescape" in text, "the host id reaches the guest's shell quoted"
-    assert "/vagrant/scripts/bed/provision/#{script}.sh" in text
+    assert 'dir: "provision"' in text
+    assert "/vagrant/scripts/bed/#{dir}/#{script}.sh" in text
     for role in {role for host in hosts.read_hosts()["host"].values() for role in host["roles"]}:
         assert f'"{role}" =>' in text, f"the Vagrantfile names no provisioner for {role}"
 
@@ -491,6 +493,40 @@ def test_a_missing_script_or_library_fails_that_provisioner_naming_the_file_and_
         assert subprocess.run(["bash", "-c", check], check=False).returncode == 0, name
 
 
+def test_the_busybox_provisioner_runs_the_guest_script_and_a_bad_copy_fails_it_alone(tmp_path):
+    """``busybox-qemu`` stays a provisioner of test1 and runs ``guests/busybox.sh``, install then
+    start; with any file the script or its builder reads missing from /vagrant, it stops before
+    running anything and names that file."""
+    _need_tool("ruby")
+    out, _warning = _evaluate(tmp_path, "test1")
+    (inline,) = [s for n, s in out["inline"]["test1"] if n == "busybox-qemu"]
+    assert "bash /vagrant/scripts/bed/guests/busybox.sh install ''" in inline
+    assert inline.index("busybox.sh install") < inline.index("busybox.sh start")
+    checked = re.search(r"for f in (.*?); do", inline).group(1).split()
+    imported = _imported_files(["scripts/build_busybox_guest_images.py"])
+    modules = {item for item in imported if not item.endswith("__init__.py")}
+    assert set(checked) >= modules | {
+        "scripts/bed/guests/busybox.sh",
+        "scripts/bed/provision/_lib.sh",
+        "tests/_fixtures/busybox_pins.json",
+    }, "the provisioner's file check misses what the script or its builder reads"
+    for gone in [None, *checked]:
+        mount = tmp_path / f"mount-{(gone or 'whole').replace('/', '_')}"
+        for item in sorted(set(checked) | imported):
+            (mount / item).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(CHECKOUT_ROOT / item, mount / item)
+        shell = inline.replace("/vagrant", str(mount))
+        if gone is None:
+            check = shell.split(f"bash {mount}/")[0]
+            assert subprocess.run(["bash", "-c", check], check=False).returncode == 0
+            continue
+        (mount / gone).unlink()
+        failed = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, check=False)
+        assert failed.returncode == 1, (gone, failed.stdout, failed.stderr)
+        assert gone in failed.stderr, gone
+        assert "Files required at provision time" in failed.stderr, gone
+
+
 # --- no half-read pipes ------------------------------------------------------
 
 _EARLY_READER = re.compile(r"\|\s*(grep\s+-\w*q|grep\s+--quiet|grep\s+-m|head\b)")
@@ -531,7 +567,7 @@ def test_the_copy_command_covers_everything_a_vms_provisioning_reads():
     reads |= set(re.findall(r"(?<!home)/vagrant/([\w./-]+?)(?=[\s\"';)\\$]|\Z)", vagrantfile))
     reads |= set(re.findall(r'File\.expand_path\("([^"#]+)", __dir__\)', vagrantfile))
     reads |= set(re.findall(r'"(scripts/bed/[^"#]+|tests/_fixtures/[^"#]+)"', vagrantfile))
-    for path in _SCRIPTS:
+    for path in [*_SCRIPTS, *_GUEST_SCRIPTS]:
         reads |= {
             match.rstrip("/").rstrip(".")
             for match in re.findall(r"\$BED_ROOT/([\w./-]+)", path.read_text())
@@ -574,13 +610,18 @@ def _imported_files(start: "list[str]") -> "set[str]":
 
 
 def test_the_copy_command_covers_what_the_python_the_provisioners_run_imports():
-    """The provisioners run Python from /vagrant (the BusyBox image builder, the chaos seed
-    renderer, the kernel-module guest fetcher, hosts.py); what those import is read too, and an
-    import of a file the command misses fails late in a `vagrant up`."""
+    """The provisioners run Python from /vagrant (the BusyBox image builder that the guest script
+    runs, the chaos seed renderer, the kernel-module guest fetcher, hosts.py); what those import
+    is read too, and an import of a file the command misses fails late in a `vagrant up`."""
     copied = _copy_list()
     started = sorted(
         set(re.findall(r"(?<!home)/vagrant/([\w./-]+\.py)", _vagrantfile()))
         | {"scripts/bed/hosts.py"}
+        | {
+            match
+            for path in _GUEST_SCRIPTS
+            for match in re.findall(r"\$BED_ROOT/([\w./-]+\.py)", path.read_text())
+        }
     )
     found = _imported_files(started)
     assert "tests/_ambient_env.py" in found, (

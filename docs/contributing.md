@@ -153,6 +153,7 @@ checkout; see the next subsection):
 | `Vagrantfile`                                                       | The provisioning definition itself                                |
 | `scripts/bed/hosts.json`, `scripts/bed/hosts.py`                    | The per-host table the `Vagrantfile` and the scripts read         |
 | `scripts/bed/provision/*.sh`                                        | What a Unix bed host is, run by the `Vagrantfile` in the guest    |
+| `scripts/bed/guests/*.sh`, `scripts/build_busybox_guest_images.py`  | The guests a host runs (the BusyBox bed on `test1`), and the image builder they read |
 | `tests/firmware/zephyr/common/otto-overlay.conf`                    | Shared Kconfig overlay, applied to every build                    |
 | `tests/firmware/zephyr/common/otto-overlay-v3_7.conf`               | Zephyr 3.7 supplement (applied when present)                      |
 | `tests/firmware/zephyr/common/otto-overlay-v4_4.conf`               | Zephyr 4.4 supplement                                             |

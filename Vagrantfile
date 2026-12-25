@@ -1632,18 +1632,20 @@ EOF
         provision_bed_script(vm, "base", key, "common test")
     end
 
-    # One script of scripts/bed/provision/, install then start. `key` is the host's row in
-    # hosts.json (nil where the script reads none). Each is its own provisioner, named as
-    # before, so `vagrant provision <vm> --provision-with "<name>"` re-runs one alone, and a
-    # rerun that changes nothing restarts nothing (the scripts say how).
-    def provision_bed_script(vm, script, key, name)
-        path = "/vagrant/scripts/bed/provision/#{script}.sh"
+    # One script of scripts/bed/provision/ (or of `dir`, scripts/bed/guests/ for the guests a host
+    # runs), install then start. `key` is the host's row in hosts.json (nil where the script reads
+    # none), `reads` the other files the script reads under /vagrant. Each is its own provisioner,
+    # named as before, so `vagrant provision <vm> --provision-with "<name>"` re-runs one alone, and
+    # a rerun that changes nothing restarts nothing (the scripts say how).
+    def provision_bed_script(vm, script, key, name, dir: "provision", reads: [])
+        path = "/vagrant/scripts/bed/#{dir}/#{script}.sh"
         # The files this provisioner reads are checked in its own shell, so a bad copy fails this
         # provisioning alone and names what is missing, for dev (no key) as for a
         # bed host; hosts.json and hosts.py are read only when a host is named.
-        needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/provision/#{script}.sh"]
+        needs = ["scripts/bed/provision/_lib.sh", "scripts/bed/#{dir}/#{script}.sh"]
         needs += ["scripts/bed/hosts.json", "scripts/bed/hosts.py"] if key
         needs << "tests/_fixtures/guest/ftp_jail.sh" if script == "ftp_jail"
+        needs += reads
         check = "for f in #{needs.shelljoin}; do [ -f /vagrant/$f ] || missing=\"$missing $f\"; done\n" \
                 "            [ -z \"$missing\" ] || { echo \"missing under /vagrant:$missing: copy the whole list in " \
                 "docs/contributing.md, 'Files required at provision time'\" >&2; exit 1; }"
@@ -1667,288 +1669,17 @@ EOF
         end
     end
 
-    # BusyBox QEMU bed on test1 (spec 2026-08-20-busybox-bed-and-tier-
-    # migration-design.md). Five guests, one per pinned milestone version,
-    # each a tiny x86 initramfs whose userland IS the pinned artifact.
-    #
-    # Each guest gets a REAL NIC: its own TAP device on this VM, its own
-    # /30 out of TEST-NET-2, and telnetd on the honest port 23. This is the
-    # same shape the zephyr VM's instances use (see provision_zephyr_vm's
-    # `-nic tap,...` wrappers and their ExecStartPre TAP lifecycle), and it
-    # replaces QEMU user-mode networking (slirp) + hostfwd. slirp is a
-    # USERSPACE TCP/IP stack: it terminates the host-side connection and
-    # re-originates it inside the guest, so the guest's own e1000 driver
-    # and kernel stack were never on the path and no Ethernet framing, MTU,
-    # segmentation or window behaviour was ever exercised. A TAP puts all
-    # of that back. The IMAGE is unchanged in kind — e1000.ko was already
-    # in the initramfs, because slirp emulated an e1000 too; only the
-    # addressing its rcS writes moved.
-    #
-    # /30 per guest so this VM's routing table holds one distinct route per
-    # TAP; a shared /24 would overlap and the kernel would pick one, leaving
-    # four guests unreachable. TEST-NET-2 (198.51.100.0/24) because the
-    # zephyr VM's instances hold TEST-NET-1 (192.0.2.0/24) — the two blocks
-    # can never collide. No default route is configured inside the guests,
-    # so they can reach their /30 peer and nothing else: unlike slirp, this
-    # arrangement gives them NO egress.
-    #
-    # The guests are x86 and run under TCG, the arrangement the zephyr VM
-    # already uses; on an arm64 host the host VM is aarch64. The guest kernel
-    # is Ubuntu's amd64 generic vmlinuz (through foreign-arch apt on an arm64
-    # host, the stock archive on an x86_64 one; one kernel serves i686
-    # userlands too via IA32 emulation) plus its e1000.ko, decompressed at
-    # provision time because BusyBox insmod cannot read .ko.zst.
+    # The BusyBox QEMU bed on test1: five guests, one per pinned milestone version, each a tiny x86
+    # initramfs whose userland is the pinned artifact. What it installs and starts, and every
+    # address, is in scripts/bed/guests/busybox.sh, which a container runs too; the guest table
+    # and the dropbear pin are the image builder's own. The builder and what it imports are
+    # listed so that a bad copy of the checkout fails this provisioner alone.
     def provision_busybox_bed(vm)
-        vm.vm.provision "shell", name: "busybox-qemu", keep_color: true, inline: <<-SHELL
-            set -e
-            export DEBIAN_FRONTEND=noninteractive
-            apt -y install qemu-system-x86 zstd bzip2 curl
-
-            BED=/home/vagrant/busybox-bed
-            mkdir -p "$BED"
-
-            # The guest kernel and the dropbear libcrypt debs below are amd64
-            # packages. On an x86_64 host this box is amd64 itself and its
-            # stock sources already serve them; on an arm64 host it needs
-            # amd64 as a foreign arch.
-            if [ "$(dpkg --print-architecture)" = amd64 ]; then
-                # Native. Undo the arm64 setup below if an earlier run of this
-                # provisioner applied it: pinning this box's own archive to
-                # arm64 makes every index fetch 404.
-                sed -i '/^Architectures: arm64$/d' /etc/apt/sources.list.d/ubuntu.sources
-                rm -f /etc/apt/sources.list.d/amd64-archive.sources
-            else
-                # amd64 foreign arch, scoped: pin the existing ports source to
-                # arm64 first or `apt-get update` 404s chasing amd64 indexes
-                # on ports.ubuntu.com.
-                if ! grep -q '^Architectures:' /etc/apt/sources.list.d/ubuntu.sources; then
-                    sed -i '/^Components:/a Architectures: arm64' /etc/apt/sources.list.d/ubuntu.sources
-                fi
-                dpkg --print-foreign-architectures | grep -qx amd64 || dpkg --add-architecture amd64
-                cat > /etc/apt/sources.list.d/amd64-archive.sources <<'EOF'
-Types: deb
-URIs: http://archive.ubuntu.com/ubuntu
-Suites: noble noble-updates noble-security
-Components: main universe
-Architectures: amd64
-EOF
-            fi
-            apt-get update
-
-            if [ ! -f "$BED/vmlinuz" ] || [ ! -f "$BED/e1000.ko" ]; then
-                workdir=$(mktemp -d)
-                (
-                    # Trapped inside the subshell rather than removed after
-                    # it: any failure below aborts under `set -e`, which
-                    # skips a trailing rm and strands the tree in /tmp on
-                    # test1. EXIT fires on the clean path too.
-                    trap 'rm -rf "$workdir"' EXIT
-                    cd "$workdir"
-                    # `[^ :]*`, not `[^ ]*`: apt-cache prints the arch
-                    # qualifier for every NON-native package, so this line
-                    # reads `Depends: linux-image-6.8.0-51-generic:amd64` on
-                    # an arm64 host (an amd64 one, where the package is
-                    # native, prints no qualifier). Swallowing the `:amd64` would make
-                    # kver `...-generic:amd64` and the download below ask for
-                    # `linux-image-...-generic:amd64:amd64`, which apt cannot
-                    # resolve. Kernel package names carry no colon of their
-                    # own, so stopping at one is safe either way.
-                    kdep=$(apt-cache depends linux-image-virtual:amd64 \
-                        | sed -n 's/.*Depends: \\(linux-image-[0-9][^ :]*\\).*/\\1/p' | head -1)
-                    kver=${kdep#linux-image-}
-                    echo "=== fetching amd64 guest kernel ${kver} ==="
-                    apt-get download "linux-image-${kver}:amd64" "linux-modules-${kver}:amd64"
-                    dpkg-deb --fsys-tarfile linux-image-${kver}_*.deb \
-                        | tar -xO ./boot/vmlinuz-${kver} > "$BED/vmlinuz"
-                    dpkg-deb --fsys-tarfile linux-modules-${kver}_*.deb \
-                        | tar -xO ./lib/modules/${kver}/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst \
-                        > "$BED/e1000.ko.zst"
-                    zstd -d -f "$BED/e1000.ko.zst" -o "$BED/e1000.ko"
-                )
-            fi
-            chown -R vagrant:vagrant "$BED"
-
-            # dropbear 2012.55 for the bb1350 guest (spec 2026-09-23): the last
-            # release with no elliptic-curve support, so the guest is a
-            # SHA-1-only sshd like a real 2012-era device. Two builds from one
-            # checksum-pinned tarball: a NATIVE dropbearkey to mint the host key
-            # once, and a CROSS static x86_64 dropbear for the guest. The
-            # checksum mirrors DROPBEAR_PIN in scripts/build_busybox_guest_images.py
-            # and tests/unit/scripts/test_build_busybox_guest_images.py pins both.
-            DROPBEAR_SHA256="04982af2a10b220fa940f9f72f276d612c9bb643cfbb5ee1416e5a0f00de9b0f"
-            if [ ! -x "$BED/dropbear" ] || [ ! -f "$BED/dropbear_rsa_host_key" ]; then
-                apt -y install build-essential gcc-x86-64-linux-gnu libc6-dev-amd64-cross autotools-dev
-                tarball="$BED/cache/dropbear-2012.55.tar.bz2"
-                # This block runs as root, AFTER the chown -R vagrant:vagrant "$BED"
-                # above; the builder below runs as vagrant with
-                # OTTO_BUSYBOX_CACHE="$BED/cache" and writes into this directory,
-                # so it must be vagrant-owned on a fresh VM where nothing else
-                # created it yet.
-                install -d -o vagrant -g vagrant "$BED/cache"
-                [ -f "$tarball" ] || {
-                    curl -fsSL -o "$tarball.part" https://matt.ucc.asn.au/dropbear/releases/dropbear-2012.55.tar.bz2
-                    mv "$tarball.part" "$tarball"
-                    chown vagrant:vagrant "$tarball"
-                }
-                echo "$DROPBEAR_SHA256  $tarball" | sha256sum -c -
-                workdir=$(mktemp -d)
-                (
-                    trap 'rm -rf "$workdir"' EXIT
-                    cd "$workdir"
-                    # glibc dropped crypt(); no *-amd64-cross package carries
-                    # libxcrypt, so this downloads the amd64 archive's own .deb
-                    # (on an arm64 host, through the foreign-arch source the
-                    # kernel-fetch block above set up). Deliberately
-                    # unpinned: the archive moves these debs; the build proved
-                    # reproducible with libcrypt1 sha256 9474785c… and
-                    # libcrypt-dev 2edff420… on 2026-09-23.
-                    apt-get download libcrypt-dev:amd64 libcrypt1:amd64
-                    mkdir sysroot
-                    for deb in libcrypt*.deb; do dpkg-deb -x "$deb" sysroot; done
-                    mkdir native cross
-                    tar xjf "$tarball" -C native --strip-components=1
-                    tar xjf "$tarball" -C cross --strip-components=1
-                    # The packaged config.sub/config.guess are copied in because
-                    # the 2012 tarball's own predate aarch64. --build below names
-                    # the machine through that fresh config.guess
-                    # (aarch64-unknown-linux-gnu on an arm64 host,
-                    # x86_64-pc-linux-gnu on an x86_64 one) rather than the
-                    # tarball's own guess. Configure cross-compiles either way:
-                    # autoconf does whenever the --build and --host strings
-                    # differ, and x86_64-pc-linux-gnu differs from
-                    # x86_64-linux-gnu.
-                    for d in native cross; do cp /usr/share/misc/config.sub /usr/share/misc/config.guess "$d/"; done
-                    ( cd native && ./configure --disable-zlib && make PROGRAMS=dropbearkey )
-                    ( cd cross && ./configure --build="$(./config.guess)" --host=x86_64-linux-gnu --disable-zlib \
-                          LDFLAGS="-static -L$workdir/sysroot/usr/lib/x86_64-linux-gnu" \
-                      && make PROGRAMS=dropbear STATIC=1 && x86_64-linux-gnu-strip dropbear )
-                    install -m 0755 cross/dropbear "$BED/dropbear"
-                    # Minted once and kept: a stable host key across reboots and
-                    # re-provisions is what a real device looks like.
-                    [ -f "$BED/dropbear_rsa_host_key" ] || native/dropbearkey -t rsa -f "$BED/dropbear_rsa_host_key"
-                )
-                chown vagrant:vagrant "$BED/dropbear" "$BED/dropbear_rsa_host_key"
-            fi
-
-            # Build (or refresh) the five images from the pinned artifacts.
-            sudo -u vagrant env OTTO_BUSYBOX_CACHE="$BED/cache" \
-                python3 /vagrant/scripts/build_busybox_guest_images.py \
-                --dest "$BED" --kernel-module "$BED/e1000.ko" \
-                --dropbear "$BED/dropbear" --dropbear-host-key "$BED/dropbear_rsa_host_key" \
-                --emit-changed "$BED/changed.txt"
-
-            # version:guest_ip:tap_ip:tap_name:sshd:console_port — mirrors
-            # GUEST_TABLE in scripts/build_busybox_guest_images.py. Drift is
-            # caught hostless: tests/unit/scripts/test_build_busybox_guest_images.py
-            # reads this file and pins this table, the enable list below and
-            # the wrapper/unit templates that consume it to GUEST_TABLE. Edit
-            # that table and this one in the same commit, or the guard reds.
-            #
-            # guest_ip is not used to CONFIGURE anything here — the image's own
-            # rcS writes it — but it is carried so each unit's Description and
-            # each wrapper's header name the address an operator has to dial,
-            # and so the guard pins that copy too.
-            #
-            # sshd names the guest whose image carries a dropbear
-            # (scripts/build_busybox_guest_images.py GUEST_TABLE); it only
-            # decorates the unit Description here — the builder decides what
-            # goes in the image.
-            #
-            # console_port is "-" for a guest with no second UART, or the
-            # loopback telnet port test1 bridges ttyS1 to (GUEST_TABLE's
-            # console_port; spec 2026-09-24 §7) — bb1350's getty answers it.
-            for entry in "1.16.1:198.51.100.1:198.51.100.2:bbeth-1161:none:-" \
-                         "1.21.1:198.51.100.5:198.51.100.6:bbeth-1211:none:-" \
-                         "1.28.1:198.51.100.9:198.51.100.10:bbeth-1281:none:-" \
-                         "1.31.0:198.51.100.13:198.51.100.14:bbeth-1310:none:-" \
-                         "1.35.0:198.51.100.17:198.51.100.18:bbeth-1350:dropbear:2450"; do
-                ver=$(echo "$entry" | cut -d: -f1)
-                gip=$(echo "$entry" | cut -d: -f2)
-                hip=$(echo "$entry" | cut -d: -f3)
-                tap=$(echo "$entry" | cut -d: -f4)
-                sshd=$(echo "$entry" | cut -d: -f5)
-                cport=$(echo "$entry" | cut -d: -f6)
-
-                console_serial=""
-                if [ "$cport" != "-" ]; then
-                    console_serial="-serial telnet:127.0.0.1:${cport},server,nowait "
-                fi
-
-                cat > /home/vagrant/run-busybox-qemu-${ver}.sh <<EOF
-#!/usr/bin/env bash
-# Launch the BusyBox ${ver} bed guest on TAP ${tap} (telnet ${gip}:23).
-# TCG, so the same script runs on any host. -no-reboot + panic=-1 turn a guest
-# kernel panic — or any in-guest reboot — into a qemu EXIT instead of an
-# endless in-place reset. That exit carries status 0: qemu forces a
-# failure status only for host errors and for a pvpanic-reported panic
-# under -action panic=exit-failure, and there is no pvpanic device here.
-# So Restart=on-failure would leave a panicked guest DOWN, and the unit
-# uses Restart=always instead. A deliberate 'systemctl stop' still
-# sticks — systemd never applies Restart= to a stop it initiated.
-#
-# script=no,downscript=no: qemu must not run /etc/qemu-ifup. The TAP is
-# created, addressed and torn down by the unit's ExecStartPre/ExecStopPost
-# (which need root; the qemu process itself runs as vagrant, which is why
-# the tap is made with 'user vagrant').
-#
-# -display none -parallel none, rather than -nographic, so ttyS0 can be put
-# explicitly on -serial mon:stdio below and stays on this unit's journal,
-# while ttyS1 is left free for the one guest with a console_port to bridge
-# to a telnet listener via \\${console_serial} (console-term, spec 2026-09-24
-# §7). -parallel none matches -nographic's own default parallel backend, so
-# the guest-visible device set is otherwise identical either way.
-set -euo pipefail
-exec qemu-system-x86_64 \\
-    -m 96 \\
-    -display none \\
-    -parallel none \\
-    -no-reboot \\
-    -serial mon:stdio \\
-    ${console_serial}\\
-    -kernel /home/vagrant/busybox-bed/vmlinuz \\
-    -initrd /home/vagrant/busybox-bed/initramfs-${ver}.cpio.gz \\
-    -append "console=ttyS0 rdinit=/init panic=-1" \\
-    -nic tap,model=e1000,script=no,downscript=no,ifname=${tap}
-EOF
-                chown vagrant:vagrant /home/vagrant/run-busybox-qemu-${ver}.sh
-                chmod +x /home/vagrant/run-busybox-qemu-${ver}.sh
-
-                ssh_note=""
-                if [ "$sshd" = dropbear ]; then ssh_note=", ssh ${gip}:22"; fi
-
-                console_note=""
-                if [ "$cport" != "-" ]; then console_note=", console 127.0.0.1:${cport}"; fi
-
-                cat > /etc/systemd/system/busybox-qemu-${ver}.service <<EOF
-[Unit]
-Description=BusyBox ${ver} bed guest under QEMU on ${tap} (telnet ${gip}:23${ssh_note}${console_note})
-After=network.target
-
-[Service]
-Type=simple
-User=vagrant
-ExecStartPre=+/bin/sh -c 'ip link del ${tap} 2>/dev/null; ip tuntap add ${tap} mode tap user vagrant && ip link set ${tap} up && ip addr add ${hip}/30 dev ${tap}'
-ExecStart=/home/vagrant/run-busybox-qemu-${ver}.sh
-ExecStopPost=+/bin/sh -c 'ip link set ${tap} down 2>/dev/null; ip tuntap del ${tap} mode tap 2>/dev/null; true'
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-EOF
-            done
-
-            systemctl daemon-reload
-            for entry in "1.16.1" "1.21.1" "1.28.1" "1.31.0" "1.35.0"; do
-                systemctl enable busybox-qemu-${entry}.service
-                # Restart when the image changed or the unit is not
-                # running; leave healthy unchanged guests alone (spec §6).
-                if grep -qx "${entry}" "$BED/changed.txt" 2>/dev/null \
-                    || ! systemctl is-active --quiet busybox-qemu-${entry}.service; then
-                    systemctl restart busybox-qemu-${entry}.service
-                fi
-            done
-        SHELL
+        provision_bed_script(
+            vm, "busybox", nil, "busybox-qemu", dir: "guests",
+            reads: ["scripts/build_busybox_guest_images.py", "tests/_ambient_env.py",
+                    "tests/_fixtures/busybox.py", "tests/_fixtures/busybox_pins.json"]
+        )
     end
 
     # The old-kernel kmodcov guests on test1 (docs/architecture/subsystems/

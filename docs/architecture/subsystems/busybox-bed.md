@@ -259,7 +259,8 @@ Facts worth knowing before you read a failure:
 ## Provisioning, recovery and logs
 
 The bed is provisioned by the `busybox-qemu` provisioner in the repository's
-`Vagrantfile`, on `test1`:
+`Vagrantfile`, on `test1`, which runs `scripts/bed/guests/busybox.sh` (`install`, then
+`start`); a container runs the same script:
 
 ```console
 $ vagrant provision test1
@@ -270,9 +271,15 @@ emulation) and its `e1000.ko`, decompressing the module because BusyBox `insmod`
 cannot read `.ko.zst`; then it builds the five images from the pinned artifacts and
 writes one systemd unit per guest. Each unit creates and addresses its guest's TAP
 before starting QEMU and deletes it again when the guest stops, so a TAP exists
-exactly as long as the guest behind it. Re-provisioning is safe and cheap: the builder
-reports which images actually changed, and only those guests — plus any that are not
-running — are restarted. A healthy, unchanged guest is left alone.
+exactly as long as the guest behind it. The script reads the guest table and the dropbear
+pin from the image builder (`scripts/build_busybox_guest_images.py --table`,
+`--dropbear-pin`) and keeps no copy of either. `install` writes files and downloads;
+only `start` loads, starts or restarts a unit. Re-provisioning is safe and cheap: `start`
+hashes the files each guest starts from (its kernel, image, wrapper and unit file),
+restarts the guests whose hash differs from the one it recorded after their last start,
+and any that are not running, and leaves a healthy, unchanged guest alone. The record is
+written only once a guest is up, so a run cut off after a file was replaced is repaired
+by the next run.
 
 Health and recovery are the same two commands the Zephyr bed uses:
 
