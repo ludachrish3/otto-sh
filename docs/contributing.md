@@ -63,7 +63,8 @@ coverage. Every other guest runs `shell_module`. Building that extension
 needs the embedded-gcov submodule initialized first; `tests/project3/product/README.md`
 has the command and the rest of its setup.
 
-See `tests/firmware/zephyr/README.md` in the repository for the per-config
+To change a guest, add one, or move a Zephyr release or an SDK, follow "Changing the guests" in
+`tests/firmware/zephyr/README.md`. See that file in the repository for the per-config
 overlay layout.
 
 ### Serial consoles
@@ -108,7 +109,9 @@ it, for example `OTTO_LAB_BOOT_TIMEOUT=1800 vagrant up test1 test2`.
 
 The Unix hosts `test1` to `test3` (and what `zephyr` shares with them) are
 provisioned by the scripts in `scripts/bed/provision/`, which the `Vagrantfile`
-runs through the `/vagrant` synced folder. What differs per host is
+runs through the `/vagrant` synced folder. The guests that run inside `test1`
+(BusyBox) and `zephyr` (the Zephyr guests and the reboot guest) are set up by the
+scripts in `scripts/bed/guests/`, run the same way. What differs per host is
 `scripts/bed/hosts.json`, which the `Vagrantfile` reads with Ruby's own JSON (no
 Python is needed on the host machine) and the scripts read through
 `scripts/bed/hosts.py`; the file's fields are described in that module's
@@ -119,17 +122,39 @@ Each script takes `install` or `start` and can be run again: a run that changes
 nothing writes no file and restarts no unit. A script needs the `vagrant` login,
 with passwordless sudo, on the machine it runs on, and it says so when that is
 missing. It refreshes apt's package lists itself before it installs anything.
+The `install` and `start` of a guest script also refuse to run on a machine that is not a host
+of the bed: they read the machine's own name and look it up in `scripts/bed/hosts.json` before
+they change anything, so a developer's machine (the `dev` VM included) is never rewritten by
+one. `packages` does not ask, because an image build runs it under any name and it installs
+distribution packages only.
+
+The Zephyr firmware build may run on any machine, because a runner's firmware job is not a
+bed host. `--out` says only where the finished firmware goes: the build also keeps its
+workspaces, SDKs, virtual environments and build directories in your home directory. It
+marks the ones it makes. When it would have to change a directory of one of those names that
+has no mark and is not empty, it stops first and names it; an SDK that already has the
+toolchains it needs is used as it is. `--adopt` takes unmarked directories over and resets
+them, so only the VMs' own provisioners pass it, and it is refused on a machine that is not
+a bed host.
 
 The host machine's directory is usually a copy, not a checkout. Everything any
-VM's provisioning reads comes with this one command, run in the checkout that
-has the change, for a first copy and for an update alike, whole and never file by
-file:
+VM's provisioning reads comes with these two commands, run together, in this order, in
+the checkout that has the change, for a first copy and for an update alike, whole and
+never file by file. The first copies everything and deletes nothing:
 
 ```bash
 rsync -a --relative Vagrantfile .nvmrc scripts tests/_ambient_env.py tests/_fixtures tests/firmware HOST:/path/to/otto-sh/
 ```
 
-A script deleted in the checkout stays in the copy until it is removed by hand.
+The second also deletes, and only inside `scripts/bed` and `tests/firmware/zephyr`. Without
+it, a script or a Zephyr patch deleted in the checkout would stay in the copy and the guests
+would still use it (the firmware build applies every patch it finds):
+
+```bash
+rsync -a --delete --relative scripts/bed tests/firmware/zephyr HOST:/path/to/otto-sh/
+```
+
+A file deleted elsewhere in the checkout stays in the copy until it is removed by hand.
 Loading the `Vagrantfile`, and every command for another VM, keep working
 whatever the copy lacks. A `scripts/bed/hosts.json` that is missing, unreadable
 or of the wrong shape (not an object, or `host` not an object) makes it warn and
@@ -139,30 +164,35 @@ host out. Asking Vagrant for the host it did not define says it does not exist,
 right after the warning. Provisioning a VM needs the files its own provisioners
 read, `dev` included (`docker.sh` and `_lib.sh`): each provisioner
 checks them first and, if one is missing, fails that provisioning alone, naming the
-file and the copy command above.
+file and the copy commands above.
 
-The rest of the provisioning is self-contained (inline shell in the
-`Vagrantfile`), and the `zephyr` VM's build step reads files from the repository
-checkout through the `/vagrant` synced folder. These **must be present in your
-local checkout before `vagrant up zephyr`** (a fresh `git clone` has them all —
-this matters mainly if you iterate on overlays from outside the host
-checkout; see the next subsection):
+The rest of the provisioning is inline shell in the `Vagrantfile`. The `zephyr` VM's
+build and guest set-up read files from the checkout through the `/vagrant` synced folder.
+These **must be present in your local checkout before `vagrant up zephyr`** (a fresh
+`git clone` has them all; the copy commands above bring them too, because together they
+copy `scripts` and `tests/firmware` whole). This matters mainly if you iterate on overlays from
+outside the host checkout; see the next subsection. Each provisioner checks the files it
+reads first, and names the one that is missing.
 
 | File                                                                | Used for                                                          |
 |---------------------------------------------------------------------|-------------------------------------------------------------------|
 | `Vagrantfile`                                                       | The provisioning definition itself                                |
 | `scripts/bed/hosts.json`, `scripts/bed/hosts.py`                    | The per-host table the `Vagrantfile` and the scripts read         |
 | `scripts/bed/provision/*.sh`                                        | What a Unix bed host is, run by the `Vagrantfile` in the guest    |
-| `scripts/bed/guests/*.sh`, `scripts/build_busybox_guest_images.py`  | The guests a host runs (the BusyBox bed on `test1`), and the image builder they read |
-| `tests/firmware/zephyr/common/otto-overlay.conf`                    | Shared Kconfig overlay, applied to every build                    |
-| `tests/firmware/zephyr/common/otto-overlay-v3_7.conf`               | Zephyr 3.7 supplement (applied when present)                      |
-| `tests/firmware/zephyr/common/otto-overlay-v4_4.conf`               | Zephyr 4.4 supplement                                             |
+| `scripts/bed/guests/*.sh`                                           | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr` (`_lib.sh` is the library of the three that start guests) |
+| `scripts/build_busybox_guest_images.py`, `tests/_ambient_env.py`, `tests/_fixtures/busybox.py`, `tests/_fixtures/busybox_pins.json` | The BusyBox image builder and what it imports |
+| `scripts/bed/zephyr_guests.py`, `scripts/bed/zephyr_guests.json`    | The Zephyr guests' table (the `Vagrantfile` reads the JSON too) and its reader |
+| `scripts/render_chaos_guest_seed.py`                                | The reboot guest's seed, wrapper, unit and image pin              |
+| `tests/firmware/zephyr/common/otto-overlay.conf`                    | Shared Kconfig overlay of the four x86 builds (the ARM builds do not read it) |
+| `tests/firmware/zephyr/common/otto-overlay-v3_7.conf`               | Zephyr 3.7 supplement of the x86 builds (a required input: the table names it) |
+| `tests/firmware/zephyr/common/otto-overlay-v4_4.conf`               | Zephyr 4.4 supplement of the x86 build (a required input)         |
 | `tests/firmware/zephyr/configs/v3_7_fat_ram/{overlay.conf,app.overlay}` | 3.7 FAT-on-RAM-disk Kconfig delta + devicetree (RAM disk node) |
 | `tests/firmware/zephyr/configs/v3_7_lfs/{overlay.conf,app.overlay}` | 3.7 LittleFS delta + devicetree (flash simulator + fstab)         |
 | `tests/firmware/zephyr/configs/v2_7_fat_ram/{overlay.conf,app.overlay}` | 2.7 FAT-on-RAM-disk delta + devicetree                        |
 | `tests/firmware/zephyr/configs/v4_4_lfs/{overlay.conf,app.overlay}` | 4.4 LittleFS delta + devicetree                                   |
-| `tests/firmware/zephyr/configs/cov_an385/overlay.conf`              | ARM LLEXT base delta (both `_llext` guests share it)              |
+| `tests/firmware/zephyr/configs/cov_an385/overlay.conf`              | ARM LLEXT base delta (the guests `cov` and `cov44` share it)      |
 | `tests/firmware/zephyr/configs/v3_7_no_fs_arm/overlay.conf`         | ARM no-filesystem delta (graceful-degradation target)             |
+| `tests/firmware/zephyr/patches/*.patch`                             | Zephyr source patches, applied to each workspace                  |
 | `tests/firmware/zephyr/snmp_agent/`                                 | Out-of-tree SNMP-agent module, registered on the x86 builds       |
 | `tests/firmware/zephyr/ext_svc/`                                    | Out-of-tree module registered on the ARM builds                   |
 
@@ -176,16 +206,17 @@ only that server, and only when a file of it changed, never the guest.
 
 The `zephyr` VM builds **unmodified** Zephyr samples seven times, once per
 guest. The four x86 guests build `samples/subsys/shell/shell_module`, layering
-`common/otto-overlay.conf`, the per-version supplement when one exists, and the
-per-config `overlay.conf` via `-DEXTRA_CONF_FILE="a;b;c"`, with the matching
+`common/otto-overlay.conf`, the per-version supplement of 3.7 and 4.4 (a required input),
+and the per-config `overlay.conf` via `-DEXTRA_CONF_FILE="a;b;c"`, with the matching
 `app.overlay` via `-DEXTRA_DTC_OVERLAY_FILE=` where the config ships one. The
 three ARM guests build from a single `overlay.conf` and no devicetree overlay:
-the two `_llext` bases build `samples/subsys/llext/shell_loader`, and
-`no_fs_arm` builds `shell_module`. otto ships no firmware code — the overlays
+the units `cov` and `cov44` (both built from `configs/cov_an385`) build
+`samples/subsys/llext/shell_loader`, and `no_fs_arm` (`configs/v3_7_no_fs_arm`) builds
+`shell_module`. The ARM builds do not read the shared overlay. otto ships no firmware code — the overlays
 only flip standard Zephyr Kconfig options (shell backend, networking, runtime
 stats, filesystem), the same way a Unix host needs an `sshd_config`. If any
-overlay is missing, the `west build` provisioning step fails with a
-missing-file error.
+overlay is missing, the build stops before it downloads anything and names the
+file.
 
 The lab definition `tests/_fixtures/lab_data/tech1/lab.jsonnet` is rendered and
 read by otto at **runtime** (not provision time); it must be present to target
@@ -363,28 +394,36 @@ checkout.
 
 The sync mechanism is whatever your workflow already uses for source
 control. With a shared remote: commit + push from where you edited and
-pull on the host. Without one: the copy command above. Either way:
+pull on the host. Without one: the two copy commands above, both. Either way, on the
+host:
 
 ```bash
-# on the host, in the otto-sh checkout
-vagrant provision zephyr                            # rebuild all 7 Zephyr images
-# Restart by glob rather than by name: the unit set changes whenever the bed
-# gains or loses a guest, and an enumerated list here goes stale silently.
-vagrant ssh zephyr -c "sudo systemctl restart 'zephyr-qemu-*.service'"
+vagrant provision zephyr
 ```
 
-`west build` is incremental within each per-config build dir, so
-re-provision after an overlay edit is fast on the second run.
+That rebuilds all seven images, then starts every guest whose image changed. A guest
+whose image did not change is not restarted and keeps its TAP. Each guest records what
+it was last started with, and a guest is restarted when that differs from what it would
+be started with now.
 
-For a tighter iteration loop on a single config from the host:
+A guest boots only from `~/firmware/<id>.elf`, the copy the build verifies. So `west build`
+by hand into `~/build/<id>`, then `systemctl restart`, boots the old firmware without a
+word. Build with the script, which builds the whole group from pristine sources (it is
+never incremental), and then start. One group, from the host (each command names the VM):
 
 ```bash
-vagrant ssh zephyr
-source ~/zephyr-venv/bin/activate
-source ~/zephyrproject/zephyr/zephyr-env.sh
-west build -d ~/build/v3_7_lfs     # incremental rebuild of just that config
-sudo systemctl restart zephyr-qemu-v3_7_lfs.service
+vagrant provision zephyr --provision-with zephyr-workspace   # build the four x86 guests
+vagrant provision zephyr --provision-with zephyr-qemu        # start the ones whose image changed
 ```
+
+The ARM guests are `zephyr-qemu-cov-build`, then `zephyr-qemu-cov-unit`. Once the VM has
+been provisioned, the same two steps can run inside it: `bash
+/vagrant/scripts/bed/guests/zephyr_build.sh build x86` as `vagrant`, then `sudo bash
+/vagrant/scripts/bed/guests/zephyr.sh install x86` and `sudo bash
+/vagrant/scripts/bed/guests/zephyr.sh start x86`. If you give the build `--out DIR`, give
+both `zephyr.sh` calls `--firmware DIR`. Do not copy an elf into `~/firmware` by hand: a
+full `vagrant provision zephyr` builds again and overwrites it, and `zephyr-qemu` or
+`zephyr-qemu-cov-unit` run alone refuse a file whose checksum is not the build's.
 
 A fresh `git clone` on the host has all the files above by default — this
 workflow only matters when you are iterating on overlays from a different
@@ -1026,7 +1065,7 @@ check-vocabulary` first among its stamped lanes, at the tip and per commit (see
 | `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, `make check-python`, `make collect-check`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
 | `tests-structural` | a test module that removes or renames a test, adds a marked one, or changes a mark (its arguments too) | the leaf lines plus `make quick-guards` | as `tests-leaf` |
 | `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking` and the static lanes, `make coverage-bed`, the package's bed lane |
-| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`); a file under `scripts/bed/provision/`, or `hosts.json` or `hosts.py` (`PROVISION_PATHS`), also names `make coverage-bed`, `make conformance-bed` and the tunnel stability pass |
+| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`); a file under `scripts/bed/provision/`, or `hosts.json` or `hosts.py` (`PROVISION_PATHS`), also names `make coverage-bed`, `make conformance-bed` and the tunnel stability pass; a file of the guests (`GUEST_PATHS`: `scripts/bed/guests/`, `guest_scripts.py`, `provision/_lib.sh`, `zephyr_guests.py` and `.json`, `scripts/build_busybox_guest_images.py`, the reboot guest's seed renderer, and `tests/firmware/zephyr/`) names those two and the lanes that run on the guests: the Unix and embedded stability passes and the two chaos lanes |
 | `workflow` | every `.github/workflows/` file except `ci.yml`, each a row in `WORKFLOW_ROWS` (a new workflow needs one) | `make quick` over the test modules that read the workflows, `make quick-guards` for those in the `interpreter_agnostic` family | `make check-breaking` |
 | `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make coverage-bed` and the bed lanes |
 | `full` | any path with no row | the full gate | as `escalate` |
@@ -2339,7 +2378,7 @@ the factory against a parsed `Project`.
 
 `zephyr37_llext` is the embedded coverage instance: an ARM `mps2_an385` Zephyr in the
 `embedded` lab, whose QEMU `-serial telnet:` bridge the `console` term reaches
-by tunnelling into `test4` (`zephyr-qemu-cov.service` on the zephyr VM, provisioned by the Vagrantfile
+by tunnelling into `test4` (`zephyr-qemu-cov.service` on the zephyr VM, set up by `scripts/bed/guests/zephyr.sh`
 like the other Zephyr instances). The **dev VM runs no QEMU** — it only builds
 the instrumented `.llext` extension and runs the cross-gcov report; the coverage
 instance itself runs on the zephyr VM. Which host(s) coverage is collected from

@@ -428,6 +428,50 @@ PROVISION_LANES = ["make coverage-bed", "make conformance-bed", STABILITY_TUNNEL
 """The lanes a provisioning change reaches: the whole lanes, as the oracle always names them.
 The Unix parts of the first two (:data:`LANE_PARTS`) are what a host change moves, and they
 stand in for their lanes only once a part is held back (:func:`expand_parts`)."""
+GUEST_PATHS = (
+    "scripts/bed/guests/",
+    "scripts/bed/guest_scripts.py",
+    "scripts/bed/hosts.json",
+    "scripts/bed/hosts.py",
+    "scripts/bed/provision/_lib.sh",
+    "scripts/bed/zephyr_guests.py",
+    "scripts/bed/zephyr_guests.json",
+    "scripts/build_busybox_guest_images.py",
+    "scripts/render_chaos_guest_seed.py",
+    "tests/firmware/zephyr/",
+)
+"""What sets up the guests (BusyBox on `test1`; Zephyr and the reboot guest on `test4`) on a VM as
+well as in a container: the guest scripts and their libraries, the row table, the Zephyr guest
+table and its reader, the BusyBox guests' image builder, the reboot guest's renderer, and the
+Zephyr firmware's own inputs (overlays, patches, modules), which change what all seven Zephyr
+guests boot. `provision/_lib.sh` (sourced by every guest script), `hosts.json` and `hosts.py` (read
+by them: the management address, the firmware recipe) are also in :data:`PROVISION_PATHS`, so such
+a path selects both rows' lanes. The Vagrantfile is in neither row: no lane reads it.
+
+A prefix and files, so a deleted or renamed one still selects :data:`GUEST_LANES`. Like
+:data:`PROVISION_PATHS` it is shell and data that a hostless test reads and no bed test imports (the
+renderer and the image builder are also in :data:`BED_SCRIPTS`, which adds only `make coverage-bed`,
+a lane this row names too). A path of `tests/firmware/zephyr/` has no class of its own: it is
+`full`, whose tip names `make coverage-bed` and nothing more, so this row is what gives it the
+other lanes."""
+GUEST_LANES = [
+    "make coverage-bed",
+    "make conformance-bed",
+    STABILITY_UNIX,
+    STABILITY_EMBEDDED,
+    "make chaos",
+    "make chaos-embedded",
+]
+"""The lanes that run on those guests: the bed half and conformance (both have a guests part),
+`stability-unix` (it leases a BusyBox guest), `stability-embedded` (the Zephyr guests), and the
+two chaos lanes (the reboot guest and a BusyBox guest; the Zephyr console). The whole lanes, as
+the oracle always names them."""
+BED_SCRIPT_ROWS = (
+    (PROVISION_PATHS, PROVISION_LANES),
+    (GUEST_PATHS, GUEST_LANES),
+)
+"""Each place a set-up change can come from, with the lanes it reaches: the one table
+:func:`_path_bed_lanes` reads."""
 GUARD_RIDERS = [
     "tests/unit/test_error_base.py",
     "tests/unit/test_declared_additions.py",
@@ -1683,11 +1727,14 @@ def bed_reach(scope: Scope) -> bool:
 def _path_bed_lanes(path: str) -> "list[str]":
     """Return the bed lanes the place of one path selects.
 
-    Its source package's (:data:`BED_LANES`), or the provisioning row's
-    (:data:`PROVISION_LANES`).
+    Its source package's (:data:`BED_LANES`), or those of the set-up row it falls under
+    (:data:`BED_SCRIPT_ROWS`).
     """
-    lanes = BED_LANES.get(_src_key(path), []) if _is_src(path) else []
-    return lanes + (PROVISION_LANES if path.startswith(PROVISION_PATHS) else [])
+    lanes = list(BED_LANES.get(_src_key(path), [])) if _is_src(path) else []
+    for paths, row_lanes in BED_SCRIPT_ROWS:
+        if path.startswith(paths):
+            lanes += row_lanes
+    return lanes
 
 
 def classify(

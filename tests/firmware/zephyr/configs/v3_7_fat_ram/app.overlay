@@ -20,7 +20,7 @@
  * in BSS, so the linker tries to allocate the full 100 MiB inside that
  * 32 MiB region and fails with "region RAM overflowed". Grow ``dram0``
  * to 128 MiB so there's room for the disk plus kernel/heap/stacks. The
- * actual RAM comes from QEMU's ``-m 256`` (Vagrantfile).
+ * actual RAM comes from QEMU's ``-m 256`` (scripts/bed/guests/zephyr.sh).
  */
 &dram0 {
 	reg = <0x00000000 0x08000000>;   /* 128 MiB */

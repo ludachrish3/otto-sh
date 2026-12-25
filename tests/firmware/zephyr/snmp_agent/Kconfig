@@ -25,7 +25,7 @@ config OTTO_SNMP_AGENT_PORT
 	default 161
 	help
 	  Standard SNMP is UDP/161. The test bed reaches this via a per-instance
-	  socat relay on the zephyr VM (see the Vagrantfile), so the device-side
+	  socat relay on the zephyr VM (`scripts/bed/guests/zephyr.sh`), so the device-side
 	  port can stay at the well-known 161.
 
 config OTTO_SNMP_AGENT_STACK_SIZE

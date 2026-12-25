@@ -6,7 +6,7 @@
  * both — growing the flash sim itself to ~101 MiB and the storage partition
  * to 100 MiB — so LittleFS has real headroom for test artifacts. The flash
  * sim is RAM-backed, so the budget comes out of QEMU's `-m 256` allocation
- * (see Vagrantfile).
+ * (see scripts/bed/guests/zephyr.sh).
  *
  * The board's other partitions (slot0/slot1/eepromemu at offsets
  * 0x11000/0x21000/0x31000) get bumped past the expanded storage_partition
@@ -27,7 +27,7 @@
  * The flash simulator is RAM-backed, so a 100 MiB partition needs the
  * linker region grown — otherwise the BSS-allocated simulator buffer
  * fails with "region RAM overflowed". 128 MiB leaves headroom for the
- * partition plus kernel/heap/stacks. QEMU's ``-m 256`` (Vagrantfile)
+ * partition plus kernel/heap/stacks. QEMU's ``-m 256`` (scripts/bed/guests/zephyr.sh)
  * supplies the physical RAM.
  */
 &dram0 {

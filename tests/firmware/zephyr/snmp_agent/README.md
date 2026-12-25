@@ -10,11 +10,12 @@ only. It is **not** a general SNMP agent and is not meant to leave the test bed.
 
 ## Wiring
 
-- Pulled into the build via `-DEXTRA_ZEPHYR_MODULES=.../snmp_agent` (the checkout's `Vagrantfile`).
+- Pulled into the build via `-DEXTRA_ZEPHYR_MODULES=.../snmp_agent` (the `x86` group's module list in `scripts/bed/zephyr_guests.json`, read by
+  `scripts/bed/guests/zephyr_build.sh`).
 - Gated by `CONFIG_OTTO_SNMP_AGENT` (set in `common/otto-overlay.conf`; defined in
   this module's `Kconfig`). Nothing compiles unless the symbol is on.
 - Reached from otto via a per-instance `socat` UDP relay on the zephyr VM
-  (`zephyr-snmp-relay-*` units in the `Vagrantfile`): `10.10.200.14:161NN` →
+  (`zephyr-snmp-relay-*` units, written by `scripts/bed/guests/zephyr.sh`): `10.10.200.14:161NN` →
   `192.0.2.x:161`.
 
 ## Served OIDs

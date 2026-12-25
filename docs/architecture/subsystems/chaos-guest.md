@@ -27,7 +27,7 @@ change. This page is the guest's one user-facing home: what it is, what lives wh
 | sshd | OpenSSH, password authentication on |
 | Console | ttyS0 to a file under the guest's directory; no console term is declared |
 | Firmware | ARM64: the EDK2 code image mounted read-only with no variable store, so the firmware boots the image's removable-media path every time and there is no boot entry to lose. x86_64: SeaBIOS, which has no NVRAM at all |
-| Resources | 1024 MB, 2 vCPUs, TCG with multi-threading, 4 GB virtual disk |
+| Resources | 1024 MB, 2 vCPUs, 4 GB virtual disk; TCG with multi-threading, or KVM when asked for (see the accelerator paragraph under Provisioning) |
 | QEMU | no `-no-reboot`; virtio disk and NICs; monitor on a unix socket |
 | Unit | `chaos-qemu-ubu2404.service` on `test4`, `Restart=always`, both TAPs in `ExecStartPre` and `ExecStopPost` |
 
@@ -50,7 +50,8 @@ Everything is under `/home/vagrant/` on `test4`:
 | Path | What |
 | --- | --- |
 | `chaos-guest/<image>` | the pristine cloud image for the host's architecture, checksum-checked, never written |
-| `chaos-guest/ubu2404.qcow2` | the guest's qcow2 overlay on the pristine image; "rebuild the guest" is "delete the overlay" |
+| `chaos-guest/ubu2404.qcow2` | the guest's qcow2 overlay on the pristine image; deleting it stops the guest, makes a new one and restarts the guest at the next provision |
+| `chaos-guest/started-ubu2404` | what the guest was last started with; it decides whether a provision restarts it |
 | `chaos-guest/seed/`, `seed.iso` | the rendered cloud-init NoCloud seed and its ISO |
 | `chaos-guest/console.log` | the guest's serial console |
 | `chaos-guest/monitor.sock` | the QEMU monitor |
@@ -59,8 +60,8 @@ Everything is under `/home/vagrant/` on `test4`:
 Plus `/etc/systemd/system/chaos-qemu-ubu2404.service` and a journal cap,
 `/etc/systemd/journald.conf.d/otto-chaos.conf` (`SystemMaxUse=200M`), because the QEMU
 consoles write to the journal. The footprint is the image (0.6 GB) plus the overlay
-(under 1.5 GB after first boot and the package install); provisioning refuses when
-`/home/vagrant` has under 3 GB free.
+(under 1.5 GB after first boot and the package install); provisioning refuses when the image is
+to be downloaded and `/home/vagrant` has under 3 GB free.
 
 First boot is configured by the seed: the two users, sshd password authentication, a
 `network-config` matching each NIC by the MAC the wrapper assigns and naming it `eth0`,
@@ -120,28 +121,60 @@ whole unix leg, 30 scenarios, about 21 min.
 
 ## Provisioning
 
-The provisioner is `provision_chaos_guest` in the `Vagrantfile`, a shell provisioner named
-`chaos-guest` that runs as the last step of the `zephyr` define. Run it from the host
-checkout, against a checkout that holds the branch you want on the bed:
+The set-up is `scripts/bed/guests/chaos.sh`, which a container on a GitHub runner is meant to run
+too (the runner's bring-up does not run it yet). The
+`Vagrantfile` has a shell provisioner named `chaos-guest` that runs it as the last step of
+the `zephyr` define (the Zephyr guests come first). Run it from the host checkout, against a
+checkout that holds the branch you want on the bed:
 
 ```bash
 vagrant provision zephyr --provision-with chaos-guest
 ```
 
-It is idempotent and touches nothing but its own files, the journal cap and its unit. It
-installs `cloud-image-utils` and `qemu-utils`, checks the free disk before downloading
-anything, downloads and checksum-checks the pinned image once, creates the overlay once,
-and renders the seed, the wrapper and the unit by calling the renderer. The `Vagrantfile`
-holds none of the guest's addresses, MACs or QEMU flags. The journal cap is a journald
-drop-in, and the provisioner restarts `systemd-journald` once, only when that drop-in
-changes.
+It is safe to run again and touches nothing but its own files, the journal cap and its
+unit. `install` adds the packages it needs (`cloud-image-utils`, `qemu-utils` and the QEMU of
+the host's architecture), checks the free disk before it downloads anything (3072 MB, asked only when the image is to be
+downloaded; the room for an overlay made over an image already there is not checked), and
+downloads the pinned image once, moving it into place only when its checksum holds. It makes
+every refusal before its first write, except two: it installs `python3` first, which it needs to
+read the guest's names, and it removes the part of a cut-off download, whose room the check then
+counts. It then stages the seed and writes the wrapper and the unit, all rendered by `scripts/render_chaos_guest_seed.py`.
+Nothing in `install` stops, starts or restarts anything. `start` does that. The script holds
+none of the guest's addresses, MACs, file names or QEMU flags. The journal cap is a journald
+drop-in, and `start` restarts `systemd-journald` once, only when that drop-in changes.
 
-**The re-seed rule.** The seed is rendered into a staging directory and compared with the
-installed one. If it differs, the provisioner stops the unit, deletes the overlay and the
-ISO, moves the new seed in and rebuilds the ISO, so the next boot re-seeds: a changed
-identity reaches the guest only this way. A crash between any two of those steps leaves a
-state the next run repairs. The unit is restarted only when the seed, the wrapper or the
-unit changed, or when it is not running.
+**The re-seed rule.** `install` renders the seed into a staging directory. `start` compares the
+three files `cloud-localds` reads (`user-data`, `meta-data`, `network-config`) with the
+installed ones, by name: a stray file in the installed seed is no change. A staged or installed
+seed that lacks one of the three, or a comparison that fails, stops the run before anything is
+changed. If they differ, or there is no installed seed, `start` stops the unit, deletes the
+overlay and the ISO, moves the new seed in and rebuilds the ISO and the overlay, so the next boot
+re-seeds: a changed identity reaches the guest only this way. A guest that is running when its
+overlay or ISO is missing is stopped, given new ones and restarted. Nothing is deleted until the
+unit is confirmed inactive: a stop that fails ends the run with every file in place.
+
+**The image.** The image must be the pin, or the run refuses, naming both files and one way out:
+stop the unit if the guest runs (QEMU holds the two deleted files open, so their room is not
+free until it stops), delete the image and the overlay, and provision again; that makes a new
+guest. `install`
+refuses before it downloads anything, and `start` before it changes anything. Three cases are
+refused: an overlay with no image (the overlay's own image is not known); an image that is not
+the pin, with or without an overlay; and, in `start`, an image that is missing with no overlay
+(it says to run `install`). With no image and no overlay `install` downloads it, and removes the
+part of a download that was cut off before it measures the room. A `start` that settles an
+existing overlay does not hash the image (`install` did); one that makes an overlay does. A guest
+that is running is never touched by `install`. A crash between any two steps leaves a state the
+next run repairs. The guest is restarted only when its seed, wrapper or unit differs from what it
+was last started with, or when it is not running.
+
+**The accelerator.** The guest runs on TCG, always, unless `BED_KVM=1` is set; the host decides
+nothing. With `BED_KVM=1` it runs on KVM, or the script fails, naming `/dev/kvm`, before it
+changes anything, if the device cannot be opened. Any other non-empty value is refused. `install`
+adds `vagrant` to the group that owns the device (the number is read from the device, because a
+container has no group of that number), after its other refusals; a join that then fails leaves
+the group made. `start` refuses a wrapper written for the other accelerator, so both verbs must
+get the same setting. There is no fall back to TCG. A container must set it. A reboot on a
+runner takes 14 s on KVM and 176 s on TCG, which is over the guest's own 90 s reboot limit.
 
 A re-seed also gives the guest a new SSH host key (the key lives on the overlay the
 re-seed drops), so the first connection after it is refused as a changed key until the old

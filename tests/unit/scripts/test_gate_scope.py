@@ -2825,7 +2825,7 @@ def test_a_script_change_takes_no_lease_unless_the_bed_half_runs_on_the_script()
 def test_a_provisioning_change_selects_the_bed_lanes_its_hosts_run_and_nothing_else():
     """The row names whole lanes (the Unix parts stand in for them once a part is held back),
     and a script of `scripts/bed` earns no lease through `BED_SCRIPTS`."""
-    for path in ("scripts/bed/provision/base.sh", "scripts/bed/hosts.json", "scripts/bed/hosts.py"):
+    for path in ("scripts/bed/provision/base.sh", "scripts/bed/provision/docker.sh"):
         scope = _scope([gs.Change(path, "M")])
         assert scope.classes == [gs.SCRIPTS], path
         assert scope.bed_lanes == sorted(gs.PROVISION_LANES), path
@@ -2857,6 +2857,106 @@ def test_a_deleted_or_renamed_provisioning_file_still_selects_the_lanes():
         scope = _scope([gs.Change("scripts/bed/provision/gone.sh", status)])
         assert scope.bed_lanes == sorted(gs.PROVISION_LANES), status
     assert not _scope([gs.Change("scripts/bed_other.py", "M")]).bed_lanes
+
+
+GUEST_SET_UP_PATHS = (
+    "scripts/bed/guests/busybox.sh",
+    "scripts/bed/guests/chaos.sh",
+    "scripts/bed/guests/zephyr.sh",
+    "scripts/bed/guests/zephyr_build.sh",
+    "scripts/bed/guests/_lib.sh",
+    "scripts/bed/guest_scripts.py",
+    "scripts/bed/zephyr_guests.py",
+    "scripts/bed/zephyr_guests.json",
+    "scripts/build_busybox_guest_images.py",
+    "scripts/render_chaos_guest_seed.py",
+)
+
+
+@pytest.mark.parametrize("path", GUEST_SET_UP_PATHS)
+def test_a_guest_set_up_change_selects_the_lanes_that_run_on_the_guests(path):
+    """BusyBox, Zephyr and the reboot guest are set up by these; the lanes that use any of the
+    guests are the row's, whole, and only the renderer (which the bed half imports) earns the lease
+    through `BED_SCRIPTS`."""
+    scope = _scope([gs.Change(path, "M")])
+    assert scope.classes == [gs.SCRIPTS]
+    assert scope.bed_lanes == sorted(set(gs.GUEST_LANES))
+    assert gs.bed_reach(scope) == (path in gs.BED_SCRIPTS)
+    assert set(gs.GUEST_LANES) <= set(gs.commands(scope, **TIP))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/firmware/zephyr/common/otto-overlay.conf",
+        "tests/firmware/zephyr/patches/v3_7-e1000-rx-ring.patch",
+        "tests/firmware/zephyr/snmp_agent/zephyr/module.yml",
+        "tests/firmware/zephyr/ext_svc/src/gone.c",
+    ],
+)
+@pytest.mark.parametrize("status", ["M", "D"])
+def test_a_zephyr_firmware_input_selects_the_lanes_that_run_on_the_guests(path, status):
+    """The firmware the Zephyr guests boot is built from these: a change names every lane of the
+    guests, which the class `full` alone (`make coverage-bed`) would not."""
+    scope = _scope([gs.Change(path, status)])
+    assert set(gs.GUEST_LANES) <= set(gs.commands(scope, **TIP))
+    assert scope.bed_lanes == sorted(set(gs.GUEST_LANES))
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["scripts/bed/provision/_lib.sh", "scripts/bed/hosts.json", "scripts/bed/hosts.py"],
+)
+def test_what_every_guest_script_and_every_host_reads_selects_both_rows_lanes(path):
+    scope = _scope([gs.Change(path, "M")])
+    union = set(gs.GUEST_LANES) | set(gs.PROVISION_LANES)
+    assert scope.bed_lanes == sorted(union)
+    assert union <= set(gs.commands(scope, **TIP))
+
+
+def test_the_vagrantfile_selects_no_guest_lane():
+    assert not _scope([gs.Change("Vagrantfile", "M")]).bed_lanes
+
+
+def test_the_guest_row_names_every_lane_that_runs_on_a_guest_and_no_other():
+    assert gs.GUEST_LANES == [
+        "make coverage-bed",
+        "make conformance-bed",
+        gs.STABILITY_UNIX,
+        gs.STABILITY_EMBEDDED,
+        "make chaos",
+        "make chaos-embedded",
+    ]
+    assert gs.BED_SCRIPT_ROWS == (
+        (gs.PROVISION_PATHS, gs.PROVISION_LANES),
+        (gs.GUEST_PATHS, gs.GUEST_LANES),
+    )
+    assert not "scripts/bed/provision/base.sh".startswith(gs.GUEST_PATHS), "a role is no guest's"
+    shared = [path for path in gs.GUEST_PATHS if path.startswith(gs.PROVISION_PATHS)]
+    assert shared == [
+        "scripts/bed/hosts.json",
+        "scripts/bed/hosts.py",
+        "scripts/bed/provision/_lib.sh",
+    ], "the inputs both rows read"
+
+
+@pytest.mark.parametrize("status", ["D", "R", "A"])
+def test_a_deleted_or_renamed_guest_script_still_selects_the_lanes(status):
+    scope = _scope([gs.Change("scripts/bed/guests/gone.sh", status)])
+    assert scope.bed_lanes == sorted(set(gs.GUEST_LANES)), status
+
+
+def test_a_guest_set_up_change_runs_the_guests_parts_once_one_is_held_back(monkeypatch):
+    monkeypatch.setattr(gs, "HOSTED_LANES", {"make coverage-bed-guests": "coverage-bed-guests"})
+    scope = _scope([gs.Change("scripts/bed/guests/chaos.sh", "M")])
+    lines = gs.commands(scope, **TIP)
+    assert "make coverage-bed" not in lines
+    assert {
+        "make coverage-bed-unix",
+        "make coverage-bed-modules",
+        "make coverage-bed-guests",
+    } <= set(lines)
+    assert "make conformance-bed" in lines
 
 
 def test_the_bed_workflow_selects_no_local_lane():

@@ -1,8 +1,8 @@
 # otto ext_svc — base-side service helpers for LLEXT extensions
 
 An out-of-tree Zephyr module compiled into the ARM loader bases (`cov`,
-`cov44`) via `-DEXTRA_ZEPHYR_MODULES` (see the `zephyr-qemu-cov-build` step in
-the checkout's `Vagrantfile`). Gated by `CONFIG_OTTO_EXT_SVC`, set only in
+`cov44`) via `-DEXTRA_ZEPHYR_MODULES` (see the module list of the `arm` group in
+`scripts/bed/zephyr_guests.json`, which `scripts/bed/guests/zephyr_build.sh` reads). Gated by `CONFIG_OTTO_EXT_SVC`, set only in
 `configs/cov_an385/overlay.conf` — configs that don't set it (`no_fs_arm`,
 every x86 config) compile nothing from here.
 
@@ -18,7 +18,7 @@ so a background service inside an extension needs the base to own the stack.
 |---|---|
 | `k_tid_t ext_svc_spawn(k_thread_entry_t entry)` | Run `entry` on the base-owned stack (`CONFIG_OTTO_EXT_SVC_STACK_SIZE`, default 2048 B) at `K_PRIO_PREEMPT(CONFIG_OTTO_EXT_SVC_THREAD_PRIO)`. Single-flight: returns `NULL` if the service thread is already alive (or `entry` is `NULL`). The slot frees when the entry returns or is aborted. |
 | `void ext_svc_abort(k_tid_t tid)` | Abort the service thread. Ignores a `tid` that isn't the one this module owns. |
-| `const struct device *ext_svc_uart_pipe(void)` | The `zephyr,uart-pipe` chosen device — uart1 (`uart@40005000`) on the mps2 boards, which QEMU bridges to the raw-TCP protocol port (`pport` column of the Vagrantfile's `ARM_INSTANCES`). The console/shell stays on uart0. |
+| `const struct device *ext_svc_uart_pipe(void)` | The `zephyr,uart-pipe` chosen device — uart1 (`uart@40005000`) on the mps2 boards, which QEMU bridges to the raw-TCP protocol port (the `protocol_port` of the guest's row in `scripts/bed/zephyr_guests.json`). The console/shell stays on uart0. |
 
 Typical extension shape: `call_fn <ext> start` → the extension's `start` calls
 `ext_svc_spawn(loop)`; the loop polls `ext_svc_uart_pipe()` with the inline

@@ -45,10 +45,14 @@ snmp_agent/                 # out-of-tree module registered on the x86 builds
 ext_svc/                    # out-of-tree module registered on the ARM builds
 ```
 
-`common/otto-overlay.conf` is the shared Kconfig overlay applied to every
-config. Per-filesystem deltas live in `configs/<id>/overlay.conf` (FS Kconfig,
-per-instance IP) and `configs/<id>/app.overlay` (devicetree, when needed).
-Builds layer the two via Zephyr's `-DEXTRA_CONF_FILE="a;b"` semicolon list.
+`common/otto-overlay.conf` is the shared Kconfig overlay of the four x86 builds; the ARM
+builds do not read it. Each x86 build also layers the supplement of its Zephyr version
+(`common/otto-overlay-v3_7.conf`, `common/otto-overlay-v4_4.conf`; 2.7 has none), which is a
+required input: its guest's overlay list in `scripts/bed/zephyr_guests.json` names it.
+Per-filesystem deltas live in `configs/<dir>/overlay.conf` (FS Kconfig, per-instance IP) and
+`configs/<dir>/app.overlay` (devicetree, when needed). Builds layer them via Zephyr's
+`-DEXTRA_CONF_FILE="a;b"` semicolon list. A guest's unit id (which names its service and its
+firmware file) is not always its configuration directory: the table below shows both.
 
 ## The configs and what they exercise
 
@@ -70,52 +74,136 @@ Three ARM `mps2_an385` guests reach their console over a telnet port on the
 hop instead. They have no TAP and no /30 — the address below is identity, not
 a route:
 
-| id              | otto host        | Address      | Telnet | Sample         | Why it exists                                                          |
-|-----------------|------------------|--------------|--------|----------------|------------------------------------------------------------------------|
-| `v3_7_no_fs_arm`| `zephyr37_nofs`  | `192.0.2.37` | `2325` | `shell_module` | `EmbeddedFileTransfer`'s graceful-degradation path against a real target |
-| `cov_an385`     | `zephyr37_llext` | `192.0.2.33` | `2323` | `shell_loader` | LLEXT base for embedded coverage on 3.7                                |
-| `cov_an385`     | `zephyr44_llext` | `192.0.2.34` | `2324` | `shell_loader` | LLEXT base for embedded coverage on 4.4                                |
+| unit id     | config directory   | otto host        | Address      | Telnet | Sample         | Why it exists                                                          |
+|-------------|--------------------|------------------|--------------|--------|----------------|------------------------------------------------------------------------|
+| `no_fs_arm` | `v3_7_no_fs_arm`   | `zephyr37_nofs`  | `192.0.2.37` | `2325` | `shell_module` | `EmbeddedFileTransfer`'s graceful-degradation path against a real target |
+| `cov`       | `cov_an385`        | `zephyr37_llext` | `192.0.2.33` | `2323` | `shell_loader` | LLEXT base for embedded coverage on 3.7                                |
+| `cov44`     | `cov_an385`        | `zephyr44_llext` | `192.0.2.34` | `2324` | `shell_loader` | LLEXT base for embedded coverage on 4.4                                |
 
 All seven run in the same `zephyr` Vagrant VM, each as its own
 systemd-managed QEMU instance.
 
 ## How it fits
 
-The `zephyr` Vagrant VM (see the project `Vagrantfile`) builds each config
-under QEMU and runs each as a `zephyr-qemu-<id>.service` systemd unit. The
+The `zephyr` Vagrant VM builds each config (`scripts/bed/guests/zephyr_build.sh`) and
+runs each under QEMU as a `zephyr-qemu-<id>.service` systemd unit
+(`scripts/bed/guests/zephyr.sh`). The guests and their addresses are rows of
+`scripts/bed/zephyr_guests.json`. The
 four x86 guests each get their own TAP (host side `192.0.2.{2,6,14,30}`,
 Zephyr side `192.0.2.{1,5,13,29}`) and otto reaches their telnet shell at
 `192.0.2.<n>:23`. The three ARM guests bridge their console to a telnet port
 on the hop itself (`2323`/`2324`/`2325`). Either way otto SSH-hops through the
 Ubuntu `zephyr` VM at `10.10.200.14`, which it knows as the host `test4`.
 
-## Building (manual, one config at a time)
+## Building
 
-Inside the `zephyr` VM:
+`scripts/bed/guests/zephyr_build.sh` builds the guests, in a group of four (`x86`) or three
+(`arm`). It resets each Zephyr tree to its pinned release, applies the patches of `patches/`
+and builds every guest of the group with the overlays and modules of this directory. The
+images land in `~/firmware/<id>.elf`, with a checksum of each. A guest boots only from
+there. The build is pristine, never incremental.
+
+Run it through the VM's provisioners, from the host. Each command names the VM:
 
 ```bash
-source ~/zephyr-venv/bin/activate
-cd ~/zephyrproject && source zephyr/zephyr-env.sh
-
-# Pick a config:
-CFG=v3_7_fat_ram   # or v3_7_lfs, v2_7_fat_ram, v4_4_lfs
-
-# Build it. Only the x86 configs ship a DT overlay; the recipe below is the
-# x86 one. The ARM guests build for `mps2_an385` with `ext_svc` registered
-# instead of `snmp_agent` — see the Vagrantfile's ARM_INSTANCES table.
-DT_FLAG=""
-if [ -f /vagrant/tests/firmware/zephyr/configs/$CFG/app.overlay ]; then
-    DT_FLAG="-DEXTRA_DTC_OVERLAY_FILE=/vagrant/tests/firmware/zephyr/configs/$CFG/app.overlay"
-fi
-west build -p auto -b qemu_x86 zephyr/samples/subsys/shell/shell_module \
-    -d ~/build/$CFG \
-    -- -DEXTRA_CONF_FILE="/vagrant/tests/firmware/zephyr/common/otto-overlay.conf;/vagrant/tests/firmware/zephyr/configs/$CFG/overlay.conf" \
-       $DT_FLAG
+vagrant provision zephyr --provision-with zephyr-workspace       # build the four x86 guests
+vagrant provision zephyr --provision-with zephyr-qemu            # start a guest whose image changed
+vagrant provision zephyr --provision-with zephyr-qemu-cov-build  # build the three ARM guests
+vagrant provision zephyr --provision-with zephyr-qemu-cov-unit   # start a guest whose image changed
 ```
 
-`vagrant provision zephyr` does this for all seven guests automatically;
-rebuild manually after editing overlays. Each config's build dir is
-independent, so rebuilding one does not touch the others.
+A guest whose image did not change is not restarted. `west build` by hand into
+`~/build/<id>` does not change what a guest runs, because its unit reads `~/firmware`.
+
+## Changing the guests
+
+Each list is in the order to do it. The table, `scripts/bed/zephyr_guests.json`, is read by
+the build, the guest script, the dev VM's Ruby and `tests/project3/product/build.sh`, so a
+change is made there once. Many of the other files below hold a literal that a test pins:
+"run the pinned-literal tests" means running `tests/unit/scripts/test_zephyr_guests.py`,
+`test_zephyr_build.py`, `test_zephyr_manifest.py`, `test_bed_provision.py`,
+`test_lab_release_pins.py`, `tests/unit/test_conformance_bed.py` and
+`tests/unit/labs/test_pinned_identities.py`; each failure names the literal to change. A step
+marked "no test catches this" leaves a green suite and a broken bed if it is skipped.
+
+Last, `vagrant provision zephyr` (one VM, named) builds what changed and restarts exactly the
+guests whose image changed. The dev VM is the exception, below.
+
+**Change an overlay, a patch or a module.**
+
+1. Edit the file under `common/`, `configs/<dir>/`, `patches/`, `snmp_agent/` or `ext_svc/`.
+   Every file of those is an input (the manifest, `zephyr_build.sh inputs`, hashes it, so
+   `verify` refuses the old firmware) except the two READMEs and `configs/v3_7_no_fs/`
+   (`_NOT_AN_INPUT` in `test_zephyr_manifest.py`).
+2. A new overlay file goes into the `overlays` list of each guest that layers it, in the order
+   it is layered. A listed file that is missing fails `test_every_listed_overlay_exists`;
+   the whole-tree guard in `test_zephyr_manifest.py` fails for a file that no guest lists.
+3. `test_the_listed_overlays_are_exactly_the_files_the_old_implicit_rule_picked` allows an x86
+   guest only `common/otto-overlay.conf`, its version's supplement, and `overlay.conf` and
+   `app.overlay` of its own directory, and an ARM guest only one `overlay.conf`. A file of
+   any other name, listed as told, fails there until that test changes too.
+
+**Add a guest.**
+
+1. A row in `scripts/bed/zephyr_guests.json`: every field of the others (`read_table` refuses
+   a missing field, an unknown version or group, and a repeated unit, TAP or port). For an x86
+   guest the configuration directory is the unit id and `build_dir` is `build/<unit>`
+   (`test_the_x86_build_dirs_are_named_for_their_units`).
+2. Its overlays under `configs/<dir>/`, listed in the row.
+3. Its element in the lab file `tests/_fixtures/lab_data/tech1/lab.jsonnet`: the element, and
+   its id in the `embedded` lab's `resources`. Then the golden
+   `tests/_fixtures/goldens/tech1_lab.json` rendered from it.
+4. For an x86 guest, the unit table of `tests/integration/host/_hop_journal.py`.
+5. `tests/conftest.py`, `_ZEPHYR_BACKEND_NE`: no test catches this. Without the guest's row no
+   integration contract runs on it, and nothing fails. (The two LLEXT guests are not there on
+   purpose; leave a guest out only for that reason.)
+6. Record its shell transcript on the dev VM, after the guest is built and running:
+   `make shell-transcripts`. Without one, the conformance vocabulary raises for the new
+   element.
+7. Run the pinned-literal tests; the counts of guests (`test_zephyr_manifest.py`,
+   `test_zephyr_guests.py`), `_BUILT_AS`, `_PINNED_RESOURCES` and the ids in
+   `test_pinned_identities.py`, the resource set in `tests/unit/scripts/test_bed_lease.py`, and
+   its cell and the cell counts in `test_conformance_bed.py` each fail by name.
+8. The guest tables of this file and of `docs/contributing.md`: no test catches this.
+
+**Bump a Zephyr release** (a new tag within a version id, such as `v3.7.2` to `v3.7.3`).
+
+1. `versions.<id>.tag` in the table: a release tag, never a branch.
+2. The `<id>-*.patch` files of `patches/` for it: each must apply to the new tree, or the build
+   stops at it.
+3. `_ZEPHYR_KERNEL_VERSIONS` in `tests/conformance/_vocabulary.py` (the version `kernel
+   version` prints). The lab file's `os_version` is `major.minor`, which the id already
+   fixes, so it changes only when a version is added.
+4. Run the pinned-literal tests: the tags in `_zephyr_build_harness.py` (`TAGS`) and
+   `test_zephyr_build.py`, and `test_lab_release_pins.py`, each fail by name.
+5. After the guests are rebuilt, record every guest's shell transcript again on the dev VM:
+   `make shell-transcripts`. A bump always needs it: the recordings hold the answer to
+   `kernel version`, and `test_each_zephyr_output_case_is_what_its_guest_sent` compares the
+   vocabulary's new version with each of them.
+
+**Bump an SDK.**
+
+1. `versions.<id>.sdk` for each version that moves, and a row `sdks.<release>` with, for each of
+   `linux-x86_64` and `linux-aarch64`, the `minimal` checksum: the line for
+   `zephyr-sdk-<release>_<arch>_minimal.tar.xz` in the file `sha256.sum` of that release at
+   `https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v<release>/sha256.sum`.
+2. `groups.x86.qemu_sdk` is the SDK whose qemu runs the x86 guests: it takes the `hosttools`
+   checksum too, and it must move when no x86 guest's version uses the old SDK any more
+   (`read_table` refuses it).
+3. The lab file's toolchain version for its guests, then the golden `tech1_lab.json`, which
+   holds the SDKs' sysroots.
+4. Run the pinned-literal tests: the SDK literals in `test_zephyr_guests.py` (the qemu SDK pin),
+   `test_bed_provision.py` (the `dev-zephyr-sdk` loop) and `test_zephyr_build.py` each fail
+   by name. The next build downloads the SDK next to the old one (they coexist) and holds it
+   to the checksum.
+
+**The dev VM follows neither bump.** Its own workspace `~/zephyrproject-<version>` and SDK
+`~/zephyr-sdk-<sdk>` are what `tests/project3/product/build.sh` builds the coverage extension
+against, and the build of the guests does not touch them. After an SDK bump the new SDK is not
+there and the coverage product does not build; after a tag bump the extension is built from the
+old tree and loaded into a base of the new one. No test catches this. Bringing them up to date
+is the maintainer's decision and act, not a step of this list: some of what is on that VM
+cannot be made again.
 
 ## Filesystem mount notes
 

@@ -1,10 +1,10 @@
 """Which guest scripts a bed host runs for a view, from the lab file's own membership.
 
 A guest script (``scripts/bed/guests/<name>.sh``) starts the guests of one lab inside the host that
-hops them: the BusyBox guests inside ``test1``. A view needs a script on a host when it holds a
-guest of the script's lab whose ``hop`` is that host. What a view holds, and what a lab holds, is
-read through :mod:`scripts._lab_document` alone, so the answer is otto's own reading of the lab
-file and no table here repeats it.
+hops them: the BusyBox guests inside ``test1``, the Zephyr and reboot guests inside ``test4``. A
+view needs a script on a host when it holds a guest of the script's lab whose ``hop`` is that host.
+What a view holds, and what a lab holds, is read through :mod:`scripts._lab_document` alone, so
+the answer is otto's own reading of the lab file and no table here repeats it.
 
 This imports otto, so it runs on the runner only; a container is handed the result::
 
@@ -32,8 +32,14 @@ class GuestScript:
     """The lab whose members that hop through a host are this script's guests."""
 
 
-GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (GuestScript("busybox", "busybox"),)
-"""Every guest script, in the order a host runs them."""
+GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
+    GuestScript("busybox", "busybox"),
+    GuestScript("zephyr", "embedded"),
+    GuestScript("chaos", "chaos"),
+)
+"""Every guest script, in the order a host runs them. A script is run as ``install`` then ``start``
+with no argument: a host argument would be read as a group by ``zephyr.sh``. ``chaos`` is last,
+so that the reboot guest starts after the Zephyr guests on ``test4``."""
 
 
 def guest_scripts(path: Path, labs: "list[str] | None" = None) -> "dict[str, list[str]]":
