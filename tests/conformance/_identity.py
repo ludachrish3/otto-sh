@@ -278,6 +278,34 @@ def timed_out_follow_up(
     return timed_out_result(cmd=command, timeout=timeout, output=heard)
 
 
+NEVER_RAN_LINE = "the command never ran: its end record arrived with no BEGIN marker before it"
+"""What otto says of a call whose end record came with no start before it: the whole value,
+in place of whatever the call printed. Measured of the call after a refusal, in a session
+left at ``su``'s password prompt; how the shell there came to run the end of the call's frame
+without its start is not established. THE ONE SPELLING, the suite's own, as
+:func:`timed_out_line` is; ``tests/unit/test_conformance_bed.py`` holds it to the product's
+``NEVER_RAN``."""
+
+
+def never_ran_result(command: str) -> CommandResult:
+    """*command* as otto answers a call that never ran: THE ONE BUILDER of it, for a control
+    to offer and a scripted host to answer."""
+    return CommandResult(status=Status.Failed, output=NEVER_RAN_LINE, command=command, retcode=-1)
+
+
+def never_ran(after: CommandResult) -> bool:
+    """Whether *after* is exactly otto's answer for a call that never ran
+    (:func:`never_ran_result`): it names no one. A success, or another code, with the same
+    words is not that answer."""
+    owed = never_ran_result(after.command)
+    return (after.status, after.retcode, after.timed_out, after.output) == (
+        owed.status,
+        owed.retcode,
+        owed.timed_out,
+        owed.output,
+    )
+
+
 REFUSED_CASE, ANSWERS_CASE = "refused", "then-answers"
 """What ends the names of the two parts a call otto or the server refuses is asked: the
 refusal, and the answer of the next call (:func:`after_refusal`)."""

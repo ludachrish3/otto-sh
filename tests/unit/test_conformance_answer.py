@@ -24,7 +24,7 @@ from tests.conformance._answer import (
 )
 from tests.conformance._framing import polluted
 from tests.conformance._halves import refuses
-from tests.conformance._identity import timed_out_line
+from tests.conformance._identity import never_ran_result, timed_out_line
 from tests.conformance._mints import ids_since, mint_mark, watch_mints
 from tests.conformance._parts import Parts, PartsFailed
 from tests.conformance._resolved import ResolvedCell
@@ -94,10 +94,6 @@ def test_the_own_answer_judge_refuses_an_earlier_answer_left_on_the_line():
         assert_own_answer(got, resolved=resolved, case=mine, label="l")
 
 
-#: A call that never ran, as the bed returned it after ``set -x``: rc -1, failed, not timed out.
-_NEVER_RAN = "the command never ran: its end record arrived with no BEGIN marker before it"
-
-
 def _traced(token: str) -> str:
     return f"+ printf '%s\\n' {token}\n{token}\n+ echo "
 
@@ -126,7 +122,7 @@ def _calls(
                 timed_out=True,
             )
         elif answered is None:
-            got = _result(_NEVER_RAN, -1, case.command)
+            got = never_ran_result(case.command)
         else:
             code = cases[answered].retcode if codes is None else codes[index]
             got = _result(_traced(cases[answered].value), code, case.command)

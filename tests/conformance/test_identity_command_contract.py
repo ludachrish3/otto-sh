@@ -32,10 +32,10 @@ and where the follow-up does not answer the login the device is then left as
 found (:func:`~tests.conformance._identity.after_refusal`). A follow-up that
 answers as anyone but the login, or that timed out having printed anything but
 a password prompt, fails as itself, never as that part
-(:func:`judge_follow_up_user`). Where the device cannot be left as
-found, nothing more is asked of it, and the item fails as itself, with that fault and
-what failed before it. A second user is also asked with ``sudo=True`` and
-their name: ``<user>/sudo/is-root`` (root, with the second user as
+(:func:`judge_follow_up_user`); one that never ran answered as no one. Where the
+device cannot be left as found, nothing more is asked of it, and the item fails as
+itself, with that fault and what failed before it. A second user is also asked with
+``sudo=True`` and their name: ``<user>/sudo/is-root`` (root, with the second user as
 ``SUDO_USER``) where sudo lets them, ``<user>/sudo/refused`` where it does
 not. A login that may not sudo is asked ``login/sudo/refused``. A refusal
 counts only where it names the account refused
@@ -113,6 +113,8 @@ from tests.conformance._identity import (
     judge_owed,
     judge_path,
     judge_refusal,
+    never_ran,
+    never_ran_result,
     passing_directions,
     prove_accounts,
     reaches_only_the_login,
@@ -193,7 +195,8 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     """Two defects, as one failure of the parts each fails: on the roads where otto types
     ``su`` for a declared login the server refuses, that call is not the refusal owed
     (:func:`switch_tried_parts`); and where such a refused ``su``, or that of
-    ``user="root"``, leaves the session at its prompt, the next call times out."""
+    ``user="root"``, leaves the session at its prompt, the next call does not answer: it
+    times out, or is reported as never run."""
     if test_name != _ITEM:
         return None
     tried = switch_tried_parts(resolved)
@@ -213,7 +216,8 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
     if left:
         said.append(
             f"after otto refuses {' or '.join(left)}, the session it ran on is left at su's "
-            f"password prompt and the next call times out (#{ROOT_REFUSAL_ISSUE})"
+            f"password prompt and the next call times out or is reported as never run "
+            f"(#{ROOT_REFUSAL_ISSUE})"
         )
     if not failing:
         return None
@@ -309,8 +313,10 @@ async def ask(
 
 
 def judge_then_answers(after: CommandResult, label: str) -> None:
-    """The call after the refusal answered before its budget ran out."""
-    assert completed(after), f"{label}: a call naming no user after the refusal {described(after)}"
+    """The call after the refusal answered: it ran, and before its budget ran out."""
+    said = f"{label}: a call naming no user after the refusal {described(after)}"
+    assert completed(after), said
+    assert not never_ran(after), said
 
 
 _LEFT_AT_A_PROMPT = re.compile(
@@ -325,12 +331,16 @@ def judge_follow_up_user(after: CommandResult, resolved: ResolvedCell, label: st
 
     Completed: exactly the login. Timed out: otto keeps what printed before
     the budget ran out, and that is nothing, as measured on the bed, or a
-    password prompt (:data:`_LEFT_AT_A_PROMPT`). Anything else is another
-    account's answer, whether the lab declares it or not, or no one knows
-    what. Judged outside every part, so it fails as itself, never as the
-    declared ``then-answers`` break.
+    password prompt (:data:`_LEFT_AT_A_PROMPT`). Never ran
+    (:func:`~tests.conformance._identity.never_ran`): otto's own sentence
+    stands in place of any answer, so it names no one. Anything else is
+    another account's answer, whether the lab declares it or not, or no one
+    knows what. Judged outside every part, so it fails as itself, never as
+    the declared ``then-answers`` break.
     """
     login = resolved.login or ""
+    if never_ran(after):
+        return
     if completed(after):
         judge_owed(after, Answer(login), label, "the call after the refusal")
         return
@@ -919,6 +929,7 @@ async def _control_root_refusal(
     login = resolved.login or ""
     answers = CommandResult(status=Status.Success, output=login, command=whoami, retcode=0)
     timed_out = timed_out_follow_up(whoami)
+    lost = never_ran_result(whoami)
     as_root = dataclasses.replace(answers, output=ROOT_LOGIN)
     root_then_lost = timed_out_follow_up(whoami, ROOT_LOGIN)
     other_then_lost = timed_out_follow_up(whoami, REFUSED_USER)
@@ -926,6 +937,7 @@ async def _control_root_refusal(
     judge_then_answers(answers, label)
     judge_follow_up_user(answers, resolved, label)
     judge_follow_up_user(timed_out, resolved, label)
+    judge_follow_up_user(lost, resolved, f"{label}: never ran")
     judge_follow_up_user(
         timed_out_follow_up(whoami, "Password: "), resolved, f"{label}: at a prompt"
     )
@@ -946,6 +958,10 @@ async def _control_root_refusal(
             refusal, Answer(ROOT_LOGIN), label, "c"
         ),
         "a follow-up that timed out": lambda: judge_then_answers(timed_out, label),
+        "a follow-up that never ran": lambda: judge_then_answers(lost, label),
+        "a follow-up that never ran, with root printed": lambda: judge_follow_up_user(
+            dataclasses.replace(lost, output=f"{lost.output}\n{ROOT_LOGIN}"), resolved, label
+        ),
         "a follow-up answering as root": lambda: judge_follow_up_user(as_root, resolved, label),
         "a follow-up that printed root, then timed out": lambda: judge_follow_up_user(
             root_then_lost, resolved, label

@@ -52,7 +52,7 @@ from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import LoginProxyError
 from otto.host.options import UNESCAPED_IAC, ConsoleOptions
 from otto.host.remote_host import RemoteHost
-from otto.host.session import _SESSION_ID_LEN
+from otto.host.session import _SESSION_ID_LEN, NEVER_RAN
 from otto.host.transfer.base import aggregate_transfer
 from otto.host.unix_host import UnixHost
 from otto.result import CommandResult, Result, Results, Status
@@ -7084,6 +7084,27 @@ def test_a_follow_up_that_timed_out_printed_a_password_prompt_or_nothing(printed
         judge(got, cell, "l")
 
 
+def test_a_follow_up_that_never_ran_answered_as_no_one() -> None:
+    """Only otto's whole answer for it: with a name printed it is someone's answer, and with
+    another status or code it is another defect, which no declared part may take in."""
+    cell = _bed_shaped_cell(RUN, "answers")
+    got = _identity.never_ran_result("id -un")
+    assert got.output == NEVER_RAN
+    assert (got.retcode, got.timed_out, got.status) == (-1, False, Status.Failed)
+    _identity_command_contract.judge_follow_up_user(got, cell, "l")
+    with pytest.raises(AssertionError, match="after the refusal"):
+        _identity_command_contract.judge_then_answers(got, "l")
+    for other in (
+        dataclasses.replace(got, output=f"{got.output}\nroot"),
+        dataclasses.replace(got, retcode=1),
+        dataclasses.replace(got, status=Status.Success),
+        dataclasses.replace(got, status=Status.Error),
+        dataclasses.replace(got, output="root"),
+    ):
+        with pytest.raises(AssertionError):
+            _identity_command_contract.judge_follow_up_user(other, cell, "l")
+
+
 @pytest.mark.asyncio
 async def test_a_passing_body_leaves_nothing_to_recover() -> None:
     """The login answered after the refusal, so a host that could not be recovered passes."""
@@ -7388,6 +7409,8 @@ async def test_the_control_catches_an_answer_judge_that_accepts_sudo_s_refusal(
     ("judge", "direction"),
     [
         ("judge_then_answers", "a follow-up that timed out"),
+        ("judge_then_answers", "a follow-up that never ran"),
+        ("judge_follow_up_user", "a follow-up that never ran, with root printed"),
         ("judge_follow_up_user", "a follow-up answering as root"),
         ("judge_follow_up_user", "a follow-up that printed root, then timed out"),
         ("judge_follow_up_user", "a follow-up that printed an undeclared user, then timed out"),
@@ -7441,6 +7464,8 @@ _ROOT_REFUSAL_DIRECTIONS = (
     "the account named outside the refusal's sentence",
     "the refusal offered as a success",
     "a follow-up that timed out",
+    "a follow-up that never ran",
+    "a follow-up that never ran, with root printed",
     "a follow-up answering as root",
     "a follow-up that printed root, then timed out",
     "a follow-up that printed an undeclared user, then timed out",

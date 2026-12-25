@@ -861,8 +861,9 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "After otto refuses `user=` for a user the host declares no password "
                     "for, a `run`, or an `exec` over a serial console, leaves its session at "
-                    "`su`'s password prompt: the next command on that session times out, and "
-                    "a serial console stays logged in until it is logged out"
+                    "`su`'s password prompt: the next command on that session times out or is "
+                    "reported as never run, and a serial console stays logged in until it is "
+                    "logged out"
                 ),
             ),
             Defect(
