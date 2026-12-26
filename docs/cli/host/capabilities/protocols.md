@@ -47,7 +47,7 @@ tier that produced it:
 | state | meaning |
 |---|---|
 | `supported` | verified at an authoritative tier |
-| `login-failed` | the service answered, the login was refused |
+| `login-failed` | the service answered, but the login did not complete; `detail` says what otto saw, such as a refused cred or a host key otto does not accept |
 | `service-mismatch` | the port answered with a different service, or a binary is absent |
 | `closed` | the connect was refused, or the inventory shows nothing bound |
 | `listening` | a socket is bound; no authoritative check ran (the owner is in `detail`) |
@@ -219,10 +219,10 @@ contradictions, each with one warning, toward `probe`'s
 - a dialling term or a transfer that is `declared-but-dead`, supported on no
   other port, and in a menu the entry writes (a non-dialling term such as
   `console` is never judged dead);
-- a login the host refused (`login-failed`) on a menu protocol: the
+- a login that failed (`login-failed`) on a menu protocol: the
   contradiction is about the login, not the menu, so the warning names it as
-  `ssh login "admin"` and the cred is what to fix. Under `--user` the login
-  is another one, so it is not judged;
+  `ssh login "admin"`. The row's `detail` says what otto saw. Under `--user` the
+  login is another one, so it is not judged;
 - a written port whose protocol was found supported on exactly one other
   port;
 - a declared {ref}`netcat strategy <netcat-strategy-probe>` that fails when
@@ -283,8 +283,8 @@ the changes the survey has evidence for:
 
 Everything else keeps its place: an entry whose state is an unknown, an
 entry the survey has no row for, a term the survey cannot dial, such as
-`console`, and an entry whose only fault is a refused login (the cred is
-wrong, not the protocol). A menu with nothing to change is not printed.
+`console`, and an entry whose only fault is a failed login (that says
+nothing against the protocol). A menu with nothing to change is not printed.
 
 The pinned menu always loads, so two cases keep entries that do not work,
 each with a line under the pin that says why:

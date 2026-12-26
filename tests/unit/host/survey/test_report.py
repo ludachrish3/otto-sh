@@ -568,7 +568,7 @@ def test_a_dead_entry_of_an_inherited_menu_drifts_and_pins_but_never_contradicts
 
 
 def test_a_failed_login_is_about_the_login_and_never_drops_the_menu_entry():
-    """FR-c: the cred is what is wrong. Under ``--user`` it is another login's, so unjudged."""
+    """FR-c: the login is what failed. Under ``--user`` it is another login's, so unjudged."""
     s = _survey(
         verdicts=[_v("ssh", 22, "login-failed", detail="login 'admin': permission denied")],
         declared_ports={"ssh": 22},
@@ -584,7 +584,9 @@ def test_a_failed_login_is_about_the_login_and_never_drops_the_menu_entry():
     assert c.warning("dut") == (
         'host dut: ssh login "admin" does not work on this host (login-failed on declared port 22)'
     )
-    assert "correct its cred" in (c.unpinned() or "")
+    advice = c.unpinned() or ""
+    assert "Its row in the protocols table says why" in advice
+    assert "if that is the cred, correct it in" in advice
     assert not any(m.startswith('"valid_terms"') for m in menu_pin(host.valid_terms, [], s))
     s.user = "bob"
     assert survey_contradictions(host, s) == []

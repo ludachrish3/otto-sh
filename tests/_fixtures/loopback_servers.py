@@ -84,6 +84,7 @@ async def ssh_server(
     offered: Offered,
     *,
     host_keys: "list[Any] | None" = None,
+    host_key_algs: "list[str] | None" = None,
     accepted_password: str | None = None,
     forwarding: bool = False,
 ) -> AsyncIterator[int]:
@@ -93,7 +94,8 @@ async def ssh_server(
     password never reached the server. *accepted_password* is the one it
     accepts (``None``: it refuses every one). *host_keys* are asyncssh's
     ``server_host_keys`` (private keys, or ``(key, certificate)`` pairs); one
-    fresh ed25519 key by default. *forwarding* lets a client open
+    fresh ed25519 key by default. *host_key_algs* are the signature algorithms
+    it offers for them (``None``: asyncssh's defaults). *forwarding* lets a client open
     ``direct-tcpip`` channels through it, so it can serve as a hop.
     """
     import asyncssh
@@ -115,7 +117,13 @@ async def ssh_server(
             return forwarding
 
     keys = host_keys if host_keys is not None else [asyncssh.generate_private_key("ssh-ed25519")]
-    server = await asyncssh.create_server(_Server, "127.0.0.1", 0, server_host_keys=keys)
+    server = await asyncssh.create_server(
+        _Server,
+        "127.0.0.1",
+        0,
+        server_host_keys=keys,
+        **({} if host_key_algs is None else {"server_host_key_algs": host_key_algs}),
+    )
     try:
         yield server.sockets[0].getsockname()[1]
     finally:

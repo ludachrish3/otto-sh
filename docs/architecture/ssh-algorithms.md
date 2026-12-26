@@ -73,8 +73,8 @@ Set with `kex_algs`.
 | `gss-group14-sha1` | yes | Kerberos credentials on the client |
 | `gss-group1-sha1` | no | Kerberos credentials on the client |
 | `mlkem768x25519-sha256` | yes | |
-| `mlkem768nistp256-sha256` | yes | |
 | `mlkem1024nistp384-sha384` | yes | |
+| `mlkem768nistp256-sha256` | yes | |
 | `sntrup761x25519-sha512` | yes | [liboqs](#optional-native-libraries) |
 | `sntrup761x25519-sha512@openssh.com` | yes | [liboqs](#optional-native-libraries) |
 | `curve25519-sha256` | yes | |
@@ -112,13 +112,6 @@ Set with `server_host_key_algs`.
 
 | Algorithm | Stock | Needs |
 |---|---|---|
-| `rsa-sha2-256` | yes | |
-| `rsa-sha2-512` | yes | |
-| `ssh-rsa-sha224@ssh.com` | yes | |
-| `ssh-rsa-sha256@ssh.com` | yes | |
-| `ssh-rsa-sha384@ssh.com` | yes | |
-| `ssh-rsa-sha512@ssh.com` | yes | |
-| `ssh-rsa` | yes | |
 | `sk-ssh-ed25519@openssh.com` | yes | a FIDO security key |
 | `sk-ecdsa-sha2-nistp256@openssh.com` | yes | a FIDO security key |
 | `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` | yes | a FIDO security key |
@@ -128,7 +121,18 @@ Set with `server_host_key_algs`.
 | `ecdsa-sha2-nistp384` | yes | |
 | `ecdsa-sha2-nistp256` | yes | |
 | `ecdsa-sha2-1.3.132.0.10` | yes | |
+| `rsa-sha2-256` | yes | |
+| `rsa-sha2-512` | yes | |
+| `ssh-rsa-sha224@ssh.com` | yes | |
+| `ssh-rsa-sha256@ssh.com` | yes | |
+| `ssh-rsa-sha384@ssh.com` | yes | |
+| `ssh-rsa-sha512@ssh.com` | yes | |
+| `ssh-rsa` | no | |
 | `ssh-dss` | no | |
+
+One exception to "Stock": where the `known_hosts` file already records an
+`ssh-dss` key for the host, otto offers `ssh-dss` to that host without an
+`ssh_options` list.
 
 ## Cipher
 

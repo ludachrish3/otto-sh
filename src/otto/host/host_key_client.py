@@ -8,10 +8,17 @@ for one host ID (the *alias*):
 - ``known_hosts`` is the check itself, a callable that asks
   :class:`~otto.host.known_hosts.KnownHosts` for the alias's entries by name
   only. asyncssh's own lookup would also match the peer address, and a
-  tunnelled host's peer address is its hop's.
-- ``client_factory`` builds a :class:`HostKeyClient`, which decides the key
-  the entries do not hold, judged against the file as it is then (another
-  connection may have recorded it meanwhile): accepted when the alias's entry
+  tunnelled host's peer address is its hop's. It names the revoked keys and
+  leaves out the trusted ones: asyncssh 2.25 offers a host only the key types
+  its trusted keys have, whatever ``server_host_key_algs`` says, so a host
+  that changed its key type would fail the key exchange and never reach the
+  check.
+- ``client_factory`` builds a :class:`HostKeyClient`, which therefore decides
+  every key that is not revoked. A certificate is accepted when an
+  ``@cert-authority`` line for the alias held its CA in the reading the
+  revocations came from. A plain key is judged against the file as it is then
+  (another connection may have recorded it meanwhile): accepted when the
+  alias's entry
   now holds it, refused when the entry holds other keys (a changed key) or
   when it holds none and an ``@cert-authority`` line covers the alias (a host
   known by its CA takes only its certificates), accepted and remembered
@@ -23,7 +30,10 @@ for one host ID (the *alias*):
 - ``server_host_key_algs``, unless the options set their own list, is otto's
   choice, as OpenSSH orders its host-key algorithms: certificate algorithms
   first when an ``@cert-authority`` line applies (none otherwise), then the
-  recorded key's algorithms, then asyncssh's default plain-key algorithms. A
+  recorded key's default algorithms, then the other default plain-key ones.
+  asyncssh decides what is a default: a signature algorithm it has retired
+  (``ssh-rsa``, RSA with SHA-1, since asyncssh 2.25) is offered only to a host
+  whose options name it, whether or not its key is recorded. A
   host that rotated its key type therefore still negotiates, reaches the
   check with its new key, and is refused as a changed key; a host known by
   its CA that offers only a plain key reaches the check and is refused as not
@@ -40,7 +50,8 @@ This module imports asyncssh, so it is imported only where a connection is
 being made (``SshOptions._kwargs`` and the connect seam's error path).
 """
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -63,12 +74,12 @@ from .errors import (
 )
 from .options import SshOptions
 
-__all__ = ["HostKeyCheck", "HostKeyClient", "host_key_refusal"]
+__all__ = ["HostKeyCheck", "HostKeyClient", "host_key_refusal", "sha1_only_failure"]
 
 _REVOKED_REASONS = ("Host key is revoked", "Host CA key is revoked")
 """The reasons asyncssh gives a revoked plain key and a revoked certificate
-authority, verbatim (asyncssh 2.24 ``connection.py:1309``, ``:1312`` and
-``:1379``). asyncssh refuses a key revoked in what it read when the
+authority, verbatim (asyncssh 2.25 ``connection.py:1816``, ``:1819`` and
+``:1901``). asyncssh refuses a key revoked in what it read when the
 connection opened before the client object sees it; a revocation written
 after that read is caught by :meth:`HostKeyClient.validate_host_public_key`,
 which raises the first reason itself, so both reach :func:`host_key_refusal`
@@ -79,7 +90,7 @@ ID."""
 
 _CHANGED_REASON = "Host key is not trusted"
 """The reason asyncssh gives when :meth:`HostKeyClient.validate_host_public_key`
-returns ``False`` (asyncssh 2.24 ``connection.py:1387``), which it does only
+returns ``False`` (asyncssh 2.25 ``connection.py:1909``), which it does only
 for a changed key. A refused certificate says ``Host CA key ...`` instead.
 Matched as a prefix, like ``_REVOKED_REASONS``, so the label is the
 hook's own verdict, never a second read of a file that may have changed
@@ -96,18 +107,24 @@ revoked``, ``Host CA key ...``) begins with another."""
 class HostKeyClient(asyncssh.SSHClient):
     """The client object of one connection that checks host keys by host ID.
 
-    asyncssh calls :meth:`validate_host_public_key` only for a plain key the
-    ``known_hosts`` result does not trust. A certificate is never accepted
-    here: it is trusted only through an ``@cert-authority`` line (asyncssh's
-    own check), and ``validate_host_ca_key`` keeps asyncssh's refusal. A
-    GSS key exchange presents no host key, so nothing is remembered or
-    recorded for it.
+    asyncssh calls :meth:`validate_host_public_key` for a plain key and
+    :meth:`validate_host_ca_key` for a certificate's CA, unless its
+    ``known_hosts`` result revokes the key (:class:`HostKeyCheck` names no
+    trusted key there). A certificate is never recorded. A GSS key exchange
+    presents no host key, so nothing is remembered or recorded for it.
     """
 
-    def __init__(self, store: known_hosts.KnownHosts, alias: str, port: int) -> None:
+    def __init__(
+        self,
+        store: known_hosts.KnownHosts,
+        alias: str,
+        port: int,
+        opened: Sequence[known_hosts.HostKeyMatch] = (),
+    ) -> None:
         self._store = store
         self._alias = alias
         self._port = port
+        self._opened = opened
         self._first_use: asyncssh.SSHKey | None = None
 
     @override
@@ -116,8 +133,7 @@ class HostKeyClient(asyncssh.SSHClient):
     ) -> bool:
         """Judge the key against the file as it is now; accept and remember a first use.
 
-        asyncssh asks this for a key absent from what its ``known_hosts``
-        callable returned when the connection opened, which may be stale: a
+        What the file held when the connection opened may be stale: a
         concurrent first contact may have recorded this very key since. So the
         file is read again and judged by :meth:`KnownHosts.judge
         <otto.host.known_hosts.KnownHosts.judge>`, the decision
@@ -145,6 +161,17 @@ class HostKeyClient(asyncssh.SSHClient):
         return verdict in (known_hosts.HostKeyVerdict.TRUSTED, known_hosts.HostKeyVerdict.FIRST_USE)
 
     @override
+    def validate_host_ca_key(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
+        """Accept a certificate's CA when an ``@cert-authority`` line for the alias holds it.
+
+        Judged against what the file held when the connection opened, unlike a
+        plain key: asyncssh checks the CA and the certificate's own host key
+        against the revocations of that same reading, and a trust line newer
+        than the revocations it came with would let a revoked key in.
+        """
+        return any(key in found.ca_keys for found in self._opened)
+
+    @override
     def begin_auth(self, username: str) -> None:
         """Record a first-use key before authentication begins.
 
@@ -164,8 +191,8 @@ class HostKeyCheck:
     """The host-key check for one host ID on one port, in the shape asyncssh takes.
 
     Called by asyncssh as its ``known_hosts`` callable (synchronously, with
-    the host, peer address and port, all ignored: the answer is the alias's
-    entries, by name only). A value: two checks for the same host, port,
+    the host, peer address and port, all ignored: the answer comes from the
+    alias's entries, by name only). A value: two checks for the same host, port,
     file and algorithm choice are equal, and so are the kwargs they build.
     """
 
@@ -183,6 +210,13 @@ class HostKeyCheck:
     """Whether otto chooses the host-key algorithms; ``False`` when the
     options name their own ``server_host_key_algs``, which then win."""
 
+    opened: list[known_hosts.HostKeyMatch] = field(default_factory=list, compare=False)
+    """What the file held when asyncssh read it for this connection.
+
+    Empty until asyncssh calls the check. :class:`HostKeyClient` judges a
+    certificate's CA by it.
+    """
+
     @classmethod
     def for_options(cls, options: SshOptions, alias: str) -> "HostKeyCheck":
         """Build the check *options* configure for host *alias*."""
@@ -199,13 +233,18 @@ class HostKeyCheck:
         return known_hosts.KnownHosts(self.path)
 
     def __call__(self, _host: str, _addr: str, _port: int | None) -> known_hosts.HostKeyMatch:
-        """Return the alias's entries: asyncssh's ``known_hosts`` callable.
+        """Return what the file revokes for the alias: asyncssh's ``known_hosts`` callable.
+
+        The trusted keys and CAs are left out, so that asyncssh offers the
+        algorithms it is given and asks :class:`HostKeyClient` about every key
+        (the module docstring says why).
 
         asyncssh passes the host (the alias), the peer address and the port;
         none is read, because the alias and port are this check's own and an
         address never decides.
         """
-        return self.store.match(self.alias, self.port)
+        self.opened[:] = [self.store.match(self.alias, self.port)]
+        return self.opened[0]._replace(host_keys=(), ca_keys=())
 
     @override
     def __repr__(self) -> str:
@@ -216,7 +255,10 @@ class HostKeyCheck:
         """Return the host-key algorithms otto offers, or ``None`` for asyncssh's default.
 
         The recorded key's signature algorithms first, then asyncssh's
-        default plain-key algorithms. When an ``@cert-authority`` line applies
+        default plain-key algorithms. Of a recorded key's algorithms only the
+        default ones are offered, so a recorded RSA key does not bring back
+        SHA-1; a key type with no default algorithm at all (a hand-written
+        ``ssh-dss`` entry) keeps its own. When an ``@cert-authority`` line applies
         to the alias, asyncssh's default certificate algorithms come before
         both, so a host holding a certificate is checked by its CA; a host
         offering only a plain key still negotiates and reaches the check,
@@ -231,10 +273,13 @@ class HostKeyCheck:
         except KnownHostsError:
             return None
         certificates = asyncssh.public_key.get_default_certificate_algs() if found.ca_keys else []
-        recorded = [alg for key in found.host_keys for alg in key.sig_algorithms]
-        ordered = dict.fromkeys(
-            [*certificates, *recorded, *asyncssh.public_key.get_default_public_key_algs()]
-        )
+        defaults = asyncssh.public_key.get_default_public_key_algs()
+        recorded = [
+            alg
+            for key in found.host_keys
+            for alg in [a for a in key.sig_algorithms if a in defaults] or key.sig_algorithms
+        ]
+        ordered = dict.fromkeys([*certificates, *recorded, *defaults])
         return [alg.decode("ascii") for alg in ordered]
 
     def connect_kwargs(self) -> dict[str, Any]:
@@ -259,7 +304,7 @@ class _ClientFactory:
 
     def __call__(self) -> HostKeyClient:
         """Build the connection's client object."""
-        return HostKeyClient(self.check.store, self.check.alias, self.check.port)
+        return HostKeyClient(self.check.store, self.check.alias, self.check.port, self.check.opened)
 
 
 def host_key_refusal(
@@ -314,3 +359,31 @@ def host_key_refusal(
     if isinstance(exc, (KnownHostsUnwritableError, KnownHostsError)):
         return refused(str(exc), HostKeyRefusal.FILE)
     return None
+
+
+_NO_COMMON_HOST_KEY = "No matching host key algorithm found"
+"""How asyncssh's ``KeyExchangeFailed`` starts when no host-key algorithm is
+shared; the message ends ``and received <the server's list>`` (asyncssh 2.25
+``connection.py:2064``)."""
+
+
+def sha1_only_failure(exc: BaseException, *, alias: str) -> asyncssh.KeyExchangeFailed | None:
+    """Return *exc* with the setting that fixes it, when host *alias* offers only SHA-1 keys.
+
+    That is a host whose list holds ``ssh-rsa`` and nothing asyncssh offers by
+    default. Any other failure is ``None``: naming ``ssh-rsa`` would not help
+    it, or would weaken a host that has better.
+    """
+    if not isinstance(exc, asyncssh.KeyExchangeFailed):
+        return None
+    if not exc.reason.startswith(_NO_COMMON_HOST_KEY):
+        return None
+    received = exc.reason.rpartition(" and received ")[2].split(",")
+    defaults = {alg.decode("ascii") for alg in asyncssh.public_key.get_default_public_key_algs()}
+    if "ssh-rsa" not in received or not defaults.isdisjoint(received):
+        return None
+    return asyncssh.KeyExchangeFailed(
+        f"{exc.reason}. {alias} signs its host key only with SHA-1, which is not accepted by "
+        f'default; to accept it, add server_host_key_algs = ["ssh-rsa"] to the ssh_options '
+        f"of {alias}"
+    )

@@ -197,7 +197,9 @@ message. Unless `server_host_key_algs` is set, otto chooses the host-key
 algorithms it offers, as OpenSSH does: the recorded key's type first, then
 every default plain-key type. A host that changed its key type therefore
 still completes the handshake with its new key and is refused as a changed
-key. A revoked key (an `@revoked` line under the host ID or under
+key. A server that offers only `ssh-rsa` needs
+[one setting](settings.md#legacy-ssh-servers), even when its key is already
+recorded. A revoked key (an `@revoked` line under the host ID or under
 `[<id>]:<port>`, `[<id>]:22` included) is refused with a message saying so
 and no forget-key advice, since forget-key leaves `@revoked` lines in place;
 a key revoked while the connection is being made is refused the same way,
@@ -265,9 +267,15 @@ authority's public key, in the same `known_hosts` file:
 @cert-authority router1,[router1]:2222,switch* ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA… lab CA
 ```
 
-The certificate's principals must include the host ID. With such a line,
-otto accepts only that CA's certificates for the host: a host that offers a
-plain key alone is refused before any credential is sent, nothing is
+One of the certificate's principals must match the host ID: upper and lower case
+are the same, and `*` and `?` are wildcards, as in OpenSSH. A certificate with no
+principals is refused. So is one the CA signed with SHA-1 (`ssh-rsa`) or DSA
+(`ssh-dss`), unless `extra` sets asyncssh's `ca_signature_algs` to allow it.
+Host names in the file also match in either case.
+
+With such a line, and no plain key recorded for the host, otto accepts only that
+CA's certificates: a host that offers a plain key alone is refused before any
+credential is sent, nothing is
 recorded, and the error says so and gives the fix:
 
 ```text

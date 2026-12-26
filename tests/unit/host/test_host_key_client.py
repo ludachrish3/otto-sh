@@ -297,6 +297,62 @@ async def test_key_type_rotation_maps_to_changed_message(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_named_list_without_the_recorded_type_still_reaches_the_check(tmp_path):
+    """A list the options name is offered as written: the recorded key's type is
+    not needed in it for the handshake to reach the check."""
+    kh = tmp_path / "known_hosts"
+    offered = Offered()
+    async with ssh_server(offered, host_keys=[_key()], accepted_password=PASSWORD) as port:
+        kh.write_text(f"[router1]:{port} {_pub(_key('ecdsa-sha2-nistp256'))}\n")
+        with pytest.raises(HostKeyRefusedError) as info:
+            await _connect_once(port, kh, server_host_key_algs=["ssh-ed25519"])
+    assert offered.passwords == []
+    assert info.value.kind is HostKeyRefusal.CHANGED
+
+
+def _offer(kh: Path) -> list[str]:
+    algs = SshOptions(known_hosts=str(kh))._kwargs(alias="router1")["server_host_key_algs"]
+    assert isinstance(algs, list)
+    return algs
+
+
+def test_a_recorded_rsa_key_offers_what_asyncssh_offers_and_no_more(tmp_path):
+    """Recorded or not, a host is offered asyncssh's default signature
+    algorithms; a recorded RSA key only moves RSA's to the front. SHA-1
+    (``ssh-rsa``) is not a default, so only the options bring it back."""
+    kh = tmp_path / "known_hosts"
+    default = [a.decode() for a in asyncssh.public_key.get_default_public_key_algs()]
+    assert _offer(kh) == default
+    kh.write_text(f"router1 {_pub(_key('ssh-rsa'))}\n")
+    offer = _offer(kh)
+    assert offer[0] == "rsa-sha2-256"
+    assert sorted(offer) == sorted(default)
+    assert "ssh-rsa" not in offer
+
+
+def test_a_recorded_key_of_a_type_with_no_default_keeps_its_own(tmp_path):
+    kh = tmp_path / "known_hosts"
+    kh.write_text(f"router1 {_pub(_key('ssh-dss'))}\n")
+    assert _offer(kh)[0] == "ssh-dss"
+
+
+@pytest.mark.asyncio
+async def test_a_certificate_from_another_ca_is_refused_as_untrusted(tmp_path):
+    """The CA is judged by the client object, against the alias's own
+    ``@cert-authority`` lines: a certificate another CA signed is refused
+    before any password."""
+    kh = tmp_path / "known_hosts"
+    offered = Offered()
+    keys = _cert_server_keys(_key(), _key())
+    async with ssh_server(offered, host_keys=keys, accepted_password=PASSWORD) as port:
+        kh.write_text(f"@cert-authority [router1]:{port} {_pub(_key())}\n")
+        with pytest.raises(HostKeyRefusedError) as info:
+            await _connect_once(port, kh)
+    assert offered.passwords == []
+    assert info.value.kind is HostKeyRefusal.UNTRUSTED
+
+
+@pytest.mark.asyncio
 async def test_a_failed_key_exchange_with_an_entry_is_not_a_host_key_refusal(tmp_path):
     """A configured algorithm list the server cannot meet fails the key
     exchange. The host has an entry, but nothing about its key was judged:
@@ -309,6 +365,50 @@ async def test_a_failed_key_exchange_with_an_entry_is_not_a_host_key_refusal(tmp
         with pytest.raises(asyncssh.KeyExchangeFailed):
             await _connect_once(port, kh, server_host_key_algs=["ssh-rsa"])
     assert offered.passwords == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("checking", [True, False], ids=["checked", "unchecked"])
+async def test_a_sha1_only_host_fails_with_the_setting_that_fixes_it(checking, tmp_path):
+    """A host that offers ``ssh-rsa`` alone is refused with asyncssh's own
+    reason and the setting to add, and adding that setting connects."""
+    kh = tmp_path / "known_hosts"
+    offered = Offered()
+    async with ssh_server(
+        offered,
+        host_keys=[_key("ssh-rsa")],
+        host_key_algs=["ssh-rsa"],
+        accepted_password=PASSWORD,
+    ) as port:
+        with pytest.raises(asyncssh.KeyExchangeFailed) as info:
+            await _connect_once(port, kh, verify_host_key=checking)
+        assert offered.passwords == []
+        assert str(info.value).startswith("No matching host key algorithm found, sent ")
+        assert "and received ssh-rsa. router1 signs its host key only with SHA-1" in str(info.value)
+        assert 'add server_host_key_algs = ["ssh-rsa"] to the ssh_options of router1' in str(
+            info.value
+        )
+        await _connect_once(port, kh, server_host_key_algs=["ssh-rsa"])
+    assert len(offered.passwords) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_host_with_a_better_key_is_not_told_to_use_sha1(tmp_path):
+    """The user's own list leaves out what the host offers: ``ssh-rsa`` is
+    among it, but so is ``rsa-sha2-256``, and SHA-1 is not the advice."""
+    offered = Offered()
+    async with ssh_server(
+        offered,
+        host_keys=[_key("ssh-rsa")],
+        host_key_algs=["rsa-sha2-256", "ssh-rsa"],
+        accepted_password=PASSWORD,
+    ) as port:
+        with pytest.raises(asyncssh.KeyExchangeFailed) as info:
+            await _connect_once(
+                port, tmp_path / "known_hosts", server_host_key_algs=["ssh-ed25519"]
+            )
+    assert "received rsa-sha2-256,ssh-rsa" in str(info.value)
+    assert "SHA-1" not in str(info.value)
 
 
 @pytest.mark.asyncio
@@ -410,11 +510,29 @@ def test_a_first_use_key_that_cannot_be_written_whole_stops_authentication(tmp_p
         client.begin_auth("admin")
 
 
-def _cert_server_keys(ca: asyncssh.SSHKey, host_key: asyncssh.SSHKey) -> list[Any]:
-    """A host key with a certificate for principal ``router1``: asyncssh serves both
+def _cert_server_keys(
+    ca: asyncssh.SSHKey, host_key: asyncssh.SSHKey, principal: str = "router1"
+) -> list[Any]:
+    """A host key with a certificate for *principal*: asyncssh serves both
     the certificate and the plain key."""
-    cert = ca.generate_host_certificate(host_key, "router1", principals=["router1"])
+    cert = ca.generate_host_certificate(host_key, principal, principals=[principal])
     return [(host_key, cert)]
+
+
+@pytest.mark.asyncio
+async def test_a_trusted_ca_does_not_vouch_for_another_hosts_certificate(tmp_path):
+    """The CA line names this host and holds the CA, but the certificate is
+    ``router2``'s: refused before any password."""
+    ca = _key()
+    kh = tmp_path / "known_hosts"
+    offered = Offered()
+    keys = _cert_server_keys(ca, _key(), "router2")
+    async with ssh_server(offered, host_keys=keys, accepted_password=PASSWORD) as port:
+        kh.write_text(f"@cert-authority [router1]:{port} {_pub(ca)}\n")
+        with pytest.raises(HostKeyRefusedError) as info:
+            await _connect_once(port, kh)
+    assert offered.passwords == []
+    assert info.value.kind is HostKeyRefusal.UNTRUSTED
 
 
 @pytest.mark.asyncio
@@ -676,20 +794,62 @@ async def test_a_different_key_recorded_after_the_read_is_refused_as_changed(tmp
     assert _lines(kh) == [f"[router1]:{port} {_pub(other)}"]
 
 
+def _rewrite_after_the_read(monkeypatch, kh: Path, text: str) -> None:
+    """Replace the file right after asyncssh's one read of it, at the connection's opening."""
+    real_call = HostKeyCheck.__call__
+
+    def read_then_rewritten(self, host, addr, port):
+        found = real_call(self, host, addr, port)
+        kh.write_text(text)
+        return found
+
+    monkeypatch.setattr(HostKeyCheck, "__call__", read_then_rewritten)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revoked", ["ca", "host key"])
+async def test_a_revoked_certificate_is_refused_before_a_password(revoked, tmp_path):
+    ca, host_key = _key(), _key()
+    kh = tmp_path / "known_hosts"
+    offered = Offered()
+    keys = _cert_server_keys(ca, host_key)
+    async with ssh_server(offered, host_keys=keys, accepted_password=PASSWORD) as port:
+        gone = _pub(ca if revoked == "ca" else host_key)
+        kh.write_text(f"@cert-authority [router1]:{port} {_pub(ca)}\n@revoked router1 {gone}\n")
+        with pytest.raises(HostKeyRefusedError) as info:
+            await _connect_once(port, kh)
+    assert offered.passwords == []
+    assert info.value.kind is HostKeyRefusal.REVOKED
+
+
+@pytest.mark.asyncio
+async def test_a_ca_that_landed_after_the_read_is_not_trusted_yet(tmp_path, monkeypatch):
+    """The file gains the certificate's CA and revokes its host key at once,
+    after asyncssh read the revocations. Trusting the new CA beside the old
+    revocations would accept a key the file never trusted."""
+    ca, host_key = _key(), _key()
+    kh = tmp_path / "known_hosts"
+    offered = Offered()
+    keys = _cert_server_keys(ca, host_key)
+    async with ssh_server(offered, host_keys=keys, accepted_password=PASSWORD) as port:
+        line = f"@cert-authority [router1]:{port}"
+        kh.write_text(f"{line} {_pub(_key())}\n")
+        _rewrite_after_the_read(
+            monkeypatch, kh, f"{line} {_pub(ca)}\n@revoked router1 {_pub(host_key)}\n"
+        )
+        with pytest.raises(HostKeyRefusedError) as info:
+            await _connect_once(port, kh)
+    assert offered.passwords == []
+    assert info.value.kind is HostKeyRefusal.UNTRUSTED
+
+
 @pytest.mark.asyncio
 async def test_a_key_revoked_after_the_read_is_refused_as_revoked(tmp_path, monkeypatch):
     """A revocation landing after asyncssh's read is labelled revoked, not changed."""
     key = _key()
     kh = tmp_path / "known_hosts"
     revocation = f"@revoked router1 {_pub(key)}"
-    real_call = HostKeyCheck.__call__
-
-    def read_then_revoked(self, host, addr, port):
-        found = real_call(self, host, addr, port)
-        kh.write_text(f"{revocation}\n")
-        return found
-
-    monkeypatch.setattr(HostKeyCheck, "__call__", read_then_revoked)
+    _rewrite_after_the_read(monkeypatch, kh, f"{revocation}\n")
     offered = Offered()
     async with ssh_server(offered, host_keys=[key], accepted_password=PASSWORD) as port:
         with pytest.raises(HostKeyRefusedError) as info:

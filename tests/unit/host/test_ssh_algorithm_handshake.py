@@ -2,7 +2,7 @@
 
 The registry pin in tests/unit/host/test_legacy_ssh_algorithms.py proves a
 NAME is registered; it cannot prove asyncssh can still complete a handshake
-with it. asyncssh 2.24 registers every ``diffie-hellman-group*`` key
+with it. asyncssh 2.25 registers every ``diffie-hellman-group*`` key
 exchange unconditionally (``kex_dh.py`` has no availability flag —
 ``crypto/dh.py`` imports ``cryptography...asymmetric.dh`` at module import
 and only touches it inside ``DH.__init__``), so when cryptography removes
@@ -161,6 +161,7 @@ async def test_the_handshake_negotiates_the_pinned_algorithm(case: _Case):
         0,
         server_factory=lambda: _RecordingServer(sink),
         server_host_keys=_HOST_KEYS,
+        server_host_key_algs=[case.host_key],
         kex_algs=[case.kex],
         encryption_algs=[case.cipher],
         mac_algs=[case.mac],

@@ -39,7 +39,9 @@ VM that hosts it.
 
 The newest guest, `bb1350`, differs from the others in more than its pin.
 It passes `os=busyboxProfile`, so it selects the `busybox` profile. It also
-takes SSH and a serial console that `test1` serves, and its `eth0`
+takes SSH and a serial console that `test1` serves. Its SSH server is old
+enough to sign its host key with SHA-1 only, which otto accepts only when
+`ssh_options` names `ssh-rsa` ({doc}`../../../configuration/settings`). Its `eth0`
 is wired to `test1`'s `bbeth-1350` interface (the document's `links` join
 the two):
 

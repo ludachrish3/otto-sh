@@ -910,9 +910,8 @@ class Contradiction:
     # Why the declared value cannot work, for the warning, when ``measured``
     # alone does not say (a dead protocol: ``closed on declared port 23``).
     detail: str = ""
-    # A login the device refused (``ssh login "admin"``): the cred is the lab
-    # data that is wrong, so there is no declared value to quote and nothing
-    # the pin can change.
+    # A login that failed (``ssh login "admin"``): there is no declared value
+    # to quote and nothing the pin can change.
     login: bool = False
 
     def warning(self, host: str) -> str:
@@ -930,13 +929,15 @@ class Contradiction:
         Every attribute but ``command_frame`` lives in a table or a list the
         pin replaces whole, so leaving it out of the pin removes it. The
         entry's own ``command_frame`` stays when the pin has none, so the
-        reader is told to remove it. A refused login names the cred to fix,
-        which no pin can.
+        reader is told to remove it. A failed login sends the reader to its
+        row, because the cred is only one of the causes: a host key otto does
+        not accept fails the login too.
         """
         if self.login:
             return (
                 f"{self.attribute} does not work on this host ({self.detail}), and no pin "
-                f"changes a login: correct its cred in {_PIN_DESTINATION}."
+                f"changes a login. Its row in the protocols table says why; if that is "
+                f"the cred, correct it in {_PIN_DESTINATION}."
             )
         if self.measured is not None:
             return None

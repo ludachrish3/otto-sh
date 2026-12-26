@@ -505,7 +505,11 @@ class _Verdict(enum.Enum):
 
 
 def _is_alias_pattern(pattern: str, data: str, alias: str, names: list[str]) -> bool:
-    """Return whether one host pattern names *alias* and nothing else."""
+    """Return whether one host pattern names *alias* and nothing else.
+
+    Without regard to case, as asyncssh matches host names: an entry that
+    decides for the alias is one forget-key can remove.
+    """
     if pattern.startswith("|"):
         # A hashed name can only be tested against candidates, through asyncssh.
         try:
@@ -513,12 +517,12 @@ def _is_alias_pattern(pattern: str, data: str, alias: str, names: list[str]) -> 
         except ValueError:
             return False
         return any(any(_matches(parsed, name)) for name in names)
-    if pattern == alias:
+    if pattern.lower() == alias.lower():
         return True
     # Any port, 22 included: forget-key removes the alias on every port it was
     # recorded under, not only on the one the host is configured for.
     port = pattern.rpartition("]:")[2]
-    return port.isdigit() and pattern == _bracketed_name(alias, port)
+    return port.isdigit() and pattern.lower() == _bracketed_name(alias, port).lower()
 
 
 def _forget_verdict(line: str, alias: str, names: list[str]) -> "_Verdict":

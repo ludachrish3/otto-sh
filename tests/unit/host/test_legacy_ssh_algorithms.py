@@ -2,8 +2,8 @@
 
 A 2012-era dropbear (the bb1350 bed guest runs one) offers only
 diffie-hellman-group{1,14}-sha1, ssh-rsa/ssh-dss, CTR/CBC ciphers and
-SHA-1/MD5 MACs. asyncssh 2.24 still registers every one of them, and offers
-group14-sha1, ssh-rsa and hmac-sha1 by default. cryptography 50 has already
+SHA-1/MD5 MACs. asyncssh 2.25 still registers every one of them, and offers
+group14-sha1 and hmac-sha1 by default; ssh-rsa has to be named. cryptography 50 has already
 deprecated finite-field Diffie-Hellman "for removal in a future release";
 when that removal lands, asyncssh either keeps its own DH or drops the
 finite-field groups, and this module is what turns the second case red on

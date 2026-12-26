@@ -88,7 +88,8 @@ the old one ({ref}`probe-verdicts`).
 Only what the host's entry writes is declared: a menu or port it inherits
 from a default or an OS profile shows as drift and changes the pin, but never
 makes `probe` exit 3. Two contradictions have no value to paste, so a line
-under the pin says what to fix by hand: a login the host refuses (its cred),
+under the pin says what to fix by hand: a login that failed (its row in the
+`protocols` table says what otto saw, such as a refused cred or a host key otto does not accept),
 and a menu in which nothing works ({ref}`protocol-survey-drift`).
 
 To check a whole lab, probe each host: exit 3 marks the hosts whose lab data

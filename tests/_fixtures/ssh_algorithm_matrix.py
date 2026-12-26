@@ -99,8 +99,8 @@ MATRIX: list[SshAlgorithm] = [
     SshAlgorithm(KEX, "gss-group14-sha1", stock=True, note=NEEDS_KERBEROS),
     SshAlgorithm(KEX, "gss-group1-sha1", stock=False, note=NEEDS_KERBEROS),
     SshAlgorithm(KEX, "mlkem768x25519-sha256", stock=True),
-    SshAlgorithm(KEX, "mlkem768nistp256-sha256", stock=True),
     SshAlgorithm(KEX, "mlkem1024nistp384-sha384", stock=True),
+    SshAlgorithm(KEX, "mlkem768nistp256-sha256", stock=True),
     # sntrup761x25519-sha512{,@openssh.com}: kex_dh.py registers these right
     # here, after the mlkem rows, only when liboqs is importable
     # (sntrup_available); absent in this interpreter. `stock=True` comes
@@ -139,13 +139,6 @@ MATRIX: list[SshAlgorithm] = [
     # host-key, registry order (asyncssh/public_key.py). The sk-*/webauthn-*
     # rows need a FIDO security key to exercise; nothing here gates their
     # REGISTRATION.
-    SshAlgorithm(HOST_KEY, "rsa-sha2-256", stock=True),
-    SshAlgorithm(HOST_KEY, "rsa-sha2-512", stock=True),
-    SshAlgorithm(HOST_KEY, "ssh-rsa-sha224@ssh.com", stock=True),
-    SshAlgorithm(HOST_KEY, "ssh-rsa-sha256@ssh.com", stock=True),
-    SshAlgorithm(HOST_KEY, "ssh-rsa-sha384@ssh.com", stock=True),
-    SshAlgorithm(HOST_KEY, "ssh-rsa-sha512@ssh.com", stock=True),
-    SshAlgorithm(HOST_KEY, "ssh-rsa", stock=True),
     SshAlgorithm(HOST_KEY, "sk-ssh-ed25519@openssh.com", stock=True, note=NEEDS_FIDO),
     SshAlgorithm(HOST_KEY, "sk-ecdsa-sha2-nistp256@openssh.com", stock=True, note=NEEDS_FIDO),
     SshAlgorithm(
@@ -157,6 +150,13 @@ MATRIX: list[SshAlgorithm] = [
     SshAlgorithm(HOST_KEY, "ecdsa-sha2-nistp384", stock=True),
     SshAlgorithm(HOST_KEY, "ecdsa-sha2-nistp256", stock=True),
     SshAlgorithm(HOST_KEY, "ecdsa-sha2-1.3.132.0.10", stock=True),
+    SshAlgorithm(HOST_KEY, "rsa-sha2-256", stock=True),
+    SshAlgorithm(HOST_KEY, "rsa-sha2-512", stock=True),
+    SshAlgorithm(HOST_KEY, "ssh-rsa-sha224@ssh.com", stock=True),
+    SshAlgorithm(HOST_KEY, "ssh-rsa-sha256@ssh.com", stock=True),
+    SshAlgorithm(HOST_KEY, "ssh-rsa-sha384@ssh.com", stock=True),
+    SshAlgorithm(HOST_KEY, "ssh-rsa-sha512@ssh.com", stock=True),
+    SshAlgorithm(HOST_KEY, "ssh-rsa", stock=False),
     SshAlgorithm(HOST_KEY, "ssh-dss", stock=False),
     # cipher, registry order (asyncssh/encryption.py).
     SshAlgorithm(CIPHER, "chacha20-poly1305@openssh.com", stock=True),

@@ -211,7 +211,8 @@ Facts worth knowing before you read a failure:
   declares `["telnet", "ssh"]`, telnet first, so sessions stay on the
   console path unless `--term ssh` asks otherwise;
   `tests/integration/busybox_bed/test_legacy_dropbear.py` is the wire proof
-  that otto negotiates with it, with stock options and with a per-host
+  that otto negotiates with it, with only `ssh-rsa` named in the entry's
+  `server_host_key_algs`, and with a per-host
   [`kex_algs`](../../configuration/settings.md#legacy-ssh-servers). Over ssh
   its `nc` and `shell` transfers pass every conformance contract. dropbear
   2012.55 caps an SSH string at 1400 bytes, but an `exec` types its command

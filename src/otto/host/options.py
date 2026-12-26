@@ -388,7 +388,12 @@ class SshOptions:
     are ``host_key_alias`` and ``client_factory``, which otto sets to check
     host keys by host ID. The call sites spread these
     after their own ``username`` and ``tunnel``, so an ``extra`` key with one
-    of those names replaces the login or the hop tunnel (with a warning)."""
+    of those names replaces the login or the hop tunnel (with a warning).
+
+    asyncssh's ``server_host_keys_handler`` gets every key the host proves it
+    holds as added (a revoked one as revoked), and none as retained or
+    removed: otto judges host keys itself and names no trusted key to
+    asyncssh."""
 
     def __post_init__(self) -> None:
         _refuse_non_numbers(self)
