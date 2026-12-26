@@ -1,0 +1,76 @@
+FAULT_INJECTION: forcing a failure
+Pid: 1803, comm: sh Not tainted 2.6.25.20 #1
+ [<c018f539>] should_fail+0x94/0xb9
+ [<c014deb0>] should_failslab+0x2c/0x32
+ [<c014dffb>] __kmalloc+0x5b/0x132
+ [<c01496dc>] __vmalloc_area_node+0x59/0xff
+ [<c01496dc>] __vmalloc_area_node+0x59/0xff
+ [<c01497b3>] __vmalloc_node+0x31/0x4c
+ [<c01497e8>] __vmalloc+0x7/0x9
+ [<c014987f>] vmalloc+0x10/0x11
+ [<d082a5b4>] kmodcov_dump_client+0x279/0x493 [otto_kmodcov]
+ [<c012eb9f>] mark_held_locks+0x31/0x4b
+ [<c021fafc>] mutex_lock_nested+0x1fe/0x225
+ [<c012ec92>] trace_hardirqs_on+0xd9/0x110
+ [<c021fb1b>] mutex_lock_nested+0x21d/0x225
+ [<d082a7ef>] kmodcov_dump_store+0x21/0x3f [otto_kmodcov]
+ [<d082a7ce>] kmodcov_dump_store+0x0/0x3f [otto_kmodcov]
+ [<c01886dd>] kobj_attr_store+0xe/0x18
+ [<c017d3e5>] sysfs_write_file+0xa0/0xdd
+ [<c017d345>] sysfs_write_file+0x0/0xdd
+ [<c015077a>] vfs_write+0x64/0x8d
+ [<c01508ca>] sys_write+0x38/0x65
+ [<c0102886>] syscall_call+0x7/0xb
+ =======================
+FAULT_INJECTION: forcing a failure
+Pid: 1803, comm: sh Not tainted 2.6.25.20 #1
+ [<c018f539>] should_fail+0x94/0xb9
+ [<c014deb0>] should_failslab+0x2c/0x32
+ [<c014dffb>] __kmalloc+0x5b/0x132
+ [<c018d3a6>] kvasprintf+0x22/0x3b
+ [<c018d3a6>] kvasprintf+0x22/0x3b
+ [<c018d3d0>] kasprintf+0x11/0x15
+ [<d082a3b7>] kmodcov_dump_client+0x7c/0x493 [otto_kmodcov]
+ [<c012eb9f>] mark_held_locks+0x31/0x4b
+ [<c021fafc>] mutex_lock_nested+0x1fe/0x225
+ [<c012ec92>] trace_hardirqs_on+0xd9/0x110
+ [<c021fb1b>] mutex_lock_nested+0x21d/0x225
+ [<d082a7ef>] kmodcov_dump_store+0x21/0x3f [otto_kmodcov]
+ [<d082a7ce>] kmodcov_dump_store+0x0/0x3f [otto_kmodcov]
+ [<c01886dd>] kobj_attr_store+0xe/0x18
+ [<c017d3e5>] sysfs_write_file+0xa0/0xdd
+ [<c017d345>] sysfs_write_file+0x0/0xdd
+ [<c015077a>] vfs_write+0x64/0x8d
+ [<c01508ca>] sys_write+0x38/0x65
+ [<c0102886>] syscall_call+0x7/0xb
+ =======================
+FAULT_INJECTION: forcing a failure
+Pid: 1803, comm: sh Not tainted 2.6.25.20 #1
+ [<c018f539>] should_fail+0x94/0xb9
+ [<c014deb0>] should_failslab+0x2c/0x32
+ [<c014decd>] kmem_cache_alloc+0x17/0xea
+ [<c0150fbf>] get_empty_filp+0x1f/0x118
+ [<c0150fbf>] get_empty_filp+0x1f/0x118
+ [<c015806a>] __path_lookup_intent_open+0x15/0x70
+ [<c01583c4>] open_namei+0x99/0x564
+ [<c014fd7b>] do_filp_open+0x1d/0x32
+ [<c014d5a9>] cache_free_debugcheck+0x26f/0x289
+ [<c012eb9f>] mark_held_locks+0x31/0x4b
+ [<c014d96d>] kfree+0xc9/0xd0
+ [<c012ec92>] trace_hardirqs_on+0xd9/0x110
+ [<c014fd9f>] filp_open+0xf/0x11
+ [<d082a6c6>] kmodcov_dump_client+0x38b/0x493 [otto_kmodcov]
+ [<c012eb9f>] mark_held_locks+0x31/0x4b
+ [<c021fafc>] mutex_lock_nested+0x1fe/0x225
+ [<c012ec92>] trace_hardirqs_on+0xd9/0x110
+ [<c021fb1b>] mutex_lock_nested+0x21d/0x225
+ [<d082a7ef>] kmodcov_dump_store+0x21/0x3f [otto_kmodcov]
+ [<d082a7ce>] kmodcov_dump_store+0x0/0x3f [otto_kmodcov]
+ [<c01886dd>] kobj_attr_store+0xe/0x18
+ [<c017d3e5>] sysfs_write_file+0xa0/0xdd
+ [<c017d345>] sysfs_write_file+0x0/0xdd
+ [<c015077a>] vfs_write+0x64/0x8d
+ [<c01508ca>] sys_write+0x38/0x65
+ [<c0102886>] syscall_call+0x7/0xb
+ =======================
+otto_kmod_demo: writing /var/cov/otto_kmod_demo/demo_policy.gcda failed: -23

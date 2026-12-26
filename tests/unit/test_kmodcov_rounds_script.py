@@ -527,7 +527,7 @@ def test_the_guests_log_is_taken_away_once_in_a_pause(monkeypatch, tmp_path):
     monkeypatch.setattr(lane, "lane_guest", booted)
     monkeypatch.setattr(lane, "_take_away", taken)
     monkeypatch.setattr(lane, "_new_lines", new_lines)
-    for name in ("lock_prover_starts_on", "_start", "end_of_boot_faults"):
+    for name in ("forget_earlier_losses", "lock_prover_starts_on", "_start", "end_of_boot_faults"):
         monkeypatch.setattr(lane, name, nothing)
     boot = SimpleNamespace(session=None, out_dir=tmp_path)
     run = SimpleNamespace(guest_id="kg54-64", rounds=2, report="", kernel_log="", boot=boot)

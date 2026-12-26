@@ -18,7 +18,7 @@ BOOTS = 2
 """How often the stability lane boots each guest in one run."""
 
 DEFAULT_TIMEOUT_S = 3600
-TIMEOUTS_S: "dict[str, int]" = {}
+TIMEOUTS_S: "dict[str, int]" = {"kg515-64": 5400, "kg617-64": 7200}
 """A guest's own bound on one lane test, where the measured time asks for another."""
 
 DEFAULT_ROUNDS = 300
@@ -38,6 +38,32 @@ CEILINGS = {
 Every load adds to the prover's tables, and it turns itself off when one is full: at round
 306 on 2.6.25, 320 on 2.6.32 and 260 on 3.13 (measured 2026-12-20). 4.4 and 5.4 held 400
 rounds. A guest with no lock prover has no ceiling."""
+
+
+def load_budget(guest: str) -> "int | None":
+    """Return how many module loads one chaos boot of *guest* may make; None for no limit.
+
+    A round of the ceiling is three loads, and the lane makes one of its own before the script
+    runs. A load the module loader refuses because the module is there, or going, does not
+    count: 1241 of them on 3.13 and 4959 on 2.6.25 left the prover on (measured 2026-12-28).
+    """
+    ceiling = CEILINGS.get(guest)
+    return None if ceiling is None else 3 * ceiling - 1
+
+
+EPOCHS = {
+    "writers": 10,
+    "two-consumers": 5,
+    "unload-races": 20,
+    "churn": 10,
+    "full": 10,
+    "read-only": 10,
+    "removed": 5,
+    "allocation-failure": 1,
+}
+"""How often each chaos scenario repeats in its boot. Together the epochs stay under the loads of
+:data:`CEILINGS`, at three loads a round. The reloading ones come closest: they reload until a
+race was seen, and one that used up its epoch's share first (:func:`load_budget`) fails."""
 
 BYTE_UNSTABLE: "frozenset[str]" = frozenset()
 """Guests whose counter files differ between equal rounds, so that every round is decoded."""

@@ -85,19 +85,71 @@ CHECKPOINT = "OTTO_KMODCOV_CHECKPOINT"
 _CHECKPOINT_LINE = re.compile(rf"\b{CHECKPOINT} (\d+)\s*$")
 
 
-def checkpoint_faults(log_text: str, expected_markers: int) -> "list[str]":
+INJECTED = "FAULT_INJECTION: forcing a failure"
+"""How the kernel's fault injector starts each report; the task's stack follows."""
+
+_EXPECTED_STACK = re.compile(
+    rf"{INJECTED}|allocation failure|vmalloc error: size|kobject_add(?:_internal)? failed"
+)
+"""What prints a stack because an allocation was made to fail: the injector itself, the
+allocator's own complaint (5.15 words one of a vmalloc differently), and sysfs when it could
+not add a directory."""
+
+
+_PAGE_FAULT = re.compile(r"\bdo_page_fault\b")
+"""In the stack of a report about a page fault's allocation: some kernels then call their
+out-of-memory killer (4.4 and 3.13 do), however much memory is free."""
+
+
+def injected_reports(log_text: str) -> "list[str]":
+    """Return the injector's reports in *log_text*, each with all that follows it up to the next."""
+    return [INJECTED + rest for rest in log_text.split(INJECTED)[1:]]
+
+
+def _faults_under_injection(lines: "list[str]") -> "set[int]":
+    """Return where in *lines* the faults are, leaving out what a failed allocation explains.
+
+    That is one stack per message that prints a stack, the out-of-memory killer's among them
+    when a page fault lost the allocation.
+    """
+    explained = False
+    injector = page_fault = False
+    found = set()
+    for index, line in enumerate(lines):
+        if _EXPECTED_STACK.search(line):
+            explained = True
+            page_fault = False
+            injector = INJECTED in line
+        elif page_fault and "invoked oom-killer" in line:
+            explained = True
+            injector = page_fault = False
+        elif injector and _PAGE_FAULT.search(line):
+            page_fault = True
+        elif _FAULTS.search(line):
+            if not (explained and "Call Trace:" in line):
+                found.add(index)
+            explained = False
+    return found
+
+
+def checkpoint_faults(
+    log_text: str, expected_markers: int, *, injected: bool = False
+) -> "list[str]":
     """Return what is wrong with a kernel log drained at numbered checkpoints.
 
     *log_text* is every drain, in order. It must hold each checkpoint from 1 to
     *expected_markers* once and in order: a number that is missing means the log wrapped
     between two drains, so what the kernel said there is lost, and that is a fault as much
     as a report is. Those come first, then every fault line with the last checkpoint
-    before it.
+    before it. With *injected* allocations were made to fail while the log was written, so
+    the stacks that go with that are expected, and nothing else is.
     """
     faults = []
     reports = []
+    lines = log_text.splitlines()
+    unexpected = _faults_under_injection(lines) if injected else None
     seen: "list[int]" = []
-    for line in log_text.splitlines():
+    for index, line in enumerate(lines):
         mark = _CHECKPOINT_LINE.search(line)
         if mark is not None:
             number = int(mark.group(1))
@@ -108,7 +160,7 @@ def checkpoint_faults(log_text: str, expected_markers: int) -> "list[str]":
             elif not 1 <= number <= expected_markers:
                 faults.append(f"checkpoint {number} is none of 1 to {expected_markers}")
             seen.append(number)
-        elif _FAULTS.search(line):
+        elif _FAULTS.search(line) and (unexpected is None or index in unexpected):
             reports.append(f"after checkpoint {seen[-1] if seen else 0}: {line}")
     missing = sorted(set(range(1, expected_markers + 1)) - set(seen))
     faults += [f"checkpoint {n} is missing: the kernel log wrapped there" for n in missing]

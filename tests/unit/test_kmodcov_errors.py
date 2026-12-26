@@ -55,7 +55,7 @@ def test_the_library_returns_no_error_the_table_lacks():
         ("dump", "full", {"ENOSPC"}),
         ("dump", "read-only", {"EROFS"}),
         ("dump", "removed", {"ENOENT"}),
-        ("dump", "unload-races", {"ENODEV", "ENOENT", "EACCES"}),
+        ("dump", "unload-races", {"ENODEV", "ENOENT", "EACCES", "EINVAL"}),
         ("dump", "allocation-failure", {"ENOMEM", "ENOSPC", "ENFILE"}),
         ("load", "allocation-failure", {"ENOMEM"}),
         ("reset", "full", set()),

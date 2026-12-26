@@ -20,6 +20,7 @@ from tests.e2e.cov._kmodcov_lane_boot import (
     POLL_S,
     LaneBoot,
     end_of_boot_faults,
+    forget_earlier_losses,
     lane_boot,
     lane_guest,
     leak_report,
@@ -131,7 +132,13 @@ def control_kb(case, request, tmp_path_factory, kmodcov_tree_stager, control_boo
         control_boots[case.guest] = "the control boot did not finish"
         scratch = tmp_path_factory.mktemp("control")
         with lane_boot(
-            request, case.guest, f"{case.guest}/control", scratch, kmodcov_tree_stager, idle=True
+            request,
+            case.guest,
+            f"{case.guest}/control",
+            scratch,
+            kmodcov_tree_stager,
+            report="progress",
+            idle=True,
         ) as boot:
             run = Rounds(boot, case.guest, case.rounds, idle=True)
             faults = asyncio.run(_run_and_check(run))
@@ -155,7 +162,11 @@ def test_every_round_counts_the_same_and_leaves_nothing_behind(
 ):
     note(request.node, rounds_asked=case.rounds, memory_control_kb=control_kb)
     scratch = tmp_path_factory.mktemp("lane")
-    with lane_boot(request, case.guest, case.id, scratch, kmodcov_tree_stager) as boot:
+    # The control boot's modules too, so that a guest is built for once.
+    idle = case.rounds >= MIN_ROUNDS
+    with lane_boot(
+        request, case.guest, case.id, scratch, kmodcov_tree_stager, report="progress", idle=idle
+    ) as boot:
         run = Rounds(boot, case.guest, case.rounds)
         try:
             faults = asyncio.run(_run_and_check(run))
@@ -198,6 +209,7 @@ async def _run_and_check(run: Rounds) -> "list[str]":
     """
     budget = round_budget_s(run.guest_id)
     async with lane_guest(run.boot.session) as guest:
+        await forget_earlier_losses(run.boot, guest)
         await lock_prover_starts_on(run.boot, guest)
         await _start(guest, run)
         grew, sent_on = time.monotonic(), None

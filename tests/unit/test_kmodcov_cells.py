@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -636,3 +637,21 @@ def test_a_module_built_without_a_makefile_names_its_compiler(tree, tmp_path):
     assert f"CC={column.cc}" in argv
     assert column.kmakeflags in argv
     assert argv[-1] == "modules"
+
+
+def test_a_lane_told_to_end_still_cleans_up():
+    cleaned = []
+
+    def lane() -> None:
+        with cells.told_to_end_cleans_up():
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(5)
+            finally:
+                cleaned.append("the guest")
+
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(KeyboardInterrupt):
+        lane()
+    assert cleaned == ["the guest"]
+    assert signal.getsignal(signal.SIGTERM) is before

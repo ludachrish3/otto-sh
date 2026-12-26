@@ -114,7 +114,7 @@ class InjectionMethods:
     injector leaves its caches alone."""
 
 
-_SWEEP = InjectionMethods(load=("sweep", "filter"), dump=("sweep", "filter"))
+_SWEEP = InjectionMethods(load=("sweep", "module"), dump=("sweep", "filter"))
 _SLAB = InjectionMethods(load=("module",), dump=("filter", "override"), slab_only=True)
 _SLAB_SPARING = InjectionMethods(
     load=("module",), dump=("filter", "override"), slab_only=True, spare_leak_detector=True

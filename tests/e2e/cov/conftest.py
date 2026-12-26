@@ -19,6 +19,7 @@ from tests.e2e.cov._kmodcov_cells import (
     CellBuildCache,
     TreeStager,
     cells_from_env,
+    told_to_end_cleans_up,
     tree_grouped_order,
 )
 from tests.e2e.cov._kmodcov_lane_records import record_lane_phase, records_dir
@@ -74,8 +75,9 @@ def kmodcov_tree_stager():
     the end of the run, an interrupted one too. Does nothing unless
     ``OTTO_KMODCOV_STAGE_TREES=1``.
     """
-    stager = TreeStager()
-    try:
-        yield stager
-    finally:
-        stager.release()
+    with told_to_end_cleans_up():
+        stager = TreeStager()
+        try:
+            yield stager
+        finally:
+            stager.release()
