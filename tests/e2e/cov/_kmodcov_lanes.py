@@ -20,6 +20,31 @@ DEFAULT_TIMEOUT_S = 3600
 TIMEOUTS_S: "dict[str, int]" = {}
 """A guest's own bound on one lane test, where the measured time asks for another."""
 
+DEFAULT_ROUNDS = 300
+CEILINGS = {
+    "kg2625-32": 150,
+    "kg2625-64": 150,
+    "kg2632-64": 150,
+    "kg313-64": 150,
+    "kg44-64": 300,
+    "kg54-64": 300,
+    "kg515-32": 300,
+    "kg515-64": 300,
+    "kg617-64": 300,
+}
+"""The most rounds one boot of a guest with the lock prover may run.
+
+Every load adds to the prover's tables, and it turns itself off when one is full: at round
+306 on 2.6.25, 320 on 2.6.32 and 260 on 3.13 (measured 2026-12-20). 4.4 and 5.4 held 400
+rounds. A guest with no lock prover has no ceiling."""
+
+BYTE_UNSTABLE: "frozenset[str]" = frozenset()
+"""Guests whose counter files differ between equal rounds, so that every round is decoded."""
+
+DEFAULT_ROUND_BUDGET_S = 120.0
+ROUND_BUDGETS_S: "dict[str, float]" = {}
+"""How long one round may take before the guest counts as hung."""
+
 
 @dataclass(frozen=True)
 class StabilityCase:
@@ -27,6 +52,7 @@ class StabilityCase:
 
     guest: str
     boot: int
+    rounds: int
 
     @property
     def id(self) -> str:
@@ -64,6 +90,29 @@ def rounds_asked() -> "int | None":
     return int(text)
 
 
+def rounds_for(guest: str) -> int:
+    """Return how many rounds one boot of *guest* runs: the number asked for, or its own.
+
+    More than a guest's ceiling is refused, never cut down: a run of 300 rounds that
+    was asked for 400 would be reported as what was asked.
+    """
+    asked = rounds_asked()
+    ceiling = CEILINGS.get(guest)
+    if asked is None:
+        return ceiling or DEFAULT_ROUNDS
+    if ceiling is not None and asked > ceiling:
+        raise ValueError(
+            f"OTTO_KMODCOV_ROUNDS asks for {asked} rounds, and {guest}'s lock prover turns "
+            f"itself off in a longer boot than {ceiling}"
+        )
+    return asked
+
+
+def round_budget_s(guest: str) -> float:
+    """How long one round on *guest* may take."""
+    return ROUND_BUDGETS_S.get(guest, DEFAULT_ROUND_BUDGET_S)
+
+
 def timeout_s(guest: str) -> int:
     """How long one lane test on *guest* may take, its build and boot included."""
     return TIMEOUTS_S.get(guest, DEFAULT_TIMEOUT_S)
@@ -72,7 +121,7 @@ def timeout_s(guest: str) -> int:
 def stability_cases() -> "list[StabilityCase]":
     """Return the stability lane's cases: every chosen guest, each boot of it back to back."""
     guests = selected(stability_guests(), "OTTO_KMODCOV_LANE_GUESTS")
-    return [StabilityCase(g, boot) for g in guests for boot in range(1, BOOTS + 1)]
+    return [StabilityCase(g, boot, rounds_for(g)) for g in guests for boot in range(1, BOOTS + 1)]
 
 
 def chaos_cases() -> "list[ChaosCase]":

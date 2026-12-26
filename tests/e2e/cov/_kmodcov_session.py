@@ -9,6 +9,7 @@ cell's coverage reader.
 
 import shlex
 import shutil
+import tarfile
 from pathlib import Path
 
 from otto.host.factory import create_host_from_dict
@@ -122,12 +123,13 @@ class Guest:
         self.expected: "tuple[str, ...]" = ()
         """The version diagnostics the test predicts: the only ones its log window allows."""
 
-    async def sh(self, cmd: str) -> "tuple[int, str]":
-        res = await self.host.exec(cmd)
+    async def sh(self, cmd: str, timeout: "float | None" = None) -> "tuple[int, str]":
+        """Run *cmd*; *timeout* is for a command that may outlast the host's own limit."""
+        res = await self.host.exec(cmd, **({} if timeout is None else {"timeout": timeout}))
         return res.retcode, res.output
 
-    async def ok(self, cmd: str) -> str:
-        rc, out = await self.sh(cmd)
+    async def ok(self, cmd: str, timeout: "float | None" = None) -> str:
+        rc, out = await self.sh(cmd, timeout)
         assert rc == 0, f"{self.session.cell.guest}: `{cmd}` exited {rc}: {out!r}"
         return out
 
@@ -196,6 +198,23 @@ class Guest:
             DEMO2_SRC if module == DEMO2 else DEMO_SRC,
         )
         return {f"{unit}.c": lines for unit, lines in counts.items()}
+
+    async def fetch_tree(self, remote: str, local: Path) -> Path:
+        """Fetch the directory *remote* into *local* as one archive; answer where it is now.
+
+        One transfer whatever the number of files: a lane keeps hundreds of small ones.
+        """
+        archive = Path("/tmp/kmodcov-tree.tar")
+        parent, name = remote.rsplit("/", 1)
+        await self.ok(f"cd {shlex.quote(parent)} && tar -cf {archive} {shlex.quote(name)}")
+        local.mkdir(parents=True, exist_ok=True)
+        got = await self.host.get(archive, local)
+        assert got.status.is_ok, f"fetching {remote} from {self.session.cell.guest}: {got}"
+        await self.ok(f"rm -f {archive}")
+        with tarfile.open(local / archive.name) as tree:
+            tree.extractall(local, filter="data")
+        (local / archive.name).unlink()
+        return local / name
 
     async def taint(self) -> "int | None":
         """The kernel's taint; None only where the kernel has no taint file (2.6.16).
