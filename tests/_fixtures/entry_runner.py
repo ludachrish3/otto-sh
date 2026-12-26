@@ -18,7 +18,9 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from otto.config.completion_cache import HOST_SUMMARY_DEADLINE_ENV_VAR
 from otto.config.env import is_otto_env_var
+from tests._fixtures.completion_deadline import GENEROUS_DEADLINE
 
 if TYPE_CHECKING:
     from click.testing import Result
@@ -39,27 +41,29 @@ class CliRun:
 
 
 def clear_ambient_otto_env(monkeypatch: pytest.MonkeyPatch, otto_home: Path) -> None:
-    """Unset every ``OTTO_*`` variable, then put the test's private ``OTTO_HOME`` back.
+    """Unset every ``OTTO_*`` variable, then put back the two the suite itself sets.
 
     The one home of "a run starts with no ambient otto environment", for every
-    fixture that runs otto in-process. ``OTTO_HOME`` is the exception to the
-    clear: ``tests/conftest.py`` points every test at a private home
-    (``_hermetic_otto_home_dir``), and a run without it reads and writes the
-    real ``~/.otto``.
+    fixture that runs otto in-process. ``tests/conftest.py`` points every test
+    at a private ``OTTO_HOME`` (``_hermetic_otto_home_dir``), and a run without
+    it reads and writes the real ``~/.otto``. It also gives every test a
+    completion deadline that a loaded machine does not miss
+    (``_generous_completion_deadline``).
     """
     for key in list(os.environ):
         if is_otto_env_var(key):
             monkeypatch.delenv(key)
     monkeypatch.setenv("OTTO_HOME", str(otto_home))
+    monkeypatch.setenv(HOST_SUMMARY_DEADLINE_ENV_VAR, GENEROUS_DEADLINE)
 
 
 @pytest.fixture
 def otto_cli(monkeypatch, tmp_path, _hermetic_otto_home_dir) -> "Callable[..., CliRun]":
     """``otto_cli(argv, **env)``: run ``otto <argv>`` through the console-script ``entry()``.
 
-    Every ``OTTO_*`` variable is unset except the test's private ``OTTO_HOME``
-    (never the real ``~/.otto``), ``OTTO_XDIR`` points into *tmp_path*
-    and ``COLUMNS`` is 200. *env* is set for that one run (``None`` unsets).
+    The ``OTTO_*`` environment is :func:`clear_ambient_otto_env`'s, with
+    ``OTTO_XDIR`` pointing into *tmp_path*, and ``COLUMNS`` is 200.
+    *env* is set for that one run (``None`` unsets).
     Each run starts in a fresh ``contextvars.Context``, as a new process
     does: nothing a test or an earlier run set in a context variable is seen.
     """

@@ -15,8 +15,10 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from otto.config.completion_cache import HOST_SUMMARY_DEADLINE_ENV_VAR
 from otto.config.env import is_otto_env_var
 from otto.subcache import BUILD_TIMEOUT_ENV_VAR
+from tests._fixtures.completion_deadline import GENEROUS_DEADLINE
 from tests._fixtures.entry_runner import bash_tab
 
 if TYPE_CHECKING:
@@ -45,13 +47,16 @@ def cli_env(ottopath: "Path | str", home: Path) -> "dict[str, str]":
     written into the fixture tree, which would make a second run differ from
     the first; ``COLUMNS`` pins the render width so two runs compare byte for
     byte. A TAB that finds a sub-cache missing waits for its build up to
-    :data:`BUILD_TIMEOUT_SECONDS` rather than the user's two seconds, so a
+    :data:`BUILD_TIMEOUT_SECONDS` rather than the user's two seconds, and that
+    build waits for a host source as long as any test does
+    (:data:`~tests._fixtures.completion_deadline.GENEROUS_DEADLINE`), so a
     loaded test machine cannot turn a first TAB's answer into a partial one.
     """
     env = {k: v for k, v in os.environ.items() if not is_otto_env_var(k)}
     env["OTTOPATH"] = str(ottopath)
     env["OTTO_HOME"] = str(home)
     env[BUILD_TIMEOUT_ENV_VAR] = str(BUILD_TIMEOUT_SECONDS)
+    env[HOST_SUMMARY_DEADLINE_ENV_VAR] = GENEROUS_DEADLINE
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["COLUMNS"] = "100"
     return env

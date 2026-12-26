@@ -66,9 +66,8 @@ def _linked(*links: str) -> str:
 
 @pytest.fixture(autouse=True)
 def _fresh_enumeration(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A fresh per-process enumeration memo, and a deadline no sunny-day test reaches."""
+    """A fresh per-process enumeration memo."""
     monkeypatch.setattr(cc, "_SUMMARY_MEMO", {})
-    monkeypatch.setenv(cc.HOST_SUMMARY_DEADLINE_ENV_VAR, str(WAIT))
 
 
 _RECORDED: "list[list[Any]]" = []
@@ -602,7 +601,6 @@ def _tab_env(sut: Project, home: Path) -> dict[str, str]:
         **os.environ,
         "OTTOPATH": str(sut.root),
         "OTTO_HOME": str(home),
-        cc.HOST_SUMMARY_DEADLINE_ENV_VAR: str(WAIT),
         subcache.BUILD_TIMEOUT_ENV_VAR: "60",
         "_OTTO_COMPLETE": "complete_bash",
         "COMP_WORDS": "otto host ",
@@ -1100,7 +1098,6 @@ def test_worker_ignores_an_inherited_cancelled_context(tmp_path, otto_home):
     script = _INHERITED_CANCEL.format(checkout=str(CHECKOUT_ROOT), root=str(sut.root))
     done = subprocess.run(
         [sys.executable, "-X", "thread_inherit_context=1", "-c", script],
-        env={**os.environ, cc.HOST_SUMMARY_DEADLINE_ENV_VAR: str(WAIT)},
         capture_output=True,
         text=True,
         check=False,

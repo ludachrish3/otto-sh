@@ -18,9 +18,11 @@ from pathlib import Path
 
 import pytest
 
+from otto.config.completion_cache import HOST_SUMMARY_DEADLINE_ENV_VAR
 from otto.config.env import is_otto_env_var
 from tests._ambient_env import AMBIENT_OPT_INS as AMBIENT_OPT_IN_NOTES
 from tests._ambient_env import ambient, ambient_opt_ins
+from tests._fixtures.completion_deadline import GENEROUS_DEADLINE
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -42,7 +44,8 @@ PROBE_FLAG = "_TEST_OTTO_HERMETICITY_PROBE"
 # `_hermetic_otto_home` fixture gives every test a private home under
 # basetemp (tests/unit/test_otto_home_hermeticity.py). So the probe asserts
 # the ambient VALUE is gone and the hermetic one is in its place, rather
-# than that the variable is absent.
+# than that the variable is absent. The completion deadline is replaced the
+# same way (`_generous_completion_deadline`).
 _AMBIENT_HOME = "/somewhere/else/otto-home"
 
 
@@ -56,7 +59,9 @@ def test_probe_ambient_otto_env_is_stripped(tmp_path_factory: pytest.TempPathFac
     leaked = [
         k
         for k in os.environ
-        if is_otto_env_var(k) and k not in AMBIENT_OPT_INS and k != "OTTO_HOME"
+        if is_otto_env_var(k)
+        and k not in AMBIENT_OPT_INS
+        and k not in ("OTTO_HOME", HOST_SUMMARY_DEADLINE_ENV_VAR)
     ]
     assert leaked == [], (
         f"ambient otto configuration leaked into the test process: {leaked} "
@@ -67,6 +72,11 @@ def test_probe_ambient_otto_env_is_stripped(tmp_path_factory: pytest.TempPathFac
     assert home != _AMBIENT_HOME, f"OTTO_HOME={home!r}: the ambient value survived the strip"
     assert tmp_path_factory.getbasetemp().resolve() in Path(home).resolve().parents, (
         f"OTTO_HOME={home} is not the per-worker home under basetemp"
+    )
+    deadline = os.environ.get(HOST_SUMMARY_DEADLINE_ENV_VAR)
+    assert deadline == GENEROUS_DEADLINE, (
+        f"{HOST_SUMMARY_DEADLINE_ENV_VAR}={deadline!r} is not the suite's own: the ambient "
+        "value survived, or _generous_completion_deadline did not run"
     )
     # Positive pin (the subprocess below sets every one of them): EVERY
     # declared harness opt-in must SURVIVE the strip. Each of these is read
@@ -105,6 +115,8 @@ def test_ambient_otto_env_cannot_leak_into_a_pytest_run():
             "OTTO_XDIR": "/somewhere/else/xdir",
             # Stripped AND replaced by the per-worker hermetic home.
             "OTTO_HOME": _AMBIENT_HOME,
+            # Stripped AND replaced by the suite's own deadline.
+            HOST_SUMMARY_DEADLINE_ENV_VAR: "0.001",
             # Every declared harness opt-in: must survive.
             **_PROBE_VALUES,
         },
