@@ -697,14 +697,24 @@ async def _background_sleep(s: PtySession) -> int:
 
 
 _UNTIL_THE_SHELL_SEES_IT_STOPPED = (
-    'until jobs -l >"$HOME/.jobs" 2>&1 && grep -qiE "stopped|suspended" "$HOME/.jobs"; do :; done'
+    'until jobs -l >"$HOME/.jobs" 2>&1 && read -r j <"$HOME/.jobs" && '
+    "case $j in *[Ss]topped*|*[Ss]uspended*) true;; *) false;; esac; do :; done"
 )
 """Wait until the shell's own job table holds the stop, which ``kill`` returns before.
 
 ``jobs`` runs in the shell itself, so it reaps the stop. Without it, a shell
 that has not reaped the stop by the time the exit runs takes the job for a
 running one and exits: a dash work shell did once here, and dash was seen
-reaping a stop one command late."""
+reaping a stop one command late.
+
+The loop starts no program: ``jobs``, ``read``, ``case``, ``true`` and
+``false`` are builtins in every shell of the matrix. ksh93u+m 1.0.8 loses a
+stop it reaps while it waits on a program, if the same command line then
+starts another program: the second joins the stopped job, and ksh lists the
+job as running and exits without a refusal. A loop that ran ``grep`` once per
+pass did that whenever the stop arrived during its first ``grep`` (#2005,
+#2010); :func:`test_a_ksh_work_shell_loses_a_stop_reaped_while_a_program_runs`
+pins that ksh behaviour."""
 
 
 def _kill(pid: "int | None") -> None:
@@ -736,6 +746,41 @@ async def test_a_stopped_job_keeps_the_work_shell_and_kills_nothing(name, startu
             str((await person_state(again)).shell.pid) == work
         )  # refused again; still kills nothing
         os.kill(pid, 0)
+    finally:
+        _kill(pid)
+        _end(kept)
+
+
+@pytest.mark.skipif("ksh" not in PTY_SHELLS, reason="ksh is not installed")
+@pytest.mark.asyncio
+async def test_a_ksh_work_shell_loses_a_stop_reaped_while_a_program_runs():
+    """ksh93u+m forgets a stop it reaps during a program, once the line starts a second one.
+
+    This pins ksh's behaviour, not otto's: it is why
+    :data:`_UNTIL_THE_SHELL_SEES_IT_STOPPED` starts no program. The first
+    program stops the job and returns only once the kernel shows it stopped,
+    so ksh reaps the stop while it waits on that program. ``true`` (a program,
+    by its path) then joins the stopped job, and ksh lists the job as running
+    and leaves at the close with no refusal. If a ksh release fixes this, this
+    test fails: the fixture's caveat and the work-shell page's ksh note can go.
+    """
+    kept: list[PtySession] = []
+    pid = None
+    try:
+        async with work_shell_session("ksh", keep_shell=True, kept=kept) as s:
+            work = await _value(s, "echo $$")
+            pid = await _background_sleep(s)
+            stop = (
+                f"sh -c 'kill -STOP $0; "
+                f'until grep -q "^State:[[:space:]]*T" /proc/$0/status; do :; done\' {pid}'
+            )
+            # To a file: the job's name is the typed line, frame markers and all.
+            await _value(s, f'{stop}; /bin/true; jobs -l >"$HOME/.jobs"')
+            listed = Path(s.home, ".jobs").read_text()
+            assert "Running" in listed, listed
+            assert "Stopped" not in listed, listed
+            await _close(s)
+        assert str((await person_state(s)).shell.pid) != work  # ksh left
     finally:
         _kill(pid)
         _end(kept)
