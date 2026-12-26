@@ -6,6 +6,8 @@ product's bytes once, not N times. The answer: a scan inside
 on every input, and a file that changes between two hosts is read again.
 """
 
+import asyncio
+import contextvars
 import hashlib
 import os
 from pathlib import Path
@@ -123,6 +125,68 @@ def test_a_nested_sharing_joins_the_outer_one(tmp_path, reads):
             scan_for_instrumentation(binary)
         scan_for_instrumentation(binary)  # the inner exit did not end the sharing
     assert reads == [binary]
+
+
+# ---------------------------------------------------------------------------
+# The block's end: a task born inside it does not keep it
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_task_born_inside_a_sharing_reads_again_once_the_block_ends(tmp_path, reads):
+    # A task copies the context it is created in, so it holds the block's
+    # answers after the block has ended; they must serve no scan there.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"plain")
+    ended = asyncio.Event()
+
+    async def late_scans() -> "list[bool | None]":
+        await ended.wait()
+        return [scan_for_instrumentation(binary), scan_for_instrumentation(binary)]
+
+    with product_mod.sharing_scans():
+        assert scan_for_instrumentation(binary) is False
+        task = asyncio.create_task(late_scans())
+    ended.set()
+    assert await task == [False, False]
+    assert reads == [binary, binary, binary]
+
+
+@pytest.mark.asyncio
+async def test_a_sharing_opened_in_a_task_that_outlived_its_block_is_a_fresh_one(tmp_path, reads):
+    # A nested block normally joins the outer one; under an ended block it
+    # opens its own, which shares inside and ends with it.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"plain")
+    ended = asyncio.Event()
+
+    async def late_block() -> None:
+        await ended.wait()
+        with product_mod.sharing_scans():
+            scan_for_instrumentation(binary)
+            scan_for_instrumentation(binary)
+        scan_for_instrumentation(binary)
+
+    with product_mod.sharing_scans():
+        scan_for_instrumentation(binary)
+        task = asyncio.create_task(late_block())
+    ended.set()
+    await task
+    assert reads == [binary, binary, binary]
+
+
+def test_a_sharing_left_from_another_context_ends_without_raising(tmp_path, reads):
+    # A block held across a yield (an async generator, a fixture) may be left
+    # in a context other than the one it was entered in.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"plain")
+    block = product_mod.sharing_scans()
+    entered = contextvars.copy_context()
+    entered.run(block.__enter__)
+    entered.run(scan_for_instrumentation, binary)
+    contextvars.copy_context().run(block.__exit__, None, None, None)
+    entered.run(scan_for_instrumentation, binary)  # the ended block serves nothing
+    assert reads == [binary, binary]
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +361,31 @@ def test_a_replaced_file_is_read_again(tmp_path):
         os.utime(fresh, ns=(before.st_atime_ns, before.st_mtime_ns))
         fresh.replace(binary)
         assert scan_for_instrumentation(binary) is True
+
+
+def test_a_change_the_stat_does_not_show_is_answered_from_the_first_read(tmp_path, monkeypatch):
+    # The stated limit of the key. A change stat does not report -- bytes
+    # written through a shared mmap after the page's first write fault, or a
+    # same-size rewrite (or a recreate reusing the inode) within one tick of
+    # the timestamp clock -- leaves device, inode, size, mtime and ctime
+    # equal. Simulated exactly by holding the stat still: a real rewrite would
+    # show or hide its ctime by the kernel's timestamp granularity, a test
+    # that passed or failed by the machine. Inside a block the file answers
+    # as at its first read; the next walk reads it afresh.
+    binary = tmp_path / "app.bin"
+    binary.write_bytes(b"\0" * len(_MARKER))
+    frozen = binary.stat()
+    real = product_mod._regular_file_state
+    monkeypatch.setattr(
+        product_mod,
+        "_regular_file_state",
+        lambda path: frozen if path == binary else real(path),
+    )
+    with product_mod.sharing_scans():
+        assert scan_for_instrumentation(binary) is False
+        binary.write_bytes(_MARKER)
+        assert scan_for_instrumentation(binary) is False  # the first read's answer
+    assert scan_for_instrumentation(binary) is True  # the next walk reads it
 
 
 def test_an_unreadable_answer_is_never_shared(tmp_path, monkeypatch):

@@ -834,11 +834,12 @@ class OttoContext:
         # The verdict otto.coverage.instrumentation.detect() reports as "yes" —
         # asked of the products directly, because this layer sits beneath the
         # coverage pipeline (tach) and needs no report, only the answer. The
-        # predicate is the one cleanup and the fetch ask; imported here, like
-        # the config modules above, so it stays off the module's import path.
-        from .host.product import is_instrumented
+        # predicate is the one cleanup and the fetch ask, over the one walk
+        # that reads a shared artifact once; imported here, like the config
+        # modules above, so it stays off the module's import path.
+        from .host.product import any_instrumented
 
-        return any(is_instrumented(product) for host in hosts for product in host.products)
+        return any_instrumented(hosts)
 
     def get_host(self, host_id: str, **overrides: Unpack[HostOverrides]) -> "UnixHost":
         """Look up *host_id* among the hosts this run targets and apply any keyword overrides.
