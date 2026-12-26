@@ -24,6 +24,7 @@ from otto.host.survey.login import (
     classify_login_error,
     host_copy_on_port,
 )
+from otto.host.transport import HopTransportTornDownError
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 
@@ -499,3 +500,8 @@ async def test_a_close_after_the_outer_budget_cancelled_the_attempt_is_bounded(m
             await asyncio.wait_for(task, 5)
     finally:
         reset_binding(binding)
+
+
+def test_a_host_closed_while_it_is_surveyed_says_nothing_about_the_login():
+    out = classify_login_error(HopTransportTornDownError("box: closed"), who="login 'admin'")
+    assert (out.state, out.detail) == ("not-checkable", "box: closed")

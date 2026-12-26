@@ -950,3 +950,72 @@ class TestCloseRacesWithInFlightWork:
             await transport.close()
 
         conn._transport.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("teardown", ["close", "abort"])
+async def test_a_caller_overtaken_in_the_tunnel_queue_opens_nothing(teardown):
+    """A factory it started could fail after opening the parent, which nobody would close."""
+    dialling, may_fail = asyncio.Event(), asyncio.Event()
+    dials = 0
+
+    async def factory(_visited=None):
+        nonlocal dials
+        dials += 1
+        dialling.set()
+        await may_fail.wait()
+        raise ConnectionError("the hop refused")
+
+    hop = _SshHopTransport(factory)
+    first = asyncio.ensure_future(hop.get_tunnel())
+    await dialling.wait()
+    queued = asyncio.ensure_future(hop.get_tunnel())
+    await asyncio.sleep(0)
+    if teardown == "close":
+        await hop.close()
+    else:
+        hop.abort()
+    may_fail.set()
+
+    with pytest.raises(ConnectionError, match="the hop refused"):
+        await first
+    with pytest.raises(HopTransportTornDownError):
+        await queued
+    assert dials == 1
+
+
+@pytest.mark.asyncio
+async def test_a_caller_overtaken_in_the_forward_queue_binds_nothing():
+    binding, may_bind = asyncio.Event(), asyncio.Event()
+    binds = 0
+
+    class _Listener:
+        def close(self) -> None:
+            pass
+
+    class _Tunnel:
+        async def forward_local_port(self, *_):
+            nonlocal binds
+            binds += 1
+            binding.set()
+            await may_bind.wait()
+            return _Listener()
+
+        def abort(self) -> None:
+            pass
+
+    async def factory(_visited=None):
+        return _Tunnel()
+
+    hop = _SshHopTransport(factory)
+    first = asyncio.ensure_future(hop.forward_port("10.0.0.1", dest_port=1))
+    await binding.wait()
+    queued = asyncio.ensure_future(hop.forward_port("10.0.0.1", dest_port=2))
+    await asyncio.sleep(0)
+    hop.abort()
+    may_bind.set()
+
+    for overtaken in (first, queued):
+        with pytest.raises(HopTransportTornDownError):
+            await overtaken
+    assert binds == 1

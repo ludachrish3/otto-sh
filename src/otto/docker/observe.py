@@ -17,6 +17,7 @@ from ..config.scope import HostOutOfScopeError
 from ..errors import FieldError
 from ..host.errors import HostUnreachableError
 from ..host.host import exec_own, is_dry_run, refuse_declined_fact
+from ..host.transport import HopTransportTornDownError
 from ..host.unix_host import UnixHost
 from ..logger.mode import LogMode
 from ..result import CommandNotRunError, CommandResult
@@ -187,7 +188,7 @@ async def _exec_targets(targets: "list[LogsTarget]", *, asked: str) -> ObserveRe
     for target in targets:
         try:
             result = await exec_own(target.parent, target.command, log=LogMode.QUIET)
-        except (OSError, ConnectionError, HostUnreachableError) as e:
+        except (OSError, ConnectionError, HostUnreachableError, HopTransportTornDownError) as e:
             result = CommandResult(
                 status=Status.Failed,
                 output=f"otto: host {target.parent.id!r} unreachable: {e!r}",

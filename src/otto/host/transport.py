@@ -14,7 +14,8 @@ entire chain from the outermost hop inward.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Protocol
 
 from typing_extensions import final
@@ -84,21 +85,34 @@ def abort_ssh_connection(conn: "SSHClientConnection") -> None:
             logger.debug(f"{what} abort failed (non-fatal): {exc!r}")
 
 
-class HopTransportTornDownError(OttoError, RuntimeError):
-    """A ``close()`` overtook this operation while it was still building.
+@asynccontextmanager
+async def hold_while_current(
+    lock: asyncio.Lock, check_current: "Callable[[], None]"
+) -> "AsyncGenerator[Callable[[], None], None]":
+    """Hold *lock* for one open, unless a teardown overtook the wait for it; yield *check_current*.
 
-    Raised by the creation paths, never by ``close()`` itself: the work
-    finished, but the transport it was building for has since been torn down,
-    so the result was released rather than handed over — nothing would ever
-    have closed it.
+    *check_current* (``ConnectionManager._begin_work``) was bound before the
+    wait, so a caller overtaken in the queue opens nothing.
+    """
+    async with lock:
+        check_current()
+        yield check_current
+
+
+class HopTransportTornDownError(OttoError, RuntimeError):
+    """A close or an abandonment overtook this operation, or a close was under way as it began.
+
+    Raised by the creation paths, never by ``close()`` itself: the transport
+    it was building for has been torn down, so what it built was released
+    rather than handed over — nothing would ever have closed it. A host's
+    ``ConnectionManager`` also refuses, with this error, work that begins
+    while its ``close()`` is still under way.
 
     This is NOT "the transport is closed". A closed transport is reusable and
     will build a fresh tunnel on the next call, which is what
     ``ConnectionManager`` relies on and what several suites use deliberately to
-    force a reconnect. This error means only that one specific in-flight
-    operation lost a race with teardown, which is what cancellation produces.
-    ``ConnectionManager._check_generation`` raises it for the same reason, for
-    work on a host's own connections.
+    force a reconnect. This error means only that one specific operation met
+    a teardown; the same call works once the close has returned.
 
     ``RuntimeError`` for the same reason as the classes in ``errors.py`` — the
     ``except (ValueError, RuntimeError)`` clauses in ``otto.cli`` must keep
@@ -219,6 +233,12 @@ class _SshHopTransport:
         # ``forward_port`` records it at entry for the same reason.
         generation = self._generation
         async with self._conn_lock:
+            # A caller overtaken in the queue starts nothing: a factory that
+            # then failed would leave the parent tunnel it had opened to nobody.
+            if generation != self._generation:
+                raise HopTransportTornDownError(
+                    "hop transport was closed while a caller waited for its tunnel"
+                )
             if self._conn is not None:
                 return self._conn
             if _visited is None:
@@ -292,6 +312,10 @@ class _SshHopTransport:
         # local socket work: getaddrinfo, bind, create_server.
         conn = await self.get_tunnel()
         async with self._forward_lock:
+            if generation != self._generation:
+                raise HopTransportTornDownError(
+                    f"hop transport was closed before it forwarded to {dest_host}:{dest_port}"
+                )
             cached = self._port_forwards.get(key)
             if cached is not None:
                 return cached.get_port()

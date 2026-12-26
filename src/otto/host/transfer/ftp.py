@@ -174,13 +174,13 @@ class _CallConnection:
 
     Made when the call starts, so it belongs to that generation of the
     manager's connections: once they are closed, no later file of the call opens
-    a new one.
+    a new one. A call that starts while they are being closed is refused.
     """
 
     def __init__(self, connections: "ConnectionManager", lock: asyncio.Lock) -> None:
         self._connections = connections
         self._lock = lock
-        self._generation = connections._generation  # noqa: SLF001 — intra-package access to the manager's generation
+        self._check_current = connections._begin_work()  # noqa: SLF001 — intra-package: the call's work on the manager's connections
         self._lost: Exception | None = None
 
     async def open(self) -> None:
@@ -210,7 +210,7 @@ class _CallConnection:
                 # One exception object for every later file; its traceback is
                 # cleared so it does not grow by a raise per file.
                 raise self._lost.with_traceback(None)
-            self._connections._check_generation(generation=self._generation)  # noqa: SLF001 — intra-package access to the manager's generation
+            self._check_current()
             try:
                 client = await self._connections.ftp()
             except Exception as exc:

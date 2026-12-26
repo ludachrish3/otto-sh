@@ -8,7 +8,7 @@ final reply, a data connection) and not what a fake was written to do.
 
 import gc
 import warnings
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -43,8 +43,6 @@ async def served_ftp(root: Path) -> AsyncIterator[aioftp.Client]:
 class OneFtpClient:
     """The connection-manager surface the ftp backend uses, over one client a test chose."""
 
-    _generation = 0
-
     def __init__(self, client: Any) -> None:
         self._client = client
         self.abandoned: list[Any] = []
@@ -55,8 +53,8 @@ class OneFtpClient:
     def abandon_ftp(self, *, client: Any) -> None:
         self.abandoned.append(client)
 
-    def _check_generation(self, *, generation: int) -> None:
-        assert generation == self._generation
+    def _begin_work(self) -> "Callable[[], None]":
+        return lambda: None
 
 
 def leaked_sockets(caught: list[warnings.WarningMessage]) -> list[str]:

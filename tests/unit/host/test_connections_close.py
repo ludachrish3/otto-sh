@@ -239,6 +239,20 @@ class _RecordingStep:
         self._order.append(f"abort:{self._name}")
 
 
+class _RecordingFtp:
+    """As aioftp's client: a ``quit()`` that worked has closed it, and ``close()`` is sync."""
+
+    def __init__(self, order: list[str], name: str) -> None:
+        self._order = order
+        self._name = name
+
+    async def quit(self) -> None:
+        self._order.append(self._name)
+
+    def close(self) -> None:
+        pass
+
+
 class _RecordingSsh:
     def __init__(self, order: list[str], name: str) -> None:
         self._order = order
@@ -260,7 +274,7 @@ async def test_telnet_and_console_close_before_any_other_teardown():
     mgr._user_ssh_conns["pg"] = _RecordingSsh(order, "ssh-as-pg")
     mgr._sftp_conn = _RecordingStep(order, "sftp")
     mgr._ssh_conn = _RecordingSsh(order, "ssh")
-    mgr._ftp_conn = _RecordingStep(order, "ftp")
+    mgr._ftp_conn = _RecordingFtp(order, "ftp")
     mgr._telnet_conn = _RecordingStep(order, "telnet")
     mgr._console_conn = _RecordingStep(order, "console")
     mgr._console_endpoint = ConsoleEndpoint(
