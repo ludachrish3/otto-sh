@@ -2496,6 +2496,33 @@ def _first_party_actions_declared():
     declare()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _shared_product_tree_is_left_as_found():
+    """Fail this worker when ``tests/project1/product`` changed while it ran (#1924).
+
+    Every xdist worker reads that one tree, and ``otto test`` decides from its
+    built artifact whether the product is instrumented, so a test that builds
+    there fails runs in other groups, and only sometimes. A test builds a copy
+    (:mod:`tests._fixtures.product_tree`). The check is the files' bytes at
+    this worker's start against its end, so it does not depend on how a writer
+    is spelled: a ``make`` in a fixture and an ``otto`` child whose suite
+    builds are found alike. The comparison is
+    :func:`tests._fixtures.product_tree.tree_change`, which is unit-tested.
+
+    A fixture and not a hook, like ``_coverage_preinit_failure_is_loud``: it
+    reads nothing when no test runs, and its failure is a named teardown error
+    on this worker, not a controller ``INTERNALERROR``. The writer may be on
+    another worker, and the message says so.
+    """
+    from tests._fixtures.product_tree import SHARED_PRODUCT_DIR, tree_change, tree_fingerprint
+
+    before = tree_fingerprint(SHARED_PRODUCT_DIR)
+    yield
+    message = tree_change(before, tree_fingerprint(SHARED_PRODUCT_DIR), root=SHARED_PRODUCT_DIR)
+    if message is not None:
+        pytest.fail(message, pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_registries():
     """Snapshot every engine table before each test; restore after.
