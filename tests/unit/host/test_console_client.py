@@ -1590,6 +1590,8 @@ class TestTakeThenRelease:
 
         monkeypatch.setattr(console_mod, "CONSOLE_QUIESCE_BUDGET", 0.5)
 
+        console_gone = asyncio.Event()
+
         async def chatter(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
             with contextlib.suppress(ConnectionError):
                 while not w.is_closing():
@@ -1599,6 +1601,7 @@ class TestTakeThenRelease:
             w.close()
             with contextlib.suppress(Exception):
                 await w.wait_closed()
+            console_gone.set()
 
         server = await asyncio.start_server(chatter, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
@@ -1628,6 +1631,9 @@ class TestTakeThenRelease:
             started = loop.time()
             await c.close()
             elapsed = loop.time() - started
+            # Before Python 3.12 ``Server.wait_closed`` does not wait for the
+            # connections, and the console's own end would outlive the loop.
+            await asyncio.wait_for(console_gone.wait(), 10)
         finally:
             server.close()
             await server.wait_closed()
