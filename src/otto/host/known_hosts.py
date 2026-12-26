@@ -23,7 +23,9 @@ import contextlib
 import enum
 import errno
 import fcntl
+import functools
 import os
+import re
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -159,12 +161,65 @@ class _Line:
         return cls(marker=marker, patterns=pattern.split(","), data=data)
 
 
+_SUBJECT_ALGORITHM_PREFIX = "x509v3-"
+"""The algorithm prefix of an X.509 known-hosts entry (PKIX-SSH, RFC 6187 names)."""
+
+_SUBJECT_PREFIX = re.compile(r"(?:Distinguished[ -_]?Name|Subject|DN)[=:]?\s?", re.IGNORECASE)
+"""What opens an X.509 subject after the algorithm: ``Subject``, ``DN`` or
+``Distinguished Name``, any case, then an optional ``=`` or ``:``.
+
+The syntax asyncssh's known-hosts loader accepts, character for character
+(``[ -_]`` included, a range from space to underscore as asyncssh writes it),
+so that every line it would read as a subject is one otto refuses."""
+
+
+def _is_certificate_subject(data: str) -> bool:
+    """Whether a known-hosts line's key data is an X.509 certificate subject.
+
+    Read here rather than asked of asyncssh, whose parser for it is outside its
+    public API. A certificate itself (base64 after the algorithm) and a
+    plain key are not subjects.
+    """
+    try:
+        algorithm, rest = data.strip().split(None, 1)
+    except ValueError:
+        return False
+    return algorithm.startswith(_SUBJECT_ALGORITHM_PREFIX) and bool(_SUBJECT_PREFIX.match(rest))
+
+
 def _unwritable(path: Path, err: OSError) -> KnownHostsUnwritableError:
     return KnownHostsUnwritableError(
         f"cannot write the known-hosts file {path} ({err.strerror or err}); set "
         'ssh_options known_hosts = "<writable path>", or turn host-key checking off '
         "with verify_host_key = false"
     )
+
+
+_PARSED_TEXTS = 4
+"""How many distinct known-hosts texts :func:`_parsed` keeps: a command names
+one file, or a few when hosts set their own ``known_hosts``."""
+
+
+@functools.lru_cache(maxsize=_PARSED_TEXTS)
+def _parsed(text: str) -> asyncssh.SSHKnownHosts:
+    """Return asyncssh's parse of *text*: the one place a known-hosts file is parsed.
+
+    Remembered by the text itself, never by the file's name or stat: every
+    check still reads the file (:meth:`KnownHosts._read`), and only a read
+    that returns exactly the text already parsed reuses its parse. A file
+    rewritten in place, even to the same length within one mtime tick, is
+    another text and is parsed afresh, so nothing judged here is older than
+    the read that asked. The parse is a pure function of the text and asyncssh
+    only reads it to match, so sharing it changes no answer. A text asyncssh
+    cannot parse raises each time (an exception is not remembered).
+
+    Each connect asks the file twice (the host-key algorithms otto offers,
+    then the handshake's own check) and a first use twice more, so a command
+    opening several hosts asked asyncssh to parse the same file over and over:
+    a 300-line file cost about 18 ms a parse and a 1000-line one about 34 ms,
+    on the event loop. The memo lives in this process's memory only.
+    """
+    return asyncssh.import_known_hosts(text)
 
 
 def _matches(parsed: asyncssh.SSHKnownHosts, name: str) -> HostKeyMatch:
@@ -234,7 +289,7 @@ class KnownHosts:
         names = list(dict.fromkeys([entry_name(alias, port), alias, _bracketed_name(alias, port)]))
         self._refuse_subject_lines(text, names)
         try:
-            parsed = asyncssh.import_known_hosts(text)
+            parsed = _parsed(text)
         except ValueError as err:
             raise KnownHostsError(f"{self.path}: {err}") from err
         found = [_matches(parsed, name) for name in names]
@@ -265,9 +320,7 @@ class KnownHosts:
             entry = _Line.split(line)
             if entry is None:
                 continue
-            try:
-                asyncssh.public_key.import_certificate_subject(entry.data)
-            except asyncssh.public_key.KeyImportError:
+            if not _is_certificate_subject(entry.data):
                 continue
             marker = f"@{entry.marker} " if entry.marker else ""
             try:
