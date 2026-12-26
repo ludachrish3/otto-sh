@@ -3635,6 +3635,12 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
 
 ### Where the test suite's time goes
 
+A completion-cache write discovers each host class's verbs once while it
+serialises the per-class verb menus (`one_discovery_per_class` in
+`otto.cli.expose`), which is most of what a cold `otto` child of a test
+asked for: about 800 walks became about 130, a quarter of a cold
+`otto --help`'s CPU time.
+
 Every `make` test target writes JUnit XML under `reports/junit/<target>/`, so
 after a gate run the timings are already on disk. `scripts/junit_durations.py`
 reads them:
