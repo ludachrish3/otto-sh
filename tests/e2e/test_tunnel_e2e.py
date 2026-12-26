@@ -105,6 +105,7 @@ from tests._fixtures.tunnel_bed import (
     spawn_udp_echo,
     spawn_udp_listener,
     wait_for_listener_output,
+    wait_for_tcp_bound,
 )
 from tests.e2e._otto_subprocess import run_otto
 
@@ -545,6 +546,9 @@ async def test_foreign_socat_excluded_and_outofband_kill_degrades(tunnel_lab, re
     )
     await test2.exec(foreign_cmd, timeout=15, log=LogMode.QUIET)
     try:
+        # Listening before discovery runs: otherwise "never surfaces" holds
+        # of a socat that has not started yet.
+        await wait_for_tcp_bound(test2, "0.0.0.0", foreign_port)
         mid = await discover_tunnels(tunnel_lab)
         assert {d.tunnel.id for d in mid.tunnels} == before_ids, (
             "a plain untagged socat must not surface as a discovered tunnel"
