@@ -7,6 +7,7 @@ attribution runs (``data/kmodcov_attribution``, trimmed to the lines it reads)
 and synthetic logs; the task-list decoder walks a small synthetic memory image.
 """
 
+import contextlib
 import gzip
 import json
 import lzma
@@ -19,6 +20,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -642,7 +644,7 @@ def sysrq_less_guest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """kg2616-64 with a small memory and a config without sysrq; answers its stop directory."""
     config = tmp_path / "kg2616-64-config"
     config.write_text("# CONFIG_MAGIC_SYSRQ is not set\n")
-    monkeypatch.setattr(attrib, "asset", lambda name: config)
+    monkeypatch.setattr(attrib, "guest_config", lambda gid: config.read_text())
     monkeypatch.setattr(attrib, "dump_size", lambda gid: _SIZE)
     sd = tmp_path / "boot-01-stop"
     sd.mkdir()
@@ -1763,3 +1765,42 @@ def test_an_archive_destination_that_is_not_a_directory_refuses_before_anything_
         attrib.main(["kg44-64", "a", "1", "2", "--boots", "2"])
     assert "unknown-run exists and is not a directory" in capsys.readouterr().err
     assert _tree(runs) == before
+
+
+def test_the_build_copies_every_module_and_note_of_a_base_guest(monkeypatch, tmp_path):
+    """``CellBuild.objects`` maps a module to its units' notes, one path each."""
+    from tests.e2e.cov import _kmodcov_cells as cells
+
+    made = tmp_path / "made"
+    made.mkdir()
+
+    def file(name: str) -> Path:
+        path = made / name
+        path.write_text(name)
+        return path
+
+    built = SimpleNamespace(
+        lib_ko=file("otto_kmodcov.ko"),
+        demo_ko=file("otto_kmod_demo.ko"),
+        demo2_ko=file("otto_kmod_demo2.ko"),
+        objects={
+            "otto_kmod_demo": {u: file(f"{u}.gcno") for u in ("demo_main", "demo_parse")},
+            "otto_kmod_demo2": {"demo2_main": file("demo2_main.gcno")},
+        },
+    )
+    monkeypatch.setattr(attrib, "runs_dir", lambda: tmp_path / "runs")
+    monkeypatch.setattr(cells, "trees_kept_as_found", lambda *a: contextlib.nullcontext())
+    monkeypatch.setattr(cells, "build_cell", lambda c, scratch: built)
+    monkeypatch.setattr(
+        cells, "build_module_in_column", lambda gid, d: (d / "hello.ko").write_text("hello")
+    )
+    out = attrib.build_mods("kg44-64")
+    assert {p.name for p in out.iterdir()} == {
+        "otto_kmodcov.ko",
+        "otto_kmod_demo.ko",
+        "otto_kmod_demo2.ko",
+        "demo_main.gcno",
+        "demo_parse.gcno",
+        "demo2_main.gcno",
+        "hello.ko",
+    }

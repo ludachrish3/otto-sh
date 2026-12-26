@@ -11,7 +11,6 @@ A lane test tells what it learns through :func:`note`; the report hook in this d
 """
 
 import json
-import platform
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -32,7 +31,14 @@ KIND = "kmodcov-lane"
 _REPORTS = pytest.StashKey["dict[str, pytest.TestReport]"]()
 _FACTS = pytest.StashKey["dict[str, object]"]()
 
-LEARNED = ("rounds_asked", "rounds_run", "accelerator", "image_sha256", "kernel_release")
+LEARNED = (
+    "rounds_asked",
+    "rounds_run",
+    "accelerator",
+    "host_arch",
+    "image_sha256",
+    "kernel_release",
+)
 """The fields a test fills in while it runs; one it never reached stays null."""
 
 
@@ -51,7 +57,9 @@ class LaneRecord:
     rounds_asked: "int | None"
     rounds_run: "int | None"
     accelerator: "str | None"
-    host_arch: str
+    """How QEMU ran the guest: ``kvm`` or ``tcg``."""
+    host_arch: "str | None"
+    """The architecture of the machine that ran QEMU, not of the one that ran the test."""
     image_sha256: "str | None"
     kernel_release: "str | None"
     failure_summary: "str | None"
@@ -138,7 +146,6 @@ def record_lane_phase(
             scenario=getattr(case, "scenario", None),
             boot=getattr(case, "boot", 1),
             outcome=_outcome(reports),
-            host_arch=platform.machine(),
             failure_summary=_summary(reports),
             **learned,  # type: ignore[arg-type]
         ),
