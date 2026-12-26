@@ -58,14 +58,6 @@ local unixBed(shelf) = {
   },
 };
 
-// The 5.15 i386 guest kernels were built without CONFIG_COMPAT_32BIT_TIME, and
-// their userland is BusyBox 1.21.1, which sleeps only through the system calls
-// that option provides. `sleep` returns at once there, so that BusyBox's
-// `timeout -t`, which counts seconds by sleeping, ends its command in
-// milliseconds. The lab says so, and otto starts its netcat listener there
-// without `timeout`.
-local noTimeout = { timeout_style: 'absent' };
-
 // The old-kernel kmodcov guests behind test1 (docs/architecture/subsystems/kmodcov-guests.md):
 // one QEMU guest per kernel, each on its own /30 through TAP kgeth-<n> on test1
 // (test1's side first). The five 2.6 guests sit in 203.0.113.64/27; the newer
@@ -99,9 +91,9 @@ local kmodcovGuests = [
   { id: 'kg515-64', hop_ip: '203.0.113.153', ip: '203.0.113.154', tap: 'kgeth-12', port: 2471, gcov: 'gcov-11-wrapper' },
   { id: 'kg515-64-gcov', hop_ip: '203.0.113.157', ip: '203.0.113.158', tap: 'kgeth-13', port: 2472, gcov: 'gcov-11-wrapper' },
   { id: 'kg515-64-plain', hop_ip: '203.0.113.225', ip: '203.0.113.226', tap: 'kgeth-26', port: 2485, gcov: 'gcov-11-wrapper' },
-  { id: 'kg515-32', hop_ip: '203.0.113.161', ip: '203.0.113.162', tap: 'kgeth-14', port: 2473, gcov: 'gcov-11-wrapper', userland_options: noTimeout },
-  { id: 'kg515-32-gcov', hop_ip: '203.0.113.165', ip: '203.0.113.166', tap: 'kgeth-15', port: 2474, gcov: 'gcov-11-wrapper', userland_options: noTimeout },
-  { id: 'kg515-32-plain', hop_ip: '203.0.113.229', ip: '203.0.113.230', tap: 'kgeth-27', port: 2486, gcov: 'gcov-11-wrapper', userland_options: noTimeout },
+  { id: 'kg515-32', hop_ip: '203.0.113.161', ip: '203.0.113.162', tap: 'kgeth-14', port: 2473, gcov: 'gcov-11-wrapper' },
+  { id: 'kg515-32-gcov', hop_ip: '203.0.113.165', ip: '203.0.113.166', tap: 'kgeth-15', port: 2474, gcov: 'gcov-11-wrapper' },
+  { id: 'kg515-32-plain', hop_ip: '203.0.113.229', ip: '203.0.113.230', tap: 'kgeth-27', port: 2486, gcov: 'gcov-11-wrapper' },
   { id: 'kg617-64', hop_ip: '203.0.113.169', ip: '203.0.113.170', tap: 'kgeth-16', port: 2475, gcov: 'gcov-15-wrapper' },
   { id: 'kg617-64-gcov', hop_ip: '203.0.113.173', ip: '203.0.113.174', tap: 'kgeth-17', port: 2476, gcov: 'gcov-15-wrapper' },
   { id: 'kg617-64-plain', hop_ip: '203.0.113.233', ip: '203.0.113.234', tap: 'kgeth-28', port: 2487, gcov: 'gcov-15-wrapper' },
@@ -132,9 +124,6 @@ local kmodcovElement(g) = {
       hop: 'test1',
       creds: [{ login: 'root', password: 'otto' }],
       toolchain: { gcov: '/home/vagrant/build/kmodcov-kernels/' + g.gcov },
-      [if std.objectHas(g, 'userland_options') then 'userland_options']: g.userland_options,
-      // The guests' BusyBox, stated wherever its options are.
-      [if std.objectHas(g, 'userland_options') then 'sw_version']: '1.21.1',
       interfaces: {
         eth0: { ip: g.ip, subnet: kmodcovSubnet(g) },
       },

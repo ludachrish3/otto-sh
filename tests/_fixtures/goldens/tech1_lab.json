@@ -1068,8 +1068,6 @@
                         {"login": "root", "password": "otto"}
                     ],
                     "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-11-wrapper"},
-                    "userland_options": {"timeout_style": "absent"},
-                    "sw_version": "1.21.1",
                     "interfaces": {
                         "eth0": {"ip": "203.0.113.162", "subnet": "203.0.113.160/30"}
                     }
@@ -1094,8 +1092,6 @@
                         {"login": "root", "password": "otto"}
                     ],
                     "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-11-wrapper"},
-                    "userland_options": {"timeout_style": "absent"},
-                    "sw_version": "1.21.1",
                     "interfaces": {
                         "eth0": {"ip": "203.0.113.166", "subnet": "203.0.113.164/30"}
                     }
@@ -1120,8 +1116,6 @@
                         {"login": "root", "password": "otto"}
                     ],
                     "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-11-wrapper"},
-                    "userland_options": {"timeout_style": "absent"},
-                    "sw_version": "1.21.1",
                     "interfaces": {
                         "eth0": {"ip": "203.0.113.230", "subnet": "203.0.113.228/30"}
                     }
