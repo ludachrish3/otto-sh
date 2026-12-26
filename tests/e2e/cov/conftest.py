@@ -1,4 +1,4 @@
-"""Coverage e2e tree conftest: the kmodcov observation hook.
+"""Coverage e2e tree conftest: the kmodcov observation hook, and the nightly lanes' records.
 
 One wrapper over the report hook, the way ``tests/conformance/conftest.py``
 wires its own: the outcome is read off pytest's report after it exists.
@@ -21,6 +21,7 @@ from tests.e2e.cov._kmodcov_cells import (
     cells_from_env,
     tree_grouped_order,
 )
+from tests.e2e.cov._kmodcov_lane_records import record_lane_phase, records_dir
 from tests.e2e.cov._kmodcov_observation import observations_dir, record_phase
 
 
@@ -28,6 +29,7 @@ from tests.e2e.cov._kmodcov_observation import observations_dir, record_phase
 def pytest_runtest_makereport(item, call):
     report = yield
     record_phase(item, report, observations_dir())
+    record_lane_phase(item, report, records_dir())
     return report
 
 

@@ -246,6 +246,8 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_guest_kernel_log.py",
         "tests/unit/test_kmodcov_guest_wait.py",
         "tests/unit/test_kmodcov_kernel_columns.py",
+        "tests/unit/test_kmodcov_image_config.py",
+        "tests/unit/test_kmodcov_lane_records.py",
         "tests/unit/test_kmodcov_lanes.py",
         "tests/unit/test_kmodcov_lds.py",
         "tests/unit/test_kmodcov_loader_table.py",

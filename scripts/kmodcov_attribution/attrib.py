@@ -67,6 +67,7 @@ from tests._fixtures.kmodcov_guests import (
     qemu_binary,
     word_of,
 )
+from tests._fixtures.kmodcov_image_config import config_values, guest_config
 
 HERE = Path(__file__).resolve().parent
 GUEST_SCRIPT = HERE / "guest_script.sh"
@@ -430,8 +431,7 @@ def harness_header(gid: str) -> str:
     The config is the verified ``<guest>-config`` asset; ``evaluate`` reads these lines.
     """
     checks = list(_entry(gid).get("checks", []))
-    config = asset(f"{gid}-config").read_text(errors="replace")
-    values = dict(re.findall(r"^CONFIG_(\w+)=(\S+)", config, re.MULTILINE))
+    values = config_values(guest_config(gid))
     lines = ["HARNESS_CHECKS " + " ".join(checks)]
     lines += [
         f"HARNESS_CONFIG source={gid}-config CONFIG_{c}={values.get(c, 'n')}"
@@ -576,8 +576,7 @@ def take_task_dump(
     save or decode that fails is ``limited``, with the reason in ``tasks.txt``.
     """
     entry = _entry(gid)
-    config = asset(f"{gid}-config").read_text(errors="replace")
-    plan = evaluate.task_dump_plan(config, entry["version"], entry["arch"])
+    plan = evaluate.task_dump_plan(guest_config(gid), entry["version"], entry["arch"])
     if plan.method == "sysrq":
         return TaskDump("sysrq", mon.cmd("sendkey alt-sysrq-t", 5.0))
     layout = evaluate.TASK_LAYOUTS.get((entry["version"], entry["arch"]))
