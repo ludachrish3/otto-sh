@@ -15,7 +15,7 @@ import pytest
 
 from tests._fixtures.labdata import host_data
 from tests.conftest import ZEPHYR_LLEXT_GROUP
-from tests.e2e.console._raw import nudge, raw_console, raw_direct, server_cred, strip_ansi_bytes
+from tests.e2e.console._raw import raw_console, raw_direct, server_cred, strip_ansi_bytes
 
 pytestmark = [pytest.mark.timeout(120)]
 
@@ -27,7 +27,7 @@ _SERVER = host_data(_TEST2["server"])
 # host suites stamp for it (zephyr_no_fs), and both llext boards join the
 # llext coverage e2e's group, which drives the two of them in one run. These
 # rows do not get tests/integration/host's embedded protections (the shared
-# console lock, the wedge fast-fail): an 8 s read-only nudge needs neither.
+# console lock, the wedge fast-fail): a 12 s read-only nudge needs neither.
 _ZEPHYR_ROWS = [
     pytest.param(
         "zephyr37_nofs", marks=pytest.mark.xdist_group("zephyr_no_fs"), id="zephyr37_nofs"
@@ -51,7 +51,7 @@ def _ends_at_login(out: bytes, name: str) -> bool:
 async def test_the_server_serves_test2s_getty_through_an_ssh_forward(test2_lease):
     cred = server_cred(_TEST2["server"])
     async with raw_console(_SERVER["ip"], cred.login, cred.password, _TEST2["port"]) as line:
-        out = strip_ansi_bytes(await nudge(line))
+        out = strip_ansi_bytes(line.answer)
     assert _ends_at_login(out, "test2"), out
 
 
@@ -60,7 +60,7 @@ async def test_the_server_serves_test2s_getty_through_an_ssh_forward(test2_lease
 @pytest.mark.asyncio
 async def test_a_direct_dial_reaches_the_same_listener(test2_lease):
     async with raw_direct(_SERVER["ip"], _TEST2["port"]) as line:
-        out = strip_ansi_bytes(await nudge(line))
+        out = strip_ansi_bytes(line.answer)
     assert _ends_at_login(out, "test2"), out
 
 
@@ -72,5 +72,5 @@ async def test_the_arm_zephyr_console_shows_its_shell(ne):
     server = host_data(opts["server"])
     cred = server_cred(opts["server"])
     async with raw_console(server["ip"], cred.login, cred.password, opts["port"]) as line:
-        out = strip_ansi_bytes(await nudge(line))
+        out = strip_ansi_bytes(line.answer)
     assert b"uart:~$" in out, f"{ne} ({opts['server']}:{opts['port']}): {out!r}"
