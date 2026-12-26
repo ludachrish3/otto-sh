@@ -42,16 +42,15 @@ from ._cli import (
 )
 from ._honesty import probe_echo, probe_values
 
-# Each test leases one docker-capable host from UNIX_POOL via the
-# ``docker_host`` fixture (tests/e2e/docker/conftest.py), and runs ``otto`` as subprocesses under
-# subprocess coverage (see tests/e2e/_otto_subprocess.py).  These tests are pinned to a
-# single xdist worker via ``xdist_group("docker_e2e")``: spreading
+# With coverage on, keep all Docker tests on one worker. Spreading
 # subprocess-coverage docker tests across workers makes several workers
 # finalize coverage concurrently, which trips a coverage.py SQLite
 # schema-init race ("no such table: context") during ``cov.save()``.  The
 # per-host fd-flock still guards against same-daemon contention.
 # (Un-grouping these for daemon-pool parallelism in 248d15b reintroduced the
 # race; see tests/integration/test_docker_*.py, which kept the group.)
+# Without coverage, conftest.py adds a second mark to pool users so they
+# can run alongside tests that need the default parent.
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("docker_e2e")]
 
 
