@@ -166,6 +166,26 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "comma-separated guest ids (tests/e2e/cov/_kmodcov_guests.py, read at "
         "collection). Stripped, every published guest is booted, one at a time"
     ),
+    "OTTO_KMODCOV_LANE_GUESTS": (
+        "which guests the kmodcov stability and chaos lanes run on, comma-separated "
+        "guest ids (tests/e2e/cov/_kmodcov_lanes.py, read at collection); set by "
+        "`make kmodcov-nightly` from KMODCOV_GUESTS. Its own variable, since the lanes "
+        "refuse a kernel-gcov twin that OTTO_KMODCOV_GUESTS may name, and "
+        "`make kmodcov` collects them all. Stripped or empty, they run on every guest"
+    ),
+    "OTTO_KMODCOV_ROUNDS": (
+        "how many rounds one boot of the kmodcov stability lane runs, a positive "
+        "number (tests/e2e/cov/_kmodcov_lanes.py, read at collection); set by "
+        "`make kmodcov-nightly` from KMODCOV_ROUNDS. Stripped or empty, each "
+        "guest runs its own default"
+    ),
+    "OTTO_KMODCOV_SCENARIOS": (
+        "which scenarios the kmodcov chaos lane runs, comma-separated names from "
+        "tests/_fixtures/kmodcov_routes.py SCENARIOS (tests/e2e/cov/_kmodcov_lanes.py, "
+        "read at collection; an unknown name is refused); set by `make "
+        "kmodcov-nightly` from KMODCOV_SCENARIOS. Stripped or empty, every scenario "
+        "on every guest it applies to"
+    ),
     "OTTO_KMODCOV_GUEST_CELLS": (
         "which old-kernel guest cells the kmodcov conformance suite measures, "
         "comma-separated <guest>/<gcc|clang21> (tests/e2e/cov/_kmodcov_cells.py, "

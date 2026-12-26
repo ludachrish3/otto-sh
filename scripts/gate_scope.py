@@ -246,6 +246,7 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_guest_kernel_log.py",
         "tests/unit/test_kmodcov_guest_wait.py",
         "tests/unit/test_kmodcov_kernel_columns.py",
+        "tests/unit/test_kmodcov_lanes.py",
         "tests/unit/test_kmodcov_lds.py",
         "tests/unit/test_kmodcov_loader_table.py",
         "tests/unit/test_kmodcov_log_watch.py",
@@ -895,6 +896,10 @@ SPECIAL_TREES = [
         [STABILITY_TUNNEL],
         [STABILITY_TUNNEL],
     ),
+    # The kmodcov stability and chaos lanes: nightly and on demand. A change to one names
+    # the lane as a working check; no tip runs them.
+    ("tests/e2e/cov/test_kmodcov_stability_e2e.py", ["make kmodcov-nightly"], []),
+    ("tests/e2e/cov/test_kmodcov_chaos_e2e.py", ["make kmodcov-nightly"], []),
     (
         "tests/e2e/chaos/*",
         ["make chaos", "make chaos-embedded"],
@@ -1007,6 +1012,7 @@ COMMIT_ONLY_GOALS = [
     "stability-unit",
     "console-release-bed",
     "stability-cut-sweep",
+    "kmodcov-nightly",
 ]
 """What the commit column may emit beyond the tip's goals: a working check, never stamped,
 never in a tip. Their landing venues are CI's jobs and nightly's."""
