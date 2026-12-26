@@ -92,13 +92,10 @@ shows them as `measured <date>, no longer run`. The 2.6.16 clearance note belong
 retired debug 2.6.16 columns only: their measured cells stand on it. The plain columns
 stand on no note.
 
-The three 5.15 i386 images (`kg515-32`, `kg515-32-gcov` and `kg515-32-plain`) have a
-known defect. Their kernels were built without `CONFIG_COMPAT_32BIT_TIME`, and their
-BusyBox 1.21.1 sleeps only through the system calls that option provides. `sleep`
-returns at once on them, so `timeout -t`, which counts seconds by sleeping, ends its
-command in milliseconds. The lab entries of these three guests declare
-`timeout_style: 'absent'`, and otto then starts its netcat listener there without
-`timeout`. A rebuilt image with the option on needs no such entry.
+The three 5.15 i386 kernels (`kg515-32`, `kg515-32-gcov` and `kg515-32-plain`) are built
+with `CONFIG_COMPAT_32BIT_TIME`. Their BusyBox 1.21.1 sleeps only through the system calls
+that option provides: without it `sleep` returns at once, and `timeout -t`, which counts
+seconds by sleeping, ends its command in milliseconds.
 
 ## Addresses and ports
 

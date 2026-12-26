@@ -31,21 +31,7 @@ _RELEASES = "https://github.com/ludachrish3/otto-sh/releases/download/"
 RELEASE_BASE = f"{_RELEASES}ci-assets-kmodcov-guests-1/"
 # The release each guest is pinned to now. A commit that pins a new release moves its guests here.
 _PINNED_TO = {
-    "ci-assets-kmodcov-guests-1": _FIVE_IDS,
-    "ci-assets-kmodcov-guests-2": (
-        "kg313-64",
-        "kg313-64-gcov",
-        "kg44-64",
-        "kg44-64-gcov",
-        "kg54-64",
-        "kg54-64-gcov",
-        "kg515-64",
-        "kg515-64-gcov",
-        "kg515-32",
-        "kg515-32-gcov",
-        "kg617-64",
-        "kg617-64-gcov",
-    ),
+    "ci-assets-kmodcov-guests-1": ("kg2616-64", "kg2616-32"),
     "ci-assets-kmodcov-guests-3": (
         "kg2616-64-plain",
         "kg2616-32-plain",
@@ -56,8 +42,25 @@ _PINNED_TO = {
         "kg44-64-plain",
         "kg54-64-plain",
         "kg515-64-plain",
-        "kg515-32-plain",
         "kg617-64-plain",
+    ),
+    "ci-assets-kmodcov-guests-4": (
+        "kg2625-64",
+        "kg2625-32",
+        "kg2632-64",
+        "kg313-64",
+        "kg313-64-gcov",
+        "kg44-64",
+        "kg44-64-gcov",
+        "kg54-64",
+        "kg54-64-gcov",
+        "kg515-64",
+        "kg515-64-gcov",
+        "kg515-32",
+        "kg515-32-gcov",
+        "kg515-32-plain",
+        "kg617-64",
+        "kg617-64-gcov",
     ),
 }
 
@@ -361,28 +364,6 @@ def test_the_committed_rebuild_list_and_pins_are_sound():
     pins = _pins()
     assert kmodcov_guests.rebuild_list() == pins["rebuild"]
     assert kmodcov_guests.rebuild_violations(pins, load_recipe()) == []
-
-
-def test_the_rebuild_list_is_every_debug_guest_from_2_6_25_and_the_5_15_i386_guests():
-    """Each with the release its assets are pinned to; pinning the result empties the list."""
-    assert _pins()["rebuild"] == {
-        "kg2625-64": _R1,
-        "kg2625-32": _R1,
-        "kg2632-64": _R1,
-        "kg313-64": _R2,
-        "kg313-64-gcov": _R2,
-        "kg44-64": _R2,
-        "kg44-64-gcov": _R2,
-        "kg54-64": _R2,
-        "kg54-64-gcov": _R2,
-        "kg515-64": _R2,
-        "kg515-64-gcov": _R2,
-        "kg515-32": _R2,
-        "kg515-32-gcov": _R2,
-        "kg515-32-plain": _R3,
-        "kg617-64": _R2,
-        "kg617-64-gcov": _R2,
-    }
 
 
 def test_pins_without_a_rebuild_list_ask_for_no_rebuild(monkeypatch):

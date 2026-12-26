@@ -163,13 +163,16 @@ getty) and `userland-source-<bits>.tar.xz`, its record. Tests fetch them
 through `tests/_fixtures/kmodcov_guests.py` into
 `~/.cache/otto/kmodcov-guests/`, from the releases named in
 `tests/_fixtures/kmodcov_guest_pins.json` only, and refuse any file whose
-sha256 is not the pinned one. The guests come from three releases:
+sha256 is not the pinned one. The guests come from three of the four releases:
 
 | Release | Guests |
 |---|---|
-| `ci-assets-kmodcov-guests-1` | the five 2.6 debug guests, and the shared initramfs and userland of each word size |
-| `ci-assets-kmodcov-guests-2` | the guests from 3.13 on and their `-gcov` twins |
-| `ci-assets-kmodcov-guests-3` | the eleven `-plain` guests |
+| `ci-assets-kmodcov-guests-1` | the two 2.6.16 debug guests, and the shared initramfs and userland of each word size |
+| `ci-assets-kmodcov-guests-3` | the `-plain` guests, except `kg515-32-plain` |
+| `ci-assets-kmodcov-guests-4` | the other debug guests, the `-gcov` twins, and `kg515-32-plain` |
+
+`ci-assets-kmodcov-guests-2` holds earlier builds of guests that release 4 rebuilt; nothing
+is fetched from it any more.
 
 The debug and `-gcov` guests from 4.4 on boot with `pci=noacpi`, the first of the recipe's own
 command-line words (after `console=ttyS0` and the lab address). The PC machine
