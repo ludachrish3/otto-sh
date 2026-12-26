@@ -24,12 +24,15 @@ import os
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..errors import OttoError
 from ..result import Result
 from ..utils import Status
 from .transfer.base import aggregate_transfer, parse_file_mode
+
+if TYPE_CHECKING:
+    from ..result import CommandResult
 
 _CANNOT_TELL = "cannot tell whether it exists: a directory above it cannot be searched"
 """Why a path under an unsearchable directory is neither listed nor called missing."""
@@ -51,8 +54,26 @@ class RemoteListing:
     """Every regular file under the root (file symlinks included), as the host printed it."""
 
 
+def dir_entries(directory: str) -> str:
+    """Return the shell words naming every entry of *directory*, dot-files included.
+
+    *directory* is a shell word already (``'"$1"'``, ``.``). ``.`` and ``..``
+    are never named. A pattern that matches nothing stays as written, so a
+    loop over the words tests each with ``[ -e ] || [ -L ]`` first. The one
+    spelling of "everything in a directory": the tree walk, and the elevated
+    transfer's inbox emptying and root's removal, all use it.
+
+    >>> from otto.host.recursive_transfer import dir_entries
+    >>> print(dir_entries('"$1"'))
+    "$1"/* "$1"/.[!.]* "$1"/..?*
+    """
+    return f"{directory}/* {directory}/.[!.]* {directory}/..?*"
+
+
+_ENTRIES_OF_1 = dir_entries('"$1"')
+
 _WALK_FN = (
-    'w() { for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do '
+    f"w() {{ for p in {_ENTRIES_OF_1}; do "
     '[ -e "$p" ] || [ -L "$p" ] || continue; '
     'if [ -d "$p" ] && [ ! -L "$p" ]; then printf \'d %s\\n\' "$p"; c=$((c+1)); '
     'if [ -r "$p" ] && [ -x "$p" ]; then w "$p"; '
@@ -153,6 +174,33 @@ def parse_listing(text: str, root: Path) -> RemoteListing:
     if unreadable is not None:
         raise ListingError(f"{root}: cannot read {unreadable}")
     return RemoteListing(kind=kind, dirs=dirs, files=files)
+
+
+async def walk_with(
+    run: "Callable[[str], Awaitable[CommandResult]]", path: Path, *, who: "str | None" = None
+) -> RemoteListing:
+    """List the tree at *path* by handing :func:`walk_script` to *run*: the one tree walk.
+
+    *run* is the route the listing takes: the login's own shell, a direct-cred
+    user's connection, or an elevated transfer's step run as the named user.
+    It is given one command, the walk script, and returns its result. *who*
+    names the account the listing ran as, for the error.
+
+    Raises:
+        ~otto.result.CommandNotRunError: under a dry run, a fabricated empty
+            tree would read as "nothing to transfer".
+        ListingError: the listing command failed, or the tree holds a name a
+            line-oriented listing cannot carry.
+    """
+    from .host import refuse_declined_fact  # function-local: host imports this module lazily
+    from .shell_quote import path_operand
+
+    result = await run(walk_script(path_operand(path)))
+    refuse_declined_fact(result, asked=f"walk({str(path)!r})")
+    if not result.status.is_ok:
+        as_who = f" as {who!r}" if who is not None else ""
+        raise ListingError(f"{path}: tree listing{as_who} failed: {result.output}")
+    return parse_listing(result.output, path)
 
 
 @dataclass

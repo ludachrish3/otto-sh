@@ -134,9 +134,11 @@ def _take(root_dir: str, name: str) -> str:
     )
 
 
-def _as(user: str, command: str) -> str:
-    """*command* run as *user*: root's ``su`` to them."""
-    return f"su -s /bin/sh {user} -c {shlex.quote(command)}"
+def _as(user: str, command: str, timeout: float = elevated_transfer._METADATA_TIMEOUT_S) -> str:
+    """*command* run as *user*: root's ``su`` to them, in a session of its own with no terminal."""
+    wrapper = shlex.quote(elevated_transfer._DETACHED_AS)
+    bound = elevated_transfer._watchdog_s(timeout)
+    return f"sh -c {wrapper} sh {user} {shlex.quote(command)} {bound}"
 
 
 def _cp(src: str, dst: str) -> str:
@@ -152,6 +154,11 @@ def _fresh(root_dir: str, name: str) -> str:
     )
 
 
+def _mv_t_probe(root_dir: str) -> str:
+    """Root asking, in its own empty ``new``, whether this host's ``mv`` has ``-T``."""
+    return f"sh -c {shlex.quote(elevated_transfer._MV_T_PROBE)} sh {root_dir}/new"
+
+
 def _rm(root_dir: str) -> str:
     """Root's removal of its directory: never recursing into another account's."""
     return f"sh -c {shlex.quote(elevated_transfer._REMOVE_ROOT_DIR)} sh {root_dir}"
@@ -165,6 +172,20 @@ def _empty(root_dir: str) -> str:
 def _write(src: str, dst: str) -> str:
     """The user's write of a handed file onto its destination."""
     return f"sh -c {shlex.quote(elevated_transfer._WRITE_ONTO)} sh {src} {dst}"
+
+
+_AS_ALICE = f"sh -c {shlex.quote(elevated_transfer._DETACHED_AS)} sh alice "
+"""How every command run as alice begins."""
+
+
+def _write_mode(src: str, dst: str, before: str, mode: str) -> str:
+    """The user's write with ``--mode``: *before* set ahead of the bytes, *mode* after them."""
+    return f"sh -c {shlex.quote(elevated_transfer._WRITE_WITH_MODE)} sh {src} {dst} {before} {mode}"
+
+
+def _sizes(rd: str, *paths: str) -> str:
+    """Root reading the staging space and each get source's size, to bound the user's copy."""
+    return f"sh -c {shlex.quote(elevated_transfer._SIZES)} sh {rd} {' '.join(paths)}"
 
 
 def _staged_put(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> list[tuple[list[Path], Path]]:
@@ -498,6 +519,59 @@ class TestRootLogin:
         assert result.status is Status.Success, result.msg
         assert host._root_login_works is False
 
+    @pytest.mark.asyncio
+    async def test_a_refusal_suppressed_with_from_none_is_not_a_refused_login(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A timeout raised ``from None`` while a refusal was being handled: the timeout speaks."""
+        from otto.host._asyncssh import asyncssh
+
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        box = Box()
+        box.install(monkeypatch, host)
+
+        def refuse() -> None:
+            raise asyncssh.PermissionDenied("an unrelated refusal")
+
+        async def ssh_as(*, user: str) -> Any:
+            try:
+                refuse()
+            except asyncssh.PermissionDenied:
+                raise TimeoutError("root's login timed out") from None
+
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        with pytest.raises(TimeoutError):
+            await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert box.root_runs == []
+        assert host._root_login_works is None
+
+    @pytest.mark.asyncio
+    async def test_a_hop_refusing_its_own_login_is_raised_not_read_as_roots(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The hop is opened before root's login is tried: its refusal is the hop's."""
+        from otto.host._asyncssh import asyncssh
+
+        host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+        box = Box()
+        box.install(monkeypatch, host)
+        tried: list[str] = []
+
+        async def open_tunnel() -> None:
+            raise asyncssh.PermissionDenied("the hop refused its login")
+
+        async def ssh_as(*, user: str) -> Any:
+            tried.append(user)
+            return object()
+
+        monkeypatch.setattr(host._connections, "open_tunnel", open_tunnel)
+        monkeypatch.setattr(host._connections, "ssh_as", ssh_as)
+        with pytest.raises(asyncssh.PermissionDenied, match="hop"):
+            await host.put(_src(tmp_path), Path("/opt"), user="root")
+        assert tried == [], "root's login was tried before the hop was up"
+        assert box.root_runs == []
+        assert host._root_login_works is None
+
     @pytest.mark.parametrize(
         "failure",
         [ConnectionResetError("reset by peer"), RuntimeError("unexpected"), TimeoutError()],
@@ -602,6 +676,7 @@ class TestElevatedPut:
         assert box.roots() == [
             _make(rd, 1000),
             _take(rd, "f.txt"),
+            _mv_t_probe(rd),
             _fresh(rd, "f.txt"),
             f"chown -h 0:0 -- {rd}/new/f.txt",
             _mv(f"{rd}/new/f.txt", "/usr/local/f.txt"),
@@ -627,7 +702,7 @@ class TestElevatedPut:
 
         assert result.status is Status.Success, result.msg
         rd = box.root_dir()
-        assert box.roots()[4:-1] == [
+        assert box.roots()[5:-1] == [
             _fresh(rd, "b"),
             f"chown -h 0:0 -- {rd}/new/a {rd}/new/b",
             f"chmod 4755 -- {rd}/new/a {rd}/new/b",
@@ -657,8 +732,11 @@ class TestElevatedPut:
             f"chmod 600 -- {rd}/hold/a",
             f"chown -h 1001:1001 -- {rd}/hold/a",
             f"chmod 0711 -- {rd}/hold",
-            _as("alice", _write(f"{rd}/hold/a", "/opt/bin/a")),
-            _as("alice", "chmod 4750 -- /opt/bin/a"),
+            _as(
+                "alice",
+                _write_mode(f"{rd}/hold/a", "/opt/bin/a", "700", "4750"),
+                elevated_transfer._bound_for(src.stat().st_size),
+            ),
             _rm(rd),
         ], "no root command names a path outside root's own directory"
 
@@ -677,7 +755,11 @@ class TestElevatedPut:
 
         assert "writing it into /home/alice/conf as 'alice' failed" in result.value[a].msg
         assert result.value[b].status is Status.Success
-        assert box.roots()[-2] == _as("alice", "chmod 644 -- /home/alice/conf/b")
+        assert box.roots()[-2] == _as(
+            "alice",
+            _write_mode(f"{box.root_dir()}/hold/b", "/home/alice/conf/b", "600", "644"),
+            elevated_transfer._bound_for(b.stat().st_size),
+        ), "each file gets its mode in its own write, not in a batch after the last"
 
     @pytest.mark.asyncio
     async def test_relative_destination_lands_in_the_users_home(
@@ -856,9 +938,7 @@ class TestElevatedPut:
         roots = box.roots()
         assert roots[0] == _as("alice", "mkdir -p -- /home/alice/app/tree /home/alice/app/tree/sub")
         assert not any(c.startswith("chown") and "/home/alice" in c for c in roots)
-        assert any(
-            c.startswith("su -s /bin/sh alice") and "/home/alice/app/tree/sub/b" in c for c in roots
-        )
+        assert any(c.startswith(_AS_ALICE) and "/home/alice/app/tree/sub/b" in c for c in roots)
 
     @pytest.mark.asyncio
     async def test_inside_as_user_is_refused_naming_it(
@@ -880,7 +960,11 @@ class TestElevatedPut:
     ):
         """The inbox is the login's: root keeps only a regular file with one link from it."""
         host = _host()
-        box = Box(root_answers={"find": ("/tmp/r/in/f.txt is not a regular file with one link", 3)})
+        box = Box(
+            root_answers={
+                "with one link": ("/tmp/r/in/f.txt is not a regular file with one link", 3)
+            }
+        )
         box.install(monkeypatch, host)
         _staged_put(monkeypatch, host)
         src = _src(tmp_path)
@@ -996,6 +1080,7 @@ class TestElevatedGet:
         assert staged == [Path(rd) / "hold" / "shadow", Path(rd) / "hold" / ".bashrc"]
         assert box.roots() == [
             _make(rd, 0),
+            _sizes(rd, "/etc/shadow", "/root/.bashrc"),
             _cp("/etc/shadow", f"{rd}/in/shadow"),
             _take(rd, "shadow"),
             _cp("/root/.bashrc", f"{rd}/in/.bashrc"),
@@ -1033,6 +1118,7 @@ class TestElevatedGet:
         rd = box.root_dir()
         assert box.roots() == [
             _make(rd, 1001),
+            _sizes(rd, "/etc/hosts"),
             _as("alice", _cp("/etc/hosts", f"{rd}/in/hosts")),
             _take(rd, "hosts"),
             f"chmod 600 -- {rd}/hold/hosts",
@@ -1065,7 +1151,7 @@ class TestElevatedGet:
     ):
         """alice swapped a link into her inbox: root refuses it, and hands nothing over."""
         host = _host()
-        box = Box(root_answers={"find": ("is not a regular file with one link", 3)})
+        box = Box(root_answers={"with one link": ("is not a regular file with one link", 3)})
         box.install(monkeypatch, host)
         fetched = _fetch_all(monkeypatch, host)
 
@@ -1152,7 +1238,7 @@ class TestElevatedGet:
         result = await host.get(Path("cfg"), tmp_path, user="alice", recursive=True)
 
         assert result.status is Status.Success, result.msg
-        assert box.roots()[0].startswith("su -s /bin/sh alice -c ")
+        assert box.roots()[0].startswith(_AS_ALICE)
         assert "/home/alice/cfg" in box.roots()[0]
 
 
@@ -1162,3 +1248,238 @@ class TestCapabilities:
 
         assert UnixHost.capabilities.put_user is UserSupport.chown
         assert UnixHost.capabilities.get_user is UserSupport.chown
+
+
+# ---------------------------------------------------------------------------
+# Removing root's directory
+# ---------------------------------------------------------------------------
+
+
+class TestStagingCleanup:
+    @pytest.mark.parametrize("verb", ["put", "get"])
+    @pytest.mark.asyncio
+    async def test_a_directory_root_did_not_make_is_never_cleaned_up(
+        self, verb: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Issue #1775: another account planted the name first, holding ``in -> /etc``.
+
+        ``mkdir`` fails, and nothing more runs: no inbox emptying (as root, for
+        ``--user root``) and no removal.
+        """
+        host = _host()
+        box = Box(root_answers={_MAKE: ("mkdir: can't create directory: File exists", 1)})
+        box.install(monkeypatch, host)
+        _staged_put(monkeypatch, host)
+        sentinel = tmp_path / "etc"
+        sentinel.mkdir()
+        (sentinel / "passwd").write_text("keep")
+
+        transfer = (
+            host.put(_src(tmp_path), Path("/opt"), user="root")
+            if verb == "put"
+            else host.get([Path("/etc/shadow")], tmp_path / "back", user="root")
+        )
+        with pytest.raises(StagingRefusedError, match="File exists"):
+            await transfer
+
+        root_dir = box.root_dir()
+        ran = [c for c, _, _ in box.root_runs] + box.login_runs
+        assert not any(_EMPTY_MARK in c for c in ran), ran
+        assert not any(_REMOVE_MARK in c for c in ran), ran
+        owner = box.probe_uid if verb == "put" else 0
+        assert [c for c in box.roots() if root_dir in c] == [_make(root_dir, owner)]
+        assert (sentinel / "passwd").read_text() == "keep"
+
+
+_EMPTY_MARK = shlex.quote(elevated_transfer._EMPTY_DIR)
+_REMOVE_MARK = shlex.quote(elevated_transfer._REMOVE_ROOT_DIR)
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_that_cannot_be_emptied_still_has_roots_removal_attempted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Issue #1781: the inbox step raising does not skip root's removal of its directory."""
+    host = _host()
+    box = Box()
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    login_exec = elevated_transfer.exec_own
+
+    async def exec_own(h: Any, cmd: str, **kw: Any) -> CommandResult:
+        if _EMPTY_MARK in cmd:
+            raise PasswordRefusedError("su refused the password")
+        return await login_exec(h, cmd, **kw)
+
+    monkeypatch.setattr(elevated_transfer, "exec_own", exec_own)
+    result = await host.put(_src(tmp_path), Path("/root"), user="root")
+
+    assert result.status is Status.Success, result.msg
+    assert box.roots()[-1] == _rm(box.root_dir()), box.roots()
+
+
+@pytest.mark.asyncio
+async def test_a_root_put_where_mv_has_no_dash_t_is_refused_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Issue #1783: BusyBox before 1.33 has no ``mv -T``; nothing is copied or moved."""
+    host = _host()
+    box = Box(root_answers={'mv -f -T -- "$1/a"': ("", 1)})
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    src = _src(tmp_path)
+
+    result = await host.put(src, Path("/opt"), user="root")
+
+    assert result.status is Status.Error
+    assert "no -T (BusyBox before 1.33)" in result.value[src].msg
+    rd = box.root_dir()
+    assert box.roots() == [_make(rd, 1000), _take(rd, "f.txt"), _mv_t_probe(rd), _rm(rd)]
+
+
+@pytest.mark.asyncio
+async def test_a_root_put_whose_probe_file_cannot_be_made_does_not_blame_mv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A full or read-only ``/tmp`` fails the probe before ``mv`` is asked: say that, not -T."""
+    host = _host()
+    box = Box(root_answers={'mv -f -T -- "$1/a"': ("sh: can't create: No space left on device", 2)})
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    src = _src(tmp_path)
+
+    result = await host.put(src, Path("/opt"), user="root")
+
+    assert result.status is Status.Error
+    msg = result.value[src].msg
+    assert "No space left on device" in msg, msg
+    assert "no -T" not in msg, msg
+
+
+@pytest.mark.asyncio
+async def test_a_get_and_a_put_as_another_user_never_ask_for_mv_dash_t(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Only ``--user root``'s landing needs ``mv -T``: elsewhere it is not even asked."""
+    host = _host()
+    box = Box()
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    await host.put(_src(tmp_path), Path("/home/alice"), user="alice")
+    assert not any("mv -f -T" in c for c in box.roots()), box.roots()
+
+
+@pytest.mark.asyncio
+async def test_each_step_as_the_user_is_bounded_by_the_size_it_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Issue #1779: the account cannot hold a put or a get forever; the bound scales with size."""
+    host = _host()
+    big = 100 * 1024 * 1024
+    box = Box(root_answers={elevated_transfer._SIZES[:20]: (f"{1 << 30}\n{big}\n", 0)})
+    box.install(monkeypatch, host)
+    _staged_put(monkeypatch, host)
+    _fetch_all(monkeypatch, host)
+    bounds: dict[str, float] = {}
+    run_elevated = elevated_transfer.run_elevated
+
+    async def recording(h: Any, how: str, command: str, *, timeout: float = 120.0) -> Any:
+        if "setsid su" in command and "cp -- " in command:
+            bounds["copy"] = timeout
+        elif "setsid su" in command and "nothing is written onto it" in command:
+            bounds["write"] = timeout
+        return await run_elevated(h, how, command, timeout=timeout)
+
+    monkeypatch.setattr(elevated_transfer, "run_elevated", recording)
+    src = tmp_path / "small"
+    src.write_bytes(b"x" * 1024)
+    await host.put(src, Path("/home/alice"), user="alice")
+    await host.get(Path("/srv/big"), tmp_path, user="alice")
+
+    per_byte = 1 / elevated_transfer._SLOWEST_COPY_BPS
+    assert bounds["write"] == pytest.approx(elevated_transfer._METADATA_TIMEOUT_S + 1024 * per_byte)
+    assert bounds["copy"] == pytest.approx(elevated_transfer._METADATA_TIMEOUT_S + big * per_byte)
+    assert all(b != float("inf") for b in bounds.values()), bounds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "counted"),
+    [
+        # A sparse 1 TiB file on a filesystem with 1 MiB free: the copy can
+        # write no more than that, so the bound counts no more.
+        (f"1024\n{1 << 40}\n", 1 << 20),
+        # The free space unread: the size as it is.
+        (f"-\n{1 << 20}\n", 1 << 20),
+        # Nothing read at all: the metadata bound alone.
+        ("", 0),
+    ],
+)
+async def test_a_get_bound_never_counts_more_than_the_staging_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, counted: int
+):
+    """Issue #1779: the account's own sparse file does not buy its copy weeks."""
+    host = _host()
+    box = Box(root_answers={elevated_transfer._SIZES[:20]: (answer, 0)})
+    box.install(monkeypatch, host)
+    _fetch_all(monkeypatch, host)
+    bounds: list[float] = []
+    run_elevated = elevated_transfer.run_elevated
+
+    async def recording(h: Any, how: str, command: str, *, timeout: float = 120.0) -> Any:
+        if "setsid su" in command and "cp -- " in command:
+            bounds.append(timeout)
+        return await run_elevated(h, how, command, timeout=timeout)
+
+    monkeypatch.setattr(elevated_transfer, "run_elevated", recording)
+    await host.get(Path("/home/alice/sparse"), tmp_path, user="alice")
+
+    expected = elevated_transfer._METADATA_TIMEOUT_S + counted / elevated_transfer._SLOWEST_COPY_BPS
+    assert bounds == [pytest.approx(expected)]
+
+
+@pytest.mark.asyncio
+async def test_root_s_get_copy_is_bounded_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A source root reads can sit in another account's directory, which can swap a FIFO in."""
+    host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+    box = Box(root_answers={elevated_transfer._SIZES[:20]: ("1048576 2097152", 0)})
+    box.install(monkeypatch, host)
+    _refused_root_login(monkeypatch, host)
+    _fetch_all(monkeypatch, host)
+    bounds: list[float] = []
+    run_elevated = elevated_transfer.run_elevated
+
+    async def recording(h: Any, how: str, command: str, *, timeout: float = 120.0) -> Any:
+        if "cp -- " in command:
+            bounds.append(timeout)
+        return await run_elevated(h, how, command, timeout=timeout)
+
+    monkeypatch.setattr(elevated_transfer, "run_elevated", recording)
+    await host.get(Path("/home/alice/f"), tmp_path, user="root")
+
+    expected = elevated_transfer._bound_for(2097152)
+    assert bounds == [pytest.approx(expected)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "kept"),
+    [
+        ("Password: \n4096\n17", "4096\n17"),
+        ("Password:\r\nt f\nf /srv/x", "t f\nf /srv/x"),
+        ("4096\nPassword: is a word here", "4096\nPassword: is a word here"),
+    ],
+)
+async def test_su_s_answered_prompt_is_not_read_as_output(
+    monkeypatch: pytest.MonkeyPatch, output: str, kept: str
+):
+    """BusyBox ``su`` prints ``Password:`` to the terminal: a size or a listing must not see it."""
+    host = _host(Cred(login=LOGIN, password="v"), Cred(login="root", password="r"))
+
+    async def run_own(h: Any, cmd: str, *, sudo: bool = False, timeout: Any = None):
+        return Results.collect(items=[_ok(cmd, output)])
+
+    monkeypatch.setattr(elevated_transfer, "run_own", run_own)
+    ran = await elevated_transfer.run_elevated(host, "su", "ls -lnLd -- /srv/x")
+    assert ran.output == kept
+    assert ran.status is Status.Success

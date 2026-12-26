@@ -16,16 +16,18 @@ In it are an inbox, ``in`` (0700, owned by whoever writes into it), and
 ``hold`` and ``new`` (root's, 0700):
 
 - ``put``: the login uploads into the inbox. Root renames each upload into
-  ``hold`` and keeps it only as a regular file with one link (a symlink or
-  hard link put in the inbox is renamed back and refused). Then:
+  ``hold`` and keeps it only as a regular file with one link (anything else
+  put in the inbox is refused and removed, never renamed back; a directory
+  is left for the removal to name). Then:
 
   - for ``--user root``, root copies it to a fresh file in ``new``, gives
     that root's UID and group (``chown -h``), applies ``--mode`` (after the
     chown, so a setuid mode survives it), and moves it into place (``mv
     -T``: onto the destination name, never into a directory there);
   - for any other user, root makes it theirs, mode 0600, opens ``hold`` for
-    traversal, and the user writes it to the destination as themselves, then
-    applies ``--mode`` as themselves. Where it lands, and through which
+    traversal, and the user writes it to the destination as themselves,
+    with ``--mode``'s owner bits set before the bytes and the full mode
+    after them (``_WRITE_WITH_MODE``). Where it lands, and through which
     links, is decided by their permissions, not root's.
 
 - ``get``: the named user copies each source (a regular file only) into the
@@ -73,7 +75,9 @@ keeps :attr:`~otto.host.userland.Userland.elevation`.
 ``/tmp``, so the transfer needs room there for the whole batch (often a
 tmpfs), twice a file's size for a moment while ``--user root``'s fresh copy
 is made, and the last step is a copy or move across filesystems. Root's directory is removed
-when the call ends, success, failure or interrupt.
+when the call ends, once made, success, failure or interrupt, within the
+interrupt's teardown deadline; a directory in the inbox that its owner did
+not remove is left (root never recurses), and nothing reaps one later.
 
 **A relative destination** (or the default) lands in the named user's home,
 or under the host's ``default_dest_dir`` when that is set; a relative
@@ -81,23 +85,32 @@ or under the host's ``default_dest_dir`` when that is set; a relative
 """
 
 import logging
+import math
 import re
 import shlex
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..result import CommandResult, Result
 from ..utils import Status
 from .connections import teardown_step
-from .errors import PasswordRefusedError, StagingRefusedError, UnsupportedOnUserlandError
-from .host import exec_own, is_dry_run, refuse_declined_fact, run_own
+from .errors import (
+    PasswordRefusedError,
+    StagingRefusedError,
+    UnsupportedOnUserlandError,
+    cause_chain,
+)
+from .host import DEFAULT_COMMAND_TIMEOUT, exec_own, is_dry_run, refuse_declined_fact, run_own
 from .identity import is_root
+from .login_proxy import _SU_PROMPT
 from .privilege import elevating_with
+from .recursive_transfer import _ENTRIES_OF_1, dir_entries
 from .shell_quote import path_operand
 from .transfer import aggregate_transfer, chmod_command, parse_file_mode
+from .transfer.base import mkdir_p_command
 from .transfer.registry import connection_protocol
 
 if TYPE_CHECKING:
@@ -109,6 +122,9 @@ logger = logging.getLogger(__name__)
 
 ROOT_ALREADY = "root"
 """:func:`transfer_elevation`'s answer when the login is root: nothing to elevate."""
+
+_REFUSAL_DEPTH = 8
+"""How far down the cause chain a refused root login is looked for."""
 
 _PROBE_TIMEOUT_S = 10.0
 """Seconds each ``sudo``/``su`` usability question may take, its one password answer included."""
@@ -132,10 +148,35 @@ _NEW = "new"
 """Where ``--user root``'s put makes each fresh copy before moving it into place."""
 
 _UNBOUNDED = float("inf")
-"""A move, a copy or a tree walk takes as long as its data is large: no bound means anything."""
+"""Root's own copy and move of a put take as long as the data is large: no bound.
+
+Only root's steps on root's files get it. A step that runs as another
+account is bounded (:func:`_bound_for`), since that account can block it."""
+
+_SLOWEST_COPY_BPS = 512 * 1024
+"""The slowest local copy a step as another account is allowed (bytes a second): 512 KiB/s."""
 
 _METADATA_TIMEOUT_S = 120.0
 """Seconds a root ``chown``, ``chmod`` or ``mkdir`` may take: a wedged elevation fails."""
+
+
+def _bound_for(size: "int | None") -> float:
+    """Seconds a step as another account may take to copy *size* bytes (issue #1779).
+
+    :data:`_METADATA_TIMEOUT_S`, plus the time to copy *size* bytes at
+    :data:`_SLOWEST_COPY_BPS`. The account could otherwise hold the
+    transfer forever (a FIFO at the name, a stopped ``cat``); past the bound
+    the step is killed (:data:`_DETACHED_AS`) and that file fails.
+    """
+    return _METADATA_TIMEOUT_S + (size or 0) / _SLOWEST_COPY_BPS
+
+
+def _local_size(path: Path) -> "int | None":
+    """*path*'s size on this machine, or ``None`` when it cannot be read (gone since the upload)."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
 
 
 def elevates(host: "UnixHost", user: str | None) -> bool:
@@ -171,8 +212,13 @@ async def elevates_now(host: "UnixHost", user: str | None) -> bool:
     host._claim_loop()  # noqa: SLF001 — intra-package: a stale loop's connections are rebuilt first
     works = host._root_login_works  # noqa: SLF001 — intra-package: the host's own cache
     if works is None:
+        # Read again: claiming the loop may have rebuilt the connections.
+        connections = host._connections  # noqa: SLF001 — intra-package: the host's own creds
+        # The hop first, outside the refusal check: a hop refusing its own
+        # login raises as itself and is never read as root's being refused.
+        await connections.open_tunnel()
         try:
-            await host._connections.ssh_as(user="root")  # noqa: SLF001 — intra-package: the host's own creds
+            await connections.ssh_as(user="root")
         except Exception as exc:
             if not _refused_login(exc):
                 raise
@@ -190,20 +236,19 @@ async def elevates_now(host: "UnixHost", user: str | None) -> bool:
 def _refused_login(exc: BaseException) -> bool:
     """Whether *exc* is the server refusing the credential: asyncssh's ``PermissionDenied``.
 
-    Looked for down the cause chain, since the connection layer re-raises
-    it wrapped. Nothing else is read as a refused login: a reset, a host-key
-    refusal or an unreachable host is raised, and nothing is remembered.
+    Looked for down the cause chain (:func:`~otto.host.errors.cause_chain`),
+    since the connection layer re-raises it wrapped; a context suppressed
+    with ``from None`` is not part of it. Nothing else is read as a refused
+    login: a reset, a host-key refusal or an unreachable host is raised, and
+    nothing is remembered. The hop is already open when this is asked
+    (:func:`elevates_now`), so a refusal here is the target's.
     """
     from ._asyncssh import asyncssh  # function-local: off the host import path
 
-    seen: BaseException | None = exc
-    for _ in range(8):
-        if seen is None:
-            return False
-        if isinstance(seen, asyncssh.PermissionDenied):
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
+    return any(
+        isinstance(link, asyncssh.PermissionDenied)
+        for link in cause_chain(exc, depth=_REFUSAL_DEPTH)
+    )
 
 
 def require_login_name(host: "UnixHost", user: str) -> None:
@@ -367,7 +412,24 @@ async def run_elevated(
     else:
         with elevating_with(host, how):
             ran = await run_own(host, command, sudo=True, timeout=timeout)
+        if how == "su" and host._elevation_password("su") is not None:  # noqa: SLF001 — intra-package: the host's own elevation
+            return _without_su_prompt(ran[0])
     return ran[0]
+
+
+_LEADING_SU_PROMPT = re.compile(rf"\A\s*{_SU_PROMPT}[ \t]*(?:\r?\n)?")
+"""``su``'s own prompt at the head of an elevated command's output, and the line break after it."""
+
+
+def _without_su_prompt(ran: CommandResult) -> CommandResult:
+    """*ran* without the ``Password:`` that ``su`` printed before otto answered it.
+
+    ``su`` writes its prompt to the terminal, so it heads the output otto reads
+    back; the steps that parse that output (sizes, listings) would read it as a
+    line of theirs.
+    """
+    output = _LEADING_SU_PROMPT.sub("", ran.output, count=1)
+    return ran if output == ran.output else replace(ran, output=output)
 
 
 async def run_as(
@@ -376,15 +438,94 @@ async def run_as(
     """Run *command* as *user*: as root itself, else through root's ``su`` to them.
 
     Root's ``su`` asks no password, and ``-s /bin/sh`` reaches an account
-    whose login shell is ``nologin`` all the same. *command* runs with
-    *user*'s permissions, as it would on their own login.
+    whose login shell is ``nologin`` all the same. Not an expired or locked
+    one where ``su`` runs PAM (util-linux, shadow): PAM's account step
+    refuses it even for root, and the transfer then fails with ``su``'s own
+    error. BusyBox's ``su`` has no PAM. *command* runs with *user*'s
+    permissions, as it would on their own login, and with no terminal
+    (``_DETACHED_AS``).
     """
     if is_root(user):
         return await run_elevated(host, how, command, timeout=timeout)
     require_login_name(host, user)
     return await run_elevated(
-        host, how, f"su -s /bin/sh {user} -c {shlex.quote(command)}", timeout=timeout
+        host,
+        how,
+        f"sh -c {shlex.quote(_DETACHED_AS)} sh {user} {shlex.quote(command)} "
+        f"{_watchdog_s(timeout)}",
+        timeout=timeout,
     )
+
+
+_DETACHED_AS = (
+    "command -v setsid >/dev/null 2>&1 || "
+    '{ echo "setsid is not installed: a step as another account runs in a session '
+    'of its own, away from the terminal of the login" >&2; exit 127; }; '
+    "kids() { for s in /proc/[0-9]*/status; do while read -r k v; do "
+    '[ "$k" = PPid: ] || continue; [ "$v" = "$1" ] && { c=${s#/proc/}; echo "${c%/status}"; }; '
+    'break; done 2>/dev/null <"$s"; done; }; '
+    'stop() { for c in $(kids "$1"); do kill -s KILL -- -$c 2>/dev/null; '
+    "kill -s KILL $c 2>/dev/null; done; kill -s KILL -- -$1 2>/dev/null; "
+    "kill -s KILL $1 2>/dev/null; }; "
+    'unwatch() { [ -z "$w" ] || { for c in $(kids "$w"); do kill -s KILL $c 2>/dev/null; done; '
+    "kill -s KILL $w 2>/dev/null; }; "
+    'if [ -f "$d/s" ]; then kill -s KILL $(cat -- "$d/s") 2>/dev/null; fi; }; '
+    "p=; d=; w=; "
+    'trap \'unwatch; [ -z "$p" ] || stop "$p"; [ -z "$d" ] || rm -rf -- "$d"; exit 130\' '
+    "INT TERM HUP; "
+    "d=$(mktemp -d /tmp/otto-as.XXXXXX) || exit; "
+    'setsid su -s /bin/sh "$1" -c "$2" </dev/null >"$d/o" 2>&1 & p=$!; '
+    'if [ "$3" -gt 0 ]; then ( sleep "$3" & echo $! > "$d/s"; wait $!; rm -f -- "$d/s"; '
+    'stop "$p" ) </dev/null >/dev/null 2>&1 & w=$!; fi; '
+    "wait $p; r=$?; unwatch; "
+    'cat -- "$d/o"; rm -rf -- "$d"; exit $r'
+)
+"""Run ``$2`` as ``$1`` (root's ``su``) in a session of its own, with no terminal (issue #1776).
+
+``$3`` is the step's own bound in whole seconds (``0``: none), past which it
+is killed whatever reaches root's shell.
+
+The login's session reads a pty. A process of the other account's holding
+it, as its controlling terminal or any descriptor, could push bytes the
+login's shell then reads (``TIOCSTI``), or write where otto parses its end
+marker. So, as root:
+
+- ``setsid``: the step starts a new session, with no controlling terminal;
+- stdin is ``/dev/null``, and stdout and stderr go to a file in a directory
+  only root can enter (``mktemp -d`` under ``/tmp``, named: BusyBox 1.16's
+  bare ``mktemp -d`` makes it in the working directory), printed once the
+  step has ended;
+- the step runs in the background and is waited for, so an interrupt or
+  timeout reaching root's shell (the pty's ^C) kills the step rather than
+  leaving it running, stopped or blocked, to finish later. The trap is set
+  before the step starts. It kills ``su``'s own process group (its PID:
+  ``setsid`` runs in place, never as a group leader in a shell without job
+  control) and, found first through ``/proc``, the process group of each
+  child of ``su``'s: util-linux and shadow ``su`` run the account's shell in
+  a child that calls ``setsid()`` itself, so it leads a group of its own;
+- a watchdog kills the step the same way once ``$3`` seconds have passed,
+  and root's shell, waiting on it, then ends as usual. The ^C reaches root's
+  shell only through the elevation: util-linux ``su -c`` runs it in a
+  session of its own and passes on a signal to its child alone, which may
+  be a shell between ``su`` and this one; a dropped connection hangs up no
+  terminal of root's; and BusyBox 1.21's ``ash`` can lose a trapped signal
+  that lands while it waits. The watchdog relies on none of them: it signals
+  no shell. otto's own bound on the command (:func:`_watchdog_s`) ends
+  first. Root's shell kills the watchdog, and its ``sleep``, when the step
+  ends.
+
+The exit status is the step's own: 130 when an interrupt killed it, 137
+when the watchdog did."""
+
+_WATCHDOG_GRACE_S = 30
+"""Seconds :data:`_DETACHED_AS`'s watchdog waits past otto's own bound on the step."""
+
+
+def _watchdog_s(timeout: float) -> int:
+    """:data:`_DETACHED_AS`'s ``$3`` for a step otto bounds at *timeout* seconds (``0``: none)."""
+    if math.isinf(timeout):
+        return 0
+    return math.ceil(timeout) + _WATCHDOG_GRACE_S
 
 
 def _failure(ran: CommandResult) -> str:
@@ -425,40 +566,63 @@ async def _trusted_tmp_uid(host: "UnixHost") -> int:
 
 
 _MAKE_ROOT_DIR = (
-    'mkdir -m 0711 -- "$1" || exit; '
-    'if mkdir -m 0700 -- "$1/in" && mkdir -m 0700 -- "$1/hold" && mkdir -m 0700 -- "$1/new" '
-    '&& chmod 0711 -- "$1" && chmod 0700 -- "$1/in" "$1/hold" "$1/new" '
-    '&& chown -h "$2" -- "$1/in"; then exit 0; fi; '
-    'rm -rf -- "$1"; exit 1'
+    "umask 077; "
+    'mkdir -- "$1" || exit; '
+    'if chmod 0700 -- "$1" && [ -z "$(ls -A "$1")" ] '
+    '&& mkdir -- "$1/in" && mkdir -- "$1/hold" && mkdir -- "$1/new" '
+    '&& chmod 0700 -- "$1/in" "$1/hold" "$1/new" && chown -h "$2" -- "$1/in" '
+    '&& chmod 0711 -- "$1"; then exit 0; fi; '
+    'rmdir -- "$1/in" "$1/hold" "$1/new" "$1" 2>/dev/null; '
+    'echo "$1: could not be made private to root, so nothing is staged in it" >&2; exit 1'
 )
 """Make root's directory ``$1`` (0711): ``in`` (0700, owned by UID ``$2``), ``hold`` and ``new``.
 
 ``mkdir`` without ``-p``: a path already there is refused, never reused.
-The explicit ``chmod`` after each ``mkdir`` also sets the ACL mask, so a
-default ACL on ``/tmp`` grants nobody more than the mode does. Half made is
-removed again (root made every part of it, so nothing there is anyone
-else's)."""
+Private from the first moment, on every ``mkdir``: under ``umask 077``, and
+with no ``-m`` (BusyBox creates with ``0777 & ~umask`` and applies ``-m``
+only afterwards, issue #1777). The ``chmod 0700`` then also sets the ACL
+mask, which a default ACL on ``/tmp`` would otherwise leave open, and
+anything another account wrote into ``$1`` before it refuses the directory
+(``ls -A``). The layout is built while ``$1`` is 0700 and opened for
+traversal (0711) last. A half-made directory is taken apart with ``rmdir``
+only, never a recursive ``rm``: what another account put there stays, in a
+directory only root can enter."""
 
-_EMPTY_DIR = 'cd -- "$1" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'
+_EMPTY_DIR = f'cd -- "$1" 2>/dev/null || exit 0; rm -rf -- {dir_entries(".")}; exit 0'
 """Remove everything in ``$1``, run as the directory's own owner: their permissions, not root's."""
 
+_LS_FIELDS = 'fields() { set -f; set -- $(ls -ldn "$1"); set +f; echo "$2 $3"; }; '
+"""``fields PATH`` prints PATH's link count and owning UID, from ``ls -ldn``: never followed.
+
+``ls`` is in every userland otto drives; ``find -user``/``-links`` and
+``stat`` are BusyBox build options (issue #1783). Both fields come before
+the name, so no name can shift them, and globbing is off while they are
+split."""
+
+_IS_ROOTS_DIR = (
+    _LS_FIELDS + 'roots_dir() { [ -d "$1" ] && [ ! -L "$1" ] || return 1; '
+    'set -- $(fields "$1"); [ "$2" = 0 ]; }; '
+)
+"""``roots_dir PATH``: true only for a directory (not a link to one) owned by UID 0."""
+
 _REMOVE_ROOT_DIR = (
-    '[ -n "$(find "$1" -prune -type d -user 0 2>/dev/null)" ] || exit 0; '
+    _IS_ROOTS_DIR + '[ -e "$1" ] || [ -L "$1" ] || exit 0; '
+    'roots_dir "$1" || { echo "$1 is not a directory owned by root, so it was left as it is" >&2; '
+    "exit 1; }; "
     'chown -h 0:0 -- "$1/in" 2>/dev/null; chmod 0700 -- "$1/in" 2>/dev/null; '
     "left=; "
-    "for d in in hold new; do "
-    'for e in "$1/$d"/* "$1/$d"/.[!.]* "$1/$d"/..?*; do '
+    f"unlink_all() {{ for e in {_ENTRIES_OF_1}; do "
     '[ -e "$e" ] || [ -L "$e" ] || continue; '
     'if [ -d "$e" ] && [ ! -L "$e" ]; then left="$left $e"; else rm -f -- "$e"; fi; '
-    "done; "
-    'rmdir -- "$1/$d" 2>/dev/null; '
-    "done; "
+    "done; }; "
+    'for d in in hold new; do unlink_all "$1/$d"; rmdir -- "$1/$d" 2>/dev/null; done; '
     'rmdir -- "$1" && exit 0; '
     'echo "left behind:${left:- (unknown)}" >&2; exit 1'
 )
 """Remove root's directory ``$1`` as root, never recursing into anything another account made.
 
-Touches nothing unless ``$1`` is a directory root owns. The inbox is taken
+Touches nothing unless ``$1`` is a directory root owns, and says so (a
+failure the caller warns about) when it is there but is not. The inbox is taken
 back first (root's, 0700), so its owner can change nothing in it from then
 on; each remaining entry is unlinked, a symbolic link as itself, and a
 directory someone else made is left in place and named rather than
@@ -476,6 +640,16 @@ async def _make_root_dir(host: "UnixHost", how: str, root_dir: Path, *, inbox_ow
 
     Root's chown, chmod, rename, copy and move name only paths inside it, so
     no other account can swap what they reach.
+
+    Returns only once the directory is made: its caller removes it only
+    then. A directory this call did not make (one another account planted at
+    the name first, so ``mkdir`` failed) is never cleaned up: emptying its
+    inbox would act on whatever that account put there, as the inbox's owner,
+    who is root for ``get --user root``. A call interrupted while the
+    directory is being made leaves it in place, empty.
+
+    Raises:
+        ~otto.host.errors.StagingRefusedError: the directory was not made.
     """
     made = await run_elevated(
         host,
@@ -495,8 +669,9 @@ async def _remove_root_dir(
 
     The inbox is emptied first as its owner (*inbox_owner*, ``None`` for the
     login), then root removes what is left without recursing
-    (``_REMOVE_ROOT_DIR``). Safe to call for a directory that was never
-    made. A directory that cannot be removed is a warning, naming what is left.
+    (``_REMOVE_ROOT_DIR``). Only for a directory :func:`_make_root_dir`
+    made: the inbox step acts on what is in it as the inbox's owner. A
+    directory that cannot be removed is a warning, naming what is left.
     """
     from ..lifecycle import compensate  # function-local: off the host import path
 
@@ -504,11 +679,15 @@ async def _remove_root_dir(
     remove = f"sh -c {shlex.quote(_REMOVE_ROOT_DIR)} sh {path_operand(root_dir)}"
 
     async def cleanup() -> None:
-        with teardown_step(host.name, "root staging-dir removal"):
+        # Two steps, each guarded on its own: an inbox that could not be
+        # emptied (a refused su password, say) still has root's removal
+        # attempted, so a get's copies in hold/ do not stay.
+        with teardown_step(host.name, "staging inbox emptying"):
             if inbox_owner is None:
                 await exec_own(host, inbox)
             else:
                 await run_as(host, how, inbox_owner, inbox)
+        with teardown_step(host.name, "root staging-dir removal"):
             removed = await run_elevated(host, how, remove)
             if not removed.status.is_ok:
                 logger.warning(
@@ -601,8 +780,10 @@ async def put(
     who = await account(host, user)
     login_uid = await _trusted_tmp_uid(host)
     root_dir = _new_root_dir()
+    made = False
     try:
         await _make_root_dir(host, how, root_dir, inbox_owner=login_uid)
+        made = True
         staged = await host.put(
             sending, root_dir / _INBOX, show_progress=show_progress, concurrent=concurrent
         )
@@ -635,7 +816,8 @@ async def put(
             )
         return aggregate_transfer(per_file={f: per_file[f] for f in files})
     finally:
-        await _remove_root_dir(host, how, root_dir, inbox_owner=None)
+        if made:
+            await _remove_root_dir(host, how, root_dir, inbox_owner=None)
 
 
 async def _land_as_root(
@@ -653,7 +835,33 @@ async def _land_as_root(
     The fresh copy is a file the login never had a handle on: a descriptor it
     kept open on its upload, or a link it made to it, reaches only the old
     file, which is removed.
+
+    The landing is ``mv -T``, onto the destination name and never into a
+    directory there, so first root asks whether this host's ``mv`` has
+    ``-T`` (BusyBox before 1.33 does not), in its own empty ``new``; without
+    it nothing is copied or moved, and each file says why.
     """
+    if _held(per_file):
+        probe = await run_elevated(
+            host, how, f"sh -c {shlex.quote(_MV_T_PROBE)} sh {path_operand(root_dir / _NEW)}"
+        )
+        if not probe.status.is_ok and probe.retcode == _PROBE_FILE_NOT_MADE:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: uploaded, but root could not make a file in its own staging "
+                    f"directory ({_failure(probe)}), so it was not moved into {dest_dir}"
+                ),
+            )
+        elif not probe.status.is_ok:
+            _flip_landed(
+                per_file,
+                lambda f: (
+                    f"{f}: uploaded, but this host's mv has no -T (BusyBox before 1.33), "
+                    f"which --user root needs to land a file onto its name rather than into "
+                    f"a directory there, so it was not moved into {dest_dir}"
+                ),
+            )
     for f, r in list(per_file.items()):
         if r.status is not Status.Success:
             continue
@@ -744,7 +952,14 @@ async def _land_as_user(
                     f"was not written into {dest_dir}: {_failure(handed)}"
                 ),
             )
-    landed: list[Path] = []
+    # With a mode, each file gets it in its own write, before any byte lands
+    # (issue #1778): a batched chmod after the last file left the earlier
+    # ones readable under the umask until then.
+    script, modes = (
+        (_WRITE_ONTO, "")
+        if mode is None
+        else (_WRITE_WITH_MODE, f" {_mode_while_written(mode):o} {mode:o}")
+    )
     for f, r in list(per_file.items()):
         if r.status is not Status.Success:
             continue
@@ -753,27 +968,22 @@ async def _land_as_user(
             host,
             how,
             user,
-            f"sh -c {shlex.quote(_WRITE_ONTO)} sh {path_operand(r.value)} {path_operand(target)}",
-            timeout=_UNBOUNDED,
+            f"sh -c {shlex.quote(script)} sh {path_operand(r.value)} {path_operand(target)}{modes}",
+            timeout=_bound_for(_local_size(f)),
         )
         if wrote.status.is_ok:
             per_file[f] = Result(status=Status.Success, value=target)
-            landed.append(target)
+        elif mode is not None and wrote.retcode == _MODE_NOT_SET:
+            per_file[f] = Result(
+                status=Status.Error,
+                msg=f"{f}: written into {dest_dir} as {user!r}, but setting mode "
+                f"0o{mode:o} failed: {_failure(wrote)}",
+            )
         else:
             per_file[f] = Result(
                 status=Status.Error,
                 msg=f"{f}: uploaded, but writing it into {dest_dir} as {user!r} failed: "
                 f"{_failure(wrote)}",
-            )
-    if landed and mode is not None:
-        chmod = await run_as(host, how, user, chmod_command(mode=mode, paths=landed))
-        if not chmod.status.is_ok:
-            _flip_landed(
-                per_file,
-                lambda f: (
-                    f"{f}: written into {dest_dir} as {user!r}, but setting mode "
-                    f"0o{mode:o} failed: {_failure(chmod)}"
-                ),
             )
 
 
@@ -800,9 +1010,14 @@ async def get(
     login_uid = await _trusted_tmp_uid(host)
     per_file = _same_names(files, dest_dir, "fetch")
     root_dir = _new_root_dir()
+    made = False
     try:
         await _make_root_dir(host, how, root_dir, inbox_owner=who.uid)
+        made = True
         staged: list[Path] = []
+        # Bounded for root too: a source root reads can sit under another
+        # account's directory, which can swap a FIFO in after the check.
+        sizes = await _sizes(host, how, root_dir, [f for f in files if f not in per_file])
         for f in files:
             if f in per_file:
                 continue
@@ -812,7 +1027,7 @@ async def get(
                 user,
                 f"sh -c {shlex.quote(_COPY_REGULAR)} sh "
                 f"{path_operand(f)} {path_operand(root_dir / _INBOX / f.name)}",
-                timeout=_UNBOUNDED,
+                timeout=_bound_for(sizes.get(f)),
             )
             if not ran.status.is_ok:
                 per_file[f] = Result(
@@ -855,29 +1070,133 @@ async def get(
                     per_file[f] = by_copy.get(root_dir / _HOLD / f.name, fallback)
         return aggregate_transfer(per_file={f: per_file[f] for f in files})
     finally:
-        await _remove_root_dir(host, how, root_dir, inbox_owner=user)
+        if made:
+            await _remove_root_dir(host, how, root_dir, inbox_owner=user)
 
 
 _TAKE_OWN_FILE = (
-    'mv -f -T -- "$1" "$2" || exit; '
-    'if [ -n "$(find "$2" -prune -type f -links 1)" ]; then exit 0; fi; '
+    _LS_FIELDS + 'mv -f -- "$1" "$2" || exit; '
+    'if [ -f "$2" ] && [ ! -L "$2" ]; then set -- "$1" "$2" $(fields "$2"); '
+    '[ "$3" = 1 ] && exit 0; fi; '
     'echo "$1 is not a regular file with one link" >&2; '
-    'mv -f -T -- "$2" "$1" 2>/dev/null; exit 3'
+    '[ -d "$2" ] && [ ! -L "$2" ] || rm -f -- "$2"; exit 3'
 )
 """Rename ``$1`` (in the inbox) to ``$2`` (in ``hold``), keeping it only as a regular file.
 
-The rename moves a symbolic link itself, never what it names; ``find -type
-f`` never follows one, and ``-links 1`` refuses a hard link to some other
-file. Whatever was refused is renamed back into the inbox (``-T``: onto that
-name, never into a directory there), where its owner's cleanup removes it."""
+``$2`` is a fresh name in root's own ``hold``, so a plain ``mv`` renames
+onto it (no ``mv -T``, which BusyBox has only from 1.33). The rename moves
+a symbolic link itself, never what it names; ``[ ! -L ]`` and a link count
+of 1 refuse a symbolic link and a hard link to some other file. A refused
+entry is never renamed back: the inbox's owner could by then have put a
+link to a directory at that name, and root's ``mv`` would land in it. It is
+unlinked where it is instead, or, a directory, left for
+:data:`_REMOVE_ROOT_DIR` to name."""
+
+_MV_T_PROBE = (
+    ': > "$1/a" || exit 2; mv -f -T -- "$1/a" "$1/b" 2>/dev/null; r=$?; '
+    'rm -f -- "$1/a" "$1/b"; [ "$r" = 0 ] || exit 1; exit 0'
+)
+"""Exit 0 only when ``mv -T`` renames a file in ``$1`` (root's empty ``new``), as landing needs.
+
+Exit 1 when ``mv`` refuses ``-T``; exit 2, with the shell's own error, when
+the probe's file could not even be made (a full or read-only ``/tmp``)."""
+
+_PROBE_FILE_NOT_MADE = 2
+""":data:`_MV_T_PROBE`'s exit status when its file could not be made: ``mv`` was not asked."""
 
 _FRESH_COPY = 'cp -- "$1" "$2" || exit; exec rm -f -- "$1"'
 """Copy ``$1`` to a new file ``$2`` (both in root's directory), then remove ``$1``."""
 
-_WRITE_ONTO = 'exec cat -- "$1" > "$2"'
-"""Write ``$1``'s bytes onto ``$2``, as the user: a directory at ``$2`` is refused by the shell.
+_NOT_REGULAR = (
+    'if [ -e "$2" ] && [ ! -f "$2" ]; then '
+    'echo "$2 is there and is not a regular file, so nothing is written onto it" >&2; exit 3; fi; '
+)
+"""Refuse a destination that exists and is not a regular file: a FIFO there would block forever."""
 
-An existing file keeps its owner and mode, as an upload onto it would."""
+_WRITE_ONTO = _NOT_REGULAR + 'exec cat -- "$1" > "$2"'
+"""Write ``$1``'s bytes onto ``$2``, as the user: only onto a regular file or a new name.
+
+An existing file keeps its owner and mode, as an upload onto it would. A
+directory, FIFO or device at ``$2`` is refused before anything is opened
+(issue #1779); one swapped in after that check is cut off by the step's
+bound (:func:`_bound_for`)."""
+
+_SIZES = (
+    'avail() { set -f; set -- $(df -k "$1" 2>/dev/null | tail -n 1); set +f; '
+    'if [ $# -ge 5 ]; then shift $(($# - 3)); echo "$1"; else echo -; fi; }; '
+    'avail "$1"; shift; '
+    'for f do s=$(ls -lnLd -- "$f" 2>/dev/null) || { echo -; continue; }; '
+    'set -f; set -- $s; set +f; echo "$5"; done'
+)
+"""Print the KiB free on ``$1``'s filesystem, then each further argument's size in bytes.
+
+One line each, ``-`` for one not read. The free space is ``df -k``'s
+third field from the end of its last line (a long device name wraps onto a
+line of its own); the size is ``ls -lnLd``'s fifth field."""
+
+
+async def _sizes(
+    host: "UnixHost", how: str, root_dir: Path, files: "list[Path]"
+) -> "dict[Path, int | None]":
+    """Each of *files*' size as a bound may count it, as root reads it, else ``None``.
+
+    Root's view, not the named account's: the step it bounds is the
+    account's, and the account cannot hold this one. A size is never more
+    than the space free on *root_dir*'s filesystem, where the copy lands: a
+    sparse file the account makes as large as it likes could otherwise give
+    its own copy a bound of weeks, and no copy can outgrow that space.
+    """
+    if not files:
+        return {}
+    ops = " ".join(path_operand(f) for f in files)
+    ran = await run_elevated(
+        host, how, f"sh -c {shlex.quote(_SIZES)} sh {path_operand(root_dir)} {ops}"
+    )
+    lines = ran.output.split() if ran.status.is_ok else []
+    if len(lines) != len(files) + 1:
+        logger.warning(
+            f"{host.name}: the sources' sizes could not be read "
+            f"({_failure(ran)}), so each copy is bounded at "
+            f"{_METADATA_TIMEOUT_S:.0f} seconds"
+        )
+        return dict.fromkeys(files)
+    free, *each = lines
+    room = int(free) * 1024 if free.isdigit() else None
+    sizes: dict[Path, int | None] = {}
+    for f, n in zip(files, each, strict=True):
+        size = int(n) if n.isdigit() else None
+        sizes[f] = size if size is None or room is None else min(size, room)
+    return sizes
+
+
+_MODE_NOT_SET = 4
+""":data:`_WRITE_WITH_MODE`'s exit status when the bytes landed but the final ``chmod`` failed."""
+
+_WRITE_WITH_MODE = (
+    _NOT_REGULAR + "umask 077; "
+    'if [ -e "$2" ]; then chmod "$3" -- "$2" || exit; fi; '
+    'exec 3>"$2" || exit; chmod "$3" -- "$2" || exit; '
+    'cat -- "$1" >&3 || exit; exec 3>&-; '
+    f'chmod "$4" -- "$2" || exit {_MODE_NOT_SET}'
+)
+"""Write ``$1``'s bytes onto ``$2`` as the user, never readable beyond mode ``$4`` (issue #1778).
+
+``$3`` is ``$4``'s owner bits plus owner write, set before any byte is
+written: on an existing file before it is opened, so its old bytes are
+never opened up to others either (and a file the user may write but not
+chmod is refused untouched), and on a new one, made under ``umask 077``,
+right after. ``$4``, the mode asked for, is set last: a write by anyone but
+root clears setuid and setgid, so set earlier they would not survive it.
+
+The file is written in place, so a reader that opened it before the put
+still reads the new bytes through that descriptor: the mode guards opens,
+not ones already made."""
+
+
+def _mode_while_written(mode: int) -> int:
+    """:data:`_WRITE_WITH_MODE`'s ``$3``: *mode*'s owner bits plus owner write, no more."""
+    return (mode & 0o700) | 0o200
+
 
 _COPY_REGULAR = (
     "umask 077; "
@@ -901,25 +1220,22 @@ async def mkdir_all(host: "UnixHost", paths: list[Path], *, user: str) -> Result
     if not paths:
         return Result(status=Status.Success)
     how = await transfer_elevation(host)
-    made = await run_as(host, how, user, f"mkdir -p -- {' '.join(path_operand(p) for p in paths)}")
+    made = await run_as(host, how, user, mkdir_p_command(paths))
     return Result(status=made.status, msg=made.output)
 
 
 def walker(host: "UnixHost", user: str) -> "Callable[[Path], Awaitable[RemoteListing]]":
     """Return a tree walk that lists as *user*: a recursive get's listing of their tree."""
-    from .recursive_transfer import (  # function-local: off the host import path
-        ListingError,
-        parse_listing,
-        walk_script,
-    )
+    from .recursive_transfer import walk_with  # function-local: off the host import path
 
     async def walk(path: Path) -> "RemoteListing":
         how = await transfer_elevation(host)
-        script = walk_script(path_operand(path))
-        ran = await run_as(host, how, user, f"sh -c {shlex.quote(script)}", timeout=_UNBOUNDED)
-        refuse_declined_fact(ran, asked=f"walk({str(path)!r})")
-        if not ran.status.is_ok:
-            raise ListingError(f"{path}: tree listing as {user!r} failed: {ran.output}")
-        return parse_listing(ran.output, path)
+        return await walk_with(
+            lambda script: run_as(
+                host, how, user, f"sh -c {shlex.quote(script)}", timeout=DEFAULT_COMMAND_TIMEOUT
+            ),
+            path,
+            who=user,
+        )
 
     return walk
