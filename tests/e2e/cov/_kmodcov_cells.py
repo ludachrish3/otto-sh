@@ -93,6 +93,7 @@ from tests._fixtures.kmodcov_routes import (
 from tests._fixtures.kmodcov_toolchain import gcov_wrapper_path, guest_toolchain
 from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests.e2e.cov._kmodcov_override import stage_override_library
 from tests.e2e.cov._project5_build import (
     BUILD,
     DEFAULT_KERNELS_DIR,
@@ -472,6 +473,24 @@ def _note_cleanup_failure(original: BaseException, failure: BaseException) -> No
     sys.stderr.write(message + "\n")
     if hasattr(original, "add_note"):
         original.add_note(message)
+
+
+@contextlib.contextmanager
+def told_to_end_cleans_up() -> "Iterator[None]":
+    """Turn a SIGTERM into an interrupt while the block runs.
+
+    ``timeout`` ends a lane that takes too long with that signal, which by itself ends Python
+    on the spot: a guest would stay up on test1, and a tree in its place under the kernels.
+    """
+
+    def interrupt(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt("the lane was told to end")
+
+    before = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 class TreeStager:
@@ -1225,6 +1244,9 @@ class CellBuild:
     """Whether the tree is configured with CONFIG_MODVERSIONS (:func:`assert_versions`)."""
     library_symvers: "Path | None"
     """The resident library's Module.symvers; None where the build wrote none (2.6.16)."""
+    built_in: "dict[str, Path] | None" = None
+    """Where each consumer was compiled, for a build whose files were moved since: its
+    counter files are named by that directory. None while they lie where they were built."""
     kernel_symvers: "Path | None" = None
     """The tree's Module.symvers, which a versioned cell's kernel version entries equal."""
 
@@ -1549,6 +1571,28 @@ def build_cell(c: Cell, scratch: Path) -> CellBuild:
     )
     assert_versions(build)
     return build
+
+
+def build_override_library(c: Cell, scratch: Path) -> Path:
+    """Build, for *c*'s guest, the library whose allocations fail on request; answer its module.
+
+    From a copy of the committed library, out of place, so nothing of the cell's own
+    build changes. Its exports are the library's, so the cell's consumers load against it.
+    """
+    column = _column(c)
+    release = kernel_release(column.tree)
+    source = stage_override_library(KMODCOV, scratch / "override")
+    build = scratch / "override_build"
+    build.mkdir(parents=True, exist_ok=True)
+    _run(
+        column,
+        [str(source / "build.sh"), str(build), release],
+        cwd=PROJECT5,
+        mounts=[scratch, tree_mount(column)],
+    )
+    ko = build / "lib" / "otto_kmodcov.ko"
+    assert _modinfo("vermagic", ko).startswith(release + " "), (ko, release)
+    return ko
 
 
 def _written(path: Path) -> "Path | None":

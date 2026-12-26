@@ -82,7 +82,7 @@ def test_everything_is_kept_and_the_task_list_is_printed_before_the_console_is_c
     guest, tmp_path
 ):
     out = tmp_path / "evidence"
-    assert evidence.collect_evidence(guest.session, out, remote=REMOTE) == []
+    assert evidence.collect_evidence(guest.session, out, remote=REMOTE, report="progress") == []
     assert {p.name for p in out.iterdir()} == {
         "registers.txt",
         "progress",
@@ -112,7 +112,7 @@ def test_a_task_list_is_known_by_a_task_in_it(guest, tmp_path, said):
 
 def test_a_guest_that_answers_nothing_still_leaves_the_rest(guest, tmp_path):
     guest.host = OSError("no route")
-    missing = evidence.collect_evidence(guest.session, tmp_path, remote=REMOTE)
+    missing = evidence.collect_evidence(guest.session, tmp_path, remote=REMOTE, report="progress")
     assert [m.split(":")[0] for m in missing] == ["the guest's progress", "the guest's kernel.log"]
     assert (tmp_path / "registers.txt").read_text() == "RIP=1\n"
     assert (tmp_path / "kg54-64.serial").exists()
@@ -129,21 +129,25 @@ def test_a_guest_that_hangs_does_not_hold_the_test(guest, tmp_path, monkeypatch)
 
     guest.host = _Hung()
     monkeypatch.setattr(evidence, "GUEST_BUDGET_S", 0.05)
-    missing = evidence.collect_evidence(guest.session, tmp_path, remote=REMOTE)
+    missing = evidence.collect_evidence(guest.session, tmp_path, remote=REMOTE, report="progress")
     assert len(missing) == 2
     assert guest.asked[-1] == "console"
 
 
 def test_a_monitor_that_fails_keeps_what_it_said(guest, tmp_path):
     guest.hop = (1, "Connection refused")
-    (missing,) = evidence.collect_evidence(guest.session, tmp_path, remote=REMOTE)
+    (missing,) = evidence.collect_evidence(
+        guest.session, tmp_path, remote=REMOTE, report="progress"
+    )
     assert "exited 1" in missing
     assert (tmp_path / "registers.txt").read_text() == "Connection refused"
 
 
 def test_a_refused_transfer_is_named(guest, tmp_path):
     guest.host = _Host(lost=("kernel.log",))
-    (missing,) = evidence.collect_evidence(guest.session, tmp_path, remote=REMOTE)
+    (missing,) = evidence.collect_evidence(
+        guest.session, tmp_path, remote=REMOTE, report="progress"
+    )
     assert missing.startswith("the guest's kernel.log")
 
 

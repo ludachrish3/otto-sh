@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import dataclasses
 import re
 import shutil
 from collections.abc import Iterator
@@ -16,9 +17,12 @@ from tests._fixtures.kmodcov_matrix import CLEARANCE, cleared
 from tests.e2e.cov import _kmodcov_guests as guests
 from tests.e2e.cov._kmodcov_cells import (
     IN_PLACE_TREES,
+    Cell,
+    CellBuild,
     KernelLogWatch,
     TreeStager,
     build_cell,
+    build_override_library,
     cell,
     trees_kept_as_found,
 )
@@ -50,6 +54,19 @@ _PROVER_OFF = "turning off the locking correctness validator"
 
 
 @dataclass(frozen=True)
+class GuestBuild:
+    """Everything one lane loads on a guest, built once in a session and kept out of place."""
+
+    cell: CellBuild
+    idle: "list[Path]"
+    override: "Path | None"
+
+
+_BUILDS: "dict[tuple[str, bool, bool], GuestBuild]" = {}
+"""The session's builds: a lane boots each guest several times on the same modules."""
+
+
+@dataclass(frozen=True)
 class LaneBoot:
     """A booted guest with the library and both consumers built for it and pushed."""
 
@@ -70,6 +87,43 @@ def _how_it_runs(guest_id: str) -> "tuple[str, str]":
     return ("kvm" if re.search(r"-enable-kvm|accel[= ]kvm", argv) else "tcg"), arch.strip()
 
 
+def _guest_build(
+    c: Cell, scratch: Path, stager: TreeStager, *, idle: bool, override: bool
+) -> GuestBuild:
+    """Return the build for *c*'s guest, made at the guest's first boot of the session."""
+    key = (c.guest, idle, override)
+    if key in _BUILDS:
+        return _BUILDS[key]
+    stager.hold([c.kernel_id])
+    kept = scratch / "modules"
+    with trees_kept_as_found(IN_PLACE_TREES, scratch / "trees"):
+        built = build_cell(c, scratch / "build")
+
+        def keep(path: Path, group: str) -> Path:
+            (kept / group).mkdir(parents=True, exist_ok=True)
+            return Path(shutil.copy(path, kept / group / path.name))
+
+        cell_build = dataclasses.replace(
+            built,
+            lib_ko=keep(built.lib_ko, "ko"),
+            demo_ko=keep(built.demo_ko, "ko"),
+            demo2_ko=keep(built.demo2_ko, "ko"),
+            objects={
+                module: {unit: keep(notes, module) for unit, notes in units.items()}
+                for module, units in built.objects.items()
+            },
+            built_in={
+                module: next(iter(units.values())).parent for module, units in built.objects.items()
+            },
+        )
+        _BUILDS[key] = GuestBuild(
+            cell_build,
+            build_idle_modules(c.guest, scratch) if idle else [],
+            build_override_library(c, scratch) if override else None,
+        )
+    return _BUILDS[key]
+
+
 @contextlib.contextmanager
 def lane_boot(
     request: pytest.FixtureRequest,
@@ -78,43 +132,56 @@ def lane_boot(
     scratch: Path,
     stager: TreeStager,
     *,
+    report: str,
     idle: bool = False,
+    override: bool = False,
 ) -> Iterator[LaneBoot]:
     """Build for *guest_id*, boot it and push the modules; keep the evidence of a failure.
 
     Every fact the lane's record holds is noted as soon as it is known. The guest is
-    stopped on the way out, after its evidence was taken. *idle* also builds and pushes the
-    modules with no coverage.
+    stopped on the way out, after its evidence was taken, the lane's *report* file among it. *idle*
+    also builds and pushes the modules with no coverage, and *override* the library whose
+    allocations fail on request.
     """
     c = cell(f"{guest_id}/gcc")
     if c.needs_attribution:
         assert cleared(c.column), f"{c.id}: {CLEARANCE[c.column]} does not clear the guest"
     checks = image_checks(guest_id)
-    stager.hold([c.kernel_id])
     out_dir = NIGHTLY_DIR / case_id.replace("/", "--")
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True)
-    with trees_kept_as_found(IN_PLACE_TREES, scratch / "trees"):
-        build = build_cell(c, scratch / "build")
-        (out_dir / "build.log").write_text(build.output)
-        kos = [build.lib_ko, build.demo_ko, build.demo2_ko]
-        kos += build_idle_modules(guest_id, scratch) if idle else []
-        session = CellSession(c, build, out_dir, scratch)
-        with guests.hop_context(), guests.guest_session(guest_id, results_dir=out_dir) as booted:
-            try:
-                accelerator, arch = _how_it_runs(guest_id)
-                note(
-                    request.node,
-                    image_sha256=booted.image_sha256,
-                    accelerator=accelerator,
-                    host_arch=arch,
-                )
-                release = asyncio.run(prepare(session, kos))
-                note(request.node, kernel_release=release)
-                yield LaneBoot(session, checks, out_dir)
-            except BaseException:
-                collect_evidence(session, out_dir / "evidence", remote=Path(OUT))
-                raise
+    made = _guest_build(c, scratch, stager, idle=idle, override=override)
+    (out_dir / "build.log").write_text(made.cell.output)
+    session = CellSession(c, made.cell, out_dir, scratch)
+    with guests.hop_context(), guests.guest_session(guest_id, results_dir=out_dir) as booted:
+        try:
+            accelerator, arch = _how_it_runs(guest_id)
+            note(
+                request.node,
+                image_sha256=booted.image_sha256,
+                accelerator=accelerator,
+                host_arch=arch,
+            )
+            kos = [made.cell.lib_ko, made.cell.demo_ko, made.cell.demo2_ko, *made.idle]
+            release = asyncio.run(prepare(session, kos))
+            note(request.node, kernel_release=release)
+            if made.override is not None:
+                asyncio.run(_push_override(session, made.override))
+            yield LaneBoot(session, checks, out_dir)
+        except KeyboardInterrupt:
+            # Told to end: there is time to stop the guest, and none for asking it things.
+            raise
+        except BaseException:
+            collect_evidence(session, out_dir / "evidence", remote=Path(OUT), report=report)
+            raise
+
+
+async def _push_override(session: CellSession, ko: Path) -> None:
+    """Put the second library in a directory of its own: it has the first one's name."""
+    async with lane_guest(session) as guest:
+        await guest.ok(f"mkdir -p {REMOTE}/override")
+        put = await guest.host.put(ko, Path(f"{REMOTE}/override"))
+        assert put.status.is_ok, f"pushing the override library: {put}"
 
 
 async def debug_locks(guest: Guest) -> int:
@@ -137,36 +204,67 @@ async def lock_prover_starts_on(boot: LaneBoot, guest: Guest) -> None:
     assert rc == 0, f"rmmod {LIB}: {said!r}"
 
 
-async def leak_report(guest: Guest) -> str:
+async def leak_report(guest: Guest, *, forget: bool = False) -> str:
     """Scan twice for lost memory and return what the leak detector reports; empty for nothing.
 
     A detector that has turned itself off refuses the scan and reads empty, so both
-    requests must be accepted, and the report is read after the second only.
+    requests must be accepted, and the report is read after the second only. With *forget*
+    later reports leave out what this one names.
     """
     await guest.ok("mount -t debugfs none /sys/kernel/debug")
     try:
         await guest.ok("echo scan > /sys/kernel/debug/kmemleak", LEAK_SCAN_LIMIT_S)
         await guest.ok(f"sleep {LEAK_SCAN_PAUSE_S}")
         await guest.ok("echo scan > /sys/kernel/debug/kmemleak", LEAK_SCAN_LIMIT_S)
-        return (await guest.ok("cat /sys/kernel/debug/kmemleak")).strip()
-    finally:
+        report = (await guest.ok("cat /sys/kernel/debug/kmemleak")).strip()
+        if forget:
+            await guest.ok("echo clear > /sys/kernel/debug/kmemleak")
+    except BaseException:
         with contextlib.suppress(Exception):
             await guest.sh("umount /sys/kernel/debug")
+        raise
+    await guest.ok("umount /sys/kernel/debug")
+    return report
 
+
+_NEW_LEAKS = "new suspected memory leaks"
 
 POLL_S = 10
 """How often a lane reads its script's report while the script runs."""
 
 
+async def forget_earlier_losses(boot: LaneBoot, guest: Guest) -> None:
+    """Set aside what the kernel lost before it ever saw the library; call it before any load.
+
+    4.4 loses the process id of a login shell now and then (seen twice by 2026-12-30, the second
+    time by this very scan; 450 connections in a row lost none). Such a loss is kept in the
+    boot's records, and the check at the end is left with what was lost since.
+    """
+    if not boot.checks.leak_detector:
+        return
+    earlier = await leak_report(guest, forget=True)
+    # One mounted before the scan would still be there, and the rounds are to run without it.
+    assert "debugfs" not in await guest.ok("cat /proc/mounts"), "debugfs is still mounted"
+    if not earlier:
+        return
+    (boot.out_dir / "lost-before-the-library.txt").write_text(earlier + "\n")
+    # The detector tells the kernel log too, where the script's first checkpoint would find it.
+    said = await guest.ok("dmesg -c")
+    (boot.out_dir / "log-before-the-library.txt").write_text(said)
+    others = [f for f in checkpoint_faults(said, 0) if _NEW_LEAKS not in f]
+    assert others == [], f"the kernel log before the library's first load: {others}"
+
+
 async def end_of_boot_faults(
-    boot: LaneBoot, guest: Guest, kernel_log: str, checkpoints: int
+    boot: LaneBoot, guest: Guest, kernel_log: str, checkpoints: int, *, injected: bool = False
 ) -> "list[str]":
     """Return everything wrong with a guest whose rounds are over and modules unloaded.
 
     *kernel_log* is what the rounds drained. Each check the guest's pinned configuration
-    promises must be there: asking for one the guest does not offer fails.
+    promises must be there: asking for one the guest does not offer fails. *injected* says
+    that allocations were made to fail while that log was written.
     """
-    faults = checkpoint_faults(kernel_log, checkpoints)
+    faults = checkpoint_faults(kernel_log, checkpoints, injected=injected)
     ours = {LIB, DEMO, DEMO2, *IDLE_NAMES}
     left = sorted(ours & await guest.resident())
     if left:

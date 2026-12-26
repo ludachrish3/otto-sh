@@ -75,17 +75,19 @@ def _guest_file(session: CellSession, remote: Path, out_dir: Path) -> None:
     asyncio.run(asyncio.wait_for(fetch(), GUEST_BUDGET_S))
 
 
-def collect_evidence(session: CellSession, out_dir: Path, *, remote: Path) -> "list[str]":
+def collect_evidence(
+    session: CellSession, out_dir: Path, *, remote: Path, report: str
+) -> "list[str]":
     """Keep what can still be had of *session*'s guest under *out_dir*; return what could not.
 
-    *remote* is the directory on the guest where the lane's script writes ``progress`` and
+    *remote* is the directory on the guest where the lane's script writes its *report* and
     ``kernel.log``. The CPUs and the task list come first, since asking the guest for a file
     changes what it is doing, and the console log last, since the task list is printed there.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     steps: "list[tuple[str, Callable[[], None]]]" = [
         ("the CPUs' registers", lambda: _registers(session, out_dir)),
-        ("the guest's progress", lambda: _guest_file(session, remote / "progress", out_dir)),
+        (f"the guest's {report}", lambda: _guest_file(session, remote / report, out_dir)),
         ("the guest's kernel.log", lambda: _guest_file(session, remote / "kernel.log", out_dir)),
         ("the console log", lambda: _console(session, out_dir)),
         ("the task list in it", lambda: _task_list(session, out_dir)),

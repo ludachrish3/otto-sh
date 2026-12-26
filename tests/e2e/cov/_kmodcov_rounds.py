@@ -27,7 +27,9 @@ from tests.e2e.cov._kmodcov_session import (
 from tests.e2e.cov._project5_build import DEMO2_SRC, DEMO_SRC, _line_of
 
 SCRIPTS = tuple(Path(__file__).with_name(n) for n in ("kmodcov_lib.sh", "kmodcov_rounds.sh"))
-CHAOS_SCRIPTS = tuple(Path(__file__).with_name(n) for n in ("kmodcov_lib.sh", "kmodcov_chaos.sh"))
+CHAOS_SCRIPTS = tuple(
+    Path(__file__).with_name(n) for n in ("kmodcov_lib.sh", "kmodcov_alloc.sh", "kmodcov_chaos.sh")
+)
 CHECKPOINTS = ("dump", "reset-dump", "unload")
 """Where a round's counter files are taken: after the first exercise, after a reset and a
 second exercise, and after the unload."""

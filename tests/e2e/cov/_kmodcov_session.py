@@ -173,8 +173,10 @@ class Guest:
         return KernelLogWatch.tail(await self.ok("dmesg"), self.marker)
 
     def gcda_path(self, module: str, unit: str, cov_dir: "str | None" = None) -> str:
-        notes = self.session.build.objects[module][unit]
-        return f"{cov_dir or COV[module]}{notes.parent}/{gcda_name(notes)}"
+        build = self.session.build
+        notes = build.objects[module][unit]
+        compiled_in = notes.parent if build.built_in is None else build.built_in[module]
+        return f"{cov_dir or COV[module]}{compiled_in}/{gcda_name(notes)}"
 
     async def counts(
         self, module: str, cov_dir: "str | None" = None

@@ -122,9 +122,11 @@ for most of the library's errors; a failed allocation may leave none.
 | dump | `ENODEV` | the library | the module is still being loaded, or is being unloaded |
 | dump | `ENOENT` | opening the file | the module is not loaded, or its control files are already gone |
 | dump | `EACCES` | opening the file | the module is being unloaded: the file is gone and its directory is not yet, so a shell's `>` tries to create the file there |
+| dump | `EINVAL` | opening the file | the module is being unloaded, on kernels before 2.6.23: the control files were removed while the file was being opened |
 | reset | `ENODEV` | the library | the module is still being loaded, or is being unloaded |
 | reset | `ENOENT` | opening the file | the module is not loaded, or its control files are already gone |
 | reset | `EACCES` | opening the file | the module is being unloaded: the file is gone and its directory is not yet, so a shell's `>` tries to create the file there |
+| reset | `EINVAL` | opening the file | the module is being unloaded, on kernels before 2.6.23: the control files were removed while the file was being opened |
 | unload | `EAGAIN` | the module loader | the module is in use: the library, while a consumer is loaded or a control file is open |
 | unload | `EBUSY` | the module loader | another load or unload of the module has not finished |
 | unload | `ENOENT` | the module loader | the module is not loaded |
