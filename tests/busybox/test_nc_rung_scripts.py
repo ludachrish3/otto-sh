@@ -34,7 +34,9 @@ from tests._fixtures.nc_listings import (
     SS_HEADER,
     TCP_HEADER,
     NoIpv6Error,
+    listed_in_netstat,
     listener_on_both_families,
+    netstat_rows,
     one_port,
     ss_by_family,
     ss_listing,
@@ -111,6 +113,11 @@ def test_netstat_listener_counts_a_held_port(release, driver, applet_dir, held_p
 # --- netstat that complains about a missing tcp6, then answers ---------------
 
 
+def _lines_script(port: int, tmp_path: Path) -> str:
+    """The ``netstat`` count on a host whose ``/proc/net/tcp`` cannot be read."""
+    return netstat_listener_script(port, proc_net=str(tmp_path / "absent"))
+
+
 def _complaining_netstat(applets: Path, release) -> Path:
     return _witnessed(
         applets,
@@ -134,13 +141,37 @@ def test_a_complaining_netstat_port_scan_gives_one_clean_port(
 @pytest.mark.busybox
 @pytest.mark.parametrize(("release", "driver"), DRIVEN)
 def test_a_complaining_netstat_listener_gives_one_clean_count(
-    release, driver, applet_dir, held_port
+    release, driver, applet_dir, tmp_path
 ):
+    """The listing is canned: a real one may repeat a row while the other
+    workers' sockets open."""
     applets = _applets(applet_dir, release)
-    witness = _complaining_netstat(applets, release)
-    out = _drive(driver, release, applets, netstat_listener_script(held_port))
+    listing = _cat(netstat_rows(f"0.0.0.0:{PORT}"))
+    witness = _witnessed(applets, "netstat", f"echo '{COMPLAINT}' >&2\n{listing}")
+    out = _drive(driver, release, applets, _lines_script(PORT, tmp_path))
     assert witness.exists()
     assert out.stdout == "1\n"
+
+
+@pytest.mark.busybox
+@pytest.mark.parametrize(("release", "driver"), DRIVEN)
+def test_the_real_netstat_lines_are_read(release, driver, applet_dir, tmp_path):
+    """The applet's own listing, where ``/proc/net/tcp`` is not read by the script.
+
+    The count is held against the listing it was made from, not against the two
+    sockets: a listing can repeat or miss a row while other workers' sockets
+    open and close.
+    """
+    applets = _applets(applet_dir, release)
+    listing = tmp_path / "netstat.out"
+    stand_in_applet(
+        applets,
+        "netstat",
+        f"'{binary_for(release)}' netstat \"$@\" > '{listing}' || exit\ncat '{listing}'\n",
+    )
+    with two_listeners_on_one_family() as port:
+        out = _drive(driver, release, applets, _lines_script(port, tmp_path))
+    assert one_port(out.stdout) == listed_in_netstat(listing.read_text(), port)
 
 
 # --- ss, a stand-in (BusyBox ships none) ----------------------------------
@@ -191,6 +222,28 @@ def test_netstat_counts_two_listeners_on_one_family_twice(release, driver, apple
     with two_listeners_on_one_family() as port:
         out = _drive(driver, release, applets, netstat_listener_script(port))
     assert out.stdout == "2\n"
+
+
+@pytest.mark.busybox
+@pytest.mark.parametrize(
+    ("addresses", "count"),
+    [
+        pytest.param(["0.0.0.0", "::"], "1\n", id="both-families"),
+        pytest.param(["127.0.0.1", "::1"], "1\n", id="both-loopbacks"),
+        pytest.param(["0.0.0.0", "0.0.0.0"], "2\n", id="two-ipv4"),
+        pytest.param(["::", "::"], "2\n", id="two-ipv6"),
+    ],
+)
+@pytest.mark.parametrize(("release", "driver"), DRIVEN)
+def test_netstat_lines_are_counted_per_address_family(
+    release, driver, addresses, count, applet_dir, tmp_path
+):
+    applets = _applets(applet_dir, release)
+    listing = netstat_rows(*[f"{address}:{PORT}" for address in addresses])
+    witness = _witnessed(applets, "netstat", _cat(listing))
+    out = _drive(driver, release, applets, _lines_script(PORT, tmp_path))
+    assert witness.exists()
+    assert out.stdout == count
 
 
 @pytest.mark.busybox
@@ -275,7 +328,7 @@ _PORT_RUNGS = {
 }
 _LISTENER_RUNGS = {
     "ss": lambda net: ss_listener_script(PORT),
-    "netstat": lambda net: netstat_listener_script(PORT),
+    "netstat": lambda net: _lines_script(PORT, net),
     "proc": lambda net: proc_listener_script(PORT, proc_net=str(net)),
 }
 
@@ -289,8 +342,8 @@ def test_a_missing_tool_gives_the_sentinel(release, driver, rung, applet_dir, tm
     empty.mkdir()
     port = _drive(driver, release, applets, _PORT_RUNGS[rung](empty))
     count = _drive(driver, release, applets, _LISTENER_RUNGS[rung](empty))
-    assert port.stdout == f"{TOOL_FAILED}\n"
-    assert count.stdout == f"{TOOL_FAILED}\n"
+    assert (port.stdout, port.returncode) == (f"{TOOL_FAILED}\n", 3)
+    assert (count.stdout, count.returncode) == (f"{TOOL_FAILED}\n", 3)
 
 
 @pytest.mark.busybox

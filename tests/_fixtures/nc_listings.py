@@ -50,10 +50,14 @@ def ss_listing(port: int) -> str:
 
 def netstat_listing(port: int) -> str:
     """A ``netstat -tln`` listing holding *port* and 22."""
-    return (
-        NETSTAT_HEADER
-        + f"tcp        0      0 0.0.0.0:{port}         0.0.0.0:*               LISTEN\n"
-        + "tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN\n"
+    return netstat_rows(f"0.0.0.0:{port}", "0.0.0.0:22")
+
+
+def netstat_rows(*addresses: str) -> str:
+    """A ``netstat -tln`` listing with one LISTEN row per local ``address:port``."""
+    return NETSTAT_HEADER + "".join(
+        f"tcp        0      0 {address:<23} 0.0.0.0:*               LISTEN\n"
+        for address in addresses
     )
 
 
@@ -75,13 +79,38 @@ def ss_by_family(v4: list[str], v6: list[str]) -> str:
     )
 
 
-def tcp_row(sl: int, port: int, *, v6: bool = False) -> str:
-    """One LISTEN row of ``/proc/net/tcp`` (or ``tcp6`` when *v6*) on *port*."""
+def tcp_row(sl: int, port: int, *, v6: bool = False, inode: int | None = None) -> str:
+    """One LISTEN row of ``/proc/net/tcp`` (or ``tcp6`` when *v6*) on *port*.
+
+    A row of its own socket, unless *inode* names one.
+    """
+    if inode is None:
+        inode = (20000 if v6 else 10000) + sl
     addr = "0" * 32 if v6 else "00000000"
     return (
         f"   {sl}: {addr}:{port:04X} {addr}:0000 0A 00000000:00000000 00:00000000"
-        " 00000000  1000        0 1234 1 0000000000000000 100 0 0 10 0\n"
+        f" 00000000  1000        0 {inode} 1 0000000000000000 100 0 0 10 0\n"
     )
+
+
+def listed_in_netstat(listing: str, port: int) -> int:
+    """How many listeners on *port* a ``netstat -tln`` *listing* shows, by row."""
+    rows = [line.split() for line in listing.splitlines() if line.startswith("tcp")]
+    held = [row[3].rpartition(":")[0] for row in rows if row[3].endswith(f":{port}")]
+    v6 = sum(":" in address for address in held)
+    return max(v6, len(held) - v6)
+
+
+def listed_in_proc(listing: str, port: int) -> int:
+    """How many listeners on *port* the text of ``tcp`` and ``tcp6`` shows, by inode."""
+    rows = [line.split() for line in listing.splitlines() if " 0A " in line]
+    held = {
+        (len(row[1]) > len("00000000:0000"), row[9])
+        for row in rows
+        if row[1].endswith(f":{port:04X}")
+    }
+    v6 = sum(is_v6 for is_v6, _ in held)
+    return max(v6, len(held) - v6)
 
 
 def one_port(out: str) -> int:

@@ -784,9 +784,10 @@ Available strategies:
   stops the transfer at once.
 - ``'ss'`` — count LISTEN sockets via ``ss -tln sport = :<port>``, asked for IPv4
   and for IPv6; more than one is refused.
-- ``'netstat'`` — count the ``netstat -tln`` rows whose local port is the port;
-  more than one is refused.
-- ``'proc'`` — count the ``/proc/net/tcp`` and ``tcp6`` rows in LISTEN state
+- ``'netstat'`` — count as ``'proc'`` does where ``/proc/net/tcp`` can be read,
+  and otherwise the ``netstat -tln`` rows whose local port is the port; more
+  than one is refused.
+- ``'proc'`` — count the ``/proc/net/tcp`` and ``tcp6`` sockets in LISTEN state
   (0A) on the port, ``tcp6`` only where the kernel has one; more than one is
   refused (Linux-only; the last resort, and it fails where ``/proc/net/tcp``
   is unreadable).

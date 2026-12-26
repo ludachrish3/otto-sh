@@ -34,8 +34,10 @@ from tests._fixtures.nc_listings import (
     NoIpv6Error,
     _ipv4_listener_beside,
     _listening,
+    listed_in_proc,
     listener_on_both_families,
     netstat_listing,
+    netstat_rows,
     one_port,
     ss_by_family,
     ss_listing,
@@ -54,7 +56,7 @@ def _bin_dir(tmp_path: Path, stand_ins: dict[str, str]) -> Path:
     d.mkdir()
     for name in _HELPERS:
         real = shutil.which(name)
-        if real is not None:
+        if real is not None and name not in stand_ins:
             (d / name).symlink_to(real)
     for name, body in stand_ins.items():
         tool = d / name
@@ -72,7 +74,10 @@ def _printing(stdout: str, *, status: int = 0, stderr: str = "") -> str:
 
 
 def _run(script: str, path: Path) -> str:
-    """Run *script* with one merged stream, and assert stderr alone is empty."""
+    """Run *script* with one merged stream, and assert stderr alone is empty.
+
+    A script exits 3 when it prints the sentinel, and only then.
+    """
     merged = subprocess.run(
         ["/bin/sh", "-c", script],
         env={"PATH": str(path)},
@@ -91,6 +96,8 @@ def _run(script: str, path: Path) -> str:
         check=False,
     )
     assert apart.stderr == "", f"stderr leaked: {apart.stderr!r}"
+    for done in (merged, apart):
+        assert (done.returncode == 3) == (done.stdout == f"{TOOL_FAILED}\n"), done
     return merged.stdout
 
 
@@ -98,9 +105,16 @@ _PORT_TOOLS = [
     pytest.param("ss", ss_port_script, id="ss"),
     pytest.param("netstat", netstat_port_script, id="netstat"),
 ]
+
+
+def _netstat_lines_script(port: int) -> str:
+    """The ``netstat`` count on a host whose ``/proc/net/tcp`` cannot be read."""
+    return netstat_listener_script(port, proc_net="/nonexistent")
+
+
 _LISTENER_TOOLS = [
     pytest.param("ss", ss_listener_script, id="ss"),
-    pytest.param("netstat", netstat_listener_script, id="netstat"),
+    pytest.param("netstat", _netstat_lines_script, id="netstat"),
 ]
 _LISTINGS = {"ss": _SS_LISTING, "netstat": _NETSTAT_LISTING}
 _HEADERS = {"ss": SS_HEADER, "netstat": NETSTAT_HEADER}
@@ -239,11 +253,7 @@ class TestProcWithoutIpv6:
 
 
 def _netstat_rows(*addresses: str) -> str:
-    rows = "".join(
-        f"tcp        0      0 {address}         0.0.0.0:*               LISTEN\n"
-        for address in addresses
-    )
-    return _printing(NETSTAT_HEADER + rows)
+    return _printing(netstat_rows(*addresses))
 
 
 def _proc_net(tmp_path: Path, *, v4: int, v6: int) -> Path:
@@ -279,7 +289,7 @@ class TestOneListenerOnBothFamilies:
     @pytest.mark.parametrize("v6", [f":::{PORT}", f"::1:{PORT}"], ids=["any", "loopback"])
     def test_netstat(self, v6, tmp_path):
         path = _bin_dir(tmp_path, {"netstat": _netstat_rows(f"0.0.0.0:{PORT}", v6)})
-        assert _run(netstat_listener_script(PORT), path) == "1\n"
+        assert _run(_netstat_lines_script(PORT), path) == "1\n"
 
     def test_proc(self, tmp_path):
         net = _proc_net(tmp_path, v4=1, v6=1)
@@ -313,13 +323,72 @@ class TestTwoListenersOnOneFamily:
     )
     def test_netstat(self, addresses, tmp_path):
         path = _bin_dir(tmp_path, {"netstat": _netstat_rows(*addresses)})
-        assert _run(netstat_listener_script(PORT), path) == "2\n"
+        assert _run(_netstat_lines_script(PORT), path) == "2\n"
 
     @pytest.mark.parametrize(("v4", "v6"), [(2, 0), (0, 2), (2, 1)], ids=["ipv4", "ipv6", "mixed"])
     def test_proc(self, v4, v6, tmp_path):
         net = _proc_net(tmp_path, v4=v4, v6=v6)
         path = _bin_dir(tmp_path, {})
         assert _run(proc_listener_script(PORT, proc_net=str(net)), path) == "2\n"
+
+
+class TestOneListenerListedTwice:
+    """The kernel repeats a row of ``/proc/net/tcp`` when a socket opens during
+    the read: one listener, however many rows."""
+
+    @staticmethod
+    def _repeated(tmp_path: Path, *, v6: bool) -> str:
+        net = _proc_net(tmp_path, v4=0, v6=0)
+        rows = "".join(tcp_row(sl, PORT, v6=v6, inode=77) for sl in range(4))
+        (net / ("tcp6" if v6 else "tcp")).write_text(TCP_HEADER + rows)
+        return str(net)
+
+    @pytest.mark.parametrize("v6", [False, True], ids=["ipv4", "ipv6"])
+    def test_proc(self, v6, tmp_path):
+        net = self._repeated(tmp_path, v6=v6)
+        assert _run(proc_listener_script(PORT, proc_net=net), _bin_dir(tmp_path, {})) == "1\n"
+
+    @pytest.mark.parametrize("v6", [False, True], ids=["ipv4", "ipv6"])
+    def test_netstat(self, v6, tmp_path):
+        net = self._repeated(tmp_path, v6=v6)
+        address = f":::{PORT}" if v6 else f"0.0.0.0:{PORT}"
+        path = _bin_dir(tmp_path, {"netstat": _netstat_rows(*[address] * 4)})
+        assert _run(netstat_listener_script(PORT, proc_net=net), path) == "1\n"
+
+
+def test_the_netstat_count_is_of_one_reading(tmp_path):
+    """Two listeners share the port in ``/proc``, and ``netstat`` would list one:
+    the port is refused, each file is read once, and ``netstat`` is never asked."""
+    net = _proc_net(tmp_path, v4=2, v6=0)
+    asked = tmp_path / "netstat.ran"
+    reads = tmp_path / "cat.args"
+    real_cat = shutil.which("cat")
+    body = f": > '{asked}'\n" + _netstat_rows(f"0.0.0.0:{PORT}")
+    cat = f"echo \"$*\" >> '{reads}'\nexec '{real_cat}' \"$@\"\n"
+    path = _bin_dir(tmp_path, {"netstat": body, "cat": cat})
+    assert _run(netstat_listener_script(PORT, proc_net=str(net)), path) == "2\n"
+    assert not asked.exists()
+    # ``_run`` runs the script twice.
+    assert reads.read_text().splitlines() == [f"{net}/tcp", f"{net}/tcp6"] * 2
+    assert _run(_netstat_lines_script(PORT), path) == "1\n"
+    assert asked.exists()
+
+
+def test_a_netstat_count_that_cannot_read_tcp6_is_the_sentinel_and_exit_3(tmp_path):
+    net = _proc_net(tmp_path, v4=2, v6=0)
+    (net / "tcp6").unlink()
+    (net / "tcp6").mkdir()  # ``cat`` of a directory fails, for root too
+    rows = _netstat_rows(f"0.0.0.0:{PORT}", f"0.0.0.0:{PORT}")
+    path = _bin_dir(tmp_path, {"netstat": rows})
+    done = subprocess.run(
+        ["/bin/sh", "-c", netstat_listener_script(PORT, proc_net=str(net))],
+        env={"PATH": str(path)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.stdout, done.stderr, done.returncode) == (f"{TOOL_FAILED}\n", "", 3)
 
 
 class TestAnSsWithoutIpv6:
@@ -361,6 +430,10 @@ def _real_rungs() -> list:
     return rungs
 
 
+_READS_WITH = {"ss": "ss", "netstat": "cat", "proc": "cat"}
+"""The tool each listener count reads its listing with, on a machine with ``/proc``."""
+
+
 def _recording(tmp_path: Path, tool: str) -> tuple[str, Path]:
     """A ``PATH`` whose *tool* is the real one, its stdout also appended to a log.
 
@@ -385,11 +458,20 @@ def _recording(tmp_path: Path, tool: str) -> tuple[str, Path]:
     return f"{wrap}{os.pathsep}{os.environ.get('PATH', '')}", log
 
 
+def _expected(rung: str, listeners: int, listing: str, port: int) -> str:
+    """The count *rung* must print beside *listeners* real ones on *port*.
+
+    ``ss`` asks the kernel for the port, so it sees them all. The others read
+    ``/proc``, where another worker's socket that closes during the read can
+    hide a row, so their count is held against the *listing* they read.
+    """
+    return f"{listeners if rung == 'ss' else listed_in_proc(listing, port)}\n"
+
+
 class TestADualStackListener:
     @pytest.mark.parametrize("rung", _real_rungs())
     def test_is_counted_once_and_skipped(self, rung, dual_stack_port, tmp_path):
-        # The proc rung reads its listing with cat.
-        path, log = _recording(tmp_path, "cat" if rung == "proc" else rung)
+        path, log = _recording(tmp_path, _READS_WITH[rung])
         listener = {
             "ss": ss_listener_script,
             "netstat": netstat_listener_script,
@@ -409,9 +491,9 @@ class TestADualStackListener:
             timeout=60,
             check=False,
         ).stdout
-        assert count == "1\n", (
-            f"counted {count!r} for port {dual_stack_port} from this listing:\n"
-            + (log.read_text() if log.exists() else "<the tool printed nothing>")
+        listing = log.read_text() if log.exists() else "<the tool printed nothing>"
+        assert count == _expected(rung, 1, listing, dual_stack_port), (
+            f"counted {count!r} for port {dual_stack_port} from this listing:\n{listing}"
         )
         free = subprocess.run(
             ["/bin/sh", "-c", port_script(base_port=dual_stack_port, reserved="")],
@@ -427,7 +509,7 @@ class TestADualStackListener:
 
 def _count(rung: str, port: int, tmp_path: Path) -> tuple[str, str]:
     """What the real *rung* counts for *port*, and the listing it read."""
-    path, log = _recording(tmp_path, "cat" if rung == "proc" else rung)
+    path, log = _recording(tmp_path, _READS_WITH[rung])
     listener = {
         "ss": ss_listener_script,
         "netstat": netstat_listener_script,
@@ -455,7 +537,8 @@ class TestRealListenersOfThisMachine:
                 count, listing = _count(rung, port, tmp_path)
         except NoIpv6Error as exc:
             pytest.skip(f"no IPv6 loopback on this machine: {exc}")
-        assert count == "1\n", f"counted {count!r} for port {port} from this listing:\n{listing}"
+        expected = _expected(rung, 1, listing, port)
+        assert count == expected, f"counted {count!r} for port {port} from this listing:\n{listing}"
 
     def test_the_one_netcat_shape_never_joins_a_port_two_netcats_share(self):
         # #1508: a sibling worker's two SO_REUSEPORT listeners held the port the
@@ -473,4 +556,5 @@ class TestRealListenersOfThisMachine:
     def test_two_listeners_on_one_family_are_counted_twice(self, rung, tmp_path):
         with two_listeners_on_one_family() as port:
             count, listing = _count(rung, port, tmp_path)
-        assert count == "2\n", f"counted {count!r} for port {port} from this listing:\n{listing}"
+        expected = _expected(rung, 2, listing, port)
+        assert count == expected, f"counted {count!r} for port {port} from this listing:\n{listing}"

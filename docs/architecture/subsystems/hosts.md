@@ -657,8 +657,8 @@ merely detecting one. Some netcats (OpenBSD `nc` among them) bind with
 `SO_REUSEPORT`, so a second process that chose the same port at the same
 moment gets a listener beside otto's instead of an address-in-use error, and
 the kernel then decides which of the two receives the connection. That is why
-a port held by more than one listener is refused and retried on a fresh one
-({doc}`../../cli/host/netcat`).
+a port seen with more than one listener is refused and retried on a fresh one
+({doc}`../../cli/host/netcat` says what each check can see).
 
 The netcat backend's remote listener is ended by otto reaping it on every error
 path and by the `timeout` prefix its spawn carries — never by `nc -w`, which
