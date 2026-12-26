@@ -835,6 +835,34 @@ def field_factories(cls: object) -> "dict[str, object]":
     return {}
 
 
+def complete_deferred_build(obj: object) -> None:
+    """Build the pydantic class *obj* if its build is deferred; leave anything else alone.
+
+    A model or pydantic dataclass declared with ``defer_build`` (every
+    ``OttoModel``, every ``@options`` class) gets its own ``__signature__`` only
+    when it is built, on first use. Until then it shows what it inherits:
+    ``(**data: Any)`` from ``BaseModel``, or the signature of a base class that
+    was built already, which for a base with no fields is empty. Which classes a
+    docs build has used by the time it reads a page depends on the pages read
+    before it, and under ``sphinx-build -j`` on which worker read them. So the
+    reference builds each class before it reads the signature, and the
+    signature shown is the class's own whatever was read first.
+
+    A class that cannot build raises, so the build fails and no page shows an
+    inherited signature in its place.
+    """
+    from pydantic import BaseModel
+    from pydantic.dataclasses import is_pydantic_dataclass, rebuild_dataclass
+
+    if not isinstance(obj, type):
+        return
+    if is_pydantic_dataclass(obj):
+        rebuild_dataclass(obj)
+    elif issubclass(obj, BaseModel) and obj is not BaseModel:
+        # ``BaseModel`` itself has no schema to build: a page that shows it gets it as it is.
+        obj.model_rebuild()
+
+
 def shows_value(obj: object) -> bool:
     """Whether the reference shows *obj*'s value beside its name.
 

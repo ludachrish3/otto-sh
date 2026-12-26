@@ -495,6 +495,7 @@ MEASURED_ROWS = {
 writers of these; a commit of one is a tests-leaf change over the readers, never a full gate."""
 WORKFLOW_READERS = [
     "tests/unit/api_snapshot/test_api_gate_wiring.py",
+    "tests/unit/docs/test_docs_build_jobs.py",
     "tests/unit/host/test_busybox_artifacts.py",
     "tests/unit/host/test_cut_sweep_shards.py",
     "tests/unit/host/test_kmodcov_guest_assets.py",

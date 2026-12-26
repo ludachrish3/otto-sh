@@ -1926,11 +1926,10 @@ def docs(session: nox.Session) -> None:
     session.run("python", "scripts/check_docs_wheel_matrix.py")
     session.run("python", "scripts/refresh_docs_captures.py", "--check", "--labless")
     session.run("python", "scripts/check_docs_examples.py")
-    # -E (fresh env) + -a (write all) so the build matches a clean checkout.
-    # -a deletes no page, so the tree goes first: a page a moved .rst left
-    # behind would reach the built-site check below.
-    shutil.rmtree("docs/_build/html", ignore_errors=True)
-    session.run("sphinx-build", "-E", "-a", "-W", "-b", "html", "docs/", "docs/_build/html")
+    # The clean, strict, parallel HTML build, spelled once for every caller
+    # (`make docs-html`, this session, the release workflow, Read the Docs). The
+    # script removes the output tree first and decides the job count.
+    session.run("python", "scripts/build_docs_html.py")
     # The built site's stability marks and pre-1.0 notice, read from the HTML
     # and objects.inv rather than from the hooks that wrote them.
     session.run("python", "scripts/check_docs_api_marks.py", "docs/_build/html")
