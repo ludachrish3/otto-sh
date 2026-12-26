@@ -49,6 +49,7 @@ import pytest
 
 from tests._fixtures.make_caps import makefile_session_cap
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
+from tests._fixtures.source_scan import calls_any
 
 # ── Part A: every lane declares its own runaway guard ───────────────────────
 #
@@ -803,11 +804,23 @@ def _timeout_mark(node: ast.expr, env: "dict[str, int]") -> int | None:
     return None
 
 
+def _campaign_tree(text: str) -> "ast.Module | None":
+    """*text* parsed, or ``None`` when it calls no ``given``: then it holds no campaign.
+
+    Most files that mention the word never call it, and parsing and walking
+    them was most of the scan's time.
+    """
+    return ast.parse(text) if calls_any(text, ["given"]) else None
+
+
 def hypothesis_campaign_names(text: str) -> "list[str]":
     """Every ``@given``-decorated test function in *text*, by name."""
+    tree = _campaign_tree(text)
+    if tree is None:
+        return []
     return [
         node.name
-        for node in ast.walk(ast.parse(text))
+        for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         and any(_is_given(dec) for dec in node.decorator_list)
     ]
@@ -815,7 +828,9 @@ def hypothesis_campaign_names(text: str) -> "list[str]":
 
 def hypothesis_campaign_gaps(text: str) -> "list[str]":
     """One complaint per ``@given`` test whose timeout does not cover its campaign."""
-    tree = ast.parse(text)
+    tree = _campaign_tree(text)
+    if tree is None:
+        return []
     env = _module_int_env(tree)
     gaps: list[str] = []
     for node in ast.walk(tree):
@@ -860,8 +875,6 @@ def test_every_hypothesis_campaign_declares_a_campaign_sized_timeout() -> None:
     offenders: list[str] = []
     for path in sorted(TESTS_ROOT.rglob("test_*.py")):
         text = path.read_text()
-        if "given" not in text:
-            continue
         campaigns += len(hypothesis_campaign_names(text))
         offenders.extend(
             f"{path.relative_to(CHECKOUT_ROOT)}::{gap}" for gap in hypothesis_campaign_gaps(text)
@@ -911,6 +924,19 @@ def test_hypothesis_campaign_scanner_observes_red() -> None:
     )
     assert hypothesis_campaign_gaps(named) == []
     assert len(hypothesis_campaign_gaps(named.replace("_BUDGET_S = 5", "_BUDGET_S = 1"))) == 1
+    # Every spelling of the call the decorator check accepts is parsed, not
+    # skipped as text that holds no campaign.
+    for spelling in (
+        "@given(x=st.integers())",
+        "@hypothesis.given(x=st.integers())",
+        "@given (x=st.integers())",
+        "@(given)(x=st.integers())",
+        "@given \\\n(x=st.integers())",
+        "@(given  # the strategies\n)(x=st.integers())",
+    ):
+        spelled = implicit.replace("@given(x=st.integers())", spelling)
+        assert hypothesis_campaign_names(spelled) == ["test_p"], spelling
+        assert len(hypothesis_campaign_gaps(spelled)) == 1, spelling
     # A non-@given test is not a campaign and is Part A's business, not this one.
     assert (
         hypothesis_campaign_gaps("import pytest\n@pytest.mark.timeout(1)\ndef test_q(): pass\n")
