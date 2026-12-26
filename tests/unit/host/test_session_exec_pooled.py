@@ -20,6 +20,7 @@ from otto.host.session import _EXEC_POOL_PREFIX, NEVER_RAN, SessionManager
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status, wait_for_async
+from tests._fixtures.process_stop import short_term_grace
 from tests.unit.host._sessions import host_session, session_manager
 from tests.unit.host.test_session import _proxy_connections, _StubExecSession, idle_exec_sessions
 from tests.unit.host.test_terminal_switch import _EitherConnection, _unix
@@ -947,7 +948,7 @@ class TestPooledSessionsLeaveNothingBehind:
     ):
         # The first cancel stops the command; the second lands while the
         # session's close is stopping its group, and the close re-raises it.
-        monkeypatch.setattr(process_stop, "_EXEC_REAP_TIMEOUT", 0.5)
+        short_term_grace(monkeypatch)
         real = process_stop.stop_process
         stopping = asyncio.Event()
 
