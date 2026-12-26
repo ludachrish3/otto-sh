@@ -179,6 +179,12 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "`make kmodcov-nightly` from KMODCOV_ROUNDS. Stripped or empty, each "
         "guest runs its own default"
     ),
+    "OTTO_KMODCOV_LEAK": (
+        "how many bytes each round of the kmodcov stability lane loses on purpose, a "
+        "positive number (tests/e2e/cov/_kmodcov_lanes.py, read at collection); set "
+        "by `make kmodcov-nightly` from KMODCOV_LEAK, to show that the memory check of a "
+        "guest fails. Stripped or empty, nothing is lost on purpose"
+    ),
     "OTTO_KMODCOV_SCENARIOS": (
         "which scenarios the kmodcov chaos lane runs, comma-separated names from "
         "tests/_fixtures/kmodcov_routes.py SCENARIOS (tests/e2e/cov/_kmodcov_lanes.py, "

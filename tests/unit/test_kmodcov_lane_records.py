@@ -29,6 +29,9 @@ def _record(**over) -> LaneRecord:
         "host_arch": "x86_64",
         "image_sha256": "ab" * 32,
         "kernel_release": "5.4.302",
+        "slowest_round_s": 3.5,
+        "memory_growth_kb": 12,
+        "memory_control_kb": 8,
         "failure_summary": None,
     }
     return LaneRecord(**{**fields, **over})

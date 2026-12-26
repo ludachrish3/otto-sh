@@ -1795,24 +1795,29 @@ kmodcov: ## Run the otto_kmodcov toolchain proofs (`kmodcov`-marked; excluded fr
 KMODCOV_GUESTS ?=
 KMODCOV_ROUNDS ?=
 KMODCOV_SCENARIOS ?=
+# Bytes every stability round loses on purpose: such a run must fail its memory check, and
+# the chaos lane, which has none, is left out of it.
+KMODCOV_LEAK ?=
+COMMA := ,
 # The bound on each leg: a stop for a hung bed. The stability lane, the longer one, took
-# 25,600 s for all 22 guests together (measured 2026-12-30).
+# up to 30,061 s for all 22 guests together (measured 2026-12-31).
 KMODCOV_NIGHTLY_LEG_TIMEOUT := 36000s
 # A run told to end first stops its guest and clears the build trees it staged.
 KMODCOV_STOP := --kill-after=180s
 # The second leg runs when the first failed, and either failure fails the target:
 # one night's red stability guest must not hide what the chaos lane found.
+# `--randomly-dont-reorganize` keeps a guest's tests together, so that its build tree is staged once.
 kmodcov-nightly: ## Run otto_kmodcov's stability lane, then its chaos lane, on the old-kernel guests behind test1 (`kmodcov_stability` and `kmodcov_chaos`-marked; on demand, no other target runs them): rounds of load, exercise, dump, reset and unload on every plain and debug guest, then dumps and unloads under concurrent writers, races, full, read-only and removed coverage directories and failed allocations. Takes the bed lease; one guest at a time. KMODCOV_GUESTS, KMODCOV_ROUNDS and KMODCOV_SCENARIOS select a subset. JUnit XML lands in reports/junit/kmodcov-stability/ and reports/junit/kmodcov-chaos/.
 	$(call bed_acquire,kmodcov-nightly)
 	$(call bed_reap)
-	@$(SAY) "pytest: otto_kmodcov stability and chaos lanes (guests $(or $(KMODCOV_GUESTS),every one); rounds $(or $(KMODCOV_ROUNDS),each guest's own); scenarios $(or $(KMODCOV_SCENARIOS),every one); tree staging $(KMODCOV_STAGE_TREES))"
+	@$(SAY) "pytest: otto_kmodcov stability and chaos lanes (guests $(or $(KMODCOV_GUESTS),every one); rounds $(or $(KMODCOV_ROUNDS),each guest's own); scenarios $(or $(KMODCOV_SCENARIOS),every one)$(if $(strip $(KMODCOV_LEAK)),; LOSING $(KMODCOV_LEAK) BYTES A ROUND ON PURPOSE$(COMMA) so the stability lane must fail and the chaos lane is left out); tree staging $(KMODCOV_STAGE_TREES))"
 	@rm -rf reports/kmodcov-nightly/records $(call bed_fail)
-	@export OTTO_KMODCOV_LANE_GUESTS="$(KMODCOV_GUESTS)" OTTO_KMODCOV_ROUNDS="$(KMODCOV_ROUNDS)" OTTO_KMODCOV_SCENARIOS="$(KMODCOV_SCENARIOS)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)"; \
+	@export OTTO_KMODCOV_LANE_GUESTS="$(KMODCOV_GUESTS)" OTTO_KMODCOV_ROUNDS="$(KMODCOV_ROUNDS)" OTTO_KMODCOV_SCENARIOS="$(KMODCOV_SCENARIOS)" OTTO_KMODCOV_LEAK="$(KMODCOV_LEAK)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)"; \
 	  timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_NIGHTLY_LEG_TIMEOUT) \
-	    uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --no-cov $(call junitxml,kmodcov-stability); \
+	    uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --randomly-dont-reorganize --no-cov $(call junitxml,kmodcov-stability); \
 	  stability=$$?; \
-	  timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_NIGHTLY_LEG_TIMEOUT) \
-	    uv run pytest tests/e2e/cov/test_kmodcov_chaos_e2e.py -m "kmodcov and kmodcov_chaos" -n0 --no-cov $(call junitxml,kmodcov-chaos); \
+	  [ -n "$(strip $(KMODCOV_LEAK))" ] || timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_NIGHTLY_LEG_TIMEOUT) \
+	    uv run pytest tests/e2e/cov/test_kmodcov_chaos_e2e.py -m "kmodcov and kmodcov_chaos" -n0 --randomly-dont-reorganize --no-cov $(call junitxml,kmodcov-chaos); \
 	  chaos=$$?; \
 	  rc=$$stability; [ $$rc -ne 0 ] || rc=$$chaos; ( exit $$rc ) $(call bed_fail)
 	$(call bed_reap)

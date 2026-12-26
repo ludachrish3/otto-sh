@@ -623,3 +623,16 @@ def test_a_custom_kernels_directory_moves_the_gcc_reader_in_the_overlay_and_the_
     assert {h["toolchain"]["gcov"] for h in element["hosts"]} == {reader}
     if guest == "kg54-64":
         assert cells.cell("kg54-64/gcc").gcov == [reader]
+
+
+@pytest.mark.parametrize("tree", sorted(build.GUEST_TREES))
+def test_a_module_built_without_a_makefile_names_its_compiler(tree, tmp_path):
+    """The kernel's own Makefile assigns CC, so one in the environment changes nothing.
+
+    The 2.6.16 container has no plain ``gcc`` at all.
+    """
+    column = build.kernel_column(tree, kernels_dir=tmp_path, cross_kdir=tmp_path)
+    argv = cells._kbuild_argv(column, tmp_path / "module")
+    assert f"CC={column.cc}" in argv
+    assert column.kmakeflags in argv
+    assert argv[-1] == "modules"

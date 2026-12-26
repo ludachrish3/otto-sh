@@ -10,13 +10,17 @@ DEMO=otto_kmod_demo
 DEMO2=otto_kmod_demo2
 KOS=$ROOT/tmp/kmodcov
 CHECKPOINTS=0
+KEEP_CACHES=
+# Not one of the two consumers: loaded beside them when a round is to lose memory.
+LEAKER=kmodcov_idle_c
 
 # The caller ends when the telnet session that started it does, without this.
 trap '' HUP INT
 
 # checkpoint: read and clear the kernel log in one call, then number the place.
 # The number is written after the read, so the next read finds it, and a missing number
-# means the log wrapped in between.
+# means the log wrapped in between. A script calls it once before anything else, so that a
+# wrap during its first load shows too.
 checkpoint() {
     dmesg -c >> "$OUT/kernel.log" || return 1
     CHECKPOINTS=$((CHECKPOINTS + 1))
@@ -32,9 +36,67 @@ last_drain() {
 loaded() {
     n=0
     while read -r name rest; do
-        case $name in "$LIB" | "$DEMO" | "$DEMO2") n=$((n + 1)) ;; esac
+        case $name in "$LIB" | "$DEMO" | "$DEMO2" | "$LEAKER") n=$((n + 1)) ;; esac
     done < "$ROOT/proc/modules"
     echo "$n"
+}
+
+# read_uptime: UP is the seconds since the boot, with two decimals. No process is started.
+# `read` takes one byte at a time, and an old kernel writes the file anew for each, so a clock
+# that goes on in between mixes two times: 9.99 and 10.00 were read as 9..00. The first digits
+# are then those of the earlier time, which no later reading shows. So where the next reading
+# agrees in all but the last digit, the first of the two is whole. Equal ones may never come: a
+# reading can take as long as the clock's step.
+read_uptime() {
+    read -r up rest < "$ROOT/proc/uptime"
+    while
+        UP=$up
+        read -r up rest < "$ROOT/proc/uptime"
+        [ "${up%?}" != "${UP%?}" ]
+    do :; done
+}
+
+uptime() {
+    read_uptime
+    echo "$UP"
+}
+
+# memory: what the kernel could give away, in KiB: free, buffers, page cache, and the free
+# pages each processor keeps for itself, which MemFree leaves out. Those come and go by
+# hundreds of KiB. Caches are dropped first, but for an image built without the switch
+# (KEEP_CACHES), whose control boot keeps them as well, and the newer allocator is told to give
+# back its empty blocks and those it holds for each processor. A kernel that refuses either has
+# not been read in the state the samples are compared in.
+memory() {
+    sync
+    if [ -z "$KEEP_CACHES" ]; then
+        echo 3 > "$ROOT/proc/sys/vm/drop_caches" || return 1
+    elif [ -e "$ROOT/proc/sys/vm/drop_caches" ]; then
+        return 1
+    fi
+    if [ -d "$ROOT/sys/kernel/slab" ]; then
+        for shrink in "$ROOT"/sys/kernel/slab/*/shrink; do
+            # A cache can go while the others are told.
+            echo 1 > "$shrink" || [ ! -e "$shrink" ] || return 1
+        done
+    fi
+    # In one read, for the reason read_uptime gives; these numbers go down as well as up.
+    meminfo=$(cat "$ROOT/proc/meminfo") || return 1
+    free='' buffers='' cached=''
+    while read -r key value rest; do
+        case $key in
+            MemFree:) free=$value ;;
+            Buffers:) buffers=$value ;;
+            Cached:) cached=$value ;;
+        esac
+    done <<EOF
+$meminfo
+EOF
+    kept=0
+    while read -r key value rest; do
+        [ "$key" != count: ] || kept=$((kept + value * 4))
+    done < "$ROOT/proc/zoneinfo"
+    echo "$free $buffers $cached $kept"
 }
 
 load_all() {

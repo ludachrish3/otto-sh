@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from tests._ambient_env import ambient
 from tests._fixtures.kmodcov_routes import SCENARIOS, chaos_guests, stability_guests
+from tests.e2e.cov._kmodcov_memory import MIN_ROUNDS
 
 BOOTS = 2
 """How often the stability lane boots each guest in one run."""
@@ -80,14 +81,27 @@ def selected(names: "list[str]", variable: str) -> "list[str]":
     return [n for n in names if n in asked] if asked else list(names)
 
 
-def rounds_asked() -> "int | None":
-    """Return ``OTTO_KMODCOV_ROUNDS`` as a positive number; None when it is unset or empty."""
-    text = ambient("OTTO_KMODCOV_ROUNDS", "").strip()
+def _number_asked(variable: str, what: str) -> "int | None":
+    """Return *variable* as a positive number of *what*; None when it is unset or empty."""
+    text = ambient(variable, "").strip()
     if not text:
         return None
     if not (text.isascii() and text.isdigit()) or int(text) == 0:
-        raise ValueError(f"OTTO_KMODCOV_ROUNDS is {text!r}, not a positive number of rounds")
+        raise ValueError(f"{variable} is {text!r}, not a positive number of {what}")
     return int(text)
+
+
+def rounds_asked() -> "int | None":
+    """Return how many rounds a boot was asked to run; None for each guest's own number."""
+    return _number_asked("OTTO_KMODCOV_ROUNDS", "rounds")
+
+
+def leak_asked() -> "int | None":
+    """Return how many bytes each round is to lose on purpose; None for an ordinary run.
+
+    Such a run is there to fail: it shows that the memory check sees a loss of that size.
+    """
+    return _number_asked("OTTO_KMODCOV_LEAK", "bytes")
 
 
 def rounds_for(guest: str) -> int:
@@ -121,7 +135,13 @@ def timeout_s(guest: str) -> int:
 def stability_cases() -> "list[StabilityCase]":
     """Return the stability lane's cases: every chosen guest, each boot of it back to back."""
     guests = selected(stability_guests(), "OTTO_KMODCOV_LANE_GUESTS")
-    return [StabilityCase(g, boot, rounds_for(g)) for g in guests for boot in range(1, BOOTS + 1)]
+    rounds = {g: rounds_for(g) for g in guests}
+    if leak_asked() is not None and min(rounds.values()) < MIN_ROUNDS:
+        raise ValueError(
+            f"OTTO_KMODCOV_LEAK needs boots of {MIN_ROUNDS} rounds or more: shorter ones have "
+            "no memory check to fail"
+        )
+    return [StabilityCase(g, boot, rounds[g]) for g in guests for boot in range(1, BOOTS + 1)]
 
 
 def chaos_cases() -> "list[ChaosCase]":
