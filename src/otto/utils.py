@@ -842,6 +842,33 @@ def wait_for(
             return
 
 
+@contextlib.contextmanager
+def paused_alarm() -> Generator[None, None, None]:
+    """Stop the process's ``ITIMER_REAL`` for the body; re-arm it afterwards with what it had left.
+
+    The real-time interval timer drives ``SIGALRM``, the clock of
+    pytest-timeout's ``signal`` method: a wait that is not the timed work
+    runs here so it spends none of that budget, and the work after it is
+    timed again from where it stopped. A timer that was not armed stays
+    unarmed. Off the main thread, or where the platform has no interval
+    timer, the body runs with the timer untouched: one thread must not stop
+    the clock the main thread's work runs under.
+    """
+    import signal
+    import threading
+
+    off_main = threading.current_thread() is not threading.main_thread()
+    if off_main or not hasattr(signal, "setitimer"):
+        yield
+        return
+    remaining, interval = signal.setitimer(signal.ITIMER_REAL, 0)
+    try:
+        yield
+    finally:
+        if remaining > 0:
+            signal.setitimer(signal.ITIMER_REAL, remaining, interval)
+
+
 async def wait_for_async(
     predicate: Callable[[], bool | Awaitable[bool]],
     timeout: float,
