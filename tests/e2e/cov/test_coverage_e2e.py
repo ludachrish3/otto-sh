@@ -955,7 +955,16 @@ class TestCleanupRemovesCoverage:
         )
 
         def otto(argv: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
-            return run_otto(argv, xdir=xdir, roots=PROJECT1, lab=_LAB, timeout=timeout)
+            # Its own suffix: cleanup also removes project1's docker staging, and the
+            # docker tests stage project1 on test3 at the same time.
+            return run_otto(
+                argv,
+                xdir=xdir,
+                roots=PROJECT1,
+                lab=_LAB,
+                timeout=timeout,
+                extra_env={"OTTO_COMPOSE_SUFFIX": "cov-cleanup"},
+            )
 
         def said(result: subprocess.CompletedProcess[str]) -> str:
             return f"exited {result.returncode}\n{result.stdout}\n{result.stderr}"

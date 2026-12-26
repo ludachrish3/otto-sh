@@ -14,7 +14,9 @@ it, so a broken harness cannot masquerade as a passing guard.
 """
 
 import ast
+import os
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,10 +24,13 @@ from types import SimpleNamespace
 import pytest
 
 from otto import invocation
+from otto.config.project import Project
+from otto.docker.compose import project_staging_keys
 from otto.result import CommandResult, Result
 from otto.utils import Status
 from tests._fixtures.bed_hygiene import ProbeFailedError, argv_pattern, snapshot_host
 from tests._fixtures.paths import TESTS_ROOT
+from tests.e2e import _otto_subprocess
 from tests.e2e.chaos import _bed
 from tests.e2e.chaos._bed import (
     busybox_probe,
@@ -679,6 +684,101 @@ def test_bed_tests_never_run_a_lab_wide_cleanup():
     assert any(set(words) >= _CLEANUP_OPT_OUTS for words in seen), (
         "the scan no longer sees SHARED_BED_CLEANUP's literal -- moved out of tests/e2e?"
     )
+
+
+# ---------------------------------------------------------------------------
+# A bed test's cleanup never removes docker staging the docker tests are using.
+# ---------------------------------------------------------------------------
+# ``run_otto`` refuses it at run time (#971), so an argv built from variables is
+# covered too. Blind spots: the in-process ``remove_project_staging()``, a suite
+# inside ``otto test`` that calls cleanup itself, an otto child that ``run_otto``
+# does not start, and two groups that both build one project under one name.
+
+
+_PROJECT1 = _otto_subprocess.PROJECT1
+_NO_DOCKER = TESTS_ROOT / "project_hier"
+
+
+@pytest.fixture
+def spawned(monkeypatch):
+    """The environment of each otto child ``run_otto`` starts; none runs."""
+    seen: "list[dict[str, str]]" = []
+
+    def run(cmd, *, env, **_kwargs):
+        seen.append(env)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(_otto_subprocess.subprocess, "run", run)
+    monkeypatch.setenv("LOGNAME", "tester")
+    return seen
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"roots": _PROJECT1}, id="no-suffix"),
+        pytest.param(
+            {"roots": _PROJECT1, "extra_env": {"OTTO_COMPOSE_SUFFIX": ""}}, id="empty-suffix"
+        ),
+        pytest.param(
+            {"roots": _PROJECT1, "extra_env": {"OTTO_COMPOSE_SUFFIX": "Tester"}},
+            id="the-users-own-name",
+        ),
+        pytest.param(
+            {"roots": None, "extra_env": {"OTTOPATH": str(_PROJECT1)}}, id="root-in-extra-env"
+        ),
+        pytest.param(
+            {
+                "roots": _NO_DOCKER,
+                "extra_env": {"OTTOPATH": os.pathsep.join([str(_NO_DOCKER), str(_PROJECT1)])},
+            },
+            id="second-root-in-extra-env",
+        ),
+    ],
+)
+def test_a_cleanup_of_the_docker_tests_staging_is_refused(spawned, kwargs):
+    with pytest.raises(ValueError, match="OTTO_COMPOSE_SUFFIX"):
+        _otto_subprocess.run_otto(list(_otto_subprocess.SHARED_BED_CLEANUP), lab="unix", **kwargs)
+    assert spawned == [], "the refusal must come before the child starts"
+
+
+@pytest.mark.parametrize(
+    ("argv", "kwargs"),
+    [
+        pytest.param(["run", "cleanup"], {"extra_argv_prefix": ["-n"]}, id="dry-run"),
+        pytest.param(["run", "cleanup"], {"roots": _NO_DOCKER}, id="no-docker"),
+        pytest.param(
+            ["run", "cleanup"], {"extra_env": {"OTTOPATH": str(_NO_DOCKER)}}, id="root-replaced"
+        ),
+        pytest.param(["host", "test1", "cleanup"], {}, id="host-cleanup"),
+        pytest.param(["run", "install"], {}, id="another-verb"),
+    ],
+)
+def test_a_command_that_removes_no_shared_staging_runs(spawned, argv, kwargs):
+    _otto_subprocess.run_otto(argv, **{"roots": _PROJECT1, "lab": "unix", **kwargs})
+    assert len(spawned) == 1
+
+
+def test_a_cleanup_under_its_own_suffix_runs_and_the_child_gets_the_suffix(spawned):
+    _otto_subprocess.run_otto(
+        list(_otto_subprocess.SHARED_BED_CLEANUP),
+        roots=_PROJECT1,
+        lab="unix",
+        extra_env={"OTTO_COMPOSE_SUFFIX": "mine"},
+    )
+    assert [env["OTTO_COMPOSE_SUFFIX"] for env in spawned] == ["mine"]
+
+
+def test_a_suffix_gives_every_staging_tree_of_project1_another_name(monkeypatch):
+    """What the refusal relies on: a suffixed cleanup removes no tree the docker tests use."""
+    project = Project(root=_PROJECT1)
+    monkeypatch.delenv("OTTO_COMPOSE_SUFFIX", raising=False)
+    shared = {k.key for k in project_staging_keys(project, "unix")}
+    monkeypatch.setenv("OTTO_COMPOSE_SUFFIX", "cov-cleanup")
+    own = {k.key for k in project_staging_keys(project, "unix")}
+    assert shared
+    assert len(own) == len(shared)
+    assert not own & shared
 
 
 # ---------------------------------------------------------------------------

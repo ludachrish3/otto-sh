@@ -26,6 +26,10 @@ from pathlib import Path
 
 from otto import layout
 from otto.config.completion_cache import HOST_SUMMARY_DEADLINE_ENV_VAR
+from otto.config.project import Project
+from otto.docker.build import build_staging_key
+from otto.docker.compose import project_staging_keys
+from otto.utils import ottopath_entries
 from tests._ambient_env import ambient
 from tests._fixtures.paths import CHECKOUT_ROOT, OTTO_BIN
 
@@ -51,6 +55,45 @@ what they take down, and other xdist groups use the bed at the same time: an
 unscoped cleanup reaped the tunnels ``test_tunnel_e2e.py`` was asserting on
 (#1735). ``tests/unit/test_bed_oracle_honesty.py`` refuses a bed test's
 ``run cleanup`` argv without both opt-outs; a dry run (``-n``) reaps nothing."""
+
+
+def _refuse_shared_staging_cleanup(words: "list[str]", env: "dict[str, str]") -> None:
+    """Refuse a ``run cleanup`` that would remove docker staging another test may be using.
+
+    Cleanup removes its projects' docker staging trees on every docker parent.
+    Their names end in ``OTTO_COMPOSE_SUFFIX``, or in the user's name without
+    it, and the docker tests of another xdist group stage under the user's
+    name: a cleanup under that name removed a build context while docker was
+    reading it (#971).
+
+    *words* is the whole argv and *env* the child's own environment, so a
+    project that reaches the child through ``extra_env`` counts too. The verb
+    and the dry-run flag are matched as whole words: a spelling such as
+    ``-tn`` or ``run -- cleanup`` is not understood.
+
+    Raises:
+        ValueError: *words* cleans a project that has docker staging, under the
+            name the docker tests use.
+    """
+    verb = list(SHARED_BED_CLEANUP[:2])
+    if not any(words[i : i + 2] == verb for i in range(len(words) - 1)):
+        return
+    if {"-n", "--dry-run"} & set(words):
+        return
+    suffix = env.get("OTTO_COMPOSE_SUFFIX")
+    projects = [Project(root=Path(root)) for root in ottopath_entries(env.get("OTTOPATH", ""))]
+    staged = [
+        project.name
+        for project in projects
+        if project_staging_keys(project, "unix")
+        and build_staging_key(project.name, suffix) == build_staging_key(project.name)
+    ]
+    if staged:
+        raise ValueError(
+            f"`otto {' '.join(words)}` removes the docker staging that the docker tests share "
+            f"for {staged}: pass extra_env={{'OTTO_COMPOSE_SUFFIX': <this test's own name>}}"
+        )
+
 
 PREPARATION_TIMEOUT = 600
 """Seconds a fixture gives one otto child that PREPARES a test: a product build,
@@ -344,10 +387,12 @@ def run_otto(
     if lab:
         cmd += ["--lab", lab]
     cmd += argv
+    env = otto_subprocess_env(xdir=xdir, roots=roots, extra_env=extra_env)
+    _refuse_shared_staging_cleanup(cmd[1:], env)
 
     return subprocess.run(
         cmd,
-        env=otto_subprocess_env(xdir=xdir, roots=roots, extra_env=extra_env),
+        env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
