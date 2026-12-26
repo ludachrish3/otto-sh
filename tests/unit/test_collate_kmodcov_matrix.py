@@ -22,6 +22,7 @@ from tests._fixtures.kmodcov_matrix import (
     LOADED,
     METHODS,
     RECIPE_PATH,
+    ROUNDTRIP,
     SURFACES,
     Surface,
     build_matrix,
@@ -363,6 +364,10 @@ def test_an_xdist_worker_refuses_to_write_kmodcov_observations(tmp_path):
 CONTROL = CONTROL_SURFACE.contract
 
 
+IMAGE = "ab" * 32
+BASE_IMAGE = "cd" * 32
+
+
 def _record(nodeid, profile, outcome, *, run="run-1", venue=BED, version="12.3.0", summary=None):
     r = {
         "kind": OBSERVATION,
@@ -377,6 +382,8 @@ def _record(nodeid, profile, outcome, *, run="run-1", venue=BED, version="12.3.0
         "as_of": "2026-09-19",
         "run_id": run,
     }
+    if venue in (GUEST, ROUNDTRIP, METHODS):
+        r.update(image_sha256=IMAGE, image_verified=True)
     if summary:
         r["failure_summary"] = summary
     return r
@@ -569,7 +576,7 @@ def test_a_record_without_provenance_is_discarded_with_its_reason():
 
 def test_a_record_of_another_format_is_discarded():
     record = _record(PARSE, "gcc-12", "passed")
-    record["format"] = 2
+    record["format"] = FORMAT + 1
     assert collate(_fresh(), [record]).kept == 0
 
 
@@ -781,12 +788,68 @@ def methods_matrix():
     return build_matrix(None)
 
 
+def _guest_record(outcome: str, **over) -> dict:
+    record = _record(GUEST_CONTRACT, "kg2625-64-plain-gcc", outcome, venue=GUEST, version="4.7.3")
+    record.update(over)
+    return record
+
+
+def test_a_guest_cell_names_the_image_its_test_booted(guest_matrix):
+    result = collate(guest_matrix, [_guest_record("passed")])
+    cell = result.matrix["cells"]["guest-library-loads"]["kg2625-64-plain-gcc"]
+    assert (cell["status"], cell["image_sha256"]) == ("measured-ok", IMAGE)
+    assert "base_image_sha256" not in cell
+    assert validation_errors(result.matrix) == []
+
+
+@pytest.mark.parametrize("missing", ["image_sha256", "image_verified"])
+@pytest.mark.parametrize("outcome", ["passed", "failed"])
+def test_a_guest_record_without_its_image_is_discarded(guest_matrix, outcome, missing):
+    result = collate(guest_matrix, [_guest_record(outcome, **{missing: None})])
+    assert result.kept == 0
+    (reason,) = [d.reason for d in result.discarded]
+    assert reason.startswith("names no kernel image")
+
+
+def test_a_methods_record_without_its_base_image_is_discarded(methods_matrix):
+    result = collate(methods_matrix, [_methods_record(base_image_sha256=None)])
+    assert result.kept == 0
+    (reason,) = [d.reason for d in result.discarded]
+    assert reason.startswith("names no kernel image")
+
+
+def test_a_pass_on_an_unverified_image_moves_nothing(guest_matrix):
+    result = collate(guest_matrix, [_guest_record("passed", image_verified=False)])
+    assert result.matrix == guest_matrix
+    (reason,) = [d.reason for d in result.discarded]
+    assert reason.startswith("passed on an unverified kernel image")
+
+
+@pytest.mark.parametrize("outcome", ["failed", "error"])
+def test_a_failure_before_a_verified_boot_is_written_without_a_digest(guest_matrix, outcome):
+    result = collate(guest_matrix, [_guest_record(outcome, image_verified=False)])
+    cell = result.matrix["cells"]["guest-library-loads"]["kg2625-64-plain-gcc"]
+    assert cell["status"] == "measured-broken"
+    assert "image_sha256" not in cell
+    assert validation_errors(result.matrix) == []
+
+
+def test_a_bed_or_build_cell_may_not_name_an_image():
+    result = collate(
+        _fresh(), [_record(PARSE, "gcc-12", "passed"), _record(CONTROL, "gcc-12", "passed")]
+    )
+    assert validation_errors(result.matrix) == []
+    result.matrix["cells"]["parse-hits"]["gcc-12"]["image_sha256"] = IMAGE
+    assert validation_errors(result.matrix) != []
+
+
 def _methods_record(**over) -> dict:
     record = _record(METHODS_CONTRACT, "kg54-64-gcov", "passed", venue=METHODS, version="9.4.0")
     record.update(
         kernel_release="5.4.302",
         base_release="5.4.302-base",
         base_compiler_version="9.4.0-base",
+        base_image_sha256=BASE_IMAGE,
     )
     record.update(over)
     return record
@@ -798,6 +861,7 @@ def test_a_methods_record_folds_in_with_both_guests_and_renders(methods_matrix):
     assert cell["status"] == "measured-ok"
     assert cell["control"] is None
     assert (cell["base_release"], cell["base_compiler_version"]) == ("5.4.302-base", "9.4.0-base")
+    assert (cell["image_sha256"], cell["base_image_sha256"]) == (IMAGE, BASE_IMAGE)
     assert result.ok
     assert validation_errors(result.matrix) == []
 

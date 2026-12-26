@@ -263,6 +263,9 @@ class MethodsPair:
     kernel: "dict[str, CoverageStore]"
     base_release: str
     twin_release: str
+    base_image: str
+    """The digest of the kernel image the module method's boot was checked against."""
+    twin_image: str
 
 
 def expectation_findings(

@@ -82,9 +82,10 @@ LIB = "otto_kmodcov"
 
 @dataclasses.dataclass(frozen=True)
 class _Run:
-    """One method's run on one guest: where it was saved, and its store."""
+    """One method's run on one guest: where it was saved, its image and its store."""
 
     release: str
+    image: str
     saved: Path
     stores: "dict[str, CoverageStore]"
 
@@ -195,7 +196,7 @@ def _module_method(base: str, saved: Path, scratch: Path) -> _Run:
     built = build_cell(cell(f"{base}/gcc"), scratch / "build")
     (saved / "build.log").write_text(built.output)
     overlay = cell_overlay(scratch / "overlays", base)
-    with hop_context(), guest_session(base, results_dir=saved) as _booted:
+    with hop_context(), guest_session(base, results_dir=saved) as booted:
         unload = [f"rmmod {DEMO2}", f"rmmod {DEMO}", f"rmmod {LIB}"]
         try:
             # The first phase's fetch dumps through the library while the module is
@@ -205,7 +206,7 @@ def _module_method(base: str, saved: Path, scratch: Path) -> _Run:
             _clean_up(base, saved, unload, exc)
             raise
         _clean_up(base, saved, unload, None)
-    return _Run(built.release, saved, stores)
+    return _Run(built.release, booted.image_sha256, saved, stores)
 
 
 def _kernel_method(twin: str, saved: Path, scratch: Path) -> _Run:
@@ -222,7 +223,7 @@ def _kernel_method(twin: str, saved: Path, scratch: Path) -> _Run:
         kernel_overlay_project(scratch / "kernel"),
     ]
     undo = [f"rmmod {DEMO}", f"umount {DEBUGFS}"]
-    with hop_context(), guest_session(twin, results_dir=saved) as _booted:
+    with hop_context(), guest_session(twin, results_dir=saved) as booted:
         try:
             # No --cov-clean: debugfs is not mounted until TestKmodGuest's first
             # step, so a pre-run clean finds no gcov root and fails. TestKmodGuest
@@ -236,7 +237,7 @@ def _kernel_method(twin: str, saved: Path, scratch: Path) -> _Run:
             _clean_up(twin, saved, undo, exc)
             raise
         _clean_up(twin, saved, undo, None)
-    return _Run(release, saved, stores)
+    return _Run(release, booted.image_sha256, saved, stores)
 
 
 def build_methods_pair(base: str, twin: str, scratch: Path) -> MethodsPair:
@@ -256,6 +257,8 @@ def build_methods_pair(base: str, twin: str, scratch: Path) -> MethodsPair:
         kernel=kernel.stores,
         base_release=module.release,
         twin_release=kernel.release,
+        base_image=module.image,
+        twin_image=kernel.image,
     )
 
 
@@ -268,11 +271,18 @@ def kmodcov_methods_guest(request, tmp_path_factory, kmodcov_tree_stager) -> Met
     kmodcov_tree_stager.hold(methods_pair_trees(twin))
     with trees_kept_as_found(IN_PLACE_TREES, tmp_path_factory.mktemp(f"{twin}-trees")):
         pair = build_methods_pair(base, twin, tmp_path_factory.mktemp(twin))
-    for gid, release in ((base, pair.base_release), (twin, pair.twin_release)):
+    for gid, release, image in (
+        (base, pair.base_release, pair.base_image),
+        (twin, pair.twin_release, pair.twin_image),
+    ):
         note_toolchain(
             request.config,
             Toolchain(
-                gid, {}, compiler_version=guest_toolchain(gid).gcc_version, kernel_release=release
+                gid,
+                {},
+                compiler_version=guest_toolchain(gid).gcc_version,
+                kernel_release=release,
+                image_sha256=image,
             ),
         )
     return pair

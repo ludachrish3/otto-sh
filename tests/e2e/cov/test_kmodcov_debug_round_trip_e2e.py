@@ -84,7 +84,7 @@ def kmodcov_round_trip_guest(request, tmp_path_factory, kmodcov_tree_stager):
         build = build_cell(c, scratch)
         (results / "build.log").write_text(build.output)
         session = CellSession(c, build, results, scratch)
-        with hop_context(), guest_session(c.guest, results_dir=results):
+        with hop_context(), guest_session(c.guest, results_dir=results) as booted:
             release = asyncio.run(prepare(session, [build.lib_ko, build.demo_ko]))
             note_toolchain(
                 request.config,
@@ -93,6 +93,7 @@ def kmodcov_round_trip_guest(request, tmp_path_factory, kmodcov_tree_stager):
                     {},
                     compiler_version=compiler_version(c),
                     kernel_release=release,
+                    image_sha256=booted.image_sha256,
                 ),
             )
             yield session

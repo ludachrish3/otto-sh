@@ -226,6 +226,7 @@ def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager, kmodcov_cell_b
                     {},
                     compiler_version=compiler_version(c),
                     kernel_release=release,
+                    image_sha256=booted.image_sha256,
                 ),
             )
             tests_begin = time.monotonic()

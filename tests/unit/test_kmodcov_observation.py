@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests._fixtures import kmodcov_matrix
+from tests._fixtures.kmodcov_guests import pinned_sha256
 from tests._fixtures.kmodcov_matrix import (
     CLEARANCE,
     METHODS,
@@ -22,7 +23,7 @@ from tests.e2e.cov._kmodcov_observation import (
     read_records,
     record_phase,
 )
-from tests.e2e.cov._project5_build import TOOLCHAINS_KEY, Toolchain
+from tests.e2e.cov._project5_build import TOOLCHAINS_KEY, Toolchain, note_image
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -32,15 +33,61 @@ CONTRACT = "tests/e2e/cov/test_kmodcov_conformance_e2e.py::test_reset_zeroes_the
 TWO_SIX_SIXTEEN = ["kg2616-64-gcc", "kg2616-64-clang", "kg2616-32-gcc", "kg2616-32-clang"]
 
 
-def _record(profile: str) -> dict:
+BOOTED = "ab" * 32
+
+
+def _record(profile: str, *, venue: str = "guest", outcome: str = "passed", **images) -> dict:
     config = SimpleNamespace(stash={})
     config.stash[TOOLCHAINS_KEY] = {
-        profile: Toolchain(profile, {}, compiler_version="4.7.3", kernel_release="2.6.16.62")
+        name: Toolchain(
+            name, {}, compiler_version="4.7.3", kernel_release="2.6.16.62", image_sha256=image
+        )
+        for name, image in {profile: "", **images}.items()
     }
     item = SimpleNamespace(nodeid=f"{CONTRACT}[{profile}]", config=config, stash={})
     return observation_record(
-        item=item, profile=profile, venue="guest", outcome="passed", summary=None
+        item=item, profile=profile, venue=venue, outcome=outcome, summary=None
     )
+
+
+@pytest.mark.parametrize(
+    ("profile", "venue", "guest"),
+    [
+        ("kg2625-64-plain-gcc", "guest", "kg2625-64-plain"),
+        ("kg2625-64-roundtrip", "roundtrip", "kg2625-64"),
+    ],
+)
+def test_a_guest_record_names_the_image_that_booted(profile, venue, guest):
+    booted = _record(profile, venue=venue, **{profile: BOOTED})
+    assert (booted["image_sha256"], booted["image_verified"]) == (BOOTED, True)
+    # No verified boot: the record names the image the test would have run on.
+    never = _record(profile, venue=venue, outcome="error")
+    assert never["image_sha256"] == pinned_sha256(f"{guest}.bzImage")
+    assert never["image_verified"] is False
+    assert "base_image_sha256" not in booted
+
+
+def test_a_methods_record_is_verified_only_when_both_boots_were():
+    twin, base = "kg54-64-gcov", "kg54-64"
+    both = _record(twin, venue=METHODS, **{twin: BOOTED, base: "cd" * 32})
+    assert (both["image_sha256"], both["base_image_sha256"]) == (BOOTED, "cd" * 32)
+    assert both["image_verified"] is True
+    one = _record(twin, venue=METHODS, outcome="error", **{base: "cd" * 32})
+    assert one["image_sha256"] == pinned_sha256("kg54-64-gcov.bzImage")
+    assert one["image_verified"] is False
+
+
+def test_a_bed_record_names_no_image():
+    assert not {"image_sha256", "image_verified"} & set(_record("gcc-12", venue="bed"))
+
+
+def test_a_boot_that_fails_does_not_keep_the_digest_of_the_boot_before_it():
+    column = "kg2625-64-plain-gcc"
+    config = SimpleNamespace(stash={TOOLCHAINS_KEY: {column: Toolchain(column, {}, "4.7.3")}})
+    note_image(config, column, BOOTED)
+    assert config.stash[TOOLCHAINS_KEY][column].image_sha256 == BOOTED
+    note_image(config, column, "")
+    assert config.stash[TOOLCHAINS_KEY][column] == Toolchain(column, {}, "4.7.3")
 
 
 @pytest.fixture
