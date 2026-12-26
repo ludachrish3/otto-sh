@@ -376,7 +376,13 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "What it does not claim: the compiler range the",
         "[kmodcov reference](kmodcov-reference.md#another-kernel-isa-or-compiler) states is the",
         "vendored table's own claim, and compilers this VM cannot run are not measured here",
-        "and have no column.",
+        "and have no column. Nor does it hold what the library's stability and chaos lanes found:",
+        "`make kmodcov-nightly` keeps",
+        (
+            "[their records](../../../developing/kmodcov-provisioning.md"
+            "#what-make-kmodcov-nightly-proves)"
+        ),
+        "under `reports/kmodcov-nightly/`.",
         "",
         "## Loaded on a booted kernel",
         "",
