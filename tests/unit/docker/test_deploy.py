@@ -6,6 +6,7 @@ facts, the adapter call, staging, the merged command, registration, rollback
 — is the real code path.
 """
 
+import asyncio
 import logging
 import re
 from contextlib import contextmanager
@@ -23,6 +24,8 @@ from otto.docker.observe import DockerVerbError
 from otto.docker.reports import ImageBuild, TeardownReport
 from otto.docker.resolve import UseCaseResolutionError
 from otto.docker.staging import compose_dir, use_case_launcher
+from otto.host import docker_host
+from otto.host.docker_host import probe_ownership as _real_probe_ownership
 from otto.host.docker_host import staging_root
 from otto.host.errors import HostCommandError, StagingRefusedError
 from otto.host.unix_host import UnixHost
@@ -1067,6 +1070,43 @@ async def test_deployed_not_up_beforehand_tears_down_on_exit(single):
             pass
 
     assert [c for c in single.host.commands if " down " in c]  # type: ignore[attr-defined]
+
+
+_SESSION_DIED = CommandResult(
+    status=Status.Error, output="Session died unexpectedly (EOF)", command="", retcode=-1
+)
+"""A pooled parent session whose transport dropped: otto's own text, retcode -1 (#1893)."""
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_deployeds_teardown_on_a_dead_parent_is_unreachable_not_refused(
+    single, monkeypatch, caplog
+):
+    """A cancelled body whose parent session died: the root check never completed (#1893).
+
+    The dead session's EOF text is no answer about ``/tmp``: read as one, it
+    was a :class:`StagingRefusedError` (the root cannot be trusted) instead.
+    The other entry point, ``composed()``, is pinned in ``test_compose``.
+    """
+    inside = asyncio.Event()
+
+    async def _body() -> None:
+        async with deployed("integration", parent="test3"):
+            inside.set()
+            await asyncio.Event().wait()  # the hung command
+
+    with _install(single.lab, [single.project]), caplog.at_level(logging.WARNING):
+        task = asyncio.ensure_future(_body())
+        await inside.wait()
+        monkeypatch.setattr(docker_host, "probe_ownership", _real_probe_ownership)
+        single.host.exec.side_effect = lambda *_a, **_kw: _SESSION_DIED  # type: ignore[union-attr]
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert "reading the type, owner and mode of" in caplog.text
+    assert "never completed" in caplog.text
+    assert "could not read the type, owner and mode" not in caplog.text
 
 
 @pytest.mark.asyncio
