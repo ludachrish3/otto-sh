@@ -15,6 +15,10 @@ following the pin file and read on every call, say which published guest runs wh
 
 Every published guest is in exactly one of the last three.
 
+The nightly lanes choose from the same guests: :func:`stability_guests` and, per
+scenario of :data:`SCENARIOS`, :func:`chaos_guests`. How a guest's allocations are
+made to fail is :data:`INJECTION_METHODS`.
+
 Whether the clang route serves a guest's tree is recorded once, in
 ``kmodcov_route_support.json``; every buildable guest's tree must be there
 (:class:`RouteSupportMissing`), and ``clang_cells`` is the conformance guests'
@@ -73,6 +77,82 @@ def round_trip_guests() -> "list[str]":
 def method_guests() -> "list[str]":
     """Return the published kernel-gcov twins, in recipe order."""
     return _published("gcov")
+
+
+SCENARIOS = (
+    "writers",
+    "two-consumers",
+    "unload-races",
+    "churn",
+    "full",
+    "read-only",
+    "removed",
+    "allocation-failure",
+)
+"""The chaos lane's scenarios, in the order it runs them on a guest."""
+
+ON_PLAIN_GUESTS_TOO = ("writers", "churn")
+"""The scenarios that also run on the plain images; the others need the debug kernels' checks."""
+
+
+@dataclass(frozen=True)
+class InjectionMethods:
+    """How the allocations of a load and of a dump are made to fail on one guest.
+
+    A method is ``sweep`` (the kernel's injector fails the first, second, ... allocation
+    of the task), ``filter`` (the injector fails a share of the task's allocations),
+    ``module`` (the same, for the registration call alone, which the test module marks)
+    or ``override`` (the library is built with allocation functions that fail on request).
+    """
+
+    load: "tuple[str, ...]"
+    dump: "tuple[str, ...]"
+    slab_only: bool = False
+    """The kernel does not survive a failed page allocation, so only slab ones fail."""
+    spare_leak_detector: bool = False
+    """The leak detector turns itself off when its own records cannot be allocated, so the
+    injector leaves its caches alone."""
+
+
+_SWEEP = InjectionMethods(load=("sweep", "filter"), dump=("sweep", "filter"))
+_SLAB = InjectionMethods(load=("module",), dump=("filter", "override"), slab_only=True)
+_SLAB_SPARING = InjectionMethods(
+    load=("module",), dump=("filter", "override"), slab_only=True, spare_leak_detector=True
+)
+_OVERRIDE = InjectionMethods(load=("override",), dump=("override",))
+
+INJECTION_METHODS = {
+    "kg2616-32": _OVERRIDE,
+    "kg2616-64": _OVERRIDE,
+    "kg2625-32": _SLAB,
+    "kg2625-64": _SLAB,
+    "kg2632-64": _OVERRIDE,
+    "kg313-64": _SLAB_SPARING,
+    "kg44-64": _SLAB_SPARING,
+    "kg54-64": _SWEEP,
+    "kg515-32": _SWEEP,
+    "kg515-64": _SWEEP,
+    "kg617-64": _SWEEP,
+}
+"""What each debug base survives, by guest id: 2.6.16 has no injector, and on 2.6.32 the
+kernel itself writes to freed memory after a failed allocation inside ``vmalloc``."""
+
+FAULT_INJECTION_GUESTS = tuple(INJECTION_METHODS)
+"""The ``allocation-failure`` scenario's guests: a literal, so that collection reads no asset."""
+
+
+def stability_guests() -> "list[str]":
+    """Return the guests of the stability lane: every published image but the kernel-gcov twins."""
+    return buildable_guests()
+
+
+def chaos_guests(scenario: str) -> "list[str]":
+    """Return the guests *scenario* runs on, in recipe order; a ValueError for no scenario."""
+    if scenario not in SCENARIOS:
+        raise ValueError(f"{scenario!r} is no scenario; they are {', '.join(SCENARIOS)}")
+    if scenario == "allocation-failure":
+        return list(FAULT_INJECTION_GUESTS)
+    return buildable_guests() if scenario in ON_PLAIN_GUESTS_TOO else round_trip_guests()
 
 
 ROUTE_SUPPORT = Path(__file__).with_name("kmodcov_route_support.json")

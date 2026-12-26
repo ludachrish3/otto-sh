@@ -268,6 +268,7 @@ MAINTAINER_TARGETS = frozenset(
         "import-snapshot",
         "kmodcov",
         "kmodcov-matrix",
+        "kmodcov-nightly",
         "lab-reachability",
         "land",
         "lint-arch",

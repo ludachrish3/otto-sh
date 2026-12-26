@@ -712,6 +712,11 @@ def _autostamped_markers() -> "dict[str, list[Path]]":
     return stamped
 
 
+_CARRIED_BESIDE = {"kmodcov_stability": {"kmodcov"}, "kmodcov_chaos": {"kmodcov"}}
+"""Marks a module never carries alone, with the mark beside them; tests/unit/test_kmodcov_lanes.py
+reads both lane modules' marks and holds them to it."""
+
+
 def _marker_sets_of_modules_carrying(marker: str) -> "list[set[str]]":
     """Every distinct marker set a *marker*-carrying module ends up with.
 
@@ -738,7 +743,7 @@ def _marker_sets_of_modules_carrying(marker: str) -> "list[set[str]]":
         }
         if marker not in inherited and needle not in module.read_text():
             continue
-        sets.append({marker} | inherited)
+        sets.append({marker} | inherited | _CARRIED_BESIDE.get(marker, set()))
     assert sets, f"nothing carries the {marker} marker (tier deleted? guard misparse?)"
     return sets
 
@@ -796,6 +801,21 @@ def _lanes_reaching_tier_unasked(marker: str) -> "list[str]":
             if any(_can_select(expr, markers) for markers in tier):
                 offenders.append(f"{label}: {expr!r}")
     return offenders
+
+
+def test_a_line_that_runs_pytest_twice_is_read_as_two_invocations() -> None:
+    recipe = (
+        "lane:\n"
+        '\t@export A=1; \\\n\t  timeout 5 uv run pytest tests/a -m "x"; \\\n\t  one=$$?; \\\n'
+        '\t  B=2 uv run pytest tests/b -m "y" || true; rc=$$one\n'
+    )
+    first, second = _makefile_pytest_invocations(recipe)
+    assert (first[0], first[-1]) == ("@export", "one=$$?;")
+    assert "tests/a" in first
+    assert "tests/b" not in first
+    assert second[:4] == ["B=2", "uv", "run", "pytest"]
+    assert "tests/b" in second
+    assert "tests/a" not in second
 
 
 def test_can_select_reads_a_grouped_disjunction_as_pytest_does() -> None:
@@ -1087,8 +1107,29 @@ def _makefile_pytest_invocations(text: str) -> "list[list[str]]":
         except ValueError:  # pragma: no cover - unbalanced quotes would be a Make error too
             continue
         if "pytest" in tokens:
-            found.append(tokens)
+            found.extend(_one_pytest_each(tokens))
     return found
+
+
+def _one_pytest_each(tokens: "list[str]") -> "list[list[str]]":
+    """*tokens* of one shell line, cut so that each part runs ``pytest`` once.
+
+    A lane that keeps going after a red leg runs both legs in one line, each status
+    kept in a variable. The cut falls after the last shell operator before each later
+    ``pytest``, so what stands before the first one stays with it.
+    """
+    parts: "list[list[str]]" = []
+    start = operator = 0
+    seen = False
+    for index, token in enumerate(tokens):
+        if token == "pytest":
+            if seen and operator > start:
+                parts.append(tokens[start:operator])
+                start = operator
+            seen = True
+        elif token in _SHELL_OPERATORS or token.endswith(";"):
+            operator = index + 1
+    return [*parts, tokens[start:]]
 
 
 # Where a recipe line's pytest argv ends: a shell list or redirection operator. What follows
@@ -2480,7 +2521,16 @@ def test_release_invokes_the_kmodcov_matrix_stage_which_runs_the_lane():
         f"`make release` does not invoke `{stage}`"
     )
     missing = _marker_lanes_a_stage_misses(stage, "kmodcov")
-    assert not missing, f"`make {stage}` does not invoke the kmodcov lane(s) {missing}"
+    # The nightly lanes carry `kmodcov` and are no release stage: this one target, and in
+    # it these two selectors, which `make kmodcov` deselects.
+    assert missing == ["kmodcov-nightly"], (
+        f"`make {stage}` does not invoke the kmodcov lane(s) {missing}"
+    )
+    selectors = re.findall(r'-m\s+"([^"]*)"', _makefile_recipes()["kmodcov-nightly"])
+    assert selectors == ["kmodcov and kmodcov_stability", "kmodcov and kmodcov_chaos"]
+    assert re.findall(r'-m\s+"([^"]*)"', _makefile_recipes()["kmodcov"]) == [
+        "kmodcov and not kmodcov_stability and not kmodcov_chaos"
+    ]
     assert not re.search(r"\$\(MAKE\)\s+kmodcov\b(?![-\w])", release), (
         "`make release` still invokes `kmodcov` directly beside the matrix stage — one run, not two"
     )
@@ -2606,12 +2656,15 @@ def _marker_lanes_a_stage_misses(stage: str, marker: str) -> "list[str]":
     return [lane for lane in lanes if lane not in _make_invocations(recipe)]
 
 
-@pytest.mark.parametrize("marker", ["kmodcov", "release_proof"])
+@pytest.mark.parametrize(
+    "marker", ["kmodcov", "kmodcov_stability", "kmodcov_chaos", "release_proof"]
+)
 def test_no_lane_but_its_own_can_select_a_lane_only_tier(marker: str):
     """G12d: only the lane that asks for a lane-only tier may reach it.
 
     `kmodcov`: the matrix module carries `integration`, so this keeps `M_UNIX`
-    and nox's `tests_unix` honest. `release_proof`: the bed proof carries
+    and nox's `tests_unix` honest. Its two nightly lanes' marks: this keeps `make kmodcov`
+    off them, and each off the other's tests. `release_proof`: the bed proof carries
     `embedded`, so this keeps `M_EMBEDDED`, coverage-bed and the tips off it.
     """
     offenders = _lanes_reaching_tier_unasked(marker)

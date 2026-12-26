@@ -2101,7 +2101,7 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
     # release-matrix → conformance-bed: the whole conformance tree, BED venue.
     _Leg("Makefile:conformance-bed", "conformance", ()),
     # release-kmodcov-matrix → kmodcov: the toolchain proofs on the bed.
-    _Leg("Makefile:kmodcov", "kmodcov", ()),
+    _Leg("Makefile:kmodcov", "kmodcov and not kmodcov_stability and not kmodcov_chaos", ()),
     # docs → doctest-src: the src doctests (no `-m`, cleared addopts), outside testpaths.
     _Leg("Makefile:doctest-src", _ANY_MARKER, ("src/otto",)),
     # `release` always runs `$(MAKE) coverage` (Q5), so the coverage-python legs are
@@ -2208,6 +2208,10 @@ def test_the_evidence_map_is_exactly_the_legs_the_release_stopped_running() -> N
 # stage reaches it (an exemption the release runs anyway is a stale lie).
 # Never add a row here without the owner.
 _CUT_SWEEP_TREE = "tests/cut_sweep"
+_KMODCOV_LANE_FILES = (
+    "tests/e2e/cov/test_kmodcov_stability_e2e.py",
+    "tests/e2e/cov/test_kmodcov_chaos_e2e.py",
+)
 _RELEASE_EXEMPT_LANES: "tuple[_Leg, ...]" = (
     # Chris, 2026-10-15, confirmed 2026-12-28: the release does not run the chaos
     # lanes. They are bed-hostile by construction (warm reboots, SIGKILL
@@ -2227,6 +2231,11 @@ _RELEASE_EXEMPT_LANES: "tuple[_Leg, ...]" = (
         "stability",
         (_CUT_SWEEP_TREE,),
     ),
+    # Chris, 2026-12-20: the kernel-coverage stability and chaos lanes are nightly and on
+    # demand. They boot every old-kernel guest several times and take hours; the
+    # release runs the conformance suite on the same guests.
+    _Leg("Makefile:kmodcov-nightly", "kmodcov and kmodcov_stability", (_KMODCOV_LANE_FILES[0],)),
+    _Leg("Makefile:kmodcov-nightly", "kmodcov and kmodcov_chaos", (_KMODCOV_LANE_FILES[1],)),
 )
 
 # Pinned by reachability: lanes whose items the hermetic collection cannot show
@@ -2561,8 +2570,7 @@ def test_the_exemptions_are_live_and_not_in_the_release(collect_marker_sets) -> 
     nothing the release misses is dead weight, or the lane was folded back in
     and the row now hides that); the second keeps it honest in the other (an
     exemption for a lane `make release` runs anyway is a stale lie — drop the
-    row). The chaos rows and the cut sweep's row are the only ones today; the
-    reasons are beside them.
+    row). The reasons are beside the rows.
     """
     assert _RELEASE_EXEMPT_LANES, "no exemptions — delete this test with the list"
     release_gaps = set(_release_census_gaps(RELEASE_LANES, collect_marker_sets))
@@ -2577,19 +2585,20 @@ def test_the_exemptions_are_live_and_not_in_the_release(collect_marker_sets) -> 
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
 @pytest.mark.xdist_group("lane_leg_membership")
-def test_the_exempt_rows_are_exactly_the_chaos_and_cut_sweep_targets_legs(
+def test_the_exempt_rows_are_exactly_the_exempt_targets_legs(
     collect_marker_sets,
 ) -> None:
-    """The exemption is spelled from the real lanes, and it covers the chaos tree and the sweep.
+    """The exemption is spelled from the real lanes, and it covers exactly their tests.
 
-    Walking `make chaos`, `make chaos-embedded` and `make stability-cut-sweep`
-    the way the release is walked must give exactly the exempt rows: a
+    Walking `make chaos`, `make chaos-embedded`, `make stability-cut-sweep` and
+    `make kmodcov-nightly` the way the release is walked must give exactly the exempt rows: a
     narrowed `-m` in the noxfile, or a chaos session moved elsewhere, reds
     here instead of silently leaving tests in no lane. And what the exempt
     rows add to the release's selection is every item collected under
-    tests/e2e/chaos plus the cut sweep's tree, no more and no fewer.
+    tests/e2e/chaos, the cut sweep's tree and the two kmodcov lane modules, no more
+    and no fewer.
     """
-    exempt_targets = ("chaos", "chaos-embedded", "stability-cut-sweep")
+    exempt_targets = ("chaos", "chaos-embedded", "stability-cut-sweep", "kmodcov-nightly")
     text = (_REPO / _MAKEFILE).read_text()
     reached_by_release = make_reachable("release", text)
     for target in exempt_targets:
@@ -2605,7 +2614,8 @@ def test_the_exempt_rows_are_exactly_the_chaos_and_cut_sweep_targets_legs(
     )
     covered = release_only - with_exempt
     exempt_items = {
-        item.nodeid for item in collect_marker_sets(("tests/e2e/chaos", _CUT_SWEEP_TREE))
+        item.nodeid
+        for item in collect_marker_sets(("tests/e2e/chaos", _CUT_SWEEP_TREE, *_KMODCOV_LANE_FILES))
     }
     assert covered == exempt_items, sorted(covered ^ exempt_items)[:10]
 
@@ -2728,6 +2738,7 @@ BED_TARGETS_DIRECT = [
     "conformance-bed-unix",
     "conformance-bed-guests",
     "kmodcov",
+    "kmodcov-nightly",
     "stability-unix",
     "stability-tunnel",
     "stability-embedded",

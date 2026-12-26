@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-nightly kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -1769,10 +1769,39 @@ kmodcov: ## Run the otto_kmodcov toolchain proofs (`kmodcov`-marked; excluded fr
 	$(call bed_reap)
 	@$(SAY) "pytest: otto_kmodcov toolchain proofs ($(KMODCOV_TOOLCHAINS); kernels $(KMODCOV_KERNELS); guest cells $(or $(KMODCOV_GUEST_CELLS),the default set); method guests $(or $(KMODCOV_METHOD_GUESTS),every published twin); tree staging $(KMODCOV_STAGE_TREES); cross tree $(KMODCOV_CROSS_KDIR))"
 	@OTTO_KMODCOV_TOOLCHAINS="$(KMODCOV_TOOLCHAINS)" OTTO_KMODCOV_CROSS_KDIR="$(KMODCOV_CROSS_KDIR)" OTTO_KMODCOV_KERNELS="$(KMODCOV_KERNELS)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_GUEST_CELLS="$(KMODCOV_GUEST_CELLS)" OTTO_KMODCOV_METHOD_GUESTS="$(KMODCOV_METHOD_GUESTS)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)" \
-	    timeout $(TIMEOUT_FLAGS) $(KMODCOV_TIMEOUT) \
-	    uv run pytest -m "kmodcov" -n0 --no-cov $(call junitxml,kmodcov); \
+	    timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_TIMEOUT) \
+	    uv run pytest -m "kmodcov and not kmodcov_stability and not kmodcov_chaos" -n0 --no-cov $(call junitxml,kmodcov); \
 	  lane=$$?; $(call verify_matrix,schemas/kmodcov_matrix.json,scripts.collate_kmodcov_matrix,$(KMODCOV_MATRIX_CANDIDATE)); verify=$$?; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
+	$(call bed_reap)
+	$(call bed_release)
+
+# The guests, the rounds of one boot and the scenarios of the two nightly lanes.
+# Empty, every guest and scenario the lanes know, each guest at its own number of
+# rounds. An unknown name fails at collection.
+KMODCOV_GUESTS ?=
+KMODCOV_ROUNDS ?=
+KMODCOV_SCENARIOS ?=
+# The bound on each leg: a stop for a hung bed. The stability lane, the longer one, took
+# 25,600 s for all 22 guests together (measured 2026-12-30).
+KMODCOV_NIGHTLY_LEG_TIMEOUT := 36000s
+# A run told to end first stops its guest and clears the build trees it staged.
+KMODCOV_STOP := --kill-after=180s
+# The second leg runs when the first failed, and either failure fails the target:
+# one night's red stability guest must not hide what the chaos lane found.
+kmodcov-nightly: ## Run otto_kmodcov's stability lane, then its chaos lane, on the old-kernel guests behind test1 (`kmodcov_stability` and `kmodcov_chaos`-marked; on demand, no other target runs them): rounds of load, exercise, dump, reset and unload on every plain and debug guest, then dumps and unloads under concurrent writers, races, full, read-only and removed coverage directories and failed allocations. Takes the bed lease; one guest at a time. KMODCOV_GUESTS, KMODCOV_ROUNDS and KMODCOV_SCENARIOS select a subset. JUnit XML lands in reports/junit/kmodcov-stability/ and reports/junit/kmodcov-chaos/.
+	$(call bed_acquire,kmodcov-nightly)
+	$(call bed_reap)
+	@$(SAY) "pytest: otto_kmodcov stability and chaos lanes (guests $(or $(KMODCOV_GUESTS),every one); rounds $(or $(KMODCOV_ROUNDS),each guest's own); scenarios $(or $(KMODCOV_SCENARIOS),every one); tree staging $(KMODCOV_STAGE_TREES))"
+	@rm -rf reports/kmodcov-nightly/records $(call bed_fail)
+	@export OTTO_KMODCOV_LANE_GUESTS="$(KMODCOV_GUESTS)" OTTO_KMODCOV_ROUNDS="$(KMODCOV_ROUNDS)" OTTO_KMODCOV_SCENARIOS="$(KMODCOV_SCENARIOS)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)"; \
+	  timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_NIGHTLY_LEG_TIMEOUT) \
+	    uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --no-cov $(call junitxml,kmodcov-stability); \
+	  stability=$$?; \
+	  timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_NIGHTLY_LEG_TIMEOUT) \
+	    uv run pytest tests/e2e/cov/test_kmodcov_chaos_e2e.py -m "kmodcov and kmodcov_chaos" -n0 --no-cov $(call junitxml,kmodcov-chaos); \
+	  chaos=$$?; \
+	  rc=$$stability; [ $$rc -ne 0 ] || rc=$$chaos; ( exit $$rc ) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
