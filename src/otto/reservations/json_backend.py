@@ -42,7 +42,9 @@ from .protocol import Reservation
 # modules) onto `otto reservation --help`, where no reservation file is ever
 # read (import budget). _load() imports them when it actually parses one.
 if TYPE_CHECKING:
-    from ..models.settings import ReservationFile
+    from collections.abc import Collection, Iterable
+
+    from ..models.settings import ReservationEntry, ReservationFile
     from ..registry import Configured
     from .registry import ReservationEnv
 
@@ -74,12 +76,14 @@ class JsonReservationConfig(OttoModel):
 
 @final
 class _JsonReservationBackend(ReservationBackendBase):
-    """Read reservations from a JSON file on disk.
+    """Read reservations from a JSON file on disk, and release them.
 
     Implements the optional
     :class:`~otto.reservations.protocol.SupportsResourceHolders` capability
     (``holders``) as well as the required contract: the whole file is on
     disk, so the inverted "who holds this resource?" query is a scan away.
+    It also implements :class:`~otto.reservations.protocol.SupportsRelease`
+    (``release``), rewriting the file without the released bookings.
 
     Parameters
     ----------
@@ -152,35 +156,77 @@ class _JsonReservationBackend(ReservationBackendBase):
         window_start = start if start is not None else datetime.now(tz=timezone.utc)
         rows: list[Reservation] = []
         for entry in self._load().reservations:
-            # A file entry has no start, so it overlaps unless it ended before
-            # the window opened. `expires is None` is open-ended and always
-            # overlaps. This is the OVERLAP predicate, not containment: an
-            # entry expiring after window_start is active during the window
-            # however early it began.
-            if entry.expires is not None and entry.expires <= window_start:
-                continue
-            rows.extend(
-                Reservation(
-                    user=str(entry.user),
-                    resource=str(resource),
-                    start=None,
-                    end=entry.expires,
-                )
-                for resource in entry.resources
-            )
+            if _overlaps(entry, window_start):
+                rows.extend(_rows(entry, entry.resources))
         return rows
 
+    def release(
+        self, username: str, *, resources: "Collection[str] | None" = None
+    ) -> "list[Reservation]":
+        """Remove *username*'s active bookings from the file; return the rows removed.
+
+        Implements :class:`~otto.reservations.protocol.SupportsRelease`. An
+        entry keeps the resources not released and is dropped once it has
+        none; expired entries and other users' entries are kept. The edit
+        reads the same validated model the queries read and writes it back
+        under :func:`otto.utils.locked_beside`, held across the read and the
+        write, so two releases at once both land. The file is replaced
+        atomically at its real path (through a symlink, the shared target is
+        edited), and not at all when nothing was released.
+
+        Raises
+        ------
+        ReservationBackendError
+            If the file cannot be read, is malformed, or cannot be written.
+        """
+        from ..utils import locked_beside
+
+        try:
+            with locked_beside(self._path):
+                return self._release_locked(username, resources)
+        except OSError as e:  # the lock file; read and write errors are mapped inside
+            raise ReservationBackendError(
+                f"Failed to lock reservation file {self._path}: {e}"
+            ) from e
+
+    def _release_locked(
+        self, username: str, resources: "Collection[str] | None"
+    ) -> "list[Reservation]":
+        """:meth:`release`'s read-edit-write, called with the file's lock held."""
+        parsed = self._load()
+        now = datetime.now(tz=timezone.utc)
+        wanted = None if resources is None else set(resources)
+        released: list[Reservation] = []
+        kept: list[ReservationEntry] = []
+        for entry in parsed.reservations:
+            gone = (
+                [res for res in entry.resources if wanted is None or res in wanted]
+                if entry.user == username and _overlaps(entry, now)
+                else []
+            )
+            if not gone:
+                kept.append(entry)
+                continue
+            released.extend(_rows(entry, gone))
+            remaining = [res for res in entry.resources if res not in gone]
+            if remaining:
+                kept.append(entry.model_copy(update={"resources": remaining}))
+        if released:
+            self._write(parsed.model_copy(update={"reservations": kept}))
+        return released
+
     def _load(self) -> "ReservationFile":
+        """Read and validate the file: the one parse both the queries and release use."""
         from ..models.settings import ReservationFile
 
         try:
-            raw = self._path.read_text()
+            text = self._path.read_text()
         except OSError as e:
             raise ReservationBackendError(
                 f"Failed to read reservation file {self._path}: {e}"
             ) from e
         try:
-            data = json.loads(raw)
+            data = json.loads(text)
         except json.JSONDecodeError as e:
             raise ReservationBackendError(
                 f"Malformed JSON in reservation file {self._path}: {e}"
@@ -191,6 +237,43 @@ class _JsonReservationBackend(ReservationBackendBase):
             raise ReservationBackendError(
                 f"Invalid reservation file {self._path}: {compact_validation_error(e)}"
             ) from e
+
+    def _write(self, content: "ReservationFile") -> None:
+        """Replace the file with *content* atomically, keeping its mode (at a symlink's target).
+
+        Fields the file left out stay out (``exclude_unset``): an entry
+        written without ``expires`` is written back without it.
+        """
+        from ..utils import atomic_write_bytes
+
+        payload = json.dumps(content.model_dump(mode="json", exclude_unset=True), indent=2) + "\n"
+        try:
+            atomic_write_bytes(self._path, payload.encode(), preserve=self._path.stat())
+        except OSError as e:
+            raise ReservationBackendError(
+                f"Failed to write reservation file {self._path}: {e}"
+            ) from e
+
+
+def _overlaps(entry: "ReservationEntry", window_start: datetime) -> bool:
+    """Whether a file entry is still active at *window_start* — the file's one liveness rule.
+
+    A file entry has no start, so it overlaps unless it ended before the
+    window opened. ``expires is None`` is open-ended and always overlaps.
+    This is the OVERLAP predicate, not containment: an entry expiring after
+    *window_start* is active during the window however early it began. Both
+    the queries and :meth:`_JsonReservationBackend.release` read it, so what
+    ``release`` frees is exactly what ``fetch_reservations`` reported held.
+    """
+    return entry.expires is None or entry.expires > window_start
+
+
+def _rows(entry: "ReservationEntry", resources: "Iterable[str]") -> "list[Reservation]":
+    """One :class:`Reservation` per resource of a file entry."""
+    return [
+        Reservation(user=str(entry.user), resource=str(resource), start=None, end=entry.expires)
+        for resource in resources
+    ]
 
 
 def _json_reservations(

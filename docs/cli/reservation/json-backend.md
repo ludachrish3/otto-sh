@@ -61,6 +61,21 @@ A user may appear in multiple records — the effective set is the union, so
 if your booking source has multiple entries for the same person, you don't
 need to merge them before writing the file.
 
+## Releasing from the file
+
+`otto reservation release` ({doc}`release`) edits this file for you. It
+removes the released identifiers from the invoking user's active records,
+drops a record left with no resources, and keeps every other record —
+other users' and past-dated ones (an `expires` is written back in UTC, as
+`...Z`). The file is replaced in one step (a temporary file renamed over
+it), so a reader never sees half a file. Each release holds a lock on
+`<file>.lock`, created beside the file, from reading it to writing it, so
+two people releasing at the same instant both keep their edit; an editor
+open on the file by hand does not take that lock. When the configured path
+is a symlink, the file it points to is edited and the link stays. On a
+checked-in file the change is an ordinary diff to commit; add
+`<file>.lock` to `.gitignore`.
+
 ## Choosing a location
 
 Two common layouts work well:

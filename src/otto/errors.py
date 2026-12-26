@@ -10,7 +10,7 @@ the same ``try`` — the first lexical match wins.
 DEFINES, not raises, and the difference is not small: otto also raises plain
 stdlib exceptions at hundreds of sites — an argument otto validates and rejects is
 usually a bare ``ValueError``, not a named class. ``except OttoError``
-therefore means "one of otto's 158 NAMED failures", not "anything otto
+therefore means "one of otto's 159 NAMED failures", not "anything otto
 raised".
 
 There is no one clause that catches everything, and it is worth being exact
@@ -25,10 +25,11 @@ rather than offering a comforting near-miss:
   purpose (see below). The sixth is :class:`otto.errors.RefreshTimeout`, the completion
   refresher's build deadline, raised only inside the refresher process.
 * ``except (ValueError, RuntimeError)`` covers most of those raise sites,
-  and 90 of the 158 named classes. Of the other 68, forty-four are rooted at
+  and 90 of the 159 named classes. Of the other 69, forty-five are rooted at
   plain ``Exception`` (the bootstrap, project-activation,
   project-instruction, lab-repository, term-backend, transfer-backend,
-  inventory, creds, templating, reservation, power-controller, field, monitor,
+  inventory, creds, templating, reservation, reservation-capability,
+  power-controller, field, monitor,
   review-source refusal, init, agent-skills install and gcov stamp-guard errors,
   and the session errors
   other than ``ProjectSelectionError`` and ``LoggingLevelsConflictError``,
@@ -48,7 +49,7 @@ rather than offering a comforting near-miss:
   source does not hold, ``HostOutOfScopeError``, a ``KeyError`` for a
   host lookup outside the run's scope, ``UnknownHostError``, a ``KeyError``
   for a host id no host has, and ``UnknownHopError``, a ``KeyError`` for a hop
-  or console server that is no host of the lab) — 90 + 44 + 19 + 5 = 158,
+  or console server that is no host of the lab) — 90 + 45 + 19 + 5 = 159,
   so the split accounts for every named class.
 
 The class counts are measured, not maintained by arithmetic, and gated
