@@ -26,6 +26,19 @@ other process's listener and two streams crossed. The caller reads the count
 and refuses a port more than one listener holds. The count is per address
 family (see ``_LARGER``): one IPv4 and one IPv6 listener on a port count as
 one, whichever processes hold them.
+
+WHY A ROW IS NOT A LISTENER. The kernel resumes a read of ``/proc/net/tcp`` by
+row number, so when another socket opens between two ``read`` calls the rows
+before it come again: measured 2026-12-26 on Linux 6.8, one listener was listed
+two or three times in 6% of the reads beside three processes that opened and
+closed listeners. The repeats carry the socket's own inode, so the ``/proc``
+count is of inodes. ``netstat`` reads the same file and BusyBox's prints no
+inode, so the ``netstat`` count is taken from ``/proc`` where that can be read.
+It is never one reading checked by another: a listener that ended in between
+would make two that share the port look like one listed twice. ``ss`` asks the
+kernel over netlink for the one port, and reads the file only where netlink
+fails. A reading can also miss a row, when a socket before it closes in between; no count of the
+file can see that.
 """
 
 from collections.abc import Callable
@@ -36,6 +49,8 @@ from ..shell_quote import path_operand
 
 TOOL_FAILED = "OTTO_NC_TOOL_FAILED"
 """The line a built-in script prints when its tool is missing or failed."""
+
+_PROC_NET = "/proc/net"
 
 
 def _quiet(body: str) -> str:
@@ -136,20 +151,23 @@ def ss_listener_script(port: int) -> str:
     )
 
 
-def netstat_listener_script(port: int) -> str:
-    """Build the count of ``netstat`` listeners that hold *port*.
+def netstat_listener_script(port: int, *, proc_net: str = _PROC_NET) -> str:
+    """Build the ``netstat`` rung's count of the listeners that hold *port*.
 
-    The larger of the IPv4 and the IPv6 count, the family read from the local
-    address: BusyBox ``netstat`` has no flag that selects one.
+    Where ``<proc_net>/tcp``, the file ``netstat`` itself reads, can be read,
+    this is :func:`proc_listener_script`'s count, which a repeated row cannot
+    raise. Elsewhere it is the larger of the IPv4 and the IPv6 count of
+    ``netstat``'s lines, the family read from the local address: BusyBox
+    ``netstat`` has no flag that selects one.
     """
+    lines = _capture("netstat -tln") + _each_line(
+        "n4=0; n6=0; ",
+        f"case {_LOCAL_PORT} in {port}) "
+        f"case {_LOCAL_ADDRESS} in *:*) n6=$((n6+1));; *) n4=$((n4+1));; esac;; esac;",
+        _LARGER,
+    )
     return _quiet(
-        _capture("netstat -tln")
-        + _each_line(
-            "n4=0; n6=0; ",
-            f"case {_LOCAL_PORT} in {port}) "
-            f"case {_LOCAL_ADDRESS} in *:*) n6=$((n6+1));; *) n4=$((n4+1));; esac;; esac;",
-            _LARGER,
-        )
+        f"if {_proc_present(proc_net)}; then {_proc_count(port, proc_net)}; else {lines}; fi"
     )
 
 
@@ -164,7 +182,7 @@ def _read_proc(proc_net: str) -> str:
     return _capture(f"cat {tcp} && {{ [ ! -e {tcp6} ] || cat {tcp6}; }}")
 
 
-def proc_port_script(*, base_port: int, reserved: str, proc_net: str = "/proc/net") -> str:
+def proc_port_script(*, base_port: int, reserved: str, proc_net: str = _PROC_NET) -> str:
     """Build the ``/proc`` port scan over ``<proc_net>/tcp`` and ``tcp6``.
 
     The local address is the second field, its port in hex after the colon.
@@ -179,20 +197,24 @@ def proc_port_script(*, base_port: int, reserved: str, proc_net: str = "/proc/ne
     )
 
 
-def proc_listener_script(port: int, *, proc_net: str = "/proc/net") -> str:
-    """Build the count of ``LISTEN`` (``0A``) rows of ``tcp`` and ``tcp6`` on *port*.
+def proc_listener_script(port: int, *, proc_net: str = _PROC_NET) -> str:
+    """Build the count of ``LISTEN`` (``0A``) sockets of ``tcp`` and ``tcp6`` on *port*."""
+    return _quiet(_proc_count(port, proc_net))
+
+
+def _proc_count(port: int, proc_net: str) -> str:
+    """Print how many listeners ``<proc_net>/tcp`` and ``tcp6`` hold on *port*.
 
     The larger of the IPv4 and the IPv6 count: an IPv4 local address is eight
-    hex characters wide, an IPv6 one thirty-two.
+    hex characters wide, an IPv6 one thirty-two. A socket is counted once,
+    by its inode (the tenth field), however many rows list it.
     """
-    return _quiet(
-        _read_proc(proc_net)
-        + _each_line(
-            "n4=0; n6=0; ",
-            f"case $4 in 0A) case $2 in ????????:{port:04X}) n4=$((n4+1));; "
-            f"*:{port:04X}) n6=$((n6+1));; esac;; esac;",
-            _LARGER,
-        )
+    return _read_proc(proc_net) + _each_line(
+        'n4=0; n6=0; seen=" "; ',
+        f"case $4 in 0A) case $2 in *:{port:04X}) "
+        'case "$seen" in *" ${10} "*) ;; *) seen="$seen${10} "; '
+        "case $2 in ????????:*) n4=$((n4+1));; *) n6=$((n6+1));; esac;; esac;; esac;; esac;",
+        _LARGER,
     )
 
 
@@ -213,8 +235,6 @@ def python_port_command(exe: str) -> str:
 
 _PYTHONS = ("python", "python3")
 """The interpreters the python port rung tries, in order."""
-
-_PROC_NET = "/proc/net"
 
 
 def _tool_present(tool: str) -> str:

@@ -94,17 +94,20 @@ SS_LISTENER = (
     + _ss_count("n6", "pd")
     + f"{_LARGER} ) 2>/dev/null"
 )
+_PROC_COUNT = (
+    f"out=$({_PROC}) {_FAILED}"
+    'printf \'%s\\n\' "$out" | { set -f; n4=0; n6=0; seen=" "; while read line; do '
+    "set -- $line; case $4 in 0A) case $2 in *:{hex}) "
+    'case "$seen" in *" ${10} "*) ;; *) seen="$seen${10} "; '
+    "case $2 in ????????:*) n4=$((n4+1));; *) n6=$((n6+1));; esac;; esac;; esac;; esac; "
+    f"done; {_LARGER} }}"
+)
+PROC_LISTENER = f"( {_PROC_COUNT} ) 2>/dev/null"
 NETSTAT_LISTENER = (
-    f"( out=$(netstat -tln) {_FAILED}"
+    f"( if test -r /proc/net/tcp; then {_PROC_COUNT}; else out=$(netstat -tln) {_FAILED}"
     "printf '%s\\n' \"$out\" | { set -f; n4=0; n6=0; while read line; do set -- $line; "
     "case ${4##*:} in {port}) case ${4%:*} in *:*) n6=$((n6+1));; *) n4=$((n4+1));; esac;; "
-    f"esac; done; {_LARGER} }} ) 2>/dev/null"
-)
-PROC_LISTENER = (
-    f"( out=$({_PROC}) {_FAILED}"
-    "printf '%s\\n' \"$out\" | { set -f; n4=0; n6=0; while read line; do set -- $line; "
-    "case $4 in 0A) case $2 in ????????:{ha}) n4=$((n4+1));; *:{hb}) n6=$((n6+1));; esac;; "
-    f"esac; done; {_LARGER} }} ) 2>/dev/null"
+    f"esac; done; {_LARGER} }}; fi ) 2>/dev/null"
 )
 
 LISTENER_CAP = 3600
@@ -209,16 +212,18 @@ def _ss_listener(shell: Shell, holes: dict[str, str]) -> Result:
 
 
 def _netstat_listener(shell: Shell, holes: dict[str, str]) -> Result:
+    _proc_readable(shell)  # a world with the file is a fault: its rows are not modelled
     if not has_tool(shell, "netstat"):
         return f"{TOOL_FAILED}\n", 3
+    if int(holes["port"]) != int(holes["hex"], 16):
+        raise shell.fault(f"a listener check names more than one port: {holes!r}")
     return f"{_listeners().listening(int(holes['port']))}\n", 0
 
 
 def _proc_listener(shell: Shell, holes: dict[str, str]) -> Result:
-    _same(shell, holes, ("ha", "hb"))
     if not _proc_readable(shell):
         return f"{TOOL_FAILED}\n", 3
-    return f"{_listeners().listening(int(holes['ha'], 16))}\n", 0
+    return f"{_listeners().listening(int(holes['hex'], 16))}\n", 0
 
 
 def _listen(prefix_tool: str | None):
@@ -300,8 +305,8 @@ SCRIPTS_NC: tuple[Script, ...] = (
     Script("ran", PROC_PORT, _proc_port, _SCAN_HOLES),
     Script("ran", PYTHON_PORT, _python_port, {"exe": PYTHONS}),
     Script("ran", SS_LISTENER, _ss_listener, dict.fromkeys(("pa", "pb", "pc", "pd"), PORT)),
-    Script("ran", NETSTAT_LISTENER, _netstat_listener, {"port": PORT}),
-    Script("ran", PROC_LISTENER, _proc_listener, {"ha": HEX_PORT, "hb": HEX_PORT}),
+    Script("ran", NETSTAT_LISTENER, _netstat_listener, {"port": PORT, "hex": HEX_PORT}),
+    Script("ran", PROC_LISTENER, _proc_listener, {"hex": HEX_PORT}),
     Script("ran", LISTENER, _listen(None), {"port": PORT, "dst": PATH}),
     Script("ran", LISTENER_CAPPED, _listen("timeout"), {"port": PORT, "dst": PATH}),
     Script("ran", LISTENER_CAPPED_T, _listen("timeout"), {"port": PORT, "dst": PATH}),
