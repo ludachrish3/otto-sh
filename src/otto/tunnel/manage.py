@@ -1192,11 +1192,9 @@ async def _clear(lab: "LabView", degraded: list[DiscoveredTunnel]) -> None:
     """Remove the *degraded* tunnels, in one reap, so ``ensure`` can build them again.
 
     Raises:
-        HostUnreachableError: the kill did not complete on a hop of one. The
-            reap does not yet tell a hop that did not answer from one whose
-            kill exited non-zero (#1645), so this covers both.
-        HostCommandError: the kill completed on every hop, but a process of
-            one survived it.
+        HostUnreachableError: a hop of one did not answer the kill.
+        HostCommandError: every hop answered, but a process of one survived
+            it (a hop whose kill exited non-zero is re-scanned like the rest).
     """
     from ..lab_view import whole_lab
 
@@ -1572,16 +1570,22 @@ async def _kill_and_settle(
     """Kill *by_host*'s pids, then re-scan until the *ids*' processes have exited.
 
     The one kill-and-settle of a remove and of a failed add's rollback. Every
-    host's kill goes at once, one ``kill`` per host. Only the hosts the kill
-    reached are re-scanned, for up to the shared settle, and what is still
-    listed then survived (spec §10). Returns the pids killed per host, the
-    hosts the kill or the last scan could not reach, and the survivors as
-    ``(host_id, pid)``.
+    host's kill goes at once, one ``kill`` per host. Every host that answered
+    the kill is re-scanned, for up to the shared settle, a non-zero exit
+    included (#1645), and what is still listed then survived (spec §10).
+    Returns the pids killed per host, the hosts that did not answer the kill
+    or the last scan, and the survivors as ``(host_id, pid)``.
     """
     from ..check.hosts import on_every_host
 
     async def reap_on(host_id: str, pids: list[int]) -> bool:
-        """Kill *pids* on one host; whether the kill was delivered."""
+        """Kill *pids* on one host; whether the host answered the kill.
+
+        A non-zero exit is an ANSWER (#1645): ``kill p1 p2`` exits 1 as soon
+        as one pid had already exited, and still kills the rest. That host is
+        re-scanned like any other, so survivors decide; only an exception or
+        a timeout — no answer at all — makes it unreachable.
+        """
         host = hosts[host_id]
         kill_cmd = kill_command(pids)
         try:
@@ -1594,13 +1598,12 @@ async def _kill_and_settle(
             return False
         if not result.is_ok:
             logger.warning(f"otto tunnel: kill failed on host {host_id!r}: {result.output!r}")
-            return False
         return True
 
-    delivered = await on_every_host(reap_on(h, pids) for h, pids in by_host.items())
+    answered = await on_every_host(reap_on(h, pids) for h, pids in by_host.items())
     killed: dict[str, list[int]] = {}
     unreachable: set[str] = set()
-    for (host_id, pids), ok in zip(by_host.items(), delivered, strict=True):
+    for (host_id, pids), ok in zip(by_host.items(), answered, strict=True):
         if ok:
             killed[host_id] = sorted(pids)
         else:
