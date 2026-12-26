@@ -37,7 +37,7 @@ from typing_extensions import final, override
 from ...errors import OttoError
 from ...logger.mode import LogMode
 from ...result import CommandResult, Result
-from ...utils import Status, WaitTimeoutError, wait_for_async
+from ...utils import Status, WaitTimeoutError, ramped_interval, wait_for_async
 from ..errors import CommandValueError, HostCommandError, HostUnreachableError
 from ..exit_status import gave_no_exit_status
 from ..shell_quote import path_operand
@@ -587,8 +587,9 @@ def _listener_poll_interval(interval: float) -> Callable[[int], float]:
     Args:
         interval: The poll interval after the first fast polls.
     """
-    fast = min(_NC_LISTENER_FAST_POLL_S, interval)
-    return lambda i: fast if i < _NC_LISTENER_FAST_POLL_ITERS else interval
+    return ramped_interval(
+        _NC_LISTENER_FAST_POLL_S, interval=interval, fast_polls=_NC_LISTENER_FAST_POLL_ITERS
+    )
 
 
 _LISTENER_POLL_INTERVAL = 0.1
