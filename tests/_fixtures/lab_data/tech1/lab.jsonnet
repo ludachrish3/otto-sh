@@ -112,6 +112,10 @@ local kmodcovSubnet(g) =
   '%s.%s.%s.%d/30' % [o[0], o[1], o[2], std.parseInt(o[3]) - 1];
 
 // The guests are booted on demand, never by default; `kmodcov` is their own lab.
+// dropbear 2012.55, the sshd of bb1350 and of every kernel guest, signs its host
+// key with SHA-1 only, which asyncssh offers a host only by name.
+local dropbear2012 = { server_host_key_algs: ['ssh-rsa'] };
+
 local kmodcovElement(g) = {
   name: g.id,
   labs: ['kmodcov'],
@@ -123,6 +127,7 @@ local kmodcovElement(g) = {
       valid_terms: ['telnet', 'ssh', 'console'],
       valid_transfers: ['shell', 'nc'],
       console_options: { server: 'test1', port: g.port, escapes_iac: false },
+      ssh_options: dropbear2012,
       is_virtual: true,
       hop: 'test1',
       creds: [{ login: 'root', password: 'otto' }],
@@ -559,6 +564,7 @@ local test4 = ubuntuVm(4, {
           valid_terms: ['telnet', 'ssh', 'console'],
           valid_transfers: ['shell', 'nc'],
           console_options: { server: 'test1', port: 2450, escapes_iac: false },
+          ssh_options: dropbear2012,
           is_virtual: true,
           hop: 'test1',
           creds: [{ login: 'root', password: 'otto' }],

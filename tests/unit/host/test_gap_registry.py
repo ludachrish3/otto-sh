@@ -452,8 +452,8 @@ class TestThePhase4And5MeasurementsAreRecorded:
     def test_legacy_dropbear_crypto_is_no_longer_a_gap(self) -> None:
         """Measured on the bed on 2026-09-23
         (``docs/superpowers/specs/2026-09-23-legacy-dropbear-guest-design.md``):
-        otto negotiates with dropbear 2012.55 with stock options and with a
-        per-host kex_algs, `tests/integration/busybox_bed/test_legacy_dropbear.py`.
+        otto negotiates with dropbear 2012.55 once its ``ssh-rsa`` host key is
+        named, `tests/integration/busybox_bed/test_legacy_dropbear.py`.
         A record that stays open after its measurement is the drift the
         docs-sync test exists to catch, so the surface is asserted gone, not
         relabelled."""

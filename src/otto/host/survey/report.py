@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 _DEAD = frozenset({"login-failed", "service-mismatch", "closed"})
 _LOGIN_FAILED = "login-failed"
 """The dead state that is about the LOGIN, not the protocol: the service answered and
-refused the cred. It drifts, and is a contradiction about the login
+the login did not complete. It drifts, and is a contradiction about the login
 (:func:`survey_contradictions`), but it is never evidence to drop a menu entry."""
 _COLUMNS = ["protocol", "kind", "port", "state", "tier", "vantage", "detail"]
 _ID_COLUMNS = frozenset({"protocol", "vantage"})
@@ -297,7 +297,7 @@ def _pinned_menu(
 def _dead_names(menu: list[str], survey: "Survey") -> set[str]:
     """Return the entries of ``menu`` the survey shows dead: declared-but-dead, login aside.
 
-    A failed login is about the cred, not the protocol (:data:`_LOGIN_FAILED`).
+    A failed login is about the login, not the protocol (:data:`_LOGIN_FAILED`).
     """
     return {r.protocol for r in _declared_but_dead(set(menu), survey) if r.state != _LOGIN_FAILED}
 

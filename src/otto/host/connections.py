@@ -493,7 +493,9 @@ async def connect_and_describe(
     :class:`~otto.host.errors.HostKeyRefusedError`, whatever layer refused it
     (:func:`~otto.host.host_key_client.host_key_refusal` judges); asyncssh has
     already aborted it by then, before any credential was sent, so there is
-    no connection here to tear down.
+    no connection here to tear down. A host that offers only SHA-1 host keys
+    fails with asyncssh's own error, the setting that accepts them added
+    (:func:`~otto.host.host_key_client.sha1_only_failure`).
 
     *apply_post_connect* is ``False`` for a hop tunnel connection: a tunnel is
     a transport to the hop, not a session on it, so the hop host's structured
@@ -519,13 +521,13 @@ async def connect_and_describe(
     try:
         conn = await ssh_connect(host, password=password, **kwargs)
     except Exception as exc:
-        if check is not None:
-            # Lazy: the judge imports asyncssh, loaded by now on this path.
-            from .host_key_client import host_key_refusal
+        # Lazy: the judges import asyncssh, loaded by now on this path.
+        from .host_key_client import host_key_refusal, sha1_only_failure
 
-            refused = host_key_refusal(exc, check, address=host)
-            if refused is not None:
-                raise refused from exc
+        explained = host_key_refusal(exc, check, address=host) if check is not None else None
+        explained = explained or sha1_only_failure(exc, alias=alias)
+        if explained is not None:
+            raise explained from exc
         raise
     try:
         if apply_post_connect:

@@ -1,19 +1,22 @@
 """Wire proof: otto negotiates with a SHA-1-only sshd, dropbear 2012.55 on bb1350.
 
-Four handshakes against the real 2012 daemon behind ``test1``, each under
+Five connects against the real 2012 daemon behind ``test1``, each under
 the repository's ``filterwarnings``, which starts at ``error`` and carries exactly
 one scoped exemption (the FFDH deprecation from ``asyncssh.crypto.dh``) — so
 any *other* deprecation a legacy key exchange raises is a failure here, not
 noise on a user's terminal:
 
-1. stock ``ssh_options`` reach the SHA-1-era tuple the 2026-08-22 loopback
-   measurement found (``diffie-hellman-group14-sha1`` / ``aes256-ctr`` /
-   ``hmac-sha1``), so the docs' "no configuration needed" stays true;
+1. the lab entry's own ``ssh_options``, which name ``ssh-rsa`` and nothing
+   else, reach the SHA-1-era tuple the 2026-08-22 loopback measurement found
+   (``diffie-hellman-group14-sha1`` / ``aes256-ctr`` / ``hmac-sha1``), so the
+   docs' "one setting" stays true;
 2. a per-host ``kex_algs`` changes what the wire negotiates — the ask that
    started this work;
 3. a per-host legacy cipher list still connects end to end;
 4. the DEBUG lines a user reads (``otto.host.connections``, not asyncssh's
-   own trace) show the same thing, and never the guest's password.
+   own trace) show the same thing, and never the guest's password;
+5. without ``ssh-rsa`` named, the connect fails, with the message the docs
+   quote.
 
 The key-exchange algorithm is read from asyncssh's own debug-2 log line,
 because asyncssh exposes ciphers and MACs through ``get_extra_info`` but
@@ -51,6 +54,8 @@ SERVER_BANNER = "SSH-2.0-dropbear_2012.55"
 async def ssh_guest(request):
     """A factory: ``ssh_guest(**ssh_options)`` -> a UnixHost on term=ssh.
 
+    The options are added to the ones the guest's lab entry sets.
+
     ``ssh_guest.ne`` names the guest this parametrization is building, so a
     test that needs the guest's own committed record (its cred, for the
     password-redaction assertion) can look it up without re-deriving it.
@@ -59,7 +64,8 @@ async def ssh_guest(request):
     opened = []
 
     def factory(**ssh_options):
-        host, _version = _build_guest(request.param, term="ssh", ssh_options=ssh_options)
+        options = {**host_data(request.param)["ssh_options"], **ssh_options}
+        host, _version = _build_guest(request.param, term="ssh", ssh_options=options)
         opened.append(host)
         return host
 
@@ -151,7 +157,9 @@ def _kex_by_conn(caplog) -> dict[int, str]:
 
 
 @pytest.mark.asyncio
-async def test_stock_options_negotiate_the_sha1_era_tuple(ssh_guest, asyncssh_debug2, caplog):
+async def test_naming_ssh_rsa_alone_negotiates_the_sha1_era_tuple(
+    ssh_guest, asyncssh_debug2, caplog
+):
     caplog.set_level(logging.DEBUG, logger="asyncssh")
     host = ssh_guest()
     out = (await host.run("echo legacy-ok")).only
@@ -165,6 +173,19 @@ async def test_stock_options_negotiate_the_sha1_era_tuple(ssh_guest, asyncssh_de
     by_conn = _kex_by_conn(caplog)
     assert len(by_conn) == 2, by_conn  # the hop's handshake and the target's
     assert by_conn[max(by_conn)] == STOCK_KEX, by_conn
+
+
+@pytest.mark.asyncio
+async def test_without_ssh_rsa_named_the_connect_fails_as_the_docs_say(ssh_guest):
+    """Null is otto's own choice of host-key algorithms, which has no SHA-1."""
+    assert host_data(ssh_guest.ne)["ssh_options"] == {"server_host_key_algs": ["ssh-rsa"]}
+    host = ssh_guest(server_host_key_algs=None)
+    with pytest.raises(
+        asyncssh.KeyExchangeFailed,
+        match=r"No matching host key algorithm found, sent .* and received ssh-rsa\. "
+        r".* signs its host key only with SHA-1, .* add server_host_key_algs = \[\"ssh-rsa\"\]",
+    ):
+        await host._connections.ssh()
 
 
 @pytest.mark.asyncio

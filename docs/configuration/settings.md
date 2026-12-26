@@ -63,11 +63,37 @@ mac_algs = ["hmac-sha1", "hmac-md5"]
 ```
 
 The same table sits on a host's own record as `ssh_options` in lab data.
+
+The setting an old server most often needs is `ssh-rsa`: an RSA host key signed
+with SHA-1, all that OpenSSH before 7.2 (2016) or Dropbear before 2020.79 can offer. asyncssh 2.25
+stopped offering it by default, as OpenSSH 8.8 did, because SHA-1 signatures can
+be forged. Without the setting the connection fails with:
+
+```text
+No matching host key algorithm found, sent sk-ssh-ed25519@openssh.com,... and received ssh-rsa. router1 signs its host key only with SHA-1, which is not accepted by default; to accept it, add server_host_key_algs = ["ssh-rsa"] to the ssh_options of router1
+```
+
+Name it for those hosts only:
+
+```toml
+[host_preferences."legacy-.*".ssh_options]
+server_host_key_algs = ["ssh-rsa"]
+```
+
+The same change covers logging in with an RSA key: a server that accepts only
+SHA-1 signatures needs `extra = { pubkey_signature_algs = ["ssh-rsa"] }` in the
+same table. Password logins are not affected.
+
+A server whose `diffie-hellman-group-exchange-*` answer is a group smaller than
+2048 bits is refused whatever the lists say. List a fixed group it has in
+`kex_algs` instead, such as `diffie-hellman-group14-sha1`.
+
 Names are asyncssh's; an unknown one is refused by asyncssh at connect time.
 A `server_host_key_algs` list replaces otto's own choice of host-key
 algorithms ({ref}`host-key-settings`), so keep the type of the key otto
-recorded for these hosts in it: a host that can no longer present that
-type is refused as a changed key.
+recorded for these hosts in it. A host that changed its key type is refused as a
+changed key only when the list also holds the new type; otherwise the connection
+fails with `No matching host key algorithm found`.
 To see what left otto and what the server agreed to, run with
 `--log-level DEBUG`: otto logs the connect keyword arguments before each
 handshake (secrets redacted) and the negotiated cipher, MAC, compression

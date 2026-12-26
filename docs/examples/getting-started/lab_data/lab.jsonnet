@@ -207,6 +207,8 @@ local bb1161 = busybox(0, '1.16.1', pin=busyboxPin {
 // doc: begin bb1350
 local bb1350 = busybox(4, '1.35.0', pin=busyboxPin { timeout_style: 'coreutils' }, os=busyboxProfile, host={
   valid_terms: ['telnet', 'ssh', 'console'],
+  // Its old dropbear signs its host key with SHA-1 only.
+  ssh_options: { server_host_key_algs: ['ssh-rsa'] },
   console_options: { server: 'test1', port: 2450, escapes_iac: false },
   resources: ['bb1350-slot'],
   interfaces: { eth0: { ip: '198.51.100.17', subnet: '198.51.100.16/30' } },

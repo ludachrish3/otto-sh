@@ -433,6 +433,19 @@ def test_forget_removes_bare_port_and_hashed_entries(tmp_path):
     assert str(result) == f"removed 5 entries for router1 from {f}"
 
 
+def test_an_entry_in_another_case_decides_and_is_forgotten(tmp_path):
+    """asyncssh matches host names without regard to case, so an entry that
+    decides for the host is one ``forget-key`` removes."""
+    f = tmp_path / "known_hosts"
+    bare, ported = _key(), _key()
+    f.write_text(f"ROUTER1 {_pub(bare)}\n[Router1]:2222 {_pub(ported)}\n")
+    store = KnownHosts(f)
+    assert list(store.match("router1", 22).host_keys) == [bare]
+    assert list(store.match("router1", 2222).host_keys) == [ported]
+    assert store.forget("router1", [2222]).removed == 2
+    assert f.read_text() == ""
+
+
 def test_forget_keeps_shared_wildcard_ca_and_revoked_lines(tmp_path):
     shared = f"router1,router2 {_pub(_key())}"
     wildcard = f"router* {_pub(_key())}"
