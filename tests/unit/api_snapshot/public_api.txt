@@ -5811,6 +5811,7 @@ member	otto.monitor:MetricCollector.publish	method	sync	PK:payload:- KO:observed
 member	otto.monitor:MetricCollector.restore_event	method	coroutine	KO:event_id:- KO:write:-
 member	otto.monitor:MetricCollector.revert_event	method	coroutine	KO:event_id:- KO:expect:- KO:write:-
 member	otto.monitor:MetricCollector.run	method	coroutine	KO:interval:O KO:duration:N
+member	otto.monitor:MetricCollector.series_rows	method	sync	-
 member	otto.monitor:MetricCollector.spawn_collection	method	coroutine	KO:interval:- KO:duration:N
 member	otto.monitor:MetricCollector.subscribe	method	sync	-
 member	otto.monitor:MetricCollector.unsubscribe	method	sync	KO:q:-

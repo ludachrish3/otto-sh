@@ -317,7 +317,7 @@ class TestSnmpRatePlumbing:
         # comes out non-None if the SAME RateTracker saw both ticks.
         await collector._process_snmp_results(target, TS + timedelta(seconds=5), {oid: 6000})
 
-        points = collector._store.series["zeph3/rate-plumb test"]
+        points = collector.get_series()["zeph3/rate-plumb test"]
         assert [p.value for p in points] == [1000.0]
 
 
