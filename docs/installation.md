@@ -626,7 +626,7 @@ system-certs = true
 # Only needed for plain HTTP; drop when the index serves HTTPS.
 allow-insecure-host = ["pypi.internal"]
 # Lock for the platform Step 1 staged: here Linux on x86-64.
-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'"]
 
 [[tool.uv.index]]
 url = "http://pypi.internal:8080/simple/"
@@ -650,10 +650,12 @@ download. So without `environments`, `uv add otto-sh` fails with:
     versions of pytest depend on colorama{sys_platform == 'win32'}>=0.4, ...
 ```
 
-`environments` narrows the lock to the platforms you list. `"sys_platform == 'linux'"`
-alone is enough when Step 1 staged one machine type. An entry that names a machine
-type makes uv check that every platform-specific dependency has a wheel for it, so
-name only machine types Step 1 staged: one listed but never staged fails, naming the
+Keep `platform_python_implementation == 'CPython'` in each entry. Step 1 downloads
+wheels for CPython. Without this condition, uv can also try to lock for PyPy and
+report a missing wheel even when the offline install with pip succeeds.
+
+When you name a machine type, uv checks that every platform-specific dependency
+has a wheel for it. List only machine types Step 1 staged. Otherwise uv names the
 first dependency it finds no wheel for, often `gojsonnet`, otto's Jsonnet binding
 (the lines are cut short):
 
@@ -665,13 +667,13 @@ error: Failed to add dependencies
 
 So set `environments` for the hosts you have:
 
-- x86-64 hosts: `["sys_platform == 'linux' and platform_machine == 'x86_64'"]`
-- ARM64 hosts: `["sys_platform == 'linux' and platform_machine == 'aarch64'"]`
+- x86-64 hosts: `["sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'"]`
+- ARM64 hosts: `["sys_platform == 'linux' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython'"]`
 - Hosts of both types: list both entries, and run the Step 1 download once on each
   machine type into the same wheels directory.
 
 The same holds for any other platform you add, such as
-`"sys_platform == 'darwin' and platform_machine == 'arm64'"`: run the Step 1
+`"sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'"`: run the Step 1
 download on that platform too, because otherwise its platform-only dependencies are
 still missing. A host on an unlisted platform is not silently mis-installed: its
 `uv sync` fails and names `tool.uv.environments`.
