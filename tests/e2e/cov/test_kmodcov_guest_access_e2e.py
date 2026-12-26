@@ -63,6 +63,22 @@ async def guest(booted):
     await host.close()
 
 
+async def test_sleep_takes_its_time(guest):
+    """The guest's shell and kernel agree on a clock: a program built for one word size
+    on a kernel without its time calls returns from ``sleep`` at once."""
+    guest_id, host = guest
+    before, after = (
+        float(v)
+        for v in (
+            await host.exec(
+                "a=$(cut -d' ' -f1 /proc/uptime); sleep 2; b=$(cut -d' ' -f1 /proc/uptime); "
+                'echo "$a $b"'
+            )
+        ).output.split()
+    )
+    assert after - before >= 1.9, f"sleep 2 took {after - before:.2f} s on {guest_id}"
+
+
 async def _round_trip(guest_id: str, host, tmp_path: Path) -> None:
     src = tmp_path / "payload.bin"
     src.write_bytes(_PAYLOAD)

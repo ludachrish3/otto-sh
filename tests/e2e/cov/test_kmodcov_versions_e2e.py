@@ -95,7 +95,13 @@ from tests.e2e.cov._kmodcov_session import (
     push_on_clean_boot,
     unload_all,
 )
-from tests.e2e.cov._project5_build import DEMO_SRC, Toolchain, forget_toolchain, note_toolchain
+from tests.e2e.cov._project5_build import (
+    DEMO_SRC,
+    Toolchain,
+    forget_toolchain,
+    note_image,
+    note_toolchain,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -266,9 +272,12 @@ def kmodcov_guest(request, tmp_path_factory, kmodcov_tree_stager, kmodcov_cell_b
 @pytest.fixture
 def control_boot(kmodcov_guest, request):
     """The cell's guest, booted for this one control and stopped after it."""
+    c = kmodcov_guest.cell
     results = kmodcov_guest.results / request.node.originalname
-    with hop_context(), guest_session(kmodcov_guest.cell.guest, results_dir=results):
-        yield CellSession(kmodcov_guest.cell, None, results, kmodcov_guest.scratch)
+    note_image(request.config, c.column, "")
+    with hop_context(), guest_session(c.guest, results_dir=results) as booted:
+        note_image(request.config, c.column, booted.image_sha256)
+        yield CellSession(c, None, results, kmodcov_guest.scratch)
 
 
 async def start_clean(guest: Guest, release: str, kos: "list[Path]") -> None:

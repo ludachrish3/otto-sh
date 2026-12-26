@@ -146,6 +146,12 @@ class Toolchain:
     kernel_release: str = ""
     """The kernel release the modules were built for (the bed's running kernel
     for a bed build; the cross tree's ``include/config/kernel.release``)."""
+    image_sha256: str = ""
+    """The guest kernel image that booted, once it was compared with the pin.
+
+    Empty for a bed or build column, which boots no guest, and for a guest column
+    until its guest is up: a test that fails before then ran on no verified image.
+    """
 
 
 DEFAULT_TOOLCHAIN = Toolchain("default", {})
@@ -168,6 +174,16 @@ def note_toolchain(config: pytest.Config, tc: Toolchain) -> None:
         slot = {}
         config.stash[TOOLCHAINS_KEY] = slot
     slot[tc.name] = tc
+
+
+def note_image(config: pytest.Config, name: str, sha256: str) -> None:
+    """Say which guest kernel image the toolchain noted under *name* runs on now.
+
+    For a fixture that boots the guest once per test: it passes ``""`` before each
+    boot, so a boot that fails does not keep the digest of the one before it.
+    """
+    slot = config.stash[TOOLCHAINS_KEY]
+    slot[name] = dataclasses.replace(slot[name], image_sha256=sha256)
 
 
 def forget_toolchain(config: pytest.Config, name: str) -> None:

@@ -133,14 +133,16 @@
         "control": {"oneOf": [{"$ref": "#/$defs/NodeId"}, {"type": "null"}], "title": "Control", "description": "For a bed cell, the control contract's nodeid whose passing record backs this verdict; null for the build columns, which have no control and whose cells prove what a build can prove; null for the guest, roundtrip and methods columns, which have no control and whose cells a guest's booted kernel judged."},
         "failure_summary": {"type": "string", "minLength": 1, "title": "Failure Summary", "description": "How a measured-broken cell broke: the failing phase's last E line, or the control's own outcome when the control did not pass."},
         "base_release": {"type": "string", "minLength": 1, "title": "Base Release", "description": "A methods cell's base guest kernel release, measured beside the twin's kernel_release."},
-        "base_compiler_version": {"type": "string", "minLength": 1, "title": "Base Compiler Version", "description": "The compiler version the methods cell's base guest build was measured with."}
+        "base_compiler_version": {"type": "string", "minLength": 1, "title": "Base Compiler Version", "description": "The compiler version the methods cell's base guest build was measured with."},
+        "image_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "title": "Image Sha256", "description": "The sha256 of the guest kernel image the test booted, compared with the pinned one on that boot (guest, roundtrip; methods: the twin's, with base_image_sha256 beside it). Absent on a cell measured before records named their image, and on a measured-broken cell whose test failed before a checked boot."},
+        "base_image_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "title": "Base Image Sha256", "description": "The sha256 of the kernel image a methods cell's base guest booted."}
       },
       "allOf": [
         {
           "if": {"required": ["status"], "properties": {"status": {"const": "measured-ok"}}},
           "then": {
             "required": ["status", "nodeid", "venue", "as_of", "outcome", "compiler_version", "kernel_release", "control"],
-            "propertyNames": {"enum": ["status", "nodeid", "venue", "as_of", "outcome", "compiler_version", "kernel_release", "control", "base_release", "base_compiler_version"]},
+            "propertyNames": {"enum": ["status", "nodeid", "venue", "as_of", "outcome", "compiler_version", "kernel_release", "control", "base_release", "base_compiler_version", "image_sha256", "base_image_sha256"]},
             "properties": {"outcome": {"const": "passed"}}
           }
         },
@@ -148,13 +150,17 @@
           "if": {"required": ["status"], "properties": {"status": {"const": "measured-broken"}}},
           "then": {
             "required": ["status", "nodeid", "venue", "as_of", "outcome", "compiler_version", "kernel_release", "control", "failure_summary"],
-            "propertyNames": {"enum": ["status", "nodeid", "venue", "as_of", "outcome", "compiler_version", "kernel_release", "control", "failure_summary", "base_release", "base_compiler_version"]}
+            "propertyNames": {"enum": ["status", "nodeid", "venue", "as_of", "outcome", "compiler_version", "kernel_release", "control", "failure_summary", "base_release", "base_compiler_version", "image_sha256", "base_image_sha256"]}
           }
         },
         {
           "if": {"required": ["venue"], "properties": {"venue": {"const": "methods"}}},
           "then": {"required": ["base_release", "base_compiler_version"]},
-          "else": {"properties": {"base_release": false, "base_compiler_version": false}}
+          "else": {"properties": {"base_release": false, "base_compiler_version": false, "base_image_sha256": false}}
+        },
+        {
+          "if": {"required": ["venue"], "properties": {"venue": {"enum": ["bed", "build"]}}},
+          "then": {"properties": {"image_sha256": false}}
         },
         {
           "if": {"required": ["status"], "properties": {"status": {"const": "untested"}}},

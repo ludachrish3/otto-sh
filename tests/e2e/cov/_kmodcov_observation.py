@@ -33,19 +33,23 @@ from pathlib import Path
 import pytest
 from _pytest.compat import NOTSET
 
+from tests._fixtures.kmodcov_guests import pinned_sha256
 from tests._fixtures.kmodcov_matrix import (
     CLEARANCE,
+    GUEST,
     METHODS,
     PARAM_VENUES,
+    ROUNDTRIP,
     base_guest,
     cleared,
+    profiles,
     surface_for,
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance._observation import failure_summary, outcome_of, today
 from tests.e2e.cov._project5_build import TOOLCHAINS_KEY
 
-FORMAT = 1
+FORMAT = 2
 OBSERVATION = "observation"
 DEFAULT_OBSERVATIONS_DIR = CHECKOUT_ROOT / "reports" / "kmodcov-observations"
 
@@ -140,6 +144,37 @@ def profile_of_item(item) -> "tuple[str, str] | None":
     return placed
 
 
+def _image(guest: str, booted: str) -> "tuple[str, bool]":
+    """The digest a record names for *guest*, and whether that image was seen to boot.
+
+    Without a verified boot it is the pinned digest: the image the test would have
+    run on, which says what a build failure or a refused image was about.
+    """
+    return (booted, True) if booted else (pinned_sha256(f"{guest}.bzImage"), False)
+
+
+def _images(profile: str, venue: str, toolchains: dict) -> dict:
+    """The image fields of a guest, roundtrip or methods record; none for another venue."""
+    if venue not in (GUEST, ROUNDTRIP, METHODS):
+        return {}
+
+    def booted(name: str) -> str:
+        tc = toolchains.get(name)
+        return tc.image_sha256 if tc is not None else ""
+
+    (column,) = [p for p in profiles() if p.id == profile]
+    digest, verified = _image(column.guest, booted(profile))
+    if venue != METHODS:
+        return {"image_sha256": digest, "image_verified": verified}
+    base = base_guest(profile)
+    base_digest, base_verified = _image(base, booted(base))
+    return {
+        "image_sha256": digest,
+        "base_image_sha256": base_digest,
+        "image_verified": verified and base_verified,
+    }
+
+
 def observation_record(
     *,
     item,
@@ -162,6 +197,11 @@ def observation_record(
     (``base_release``, ``base_compiler_version``), read off the same stash
     under the base guest's id: the comparison ran on both kernels, and the
     collator requires both.
+
+    A record of a guest names the kernel image it ran on (``image_sha256``; a
+    methods record its base guest's too, ``base_image_sha256``), and
+    ``image_verified`` says whether every image it names was compared with the pin
+    on the boot the test used.
 
     A column whose cells stand on a clearance note
     (:data:`~tests._fixtures.kmodcov_matrix.CLEARANCE`) gets ``"attribution"``
@@ -187,6 +227,7 @@ def observation_record(
         base = toolchains.get(base_guest(profile))
         record["base_release"] = base.kernel_release if base is not None else None
         record["base_compiler_version"] = base.compiler_version if base is not None else None
+    record.update(_images(profile, venue, toolchains))
     if summary is not None:
         record["failure_summary"] = summary
     note = CLEARANCE.get(profile)

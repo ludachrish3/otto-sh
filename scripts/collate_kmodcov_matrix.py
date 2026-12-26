@@ -55,6 +55,12 @@ toolchain, so the compiler could not even be named) is discarded with its
 reason rather than written: the lane has already failed loudly on that
 compiler, and a verdict without a version would be a verdict about nothing.
 A methods record must name its base guest's release and compiler too.
+
+A guest, roundtrip or methods record names the kernel image it ran on, and says
+whether that image was compared with the pin on the boot the test used. A
+record that says neither is discarded. A pass on an image nobody checked is
+discarded too: it is no evidence about the pinned guest. A failure on one is
+written, without the digest: the test may have failed before any guest booted.
 """
 
 import argparse
@@ -69,11 +75,13 @@ from tests._fixtures.kmodcov_matrix import (
     BED,
     CLEARANCE,
     CONTROL_SURFACE,
+    GUEST,
     MATRIX_PATH,
     MEASURED_BROKEN,
     MEASURED_OK,
     METHODS,
     RETIRED,
+    ROUNDTRIP,
     UNTESTED,
     surface_for,
     validation_errors,
@@ -87,6 +95,7 @@ from tests.e2e.cov._kmodcov_observation import (
 
 PASSED = "passed"
 EVIDENTIAL = frozenset({"passed", "failed", "error"})
+_GUEST_VENUES = frozenset({GUEST, ROUNDTRIP, METHODS})
 
 
 @dataclass
@@ -118,6 +127,14 @@ class Collation:
     def ok(self) -> bool:
         """Whether every cell this run drew got a backed verdict (control, attribution)."""
         return not self.refused_reasons
+
+
+def _names_its_image(record: dict) -> bool:
+    """Whether *record* names every guest image it is about, and says if they were checked."""
+    if record["venue"] not in _GUEST_VENUES:
+        return True
+    digests = ["image_sha256", *(["base_image_sha256"] if record["venue"] == METHODS else [])]
+    return isinstance(record.get("image_verified"), bool) and all(record.get(d) for d in digests)
 
 
 def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Discarded]]":
@@ -158,6 +175,14 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             "names a retired column -- the lane no longer runs it, so its cells stay as "
             "they were measured whatever a run of it says"
         ),
+        (
+            "names no kernel image -- a record of a guest gives the digest of the image it "
+            "ran on and whether that boot's image was checked"
+        ),
+        (
+            "passed on an unverified kernel image -- the image that booted was not compared "
+            "with the pinned one"
+        ),
     )
     buckets = {reason: Discarded(reason) for reason in reasons}
     kept: "list[dict]" = []
@@ -187,6 +212,10 @@ def _bucket(records: "list[dict]", matrix: dict) -> "tuple[list[dict], list[Disc
             r.get("base_release") and r.get("base_compiler_version")
         ):
             buckets[reasons[8]].records.append(r)
+        elif not _names_its_image(r):
+            buckets[reasons[11]].records.append(r)
+        elif r["venue"] in _GUEST_VENUES and r["outcome"] == PASSED and not r["image_verified"]:
+            buckets[reasons[12]].records.append(r)
         else:
             kept.append(r)
     return kept, [b for b in buckets.values() if b.records]
@@ -221,6 +250,10 @@ def _cell(record: dict, control: "dict | None", profile: dict) -> "tuple[dict | 
     if record["venue"] == METHODS:
         cell["base_release"] = record["base_release"]
         cell["base_compiler_version"] = record["base_compiler_version"]
+    if record.get("image_verified"):
+        cell["image_sha256"] = record["image_sha256"]
+        if record["venue"] == METHODS:
+            cell["base_image_sha256"] = record["base_image_sha256"]
     why = None
     if record["venue"] == BED and (control is None or control["outcome"] != PASSED):
         how = (
