@@ -1077,6 +1077,24 @@ def _hermetic_otto_home(_hermetic_otto_home_dir: Path) -> Iterator[None]:
         yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _generous_completion_deadline() -> Iterator[None]:
+    """Give every test's completion enumeration a deadline a loaded runner does not miss.
+
+    The product gives up on a host source after 2 s and offers no hosts for
+    it, so a test about what completion offers would fail on a slow machine.
+    A test about the deadline itself sets its own value over this one, or
+    unsets it to get the default. For the whole session, so a module's or a
+    class's own fixture that runs otto gets it too.
+    """
+    from otto.config.completion_cache import HOST_SUMMARY_DEADLINE_ENV_VAR
+    from tests._fixtures.completion_deadline import GENEROUS_DEADLINE
+
+    with pytest.MonkeyPatch.context() as private:
+        private.setenv(HOST_SUMMARY_DEADLINE_ENV_VAR, GENEROUS_DEADLINE)
+        yield
+
+
 @pytest.fixture(scope="session")
 def _hermetic_known_hosts_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """One private known-hosts file per pytest process (per xdist worker), under basetemp."""

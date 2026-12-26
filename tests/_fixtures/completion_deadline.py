@@ -1,10 +1,17 @@
-"""Expire the completion deadline on cue: once the worker reaches the state a test is about.
+"""The completion deadline in tests: generous by default, or expired on cue.
 
 The completion cache bounds each project's enumeration with a wall-clock
 deadline (``otto.config.completion_cache._bounded``). A test that sets a
 short deadline and asserts what the worker had reached by then is betting
 that everything before that point fits in the window, and a loaded runner
-loses the bet. :func:`expire_when` replaces the wait itself
+loses the bet. A test about what completion offers bets the same way on
+the 2 s default, so the test process gets :data:`GENEROUS_DEADLINE` instead
+(the root conftest's ``_generous_completion_deadline``). So does an otto
+started under the environment of the e2e launcher, of ``warm_tab.cli_env`` or
+of ``entry_runner.clear_ambient_otto_env``. A test that strips the ``OTTO_*``
+variables by hand leaves its child the 2 s default.
+
+For a test about the deadline, :func:`expire_when` replaces the wait itself
 (``_await_worker``): the deadline passes the moment *reached* is set, so
 the worker is past exactly that point, every time. The same idea for the
 event loop's deadlines is :mod:`tests._fixtures.clock`.
@@ -17,6 +24,13 @@ from collections.abc import Callable
 import pytest
 
 import otto.config.completion_cache as cc
+
+GENEROUS_DEADLINE = "60"
+"""The ``OTTO_COMPLETION_HOST_TIMEOUT`` of a test that is not about the deadline.
+
+A loaded runner misses the 2 s default, and so does a cold enumeration under
+a slow coverage tracer (3.14's ``sysmon`` core: a 30 s+ seed). A test that
+probes the deadline sets its own, or unsets this one for the default."""
 
 WAIT = 60.0
 """How long the expiry waits for *reached*; never reached when the code is right."""

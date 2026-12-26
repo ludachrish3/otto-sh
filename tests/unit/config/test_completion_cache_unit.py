@@ -27,7 +27,7 @@ from otto.host.os_profile import ProfileContext
 from otto.labs.json_repository import LAB_FILENAME
 from otto.labs.sources import PendingLabSource
 from otto.registry import FrozenMap
-from tests._fixtures.completion_deadline import expire_when
+from tests._fixtures.completion_deadline import GENEROUS_DEADLINE, expire_when
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
 from tests._fixtures.project_scaffold import touch_settings
 
@@ -810,7 +810,7 @@ def test_a_hanging_host_source_is_bounded_not_waited_on(monkeypatch, caplog) -> 
     import logging
     import threading
 
-    monkeypatch.setattr(cc, "HOST_SUMMARY_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setenv(cc.HOST_SUMMARY_DEADLINE_ENV_VAR, "0.05")
     entered = threading.Event()
     release = threading.Event()
 
@@ -912,6 +912,24 @@ def test_the_deadline_drop_carries_a_structured_marker(monkeypatch) -> None:
     finally:
         release.set()
     assert drop.timed_out is True
+
+
+@pytest.fixture(scope="module")
+def deadline_of_a_module_fixture() -> float:
+    """The deadline a module-scoped fixture sees, set up before any function-scoped one."""
+    return cc._host_summary_deadline()
+
+
+def test_a_test_not_about_the_deadline_gets_a_generous_one(
+    deadline_of_a_module_fixture: float,
+) -> None:
+    """The root conftest's ``_generous_completion_deadline`` reaches every test and fixture.
+
+    Without it a test of what completion offers has the 2 s default to finish
+    in, and fails on a loaded runner with no hosts offered.
+    """
+    assert cc._host_summary_deadline() == float(GENEROUS_DEADLINE)
+    assert deadline_of_a_module_fixture == float(GENEROUS_DEADLINE)
 
 
 def test_a_working_host_source_is_untouched_by_the_deadline(monkeypatch) -> None:
