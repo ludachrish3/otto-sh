@@ -24,6 +24,7 @@ from tests.e2e.cov._kmodcov_cells import (
 )
 from tests.e2e.cov._kmodcov_evidence import collect_evidence
 from tests.e2e.cov._kmodcov_lane_records import NIGHTLY_DIR, note
+from tests.e2e.cov._kmodcov_memory import IDLE_NAMES, build_idle_modules
 from tests.e2e.cov._kmodcov_session import (
     DEMO,
     DEMO2,
@@ -76,11 +77,14 @@ def lane_boot(
     case_id: str,
     scratch: Path,
     stager: TreeStager,
+    *,
+    idle: bool = False,
 ) -> Iterator[LaneBoot]:
     """Build for *guest_id*, boot it and push the modules; keep the evidence of a failure.
 
     Every fact the lane's record holds is noted as soon as it is known. The guest is
-    stopped on the way out, after its evidence was taken.
+    stopped on the way out, after its evidence was taken. *idle* also builds and pushes the
+    modules with no coverage.
     """
     c = cell(f"{guest_id}/gcc")
     if c.needs_attribution:
@@ -93,6 +97,8 @@ def lane_boot(
     with trees_kept_as_found(IN_PLACE_TREES, scratch / "trees"):
         build = build_cell(c, scratch / "build")
         (out_dir / "build.log").write_text(build.output)
+        kos = [build.lib_ko, build.demo_ko, build.demo2_ko]
+        kos += build_idle_modules(guest_id, scratch) if idle else []
         session = CellSession(c, build, out_dir, scratch)
         with guests.hop_context(), guests.guest_session(guest_id, results_dir=out_dir) as booted:
             try:
@@ -103,9 +109,7 @@ def lane_boot(
                     accelerator=accelerator,
                     host_arch=arch,
                 )
-                release = asyncio.run(
-                    prepare(session, [build.lib_ko, build.demo_ko, build.demo2_ko])
-                )
+                release = asyncio.run(prepare(session, kos))
                 note(request.node, kernel_release=release)
                 yield LaneBoot(session, checks, out_dir)
             except BaseException:
@@ -150,6 +154,10 @@ async def leak_report(guest: Guest) -> str:
             await guest.sh("umount /sys/kernel/debug")
 
 
+POLL_S = 10
+"""How often a lane reads its script's report while the script runs."""
+
+
 async def end_of_boot_faults(
     boot: LaneBoot, guest: Guest, kernel_log: str, checkpoints: int
 ) -> "list[str]":
@@ -159,7 +167,7 @@ async def end_of_boot_faults(
     promises must be there: asking for one the guest does not offer fails.
     """
     faults = checkpoint_faults(kernel_log, checkpoints)
-    ours = {LIB, DEMO, DEMO2}
+    ours = {LIB, DEMO, DEMO2, *IDLE_NAMES}
     left = sorted(ours & await guest.resident())
     if left:
         faults.append(f"/proc/modules still lists {', '.join(left)}")

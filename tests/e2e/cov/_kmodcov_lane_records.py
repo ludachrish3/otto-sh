@@ -38,6 +38,9 @@ LEARNED = (
     "host_arch",
     "image_sha256",
     "kernel_release",
+    "slowest_round_s",
+    "memory_growth_kb",
+    "memory_control_kb",
 )
 """The fields a test fills in while it runs; one it never reached stays null."""
 
@@ -62,6 +65,12 @@ class LaneRecord:
     """The architecture of the machine that ran QEMU, not of the one that ran the test."""
     image_sha256: "str | None"
     kernel_release: "str | None"
+    slowest_round_s: "float | None"
+    memory_growth_kb: "int | None"
+    """What the kernel lost between the two memory samples; None where the check did not run,
+    as in a boot of fewer rounds than it needs."""
+    memory_control_kb: "int | None"
+    """The same in the control boot, whose modules have no coverage."""
     failure_summary: "str | None"
 
 

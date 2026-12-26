@@ -1669,6 +1669,18 @@ def together_layout(top: Path, lib: Path, consumer: Path) -> Path:
     return top / consumer.name
 
 
+def _kbuild_argv(column: KernelColumn, module: Path, *variables: str) -> "list[str]":
+    """Return the ``make`` that has *column*'s kbuild build *module* with no Makefile between.
+
+    The compiler and the column's flags go on the command line: the kernel's own Makefile
+    assigns ``CC`` and ``HOSTCC``, and only a command-line value overrides that.
+    """
+    env = column_env(column)
+    cc = [f"CC={env['CC']}"] if "CC" in env else []
+    flags = env.get("KMAKEFLAGS", "").split()
+    return ["make", "-C", str(column.tree), f"M={module}", *variables, *cc, *flags, "modules"]
+
+
 def _kbuild_together(column: KernelColumn, lib: Path, consumer: Path, mounts: "list[Path]") -> str:
     """Build the library and *consumer* (laid out by :func:`together_layout`) in one invocation.
 
@@ -1679,13 +1691,7 @@ def _kbuild_together(column: KernelColumn, lib: Path, consumer: Path, mounts: "l
     compiler and tree), which is checked.
     """
     top = consumer.parent
-    env = column_env(column)
-    argv = ["make", "-C", str(column.tree), f"M={top}", f"KMODCOV={top / 'lib'}"]
-    if column.cc:
-        argv.append(f"CC={column.cc}")
-    # The column's make flags: HOSTCC on every guest column, as the measured
-    # command passed it.
-    argv += [*env.get("KMAKEFLAGS", "").split(), "modules"]
+    argv = _kbuild_argv(column, top, f"KMODCOV={top / 'lib'}")
     output = _run(column, argv, cwd=top, mounts=mounts)
     together, resident = top / "lib" / "otto_kmodcov.ko", lib / "otto_kmodcov.ko"
     assert export_crcs(together) == export_crcs(resident), (
@@ -1731,16 +1737,12 @@ def build_kernel_gcov_demo(twin: str) -> "tuple[str, str]":
 def build_module_in_column(guest: str, source: Path) -> str:
     """Build the plain kbuild module in *source* against *guest*'s tree, in its build column.
 
-    ``make -C <tree> M=<source> modules`` with the column's environment, as the
-    cells build; the module needs nothing of the library. Answers the build's output.
+    The compiler and flags are the ones the cells build with; the module needs nothing of
+    the library. Answers the build's output.
     """
     column = guest_column(guest)
-    return _run(
-        column,
-        ["make", "-C", str(column.tree), f"M={source}", "modules"],
-        cwd=source,
-        mounts=[source, tree_mount(column)],
-    )
+    argv = _kbuild_argv(column, source)
+    return _run(column, argv, cwd=source, mounts=[source, tree_mount(column)])
 
 
 def _gcc_demo(c: Cell, column: KernelColumn, release: str, scratch: Path) -> "tuple[Path, str]":

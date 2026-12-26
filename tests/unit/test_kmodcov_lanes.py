@@ -180,3 +180,28 @@ def test_a_lane_module_carries_its_own_marks_and_measures_no_matrix_column(marke
         for arg in node.args.args
     }
     assert not asked & fixtures
+
+
+def test_a_loss_on_purpose_is_a_positive_number_of_bytes(monkeypatch):
+    monkeypatch.delenv("OTTO_KMODCOV_LEAK", raising=False)
+    assert lanes.leak_asked() is None
+    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "4096")
+    assert lanes.leak_asked() == 4096
+    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "0")
+    with pytest.raises(
+        ValueError, match="OTTO_KMODCOV_LEAK is '0', not a positive number of bytes"
+    ):
+        lanes.leak_asked()
+
+
+def test_a_loss_on_purpose_is_refused_where_nothing_would_see_it(monkeypatch):
+    monkeypatch.setenv(GUESTS, "kg54-64")
+    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "4096")
+    assert {c.rounds for c in lanes.stability_cases()} == {300}
+    monkeypatch.setenv(ROUNDS, "20")
+    with pytest.raises(ValueError, match="no memory check to fail"):
+        lanes.stability_cases()
+    monkeypatch.setenv(ROUNDS, "")
+    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "4k")
+    with pytest.raises(ValueError, match="OTTO_KMODCOV_LEAK is '4k'"):
+        lanes.stability_cases()
