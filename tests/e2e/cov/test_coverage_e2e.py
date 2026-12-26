@@ -49,6 +49,7 @@ from tests.e2e._otto_subprocess import (
     PROJECT1,
     SHARED_BED_CLEANUP,
     output_dirs,
+    own_docker_staging_env,
     run_otto,
 )
 
@@ -954,8 +955,15 @@ class TestCleanupRemovesCoverage:
             f'{{ test ! -e {PRODUCT_COV_DIR} || test -z "$(ls -A {PRODUCT_COV_DIR})"; }}'
         )
 
+        # project1's docker staging under the login's key is what the docker
+        # groups build from: this cleanup, and is-clean after it, ask under a
+        # suffix of their own (#1265).
+        staging = own_docker_staging_env()
+
         def otto(argv: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
-            return run_otto(argv, xdir=xdir, roots=PROJECT1, lab=_LAB, timeout=timeout)
+            return run_otto(
+                argv, xdir=xdir, roots=PROJECT1, lab=_LAB, extra_env=staging, timeout=timeout
+            )
 
         def said(result: subprocess.CompletedProcess[str]) -> str:
             return f"exited {result.returncode}\n{result.stdout}\n{result.stderr}"
