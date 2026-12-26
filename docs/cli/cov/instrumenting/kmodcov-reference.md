@@ -39,8 +39,8 @@ one load add correctly instead of double-counting. Writing to `reset` zeroes
 both. A module registered twice without an unregister between is refused
 (`-EBUSY`), and a control file that cannot be created fails the
 registration, so an `insmod` that succeeds has both files. A consumer that calls
-the two functions itself must not call `kmodcov_unregister` for a module until
-its `kmodcov_register` has returned 0.
+the two functions itself must not call `kmodcov_unregister` for a module while
+its `kmodcov_register` is still running.
 
 A dump that cannot write a `.gcda` file fails the write to `dump` with that
 error, and the kernel log names each file, as in
@@ -91,6 +91,59 @@ consumer needs no rebuild — but the library itself does: it comes with an
 otto release, and a lab picks it up by re-exporting the sources
 (`otto cov kmodcov export`, or `otto init --kmodcov`) and rebuilding the
 `otto_kmodcov` dev tool.
+
+### Errors
+
+What each operation on an instrumented module can fail with. A load is an
+`insmod` of the consumer, a dump and a reset are writes to the two control
+files, and an unload is an `rmmod`. The kernel log has the library's own line
+for most of the library's errors; a failed allocation may leave none.
+
+| Operation | Error | Returned by | When |
+|---|---|---|---|
+| load | `EINVAL` | the library | `cov_dir` is not an absolute path, or a unit's gcov data does not have the layout the library was built for |
+| load | `ENOENT` | the library | nothing was linked between the two sentinel objects, or no unit was built with the coverage flags |
+| load | `EPROTO` | the library | the consumer and the library, or two consumers, come from different compilers |
+| load | `EOVERFLOW` | the library | more instrumented units than constructors between the sentinels |
+| load | `EBUSY` | the library | `KMODCOV_INIT()` ran twice in one load |
+| load | `ENOMEM` | the library | an allocation failed, or a control file's directory could not be created |
+| load | `ENOENT` | the module loader | a symbol is unknown: the library is not loaded, or is built by the other compiler family |
+| load | `ENOEXEC` | the module loader | the module was built for another kernel |
+| load | `ENOSPC` | the module loader | `cov_dir` is longer than 4094 bytes |
+| load | `EEXIST` | the module loader | the module is already loaded, or its unload has not finished |
+| load | `EBUSY` | the module loader | the same, while the other load or unload is still under way, on newer kernels |
+| load | `EINVAL` | the module loader | the same, on older kernels, while the earlier load's directory is still in `/sys/module` |
+| load | `ENOMEM` | the module loader | an allocation failed before the module's init routine ran |
+| dump | `EROFS` | the library | the file system that holds `cov_dir` is read-only |
+| dump | `ENOSPC` | the library | that file system is full |
+| dump | `ENOENT` | the library | the directory was removed while the dump was writing into it |
+| dump | `ENOMEM` | the library | an allocation failed |
+| dump | `ENFILE` | the library | the kernel could not open one more file |
+| dump | `ENODEV` | the library | the module is still being loaded, or is being unloaded |
+| dump | `ENOENT` | opening the file | the module is not loaded, or its control files are already gone |
+| dump | `EACCES` | opening the file | the module is being unloaded: the file is gone and its directory is not yet, so a shell's `>` tries to create the file there |
+| reset | `ENODEV` | the library | the module is still being loaded, or is being unloaded |
+| reset | `ENOENT` | opening the file | the module is not loaded, or its control files are already gone |
+| reset | `EACCES` | opening the file | the module is being unloaded: the file is gone and its directory is not yet, so a shell's `>` tries to create the file there |
+| unload | `EAGAIN` | the module loader | the module is in use: the library, while a consumer is loaded or a control file is open |
+| unload | `EBUSY` | the module loader | another load or unload of the module has not finished |
+| unload | `ENOENT` | the module loader | the module is not loaded |
+
+A dump passes on whatever error the file system gives it, so another file
+system can add its own to these.
+
+- **A dump goes on past a unit that failed** and returns the first error, so
+  some units' files are then new and some are not. No count is lost in memory,
+  and the next dump that succeeds writes them all.
+- **A dump that runs out of space can destroy the previous file.** The file is
+  emptied before it is written, so when the write then fails, the file is left
+  short or empty. The counts are still in memory until the unload.
+- **The unload's own dump reports nothing.** An `rmmod` succeeds whether or not
+  the last counts were written. A write that failed is in the kernel log, an
+  allocation that failed is not, so check the files after an unload whose
+  counts matter.
+- **An old BusyBox `rmmod` exits 0 when the kernel refused the unload.** Read
+  `/proc/modules` to see whether the module is gone.
 
 ## Another kernel, ISA or compiler
 

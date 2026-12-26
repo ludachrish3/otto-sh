@@ -414,3 +414,9 @@ id = "impair-during-a-test"
 ask = "My test needs a slow network only while it runs, and the lab as it was afterwards. How do I write that?"
 answers = ["cli/host/capabilities/impairments", "setup/test-recipes"]
 source = "#596: host.impaired and impaired_link impair for the length of a block"
+
+[[task]]
+id = "kernel-module-coverage-write-fails"
+ask = "I tell my instrumented kernel module to write its coverage counters, and the echo fails with \"No space left on device\". What does each error there mean, and have I lost the counts?"
+answers = ["cli/cov/instrumenting/kmodcov-reference"]
+source = "#1972: the page lists the errors each operation can return"
