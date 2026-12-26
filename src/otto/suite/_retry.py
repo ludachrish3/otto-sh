@@ -54,16 +54,15 @@ Semantics, each pinned by ``tests/unit/suite/test_retry_semantics.py``:
 """
 
 import logging
-import signal
-import threading
 from collections.abc import Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 from _pytest.outcomes import Exit, Failed, Skipped, XFailed
 
 from otto.errors import OttoError
+from otto.utils import nested_alarm
 
 _logger = logging.getLogger(__name__)
 
@@ -121,42 +120,24 @@ def _attempt_alarm(item: pytest.Item) -> Generator[None, None, None]:
 
     pytest-timeout's protocol-scoped timer (its default) is still ticking
     here, and under ``otto test`` even its call-scoped timer is (see the
-    module docstring for why registration order decides) — so the outer
-    timer is quiesced FIRST, then the handler swapped, then our budget
-    armed. Restore runs in the opposite order: disarm ours, restore the
-    handler, then re-arm the outer remainder — a pending alarm must never
-    reach a half-restored handler (``SIG_DFL`` on SIGALRM kills the
-    process). Off the main thread ``signal.signal`` raises ``ValueError``,
-    so arming is skipped entirely — a retried attempt must never fail on
+    module docstring for why registration order decides) — so the attempt's
+    timer nests inside it (:func:`otto.utils.nested_alarm`, which owns the
+    quiesce, swap, arm and reverse-order restore), and the outer clock pauses
+    for the attempt. A budget the itimer cannot represent (``timeout=1e300``,
+    the plausible "disable it" idiom) runs the attempt unarmed. Off the main
+    thread nothing is armed at all — a retried attempt must never fail on
     the harness's own arming call (interim review, finding 2).
     """
     timeout = _effective_timeout(item)
-    if (
-        timeout is None
-        or not hasattr(signal, "setitimer")
-        or threading.current_thread() is not threading.main_thread()
-    ):
+    if timeout is None:
         yield
         return
 
     def _on_alarm(signum: int, frame: object) -> None:  # noqa: ARG001 — signal handler signature
         raise _AttemptTimeout(f"retried attempt exceeded the {timeout}s timeout")
 
-    outer_remaining, outer_interval = signal.getitimer(signal.ITIMER_REAL)
-    signal.setitimer(signal.ITIMER_REAL, 0)
-    previous_handler = signal.signal(signal.SIGALRM, _on_alarm)
-    # A budget the itimer cannot represent (timeout=1e300, the plausible
-    # "disable it" idiom) must not become the attempt's failure — run the
-    # attempt unarmed; the finally below still restores everything.
-    with suppress(OverflowError, OSError, ValueError):
-        signal.setitimer(signal.ITIMER_REAL, timeout)
-    try:
+    with nested_alarm(timeout, _on_alarm):
         yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous_handler)
-        if outer_remaining > 0:
-            signal.setitimer(signal.ITIMER_REAL, outer_remaining, outer_interval)
 
 
 def retry_hookwrapper(item: pytest.Item) -> Generator[None, Any, None]:
