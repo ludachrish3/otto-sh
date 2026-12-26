@@ -34,7 +34,6 @@ demo built for the kernel's own gcov under stress.
 """
 
 import argparse
-import contextlib
 import dataclasses
 import gzip
 import hashlib
@@ -44,7 +43,6 @@ import lzma
 import os
 import re
 import shutil
-import socket
 import struct
 import subprocess
 import sys
@@ -68,6 +66,7 @@ from tests._fixtures.kmodcov_guests import (
     word_of,
 )
 from tests._fixtures.kmodcov_image_config import config_values, guest_config
+from tests._fixtures.kmodcov_monitor import Monitor, register_samples
 
 HERE = Path(__file__).resolve().parent
 GUEST_SCRIPT = HERE / "guest_script.sh"
@@ -333,8 +332,8 @@ def build_mods(gid: str) -> Path:
                 built = cells.build_cell(cells.cell(f"{gid}/gcc"), scratch / "cell")
                 for ko in (built.lib_ko, built.demo_ko, built.demo2_ko):
                     shutil.copy(ko, out)
-                for directory in built.objects.values():
-                    for notes in directory.glob("*.gcno"):
+                for units in built.objects.values():
+                    for notes in units.values():
                         shutil.copy(notes, out)
         hello = scratch / "hello"
         shutil.copytree(HELLO_SRC, hello)
@@ -344,74 +343,6 @@ def build_mods(gid: str) -> Path:
 
 
 # ---- one boot ---------------------------------------------------------------
-
-
-class Monitor:
-    """The QEMU human monitor on a unix socket."""
-
-    def __init__(self, path: Path) -> None:
-        self.sock = socket.socket(socket.AF_UNIX)
-        self.sock.connect(str(path))
-        self.sock.settimeout(3)
-        self.read()
-
-    def read(self) -> str:
-        """Return what the monitor printed up to its next prompt, or until it is quiet."""
-        buf = b""
-        with contextlib.suppress(socket.timeout):
-            while True:
-                d = self.sock.recv(65536)
-                if not d:
-                    break
-                buf += d
-                if buf.endswith(b"(qemu) "):
-                    break
-        return buf.decode("latin1")
-
-    def cmd_until_prompt(self, command: str, ceiling_s: float) -> str:
-        """Send a synchronous command and wait for the prompt that follows it, up to *ceiling_s*.
-
-        Whatever the monitor printed before the command (a late prompt after a
-        command whose read ended on quiet) is drained first, so it cannot end the
-        wait early. A command still running at the ceiling is an OSError
-        (``TimeoutError``).
-        """
-        self._drain()
-        self.sock.sendall(command.encode() + b"\n")
-        deadline = time.monotonic() + ceiling_s
-        buf = b""
-        while not buf.endswith(b"(qemu) "):
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError(f"no monitor prompt {ceiling_s:.0f} s after {command!r}")
-            self.sock.settimeout(left)
-            d = self.sock.recv(65536)
-            if not d:
-                raise ConnectionError(f"the monitor closed during {command!r}")
-            buf += d
-        self.sock.settimeout(3)
-        return f"### {command}\n" + buf.decode("latin1")
-
-    def _drain(self) -> None:
-        """Discard what the monitor has already sent, without waiting for more."""
-        self.sock.setblocking(False)
-        try:
-            while self.sock.recv(65536):
-                pass
-        except BlockingIOError:
-            pass
-        finally:
-            self.sock.settimeout(3)
-
-    def cmd(self, command: str, wait: float = 0.3) -> str:
-        """Send one command and return its output behind a ``### <command>`` line."""
-        self.sock.sendall(command.encode() + b"\n")
-        time.sleep(wait)
-        return f"### {command}\n" + self.read()
-
-    def close(self) -> None:
-        """Close the socket; QEMU keeps running."""
-        self.sock.close()
 
 
 def hoststate(tag: str) -> str:
@@ -789,12 +720,7 @@ def capture_stop(
     mon = Monitor(sd.parent / "monitor.sock")
     out = []
     try:
-        for _ in range(3):
-            out.append(mon.cmd("info cpus"))
-            for c in (0, 1):
-                out.append(mon.cmd(f"cpu {c}"))
-                out.append(mon.cmd("info registers", 1.0))
-            time.sleep(2)
+        out += register_samples(mon)
         moving = rip_moving("".join(out))
         before = log.read_text(errors="replace")[:mark] if log.exists() else ""
         rate = beat_rate(before, host_elapsed_s)
