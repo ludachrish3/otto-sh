@@ -1,0 +1,145 @@
+"""One JSON record per test of the otto_kmodcov stability and chaos lanes.
+
+The records say what ran, on which image, and how it ended. They are the lanes' own: they
+go to :func:`records_dir` under ``reports/kmodcov-nightly/`` and the compatibility matrix
+never reads them. A record's file name holds the lane, the test, the guest, the scenario
+and the boot, so two boots of one guest keep two records, and writing one never removes
+another's.
+
+A lane test tells what it learns through :func:`note`; the report hook in this directory's
+``conftest.py`` writes the record after the teardown, whatever the outcome.
+"""
+
+import json
+import platform
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import pytest
+
+from tests._fixtures.paths import CHECKOUT_ROOT
+from tests.conformance._observation import today
+
+NIGHTLY_DIR = CHECKOUT_ROOT / "reports" / "kmodcov-nightly"
+"""Everything one run of the two lanes leaves: the records, and each test's evidence."""
+
+LANE_MARKERS = {"kmodcov_stability": "stability", "kmodcov_chaos": "chaos"}
+
+KIND = "kmodcov-lane"
+"""Not the matrix's record kind, so its collator refuses a record that strays there."""
+
+_REPORTS = pytest.StashKey["dict[str, pytest.TestReport]"]()
+_FACTS = pytest.StashKey["dict[str, object]"]()
+
+LEARNED = ("rounds_asked", "rounds_run", "accelerator", "image_sha256", "kernel_release")
+"""The fields a test fills in while it runs; one it never reached stays null."""
+
+
+@dataclass(frozen=True)
+class LaneRecord:
+    """What one lane test ran and how it ended."""
+
+    lane: str
+    nodeid: str
+    guest: str
+    scenario: "str | None"
+    """The chaos scenario; None in the stability lane."""
+    boot: int
+    outcome: str
+    """``passed``, ``failed`` or ``skipped``, over setup, call and teardown together."""
+    rounds_asked: "int | None"
+    rounds_run: "int | None"
+    accelerator: "str | None"
+    host_arch: str
+    image_sha256: "str | None"
+    kernel_release: "str | None"
+    failure_summary: "str | None"
+
+
+def records_dir() -> Path:
+    """Where the lanes write their records."""
+    return NIGHTLY_DIR / "records"
+
+
+def _slug(*parts: object) -> str:
+    return "--".join(re.sub(r"[^A-Za-z0-9._-]+", "-", str(p)) for p in parts)
+
+
+def record_filename(record: LaneRecord) -> str:
+    """Return the record's own file name: the lane, the test, the guest, the scenario, the boot."""
+    test = record.nodeid.split("[", 1)[0].rsplit("::", 1)[-1]
+    scenario = record.scenario or "rounds"
+    return _slug(record.lane, test, record.guest, scenario, f"boot-{record.boot}") + ".json"
+
+
+def write_lane_record(directory: Path, record: LaneRecord) -> Path:
+    """Write *record* under *directory* and return its path; no other record is touched."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / record_filename(record)
+    document = {"kind": KIND, "as_of": today(), **asdict(record)}
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def note(item: pytest.Item, **facts: object) -> None:
+    """Add *facts* to *item*'s record; each is one of :data:`LEARNED`."""
+    unknown = sorted(set(facts) - set(LEARNED))
+    if unknown:
+        raise ValueError(f"a lane record has no field {', '.join(unknown)}")
+    item.stash.setdefault(_FACTS, {}).update(facts)
+
+
+def lane_of(item: pytest.Item) -> "str | None":
+    """Return the lane *item* belongs to; None for an item of neither."""
+    return next((lane for m, lane in LANE_MARKERS.items() if item.get_closest_marker(m)), None)
+
+
+def _outcome(reports: "dict[str, pytest.TestReport]") -> str:
+    if any(r.failed for r in reports.values()):
+        return "failed"
+    return "skipped" if any(r.skipped for r in reports.values()) else "passed"
+
+
+def _summary(reports: "dict[str, pytest.TestReport]") -> "str | None":
+    """Return each failed phase with the first line of its error, which holds the test's message."""
+    said = []
+    for phase, report in reports.items():
+        if not report.failed:
+            continue
+        lines = report.longreprtext.splitlines()
+        first = next((x[1:].strip() for x in lines if x.startswith("E ")), None)
+        said.append(f"{phase}: {first or (lines[-1].strip() if lines else 'no text')}")
+    return "; ".join(said) or None
+
+
+def record_lane_phase(
+    item: pytest.Item, report: pytest.TestReport, directory: Path
+) -> "Path | None":
+    """Keep *report*; after the teardown of a lane's item, write its record."""
+    lane = lane_of(item)
+    if lane is None:
+        return None
+    reports = item.stash.setdefault(_REPORTS, {})
+    reports[report.when] = report
+    if report.when != "teardown":
+        return None
+    case = item.callspec.params["case"]  # type: ignore[attr-defined]
+    learned: "dict[str, object]" = {
+        **dict.fromkeys(LEARNED),
+        **item.stash.get(_FACTS, {}),
+    }
+    return write_lane_record(
+        directory,
+        LaneRecord(
+            lane=lane,
+            nodeid=item.nodeid,
+            guest=case.guest,
+            scenario=getattr(case, "scenario", None),
+            boot=getattr(case, "boot", 1),
+            outcome=_outcome(reports),
+            host_arch=platform.machine(),
+            failure_summary=_summary(reports),
+            **learned,  # type: ignore[arg-type]
+        ),
+    )

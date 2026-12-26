@@ -4,7 +4,8 @@ One list for the image build's smoke (``scripts/build_kmodcov_guest_images.py``)
 and the guest access tests (``tests/e2e/cov/_kmodcov_guests.py``): WARN_ON, BUG(),
 an oops, a general protection or invalid-opcode trap, a lockdep report, sleeping
 or scheduling in atomic context, a stack dump, a panic, a kmemleak report or its
-self-disable, a hung task and an RCU stall. 2.6.16 spells several
+self-disable, a hung task, an RCU stall and the old allocator's corruption report,
+which carries no ``BUG:``. 2.6.16 spells several
 without the later ``BUG:``/``WARNING:`` prefix. The markers are unanchored: on
 2.6.16's serial line kernel text is spliced onto what userland printed, so a real
 report can follow a letter (``Starting dropbeBUG: soft lockup``). The one exception
@@ -44,6 +45,7 @@ KERNEL_FAULT_MARKERS: "tuple[str, ...]" = (
     # (TASK_COMM_LEN is 16); it ends at ":<pid>", within the line.
     r"INFO: task [^\r\n]{0,15}:\d+ blocked for more than",
     r"detected (?:expedited )?stalls?\b",
+    r"Slab corruption",
 )
 
 
@@ -75,6 +77,42 @@ _FAULTS = markers_pattern(*VERSION_DIAGNOSTICS)
 def kernel_log_faults(text: str) -> "list[str]":
     """The lines of a guest's kernel log that report a fault or a version diagnostic, in order."""
     return [line for line in text.splitlines() if _FAULTS.search(line)]
+
+
+CHECKPOINT = "OTTO_KMODCOV_CHECKPOINT"
+"""The word a lane's guest script writes to the kernel log, with a number, at each checkpoint."""
+
+_CHECKPOINT_LINE = re.compile(rf"\b{CHECKPOINT} (\d+)\s*$")
+
+
+def checkpoint_faults(log_text: str, expected_markers: int) -> "list[str]":
+    """Return what is wrong with a kernel log drained at numbered checkpoints.
+
+    *log_text* is every drain, in order. It must hold each checkpoint from 1 to
+    *expected_markers* once and in order: a number that is missing means the log wrapped
+    between two drains, so what the kernel said there is lost, and that is a fault as much
+    as a report is. Those come first, then every fault line with the last checkpoint
+    before it.
+    """
+    faults = []
+    reports = []
+    seen: "list[int]" = []
+    for line in log_text.splitlines():
+        mark = _CHECKPOINT_LINE.search(line)
+        if mark is not None:
+            number = int(mark.group(1))
+            if number in seen:
+                faults.append(f"checkpoint {number} is in the log more than once")
+            elif seen and number < max(seen):
+                faults.append(f"checkpoint {number} comes after checkpoint {max(seen)}")
+            elif not 1 <= number <= expected_markers:
+                faults.append(f"checkpoint {number} is none of 1 to {expected_markers}")
+            seen.append(number)
+        elif _FAULTS.search(line):
+            reports.append(f"after checkpoint {seen[-1] if seen else 0}: {line}")
+    missing = sorted(set(range(1, expected_markers + 1)) - set(seen))
+    faults += [f"checkpoint {n} is missing: the kernel log wrapped there" for n in missing]
+    return faults + reports
 
 
 FORCED_MODULE = 1 << 1

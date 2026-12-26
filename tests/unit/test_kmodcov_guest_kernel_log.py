@@ -10,7 +10,9 @@ import pytest
 
 from tests._fixtures.kmodcov_kernel_log import (
     ABSENT_TAINT,
+    CHECKPOINT,
     FORCED_MODULE,
+    checkpoint_faults,
     diagnostics_mismatch,
     forced_taint,
     kernel_log_faults,
@@ -49,6 +51,7 @@ FAULT_LINES = {
     "hung-task-name-with-space": "INFO: task io worker:123 blocked for more than 120 seconds.",
     "hung-task-empty-name": "INFO: task :123 blocked for more than 120 seconds.",
     "hung-task-15-char-name": "INFO: task abcdefghijklmno:7 blocked for more than 120 seconds.",
+    "slab-corruption-2616": "Slab corruption: start=ffff81000fb1c000, len=2048",
 }
 
 PREFIXES = {"bare": "", "level": "<4>", "timestamp": "[    1.234567] ", "both": "<1>[   12.5] "}
@@ -248,3 +251,45 @@ def test_an_expected_unknown_symbol_matches_behind_any_kernel_prefix(prefix, suf
         [],
         [],
     )
+
+
+def _drained(*numbers: int, extra: "dict[int, str] | None" = None) -> str:
+    """A drained log: a line, then the marker, per number; *extra* follows its number's marker."""
+    lines = []
+    for n in numbers:
+        lines += [f"<6>[   {n}.000000] demo: loaded", f"<12>[   {n}.100000] {CHECKPOINT} {n}"]
+        lines += [(extra or {}).get(n, "")]
+    return "\n".join(lines) + "\n"
+
+
+def test_a_whole_clean_log_has_no_fault():
+    assert checkpoint_faults(_drained(1, 2, 3), 3) == []
+    # 2.6.16 prints no level and no timestamp.
+    assert checkpoint_faults(f"{CHECKPOINT} 1\r\n{CHECKPOINT} 2\r\n", 2) == []
+
+
+def test_a_log_that_wrapped_between_two_checkpoints_is_a_fault():
+    (fault,) = checkpoint_faults(_drained(1, 3), 3)
+    assert fault.startswith("checkpoint 2 is missing")
+    # The last ones too: the text may simply end early.
+    assert len(checkpoint_faults(_drained(1), 3)) == 2
+    assert len(checkpoint_faults("", 3)) == 3
+
+
+def test_a_marker_cut_by_the_wrap_does_not_count():
+    text = _drained(1, 2).replace(f"{CHECKPOINT} 2", "CHECKPOINT 2")
+    assert [f.split(":")[0] for f in checkpoint_faults(text, 2)] == ["checkpoint 2 is missing"]
+
+
+def test_a_repeated_a_misplaced_and_an_unknown_checkpoint_are_faults():
+    assert checkpoint_faults(_drained(1, 2, 2), 2) == ["checkpoint 2 is in the log more than once"]
+    assert checkpoint_faults(_drained(1, 3, 2), 3) == ["checkpoint 2 comes after checkpoint 3"]
+    assert checkpoint_faults(_drained(1, 2), 1) == ["checkpoint 2 is none of 1 to 1"]
+
+
+def test_a_report_names_the_checkpoint_before_it():
+    report = "Slab corruption: start=ffff81000fb1c000, len=2048"
+    assert checkpoint_faults(_drained(1, 2, extra={1: report}), 2) == [
+        f"after checkpoint 1: {report}"
+    ]
+    assert checkpoint_faults(f"{report}\n{_drained(1)}", 1) == [f"after checkpoint 0: {report}"]
