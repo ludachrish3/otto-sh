@@ -65,9 +65,12 @@ Each kernel has up to three images, and each serves different tests:
 
 | Image | Ids | What runs on it |
 | --- | --- | --- |
-| plain | `<base>-plain` | the module-method conformance suite, gcc and clang 21 cells, and four version controls per cell |
-| debug base | `kg2616-64`, ..., `kg617-64` | one short round trip of the library per guest, with the gcc of its build column |
+| plain | `<base>-plain` | the module-method conformance suite, gcc and clang 21 cells, and four version controls per cell; the stability lane and two chaos scenarios |
+| debug base | `kg2616-64`, ..., `kg617-64` | one short round trip of the library per guest, with the gcc of its build column; the stability lane and every chaos scenario |
 | kernel gcov | `<base>-gcov` | the module-vs-kernel-method comparison, paired with the debug base |
+
+The two lanes are `make kmodcov-nightly`
+([what they prove](../../developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves)).
 
 A plain image is the base kernel with the debugging options off: no `DEBUG_KERNEL`, no
 debugfs, and no forced module loading. Module symbol versions are on

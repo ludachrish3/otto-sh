@@ -482,7 +482,9 @@ The otto_kmodcov toolchain proofs keep a sibling of the host support matrix with
 the same rules — only a run writes a verdict, every verdict carries provenance,
 a lost verdict stops the release: the
 {ref}`kmodcov compatibility matrix <kmodcov-matrix>`, verified by `make kmodcov` and
-certified by `make release-kmodcov-matrix`.
+certified by `make release-kmodcov-matrix`. The library's stability and chaos lanes,
+`make kmodcov-nightly`, keep records of their own, which no matrix reads
+([what they prove](../developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves)).
 
 **Verify everywhere, certify at the release.** `make conformance-bed` and
 `make kmodcov` only verify: each folds what it measured into a candidate under

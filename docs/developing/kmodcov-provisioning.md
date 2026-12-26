@@ -132,6 +132,114 @@ proven instead on a rewritten object — the matrix row "build: a
 .ctors-convention demo is bracketed too". Collection of those files is
 tracked as #530.
 
+## What `make kmodcov-nightly` proves
+
+`make kmodcov` loads the library a few times on each guest. Two more lanes ask
+what happens over hundreds of loads and when something goes wrong. No other
+target runs them, neither `make kmodcov` nor `make release`:
+
+```bash
+make kmodcov-nightly                                   # both lanes, every guest
+make kmodcov-nightly KMODCOV_GUESTS=kg54-64 KMODCOV_ROUNDS=20
+make kmodcov-nightly KMODCOV_GUESTS=kg54-64 KMODCOV_SCENARIOS=full,read-only
+```
+
+The **stability lane** boots each plain and debug guest twice. In each boot it
+repeats one round: load the library and two consumers, exercise them, dump,
+reset, exercise, dump, unload. It fails unless
+
+- every round's counter files are the first round's, byte for byte, and the
+  first and the last round's hold the exact counts;
+- nothing of the modules is left and the kernel log is clean;
+- the kernel's lock checker is still on, where the guest has it;
+- the kernel's leak detector finds nothing lost since the library's first load,
+  where the guest has it, and does find the memory that a test module loses on
+  purpose;
+- the kernel lost no more memory between round 50 and the last round than an
+  allowance measured on that guest. The loss of a control boot is subtracted
+  first. It does the same work without the library: its modules have no
+  coverage, and the test script writes the files a dump would. A boot of fewer
+  than 100 rounds has no control boot and no memory check, and its record says
+  so with an empty value. The leak detector then still runs, but without the
+  loss on purpose that shows it works.
+
+The number of rounds is the guest's own unless `KMODCOV_ROUNDS` sets it. A guest
+with the lock checker has a ceiling, because every load fills the checker's
+tables and it turns itself off when one is full. Asking for more is refused.
+
+| Guests | Rounds in a boot | Memory allowance | Leak the memory check caught |
+|---|---|---|---|
+| `kg2625-32`, `kg2625-64`, `kg2632-64`, `kg313-64` | at most 150 | 256 KiB | 8 KiB a round |
+| `kg44-64` | at most 300 | 324 KiB | 4 KiB a round |
+| `kg54-64`, `kg515-32`, `kg515-64`, `kg617-64` | at most 300 | 256 KiB | 4 KiB a round |
+| every other guest | 300, no ceiling | 256 KiB | 4 KiB a round |
+
+The last column was measured on 2026-12-31: a module that loses that much was
+loaded in every round, and the check failed on every guest. A smaller leak can
+pass the memory check. On the debug guests from 2.6.32 on, the leak detector
+looks for those. On the plain guests and on 2.6.16 and 2.6.25 nothing does.
+
+An allowance is one and a half times the largest loss measured on the guest,
+and at least 256 KiB. To set one for a new guest:
+
+1. Run the stability lane on it. Every boot fails with "no measured memory
+   allowance" and the loss. If the two losses are more than 100 KiB apart, run
+   it twice more, for six boots. A loss that grows with the number of rounds is
+   a leak: find it, and never allow for it.
+2. Add the result to `ALLOWANCE_KB` in `tests/e2e/cov/_kmodcov_memory.py`.
+3. Lose memory on purpose. Both boots must fail with "the kernel lost". The
+   chaos lane is left out of such a run:
+
+   ```bash
+   make kmodcov-nightly KMODCOV_GUESTS=kg54-64 KMODCOV_LEAK=4096
+   ```
+
+The kernel of the two 64-bit 2.6.16 guests loses about 40 KiB in every module
+load, 30 MB in a boot, whatever is loaded. The control boot loses the same, and
+the check there rests on it.
+
+For all 22 guests together, the stability lane takes seven to eight and a half
+hours (25,600 s and 30,061 s, measured 2026-12-30 and 2026-12-31 on the development
+VM), and the chaos lane below about four and a half (16,705 s, measured 2026-12-31).
+
+The **chaos lane** boots a guest once per scenario. Each repeats its fault
+several times, and an epoch in which the fault never met a dump, a load or an
+unload fails: it would prove nothing. After each epoch, with everything quiet again,
+the counter files must hold the exact counts. An error must be one that the
+[reference lists](../cli/cov/instrumenting/kmodcov-reference.md#errors) for
+that operation.
+
+| Scenario | What goes wrong |
+|---|---|
+| `writers` | four processes write `dump` and `reset` at once |
+| `two-consumers` | both consumers load together, then one reloads while the other dumps |
+| `unload-races` | a consumer is unloaded during a dump, and loaded while its unload finishes |
+| `churn` | eight processes create, fill and delete files beside the coverage directory |
+| `full` | the coverage file system is full, before the first dump and during later ones |
+| `read-only` | the coverage file system is read-only for one dump |
+| `removed` | one process deletes the coverage directory again and again while another dumps |
+| `allocation-failure` | the kernel fails memory allocations in a load and in a dump |
+
+`writers` and `churn` run on the plain guests too, the others on the debug
+guests alone. How allocations are made to fail depends on what the kernel
+survives. `INJECTION_METHODS` in `tests/_fixtures/kmodcov_routes.py` has a row
+per guest. Where the kernel cannot do it, a second build of the library is used,
+whose allocations fail on request, so those results say nothing about the
+library as shipped:
+
+| Guests | Failed allocations in a load | Failed allocations in a dump |
+|---|---|---|
+| `kg2616-32`, `kg2616-64`, `kg2632-64` | second build | second build |
+| `kg2625-32`, `kg2625-64`, `kg313-64`, `kg44-64` | kernel's injector | kernel's injector, and the second build for the dump's buffers |
+| `kg54-64`, `kg515-32`, `kg515-64`, `kg617-64` | kernel's injector | kernel's injector |
+
+Each test leaves a JSON record in `reports/kmodcov-nightly/records/`, and its
+kernel log, console and script output in a directory of its own beside it. Each
+`make kmodcov-nightly` empties the records first, so they are all of one run. A
+failed test also has `evidence/`: where each CPU was and what the script had
+written, taken before the guest was stopped. The compatibility matrix never
+reads any of it.
+
 ## The old-kernel guests
 
 The kernels older than the provisioned columns (2.6.16, 2.6.25 and 2.6.32)
