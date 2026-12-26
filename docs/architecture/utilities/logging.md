@@ -156,8 +156,8 @@ trailing newline only ends the last line.
 ## Tracebacks
 
 An exception reaches the sinks by one of three paths. The console shows a Rich
-traceback without local variables; the files show a Rich traceback with each
-frame's local variables:
+traceback without local variables; the files show a plain-text traceback with
+each frame's local variables:
 
 | Path | Console | `console.log` and `verbose.log` |
 | --- | --- | --- |
@@ -188,14 +188,51 @@ Two kinds of failure leave no traceback in the files:
   logs are concerned. Only an exception that leaves the command is recorded.
 
 In the files a traceback is written below its message, each line with the
-usual timestamp and level prefix, at a fixed 160 columns so a frame is not
-folded to the width of the terminal the run started in. It shows up to 100
-frames; frames inside the
-{ref}`hidden libraries <hidden-library-frames>` are shown by location only. It
-is plain text; with `--rich-log-file` it keeps Rich's colours, whether or not
-otto was started in a terminal. It never passes
-through the markup rendering above, so a source line or a local whose value is
-`"[bold]x[/bold]"` appears exactly as written.
+usual timestamp and level prefix. It never passes through the markup rendering
+above, so a source line or a local whose value is `"[bold]x[/bold]"` appears
+exactly as written. For each exception of the chain, oldest first, it shows:
+
+- the heading `Traceback (most recent call last)`, then each frame's
+  `path:line in function`, up to 100 frames (past that, the middle ones are
+  counted in a `... N frames hidden ...` line); frames inside the
+  {ref}`hidden libraries <hidden-library-frames>` are shown by location only;
+- for every other frame, the three source lines either side of the frame's
+  line, numbered, with the frame's own line marked `❱`, and below them the
+  frame's local variables, one `name = value` per line; a container or object
+  too long for 160 columns is laid out over several lines, whatever the width
+  of the terminal the run started in;
+- the exception's `Type: message`, its notes as `[NOTE] ...`, and an exception
+  group's members, each under `Sub-exception #N:`, indented;
+- between two exceptions of the chain, Python's own sentence: "The above
+  exception was the direct cause of the following exception:" or "During
+  handling of the above exception, another exception occurred:".
+
+```text
+Traceback (most recent call last)
+  /home/me/acme/lib/acme/deploy.py:41 in push
+    38 │     if not image.exists():
+    39 │         raise FileNotFoundError(image)
+    40 │     with host.session() as session:
+  ❱ 41 │         session.send(image)
+    42 │     return image.name
+    locals:
+       host = UnixHost(name='board1', ...)
+      image = PosixPath('/images/acme.img')
+OSError: the board refused the upload
+```
+
+For a syntax error, the plain traceback marks the offending column with
+`▲` below the source line. It expands tabs to eight-column stops and counts
+wide characters as two columns.
+
+Frame source lines are read as they are, never syntax-highlighted: highlighting
+is the slow part of a Rich traceback (seconds for a failed host verb, whose
+frames sit deep in long modules) and a plain file has no colour to show. Lines
+are never folded or cut short. With `--rich-log-file` the files carry Rich's
+traceback instead, in colour (boxed panels, the locals beside the source),
+whether or not otto was started in a terminal; that costs the highlighting
+again. Either way, a traceback is rendered once and the same text written to
+both files.
 
 Each file writes a given exception object's traceback once. The same exception
 logged twice, or logged and then re-raised until it ends the command, gets
@@ -206,8 +243,8 @@ or an exception group, prints the earlier exception again as part of its
 chain.
 
 ```{warning}
-Local variables are written to both log files as Rich shows them, in every
-frame outside the {ref}`hidden libraries <hidden-library-frames>`. Each value
+Local variables are written to both log files as Rich's pretty printer lays
+them out, in every frame outside the {ref}`hidden libraries <hidden-library-frames>`. Each value
 is bounded: a string past 120 characters is truncated, a container past 10
 items is cut short, and nesting stops three levels down. The bounds hold in
 every frame of the traceback, including the frames of an exception group's
@@ -227,7 +264,7 @@ access key.
 (hidden-library-frames)=
 ### Hidden library frames
 
-Every Rich traceback otto prints shows the frames of a few packages by file and
+Every traceback otto prints shows the frames of a few packages by file and
 line only, without their code or locals: the log files, the console, and the
 crash on the terminal. They are the packages
 {func}`~otto.logger.formatters.suppressed_traceback_packages` names:
@@ -285,8 +322,14 @@ is how the monitor keeps its key out.
 
 Each sink renders the data its own way: the console handler builds a Rich
 traceback without the locals, and the files go through
-{func}`~otto.logger.formatters.render_traceback`. If Rich cannot take or render
-the trace, both fall back to the plain traceback captured with it.
+{func}`~otto.logger.formatters.render_traceback`, which lays the trace out as
+plain text ({func}`~otto.logger.formatters.render_plain_trace`) or, for
+`--rich-log-file`, as Rich's traceback, and keeps the text on the record so the
+second file writes what the first rendered. Each capture starts with an empty
+cache, even on a copy of a record that already showed locals. If a handler
+filter replaces the trace, the next file renders the replacement. If Rich
+cannot take the trace, or rendering it fails, the sink falls back to the
+plain traceback captured with it.
 
 The command-ending paths call
 {func}`~otto.logger.management.record_command_failure` from the frame in
@@ -404,7 +447,7 @@ same shape below `<kind>/<host_id>/`.
   terminal](#one-writer-for-the-terminal))
 - {mod}`otto.logger.formatters` — `RichFormatter` (markup rendering of an
   opted-in record for the files), `capture_exception`, `render_traceback` (the files' one traceback
-  renderer) and the traceback bounds
+  renderer, plain or Rich, once per record) and the traceback bounds
 - {mod}`otto.logger.relay` — `log_relayed`, otto's markup prefix plus relayed
   text whose brackets every sink keeps
 - {mod}`otto.logger.mode` — `LogMode` and `effective_mode`, the

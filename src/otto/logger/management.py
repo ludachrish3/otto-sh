@@ -1390,7 +1390,7 @@ def record_command_failure(exc: BaseException, message: str) -> None:
 
     For the frame that ends a command on an exception: the terminal shows
     that failure its own way (a clean error line, or the crash traceback),
-    and this puts it, with a Rich traceback and every frame's locals, into
+    and this puts it, with its traceback and every frame's locals, into
     ``console.log`` and ``verbose.log`` for whoever reads the run later. It
     never reaches the console or a foreign root handler.
 
