@@ -32,10 +32,9 @@ special-cased", so a stray directory under ``~/.otto`` (a future cache, an
 operator's own notes) is never a candidate just because nothing rules it out
 first. Candidates come from :func:`Path.iterdir` with an explicit
 ``is_symlink()`` guard -- a symlinked workspace name is never followed, so a
-prune can't be tricked into deleting cache files somewhere else on disk. The
-one thing a pass reaches outside a workspace is named, not matched: the
-records directly in the home's :data:`LAB_NAMES_DIRNAME`, which only the
-home-wide :func:`prune` removes, under the same no-follow rule.
+prune can't be tricked into deleting cache files somewhere else on disk. Outside
+workspaces, the same no-follow rule protects the named directories for lab
+names, inventory snapshots and rendered declared lists.
 
 The third leg is that every filesystem call that can fail for reasons outside
 this module's control -- another process's permissions, a directory sitting
@@ -121,6 +120,22 @@ prune`` and ``otto cache clear --all``) removes them; bare
 reason as :data:`REMOTE_FILE_NAME`; pinned equal to
 :data:`otto.config.home.LAB_NAMES_CACHE_DIRNAME` by
 `test_lab_names_dirname_matches_the_home_constant`."""
+
+SNAPSHOT_DIRNAME = "inventory-cache"
+"""The home-level directory of inventory snapshots (``otto.inventory.cache.SnapshotCache``).
+
+Each snapshot and its meta sidecar are rebuildable by one fetch, keyed by the
+inventory's configuration rather than by workspace, so they go by the same
+home-wide rule as :data:`LAB_NAMES_DIRNAME`'s records. A snapshot still in
+use is rewritten on every fetch past its TTL, so its mtime stays young; one
+for an inventory no longer declared, or whose configuration changed (a new
+slug, a new file), is never rewritten again and ages past the cutoff.
+
+A literal, not an import of :data:`otto.config.home.SNAPSHOT_CACHE_DIRNAME`:
+the completion shim imports this module on its hot path, and importing
+``otto.config.home`` from here costs that path stats the import budget does
+not allow (``tracked_cache`` 2687 -> 2695). Pinned equal to the home constant
+by `test_snapshot_dirname_matches_the_home_constant` instead."""
 
 DECLARED_LISTS_DIRNAME = "declared-lists"
 """The home-level directory of rendered declared lists (``otto.config.declared_cache``).
@@ -690,8 +705,8 @@ def prune(
     arbitrary, so an error early in the walk must never silently skip every
     workspace after it.
 
-    The records under *home*'s :data:`LAB_NAMES_DIRNAME` go by the same rule
-    as a cache file: each one older than the cutoff (any one, ``age_blind``)
+    Records under *home*'s :data:`LAB_NAMES_DIRNAME` and :data:`SNAPSHOT_DIRNAME` follow the same
+    rule as a cache file: each one older than the cutoff (any one, ``age_blind``)
     is removed (:func:`_prune_records`); so are the rendered declared lists' under
     :data:`DECLARED_LISTS_DIRNAME`, aged over :data:`DECLARED_LISTS_MAX_AGE_SECONDS`
     or *max_age_days*, whichever is younger.
@@ -702,6 +717,7 @@ def prune(
     report = MaintenanceReport()
     for dirname, dir_cutoff in (
         (LAB_NAMES_DIRNAME, cutoff),
+        (SNAPSHOT_DIRNAME, cutoff),
         (DECLARED_LISTS_DIRNAME, max(cutoff, now - DECLARED_LISTS_MAX_AGE_SECONDS)),
     ):
         _prune_records(

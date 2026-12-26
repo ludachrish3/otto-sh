@@ -10,10 +10,11 @@ The caches live under
 [the workspace home](../workspace-home.md): the completion cache (its
 `completion/` directory of sub-caches) and its remote-path sidecar, and the
 two directories otto's pytest sessions write: `pycache/` (their bytecode) and
-`pytest-cache/` (pytest's cache). One home-level directory is reached as well:
-`lab-names/`, where each scoped `jsonnet` lab source keeps the names of the
+`pytest-cache/` (pytest's cache). Otto also reaches three directories under its home.
+Each scoped `jsonnet` lab source uses `lab-names/` to keep the names of the
 labs it last declared, so that a source that is down can still show them as
-unavailable. `otto cache` removes nothing else.
+unavailable. `inventory-cache/` holds inventory snapshots and their metadata.
+`declared-lists/` holds rendered lists of products and dev tools. `otto cache` removes nothing else.
 Everything it removes is rebuildable: deleting it changes nothing about what
 otto does next, only how much it has to redo. What the completion cache holds,
 when otto trusts it, and which invocations rebuild it is explained on
@@ -38,8 +39,8 @@ otto cache prune [--age DAYS] [--dry-run]
 | `info` | List every workspace under the home, oldest cache first: key, cache size (the two session directories included), cache age, whether an `env/` virtualenv lives there, and any other entries; then, for this workspace, each completion sub-cache's standing and whether its refresher runs |
 | `enable` | Turn the cache on: set `[cache] enabled = true` in the user settings file where a `[cache]` table exists, even an empty one; never creates the file |
 | `disable` | Turn the cache off: write `[cache] enabled = false`. See [Turning the cache off](#turning-the-cache-off) |
-| `clear` | Remove **this** workspace's caches and session directories (the workspace `OTTOPATH` resolves to), leaving a running refresher's lock and requests; never removes the workspace directory itself; it also removes the `declared-lists/` records of this workspace's projects. `--all` clears every workspace regardless of age, and every record in `lab-names/` and `declared-lists/` |
-| `prune` | Remove caches older than `--age` days (default 60) across every workspace (a remote-path file by its own age, an otto installation's directory of sub-caches by when it was last written), the session directories of each workspace left with no younger cache, each `lab-names/` record older than `--age` days, and each `declared-lists/` record older than one day (or `--age`, if shorter); `--dry-run` reports what would be removed without touching anything |
+| `clear` | Remove **this** workspace's caches and session directories (the workspace `OTTOPATH` resolves to), leaving a running refresher's lock and requests; never removes the workspace directory itself; it also removes the `declared-lists/` records of this workspace's projects. `--all` clears every workspace regardless of age, and every record in `lab-names/`, `inventory-cache/` and `declared-lists/` |
+| `prune` | Remove caches older than `--age` days (default 60) across every workspace (a remote-path file by its own age, an otto installation's directory of sub-caches by when it was last written), the session directories of each workspace left with no younger cache, each `lab-names/` or `inventory-cache/` record older than `--age` days, and each `declared-lists/` record older than one day (or `--age`, if shorter); `--dry-run` reports what would be removed without touching anything |
 
 `otto cache` is **lab-free** — it needs no `--lab` — and every verb acts
 purely on the filesystem under `OTTO_HOME`.
@@ -50,14 +51,14 @@ Every verb reaches a workspace only through one narrow matcher: a candidate
 must be a directory directly under the home whose name looks like a real
 `workspace_key` (8 hex characters, a dash, then a slug) — `settings.toml` and
 the `inventory-cache/` directory can never match that shape, so they are never
-reached, and a symlinked entry is skipped rather than followed, so a candidate
+treated as workspaces. A symlinked entry is skipped rather than followed, so a candidate
 can never be used to reach files elsewhere on disk. The same holds for the
 current workspace that bare `clear` and every root help act on: if it is a
-symlink, nothing in it is touched. The one exception is
-named, not matched: `prune` and `clear --all` also remove the files directly
-in `lab-names/` and `declared-lists/` (never a directory inside them, and
+symlink, nothing in it is touched. Outside workspaces, `prune` and `clear --all` also remove the files directly
+in `lab-names/`, `inventory-cache/` and `declared-lists/` (never a directory inside them, and
 never through a symlinked one). Bare `clear` removes only the `declared-lists/`
-records whose project is one of this workspace's roots, and leaves `lab-names/`.
+records whose project is one of this workspace's roots, and leaves `lab-names/` and `inventory-cache/` alone.
+The next inventory fetch rebuilds a removed snapshot.
 A removed `lab-names/` record costs nothing but a diagnostic: the source writes
 it again on its next complete read. A removed `declared-lists/` record is
 rendered again by the next command that needs the list. Inside a matched
