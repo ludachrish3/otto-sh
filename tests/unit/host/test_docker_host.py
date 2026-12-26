@@ -2953,8 +2953,8 @@ def _suppressed(which: str | None, container, parent):
 
     if which is None:
         yield
-    elif which == "policy":
-        with active_context(log_command_output=False):
+    elif which == "show":
+        with active_context(log_command_output=True):
             yield
     else:
         host = {"container": container, "parent": parent, "global": None}[which]
@@ -2969,13 +2969,18 @@ def _mode_rows():
         pytest.param(M.NORMAL, M.NEVER, M.NORMAL, None, M.NEVER, id="parent-never"),
         pytest.param(M.NEVER, M.NORMAL, M.NORMAL, None, M.NEVER, id="container-never"),
         pytest.param(M.NORMAL, M.QUIET, M.NORMAL, None, M.QUIET, id="parent-quiet"),
-        pytest.param(M.QUIET, M.NORMAL, M.NORMAL, None, M.QUIET, id="container-quiet"),
+        pytest.param(M.QUIET, M.NORMAL, M.DEFAULT, None, M.QUIET, id="container-quiet"),
+        pytest.param(M.QUIET, M.NORMAL, M.NORMAL, None, M.NORMAL, id="call-shows-on-quiet-ctr"),
+        pytest.param(M.DEFAULT, M.DEFAULT, M.DEFAULT, None, M.QUIET, id="quiet-by-default"),
+        pytest.param(M.DEFAULT, M.DEFAULT, M.DEFAULT, "show", M.NORMAL, id="show-commands"),
+        pytest.param(
+            M.DEFAULT, M.QUIET, M.DEFAULT, "show", M.QUIET, id="parent-quiet-in-a-shown-run"
+        ),
         pytest.param(M.NORMAL, M.NORMAL, M.NEVER, None, M.NEVER, id="call-never"),
         pytest.param(M.NORMAL, M.NORMAL, M.NORMAL, None, M.NORMAL, id="all-normal"),
         pytest.param(M.NORMAL, M.NORMAL, M.NORMAL, "container", M.QUIET, id="suppress-container"),
         pytest.param(M.NORMAL, M.NORMAL, M.NORMAL, "parent", M.QUIET, id="suppress-parent"),
         pytest.param(M.NORMAL, M.NORMAL, M.NORMAL, "global", M.QUIET, id="suppress-global"),
-        pytest.param(M.NORMAL, M.NORMAL, M.NORMAL, "policy", M.QUIET, id="policy-off"),
     ]
 
 
@@ -3019,7 +3024,7 @@ async def test_a_container_exec_logs_on_the_container_under_the_stricter_mode(
 
 @pytest.mark.asyncio
 async def test_a_shell_command_s_own_mode_decides_a_container_exec_s_log(monkeypatch):
-    """A ``ShellCommand``'s ``log`` beats the call's, either way, on a container as on any host."""
+    """A ``ShellCommand``'s ``log`` beats the call's, but not a ``NEVER``, on a container."""
     from otto.host.host import ShellCommand
     from otto.logger.mode import LogMode
     from tests.conformance._log import records_containing
@@ -3035,14 +3040,19 @@ async def test_a_shell_command_s_own_mode_decides_a_container_exec_s_log(monkeyp
             hidden = await container.exec(
                 ShellCommand(cmd=cmd, log=LogMode.NEVER), log=LogMode.NORMAL
             )
+        with records_containing(_CMD_TOK) as cmd_kept, records_containing(_OUT_TOK) as out_kept:
+            kept = await container.exec(
+                ShellCommand(cmd=cmd, log=LogMode.NORMAL), log=LogMode.NEVER
+            )
         with all_records() as records:
             shown = await container.exec(
-                ShellCommand(cmd=cmd, log=LogMode.NORMAL), log=LogMode.NEVER
+                ShellCommand(cmd=cmd, log=LogMode.NORMAL), log=LogMode.QUIET
             )
     finally:
         await parent.close()
-    assert (hidden.output, shown.output) == (_OUT_TOK, _OUT_TOK)
+    assert (hidden.output, kept.output, shown.output) == (_OUT_TOK, _OUT_TOK, _OUT_TOK)
     assert (cmd_seen, out_seen) == ([], [])
+    assert (cmd_kept, out_kept) == ([], []), "a call's NEVER is not loosened by the command's"
     assert _container_trace(records, container) == [
         (logging.INFO, "cmd", cmd, LogMode.NORMAL),
         (logging.INFO, "out", _OUT_TOK, LogMode.NORMAL),
@@ -3115,7 +3125,7 @@ async def test_a_structural_parent_keeps_today_s_public_exec():
         "the container logs nothing: the lines are the parent's"
     )
     parent.exec.assert_awaited_once_with(
-        "wire-s", timeout=7.0, log=container._effective_log(LogMode.NORMAL), expects=[("p", "r")]
+        "wire-s", timeout=7.0, log=container._effective_log(LogMode.DEFAULT), expects=[("p", "r")]
     )
 
 

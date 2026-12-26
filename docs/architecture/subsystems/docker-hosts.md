@@ -86,7 +86,8 @@ commands printed. Selecting the parent shows the lookup and, at DEBUG, the
 
 **One log mode covers all of it.** The `exec`'s
 {ref}`log mode <log-mode-knob>` is the most restrictive of the container's
-and its parent's. It applies to the container's records and to the
+(the call's, the container's `log` or the run's default) and its parent's
+`log`, when the parent sets one. It applies to the container's records and to the
 parent's DEBUG line alike. So with either host at `NEVER`, nothing of the
 `exec` is logged anywhere: no command, no output, and no DEBUG line on the
 parent. With either at `QUIET`, the command and its output are kept off the

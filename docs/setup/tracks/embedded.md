@@ -431,7 +431,7 @@ otto --lab example_lab run uninstall
 
 `uninstall` ({doc}`../../cli/run/defaults`) unloads until the board answers
 "No such extension": it is safe to run when nothing is loaded, which is why
-the second `llext unload` line is there.
+the run's `verbose.log` shows a second `llext unload`.
 
 Commit any other change first, your edits to `lab_data/lab.json` and
 `.otto/settings.toml` included: a commit after the e2e run moves `HEAD`, and
@@ -449,10 +449,12 @@ otto --lab example_lab test --cov --cov-dir ~/otto-runs/e2e --no-random TestMath
 :language: text
 ```
 
-The third line, `No such extension mathops`, is the pre-run reset
-(`llext call_fn mathops cov_reset`) finding nothing loaded. An extension that
-is not loaded has nothing to clear, so otto counts that answer as a successful
-reset ({ref}`coverage-embedded-reset`).
+The `coverage counters cleared` line is the pre-run reset
+(`llext call_fn mathops cov_reset`). Here it found nothing loaded: the board
+answered `No such extension mathops`, which the run's `verbose.log` keeps
+with every other command and its output. An extension that is not loaded has
+nothing to clear, so otto counts that answer as a successful reset
+({ref}`coverage-embedded-reset`).
 
 `--cov-dir` refuses a run whose `cov/` is not empty, so a second run adds
 `--overwrite-cov-dir` or names a new directory ({ref}`coverage-cov-dir`).
