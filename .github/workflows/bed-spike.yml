@@ -1,0 +1,32 @@
+# Throwaway probe for #1047; pushes to the one spike branch only, never merged.
+name: Bed spike (#1047)
+on:
+  push:
+    branches: [spike/bed-on-runner-1047]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env: { BED_LABS: "embedded", UV_PYTHON: "3.10", COVERAGE_WORKERS: "4" }
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/bed-setup
+        with: { python: "3.10" }
+      - id: key
+        run: echo "key=bed-firmware-${RUNNER_OS}-${RUNNER_ARCH}-$(bash scripts/bed/guests/zephyr_build.sh inputs | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: restore
+        uses: actions/cache/restore@v6
+        with: { path: firmware, key: "${{ steps.key.outputs.key }}", fail-on-cache-miss: true }
+      - run: mv firmware "$RUNNER_TEMP/firmware"; uv run python -m scripts.bed.runner_bed up --firmware "$RUNNER_TEMP/firmware"
+      - name: otto, smaller pieces, slowed guest with and without pauses
+        run: |
+          docker cp .github/bed-spike/slow_guest.sh zephyr:/tmp/slow_guest.sh
+          docker exec -d zephyr bash /tmp/slow_guest.sh 3400
+          docker exec -d zephyr bash /tmp/slow_guest.sh 3401 stall
+          sleep 12
+          echo "RESULT == slowed and paused at random"
+          uv run python -m scripts.bed.runner_bed run --log "$RUNNER_TEMP/typing.txt" -- uv run python .github/bed-spike/typing_ab.py 20 10 3401
+          echo "RESULT == slowed"
+          uv run python -m scripts.bed.runner_bed run --log "$RUNNER_TEMP/typing.txt" -- uv run python .github/bed-spike/typing_ab.py 20 10 3400

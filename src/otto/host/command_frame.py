@@ -586,6 +586,22 @@ class CommandFrame(ABC):
     ``frame``, or a mixin listed before the stock frame) launches with the
     bare line, as False does, until True is restated on it."""
 
+    types_begin_first: ClassVar[bool] = False
+    """Whether otto types the BEGIN line alone and waits for its answer before the rest.
+
+    For a console that takes its input through a small receive buffer (a
+    UART shell): what arrives while the shell answers the BEGIN line waits in
+    that buffer, and what does not fit is lost, a character of the command or
+    of the END marker. True types :meth:`frame`'s first line, waits until
+    :meth:`marks_begin` finds its answer, then types the rest, at the cost of
+    one round trip a command. The rest is typed at the pace the term's
+    ``write_chunk_size`` and ``write_chunk_delay`` set, which a rest longer than
+    the buffer still needs. The shell must answer the BEGIN line before it is
+    given more. A payload whose first line does not hold the BEGIN marker is
+    typed whole, and so is every payload of a class that overrides
+    :meth:`marks_begin` under an inherited True, until it states True itself.
+    False (the default) types every payload whole."""
+
     live_hold_lines: ClassVar[int] = 0
     """How many of the newest complete lines a streaming dialect holds until END.
 
@@ -2063,8 +2079,10 @@ class ZephyrFrame(CommandFrame):
 class ZephyrSerialFrame(ZephyrFrame):
     """Zephyr 3.7+ dialect for a serial/UART shell reached over a raw byte bridge.
 
-    Identical framing and parsing to :class:`ZephyrFrame` — only the handshake
-    differs. The in-guest ``SHELL_BACKEND_TELNET`` honours otto's ``IAC DONT
+    Identical framing and parsing to :class:`ZephyrFrame`. The handshake
+    differs, and the BEGIN line is typed first (:attr:`types_begin_first`):
+    Zephyr's UART shell keeps 64 bytes of waiting input by default and drops
+    the rest. The in-guest ``SHELL_BACKEND_TELNET`` honours otto's ``IAC DONT
     ECHO`` and stops echoing input, which is why the stock ``ZephyrFrame``
     handshake assumes a non-echoing shell. A UART shell behind a ``-serial
     telnet:`` bridge never sees that IAC (QEMU consumes it), so it keeps echo
@@ -2077,6 +2095,8 @@ class ZephyrSerialFrame(ZephyrFrame):
     """
 
     type_name = "zephyr-serial"
+
+    types_begin_first = True
 
     @override
     def handshake(self, m: SessionMarkers, *, prefix: str = "") -> str:
@@ -2246,7 +2266,7 @@ def _check_frame_class(type_name: str, cls: object) -> None:
             "it never measured. Declare None, or its own Limitation."
         )
     _check_exec_frame(type_name, cls)
-    _check_launch_bracket(type_name, cls)
+    _check_typing_promises(type_name, cls)
     _check_work_shell(type_name, cls)
 
 
@@ -2325,19 +2345,20 @@ def _check_exec_frame(type_name: str, cls: "type[CommandFrame]") -> None:
             )
 
 
-def _check_launch_bracket(type_name: str, cls: "type[CommandFrame]") -> None:
-    """Refuse a ``reads_frame_before_running`` that is not a bool.
+def _check_typing_promises(type_name: str, cls: "type[CommandFrame]") -> None:
+    """Refuse a ``reads_frame_before_running`` or ``types_begin_first`` that is not a bool.
 
-    Whether a True value applies to the class's own ``frame()`` is not
-    refused here: ``_launch_is_bracketed`` answers it, falling back to the
-    bare launch line.
+    Whether a True value applies to the class is not decided here:
+    ``_launch_is_bracketed`` and ``_types_begin_first`` answer that, and an
+    inherited True that does not apply is never an error.
     """
-    value = cls.reads_frame_before_running
-    if not isinstance(value, bool):
-        raise TypeError(
-            f"register_command_frame({type_name!r}): {cls.__name__}."
-            f"reads_frame_before_running must be a bool, got {value!r}"
-        )
+    for name in ("reads_frame_before_running", "types_begin_first"):
+        value = getattr(cls, name)
+        if not isinstance(value, bool):
+            raise TypeError(
+                f"register_command_frame({type_name!r}): {cls.__name__}."
+                f"{name} must be a bool, got {value!r}"
+            )
 
 
 def _launch_is_bracketed(cls: "type[CommandFrame]") -> bool:
@@ -2350,12 +2371,31 @@ def _launch_is_bracketed(cls: "type[CommandFrame]") -> bool:
     inherited True) never measured the promise, so its launch types the bare
     line. Restating True on the overriding class, or one ahead of it, opts in.
     """
-    if cls.reads_frame_before_running is not True:
+    return _promise_covers(cls, "reads_frame_before_running", method="frame")
+
+
+def _types_begin_first(cls: "type[CommandFrame]") -> bool:
+    """Whether a *cls* frame's BEGIN line is typed first and its answer waited for.
+
+    ``types_begin_first``, unless a :meth:`CommandFrame.marks_begin` override
+    comes ahead of the class that states it: an override written for a payload
+    typed whole may not find the answer in the line as it arrives, and the
+    rest would never be typed. Restating True opts in.
+    """
+    return _promise_covers(cls, "types_begin_first", method="marks_begin")
+
+
+def _promise_covers(cls: "type[CommandFrame]", promise: str, *, method: str) -> bool:
+    """Whether *promise* is True on *cls* and still applies to its *method*.
+
+    An inherited True stops applying when a class overrides *method* ahead, in
+    *cls*'s MRO, of the class that states *promise*: the promise was made for
+    the method that class had.
+    """
+    if getattr(cls, promise) is not True:
         return False
     mro = cls.__mro__
-    frame_owner = _defining_class(cls, "frame")
-    attr_owner = _defining_class(cls, "reads_frame_before_running")
-    return mro.index(frame_owner) >= mro.index(attr_owner)
+    return mro.index(_defining_class(cls, method)) >= mro.index(_defining_class(cls, promise))
 
 
 def _validate_frame_entry(
