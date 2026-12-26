@@ -29,13 +29,14 @@ import contextlib
 import functools
 import logging
 import os
-from collections.abc import Callable, Generator
-from dataclasses import dataclass, field
+from collections.abc import AsyncGenerator, Callable, Generator
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from pydantic import SecretStr
 from typing_extensions import final, override
 
+from ..cancel_safe import result_within
 from ..errors import OttoError
 from ..models.base import Cred
 from ..registry import BackendRegistry, Ref, class_backend, registration_boundary
@@ -48,7 +49,12 @@ from .telnet import (
     single_client,
 )
 from .telnet import retries_failed_open as telnet_retries_failed_open
-from .transport import HopTransportTornDownError, abort_ssh_connection, teardown_ssh_connection
+from .transport import (
+    HopTransportTornDownError,
+    abort_ssh_connection,
+    hold_while_current,
+    teardown_ssh_connection,
+)
 
 if TYPE_CHECKING:
     import aioftp
@@ -57,6 +63,12 @@ if TYPE_CHECKING:
     from ..registry import BackendEntry, Proposed
     from .console import ConsoleClient
     from .transport import HopTransport
+
+_FTP_QUIT_WAIT: float = 5.0
+"""Seconds a close waits for the server's answer to ``QUIT`` before it closes the socket.
+
+The answer is one line and carries nothing otto needs; a server that sends none
+must not hold up the close, or a second close waiting behind it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,10 +254,20 @@ def _build_tunneled_ftp_client_cls() -> "type[aioftp.Client]":
         override is only activated after the control connection is established.
         """
 
-        def __init__(self, hop: "HopTransport", dest_host: str, **kwargs: Any) -> None:  # type: ignore[no-untyped-def]
+        def __init__(  # type: ignore[no-untyped-def]
+            self,
+            hop: "HopTransport",
+            dest_host: str,
+            *,
+            check_current: "Callable[[], None]" = lambda: None,
+            **kwargs: Any,
+        ) -> None:
             super().__init__(**kwargs)
             self._hop = hop
             self._dest_host = dest_host
+            # Raises once the client's connections were torn down: the hop
+            # itself is reusable, and would open a tunnel nobody closes.
+            self._check_current = check_current
             self._tunnel_data = False
 
         @override
@@ -273,6 +295,7 @@ def _build_tunneled_ftp_client_cls() -> "type[aioftp.Client]":
             # ``conn.open_connection`` returns ``(SSHReader, SSHWriter)`` (duck-
             # compatible with asyncio's stream pair) tied directly to the SSH
             # channel — closes cleanly when aioftp closes the writer.
+            self._check_current()
             conn = await self._hop.get_tunnel()
             return await conn.open_connection(self._dest_host, port)  # ty: ignore[invalid-explicit-return]
 
@@ -446,6 +469,7 @@ async def connect_and_describe(
     alias: str,
     apply_post_connect: bool = True,
     on_open: "Callable[[SSHClientConnection], None] | None" = None,
+    check_current: "Callable[[], None]" = lambda: None,
 ) -> "SSHClientConnection":
     """Open one SSH connection through the seam and say what happened.
 
@@ -481,6 +505,9 @@ async def connect_and_describe(
     before the server has said anything, and whether or not the handshake
     then finishes: :meth:`ConnectionManager.ssh` reads from it how far a
     failed connect got (``_WatchedClientFactory``).
+
+    *check_current* raises once the connection is no longer wanted; it is
+    called before each post-connect step.
     """
     kwargs = {**kwargs, **options._kwargs(alias=alias)}  # noqa: SLF001 — intra-package access to SshOptions._kwargs
     logger.debug(describe_connect_kwargs(name, host, {**kwargs, "password": password}))
@@ -500,9 +527,14 @@ async def connect_and_describe(
             if refused is not None:
                 raise refused from exc
         raise
-    if apply_post_connect:
-        await options._apply_post_connect(conn)  # noqa: SLF001 — intra-package access to SshOptions._apply_post_connect
-    logger.debug(describe_negotiated(name, conn))
+    try:
+        if apply_post_connect:
+            await options._apply_post_connect(conn, check_current=check_current)  # noqa: SLF001 — intra-package access to SshOptions._apply_post_connect
+        logger.debug(describe_negotiated(name, conn))
+    except BaseException:
+        # Nobody else has seen the connection yet, so nobody else can close it.
+        abort_ssh_connection(conn)
+        raise
     return conn
 
 
@@ -726,6 +758,16 @@ class ConnectionManager:
     ``reboot`` names the jump when every poll of its down phase failed there.
     """
 
+    _generation: int = 0
+    """Ended by every teardown, as ``_SshHopTransport``'s own is: see :meth:`_check_generation`.
+
+    A class default, as :attr:`_may_be_up` is: a session open reads it on a
+    double that skips ``__init__`` too.
+    """
+
+    _closes_under_way: int = 0
+    """How many :meth:`close` calls have not returned: see :meth:`_admit`."""
+
     def __init__(  # noqa: PLR0913 — one options slot per transport plus the console endpoint seam; TermContext is the grouped form callers use via create()
         self,
         *,
@@ -759,9 +801,7 @@ class ConnectionManager:
         self._ssh_conn: "SSHClientConnection | None" = None
         self._sftp_conn: "SFTPClient | None" = None
         self._ftp_conn: "aioftp.Client | None" = None
-        # Ended by every teardown, as ``_SshHopTransport``'s own is: see
-        # :meth:`_check_generation`.
-        self._generation = 0
+        self._close_lock = asyncio.Lock()
         self._telnet_conn: TelnetClient | None = None
         self._console_conn: "ConsoleClient | None" = None
 
@@ -1025,6 +1065,7 @@ class ConnectionManager:
         Returns the local port number to connect to.
         """
         assert self._hop is not None  # noqa: S101 — internal invariant: callers must check has_tunnel before calling _forward_port()
+        self._admit()
         local_port = await self._hop.forward_port(self._ip, dest_port=dest_port)
         logger.debug(
             f"Forwarding localhost:{local_port} -> {self._ip}:{dest_port} for {self._name}"
@@ -1043,10 +1084,17 @@ class ConnectionManager:
         self._failed_at_jump = self._failed_at_jump or not started
 
     async def ssh(self) -> "SSHClientConnection":
-        """Return the live SSH connection, opening it if needed."""
+        """Return the live SSH connection, opening it if needed.
+
+        This and every other method here that opens a connection raises
+        :class:`~otto.host.transport.HopTransportTornDownError` when it is
+        called while a :meth:`close` is under way, and when a :meth:`close` or
+        :meth:`abandon` overtakes an open that would have succeeded. An
+        overtaken open that fails raises its own failure.
+        """
         if self._ssh_conn is not None:
             return self._ssh_conn
-        async with self._ssh_lock:
+        async with self._opening(self._ssh_lock) as check_current:
             if self._ssh_conn is not None:
                 return self._ssh_conn
             cred = self.transport_cred_for(protocol="ssh") or LOGINLESS
@@ -1067,13 +1115,14 @@ class ConnectionManager:
                     password=cred.password,
                     alias=self._host_id,
                     on_open=watch.opened,
+                    check_current=check_current,
                 )
             except BaseException as exc:
                 self._note_failed_open(started=started, seen=watch.seen(), cut=_is_cut(exc))
                 raise
             watch.seen()  # drops the connection the watch held
             self._may_be_up = True
-            self._ssh_conn = conn
+            await self._attach(_Detached.only(ssh=conn), check_current=check_current)
             logger.debug(f"Connected to {self._name} via SSH")
             return conn
 
@@ -1081,13 +1130,13 @@ class ConnectionManager:
         """Return the live SFTP client, opening it (and SSH if needed) first."""
         if self._sftp_conn is not None:
             return self._sftp_conn
-        async with self._sftp_lock:
+        async with self._opening(self._sftp_lock) as check_current:
             if self._sftp_conn is not None:
                 return self._sftp_conn
             conn = await self.ssh()
             logger.debug(f"Starting SFTP client for {self._name}")
             sftp = await conn.start_sftp_client(**self._sftp_options._kwargs())  # noqa: SLF001 — intra-package access to SftpOptions._kwargs
-            self._sftp_conn = sftp
+            await self._attach(_Detached.only(sftp=sftp), check_current=check_current)
             logger.debug(f"SFTP client connected for {self._name}")
             return sftp
 
@@ -1136,7 +1185,7 @@ class ConnectionManager:
         if conn is not None:
             return conn
         lock = self._user_locks.setdefault(user, asyncio.Lock())
-        async with lock:
+        async with self._opening(lock) as check_current:
             conn = self._user_ssh_conns.get(user)
             if conn is not None:
                 return conn
@@ -1154,8 +1203,9 @@ class ConnectionManager:
                 self._ssh_options,
                 password=direct.password,
                 alias=self._host_id,
+                check_current=check_current,
             )
-            self._user_ssh_conns[user] = conn
+            await self._attach(_Detached.only(user_ssh={user: conn}), check_current=check_current)
             return conn
 
     async def sftp_as(self, *, user: str) -> "SFTPClient":
@@ -1164,30 +1214,22 @@ class ConnectionManager:
         if sftp is not None:
             return sftp
         lock = self._user_locks.setdefault(f"{user}\x00sftp", asyncio.Lock())
-        async with lock:
+        async with self._opening(lock) as check_current:
             sftp = self._user_sftp_conns.get(user)
             if sftp is not None:
                 return sftp
             conn = await self.ssh_as(user=user)
             sftp = await conn.start_sftp_client(**self._sftp_options._kwargs())  # noqa: SLF001 — intra-package access to SftpOptions._kwargs
-            self._user_sftp_conns[user] = sftp
+            await self._attach(_Detached.only(user_sftp={user: sftp}), check_current=check_current)
             return sftp
 
     async def ftp(self) -> "aioftp.Client":
-        """Return the live FTP client, opening it if needed.
-
-        When a :meth:`close` or :meth:`abandon` overtakes the open, raises an
-        :class:`~otto.errors.OttoError` saying that the host's connections were
-        closed while they were in use (a
-        :class:`~otto.host.transport.HopTransportTornDownError`).
-        """
+        """Return the live FTP client, opening it if needed."""
         import aioftp
 
-        generation = self._generation
         if self._ftp_conn is not None:
             return self._ftp_conn
-        async with self._ftp_lock:
-            self._check_generation(generation=generation)
+        async with self._opening(self._ftp_lock) as check_current:
             if self._ftp_conn is not None:
                 return self._ftp_conn
             cred = self.transport_cred_for(protocol="ftp") or LOGINLESS
@@ -1198,6 +1240,7 @@ class ConnectionManager:
                 client: aioftp.Client = _build_tunneled_ftp_client_cls()(
                     hop=self._hop,
                     dest_host=self._ip,
+                    check_current=check_current,
                     **client_kwargs,
                 )
                 logger.debug(f"Connecting to {self._name} via FTP (tunneled)")
@@ -1207,8 +1250,8 @@ class ConnectionManager:
                 logger.debug(f"Connecting to {self._name} via FTP")
             try:
                 await client.connect(host, port)
+                check_current()
                 await self._login_ftp(client, cred)
-                self._check_generation(generation=generation)
             except BaseException:
                 # The control socket is open from inside ``connect()`` on: it
                 # awaits the server's greeting after storing it. Until the slot
@@ -1216,9 +1259,9 @@ class ConnectionManager:
                 # transport collected at some later, unrelated point is a
                 # ResourceWarning that pytest's ``[unraisable]`` plugin raises
                 # onto whatever test is running then.
-                self._dispose_now(_Detached.of_ftp(client))
+                self._dispose_now(_Detached.only(ftp=client))
                 raise
-            self._ftp_conn = client
+            await self._attach(_Detached.only(ftp=client), check_current=check_current)
             logger.debug(f"FTP connected to {self._name}")
             return client
 
@@ -1258,6 +1301,89 @@ class ConnectionManager:
                 f"{self._name}: the host's connections were closed while they were in use"
             )
 
+    def _admit(self) -> None:
+        """Refuse new work while a :meth:`close` is under way.
+
+        That close has taken its inventory, so a connection, tunnel or forward
+        made beside it would be left on a manager the closer is about to let
+        go of.
+        """
+        if self._closes_under_way:
+            raise HopTransportTornDownError(
+                f"{self._name}: the host's connections are being closed; "
+                f"connect again once the close has finished"
+            )
+
+    def _begin_work(self) -> "Callable[[], None]":
+        """Admit work on this manager's connections; return the check that they are still its own.
+
+        For whoever opens something on them over more than one await, a
+        session or a transfer included: call the check after each wait, before
+        anything more is opened or kept. It raises once a teardown has ended
+        the generation the work began in (:meth:`_check_generation`).
+        """
+        self._admit()
+        return functools.partial(self._check_generation, generation=self._generation)
+
+    @contextlib.asynccontextmanager
+    async def _opening(self, lock: asyncio.Lock) -> "AsyncGenerator[Callable[[], None], None]":
+        """Hold *lock* for one open of a cached connection; yield its :meth:`_begin_work` check.
+
+        Every open goes in through here and stores its connection with
+        :meth:`_attach`.
+        """
+        async with hold_while_current(lock, self._begin_work()) as check_current:
+            yield check_current
+
+    async def _attach(self, opened: "_Detached", *, check_current: "Callable[[], None]") -> None:
+        """Put a newly opened connection into its slot: :meth:`_detach`'s inverse.
+
+        A teardown that overtook the open could not dispose of a connection
+        that did not exist yet, and nothing would after it, so *opened* is
+        disposed of here and the open raises (*check_current*). A telnet or
+        console client is closed as after a failed open: drained, and logged
+        out where it logged in, or the line would be left at a shell. That is
+        best effort through a hop, which the teardown closes without waiting
+        for it. There is no await between a check that passes and the store.
+        """
+        try:
+            check_current()
+        except HopTransportTornDownError:
+            try:
+                for client in (opened.telnet, opened.console):
+                    if client is not None:
+                        with contextlib.suppress(Exception):
+                            await client.close()
+            finally:
+                self._dispose_now(opened)
+            raise
+        if opened.sftp is not None:
+            self._sftp_conn = opened.sftp
+        if opened.ssh is not None:
+            self._ssh_conn = opened.ssh
+        if opened.ftp is not None:
+            self._ftp_conn = opened.ftp
+        if opened.telnet is not None:
+            self._telnet_conn = opened.telnet
+        if opened.console is not None:
+            self._console_conn = opened.console
+        self._user_sftp_conns.update(opened.user_sftp)
+        self._user_ssh_conns.update(opened.user_ssh)
+
+    async def _release_dead(
+        self, client: "TelnetClient | ConsoleClient", *, check_current: "Callable[[], None]"
+    ) -> None:
+        """Release a cached line client that is no longer alive, before its slot is dialled again.
+
+        Best effort: ``close()`` is idempotent and clears the reader and
+        writer, so a partial close does not linger. It can wait, so
+        *check_current* follows it: a dial once a teardown has run would
+        take a one-client line, and open a hop, that nobody releases.
+        """
+        with contextlib.suppress(Exception):
+            await client.close()
+        check_current()
+
     def abandon_ftp(self, *, client: "aioftp.Client") -> None:
         """Close *client*, whose replies no longer match its commands, and stop handing it out.
 
@@ -1269,7 +1395,7 @@ class ConnectionManager:
         """
         if self._ftp_conn is client:
             self._ftp_conn = None
-        self._dispose_now(_Detached.of_ftp(client))
+        self._dispose_now(_Detached.only(ftp=client))
         logger.debug(f"Abandoned the FTP connection to {self._name}")
 
     async def telnet_target(self) -> TelnetTarget:
@@ -1321,12 +1447,9 @@ class ConnectionManager:
         """
         if self._telnet_conn is not None and self._telnet_conn.alive:
             return self._telnet_conn
-        async with self._telnet_lock:
+        async with self._opening(self._telnet_lock) as check_current:
             if self._telnet_conn is not None and not self._telnet_conn.alive:
-                # Best-effort cleanup of the stale client; close() is idempotent
-                # and clears the writer/reader so a partial-close doesn't linger.
-                with contextlib.suppress(Exception):
-                    await self._telnet_conn.close()
+                await self._release_dead(self._telnet_conn, check_current=check_current)
                 self._telnet_conn = None
 
             if self._telnet_conn is not None:
@@ -1370,7 +1493,7 @@ class ConnectionManager:
                     await client.close()
                 raise
             self._may_be_up = True
-            self._telnet_conn = client
+            await self._attach(_Detached.only(telnet=client), check_current=check_current)
             logger.debug(f"Connected to {self._name} via telnet")
             return client
 
@@ -1416,10 +1539,11 @@ class ConnectionManager:
         """Forward ``dest_host:port`` through *hop*; a tunnel failure names the console server."""
         from .errors import ConsoleError
 
+        self._admit()
         opts = self._console_options
         try:
             return await hop.forward_port(dest_host, dest_port=opts.port)
-        except ConsoleError:
+        except (ConsoleError, HopTransportTornDownError):
             raise
         except Exception as exc:
             from .console import console_prefix  # off the CLI startup import graph on purpose
@@ -1442,10 +1566,9 @@ class ConnectionManager:
 
         if self._console_conn is not None and self._console_conn.alive:
             return self._console_conn
-        async with self._console_lock:
+        async with self._opening(self._console_lock) as check_current:
             if self._console_conn is not None and not self._console_conn.alive:
-                with contextlib.suppress(Exception):
-                    await self._console_conn.close()
+                await self._release_dead(self._console_conn, check_current=check_current)
                 self._console_conn = None
             if self._console_conn is not None:
                 return self._console_conn
@@ -1468,7 +1591,7 @@ class ConnectionManager:
                 with contextlib.suppress(Exception):
                     await client.close()
                 raise
-            self._console_conn = client
+            await self._attach(_Detached.only(console=client), check_current=check_current)
             logger.debug(f"Connected to {self._name} via console")
             return client
 
@@ -1497,6 +1620,10 @@ class ConnectionManager:
         never skips the ones behind it: on a closed loop the socket is then
         closed when it is garbage-collected. A hop's abort is a teardown step
         (:func:`teardown_step`), whose failure is a warning.
+
+        A connection still being opened is in no slot yet: its own open
+        disposes of it, so a one-client line can stay taken
+        for a moment after this returns.
         """
         self._dispose_now(self._detach())
         self._abort_hops()
@@ -1507,7 +1634,8 @@ class ConnectionManager:
         :meth:`close` and :meth:`abandon` both start here, so a slot either of
         them took is never seen again by a later close or abandonment. It ends
         the generation (:meth:`_check_generation`) before anything can yield, so
-        an ftp client still logging in is closed by its own open, not cached.
+        a connection still being opened is disposed of by its own open
+        (:meth:`_attach`), not cached.
         """
         self._generation += 1
         held = _Detached(
@@ -1625,7 +1753,20 @@ class ConnectionManager:
         does, without a drain (a telnet or console client whose release was
         already under way, or already ended, is left to it), then aborts its
         hops.
+
+        Until it returns every new open is refused. A second
+        close waits for the first, whose drain needs the hops the second would
+        otherwise close under it.
         """
+        self._closes_under_way += 1
+        try:
+            async with self._close_lock:
+                await self._close_all()
+        finally:
+            self._closes_under_way -= 1
+
+    async def _close_all(self) -> None:
+        """Run one :meth:`close`: take the inventory, then release each connection in turn."""
         held = self._detach()
         sftp, ssh, ftp, telnet, console = held.sftp, held.ssh, held.ftp, held.telnet, held.console
 
@@ -1657,7 +1798,13 @@ class ConnectionManager:
 
             if ftp:
                 with teardown_step(self._name, "ftp"):
-                    await ftp.quit()
+                    try:
+                        await result_within(ftp.quit(), _FTP_QUIT_WAIT)
+                    except asyncio.TimeoutError:
+                        logger.debug(f"{self._name}: no answer to the ftp QUIT; closing the socket")
+                    finally:
+                        # aioftp closes the socket only after a QUIT that worked.
+                        self._dispose_now(_Detached.only(ftp=ftp))
 
             for what, hop in self._owned_hops():
                 with teardown_step(self._name, what):
@@ -1686,7 +1833,7 @@ class ConnectionManager:
 
 @dataclass(frozen=True)
 class _Detached:
-    """Connections in no slot, for :meth:`ConnectionManager._dispose_now` to dispose of.
+    """Connections in no slot: taken out of theirs, or newly opened and not yet put in.
 
     Every field is required, so a slot :meth:`ConnectionManager._detach` forgets
     is an error and not a leak.
@@ -1701,11 +1848,12 @@ class _Detached:
     user_ssh: "dict[str, SSHClientConnection]"
 
     @classmethod
-    def of_ftp(cls, client: "aioftp.Client") -> "_Detached":
-        """Just *client*: one ftp client given up while the rest stay in their slots."""
-        return cls(
-            sftp=None, ssh=None, ftp=client, telnet=None, console=None, user_sftp={}, user_ssh={}
+    def only(cls, **one: Any) -> "_Detached":
+        """Just the connection named in *one*, by its field: the rest stay in their slots."""
+        nothing = cls(
+            sftp=None, ssh=None, ftp=None, telnet=None, console=None, user_sftp={}, user_ssh={}
         )
+        return replace(nothing, **one)
 
 
 class _UserConnections:

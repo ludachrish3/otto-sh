@@ -121,6 +121,7 @@ from .terminal_mapping import (
     reported,
     saved_settings,
 )
+from .transport import hold_while_current
 from .userland import (
     ASH_ECHOING_LINE_MAX,
     MACOS_TYPED_LINE_MAX,
@@ -7468,6 +7469,10 @@ def _timed_out_value_lines(output: ExecOutput) -> list[str]:
     return lines
 
 
+def _unchecked() -> None:
+    """Stand in for the check of a session manager that has no connection manager."""
+
+
 @final
 class SessionManager:
     """Manages persistent shell sessions for any host type.
@@ -7664,12 +7669,23 @@ class SessionManager:
         )
 
     @asynccontextmanager
-    async def _open_slot(self, lock: asyncio.Lock) -> "AsyncGenerator[None, None]":
-        """Hold *lock* for one open, counted in flight from before the wait until it ends."""
+    async def _open_slot(self, lock: asyncio.Lock) -> "AsyncGenerator[Callable[[], None], None]":
+        """Hold *lock* for one open, counted in flight from before the wait until it ends.
+
+        Yields the check that the connections the open began on were not torn
+        down since (``ConnectionManager._begin_work``). It raises once they
+        were: a build or a retry then would connect a manager that nobody
+        closes again.
+        """
+        # A session factory needs no manager, and a double may not have the check.
+        connections = self._connections
+        check_current = _unchecked
+        if connections is not None and hasattr(connections, "_begin_work"):
+            check_current = connections._begin_work()  # noqa: SLF001 — intra-package: the open's work on the manager's connections
         self._opens_in_flight += 1
         try:
-            async with lock:
-                yield
+            async with hold_while_current(lock, check_current):
+                yield check_current
         finally:
             self._opens_in_flight -= 1
 
@@ -8119,7 +8135,7 @@ class SessionManager:
         if current and current.alive:
             return current
 
-        async with self._open_slot(self._ensure_session_lock):
+        async with self._open_slot(self._ensure_session_lock) as check_current:
             # Re-check after acquiring the lock — another task may have
             # created the session while we waited.
             current = self._default_session(plain=plain)
@@ -8133,14 +8149,16 @@ class SessionManager:
                 await current.close()
 
             new_session = await self._open_confirmed(
-                lambda: self._build_session(terminal=not plain)
+                lambda: self._build_session(terminal=not plain), check_current=check_current
             )
             # The handshake is confirmed; a hop or the setup hook failing
             # now is not a handshake race, so it is not retried: the session
             # is closed and the error propagates.
             try:
                 await self._apply_login_proxy(new_session)
+                check_current()
                 await self._apply_session_setup(new_session, "default")
+                check_current()
             except BaseException:
                 with suppress(Exception):  # pragma: no cover - best-effort cleanup
                     await new_session.close()
@@ -8158,6 +8176,7 @@ class SessionManager:
         self,
         build: "Callable[[], Awaitable[ShellSession]]",
         *,
+        check_current: "Callable[[], None]",
         user: str | None = None,
         named: bool = False,
         sinks: _Sinks | None = None,
@@ -8196,15 +8215,19 @@ class SessionManager:
         A genuine never-reached-a-prompt failure (see
         :meth:`ShellSession._fail_init`) fails the same way on the second
         attempt and propagates. Where the open is retried, a wrong password
-        is so offered twice per session opened. Never retried: a :class:`ConsoleError`, and a
-        session whose ``_retry_failed_handshake`` is false (a console whose
-        client typed a password: a rebuild would type it into the line
-        again), a telnet line that serves one client (a failed open there
-        nearly always means the slot is held, and a second dial cannot
-        succeed while it is), and
-        a *named* (named or pooled) open on any line that serves one client
-        (:func:`~otto.host.telnet.retries_failed_open`). Any
-        failure, cancellation included, closes the session it built before
+        is so offered twice per session opened. Never retried:
+
+        - a :class:`ConsoleError`;
+        - a session whose ``_retry_failed_handshake`` is false (a console whose
+          client typed a password: a rebuild would type it into the line again);
+        - a telnet line that serves one client (a failed open there nearly
+          always means the slot is held, and a second dial cannot succeed
+          while it is);
+        - a *named* (named or pooled) open on any line that serves one client
+          (:func:`~otto.host.telnet.retries_failed_open`);
+        - an open whose connections were torn down meanwhile (*check_current*).
+
+        Any failure, cancellation included, closes the session it built before
         propagating.
         """
         sink = _sink_for((sinks or self._own_sinks())[1], LogMode.NORMAL)
@@ -8212,11 +8235,13 @@ class SessionManager:
         # a state (the rule's note names it).
         # ast-grep-ignore: no-handrolled-deadline-poll
         for attempt in range(2):
+            check_current()
             session = await build()
             session._on_output = sink  # noqa: SLF001 — intra-package wiring of output callback on freshly-built ShellSession
             self._seed_user(session, user)
             try:
                 await session._ensure_initialized()  # noqa: SLF001 — intra-package access to ShellSession._ensure_initialized for handshake
+                check_current()
             except ConsoleError:
                 with suppress(Exception):  # pragma: no cover - best-effort cleanup
                     await session.close()
@@ -9078,7 +9103,7 @@ class SessionManager:
         # ``setdefault`` is atomic here — no ``await`` between lookup and use —
         # so concurrent callers for the same name share one lock instance.
         lock = self._named_session_locks.setdefault(name, asyncio.Lock())
-        async with self._open_slot(lock):
+        async with self._open_slot(lock) as check_current:
             # The dead session leaves the registry before the new one is
             # built: its handle deregisters only its own entry, so the slot
             # need not be held, and a failed open leaves the name free.
@@ -9095,6 +9120,7 @@ class SessionManager:
                     terminal=terminal,
                     pooled=name.startswith(_EXEC_POOL_PREFIX),
                 ),
+                check_current=check_current,
                 user=own_login,
                 named=True,
                 sinks=sinks,
@@ -9104,7 +9130,12 @@ class SessionManager:
             # the session and propagates, leaving no entry in _named_sessions.
             try:
                 host_session = await self._establish_named(
-                    shell_session, name=name, as_user=as_user, own_login=own_login, sinks=sinks
+                    shell_session,
+                    name=name,
+                    as_user=as_user,
+                    own_login=own_login,
+                    sinks=sinks,
+                    check_current=check_current,
                 )
                 # Checked again before the registration: a lock cleared by
                 # close_all() while this open ran lets a second open of the
@@ -9112,6 +9143,7 @@ class SessionManager:
                 # registration, and the check repeated with no await after it.
                 while (stray := await self._release_dead_name(name)) is not None:
                     replaced.append(stray)
+                check_current()
             except BaseException:
                 with suppress(Exception):  # pragma: no cover - best-effort cleanup
                     await shell_session.close()
@@ -9131,6 +9163,7 @@ class SessionManager:
         as_user: str | None,
         own_login: str | None,
         sinks: _Sinks,
+        check_current: "Callable[[], None]",
     ) -> "HostSession":
         """Run the steps after a named session's handshake and return its handle.
 
@@ -9138,7 +9171,9 @@ class SessionManager:
         a pooled session's identity mark, in that order; the caller closes
         the session when any of them raises. The hops, the switch, the hook
         and the handle log through *sinks*, the session's pair
-        (``_session_sinks``).
+        (``_session_sinks``). *check_current* (``_open_slot``) is asked
+        after the hops and after the switch, so the steps behind them do not
+        run on a session whose host was closed meanwhile.
         """
         log_command, log_output = sinks
         # Replay proxy hops (if any) so this named session ends up as
@@ -9149,6 +9184,7 @@ class SessionManager:
         # the login, which that session is not.
         if own_login is None:
             await self._apply_login_proxy(shell_session, sinks=sinks)
+            check_current()
         if as_user is not None and as_user != shell_session.current_user:
             await switch_and_stamp(
                 io=_SessionProxyIO(
@@ -9167,6 +9203,7 @@ class SessionManager:
                 term=getattr(self._connections, "term", None),
             )
             shell_session.note_reached_by_switch()
+            check_current()
         # Then the session-setup hook, on the same terms: it runs once per
         # OPEN, so the exec pool's sessions get it too (that is why the
         # pool is where a hooked host's exec runs).

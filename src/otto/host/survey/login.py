@@ -19,6 +19,7 @@ from ..connections import teardown_step
 from ..errors import HostKeyRefusedError
 from ..login_proxy import LoginProxyError, cred_for, default_login
 from ..os_profile import copy_host
+from ..transport import HopTransportTornDownError
 from .verdict import State
 
 if TYPE_CHECKING:
@@ -155,6 +156,9 @@ def _named_failure(exc: BaseException, *, who: str) -> "LoginOutcome | None":
         return LoginOutcome("login-failed", f"{who}: {exc}")
     if isinstance(exc, LoginProxyError):
         return LoginOutcome("login-failed", f"{who}: {exc}")
+    if isinstance(exc, HopTransportTornDownError):
+        # otto closed the connections itself: nothing was learned of the service.
+        return LoginOutcome("not-checkable", str(exc))
     if isinstance(exc, ConnectionRefusedError):
         return LoginOutcome("closed", "connection refused")
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):

@@ -35,6 +35,7 @@ from otto.docker.resolve import SelectedFragment, Selection, UseCaseResolutionEr
 from otto.errors import FieldError
 from otto.host.docker_host import DockerContainerHost
 from otto.host.parsing import parsed_result
+from otto.host.transport import HopTransportTornDownError
 from otto.logger.mode import LogMode
 from otto.result import CommandNotRunError, CommandResult, NotRunResult
 from otto.utils import Status
@@ -173,6 +174,15 @@ async def test_run_on_reports_an_unreachable_host_in_ottos_words_and_goes_on(two
     unreachable = report.hosts[0].result
     assert (unreachable.status, unreachable.retcode) == (Status.Failed, -1)
     assert parsed_result(unreachable, list[Row]) is unreachable
+
+
+@pytest.mark.asyncio
+async def test_run_on_goes_on_past_a_host_closed_while_it_was_asked(two_hosts):
+    t3, alt2 = two_hosts
+    t3.exec = AsyncMock(side_effect=HopTransportTornDownError("test3: closed"))
+    report = await run_on([t3, alt2], "docker ps", asked="list_containers")
+    assert [h.reached for h in report.hosts] == [False, True]
+    assert alt2.commands == ["docker ps"]
 
 
 @pytest.mark.asyncio

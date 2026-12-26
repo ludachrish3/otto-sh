@@ -477,15 +477,25 @@ class SshOptions:
         kw.update(self.extra)
         return kw
 
-    async def _apply_post_connect(self, conn: "SSHClientConnection") -> None:
-        """Apply structured forwards and run the ``post_connect`` hook."""
+    async def _apply_post_connect(
+        self, conn: "SSHClientConnection", *, check_current: Callable[[], None] = lambda: None
+    ) -> None:
+        """Apply structured forwards and run the ``post_connect`` hook.
+
+        *check_current* is called before each step and stops them by raising:
+        a host closed meanwhile gets no more forwards, and no hook.
+        """
         for f in self.local_forwards:
+            check_current()
             await conn.forward_local_port(f.listen_host, f.listen_port, f.dest_host, f.dest_port)
         for f in self.remote_forwards:
+            check_current()
             await conn.forward_remote_port(f.listen_host, f.listen_port, f.dest_host, f.dest_port)
         for s in self.socks_forwards:
+            check_current()
             await conn.forward_socks(s.listen_host, s.listen_port)
         if self.post_connect is not None:
+            check_current()
             await self.post_connect(conn)
 
 
