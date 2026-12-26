@@ -130,6 +130,110 @@ def _capture_console(rich: bool) -> Console:
     return _file_console(rich)
 
 
+def _render_markup(msg: object, emoji: "bool | None", rich: bool) -> str:
+    """Return *msg* rendered as Rich markup by the capture console of mode *rich*."""
+    console = _capture_console(rich)
+    with console.capture() as capture:
+        console.print(msg, markup=True, emoji=emoji, soft_wrap=True)
+    return capture.get()
+
+
+_RELAYED_PROBE = (
+    "[red]a[/red] [/] [] ] [b=c] [@d] x[ :warning: root:x:0:0 1.2.3.4 'q\" é e\u0301 日本 🎉"
+)
+"""A relayed line of what :func:`_relayed_text` lets through and Rich reads: brackets and tags,
+an emoji code, numbers, quotes and characters wider or narrower than one column."""
+
+
+@functools.lru_cache(maxsize=32)
+def _prefix_text(prefix: str) -> "str | None":
+    """Return what a plain log file shows for *prefix*, the markup a relayed line starts with.
+
+    None when the capture console does not print a line escaped after
+    *prefix* as the prefix's text followed by the line as written: what
+    :func:`_relayed_text` assumes of Rich's escaping and printing is checked
+    on :data:`_RELAYED_PROBE`, not taken on trust from Rich's version.
+
+    Kept per prefix: a run has one per host and kind of line (its output, its
+    commands), and each stands before every line of that kind.
+    """
+    from rich.errors import MarkupError
+
+    from .relay import escape_relayed
+
+    text = _render_markup(prefix, False, False).removesuffix("\n")
+    try:
+        probed = _render_markup(prefix + escape_relayed(_RELAYED_PROBE), False, False)
+    except MarkupError:
+        # A Rich that reads the escaped probe as a tag it refuses: each line is its to render.
+        return None
+    return text if probed == f"{text}{_RELAYED_PROBE}\n" else None
+
+
+def _relayed_text(msg: str, relayed: str) -> "str | None":
+    """Return what a plain log file shows for a relayed line, when that is its prefix and the line.
+
+    *msg* is a record's markup and *relayed* its ``relayed`` attribute, the
+    foreign text as given (:func:`~otto.logger.relay.log_relayed`). In a plain
+    file the prefix's style leaves nothing, and the line is escaped so that
+    Rich prints it as written: the render of the whole is the render of the
+    prefix followed by the line. That holds unless Rich does more than print
+    the line, so None, which leaves the record to the capture console, when:
+
+    - the line holds a backslash (Rich reads one before a bracket as an
+      escape), a tab (expanded to its column), a newline, or a control code
+      Rich deletes;
+    - *msg* is not a prefix followed by the escaped line (a carriage return
+      was shown as line breaks, :func:`display_text`; the record was not made
+      by ``log_relayed``);
+    - the prefix could make a tag with the start of the line: it ends in a
+      backslash, or holds a ``[`` after its last ``]``;
+    - the capture console prints a probe line otherwise (:func:`_prefix_text`).
+    """
+    from rich.control import strip_control_codes
+
+    from .relay import escape_relayed
+
+    if (
+        "\\" in relayed
+        or "\t" in relayed
+        or "\n" in relayed
+        or strip_control_codes(relayed) != relayed
+    ):
+        return None
+    escaped = escape_relayed(relayed)
+    if not msg.endswith(escaped):
+        return None
+    prefix = msg[: len(msg) - len(escaped)]
+    if prefix.endswith("\\") or "[" in prefix[prefix.rfind("]") + 1 :]:
+        return None
+    text = _prefix_text(prefix)
+    return None if text is None else f"{text}{relayed}\n"
+
+
+@functools.lru_cache(maxsize=1)
+def _markup_text(msg: str, emoji: bool, rich: bool, relayed: "str | None" = None) -> str:
+    """Return what :func:`_render_markup` returns for *msg*, made once for both log files.
+
+    ``console.log`` and ``verbose.log`` each have a :class:`RichFormatter` of
+    their own, and the listener hands them one record in turn, so the second
+    asks for the text the first just made. What a capture console prints
+    depends on the text, the emoji switch and the mode alone (it reads nothing
+    from the environment, see :func:`_file_console`), so the last text is
+    kept and given again: one entry, replaced by the next record. Every line a
+    host prints is such a record.
+
+    *relayed* is the record's ``relayed`` attribute, if it has one: a relayed
+    line bound for a plain file is put together without the capture console
+    when :func:`_relayed_text` can.
+    """
+    if relayed is not None and not rich and not emoji:
+        text = _relayed_text(msg, relayed)
+        if text is not None:
+            return text
+    return _render_markup(msg, emoji, rich)
+
+
 def format_log_time(dt: datetime) -> Text:
     """Format a datetime as a bracketed ``[ YYYY-MM-DD HH:MM:SS.mmm ]`` Rich Text."""
     return Text(f"[ {dt.strftime('%Y-%m-%d %H:%M:%S')}.{dt.microsecond // 1000:03d} ]")
@@ -709,16 +813,14 @@ class RichFormatter(MultilineFormatter):
         """
         if not getattr(record, "markup", False):
             return record
-        console = _capture_console(self.rich)
-        with console.capture() as capture:
-            console.print(
-                record.msg,
-                markup=True,
-                emoji=getattr(record, "emoji", True),
-                soft_wrap=True,
+        emoji = getattr(record, "emoji", True)
+        if isinstance(record.msg, str) and isinstance(emoji, bool):
+            relayed = getattr(record, "relayed", None)
+            record.msg = _markup_text(
+                record.msg, emoji, self.rich, relayed if isinstance(relayed, str) else None
             )
-
-        record.msg = capture.get()
+        else:
+            record.msg = _render_markup(record.msg, emoji, self.rich)
         return record
 
     @property
