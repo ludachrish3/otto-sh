@@ -35,6 +35,7 @@ from tests._fixtures.clickctx import chain
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fake_project import fake_project
 from tests._fixtures.labdata import json_lab_sources, write_lab_json
+from tests.unit.cli.conftest import _flat
 from tests.unit.host._session_feed import identity_handshake_reply, writes_handshake
 from tests.unit.host._sessions import session_manager
 
@@ -1110,7 +1111,7 @@ class TestHostRemotePathNotCheckedLocally:
         with patch("otto.fleet.get_host", return_value=mock_host):
             result = runner.invoke(host_app, ["router1", "put", str(src_file), str(unreadable_dir)])
 
-        if "is not readable" in result.output:
+        if "is not readable" in _flat(result.output):
             raise LocalReadabilityRefusalError(result.output)
         assert result.exit_code == 0, result.output
         mock_host.put.assert_awaited_once()
@@ -1130,7 +1131,7 @@ class TestHostRemotePathNotCheckedLocally:
         with patch("otto.fleet.get_host", return_value=mock_host):
             result = runner.invoke(host_app, ["router1", "get", str(unreadable_dir), str(tmp_path)])
 
-        if "is not readable" in result.output:
+        if "is not readable" in _flat(result.output):
             raise LocalReadabilityRefusalError(result.output)
         assert result.exit_code == 0, result.output
         mock_host.get.assert_awaited_once()

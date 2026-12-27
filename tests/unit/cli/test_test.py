@@ -409,7 +409,7 @@ class TestCovDirOption:
         exit_code, _, output = capture_cov(["--cov-dir", str(target)])
         assert exit_code != 0
         assert "--cov-dir" in output
-        assert "is a file" in output or "not a directory" in output
+        assert "is a file" in _flat(output) or "not a directory" in _flat(output)
 
 
 class TestInRunReportGeneration:
@@ -561,7 +561,7 @@ class TestCovReportOption:
         )
         assert exit_code != 0
         assert "--cov-report-dir" in output
-        assert "is a file" in output or "not a directory" in output
+        assert "is a file" in _flat(output) or "not a directory" in _flat(output)
 
 
 # ── --cov-tickets-json option ─────────────────────────────────────────────────
