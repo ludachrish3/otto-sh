@@ -360,3 +360,9 @@ id = "which-runs-took-a-branch"
 ask = "In the coverage data otto keeps between builds, what does it write down about which test runs took a given if/else outcome?"
 answers = ["cli/cov/store"]
 source = "#2297: each branch records the runs and products that took it"
+
+[[task]]
+id = "device-shell-by-hand"
+ask = "I want to type a few commands by hand in the shell of our Zephyr board, through otto, and get out again without upsetting the board. How?"
+answers = ["cli/host/login"]
+source = "#1836: login opens the shell of an embedded host"

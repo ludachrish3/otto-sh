@@ -499,7 +499,7 @@ class HostDirectoryError(OttoError, ValueError):
 
 
 class UnsupportedOptionError(OttoError, NotImplementedError):
-    """An option of ``run``, ``exec`` or a session that this host cannot honour.
+    """An option of ``run``, ``exec``, ``login`` or a session that this host cannot honour.
 
     Raised before anything is sent, under a dry run too. For ``sudo``,
     ``user`` and ``expects`` it comes from the family's declared limitation

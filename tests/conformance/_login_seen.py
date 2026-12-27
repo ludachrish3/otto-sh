@@ -35,11 +35,12 @@ from tests.conformance._login_session import (
     END_S,
     PROMPT_DRAWN,
     QUIET_S,
-    answered,
+    Reply,
     decoded,
     enter,
     leave,
     prompt_settled,
+    replied,
     shown_text,
     typed_value,
 )
@@ -175,6 +176,10 @@ class LoginSeen:
     answered: bool = False
     """Whether the shell printed a fresh word typed to it, where that was asked
     (:func:`enter_and_answer`)."""
+
+    echoed: bool = False
+    """Whether that word's keys were shown as they were typed, before the shell's answer
+    (:attr:`~tests.conformance._login_session.Reply.echoed`)."""
 
     left: "Left | None" = None
     """How the login ended after ``exit``, where it was left so."""
@@ -640,17 +645,19 @@ def enter_and_ask(
 def enter_and_answer(capture: LoginCapture, resolved: ResolvedCell) -> LoginSeen:
     """The life of a login to a shell with no accounts, on *capture* (already started): enter
     it, have it answer a fresh word through the cell's own vocabulary
-    (:func:`~tests.conformance._login_session.answered`), and leave with otto's escape."""
+    (:func:`~tests.conformance._login_session.replied`), and leave with otto's escape."""
     unopened = _never_opened(capture, resolved)
     if unopened is not None:
         return unopened
-    said = passes(lambda: answered(capture, resolved, fresh_token()))
+    replies: "list[Reply]" = []
+    said = passes(lambda: replies.append(replied(capture, resolved, fresh_token())))
     ending = left_anyway(capture, resolved)
     return LoginSeen(
         entered=True,
         code=ending.code,
         terminal=decoded(capture.terminal),
         answered=said,
+        echoed=any(reply.echoed for reply in replies),
         leave_fault=ending.fault,
         escaped=ending.escaped,
     )
@@ -684,11 +691,13 @@ def judge_entered_as(seen: LoginSeen, user: str, label: str, what: str) -> None:
 
 
 def judge_opened(seen: LoginSeen, label: str, what: str) -> None:
-    """The login opened a shell that answered a fresh word, and left by otto's escape it ended
-    with status 0: all a host with no accounts can be asked of one."""
+    """The login opened a shell that showed a fresh word as it was typed and answered it, and
+    left by otto's escape it ended with status 0: all a host with no accounts can be asked of
+    one."""
     shown = shown_text(seen.terminal)
     assert seen.entered, f"{label}: {what} opened no shell; the terminal showed {shown}"
     assert seen.answered, f"{label}: {what}: the shell did not answer a fresh word: {shown}"
+    assert seen.echoed, f"{label}: {what}: the shell did not show what was typed: {shown}"
     assert seen.leave_fault is None, f"{label}: {what}: leaving it failed: {seen.leave_fault}"
     assert seen.end_fault is None, f"{label}: {what}: the login did not end: {seen.end_fault}"
     assert seen.code == 0, f"{label}: {what}: left by otto's escape, otto ended {seen.code}"

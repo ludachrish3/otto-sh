@@ -75,11 +75,15 @@ def _decoding_reader(base: Any) -> type:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self.nvt = NvtDecoder()
+            self.heard = False
+            """Whether the far end has printed anything; telnet's own option bytes do not count."""
             # Wired to the writer's ``inbinary`` once the client has both.
             self.inbinary: Callable[[], bool] = lambda: False
 
         def feed_data(self, data: bytes) -> None:
-            super().feed_data(self.nvt.decode(data, binary=self.inbinary()))
+            printed = self.nvt.decode(data, binary=self.inbinary())
+            self.heard = self.heard or bool(printed)
+            super().feed_data(printed)
 
     NvtReader.__name__ = NvtReader.__qualname__ = f"Nvt{base.__name__}"
     return NvtReader

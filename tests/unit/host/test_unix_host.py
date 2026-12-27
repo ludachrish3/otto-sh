@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -480,6 +481,50 @@ class TestClose:
         conn_close.assert_awaited_once()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("cancelled_in", ["default", "work"])
+    @pytest.mark.parametrize("before_the_next_starts", [False, True])
+    async def test_a_cancelled_close_releases_every_session_it_did_not_close(
+        self, cancelled_in, before_the_next_starts
+    ):
+        """Released at once, before the connections, which are closed all the same."""
+        h = UnixHost(
+            ip="10.0.0.1",
+            element=Element(name="box"),
+            creds=[Cred(login="u", password="p")],
+            log=LogMode.QUIET,
+        )
+        closed: list[str] = []
+        abandoned: list[str] = []
+
+        async def release(name: str) -> None:
+            if name == cancelled_in and not before_the_next_starts:
+                closing.cancel()
+            await asyncio.sleep(0)
+            if name == cancelled_in and before_the_next_starts:
+                asyncio.get_running_loop().call_soon(closing.cancel)
+            closed.append(name)
+
+        mgr = h._session_mgr
+        mgr._session = default = AsyncMock()
+        default.close = partial(release, "default")
+        default._abandon = partial(abandoned.append, "default")
+        for name in ("work", "play"):
+            mgr._named_sessions[name] = named = MagicMock()
+            named.close = partial(release, name)
+            named._session._abandon = partial(abandoned.append, name)
+
+        async def close_connections() -> None:
+            assert {*closed, *abandoned} == {"default", "work", "play"}
+            closed.append("connections")
+
+        h._connections.close = close_connections
+        closing = asyncio.create_task(h.close())
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        assert closed[-1] == "connections"
+        assert (mgr._session, mgr._named_sessions) == (None, {})
+
+    @pytest.mark.asyncio
     async def test_close_chain_sweep(self):
         """Tier-1 sweep: whichever step dies (drop OR cancel), the other still
         runs and the failure propagates — try/finally, not log-and-continue."""
@@ -830,7 +875,7 @@ class TestExec:
         mock_session.reached_by_switch = False
 
         with (
-            patch("otto.host.session.TelnetClient", return_value=mock_client),
+            patch("otto.host.connections.TelnetClient", return_value=mock_client),
             patch("otto.host.session.TelnetSession", return_value=mock_session),
         ):
             result = await h.exec("echo hello")
@@ -910,7 +955,7 @@ class TestExec:
             return s
 
         with (
-            patch("otto.host.session.TelnetClient", side_effect=_new_client),
+            patch("otto.host.connections.TelnetClient", side_effect=_new_client),
             patch("otto.host.session.TelnetSession", side_effect=_new_session),
         ):
             listener_task = asyncio.create_task(
@@ -2350,7 +2395,7 @@ class TestOpenSession:
         )
         mock_shell = self._mock_shell_session()
         with (
-            patch("otto.host.session.TelnetClient", return_value=self._mock_telnet_client()),
+            patch("otto.host.connections.TelnetClient", return_value=self._mock_telnet_client()),
             patch("otto.host.session.TelnetSession", return_value=mock_shell),
         ):
             result = await h.open_session("monitor")
@@ -2369,7 +2414,7 @@ class TestOpenSession:
         )
         mock_client = self._mock_telnet_client()
         with (
-            patch("otto.host.session.TelnetClient", return_value=mock_client),
+            patch("otto.host.connections.TelnetClient", return_value=mock_client),
             patch("otto.host.session.TelnetSession", return_value=self._mock_shell_session()),
         ):
             await h.open_session("monitor")
@@ -2387,7 +2432,7 @@ class TestOpenSession:
         )
         mock_client = self._mock_telnet_client()
         with (
-            patch("otto.host.session.TelnetClient", return_value=mock_client),
+            patch("otto.host.connections.TelnetClient", return_value=mock_client),
             patch(
                 "otto.host.session.TelnetSession", return_value=self._mock_shell_session()
             ) as MockTelnetSession,  # noqa: N806 — CapWords for a class mock
@@ -2418,7 +2463,7 @@ class TestOpenSession:
             init_timeout=30.0,
         )
         with (
-            patch("otto.host.session.TelnetClient", return_value=self._mock_telnet_client()),
+            patch("otto.host.connections.TelnetClient", return_value=self._mock_telnet_client()),
             patch(
                 "otto.host.session.TelnetSession", return_value=self._mock_shell_session()
             ) as MockTelnetSession,  # noqa: N806 — CapWords for a class mock
@@ -2470,7 +2515,7 @@ class TestOpenSession:
         client_a = self._mock_telnet_client()
         client_b = self._mock_telnet_client()
         with (
-            patch("otto.host.session.TelnetClient", side_effect=[client_a, client_b]),
+            patch("otto.host.connections.TelnetClient", side_effect=[client_a, client_b]),
             patch(
                 "otto.host.session.TelnetSession",
                 side_effect=[
@@ -2497,7 +2542,7 @@ class TestOpenSession:
         client_a = self._mock_telnet_client()
         client_b = self._mock_telnet_client()
         with (
-            patch("otto.host.session.TelnetClient", side_effect=[client_a, client_b]),
+            patch("otto.host.connections.TelnetClient", side_effect=[client_a, client_b]),
             patch(
                 "otto.host.session.TelnetSession",
                 side_effect=[
@@ -2542,7 +2587,7 @@ class TestOpenSession:
             ssh_session = await ssh_host.open_session("monitor")
 
         with (
-            patch("otto.host.session.TelnetClient", return_value=mock_client),
+            patch("otto.host.connections.TelnetClient", return_value=mock_client),
             patch("otto.host.session.TelnetSession", return_value=telnet_shell),
         ):
             telnet_session = await telnet_host.open_session("monitor")
@@ -3356,7 +3401,7 @@ class _FakeInteractiveTelnetClient:
     connect_error: Exception | None = None
     close_error: Exception | None = None
 
-    def __init__(self, **kwargs):
+    def __init__(self, *args, **kwargs):
         self.close_attempted = False
         type(self).last = self
 
@@ -3376,7 +3421,7 @@ def telnet_host(monkeypatch) -> UnixHost:
     _FakeInteractiveTelnetClient.last = None
     _FakeInteractiveTelnetClient.connect_error = None
     _FakeInteractiveTelnetClient.close_error = None
-    monkeypatch.setattr("otto.host.unix_host.TelnetClient", _FakeInteractiveTelnetClient)
+    monkeypatch.setattr("otto.host.connections.TelnetClient", _FakeInteractiveTelnetClient)
     monkeypatch.setattr("otto.host.unix_host.run_telnet_login", AsyncMock())
     return UnixHost(
         ip="10.0.0.1",
@@ -3941,7 +3986,7 @@ async def test_login_force_is_refused_on_a_telnet_term():
         log=LogMode.QUIET,
     )
     with (
-        patch("otto.host.unix_host.TelnetClient") as client_cls,
+        patch("otto.host.connections.TelnetClient") as client_cls,
         pytest.raises(
             ValueError, match=r"--force applies to console hosts only \(term is 'telnet'\)"
         ),

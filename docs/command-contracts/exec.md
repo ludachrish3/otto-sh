@@ -98,7 +98,7 @@ These declared exceptions apply to `exec`; each is described on
 - {ref}`How long one line of a command can be, on a session with a terminal <exception-how-long-one-line-of-a-command-can-be-on-a-session-with-a-terminal>`
 - {ref}`A 0xFF byte in a command's output, on a console whose host record sets console_options.escapes_iac: false <exception-a-0xff-byte-in-a-command-s-output-on-a-console-whose-host-record-sets-console-options-escapes-iac-false>`
 - {ref}`Elevating a command with sudo= on run and exec, on the embedded and zephyr host families <exception-elevating-a-command-with-sudo-on-run-and-exec-on-the-embedded-and-zephyr-host-families>`
-- {ref}`Running a command as another user= on run and exec, on the embedded and zephyr host families <exception-running-a-command-as-another-user-on-run-and-exec-on-the-embedded-and-zephyr-host-families>`
+- {ref}`Another user= on run, exec and login, on the embedded and zephyr host families <exception-another-user-on-run-exec-and-login-on-the-embedded-and-zephyr-host-families>`
 
 What is never measured, so not promised, for `exec` as for every command:
 {ref}`Undefined <command-contracts-undefined>`.

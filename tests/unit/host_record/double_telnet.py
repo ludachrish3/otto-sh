@@ -27,7 +27,7 @@ import inspect
 import re
 from typing import Any
 
-from otto.host.command_frame import READY_SUFFIX, RECOVER_SUFFIX
+from otto.host.command_frame import READY_SUFFIX, RECOVER_SUFFIX, SessionMarkers, ZephyrFrame
 
 from . import device_fs
 from ._install import Patch
@@ -91,8 +91,6 @@ PROTOCOL_OF = {"telnetd": "telnet", "getty": "console"}
 
 def _marker_pattern() -> "re.Pattern[str]":
     """otto's session marker tokens, whole: built from the product's own markers."""
-    from otto.host.command_frame import SessionMarkers
-
     hole = "0SESSIONID0"
     m = SessionMarkers.for_session(session_id=hole)
     tokens = (m.ready, m.begin, m.end_prefix, m.recover)
@@ -103,18 +101,34 @@ def _marker_pattern() -> "re.Pattern[str]":
 class _DeviceShell:
     """A Zephyr shell, line by line: otto's marker tokens rejected, ``retval``, the listed commands.
 
-    It does not echo input and prints its prompt after every executed line,
-    as the recorded Zephyr UART shell does. It has no accounts.
+    It prints nothing when a client connects. After every executed line it
+    starts a new line, prints the answer and then its prompt, as the recorded
+    Zephyr UART shell does. It has no accounts. The line that hands the shell
+    to a person at a ``login`` prints nothing; what is typed is never shown, as
+    on the shell model's terminals (``_shell``'s stated limit).
     """
+
+    interactive = True
+    """It prompts for every line, so a person can be typing at it."""
 
     def __init__(self, far: "_FarEnd", facts: DeviceFacts) -> None:
         self.far = far
         self.facts = facts
         self.markers = _marker_pattern()
+        m = SessionMarkers.for_session(session_id="0")
+        self.begins = m.begin.removeprefix(m.prefix)
+        """How the marker that opens a frame ends."""
+        self.hand_back = ZephyrFrame().restore_interactive()
+        """The line that hands the shell to a person, taken from the product, never restated."""
         self.status = 0
         self.program: str | None = None
         """The world's program holding the device shell's foreground, or ``None``."""
+        self.prompt: str | None = None
+        """The prompt the screen ends with while the shell waits for a line; else ``None``."""
+        self._framed = False
+        """Whether a frame of otto's is open: its BEGIN marker taken, its END not yet."""
         self._typed = ""
+        far.recorder.shells.append(self)
         shadowed = shadowing(far.world, lambda line: named_script(device_fs.recognise(line)))
         if shadowed is not None:
             raise far.ledger.fault(f"device {far.channel}", shadowed)
@@ -124,6 +138,15 @@ class _DeviceShell:
         *lines, self._typed = self._typed.split("\n")
         for line in lines:
             self._line(line)
+
+    def mark_left_open(self) -> bool:
+        """No framed command is ever left running: each line is answered as it is taken."""
+        return False
+
+    def _answer(self, text: str = "") -> None:
+        """Start a new line, print *text*, then the prompt."""
+        self.far.say(f"\n{text}{self.facts.prompt}")
+        self.prompt = self.facts.prompt
 
     def _start(self, name: str) -> None:
         """Start a program the world lists, as the shell model does for a line no script knows.
@@ -156,7 +179,7 @@ class _DeviceShell:
             far.recorder.step("program-quit", channel=far.channel, **{"as": who})
             self.program = None
             self.status = 0
-            far.say(f"{self.facts.prompt}\n")
+            self._answer()
             return
         far.recorder.step("program-command", channel=far.channel, command=line, **{"as": who})
         assert answer.ran is not None
@@ -166,6 +189,7 @@ class _DeviceShell:
     def _line(self, line: str) -> None:
         far, recorder = self.far, self.far.recorder
         facts = self.facts
+        self.prompt = None
         if self.program is not None:
             self._to_program(line)
             return
@@ -173,11 +197,20 @@ class _DeviceShell:
             if line.endswith((READY_SUFFIX, RECOVER_SUFFIX)):
                 name = "handshake" if line.endswith(READY_SUFFIX) else "resync"
                 recorder.step(name, channel=far.channel, **{"as": facts.identity})
+            else:
+                self._framed = line.endswith(self.begins)
             self.status = 1
-            far.say(f"{line}: command not found\n{facts.prompt}\n")
+            self._answer(f"{line}: command not found\n")
             return
         if line == "retval":
-            far.say(f"{self.status}\n{facts.prompt}\n")
+            self._answer(f"{self.status}\n")
+            return
+        if line == self.hand_back:
+            recorder.step(
+                "terminal-restored", channel=far.channel, line=line, **{"as": facts.identity}
+            )
+            self.status = 0
+            self._answer()
             return
         found = device_fs.recognise(line)
         if found is not None:
@@ -190,7 +223,7 @@ class _DeviceShell:
                 **{"as": facts.identity},
             )
             output, self.status = script.apply(far.world, holes)  # type: ignore[arg-type]
-            far.say(f"{output}{facts.prompt}\n")
+            self._answer(output)
             return
         if is_program(far.world, line):
             self._start(line)
@@ -209,8 +242,10 @@ class _DeviceShell:
             "output": output,
             "status": self.status,
         }
+        if not self._framed:  # a person's line, at the prompt a login handed them
+            entry |= {"typed": True, "prompt_before": facts.prompt, "prompt_after": facts.prompt}
         recorder.ran.append(entry)
-        far.say(f"{output}\n{facts.prompt}\n")
+        self._answer(f"{output}\n")
 
 
 class _Transport:

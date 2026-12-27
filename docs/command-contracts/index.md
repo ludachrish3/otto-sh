@@ -78,9 +78,9 @@ exec
 
 ### Login
 
-`otto host <id> login` hands your terminal to the host's shell and runs no command of otto's, so it has no page of its own.
+`otto host <id> login` hands your terminal to the host's shell and gives you no command's result, so it has no page of its own.
 
-`login-frame`: you can log in to a host with `otto host <id> login` and see none of otto's markers on your terminal or in the run's `session.log`. Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on a GNU/Linux machine over `console`. A login as another user through a login proxy (`--user`) is checked only on hosts that declare such a user: a GNU/Linux machine over `ssh` and `telnet`. Not checked on a console served by QEMU's raw telnet bridge, where a login currently types stray bytes and drops your first keystroke (issue #2037).
+`login-frame`: you can log in to a host with `otto host <id> login` and see none of otto's markers on your terminal or in the run's `session.log`. Checked on a GNU/Linux machine, a BusyBox device and a Zephyr board over `telnet`, and on a GNU/Linux machine and a Zephyr board over `console`, and on a GNU/Linux machine and a BusyBox device over `ssh`. A login as another user through a login proxy (`--user`) is checked only on hosts that declare such a user: a GNU/Linux machine over `ssh` and `telnet`. Not checked on a BusyBox device's console served by QEMU's raw telnet bridge, where a login currently types stray bytes and drops your first keystroke (issue #2037).
 
 `identity-login`: you can log in to a host with `otto host <id> login`, also with `--user` naming a user the host reaches, and land in a shell that is that user: asking who you are answers that user, and, for a different user who is not root, a file that only the account you connected as may read is refused to that user; `--user` naming a user whose own login the server refuses is denied by name, and otto starts no `su` in its place; a login reached by switching from an account that is not root ends when you type `exit`; where the host declares no credential for root, `--user root` shows you `su`'s password prompt for root, for you to answer. Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on a GNU/Linux machine over `console`. On a BusyBox device only a login naming no user is checked: it logs in as root and declares no other user.
 
@@ -96,7 +96,6 @@ Known gaps (not device limitations):
 - `identity-login-library`: Where the host's own login is reached through a login proxy, typing `exit` drops you to the shell of the account the last switch was made from instead of ending the login (issue #1995).
 - `identity-login-library`: Inside `as_user()`, `host.login()` opens a shell that is the host's login, not the user the block names (issue #2320).
 - `identity-login-library`: `host.login(user=)` naming a different account with a credential of its own is refused by otto before it connects, so where the server would refuse that login, the server is not asked (issue #1823).
-- `identity-login-library`: On an embedded board, `host.login()` raises `NotImplementedError` instead of opening the board's shell (issue #1836).
 
 (command-contracts-checked)=
 
@@ -244,7 +243,7 @@ that apply to it.
 | {ref}`How long one line of a command can be, on a session with a terminal <exception-how-long-one-line-of-a-command-can-be-on-a-session-with-a-terminal>` | in a shell session (the host's default one, a pooled or a named one), 4095 characters per line; 1022 on a BusyBox shell whose terminal still echoes |
 | {ref}`A 0xFF byte in a command's output, on a console whose host record sets console_options.escapes_iac: false <exception-a-0xff-byte-in-a-command-s-output-on-a-console-whose-host-record-sets-console-options-escapes-iac-false>` | a 0xFF byte the command writes is lost, and sometimes the bytes after it |
 | {ref}`Elevating a command with sudo= on run and exec, on the embedded and zephyr host families <exception-elevating-a-command-with-sudo-on-run-and-exec-on-the-embedded-and-zephyr-host-families>` | no `sudo` or `su` on the device shell |
-| {ref}`Running a command as another user= on run and exec, on the embedded and zephyr host families <exception-running-a-command-as-another-user-on-run-and-exec-on-the-embedded-and-zephyr-host-families>` | no user accounts on the device shell |
+| {ref}`Another user= on run, exec and login, on the embedded and zephyr host families <exception-another-user-on-run-exec-and-login-on-the-embedded-and-zephyr-host-families>` | no user accounts on the device shell |
 
 Each section below gives the exception's **kind**: device: the device cannot do it; library: a library otto builds on behaves this way.
 
@@ -305,9 +304,9 @@ Measured (the lab detail, for the evidence):
 - 2026-11-18, Zephyr 3.7.2 (zephyr37_fat): `sudo true`, `su`, `whoami` and `id` each answer `<name>: command not found` (retcode -8); `help` lists no user or privilege command (tests/measurements/zephyr_privilege/zephyr37_fat.txt)
 - 2026-11-18, Zephyr 4.4.1 (zephyr44_lfs): `sudo true`, `su`, `whoami` and `id` each answer `<name>: command not found` (retcode -8); `help` lists no user or privilege command (tests/measurements/zephyr_privilege/zephyr44_lfs.txt)
 
-(exception-running-a-command-as-another-user-on-run-and-exec-on-the-embedded-and-zephyr-host-families)=
+(exception-another-user-on-run-exec-and-login-on-the-embedded-and-zephyr-host-families)=
 
-### Running a command as another `user=` on `run` and `exec`, on the `embedded` and `zephyr` host families
+### Another `user=` on `run`, `exec` and `login`, on the `embedded` and `zephyr` host families
 
 Where: the `embedded` and `zephyr` host families. Kind: device: the device cannot do it.
 

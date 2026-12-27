@@ -89,6 +89,7 @@ def _owned_factory(
     single_client: bool,
     record: _OpenRecord,
     on_answer: Callable[[], None] | None = None,
+    window_size: bool = True,
 ) -> Any:
     """Wrap a telnetlib3 protocol factory so the opener can always release what it builds.
 
@@ -101,7 +102,9 @@ def _owned_factory(
 
     With *on_answer*, the protocol's first ``data_received`` calls it before
     handing the bytes on, then puts the protocol's own method back, so only
-    that one call is wrapped.
+    that one call is wrapped. Without *window_size* the protocol's writer
+    declines that option from the moment it exists, so before the far end can
+    ask.
     """
 
     def build(*args: Any, **kwargs: Any) -> Any:
@@ -116,6 +119,8 @@ def _owned_factory(
             record.sock = _transport_socket(transport)
             try:
                 setup(transport)
+                if not window_size:
+                    _decline_window_size(protocol.writer)
             finally:
                 if single_client:
                     _register_console_transport(transport)
@@ -124,6 +129,13 @@ def _owned_factory(
         return protocol
 
     return build
+
+
+def _decline_window_size(writer: Any) -> None:
+    """Have *writer* refuse the window-size option, before the far end can ask for it."""
+    from telnetlib3.telopt import NAWS
+
+    writer.always_wont.add(NAWS)
 
 
 def _call_on_first_data(protocol: Any, on_answer: Callable[[], None]) -> None:
@@ -190,6 +202,7 @@ async def open_telnet_connection(
     *args: Any,
     single_client: bool = False,
     on_answer: Callable[[], None] | None = None,
+    window_size: bool = True,
     **kwargs: Any,
 ) -> Any:
     """Lazy, patchable wrapper around :func:`telnetlib3.open_connection`.
@@ -216,6 +229,10 @@ async def open_telnet_connection(
     from the far end, whether or not the open then succeeds: it is how
     :class:`TelnetClient` knows the server answered (:attr:`TelnetClient.answered`).
 
+    *window_size* false, otto's too, declines the window-size option: a far
+    end that asks for the size is told it will not get one, where telnetlib3
+    would send it.
+
     The library's opener runs as its own task, observed through
     ``otto.cancel_safe.await_within``, so this is a real cancellation boundary: a
     cancellation of the caller always ends here in that release and
@@ -239,7 +256,11 @@ async def open_telnet_connection(
         factory = base
     record = _OpenRecord()
     kwargs["client_factory"] = _owned_factory(
-        factory, single_client=single_client, record=record, on_answer=on_answer
+        factory,
+        single_client=single_client,
+        record=record,
+        on_answer=on_answer,
+        window_size=window_size,
     )
     try:
         opening = await await_within(open_connection(*args, **kwargs), None)
@@ -826,6 +847,29 @@ class _StreamHolder:
     it once the release ends, however it ends, so a second closer waits on
     it and returns only once the stream is gone."""
 
+    _sends_window_size: bool = field(init=False, repr=False, default=True)
+    """Whether otto tells the far end the local terminal's size, and follows its resizes.
+
+    The one switch, set before the client opens. Off for a device that cannot
+    take a size: :meth:`_send_naws` then sends nothing, the open declines the
+    option when the far end asks for it, and neither the client nor an
+    interactive login watches for resizes."""
+
+    @property
+    def _label(self) -> str:
+        """How this client's log lines name it."""
+        raise NotImplementedError
+
+    def _send_naws(self, cols: int, rows: int) -> None:
+        """Transmit a NAWS subnegotiation with the given terminal size (:func:`send_naws`).
+
+        Nothing is sent where :attr:`_sends_window_size` is off, or before the
+        client opens. An interactive login forwards the local ``SIGWINCH``
+        through this.
+        """
+        if self._sends_window_size:
+            send_naws(self.writer, cols, rows, label=self._label)
+
     @property
     def read_gate(self) -> ReadGate:
         """The installed stream's read gate, which a session reading the stream borrows."""
@@ -1014,6 +1058,7 @@ class TelnetClient(_StreamHolder):
             self.host,
             single_client=single_client("telnet", self.options),
             on_answer=self._answer_heard,
+            window_size=self._sends_window_size,
             **open_kwargs,  # type: ignore[arg-type]
         )
         self._install(reader, writer)
@@ -1028,7 +1073,7 @@ class TelnetClient(_StreamHolder):
 
         # Hook up NAWS after login so banners/MOTD don't get mixed with
         # subnegotiation bytes on the wire.
-        if self.options.auto_window_resize and sys.stdin.isatty():
+        if self._sends_window_size and self.options.auto_window_resize and sys.stdin.isatty():
             cols, rows = interactive_terminal_size(
                 fallback=os.terminal_size((self.options.cols, self.options.rows))
             )
@@ -1039,19 +1084,10 @@ class TelnetClient(_StreamHolder):
         elapsed = asyncio.get_event_loop().time() - start
         logger.debug(f"Telnet connected to {self.host}:{port} in {elapsed:.2f}s")
 
-    def _send_naws(self, cols: int, rows: int) -> None:
-        """Transmit a NAWS subnegotiation with the given terminal size.
-
-        Sends the raw ``IAC SB NAWS <cols> <rows> IAC SE`` byte sequence
-        (RFC 1073). Safe to call any time after the initial negotiation.
-
-        Uses :meth:`telnetlib3.TelnetWriter.send_iac` rather than ``write``:
-        ``write`` escapes every 0xFF in the buffer to ``IAC IAC`` on the
-        assumption the caller is passing literal payload bytes, which would
-        corrupt the framing bytes (``IAC SB``/``IAC SE``) of a raw command.
-        The NAWS *payload itself* still escapes any literal 0xFF per RFC 1073.
-        """
-        send_naws(self.writer, cols, rows, label=str(self.host))
+    @property
+    @override
+    def _label(self) -> str:
+        return str(self.host)
 
     async def login(self) -> None:
         """Send credentials through an established telnet stream.

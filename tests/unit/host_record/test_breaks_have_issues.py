@@ -64,7 +64,7 @@ PINNED_COUNTS: dict[str, int] = {
     "relative-get-resolves-against-the-device-root": 2,
     "ftp-refuses-a-named-user": 79,
     "console-transfer-refuses-another-user": 3,
-    "verb-not-built-on-this-kind-of-host": 54,
+    "verb-not-built-on-this-kind-of-host": 51,
     "undecided": 24,  # embedded put-mode@console: a failed mode= awaits a ruling
 }
 """Each kind's row runs and the undecided row runs, pinned exactly: a fix that lowers one

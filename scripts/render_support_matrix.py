@@ -67,7 +67,6 @@ from tests.conformance._entry import entries_declared
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
     AS_USER_LOGIN_ISSUE,
-    EMBEDDED_LOGIN_ISSUE,
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     NAMED_USER_TRANSFER_ISSUE,
@@ -562,28 +561,21 @@ VOICE: "dict[str, Voice]" = {
                 ),
             ),
         ),
-        not_observable_here={
-            # The text otto raises: tests/unit/test_support_matrix.py holds it to
-            # otto.host.embedded_host's own message.
-            "zephyr-": (
-                "**Not available here yet.** otto has no `login` for an embedded board yet; "
-                'the command fails with "Interactive sessions for embedded hosts are not yet '
-                'implemented".'
-            ),
-        },
         unpaged_not_checked=(
             (
-                "Not checked on a console served by QEMU's raw telnet bridge, where a login "
-                "currently types stray bytes and drops your first keystroke (issue #2037)."
+                "Not checked on a BusyBox device's console served by QEMU's raw telnet bridge, "
+                "where a login currently types stray bytes and drops your first keystroke "
+                "(issue #2037)."
             ),
         ),
         narrowed=(
             "the contract declares a host that is neither a unix host (`UNIX`) reached over a "
-            "term a person logs in by (`LOGIN_TERMS`) nor a container (`CONTAINER`) outside "
-            "its own domain; also outside it are a proxied leg whose lab entry declares no "
-            "user reached through a proxy (`proxy_users`), and a console that declares "
-            "`UNESCAPED_IAC`, whose server passes the bridge's window-size frame to the guest "
-            "as typed bytes and loses the first keystroke (issue #2037)"
+            "term a person logs in by (`LOGIN_TERMS`), nor an embedded board (`EMBEDDED`), nor "
+            "a container (`CONTAINER`) outside its own domain; also outside it are a proxied leg "
+            "whose lab entry declares no user reached through a proxy (`proxy_users`), and a "
+            "unix host's console that declares `UNESCAPED_IAC`, whose server passes the "
+            "bridge's window-size frame to the guest as typed bytes and loses the first "
+            "keystroke (issue #2037)"
         ),
     ),
     "exec-failure-in-sequence": Voice(
@@ -1010,13 +1002,6 @@ VOICE: "dict[str, Voice]" = {
                     "`host.login(user=)` naming a different account with a credential of its own "
                     "is refused by otto before it connects, so where the server would refuse "
                     "that login, the server is not asked"
-                ),
-            ),
-            Defect(
-                issue=EMBEDDED_LOGIN_ISSUE,
-                text=(
-                    "On an embedded board, `host.login()` raises `NotImplementedError` instead of "
-                    "opening the board's shell"
                 ),
             ),
         ),
@@ -4779,8 +4764,8 @@ UNPAGED_ENTRY_VOICE = {
     "login": (
         "Login",
         (
-            "`otto host <id> login` hands your terminal to the host's shell and runs no "
-            "command of otto's, so it has no page of its own"
+            "`otto host <id> login` hands your terminal to the host's shell and gives you "
+            "no command's result, so it has no page of its own"
         ),
     ),
 }

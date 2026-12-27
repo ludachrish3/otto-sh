@@ -81,12 +81,12 @@ On the command line, `exec --user alice`: ran as that user; its steps: line logi
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `put` over ftp (CLI) | the setup | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `put` over ftp (CLI) | the setup | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `put` over nc (CLI) | the setup | completed: `nc` carried as `alice` → line login as `alice` → ran as `alice` → file written as `alice` |
 | `put` over shell (CLI) | the setup | completed: line login as `alice` → `shell` carried as `alice` → ran as `alice` → file written as `alice` |
 | `put` over scp (CLI) | the setup | backend not simulated |
 | `put` over sftp (CLI) | the setup | backend not simulated |
-| `get` over ftp (CLI) | the setup | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `get` over ftp (CLI) | the setup | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `get` over nc (CLI) | the setup | completed: `nc` carried as `alice` → line login as `alice` → ran as `alice` |
 | `get` over shell (CLI) | the setup | completed: line login as `alice` → ran as `alice` → `shell` carried as `alice` |
 | `get` over scp (CLI) | the setup | backend not simulated |
@@ -101,7 +101,7 @@ On the command line, `exec --user bob`: ran as that user (by a route that will c
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | the setup | completed today: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
-| `login` (CLI) | the setup | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
+| `login` (CLI) | the setup | {ref}`refused <users-refusal-17>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
 | `run` (Python) | the setup | as `exec` |
 | on a named session (Python) | the setup | completed: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob` |
 | `AppShell` (Python) | the setup | completed today: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → program as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
@@ -126,12 +126,12 @@ On the command line, `exec --user bob`: ran as that user (by a route that will c
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `put` over ftp (CLI) | the setup | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `put` over ftp (CLI) | the setup | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `put` over nc (CLI) | the setup | completed today: `nc` carried as `bob` → line login as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob` → file written as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
 | `put` over shell (CLI) | the setup | completed today: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → `shell` carried as `bob` → ran as `bob` → file written as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
 | `put` over scp (CLI) | the setup | backend not simulated |
 | `put` over sftp (CLI) | the setup | backend not simulated |
-| `get` over ftp (CLI) | the setup | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `get` over ftp (CLI) | the setup | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `get` over nc (CLI) | the setup | completed today: `nc` carried as `bob` → line login as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
 | `get` over shell (CLI) | the setup | completed today: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob` → `shell` carried as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
 | `get` over scp (CLI) | the setup | backend not simulated |

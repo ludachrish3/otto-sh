@@ -20,7 +20,7 @@ from otto.host import session as session_mod
 from otto.host.element import Element
 from otto.host.embedded_host import ZephyrHost
 from otto.host.errors import SessionSetupError
-from otto.host.host import BaseHost
+from otto.host.host import _HOLDS, BaseHost, _LineTurn
 from otto.host.session_setup import SESSION_SETUPS, SessionSetup, register_session_setup
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
@@ -549,6 +549,34 @@ async def test_a_task_the_hook_started_is_not_refused_once_the_hook_has_ended(
     setup_done.set()
     await asyncio.wait_for(children[0], 5)  # a bound on the failing path only
     assert probe.seq == ["cmd:later"]
+
+
+@pytest.mark.asyncio
+async def test_a_loan_of_a_loan_ends_with_the_first_of_them():
+    """A hook that opens another host, whose own hook outlives it: the line is no longer lent."""
+    turn = _LineTurn()
+    lent_on, outer_ended = asyncio.Event(), asyncio.Event()
+    typed: list[str] = []
+
+    async def inner_hook() -> None:
+        with _HOLDS.lent():
+            async with turn.held():
+                typed.append("while the outer hook runs")
+            lent_on.set()
+            await outer_ended.wait()
+            async with turn.held():
+                typed.append("after it")
+
+    async with turn.held():
+        with _HOLDS.lent():
+            inner = asyncio.create_task(inner_hook())
+            await asyncio.wait_for(lent_on.wait(), 5)  # a bound on the failing path only
+        outer_ended.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert typed == ["while the outer hook runs"]
+    await asyncio.wait_for(inner, 5)
+    assert typed == ["while the outer hook runs", "after it"]
 
 
 @pytest.mark.asyncio

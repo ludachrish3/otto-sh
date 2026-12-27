@@ -84,11 +84,6 @@ AS_USER_HOME_TRANSFERS = tuple(filter(opens_its_own_connection, TRANSFER_BACKEND
 """The transfers :data:`AS_USER_HOME_ISSUE` is met over: each that opens a connection of its
 own (:func:`~tests.conformance._transfer.opens_its_own_connection`)."""
 
-EMBEDDED_LOGIN_ISSUE = 1836
-"""The filed defect: ``login`` on an embedded host raises ``NotImplementedError`` before it
-dials, though its shell answers every other call. Read by the library login contract's
-expected failure and by its :class:`~scripts.render_support_matrix.Defect`."""
-
 AS_USER_LOGIN_ISSUE = 2320
 """The filed defect: ``host.login()`` inside ``as_user()`` opens as the host's login, not the
 block's user. Read by the library login's contract's expected failure and by its

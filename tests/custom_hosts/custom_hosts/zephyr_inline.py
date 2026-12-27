@@ -53,6 +53,9 @@ class ZephyrInlineRetcodeFrame(ZephyrFrame):
     type_name = "zephyr-inline"
     shell_lines_after_begin = 3  # the BEGIN rejection, its retCode line, the prompt
     live_hold_lines = 2  # the command's retCode line and the prompt after it
+    # What answers the readiness probe after its marker: the rest of the rejection
+    # line, then that line's own retCode line.
+    ready_rest = r"[^\r\n]*\r*\n[^\r\n]*retCode[^\r\n]*\r*\n"
 
     def handshake(self, m: SessionMarkers, *, prefix: str = "") -> str:
         # Unlike 3.7+, the Zephyr 2.7 telnet shell echoes input by default.

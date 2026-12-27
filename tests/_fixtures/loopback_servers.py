@@ -17,7 +17,7 @@ for the tests of how otto opens a session on it.
 import asyncio
 import contextlib
 import socket
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 ACCEPTED_PASSWORD = "the-only-password-these-servers-take"
@@ -87,6 +87,7 @@ async def ssh_server(
     host_key_algs: "list[str] | None" = None,
     accepted_password: str | None = None,
     forwarding: bool = False,
+    process_factory: "Callable[[Any], Any] | None" = None,
 ) -> AsyncIterator[int]:
     """An asyncssh server on loopback that offers password auth; yields its port.
 
@@ -97,6 +98,8 @@ async def ssh_server(
     fresh ed25519 key by default. *host_key_algs* are the signature algorithms
     it offers for them (``None``: asyncssh's defaults). *forwarding* lets a client open
     ``direct-tcpip`` channels through it, so it can serve as a hop.
+    *process_factory* is asyncssh's: what runs for each shell or command
+    (``None``: the server runs neither).
     """
     import asyncssh
 
@@ -122,6 +125,7 @@ async def ssh_server(
         "127.0.0.1",
         0,
         server_host_keys=keys,
+        process_factory=process_factory,
         **({} if host_key_algs is None else {"server_host_key_algs": host_key_algs}),
     )
     try:

@@ -43,8 +43,9 @@ as the default ``command_frame`` (along with ``os_type='zephyr'`` and
 File transfer (``get``/``put``) is delegated to
 :class:`~otto.host.transfer.EmbeddedFileTransfer`, which speaks the
 device shell only (the ``console`` backend uses Zephyr's ``fs`` commands).
-The interactive bridge (``run_login``) currently raises
-:class:`NotImplementedError`.
+``login`` bridges that same shell to the user's terminal, so it holds the one
+console for as long as it lasts: otto's own session is closed first, and a
+command sent meanwhile waits for the login to end.
 """
 
 import logging
@@ -76,6 +77,7 @@ from .limitation import Limitation
 from .power import power_control_from_spec
 from .remote_host import OsType, RemoteHost
 from .session import (
+    _SLOT_HELD,
     SessionManager,
 )
 from .transfer import TransferContext, build_transfer_backend
@@ -122,7 +124,7 @@ _NO_SUDO = Limitation(
 
 _NO_USERS = Limitation(
     kind="device",
-    affects="running a command as another `user=` on `run` and `exec`",
+    affects="another `user=` on `run`, `exec` and `login`",
     reason=(
         "The device shell has no user accounts to switch to: it offers no `su`, "
         "`whoami` or `id`, and the console's one identity is the only one there is. "
@@ -131,7 +133,7 @@ _NO_USERS = Limitation(
     measured_on=_ZEPHYR_PRIVILEGE_MEASUREMENTS,
     summary="no user accounts on the device shell",
 )
-"""Why an embedded host refuses ``user=`` on ``run`` and ``exec``."""
+"""Why an embedded host refuses ``user=`` on ``run``, ``exec`` and ``login``."""
 
 
 @dataclass(slots=True, kw_only=True)
@@ -412,9 +414,9 @@ class EmbeddedHost(UserlandHost, RemoteHost):
 
         The commands a file transfer or a file operation type reach the
         session without going through ``run`` or ``exec``, so they enter the
-        host here (:meth:`~otto.host.host.BaseHost._host_entry`), one command
-        at a time (a gathered transfer's files run in tasks of their own,
-        which a turn held across the whole transfer would shut out).
+        host here (:meth:`~otto.host.host.BaseHost._host_entry`). A file
+        operation's one command takes the line's turn; a transfer's commands
+        re-enter the turn :meth:`put` or :meth:`get` holds over all of them.
         """
         async with self._host_entry(verb):
             return await self._run_one(*args, **kwargs)
@@ -426,24 +428,57 @@ class EmbeddedHost(UserlandHost, RemoteHost):
 
     @override
     async def run_login(self, *, user: str | None = None, force: bool = False) -> None:
-        """Open an interactive shell bridged to the local terminal.
+        """Bridge the board's one shell to the local terminal, over telnet or a console.
 
-        Not yet implemented for embedded hosts — the telnet bridge for a
-        login-less RTOS shell lands in a later phase. ``user`` and ``force``
-        are accepted for signature parity with
-        :meth:`~otto.host.host.BaseHost.run_login` but embedded hosts have no
-        login-proxy chain to replay and no login to reset.
+        The call holds the line's turn from before otto's own session (and
+        any named one) is closed until the login's client has let go of the
+        line, so a ``run``, an ``exec`` or a transfer waits for its end, and
+        a login waits for theirs.
+
+        The one line otto types is the command frame's
+        :meth:`~otto.host.command_frame.CommandFrame.restore_interactive`,
+        which makes the shell show what the user types; a host with a
+        ``session_setup`` hook runs the hook first. No window size is sent:
+        over telnet the board closes the connection on one, and over a
+        console its bytes land in the shell's input. A hook works on a shell
+        that does not echo, as in otto's own session.
+
+        *user* is refused before this is called. *force* only reports that
+        there is no login to reset.
+
+        Raises:
+            ConnectionError: the board closed the line before it sent
+                anything, which is what some boards do while another client
+                holds them. Others leave the login open and silent, and
+                nothing is raised.
         """
-        raise NotImplementedError(
-            "Interactive sessions for embedded hosts are not yet implemented"
-        ) from None
+        from .interact import run_telnet_login  # only a login needs the bridge
 
-    @override
-    def _refuse_console_verb(self, verb: str) -> None:
-        if self.term != "console":
-            raise ValueError(
-                f"{self.name}: {verb} applies to console hosts only (term is {self.term!r})"
-            )
+        assert self.command_frame is not None  # noqa: S101 — internal invariant: __post_init__ refuses a host without one
+        async with self._host_entry("login"):
+            # Before anything is closed or dialled: a bad OTTO_INIT_TIMEOUT is refused here.
+            bridge = self._bridge_setup()
+            async with self._dedicated_line(
+                credentials=self._live_connections().credentials,
+                interactive=bridge is None,
+                window_size=False,
+            ) as client:
+                what = f"closed the connection before it sent anything; {_SLOT_HELD}"
+                await run_telnet_login(
+                    client=client,
+                    host_name=self.name,
+                    via_login=client.user,
+                    host_id=self.id,
+                    bridge_setup=bridge,
+                    transport_label=self.term,
+                    notice=self._nothing_to_reset() if force else None,
+                    last_line=self.command_frame.restore_interactive(),
+                    said_nothing=(
+                        client._fail(what)  # noqa: SLF001 — intra-package: names the console and its server
+                        if self.term == "console"
+                        else ConnectionError(f"{self.name}: {what}")
+                    ),
+                )
 
     @override
     async def run_logout(self) -> Result:
@@ -456,7 +491,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         self._refuse_console_verb("logout")
         return Result(
             status=Status.Success,
-            value=f"{self.name}: this console has no login step; nothing to reset",
+            value=self._nothing_to_reset(),
         )
 
     @override
@@ -529,13 +564,16 @@ class EmbeddedHost(UserlandHost, RemoteHost):
             src_files = [src_files]
         if is_dry_run():
             return self._dry_run_transfer("GET", src_files, dest_dir)
-        with SuppressCommandOutput(host=cast("Host", self)):
-            return await self._live_file_transfer().get_files(
-                src_files=src_files,
-                dest_dir=dest_dir,
-                show_progress=show_progress,
-                concurrent=concurrent,
-            )
+        # One turn for every command of the transfer: another caller's would
+        # land in the middle of a file.
+        async with self._host_entry("get"):
+            with SuppressCommandOutput(host=cast("Host", self)):
+                return await self._live_file_transfer().get_files(
+                    src_files=src_files,
+                    dest_dir=dest_dir,
+                    show_progress=show_progress,
+                    concurrent=concurrent,
+                )
 
     @override
     @cli_exposed(success="Transfer complete.", dry_run_preview=True)
@@ -598,14 +636,15 @@ class EmbeddedHost(UserlandHost, RemoteHost):
         dest_dir = self._resolve_dest(dest_dir)
         if is_dry_run():
             return self._dry_run_transfer("PUT", src_files, dest_dir, mode)
-        with SuppressCommandOutput(host=cast("Host", self)):
-            return await self._live_file_transfer().put_files(
-                src_files=src_files,
-                dest_dir=dest_dir,
-                show_progress=show_progress,
-                mode=mode,
-                concurrent=concurrent,
-            )
+        async with self._host_entry("put"):  # one turn, as in get()
+            with SuppressCommandOutput(host=cast("Host", self)):
+                return await self._live_file_transfer().put_files(
+                    src_files=src_files,
+                    dest_dir=dest_dir,
+                    show_progress=show_progress,
+                    mode=mode,
+                    concurrent=concurrent,
+                )
 
     ####################
     #  File operations

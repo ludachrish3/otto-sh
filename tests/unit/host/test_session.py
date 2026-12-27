@@ -50,7 +50,7 @@ from otto.utils import Status, wait_for_async
 from tests._ambient_env import AMBIENT_OPT_INS
 from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.fake_shell import ShellModel, probe_marker
-from tests._fixtures.loopback_servers import DEVICE_PASSWORD, telnet_host
+from tests._fixtures.loopback_servers import DEVICE_PASSWORD, Offered, ssh_server, telnet_host
 from tests.unit.host._session_feed import (
     FeedAfterWriteMixin,
     handshake_reply,
@@ -1344,7 +1344,7 @@ async def test_close_all_stops_at_the_first_failed_default(fail_plain):
 
 
 @pytest.mark.asyncio
-async def test_close_all_cancelled_during_release_leaves_later_sessions_untouched():
+async def test_close_all_cancelled_during_release_abandons_the_sessions_not_closed():
     from otto.cancel_safe import result_within
     from tests._fixtures.clock import LONG_DEADLINE
 
@@ -1359,13 +1359,89 @@ async def test_close_all_cancelled_during_release_leaves_later_sessions_untouche
     mgr._session = default = AsyncMock(spec=ShellSession)
     default.close.side_effect = release
     mgr._named_sessions["work"] = named = AsyncMock(spec=HostSession)
+    named._session = MagicMock(spec=ShellSession)
+    mgr._named_session_locks["work"] = asyncio.Lock()
     with pytest.raises(asyncio.CancelledError):
         await result_within(mgr.close_all(), LONG_DEADLINE)
 
     default.close.assert_awaited_once_with()
-    assert mgr._session is default
+    default._abandon.assert_called_once_with()
     named.close.assert_not_called()
-    assert mgr._named_sessions == {"work": named}
+    named._session._abandon.assert_called_once_with()
+    assert (mgr._session, mgr._named_sessions) == (None, {})
+    assert mgr._named_session_locks == {}
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_telnet_session_aborts_its_client_at_once():
+    """A named session's client is its own: nothing else would let go of the line."""
+    reader, writer, _ = fake_stream([])
+    client = stream_client(reader, writer, single_client=True)
+    session = TelnetSession(reader, writer, client=client)
+    with patch.object(client, "abort", wraps=client.abort) as abort:
+        session._abandon()
+    abort.assert_called_once_with()
+    assert (client.reader, client.writer) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_ssh_session_ends_a_channel_that_still_has_text_to_send():
+    """Its connection may stay open, so the channel cannot wait for a shell that never reads."""
+    done = asyncio.Event()
+
+    async def never_reads(process) -> None:
+        await done.wait()
+
+    async with (
+        ssh_server(
+            Offered(), accepted_password=DEVICE_PASSWORD, process_factory=never_reads
+        ) as port,
+        asyncssh.connect(
+            "127.0.0.1", port, username="u", password=DEVICE_PASSWORD, known_hosts=None, config=None
+        ) as conn,
+    ):
+        session = SshSession(conn, terminal=False)  # no line editor reads it on the server
+        try:
+            await session.open_transport()
+            channel = session._process.channel
+            await session.write_transport(data="x" * (8 << 20))
+            assert channel.get_write_buffer_size() > 0, "the send window is full"
+            session._abandon()
+            await asyncio.wait_for(channel.wait_closed(), 5.0)
+        finally:
+            done.set()
+
+
+def test_an_abandoned_ssh_session_is_closed_though_its_abort_fails():
+    session = SshSession(MagicMock())
+    session._process = process = MagicMock()
+    process.channel.abort.side_effect = OSError("gone")
+    with pytest.raises(OSError, match="gone"):
+        session._abandon()
+    assert session._closed
+    session._abandon()
+    process.channel.abort.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_close_all_closes_a_session_registered_while_another_one_closes(fails):
+    """Nothing leaves the registry unclosed, and a close that raises is not tried again."""
+    mgr = session_manager(name="h")
+    late = AsyncMock(spec=HostSession)
+
+    async def release() -> None:
+        await asyncio.sleep(0)
+        mgr._named_sessions["late"] = late
+        if fails:
+            raise OSError("gone")
+
+    mgr._named_sessions["work"] = work = AsyncMock(spec=HostSession)
+    work.close.side_effect = release
+    await asyncio.wait_for(mgr.close_all(), LONG_DEADLINE)
+    work.close.assert_awaited_once_with()
+    late.close.assert_awaited_once_with()
+    assert mgr._named_sessions == {}
 
 
 @pytest.mark.asyncio
@@ -2350,7 +2426,7 @@ from otto.host.errors import ConsoleError
 from otto.host.options import ConsoleOptions
 from otto.host.session import TelnetSession
 from otto.host.telnet import ReadGate
-from tests.unit.host._telnet_fakes import stream_client
+from tests.unit.host._telnet_fakes import fake_stream, stream_client
 
 
 async def _noop(*a, **k): ...
@@ -3258,7 +3334,6 @@ async def test_default_telnet_session_close_goes_through_shared_client():
     The writer is closed exactly once, by the client's release, never by the
     session itself.
     """
-    from tests.unit.host._telnet_fakes import fake_stream
 
     events: list[str] = []
     reader, writer, _ = fake_stream(events)
@@ -3277,7 +3352,6 @@ async def test_default_telnet_session_close_goes_through_shared_client():
 @pytest.mark.asyncio
 async def test_needs_recovery_session_closes_the_same_way():
     """A session marked ``_needs_recovery`` records the identical close sequence."""
-    from tests.unit.host._telnet_fakes import fake_stream
 
     sequences = []
     for needs_recovery in (False, True):
@@ -3364,10 +3438,8 @@ def test_session_requires_exactly_one_client():
 
 
 @pytest.mark.asyncio
-async def test_each_production_session_shares_its_clients_gate(monkeypatch):
+async def test_each_production_session_shares_its_clients_gate():
     """Default, named (and exec-pool) and console sessions all borrow their client's gate."""
-    from otto.host import session as session_mod
-    from tests.unit.host._telnet_fakes import fake_stream
 
     # The default session: the manager's cached client.
     reader, writer, _ = fake_stream([])
@@ -3386,12 +3458,11 @@ async def test_each_production_session_shares_its_clients_gate(monkeypatch):
         owned.append(client)
         return client
 
-    monkeypatch.setattr(session_mod, "TelnetClient", _dial)
     conn = SimpleNamespace(
         term="telnet",
-        credentials=("u", SecretStr("p")),
         telnet_target=AsyncMock(return_value=SimpleNamespace(host="127.0.0.1", port=23)),
-        telnet_options=shared.options,
+        credentials=("", None),
+        _new_telnet_client=_dial,
     )
     named = await session_manager(connections=conn, name="h")._open_transport_session(named=True)
     assert named._read_gate is owned[0]._read_gate

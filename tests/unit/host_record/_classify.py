@@ -223,13 +223,6 @@ _LOCAL_LOGIN = 1837
 _RESTRUCTURE = 1826
 """Open: containers on any parent, named sessions on a console or embedded host."""
 
-_EMBEDDED_LOGIN = 1836
-"""Open: ``login`` is not built on an embedded host (EmbeddedHost.run_login)."""
-_EMBEDDED_LOGIN_SITE = (
-    "EmbeddedHost.run_login; ruled 2026-12-08 (the maintainer): every verb exists on "
-    "every host type"
-)
-
 _NO_USERS_GENERIC = (
     "the device fact is real (embedded_host._NO_USERS), but this refusal does not come "
     "from that Limitation: it is a generic 'not supported' raise, where the spec asks "
@@ -353,14 +346,6 @@ TABLE: tuple[Entry, ...] = (
         NOT_BUILT,
         issue=_RESTRUCTURE,
         what="`login` on a container whose parent is the local host",
-    ),
-    Entry(
-        "NotImplementedError",
-        "Interactive sessions for embedded hosts are not yet implemented",
-        NOT_BUILT,
-        cite=_EMBEDDED_LOGIN_SITE,
-        issue=_EMBEDDED_LOGIN,
-        what="`login` on an embedded device",
     ),
     Entry(
         "NotImplementedError",

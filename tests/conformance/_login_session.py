@@ -15,11 +15,12 @@ container, ``exit`` (:func:`leave`).
 
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from otto.host.options import UNESCAPED_IAC
 from otto.result import CommandResult
-from otto.utils import ESCAPE_SEQUENCE, Status, wait_for
+from otto.utils import ESCAPE_SEQUENCE, Status, strip_escape_sequences, wait_for
 from tests.conformance import _login_child
 from tests.conformance._bed import bed_exact_output, bed_host_id, bed_lab_of
 from tests.conformance._container_cells import ensure_running
@@ -36,7 +37,7 @@ from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX
 from tests.e2e._otto_subprocess import PROJECT1
-from tests.e2e.host._pty_driver import BANNER, DISCONNECTED, round_trip
+from tests.e2e.host._pty_driver import BANNER, DISCONNECTED, output_line, round_trip
 
 LOGIN_TERMS = ("ssh", "telnet", "console")
 """The terms a person logs in to a unix host by."""
@@ -119,7 +120,7 @@ def proxy_user(resolved: ResolvedCell) -> str:
 
 
 def cli_argv(resolved: ResolvedCell, user: "str | None" = None) -> "list[str]":
-    """otto's argv for a login to *resolved*'s unix host, as its lab data names it.
+    """otto's argv for a login to *resolved*'s unix or embedded host, as its lab data names it.
 
     ``--user`` *user* where given; on the proxied leg, where none is given, the
     leg's own proxied login (:func:`proxy_user`).
@@ -141,7 +142,7 @@ async def login_capture(
 
     A container's is the child's container form, on this worker's running
     container of the cell (started here if none is, so the child starts none).
-    A unix host's is the command line (:func:`cli_argv`), as *user* where given.
+    Any other host's is the command line (:func:`cli_argv`), as *user* where given.
     """
     if resolved.family == CONTAINER:
         parent, name = await ensure_running(resolved.cell.element)
@@ -250,10 +251,35 @@ def enter(capture: LoginCapture, resolved: ResolvedCell) -> None:
         ) from error
 
 
-def answered(
+@dataclass(frozen=True)
+class Reply:
+    """What the terminal showed for one typed command, from its first key to its answer."""
+
+    command: str
+    """What was typed."""
+
+    line: str
+    """The answer, which was shown as a line of its own."""
+
+    read: bytes
+    """Everything shown, the answer's line included."""
+
+    @property
+    def echoed(self) -> bool:
+        """Whether what was typed was shown before the answer.
+
+        Read apart from the answer, which can hold the typed words itself: a
+        Zephyr shell answers a word it does not know by printing it back.
+        """
+        answer = output_line(self.line).search(self.read)
+        before = self.read if answer is None else self.read[: answer.start()]
+        return self.command in strip_escape_sequences(decoded(before))
+
+
+def replied(
     capture: LoginCapture, resolved: ResolvedCell, token: str, *, typed: "str | None" = None
-) -> str:
-    """Have the shell print *token* through the cell's plant, wait for it as a line; the line.
+) -> Reply:
+    """Have the shell print *token* through the cell's plant, wait for it as a line; the reply.
 
     *typed*, when given, is the shell word typed in *token*'s place: one the
     shell turns into *token* (:func:`split_word`), so the typed command's echo
@@ -262,22 +288,30 @@ def answered(
     command = resolved.vocabulary.distinct_answer_template.format(token=typed or token)
     answer = resolved.vocabulary.distinct_answer_value_template.format(token=token)
     try:
-        round_trip(capture, command, answer, timeout=ANSWER_S)
+        read = round_trip(capture, command, answer, timeout=ANSWER_S)
     except TimeoutError as error:
         raise AssertionError(
             f"{cell_label(resolved)}: {command!r} was not answered {answer!r} within "
             f"{ANSWER_S}s; {shown(capture)}"
         ) from error
-    return answer
+    return Reply(command, answer, read)
+
+
+def answered(
+    capture: LoginCapture, resolved: ResolvedCell, token: str, *, typed: "str | None" = None
+) -> str:
+    """The line :func:`replied` waits for, for a caller that asks nothing else of the reply."""
+    return replied(capture, resolved, token, typed=typed).line
 
 
 def split_word(token: str) -> str:
-    """*token* as a POSIX shell word whose typed text does not hold its marker prefix whole.
+    """*token* as a shell word whose typed text does not hold its marker prefix whole.
 
     An empty quoted string after :data:`OTTO_SENTINEL_PREFIX` (``__OTTO_''<id>_END``):
     the shell joins the parts back into *token*, so only the command's output
-    holds the whole marker, never the echo of what was typed. Every login cell's
-    shell is POSIX.
+    holds the whole marker, never the echo of what was typed. A POSIX shell
+    does, and so does a Zephyr shell, which removes the quotes from each word
+    before it looks the command up (``subsys/shell/shell_utils.c``, ``make_argv``).
     """
     if not token.startswith(OTTO_SENTINEL_PREFIX):
         raise ValueError(f"{token!r} does not start with {OTTO_SENTINEL_PREFIX!r}")

@@ -11,7 +11,7 @@ from .calls_command import COMMAND
 from .calls_login import calls, seen
 from .double_login import NOT_A_TTY, Key, keyboard
 from .scenarios import scenarios
-from .scenarios_line import LOGIN, OWN, build_telnet_world
+from .scenarios_line import DEVICE, DEVICE_BASELINE, LOGIN, OWN, build_telnet_world
 from .scenarios_ssh import CHAIN
 
 
@@ -353,24 +353,52 @@ async def test_exit_after_a_hop_is_typed_again_at_the_logins_prompt_and_ends_the
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("scenario_id", "message"),
-    [
-        ("embedded-telnet", "Interactive sessions for embedded hosts are not yet implemented"),
-        (
-            "container-on-local",
-            (
+async def test_a_login_on_a_device_types_at_its_shell_once_it_was_handed_over():
+    """Nothing greets the person before the line that hands the shell over, and ``exit``, which
+    the device does not know, leaves them at its prompt until they end input."""
+    part = await _part("embedded-telnet", _call("embedded-telnet", "login-exit"))
+    assert [s["step"] for s in part["outside"] if s["channel"] == "t1"] == [
+        "line-connect",
+        "terminal-restored",
+        "ran",
+        "ran",
+        "line-close",
+    ]
+    assert [s["text"] for s in _steps(part, "terminal-shown")] == [
+        "\r\nuart:~$ ",
+        "\r\nZephyr version 3.7.0\r\nuart:~$ ",
+        "\r\nexit: command not found\r\nuart:~$ ",
+    ]
+    assert _terminal(part) == [
+        ("terminal-typed", DEVICE_BASELINE),
+        ("terminal-typed", "exit"),
+        ("terminal-end-of-input", ""),
+    ]
+    assert part["outcome"]["outcome"] == COMPLETED
+    rows = [(c["command"], c["ran_as"], c["output"]) for c in part["outcome"]["commands"]]
+    assert rows == [(line, DEVICE.identity, "agrees") for line in (DEVICE_BASELINE, "exit")]
+
+
+@pytest.mark.asyncio
+async def test_a_login_as_a_user_on_a_device_is_refused_before_it_connects():
+    part = await _part("embedded-telnet", _call("embedded-telnet", "login-user-named-user"))
+    assert part["outside"] == []
+    assert part["outcome"]["outcome"] == REFUSED
+    assert "user= is not supported on this host" in part["outcome"]["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_login_exit_records_the_products_own_refusal():
+    part = await _part("container-on-local", _call("container-on-local", "login-exit"))
+    assert part["outcome"] == {
+        "outcome": REFUSED,
+        "error": {
+            "type": "NotImplementedError",
+            "message": (
                 "DockerContainerHost.login() requires an SSH-based parent host; "
                 "got parent of type LocalHost."
             ),
-        ),
-    ],
-)
-async def test_login_exit_records_the_products_own_refusal(scenario_id, message):
-    part = await _part(scenario_id, _call(scenario_id, "login-exit"))
-    assert part["outcome"] == {
-        "outcome": REFUSED,
-        "error": {"type": "NotImplementedError", "message": message},
+        },
     }
 
 

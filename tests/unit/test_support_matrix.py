@@ -9334,16 +9334,17 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
     login = overview.split("\n### Login\n", 1)[1].split("\n(command-contracts-checked)=", 1)[0]
     assert f"`login-frame`: you can {VOICE['login-frame'].capability}." in login
     assert (
-        "Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on "
-        "a GNU/Linux machine over `console`."
+        "Checked on a GNU/Linux machine, a BusyBox device and a Zephyr board over `telnet`, "
+        "and on a GNU/Linux machine and a Zephyr board over `console`, and on a GNU/Linux "
+        "machine and a BusyBox device over `ssh`."
     ) in login
     assert (
         "A login as another user through a login proxy (`--user`) is checked only on hosts "
         "that declare such a user: a GNU/Linux machine over `ssh` and `telnet`."
     ) in login
     assert (
-        "Not checked on a console served by QEMU's raw telnet bridge, where a login currently "
-        "types stray bytes and drops your first keystroke (issue #2037)."
+        "Not checked on a BusyBox device's console served by QEMU's raw telnet bridge, where a "
+        "login currently types stray bytes and drops your first keystroke (issue #2037)."
     ) in login
     assert "container" not in login
     assert "0xFF" not in login
@@ -9363,22 +9364,13 @@ def test_the_login_paragraph_names_hosts_only_the_bed_reaches():
         assert HOST_KIND_VOICE[kind] not in login, kind
 
 
-def test_an_embedded_board_s_login_row_quotes_the_error_otto_raises():
-    """The ``login-frame`` sentence for a Zephyr board quotes otto's own refusal, not a guess."""
-    source = (CHECKOUT_ROOT / "src" / "otto" / "host" / "embedded_host.py").read_text()
-    sentence = VOICE["login-frame"].not_observable_here["zephyr-"]
-    quoted = sentence.split('"')[1]
-    assert f'"{quoted}"' in source or f"'{quoted}'" in source, quoted
-    assert "refuses nothing" not in sentence
-
-
 def test_a_not_observable_row_of_a_family_with_its_own_sentence_says_that_one():
     """``meaning`` takes the surface's sentence for the profile's family, and only there."""
     cell = {"status": "not-observable"}
     coverage = CellCoverage(elements=["z1"], observed_on=[], not_observable=["z1"], unaccounted=[])
-    zephyr = meaning("login-frame", cell, coverage, profile_id="zephyr-3.7")
-    assert zephyr == VOICE["login-frame"].not_observable_here["zephyr-"]
-    other = meaning("login-frame", cell, coverage, profile_id="busybox-1.36")
+    zephyr = meaning("put-placement", cell, coverage, profile_id="zephyr-3.7")
+    assert zephyr == VOICE["put-placement"].not_observable_here["zephyr-"]
+    other = meaning("put-placement", cell, coverage, profile_id="busybox-1.36")
     assert "otto refuses nothing here" in other
 
 

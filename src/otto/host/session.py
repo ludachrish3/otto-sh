@@ -106,7 +106,6 @@ from .telnet import (
     TELNET_EOL,
     ReadGate,
     ReadGateClosed,
-    TelnetClient,
     retries_failed_open,
     telnet_line_ends,
 )
@@ -144,6 +143,7 @@ if TYPE_CHECKING:
     # early return — see that method and its row in
     # tests/unit/test_import_contracts.py.
     from .session_setup import SessionSetup, SetupKind
+    from .telnet import TelnetClient
 
 import logging
 
@@ -183,6 +183,13 @@ def _handle_turn(handle: object) -> object:
     """Return the turn of the session a :class:`HostSession` wraps; ``None`` before it wraps one."""
     return _turn_of(getattr(handle, "_session", None))
 
+
+_SLOT_HELD = (
+    "this console serves ONE client at a time, so its slot is most "
+    "likely still held — by another otto run, a stray client, or a "
+    "wedged console that needs restarting"
+)
+"""The likely cause when a console that serves one client connects and then says nothing."""
 
 _in_own_turn = in_turn(_turn_of)
 """Run a :class:`ShellSession` typing step inside the session's turn (``ShellSession._turn``)."""
@@ -418,7 +425,9 @@ def scoped_source(pattern: str | re.Pattern[str]) -> str:
     return scoped
 
 
-def ready_pattern(m: SessionMarkers, *, line_ending: bool = False) -> re.Pattern[str]:
+def ready_pattern(
+    m: SessionMarkers, *, line_ending: bool = False, rest: str = ""
+) -> re.Pattern[str]:
     r"""Compile the pattern a readiness handshake's reply has to satisfy.
 
     Line-anchored (or buffer-start) + ANSI-absorbing, so the marker can't
@@ -434,10 +443,15 @@ def ready_pattern(m: SessionMarkers, *, line_ending: bool = False) -> re.Pattern
     would match or not depending on whether it had arrived yet, and the
     handshake's measurement needs the whole line.
 
+    *rest* is the pattern of what a frame's shell prints after READY
+    (:attr:`~otto.host.command_frame.CommandFrame.ready_rest`), read with it
+    for the same reason: what is left behind reaches the next reader. With
+    *line_ending* it is not read: READY's line is then READY alone.
+
     Module level rather than a closure in ``ShellSession._handshake`` so
     the shape can be pinned directly against what the dialects render.
     """
-    tail = r"\r*\n" if line_ending else ""
+    tail = r"\r*\n" if line_ending else rest
     return re.compile(rf"(?:^|\r|\n)(?:{ESCAPE_SEQUENCE})*" + re.escape(m.ready) + tail)
 
 
@@ -2032,15 +2046,15 @@ class ShellSession(ABC, _ReadHookGuard):
         """Close the session and release resources."""
         ...
 
-    # The default only marks the session closed: most sessions ride a
-    # connection their manager aborts.
+    # The default only marks the session closed.
     def _abandon(self) -> None:
         """Release, synchronously, awaiting nothing, what this session holds beyond its connection.
 
         For a session manager dropped unclosed (:meth:`SessionManager._abandon`).
-        A session over a host connection holds nothing of its own: aborting
-        the connection ends it, and it is marked closed. Only the local shell,
-        a process of otto's own, overrides it (:meth:`LocalSession._abandon`).
+        A session that holds something of its own overrides it: a client
+        (:meth:`TelnetSession._abandon`), a channel (:meth:`SshSession._abandon`),
+        a process (:meth:`LocalSession._abandon`). One already released is
+        only marked closed.
         """
         self._mark_closed()
 
@@ -2296,7 +2310,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 lambda data: self.write_transport(data=data),
                 _expect,
                 lambda m: self._handshake_payload(m, save=save, work=lines),
-                lambda m: ready_pattern(m, line_ending=measures),
+                lambda m: ready_pattern(m, line_ending=measures, rest=self._frame.ready_rest),
                 lambda: self._markers,
                 settle=0.0,
                 probe_timeout=self._init_probe_interval,
@@ -2595,11 +2609,7 @@ class ShellSession(ABC, _ReadHookGuard):
                 "set, such as a prompt hook that reads input?); no login was typed there"
             )
         elif self._frame.single_client_console:
-            why = (
-                "this console serves ONE client at a time, so its slot is most "
-                "likely still held — by another otto run, a stray client, or a "
-                "wedged console that needs restarting"
-            )
+            why = _SLOT_HELD
         else:
             why = (
                 "the shell may never have started, or the login never completed "
@@ -4731,6 +4741,18 @@ class SshSession(_PatternReaderTransport, ShellSession):
             self._reader = None
         self._alive = False
 
+    @override
+    def _abandon(self) -> None:
+        """Abort the channel: its connection may outlive this session.
+
+        :meth:`close` lets the channel send what is written first, which it
+        never does to a shell that has stopped reading.
+        """
+        self._mark_closed()
+        process, self._process, self._reader = self._process, None, None
+        if process is not None:
+            process.channel.abort()
+
 
 async def _readuntil_past_limit(
     reader: Any, pattern: re.Pattern[bytes], *, bounded: bool, taken: bytearray
@@ -4934,6 +4956,9 @@ class TelnetSession(ShellSession):
         # session's own). Either way its close() is the one closer; it is
         # idempotent and joins a close already running.
         self._client = client
+        # That client or the console's, whichever was given: what both
+        # close() and _abandon() release.
+        self._holder: "TelnetClient | ConsoleClient" = holder
         # Every read of the stream runs inside its client's gate, which the
         # client's release closes: a read that starts after that fails as a
         # dropped line instead of colliding with the release's own read.
@@ -5178,12 +5203,19 @@ class TelnetSession(ShellSession):
             await self._hand_back_line()
         finally:
             try:
-                if self.console_client is not None:
-                    await self.console_client.close()
-                elif self._client is not None:
-                    await self._client.close()
+                await self._holder.close()
             finally:
                 self._alive = False
+
+    @override
+    def _abandon(self) -> None:
+        """Abort the client that holds the streams, with no drain and no logout.
+
+        A named session's client is its own, so nothing else would. The
+        client's abort leaves alone a stream a close has already taken.
+        """
+        self._holder.abort()
+        self._mark_closed()
 
 
 def _runs_local_shells() -> bool:
@@ -8375,18 +8407,16 @@ class SessionManager:
                 shell_history=self._shell_history,
             )
         if term == "telnet":
-            user, password = self._connections.credentials
+            # The credential first: one that cannot be resolved is refused
+            # before a forward is opened for it.
+            credentials = self._connections.credentials
             # Ask the ConnectionManager WHERE to dial rather than
             # reading `.ip` off it: behind a hop those differ, and
             # the raw address is the guest's own loopback — i.e.
             # this machine. See `ConnectionManager.telnet_target`.
             target = await self._connections.telnet_target()
-            client = TelnetClient(
-                target.host,
-                user=user,
-                password=password,
-                options=self._connections.telnet_options,
-                connect_port=target.port,
+            client = self._connections._new_telnet_client(  # noqa: SLF001 — intra-package: the manager builds its clients
+                target, credentials=credentials
             )
             # A caller-side ``wait_for`` cancellation can land
             # anywhere in ``connect()`` (TCP, ECHO negotiation,
@@ -9008,7 +9038,7 @@ class SessionManager:
 
         An exec-pool name is never opened again, so its lock has no other
         holder to race; an ordinary named session's lock is kept until
-        :meth:`close_all`, which no open can race.
+        :meth:`close_all`, since an open of the same name may be waiting on it.
         """
         self._named_sessions.pop(name, None)
         if name.startswith(_EXEC_POOL_PREFIX):
@@ -9334,11 +9364,12 @@ class SessionManager:
         """Drop every session synchronously, awaiting nothing; the counterpart of :meth:`close_all`.
 
         For a host dropping this manager unclosed (a rebuild, a forced run's
-        abandonment). Each session releases what it holds beyond its
-        connection (:meth:`ShellSession._abandon`): a local shell's process
-        group is killed, so it cannot outlive otto, and a local terminal
-        session's shell session is swept while its relay ran (which lists the
-        machine's processes: ``/proc``, or ``ps`` on macOS). One session's failure is
+        abandonment), and for a :meth:`close_all` that is cancelled. Each
+        session releases what it holds beyond its connection
+        (:meth:`ShellSession._abandon`): a local shell's process group is
+        killed, so it cannot outlive otto, and a local terminal session's
+        shell session is swept while its relay ran (which lists the machine's
+        processes: ``/proc``, or ``ps`` on macOS). One session's failure is
         logged at debug level and never skips the others.
         """
         named = [handle._session for handle in self._named_sessions.values()]  # noqa: SLF001 — the manager owns its handles
@@ -9346,6 +9377,7 @@ class SessionManager:
         self._session = self._plain_session = None
         self._baseline_user = None
         self._named_sessions.clear()
+        self._named_session_locks.clear()
         self._exec_pools.clear()
         for session in sessions:
             if session is None:
@@ -9356,26 +9388,46 @@ class SessionManager:
                 logger.debug(f"{self._name}: abandoning a session failed (non-fatal): {exc!r}")
 
     async def close_all(self) -> None:
-        """Close the default session and all named sessions."""
-        if self._session:
-            await self._session.close()
-            self._session = None
-            self._baseline_user = None
-        if self._plain_session:
-            await self._plain_session.close()
-            self._plain_session = None
+        """Close the default session and all named sessions.
 
-        if self._named_sessions:
-            await asyncio.gather(
-                *(session.close() for session in self._named_sessions.values()),
-                return_exceptions=True,
-            )
-            self._named_sessions.clear()
-        # The pools' sessions are named sessions, closed just above.
-        self._exec_pools.clear()
+        A named session that registers while others close is closed too.
 
-        # Drop the per-name locks too. close_all() is a teardown point with
-        # no concurrent open_session() in flight, so clearing here is race-free
-        # (unlike per-session reclamation) and caps lock-dict growth at the set
-        # of names seen since the last close_all rather than process lifetime.
+        A cancelled call closes no more: every session it had not finished
+        closing is released at once, with no drain and no await, and the
+        cancellation goes on. Nothing closes this manager's sessions
+        afterwards, and one that kept a client of its own would hold the one
+        line of a host that serves one client.
+        """
+        try:
+            if self._session:
+                await self._session.close()
+                self._session = None
+                self._baseline_user = None
+            if self._plain_session:
+                await self._plain_session.close()
+                self._plain_session = None
+
+            # An open that was under way may register its session while these
+            # close, so only what was closed leaves the registry (whether or
+            # not its close raised), and the rest is closed in turn. Nothing
+            # is awaited between the last look and the return.
+            while self._named_sessions:
+                closing = dict(self._named_sessions)
+                await asyncio.gather(
+                    *(session.close() for session in closing.values()),
+                    return_exceptions=True,
+                )
+                for name, session in closing.items():
+                    if self._named_sessions.get(name) is session:
+                        del self._named_sessions[name]
+            # The pools' sessions are named sessions, closed just above.
+            self._exec_pools.clear()
+        except asyncio.CancelledError:
+            self._abandon()
+            raise
+
+        # Drop the per-name locks too, which caps lock-dict growth at the set of
+        # names seen since the last close_all rather than process lifetime. An
+        # open still under way keeps the lock it holds, and looks for another
+        # session of its name again before it registers.
         self._named_session_locks.clear()

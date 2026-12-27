@@ -52,6 +52,9 @@ class TestFraming:
         # turn echo off so the echoed END marker can't desync the read loop.
         assert FRAME.handshake(M) == f"shell echo off\r{M.ready}\n"
 
+    def test_echo_is_turned_on_for_a_person(self):
+        assert FRAME.restore_interactive() == "shell echo on"
+
     def test_inherits_zephyr_end_pattern(self):
         assert FRAME.end_pattern(M).pattern == re.escape(M.end_prefix)
 

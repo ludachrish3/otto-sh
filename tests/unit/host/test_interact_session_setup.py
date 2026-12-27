@@ -209,6 +209,39 @@ async def test_bridge_replays_hops_over_the_framed_session_before_the_hook(hook,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("last_line", [None, "2>/dev/null stty echo || :", "shell echo on"])
+async def test_a_last_line_is_typed_once_and_bare(hook, last_line):
+    """The frame's own restore line, given as the last line, is not framed and not typed early.
+
+    A landing whose restore line is another one still gets its own first.
+    """
+    console = _Console(DialectShell())
+    residual = await interact._run_session_setup_on_bridge(
+        write_remote=console.write_remote,
+        read_remote=console.read_remote,
+        newline=b"\n",
+        host_name="h",
+        host_id="h",
+        bridge=BridgeSetup(
+            setup=SessionSetup(name="t7-export"),
+            landing_frame=None,
+            target_frame=BashFrame(),
+            creds=[],
+            init_timeout=None,
+        ),
+        proxy_hops=[],
+        via_login="",
+        log_line=lambda _l: None,
+        last_line=last_line,
+    )
+    assert isinstance(residual, bytes)
+    restore = BashFrame().restore_interactive()
+    restores = [w.decode() for w in console.sent if restore.encode() in w]
+    assert len(restores) == (1 if last_line == restore else 2)
+    assert (restores[-1] == f"{restore}\n") is (last_line is not None)
+
+
+@pytest.mark.asyncio
 async def test_raw_landing_on_the_bridge_sends_nothing_before_the_hook():
     async def fn(session, ctx):
         await session.send("python3\n")

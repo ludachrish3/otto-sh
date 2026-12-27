@@ -19,6 +19,9 @@ The page these back is ``docs/cli/host/families.md``, whose byte-for-byte
 sync with the tree is pinned in ``tests/unit/test_support_matrix.py``.
 """
 
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
 from otto.host.capability_grid import (
@@ -29,6 +32,7 @@ from otto.host.capability_grid import (
     shipped_host_families,
 )
 from otto.host.embedded_host import EmbeddedHost
+from otto.host.errors import UnsupportedOptionError
 from otto.host.limitation import Limitation
 from otto.host.os_profile import register_host_class
 from otto.host.remote_host import RemoteHost
@@ -125,6 +129,28 @@ class TestTheDeclarationItself:
                 assert all(
                     "tests/measurements/zephyr_privilege/" in m for m in limitation.measured_on
                 )
+
+    @pytest.mark.parametrize("family", shipped_host_families(), ids=lambda f: f.name)
+    def test_a_family_with_no_identity_to_pick_says_why_it_refuses_one(self, family):
+        """``login`` refuses ``user=`` there with ``user_refusal``'s reason: there must be one."""
+        caps = family.capabilities
+        if caps.session_identity is SessionIdentity.none:
+            assert caps.user_refusal is not None
+            assert "login" in caps.user_refusal.affects
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("family", shipped_host_families(), ids=lambda f: f.name)
+    async def test_login_refuses_a_user_only_where_there_is_none_to_pick(self, family):
+        host = object.__new__(family.cls)
+        host.name = "h"
+        opened = AsyncMock()
+        refused = family.capabilities.session_identity is SessionIdentity.none
+        with (
+            patch.object(family.cls, "run_login", opened),
+            pytest.raises(UnsupportedOptionError) if refused else nullcontext(),
+        ):
+            await host.login(user="admin")
+        assert opened.await_count == (0 if refused else 1)
 
     def test_a_refused_user_with_no_reason_is_refused(self):
         with pytest.raises(ValueError, match="set user_refusal exactly when"):

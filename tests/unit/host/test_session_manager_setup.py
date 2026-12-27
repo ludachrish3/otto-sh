@@ -835,6 +835,7 @@ def _term_conn(term):
         ssh=ssh,
         telnet=telnet,
         telnet_target=telnet_target,
+        _new_telnet_client=_StubTelnetClient,
     )
 
 
@@ -849,7 +850,6 @@ async def test_every_transport_arm_builds_the_session_with_the_landing_frame(
     recorded = _recording_transport(built)
     monkeypatch.setattr(session_mod, "SshSession", recorded)
     monkeypatch.setattr(session_mod, "TelnetSession", recorded)
-    monkeypatch.setattr(session_mod, "TelnetClient", _StubTelnetClient)
 
     landing = BashFrame() if has_landing else None
     command = ZephyrFrame()

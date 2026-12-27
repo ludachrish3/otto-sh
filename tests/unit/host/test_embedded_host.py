@@ -2,9 +2,9 @@
 Tests for EmbeddedHost (Phase 3 skeleton).
 
 These cover construction, the OS-family schema fields, host naming, file
-transfer wiring, and the not-yet-implemented interactive bridge. Zephyr command
-framing is exercised in ``test_zephyr.py``; the console transfer backend in
-``test_embedded_transfer.py``.
+transfer wiring, and the calls the family refuses. Zephyr command framing is
+exercised in ``test_zephyr.py``, the console transfer backend in
+``test_embedded_transfer.py`` and ``login`` in ``test_embedded_login.py``.
 """
 
 from pathlib import Path
@@ -210,23 +210,11 @@ class TestDryRun:
 
 
 # ---------------------------------------------------------------------------
-# Not-yet-implemented surfaces
+# Refused surfaces
 # ---------------------------------------------------------------------------
 
 
-class TestNotImplemented:
-    @pytest.mark.asyncio
-    async def test_login_raises(self, host: EmbeddedHost):
-        with pytest.raises(NotImplementedError):
-            await host.login()
-
-    @pytest.mark.asyncio
-    async def test_login_user_raises(self, host: EmbeddedHost):
-        """Task 9: embedded hosts accept `user` for signature parity but
-        still raise — a login-less RTOS shell has nothing to proxy."""
-        with pytest.raises(NotImplementedError):
-            await host.login(user="root")
-
+class TestRefused:
     @pytest.mark.asyncio
     async def test_login_force_off_a_console_is_refused(self, host: EmbeddedHost):
         """``--force`` is a console reset; on a telnet term it is refused as on unix."""
@@ -234,11 +222,6 @@ class TestNotImplemented:
             ValueError, match=r"--force applies to console hosts only \(term is 'telnet'\)"
         ):
             await host.login(force=True)
-
-    @pytest.mark.asyncio
-    async def test_login_force_on_a_console_still_raises_not_implemented(self):
-        with pytest.raises(NotImplementedError):
-            await _embedded_console().login(force=True)
 
     @pytest.mark.asyncio
     async def test_logout_is_refused_off_a_console_term(self, host: EmbeddedHost):

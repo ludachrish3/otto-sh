@@ -1,10 +1,10 @@
 """
 Interactive shell bridging for remote hosts.
 
-``UnixHost._interact()`` uses this module to run ``otto host <id> login``:
-an interactive SSH or telnet shell whose stdin/stdout are bridged to the
-user's terminal and whose output is also recorded to ``session.log`` in the
-active output directory.
+Every host family's ``run_login`` uses this module for ``otto host <id>
+login``: an interactive SSH, telnet or console shell whose stdin/stdout are
+bridged to the user's terminal and whose output is also recorded to
+``session.log`` in the active output directory.
 
 The bridge is structured around three coroutines:
 
@@ -27,7 +27,8 @@ on a telnet connection that has no directional labelling.
 Window-size changes are forwarded to the remote PTY on ``SIGWINCH``. Without
 this, remote TUIs keep drawing at their original dimensions when the local
 terminal is resized: SSH and telnet both need an out-of-band resize
-message because the remote kernel has no link to the local terminal.
+message because the remote kernel has no link to the local terminal. A client
+whose far end cannot take a size sends none.
 """
 
 import asyncio
@@ -53,6 +54,7 @@ from ..logger.relay import host_command_prefix, host_output_prefix
 from ..models.base import Cred
 from ..utils import strip_escape_sequences
 from .command_frame import CommandFrame
+from .errors import SessionSetupError
 from .exit_status import exit_status_of
 from .host import DEFAULT_COMMAND_TIMEOUT
 from .login_proxy import prove_landing, run_proxy
@@ -574,6 +576,7 @@ async def _run_session_setup_on_bridge(  # noqa: PLR0913 — wide bridge entry p
     log_line: Callable[[str], None],
     term: str | None = None,
     console_client: "ConsoleClient | None" = None,
+    last_line: str | None = None,
 ) -> bytes:
     """Land, hop, run the hook, enter the frame, restore the terminal; return the residual.
 
@@ -599,6 +602,11 @@ async def _run_session_setup_on_bridge(  # noqa: PLR0913 — wide bridge entry p
     console bridge's client, so the hook's ``console_login()`` can run it;
     ``None`` on every other transport. *bridge* carries the hook and the
     host's session fields, as the host's own session manager holds them.
+
+    With *last_line* (see :func:`run_telnet_login`) the final restore step is
+    typed as it is and its reply left for the pumps, and a landing frame whose
+    restore step is that same line skips it: the hook's commands, framed for a
+    shell that does not echo, still have to run.
     """
     # Local, like SessionManager._apply_session_setup's: `otto.host.session_setup`
     # is off the CLI startup import graph and this module is on it, so a host
@@ -644,7 +652,7 @@ async def _run_session_setup_on_bridge(  # noqa: PLR0913 — wide bridge entry p
     # The session's one restore step, in the landing frame's dialect: on a
     # console, the settings the landing handshake saved; elsewhere echo.
     restore = session._restore_line()  # noqa: SLF001 — the bridge is this session's manager
-    if restore is not None:
+    if restore is not None and restore != last_line:
         await session.run_cmd(cmd=restore)
     handle = HostSession(
         name="login",
@@ -676,7 +684,10 @@ async def _run_session_setup_on_bridge(  # noqa: PLR0913 — wide bridge entry p
     await apply_session_setup(session, handle, ctx, setup, target_frame)
     restore = session._restore_line(target_frame)  # noqa: SLF001 — the bridge is this session's manager
     if restore is not None:
-        await session.run_cmd(cmd=restore)
+        if last_line is None:
+            await session.run_cmd(cmd=restore)
+        else:
+            await session.write_transport(data=restore + "\n")
     return session.take_residual()
 
 
@@ -725,7 +736,7 @@ async def _run_bridge(
     *,
     write_remote: _WriteRemote,
     read_remote: Callable[[], Awaitable[bytes]],
-    install_sigwinch: Callable[[], Callable[[], None]],
+    install_sigwinch: "Callable[[], Callable[[], None]] | None",
     on_output_line: Callable[[str], None],
     banner: str | None = None,
     prelude: bytes | None = None,
@@ -740,6 +751,9 @@ async def _run_bridge(
         ``True`` when the remote side's pump finished (the remote ended the
         session), ``False`` when the user ended it (the escape byte or stdin
         EOF).
+
+    *install_sigwinch* has local resizes forwarded for as long as the bridge
+    runs; ``None`` for a far end that is never told the size.
 
     If *banner* is provided, it is written to stderr **after** raw mode is
     applied. Printing the banner before raw mode opens a window where a
@@ -782,7 +796,7 @@ async def _run_bridge(
             return None
 
         uninstall_sigwinch: Callable[[], None] = _noop_uninstall
-        if stdin_is_tty:
+        if stdin_is_tty and install_sigwinch is not None:
             try:
                 uninstall_sigwinch = install_sigwinch()
             except (NotImplementedError, RuntimeError) as exc:
@@ -1023,14 +1037,28 @@ async def run_telnet_login(
     bridge_setup: "BridgeSetup | None" = None,
     transport_label: str = "telnet",
     notice: str | None = None,
+    last_line: str | None = None,
+    said_nothing: Exception | None = None,
 ) -> None:
     r"""Bridge an already-connected interactive telnet or console client to the terminal.
 
     The client must have been opened with ``interactive=True`` so the
     remote is left in its default echo mode (otto's non-interactive
     connect flow sends ``DONT ECHO`` to silence command echo — not
-    what we want here). Local ``SIGWINCH`` is forwarded as a NAWS
-    subnegotiation via the client's ``_send_naws``.
+    what we want here). The one exception is a login with a hook and a
+    *last_line* that turns the echo on: the hook's commands need it off, so
+    that client is opened without ``interactive``. Local ``SIGWINCH`` is
+    forwarded as a NAWS
+    subnegotiation via the client's ``_send_naws``, and left alone for a far
+    end that cannot take one.
+
+    *said_nothing* is raised when the far end closes the connection before it
+    ever printed anything, however the login finds out: the user's own reads
+    end, the first line otto types cannot be written, or a hook's first
+    handshake meets the end of the stream. The caller words it, since on a line
+    that serves one client it means another client holds it. ``None`` leaves
+    each of those as it is: a session that ended, or its own error. A hook's own
+    failure and a cancellation are never replaced.
 
     *transport_label* is ``"telnet"`` for a :class:`~otto.host.telnet.TelnetClient`
     or ``"console"`` for a :class:`~otto.host.console.ConsoleClient`; it names
@@ -1040,6 +1068,12 @@ async def run_telnet_login(
     *notice* is a line reported to the human (as ``[otto] <notice>`` on
     stderr, like the bridge's other status lines) before anything else runs
     on the bridge — e.g. what ``login --force``'s console reset found.
+
+    *last_line* is typed as it is, the last thing otto types before the
+    user's first key: the line that makes the shell show what is typed, on a
+    device whose framed commands need its echo off
+    (:meth:`~otto.host.command_frame.CommandFrame.restore_interactive`). Its
+    reply, a prompt, is the first thing the user sees. ``None`` types nothing.
 
     *proxy_hops*/*via_login*/*host_id* mirror :func:`run_ssh_login` (the
     ``--user`` path): non-empty hops are replayed over the bridge after login
@@ -1056,24 +1090,39 @@ async def run_telnet_login(
     """
     reader = client.reader
     writer = client.writer
+    ended = False
 
     async def write_remote(data: bytes | SecretBytes) -> None:
         writer.write(reveal_bytes(data))
 
     async def write_paced_remote(data: bytes | SecretBytes) -> None:
         # What otto types itself, paced as the term's options say.
-        await write_paced(
-            writer.write,
-            data,
-            chunk_size=client.options.write_chunk_size,
-            chunk_delay=client.options.write_chunk_delay,
-        )
+        nonlocal ended
+        try:
+            await write_paced(
+                writer.write,
+                data,
+                chunk_size=client.options.write_chunk_size,
+                chunk_delay=client.options.write_chunk_delay,
+            )
+        except ConnectionError:
+            ended = True
+            raise
 
     async def read_remote() -> bytes:
+        nonlocal ended
         try:
-            return await reader.read(4096)
+            data = await reader.read(4096)
         except Exception:  # noqa: BLE001 — I/O bridge reader, return empty on any stream error
-            return b""
+            data = b""
+        ended = ended or not data
+        return data
+
+    def closed_without_a_word() -> bool:
+        # The reader's own record, so what the console client read before this
+        # login did, and what nobody has read yet, count. A reader that keeps
+        # none (a client_factory otto could not extend) is taken to have heard.
+        return ended and not getattr(reader, "heard", True)
 
     def install_sigwinch() -> Callable[[], None]:
         loop = asyncio.get_running_loop()
@@ -1120,6 +1169,8 @@ async def run_telnet_login(
                 via_login=via_login,
                 host_id=host_id,
             )
+            if last_line is not None:
+                await write_paced_remote(last_line.encode() + _TELNET_NEWLINE)
         else:
             prelude = await _run_session_setup_on_bridge(
                 write_remote=write_paced_remote,
@@ -1133,15 +1184,24 @@ async def run_telnet_login(
                 log_line=log_file.write_line,
                 term=transport_label,
                 console_client=client if transport_label == "console" else None,
+                last_line=last_line,
             )
-        await _run_bridge(
+        remote_ended = await _run_bridge(
             write_remote=write_remote,
             read_remote=read_remote,
-            install_sigwinch=install_sigwinch,
+            install_sigwinch=install_sigwinch if client._sends_window_size else None,  # noqa: SLF001 — intra-package: the client's one switch
             on_output_line=log_file.write_line,
             banner=f"[otto] interactive session with {host_name} ({transport_label}). Press Ctrl+] to disconnect.",  # noqa: E501 — long banner string
             prelude=prelude,
         )
+        if said_nothing is not None and remote_ended and closed_without_a_word():
+            raise said_nothing
+    except SessionSetupError:
+        raise  # a hook's own failure, though it is a ConnectionError too
+    except ConnectionError as exc:
+        if said_nothing is None or exc is said_nothing or not closed_without_a_word():
+            raise
+        raise said_nothing from exc
     finally:
         log_file.write_marker("Interactive session ended")
         log_file.close()

@@ -35,8 +35,9 @@ in named parts (:class:`~tests.conformance._parts.Parts`):
   be on the host;
 
 - ``login/opens``: on an embedded host, which has no accounts, a login naming no user opens its
-  shell, which answers a fresh word (:func:`~tests.conformance._login_seen.judge_opened`). It
-  is the only login such a host owes, and made alone it takes the console's one client.
+  shell, which shows a fresh word as it is typed and answers it
+  (:func:`~tests.conformance._login_seen.judge_opened`). It is the only login such a host owes,
+  and made alone it takes the console's one client.
 
 Not asked here:
 
@@ -54,19 +55,16 @@ KNOWN BREAKS, each absorbed only in the shape it was measured in
 the last switch was typed from, the login still open until otto's escape ends it
 (:func:`~tests.conformance._login_seen.known_drop`). A login inside ``as_user()`` is whole
 in every way but one: it answers the host's login. A login naming one the server refuses is
-refused by otto before it dials, so the server is never asked (:func:`refused_undialled`). A
-login on an embedded host raises ``NotImplementedError`` before it dials
-(:func:`refused_as_unbuilt`). Each of these two is the last error the child printed, whole, so
-another one raised after it is not absorbed. Any other failure of
-those parts fails them under another name, which no expected failure holds
-(:meth:`~tests.conformance._parts.Parts.bounded`).
+refused by otto before it dials, so the server is never asked (:func:`refused_undialled`):
+that refusal is the last error the child printed, whole, so another one raised after it is not
+absorbed. Any other failure of those parts fails them under another name, which no expected
+failure holds (:meth:`~tests.conformance._parts.Parts.bounded`).
 
 Bed venue only (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``): a hermetic cell's
 users are stand-ins, and the child resolves the bed's cells.
 """
 
 import dataclasses
-import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -89,7 +87,6 @@ from tests.conformance._identity import (
 )
 from tests.conformance._known_failure import (
     AS_USER_LOGIN_ISSUE,
-    EMBEDDED_LOGIN_ISSUE,
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     KnownFailure,
@@ -104,7 +101,6 @@ from tests.conformance._login_seen import (
     Printer,
     direct_login_refusal,
     dropped_left,
-    ended_raising,
     enter_and_answer,
     enter_and_ask,
     judge_entered_as,
@@ -152,9 +148,6 @@ PATH, OPENS = "path", "opens"
 """The kinds of part only this contract judges a login in, beside the shared ``IS_USER``,
 ``LEFT`` and ``REFUSED``; :func:`~tests.conformance._login_seen.part_name` makes each one's
 name."""
-
-UNBUILT_SENTENCE = "Interactive sessions for embedded hosts are not yet implemented"
-"""What otto raises today for a login on an embedded host."""
 
 _ITEM = "test_a_library_login_lands_as_the_user_it_is_for"
 
@@ -265,14 +258,11 @@ def part_kinds(login: LibraryLogin) -> "list[str]":
 
 def broken_kind(login: LibraryLogin) -> "str | None":
     """The kind of *login*'s part a filed defect fails today: a leg's way out, who a login
-    inside ``as_user()`` is, the denial of a login the server refuses, and an embedded
-    host's login."""
+    inside ``as_user()`` is, and the denial of a login the server refuses."""
     if login.block is not None:
         return IS_USER
     if login.named is not None:
         return REFUSED
-    if login.owed is None:
-        return OPENS
     return LEFT if login.by_exit else None
 
 
@@ -301,15 +291,7 @@ def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailu
             f"a login naming one the server refuses is refused by otto before it dials, so the "
             f"server is not asked (#{LOGIN_USER_ISSUE})"
         )
-    if any(kind == OPENS for _, kind in broken):
-        why.append(f"login on an embedded host is not built (#{EMBEDDED_LOGIN_ISSUE})")
     return KnownFailure(reason="; ".join(why), raises=parts_failed(*names))
-
-
-def refused_as_unbuilt(seen: LoginSeen) -> bool:
-    """Whether *seen* is a login otto refused as not built before it dialled: the child ended
-    with that error, whole (:data:`UNBUILT_SENTENCE`), and nothing after it."""
-    return ended_raising(seen, NotImplementedError, re.escape(UNBUILT_SENTENCE), by=Printer.PYTHON)
 
 
 def is_known_break(login: LibraryLogin, kind: str, seen: LoginSeen) -> bool:
@@ -319,16 +301,13 @@ def is_known_break(login: LibraryLogin, kind: str, seen: LoginSeen) -> bool:
     escape with status 0 (:func:`~tests.conformance._login_seen.known_drop`). A login inside
     ``as_user()``: a login that opened and ended as owed, whose who-am-I answers exactly the
     host's login. A login the server refuses: otto's refusal before it dials
-    (:func:`refused_undialled`). A login on an embedded host: the refusal of one not built
-    (:func:`refused_as_unbuilt`). Any other part has no defect to be bounded to, so its
-    failure is its own.
+    (:func:`refused_undialled`). Any other part has no defect to be bounded to, so its failure
+    is its own.
     """
     if kind != broken_kind(login):
         return True
     if kind == LEFT:
         return known_drop(login.cell, login.switched_from, seen)
-    if kind == OPENS:
-        return refused_as_unbuilt(seen)
     if kind == REFUSED:
         user, connected = login.named or "", login.cell.login or ""
         message = direct_login_refusal(user, direct=user, login=connected)
@@ -427,18 +406,17 @@ async def test_control_another_account_a_skipped_hop_or_an_open_shell_is_refused
     filed defects, are offered values made from that login (:func:`control_offers`), and so
     is the judge of a refused login. No product is patched.
 
-    An embedded host makes no login today, so its judge and its bound are offered made
-    values alone (:func:`embedded_offers`).
+    An embedded host has no accounts: the login is the item's own, which its one judge passes,
+    and refuses in each way it could have gone wrong (:func:`embedded_offers`).
     """
-    if resolved_cell.family == EMBEDDED:
-        (login,) = logins_made(resolved_cell)
-        passed = await passing_directions(embedded_offers(login))
-        assert not passed, f"{cell_label(resolved_cell)}: the judges passed {passed}"
-        return
     login = control_login(resolved_cell)
     label = cell_label(login.cell)
     seen = see_login(login, tmp_path / "login")
-    assert login.owed is not None
+    if login.owed is None:
+        judge_opened(seen, label, "the honest login")
+        passed = await passing_directions(embedded_offers(login, seen))
+        assert not passed, f"{label}: the judge passed {passed}"
+        return
     judge_entered_as(seen, login.owed, label, "the honest login")
     if asks_the_path(login.cell):
         judge_walked(login, seen)
@@ -447,7 +425,11 @@ async def test_control_another_account_a_skipped_hop_or_an_open_shell_is_refused
 
 
 def control_login(resolved: ResolvedCell) -> LibraryLogin:
-    """The control's one login: the item's first on a leg, else the cell's own, in no block."""
+    """The control's one login: the item's first on a leg, else the cell's own, in no block;
+    on an embedded host, the one the item makes."""
+    if resolved.family == EMBEDDED:
+        (login,) = logins_made(resolved)
+        return login
     assert resolved.login is not None
     legs = (made for made in logins_made(resolved) if made.cell.leg)
     return next(legs, LibraryLogin(resolved, resolved.login))
@@ -554,55 +536,19 @@ def _refused_offers(
     }
 
 
-def embedded_offers(login: LibraryLogin) -> "dict[str, Callable[[], None]]":
-    """The wrong offers the judge of an embedded host's login and the bound of its filed defect
-    must refuse, by name, all made here; what each must accept is checked."""
+def embedded_offers(login: LibraryLogin, seen: LoginSeen) -> "dict[str, Callable[[], None]]":
+    """The wrong offers the judge of an embedded host's login must refuse, by name: *seen*, the
+    control's honest *login*, with one thing about it changed in each."""
     label = cell_label(login.cell)
-    honest = LoginSeen(entered=True, code=0, terminal="uart:~$ ", answered=True, escaped=True)
-    judge_opened(honest, label, "an honest login")
-    unbuilt = LoginSeen(
-        entered=False, code=1, terminal=f"NotImplementedError: {UNBUILT_SENTENCE}\r\n"
-    )
-    _refuse_unless_known(login, OPENS, unbuilt)
-    wrong_logins = {
-        "no shell": unbuilt,
-        "a shell that did not answer": dataclasses.replace(honest, answered=False),
-        "a shell whose leaving failed": dataclasses.replace(honest, leave_fault="stuck"),
-        "a shell whose capture could not end": dataclasses.replace(honest, end_fault="stuck"),
-        "a shell that ended non-zero": dataclasses.replace(honest, code=1),
-    }
-    wrong_breaks = {
-        "another error": dataclasses.replace(unbuilt, terminal="Connection refused\r\n"),
-        "an error raised after it": dataclasses.replace(
-            unbuilt, terminal=f"{unbuilt.terminal}\r\nRuntimeError: closing failed\r\n"
-        ),
-        "the words, from a class of that name in another module": dataclasses.replace(
-            unbuilt, terminal=f"other.{unbuilt.terminal}"
-        ),
-        "the words, with no class named": dataclasses.replace(
-            unbuilt, terminal=f"error: {UNBUILT_SENTENCE}\r\n"
-        ),
-        "the words in another error": dataclasses.replace(
-            unbuilt, terminal=f"RuntimeError: {UNBUILT_SENTENCE}\r\n"
-        ),
-        "the words on a later line of another error's message": dataclasses.replace(
-            unbuilt,
-            terminal="Traceback (most recent call last):\r\nRuntimeError: wrapper failed\r\n"
-            f"{unbuilt.terminal}",
-        ),
-        "a shell that did not answer": wrong_logins["a shell that did not answer"],
-        "the error in another one": dataclasses.replace(
-            unbuilt, terminal=f"RuntimeError: {unbuilt.terminal}"
-        ),
-        "the words with status 0": dataclasses.replace(unbuilt, code=0),
-        "the words ended by a signal": dataclasses.replace(unbuilt, code=-15),
+    wrong = {
+        "no shell": dataclasses.replace(seen, entered=False),
+        "a shell that did not answer": dataclasses.replace(seen, answered=False),
+        "a shell that did not show what was typed": dataclasses.replace(seen, echoed=False),
+        "a shell whose leaving failed": dataclasses.replace(seen, leave_fault="stuck"),
+        "a shell whose capture could not end": dataclasses.replace(seen, end_fault="stuck"),
+        "a shell that ended non-zero": dataclasses.replace(seen, code=1),
     }
     return {
-        f"{name}, offered as an opened login": lambda seen=seen: judge_opened(seen, label, "c")
-        for name, seen in wrong_logins.items()
-    } | {
-        f"{name}, taken for the known break": lambda seen=seen: _refuse_unless_known(
-            login, OPENS, seen
-        )
-        for name, seen in wrong_breaks.items()
+        f"{name}, offered as an opened login": lambda made=made: judge_opened(made, label, "c")
+        for name, made in wrong.items()
     }

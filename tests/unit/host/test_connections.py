@@ -25,6 +25,7 @@ from otto.host.connections import ConnectionManager
 from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.options import ConsoleOptions, SshOptions, TelnetOptions
 from otto.host.transport import HopTransportTornDownError
+from tests.unit.host._sessions import session_manager
 
 ADMIN = Cred(login="admin", password="hunter2")
 MYSQL = Cred(login="mysql", password="sqlpw", proxy="su", via="admin")
@@ -379,6 +380,32 @@ async def test_ssh_under_a_telnet_term_authenticates_as_the_ssh_pick(monkeypatch
     await mgr.ssh()
     assert seen["auth"] == ("ops", SecretStr("ops-pw"))
     assert mgr.login_target == "root"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opener", ["telnet", "console", "a named session"])
+async def test_a_credential_that_cannot_be_resolved_opens_no_forward(opener):
+    """The credential comes first: where to dial can open a forward through a jump."""
+    term = "console" if opener == "console" else "telnet"
+    mgr = ConnectionManager(
+        ip="10.0.0.1",
+        creds=[Cred(login="app", password="pw", proxy="su", via="nobody-declared")],
+        term=term,
+        name="h1",
+        host_id="h1",
+        console_options=ConsoleOptions(server="srv"),
+    )
+    target = "console_target" if opener == "console" else "telnet_target"
+    asked = AsyncMock(side_effect=AssertionError("where to dial was asked"))
+    setattr(mgr, target, asked)
+    opening = (
+        session_manager(connections=mgr, name="h1")._open_transport_session(named=True)
+        if opener == "a named session"
+        else getattr(mgr, opener)()
+    )
+    with pytest.raises(LoginProxyError):
+        await opening
+    asked.assert_not_awaited()
 
 
 @pytest.mark.asyncio

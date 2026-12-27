@@ -677,7 +677,8 @@ recovery fails, and the open fails as
 - On the `login` bridge, the hook runs before the pumps start; the landing
   frame's echo is restored before the hook (so a hook that leaves the landing
   shell does not strand the pty echo-off), and the target frame's
-  `restore_interactive()` runs after frame entry. Login-proxy hops are
+  `restore_interactive()` runs after frame entry. On an embedded host that
+  line is sent with or without a hook. Login-proxy hops are
   replayed over that framed session, so each hop line is written into the
   session log — where the plain `--user` replay on a host without a hook
   logs nothing.
