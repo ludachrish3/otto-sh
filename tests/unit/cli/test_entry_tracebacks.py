@@ -22,6 +22,7 @@ import pytest
 from otto.config.env import is_otto_env_var
 from tests._fixtures.labdata import write_lab_json
 from tests._fixtures.project_scaffold import make_project
+from tests.unit.cli.conftest import _flat
 
 _ENTRY = [sys.executable, "-c", "from otto.cli.main import entry; entry()"]
 
@@ -213,10 +214,15 @@ def _otto(workspace, *argv: str) -> "tuple[subprocess.CompletedProcess[str], dic
     return p, runs[0]
 
 
+_LOG_PREFIX = re.compile(r"^\S+ \S+ \[\w+ *\] ", re.MULTILINE)
+"""What a log file writes before each line of a record: the date, the time and the level."""
+
+
 def _assert_traceback(files: dict[str, str], *, headline: str, frame: str, local: str) -> None:
     for name, text in files.items():
         assert text.count(headline) == 1, f"{name} should carry {headline!r} once:\n{text}"
-        assert f"in {frame}" in text, f"{name}: the frame {frame!r} is not named:\n{text}"
+        unwrapped = _flat(_LOG_PREFIX.sub("", text))
+        assert f"in {frame}" in unwrapped, f"{name}: the frame {frame!r} is not named:\n{text}"
         assert re.search(rf"marker_local\s*=\s*{re.escape(local)}", text), (
             f"{name} has no locals panel for {frame!r}:\n{text}"
         )
@@ -298,7 +304,7 @@ def test_a_missing_dashboard_build_is_one_error_line_not_a_crash(workspace):
     lines = [line for line in out.splitlines() if "React dashboard build not found" in line]
     assert len(lines) == 1, out
     assert lines[0].startswith("error: "), out
-    assert "make web" in out, out
+    assert "make web" in _flat(out), out
 
 
 @pytest.mark.parametrize(
@@ -357,7 +363,7 @@ def test_a_logged_exception_reaches_both_files_and_the_console_without_locals(wo
         local="{'k': '[red]v[/red]'}",
     )
     # The console shows a Rich traceback, without the locals the files keep.
-    assert "in raise_and_log" in p.stdout, p.stdout
+    assert "in raise_and_log" in _flat(p.stdout), p.stdout
     assert "KeyError" in p.stdout, p.stdout
     assert "[red]v[/red]" not in p.stdout, f"the console printed a locals panel:\n{p.stdout}"
 

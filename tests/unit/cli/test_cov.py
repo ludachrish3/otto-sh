@@ -566,7 +566,7 @@ class TestCovReportSuccess:
         ):
             result = runner.invoke(cov_app, ["report", str(run), "--dir", str(target)])
         assert result.exit_code == 2
-        assert "pass --overwrite-dir to clear it" in result.output
+        assert "pass --overwrite-dir to clear it" in _flat(result.output)
         assert (target / "stale.html").exists()
 
     def test_report_custom_report_dir(self, cov_tree, mock_run_report):
