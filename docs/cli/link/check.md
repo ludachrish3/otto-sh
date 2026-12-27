@@ -233,7 +233,10 @@ How the cycle runs:
   {doc}`safety`. Remove it yourself, or run without `--live`.
 - **One direction at a time, one step at a time.** Each step impairs the
   link through the same code as `otto link impair`, with `--expire 60`. If
-  otto dies mid-step, the impairment clears itself within a minute. The
+  otto dies while it measures a step, the impairment clears itself within a
+  minute. At two short moments it does not: after the impairment is applied and
+  before its timer starts, and while otto repairs the step, when the timer is
+  paused. Then run `otto link repair <link>` yourself. The
   minute is kept short on purpose, and a step normally ends in seconds; but
   on a host so slow that every command takes close to the 30-second limit,
   the `port range` step can outlast it, and the delay can clear before the
@@ -258,15 +261,19 @@ How the cycle runs:
 - **The link must heal.** After the last step, otto reads the link back. It
   must be clean in every direction, or the `read-back` row fails with `link
   did not heal after repair`, with a hint to run `otto link repair <link>`.
-  That is what a failed repair leads to. When a repair fails, no
+- **A failed repair is a failed row.** When the repair after a step fails, the
+  step's row fails with `repair failed: <the error>`, whatever it measured.
+  For the step that fills both `read-back` and `delay`, that is the
+  `read-back` row when it was measured, and the `delay` row otherwise. No
   further step runs, and every row not yet measured, in either direction, is
-  `skipped` with the hint `repair failed: <the error>`. The link is then left
-  impaired, and the heal check fails `read-back`. Run `otto link repair
-  <link>` yourself: a failed repair has already cancelled the expire timer,
-  so nothing else will clear the link.
+  `skipped` with the same text as its hint. The expire timer normally clears
+  the link within the minute, and the row stays failed. Run
+  `otto link repair <link>` if it does not: the timer can be left paused when
+  otto loses the host.
 
 A host that stops answering during the cycle is an error (exit 1), never a
-`skipped` row.
+`skipped` row. If that happens while otto repairs a step, it is the failed row
+described above, so you keep what was measured.
 
 ## Reading the output
 
@@ -395,10 +402,10 @@ $ otto -n --lab unix link check edge --from test1 --live --feature delay,rate
 dry run edge:
   placement a->b on test1/eth1.100
   would fingerprint test1 (one read-only command) and check it can become root
-  would sweep leftover otto-check-* namespaces older than 65 min on test1; a younger one may be a running check's, and would be left
+  would sweep leftover otto-check-* namespaces older than 95 min on test1; a younger one may be a running check's, and would be left
   would build netns otto-check-<id> on test1 (the /30 of 198.18.0.0/15 <id> picks: its first address on ock<id> ↔ its second inside) and test: read-back, delay, rate
   would run echo listeners inside it on tcp 5205, 5211, 5299
-  would sweep leftover otto-check processes older than 65 min on test1 and test2; a younger one may be a running check's, and would be left
+  would sweep leftover otto-check processes older than 95 min on test1 and test2; a younger one may be a running check's, and would be left
   would impair edge a->b on test1/eth1.100 for about 7s (read-back, delay, rate), each step with expire 60s
   would run echo listeners on test2 10.10.202.12 tcp 5205, 5211, 5299 for a->b
   not checked: which traffic each interface keeps unimpaired: otto's session and the paths of hosts behind this one are read from the host

@@ -87,7 +87,10 @@ promise that the host stays usable whatever it depends on:
 
 For all three cases, pass `--expire`. The impairment then clears itself
 after the time you give, even if otto can no longer reach the host (see
-{ref}`auto-clearing <expire-auto-clearing>`).
+{ref}`auto-clearing <expire-auto-clearing>`). There is one limit. A later
+`impair` or `repair` pauses that timer while it changes the interface. If the
+connection is lost at that moment, the timer can stay paused, and then
+nothing clears the impairment until you run `otto link repair <link>`.
 
 ### The guard only grows
 
@@ -99,9 +102,12 @@ when an `--expire` timer clears it, or when the last parameter is cleared.
 
 ## Refusals
 
-otto refuses to impair in these cases. otto checks every end of the link
-for refusals before it changes any host or cancels any timer, and the CLI
-exits 1.
+otto refuses to impair in these cases, and the CLI exits 1. A refusal leaves
+every end of the link as it was, and the timers that still have their
+impairment run on. otto makes the refusals that need only lab data or the
+host's addresses before it pauses any timer. For the ones that depend on what
+is on the interface now, it pauses the interface's timers first, so that none
+of them clears it during the check.
 
 On the link, from lab data alone (a dry run makes these too):
 

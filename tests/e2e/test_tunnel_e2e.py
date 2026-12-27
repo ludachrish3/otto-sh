@@ -78,6 +78,16 @@ from otto.host.docker_host import DockerContainerHost
 from otto.host.host import exec_own
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
+from otto.link.manage import launch_clear_timer
+from otto.link.sentinel import timer_sentinel
+from otto.link.timers import (
+    HeldTimer,
+    confirm_timer,
+    continue_timers,
+    discard_timers,
+    pause_timers,
+    timer_groups,
+)
 from otto.logger.mode import LogMode
 from otto.tunnel import add_tunnel, discover_tunnels, remove_tunnel
 from otto.tunnel.discovery import discover_observations
@@ -517,6 +527,78 @@ async def test_container_endpoint_oldos(ingress_docker_daemon, tunnel_lab, reap_
         report = await remove_tunnel(tunnel_lab, tunnel_id=added.tunnel.id)
         assert report.survivors == [], f"survivors after remove: {report.survivors!r}"
         reap_tunnels.remove(added.tunnel.id)
+    finally:
+        await compose_down(
+            project=project, lab=tunnel_lab, parent=_INGRESS, project_name=OLDOS_COMPOSE_PROJECT
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(900)
+async def test_an_expire_timer_is_paused_continued_and_discarded_in_oldos(
+    ingress_docker_daemon, tunnel_lab
+) -> None:
+    """The old userland's ``ps`` and ``kill`` do what ``otto link impair`` asks of them.
+
+    It lives beside the container tunnel test because it needs that test's
+    centos:7 stack and nothing of a link: the timer's clear is a ``touch``.
+    One timer is paused, continued and discarded by the same process id. The
+    clear of another waits for a file. The file is made while that timer is
+    paused, so the timer clears nothing until it is continued.
+    """
+    marker = "/tmp/otto-e2e-timer"  # inside the disposable container only
+    gate = f"{marker}-gate"
+    project = _oldos_project()
+    hosts = await compose_up(
+        project=project,
+        lab=tunnel_lab,
+        parent=_INGRESS,
+        project_name=OLDOS_COMPOSE_PROJECT,
+        build=True,
+    )
+    try:
+        container = hosts["oldos"]
+
+        async def _start(clear: str, expire: int) -> list[HeldTimer]:
+            launched = await launch_clear_timer(container, "e2e", "oldos0", clear, expire)
+            assert launched.result.is_ok, launched
+            pid = await confirm_timer(
+                container,
+                timer_sentinel("e2e", "oldos0", None),
+                known=(),
+                seen=[],
+                cleared=_marked,
+            )
+            held: list[HeldTimer] = []
+            await pause_timers(container, lambda _timer: True, held)
+            assert [t.group for t in held] == [pid]
+            return held
+
+        async def _marked() -> bool:
+            found = await exec_own(container, f"test -e {marker}", timeout=15, log=LogMode.QUIET)
+            return found.is_ok
+
+        await container.exec(f"rm -f {marker} {gate}", timeout=15, log=LogMode.QUIET)
+        held = await _start(f"touch {marker}", 600)
+        (timer,) = held
+        assert all(m.stopped for m in (await timer_groups(container))[timer.group])
+        await continue_timers(container, held)
+        assert held == []
+        assert not any(m.stopped for m in (await timer_groups(container))[timer.group])
+        await pause_timers(container, lambda _timer: True, held)
+        assert [t.group for t in held] == [timer.group]
+        assert await discard_timers(container, held) == 1
+        assert timer.group not in await timer_groups(container)
+        assert not await _marked()
+
+        held = await _start(f"until test -e {gate}; do sleep 1; done && touch {marker}", 1)
+        (timer,) = held
+        made = await exec_own(container, f"touch {gate}", timeout=15, log=LogMode.QUIET)
+        assert made.is_ok, made
+        assert all(m.stopped for m in (await timer_groups(container))[timer.group])
+        assert not await _marked(), "a paused timer cleared"
+        await continue_timers(container, held)
+        await wait_for_async(_marked, 60.0, interval=0.5, on_timeout="the timer never cleared")
     finally:
         await compose_down(
             project=project, lab=tunnel_lab, parent=_INGRESS, project_name=OLDOS_COMPOSE_PROJECT

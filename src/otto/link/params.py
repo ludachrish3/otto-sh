@@ -16,6 +16,7 @@ a loop. Standard library only.
 
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from dataclasses import dataclass, field, fields
 from typing import ClassVar, Literal
 
@@ -567,6 +568,29 @@ class LinkImpairer(ABC):
     def parse_scoped(self, *, qdisc_output: str, filter_output: str) -> ScopedState:
         """Parse :meth:`scoped_read_commands` outputs into a :class:`ScopedState`."""
         raise NotImplementedError
+
+    def scoped_clear_progress(
+        self,
+        *,
+        qdisc_output: str,  # noqa: ARG002 — the override's parameter; this default reads none
+        filter_output: str,  # noqa: ARG002 — as above
+        clears: Collection[tuple[int, Selector]],  # noqa: ARG002 — as above
+    ) -> dict[tuple[int, Selector], bool]:
+        """Read a tree on which some of *clears* may have stopped half-way.
+
+        otto asks this when it paused expire timers and :meth:`parse_scoped`
+        found no selectors in the outputs of :meth:`scoped_read_commands`.
+        Each of *clears* is a band and the selector a timer clears there.
+        The answer holds every selector on the tree with its band: ``True``
+        when all of it is there, ``False`` when it is one of *clears* and
+        what is left is what its own deletes leave. All of *clears* are
+        ``False`` when only an empty scoped root is left. A timer may finish
+        a clear that is ``False``.
+
+        An empty answer (the default) means the tree cannot be explained this
+        way. otto then discards the timers it paused.
+        """
+        return {}
 
     def guarded_root_command(self, *, netdev: str, shape: Literal["whole", "scoped"]) -> str:
         """Command creating the classful root of a guarded *shape* tree on *netdev*."""

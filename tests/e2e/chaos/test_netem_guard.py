@@ -50,10 +50,11 @@ from otto.link import (
 )
 from otto.link.netem import NetEmImpairer, parse_scoped_outputs
 from otto.link.placement import parse_ip_addr
-from otto.link.sentinel import IMPAIR_PS_COMMAND, parse_impair_ps
+from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.logger.mode import LogMode
 from otto.utils import wait_for_async
 from tests._fixtures import guard_safety
+from tests._fixtures.bed_hygiene import impair_timers_listed
 from tests._fixtures.labdata import host_data, make_host
 
 pytestmark = [
@@ -227,7 +228,7 @@ async def _mgmt_site(term: str, *, named_ends: bool = True):
         _qdisc, _filters, after = await _kernel_read(test2, netdev)
         assert after == ScopedState.clean(), f"test2/{netdev} is not clean at the end: {after!r}"
         ps = await exec_own(test2, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
-        left = [t for t in parse_impair_ps(ps.output) if t.link_id == link.id]
+        left = [t for t in impair_timers_listed(ps.output, test2.id) if t.link_id == link.id]
         assert not left, f"otto's expire timer for {link.id!r} is still on test2: {left!r}"
     finally:
         await asyncio.gather(test1.close(), test2.close(), return_exceptions=True)

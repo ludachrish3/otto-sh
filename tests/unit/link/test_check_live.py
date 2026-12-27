@@ -9,6 +9,7 @@ cycle runs there measure exactly what was applied, and a step that impaired
 the wrong thing measures the wrong thing.
 """
 
+import asyncio
 import dataclasses
 import secrets
 import shlex
@@ -36,6 +37,7 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import FIRST_SELECTOR_BAND, ImpairmentParams, Selector
 from otto.link.placement import FlowDirection
 from otto.link.sandbox import new_sandbox
+from otto.link.sitecore import UnfinishedCleanupError
 from tests.unit.check.test_fingerprint import MODERN
 
 from ._check_fakes import EDGE, FakeLab, SandboxHost, bed, patch_sleep
@@ -69,8 +71,14 @@ class FakeManage:
     """``impair`` with this selector fails its post-apply verify."""
     unreachable_on_rate: bool = False
     """``impair`` with a rate raises a down-host error (a step that raises)."""
+    lost_in_repair: bool = False
+    """A repair finds the host silent: it raises, and the impairment stays."""
     stuck: list[ImpairmentParams] = field(default_factory=list)
     """Whole-link params a repair fails to clear: it raises, as the real one does."""
+    timer_heals: bool = False
+    """The expire timer clears what a repair failed to, before the link is read again."""
+    applied_but: list[BaseException] = field(default_factory=list)
+    """The next ``impair`` is made, and raises the first of these instead of returning."""
 
     def _direction(self, from_host: str | None) -> FlowDirection:
         return A_TO_B if from_host == self.link.a.host else B_TO_A
@@ -105,6 +113,8 @@ class FakeManage:
         if selector is None:
             self._host(d).netem(imp.apply_command(dev, params=params))
             self.states[d] = DirectionState(whole=params)
+            if self.applied_but:
+                raise self.applied_but.pop(0)
             return
         self._host(d).netem(
             imp.scoped_root_command(netdev=dev),
@@ -117,10 +127,14 @@ class FakeManage:
         self, _lab: object, *, ident: str, selector: Selector | None = None
     ) -> None:
         self.calls.append(Call("repair", selector=selector))
+        if self.lost_in_repair:
+            raise LinkHostUnreachableError("host 'test1' unreachable running 'tc'")
         for d, state in self.states.items():
             if state.whole is not None and state.whole in self.stuck:
-                # repair_link cancels the timer, clears, re-reads, and raises
-                # when the impairment is still there.
+                # repair_link clears, re-reads, and raises when the impairment
+                # is still there; the timer it had paused runs on.
+                if self.timer_heals:
+                    self.states[d] = DirectionState()
                 raise LinkCommandFailedError(
                     f"repair failed on {self._host(d).id}/{self._dev(d)}: impairment still present"
                 )
@@ -316,7 +330,10 @@ async def test_heal_check_fails_read_back_when_state_remains(
     a_rows, b_rows = _live(report, "test1"), _live(report, "test2")
     read_back = a_rows["read-back"]
     assert read_back.verdict is Verdict.FAIL
-    assert read_back.detail == "link did not heal after repair"
+    assert read_back.detail == (
+        "repair failed: repair failed on test1/eth1.100: impairment still present; "
+        "link did not heal after repair"
+    )
     assert read_back.measured is not None
     assert "whole [delay 50ms]" in read_back.measured
     assert read_back.hint is not None
@@ -329,6 +346,95 @@ async def test_heal_check_fails_read_back_when_state_remains(
     assert {r.verdict for r in b_rows.values()} == {Verdict.SKIPPED}, "the other direction too"
     assert {(r.hint or "").split(":")[0] for r in b_rows.values()} == {"repair failed"}
     assert not report.ok
+
+
+@pytest.mark.asyncio
+async def test_a_failed_repair_is_a_failed_row_even_when_a_timer_heals_the_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The link reads clean at the end, and the step still could not repair what it did."""
+    lab, *_ = bed()
+    stuck = ImpairmentParams(delay_ms=LIVE_DELAY_MS)
+    fake = _fake(monkeypatch, lab, stuck=[stuck], timer_heals=True)
+    report = await check_link(lab=lab, ident="edge", live=True, from_host="test1")
+    assert fake.states[A_TO_B] == DirectionState(), "the premise: it healed by itself"
+    rows = _live(report, "test1")
+    assert rows["read-back"].verdict is Verdict.FAIL
+    assert rows["read-back"].detail == (
+        "repair failed: repair failed on test1/eth1.100: impairment still present"
+    )
+    assert rows["delay"].verdict is Verdict.PASS, "the other row keeps its measurement"
+    assert len(fake.impairs()) == 1, "the run ended with the failed repair"
+
+
+@pytest.mark.asyncio
+async def test_the_failed_repair_goes_on_delay_when_read_back_was_not_measured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, test1, *_ = bed()
+    test1.answer("tc filter show", "")  # read-back fails in the sandbox, so it is not run live
+    stuck = ImpairmentParams(delay_ms=LIVE_DELAY_MS)
+    _fake(monkeypatch, lab, stuck=[stuck], timer_heals=True)
+    report = await check_link(
+        lab=lab, ident="edge", live=True, from_host="test1", features=["delay"]
+    )
+    rows = _live(report, "test1")
+    assert rows["read-back"].verdict is Verdict.SKIPPED, "the premise"
+    assert rows["delay"].verdict is Verdict.FAIL
+    assert (rows["delay"].detail or "").startswith("repair failed: ")
+
+
+@pytest.mark.asyncio
+async def test_an_impairment_whose_cleanup_is_unfinished_fails_the_step_and_is_repaired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, *_ = bed()
+    left = UnfinishedCleanupError("an earlier expire timer may still clear eth1.100")
+    fake = _fake(monkeypatch, lab, applied_but=[left])
+    report = await check_link(lab=lab, ident="edge", live=True, from_host="test1")
+    rows = _live(report, "test1")
+    assert {rows[f].verdict for f in ("read-back", "delay")} == {Verdict.FAIL}
+    assert rows["delay"].detail == str(left)
+    assert [c.verb for c in fake.calls[:2]] == ["impair", "repair"]
+    assert fake.states[A_TO_B] == DirectionState()
+
+
+@pytest.mark.asyncio
+async def test_a_host_lost_during_a_repair_keeps_what_was_measured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, *_ = bed()
+    fake = _fake(monkeypatch, lab, lost_in_repair=True)
+    report = await check_link(lab=lab, ident="edge", live=True, from_host="test1")
+    rows = _live(report, "test1")
+    assert rows["read-back"].verdict is Verdict.FAIL
+    assert (rows["read-back"].detail or "").startswith("repair failed: host 'test1' unreachable")
+    assert rows["delay"].verdict is Verdict.PASS, "the other row keeps its measurement"
+    assert rows["loss"].verdict is Verdict.SKIPPED
+    assert len(fake.impairs()) == 1, "no step ran after the failed repair"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_repair_does_not_replace_the_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, *_ = bed()
+    fake = _fake(monkeypatch, lab, applied_but=[asyncio.CancelledError()], lost_in_repair=True)
+    with pytest.raises(asyncio.CancelledError):
+        await check_link(lab=lab, ident="edge", live=True, from_host="test1")
+    assert [c.verb for c in fake.calls] == ["impair", "repair"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_impair_is_repaired_on_the_way_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, *_ = bed()
+    fake = _fake(monkeypatch, lab, applied_but=[asyncio.CancelledError()])
+    with pytest.raises(asyncio.CancelledError):
+        await check_link(lab=lab, ident="edge", live=True, from_host="test1")
+    assert [c.verb for c in fake.calls] == ["impair", "repair"]
+    assert fake.states[A_TO_B] == DirectionState()
 
 
 class TestTheListenerSweepGoesByAge:
@@ -551,6 +657,21 @@ async def test_a_noisy_live_control_leaves_measured_rows_unmeasured(
     assert report.ok
 
 
+@pytest.mark.asyncio
+async def test_a_failed_repair_says_why_even_the_rows_a_noisy_control_voids_did_not_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, *_ = bed(noisy=True)
+    _fake(monkeypatch, lab, lost_in_repair=True)
+    report = await check_link(lab=lab, ident="edge", live=True, from_host="test1")
+    rows = _live(report, "test1")
+    assert rows["read-back"].verdict is Verdict.FAIL
+    assert rows["delay"].verdict is Verdict.UNMEASURED, "its step ran before the repair"
+    for name in ("port range", "side", "rate", "loss"):
+        assert rows[name].verdict is Verdict.SKIPPED, name
+        assert (rows[name].hint or "").startswith("repair failed: "), name
+
+
 def test_a_middlebox_row_is_the_worst_of_its_two_directions() -> None:
     passed = FeatureResult("delay", Verdict.PASS)
     failed = FeatureResult("delay", Verdict.FAIL, detail="no ping replies")
@@ -558,6 +679,12 @@ def test_a_middlebox_row_is_the_worst_of_its_two_directions() -> None:
     assert row.verdict is Verdict.FAIL
     assert row.detail == "b->a: no ping replies"
     assert combine_directions({A_TO_B: [passed], B_TO_A: [passed]}) == [passed]
+    lost = FeatureResult("delay", Verdict.FAIL, detail="repair failed: host down")
+    [row] = combine_directions({A_TO_B: [failed], B_TO_A: [lost]})
+    assert row.detail == "a->b: no ping replies; b->a: repair failed: host down"
+    skipped = FeatureResult("delay", Verdict.SKIPPED, detail="not asked")
+    [row] = combine_directions({A_TO_B: [skipped], B_TO_A: [skipped]})
+    assert row.detail == "a->b: not asked"
 
 
 @pytest.mark.asyncio
@@ -736,5 +863,25 @@ async def test_a_partial_repair_halts_the_live_cycle(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(check_live, "repair_link", partial)
     live = SimpleNamespace(link=EDGE, lab=None, halted=None)
     scope = _Scope(live, A_TO_B, None, applied=[None])  # ty: ignore[invalid-argument-type]
-    await scope.repair()
-    assert live.halted == f"repair failed: {UNPLACED}"
+    assert await scope.repair() == f"repair failed: {UNPLACED}"
+
+
+@pytest.mark.asyncio
+async def test_no_step_runs_after_a_partial_repair(monkeypatch: pytest.MonkeyPatch) -> None:
+    from otto.link.manage import RepairReport
+
+    lab, *_ = bed()
+    fake = _fake(monkeypatch, lab)
+
+    async def partial(lab: object, *, ident: str, selector: Selector | None = None) -> RepairReport:
+        await fake.repair_link(lab, ident=ident, selector=selector)
+        return RepairReport(ident, unresolved=[UNPLACED])
+
+    monkeypatch.setattr(check_live, "repair_link", partial)
+    report = await check_link(lab=lab, ident="edge", live=True, from_host="test1")
+    rows = _live(report, "test1")
+    assert rows["read-back"].verdict is Verdict.FAIL
+    assert rows["read-back"].detail == f"repair failed: {UNPLACED}"
+    assert rows["loss"].verdict is Verdict.SKIPPED
+    assert rows["loss"].hint == f"repair failed: {UNPLACED}"
+    assert len(fake.impairs()) == 1

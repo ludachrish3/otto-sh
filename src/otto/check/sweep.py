@@ -30,8 +30,8 @@ the unix bed. Two seconds is twenty times that, for a loaded host. A command
 that takes much longer than this, on every call, is outside the derived worst
 case (see :data:`~otto.check.sweep.SWEEP_MIN_AGE_S`)."""
 
-SWEEP_MIN_AGE_S = 3900
-"""How old a check leftover must be before a sweep removes it, in seconds (65 minutes).
+SWEEP_MIN_AGE_S = 5700
+"""How old a check leftover must be before a sweep removes it, in seconds (95 minutes).
 
 It must exceed the longest either check can run, derived from each check's own
 timeouts. Every host command a check sends is cut off after
@@ -53,10 +53,12 @@ column + the UDP column + the run end:
 
 ``otto link check`` (``otto.link.check.worst_case_run_s``), every feature, two
 placement hosts, ``--live`` in both directions: 2 x 547 (each host's sandbox
-pass) + 32 (``--live``'s state reads and listener sweep) + 2 x 611.5 (each
-direction's live cycle) + 120 (the run end) = 2469 s, about 41 min.
+pass) + 32 (``--live``'s state reads and listener sweep) + 2 x 1256.5 (each
+direction's live cycle) + 120 (the run end) = 3759 s, about 63 min. That is
+for hosts where otto keeps at most four TCP ports unimpaired and looks up a
+handful of destinations; one it reaches much of the lab through takes longer.
 
-65 minutes clears the longest of these by half again. A longer path, or a host
+95 minutes clears the longest of these by half again. A longer path, or a host
 slow on every command, can still run past it: a concurrent sweep may then take
 that run's leftovers, and ``otto tunnel check`` says so in its teardown row
 rather than blaming the tunnel. What the bound costs is how long a killed

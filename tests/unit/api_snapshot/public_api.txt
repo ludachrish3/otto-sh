@@ -5033,6 +5033,7 @@ member	otto.link:LinkImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:LinkImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:LinkImpairer.read_command	method	sync	PK:netdev:-
 member	otto.link:LinkImpairer.scoped_band_command	method	sync	KO:netdev:- KO:band:- KO:params:-
+member	otto.link:LinkImpairer.scoped_clear_progress	method	sync	KO:qdisc_output:- KO:filter_output:- KO:clears:-
 member	otto.link:LinkImpairer.scoped_clear_selector_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-
 member	otto.link:LinkImpairer.scoped_empty_condition	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-
@@ -5074,6 +5075,7 @@ member	otto.link:NetEmImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:NetEmImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:NetEmImpairer.read_command	method	sync	PK:netdev:-
 member	otto.link:NetEmImpairer.scoped_band_command	method	sync	KO:netdev:- KO:band:- KO:params:-
+member	otto.link:NetEmImpairer.scoped_clear_progress	method	sync	KO:qdisc_output:- KO:filter_output:- KO:clears:-
 member	otto.link:NetEmImpairer.scoped_clear_selector_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-
 member	otto.link:NetEmImpairer.scoped_empty_condition	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO:band:- KO:selector:-

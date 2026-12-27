@@ -11,15 +11,18 @@ from typing import ClassVar
 
 import pytest
 
+from otto.link import check_live
+from otto.link._check_rows import RANGE_SELECTOR
 from otto.link.hostio import LinkCommandFailedError
+from otto.link.manage import _launch_timer
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
 from otto.link.protect import Leg, LegKind, ProtectedTraffic
-from otto.link.sentinel import timer_sentinel
 from otto.link.site import Site, SiteOwner
-from otto.link.sitecore import clear_site, impair_site, read_site, restore_site
+from otto.link.sitecore import SiteChange, clear_site, impair_site, read_site, restore_site
 
 from ._tc_render import KernelHost
+from ._timer_host import install_clock, timer_line
 
 DEV = "eth1"
 SITE = Site("test1", DEV)
@@ -81,20 +84,9 @@ async def _impair(
     protection: ProtectedTraffic | None,
     selector: Selector | None = None,
     impairer: LinkImpairer = imp,
-    seen: list[ScopedState] | None = None,
 ):
-    return await impair_site(
-        host,
-        impairer,
-        SITE,
-        OWNER,
-        params,
-        selector=selector,
-        expire=None,
-        on_prior=(seen if seen is not None else []).append,
-        launch=never,
-        protection=protection,
-    )
+    change = SiteChange(host, impairer, SITE, OWNER, selector, protection)
+    return await impair_site(change, params, expire=None, launch=never)
 
 
 async def _state(host: KernelHost) -> ScopedState:
@@ -248,7 +240,8 @@ class TestScopedGuard:
             await host.run(command, sudo=True)
         assert await _state(host) == ScopedState.clean(guard=GUARD)
         host.sudo_commands.clear()
-        await clear_site(host, imp, SITE, OWNER, selector=None)
+        outcome = await clear_site(host, imp, SITE, OWNER, selector=None)
+        assert outcome.cleared is False, "no impairment was there, only its empty root"
         assert host.sudo_commands == [imp.clear_command(DEV)]
         state = await _state(host)
         assert state == ScopedState.clean()
@@ -256,6 +249,21 @@ class TestScopedGuard:
         host.sudo_commands.clear()
         await clear_site(host, imp, SITE, OWNER, selector=None)
         assert host.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_the_live_check_charges_at_least_what_this_sends(self, monkeypatch) -> None:
+        """The check's longest run counts the guarded path, its timer included."""
+        install_clock(monkeypatch)
+        host = _host(WIDER)
+        protection = _protection(WIDER, legs=(SESSION, HOP))
+        change = SiteChange(host, imp, SITE, OWNER, RANGE_SELECTOR, protection)
+        await impair_site(change, D50, expire=60, launch=_launch_timer)
+        built = len([c for c in host.sudo_commands if c.startswith("tc ")])
+        assert built <= check_live._apply_commands()
+        assert len(host.commands) - built <= check_live._IMPAIR_COMMANDS
+        host.commands.clear()
+        await clear_site(host, imp, SITE, OWNER, selector=RANGE_SELECTOR)
+        assert len(host.commands) <= check_live._REPAIR_COMMANDS
 
     @pytest.mark.asyncio
     async def test_a_selector_on_the_client_port_cannot_capture_guarded_traffic(self) -> None:
@@ -272,10 +280,10 @@ class TestRefusals:
     async def test_protection_refusal_raised_before_any_mutation(self) -> None:
         host = _host()
         text = "refusing to impair 'eth1' on 'test1': it is an IPv6 session"
-        seen: list[ScopedState] = []
+        change = SiteChange(host, imp, SITE, OWNER, None, _protection(None, refusal=text))
         with pytest.raises(ValueError, match=re.escape(text)):
-            await _impair(host, D50, protection=_protection(None, refusal=text), seen=seen)
-        assert seen == []
+            await impair_site(change, D50, expire=None, launch=never)
+        assert change == SiteChange(host, imp, SITE, OWNER, None, change.protection)
         assert host.sudo_commands == []
         assert host.commands == []
 
@@ -300,8 +308,7 @@ class TestRefusals:
     async def test_a_refused_impair_leaves_a_running_timer_running(self) -> None:
         host = _host()
         await _impair(host, D50, protection=_protection())
-        sentinel = timer_sentinel("edge", DEV, None)
-        host.ps_text = f"  4242 00:10 {sentinel} -c sleep 600\n"
+        host.timers.seed(timer_line(4242, "edge", DEV))
         host.sudo_commands.clear()
         with pytest.raises(ValueError, match="carries"):
             await _impair(host, L5, protection=_protection(), selector=Selector(port=22))
@@ -311,6 +318,7 @@ class TestRefusals:
         with pytest.raises(ValueError, match="IPv6"):
             await _impair(host, L5, protection=_protection(None, refusal="an IPv6 session"))
         assert host.sudo_commands == []
+        assert host.timers.running() == [4242]
 
     @pytest.mark.asyncio
     async def test_queue_length_zero_refused_for_guarded_only(self) -> None:

@@ -120,6 +120,18 @@ async def _failing_rollback(*_a: object, **_k: object) -> None:
     raise OSError("rollback failed")
 
 
+def _fail_the_link_rollback(monkeypatch: pytest.MonkeyPatch) -> "list[int]":
+    """Make the impair rollback fail; the list gets how many changes each one was to undo."""
+    ran: "list[int]" = []
+
+    async def fails(changes: "list[Any]") -> None:
+        ran.append(len(changes))
+        await _failing_rollback()
+
+    monkeypatch.setattr("otto.link.sitecore._put_back", fails)
+    return ran
+
+
 async def _link_cancelled(monkeypatch: pytest.MonkeyPatch, _tmp_path: Path) -> BaseException:
     from otto.link import manage
     from otto.link.params import ImpairmentParams
@@ -133,19 +145,19 @@ async def _link_cancelled(monkeypatch: pytest.MonkeyPatch, _tmp_path: Path) -> B
     reached = asyncio.Event()
 
     async def parked(cmd: str, timeout: "float | None" = None, **kw: object):
-        if cmd == "ip -o addr show":
-            return test2._result(cmd)
         reached.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")  # parked until the test cancels
 
-    test2.exec = parked
+    # Its reads go through: the interrupt meets a change on test1, and one half made here.
     test2.run = parked
-    monkeypatch.setattr(manage, "_rollback", _failing_rollback)
+    rolled_back = _fail_the_link_rollback(monkeypatch)
     task = asyncio.ensure_future(
         manage.impair_link(lab, ident="edge", params=ImpairmentParams(delay_ms=50.0))
     )
-    return await _cancel_once(task, reached)
+    left = await _cancel_once(task, reached)
+    assert rolled_back == [2]
+    return left
 
 
 async def _link_failed(monkeypatch: pytest.MonkeyPatch, _tmp_path: Path) -> BaseException:
@@ -155,14 +167,16 @@ async def _link_failed(monkeypatch: pytest.MonkeyPatch, _tmp_path: Path) -> Base
 
     lab, test1, _, _ = _bed()
     test1.qdisc_texts = ["qdisc netem 8001: root refcnt 2 limit 1000 delay 20ms\n", ""]
-    monkeypatch.setattr(manage, "_rollback", _failing_rollback)
-    return await _outcome(
+    rolled_back = _fail_the_link_rollback(monkeypatch)
+    left = await _outcome(
         asyncio.ensure_future(
             manage.impair_link(
                 lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
             )
         )
     )
+    assert rolled_back == [1]
+    return left
 
 
 # --- otto.tunnel.manage: the add rollback ------------------------------------

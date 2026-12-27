@@ -94,6 +94,14 @@ ALLOWED: dict[str, _Allowance] = {
             "drained. It stays an async-signal-safe raw write and may precede text still queued"
         ),
     ),
+    "otto/link/timers.py::ForcedExitNotice._write": _Allowance(
+        1,
+        (
+            "a forced-exit hook, which may run while the main thread is stopped inside the "
+            "log queue's lock: a drain there could hang the exit that was just forced. A hook "
+            "may use a raw write and nothing that takes a lock"
+        ),
+    ),
 }
 
 

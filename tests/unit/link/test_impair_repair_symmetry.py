@@ -503,20 +503,21 @@ GOLDEN: dict[str, object] = {
     "refusals — a foreign qdisc otto did not create is never touched, and "
     "whole-link and port-scoped impairment never mix on one netdev. Both are "
     "read off the device, so either could turn this call into a refusal\n"
-    "  not checked: live expire timers (a real run scans `ps` on each host "
-    "and cancels this link's own before mutating) and the post-apply verify "
-    "(a real run re-reads the netdev and fails loudly, rolling everything "
-    "back, if the impairment did not take)\n",
+    "  not checked: live expire timers (a real run scans `ps` on each host, "
+    "pauses the ones that would clear what this call changes, and discards "
+    "them once every change is verified) and the post-apply verify (a real "
+    "run re-reads the netdev and fails loudly, putting everything back and "
+    "letting those timers run on, if the impairment did not take)\n",
     "list": "edge  test1@eth1.100 <-> test2@eth1.200  via -  a->b: delay 50ms  b->a: delay 50ms\n",
     "repair": "repaired edge: cleared test1/eth1.100, test2/eth1.200, timers cancelled 0\n",
     "repair-dry": "dry run edge: no device was contacted — nothing was read and nothing was "
     "changed\n"
     "  would: test1/eth1.100: tc qdisc del dev eth1.100 root (only if the "
     "netdev carries otto impairment)\n"
-    "  would: test1/eth1.100: cancel every live expire timer for this link\n"
+    "  would: test1/eth1.100: cancel every live expire timer of this interface\n"
     "  would: test2/eth1.200: tc qdisc del dev eth1.200 root (only if the "
     "netdev carries otto impairment)\n"
-    "  would: test2/eth1.200: cancel every live expire timer for this link\n"
+    "  would: test2/eth1.200: cancel every live expire timer of this interface\n"
     "  not checked: whether any of these placements carries an impairment at "
     "all. A bare repair SKIPS a netdev that is already clean, so the clears "
     "above are conditional and the count a real run reports cannot be known "
@@ -532,7 +533,8 @@ GOLDEN: dict[str, object] = {
         "ip -o link show",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
-            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+            "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "
+            "-e '^@ps-failed$' || [ $? -eq 1 ] || echo @ps-failed"
         ),
         "tc qdisc show dev eth1.100",
         "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
@@ -543,7 +545,8 @@ GOLDEN: dict[str, object] = {
         "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
-            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+            "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "
+            "-e '^@ps-failed$' || [ $? -eq 1 ] || echo @ps-failed"
         ),
         "tc qdisc show dev eth1.100",
         "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
@@ -556,7 +559,8 @@ GOLDEN: dict[str, object] = {
         "ip -o link show",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
-            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+            "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "
+            "-e '^@ps-failed$' || [ $? -eq 1 ] || echo @ps-failed"
         ),
         "tc qdisc show dev eth1.200",
         "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
@@ -567,7 +571,8 @@ GOLDEN: dict[str, object] = {
         "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
-            "-eo args= 2>/dev/null; } | \\grep -a ' otto-impair:' || true"
+            "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "
+            "-e '^@ps-failed$' || [ $? -eq 1 ] || echo @ps-failed"
         ),
         "tc qdisc show dev eth1.200",
         "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",

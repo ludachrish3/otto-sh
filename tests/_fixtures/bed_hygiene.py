@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from otto.host.daemon import parse_ps_output, ps_failed
 from otto.host.host import exec_own
 from otto.link.netem import NetEmImpairer, parse_scoped_outputs
-from otto.link.sentinel import IMPAIR_PS_COMMAND, parse_impair_ps
+from otto.link.sentinel import IMPAIR_PS_COMMAND, ImpairTimer, parse_impair_ps
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result, Results, ShellResult
 from otto.tunnel.check_probes import CHECK_PREFIX, PS_FAILED, SWEEP_COMMAND
@@ -317,7 +317,7 @@ async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:
         ),
         impair_timers=frozenset(
             f"{t.pid} {t.link_id} {t.netdev} {t.selector.describe() if t.selector else ''}".strip()
-            for t in parse_impair_ps(impair_raw)
+            for t in impair_timers_listed(impair_raw, getattr(host, "id", "<unknown host>"))
         ),
         nc_listeners=frozenset(probe_lines(await _out(_NC_LISTENER_PROBE))),
         qdiscs=qdiscs,
@@ -328,6 +328,21 @@ async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:
         docker_images=frozenset(probe_lines(await _out(_DOCKER_IMAGES_PROBE))),
         check_echoes=frozenset(f"{pid} {token}" for pid, token in echoes),
     )
+
+
+def impair_timers_listed(scan_output: str, host_id: str) -> list[ImpairTimer]:
+    """Every expire timer an :data:`IMPAIR_PS_COMMAND` output on *host_id* lists.
+
+    The one test-side reading of "a timer is on the bed". A ``ps`` that could
+    not list raises :class:`ProbeFailedError`: nothing is known about that
+    host's timers, which is not the same as none.
+    """
+    if ps_failed(scan_output):
+        raise ProbeFailedError(
+            f"bed probe failed on {host_id}: "
+            f"{IMPAIR_PS_COMMAND!r} -> {PS_FAILED!r} (ps could not list processes)"
+        )
+    return parse_impair_ps(scan_output)
 
 
 CHECK_ECHO_TAG = re.compile(rf"^{CHECK_PREFIX}:v\d+:")

@@ -36,7 +36,7 @@ class TestPsScan:
     def test_ps_command_uses_separate_eo_flags(self) -> None:
         # procps-ng 3.3.10 mis-parses the comma-joined form (#2b lesson)
         assert "-eo pid= -eo etime= -eo args=" in IMPAIR_PS_COMMAND
-        assert "grep -a ' otto-impair:'" in IMPAIR_PS_COMMAND
+        assert "grep -a -e ' otto-impair:'" in IMPAIR_PS_COMMAND
 
     def test_parse_ps_extracts_both_versions(self) -> None:
         v1 = encode_impair_sentinel("lnk-abc123", "eth1.100")
@@ -60,11 +60,13 @@ class TestWireGolden:
     def test_ps_command_golden(self):
         # `\grep` bypasses the interactive-shell color alias that blinds the
         # scan on telnet-term hosts — see TestPsScanCommand in
-        # tests/unit/host/test_daemon.py for the full story.
+        # tests/unit/host/test_daemon.py for the full story. The second pattern
+        # keeps the mark of a `ps` that failed, which is not "no timer".
         assert IMPAIR_PS_COMMAND == (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null"
-            " || ps -eo pid= -eo etime= -eo args= 2>/dev/null; }"
-            " | \\grep -a ' otto-impair:' || true"
+            " || ps -eo pid= -eo etime= -eo args= 2>/dev/null || echo @ps-failed; }"
+            " | \\grep -a -e ' otto-impair:' -e '^@ps-failed$'"
+            " || [ $? -eq 1 ] || echo @ps-failed"
         )
 
     def test_encode_produces_the_exact_v1_bytes(self):

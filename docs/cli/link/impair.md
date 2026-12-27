@@ -114,9 +114,33 @@ without `--expire` stays until `otto link repair` clears it, which matters
 for long-running tests. Given, `--expire <seconds>` launches a detached,
 sentinel-tagged timer process on each impaired placement's host (`sleep N`
 then clear the qdisc) that survives otto exiting. A change that leaves nothing
-applied starts no timer. If the host reports that the timer did not start, the
-command fails and otto tries to restore the link to how it was before. Every `impair` or `repair` call first cancels any existing
-timer for the placements it touches, so a later indefinite re-impair is never
-wiped out by a stale timer, and a repeated `--expire` restarts the countdown
-rather than stacking timers.
+applied starts no timer. otto then checks that the timer is running, or that
+it is already done and has cleared the impairment. If neither is true, the
+command fails and otto restores the link to how it was before, as far as the
+host still accepts the commands. If otto cannot tell whether the timer started,
+a warning says so and names the `otto link repair` command that removes it.
+
+While `impair` or `repair` changes an impairment, that impairment's own timer is
+paused, so it cannot clear the interface halfway through the change:
+
+- When the change succeeds, the old timer is removed. A later indefinite
+  re-impair is never wiped out by it, and a repeated `--expire` restarts the
+  countdown rather than stacking timers.
+- When the change fails, otto puts the old impairment back if it can, and the
+  timer runs on. Its end time does not move. If that time passed during the
+  change, the timer clears the impairment at once.
+
+A timer whose impairment is no longer on the interface, because something else
+replaced it, is removed. If the change succeeds but the old timer cannot be
+removed, otto says so: as a warning when the timer is paused and can do
+nothing, or as an error when it may still clear the interface.
+
+(expire-paused-timer)=
+
+:::{warning}
+If otto is killed, or loses the host, in the middle of a change, the timer can
+stay paused. A paused timer clears nothing, so the impairment stays after its
+end time. Run `otto link repair <link>`: it clears the impairment and removes
+the timer.
+:::
 

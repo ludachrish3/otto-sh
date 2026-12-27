@@ -21,7 +21,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..check.clock import PROBE_TIMEOUT_S, SOCAT_CONNECT_S, parse_elapsed_ms
-from ..host.daemon import PS_FAILED, encode_token, launch_command, ps_listing, split_token
+from ..host.daemon import (
+    PS_FAILED,  # noqa: F401 — re-bound for the modules and tests that import it from here
+    encode_token,
+    launch_command,
+    ps_scan_command,
+    split_token,
+)
 from ..host.shell_quote import bash_script, socat_host
 from .model import CHECK_ECHO_READ_VERSIONS, CHECK_ECHO_WRITE_VERSIONS
 
@@ -34,16 +40,13 @@ CHECK_PREFIX = "otto-check"
 
 Unpacked from ``CHECK_ECHO_WRITE_VERSIONS`` (``otto.tunnel.model``), so a
 second write version fails at import until the writer chooses."""
-SWEEP_COMMAND = (
-    f"{ps_listing(mark_failure=True)} | \\grep -a -e ' {CHECK_PREFIX}:' -e '^{PS_FAILED}$' || true"
-)
+SWEEP_COMMAND = ps_scan_command(CHECK_PREFIX, mark_failure=True)
 """Portable ``ps`` scan for this check's own tagged echoes, with their pid and age.
 
-The listing is :func:`~otto.host.daemon.ps_listing`'s, with its failure
-marker: a ``ps`` that fails it prints :data:`~otto.host.daemon.PS_FAILED`
+It is :func:`~otto.host.daemon.ps_scan_command`'s scan with the failure
+marker kept: a ``ps`` that fails it prints :data:`~otto.host.daemon.PS_FAILED`
 instead of nothing, so the check says it could not look, never that no echo
-runs there. ``tunnel list``'s discovery keeps the unmarked
-:func:`~otto.host.daemon.ps_scan_command`.
+runs there. ``tunnel list``'s discovery keeps the unmarked form.
 
 Its ``' otto-check:'`` needle never matches the link check's
 ``otto-check-<6hex>`` tags — those have a hyphen where this has a colon."""

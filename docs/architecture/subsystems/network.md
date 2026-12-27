@@ -100,6 +100,26 @@ multi-placement call fails, every placement already touched is rolled back to
 its prior state before the error surfaces, so a partly-applied impairment is
 never left behind ({mod}`otto.link.manage` owns that rollback).
 
+**An expire timer never acts on a tree that is being changed.** An `--expire`
+timer is a detached process on the host, so it can come due at any moment of a
+change. otto therefore stops its process group before it reads the tree, and
+waits until the host's process list shows it stopped. A change that succeeds
+kills it. A change that fails lets it run on, which is why a rolled-back
+impairment still clears itself at its original end time. Three rules decide
+what happens to a timer ({mod}`otto.link.sitecore`; {mod}`otto.link.timers` does
+the stopping and starting):
+
+- otto signals only the timers of the impairment it changes, never the timer
+  of another port selector on the same interface.
+- A timer may run on only while the tree still holds what the timer clears. Its
+  own command line says what that is. Any other timer could only remove
+  somebody else's impairment, so it is killed.
+- A timer that was already stopped when otto found it is never continued:
+  another otto holds it, or was killed while it did.
+
+Every step waits for a state read back from the host. The time limits only turn
+a wait that would never end into an error.
+
 ## Tunnels
 
 **A tunnel is a chain of tagged processes.** `otto tunnel add` builds exactly
@@ -231,8 +251,10 @@ Static links — `otto.link`:
 - {mod}`otto.link.site` — what an interface-and-way is: the place an
   impairment lives and what was verified there
 - {mod}`otto.link.sitecore` — impair, clear, read and restore on one site,
-  with the merge-read-modify-verify of each mutation, and the expire timers
-  that are launched and cancelled there
+  with the merge-read-modify-verify of each mutation, what undoes it, and which
+  expire timers are kept
+- {mod}`otto.link.timers` — an expire timer's life on a host: confirmed, paused,
+  continued, discarded
 - {mod}`otto.link.resolve` — which placements lab data alone gives a link
 - {mod}`otto.link.manage` — the orchestration behind `impair`/`repair`/`list`:
   resolving a link to placements, the rollback across them and the reports

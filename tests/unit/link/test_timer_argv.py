@@ -2,6 +2,7 @@
 
 import pytest
 
+from otto.host.daemon import launch_command
 from otto.link import manage
 from otto.link.commands import selector_clear_script, timer_argv
 from otto.link.manage import TimerLaunch, impair_link
@@ -26,6 +27,8 @@ def recorded(monkeypatch) -> list[list[str]]:
 
     async def record(host, sentinel, argv):
         seen.append(list(argv))
+        # The host starts it, as an accepted launch does: impair looks for it.
+        host.timers.answer(launch_command(sentinel, argv))
         return TimerLaunch("", CommandResult(status=Status.Success))
 
     monkeypatch.setattr(manage, "_launch_daemon", record)

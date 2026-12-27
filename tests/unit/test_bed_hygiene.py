@@ -761,6 +761,16 @@ async def test_a_sweep_that_cannot_list_processes_is_a_failed_probe_not_a_clean_
         await snapshot_host(host)
 
 
+@pytest.mark.asyncio
+async def test_a_timer_scan_that_cannot_list_processes_is_a_failed_probe_not_no_timers():
+    from otto.host.daemon import PS_FAILED
+    from otto.link.sentinel import IMPAIR_PS_COMMAND
+
+    host = _ScriptedHost(canned_outputs={IMPAIR_PS_COMMAND: PS_FAILED})
+    with pytest.raises(ProbeFailedError, match=r"otto-impair.*@ps-failed"):
+        await snapshot_host(host)
+
+
 def test_an_echo_is_residual_dirt_and_a_new_one_is_a_leftover():
     line = f"2101878 {_ECHO_TOKEN}"
     assert residual_dirt(_snap(check_echoes=frozenset({line}))) == [f"tunnel-check echo: {line}"]

@@ -98,10 +98,13 @@ from otto.link import (
 )
 from otto.link.check import LinkCheckReport
 from otto.link.netem import parse_qdisc_show
-from otto.link.sentinel import IMPAIR_PS_COMMAND, parse_impair_ps
+from otto.link.sentinel import IMPAIR_PS_COMMAND
+from otto.link.site import Site
+from otto.link.sitecore import site_timers
+from otto.link.timers import HeldTimer, continue_timers, pause_timers, timer_groups
 from otto.logger.mode import LogMode
 from otto.utils import wait_for_async
-from tests._fixtures.bed_hygiene import argv_pattern
+from tests._fixtures.bed_hygiene import argv_pattern, impair_timers_listed
 from tests._fixtures.labdata import host_data, make_host
 from tests._fixtures.scope_boundary import held_for_scope
 
@@ -335,7 +338,7 @@ async def _assert_bed_hygiene() -> None:
             ps_result = await exec_own(
                 host, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
             )
-            timers = parse_impair_ps(ps_result.output)
+            timers = impair_timers_listed(ps_result.output, host.id)
             if timers:
                 leaks.append(f"{host.id}: leftover otto-impair timers {timers!r}")
 
@@ -536,7 +539,9 @@ async def test_expire_self_heals(impair_lab: Lab) -> None:
         ps_result = await exec_own(
             test1, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
         )
-        timers = [t for t in parse_impair_ps(ps_result.output) if t.link_id == "edge"]
+        timers = [
+            t for t in impair_timers_listed(ps_result.output, test1.id) if t.link_id == "edge"
+        ]
         assert not timers, f"expire timer for 'edge' still running on test1: {timers!r}"
     finally:
         await repair_link(impair_lab, ident="edge")
@@ -992,7 +997,7 @@ async def test_scoped_expire_clears_only_its_selector(impair_lab: Lab) -> None:
         )
         stale = [
             t
-            for t in parse_impair_ps(ps_result.output)
+            for t in impair_timers_listed(ps_result.output, test1.id)
             if t.link_id == "edge" and t.selector == expire_sel
         ]
         assert not stale, f"expired selector's timer still running: {stale!r}"
@@ -1382,3 +1387,141 @@ async def test_unnamed_end_resolved_by_route_on_data_path(impair_lab: Lab) -> No
             assert "6f74:" not in shown.output, (host.id, shown.output)
     finally:
         await asyncio.gather(test1.close(), test3.close(), return_exceptions=True)
+
+
+# ---------------------------------------------------------------------------
+# An expire timer while its impairment is changed
+# ---------------------------------------------------------------------------
+
+_LONG_EXPIRE = 600
+_TIMER_DELAY = ImpairmentParams(delay_ms=50.0)
+_FOREIGN_ROOT = (
+    f"tc qdisc replace dev {_VLAN100_DEV} root handle 1: tbf rate 100mbit burst 256kb latency 50ms"
+)
+_TIMER_SCOPES = pytest.mark.parametrize(
+    "selector", [None, Selector(port=_SCOPED_PORT, proto="tcp")], ids=["whole", "port"]
+)
+
+
+async def _edge_timers(host: UnixHost, selector: Selector | None) -> list[int]:
+    """The pids of the timers that would clear *selector* (or the whole link) on ``edge``."""
+    listed = await exec_own(host, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+    return [
+        t.pid
+        for t in impair_timers_listed(listed.output, host.id)
+        if t.netdev == _VLAN100_DEV and t.selector == selector
+    ]
+
+
+async def _edge_applied(lab: Lab, selector: Selector | None) -> ImpairmentParams | None:
+    """What test1's end of ``edge`` carries for *selector*, or for the whole link."""
+    (state,) = [s for s in await read_link_states(lab) if s.link.id == "edge"]
+    a_to_b = state.by_direction[FlowDirection.A_TO_B]
+    assert a_to_b is not None, f"a->b unreadable: {state!r}"
+    return a_to_b.whole if selector is None else a_to_b.scoped.get(selector)
+
+
+@_TIMER_SCOPES
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_change_the_second_end_refuses_keeps_the_first_ends_timer(
+    impair_lab: Lab, selector: Selector | None
+) -> None:
+    """test3's interface carries somebody else's root, so the change is refused there.
+
+    test1 was changed by then. It gets its delay back, and the process that
+    will clear it is the one that was there before, running.
+    """
+    test1, test3 = impair_lab.hosts[_TEST1], impair_lab.hosts[_TEST3]
+    await impair_link(
+        impair_lab,
+        ident="edge",
+        params=_TIMER_DELAY,
+        from_host=_TEST1,
+        selector=selector,
+        expire=_LONG_EXPIRE,
+    )
+    try:
+        (pid,) = await _edge_timers(test1, selector)
+        await _root(test3, _FOREIGN_ROOT)
+        try:
+            with pytest.raises(ValueError, match="foreign qdisc"):
+                await impair_link(
+                    impair_lab,
+                    ident="edge",
+                    params=ImpairmentParams(loss_pct=1.0),
+                    selector=selector,
+                    expire=_LONG_EXPIRE,
+                )
+        finally:
+            await _root(test3, f"tc qdisc del dev {_VLAN100_DEV} root")
+        assert await _edge_applied(impair_lab, selector) == _TIMER_DELAY
+        assert await _edge_timers(test1, selector) == [pid]
+        members = (await timer_groups(test1))[pid]
+        assert not any(m.stopped for m in members), members
+    finally:
+        await repair_link(impair_lab, ident="edge")
+    assert await _edge_timers(test1, selector) == []
+
+
+@_TIMER_SCOPES
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_timer_is_paused_as_a_whole_and_runs_on_once_continued(
+    impair_lab: Lab, selector: Selector | None
+) -> None:
+    """The same processes are stopped and then run again, and the impairment stays meanwhile.
+
+    Its end time is far off, so nothing here depends on how fast the bed is.
+    """
+    test1 = impair_lab.hosts[_TEST1]
+    await impair_link(
+        impair_lab,
+        ident="edge",
+        params=_TIMER_DELAY,
+        from_host=_TEST1,
+        selector=selector,
+        expire=_LONG_EXPIRE,
+    )
+    try:
+        held: list[HeldTimer] = []
+        await pause_timers(test1, site_timers(Site(_TEST1, _VLAN100_DEV), selector), held)
+        (timer,) = held
+        assert (timer.found_stopped, timer.clearing) == (False, False)
+        paused = (await timer_groups(test1))[timer.group]
+        assert all(m.stopped for m in paused), paused
+        assert await _edge_applied(impair_lab, selector) == _TIMER_DELAY
+
+        await continue_timers(test1, held)
+        assert held == []
+        running = (await timer_groups(test1))[timer.group]
+        assert not any(m.stopped for m in running), running
+        assert [(m.pid, m.args) for m in running] == [(m.pid, m.args) for m in paused]
+        assert await _edge_applied(impair_lab, selector) == _TIMER_DELAY
+    finally:
+        await repair_link(impair_lab, ident="edge")
+
+
+@_TIMER_SCOPES
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_new_expire_replaces_the_old_timer(
+    impair_lab: Lab, selector: Selector | None
+) -> None:
+    """One timer is listed after the second change, and it is a new process."""
+    test1 = impair_lab.hosts[_TEST1]
+    pids: list[int] = []
+    try:
+        for expire in (_LONG_EXPIRE, 2 * _LONG_EXPIRE):
+            await impair_link(
+                impair_lab,
+                ident="edge",
+                params=_TIMER_DELAY,
+                from_host=_TEST1,
+                selector=selector,
+                expire=expire,
+            )
+            (pid,) = await _edge_timers(test1, selector)
+            pids.append(pid)
+        assert pids[0] != pids[1]
+        assert pids[0] not in await timer_groups(test1)
+        assert await _edge_applied(impair_lab, selector) == _TIMER_DELAY
+    finally:
+        await repair_link(impair_lab, ident="edge")

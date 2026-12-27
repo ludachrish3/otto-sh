@@ -1,10 +1,14 @@
 """repair_link / repair_all / read_link_states orchestration against scripted
 fake hosts (no bed); fakes imported from ``test_manage_impair`` (same dir)."""
 
+import asyncio
+
 import pytest
 
+from otto.host.daemon import group_listing
 from otto.link.manage import (
     LinkCommandFailedError,
+    LinkHostUnreachableError,
     LinkNotMeasuredError,
     UnaccountedSite,
     cancel_all_timers,
@@ -17,13 +21,15 @@ from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, Selector
 from otto.link.placement import BOTH_DIRECTIONS, FlowDirection, Placement, impairment_refusal
-from otto.link.sentinel import IMPAIR_PS_COMMAND, encode_impair_sentinel, encode_impair_sentinel_v3
+from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.link.site import Site
-from otto.link.sitecore import cancel_site_timers
+from otto.link.sitecore import site_timers
+from otto.link.timers import HeldTimer, discard_timers, pause_timers
 from otto.result import CommandResult, Results, Status
 from tests.conftest import active_context
 
 from ._tc_render import LabKernelHost, render_scoped_tree
+from ._timer_host import install_clock, timer_line
 from .test_manage_impair import (
     FILTER_SCOPED_ONE,
     FILTER_SCOPED_TWO,
@@ -69,14 +75,17 @@ class TestRepair:
     @pytest.mark.asyncio
     async def test_repair_clears_impaired_placements_and_timers(self) -> None:
         lab, test1, test2, _ = _bed()
-        token = encode_impair_sentinel(LINK.id, "eth1.100")
-        test1.ps_text = f"  4242 05:00 {token} -c sleep 600\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
         # pre-clear read shows impairment; post-clear re-read shows it gone
         test1.qdisc_texts = ["qdisc netem 8001: root refcnt 2 limit 1000 delay 20ms\n", ""]
         test2.qdisc_texts = [""]  # b-side has nothing to clear
         report = await repair_link(lab, ident="edge")
-        assert "tc qdisc del dev eth1.100 root" in test1.sudo_commands
-        assert "kill 4242" in test1.sudo_commands
+        # The timer is paused for the clear, and discarded once it is verified.
+        assert test1.sudo_commands == [
+            "kill -STOP -- -4242",
+            "tc qdisc del dev eth1.100 root",
+            "kill -KILL -- -4242",
+        ]
         assert not any("del" in c for c in test2.sudo_commands)
         assert [p.netdev for p in report.cleared] == ["eth1.100"]
         assert report.timers_cancelled == 1
@@ -146,12 +155,12 @@ class TestRepair:
 
 
 class TestCancelTimersHygiene:
-    """Cancellation is best-effort against an unreachable host, and ONLY that.
+    """The sweep is best-effort against an unreachable host, and ONLY that.
 
-    A scan that could not reach the host is skipped because the caller's very
-    next read raises anyway; a scan that RAN and failed means otto cannot see
-    the timers about to fire against the state it is midway through changing,
-    which is a real failure and not hygiene.
+    A host that does not answer the scan has nothing for a reap to do; a scan
+    that RAN and failed means otto cannot see the timers that may still fire,
+    which is a real failure and not hygiene. A change of one interface never
+    goes on without the scan: the last test holds that.
     """
 
     @pytest.mark.asyncio
@@ -162,30 +171,102 @@ class TestCancelTimersHygiene:
             raise ConnectionError("down")
 
         test1.exec = _boom  # type: ignore[method-assign]
-        assert await cancel_site_timers(test1, SITE) == 0
+        assert await cancel_all_timers(test1) == 0
+        held: list[HeldTimer] = []
+        with pytest.raises(LinkHostUnreachableError):
+            await pause_timers(test1, site_timers(SITE, None), held)
 
     @pytest.mark.asyncio
     async def test_failed_scan_on_a_reachable_host_propagates(self) -> None:
         _lab, test1, *_ = _bed()
         test1.fail_on = IMPAIR_PS_COMMAND
         with pytest.raises(LinkCommandFailedError, match="test1"):
-            await cancel_site_timers(test1, SITE)
+            await pause_timers(test1, site_timers(SITE, None), [])
         with pytest.raises(LinkCommandFailedError, match="test1"):
             await cancel_all_timers(test1)
 
     @pytest.mark.asyncio
     async def test_cancel_all_is_the_scoped_cancel_with_every_timer_kept(self) -> None:
-        """One scan-and-kill: the scoped cancel takes its netdev's timers, the sweep takes all."""
+        """One discard: a site takes its netdev's timers, the sweep takes all."""
         _lab, test1, *_ = _bed()
-        ours = encode_impair_sentinel(LINK.id, "eth1.100")
-        other = encode_impair_sentinel("other-link", "eth2")
-        test1.ps_text = f"  4242 05:00 {ours} -c sleep 600\n  4243 05:00 {other} -c sleep 600\n"
-        assert await cancel_site_timers(test1, SITE) == 1
-        assert test1.sudo_commands[-1] == "kill 4242"
+        ours = timer_line(4242, LINK.id, "eth1.100")
+        test1.timers.seed(ours + timer_line(4243, "other-link", "eth2"))
+        held: list[HeldTimer] = []
+        await pause_timers(test1, site_timers(SITE, None), held)
+        assert await discard_timers(test1, held) == 1
+        assert test1.timers.alive() == [4243]
+        test1.timers.seed(ours)
         assert await cancel_all_timers(test1) == 2
-        assert test1.sudo_commands[-1] == "kill 4242 4243"
-        test1.ps_text = ""
+        assert test1.sudo_commands == [
+            "kill -STOP -- -4242",
+            "kill -KILL -- -4242",
+            "kill -KILL -- -4242 -4243",
+        ], "nothing is kept, so the sweep has nothing to pause for"
         assert await cancel_all_timers(test1) == 0
+
+    @pytest.mark.asyncio
+    async def test_cancel_all_raises_once_timers_were_found(self) -> None:
+        """Timers were seen, so a host that goes away or cannot list them is not "none"."""
+        _lab, test1, *_ = _bed()
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+        test1.timers.when("kill -KILL", lambda: setattr(test1.timers, "down", True))
+        with pytest.raises(LinkHostUnreachableError):
+            await cancel_all_timers(test1)
+        test1.timers.down, test1.timers.ps_fails = False, True
+        with pytest.raises(LinkCommandFailedError, match="ps could not list"):
+            await cancel_all_timers(test1)
+
+    @pytest.mark.asyncio
+    async def test_cancel_all_takes_a_session_that_died_in_the_scan_for_a_silent_host(self) -> None:
+        """The shell session returns that as a result. Later than the scan it is an error."""
+        _lab, test1, *_ = _bed()
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+        test1.timers.lost = IMPAIR_PS_COMMAND
+        assert await cancel_all_timers(test1) == 0
+        test1.timers.lost = group_listing()
+        with pytest.raises(LinkCommandFailedError, match="connection lost"):
+            await cancel_all_timers(test1)
+
+    @pytest.mark.asyncio
+    async def test_cancel_all_does_not_take_a_failed_ps_for_a_silent_host(self) -> None:
+        _lab, test1, *_ = _bed()
+        test1.fail_on = IMPAIR_PS_COMMAND
+        with pytest.raises(LinkCommandFailedError):
+            await cancel_all_timers(test1)
+
+    @pytest.mark.asyncio
+    async def test_an_interrupted_cancel_all_still_discards_what_it_found(self) -> None:
+        _lab, test1, *_ = _bed()
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+        task = asyncio.ensure_future(cancel_all_timers(test1))
+        test1.timers.when(group_listing(), lambda: task.cancel() and None)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert test1.timers.alive() == []
+        assert test1.timers.cleared == []
+
+    @pytest.mark.asyncio
+    async def test_cancel_all_signals_nothing_that_only_mentions_a_timers_tag(
+        self, monkeypatch
+    ) -> None:
+        install_clock(monkeypatch)
+        _lab, test1, *_ = _bed()
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+        for proc in test1.timers.procs:
+            proc.args = f"grep {proc.args}"
+        with pytest.raises(LinkCommandFailedError, match="cannot tell that it is one"):
+            await cancel_all_timers(test1)
+        assert test1.timers.signals == []
+
+    @pytest.mark.asyncio
+    async def test_cancel_all_raises_for_a_timer_that_survives(self, monkeypatch) -> None:
+        install_clock(monkeypatch)
+        _lab, test1, *_ = _bed()
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+        test1.timers.deaf["KILL"] = {4242}
+        with pytest.raises(LinkCommandFailedError, match="4242 on test1 survived"):
+            await cancel_all_timers(test1)
+        assert test1.timers.running() == [4242], "it was not left paused"
 
     @pytest.mark.asyncio
     async def test_cancel_all_on_an_unreachable_host_is_zero(self) -> None:
@@ -437,16 +518,20 @@ class TestReadStates:
 class TestScopedRepair:
     @pytest.mark.asyncio
     async def test_bare_repair_clears_scoped_tree_and_all_timers(self) -> None:
-        v1 = encode_impair_sentinel(LINK.id, "eth1.100")
-        v2 = encode_impair_sentinel_v3(LINK.id, "eth1.100", Selector(port=5201, proto="tcp"))
         lab, test1, test2, _ = _bed()
-        test1.ps_text = f"  4242 05:00 {v1} -c sleep 600\n  4243 05:00 {v2} -c sleep 600\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+        test1.timers.seed(timer_line(4243, LINK.id, "eth1.100", Selector(port=5201, proto="tcp")))
         test1.qdisc_texts = [QDISC_SCOPED_ONE, ""]
         test1.filter_texts = [FILTER_SCOPED_ONE, ""]
         test2.qdisc_texts = [""]
         report = await repair_link(lab, ident="edge")
-        assert "kill 4242 4243" in test1.sudo_commands
-        assert "tc qdisc del dev eth1.100 root" in test1.sudo_commands
+        # A whole-link timer has nothing to clear on a scoped tree, so it goes first.
+        assert test1.sudo_commands == [
+            "kill -STOP -- -4242 -4243",
+            "kill -KILL -- -4242",
+            "tc qdisc del dev eth1.100 root",
+            "kill -KILL -- -4243",
+        ]
         assert report.timers_cancelled == 2
 
     @pytest.mark.asyncio
@@ -474,10 +559,11 @@ class TestScopedRepair:
 
     @pytest.mark.asyncio
     async def test_selector_repair_cancels_only_matching_v2_timer(self) -> None:
-        mine = encode_impair_sentinel_v3(LINK.id, "eth1.100", Selector(port=5201, proto="tcp"))
-        other = encode_impair_sentinel_v3(LINK.id, "eth1.100", Selector(port=53, proto="udp"))
         lab, test1, test2, _ = _bed()
-        test1.ps_text = f"  4242 05:00 {mine} -c x\n  4243 05:00 {other} -c x\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100", Selector(port=5201, proto="tcp")))
+        test1.timers.seed(
+            timer_line(4243, LINK.id, "eth1.100", Selector(port=53, proto="udp"), band=5)
+        )
         # post-clear re-read: only 53/udp (band 5) remains
         qdisc_53_only = (
             "qdisc prio 1: root refcnt 2 bands 11 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1\n"
@@ -495,7 +581,8 @@ class TestScopedRepair:
         test1.filter_texts = [FILTER_SCOPED_TWO, filter_53_only]
         test2.qdisc_texts = [""]
         await repair_link(lab, ident="edge", selector=Selector(port=5201, proto="tcp"))
-        assert "kill 4242" in test1.sudo_commands
+        assert test1.sudo_commands[0] == "kill -STOP -- -4242"
+        assert test1.sudo_commands[-1] == "kill -KILL -- -4242"
         assert not any("4243" in c for c in test1.sudo_commands)
 
     @pytest.mark.asyncio
@@ -568,12 +655,12 @@ class TestDryRunRepairPlansWithoutContact:
                 "test1/eth1.100: tc qdisc del dev eth1.100 root "
                 "(only if the netdev carries otto impairment)"
             ),
-            "test1/eth1.100: cancel every live expire timer for this link",
+            "test1/eth1.100: cancel every live expire timer of this interface",
             (
                 "test2/eth1.200: tc qdisc del dev eth1.200 root "
                 "(only if the netdev carries otto impairment)"
             ),
-            "test2/eth1.200: cancel every live expire timer for this link",
+            "test2/eth1.200: cancel every live expire timer of this interface",
         ]
         unchecked = " ".join(report.plan.unchecked)
         assert "timers cancelled 0" in unchecked, (
@@ -586,8 +673,7 @@ class TestDryRunRepairPlansWithoutContact:
         """The control: the bed HAS something to clear and a timer to kill, so
         the assertions above are about suppression and not about an empty lab."""
         lab, test1, test2, _ = _bed()
-        token = encode_impair_sentinel(LINK.id, "eth1.100")
-        test1.ps_text = f"  4242 05:00 {token} -c sleep 600\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
         test1.qdisc_texts = ["qdisc netem 8001: root refcnt 2 limit 1000 delay 20ms\n", ""]
         test2.qdisc_texts = [""]
         report = await repair_link(lab, ident="edge")
@@ -891,6 +977,38 @@ class TestUnnamedEndRepair:
         assert failure.startswith("half: test2: host 'test2' unreachable")
 
     @pytest.mark.asyncio
+    async def test_a_refusal_at_one_end_does_not_hide_that_the_other_did_not_answer(self) -> None:
+        lab, _, test2 = _two(HALF, q1={"eth1.100": "qdisc htb 1: root refcnt 2 r2q 10\n"})
+        _raise_on(test2, "ip route get", ConnectionError("down"))
+        with pytest.raises(LinkHostUnreachableError, match=r"test2: host .* foreign qdisc"):
+            await repair_link(lab, ident="half")
+        sweep = await repair_all(lab=lab)
+        assert sweep.skipped == []
+        (failure,) = sweep.failures
+        assert "test2: host 'test2' unreachable" in failure
+        assert "foreign qdisc" in failure
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("lost", [False, True], ids=["no route", "session died"])
+    async def test_a_refusal_does_not_hide_a_lookup_that_named_no_netdev(self, lost: bool) -> None:
+        lab, _, test2 = _two(HALF, q1={"eth1.100": "qdisc htb 1: root refcnt 2 r2q 10\n"})
+        if lost:
+            original = test2.exec
+
+            async def dies(cmd: str, **kw: object) -> CommandResult:
+                if "ip route get" in cmd:
+                    said = "Session died unexpectedly (EOF)"
+                    return CommandResult(status=Status.Error, output=said, command=cmd, retcode=-1)
+                return await original(cmd, **kw)
+
+            test2.exec = dies  # type: ignore[method-assign]
+        sweep = await repair_all(lab=lab)
+        assert sweep.failures == [], "neither end failed: otto declined both"
+        (skipped,) = sweep.skipped
+        assert "'test2' declares no interface" in skipped
+        assert "foreign qdisc" in skipped
+
+    @pytest.mark.asyncio
     async def test_a_repair_sends_one_lookup_per_end(self) -> None:
         lab, test1, test2 = _two(
             BARE, routes1={"10.10.210.12": "eth2"}, routes2={"10.10.210.11": "eth2"}
@@ -911,7 +1029,7 @@ class TestUnnamedEndRepair:
                 "test2/<route netdev>: tc qdisc del dev '<route netdev>' root "
                 "(only if the netdev carries otto impairment)"
             ),
-            "test2/<route netdev>: cancel every live expire timer for this link",
+            "test2/<route netdev>: cancel every live expire timer of this interface",
         ]
         assert report.plan.unchecked[0] == (
             "b->a on test2: interface not checked: it is resolved from "

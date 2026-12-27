@@ -91,7 +91,10 @@ whole-link impairment (see {ref}`auto-clearing <expire-auto-clearing>`),
 but per selector: it auto-clears only that one selector, and a
 repeated `--expire` on it restarts only its own countdown — every other
 selector's timer (and any whole-link timer, which can't coexist with scoped
-state anyway) is untouched.
+state anyway) is untouched. A change to a selector pauses that selector's timer
+while it runs. If otto is killed or loses the host at that moment, the timer
+can stay paused: run `otto link repair <link>` (see
+{ref}`the warning <expire-paused-timer>`).
 
 ## Overlapping selectors: nest or collide
 

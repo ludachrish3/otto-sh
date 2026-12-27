@@ -41,6 +41,10 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.timers
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.resolve
    :ignore-module-all:
    :members:

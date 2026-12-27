@@ -9,6 +9,7 @@ and old iproute2 formatting (``50ms`` vs ``50.0ms``).
 
 import re
 import shlex
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
@@ -673,22 +674,103 @@ def parse_scoped_outputs(qdisc_output: str, filter_output: str) -> ScopedState:
     shape = _prio_root_shape(root)
     if shape is None:
         return ScopedState.foreign()
-    guard_blocks = [b for b in blocks if b.pref <= GUARD_PREF_DESTINATION]
-    selector_blocks = [b for b in blocks if b.pref > GUARD_PREF_DESTINATION]
-    guard = _decode_guard(guard_blocks) if guard_blocks else None
-    if guard_blocks and guard is None:
+    parts = _split_guard(blocks)
+    if parts is None:
         return ScopedState.foreign()
     if shape == "guarded_whole":
-        return _guarded_whole_state(qdisc_output, guard, selector_blocks)
-    leaves = _parse_band_leaves(qdisc_output, range(_PRIO_MINOR_MIN, _PRIO_MINOR_MAX + 1))
+        return _guarded_whole_state(qdisc_output, parts.guard, parts.selector_blocks)
+    leaves = _selector_leaves(qdisc_output)
     if leaves is None:
         return ScopedState.foreign()
-    if not leaves and not selector_blocks:
-        return ScopedState.clean(guard=guard)
-    selectors = _selectors_from_blocks(selector_blocks, leaves)
+    if not leaves and not parts.selector_blocks:
+        return ScopedState.clean(guard=parts.guard)
+    selectors = _selectors_from_blocks(parts.selector_blocks, leaves)
     if selectors is None:
         return ScopedState.foreign()
-    return ScopedState.from_selectors(selectors=selectors, guard=guard)
+    return ScopedState.from_selectors(selectors=selectors, guard=parts.guard)
+
+
+@dataclass(frozen=True, slots=True)
+class _FilterParts:
+    """The filters of a ``1:`` root: the guard they spell, and the entries that steer selectors."""
+
+    guard: Guard | None
+    selector_blocks: list[_FilterBlock]
+
+
+def _split_guard(blocks: list[_FilterBlock]) -> _FilterParts | None:
+    """Separate a root's guard entries from its selector entries; ``None`` = not otto's guard."""
+    guard_blocks = [b for b in blocks if b.pref <= GUARD_PREF_DESTINATION]
+    guard = _decode_guard(guard_blocks) if guard_blocks else None
+    if guard_blocks and guard is None:
+        return None
+    return _FilterParts(guard, [b for b in blocks if b.pref > GUARD_PREF_DESTINATION])
+
+
+def _selector_leaves(qdisc_output: str) -> dict[int, ImpairmentParams] | None:
+    """Return the netem leaves of a scoped root's selector bands; ``None`` = foreign artifact."""
+    return _parse_band_leaves(qdisc_output, range(_PRIO_MINOR_MIN, _PRIO_MINOR_MAX + 1))
+
+
+def clear_progress(
+    qdisc_output: str, filter_output: str, clears: Collection[tuple[int, Selector]]
+) -> dict[tuple[int, Selector], bool]:
+    """Return every selector on the tree with its band, and whether all of it is there.
+
+    One that is not all there is one of *clears*, stopped half-way. Several
+    may have stopped at once, so every half-cleared band is found first, and
+    what is left without them must be a tree otto writes. If it is not,
+    something on it belongs to nobody in *clears*, and the answer is empty. An
+    empty root is what every one of *clears* may have left.
+    """
+    root = _root_tokens(qdisc_output)
+    blocks = _parse_filter_blocks(filter_output)
+    if root is None or blocks is None or _prio_root_shape(root) != "scoped":
+        return {}
+    parts, leaves = _split_guard(blocks), _selector_leaves(qdisc_output)
+    if parts is None or leaves is None:
+        return {}
+    if not leaves and not parts.selector_blocks:
+        return dict.fromkeys(clears, False)
+    half = {
+        (band, selector)
+        for band, selector in clears
+        if band in leaves
+        and _is_half_cleared(selector, band, [b for b in parts.selector_blocks if b.band == band])
+    }
+    bands = {band for band, _selector in half}
+    whole = _selectors_from_blocks(
+        [b for b in parts.selector_blocks if b.band not in bands],
+        {band: params for band, params in leaves.items() if band not in bands},
+    )
+    if whole is None:
+        return {}
+    progress = dict.fromkeys(half, False)
+    progress.update({(band, selector): True for selector, (band, _params) in whole.items()})
+    return progress
+
+
+def _is_half_cleared(selector: Selector, band: int, blocks: list[_FilterBlock]) -> bool:
+    """Whether *blocks* are what *selector*'s own clear leaves on *band* before the leaf goes.
+
+    The clear deletes one slot after the other, in :func:`_selector_slots`'s
+    order, and each delete takes all of the slot's entries. So the slots that
+    are left are the last ones, each complete. That is never all of another
+    selector: one that needs only those slots is narrower, and its entries
+    are in another tier.
+    """
+    here = [(b.protocol, b.pref, _decode_entry(b.pref, b.band, b.matches)) for b in blocks]
+    slots = _selector_slots(selector)
+    prefixes = port_prefixes(selector.port, selector.last)
+    for done in range(1, len(slots) + 1):
+        left = {
+            ("ip", _filter_pref(selector, band, slot), _FilterEntry(slot, selector.tier, prefix))
+            for slot in slots[done:]
+            for prefix in prefixes
+        }
+        if len(here) == len(left) and set(here) == left:
+            return True
+    return False
 
 
 def _guarded_whole_state(
@@ -852,6 +934,13 @@ class NetEmImpairer(LinkImpairer):
     def parse_scoped(self, *, qdisc_output: str, filter_output: str) -> ScopedState:
         """Parse :meth:`scoped_read_commands` outputs via :func:`parse_scoped_outputs`."""
         return parse_scoped_outputs(qdisc_output, filter_output)
+
+    @override
+    def scoped_clear_progress(
+        self, *, qdisc_output: str, filter_output: str, clears: Collection[tuple[int, Selector]]
+    ) -> dict[tuple[int, Selector], bool]:
+        """Read both outputs via :func:`clear_progress`."""
+        return clear_progress(qdisc_output, filter_output, clears)
 
     @override
     def guarded_root_command(self, *, netdev: str, shape: Literal["whole", "scoped"]) -> str:
