@@ -13,7 +13,9 @@ stand-in damages one of its outputs, to show what the script does with it.
 """
 
 import bz2
+import hashlib
 import io
+import json
 import re
 import shlex
 import shutil
@@ -28,6 +30,7 @@ REAL_BUILDER = CHECKOUT_ROOT / "scripts" / "build_busybox_guest_images.py"
 LIBRARIES = (
     "scripts/bed/provision/_lib.sh",
     "scripts/bed/guests/_lib.sh",
+    "scripts/bed/guests/_seed.sh",
 )
 """What every guest script sources."""
 HOSTS_FILE = "scripts/bed/hosts.json"
@@ -276,6 +279,40 @@ done
 """,
     "x86_64-linux-gnu-strip": "exit 0\n",
 }
+
+KERNEL_DEB = "linux-image-6.8.0-51-generic_1_amd64.deb"
+MODULES_DEB = "linux-modules-6.8.0-51-generic_1_amd64.deb"
+CRYPT_DEBS = ("libcrypt-dev_1_amd64.deb", "libcrypt1_1_amd64.deb")
+"""The debs the stub ``apt-get download`` makes for the BusyBox guests' packages: what a fill
+leaves in the guest-files directory."""
+TARBALL = "dropbear-2012.55.tar.bz2"
+"""The pinned dropbear tarball's name, the last part of the pin's URL."""
+
+
+def guest_files_dir() -> str:
+    """Where a host has the guest-files directory: ``guest_files_dir`` of the real hosts.json."""
+    return json.loads((CHECKOUT_ROOT / HOSTS_FILE).read_text())["bed"]["guest_files_dir"]
+
+
+def seed_directory(
+    bed: "GuestScriptBed", files: "dict[str, bytes]", *, sums: "dict[str, str] | None" = None
+) -> Path:
+    """Make the guest-files directory of *bed*'s host, holding *files* and a manifest of their sums.
+
+    *sums* replaces the manifest's sum of the files it names (a name that is not in *files* is
+    listed too): what a manifest that was edited, or a file that was changed, looks like.
+    """
+    directory = bed.root / guest_files_dir().lstrip("/")
+    directory.mkdir(parents=True)
+    recorded = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
+    for name, body in files.items():
+        (directory / name).write_bytes(body)
+    recorded.update(sums or {})
+    (directory / "manifest.sha256").write_text(
+        "".join(f"{value}  {name}\n" for name, value in recorded.items())
+    )
+    return directory
+
 
 _UBUNTU_SOURCES = "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nComponents: main universe\n"
 

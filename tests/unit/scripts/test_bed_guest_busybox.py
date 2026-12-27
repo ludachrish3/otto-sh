@@ -14,14 +14,20 @@ from pathlib import Path
 
 import pytest
 
-from scripts.build_busybox_guest_images import DROPBEAR_PIN, GUEST_TABLE
+from scripts.build_busybox_guest_images import DROPBEAR_PIN, GUEST_TABLE, artifact_releases
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_guest_harness import (
     BED_DIR,
+    CRYPT_DEBS,
+    KERNEL_DEB,
+    MODULES_DEB,
+    TARBALL,
     GuestBed,
     dropbear_tarball,
     exec_command,
+    guest_files_dir,
     restarts,
+    seed_directory,
 )
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -640,3 +646,187 @@ def test_install_refuses_a_release_without_a_pin_before_changing_anything(tmp_pa
     assert [
         c for c in run.calls if c.startswith(("curl", "apt-get download", "make", "sudo"))
     ] == []
+
+
+# --- the guest-files directory: a runner downloads nothing ----------------------------------
+
+DOWNLOADS = ("curl", "apt-get download", "apt-cache")
+
+
+def _seed_files() -> "dict[str, bytes]":
+    """What a fill leaves for these guests: the debs, the tarball and one file per binary."""
+    files = dict.fromkeys((KERNEL_DEB, MODULES_DEB, *CRYPT_DEBS), b"")
+    files[TARBALL] = dropbear_tarball()
+    files.update({release.filename: b"binary" for release in artifact_releases()})
+    return files
+
+
+def _seeded_bed(tmp_path: Path, files: "dict[str, bytes] | None" = None, **sums: str) -> GuestBed:
+    """A first run's bed (no kernel, no dropbear, nothing built) with the directory beside it."""
+    bed = _new_bed(tmp_path)
+    bed.seed(kernel=False, dropbear=False)
+    seed_directory(bed, _seed_files() if files is None else files, sums=sums)
+    return bed
+
+
+def _pin() -> "dict[str, str]":
+    return {"FAKE_PIN_SHA256": _sha(dropbear_tarball())}
+
+
+def _updates(run) -> "list[str]":
+    return [c for c in run.calls if c.startswith("apt-get") and c.endswith(" update")]
+
+
+def test_the_tarball_is_named_by_the_last_part_of_its_pin_url():
+    assert DROPBEAR_PIN.url.rsplit("/", 1)[1] == TARBALL
+
+
+def test_with_the_directory_install_makes_every_file_and_downloads_nothing(tmp_path):
+    bed = _seeded_bed(tmp_path)
+    run = bed.run_guest("install", **_pin())
+    assert run.returncode == 0, run.stderr
+    assert [c for c in run.calls if c.startswith(DOWNLOADS)] == []
+    assert _updates(run) == []
+    assert (bed.bed / "vmlinuz").read_text() == "kernel"
+    assert (bed.bed / "e1000.ko").is_file()
+    assert (bed.bed / "dropbear").is_file()
+    assert (bed.bed / "dropbear_rsa_host_key").is_file()
+    cache = {path.name for path in (bed.bed / "cache").iterdir()}
+    assert cache == {TARBALL, *(release.filename for release in artifact_releases())}
+    assert all((bed.bed / f"initramfs-{g.version}.cpio.gz").is_file() for g in GUEST_TABLE)
+    assert f"chown vagrant:vagrant {bed.bed}/cache/{TARBALL}" in run.calls
+
+
+def test_with_the_directory_a_second_run_changes_nothing_and_restarts_nothing(tmp_path):
+    bed = _seeded_bed(tmp_path)
+    first = bed.run_guest("install", **_pin())
+    assert first.returncode == 0, first.stderr
+    assert bed.run_guest("start").returncode == 0
+    before = _written(bed)
+    install, start = bed.run_guest("install", **_pin()), bed.run_guest("start")
+    assert (install.returncode, start.returncode) == (0, 0)
+    assert _written(bed) == before
+    assert restarts(start) == []
+    assert [c for c in install.calls if c.startswith(DOWNLOADS)] == []
+
+
+def test_without_the_directory_the_downloads_are_the_ones_it_always_made(tmp_path):
+    bed = _new_bed(tmp_path)
+    bed.seed(kernel=False, dropbear=False)
+    run = bed.run_guest("install", **_pin())
+    assert run.returncode == 0, run.stderr
+    part = f"{bed.bed}/cache/{TARBALL}.part"
+    assert [c for c in run.calls if c.startswith(("curl", "apt-get", "apt-cache"))] == [
+        "apt-get -o DPkg::Lock::Timeout=600 update",
+        "apt-cache depends linux-image-virtual:amd64",
+        "apt-get download linux-image-6.8.0-51-generic:amd64 linux-modules-6.8.0-51-generic:amd64",
+        f"curl -fsSL -o {part} {DROPBEAR_PIN.url}",
+        "apt-get download libcrypt-dev:amd64 libcrypt1:amd64",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("missing", "says"),
+    [
+        (KERNEL_DEB, "linux-image-*_amd64.deb"),
+        (MODULES_DEB, "linux-modules-6.8.0-51-generic_*_amd64.deb"),
+        (CRYPT_DEBS[0], "libcrypt-dev_*_amd64.deb"),
+        (CRYPT_DEBS[1], "libcrypt1_*_amd64.deb"),
+        (TARBALL, f"has no {TARBALL}"),
+        (artifact_releases()[2].filename, f"has no {artifact_releases()[2].filename}"),
+    ],
+)
+def test_a_file_the_directory_lacks_fails_the_run_naming_it_and_downloads_nothing(
+    tmp_path, missing, says
+):
+    files = {name: body for name, body in _seed_files().items() if name != missing}
+    bed = _seeded_bed(tmp_path, files)
+    run = bed.run_guest("install", **_pin())
+    assert run.returncode == 1
+    assert says in run.stderr
+    assert "nothing is downloaded in its place" in run.stderr
+    assert [c for c in run.calls if c.startswith(DOWNLOADS)] == []
+    assert _updates(run) == []
+
+
+def test_two_kernels_in_the_directory_are_refused_not_chosen_between(tmp_path):
+    files = {**_seed_files(), "linux-image-6.8.0-52-generic_1_amd64.deb": b""}
+    run = _seeded_bed(tmp_path, files).run_guest("install", **_pin())
+    assert run.returncode == 1
+    assert "holds 2 files that match linux-image-*_amd64.deb" in run.stderr
+
+
+def test_a_modules_deb_of_another_kernel_is_refused(tmp_path):
+    files = _seed_files()
+    files["linux-modules-6.8.0-52-generic_1_amd64.deb"] = files.pop(MODULES_DEB)
+    run = _seeded_bed(tmp_path, files).run_guest("install", **_pin())
+    assert run.returncode == 1
+    assert "linux-modules-6.8.0-51-generic_*_amd64.deb" in run.stderr
+
+
+def test_a_file_that_is_not_its_manifest_sum_is_refused_and_its_copy_removed(tmp_path):
+    bed = _seeded_bed(tmp_path, **{TARBALL: "0" * 64})
+    run = bed.run_guest("install", **_pin())
+    assert run.returncode == 1
+    assert "not the file its manifest records" in run.stderr
+    assert not list((bed.bed / "cache").glob("*dropbear*"))
+    assert not (bed.bed / "dropbear").exists()
+
+
+def test_a_file_with_no_sum_in_the_manifest_is_refused(tmp_path):
+    bed = _seeded_bed(tmp_path)
+    manifest = bed.root / guest_files_dir().lstrip("/") / "manifest.sha256"
+    manifest.write_text(
+        "".join(line + "\n" for line in manifest.read_text().splitlines() if TARBALL not in line)
+    )
+    run = bed.run_guest("install", **_pin())
+    assert run.returncode == 1
+    assert f"has no sum for {TARBALL}" in run.stderr
+
+
+def test_a_tarball_the_manifest_vouches_for_but_the_pin_does_not_is_still_refused(tmp_path):
+    files = {**_seed_files(), TARBALL: b"another tarball"}
+    bed = _seeded_bed(tmp_path, files)
+    run = bed.run_guest("install", **_pin())
+    assert run.returncode == 1
+    assert "pinned checksum" in run.stderr
+    assert not list((bed.bed / "cache").glob("*dropbear*"))
+
+
+def test_fetch_downloads_what_install_would_into_the_directory_it_is_given(tmp_path):
+    bed = _new_bed(tmp_path)
+    bed.seed(kernel=False, dropbear=False)
+    out = tmp_path / "out"
+    run = bed.run_guest("fetch", str(out), **_pin())
+    assert run.returncode == 0, run.stderr
+    assert sorted(path.name for path in out.iterdir()) == sorted(
+        [KERNEL_DEB, MODULES_DEB, *CRYPT_DEBS, TARBALL]
+    )
+    assert [c for c in run.calls if c.startswith(("curl", "apt-get", "apt-cache"))] == [
+        "apt-get -o DPkg::Lock::Timeout=600 update",
+        f"curl -fsSL -o {out}/{TARBALL}.part {DROPBEAR_PIN.url}",
+        "apt-cache depends linux-image-virtual:amd64",
+        "apt-get download linux-image-6.8.0-51-generic:amd64 linux-modules-6.8.0-51-generic:amd64",
+        "apt-get download libcrypt-dev:amd64 libcrypt1:amd64",
+    ]
+    assert not (bed.bed / "vmlinuz").exists(), "fetch installs nothing"
+
+
+def test_fetch_refuses_a_tarball_that_misses_its_pin_and_removes_it(tmp_path):
+    bed = _new_bed(tmp_path)
+    bed.seed(kernel=False, dropbear=False)
+    out = tmp_path / "out"
+    run = bed.run_guest("fetch", str(out), FAKE_PIN_SHA256="0" * 64)
+    assert run.returncode == 1
+    assert "pinned checksum" in run.stderr
+    assert not (out / TARBALL).exists()
+
+
+def test_fetch_runs_on_an_amd64_machine_only_and_needs_a_directory(tmp_path):
+    arm = GuestBed(tmp_path / "arm", arch="arm64")
+    arm.seed()
+    run = arm.run_guest("fetch", str(tmp_path / "out"))
+    assert run.returncode == 1
+    assert "amd64 machine" in run.stderr
+    bare = _new_bed(tmp_path / "bare")
+    assert "usage: busybox.sh fetch DIR" in bare.run_guest("fetch").stderr

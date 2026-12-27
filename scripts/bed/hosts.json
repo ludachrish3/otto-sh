@@ -7,7 +7,8 @@
     "data_if": "eth2",
     "data_subnet": "192.168.1.0/24",
     "runner_mgmt_ip": "10.10.200.100",
-    "runner_data_ip": "192.168.1.100"
+    "runner_data_ip": "192.168.1.100",
+    "guest_files_dir": "/opt/otto-bed/guest-files"
   },
   "console": {
     "host": "test2",

@@ -37,7 +37,6 @@ import argparse
 import hashlib
 import ipaddress
 import json
-import os
 import platform
 import re
 import sys
@@ -57,7 +56,10 @@ from scripts.bed.runner_bed import (
     BedError,
     RealShell,
     Shell,
+    hand_back,
     networks,
+    require_new_directory,
+    sha256_of,
 )
 
 REGISTRY = "registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
@@ -276,11 +278,7 @@ def _blob_problem(directory: Path, digest: str) -> str:
     path = _blob_path(directory, digest)
     if not path.is_file():
         return "missing"
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            hasher.update(chunk)
-    return "" if hasher.hexdigest() == _hex(digest) else "corrupt"
+    return "" if sha256_of(path) == _hex(digest) else "corrupt"
 
 
 def absent(directory: Path, table: "Mapping[str, Any] | None" = None) -> "list[str]":
@@ -432,8 +430,7 @@ def fill(
             the image and the digest), or the store is not whole on disk within
             :data:`READY_TIMEOUT_S` after the last request.
     """
-    if out.exists() and any(out.iterdir()):
-        raise BedError(f"{out} is not empty: a fill needs a new directory")
+    require_new_directory(out)
     wanted = mirrored(table)
     architecture = machine_architecture()
     store = out / STORE
@@ -496,7 +493,7 @@ def fill(
     finally:
         if started:
             shell.run(["docker", "rm", "-f", WARM_CONTAINER], check=False)
-    shell.run(["chown", "-R", f"{os.getuid()}:{os.getgid()}", str(out)], privileged=True)
+    hand_back(shell, out)
     (out / NAMES_FILE).write_text("".join(f"{name}\n" for name in names(table)), encoding="utf-8")
 
 

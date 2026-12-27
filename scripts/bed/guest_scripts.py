@@ -11,6 +11,7 @@ This imports otto, so it runs on the runner only; a container is handed the resu
 host, the scripts it runs in order (``BedView.scripts``).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,15 +29,24 @@ class GuestScript:
     lab: str
     """The lab whose members that hop through a host are this script's guests."""
 
+    seeded: bool = False
+    """Whether it downloads files when it installs (a kernel, a cloud image): on a runner it takes
+    them from the guest-files directory instead (``scripts/bed/guest_files.py``)."""
+
 
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
-    GuestScript("busybox", "busybox"),
+    GuestScript("busybox", "busybox", seeded=True),
     GuestScript("zephyr", "embedded"),
-    GuestScript("chaos", "chaos"),
+    GuestScript("chaos", "chaos", seeded=True),
 )
 """Every guest script, in the order a host runs them. A script is run as ``install`` then ``start``
 with no argument: a host argument would be read as a group by ``zephyr.sh``. ``chaos`` is last,
 so that the reboot guest starts after the Zephyr guests on ``test4``."""
+
+
+def takes_files(scripts: "Sequence[str]") -> bool:
+    """Return whether any of the guest scripts *scripts* (names) is a seeded one."""
+    return any(row.seeded for row in GUEST_SCRIPTS if row.name in scripts)
 
 
 @dataclass(frozen=True)

@@ -20,14 +20,19 @@ Usage (scripts/bed/guests/busybox.sh is the caller):
 
     python3 scripts/build_busybox_guest_images.py --table
     python3 scripts/build_busybox_guest_images.py --dropbear-pin
+    python3 scripts/build_busybox_guest_images.py --artifacts
+    python3 scripts/build_busybox_guest_images.py --fetch DIR
 
-The last two print what the guest script reads: the guest table and the dropbear
-pin live here and nowhere else.
+The middle three print what the guest script reads: the guest table, the dropbear
+pin and the cache names of the BusyBox binaries live here and nowhere else. ``--fetch DIR``
+puts every guest's pinned binary in DIR, the cache layout: what a runner's guest-files job
+(scripts/bed/guest_files.py) keeps so that a bed downloads none.
 """
 
 import argparse
 import gzip
 import hashlib
+import os
 import sys
 import types
 from dataclasses import dataclass
@@ -60,7 +65,9 @@ sys.modules.setdefault("tests", _tests_pkg)
 from tests._fixtures.busybox import (  # noqa: E402
     BUSYBOX_MATRIX,
     BusyBoxDriftError,
+    BusyBoxRelease,
     busybox_binary,
+    pin_of,  # noqa: F401 -- read by scripts/bed/guest_files.py
     require_pin,
 )
 
@@ -341,6 +348,12 @@ def build_initramfs_bytes(
     return gzip.compress(archive, mtime=0)
 
 
+def artifact_releases() -> "list[BusyBoxRelease]":
+    """Return the BusyBox release of every guest of the table, in the table's order."""
+    by_version = {r.version: r for r in BUSYBOX_MATRIX}
+    return [by_version[guest.version] for guest in GUEST_TABLE]
+
+
 def table_rows() -> "list[str]":
     """Return the guest table as tab-separated lines for the guest script's shell.
 
@@ -380,6 +393,18 @@ def main(argv: "list[str] | None" = None) -> int:
         action="store_true",
         help="refuse (exit 2) unless every guest's BusyBox release has a pin, and stop",
     )
+    parser.add_argument(
+        "--artifacts",
+        action="store_true",
+        help="print the cache file name of each guest's BusyBox binary and stop",
+    )
+    parser.add_argument(
+        "--fetch",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="put every guest's pinned BusyBox binary in DIR (the cache layout) and stop",
+    )
     parser.add_argument("--only", default=None, help="build a single version")
     parser.add_argument(
         "--dropbear", type=Path, default=None, help="static x86_64 dropbear for the sshd guest"
@@ -392,6 +417,19 @@ def main(argv: "list[str] | None" = None) -> int:
             print("\n".join(table_rows()))
         if args.dropbear_pin:
             print(f"{DROPBEAR_PIN.version}\t{DROPBEAR_PIN.sha256}\t{DROPBEAR_PIN.url}")
+        return 0
+    if args.artifacts:
+        print("\n".join(release.filename for release in artifact_releases()))
+        return 0
+    if args.fetch is not None:
+        os.environ["OTTO_BUSYBOX_CACHE"] = str(args.fetch)
+        try:
+            for release in artifact_releases():
+                require_pin(release)
+                busybox_binary(release)  # fetch + sha-pin verify, into the cache named above
+        except BusyBoxDriftError as exc:
+            print(f"build_busybox_guest_images: {exc}", file=sys.stderr)
+            return 2
         return 0
     if not args.check_pins and (args.dest is None or args.kernel_module is None):
         parser.error("--dest and --kernel-module are required to build")

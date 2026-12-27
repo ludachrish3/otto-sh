@@ -131,7 +131,7 @@ def test_only_the_firmware_build_is_a_guest_script_that_is_not_a_role():
         "zephyr.sh",
         "zephyr_build.sh",
     }
-    assert {path.name for path in _GUEST_LIBS} == {"_lib.sh"}, "the libraries are not scripts"
+    assert {path.name for path in _GUEST_LIBS} == {"_lib.sh", "_seed.sh"}, "libraries, not scripts"
     assert {"zephyr_build.sh"} == _NOT_A_ROLE
     text = (_BED / "guests" / "zephyr_build.sh").read_text()
     assert "role_install" not in text
@@ -293,9 +293,10 @@ def test_the_committed_table_has_everything_the_vagrantfile_and_the_scripts_read
             assert all(isinstance(image, str) for image in row["images"]), key
     for field in (
         "nat_if", "nat_subnet", "mgmt_if", "mgmt_subnet", "data_if", "data_subnet",
-        "runner_mgmt_ip", "runner_data_ip",
+        "runner_mgmt_ip", "runner_data_ip", "guest_files_dir",
     ):  # fmt: skip
         assert isinstance(table["bed"][field], str), field
+    assert table["bed"]["guest_files_dir"].startswith("/"), "a path inside a container"
 
 
 # --- the Vagrantfile carries no copy -----------------------------------------
@@ -548,6 +549,7 @@ def test_the_busybox_provisioner_runs_the_guest_script_and_a_bad_copy_fails_it_a
     assert set(checked) >= modules | {
         "scripts/bed/guests/busybox.sh",
         "scripts/bed/guests/_lib.sh",
+        "scripts/bed/guests/_seed.sh",
         "scripts/bed/provision/_lib.sh",
         "tests/_fixtures/busybox_pins.json",
     }, "the provisioner's file check misses what the script or its builder reads"
@@ -648,6 +650,7 @@ def test_the_chaos_provisioner_is_last_runs_the_guest_script_and_a_bad_copy_fail
     assert set(checked) >= {
         "scripts/bed/guests/chaos.sh",
         "scripts/bed/guests/_lib.sh",
+        "scripts/bed/guests/_seed.sh",
         "scripts/bed/provision/_lib.sh",
         "scripts/render_chaos_guest_seed.py",
         *imported,

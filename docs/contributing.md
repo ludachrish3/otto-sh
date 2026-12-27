@@ -179,7 +179,7 @@ reads first, and names the one that is missing.
 | `Vagrantfile`                                                       | The provisioning definition itself                                |
 | `scripts/bed/hosts.json`, `scripts/bed/hosts.py`                    | The per-host table the `Vagrantfile` and the scripts read         |
 | `scripts/bed/provision/*.sh`                                        | What a Unix bed host is, run by the `Vagrantfile` in the guest    |
-| `scripts/bed/guests/*.sh`                                           | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr` (`_lib.sh` is the library of the three that start guests) |
+| `scripts/bed/guests/*.sh`                                           | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr` (`_lib.sh` is the library of the three that start guests, `_seed.sh` of the two that download files) |
 | `scripts/build_busybox_guest_images.py`, `tests/_ambient_env.py`, `tests/_fixtures/busybox.py`, `tests/_fixtures/busybox_pins.json` | The BusyBox image builder and what it imports |
 | `scripts/bed/zephyr_guests.py`, `scripts/bed/zephyr_guests.json`    | The Zephyr guests' table (the `Vagrantfile` reads the JSON too) and its reader |
 | `scripts/render_chaos_guest_seed.py`                                | The reboot guest's seed, wrapper, unit and image pin              |
@@ -355,7 +355,10 @@ file's own membership (`scripts/bed/guest_scripts.py`). `boot.sh` runs each one'
 `start` after the host's roles, with `BED_KVM=1` for the reboot guest, which needs `/dev/kvm` on the
 runner and fails naming it when it is missing. A view with Zephyr guests takes `up --firmware DIR`,
 the firmware job's directory: `zephyr_build.sh verify` checks it against this checkout's inputs
-before anything starts, and it is mounted read-only where `zephyr.sh` looks for it.
+before anything starts, and it is mounted read-only where `zephyr.sh` looks for it. A view with
+BusyBox or reboot guests takes `up --guest-files DIR` the same way (see [The bed on
+GitHub](#the-bed-on-github)): `up` refuses the view without it, and refuses it for a view with no
+such guest.
 
 `up` then waits for every guest, about 300 s at most: a login or shell prompt, finished cloud-init
 for the reboot guest, and an answer to `sysUpTime` from each declared SNMP agent. A guest that is
@@ -368,11 +371,13 @@ The `bed` workflow runs the lab bed on a GitHub runner, in two parts. Three Unix
 each in a job of its own with its own bed (`test1` to `test3` as containers): `coverage-bed-unix`,
 `conformance-bed-unix` and `stability-tunnel` (once, two cycles). A red job names its lane.
 
-The guests part is two jobs. `firmware` builds the seven Zephyr firmware images from the
+The guests part is three jobs. `firmware` builds the seven Zephyr firmware images from the
 checkout (about nine minutes cold) and keeps them as the artifact `firmware` of the run.
-`guests-lane` runs `conformance-bed-guests` on all four containers and the QEMU guests in
-them, from that artifact; it brings the bed up with `up --firmware`, which checks the directory
-against the checkout's inputs before any container starts. The Unix jobs do not wait for it.
+`guest-files` keeps the files the guests download when they start (below) as the artifact
+`guest-files`. `guests-lane` runs `conformance-bed-guests` on all four containers and the QEMU
+guests in them, from those artifacts; it brings the bed up with `up --firmware` and
+`up --guest-files`, which check each directory against the checkout before any container
+starts. The Unix jobs do not wait for them.
 
 Docker Hub is not asked on every run. The job `base-images` keeps the images the bed and its
 tests pull (the `images` of each host, the base of each Dockerfile the bed builds, and the
@@ -392,8 +397,8 @@ runner, not a workstation. Docker Hub is asked when a name changes, when the ent
 or when the mirror lacks something; until then a tag keeps the image it had when it was stored,
 and a changed name refills the whole store. The store is cached under
 `bed-images-<runner OS>-<architecture>-<hash>`. A pull request can read the entries of `main` but
-its own are its own, so a push to `main` runs `admission`, `base-images` and `firmware` alone to fill
-`main`'s. After each landing that changes a name, the push fills the new entry, and a pull request
+its own are its own, so a push to `main` runs `admission`, `base-images`, `firmware` and
+`guest-files` alone to fill `main`'s. After each landing that changes a name, the push fills the new entry, and a pull request
 opened before it fills from Docker Hub once. A failed request there turns `base-images` and every
 lane red. The guard after bring-up covers the bring-up, not the pulls a test makes later.
 By case:
@@ -409,6 +414,54 @@ By case:
   to Docker Hub, or pulled nothing. Check that `/etc/docker/daemon.json` in the container names the
   mirror, and that the address in it answers from inside the container.
 
+### The guests' downloads
+
+While a bed comes up, the BusyBox guests download a kernel and its modules (apt), dropbear's
+tarball, two `libcrypt` debs and their pinned BusyBox binaries, and the reboot guest downloads its
+pinned cloud image (about 600 MB). On a runner none of that goes to other people's servers: the
+job `guest-files` keeps those files as a directory in the Actions cache, and `up --guest-files DIR`
+mounts it read-only into the containers that run those guest scripts, at the `guest_files_dir` of
+`scripts/bed/hosts.json`. With the directory there, `scripts/bed/guests/_seed.sh` makes each guest
+script copy every file from it, held to its pin or to its sum in `manifest.sha256`, and a file that
+is not there fails the bring-up naming it: nothing is downloaded in its place, and `apt-get update`
+is not run. A machine without the directory (a VM of the local bed) downloads as before, the same
+files in the same order.
+
+`python -m scripts.bed.guest_files` has three verbs. `names` prints what decides each file: its
+name and its pin, and a hash of the text of the guest scripts' download functions,
+sorted; the cache key `bed-guest-files-<runner OS>-<architecture>-<hash>` is the hash of that text, so
+a changed pin (in `tests/_fixtures/busybox_pins.json`, the dropbear pin or the cloud image pin) or a
+changed recipe is a new key, and there is no fallback key. `fill --out DIR` downloads every file with
+the guest scripts' own `fetch` verbs and the BusyBox builder's `--fetch`, then writes the manifest
+last. `verify --dir DIR` checks that the names are this checkout's, that the manifest lists exactly
+the files there with their sums, that every pinned file is its pin, and that each deb is there once
+(the kernel's image and modules of one version). It runs after a restore and after a fill alike, and
+`up` runs it again before anything starts. The kernel and `libcrypt` debs are unpinned on purpose: they
+are the archive's current ones on the day the entry is filled. The key does not name that day: an
+entry GitHub dropped (unused for a week, or evicted for room) is refilled under the same key with
+the archive's current debs, and a pull request's own entry may differ from `main`'s. One run is
+consistent, since it takes one directory, whole. The artifact is stored uncompressed, and a push to `main` fills `main`'s entry.
+
+A red `guest-files` job turns every `guests-lane` job red, not skipped, as a red `firmware` job
+does. By case:
+
+- Red at the fill: a download failed (the Ubuntu archive, `cloud-images.ubuntu.com`, the dropbear
+  site, a BusyBox mirror) or a file is not its pin. Re-run the failed jobs.
+- Red at the verify after a restore: delete the entry as for the firmware (`gh cache list --key
+  <key>`, then `gh cache delete <id>`), then re-run. The verify names the file.
+- Red in `up` naming a file: the directory the lane downloaded is not this checkout's, or a guest
+  script wants a file the fill did not make; compare `names` with the script's download functions.
+
+What still reaches the network while a bed comes up on a runner: the apt downloads of the image
+build and its Zephyr SDK tarball (`docker build` in `up`, before any guest starts); Docker Hub for a
+name the base-images mirror lacks; and the reboot guest's first boot, where cloud-init installs
+`packages` of `scripts/render_chaos_guest_seed.py` from the Ubuntu archive through the guest's NAT
+NIC. A change that bakes those packages into the guest's image, or serves them from the runner,
+takes the last one away. `up` ends at once, quoting the console line, when cloud-init says it failed
+to install them (the line comes from cloud-init's source, not from a console seen to fail). The
+Zephyr SDK tarball of the image build is the one download of these with no retry (`wget`, where apt
+retries).
+
 Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
 once the local gate of the head has posted its status (the same wait as `ci.yml`'s
@@ -422,9 +475,9 @@ run: a pull request gets every lane that is not hosted, a manual run gets every 
 none, and a call from `ci.yml` gets exactly the lanes it lists.
 
 To start it by hand, open Actions, pick `bed` and run it on a branch with `runs` set to a
-number from 1 to 10. Each copy runs every lane on fresh runners (the firmware and base-images
-jobs run once, whatever `runs` is), so ten copies are 43 jobs with `admission`, `firmware` and
-`base-images`. From a terminal: `gh workflow run bed.yml --ref <branch> -f runs=3`.
+number from 1 to 10. Each copy runs every lane on fresh runners (the firmware, guest-files and
+base-images jobs run once, whatever `runs` is), so ten copies are 44 jobs with `admission`,
+`firmware`, `guest-files` and `base-images`. From a terminal: `gh workflow run bed.yml --ref <branch> -f runs=3`.
 
 The firmware is cached under `bed-firmware-<runner OS>-<architecture>-<hash>`, where the hash
 is that of `bash scripts/bed/guests/zephyr_build.sh inputs`: every file and recipe line the
@@ -487,16 +540,19 @@ exit $status
 When `up` fails it leaves what it made, so that you can look at it. `$bed down` removes the bed
 by its names, whoever made it, so run it only when no other lane uses that bed.
 
-A guests lane is the same sequence with four differences, and needs `/dev/kvm`. The view names every
-lab, the firmware is built first (outside the checkout, so the tree stays clean), `up` is given it,
-and the lane is `conformance-bed-guests`:
+A guests lane is the same sequence with four differences, and needs `/dev/kvm` and an x86_64
+machine (`busybox.sh fetch`, which makes the guest files, refuses any other). The view names every
+lab, the firmware and the guest files are made first (outside the checkout, so the tree stays
+clean), `up` is given them, and the lane is `conformance-bed-guests`:
 
 ```bash
 export BED_LABS=unix,busybox,embedded,chaos
 sudo bash scripts/bed/guests/zephyr_build.sh packages
 firmware=$(mktemp -d)
 bash scripts/bed/guests/zephyr_build.sh build --out "$firmware"
-$bed up --firmware "$firmware"
+guest_files=$(mktemp -d)/files
+uv run python -m scripts.bed.guest_files fill --out "$guest_files"
+$bed up --firmware "$firmware" --guest-files "$guest_files"
 ```
 
 ### Iterating on overlays from outside the host checkout

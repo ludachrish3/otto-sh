@@ -12,8 +12,9 @@
 #
 # The image (a target of the Dockerfile here, chosen by what the host runs) carries the packages
 # of the host's roles and guest scripts: the build ran `<script> packages`. So `install` fetches
-# no package. It writes the host's files, enables its units and downloads what a guest boots
-# from (the BusyBox kernel, the reboot guest's image); then `start` brings them up: base first,
+# no package. It writes the host's files, enables its units and takes what a guest boots from (the
+# BusyBox kernel, the reboot guest's image) from the guest-files directory when the host has it, else
+# downloads it; then `start` brings them up: base first,
 # then the roles of hosts.json in its order, and last the guest scripts of the line, as the
 # Vagrantfile runs them on a VM.
 set -euo pipefail

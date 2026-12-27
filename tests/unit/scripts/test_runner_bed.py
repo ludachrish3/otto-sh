@@ -19,7 +19,7 @@ import pytest
 
 from otto.host.survey import snmp_check
 from otto.snmp import SnmpGet
-from scripts.bed import hosts, runner_bed
+from scripts.bed import guest_files, hosts, runner_bed
 from scripts.bed.runner_bed import BedError, Need
 from tests._fixtures import bed_images
 from tests._fixtures.labdata import flat_hosts
@@ -30,6 +30,8 @@ TABLE = hosts.read_hosts()
 HOSTS = ["test1", "test2", "test3"]
 ROLES = {"test1": "docker mysql console_server", "test2": "docker mysql console_host"}
 SNMP_ASKED: "list[tuple[int, list[str]]]" = []
+GUEST_FILES = Path("/gf")
+VERIFIED: "list[Path]" = []
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +46,13 @@ def _a_bed_of_no_guests_that_writes_under_tmp(monkeypatch, tmp_path):
         return SnmpGet(outcome="answered", values=dict.fromkeys(oids, 4242))
 
     monkeypatch.setattr(snmp_check, "snmp_get", answered)
+
+
+@pytest.fixture(autouse=True)
+def _a_guest_files_directory_that_verifies(monkeypatch):
+    """``guest_files.verify`` is tested by its own file; here it answers and is recorded."""
+    VERIFIED.clear()
+    monkeypatch.setattr(guest_files, "verify", VERIFIED.append)
 
 
 def _done(stdout: str = "", returncode: int = 0) -> "subprocess.CompletedProcess[str]":
@@ -746,7 +755,13 @@ def test_the_full_view_builds_each_target_once_and_starts_each_host_from_its_own
 ):
     _view(monkeypatch, "unix,busybox,embedded,chaos")
     rec = _happy([*HOSTS, "zephyr"])
-    runner_bed.up(rec, firmware=_firmware(tmp_path), timeout_s=5, poll_s=0.01)
+    runner_bed.up(
+        rec,
+        firmware=_firmware(tmp_path),
+        timeout_s=5,
+        poll_s=0.01,
+        guest_files=GUEST_FILES,
+    )
     builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
     assert [c[c.index("--target") + 1] for c in builds] == ["host", "busybox", "zephyr"]
     assert [_named(c) for c in _runs(rec)] == ["test1", "test2", "test3", "zephyr"]
@@ -774,7 +789,7 @@ def test_unix_alone_is_the_beds_old_containers_and_image_steps(monkeypatch, tmp_
 def test_busybox_alone_brings_up_test1_and_its_guests_with_the_guests_image(monkeypatch, tmp_path):
     _view(monkeypatch, "busybox")
     rec = _happy(["test1"])
-    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
     assert [_named(c) for c in _runs(rec)] == ["test1"]
     builds = [line for line in rec.lines() if line.startswith("docker build")]
     assert len(builds) == 1
@@ -789,7 +804,7 @@ def test_busybox_alone_brings_up_test1_and_its_guests_with_the_guests_image(monk
 def test_chaos_alone_brings_up_test4_by_its_machine_name_and_asks_cloud_init(monkeypatch, tmp_path):
     _view(monkeypatch, "chaos")
     rec = _happy(["zephyr"])
-    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
     [run] = _runs(rec)
     assert _named(run) == "zephyr"
     assert run[run.index("--hostname") + 1] == "zephyr"
@@ -805,6 +820,84 @@ def test_chaos_alone_brings_up_test4_by_its_machine_name_and_asks_cloud_init(mon
     assert not [c for c in rec.calls if "python3" in c]
 
 
+def _the_mounts(run: "list[str]") -> "list[str]":
+    """The ``-v`` volumes of a ``docker run``, as written."""
+    return [run[i + 1] for i, word in enumerate(run) if word == "-v"]
+
+
+def test_the_guest_files_are_verified_first_and_mounted_read_only_where_the_scripts_look(
+    monkeypatch, tmp_path
+):
+    _view(monkeypatch, "unix,busybox,embedded,chaos")
+    files = tmp_path / "files"
+    files.mkdir()
+    rec = _happy([*HOSTS, "zephyr"])
+    runner_bed.up(rec, firmware=_firmware(tmp_path), guest_files=files, timeout_s=5, poll_s=0.01)
+    assert [files] == VERIFIED
+    where = runner_bed.guest_files_mount()
+    assert where == hosts.read_hosts()["bed"]["guest_files_dir"]
+    mount = f"{files.resolve()}:{where}:ro"
+    assert [mount in _the_mounts(c) for c in _runs(rec)] == [True, False, False, True]
+
+
+def test_a_host_that_runs_no_downloading_guest_script_gets_no_guest_files(monkeypatch, tmp_path):
+    _view(monkeypatch, "embedded,busybox")
+    rec = _happy(["test1", "zephyr"])
+    runner_bed.up(
+        rec,
+        firmware=_firmware(tmp_path),
+        guest_files=GUEST_FILES,
+        timeout_s=5,
+        poll_s=0.01,
+    )
+    where = f"{runner_bed.guest_files_mount()}:ro"
+    mounted = {_named(c): any(m.endswith(where) for m in _the_mounts(c)) for c in _runs(rec)}
+    assert mounted == {"test1": True, "zephyr": False}, "test4 runs only the Zephyr guests here"
+
+
+@pytest.mark.parametrize("view", ["busybox", "chaos", "unix,busybox,embedded,chaos"])
+def test_a_view_with_downloading_guests_needs_the_guest_files_and_nothing_starts_without_them(
+    monkeypatch, tmp_path, view
+):
+    _view(monkeypatch, view)
+    rec = _happy([*HOSTS, "zephyr"])
+    firmware = _firmware(tmp_path) if "embedded" in view else None
+    with pytest.raises(BedError, match="--guest-files"):
+        runner_bed.up(rec, firmware=firmware, timeout_s=5, poll_s=0.01)
+    assert rec.calls == [] or all(c[0] == "bash" for c in rec.calls), "nothing started"
+    assert VERIFIED == []
+
+
+@pytest.mark.parametrize("view", ["unix", "embedded"])
+def test_a_view_without_a_downloading_guest_refuses_the_guest_files(monkeypatch, tmp_path, view):
+    _view(monkeypatch, view)
+    rec = _happy(["zephyr"])
+    with pytest.raises(BedError, match="no guest that needs it"):
+        runner_bed.up(
+            rec,
+            firmware=_firmware(tmp_path) if view == "embedded" else None,
+            guest_files=GUEST_FILES,
+            timeout_s=5,
+            poll_s=0.01,
+        )
+    assert VERIFIED == []
+
+
+def test_a_guest_files_directory_that_does_not_verify_ends_up_before_any_container(
+    monkeypatch, tmp_path
+):
+    _view(monkeypatch, "chaos")
+    rec = _happy(["zephyr"])
+
+    def refuse(directory: Path) -> None:
+        raise BedError(f"{directory} lacks the cloud image")
+
+    monkeypatch.setattr(guest_files, "verify", refuse)
+    with pytest.raises(BedError, match="lacks the cloud image"):
+        runner_bed.up(rec, guest_files=GUEST_FILES, timeout_s=5, poll_s=0.01)
+    assert rec.calls == []
+
+
 def _firmware(tmp_path: Path) -> Path:
     directory = tmp_path / "firmware"
     directory.mkdir()
@@ -815,7 +908,7 @@ def test_the_full_view_brings_up_all_four_hosts_zephyr_at_its_address(monkeypatc
     _view(monkeypatch, "unix,busybox,embedded,chaos")
     firmware = _firmware(tmp_path)
     rec = _happy([*HOSTS, "zephyr"])
-    runner_bed.up(rec, firmware=firmware, timeout_s=5, poll_s=0.01)
+    runner_bed.up(rec, firmware=firmware, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
     assert [_named(c) for c in _runs(rec)] == ["test1", "test2", "test3", "zephyr"]
     zephyr = _runs(rec)[3]
     assert "ip=10.10.200.14" in " ".join(zephyr)
@@ -869,7 +962,7 @@ def test_a_view_with_zephyr_guests_needs_firmware_and_one_without_takes_none(mon
 def test_the_guests_are_waited_for_after_the_roles_and_before_the_health_check(monkeypatch):
     _view(monkeypatch, "busybox")
     rec = _happy(["test1"])
-    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
     lines = rec.lines()
     roles = max(i for i, line in enumerate(lines) if "systemctl show" in line)
     first_guest = min(i for i, line in enumerate(lines) if "docker exec test1 timeout" in line)
@@ -889,7 +982,7 @@ def test_a_guest_that_has_not_a_prompt_yet_is_asked_again_until_it_has(monkeypat
         return asked["n"] <= 7
 
     rec.rules.insert(0, (not_yet, _done("NOOUT\n")))
-    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
     assert asked["n"] > 7, "the five guests were asked again until each answered"
     assert [c for c in rec.calls if "lab_health" in " ".join(c)], "and then the health check ran"
 
@@ -940,7 +1033,7 @@ def test_a_guest_that_is_not_ready_ends_up_naming_it_with_its_units_journal(monk
     )
     rec.rules.insert(0, (lambda c: "python3" in c and c[-2] == "198.51.100.5", _done("NOOUT\n")))
     with pytest.raises(BedError) as raised:
-        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05)
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
     text = str(raised.value)
     [slow] = [g for g in _guest_entries("busybox") if g["ip"] == "198.51.100.5"]
     assert slow["element"] in text
@@ -952,13 +1045,35 @@ def test_a_guest_that_is_not_ready_ends_up_naming_it_with_its_units_journal(monk
     assert not [line for line in rec.lines() if "lab_health" in line]
 
 
+def test_a_reboot_guest_whose_packages_failed_to_install_ends_the_wait_quoting_its_console(
+    monkeypatch,
+):
+    """cloud-init prints that it finished whether or not its packages installed; the line it
+    logged for a failed install is what the wait looks for first."""
+    _view(monkeypatch, "chaos")
+    rec = _happy(["zephyr"])
+    line = "[  30.1] cloud-init[1036]: Failure when attempting to install packages: ['ncat']"
+    rec.rules.insert(0, (lambda c: runner_bed.CLOUD_INIT_PACKAGES_FAILED in c, _done(line + "\n")))
+    with pytest.raises(BedError) as raised:
+        runner_bed.up(rec, guest_files=GUEST_FILES, timeout_s=5, poll_s=0.01)
+    assert line in str(raised.value)
+    assert "ubu2404 (in test4)" in str(raised.value)
+    [asked] = [c for c in rec.calls if runner_bed.CLOUD_INIT_PACKAGES_FAILED in c]
+    assert asked[:5] == ["docker", "exec", "zephyr", "grep", "-m"]
+    assert asked[-1] == "/home/vagrant/chaos-guest/console.log"
+    done = next(i for i, c in enumerate(rec.calls) if runner_bed.CLOUD_INIT_DONE in c)
+    failed = next(i for i, c in enumerate(rec.calls) if runner_bed.CLOUD_INIT_PACKAGES_FAILED in c)
+    assert done < failed, "the finish line is looked for first, the failure before the answer"
+    assert not [c for c in rec.calls if "lab_health" in " ".join(c)]
+
+
 def test_a_reboot_guest_that_has_not_finished_cloud_init_ends_up_naming_it(monkeypatch):
     _view(monkeypatch, "chaos")
     rec = _happy(["zephyr"])
     rec.rules.insert(0, (lambda c: "grep" in c, _done("", 1)))
     rec.rules.insert(0, (lambda c: runner_bed._UNIT_TAILS in c, _done("chaos: qemu died\n")))
     with pytest.raises(BedError, match=r"ubu2404 \(in test4\)[\s\S]*chaos: qemu died"):
-        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05)
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
     assert any(c[-1] == "chaos-qemu-*.service" for c in rec.calls)
     assert any("tail" in c and c[-1].endswith("console.log") for c in rec.calls)
 
@@ -1004,15 +1119,21 @@ def test_the_guest_units_tails_are_taken_a_unit_at_a_time(tmp_path):
 def test_up_takes_the_firmware_directory_from_its_option(monkeypatch):
     seen = []
     monkeypatch.setattr(
-        runner_bed, "up", lambda shell, firmware=None, images=None: seen.append((firmware, images))
+        runner_bed,
+        "up",
+        lambda shell, firmware=None, images=None, guest_files=None: seen.append(
+            (firmware, images, guest_files)
+        ),
     )
     assert runner_bed.main(["up", "--firmware", "build/firmware"]) == 0
     assert runner_bed.main(["up"]) == 0
     assert runner_bed.main(["up", "--images", "build/images"]) == 0
+    assert runner_bed.main(["up", "--guest-files", "build/files"]) == 0
     assert seen == [
-        (Path("build/firmware"), None),
-        (None, None),
-        (None, Path("build/images")),
+        (Path("build/firmware"), None, None),
+        (None, None, None),
+        (None, Path("build/images"), None),
+        (None, None, Path("build/files")),
     ]
 
 
@@ -1070,7 +1191,7 @@ def test_a_guest_is_ready_when_the_health_checks_probe_gets_an_answer(answer, re
 def test_a_probe_runs_under_timeout_inside_its_container_so_it_cannot_hold_a_console(monkeypatch):
     _view(monkeypatch, "busybox")
     rec = _happy(["test1"])
-    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
     probes = [c for c in rec.calls if "python3" in c and "-c" in c]
     assert probes
     for probe in probes:
@@ -1093,7 +1214,7 @@ def test_the_roles_of_a_view_with_guests_get_the_longer_limit_which_exceeds_the_
 
     monkeypatch.setattr(runner_bed, "wait_for_roles", watch)
     _view(monkeypatch, "busybox")
-    runner_bed.up(_happy(["test1"]), poll_s=0.01)
+    runner_bed.up(_happy(["test1"]), poll_s=0.01, guest_files=GUEST_FILES)
     _view(monkeypatch, "unix")
     runner_bed.up(_happy(), poll_s=0.01)
     assert seen == [runner_bed.GUEST_SETUP_TIMEOUT_S, runner_bed.ROLES_TIMEOUT_S]
@@ -1107,7 +1228,7 @@ def test_a_failed_roles_unit_adds_the_journal_of_that_hosts_guest_units(monkeypa
         0, (lambda c: runner_bed._UNIT_TAILS in c, _done("busybox-qemu-1161: no kernel\n"))
     )
     with pytest.raises(BedError) as raised:
-        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
     text = str(raised.value)
     assert "test1: otto-bed.service failed" in text
     assert "busybox-qemu-1161: no kernel" in text

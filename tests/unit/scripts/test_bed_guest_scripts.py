@@ -8,7 +8,7 @@ import pytest
 
 from otto.labs.errors import LabRepositoryError
 from scripts.bed import guest_scripts as module
-from scripts.bed.guest_scripts import GUEST_SCRIPTS, GuestScript, bed_view
+from scripts.bed.guest_scripts import GUEST_SCRIPTS, GuestScript, bed_view, takes_files
 from tests._fixtures.labdata import flat_hosts, lab_data_path
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -145,3 +145,19 @@ def test_another_lab_and_script_is_a_row_of_the_table_and_runs_in_the_tables_ord
     assert bed_view(LAB, None).scripts() == {"test4": ["first", "last"], "test1": ["busybox"]}
     assert bed_view(LAB, ["chaos"]).scripts() == {"test4": ["first", "last"]}
     assert bed_view(LAB, ["unix"]).scripts() == {}
+
+
+def test_the_scripts_that_download_files_are_the_busybox_and_reboot_guests():
+    assert [script.name for script in GUEST_SCRIPTS if script.seeded] == ["busybox", "chaos"]
+    assert takes_files(["busybox"])
+    assert takes_files(["zephyr", "chaos"])
+    assert not takes_files(["zephyr"])
+    assert not takes_files([])
+
+
+def test_a_script_has_a_fetch_verb_exactly_when_the_table_says_it_downloads_files():
+    """The guest-files job runs ``<script>.sh fetch``; a script the table does not mark has none,
+    so a download added to one is a row of the table and a ``role_fetch`` together."""
+    for script in GUEST_SCRIPTS:
+        text = (CHECKOUT_ROOT / "scripts" / "bed" / "guests" / f"{script.name}.sh").read_text()
+        assert ("\nrole_fetch() {\n" in text) is script.seeded, script.name

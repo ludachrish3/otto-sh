@@ -17,6 +17,10 @@
 #            finished by the next one: the stages are told apart by what is on disk, and a stopped
 #            guest is restarted. Every refusal `start` can make is made before it changes anything.
 #
+# On a runner the image is taken from the guest-files directory instead of downloaded, copied and held
+# to the pin as a download is, and a missing one fails the run (_seed.sh says how). `fetch DIR`
+# downloads the image into DIR, held to the pin, by the same function `install` downloads with.
+#
 # The image is the pin or the run refuses (install before it downloads anything, start before it
 # changes anything): an overlay with no image, or an image that is not the pin, cannot be told
 # from one that is the overlay's own, so neither is replaced or adopted. The way out is the same:
@@ -35,6 +39,8 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../provision/_lib.sh"
 # shellcheck source=_lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+# shellcheck source=_seed.sh
+. "$(dirname "${BASH_SOURCE[0]}")/_seed.sh"
 
 RENDERER=$BED_ROOT/scripts/render_chaos_guest_seed.py
 KVM_DEVICE=/dev/kvm
@@ -193,16 +199,31 @@ chaos_clear_parts() {
     fi
 }
 
+# chaos_download_image DEST: download the pinned image to DEST. Not yet held to the pin.
+chaos_download_image() {
+    curl -fL -o "$1" "$IMAGE_URL"
+}
+
+# chaos_hold_image FILE: FILE is the pinned image, or it is removed and the run refused.
+chaos_hold_image() {
+    if ! echo "$IMAGE_SHA  $1" | sha256sum -c - >/dev/null; then
+        rm -f "$1"
+        bed_fail "the cloud image does not match its pinned checksum; it is removed"
+    fi
+}
+
 # chaos_fetch_image: the pinned image, when there is none: made under a part name, held to its
 # checksum, owned by vagrant and only then moved, so that a cut leaves a part the next run removes.
+# It is the guest-files directory's copy when this host has the directory, else a download.
 chaos_fetch_image() {
     local image=$BED_SYSROOT$HOME_DIR/$IMAGE_NAME
     [ -n "$NEED_FETCH" ] || return 0
-    curl -fL -o "$image.part" "$IMAGE_URL"
-    if ! echo "$IMAGE_SHA  $image.part" | sha256sum -c - >/dev/null; then
-        rm -f "$image.part"
-        bed_fail "the cloud image does not match its pinned checksum; it is removed"
+    if [ -n "$GUEST_SEED" ]; then
+        guest_seed_take "$IMAGE_NAME" "$image.part"
+    else
+        chaos_download_image "$image.part"
     fi
+    chaos_hold_image "$image.part"
     chown vagrant:vagrant "$image.part"
     mv "$image.part" "$image"
 }
@@ -377,8 +398,18 @@ role_packages() {
     bed_apt_install python3 curl cloud-image-utils qemu-utils "$qemu"
 }
 
+# fetch DIR: the pinned image of this machine's architecture, downloaded into DIR.
+role_fetch() {
+    bed_apt_install python3
+    chaos_facts
+    mkdir -p "$1"
+    chaos_download_image "$1/$IMAGE_NAME"
+    chaos_hold_image "$1/$IMAGE_NAME"
+}
+
 role_install() {
     guest_need_bed_host
+    guest_seed_resolve
     chaos_accel
     # python3 reads the guest's names; it is the one package installed before the refusals.
     bed_apt_install python3
@@ -415,4 +446,5 @@ role_start() {
     guest_finish
 }
 
+guest_fetch_verb "$@"
 bed_dispatch "$@"
