@@ -222,7 +222,8 @@ otto writes three kinds of tree, and reads each one back as its own:
 
 `tc qdisc show` and `tc filter show dev <netdev> parent 1:` on the host show
 these. A tree that differs from them in any detail is foreign, and otto does
-not change it. A netem root without the handle, such as one an earlier otto
+not change it. An `ingress` or `clsact` qdisc of your own (`ffff:`) is not part
+of the tree: otto leaves it alone and works beside it. A netem root without the handle, such as one an earlier otto
 release placed, still counts as otto's on an interface that a link places
 on, and the next `impair` rewrites it with the handle.
 

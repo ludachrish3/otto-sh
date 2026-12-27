@@ -262,12 +262,30 @@ def _prio_root_shape(tokens: list[str]) -> Literal["scoped", "guarded_whole"] | 
     return None
 
 
+def _is_receive_hook(tokens: list[str]) -> bool:
+    """Whether a qdisc line is the interface's hook for received packets (``ingress``/``clsact``).
+
+    The kernel keeps that hook beside the root, always at this handle and
+    parent, so it is no part of the root's tree and otto's tree works next to it.
+    """
+    return (
+        tokens[1] in ("ingress", "clsact")
+        and tokens[2] == "ffff:"
+        and tokens[3:5] == ["parent", "ffff:fff1"]
+    )
+
+
 def _parse_band_leaves(output: str, bands: range) -> dict[int, ImpairmentParams] | None:
-    """Netem leaves in *bands* under our root: ``{band: params}``; ``None`` = foreign artifact."""
+    """Netem leaves in *bands* under our root: ``{band: params}``; ``None`` = foreign artifact.
+
+    The interface's receive hook is passed over: it is not under the root.
+    """
     leaves: dict[int, ImpairmentParams] = {}
     for line in output.splitlines():
         tokens = line.split()
         if len(tokens) < _ROOT_MIN_TOKENS or tokens[0] != "qdisc" or "root" in tokens:
+            continue
+        if _is_receive_hook(tokens):
             continue
         try:
             parent = tokens[tokens.index("parent") + 1]
