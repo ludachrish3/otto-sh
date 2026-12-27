@@ -4,11 +4,12 @@ import pytest
 
 from otto.link import manage
 from otto.link.commands import selector_clear_script, timer_argv
-from otto.link.manage import impair_link
+from otto.link.manage import TimerLaunch, impair_link
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, ScopedState, Selector
 from otto.link.site import Site
 from otto.link.sitecore import restore_site
+from otto.result import CommandResult, Status
 
 from .test_manage_impair import (
     DELAY_50_TEXT,
@@ -25,6 +26,7 @@ def recorded(monkeypatch) -> list[list[str]]:
 
     async def record(host, sentinel, argv):
         seen.append(list(argv))
+        return TimerLaunch("", CommandResult(status=Status.Success))
 
     monkeypatch.setattr(manage, "_launch_daemon", record)
     return seen

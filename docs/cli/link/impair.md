@@ -113,8 +113,10 @@ impairment left behind.
 without `--expire` stays until `otto link repair` clears it, which matters
 for long-running tests. Given, `--expire <seconds>` launches a detached,
 sentinel-tagged timer process on each impaired placement's host (`sleep N`
-then clear the qdisc) that survives otto exiting. Every `impair` or `repair`
-call first cancels any existing timer for the placements it touches, so a
-later indefinite re-impair is never wiped out by a stale timer, and a
-repeated `--expire` restarts the countdown rather than stacking timers.
+then clear the qdisc) that survives otto exiting. A change that leaves nothing
+applied starts no timer. If the host reports that the timer did not start, the
+command fails and otto tries to restore the link to how it was before. Every `impair` or `repair` call first cancels any existing
+timer for the placements it touches, so a later indefinite re-impair is never
+wiped out by a stale timer, and a repeated `--expire` restarts the countdown
+rather than stacking timers.
 

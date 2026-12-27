@@ -59,6 +59,14 @@ Launch = Callable[[Any, str, list[str]], Awaitable[Any]]
 """Starts one sentinel-tagged daemon: called as ``launch(host, sentinel, argv)``."""
 
 
+def wants_timer(merged: ImpairmentParams, expire: int | None) -> bool:
+    """Whether a change that leaves *merged* applied starts an expire timer.
+
+    A change that leaves nothing applied has nothing for a timer to clear.
+    """
+    return expire is not None and not merged.is_empty()
+
+
 async def launch_whole_timer(
     host: Any, link_id: str, netdev: str, clear_script: str, expire: int, *, launch: Launch
 ) -> Any:
@@ -512,7 +520,10 @@ async def _impair_whole(
     expire: int | None,
     launch: Launch,
 ) -> SiteRecord:
-    """Merge *params* over the whole-link state, apply, verify and launch the timer."""
+    """Merge *params* over the whole-link state, apply, verify and launch the timer.
+
+    A merge to empty clears the interface, and no timer is launched for a clear.
+    """
     base = state.whole if state.whole is not None else ImpairmentParams()
     merged = params.merged_over(base=base)
     merged.validate()
@@ -532,7 +543,7 @@ async def _impair_whole(
     expected_params = expected if expected is not None else ImpairmentParams()
     if not equivalent(a=observed_params, b=expected_params):
         _raise_verify_mismatch(host, site, expected, observed)
-    if expire is not None:
+    if expire is not None and wants_timer(merged, expire):
         await launch_whole_timer(
             host,
             owner.link_id,
@@ -594,7 +605,7 @@ async def _impair_selector(
     observed_state = await read_site(host, impairer, site)
     _verify_scoped(host, site, _selector_map(target), observed_state)
     _verify_guard(host, site, target, observed_state)
-    if expire is not None and band is not None:
+    if band is not None and expire is not None and wants_timer(merged, expire):
         await launch_selector_timer(
             host,
             impairer,
@@ -640,7 +651,7 @@ async def impair_site(  # noqa: PLR0913 - one change, every part keyword-only
     merge, its validation and the band choice, so a caller that registers a
     rollback there restores a site whose mutation failed part-way — then
     merge and validate, apply, read back, verify, and launch the timer through
-    *launch* when *expire* is given.
+    *launch* when :func:`wants_timer` says so.
 
     With *protection*, the change is built behind a guard: the one the live
     tree holds, grown by the one *protection* asks for. A refused request

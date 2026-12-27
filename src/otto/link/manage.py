@@ -86,6 +86,7 @@ from .sitecore import (
     launch_whole_timer,
     read_site,
     restore_site,
+    wants_timer,
 )
 from .sitecore import (
     ensure_selector_capable as _ensure_selector_capable,
@@ -699,14 +700,14 @@ async def _launch_daemon(host: Any, sentinel: str, argv: list[str]) -> "TimerLau
     of that is real and worth stating: this call's own qdisc mutation has
     already been applied and verified by the time we get here, so the refusal
     propagates into ``impair_link``'s no-half-impairments handler and the
-    mutation is rolled back. What it replaces is worse than a wasted round
-    trip. :func:`~otto.link.hostio.root_run` deliberately does not raise on a non-ok result -- a
-    qdisc mutation's failure is caught by the caller's own re-read instead --
-    and NOTHING re-reads after a timer launch, so on a bash-less host the launch
-    line used to come back ``bash: not found``, be discarded, and leave
-    ``impair_link`` reporting SUCCESS for an impairment whose timer does not
-    exist and which therefore never expires. That is the silent failure this
-    converts into a refusal.
+    mutation is rolled back. What it buys is a refusal that names the missing
+    bash and the option to drop, in place of the shell's ``bash: not found``.
+
+    A launch the host rejects is returned, not raised:
+    :func:`~otto.link.hostio.root_run` does not raise on a non-ok result, so
+    each caller judges it. ``impair`` never reads the netdev again after a
+    launch, so :func:`_launch_timer` makes it an error there; ``otto link
+    check`` waits, reads the tree and judges whether the timer cleared it.
 
     A ``--dry-run`` asks the same guard the same question from
     :func:`_plan_impair`, before anything else, and never arrives here. That
@@ -727,9 +728,8 @@ async def _launch_daemon(host: Any, sentinel: str, argv: list[str]) -> "TimerLau
 class TimerLaunch:
     """One daemon launch: the exact line otto ran and what the host answered.
 
-    ``impair`` has no use for either (nothing re-reads after a launch, see
-    ``_launch_daemon``); ``otto link check`` shows both as the expire
-    row's evidence.
+    ``impair`` fails when the result is not ok;
+    ``otto link check`` shows the line and its output as the expire row's evidence.
     """
 
     command: str
@@ -752,6 +752,22 @@ async def launch_clear_timer(
 async def _launch_through_daemon(host: Any, sentinel: str, argv: list[str]) -> TimerLaunch:
     """Hand a launch to :func:`_launch_daemon`, looked up at call time."""
     return await _launch_daemon(host, sentinel, argv)
+
+
+async def _launch_timer(host: Any, sentinel: str, argv: list[str]) -> TimerLaunch:
+    """Launch an impairment's expire timer; raise when the host reports a failed launch.
+
+    Without its timer the impairment would never clear, so the error takes
+    :func:`impair_link`'s rollback. An accepted launch is not proof that the
+    timer runs: once bash runs the launch wrapper it reports success, and
+    nothing looks at the timer again.
+    """
+    launch = await _launch_daemon(host, sentinel, argv)
+    if not launch.result.is_ok:
+        result = launch.result
+        said = result.msg or result.output or f"the launch exited with code {result.retcode}"
+        raise LinkCommandFailedError(f"the expire timer did not start on {host.id}: {said}")
+    return launch
 
 
 _RollbackEntry = tuple[Placement, Any, LinkImpairer, ScopedState, "ProtectedTraffic | None"]
@@ -925,14 +941,14 @@ def route_placeholders(link: Link, plan: EndpointPlan) -> list[Placement]:
 def _plan_one_placement(
     placement: Placement,
     impairer: LinkImpairer,
-    params: ImpairmentParams,
+    as_if_clean: ImpairmentParams,
     selector: Selector | None,
     expire: int | None,
 ) -> list[str]:
     """Render the ``would`` lines for one placement, from the given params alone.
 
-    The params are merged over an EMPTY base rather than used as given, which
-    is what makes ``--delay 0`` plan a ``tc qdisc del`` instead of a nonsense
+    *as_if_clean* is the given params merged over an EMPTY base, which is what
+    makes ``--delay 0`` plan a ``tc qdisc del`` instead of a nonsense
     ``netem delay 0ms``: merging is where an explicit zero becomes "clear this
     one param" (:meth:`~otto.link.params.ImpairmentParams.merged_over`). An
     empty base is the honest model of "as if the netdev were clean", which is
@@ -947,7 +963,6 @@ def _plan_one_placement(
     out as a truncated ``tc qdisc replace … netem`` that no run emits.
     """
     where = f"{placement.direction.value} on {placement.host_id}/{placement.netdev}"
-    as_if_clean = params.merged_over(base=ImpairmentParams())
     try:
         as_if_clean.validate()
     except ValueError as e:
@@ -969,6 +984,11 @@ def _plan_one_placement(
         lines.append(f"{where}: launch an expire timer that clears it after {expire}s")
     return lines
 
+
+_UNCHECKED_NO_TIMER = (
+    "whether an expire timer is needed. This change starts none on a CLEAN netdev; where "
+    "something else stays applied, a real run starts one, and refuses on a host without bash"
+)
 
 _UNCHECKED_MERGE = (
     "what is CURRENTLY applied to the netdev. A real run merges the given parameters over "
@@ -996,6 +1016,10 @@ def _plan_impair(
     they are the same refusals a real run makes, from the same data, so a dry
     run that swallowed them would be less faithful, not safer.
 
+    Whether there is a timer at all is :func:`~otto.link.sitecore.wants_timer`'s
+    answer, as in a real run, asked for the given parameters over a clean
+    netdev. A change that only clears starts none, so it needs no bash.
+
     The ``--expire`` refusal is the one that MOVES. In a real run it fires from
     :func:`_launch_daemon`, after this placement's qdisc mutation has already
     been applied and verified, and is then rolled back. A dry run has no
@@ -1004,6 +1028,10 @@ def _plan_impair(
     """
     would: list[str] = []
     unchecked: list[str] = []
+    as_if_clean = params.merged_over(base=ImpairmentParams())
+    if expire is not None and not wants_timer(as_if_clean, expire):
+        expire = None
+        unchecked.append(_UNCHECKED_NO_TIMER)
     plan = planned_placements(lab, link, directions)
     if plan is None:
         middlebox = lab_host(lab, link.impair or "")
@@ -1024,7 +1052,7 @@ def _plan_impair(
         if expire is not None:
             sentinel = timer_sentinel(link.id, placement.netdev, selector)
             refuse_if_launch_wrapper_needs_bash(host, attempted=_expire_refusal_context(sentinel))
-        would.extend(_plan_one_placement(placement, impairer, params, selector, expire))
+        would.extend(_plan_one_placement(placement, impairer, as_if_clean, selector, expire))
     if selector is not None:
         unchecked.append(_UNCHECKED_BAND)
         unchecked.append(_UNCHECKED_COLLISION)
@@ -1114,7 +1142,9 @@ async def impair_link(
     (:meth:`~otto.link.params.ImpairmentParams.merged_over`) — a bare re-impair layers onto
     what's already there, an explicit zero clears just that one param. Every
     placement's existing expire-timer is cancelled before the mutation runs;
-    a fresh one is launched after a successful verify when *expire* is given.
+    a fresh one is launched after a successful verify when *expire* is given
+    and the change leaves something applied. A launch the host rejects fails
+    the call (:class:`~otto.link.hostio.LinkCommandFailedError`).
 
     ``--from`` (*from_host*) narrows endpoint mode to the direction
     originating at that host; omitted, both directions are impaired. In-path
@@ -1141,17 +1171,18 @@ async def impair_link(
     :func:`~otto.link.params.collides`), raised before that placement is
     touched.
 
-    An *expire* against a host declaring ``has_bash=False`` is REFUSED with
+    An *expire* that needs a timer on a host declaring ``has_bash=False`` is REFUSED with
     :class:`~otto.host.errors.UnsupportedOnUserlandError` (the ``daemon-launch``
     gap — see :func:`~otto.host.daemon.refuse_if_launch_wrapper_needs_bash`),
     and the refusal takes the no-half-impairments path below, so the link is
-    left as it was found. An impair with NO *expire* on the same host is
-    untouched: only the timer needs bash.
+    left as it was found. An impair with NO *expire*, or one that leaves
+    nothing applied, works on the same host: only the timer needs bash.
 
     No half-impairments: if any placement fails mid-way (mutation doesn't
-    verify, host unreachable, etc.), every placement touched in this call —
-    INCLUDING the one whose own mutation just failed — is restored to its
-    PRIOR state before the error propagates.
+    verify, host unreachable, a rejected timer launch, etc.), every
+    placement touched in this call — INCLUDING the one that just failed — is
+    put back to its PRIOR state before the error propagates, as far as its
+    host still accepts the commands.
 
     Under ``--dry-run`` nothing below the short-circuit runs: the report comes
     back with :attr:`~ImpairReport.applied` empty and
@@ -1204,7 +1235,7 @@ async def impair_link(
                 on_prior=lambda prior, p=placement, h=host, i=impairer, g=protection: (
                     rollback_entries.append((p, h, i, prior, g))
                 ),
-                launch=_launch_through_daemon,
+                launch=_launch_timer,
                 protection=protection,
                 checked=True,
             )
