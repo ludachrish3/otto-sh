@@ -141,7 +141,8 @@ async def root_run(host: Any, cmd: str) -> Any:
     A non-ok result is deliberately NOT raised here — a command that reaches the
     host but reports failure is caught by the caller's own re-read
     (``impair_link``'s post-apply verify, ``repair_link``'s post-clear
-    re-read), never silently swallowed here.
+    re-read), or by the caller judging the result itself, as a timer's launch
+    is. It is returned, so the caller can.
     """
     return await root_run_or_unreachable(
         host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError

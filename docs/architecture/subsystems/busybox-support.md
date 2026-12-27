@@ -207,7 +207,7 @@ error prints it verbatim; the sections below are its readable form.
 | [`file-ops-base64`](#file-ops-base64) | `measured-broken` | `read_file` and `write_file` are refused on those same devices, rather than blaming the file for the missing applet — and, for a write, emptying it. |
 | [`sftp-transfer`](#sftp-transfer) | `measured-broken` | No sftp subsystem on a stock BusyBox device. Use the `shell` backend. |
 | [`scp-transfer`](#scp-transfer) | `measured-broken` | No `scp` binary on a stock BusyBox device, so otto refuses the transfer up front rather than failing one file at a time. A device with a real `scp` installed is unaffected. Use the `shell` backend. |
-| [`daemon-launch`](#daemon-launch) | `measured-broken` | Launching a tagged daemon needs bash, which a stock BusyBox userland does not have, so `link impair --expire` is refused rather than left with a timer that never runs. Impair without `--expire` and it works. |
+| [`daemon-launch`](#daemon-launch) | `measured-broken` | Launching a tagged daemon needs bash, which a stock BusyBox userland does not have, so a `link impair --expire` that needs a timer is refused rather than left with one that never runs. Impair without `--expire` and it works. |
 | [`shutdown-command`](#shutdown-command) | `measured-broken` | Nothing, on any measured device: `Host.shutdown()` asks which spelling your device has and emits `poweroff` where there is no `shutdown`. Only a device with neither is refused. `Host.reboot()` is unaffected. |
 | [`run-command-line-length`](#run-command-line-length) | `measured-broken` | `Host.run()` refuses a command whose typed line would exceed 4095 characters, or 1022 where the terminal still echoes, rather than let the terminal truncate it. `Host.exec()` and a named session's `run()` are refused the same way, except an `exec(..., terminal=False)` the host accepts, which is safe and is not refused. |
 | [`product-lifecycle`](#product-lifecycle) | `untested` | otto's `stage`/`install`/`uninstall` verbs emit no command of their own. Whether they work on your device is decided by your own product code. |
@@ -490,14 +490,11 @@ re-`exec`s it under a findable `argv[0]`, and a stock BusyBox userland has no
 bash. The wrapper body is not portable to ash either, so this is not a
 `bash`→`sh` substitution: it needs a different `argv[0]` mechanism.
 
-**What the refusal replaced was silence, not a loud failure.** `otto.link`
-launches a detached timer to clear an impairment after `--expire` seconds, and
-its `_root_run` helper deliberately does not raise on a non-ok result — a qdisc
-mutation's failure is caught by the caller's own re-read instead — and nothing
-re-reads after a timer launch. So the device's `bash: not found` came back, was
-discarded, and `impair` reported **success** for an impairment whose timer did
-not exist and which therefore never expired. Now the impair is refused, and the
-link is left as it was found.
+**What the refusal gives you.** An error that names the missing bash and the
+option to drop, in place of the shell's `not found`. An impairment whose timer
+never ran would never expire, so the impair is refused and the link is left as
+it was found. A launch that the host rejects for any other reason fails the
+impair too.
 
 **What is not refused.** Only the daemon. `tc` needs no bash, so an impair
 *without* `--expire` works normally on the same device — clear it yourself with

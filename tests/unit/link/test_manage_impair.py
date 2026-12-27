@@ -12,7 +12,9 @@ from otto.host.remote_host import Dial
 from otto.link.impairer import register_impairer
 from otto.link.manage import (
     _UNCHECKED_PROTECTION,
+    LinkCommandFailedError,
     LinkNotMeasuredError,
+    TimerLaunch,
     _exec,
     find_link,
     impair_link,
@@ -1169,14 +1171,9 @@ class TestExpireOnAHostWithoutBash:
     ``test_busybox_profile_host_rejected_as_chain_member`` pins that through the
     real ``busybox`` profile.
 
-    WHAT THE REFUSAL REPLACES was silence, not a loud failure.
-    ``otto.link.manage._root_run`` deliberately does not raise on a non-ok
-    result — a qdisc mutation's failure is caught by the caller's own re-read
-    instead — and NOTHING re-reads after a timer launch, so the ``bash: not
-    found`` came back, was discarded, and ``impair_link`` reported SUCCESS for
-    an impairment whose timer did not exist and which therefore never expired.
-    ``test_any_other_failed_launch_is_still_unnoticed`` pins that mechanism,
-    which is still live for every launch failure that is not this one.
+    A host that does declare bash can still reject the launch. That is an
+    error of its own, rolled back the same way
+    (``test_a_failed_launch_is_an_error_and_is_rolled_back``).
     """
 
     @pytest.mark.asyncio
@@ -1208,8 +1205,7 @@ class TestExpireOnAHostWithoutBash:
             "be reaching the site it claims to reach"
         )
         assert not [c for c in test1.sudo_commands if "exec -a" in c], (
-            "the bash-only launch line must never be emitted — refusing after sending it "
-            "would be the old silent failure with extra steps"
+            "the bash-only launch line must never be emitted — this host cannot run it"
         )
         assert test1.sudo_commands[-1] == "tc qdisc del dev eth1.100 root", (
             "no half-impairments: the refusal takes impair_link's rollback path, so the "
@@ -1280,30 +1276,91 @@ class TestExpireOnAHostWithoutBash:
         assert "kill 4242" in test1.sudo_commands
 
     @pytest.mark.asyncio
-    async def test_any_other_failed_launch_is_still_unnoticed(self) -> None:
-        """The silence this refusal replaces, on the path where it still lives.
+    async def test_a_failed_launch_is_an_error_and_is_rolled_back(self) -> None:
+        """A host that declares bash and still rejects the timer's launch fails the impair.
 
-        A host that DOES declare bash reaches the launch, and a launch that
-        comes back non-ok is discarded: `_root_run` does not raise, and nothing
-        re-reads after a timer launch. So `impair_link` reports success for an
-        impairment that will never expire.
-
-        Pinned deliberately rather than fixed here. It is the same defect for a
-        different cause, and the fix is a post-launch verify — a change to
-        `otto.link`'s own contract, not to the gap registry, and so not this
-        change's business. Without this test the claim that the refusal
-        replaces SILENCE would be prose nothing executes.
+        Nothing would ever clear that impairment, so it is not left behind.
         """
         lab, test1, _, _ = _bed(fail_on="exec -a")
         test1.qdisc_texts = ["", DELAY_50_TEXT]
+        with pytest.raises(LinkCommandFailedError) as failed:
+            await impair_link(
+                lab,
+                ident="edge",
+                params=ImpairmentParams(delay_ms=50.0),
+                from_host="test1",
+                expire=30,
+            )
+        assert str(failed.value) == "the expire timer did not start on test1: scripted failure"
+        assert "exec -a" in test1.sudo_commands[-2], "the launch was not attempted"
+        assert test1.sudo_commands[-1] == "tc qdisc del dev eth1.100 root"
+
+    @pytest.mark.asyncio
+    async def test_a_failed_launch_says_what_the_host_printed(self, monkeypatch) -> None:
+        """A command that failed on the host often has output and no message of its own."""
+        lab, test1, _, _ = _bed()
+        test1.qdisc_texts = ["", DELAY_50_TEXT]
+
+        async def failing(host, sentinel, argv):
+            printed = "bash: not found"
+            return TimerLaunch("", CommandResult(status=Status.Failed, output=printed, retcode=127))
+
+        monkeypatch.setattr("otto.link.manage._launch_daemon", failing)
+        with pytest.raises(LinkCommandFailedError, match=r"on test1: bash: not found$"):
+            await impair_link(
+                lab,
+                ident="edge",
+                params=ImpairmentParams(delay_ms=50.0),
+                from_host="test1",
+                expire=30,
+            )
+
+    @pytest.mark.asyncio
+    async def test_a_failed_port_scoped_launch_leaves_the_sibling_selector_and_its_timer(
+        self,
+    ) -> None:
+        """The rollback takes the new selector away and leaves its sibling as it was."""
+        lab, test1 = _kernel_bed(LINK, "test1", TEST1_ADDR, ip="10.10.200.11", netdev="eth1.100")
+        test1.watch = []  # eth1.100 carries nothing otto depends on, so no guard is built
+        sibling = Selector(port=53, proto="udp")
+        await impair_link(
+            lab,
+            ident="edge",
+            params=ImpairmentParams(loss_pct=5.0),
+            from_host="test1",
+            selector=sibling,
+        )
+        before = (test1.qdisc, list(test1.filters))
+        timer = encode_impair_sentinel_v3(LINK.id, "eth1.100", sibling)
+        test1.ps_text = f"  4243 05:00 {timer} -c sleep 600\n"
+        test1.sudo_commands.clear()
+        test1.fail_on = "exec -a"
+        with pytest.raises(LinkCommandFailedError, match="timer did not start on test1: scripted"):
+            await impair_link(
+                lab,
+                ident="edge",
+                params=ImpairmentParams(delay_ms=200.0),
+                from_host="test1",
+                selector=Selector(port=5201, proto="tcp"),
+                expire=30,
+            )
+        launched = [c for c in test1.sudo_commands if "exec -a" in c]
+        assert len(launched) == 1, test1.sudo_commands
+        assert test1.sudo_commands[-1] != launched[0], "nothing was rolled back"
+        assert (test1.qdisc, test1.filters) == before
+        assert not any("4243" in c for c in test1.sudo_commands), "the sibling's timer was killed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("has_bash", [True, False])
+    async def test_an_expire_on_a_change_that_clears_starts_no_timer(self, has_bash: bool) -> None:
+        """Nothing is left for a timer to clear, so none is started and no bash is needed."""
+        lab, test1, _, _ = _bed(has_bash=has_bash)
+        test1.qdisc_texts = [DELAY_50_TEXT, ""]
         report = await impair_link(
-            lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1", expire=30
+            lab, ident="edge", params=ImpairmentParams(delay_ms=0.0), from_host="test1", expire=60
         )
-        assert [a.placement.host_id for a in report.applied] == ["test1"]
-        assert [c for c in test1.sudo_commands if "exec -a" in c], "the launch was not attempted"
-        assert test1.sudo_commands[-1].startswith("bash -c 'if command -v systemd-run"), (
-            "nothing ran after the failed launch — no re-read, no rollback, no error"
-        )
+        assert [a.params for a in report.applied] == [ImpairmentParams()]
+        assert test1.sudo_commands == ["tc qdisc del dev eth1.100 root"]
 
 
 # ===========================================================================
@@ -1592,6 +1649,48 @@ class TestDryRunSurfacesTheExpireRefusalUpFront:
             "a->b on test1/eth1.100: launch an expire timer that clears it after 30s"
         )
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("link", "selector", "would"),
+        [
+            (LINK, None, ["a->b on test1/eth1.100: tc qdisc del dev eth1.100 root"]),
+            (
+                LINK,
+                Selector(port=5201, proto="tcp"),
+                ["a->b on test1/eth1.100: 5201/tcp clear this selector"],
+            ),
+            (INPATH, None, []),
+        ],
+        ids=["whole", "port", "in-path"],
+    )
+    async def test_a_change_that_clears_plans_no_timer_and_needs_no_bash(
+        self, link: Link, selector: Selector | None, would: list[str]
+    ) -> None:
+        """The preview decides on a timer as a real run does: a clear starts none."""
+        from otto.host.errors import UnsupportedOnUserlandError
+
+        lab, test1, _, test3 = _bed(link=link, has_bash=False)
+        test3.has_bash = False
+
+        async def preview(params: ImpairmentParams):
+            with active_context(dry_run=True):
+                return await impair_link(
+                    lab,
+                    ident=link.name or link.id,
+                    params=params,
+                    from_host="test1",
+                    selector=selector,
+                    expire=60,
+                )
+
+        report = await preview(ImpairmentParams(delay_ms=0.0))
+        assert report.plan is not None
+        assert report.plan.would == would
+        assert [u for u in report.plan.unchecked if u.startswith("whether an expire timer")]
+        with pytest.raises(UnsupportedOnUserlandError, match="daemon-launch"):
+            await preview(ImpairmentParams(delay_ms=0.0, loss_pct=1.0))
+        assert test1.commands + test3.commands == []
+
 
 ROOT_CMD = (
     "tc qdisc replace dev eth1.100 root handle 1: prio bands 11 "
@@ -1833,6 +1932,18 @@ class TestLaunchClearTimer:
         launched = host.sudo_commands[-1]
         assert encode_impair_sentinel("otto-check-a1b2c3", "ocka1b2c3") in launched
         assert "sleep 5 && tc qdisc del dev ocka1b2c3 root" in launched
+
+    @pytest.mark.asyncio
+    async def test_a_failed_launch_is_returned_not_raised(self) -> None:
+        """``otto link check`` gets the failed result and goes on to judge the tree."""
+        from otto.link.manage import launch_clear_timer
+
+        host = FakeHost(id="test1", ip="10.10.200.11", fail_on="exec -a")
+        launch = await launch_clear_timer(
+            host, "otto-check-a1b2c3", "ocka1b2c3", "tc qdisc del dev ocka1b2c3 root", 5
+        )
+        assert not launch.result.is_ok
+        assert launch.result.msg == "scripted failure"
 
 
 SHARED = Link(
