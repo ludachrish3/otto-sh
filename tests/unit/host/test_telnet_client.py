@@ -20,6 +20,7 @@ from telnetlib3.telopt import IAC, NAWS, SB, SE
 from otto.host import telnet as telnet_mod
 from otto.host.telnet import ReadGateClosed, TelnetClient
 from otto.utils import wait_for_async
+from tests._fixtures.clock import LONG_DEADLINE
 from tests._fixtures.loopback_servers import closed_port
 from tests.unit.host._sessions import session_manager
 from tests.unit.host._telnet_fakes import RecordingReader, SilentTelnetPeer, fake_stream
@@ -657,7 +658,7 @@ async def test_close_after_failed_open_is_bounded(monkeypatch, case, path):
             if case == "cancel_negotiation":
                 await wait_for_async(
                     lambda: bool(telnet_mod._live_console_transports) or opening.done(),
-                    2.0,
+                    LONG_DEADLINE,  # preparation, not the thing under test: load must not decide it
                     interval=0.01,
                     on_timeout="the open never registered its transport",
                 )
