@@ -122,7 +122,7 @@ def _staged_walk(probe: str, staged: "list[tuple[str, str, str]]") -> CommandRes
     framing, or ``t -`` when nothing was put there: the parent's view of what
     staging left behind.
     """
-    root = re.search(r"if \[ -d (\S+) \]; then printf 't d", probe).group(1)  # type: ignore[union-attr]
+    root = re.search(r"fi; }; w0 (\S+); printf 'n ", probe).group(1)  # type: ignore[union-attr]
     files = sorted(f"{d}/{name}" for name, d, _ in staged if d == root or d.startswith(root + "/"))
     if not files:
         return _ok("t -\nn 0\n", command=probe)
