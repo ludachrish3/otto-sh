@@ -768,7 +768,7 @@ class TestUnixHostLoginDispatch:
         fake_client.connect = AsyncMock()
         fake_client.close = AsyncMock()
         with (
-            patch("otto.host.unix_host.TelnetClient", return_value=fake_client) as mock_cls,
+            patch("otto.host.connections.TelnetClient", return_value=fake_client) as mock_cls,
             patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
         ):
             await host.run_login()
@@ -871,7 +871,7 @@ class TestUnixHostLoginUser:
         fake_client.connect = AsyncMock()
         fake_client.close = AsyncMock()
         with (
-            patch("otto.host.unix_host.TelnetClient", return_value=fake_client),
+            patch("otto.host.connections.TelnetClient", return_value=fake_client),
             patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
         ):
             await host.run_login(user="mysql")
@@ -885,6 +885,49 @@ class TestUnixHostLoginUser:
         assert kwargs["host_id"] == host.name
         fake_client.close.assert_awaited_once()
         await host.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("forwarded", [False, True], ids=["direct", "forwarded"])
+    async def test_a_registered_term_logs_in_as_the_credential_it_checked(self, forwarded):
+        """The credential of the host's own term, not the one scoped to telnet."""
+        from otto.host.connections import (
+            TERM_BACKENDS,
+            ConnectionManager,
+            register_term_backend,
+        )
+        from otto.host.unix_host import UnixHost
+
+        class Radio(ConnectionManager):
+            pass
+
+        register_term_backend("radio", Radio, host_families=frozenset({"unix"}), authenticates=True)
+        try:
+            host = UnixHost(
+                ip="10.0.0.1",
+                element=Element(name="router"),
+                creds=[
+                    Cred(login="bob", password="bob-pw", protocols=["telnet"]),
+                    Cred(login="alice", password="alice-pw", protocols=["radio"]),
+                ],
+                valid_terms=["radio"],
+                term="radio",
+                log=LogMode.QUIET,
+            )
+        finally:
+            TERM_BACKENDS.unregister(name="radio")
+        if forwarded:
+            host._connections._hop = MagicMock(forward_port=AsyncMock(return_value=2323))
+        fake_client = AsyncMock()
+        with (
+            patch("otto.host.connections.TelnetClient", return_value=fake_client) as built,
+            patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
+        ):
+            await host.run_login()
+
+        assert built.call_args.args == (("localhost" if forwarded else "10.0.0.1"),)
+        assert built.call_args.kwargs["user"] == "alice"
+        assert built.call_args.kwargs["password"].get_secret_value() == "alice-pw"
+        assert mock_login.await_args.kwargs["via_login"] == "alice"
 
     @pytest.mark.asyncio
     async def test_telnet_user_mismatched_direct_login_raises_before_connecting(self):
@@ -902,7 +945,7 @@ class TestUnixHostLoginUser:
         )
 
         with (
-            patch("otto.host.unix_host.TelnetClient") as mock_cls,
+            patch("otto.host.connections.TelnetClient") as mock_cls,
             patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
             pytest.raises(LoginProxyError, match=r"other.*admin"),
         ):

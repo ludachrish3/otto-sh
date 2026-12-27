@@ -174,10 +174,9 @@ with no ending.
 - 2 calls: will work once fixed.
 
 (users-break-23)=
-**B23.** A verb or a session is not built on this kind of host, and otto says so: `login` on a container whose parent is the local host; `login` on an embedded device; `login` on the local host; a named session (`open_session()`) on a console; a session on a container whose parent is the local host. Issue: [#1826](https://github.com/ludachrish3/otto-sh/issues/1826) (46 calls), [#1836](https://github.com/ludachrish3/otto-sh/issues/1836) (3 calls), [#1837](https://github.com/ludachrish3/otto-sh/issues/1837) (5 calls). Shows on 4 kinds of host: the local host, a unix host on a console, an embedded device over telnet, a container, in 54 calls.
+**B23.** A verb or a session is not built on this kind of host, and otto says so: `login` on a container whose parent is the local host; `login` on the local host; a named session (`open_session()`) on a console; a session on a container whose parent is the local host. Issue: [#1826](https://github.com/ludachrish3/otto-sh/issues/1826) (46 calls), [#1837](https://github.com/ludachrish3/otto-sh/issues/1837) (5 calls). Shows on 3 kinds of host: the local host, a unix host on a console, a container, in 51 calls.
 
-- 1 call: will be refused once fixed, by a refusal that names what is missing.
-- 53 calls: will work once fixed.
+- 51 calls: will work once fixed.
 
 (users-break-24)=
 **B24.** After the host refuses a credential (`sudo=True` or `user=`), otto does not end the call at that refusal: it waits out the command's timeout or starts new work on the host. Issue: [#1852](https://github.com/ludachrish3/otto-sh/issues/1852). Shows on 2 kinds of host: a unix host over ssh, a unix host over telnet, in 19 calls.
@@ -191,7 +190,7 @@ Each refusal as otto prints it, by why it is refused, with its issue where it ha
 one, and in how many calls, counted as above. `<user>` and
 `<session>` stand for the user and the session the call named.
 17 refusals, in 148 calls, are
-*refused: undecided whether this stays*. Of these, R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R31 also break the promise: the break says what changes.
+*refused: undecided whether this stays*. Of these, R17, R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R30 also break the promise: the break says what changes.
 
 ### Refused: cannot be done on this host
 
@@ -211,7 +210,7 @@ In 2 calls.
 dev: user= is not supported on this host: The device shell has no user accounts to switch to: it offers no `su`, `whoami` or `id`, and the console's one identity is the only one there is. Measured on Zephyr; a family for another RTOS declares its own measurement.
 ```
 
-In 2 calls.
+In 3 calls.
 
 ### Refused by design
 
@@ -338,15 +337,6 @@ In 4 calls. Not built: `login` on a container whose parent is the local host. Is
 #### R16
 
 ```text
-Interactive sessions for embedded hosts are not yet implemented
-```
-
-In 3 calls. Not built: `login` on an embedded device. Issue: [#1836](https://github.com/ludachrish3/otto-sh/issues/1836).
-
-(users-refusal-17)=
-#### R17
-
-```text
 The 'LocalHost' class does not support interactive sessions
 ```
 
@@ -354,8 +344,8 @@ In 4 calls. Not built: `login` on the local host. Issue: [#1837](https://github.
 
 ### Refused: undecided whether this stays
 
-(users-refusal-18)=
-#### R18
+(users-refusal-17)=
+#### R17
 
 ```text
 box: login is authenticated as '<login>', but --user '<user>' resolves to a direct login of '<user>'; starting a fresh connection as '<user>' is not supported.
@@ -363,8 +353,8 @@ box: login is authenticated as '<login>', but --user '<user>' resolves to a dire
 
 In 39 calls.
 
-(users-refusal-19)=
-#### R19
+(users-refusal-18)=
+#### R18
 
 ```text
 unknown login '<user>'; creds define: <'<user>' [telnet]>
@@ -372,8 +362,8 @@ unknown login '<user>'; creds define: <'<user>' [telnet]>
 
 In 13 calls.
 
-(users-refusal-20)=
-#### R20
+(users-refusal-19)=
+#### R19
 
 ```text
 unknown login '<user>'; creds define: <none for '<user>'>
@@ -381,8 +371,8 @@ unknown login '<user>'; creds define: <none for '<user>'>
 
 In 25 calls.
 
-(users-refusal-21)=
-#### R21
+(users-refusal-20)=
+#### R20
 
 ```text
 Calc(user='<user>'): box:api: as_user on session '<session>': a container session's user is fixed when it opens (docker exec -u); open the session as that user with open_session(name, user=...)
@@ -390,8 +380,8 @@ Calc(user='<user>'): box:api: as_user on session '<session>': a container sessio
 
 In 1 call. Under a dry run only.
 
-(users-refusal-22)=
-#### R22
+(users-refusal-21)=
+#### R21
 
 ```text
 Calc(user='<user>'): local:api: as_user on session '<session>': a container session's user is fixed when it opens (docker exec -u); open the session as that user with open_session(name, user=...)
@@ -399,8 +389,8 @@ Calc(user='<user>'): local:api: as_user on session '<session>': a container sess
 
 In 1 call.
 
-(users-refusal-23)=
-#### R23
+(users-refusal-22)=
+#### R22
 
 ```text
 CalcAsNamed(user='<user>'): box:api: as_user on session '<session>': a container session's user is fixed when it opens (docker exec -u); open the session as that user with open_session(name, user=...)
@@ -408,8 +398,8 @@ CalcAsNamed(user='<user>'): box:api: as_user on session '<session>': a container
 
 In 1 call. Under a dry run only.
 
-(users-refusal-24)=
-#### R24
+(users-refusal-23)=
+#### R23
 
 ```text
 CalcAsNamed(user='<user>'): local:api: as_user on session '<session>': a container session's user is fixed when it opens (docker exec -u); open the session as that user with open_session(name, user=...)
@@ -417,8 +407,8 @@ CalcAsNamed(user='<user>'): local:api: as_user on session '<session>': a contain
 
 In 1 call.
 
-(users-refusal-25)=
-#### R25
+(users-refusal-24)=
+#### R24
 
 ```text
 box: get(user=...) over ftp — the ftp backend authenticates separately with its own creds
@@ -426,8 +416,8 @@ box: get(user=...) over ftp — the ftp backend authenticates separately with it
 
 In 13 calls.
 
-(users-refusal-26)=
-#### R26
+(users-refusal-25)=
+#### R25
 
 ```text
 box: put(user=...) over ftp — the ftp backend authenticates separately with its own creds
@@ -435,8 +425,8 @@ box: put(user=...) over ftp — the ftp backend authenticates separately with it
 
 In 26 calls.
 
-(users-refusal-27)=
-#### R27
+(users-refusal-26)=
+#### R26
 
 ```text
 box:api: switch_user on session '<session>': a container session's user is fixed when it opens (docker exec -u); open the session as that user with open_session(name, user=...)
@@ -444,8 +434,8 @@ box:api: switch_user on session '<session>': a container session's user is fixed
 
 In 5 calls. Under a dry run only.
 
-(users-refusal-28)=
-#### R28
+(users-refusal-27)=
+#### R27
 
 ```text
 local:api: switch_user on session '<session>': a container session's user is fixed when it opens (docker exec -u); open the session as that user with open_session(name, user=...)
@@ -453,11 +443,20 @@ local:api: switch_user on session '<session>': a container session's user is fix
 
 In 5 calls.
 
+(users-refusal-28)=
+#### R28
+
+```text
+box:api: terminal= is not supported on this host: terminal=False is not available for a container's run() and open_session(); its exec() has none
+```
+
+In 2 calls.
+
 (users-refusal-29)=
 #### R29
 
 ```text
-box:api: terminal= is not supported on this host: terminal=False is not available for a container's run() and open_session(); its exec() has none
+local:api: terminal= is not supported on this host: terminal=False is not available for a container's run() and open_session(); its exec() has none
 ```
 
 In 2 calls.
@@ -466,22 +465,13 @@ In 2 calls.
 #### R30
 
 ```text
-local:api: terminal= is not supported on this host: terminal=False is not available for a container's run() and open_session(); its exec() has none
-```
-
-In 2 calls.
-
-(users-refusal-31)=
-#### R31
-
-```text
 box: console is single-client; a transfer runs on its one session as '<login>', so it cannot run as '<user>'
 ```
 
 In 3 calls.
 
-(users-refusal-32)=
-#### R32
+(users-refusal-31)=
+#### R31
 
 ```text
 as_user is not supported on 'EmbeddedHost'
@@ -489,8 +479,8 @@ as_user is not supported on 'EmbeddedHost'
 
 In 9 calls.
 
-(users-refusal-33)=
-#### R33
+(users-refusal-32)=
+#### R32
 
 ```text
 dev: put(user=...) is not supported on EmbeddedHost — transfer ownership follows the connection's own identity
@@ -498,8 +488,8 @@ dev: put(user=...) is not supported on EmbeddedHost — transfer ownership follo
 
 In 1 call.
 
-(users-refusal-34)=
-#### R34
+(users-refusal-33)=
+#### R33
 
 ```text
 dev: get(user=...) is not supported on EmbeddedHost — transfer ownership follows the connection's own identity
@@ -524,7 +514,7 @@ A call refused live with nothing asked of the host, that a dry run does not refu
 declined*: the dry run stopped before the call, at a step it needed first (an
 `as_user()` block, for example). *Where*: the plain setup, the others, or both.
 
-136 calls, grouped by kind of host, call and what the dry run did.
+133 calls, grouped by kind of host, call and what the dry run did.
 
 | Kind of host | Call | Under a dry run | Called for | Where |
 | --- | --- | --- | --- | --- |
@@ -549,8 +539,6 @@ declined*: the dry run stopped before the call, at a step it needed first (an
 | An embedded device over telnet | `run` (Python), inside `as_user()`, with a password | the setup declined | `alice`, no credential | the plain setup |
 | An embedded device over telnet | `exec` (CLI), inside `as_user()` | the setup declined | `alice`, no credential | the plain setup |
 | An embedded device over telnet | `exec` (CLI), inside `as_user()`, with a password | the setup declined | `alice`, no credential | the plain setup |
-| An embedded device over telnet | `login` (CLI) | declined | No user named · `alice`, no credential | the plain setup |
-| An embedded device over telnet | `login` with `exit` typed to leave | declined | No user named | the plain setup |
 | An embedded device over telnet | `login` (CLI), inside `as_user()` | the setup declined | `alice`, no credential | the plain setup |
 | An embedded device over telnet | `put` over console (CLI), inside `as_user()` | the setup declined | `alice`, no credential | the plain setup |
 | An embedded device over telnet | `put` over console (CLI), inside `as_user()`, with a password | the setup declined | `alice`, no credential | the plain setup |

@@ -75,7 +75,7 @@ from ..utils import (
 # :class:`BaseHost`'s dataclass fields and ``RuntimeOnly`` is field metadata, so
 # all must exist when the class body executes. Each is a leaf (stdlib, or
 # ``otto.errors`` for ``construction``), so none adds an edge beyond itself.
-from .capability_grid import UserSupport
+from .capability_grid import SessionIdentity, UserSupport
 from .construction import RuntimeOnly
 from .identity import ROOT_LOGIN
 from .inventory_ref import InventoryRef
@@ -1793,13 +1793,27 @@ class Host(Protocol):
 
 
 class _Claim:
-    """One owner's claim in a :class:`ContextClaims`; reads released once the owner leaves."""
+    """One owner's claim in a :class:`ContextClaims`; reads released once the owner leaves.
 
-    __slots__ = ("key", "live")
+    A claim lent from another (*lender*) reads released once either owner
+    leaves: a loan never outlives what it was lent from.
+    """
 
-    def __init__(self, key: object) -> None:
+    __slots__ = ("_held", "_lender", "key")
+
+    def __init__(self, key: object, *, lender: "_Claim | None" = None) -> None:
         self.key = key
-        self.live = True
+        self._lender = lender
+        self._held = True
+
+    @property
+    def live(self) -> bool:
+        """Whether the owner still holds it, and every lender above holds theirs."""
+        return self._held and (self._lender is None or self._lender.live)
+
+    def release(self) -> None:
+        """Read released from now on, in every context that carries this claim."""
+        self._held = False
 
 
 class ContextClaims:
@@ -1829,11 +1843,33 @@ class ContextClaims:
         try:
             yield
         finally:
-            claim.live = False
+            claim.release()
             # Cleared by value, not by token: the exit may run in another
             # context (an abandoned holder finalised in a task of its own),
             # where a token reset raises.
             self._var.set(tuple(c for c in self._var.get() if c is not claim))
+
+    @contextmanager
+    def lent(self) -> Generator[None, None, None]:
+        """Lend the claims this context holds to the block: live inside it, released after it.
+
+        For a call to code whose tasks may outlive it (a ``session_setup``
+        hook). The block and the tasks it creates carry claims on the same
+        keys that end with the block, in place of the caller's own, so a task
+        left behind reads them released while the caller still holds its own.
+        A loan of a loan ends with the first of the two blocks to end.
+        """
+        outer = self._var.get()
+        loans = tuple(_Claim(claim.key, lender=claim) for claim in outer if claim.live)
+        self._var.set(loans)
+        try:
+            yield
+        finally:
+            for loan in loans:
+                loan.release()
+            # By value, as in :meth:`claimed`: another context keeps its own.
+            if self._var.get() == loans:
+                self._var.set(outer)
 
 
 _HOLDS = ContextClaims("otto_line_turn_holds")
@@ -2624,8 +2660,9 @@ class BaseHost(ABC):
         force: Annotated[
             bool,
             Opt(
-                help="Console hosts only: reset the line (Ctrl-C, Ctrl-D, Enter, up to "
-                "three rounds) to end whatever session was left on it, then log in.",
+                help="Console hosts only: first reset the line (Ctrl-C, Ctrl-D, Enter, up to "
+                "three rounds) to end whatever session was left on it. An embedded host has "
+                "nothing to reset.",
             ),
         ] = False,
     ) -> None:
@@ -2638,12 +2675,20 @@ class BaseHost(ABC):
         stdin and stdout are bridged directly to the remote terminal and the
         session is recorded to the otto log. Press ``Ctrl+]`` to disconnect
         locally without ending the remote session; type ``exit`` or ``logout``
-        to end the session normally. On a ``console`` host ``Ctrl+]`` DOES end
-        it: disconnecting closes the console client, which logs the line out
-        (EOF, then a bounded wait for the login prompt) unless
+        to end the session normally. On a ``console`` host with a login
+        ``Ctrl+]`` DOES end it: disconnecting closes the console client, which
+        logs the line out (EOF, then a bounded wait for the login prompt) unless
         ``console_options.logout`` is false, so the next client finds the
         console at its login prompt. That is one EOF: a nested shell or ``su``
         left running on the line stays logged in, so use :meth:`logout` then.
+
+        An embedded host has one shell and no login, so the session holds that
+        shell: otto's own sessions on the host are closed first, named ones
+        included, and a ``run``, ``exec`` or transfer made meanwhile waits for
+        its end. A Zephyr shell has no ``exit``: ``Ctrl+]`` is the way out of
+        it, on a console too, and it logs nothing out and ends nothing on the
+        board. Otto types one line there before the user does (``shell echo
+        on`` on Zephyr), so the shell shows what is typed.
 
         Under a dry run this announces and returns without connecting. It is
         the ``send`` shape, not the ``expect`` shape: ``login`` returns
@@ -2660,15 +2705,24 @@ class BaseHost(ABC):
             user: Land the session on this login instead of the
                 connection's configured default. Containers implement it via
                 ``docker exec -u``; unix hosts replay any login-proxy hops
-                needed to reach it (see :mod:`otto.host.login_proxy`). Hosts
-                that can do neither raise :exc:`NotImplementedError`.
+                needed to reach it (see :mod:`otto.host.login_proxy`). An
+                embedded host, whose shell has no users, refuses it with
+                :exc:`~otto.host.errors.UnsupportedOptionError`, under a dry
+                run too.
             force: Console hosts only. Run the bounded reset (Ctrl-C, Ctrl-D,
                 Enter, up to three rounds) to end whatever session was left on
                 the line, THEN log in. Without it a console that is not at a
-                login prompt fails loudly. On ssh/telnet hosts it is an error.
+                login prompt fails loudly. With ``console_options.login``
+                false otto types no login and expects no prompt: the line is
+                bridged as it is, after the reset where *force* asks for one.
+                An embedded host's console has nothing to reset: that is
+                reported, and the login goes on. On ssh/telnet hosts it is an
+                error.
         """
         if user is not None:
             _validate_user(user)
+            if type(self).capabilities.session_identity is SessionIdentity.none:
+                self._refuse_option("user")
         if force:
             self._refuse_console_verb("--force")
         if is_dry_run():
@@ -3518,7 +3572,8 @@ class BaseHost(ABC):
     def _refuse_option(self, option: "RunOption") -> None:
         """Refuse *option* if this family declares it can never be honoured.
 
-        The one refusal of a ``run`` or ``exec`` option, read off the family's
+        The one refusal of a ``run`` or ``exec`` option (and of ``login``'s
+        ``user``), read off the family's
         :class:`~otto.host.capability_grid.HostCapabilities`
         (:attr:`~otto.host.capability_grid.HostCapabilities.sudo`,
         :attr:`~otto.host.capability_grid.HostCapabilities.expects`,
@@ -3893,8 +3948,9 @@ class BaseHost(ABC):
         if is_dry_run():
             _announce_dry_send(self._log_command, text, effective)
             return
-        await self._prepare_live_session()
-        await self._live_session_mgr().send(text, log=effective)
+        async with self._host_entry("send"):
+            await self._prepare_live_session()
+            await self._live_session_mgr().send(text, log=effective)
 
     async def expect(
         self,
@@ -3948,10 +4004,11 @@ class BaseHost(ABC):
         passes it only when another mode is asked for (a login proxy's probe
         reads, :data:`~otto.host.shell_liveness.PROBE_LOG`).
         """
-        await self._prepare_live_session()
-        return await self._live_session_mgr().expect(
-            pattern, timeout=timeout, log=self._effective_log(log)
-        )
+        async with self._host_entry("expect"):
+            await self._prepare_live_session()
+            return await self._live_session_mgr().expect(
+                pattern, timeout=timeout, log=self._effective_log(log)
+            )
 
     ####################
     #  File transfer
@@ -4146,8 +4203,10 @@ class BaseHost(ABC):
         call that types on that session whatever the host (*default_session*:
         ``run``), else :meth:`_line_turn`. Every host-level entry point that
         types on the host goes through this, so the three steps cannot be
-        spelled with a subset at one of them. ``send`` and ``expect`` take
-        only the refusal here; the session takes its turn for each of them.
+        spelled with a subset at one of them. ``send`` and ``expect`` hold the
+        shared line's turn here across the session they may have to open, so
+        on a line that serves one client they never dial beside its holder;
+        on any other host the session takes its own turn for each of them.
         """
         self._claim_loop()
         self._refuse_establishing(verb)

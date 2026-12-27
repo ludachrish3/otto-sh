@@ -28,8 +28,10 @@ The base stays UNSLOTTED, matching
 """
 
 import asyncio
+import contextlib
 import logging
 import re
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
@@ -47,6 +49,7 @@ from .connections import (
     SessionEnds,
     connect_and_describe,
     parse_session_ends,
+    teardown_step,
 )
 from .construction import LabEntry, RuntimeOnly
 from .errors import ConsoleError, HopCycleError, ReachFailure, UnknownHopError
@@ -55,15 +58,19 @@ from .options import ConsoleOptions, SshOptions, TelnetOptions
 
 if TYPE_CHECKING:
     from asyncssh import SSHClientConnection
+    from pydantic import SecretStr
 
     from ..invocation import HostResolver
     from ..labs.loader import Lab
     from .command_frame import CommandFrame
     from .connections import ConnectionManager
+    from .console import ConsoleClient
     from .element import Element
     from .interface import Interface
     from .options import SnmpOptions
+    from .session import BridgeSetup
     from .session_setup import SessionSetup
+    from .telnet import TelnetClient
     from .transport import _SshHopTransport
 
 logger = logging.getLogger(__name__)
@@ -685,6 +692,83 @@ class RemoteHost(BaseHost):
             # still runs) is pinned by test_unix_host.py's close-chain sweep.
             # ast-grep-ignore: no-awaited-close-in-finally
             await connections.close()
+
+    ####################
+    #  The interactive login (what every remote family's shares)
+    ####################
+
+    @override
+    def _refuse_console_verb(self, verb: str) -> None:
+        if self.term != "console":
+            raise ValueError(
+                f"{self.name}: {verb} applies to console hosts only (term is {self.term!r})"
+            )
+
+    def _nothing_to_reset(self) -> str:
+        """Say what resetting a console with no login step does: nothing."""
+        return f"{self.name}: this console has no login step; nothing to reset"
+
+    def _bridge_setup(self) -> "BridgeSetup | None":
+        """Return what ``otto login``'s bridge needs to run this host's hook, or ``None``."""
+        return self._live_session_mgr()._bridge_setup()  # noqa: SLF001 — intra-package: the host's own manager builds the bundle
+
+    @contextlib.asynccontextmanager
+    async def _opened(
+        self,
+        client: "TelnetClient | ConsoleClient",
+        opening: "Callable[..., Awaitable[None]]",
+        *,
+        interactive: bool,
+    ) -> AsyncGenerator[None, None]:
+        """Open *client* with *opening* for the block, and close it on every way out.
+
+        A failed or cancelled open included: a line that serves one client is
+        released before this returns. A close that fails is logged, so it never
+        hides how the block ended.
+        """
+        try:
+            await opening(interactive=interactive)
+            yield
+        finally:
+            kind = "interactive " if interactive else ""
+            with teardown_step(self.name, f"{kind}{self.term} client close"):
+                await client.close()
+
+    @contextlib.asynccontextmanager
+    async def _dedicated_line(
+        self,
+        *,
+        credentials: "tuple[str, SecretStr | None]",
+        interactive: bool,
+        window_size: bool = True,
+    ) -> "AsyncGenerator[Any, None]":
+        """Hold this host's one line with a client of the block's own; yield the open client.
+
+        otto's own session on this host is closed first: it would hold the
+        line, which serves one client. The host reconnects lazily on its next
+        command. That close also ends the tunnel the session was reached
+        through, so where to dial is asked only after it. The client is a
+        console client on a ``console`` term, opened but not logged in, and a
+        telnet client on any other, built with the *credentials* the caller
+        checked. *window_size* false keeps the local terminal's size from the
+        far end, which is told so if it asks.
+        """
+        await self.close()
+        conns = self._live_connections()
+        client: "TelnetClient | ConsoleClient"
+        if self.term == "console":
+            client = console = conns._new_console_client(  # noqa: SLF001 — intra-package: the manager builds its clients
+                await conns.console_target(), credentials=credentials
+            )
+            opening = console.open
+        else:
+            client = telnet = conns._new_telnet_client(  # noqa: SLF001 — intra-package: the manager builds its clients
+                await conns.telnet_target(), credentials=credentials
+            )
+            opening = telnet.connect
+        client._sends_window_size = window_size  # noqa: SLF001 — intra-package: set before the client opens
+        async with self._opened(client, opening, interactive=interactive):
+            yield client
 
     ####################
     #  Session delegation (shared by every remote family)

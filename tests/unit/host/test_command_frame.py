@@ -165,6 +165,11 @@ class TestReadyPatternShape:
     A live-bed run found exactly that pairing broken.
     """
 
+    def test_ready_pattern_reads_no_rest_where_ready_ends_its_own_line(self):
+        """A frame that measures the terminal keeps its own ending, whatever rest it declares."""
+        pat = ready_pattern(M, line_ending=True, rest="[^\n]*\n")
+        assert pat.pattern == ready_pattern(M, line_ending=True).pattern
+
     def test_ready_pattern_rejects_a_prompt_prefixed_marker_and_the_echo(self):
         pat = ready_pattern(M)
         # Echo off, no blank line first: the shell's pending prompt runs into
@@ -598,7 +603,7 @@ def test_the_registry_registers_exactly_the_builtin_frames_list():
 
 class TestRestoreInteractive:
     def test_default_is_none_for_a_minimal_project_frame(self):
-        class Minimal(ZephyrFrame):
+        class Minimal(RawFrame):
             type_name = "minimal-project"
 
         assert Minimal().restore_interactive() is None
@@ -609,11 +614,9 @@ class TestRestoreInteractive:
     def test_ash_inherits_bash(self):
         assert AshFrame().restore_interactive() == "2>/dev/null stty echo || :"
 
-    def test_zephyr_has_nothing_to_undo(self):
-        assert ZephyrFrame().restore_interactive() is None
-
-    def test_zephyr_serial_turns_echo_back_on(self):
-        assert ZephyrSerialFrame().restore_interactive() == "shell echo on"
+    @pytest.mark.parametrize("frame", [ZephyrFrame, ZephyrSerialFrame])
+    def test_every_zephyr_dialect_turns_echo_on(self, frame):
+        assert frame().restore_interactive() == "shell echo on"
 
 
 class TestRawFrame:

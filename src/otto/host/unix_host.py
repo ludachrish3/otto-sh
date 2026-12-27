@@ -80,7 +80,6 @@ from .connections import (
     TermContext,
     _UserConnections,
     build_term_backend,
-    teardown_step,
 )
 from .errors import (
     CommandValueError,
@@ -120,10 +119,8 @@ from .power import power_control_from_spec
 from .privilege import PosixPrivilege
 from .remote_host import RemoteHost
 from .session import (
-    BridgeSetup,
     SessionManager,
 )
-from .telnet import TelnetClient
 from .transfer import TransferContext, aggregate_transfer, build_transfer_backend
 from .transfer.unix_base import UnixFileTransfer
 from .userland import (
@@ -140,8 +137,7 @@ if TYPE_CHECKING:
 
     # `otto.host.console` stays off the CLI startup import graph: the console
     # branches import it lazily, so the names are for annotations only.
-    from .connections import TelnetTarget
-    from .console import ConsoleClient, ConsoleState
+    from .console import ConsoleState
     from .recursive_transfer import RemoteListing
 
 logger = logging.getLogger(__name__)
@@ -733,10 +729,6 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         self._own_elevated_via = {}
         self._own_root_login_works = None
 
-    def _bridge_setup(self) -> BridgeSetup | None:
-        """Return what ``otto login``'s bridge needs to run this host's hook, or ``None``."""
-        return self._live_session_mgr()._bridge_setup()  # noqa: SLF001 — intra-package: the host's own manager builds the bundle
-
     def _build_session_mgr(self) -> SessionManager:
         """Build the session manager over the current connections from this host's session fields.
 
@@ -1089,7 +1081,8 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             )
             return
 
-        login_user, password = conns.credentials
+        credentials = conns.credentials
+        login_user, _ = credentials
         if direct.login != login_user:
             raise LoginProxyError(
                 f"{self.name}: login is authenticated as {login_user!r}, but "
@@ -1097,27 +1090,14 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 f"{direct.login!r}; starting a fresh connection as "
                 f"{direct.login!r} is not supported."
             )
-        interactive_options = replace(self.telnet_options, auto_window_resize=True)
-        remote_port = interactive_options.port
-        if conns.has_tunnel:
-            local_port = await conns._forward_port(remote_port)  # noqa: SLF001 — intra-package access to HostConnections._forward_port for tunnel setup
-            connect_host = "localhost"
-            connect_port: int | None = local_port
-        else:
-            connect_host = conns.ip
-            connect_port = None  # TelnetClient will use options.port
-
-        client = TelnetClient(
-            host=connect_host,
-            user=login_user,
-            password=password,
-            options=interactive_options,
-            connect_port=connect_port,
-            prompt=None,
+        # otto's own session stays open beside it: closing it would end the
+        # named sessions and an enclosing as_user().
+        client = conns._new_telnet_client(  # noqa: SLF001 — intra-package: the manager builds its clients
+            await conns.telnet_target(),
+            credentials=credentials,
+            options=replace(self.telnet_options, auto_window_resize=True),
         )
-        host_name = self.name
-        try:
-            await client.connect(interactive=True)
+        async with self._opened(client, client.connect, interactive=True):
             await run_telnet_login(
                 client=client,
                 host_name=self.name,
@@ -1126,37 +1106,6 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 host_id=self.id,
                 bridge_setup=bridge,
             )
-        finally:
-            with teardown_step(host_name, "interactive telnet client close"):
-                await client.close()
-
-    @override
-    def _refuse_console_verb(self, verb: str) -> None:
-        if self.term != "console":
-            raise ValueError(
-                f"{self.name}: {verb} applies to console hosts only (term is {self.term!r})"
-            )
-
-    def _new_console_client(self, target: "TelnetTarget") -> "ConsoleClient":
-        """Build a dedicated console client dialling *target*, as the console's transport cred.
-
-        A fresh client, never the connection manager's cached one: a verb
-        that bridges or resets the line owns it for the verb's duration and
-        closes it when done.
-        """
-        from .console import ConsoleClient  # off the CLI startup import graph on purpose
-
-        login_user, password = self._connections.credentials
-        opts = self._connections.console_options
-        return ConsoleClient(
-            host=target.host,
-            port=target.port,
-            user=login_user,
-            password=password,
-            options=opts,
-            name=self.name,
-            server=opts.server,
-        )
 
     def _reset_outcome(self, found: "ConsoleState") -> _ConsoleReset:
         """Say what ``ConsoleClient.reset()`` found: already at the prompt, or restored.
@@ -1188,7 +1137,8 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         """
         conns = self._live_connections()
         opts = conns.console_options
-        login_user, _ = conns.credentials
+        credentials = conns.credentials
+        login_user, _ = credentials
         bridge = self._bridge_setup()  # before the dial, as in run_login
         hops: list[Cred] = []
         target_login = user if user is not None else conns.login_target
@@ -1201,11 +1151,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                     f"{direct.login!r}; starting a fresh connection as "
                     f"{direct.login!r} is not supported."
                 )
-        await self.close()
-        target = await self._live_connections().console_target()
-        client = self._new_console_client(target)
-        try:
-            await client.open(interactive=True)
+        async with self._dedicated_line(credentials=credentials, interactive=True) as client:
             notice = None
             if force:
                 notice = self._reset_outcome(await client.reset()).value
@@ -1221,9 +1167,6 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 transport_label="console",
                 notice=notice,
             )
-        finally:
-            with teardown_step(self.name, "interactive console client close"):
-                await client.close()
 
     @override
     async def run_logout(self) -> Result:
@@ -1237,21 +1180,14 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         prompt to return to, so nothing is dialled.
         """
         self._refuse_console_verb("logout")
-        opts = self._live_connections().console_options
-        if not opts.login:
+        conns = self._live_connections()
+        if not conns.console_options.login:
             return Result(
                 status=Status.Success,
-                value=f"{self.name}: this console has no login step; nothing to reset",
+                value=self._nothing_to_reset(),
             )
-        await self.close()
-        target = await self._live_connections().console_target()
-        client = self._new_console_client(target)
-        try:
-            await client.open()
+        async with self._dedicated_line(credentials=conns.credentials, interactive=False) as client:
             found = await client.reset()
-        finally:
-            with teardown_step(self.name, "console client close"):
-                await client.close()
         return self._reset_outcome(found)
 
     @override

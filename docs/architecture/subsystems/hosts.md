@@ -451,8 +451,9 @@ own result. The `exec-concurrent` contract checks that on every cell.
 
 Every host-level entry point that types on the host enters it through one
 sequence, `BaseHost._host_entry()`: `run`, `exec`, an embedded host's
-`exists`, `ls` and `rm`, the commands its file transfer and binary loader
-type, and the userland's probes. In order:
+`exists`, `ls` and `rm`, its `login`, `put` and `get` (each one turn from
+start to end, so nothing lands in the middle of a file), the commands its
+binary loader types, and the userland's probes. In order:
 
 1. the loop claim (`_claim_loop`); a turn used on a new event loop starts
    a new lock there;
@@ -478,16 +479,18 @@ other; and a task that re-entered and is still running when its holder
 leaves keeps the line, beside the next holder. Inside a turn, await the
 tasks you start one at a time, and before you leave it.
 A call cancelled while it waits never takes the turn; one cancelled
-while it holds it gives it up only after its command is stopped. The
-commands an embedded host's file transfer and binary loader type take the
-turn one command at a time, since a gathered transfer runs its files in
-tasks of their own.
+while it holds it gives it up only after its command is stopped. An
+embedded host's `put` or `get` holds one turn over all its commands: the
+tasks its files run in re-enter it, and the transfer's own limit runs them
+one at a time. The binary loader takes the turn for its one command.
 
-The host's `send` and `expect` take only the re-entry refusal at the host
-layer; the session takes its turn for each of them, so a send/expect
-dialogue spans several turns. A scoped `as_user` block takes the turn for
-its switch and for its switch back, not for the block: the block runs the
-caller's own code, which may gather calls of its own. Calls made inside an
+On a shared line, the host's `send` and `expect` each take the line turn,
+before they open the session if they have to, so they never dial beside
+another holder. On any other host they take only the re-entry refusal at the
+host layer, and the session takes its own turn for each of them. Either way a
+send/expect dialogue spans several turns. A scoped `as_user` block takes the
+turn for its switch and for its switch back, not for the block: the block runs
+the caller's own code, which may gather calls of its own. Calls made inside an
 `as_user` block take the turn each, as anywhere else.
 
 (session-setup-reentry)=
@@ -505,7 +508,9 @@ through another host's hook); use the session handle the hook receives".
 The same holds for any host still opening above the hook: host A's hook
 calls host B, whose hook calls A, and the call into A is refused rather
 than deadlocking. A task the hook starts is refused the same way while the
-hook runs, and not after it has ended. The handle the hook receives is the
+hook runs, and not after it has ended: the caller's turn is lent to the hook
+(`ContextClaims.lent`), so such a task then waits for the turn like any other
+caller. The handle the hook receives is the
 way to type into the session during setup.
 
 The opening hosts are claims carried in the context (`ContextClaims` in

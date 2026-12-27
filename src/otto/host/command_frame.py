@@ -549,6 +549,19 @@ class CommandFrame(ABC):
     ``unmeasured`` and the output as it arrived, so a dialect whose READY is
     not a line of its own (Zephyr's is an error message) is unaffected."""
 
+    ready_rest: ClassVar[str] = ""
+    """The pattern of what the shell prints after READY in its answer to :meth:`handshake`.
+
+    A regular expression for the rest of the answer, up to its last line
+    ending, for a shell that answers the probe with more than the marker. The
+    session waits for it and reads it with the marker, so an interactive login
+    never shows the user the rest of the answer. Match only what the shell
+    always prints, and not its prompt: a part that never comes fails the
+    handshake. Empty (the default) for a shell that prints the marker alone.
+
+    Not read where :attr:`measures_terminal_mapping` is True: that answer ends
+    with READY's own line ending, and the session already waits for it."""
+
     streams_output_live: ClassVar[bool] = False
     """Whether the session logs this dialect's output line by line as it arrives.
 
@@ -905,11 +918,19 @@ class CommandFrame(ABC):
         ``None`` (the default) means the handshake changed nothing a human
         would notice. Dialect-owned for the same reason the handshake is.
 
-        The returned string is a bare line with no terminator of its own —
-        the caller writes it *through* the frame, whose own framing supplies
-        the newline, never raw. There is no history suppression to undo: the
-        ``login`` bridge never applies any, whatever the host's
-        ``shell_history`` field says, so the human keeps their own recall.
+        A login on an embedded host types it too, hook or not: a device's
+        shell can start with its echo off, and otto's own sessions leave it
+        off.
+
+        The returned string is a bare line with no terminator of its own.
+        On a unix host it is written *through* the frame, whose own framing
+        supplies the newline. On an embedded host it is typed as it is, the
+        last line before the person's first key: such a frame reads its own
+        echo as output, so nothing framed may follow it.
+
+        There is no history suppression to undo: the ``login`` bridge never
+        applies any, whatever the host's ``shell_history`` field says, so the
+        human keeps their own recall.
         """
         return None
 
@@ -1967,6 +1988,9 @@ class ZephyrFrame(CommandFrame):
     and the console has no login at all — see ``tests/conformance/
     _console_safety.py``, which serializes this tree's access for that reason."""
 
+    ready_rest = r"[^\r\n]*\r*\n"
+    """The error that rejects READY, ``: command not found``, to the end of its line."""
+
     @override
     def handshake(self, m: SessionMarkers, *, prefix: str = "") -> str:
         # An unknown token: the shell's error handler echoes it back, which is
@@ -1997,6 +2021,12 @@ class ZephyrFrame(CommandFrame):
         # Four CR-separated lines (see class docstring). The order
         # BEGIN / cmd / retval / END is load-bearing.
         return f"{m.begin}\r{cmd}\rretval\r{m.end_prefix}\r"
+
+    @override
+    def restore_interactive(self) -> str | None:
+        # A person wants to see what they type, and the shell does not show it
+        # by default, whether or not a handshake turned its echo off before.
+        return "shell echo on"
 
     @override
     def recover(self, m: SessionMarkers) -> str:
@@ -2138,11 +2168,6 @@ class ZephyrSerialFrame(ZephyrFrame):
     @override
     def handshake(self, m: SessionMarkers, *, prefix: str = "") -> str:
         return f"{prefix}shell echo off\r{m.ready}\n"
-
-    @override
-    def restore_interactive(self) -> str | None:
-        # The handshake ran `shell echo off`; a human wants their keystrokes back.
-        return "shell echo on"
 
 
 class RawFrame(CommandFrame):

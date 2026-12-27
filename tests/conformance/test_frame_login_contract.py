@@ -18,12 +18,13 @@ entry declares reachable only through a proxy, and that login must have
 minted: one that minted nothing means the recorder was not installed in the
 child, and the frame check would have been blind.
 
-Two ways in, one per family:
+Two ways in, by family:
 
 * a unix host, through the command line: ``otto -l <lab> host --term <term>
   <host id> login``, with ``--user <proxy user>`` on the proxied leg; the lab
   and host id are those of the bed's lab data, read through the project the
   bed's own end-to-end tests use;
+* an embedded board, the same way: its one shell, with no user to log in as;
 * a container, one layer down, through ``BaseHost.login`` in the child
   (``tests/conformance/_login_child.py``'s container form): a container
   reaches the command line only through a project's compose file, and the
@@ -40,9 +41,11 @@ lookalike of an END marker built from an id otto never minted, which must not
 be a finding, and leaves: with otto's escape on the command line, which
 prints otto's ``disconnected`` line, or with ``exit`` in a container. The
 answered command is what shows the login worked; the child must then end
-with status 0. The control proves the instrument reads ``session.log``: its
-planted marker, typed split so the echo cannot hold it, must be an output line
-there and on the terminal. Whether ``session.log`` is complete is not this
+with status 0. On an embedded board the typed command must also be shown as it
+is typed, which such a shell does only because the login turns it on. The
+control proves the instrument reads ``session.log``: its planted marker, typed
+split so the echo cannot hold it, must be an output line there and on the
+terminal. Whether ``session.log`` is complete is not this
 contract's subject; only that none of otto's frame reaches it. A container whose
 runtime refuses the login's shell draws no prompt, and the item fails saying
 the runtime refused it.
@@ -61,7 +64,7 @@ from pathlib import Path
 import pytest
 
 from otto.host.command_frame import SessionMarkers
-from tests.conformance._entry import CONTAINER, PROXIED
+from tests.conformance._entry import CONTAINER, EMBEDDED, PROXIED
 from tests.conformance._frame_stimuli import NEVER_MINTED_ID
 from tests.conformance._framing import declare_injection
 from tests.conformance._login_capture import LOGIN_PLACES
@@ -72,6 +75,7 @@ from tests.conformance._login_session import (
     enter,
     leave,
     login_capture,
+    replied,
     shown,
     split_word,
 )
@@ -102,7 +106,7 @@ WATCHED = (
     "answer, and none of otto's frame, a lookalike of an END marker included"
 )
 
-#: The note of a direct login: the one every unix host and container makes.
+#: The note of a direct login: the one every host makes.
 DIRECT = f"{WATCHED}; logged in directly"
 
 #: The note of a login as a user reached through a login proxy, on the proxied leg.
@@ -116,10 +120,12 @@ CONTAINER_TERMINAL = (
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """A container, or a unix host over a term a person logs in by (:data:`LOGIN_TERMS`).
+    """A container, an embedded board, or a unix host over a term a person logs in by.
 
-    ``UNIX`` with a term in ``LOGIN_TERMS``, or ``CONTAINER``; an embedded
-    board's console is not a shell a person is handed here. A proxied leg is
+    ``UNIX`` with a term in ``LOGIN_TERMS``, ``EMBEDDED``, or ``CONTAINER``. A
+    board's answers are as good as a POSIX shell's for this: it prints a word
+    it does not know back, its quotes removed, so a marker typed split comes
+    back whole (:func:`~tests.conformance._login_session.split_word`). A proxied leg is
     in only where its lab entry declares a user reached through a proxy: the
     leg's own proxied session is built by the suite from a copy of the entry
     (``tests/conformance/_entry.py``, :func:`leg_entry`), which the
@@ -127,12 +133,13 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     is ``--user`` as such a user, and an entry that declares none has no
     proxied login to make.
 
-    A console that declares :data:`~otto.host.options.UNESCAPED_IAC` is out
-    (:func:`~tests.conformance._login_session.cli_login_cell`).
+    A unix host's console that declares :data:`~otto.host.options.UNESCAPED_IAC` is out
+    (:func:`~tests.conformance._login_session.cli_login_cell`). A board's is in: a login
+    there sends no window size, the bytes such a console would hand to its guest.
     """
     if resolved.leg == PROXIED and not resolved.proxy_users:
         return False
-    return resolved.family == CONTAINER or cli_login_cell(resolved)
+    return resolved.family in (CONTAINER, EMBEDDED) or cli_login_cell(resolved)
 
 
 def login_observable(resolved: ResolvedCell) -> str:
@@ -165,10 +172,12 @@ async def test_a_login_shows_no_frame(
         enter(capture, resolved_cell)
         # The answered command is the proof the login worked: a container's
         # child exits 0 whenever ``login()`` raised nothing (_login_child).
-        answered(capture, resolved_cell, token)
+        reply = replied(capture, resolved_cell, token)
         answered(capture, resolved_cell, LOOKALIKE)
         code = leave(capture, resolved_cell)
     assert code == 0, f"{label}: the login ended with status {code}; {shown(capture)}"
+    if resolved_cell.family == EMBEDDED:
+        assert reply.echoed, f"{label}: the shell did not show what was typed; {shown(capture)}"
     if resolved_cell.leg == PROXIED:
         assert capture.mints(), (
             f"{label}: a login through a proxy minted no marker, so the recorder was not "

@@ -34,7 +34,7 @@ On the command line, `exec`: ran as `(device shell)`; its steps: ran as `(device
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | the setup | completed: ran as `(device shell)` |
-| `login` (CLI) | the setup | {ref}`refused <users-refusal-16>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
+| `login` (CLI) | the setup | completed: interactive shell as `(device shell)` |
 | `run` (Python) | the setup | as `exec` |
 | on a named session (Python) | the setup | as `exec` |
 | `AppShell` (Python) | the setup | completed: program as `(device shell)` |
@@ -56,7 +56,7 @@ On the command line, `exec --user alice`: {ref}`refused: cannot be done on this 
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | the setup | {ref}`refused: cannot be done on this host <users-refusal-2>` |
-| `login` (CLI) | the setup | {ref}`refused <users-refusal-16>` today; breaks {ref}`B23 <users-break-23>` (refused once fixed) |
+| `login` (CLI) | the setup | {ref}`refused: cannot be done on this host <users-refusal-2>` |
 | `run` (Python) | the setup | as `exec` |
 | on a named session (Python) | the setup | failed after an attempt today; breaks {ref}`B13 <users-break-13>` (refused once fixed) |
 | `AppShell` (Python) | the setup | failed after an attempt today; breaks {ref}`B13 <users-break-13>` (refused once fixed) |
@@ -66,37 +66,37 @@ On the command line, `exec --user alice`: {ref}`refused: cannot be done on this 
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `exec` | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
-| `login` | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
+| `exec` | the setup | {ref}`refused: undecided whether this stays <users-refusal-31>` |
+| `login` | the setup | {ref}`refused: undecided whether this stays <users-refusal-31>` |
 | `run` | the setup | as `exec` |
 
 #### Inside `as_user()`, with a password
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `exec` | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
+| `exec` | the setup | {ref}`refused: undecided whether this stays <users-refusal-31>` |
 | `run` | the setup | as `exec` |
 
 ### Transfers
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `put` over console (CLI) | the setup | {ref}`refused: undecided whether this stays <users-refusal-33>` |
-| `get` over console (CLI) | the setup | {ref}`refused: undecided whether this stays <users-refusal-34>` |
+| `put` over console (CLI) | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
+| `get` over console (CLI) | the setup | {ref}`refused: undecided whether this stays <users-refusal-33>` |
 
 #### Inside `as_user()`
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `put` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
-| `get` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
+| `put` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-31>` |
+| `get` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-31>` |
 
 #### Inside `as_user()`, with a password
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `put` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
-| `get` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-32>` |
+| `put` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-31>` |
+| `get` over console | the setup | {ref}`refused: undecided whether this stays <users-refusal-31>` |
 
 ## `sudo`, no user named
 

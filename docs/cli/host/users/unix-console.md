@@ -97,7 +97,7 @@ On the command line, `exec --user bob`: ran as that user; its steps: line login 
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | the setup | completed: line login as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob` |
-| `login` (CLI) | the setup | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
+| `login` (CLI) | the setup | {ref}`refused <users-refusal-17>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
 | `run` (Python) | the setup | as `exec` |
 | on a named session (Python) | the setup | {ref}`refused <users-refusal-13>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
 | `AppShell` (Python) | the setup | {ref}`refused <users-refusal-13>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
@@ -122,11 +122,11 @@ On the command line, `exec --user bob`: ran as that user; its steps: line login 
 
 | Call | Setups | What otto did |
 | --- | --- | --- |
-| `put` over shell (CLI) | the setup | {ref}`refused <users-refusal-31>` today; breaks {ref}`B22 <users-break-22>` (works once fixed) |
+| `put` over shell (CLI) | the setup | {ref}`refused <users-refusal-30>` today; breaks {ref}`B22 <users-break-22>` (works once fixed) |
 | `put` over scp (CLI) | the setup | backend not simulated |
 | `put` over sftp (CLI) | the setup | backend not simulated |
 | `put` over ftp (CLI) | the setup | backend not simulated |
-| `get` over shell (CLI) | the setup | {ref}`refused <users-refusal-31>` today; breaks {ref}`B22 <users-break-22>` (works once fixed) |
+| `get` over shell (CLI) | the setup | {ref}`refused <users-refusal-30>` today; breaks {ref}`B22 <users-break-22>` (works once fixed) |
 | `get` over scp (CLI) | the setup | backend not simulated |
 | `get` over sftp (CLI) | the setup | backend not simulated |
 | `get` over ftp (CLI) | the setup | backend not simulated |

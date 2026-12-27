@@ -183,7 +183,8 @@ def handshake_reply(frame: "CommandFrame", ready: str) -> str:
     """What a shell of *frame*'s dialect answers its handshake with (bash: on a pipe)."""
     if frame.measures_terminal_mapping:
         return identity_handshake_reply(ready)
-    return zephyr_handshake_reply(ready)
+    codes = "retCode = -8\r\n" if frame.type_name == "zephyr-inline" else ""
+    return zephyr_handshake_reply(ready) + codes
 
 
 def onlcr_handshake_reply(ready: str) -> str:

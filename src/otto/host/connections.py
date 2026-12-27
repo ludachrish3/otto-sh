@@ -1438,6 +1438,31 @@ class ConnectionManager:
             return TelnetTarget("localhost", await self._forward_port(remote_port))
         return TelnetTarget(self._ip, remote_port)
 
+    def _new_telnet_client(
+        self,
+        target: TelnetTarget,
+        *,
+        credentials: "tuple[str, SecretStr | None]",
+        options: TelnetOptions | None = None,
+    ) -> TelnetClient:
+        """Build a telnet client dialling *target* as *credentials*, not yet connected.
+
+        The one construction of a telnet client: the cached one
+        (:meth:`telnet`), a named session's and an interactive login's. A
+        client the caller asks for here is the caller's to open and to close.
+        *credentials* are the ``(login, password)`` the caller chose, and may
+        have checked, so nothing is chosen here. *options* replace the
+        manager's for a caller that varies one of them.
+        """
+        user, password = credentials
+        return TelnetClient(
+            target.host,
+            user=user,
+            password=password,
+            options=self._telnet_options if options is None else options,
+            connect_port=target.port,
+        )
+
     async def telnet(self) -> TelnetClient:
         """Return the live TelnetClient, opening it if needed.
 
@@ -1466,13 +1491,7 @@ class ConnectionManager:
                 self._note_failed_open(started=False, seen=_NOTHING_SEEN, cut=_is_cut(exc))
                 raise
             logger.debug(f"Connecting to {self._name} via telnet")
-            client = TelnetClient(
-                target.host,
-                user=cred.login,
-                password=cred.password,
-                options=self._telnet_options,
-                connect_port=target.port,
-            )
+            client = self._new_telnet_client(target, credentials=(cred.login, cred.password))
             # Don't publish the cached attribute until ``connect()`` succeeds.
             # ``connect()`` runs login (~1 s on real hardware), and a caller-
             # level ``wait_for`` cancellation lands somewhere in that handshake
@@ -1555,6 +1574,29 @@ class ConnectionManager:
                 f"{prefix}could not tunnel to console server {opts.server!r}: {exc}"
             ) from exc
 
+    def _new_console_client(
+        self, target: TelnetTarget, *, credentials: "tuple[str, SecretStr | None]"
+    ) -> "ConsoleClient":
+        """Build a console client dialling *target* as *credentials*, not yet open.
+
+        The console's :meth:`_new_telnet_client`: the cached client
+        (:meth:`console`) and the one a verb that bridges or resets the line
+        owns for its duration are both built here.
+        """
+        from .console import ConsoleClient  # off the CLI startup import graph on purpose
+
+        opts = self._console_options
+        user, password = credentials
+        return ConsoleClient(
+            host=target.host,
+            port=target.port,
+            user=user,
+            password=password,
+            options=opts,
+            name=self._name,
+            server=opts.server,
+        )
+
     async def console(self) -> "ConsoleClient":
         """Return the live ConsoleClient, opening (and logging in) if needed.
 
@@ -1564,8 +1606,6 @@ class ConnectionManager:
         torn down on any exception (including cancellation) so the next call
         rebuilds cleanly rather than reusing a half-logged-in line.
         """
-        from .console import ConsoleClient  # off the CLI startup import graph on purpose
-
         if self._console_conn is not None and self._console_conn.alive:
             return self._console_conn
         async with self._opening(self._console_lock) as check_current:
@@ -1578,15 +1618,7 @@ class ConnectionManager:
             cred = self.transport_cred_for(protocol="console") or LOGINLESS
             target = await self.console_target()
             logger.debug(f"Connecting to {self._name} via console {opts.server}:{opts.port}")
-            client = ConsoleClient(
-                host=target.host,
-                port=target.port,
-                user=cred.login,
-                password=cred.password,
-                options=opts,
-                name=self._name,
-                server=opts.server,
-            )
+            client = self._new_console_client(target, credentials=(cred.login, cred.password))
             try:
                 await client.connect()
             except BaseException:

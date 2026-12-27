@@ -3,15 +3,15 @@
 ``login`` bridges the person's terminal to a shell. In every recipe the
 person types the baseline command once, reads its answer and ends input, so
 the record shows as whom the shell they were handed ran it. Every kind of host gets the
-recipes, whatever otto does with them: a host with no interactive session records
-its refusal.
+recipes, whatever otto does with them: a host otto has no login for records its
+refusal.
 """
 
 from typing import Any
 
 from .calls import KIND_NOT_DECLARED, Call, not_made, reached
 from .calls_command import baseline_command, block_kinds
-from .double_login import AT_PROMPT, Key, current_terminal, keyboard
+from .double_login import AT_PROMPT, Key, _AtPrompt, current_terminal, keyboard
 from .scenarios import Scenario, UserKind
 
 LOGOUT_PROMPT = "login: "
@@ -62,9 +62,17 @@ MOST_EXITS = 4
 """A person types ``exit`` at most this many times; a session still open after is a fault."""
 
 
-def _ends_at_getty(scenario: Scenario) -> bool:
-    """Whether the scenario's line is a console's getty: a world fact, not the host's."""
-    return any(line.kind == "getty" for line in scenario.build_world("base").lines.values())
+def _after_exit(scenario: Scenario) -> "str | _AtPrompt | None":
+    """What the screen shows after ``exit`` where the line outlives it, ``None`` where the far
+    side ends the session: a world fact, not the host's.
+
+    A console's getty asks for a login again. A device's shell has no ``exit`` and is back
+    at its prompt.
+    """
+    kinds = {line.kind for line in scenario.build_world("base").lines.values()}
+    if "getty" in kinds:
+        return LOGOUT_PROMPT
+    return AT_PROMPT if "device" in kinds else None
 
 
 def _then_exit() -> Any:
@@ -73,10 +81,9 @@ def _then_exit() -> Any:
         # `exit` at each shell's prompt, again each time an outer one shows, until the
         # session ends.
         # ssh and telnet: the remote then closes it, so input never ends.
-        # A console: the shell exits to getty's prompt; the person then ends input.
-        end_after = LOGOUT_PROMPT if _ends_at_getty(scenario) else None
+        # A console or a device: the line stays open; the person then ends input.
         leave = Key("exit", after=AT_PROMPT, again=AT_PROMPT, most=MOST_EXITS)
-        with keyboard(Key(command, after=AT_PROMPT), leave, end_after=end_after):
+        with keyboard(Key(command, after=AT_PROMPT), leave, end_after=_after_exit(scenario)):
             await host.login()
         return seen(command, "exit")
 

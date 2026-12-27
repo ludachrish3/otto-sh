@@ -18,6 +18,7 @@ A frame with no calibration line is ``unmeasured``.
 
 import asyncio
 import logging
+import re
 from collections.abc import Coroutine
 
 import pytest
@@ -445,9 +446,26 @@ class TestTheSessionMeasures:
     async def test_a_frame_without_a_calibration_line_is_unmeasured(self):
         s = MockSession(command_frame=ZephyrFrame())
         await s.open_transport()
-        # Zephyr's READY is an error line, not a line of its own; nothing waits for a newline.
-        await _handshake(s, f"{s.markers.ready}: command not found")
+        # Zephyr's READY is in an error line, not a line of its own.
+        await _handshake(s, f"{s.markers.ready}: command not found\r\n")
         assert s.terminal_mapping == "unmeasured"
+
+    @pytest.mark.asyncio
+    async def test_a_handshake_reads_the_rest_of_its_answer_and_nothing_after_it(self):
+        s = MockSession(command_frame=ZephyrFrame())
+        await s.open_transport()
+        first = s.feed_after_write(f"\r\n{s.markers.ready}")
+        opening = asyncio.create_task(s._ensure_initialized())
+        await first
+        for piece in (": command not", " found", "\r"):
+            await asyncio.sleep(0.02)
+            assert not opening.done(), "the rest of the answer is still to come"
+            s.feed(piece)
+        await asyncio.sleep(0.02)
+        assert not opening.done(), "its line has not ended"
+        s.feed("\n~$ booted")
+        await opening
+        assert await s.read_transport_until(re.compile("booted")) == "~$ booted"
 
     @pytest.mark.asyncio
     async def test_the_host_session_handle_reads_it(self):

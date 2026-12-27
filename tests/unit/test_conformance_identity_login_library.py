@@ -15,11 +15,9 @@ import re
 
 import pytest
 
-from otto.host.factory import create_host_from_dict
 from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Results
 from otto.utils import Status
-from tests._fixtures.labdata import element_for, host_data
 from tests._fixtures.leg_cells import modelled_leg
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
@@ -30,7 +28,6 @@ from tests.conformance._entry import CHAINED, OWN_CREDENTIAL, PROXIED, leg_of, p
 from tests.conformance._halves import InstrumentError
 from tests.conformance._known_failure import (
     AS_USER_LOGIN_ISSUE,
-    EMBEDDED_LOGIN_ISSUE,
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
 )
@@ -206,16 +203,13 @@ def test_a_user_the_server_refuses_is_named_on_the_cell_s_own_login_and_owed_a_r
     assert f"#{LOGIN_USER_ISSUE}" not in before.reason
 
 
-def test_an_embedded_host_owes_one_login_that_opens_and_is_declared_broken():
+def test_an_embedded_host_owes_one_login_that_opens_and_no_failure_of_it_is_expected():
     board = _board()
     (login,) = contract.logins_made(board)
     assert (login.prefix, login.owed, login.by_exit) == ("login", None, False)
     assert contract.part_kinds(login) == ["opens"]
     assert contract.applicable_cell(board)
-    known = contract.expected_item_failure(board, _ITEM)
-    assert known is not None
-    assert known.raises.parts == {"login/opens"}
-    assert f"#{EMBEDDED_LOGIN_ISSUE}" in known.reason
+    assert contract.expected_item_failure(board, _ITEM) is None
 
 
 _TERMS = ("ssh", "telnet")
@@ -287,13 +281,9 @@ _CHAINED = (
     "RuntimeError: closing failed\r\n"
 )
 """What Python prints after an error, where another was raised while it was handled."""
-_UNBUILT = LoginSeen(
-    entered=False,
-    code=1,
-    terminal=f"Traceback (most recent call last):\r\nNotImplementedError: "
-    f"{contract.UNBUILT_SENTENCE}\r\n",
+_ON_A_BOARD = LoginSeen(
+    entered=True, code=0, terminal="uart:~$ ", answered=True, echoed=True, escaped=True
 )
-_ON_A_BOARD = LoginSeen(entered=True, code=0, terminal="uart:~$ ", answered=True, escaped=True)
 
 
 def _failed_parts(login: "contract.LibraryLogin", seen: LoginSeen) -> "frozenset[str]":
@@ -350,78 +340,20 @@ def test_only_the_server_s_denial_passes_and_only_otto_s_own_refusal_is_the_know
 
 
 @pytest.mark.parametrize(
-    ("seen", "failed"),
+    ("changed", "failed"),
     [
-        (_ON_A_BOARD, None),
-        (_UNBUILT, "login/opens"),
-        (dataclasses.replace(_ON_A_BOARD, answered=False), f"login/opens{NOT_THE_KNOWN}"),
-        (dataclasses.replace(_ON_A_BOARD, code=1), f"login/opens{NOT_THE_KNOWN}"),
-        (
-            dataclasses.replace(_UNBUILT, terminal="ConnectionError: refused\r\n"),
-            f"login/opens{NOT_THE_KNOWN}",
-        ),
-        (
-            dataclasses.replace(_UNBUILT, terminal=_UNBUILT.terminal + _CHAINED),
-            f"login/opens{NOT_THE_KNOWN}",
-        ),
-        (
-            dataclasses.replace(
-                _UNBUILT, terminal=_UNBUILT.terminal.replace("Not", "RuntimeError: Not")
-            ),
-            f"login/opens{NOT_THE_KNOWN}",
-        ),
-        (
-            dataclasses.replace(
-                _UNBUILT, terminal=_UNBUILT.terminal.replace("Not", "RuntimeError: failed\r\nNot")
-            ),
-            f"login/opens{NOT_THE_KNOWN}",
-        ),
-        (
-            dataclasses.replace(_UNBUILT, terminal=f"error: {contract.UNBUILT_SENTENCE}\r\n"),
-            f"login/opens{NOT_THE_KNOWN}",
-        ),
-        (
-            dataclasses.replace(
-                _UNBUILT, terminal=_UNBUILT.terminal.replace("NotImpl", "other.NotImpl")
-            ),
-            f"login/opens{NOT_THE_KNOWN}",
-        ),
-        (dataclasses.replace(_UNBUILT, code=-15), f"login/opens{NOT_THE_KNOWN}"),
-        (dataclasses.replace(_UNBUILT, escaped=True), f"login/opens{NOT_THE_KNOWN}"),
-        (dataclasses.replace(_UNBUILT, code=0), f"login/opens{NOT_THE_KNOWN}"),
+        ({}, set()),
+        ({"answered": False}, {"login/opens"}),
+        ({"echoed": False}, {"login/opens"}),
+        ({"code": 1}, {"login/opens"}),
+        ({"entered": False}, {"login/opens"}),
     ],
-    ids=[
-        "opens",
-        "today",
-        "silent",
-        "non-zero",
-        "unreached",
-        "chained",
-        "inside",
-        "a-later-line-of-another",
-        "command-line-head",
-        "another-module",
-        "signal",
-        "left",
-        "status-0",
-    ],
+    ids=["opens", "silent", "not-echoed", "non-zero", "refused"],
 )
-def test_an_embedded_login_opens_or_fails_as_not_built_and_nothing_else_is_absorbed(seen, failed):
+def test_an_embedded_login_opens_or_fails_under_its_own_name(changed, failed):
+    """No defect is filed against it, so every failure of the part is the part's own."""
     (login,) = contract.logins_made(_board())
-    assert _failed_parts(login, seen) == ({failed} if failed else frozenset())
-
-
-@pytest.mark.asyncio
-async def test_otto_refuses_a_login_on_a_board_in_the_words_the_known_break_reads():
-    """The product's own error, raised before anything is dialled."""
-    board = next(c for c in bed_space() if c.kind == _bed.BED_ZEPHYR)
-    element = board.cell.element
-    host = create_host_from_dict(
-        host_data(element, _bed.BED_TECH), element=element_for(element, _bed.BED_TECH)
-    )
-    with pytest.raises(NotImplementedError) as raised:
-        await host.login()
-    assert contract.UNBUILT_SENTENCE in str(raised.value)
+    assert _failed_parts(login, dataclasses.replace(_ON_A_BOARD, **changed)) == failed
 
 
 def _skips_the_middle(login: "contract.LibraryLogin") -> CommandResult:
@@ -634,7 +566,7 @@ def test_a_board_s_login_is_asked_a_fresh_word_and_left_by_the_escape(
     seen = contract.see_login(login, tmp_path)
     assert len(terminal.typed) == 1
     assert (seen.entered, seen.answered, seen.code, seen.escaped) == (True, not silent, 0, True)
-    assert _failed_parts(login, seen) == ({f"login/opens{NOT_THE_KNOWN}"} if silent else set())
+    assert _failed_parts(login, seen) == ({"login/opens"} if silent else set())
 
 
 # --------------------------------------------------------------------------
@@ -661,35 +593,54 @@ async def test_the_item_fails_as_its_known_failure_today_and_passes_once_fixed(
 
 
 @pytest.mark.asyncio
-async def test_a_board_s_item_fails_as_declared_today_and_passes_once_built(monkeypatch, tmp_path):
-    """The control makes no login at all, and passes either way."""
+async def test_a_board_s_item_and_control_pass_on_a_login_that_opens_and_fail_on_one_refused(
+    monkeypatch, tmp_path
+):
     board = _board()
-    known = contract.expected_item_failure(board, _ITEM)
-    assert known is not None
-    _logins_seen(monkeypatch, lambda _asked: _UNBUILT)
-    with pytest.raises(known.raises):
-        await contract.test_a_library_login_lands_as_the_user_it_is_for(board, tmp_path)
     _logins_seen(monkeypatch, lambda _asked: _ON_A_BOARD)
     await contract.test_a_library_login_lands_as_the_user_it_is_for(board, tmp_path)
-    monkeypatch.setattr(contract, "see_login", None)
     await _CONTROL(board, tmp_path)
+    refused = LoginSeen(entered=False, code=1, terminal="refused\r\n")
+    _logins_seen(monkeypatch, lambda _asked: refused)
+    with pytest.raises(PartsFailed) as failed:
+        await contract.test_a_library_login_lands_as_the_user_it_is_for(board, tmp_path)
+    assert failed.value.parts == {"login/opens"}
+    with pytest.raises(AssertionError, match="the honest login opened no shell"):
+        await _CONTROL(board, tmp_path)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("judge", "lax", "passed"),
-    [
-        ("judge_opened", None, "a shell that did not answer, offered as an opened login"),
-        ("refused_as_unbuilt", True, "another error, taken for the known break"),
-    ],
-)
-async def test_a_lax_judge_of_a_board_s_login_is_caught_by_the_control(
-    monkeypatch, tmp_path, judge, lax, passed
-):
-    monkeypatch.setattr(contract, judge, lambda *_args: lax)
-    with pytest.raises(AssertionError, match="the judges passed") as raised:
+async def test_a_lax_judge_of_a_board_s_login_is_caught_by_the_control(monkeypatch, tmp_path):
+    _logins_seen(monkeypatch, lambda _asked: _ON_A_BOARD)
+    monkeypatch.setattr(contract, "judge_opened", lambda *_args: None)
+    with pytest.raises(AssertionError, match="the judge passed") as raised:
         await _CONTROL(_board(), tmp_path)
-    assert passed in str(raised.value)
+    assert "a shell that did not answer, offered as an opened login" in str(raised.value)
+
+
+def test_each_wrong_offer_of_a_board_s_login_changes_one_thing(monkeypatch):
+    """So the judge that refuses it is shown to read that one thing."""
+    offered: "list[LoginSeen]" = []
+    monkeypatch.setattr(contract, "judge_opened", lambda made, *_args: offered.append(made))
+    (login,) = contract.logins_made(_board())
+    for offer in contract.embedded_offers(login, _ON_A_BOARD).values():
+        offer()
+    changed = [
+        [
+            field.name
+            for field in dataclasses.fields(LoginSeen)
+            if getattr(made, field.name) != getattr(_ON_A_BOARD, field.name)
+        ]
+        for made in offered
+    ]
+    assert sorted(changed) == [
+        ["answered"],
+        ["code"],
+        ["echoed"],
+        ["end_fault"],
+        ["entered"],
+        ["leave_fault"],
+    ]
 
 
 @pytest.mark.asyncio

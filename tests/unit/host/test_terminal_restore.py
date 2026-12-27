@@ -283,7 +283,7 @@ def _session_on(
             client=stream_client(reader, writer),
             command_frame=command_frame,
         )
-        session._client = SimpleNamespace(close=AsyncMock())  # the release is not under test
+        session._holder = SimpleNamespace(close=AsyncMock())  # the release is not under test
     return session, events
 
 

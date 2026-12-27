@@ -205,8 +205,11 @@ class HostCapabilities:
     """Why ``run(user=...)`` or ``exec(user=...)`` is refused on this family.
 
     Set exactly when :attr:`run_user` or :attr:`exec_user` is
-    :attr:`UserSupport.refused`, and ``None`` otherwise. ``put`` and ``get``
-    refuse a user in their own bodies, for reasons of their own.
+    :attr:`UserSupport.refused`, and ``None`` otherwise. ``login(user=...)``
+    is refused for the same reason where :attr:`session_identity` is
+    :attr:`SessionIdentity.none`, so a family that declares that sets this
+    too. ``put`` and ``get`` refuse a user in their own bodies, for reasons
+    of their own.
     """
 
     transfer_family: str = ""

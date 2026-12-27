@@ -2,6 +2,7 @@
 
 from ._files import Files
 from ._world import Account, DeviceFacts, FtpServer, Line, SudoRule, World, app_programs
+from .device_fs import ENOEXEC
 from .scenarios import Scenario, UserKind
 from .scenarios_ssh import NC_SHELL, transfer_menu_for  # nc, shell
 
@@ -17,9 +18,14 @@ DEVICE_BASELINE = "kernel version"
 DEVICE = DeviceFacts(
     identity="(device shell)",
     prompt="uart:~$ ",
-    commands={DEVICE_BASELINE: ("Zephyr version 3.7.0", 0)},
+    commands={
+        DEVICE_BASELINE: ("Zephyr version 3.7.0", 0),
+        "exit": ("exit: command not found", ENOEXEC),
+    },
 )
-"""The device: a Zephyr shell with no accounts, which answers its baseline command only."""
+"""The device: a Zephyr shell with no accounts, which answers its baseline command. It has no
+``exit``, and answers it as any line it does not know (Zephyr 3.7, ``subsys/shell/shell.c``,
+``execute``): nothing a person types there ends the session."""
 
 CONSOLE_SERVER = "cs"
 """The id of the lab host that serves the console."""

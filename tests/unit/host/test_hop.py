@@ -500,7 +500,7 @@ class TestConnectionManagerTunnel:
 
         mgr = session_manager(connections=cm, name="bb1350")
         with (
-            patch("otto.host.session.TelnetClient") as MockTelnet,  # noqa: N806 — CapWords for a class mock
+            patch("otto.host.connections.TelnetClient") as MockTelnet,  # noqa: N806 — CapWords for a class mock
             patch("otto.host.session.TelnetSession") as MockSession,  # noqa: N806 — CapWords for a class mock
         ):
             mock_tc = MagicMock()

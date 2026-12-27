@@ -19,13 +19,14 @@ invocation's `session.log` so the transcript is preserved alongside the normal
 **Ending the session.**  Exit the remote shell normally (`exit`, `logout`, or
 `Ctrl+D`) or press `Ctrl+]` — the classic `telnet(1)` escape byte — to disconnect
 locally without waiting on the remote.  `Ctrl+C` is forwarded to the remote,
-so remote commands can be interrupted the usual way.
+so remote commands can be interrupted the usual way.  A device shell may have no
+`exit`: see {ref}`Embedded hosts <embedded-login>`.
 
 **Terminal resize.**  Local `SIGWINCH` is forwarded to the remote PTY on both SSH
 (via `window-change` channel request) and telnet (via NAWS subnegotiation), so
 remote TUIs reflow on resize.  For telnet, NAWS is enabled automatically for the
 `login` command only — non-interactive `run`/`put`/`get` calls keep a fixed
-column width.
+column width.  An {ref}`embedded host <embedded-login>` is sent none.
 
 **Hops.**  `login` honors `--hop` and the `hop` field in `lab.json`, so an
 interactive session can tunnel through jump hosts just like the other
@@ -47,18 +48,45 @@ Whether `--user` works on your kind of host, and how otto becomes that user, is 
 ({ref}`console-term`), `login` dials the console server, logs in from the
 `login:` prompt, and bridges the line; if the line is not at `login:` it
 fails with the same {ref}`errors <console-failures>` as any console
-connect. Otto's own session on the host is closed first, since it holds
-the one line. `Ctrl+]` on a console *does* end the remote session: closing
+connect. With `console_options.login` set to `false`, otto types no login and
+bridges the line as it is. Otto's own session on the host is closed first, since it holds
+the one line. Where otto logged in, `Ctrl+]` *does* end the remote session
+(on an {ref}`embedded host <embedded-login>` it ends nothing): closing
 the bridge logs the line out (Ctrl-D, then a bounded wait for `login:`)
 unless `console_options.logout` is `false`, so the next client finds the
 login prompt. That is one Ctrl-D: a nested shell or `su` left running
 stays logged in, so use `otto host <id> logout` then.
 
+(embedded-login)=
+
+**Embedded hosts.** An {doc}`embedded host <embedded>` has one shell, over
+telnet or a console, and `login` hands it to you:
+
+- **Leave with `Ctrl+]`.** A Zephyr shell has no `exit`.
+- **No prompt means someone else may be on the board.** It serves one client
+  at a time. Some boards refuse a second one, and otto says so; others leave
+  it waiting with nothing shown. Leave with `Ctrl+]`.
+- **What you type is shown.** A Zephyr shell may start with that off, so otto
+  types one line first, `shell echo on`. It types nothing else unless the host
+  has a `session_setup` hook, which runs before it.
+- **Otto's own session on the board closes when the login starts**, and so do
+  the named sessions a script opened with `open_session()`. Otto's own
+  reconnects on its next command; open a named one again yourself.
+- **Other calls wait** until the login ends, when the script that opened it
+  makes them meanwhile: `run`, `exec`, `send`, `expect`, `put`, `get` and the
+  file operations. `open_session()` does not wait: over
+  telnet the board gives it no shell, and it fails.
+- **`--user` is refused**, since the shell has no users.
+- **No window size is sent**: the shell would read it as typing, or hang up.
+- **`--force` has nothing to reset** on a board's console. It says so and logs
+  in.
+
 **`--force`** (console hosts only).  Run the reset below first, report
-what it found on an `[otto]` status line, then log in and bridge.  Use it
+what it found on an `[otto]` status line, then go on with the login.  Use it
 when the console was left logged in or half-way through a login and you
-want the line, whoever left it there.  On an `ssh` or `telnet` host it is
-refused before anything is dialled:
+want the line, whoever left it there.  An embedded host's console has
+nothing to reset: otto says so and logs in.  On an `ssh` or `telnet` host it
+is refused before anything is dialled:
 `<host>: --force applies to console hosts only (term is 'ssh')`.
 
 ```bash

@@ -41,7 +41,6 @@ from .telnet import (
     negotiate_no_echo,
     open_telnet_connection,
     release_telnet_stream,
-    send_naws,
     single_client,
 )
 
@@ -291,18 +290,10 @@ class ConsoleClient(_StreamHolder):
         """
         (self._held_writer() if writer is None else writer).write(reveal_bytes(data))
 
-    def _send_naws(self, cols: int, rows: int) -> None:
-        """Transmit a NAWS subnegotiation with the given terminal size.
-
-        The interactive bridge (``otto host <id> login``) forwards the local
-        ``SIGWINCH`` through this, exactly as for
-        :meth:`TelnetClient._send_naws <otto.host.telnet.TelnetClient._send_naws>`,
-        whose frame this is: raw ``IAC SB NAWS <cols> <rows> IAC SE`` (RFC
-        1073) through ``send_iac``, since ``write`` would re-escape the
-        framing IAC bytes; a literal 0xFF inside the size is still doubled.
-        The initial size comes from ``options.cols``/``options.rows`` at open.
-        """
-        send_naws(self.writer, cols, rows, label=self.name)
+    @property
+    @override
+    def _label(self) -> str:
+        return self.name
 
     async def _read_chunk(self, timeout: float) -> bytes | None:
         """One read of the line, inside its read gate; see :meth:`_read_chunk_core`.
@@ -680,7 +671,10 @@ class ConsoleClient(_StreamHolder):
         open_kwargs["port"] = self.port
         try:
             reader, writer = await open_telnet_connection(
-                self.host, single_client=single_client("console"), **open_kwargs
+                self.host,
+                single_client=single_client("console"),
+                window_size=self._sends_window_size,
+                **open_kwargs,
             )
         except ConsoleError:
             raise

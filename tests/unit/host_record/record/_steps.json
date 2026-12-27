@@ -6184,6 +6184,12 @@
 "command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\" 9000 \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
 "step": "ran"
 },
+"ran.8fc911fb": {
+"as": "(device shell)",
+"channel": "t1",
+"command": "exit",
+"step": "ran"
+},
 "ran.90282f3d": {
 "as": "bob",
 "channel": "c1.ch2",
@@ -10674,6 +10680,12 @@
 "command": "2>/dev/null stty echo || :",
 "step": "terminal-restored"
 },
+"terminal-restored.23717f7a": {
+"as": "(device shell)",
+"channel": "t1",
+"line": "shell echo on",
+"step": "terminal-restored"
+},
 "terminal-restored.9b281de0": {
 "as": "carol",
 "channel": "c1.ch1",
@@ -10690,6 +10702,11 @@
 "channel": "terminal",
 "step": "terminal-said",
 "text": "[otto] interactive session with box:api (ssh). Press Ctrl+] to disconnect."
+},
+"terminal-said.0ed847b1": {
+"channel": "terminal",
+"step": "terminal-said",
+"text": "[otto] disconnected from dev."
 },
 "terminal-said.1093feb2": {
 "channel": "terminal",
@@ -10710,6 +10727,11 @@
 "channel": "terminal",
 "step": "terminal-said",
 "text": "[otto] proxying to carol..."
+},
+"terminal-said.7c3cf9a4": {
+"channel": "terminal",
+"step": "terminal-said",
+"text": "[otto] interactive session with dev (telnet). Press Ctrl+] to disconnect."
 },
 "terminal-said.80e8e3df": {
 "channel": "terminal",
@@ -10745,6 +10767,11 @@
 "channel": "terminal",
 "step": "terminal-shown",
 "text": "svc\r\n/srv\r\n0022\r\nHOME=/home/svc USER= LOGNAME= SHELL=\r\n$ "
+},
+"terminal-shown.2167a6c2": {
+"channel": "terminal",
+"step": "terminal-shown",
+"text": "\r\nuart:~$ "
 },
 "terminal-shown.3501dd0d": {
 "channel": "terminal",
@@ -10801,6 +10828,11 @@
 "step": "terminal-shown",
 "text": "$ "
 },
+"terminal-shown.d77651f5": {
+"channel": "terminal",
+"step": "terminal-shown",
+"text": "\r\nZephyr version 3.7.0\r\nuart:~$ "
+},
 "terminal-shown.deefaa98": {
 "channel": "terminal",
 "step": "terminal-shown",
@@ -10815,6 +10847,16 @@
 "channel": "terminal",
 "step": "terminal-shown",
 "text": " alice@box:~$ "
+},
+"terminal-shown.fd473dca": {
+"channel": "terminal",
+"step": "terminal-shown",
+"text": "\r\nexit: command not found\r\nuart:~$ "
+},
+"terminal-typed.12520257": {
+"channel": "terminal",
+"line": "kernel version",
+"step": "terminal-typed"
 },
 "terminal-typed.640991f1": {
 "channel": "terminal",

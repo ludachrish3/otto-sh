@@ -18,7 +18,8 @@ The key differences are:
 
 - **One console.** An embedded target exposes a single shell.  There is no
   second channel to run commands out-of-band, so `exec` shares the
-  persistent session with `run` and is **not** concurrency-safe.
+  persistent session with `run` and is **not** concurrency-safe.  An
+  interactive {ref}`login <embedded-login>` takes the same shell.
 - **No bash.** No `$?`, no command substitution, no `scp`/`ftp`/`nc`.  Command
   framing and file transfer use a device-shell protocol, not Unix tools.
 - **Telnet or console, never SSH.** The shell is reached over telnet at the

@@ -943,6 +943,7 @@ member	otto.host.command_frame:BashFrame.parse_partial_output	method	sync	PK:buf
 member	otto.host.command_frame:BashFrame.quiet_history	method	sync	-
 member	otto.host.command_frame:BashFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:BashFrame.reads_frame_before_running	attribute
+member	otto.host.command_frame:BashFrame.ready_rest	attribute
 member	otto.host.command_frame:BashFrame.recover	method	sync	PK:m:-
 member	otto.host.command_frame:BashFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:BashFrame.restore_interactive	method	sync	-
@@ -987,6 +988,7 @@ member	otto.host.command_frame:CommandFrame.parse_partial_output	method	sync	PK:
 member	otto.host.command_frame:CommandFrame.quiet_history	method	sync	-
 member	otto.host.command_frame:CommandFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:CommandFrame.reads_frame_before_running	attribute
+member	otto.host.command_frame:CommandFrame.ready_rest	attribute
 member	otto.host.command_frame:CommandFrame.recover	method	sync	PK:m:-
 member	otto.host.command_frame:CommandFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:CommandFrame.restore_interactive	method	sync	-
@@ -1048,6 +1050,7 @@ member	otto.host.command_frame:RawFrame.parse_partial_output	method	sync	PK:buff
 member	otto.host.command_frame:RawFrame.quiet_history	method	sync	-
 member	otto.host.command_frame:RawFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:RawFrame.reads_frame_before_running	attribute
+member	otto.host.command_frame:RawFrame.ready_rest	attribute
 member	otto.host.command_frame:RawFrame.recover	method	sync	PK:m:-
 member	otto.host.command_frame:RawFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:RawFrame.restore_interactive	method	sync	-
@@ -1117,6 +1120,7 @@ member	otto.host.command_frame:ZephyrFrame.parse_partial_output	method	sync	PK:b
 member	otto.host.command_frame:ZephyrFrame.quiet_history	method	sync	-
 member	otto.host.command_frame:ZephyrFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host.command_frame:ZephyrFrame.reads_frame_before_running	attribute
+member	otto.host.command_frame:ZephyrFrame.ready_rest	attribute
 member	otto.host.command_frame:ZephyrFrame.recover	method	sync	PK:m:-
 member	otto.host.command_frame:ZephyrFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:ZephyrFrame.region_before_end	method	sync	PK:buffer:- KO:m:-
@@ -1907,6 +1911,7 @@ member	otto.host:BashFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
 member	otto.host:BashFrame.quiet_history	method	sync	-
 member	otto.host:BashFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host:BashFrame.reads_frame_before_running	attribute
+member	otto.host:BashFrame.ready_rest	attribute
 member	otto.host:BashFrame.recover	method	sync	PK:m:-
 member	otto.host:BashFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host:BashFrame.restore_interactive	method	sync	-
@@ -1951,6 +1956,7 @@ member	otto.host:CommandFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:
 member	otto.host:CommandFrame.quiet_history	method	sync	-
 member	otto.host:CommandFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host:CommandFrame.reads_frame_before_running	attribute
+member	otto.host:CommandFrame.ready_rest	attribute
 member	otto.host:CommandFrame.recover	method	sync	PK:m:-
 member	otto.host:CommandFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host:CommandFrame.restore_interactive	method	sync	-
@@ -3197,6 +3203,7 @@ member	otto.host:RawFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
 member	otto.host:RawFrame.quiet_history	method	sync	-
 member	otto.host:RawFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host:RawFrame.reads_frame_before_running	attribute
+member	otto.host:RawFrame.ready_rest	attribute
 member	otto.host:RawFrame.recover	method	sync	PK:m:-
 member	otto.host:RawFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host:RawFrame.restore_interactive	method	sync	-
@@ -3968,6 +3975,7 @@ member	otto.host:ZephyrFrame.parse_partial_output	method	sync	PK:buffer:- KO:m:-
 member	otto.host:ZephyrFrame.quiet_history	method	sync	-
 member	otto.host:ZephyrFrame.quoted_body	method	sync	KO:cmd:-
 member	otto.host:ZephyrFrame.reads_frame_before_running	attribute
+member	otto.host:ZephyrFrame.ready_rest	attribute
 member	otto.host:ZephyrFrame.recover	method	sync	PK:m:-
 member	otto.host:ZephyrFrame.recover_pattern	method	sync	PK:m:-
 member	otto.host:ZephyrFrame.region_before_end	method	sync	PK:buffer:- KO:m:-

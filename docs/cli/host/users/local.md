@@ -36,7 +36,7 @@ On the command line, `exec`: ran as `carol`; its steps: local shell as `carol` �
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | the setup | completed: local shell as `carol` → ran as `carol` |
-| `login` (CLI) | the setup | {ref}`refused <users-refusal-17>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
+| `login` (CLI) | the setup | {ref}`refused <users-refusal-16>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
 | `run` (Python) | the setup | as `exec` |
 | on a named session (Python) | the setup | as `exec` |
 | `AppShell` (Python) | the setup | completed: local shell as `carol` → program as `carol` |
@@ -51,7 +51,7 @@ On the command line, `exec --user carol`: ran as that user; its steps: local she
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | the setup | completed: local shell as `carol` → ran as `carol` |
-| `login` (CLI) | the setup | {ref}`refused <users-refusal-17>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
+| `login` (CLI) | the setup | {ref}`refused <users-refusal-16>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
 | `run` (Python) | the setup | completed today: local shell as `carol` → gave `carol`'s declared password → `su` to `carol` → ran as `carol`; breaks {ref}`B4 <users-break-4>` (ends the same once fixed) |
 | on a named session (Python) | the setup | completed today: local shell as `carol` → gave `carol`'s declared password → `su` to `carol` → ran as `carol`; breaks {ref}`B4 <users-break-4>` (ends the same once fixed) |
 | `AppShell` (Python) | the setup | completed: local shell as `carol` → program as `carol` |
@@ -73,7 +73,7 @@ On the command line, `exec --user bob`: ran as that user; its steps: local shell
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | the setup | completed: local shell as `carol` → gave `bob`'s declared password → `su` to `bob` → ran as `bob` |
-| `login` (CLI) | the setup | {ref}`refused <users-refusal-17>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
+| `login` (CLI) | the setup | {ref}`refused <users-refusal-16>` today; breaks {ref}`B23 <users-break-23>` (works once fixed) |
 | `run` (Python) | the setup | as `exec` |
 | on a named session (Python) | the setup | as `exec` |
 | `AppShell` (Python) | the setup | completed: local shell as `carol` → gave `bob`'s declared password → `su` to `bob` → program as `bob` |

@@ -180,7 +180,7 @@ On the command line, `exec --user alice`: ran as that user; its steps: `ssh` log
 | `put` over shell (CLI) | S3 | completed: `ssh` login as `alice` → ran as `alice` → `shell` carried as `alice` → file written as `alice` |
 | `put` over shell (CLI) | S4 | completed: `ssh` login as `root` → `shell` carried as `root` → ran as `root` → file written as `root` |
 | `put` over ftp (CLI) | all but S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` |
 | `get` over scp (CLI) | all but S2, S3, S4 | completed: `ssh` login as `alice` → `scp` carried as `alice` |
 | `get` over scp (CLI) | S2 | failed after an attempt today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers); breaks {ref}`B4 <users-break-4>` (works once fixed) |
 | `get` over scp (CLI) | S3 | completed: `ssh` login as `alice` → ran as `alice` → `scp` carried as `alice` |
@@ -195,7 +195,7 @@ On the command line, `exec --user alice`: ran as that user; its steps: `ssh` log
 | `get` over shell (CLI) | S2 | failed after an attempt today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers); breaks {ref}`B4 <users-break-4>` (works once fixed) |
 | `get` over shell (CLI) | S4 | completed: `ssh` login as `root` → ran as `root` → `shell` carried as `root` |
 | `get` over ftp (CLI) | all but S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` |
 
 ## `bob`, a credential of their own
 
@@ -208,7 +208,7 @@ On the command line, `exec --user bob`: ran as that user; its steps: `ssh` login
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | every setup | completed: `ssh` login as `bob` → ran as `bob` |
-| `login` (CLI) | every setup | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
+| `login` (CLI) | every setup | {ref}`refused <users-refusal-17>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
 | `run` (Python) | all but S2, S3, S4, S12 | completed today: `ssh` login as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
 | `run` (Python) | S2 | completed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave `bob`'s declared password → `su` to `bob` → ran as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
 | `run` (Python) | S3 | completed today: `ssh` login as `alice` → ran as `alice` → gave `bob`'s declared password → `su` to `bob` → ran as `bob`; breaks {ref}`B5 <users-break-5>` (ends the same once fixed) |
@@ -266,7 +266,7 @@ On the command line, `exec --user bob`: ran as that user; its steps: `ssh` login
 | `put` over shell (CLI) | S3 | completed: `ssh` login as `alice` → ran as `alice` → `ssh` login as `bob` → ran as `bob` → `shell` carried as `bob` → file written as `bob` |
 | `put` over shell (CLI) | S4 | completed: `ssh` login as `root` → `ssh` login as `bob` → `shell` carried as `bob` → ran as `bob` → file written as `bob` |
 | `put` over ftp (CLI) | all but S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` |
 | `get` over scp (CLI) | all but S2, S3, S4 | completed: `ssh` login as `alice` → `ssh` login as `bob` → `scp` carried as `bob` |
 | `get` over scp (CLI) | S2 | completed: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → `ssh` login as `bob` → `scp` carried as `bob` |
 | `get` over scp (CLI) | S3 | completed: `ssh` login as `alice` → ran as `alice` → `ssh` login as `bob` → `scp` carried as `bob` |
@@ -281,7 +281,7 @@ On the command line, `exec --user bob`: ran as that user; its steps: `ssh` login
 | `get` over shell (CLI) | S3 | completed: `ssh` login as `alice` → ran as `alice` → `ssh` login as `bob` → ran as `bob` → `shell` carried as `bob` |
 | `get` over shell (CLI) | S4 | completed: `ssh` login as `root` → `ssh` login as `bob` → ran as `bob` → `shell` carried as `bob` |
 | `get` over ftp (CLI) | all but S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` |
 
 ## `bob`, a credential for `telnet` only
 
@@ -296,9 +296,9 @@ On the command line, `exec --user bob`: fails today (a password prompt otto had 
 | `exec` (CLI) | S4 | completed: `ssh` login as `root` → `su` to `bob` → ran as `bob` |
 | `exec` (CLI) | S11, S13 | failed after an attempt: `ssh` login as `alice` |
 | `exec` (CLI) | S12 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B10 <users-break-10>` (refused once fixed) |
-| `login` (CLI) | all but S2, S11, S12, S13 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
-| `login` (CLI) | S2, S11, S13 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` |
-| `login` (CLI) | S12 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` (refused once fixed) |
+| `login` (CLI) | all but S2, S11, S12, S13 | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
+| `login` (CLI) | S2, S11, S13 | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` |
+| `login` (CLI) | S12 | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` (refused once fixed) |
 | `run` (Python) | all but S3 | as `exec` |
 | `run` (Python) | S3 | failed after an attempt today: `ssh` login as `alice` → ran as `alice`; breaks {ref}`B8 <users-break-8>` (works once fixed) |
 | on a named session (Python) | all but S3 | as `exec` |
@@ -339,7 +339,7 @@ On the command line, `exec --user bob`: fails today (a password prompt otto had 
 | `put` over shell (CLI) | S11, S12 | failed after an attempt: `ssh` login as `alice` |
 | `put` over shell (CLI) | S13 | failed after an attempt: `ssh` login as `alice` → `sudo` refused (a password is required) |
 | `put` over ftp (CLI) | all but S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed: `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `su` to `bob` → ran as `bob` → `scp` carried as `alice` |
 | `get` over scp (CLI) | S2 | failed after an attempt: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers) |
 | `get` over scp (CLI) | S4 | completed: `ssh` login as `root` → ran as `root` → `su` to `bob` → ran as `bob` → `scp` carried as `root` |
@@ -365,7 +365,7 @@ On the command line, `exec --user bob`: fails today (a password prompt otto had 
 | `get` over shell (CLI) | S11, S12 | failed after an attempt: `ssh` login as `alice` → ran as `alice` |
 | `get` over shell (CLI) | S13 | failed after an attempt: `ssh` login as `alice` → ran as `alice` → `sudo` refused (a password is required) |
 | `get` over ftp (CLI) | all but S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 
 ## `carol`, reached through `alice`
 
@@ -485,7 +485,7 @@ On the command line, `exec --user carol`: ran as that user; its steps: `ssh` log
 | `put` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B7 <users-break-7>` (refused once fixed) |
 | `put` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `alice` → `sudo` refused (a password is required); breaks {ref}`B7 <users-break-7>` (works once fixed) |
 | `put` over ftp (CLI) | all but S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `su` to `carol` → ran as `carol` → `scp` carried as `alice`; breaks {ref}`B7 <users-break-7>` (ends the same once fixed) |
 | `get` over scp (CLI) | S2 | failed after an attempt today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers); breaks {ref}`B7 <users-break-7>` (works once fixed) |
 | `get` over scp (CLI) | S4 | completed today: `ssh` login as `root` → ran as `root` → `su` to `carol` → ran as `carol` → `scp` carried as `root`; breaks {ref}`B7 <users-break-7>` (ends the same once fixed) |
@@ -515,7 +515,7 @@ On the command line, `exec --user carol`: ran as that user; its steps: `ssh` log
 | `get` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `alice` → ran as `alice`; breaks {ref}`B7 <users-break-7>` (refused once fixed) |
 | `get` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `alice` → ran as `alice` → `sudo` refused (a password is required); breaks {ref}`B7 <users-break-7>` (works once fixed) |
 | `get` over ftp (CLI) | all but S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 
 #### Inside `as_user()`
 
@@ -636,7 +636,7 @@ On the command line, `exec --user dave`: ran as that user; its steps: `ssh` logi
 | `put` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B7 <users-break-7>` (refused once fixed) |
 | `put` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `alice` → `sudo` refused (a password is required); breaks {ref}`B7 <users-break-7>` (works once fixed) |
 | `put` over ftp (CLI) | all but S2, S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `su` to `dave` → ran as `dave` → `scp` carried as `alice`; breaks {ref}`B7 <users-break-7>` (ends the same once fixed) |
 | `get` over scp (CLI) | S4 | completed today: `ssh` login as `root` → ran as `root` → `su` to `dave` → ran as `dave` → `scp` carried as `root`; breaks {ref}`B7 <users-break-7>` (ends the same once fixed) |
 | `get` over scp (CLI) | S10 | completed today: `ssh` login as `alice` → ran as `alice` → `sudo` to `root` → ran as `root` → `su` to `dave` → ran as `dave` → `scp` carried as `alice`; breaks {ref}`B7 <users-break-7>` (ends the same once fixed) |
@@ -662,7 +662,7 @@ On the command line, `exec --user dave`: ran as that user; its steps: `ssh` logi
 | `get` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `alice` → ran as `alice`; breaks {ref}`B7 <users-break-7>` (refused once fixed) |
 | `get` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `alice` → ran as `alice` → `sudo` refused (a password is required); breaks {ref}`B7 <users-break-7>` (works once fixed) |
 | `get` over ftp (CLI) | all but S2, S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 
 ## `erin`, no credential
 
@@ -677,9 +677,9 @@ On the command line, `exec --user erin`: fails today (a password prompt otto had
 | `exec` (CLI) | S4 | completed: `ssh` login as `root` → `su` to `erin` → ran as `erin` |
 | `exec` (CLI) | S11, S13 | failed after an attempt: `ssh` login as `alice` |
 | `exec` (CLI) | S12 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B10 <users-break-10>` (refused once fixed) |
-| `login` (CLI) | all but S2, S11, S12, S13 | {ref}`refused <users-refusal-20>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
-| `login` (CLI) | S2, S11, S13 | {ref}`refused <users-refusal-20>` today; breaks {ref}`B17 <users-break-17>` |
-| `login` (CLI) | S12 | {ref}`refused <users-refusal-20>` today; breaks {ref}`B17 <users-break-17>` (refused once fixed) |
+| `login` (CLI) | all but S2, S11, S12, S13 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
+| `login` (CLI) | S2, S11, S13 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` |
+| `login` (CLI) | S12 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` (refused once fixed) |
 | `run` (Python) | all but S3 | as `exec` |
 | `run` (Python) | S3 | failed after an attempt today: `ssh` login as `alice` → ran as `alice`; breaks {ref}`B8 <users-break-8>` (works once fixed) |
 | on a named session (Python) | all but S3 | as `exec` |
@@ -747,7 +747,7 @@ On the command line, `exec --user erin`: fails today (a password prompt otto had
 | `put` over shell (CLI) | S11, S12 | failed after an attempt: `ssh` login as `alice` |
 | `put` over shell (CLI) | S13 | failed after an attempt: `ssh` login as `alice` → `sudo` refused (a password is required) |
 | `put` over ftp (CLI) | all but S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed: `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `su` to `erin` → ran as `erin` → `scp` carried as `alice` |
 | `get` over scp (CLI) | S2 | failed after an attempt: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers) |
 | `get` over scp (CLI) | S4 | completed: `ssh` login as `root` → ran as `root` → `su` to `erin` → ran as `erin` → `scp` carried as `root` |
@@ -773,7 +773,7 @@ On the command line, `exec --user erin`: fails today (a password prompt otto had
 | `get` over shell (CLI) | S11, S12 | failed after an attempt: `ssh` login as `alice` → ran as `alice` |
 | `get` over shell (CLI) | S13 | failed after an attempt: `ssh` login as `alice` → ran as `alice` → `sudo` refused (a password is required) |
 | `get` over ftp (CLI) | all but S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 
 #### Inside `as_user()`, with a password
 
@@ -838,9 +838,9 @@ On the command line, `exec --user root`: fails today (a password prompt otto had
 | `exec` (CLI) | S2 | failed after an attempt: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` |
 | `exec` (CLI) | S11, S13 | failed after an attempt: `ssh` login as `alice` |
 | `exec` (CLI) | S12 | failed after an attempt today: `ssh` login as `alice`; breaks {ref}`B10 <users-break-10>` (refused once fixed) |
-| `login` (CLI) | all but S2, S4, S11, S12, S13 | {ref}`refused <users-refusal-20>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
-| `login` (CLI) | S2, S11, S13 | {ref}`refused <users-refusal-20>` today; breaks {ref}`B17 <users-break-17>` |
-| `login` (CLI) | S12 | {ref}`refused <users-refusal-20>` today; breaks {ref}`B17 <users-break-17>` (refused once fixed) |
+| `login` (CLI) | all but S2, S4, S11, S12, S13 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` (works once fixed) |
+| `login` (CLI) | S2, S11, S13 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` |
+| `login` (CLI) | S12 | {ref}`refused <users-refusal-19>` today; breaks {ref}`B17 <users-break-17>` (refused once fixed) |
 | `run` (Python) | all but S3, S4 | as `exec` |
 | `run` (Python) | S3 | failed after an attempt today: `ssh` login as `alice` → ran as `alice`; breaks {ref}`B8 <users-break-8>` (works once fixed) |
 | on a named session (Python) | all but S3, S4 | as `exec` |
@@ -875,7 +875,7 @@ On the command line, `exec --user root`: fails today (a password prompt otto had
 | `put` over shell (CLI) | S11, S12 | failed after an attempt: `ssh` login as `alice` |
 | `put` over shell (CLI) | S13 | failed after an attempt: `ssh` login as `alice` → `sudo` refused (a password is required) |
 | `put` over ftp (CLI) | all but S4, S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed: `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `scp` carried as `alice` |
 | `get` over scp (CLI) | S2 | failed after an attempt: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers) |
 | `get` over scp (CLI) | S10 | completed: `ssh` login as `alice` → ran as `alice` → `sudo` to `root` → ran as `root` → `scp` carried as `alice` |
@@ -897,7 +897,7 @@ On the command line, `exec --user root`: fails today (a password prompt otto had
 | `get` over shell (CLI) | S11, S12 | failed after an attempt: `ssh` login as `alice` → ran as `alice` |
 | `get` over shell (CLI) | S13 | failed after an attempt: `ssh` login as `alice` → ran as `alice` → `sudo` refused (a password is required) |
 | `get` over ftp (CLI) | all but S4, S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (works once fixed) |
 
 ## `root`, a credential of their own, which the host refuses for `ssh` and takes for `su`
 
@@ -911,7 +911,7 @@ On the command line, `exec --user root`: fails (`ssh` login as `root` refused; o
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | all but S4 | failed after an attempt: `ssh` login as `root` refused |
-| `login` (CLI) | all but S4 | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` (fails at the login once fixed) |
+| `login` (CLI) | all but S4 | {ref}`refused <users-refusal-17>` today; breaks {ref}`B17 <users-break-17>` (fails at the login once fixed) |
 | `run` (Python) | all but S2, S3, S4, S12 | completed today: `ssh` login as `alice` → gave `root`'s declared password → `su` to `root` → ran as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `run` (Python) | S2 | completed today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave `root`'s declared password → `su` to `root` → ran as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `run` (Python) | S3 | completed today: `ssh` login as `alice` → ran as `alice` → gave `root`'s declared password → `su` to `root` → ran as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
@@ -972,7 +972,7 @@ On the command line, `exec --user root`: fails (`ssh` login as `root` refused; o
 | `put` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over shell (CLI) | S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password → `su` to `root` → ran as `root` → ran as `alice` → `shell` carried as `alice` → file written as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over ftp (CLI) | all but S4, S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `scp` carried as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over scp (CLI) | S2 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers) → gave `root`'s declared password → `su` to `root` → ran as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over scp (CLI) | S10 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `sudo` to `root` → ran as `root` → `scp` carried as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
@@ -998,7 +998,7 @@ On the command line, `exec --user root`: fails (`ssh` login as `root` refused; o
 | `get` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over shell (CLI) | S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `shell` carried as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password → `su` to `root` → ran as `root`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over ftp (CLI) | all but S4, S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
 
 ## `root`, a credential of their own, which the host refuses for `ssh` and `su`
 
@@ -1012,7 +1012,7 @@ On the command line, `exec --user root`: fails (`ssh` login as `root` refused; o
 | Call | Setups | What otto did |
 | --- | --- | --- |
 | `exec` (CLI) | all but S4 | failed after an attempt: `ssh` login as `root` refused |
-| `login` (CLI) | all but S4 | {ref}`refused <users-refusal-18>` today; breaks {ref}`B17 <users-break-17>` (fails at the login once fixed) |
+| `login` (CLI) | all but S4 | {ref}`refused <users-refusal-17>` today; breaks {ref}`B17 <users-break-17>` (fails at the login once fixed) |
 | `run` (Python) | all but S2, S3, S4, S12 | failed after an attempt today: `ssh` login as `alice` → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B12 <users-break-12>` (fails at the login once fixed) |
 | `run` (Python) | S2 | failed after an attempt today: `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B12 <users-break-12>` (fails at the login once fixed) |
 | `run` (Python) | S3 | failed after an attempt today: `ssh` login as `alice` → ran as `alice` → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B12 <users-break-12>` (fails at the login once fixed) |
@@ -1059,7 +1059,7 @@ On the command line, `exec --user root`: fails (`ssh` login as `root` refused; o
 | `put` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `put` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed), {ref}`B24 <users-break-24>` (fails at the login once fixed) |
 | `put` over ftp (CLI) | all but S4, S6 | backend not simulated |
-| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-26>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
+| `put` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
 | `get` over scp (CLI) | all but S2, S4, S10, S11, S12, S13 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → gave `alice`'s declared password → `sudo` to `root` → ran as `root` → `scp` carried as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over scp (CLI) | S2 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → gave `carol`'s declared password → `su` to `carol` → ran as `carol` → `sudo` refused (not in sudoers) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over scp (CLI) | S10 | completed today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `sudo` to `root` → ran as `root` → `scp` carried as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
@@ -1085,7 +1085,7 @@ On the command line, `exec --user root`: fails (`ssh` login as `root` refused; o
 | `get` over shell (CLI) | S12 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice`; breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over shell (CLI) | S13 | failed after an attempt today: `ssh` login as `root` refused → `ssh` login as `alice` → ran as `alice` → `sudo` refused (a password is required) → gave `root`'s declared password, which the host refuses → `su` to `root` refused (password); breaks {ref}`B6 <users-break-6>` (fails at the login once fixed) |
 | `get` over ftp (CLI) | all but S4, S6 | backend not simulated |
-| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-25>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
+| `get` over ftp (CLI) | S6 | {ref}`refused <users-refusal-24>` today; breaks {ref}`B21 <users-break-21>` (fails at the login once fixed) |
 
 ## `alice`, a credential of their own
 
