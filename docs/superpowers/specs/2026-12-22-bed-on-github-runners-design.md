@@ -152,7 +152,7 @@ describes. A published binary would need a job, a token and a rule for which pin
 hash of the inputs, saves the clean build of about nine minutes on every later run that can read the entry, and a restored directory is
 verified against the checkout's inputs before any guest starts, so firmware from before a change is never run.
 A pull request's cache belongs to that pull request: its first run builds, and later pushes with the same inputs hit. An
-entry that every pull request can use needs a run on `main`; until the lanes run there after a merge, someone starts it by hand.
+entry that every pull request can use is filled by the run that every push to `main` starts (`admission`, `base-images` and `firmware`).
 
 A provisioning change selects the hosted bed jobs, and the local lanes only if it also changes the local VMs.
 
