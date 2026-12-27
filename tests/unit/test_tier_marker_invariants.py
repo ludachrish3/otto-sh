@@ -42,6 +42,12 @@ from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
 
+# Runaway guard, not a measurement, for each real child ``--collect-only`` below:
+# about 90 s on a quiet machine, 140 s and more on a busy one. It sits several
+# times above the busy run, so load never decides the result; a hung child still
+# ends here, and the test's own timeout (the guard plus 30 s) is the backstop.
+_CHILD_COLLECTION_TIMEOUT_S = 600
+
 _UNIT = TESTS_ROOT / "unit"
 _NOXFILE = CHECKOUT_ROOT / "noxfile.py"
 _STABILITY_CAMPAIGN = CHECKOUT_ROOT / "scripts" / "stability_campaign.py"
@@ -1658,6 +1664,7 @@ def test_a_lane_that_selects_by_path_cannot_reach_the_conformance_tier():
     )
 
 
+@pytest.mark.timeout(_CHILD_COLLECTION_TIMEOUT_S + 30)
 def test_the_hostless_catchall_collects_the_conformance_tree_and_deselects_it():
     """G11g: the one reading no static scan can take — a real pathless collection.
 
@@ -1713,7 +1720,7 @@ def test_the_hostless_catchall_collects_the_conformance_tree_and_deselects_it():
         env={**os.environ, "PYTEST_ADDOPTS": ""},
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=_CHILD_COLLECTION_TIMEOUT_S,
         check=False,
     )
     output = result.stdout + result.stderr
@@ -2140,6 +2147,7 @@ def test_no_ci_workflow_invokes_a_part_of_the_bed_lane():
     )
 
 
+@pytest.mark.timeout(_CHILD_COLLECTION_TIMEOUT_S + 30)
 def test_the_bed_lane_collects_the_bed_venue():
     """G11l: G11g's reading, taken on the other lane — a real collection.
 
@@ -2231,7 +2239,7 @@ def _assert_lane_collects_the_bed_venue(
         env={**os.environ, "PYTEST_ADDOPTS": "", **lane_env},
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=_CHILD_COLLECTION_TIMEOUT_S,
         check=False,
     )
     output = result.stdout + result.stderr
