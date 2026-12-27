@@ -124,8 +124,24 @@ images its tests expect to find while it is provisioned.
 Each job builds the host image from its own checkout, and nothing is published. The first design published images from
 `main` and used them by digest. Measured, building one takes about a minute, which does not pay for a publishing job,
 its token, a hash of the scripts and a pull request for every new digest. The image is also always the one the checkout
-describes. The cost is that every job needs the package archive and Docker Hub to answer. If that proves unreliable
-during the proving period, publishing comes back.
+describes. The cost is that every job needs the package archive to answer. If that proves unreliable during the proving
+period, publishing comes back.
+
+Docker Hub is not asked on every run. In the first ten repeat runs one job of 42 failed because Docker Hub answered 502.
+The images that the bed and its tests take from it are few and small (about 190 MB with the registry itself), so one job
+keeps them in the Actions cache, under a hash of their names, and hands them to every lane as an artifact, as the firmware
+job does. Docker Hub is asked when the cache has no entry for these names (a first run, a changed name, an expired entry)
+or when the mirror lacks something.
+
+They are kept as a registry's store, not as `docker save` files: a saved image loses the digest that the Dockerfiles name
+their base by, and Docker then asks Docker Hub again. A pull-through registry fills the store with the image of the runner's
+platform and its attestation, which the containers' newer Docker fetches too. On a lane's runner a plain
+registry serves it, and the runner's Docker and each container's Docker have it as their mirror. No image name, Dockerfile
+or test changes, and an image that the store lacks is still asked of Docker Hub. Bring-up fails when the registry
+answered 404 for something its store is meant to hold, or when no container asked it for an image the hosts list, so such
+a gap is seen on the day it appears and not on the day Docker Hub is down. A pull that a test makes later is not checked.
+The local bed is unchanged. Tried with Docker Hub blocked on the runner and in every container: the whole bed came
+up, the guests included.
 
 Each kind of host has the image it needs, built from the same checkout: the plain host image for `test1` to `test3`, the
 same plus the BusyBox guests' files for a `test1` that runs them, and one for `test4` that holds QEMU, the SDK's host tools
