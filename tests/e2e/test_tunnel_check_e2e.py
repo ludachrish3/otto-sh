@@ -22,6 +22,7 @@ on a scratch port above every hop's ephemeral range, which it picks.
 
 import asyncio
 import contextlib
+import random
 import re
 import secrets
 
@@ -337,22 +338,43 @@ async def test_tunnel_check_dest_that_runs_socat_is_verified_end_to_end(
     await _assert_nothing_tagged_left(tunnel_lab)
 
 
+class DistinctDraws:
+    """The random port draw of ``otto tunnel check`` and ``add``, never the same port twice.
+
+    Two checks or adds started at once draw their ports independently, and now and then both
+    draw one port; otto documents that outcome. A test that needs every port to differ patches
+    ``otto.tunnel.check._scratch_rng`` and ``otto.tunnel.manage._carrier_rng`` with one of these.
+    """
+
+    def __init__(self) -> None:
+        self._rng = random.SystemRandom()
+        self._drawn: set[int] = set()
+
+    def choice(self, seq: list[int]) -> int:
+        port = self._rng.choice([port for port in seq if port not in self._drawn])
+        self._drawn.add(port)
+        return port
+
+
 @pytest.mark.asyncio
 async def test_two_concurrent_checks_on_shared_hosts_are_safe(
-    tunnel_lab, reap_check_leftovers
+    tunnel_lab, reap_check_leftovers, monkeypatch
 ) -> None:
     """Two checks race on the same path at once, same tick, no stagger: both pass.
 
-    Both share every hop's sweep and free-port probe, but each draws its own
-    scratch port at random (``otto.tunnel.check._scratch_rng``), so their
-    echoes and throwaway tunnels don't fight over one scratch port, and each
-    of their two ``add_tunnel`` calls also draws its own
-    carrier ports at random (``otto.tunnel.manage._carrier_rng``), so the
-    builds themselves don't collide either, even started in the very same
-    instant with no stagger. Both must pass every row, neither's teardown
+    Both share every hop's sweep and free-port probe, and each draws its own
+    scratch port and carrier ports. Two independent draws can still name one
+    port, and then a check fails that row and says that something else holds the port: that is the
+    documented outcome, pinned by ``TestAScratchPortCollision`` in
+    ``tests/unit/tunnel/test_check_cleanup.py``. Here :class:`DistinctDraws`
+    draws for both, so the ports differ and the claim is about everything
+    else two checks share: both must pass every row, neither's teardown
     finds the other's tunnel or echoes gone mid-run, and the bed is clean
     once both are done.
     """
+    draws = DistinctDraws()
+    monkeypatch.setattr("otto.tunnel.check._scratch_rng", draws)
+    monkeypatch.setattr("otto.tunnel.manage._carrier_rng", draws)
     report_a, report_b = await asyncio.gather(
         check_tunnel(lab=tunnel_lab, hosts=_PATH, port=_PORT_CONCURRENT_A),
         check_tunnel(lab=tunnel_lab, hosts=_PATH, port=_PORT_CONCURRENT_B),

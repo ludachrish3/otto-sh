@@ -107,6 +107,7 @@ from tests._fixtures.tunnel_bed import (
     wait_for_listener_output,
 )
 from tests.e2e._otto_subprocess import run_otto
+from tests.e2e.test_tunnel_check_e2e import DistinctDraws
 
 pytestmark = [
     pytest.mark.integration,
@@ -936,18 +937,24 @@ async def test_tcp_idle_timeout_never_takes_down_the_listeners(tunnel_lab, reap_
 
 
 @pytest.mark.asyncio
-async def test_two_concurrent_adds_on_shared_hosts_do_not_collide(tunnel_lab, reap_tunnels) -> None:
+async def test_two_concurrent_adds_on_shared_hosts_do_not_collide(
+    tunnel_lab, reap_tunnels, monkeypatch
+) -> None:
     """Two ``add_tunnel`` calls test1<->test2 at once, same tick, no stagger, do not collide.
 
     A cheap positive control for random carrier ports on the real bed: no
     payload push (that is already covered above), just that both distinct
     tunnels come up when their builds race, on carrier ports of their own:
     each draws its two at random (``otto.tunnel.manage._carrier_rng``)
-    rather than both reaching for the same lowest free one.
+    rather than both reaching for the same lowest free one. Two independent
+    draws can still name one port, which the product documents; here
+    :class:`~tests.e2e.test_tunnel_check_e2e.DistinctDraws` draws for both, so the
+    claim is about the builds racing, not about two draws differing.
 
     Both tunnel ids are registered for reaping before the adds start, so a
     tunnel that came up is removed even when the other add raised.
     """
+    monkeypatch.setattr("otto.tunnel.manage._carrier_rng", DistinctDraws())
     port_a, port_b = _PORT_CONCURRENT_A, _PORT_CONCURRENT_B
     path = (TunnelHop(_INGRESS), TunnelHop(_EXIT))
     reap_tunnels.extend(
