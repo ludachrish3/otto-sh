@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from ..userland import Userland
 
 import logging
+from collections import Counter
 
 from typing_extensions import final, override
 
@@ -34,6 +35,7 @@ from .base import (
     ProgressGranularity,
     TransferContext,
     TransferProgressFactory,
+    TransferProgressHandler,
     resolve_concurrency_limit,
 )
 from .progress import _make_sftp_progress
@@ -184,6 +186,67 @@ async def refuse_if_scp_is_absent(
     refuse_if_gapped("scp-transfer", host=host, attempted=attempted)
 
 
+GET_BATCH_COMMAND_BYTES = 16384
+"""The most bytes of source paths one batched ``scp -f`` command line carries.
+
+Well under any login shell's or ``ARG_MAX``'s limit, and still dozens of
+files per channel for ordinary paths: what a batch saves is the channel, so
+past a few files per batch the saving is already nearly all taken."""
+
+
+def _batchable_word(src: Path) -> bool:
+    """Whether *src* is the same one word quoted or not, and names a file by its basename.
+
+    The batched get sends the sources on one ``scp -f`` command line UNQUOTED,
+    exactly as the per-file get sends each one (#1671 is that open defect), so
+    a batch is only taken for a source that no shell would read differently:
+    no space, ``;``, quote, ``~``, glob or leading ``-``. For such a source,
+    ``scp -f A`` run once per file and ``scp -f A B C`` run once are the same
+    words, and the batch cannot fix or break anything the per-file get does.
+    """
+    text = str(src)
+    return src.name not in ("", ".", "..") and path_operand(text) == text
+
+
+def plan_get_batches(src_files: list[Path], *, dest_dir: Path, limit: int) -> list[list[Path]]:
+    """Cut *src_files* into the batches :meth:`ScpFileTransfer.run_get` moves, one channel each.
+
+    The batchable sources (see ``_batchable_word``; and a basename no other
+    source shares, since the batch lands every file in *dest_dir* by
+    basename) are cut, in order, into at most *limit* batches, so the batches
+    fill the backend's concurrency budget the way the per-file get did; a
+    batch is cut sooner when its paths reach :data:`GET_BATCH_COMMAND_BYTES`.
+    Every other source is a batch of its own, which
+    ``BaseFileTransfer._dispatch_in_batches``
+    moves exactly as the per-file get does. When *dest_dir* is not an
+    existing directory every source is its own batch: the per-file get names
+    the file as its target (#1842), and a batch, which targets the directory,
+    would land a lone file AS the missing directory.
+    """
+    if not dest_dir.is_dir():
+        return [[src] for src in src_files]
+    names = Counter(src.name for src in src_files)
+    batchable = [src for src in src_files if names[src.name] == 1 and _batchable_word(src)]
+    singles = [[src] for src in src_files if names[src.name] != 1 or not _batchable_word(src)]
+    per_batch = max(1, -(-len(batchable) // max(1, limit)))
+    batches: list[list[Path]] = []
+    current: list[Path] = []
+    current_bytes = 0
+    for src in batchable:
+        size = len(str(src).encode()) + 1
+        if current and (
+            len(current) >= per_batch or current_bytes + size > GET_BATCH_COMMAND_BYTES
+        ):
+            batches.append(current)
+            current = []
+            current_bytes = 0
+        current.append(src)
+        current_bytes += size
+    if current:
+        batches.append(current)
+    return batches + singles
+
+
 @final
 class ScpFileTransfer(UnixFileTransfer):
     """SCP file transfer backend for UnixHost.
@@ -191,9 +254,15 @@ class ScpFileTransfer(UnixFileTransfer):
     Inherits ``put_files`` / ``get_files`` from
     :class:`~otto.host.transfer.base.BaseFileTransfer` and unix scaffolding
     (``_connections``, ``_exec_cmd``, ``_warmup_for_transfer``) from
-    :class:`~otto.host.transfer.unix_base.UnixFileTransfer`; hands one
+    :class:`~otto.host.transfer.unix_base.UnixFileTransfer`. A put hands one
     ``asyncssh.scp`` call per file to the base dispatcher, bounded by
-    ``scp_options.max_concurrent_transfers``.
+    ``scp_options.max_concurrent_transfers``. A concurrent get of several files
+    sends them in batches, one ``scp -f`` channel per batch
+    (:func:`~otto.host.transfer.scp.plan_get_batches`), because every channel
+    costs the device an ``scp`` process and the link several round trips; a
+    batch that fails is redone file by file, so what a get reports does not
+    change. A put cannot be batched the same way: ``asyncssh.scp`` opens one
+    channel per local source, and its local glob does not follow links.
 
     ``userland`` is THREADED THROUGH and not validated, unlike the three fields
     above it in :meth:`create`, and the reason is a property of this backend's
@@ -381,11 +450,21 @@ class ScpFileTransfer(UnixFileTransfer):
         from .._asyncssh import asyncssh
 
         ssh_conn = await self._connections.ssh()
+        # One progress handler per source, made on first use and shared by the
+        # batch and by its per-file redo, so a file the redo moves again keeps
+        # the one bar it already has rather than growing a second.
+        handlers: dict[Path, TransferProgressHandler] = {}
+
+        def _handler_for(src: Path) -> "TransferProgressHandler | None":
+            if progress_factory is None:
+                return None
+            if src not in handlers:
+                handlers[src] = progress_factory()
+            return handlers[src]
 
         async def _get_one(src: Path) -> Result:
-            _progress = (
-                _make_sftp_progress(progress_factory()) if progress_factory is not None else None
-            )
+            handler = _handler_for(src)
+            _progress = _make_sftp_progress(handler) if handler is not None else None
             dest = dest_dir / src.name
             _logger.debug(f"{self._name}: SCP get {src} -> {dest}")
             await asyncssh.scp(
@@ -396,7 +475,47 @@ class ScpFileTransfer(UnixFileTransfer):
             )
             return Result(status=Status.Success, value=dest)
 
-        return await self.dispatch_per_file(src_files, transfer_one=_get_one, concurrent=concurrent)
+        async def _get_batch(batch: list[Path]) -> dict[Path, Result]:
+            by_name = {src.name: src for src in batch}
+            arrived: set[Path] = set()
+
+            def _progress(src: bytes, dst: bytes, done: int, total: int) -> None:
+                # asyncssh names each file by what the device sent: the source's
+                # basename, then `<basename>/...` inside a directory it recurses.
+                top = by_name[src.decode().split("/", 1)[0]]
+                arrived.add(top)
+                handler = _handler_for(top)
+                if handler is not None:
+                    handler(src.decode(), dst.decode(), done, total)
+
+            _logger.debug(f"{self._name}: SCP get of {len(batch)} files -> {dest_dir}")
+            await asyncssh.scp(
+                (ssh_conn, " ".join(str(src) for src in batch)),
+                dest_dir,
+                progress_handler=_progress,
+                **self._scp_options._kwargs(),  # noqa: SLF001 — intra-package access to ScpOptions._kwargs
+            )
+            # A clean exit is not proof: an `scp` that takes one source per
+            # command (asyncssh's own server) reads the batch as one name
+            # nothing matches, sends nothing and exits 0. asyncssh reports every
+            # file it receives to the progress handler at least once, so a
+            # source that never reported did not arrive, and the batch is redone.
+            if missing := [src for src in batch if src not in arrived]:
+                raise FileNotFoundError(
+                    f"the batched scp get did not send {len(missing)} of {len(batch)} file(s)"
+                )
+            return {src: Result(status=Status.Success, value=dest_dir / src.name) for src in batch}
+
+        if not concurrent:
+            return await self.dispatch_per_file(
+                src_files, transfer_one=_get_one, concurrent=concurrent
+            )
+        per_file = await self._dispatch_in_batches(
+            plan_get_batches(src_files, dest_dir=dest_dir, limit=self.concurrency_limit),
+            transfer_batch=_get_batch,
+            transfer_one=_get_one,
+        )
+        return {src: per_file[src] for src in src_files}
 
     async def _put_files_scp(
         self,

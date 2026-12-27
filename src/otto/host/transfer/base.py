@@ -9,11 +9,12 @@ aliases consumed by the progress-bar wiring layer.
 """
 
 import asyncio
+import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar
 
 from typing_extensions import final
 
@@ -25,6 +26,32 @@ if TYPE_CHECKING:
     from ..embedded_filesystem import EmbeddedFileSystem
     from ..options import NcOptions, ScpOptions, SftpOptions
     from ..userland import Userland
+
+_logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+
+async def _gather_draining(coros: Sequence[Coroutine[Any, Any, _T]]) -> list[_T]:
+    """Gather *coros* concurrently; on any raise, cancel and drain the rest, then re-raise.
+
+    A raise (a caller cancellation, or a coroutine's own ``CancelledError``)
+    must not leave the other tasks running detached, each still holding a
+    semaphore permit, so every task is cancelled and then drained
+    (``return_exceptions=True``): each one's own ``CancelledError`` is
+    collected here rather than surfacing later as an unretrieved task
+    exception. Run WITHOUT ``return_exceptions`` otherwise, so a cancelled
+    child is never turned into a value.
+    """
+    tasks = [asyncio.ensure_future(coro) for coro in coros]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
 
 # (src_path, dst_path, bytes_done, bytes_total)  # noqa: ERA001 — signature doc
 # Mirrors asyncssh's progress_handler signature exactly.
@@ -471,21 +498,56 @@ class BaseFileTransfer(ABC):
             for src in src_files:
                 per_file[src] = await _attempted(src)
             return per_file
-        tasks = [asyncio.ensure_future(_attempted(src)) for src in src_files]
-        try:
-            gathered = await asyncio.gather(*tasks)
-        except BaseException:
-            # A raise (a caller cancellation, or a per-file coroutine's own
-            # CancelledError) must not leave the other files' tasks running
-            # detached, each still holding a semaphore permit — cancel every
-            # task, then drain (`return_exceptions=True`) so each one's own
-            # CancelledError is collected here rather than surfacing later as
-            # an unretrieved task exception.
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
+        gathered = await _gather_draining([_attempted(src) for src in src_files])
         return dict(zip(src_files, gathered, strict=True))
+
+    async def _dispatch_in_batches(
+        self,
+        batches: list[list[Path]],
+        *,
+        transfer_batch: Callable[[list[Path]], Coroutine[Any, Any, dict[Path, Result]]],
+        transfer_one: Callable[[Path], Coroutine[Any, Any, Result]],
+    ) -> dict[Path, Result]:
+        """Move each batch in ONE transfer, and redo a batch that fails file by file.
+
+        The batched sibling of :meth:`dispatch_per_file`, for a backend whose
+        protocol can move several files over one channel for the price of one
+        (scp's get, :meth:`~otto.host.transfer.scp.ScpFileTransfer.run_get`).
+        A batch holds one permit of the same instance semaphore while
+        *transfer_batch* runs, so the batches share the budget a per-file
+        transfer would have used; the batches are gathered concurrently, with
+        the same cancel-and-drain on a raise.
+
+        **A batch that raises is redone through** :meth:`dispatch_per_file`
+        **with** *transfer_one*, after its permit is released (so a budget of
+        one cannot deadlock). A batch reports no per-file cause, so this is what
+        keeps the per-file contract: every file is attempted, and a failing
+        file's ``Error`` and message are exactly what the per-file transfer
+        gives. Files the batch had already moved are moved again, so both
+        callables must overwrite rather than append. A batch of one file goes
+        straight to *transfer_one*. ``CancelledError`` is never redone.
+
+        Keyed by source exactly as passed, in the order of the batches
+        concatenated; the caller cuts *batches* from its source list in order.
+        """
+        semaphore = self._semaphore.get()
+
+        async def _one_batch(batch: list[Path]) -> dict[Path, Result]:
+            if len(batch) > 1:
+                try:
+                    async with semaphore:
+                        return await transfer_batch(batch)
+                except Exception as exc:  # noqa: BLE001 — any batch failure is redone file by file
+                    _logger.debug(
+                        f"{self._name}: a batch of {len(batch)} file(s) failed ({exc}); "
+                        f"redoing it file by file"
+                    )
+            return await self.dispatch_per_file(batch, transfer_one=transfer_one, concurrent=True)
+
+        merged: dict[Path, Result] = {}
+        for per_batch in await _gather_draining([_one_batch(batch) for batch in batches]):
+            merged.update(per_batch)
+        return merged
 
     @classmethod
     def create(cls, ctx: "TransferContext") -> "BaseFileTransfer":
