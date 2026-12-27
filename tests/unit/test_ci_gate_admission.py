@@ -402,7 +402,7 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     job = CI["jobs"]["budget-scope"]
     assert job["needs"] == ["gate-admission"]
     assert "if" not in job, "the certificate needs its answer on every event"
-    assert set(job["outputs"]) == {"run", "host_record", "tag", "base", "head"}
+    assert set(job["outputs"]) == {"run", "host_record", "tag", "base", "head", "trusted"}
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
     assert checkout["with"]["fetch-depth"] == 0
     assert checkout["with"]["fetch-tags"] is True

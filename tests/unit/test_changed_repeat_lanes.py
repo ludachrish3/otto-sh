@@ -547,7 +547,7 @@ def _job_sessions(job_id: str) -> "set[str]":
     rendered = [
         render(str(step["run"]), row)
         for row in matrix_rows(job) or [{}]
-        for step in job["steps"]
+        for step in job.get("steps", [])  # a job that calls a workflow has none
         if "run" in step
     ]
     return {m for run in rendered for m in re.findall(r"nox -s (\S+-3\.\d+)", run)}
