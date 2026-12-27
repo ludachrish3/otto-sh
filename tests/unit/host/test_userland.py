@@ -21,10 +21,10 @@ from pathlib import Path
 import pytest
 
 from otto.host import userland as userland_module
-from otto.host.command_frame import AshFrame
+from otto.host.command_frame import AshFrame, ExecRestore
 from otto.host.option_specs import UserlandOptionsSpec
 from otto.host.options import UserlandOptions
-from otto.host.session import refuse_if_typed_line_would_be_cut
+from otto.host.session import ExecInput, refuse_if_typed_line_would_be_cut
 from otto.host.userland import (
     APPLET_ABSENT,
     APPLET_PRESENT,
@@ -2165,7 +2165,15 @@ def test_the_batch_fits_the_line_bound_the_tighter_transport_imposes():
     is line-edited exactly like a typed command.
     """
     # echoes=True: the tightest ceiling, an ash terminal that still echoes.
-    refuse_if_typed_line_would_be_cut(AshFrame(), _P_APPLETS, echoes=True, host="probe")
+    # An owned exec on a console: the longest frame production types the batch in.
+    refuse_if_typed_line_would_be_cut(
+        AshFrame(),
+        _P_APPLETS,
+        echoes=True,
+        host="probe",
+        exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.START),
+        owned=True,
+    )
 
 
 def test_one_userland_serves_contending_resolvers_on_a_second_loop(monkeypatch):

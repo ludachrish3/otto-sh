@@ -3602,8 +3602,8 @@ class ShellSession(ABC, _ReadHookGuard):
     async def _restore_after_interrupt(self, restore: ExecRestore) -> None:
         """Put back what an interrupted isolated ``exec``'s own end would have restored.
 
-        The interrupt stops the ``exec`` frame before its tail runs, so the
-        shell is left as the frame set it (``set +e``, the terminal as the
+        The interrupt can stop the ``exec`` frame before its tail runs, and
+        the shell is then left as the frame set it (``set +e``, the terminal as the
         command left it). One write of the frame's
         :meth:`~otto.host.command_frame.CommandFrame.restore_line` and one
         read of its

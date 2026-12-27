@@ -1159,6 +1159,40 @@ _STATUS_VAR = "__otto_rc"
 _FLAG_VAR = "__otto_f"
 """The unexported variable the exec frame holds its end record's flag in: ``B`` or ``N``."""
 
+OWN_INT_TRAP = (
+    "case ${BASH_VERSION-}${ZSH_VERSION-}${KSH_VERSION-} in '') \\trap 'exit 130' \\2;; esac; "
+)
+r"""The own-command wrapper's statement that waits for its command after a ``^C``.
+
+On dash and BusyBox ash, ``\eval`` leaves the wrapper's subshell as the
+parent of the command it runs. Without this statement, ``^C`` kills that
+subshell at once. The interactive shell reaps it, its only child, and
+answers otto's recovery probe while the orphaned command can still be
+running; a command that traps INT runs on for as long as its handler takes.
+
+With the trap, the subshell waits for the command, because a shell runs a
+trap only once its foreground command has ended. It then exits with the
+status of an interrupted command, so nothing after the interrupted part
+runs. The rest of the frame does run, as it does on mksh after any stop: the
+shell reads the recovery probe only once it has finished the line, so the
+frame's end record comes before the probe's answer and is read past. In a
+``run`` on a session that has ``set -e`` on, the status ends the session, as
+that of any failing command does.
+
+The shells that set one of the three variables skip it. bash, zsh and mksh
+wait for the command by themselves. ksh93 does not always, but with the trap
+its subshell outlasts a command that has already ended, until a second
+``^C``. A dash or ash whose environment carries one of the variables from a
+parent shell skips it too, and goes without the wait.
+
+``\2`` is INT, spelled as an escaped number because every shell parses the
+word, and a zsh global alias named ``INT`` or ``2`` would replace a bare one.
+A command that survives INT (one that traps it and carries on) holds the
+subshell, and so the session, until otto's recovery gives up. The subshell
+waits for its own foreground command only, not for a process that command
+leaves in the background or in a subshell of its own.
+"""
+
 IDENTITY_MARK_PREFIX = "__otto_as_"
 """The name prefix of the alias a switched shell carries its identity mark as.
 
@@ -1347,24 +1381,25 @@ class BashFrame(CommandFrame):
 
     @override
     def own_body(self, *, cmd: str) -> str:
-        r"""Return ``( \unalias -a 2>&- || :; <quoted_body> )`` for an own command *cmd*.
+        r"""Return ``( \unalias -a 2>&- || :; <trap><quoted_body> )`` for an own command *cmd*.
 
         The command is :meth:`quoted_body`'s word. Each piece: the backslash before
         ``unalias`` stops an alias of that name from being
         expanded in its place; ``unalias -a`` clears every alias, in the
         subshell only, so the session's own are kept; ``2>&-`` and ``|| :``
         let a shell with no ``unalias`` carry on; the outer ``( )`` is that
-        subshell; the literal is always quoted, even a single word, so a
-        shell that rewrites a bare word (zsh's global aliases) leaves it
-        alone. The wrapper lengthens the typed line, so every sizer of an owned
-        line renders it through ``render_payload``
-        rather than adding a fixed overhead.
+        subshell; ``<trap>`` is ``OWN_INT_TRAP``, which on dash and BusyBox
+        ash keeps the subshell until its command is gone after a ``^C``;
+        the literal is always quoted, even a single word, so a shell that rewrites a bare
+        word (zsh's global aliases) leaves it alone. The wrapper lengthens the
+        typed line, so every sizer of an owned line renders it through
+        ``render_payload`` rather than adding a fixed overhead.
 
         A subclass whose :meth:`frame` writes ``(`` just before the body
         would form ``((``, which a shell reads as arithmetic: it must put a
         space or newline there.
         """
-        return f"( \\unalias -a 2>&- || :; {self.quoted_body(cmd=cmd)} )"
+        return f"( \\unalias -a 2>&- || :; {OWN_INT_TRAP}{self.quoted_body(cmd=cmd)} )"
 
     @override
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:

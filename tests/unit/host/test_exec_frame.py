@@ -150,7 +150,10 @@ async def test_control_without_the_post_recovery_line_the_parent_keeps_set_plus_
 
 
 _CANCEL_SHELLS = [n for n in ("bash", "dash", "busybox-sh") if n in PTY_SHELLS]
-"""The shells a cancelled exec's recovery is pinned on: each skips the frame's tail on ``^C``."""
+"""The shells a cancelled exec's recovery is pinned on.
+
+Each skips the frame's tail when a ``^C`` ends a user's command, so what the
+tail puts back is recovery's to restore."""
 
 ARMED = "armed"
 """What the cancelled exec prints once its terminal change is made."""
@@ -466,11 +469,14 @@ _STOPPED = [
     pytest.param(False, False, id="plain"),
     pytest.param(False, True, id="plain-owned"),
     pytest.param(True, False, id="int-trap"),
+    pytest.param(True, True, id="int-trap-owned"),
 ]
 """``(trap, owned)``: what every shell stops cleanly, on either session shape.
 
-The owned INT-trap command is bash's alone
-(:func:`test_an_owned_int_trapping_exec_is_gone_once_stopped_on_bash`)."""
+On dash and BusyBox sh an owned command's parent is the own-command
+wrapper's subshell, not the shell; the wrapper's INT trap
+(:data:`~otto.host.command_frame.OWN_INT_TRAP`) keeps that subshell until
+the command is gone, so the stop still waits for it."""
 
 
 async def _stop_pooled_witnessed(name, start, *, trap: bool, owned: bool) -> None:
@@ -554,7 +560,7 @@ async def test_a_timed_out_pooled_exec_returns_once_its_command_is_gone(
     An INT-trapping command takes a moment to die on the interrupt, so only a
     stop that waits for the shell to come back sees it gone. An *owned*
     command is typed one subshell deeper (the own-command wrapper); the
-    interrupt still reaches it.
+    interrupt still reaches it, and the wrapper waits for it.
     """
     await _stop_pooled_witnessed(name, tmp_path / "pid", trap=trap, owned=owned)
 
@@ -569,20 +575,41 @@ async def test_a_timed_out_exec_on_the_shared_terminal_is_gone_before_the_next(
     await _stop_on_the_shared_terminal(name, tmp_path / "pid", trap=trap, owned=owned)
 
 
-@pytest.mark.skipif("bash" not in _CANCEL_SHELLS, reason="bash is not installed")
-@pytest.mark.parametrize("shape", ["pooled", "shared"])
+@pytest.mark.parametrize("name", PTY_SHELLS)
 @pytest.mark.asyncio
-async def test_an_owned_int_trapping_exec_is_gone_once_stopped_on_bash(shape, tmp_path):
-    """An owned command that traps INT is gone once stopped, on bash: a documented limit elsewhere.
+async def test_nothing_after_the_interrupted_part_of_an_owned_run_runs(name, tmp_path):
+    """The wrapper exits once its foreground command has ended, and the session goes on."""
+    resumed = tmp_path / "resumed"
+    async with pty_session(name) as s:
+        stopped = await s.run_cmd(
+            cmd=f"echo arm''ed; /bin/sleep 30; echo > {resumed}", timeout=2, owned=True
+        )
+        assert stopped.timed_out
+        assert "armed" in stopped.output
+        nxt = await s.run_cmd(cmd="echo again", timeout=10)
+        assert s.alive
+    assert nxt.output == "again"
+    assert not resumed.exists(), "the rest of the stopped command ran"
 
-    dash and BusyBox sh are left out. There, ``\\eval`` keeps the
-    own-command wrapper's subshell as the command's parent: the subshell dies
-    on the interrupt at once, the shell comes back, and a command that traps
-    INT can outlive the stop. bash waits for a child that handles the
-    interrupt before acting on it, so the stop still waits for the command.
-    """
-    stop = _stop_pooled_witnessed if shape == "pooled" else _stop_on_the_shared_terminal
-    await stop("bash", tmp_path / "pid", trap=True, owned=True)
+
+@pytest.mark.parametrize("exec_", [False, True], ids=["run", "exec"])
+@pytest.mark.parametrize("name", [n for n in _CANCEL_SHELLS if n != "bash"])
+@pytest.mark.asyncio
+async def test_an_owned_command_interrupted_by_its_caller_is_not_a_success(name, exec_):
+    """A caller's expect answers with ``^C``: where the wrapper traps it, the status says so."""
+    exec_input = ExecInput(stdin_eof=False, restore=ExecRestore.BASELINE) if exec_ else None
+    async with pty_session(name) as s:
+        r = await s.run_cmd(
+            # One child prints it and becomes the sleep. The wrapper is then waiting
+            # for that child, and the child starts no other: dash loses an
+            # interrupt that arrives while it starts one.
+            cmd="sh -c 'echo arm\"\"ed; exec sleep 30'; echo resumed",
+            expects=[("armed", "\x03")],
+            timeout=10,
+            exec_input=exec_input,
+            owned=True,
+        )
+    assert (r.status.is_ok, r.retcode) == (False, 130), r
 
 
 @pytest.mark.parametrize("how", ["timeout", "cancel"])

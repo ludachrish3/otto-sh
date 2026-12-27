@@ -28,7 +28,12 @@ from tests._fixtures.interactive_shell import SHELLS
 from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
 
 M = SessionMarkers.for_session(session_id="0" * 12)
-W = "( \\unalias -a 2>&- || :; \\eval '{}' )"
+W = (
+    r"( \unalias -a 2>&- || :; "
+    r"case ${BASH_VERSION-}${ZSH_VERSION-}${KSH_VERSION-} in '') \trap 'exit 130' \2;; esac; "
+    r"\eval '{}' )"
+)
+"""The own-command wrapper, spelled out; ``{}`` is the quoted body (filled by ``replace``)."""
 
 _ALIASES = "alias rm='rm -i'; alias ls='LS_COLORS=di=1 ls --color=always'\n"
 _EXEC = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
@@ -47,12 +52,12 @@ _EXEC = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
     ],
 )
 def test_the_bash_frames_wrap_an_own_command_in_a_quoted_eval(frame, cmd, body):
-    assert frame.own_body(cmd=cmd) == W.format(body)
+    assert frame.own_body(cmd=cmd) == W.replace("{}", body)
 
 
-def test_the_wrapper_costs_35_plus_3_per_quote():
+def test_the_wrapper_costs_122_plus_3_per_quote():
     for cmd in ("x", "a'b", "''", "it's 'q'"):
-        assert len(BashFrame().own_body(cmd=cmd)) - len(cmd) == 35 + 3 * cmd.count("'")
+        assert len(BashFrame().own_body(cmd=cmd)) - len(cmd) == 122 + 3 * cmd.count("'")
 
 
 @pytest.mark.parametrize("frame", [ZephyrFrame(), RawFrame()])
@@ -267,3 +272,33 @@ def test_a_shell_whose_unalias_fails_carries_on(name, tmp_path):
         first="unalias() { return 127; }\n",
     )
     assert _result(frame, out) == ("ok", 0)
+
+
+_GETS_THE_TRAP = {
+    "dash": True,
+    "ash": True,
+    "busybox-sh": True,
+    "bash": False,
+    "zsh": False,
+    "ksh": False,
+    "mksh": False,
+}
+"""Whether the wrapper's subshell has otto's INT trap (``sh`` can be any of these)."""
+
+
+@pytest.mark.parametrize("exec_", [False, True], ids=["run", "exec"])
+@pytest.mark.parametrize("name", [n for n in _NAMES if n != "sh"])
+def test_only_dash_and_ash_get_the_int_trap_and_the_session_never_does(name, exec_, tmp_path):
+    """``trap`` lists it inside the wrapper; the session's next command lists none."""
+    frame = _frame_for(name)
+    out = _piped(
+        name,
+        tmp_path,
+        _payload(frame, "trap", exec_=exec_, owned=True),
+        _payload(frame, "trap", exec_=exec_, owned=False),
+    )
+    inside, code = _result(frame, out, exec_=exec_)
+    assert code == 0
+    assert ("exit 130" in inside) is _GETS_THE_TRAP[name], inside
+    after = out[frame.end_pattern(M).search(out).end() :]
+    assert "exit 130" not in after, after

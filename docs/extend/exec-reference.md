@@ -110,7 +110,7 @@ its first failing statement and reports that status, while the shell itself
 does not exit and still prints otto's end record.
 
 When an `exec` times out, has its password refused, or is cancelled, the
-frame's own end never ran. A pooled shell is then stopped and closed, never
+frame's own end may not have run. A pooled shell is then stopped and closed, never
 handed out again. On a console, otto types one line of its own once the shell
 is back, before the call returns or the cancellation reaches you: it puts the
 terminal record back and turns `set -e` on again where the shell had it. A
@@ -227,12 +227,24 @@ reach otto's own commands, or still change them:
   probe's functions line reads `not checked`.
 - **Caught signal handlers are reset** when otto runs one of its commands
   with `run()`. A handler that the shell set with `trap` goes back to the
-  signal's default in the subshell, and an ignored signal stays ignored.
-- **A command that catches Ctrl-C can outlive otto's stop on dash and
-  BusyBox ash.** There, a command of otto's that traps INT and is slow to
-  exit can still be running for a moment after otto stops it, and briefly
-  overlap the next command. Only a power or parser command of yours that
-  traps INT can do this.
+  signal's default in the subshell, and an ignored signal stays ignored, except
+  Ctrl-C (INT) on dash and BusyBox ash.
+- **On dash and BusyBox ash, the subshell has an INT trap of otto's.** On a
+  terminal, otto stops a command with Ctrl-C, and the trap makes the subshell
+  wait until the command has ended, as bash, zsh and mksh do without one.
+  `trap` in your command lists it. If your command needs an INT trap of its
+  own, set it in a child process (`sh -c '...'`), not in the command itself,
+  where it would replace otto's.
+- **There, a command that gets a Ctrl-C reports 130**, whatever status it
+  exits with, and nothing after it in the same command runs. This is what you
+  see when an `expects` answer of yours sends the Ctrl-C.
+- **A stop does not wait for everything a command starts.** A process your
+  command puts in the background, or runs in a subshell of its own, can
+  still be running for a moment after otto stops the command. On ksh93, so
+  can the command itself. A command that catches Ctrl-C and keeps running
+  holds the session until otto's recovery gives up.
+- **A stop can end a session that has `set -e` on.** Stopping a command that
+  otto runs with `run()` counts as a failure there.
 - **otto's session lines are not covered.** These are the lines that open,
   recover and close a session and switch user with `su`, and the words otto
   puts around each command: the BEGIN and END `echo`, `case`, `set`, `unset`
