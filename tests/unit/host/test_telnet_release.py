@@ -220,6 +220,37 @@ async def test_release_returns_only_after_fd_released_real_writer(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("single_client", [False, True])
+async def test_a_flushed_release_is_seen_a_loop_turn_later_real_writer(
+    monkeypatch: pytest.MonkeyPatch, single_client: bool
+) -> None:
+    """A flushed stream's socket closes a loop turn after the close: the release sleeps no interval.
+
+    asyncio closes the socket from the callback ``close()`` scheduled; the
+    release's first wait is that turn, not a full poll interval (every
+    telnet close paid 20 ms for it). Nothing in this release sleeps for a
+    positive time but the drain's quiet window, which a single-client line
+    must still observe in full.
+    """
+    async with real_stream() as s:
+        sock = s.transport.get_extra_info("socket")
+        slept: list[float] = []
+        real_sleep = asyncio.sleep
+
+        async def recording_sleep(delay: float, *args: Any) -> Any:
+            slept.append(delay)
+            return await real_sleep(delay, *args)
+
+        monkeypatch.setattr(asyncio, "sleep", recording_sleep)
+        await release_telnet_stream(s.reader, s.writer, s.transport, single_client=single_client)
+        monkeypatch.undo()
+
+        assert sock.fileno() == -1
+        assert s.transport not in _live_console_transports
+        assert [d for d in slept if d > 0] == []
+
+
+@pytest.mark.asyncio
 async def test_peer_never_quiet_aborts_at_deadline_real_writer(
     abort_spy: list[tuple[Any, Any]],
 ) -> None:

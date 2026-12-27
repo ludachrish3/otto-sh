@@ -81,8 +81,11 @@ _STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # Reads one :func:`_discard` makes at most, so output that never stops cannot
 # keep a stop's wait from looking at its deadline.
 _DISCARD_READS = 16
-# One poll step while the stop waits for the session to empty.
+# The longest poll step while the stop waits for the session to empty.
 _POLL = 0.02
+# The first sleep of a wait for a process to end; each later one doubles, up
+# to ``_POLL`` (see :func:`_poll_step`).
+_FIRST_POLL = 0.001
 # How long one ``ps`` call may take (macOS, which has no /proc) before its
 # answer counts as unreadable.
 _PS_TIMEOUT = 5.0
@@ -132,12 +135,25 @@ def _discard(master: int) -> None:
                 return
 
 
+def _poll_step(sleeps: int) -> float:
+    """Return the sleep before the next look at a process the relay waits on, after *sleeps*.
+
+    ``_FIRST_POLL``, doubling to ``_POLL``: an idle shell asked to exit ends
+    within a few milliseconds, and a first sleep of ``_POLL`` made every stop
+    wait that long for it. ``otto.utils.ramped_interval`` is otto's own
+    schedule; the relay runs on the standard library alone, so it has this one.
+    """
+    return min(_POLL, _FIRST_POLL * 2**sleeps)
+
+
 def _reap(pid: int, within: float, *, each_poll: "Callable[[], None] | None" = None) -> int | None:
     """Wait up to *within* seconds for *pid* to end; its wait status, or ``None``.
 
     *each_poll* runs before every look at the process, the first included.
+    The looks are paced by :func:`_poll_step`.
     """
     deadline = time.monotonic() + within
+    sleeps = 0
     while True:
         if each_poll is not None:
             each_poll()
@@ -152,7 +168,8 @@ def _reap(pid: int, within: float, *, each_poll: "Callable[[], None] | None" = N
         # ast-grep-ignore: no-handrolled-deadline-poll
         if time.monotonic() >= deadline:
             return None
-        time.sleep(_POLL)
+        time.sleep(_poll_step(sleeps))
+        sleeps += 1
 
 
 _PROC = Path("/proc")
@@ -334,9 +351,11 @@ def _stop(pid: int, master: int, grace: float) -> int:
     # A program's TERM trap runs now; an interactive shell ignores TERM and
     # waits for the hangup. The grace ends once only the shell is left, so an
     # idle shell costs no wait.
+    sleeps = 0
     while time.monotonic() < deadline and any(p != pid for p in _live(_members(pid))):
         _discard(master)
-        time.sleep(_POLL)
+        time.sleep(_poll_step(sleeps))
+        sleeps += 1
     status = _reap(pid, max(deadline - time.monotonic(), 0.0), each_poll=_ask_to_exit(pid, master))
     with contextlib.suppress(OSError):
         os.close(master)  # the hangup, for what is left: HUP to the foreground job
