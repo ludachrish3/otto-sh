@@ -372,16 +372,51 @@ The guests part is two jobs. `firmware` builds the seven Zephyr firmware images 
 checkout (about nine minutes cold) and keeps them as the artifact `firmware` of the run.
 `guests-lane` runs `conformance-bed-guests` on all four containers and the QEMU guests in
 them, from that artifact; it brings the bed up with `up --firmware`, which checks the directory
-against the checkout's inputs before any container starts. The Unix jobs wait for neither.
+against the checkout's inputs before any container starts. The Unix jobs do not wait for it.
+
+Docker Hub is not asked on every run. The job `base-images` keeps the images the bed and its
+tests pull (the `images` of each host, the base of each Dockerfile the bed builds, and the
+registry image itself) as a registry's store in the Actions cache, under a hash of
+`python -m scripts.bed.base_images names`, and verifies it after a restore and a fill alike: the
+manifests, attestations, configs and layers by their digests, and `registry.tar` only for being
+there. Every lane job fetches it and brings the bed up with `up --images`, which serves it as
+the mirror of the runner's Docker and of each container's before anything is built. After the
+bed is ready it fails on a 404 the registry gave for a digest or a listed tag of a repository it
+holds (Docker's lookups of optional signatures are not counted), and when no container asked the
+registry for one of the hosts' `images`. A red `base-images` job turns every lane job red, not
+skipped, as a red `firmware` job does for the guests lanes.
+The names must be Docker Hub's, since that is what the mirror serves; the fill refuses any other.
+
+`--images` changes the machine's Docker configuration and restarts Docker, so it is for a
+runner, not a workstation. Docker Hub is asked when a name changes, when the entry has expired,
+or when the mirror lacks something; until then a tag keeps the image it had when it was stored,
+and a changed name refills the whole store. The store is cached under
+`bed-images-<runner OS>-<architecture>-<hash>`, and a pull request's cache belongs to that pull
+request. The workflow does not run on a push to `main`, so `main` has an entry only after a run
+started there by hand. Until then, and after each landing that changes a name, the first run of
+every pull request fills from Docker Hub, and a failed request there turns `base-images` and
+every lane red. The guard after bring-up covers the bring-up, not the pulls a test makes later.
+By case:
+
+- Red at the fill: Docker Hub failed. Re-run the failed jobs.
+- Red at the verify after a restore: a re-run restores the same entry. Find its id with
+  `gh cache list --key <key>` (the key is in the restore step's log) and run
+  `gh cache delete <id>`, so that the entry of `main` is not deleted with it. Then re-run.
+- Red in a lane with "the registry answered 404": the store lacks something a pull fetched. The
+  request is in `runner/registry-log.txt` of the lane's diagnostics: add the name to the host's
+  `images`, or extend the walk of `scripts/bed/base_images.py`.
+- Red in a lane with "no container asked the mirror for `<name>`": the containers' Docker went
+  to Docker Hub, or pulled nothing. Check that `/etc/docker/daemon.json` in the container names the
+  mirror, and that the address in it answers from inside the container.
 
 It reports and does not block. Nothing requires it, and it is a workflow of its own, so a red
 run holds no merge and no Dependabot bump. It starts on every pull request to `main`, once the
 local gate of the head has posted its status (the same wait as `ci.yml`'s `gate-admission`).
 
 To start it by hand, open Actions, pick `bed` and run it on a branch with `runs` set to a
-number from 1 to 10. Each copy runs every lane on fresh runners (the firmware job runs once,
-whatever `runs` is), so ten copies are forty jobs besides it and `admission`. From a terminal:
-`gh workflow run bed.yml --ref <branch> -f runs=3`.
+number from 1 to 10. Each copy runs every lane on fresh runners (the firmware and base-images
+jobs run once, whatever `runs` is), so ten copies are 43 jobs with `admission`, `firmware` and
+`base-images`. From a terminal: `gh workflow run bed.yml --ref <branch> -f runs=3`.
 
 The firmware is cached under `bed-firmware-<runner OS>-<architecture>-<hash>`, where the hash
 is that of `bash scripts/bed/guests/zephyr_build.sh inputs`: every file and recipe line the
@@ -401,8 +436,8 @@ By case:
 
 - Red at the build: read the job's log, fix the cause and re-run the failed jobs.
 - Red at the verify after a restore: a re-run restores the same entry. Delete the entry that
-  the restore step's log names (`gh cache delete <key>`, or the Actions caches page of the project),
-  then re-run.
+  the restore step's log names, by id (`gh cache list --key <key>`, then `gh cache delete <id>`,
+  so that the entry of `main` is not deleted with it), then re-run.
 - To look at the files of a run that verified, download its `firmware` artifact. A run that did
   not verify uploads none: the verify step names the file that failed.
 

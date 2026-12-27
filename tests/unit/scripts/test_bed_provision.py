@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from scripts.bed import hosts
+from scripts.bed.base_images import dockerfile_bases
 from scripts.bed_lease import load_labs
 from tests._fixtures import bed_images
 from tests._fixtures._host_pool import DOCKER_HOST
@@ -1528,11 +1529,11 @@ def _needed_images() -> "dict[tuple[str, str], list[str]]":
     assert pool, "the unix lab has docker parents"
     tests = CHECKOUT_ROOT / "tests"
     for dockerfile in sorted(tests.glob("project[0-9]/docker/Dockerfile")):
-        for base in re.findall(r"(?m)^FROM (\S+)", dockerfile.read_text()):
+        for base in dockerfile_bases(dockerfile.read_text()):
             for host in pool:
                 need(host, base, f"the sample build of {dockerfile.parent.parent.name}")
     for dockerfile in sorted(tests.glob("project[0-9]/docker/oldos/Dockerfile")):
-        for base in re.findall(r"(?m)^FROM (\S+)", dockerfile.read_text()):
+        for base in dockerfile_bases(dockerfile.read_text()):
             need(_INGRESS, base, "the tunnel e2e's oldos endpoint (its ingress host)")
     for who, image in (
         ("the docker terminal e2e", bed_images.UBUNTU),

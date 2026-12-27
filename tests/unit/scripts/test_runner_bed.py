@@ -315,6 +315,7 @@ def test_down_removes_the_containers_and_networks_and_skips_what_is_absent():
         "docker rm -f -v test2",
         "docker rm -f -v test3",
         "docker rm -f -v zephyr",
+        "docker rm -f otto-bed-registry",
         "docker network rm otto-bed-nat",
         "docker network rm otto-bed-mgmt",
         "docker network rm otto-bed-data",
@@ -1002,10 +1003,17 @@ def test_the_guest_units_tails_are_taken_a_unit_at_a_time(tmp_path):
 
 def test_up_takes_the_firmware_directory_from_its_option(monkeypatch):
     seen = []
-    monkeypatch.setattr(runner_bed, "up", lambda shell, firmware=None: seen.append(firmware))
+    monkeypatch.setattr(
+        runner_bed, "up", lambda shell, firmware=None, images=None: seen.append((firmware, images))
+    )
     assert runner_bed.main(["up", "--firmware", "build/firmware"]) == 0
     assert runner_bed.main(["up"]) == 0
-    assert seen == [Path("build/firmware"), None]
+    assert runner_bed.main(["up", "--images", "build/images"]) == 0
+    assert seen == [
+        (Path("build/firmware"), None),
+        (None, None),
+        (None, Path("build/images")),
+    ]
 
 
 def test_a_run_file_is_the_hosts_id_and_its_guest_scripts_in_order():

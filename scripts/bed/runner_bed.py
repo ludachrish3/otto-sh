@@ -18,10 +18,10 @@ bed's own scripts: ``uv run python -m scripts.bed.runner_bed <command>``, with t
 ``setup``, ``preflight``, ``up``, ``down``, ``diagnostics`` and ``run``. The sequence a job (or a
 person) runs is in docs/contributing.md, "The bed on GitHub".
 
-``up [--firmware DIR]`` builds the image targets the view needs from the checkout, each once
-(``target_of`` chooses a host's from its roles and guest scripts: ``host`` for test1 to test3,
-``busybox`` for test1 with its guests, ``zephyr`` for test4, which has no role), loads the kernel
-modules, makes the networks, starts the containers (each from its own target's image, with a
+``up [--firmware DIR] [--images DIR]`` builds the image targets the view needs from the checkout,
+each once (``target_of`` chooses a host's from its roles and guest scripts: ``host`` for test1
+to test3, ``busybox`` for test1 with its guests, ``zephyr`` for test4, which has no role), loads the
+kernel modules, makes the networks, starts the containers (each from its own target's image, with a
 one-line run file mounted: its host id and its guest scripts), checks that every
 interface (eth0 to eth2) has its name and an address in its network, waits for every host's roles
 to finish (``otto-bed.service`` is ``active``; a role includes the docker host's image pulls and
@@ -29,9 +29,13 @@ the guest scripts' installs; ``failed`` ends the wait at once, with that host's 
 for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP answer) and
 runs ``scripts/lab_health.py``. A view with Zephyr guests needs ``--firmware DIR``: the firmware
 job's output, checked by ``zephyr_build.sh verify`` before anything starts and mounted read-only
-where ``zephyr.sh`` looks for it. ``setup`` returns ``preflight``'s status, so there is
-no separate preflight step. ``diagnostics`` never opens a console: the console server is
-single-client, and a read would take the test's place, and every command it runs has a time limit.
+where ``zephyr.sh`` looks for it. ``--images DIR`` is the base-images job's output
+(``scripts/bed/base_images.py``): before anything is built it is verified and served by a plain
+registry on the runner, which the runner's Docker and each container's Docker have as their
+mirror, so Docker Hub is asked only for a name the directory lacks. ``setup`` returns
+``preflight``'s status, so there is no separate preflight step. ``diagnostics`` never opens a
+console: the console server is single-client, and a read would take the test's place, and every
+command it runs has a time limit.
 
 ``run [--log FILE] -- COMMAND...`` runs a lane in a PID namespace of its own, copies its output to
 the screen and to FILE, and returns the command's own exit status (a signal is 128 plus its
@@ -84,6 +88,13 @@ LAB = "unix"
 LAB_FILE = ROOT / DEFAULT_HOSTS
 """The cell's lab file: the Makefile's ``LAB_FILE``."""
 IMAGE_REPOSITORY = "otto-bed"
+BED_DOCKERFILE = "scripts/bed/image/Dockerfile"
+"""The Dockerfile the bed's images are built from, relative to the checkout."""
+REGISTRY_CONTAINER = "otto-bed-registry"
+"""The runner's registry, which serves the base images (``scripts/bed/base_images.py``)."""
+MIRROR_PORT = 5000
+DAEMON_JSON = "/etc/docker/daemon.json"
+"""The runner's Docker configuration, which names its registry mirror."""
 
 
 @dataclass(frozen=True)
@@ -140,7 +151,7 @@ def build_command(target: Target) -> "list[str]":
         "docker",
         "build",
         "--file",
-        "scripts/bed/image/Dockerfile",
+        BED_DOCKERFILE,
         "--target",
         target.name,
         "--tag",
@@ -416,6 +427,7 @@ def container_command(
     *,
     run_file: Path,
     firmware: "Path | None" = None,
+    daemon_json: "Path | None" = None,
 ) -> "list[str]":
     """Return the ``docker run`` command of host *key*.
 
@@ -423,7 +435,8 @@ def container_command(
     (systemd, the docker daemon and its containers run inside), forwarding off so that the
     inner Docker sets its own firewall policy, and each network under its interface name at
     the host's address. *run_file* is mounted where the boot script reads it; *firmware*, for
-    the host that runs the Zephyr guests, where ``zephyr.sh`` looks for the elf files, read-only.
+    the host that runs the Zephyr guests, where ``zephyr.sh`` looks for the elf files, read-only;
+    *daemon_json* is the inner Docker's configuration, read-only, when the runner serves a mirror.
     """
     row = table["host"][key]
     addresses = {"mgmt": row["mgmt_ip"], "data": row["data_ip"]}
@@ -446,6 +459,8 @@ def container_command(
     ]
     if firmware is not None:
         argv += ["-v", f"{firmware}:{firmware_mount()}:ro"]
+    if daemon_json is not None:
+        argv += ["-v", f"{daemon_json}:{DAEMON_JSON}:ro"]
     for net in networks(table):
         option = f"name={net.name}"
         if net.kind in addresses:
@@ -718,6 +733,7 @@ def up(
     shell: Shell,
     *,
     firmware: "Path | None" = None,
+    images: "Path | None" = None,
     timeout_s: "float | None" = None,
     poll_s: float = 2,
     guests_timeout_s: float = GUESTS_TIMEOUT_S,
@@ -726,8 +742,11 @@ def up(
 
     *timeout_s* is how long the roles may take: :data:`ROLES_TIMEOUT_S`, or with guests
     :data:`GUEST_SETUP_TIMEOUT_S`, since the boot script runs each guest script's install and
-    start in them.
+    start in them. *images* is a directory ``base_images fill`` made: it is served as the mirror
+    of the runner and its containers before anything is built.
     """
+    from scripts.bed import base_images
+
     table = hosts_table.read_hosts()
     labs = view_labs()
     view = bed_view(labs)
@@ -741,6 +760,9 @@ def up(
     elif firmware is not None:
         raise BedError("--firmware was given, and the view holds no Zephyr guest")
     targets = {key: target_of(key, row, scripts.get(key, [])) for key, row in chosen.items()}
+    daemon_json: "Path | None" = None
+    if images is not None:
+        daemon_json = base_images.serve(shell, images, RUN_DIR, poll_s=poll_s)
     for target in TARGETS:
         if target in targets.values():
             shell.run(build_command(target))
@@ -768,6 +790,7 @@ def up(
                 image_tag(targets[key]),
                 run_file=run_file.resolve(),
                 firmware=mounted if has_zephyr else None,
+                daemon_json=daemon_json.resolve() if daemon_json else None,
             )
         )
     for key in chosen:
@@ -780,14 +803,21 @@ def up(
         guest_units={table["host"][key]["name"]: guest_unit_globs(labs) for key in scripts},
     )
     wait_for_guests(shell, table, view.guests, timeout_s=guests_timeout_s, poll_s=poll_s)
+    if images is not None:
+        listed = [image for row in chosen.values() for image in row.get("images", [])]
+        base_images.check_registry_log(shell, table, listed=listed)
     shell.run([sys.executable, "scripts/lab_health.py", "--labs", ",".join(labs)])
 
 
 def down(shell: Shell) -> None:
-    """Remove every host's container (and volumes) and the networks; what is absent is skipped."""
+    """Remove every host's container (and volumes), the registry and the networks.
+
+    What is absent is skipped.
+    """
     table = hosts_table.read_hosts()
     for row in table["host"].values():
         shell.run(["docker", "rm", "-f", "-v", row["name"]], check=False)
+    shell.run(["docker", "rm", "-f", REGISTRY_CONTAINER], check=False)
     for net in networks(table):
         shell.run(["docker", "network", "rm", net.name], check=False)
 
@@ -819,6 +849,7 @@ def diagnostics(shell: Shell, out: Path) -> None:
     _save(shell, out / "runner" / "memory.txt", ["free", "-m"])
     _save(shell, out / "runner" / "disk.txt", ["df", "-h"])
     _save(shell, out / "runner" / "docker-ps.txt", ["docker", "ps", "-a"])
+    _save(shell, out / "runner" / "registry-log.txt", ["docker", "logs", REGISTRY_CONTAINER])
     _save(shell, out / "runner" / "dmesg.txt", ["sudo", "-n", "dmesg", "-T"])
     table = hosts_table.read_hosts()
     labs = view_labs()
@@ -985,10 +1016,16 @@ def main(argv: "list[str] | None" = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("preflight", "down", "setup"):
         sub.add_parser(name)
-    sub.add_parser("up").add_argument(
+    up_parser = sub.add_parser("up")
+    up_parser.add_argument(
         "--firmware",
         type=Path,
         help="the firmware job's directory of Zephyr elf files (a view with Zephyr guests)",
+    )
+    up_parser.add_argument(
+        "--images",
+        type=Path,
+        help="the base-images job's directory: served as the Docker Hub mirror, when given",
     )
     sub.add_parser("diagnostics").add_argument("--out", type=Path, required=True)
     run_parser = sub.add_parser("run")
@@ -998,7 +1035,7 @@ def main(argv: "list[str] | None" = None) -> int:
     shell = RealShell()
     try:
         if args.command == "up":
-            up(shell, firmware=args.firmware)
+            up(shell, firmware=args.firmware, images=args.images)
         elif args.command == "down":
             down(shell)
         elif args.command == "diagnostics":

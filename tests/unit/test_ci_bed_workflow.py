@@ -3,9 +3,10 @@
 It reports and blocks nothing. These guards hold what that depends on: it is the one workflow
 that runs a bed lane, the three Unix ones and the guests' conformance lane, each in a job of its
 own with its own bed; the guests lane runs from a firmware job's artifact and is red, never
-skipped, when that job is; no required context names a guests lane or the firmware job; it waits
-for the local-gate status through the same step as ``ci.yml``; it holds no more than read
-permissions and publishes nothing.
+skipped, when that job is; every lane takes its base images from a job that keeps them in the
+Actions cache and is red, never skipped, when it is; no required context names a guests lane or
+the firmware job; it waits for the local-gate status through the same step as ``ci.yml``; it holds
+no more than read permissions and publishes nothing.
 """
 
 import json
@@ -35,6 +36,7 @@ BED = _load("bed.yml")
 LANE_JOB = BED["jobs"]["lane"]
 STEPS = LANE_JOB["steps"]
 FIRMWARE_JOB = BED["jobs"]["firmware"]
+IMAGES_JOB = BED["jobs"]["base-images"]
 GUESTS_JOB = BED["jobs"]["guests-lane"]
 GUESTS_STEPS = GUESTS_JOB["steps"]
 _ACTIONS = CHECKOUT_ROOT / ".github" / "actions"
@@ -47,6 +49,11 @@ def _composite(name: str) -> "dict[str, Any]":
 def _guests_step(name_part: str) -> "dict[str, Any]":
     [found] = [s for s in GUESTS_STEPS if name_part in s.get("name", "")]
     return found
+
+
+def _commands(run: str) -> "list[str]":
+    """The lines of a `run:` script that are commands, not comments."""
+    return [line.strip() for line in run.splitlines() if not line.strip().startswith("#")]
 
 
 def _step(name_part: str) -> "dict[str, Any]":
@@ -109,7 +116,7 @@ def test_the_lanes_are_exactly_the_three_unix_ones_each_a_job_with_its_own_bed()
     strategy = LANE_JOB["strategy"]
     assert strategy["fail-fast"] is False
     assert strategy["matrix"]["lane"] == LANES
-    assert LANE_JOB["needs"] == ["admission"]
+    assert LANE_JOB["needs"] == ["admission", "base-images"]
     assert LANE_JOB["env"]["LANE"] == "${{ matrix.lane }}"
     assert LANE_JOB["name"] == "${{ matrix.lane }} (copy ${{ matrix.copy }})"
 
@@ -129,7 +136,6 @@ def test_the_lane_step_is_one_command_that_returns_the_lanes_own_status():
     assert "continue-on-error" not in lane
     assert "continue-on-error" not in LANE_JOB
     assert "continue-on-error" not in BED["jobs"]["admission"]
-    assert "if" not in LANE_JOB
     assert "shell" not in lane
 
 
@@ -195,7 +201,7 @@ def test_the_bed_comes_up_before_the_lane_and_what_explains_it_is_kept_after_wha
         "Keep the results",
     ):
         step = _step(name)
-        assert step["if"] == "always()", name
+        assert step["if"] == "always() && needs.base-images.result == 'success'", name
         assert names.index(name) > lane
     setup = names.index("Set up the toolchain and the bed's own commands")
     assert STEPS[setup]["uses"] == "./.github/actions/bed-setup"
@@ -272,7 +278,7 @@ def _firmware_step(name_part: str) -> "dict[str, Any]":
 def test_the_firmware_job_waits_for_admission_and_the_unix_job_never_names_it():
     assert FIRMWARE_JOB["needs"] == ["admission"]
     assert "permissions" not in FIRMWARE_JOB
-    assert LANE_JOB["needs"] == ["admission"]
+    assert LANE_JOB["needs"] == ["admission", "base-images"]
     assert "firmware" not in yaml.safe_dump(LANE_JOB)
 
 
@@ -327,25 +333,33 @@ def test_the_artifact_step_runs_on_a_hit_and_a_miss_and_holds_what_the_lane_need
 def test_the_guests_lane_runs_when_admission_passed_and_is_red_not_skipped_without_firmware():
     cond = GUESTS_JOB["if"]
     assert cond == "${{ !cancelled() && needs.admission.result == 'success' }}"
-    assert GUESTS_JOB["needs"] == ["admission", "firmware"]
+    assert GUESTS_JOB["needs"] == ["admission", "firmware", "base-images"]
     # `!cancelled()` and not `always()`: a cancelled run is not turned into a start; admission
     # that failed, was cancelled or skipped is not `success`, so no lane starts; firmware that
     # failed, was cancelled or skipped still starts the job, which its first step fails.
     first = GUESTS_STEPS[0]
     assert first["if"] == "needs.firmware.result != 'success'"
-    assert "exit 1" in first["run"]
+    assert "exit 1" in _commands(first["run"])
     assert "uses" not in first
     for name in (
         "A lane that leaves the tree changed is red",
         "Diagnostics, peak memory and disk",
         "Keep the results",
     ):
-        assert _guests_step(name)["if"] == "always() && needs.firmware.result == 'success'", name
+        assert _guests_step(name)["if"] == (
+            "always() && needs.firmware.result == 'success'"
+            " && needs.base-images.result == 'success'"
+        ), name
+    second = GUESTS_STEPS[1]
+    assert second["if"] == "needs.base-images.result != 'success'"
+    assert "exit 1" in _commands(second["run"])
+    assert "uses" not in second
 
 
-def test_the_unix_job_has_no_condition_and_the_guests_job_is_the_only_one_with_one():
-    assert "if" not in LANE_JOB
+def test_the_lane_jobs_run_when_admission_passed_and_the_other_jobs_have_no_condition():
+    assert LANE_JOB["if"] == GUESTS_JOB["if"]
     assert "if" not in FIRMWARE_JOB
+    assert "if" not in IMAGES_JOB
     assert "if" not in BED["jobs"]["admission"]
 
 
@@ -356,7 +370,8 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     assert fetch["uses"] == "actions/download-artifact@v8"
     assert fetch["with"] == {"name": "firmware", "path": "${{ runner.temp }}/firmware"}
     assert (
-        up["run"] == 'uv run python -m scripts.bed.runner_bed up --firmware "$RUNNER_TEMP/firmware"'
+        up["run"] == "uv run python -m scripts.bed.runner_bed up"
+        ' --firmware "$RUNNER_TEMP/firmware" --images "$RUNNER_TEMP/images"'
     )
     assert names.index(fetch["name"]) < names.index(up["name"]) < names.index(lane["name"])
     assert names.index("The firmware job must have succeeded") == 0
@@ -461,3 +476,90 @@ def test_no_required_context_names_a_guests_lane_or_the_firmware_job():
         assert "firmware" not in context, context
         assert "guests" not in context, context
         assert not _BED_LANE_WORDS.search(context), context
+
+
+# --- the base-images job and the lanes that take its images ---------------------------------
+
+
+def _images_step(name_part: str) -> "dict[str, Any]":
+    [found] = [s for s in IMAGES_JOB["steps"] if name_part in s.get("name", "")]
+    return found
+
+
+def test_the_base_images_job_waits_for_admission_and_keys_its_cache_on_the_names_alone():
+    assert IMAGES_JOB["needs"] == ["admission"]
+    assert "permissions" not in IMAGES_JOB
+    key = _images_step("The cache key")
+    assert "uv run python -m scripts.bed.base_images names | sha256sum" in key["run"]
+    assert "bed-images-${RUNNER_OS}-${RUNNER_ARCH}-${hash}" in key["run"]
+    restore, save = _images_step("Restore"), _images_step("Keep the base images")
+    for step in (restore, save):
+        assert step["with"]["key"] == "${{ steps.key.outputs.key }}"
+        assert "restore-keys" not in step["with"]
+        assert step["with"]["path"] == "images"
+    assert restore["uses"] == "actions/cache/restore@v6"
+    assert save["uses"] == "actions/cache/save@v6"
+    assert (_WORKFLOWS / "bed.yml").read_text().count("bed-images-") == 1
+
+
+def test_the_base_images_are_verified_after_a_hit_and_a_fill_and_before_the_upload_and_the_save():
+    names = [s["name"] for s in IMAGES_JOB["steps"] if "name" in s]
+    restore, fill = _images_step("Restore"), _images_step("Fill the store")
+    verify, upload = _images_step("Verify"), _images_step("Hand the base images")
+    save = _images_step("Keep the base images")
+    assert fill["if"] == save["if"] == "steps.restore.outputs.cache-hit != 'true'"
+    assert "if" not in verify, "a hit and a fill alike are verified"
+    assert "continue-on-error" not in verify
+    assert verify["run"] == 'uv run python -m scripts.bed.base_images verify --dir "$PWD/images"'
+    assert fill["run"] == 'uv run python -m scripts.bed.base_images fill --out "$PWD/images"'
+    order = [names.index(step["name"]) for step in (restore, fill, verify, upload, save)]
+    assert order == sorted(order)
+    assert upload["with"]["name"] == "images"
+    assert upload["with"]["path"] == "images"
+    assert upload["with"]["include-hidden-files"] is True
+    assert upload["with"]["overwrite"] is True
+
+
+def test_every_lane_job_is_red_not_skipped_when_the_base_images_job_is():
+    for job in (LANE_JOB, GUESTS_JOB):
+        assert "base-images" in job["needs"]
+        assert job["if"] == "${{ !cancelled() && needs.admission.result == 'success' }}"
+        [guard] = [s for s in job["steps"] if "The base-images job must have" in s.get("name", "")]
+        assert guard["if"] == "needs.base-images.result != 'success'"
+        assert "exit 1" in _commands(guard["run"])
+        assert "uses" not in guard
+        for step in job["steps"]:
+            if "always()" in step.get("if", ""):
+                assert "needs.base-images.result == 'success'" in step["if"], step["name"]
+
+
+def test_every_lane_takes_the_base_images_and_serves_them_before_the_bed_goes_up():
+    for steps in (STEPS, GUESTS_STEPS):
+        names = [s.get("name", s.get("uses")) for s in steps]
+        fetch, up = (
+            steps[names.index("Fetch the base images")],
+            steps[names.index("Bring the bed up")],
+        )
+        assert fetch["uses"] == "actions/download-artifact@v8"
+        assert fetch["with"] == {"name": "images", "path": "${{ runner.temp }}/images"}
+        assert '--images "$RUNNER_TEMP/images"' in up["run"]
+        assert names.index(fetch["name"]) < names.index(up["name"])
+
+
+def test_the_restore_step_has_its_id_and_the_upload_has_no_condition():
+    assert _images_step("Restore")["id"] == "restore"
+    assert "if" not in _images_step("Hand the base images")
+
+
+def test_the_unix_lane_brings_the_bed_up_with_the_images_and_nothing_else():
+    assert _step("Bring the bed up")["run"] == (
+        'uv run python -m scripts.bed.runner_bed up --images "$RUNNER_TEMP/images"'
+    )
+
+
+def test_the_image_key_step_has_its_id_and_no_image_download_or_bring_up_has_a_condition():
+    assert _images_step("The cache key")["id"] == "key"
+    for steps in (STEPS, GUESTS_STEPS):
+        for name in ("Fetch the base images", "Bring the bed up"):
+            [step] = [s for s in steps if s.get("name") == name]
+            assert "if" not in step, name
