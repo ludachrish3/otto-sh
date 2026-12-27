@@ -391,11 +391,11 @@ The names must be Docker Hub's, since that is what the mirror serves; the fill r
 runner, not a workstation. Docker Hub is asked when a name changes, when the entry has expired,
 or when the mirror lacks something; until then a tag keeps the image it had when it was stored,
 and a changed name refills the whole store. The store is cached under
-`bed-images-<runner OS>-<architecture>-<hash>`, and a pull request's cache belongs to that pull
-request. The workflow does not run on a push to `main`, so `main` has an entry only after a run
-started there by hand. Until then, and after each landing that changes a name, the first run of
-every pull request fills from Docker Hub, and a failed request there turns `base-images` and
-every lane red. The guard after bring-up covers the bring-up, not the pulls a test makes later.
+`bed-images-<runner OS>-<architecture>-<hash>`. A pull request can read the entries of `main` but
+its own are its own, so a push to `main` runs `admission`, `base-images` and `firmware` alone to fill
+`main`'s. After each landing that changes a name, the push fills the new entry, and a pull request
+opened before it fills from Docker Hub once. A failed request there turns `base-images` and every
+lane red. The guard after bring-up covers the bring-up, not the pulls a test makes later.
 By case:
 
 - Red at the fill: Docker Hub failed. Re-run the failed jobs.
@@ -409,9 +409,17 @@ By case:
   to Docker Hub, or pulled nothing. Check that `/etc/docker/daemon.json` in the container names the
   mirror, and that the address in it answers from inside the container.
 
-It reports and does not block. Nothing requires it, and it is a workflow of its own, so a red
-run holds no merge and no Dependabot bump. It starts on every pull request to `main`, once the
-local gate of the head has posted its status (the same wait as `ci.yml`'s `gate-admission`).
+Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
+own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
+once the local gate of the head has posted its status (the same wait as `ci.yml`'s
+`gate-admission`), and it runs the lanes no CI job hosts (see [Hosted lanes](#hosted-lanes)).
+`ci.yml` also calls it for the lanes that are hosted, and then a job of `ci.yml` judges them.
+
+`RUNNER_LANES` in `scripts/bed/hosted.py` is the one table of what it can run: each lane's key (the
+oracle's exact line, which is also the command), the labs its bed holds and whether it has guests.
+The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the job matrices of the
+run: a pull request gets every lane that is not hosted, a manual run gets every lane, a push gets
+none, and a call from `ci.yml` gets exactly the lanes it lists.
 
 To start it by hand, open Actions, pick `bed` and run it on a branch with `runs` set to a
 number from 1 to 10. Each copy runs every lane on fresh runners (the firmware and base-images
@@ -422,9 +430,8 @@ The firmware is cached under `bed-firmware-<runner OS>-<architecture>-<hash>`, w
 is that of `bash scripts/bed/guests/zephyr_build.sh inputs`: every file and recipe line the
 firmware is built from. There is no fallback key, so a changed input is a miss and a build.
 A pull request's cache belongs to that pull request: its first run builds, and later pushes
-with the same inputs hit. An entry that every pull request can use needs a run on `main`, which
-only happens when someone starts the workflow there by hand, and GitHub deletes an entry that
-nobody has used for a week.
+with the same inputs hit. A push to `main` builds the entry that every pull request can use, and
+GitHub deletes an entry that nobody has used for a week.
 After a restore or a build alike, `zephyr_build.sh verify` runs before the artifact is
 uploaded, and a directory that does not verify fails the job naming the file; it is never
 rebuilt in silence. Only a build that verified saves the cache.
@@ -441,7 +448,8 @@ By case:
 - To look at the files of a run that verified, download its `firmware` artifact. A run that did
   not verify uploads none: the verify step names the file that failed.
 
-The local gate still runs the guests lanes: the `bed` workflow reports and replaces nothing yet.
+The local gate still runs the guests lanes: `HOSTED_LANES` is empty, so the `bed` workflow
+replaces nothing yet.
 
 Every lane job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
 files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
@@ -1628,10 +1636,121 @@ to the CI job that runs it on a GitHub-hosted runner. Like a suspended lane,
 the plan lists it under `hosted` rather than `stamped`: `make gate-tip` and
 `make gate-scope` print it with its job, `make gate-tip` does not run it, and
 the push check demands no stamp. The lease is taken per stamped bed lane that
-actually runs, so a hosted lane never takes it. `Plan.reaches_bed` asks
+actually runs, so a hosted lane never takes it by default (a lane asked for with `LOCAL_LANES`
+takes it, see "Local evidence"). `Plan.reaches_bed` asks
 whether the oracle named any bed lane at all; a hosted or suspended lane
 counts. A carried stamp asks that, so a change that reaches the bed is never
 carried across, whoever runs its lanes. Today the table is empty.
+
+Three jobs of `ci.yml` run and judge the hosted lanes. `bed-scope` needs `budget-scope` and takes
+the range from it. Its workspace is the trusted commit, checked out before uv is set up: uv runs a
+`.venv/bin/python` it finds in the working directory, so the head's tree is never the workspace
+of a job that judges. The trusted commit is the main commit the run was merged with (the first parent of the merge
+commit GitHub made for the run, which is also the main commit of the tree `bed.yml`'s own run
+checks out; on a push, the commit before it), not the merge base and not `base.sha`, which can be
+older than main. A run whose `github.sha` is no merge of the head is red. The
+range stays merge base..head. The head is a worktree under the runner's temp directory that only
+the head's own answer runs from. It asks the trusted commit's `scripts/bed/hosted.py` which hosted
+lanes the range reaches, first and alone, and stores the answer; only then does the head's
+`hosted.py` answer the same question. The lanes that still have to run are the union of the two
+answers, and a change therefore cannot drop its own requirement by emptying `HOSTED_LANES` or
+editing the verdict. A branch older than a lane's move is held to main's list: the lane runs on
+GitHub although the branch was gated locally before the move, because the merged tree's `bed.yml`
+leaves that lane out of its own run. If the trusted commit has no `hosted.py` and the head has, the
+head's copy stands in for both and the step says so; if neither has one (a commit older than the
+file) no lane is needed and the step says so; if the trusted commit has one there is no fallback. A head that has no `hosted.py` while its merge base has none either (a branch older
+than the file) gives an empty answer and the trusted commit's list stands; a head that deleted the
+file its merge base had is red. `bed-lanes` calls `bed.yml` for
+the lanes that have no green evidence yet (see "Local evidence" below). `bed` always
+runs, because GitHub counts a skipped job as passed. On a runner of its own, with the trusted
+commit as its workspace (the head only when the head's copy is the one that judges, and nothing at all when no
+tree has the file), it takes the two stored
+lists, joins them with the trusted copy and judges the run's jobs with it, so a head that disturbs
+the scope job can at most leave a lane with no job, which is red. It is red unless `gate-admission`,
+`budget-scope` and `bed-scope` succeeded, and for each needed lane when a job of the lane failed
+or timed out, or when none passed and no green evidence stands in. An empty list is green: the
+change needs no hosted lane. A lane's jobs are `<lane> (copy <n>)`, and one failed copy makes
+the lane red. The verdict is also written to the run's summary.
+
+**Local evidence.** Normally you do nothing: GitHub runs a hosted lane on its own. Use a local
+run when GitHub cannot (an outage), or when you already ran the lane here and want that run to
+count for the exact tree:
+
+```console
+$ make gate-tip LOCAL_LANES="make stability-tunnel COUNT=1 CYCLES=2;make coverage-bed-unix"
+```
+
+`HOSTED_LANES` is empty today, so this command is refused for now ("not a hosted lane"). Once a
+lane is hosted, `make gate-scope` prints its key to copy. Each value, separated by `;`, must be the
+key of a hosted lane exactly, or a whole lane (`LANE_PARTS`: `make coverage-bed`,
+`make conformance-bed`) as shorthand for its HOSTED parts: each of those runs, is stamped and is
+posted under its own key (the other parts are the plan's own business), so every part keeps its own
+checks. A whole lane with no hosted part, and anything else, is refused before a lane runs. The
+variable counts only from the command line, as `BASE` does. The text is only compared: the line that
+runs is the table's key. Such a lane takes the bed lease, runs after the plan's own lanes and is
+stamped like any bed lane. Only a real run on this exact tree counts: a stamp carried or promoted from
+another tree is refused as evidence and the lane runs. A lane the plan does not name is said and not
+run.
+
+Each lane then gets one commit status named `bed-local/<lane>`, with the description
+`v1 tree=<40 hex> lane=<12 hex> at=<when the run ended, UTC>`. Evidence is per lane key, exactly: a
+lane's evidence is the statuses of its own context, and no other lane's result stands in for it.
+`make gate-tip`, with or without `LOCAL_LANES`, and `make gate-status` post, through one path, the
+stamp store's current result of this tree for every hosted lane the plan names or `LOCAL_LANES` asked
+for (a green run posts `success`, a red one `failure`), so that an older result on GitHub never
+outlives a newer one in the store. One rule covers both commands: when the store's current result
+of any hosted lane they speak for is red, they exit non-zero and say, per lane, that it is red
+here, whether GitHub got it, and that a `bed` check that is already green stays green until its
+job is re-run (`gh run rerun --job <id of the bed job>`). A refused green is only said, and the lane
+then runs on GitHub. `make gate-status LOCAL_LANES="..."` takes the same value as `make gate-tip`
+and publishes those lanes too.
+`scripts/local_gate_status.py` is the one writer and reader. The `local-gate` status does not
+change and never waits for these.
+
+A red local lane makes `make gate-tip` exit 1 (so `make land` stops), after `local-gate` went out as
+usual: the plan's own lanes alone decide it, and the run says so in one line. The lanes of
+`LOCAL_LANES` are not run at all when a lane of the plan is red.
+
+On a pull request, `bed-scope` and `bed` each read every status of the head commit, with the
+trusted copy of `hosted.py` and for the head's tree id as git gives it. For a lane, the latest run
+among its own statuses decides, by `at`; at the same second a failure wins. A lane stands in
+without a job when that run is `success`. An attestation (the same state and `at`) is one however
+often it is posted, and it counts from its earliest post. A status of another tree or another
+lane's digest, or one that does not parse, counts as none; so does a success with no readable `at`
+or whose `at` is later than its earliest post (a run cannot end after GitHub heard of it), while a
+failure without a readable `at` stays a failure. A read GitHub refuses is red, never "no evidence".
+A push to `main` reads nothing: every needed lane runs there. The statuses cannot tell a clock that
+runs behind, or a first post long after the run, from the truth, so keep the clock of the machine
+right and post at once (`make gate-status`). A red on either side is never hidden by the other: a
+failed job is red whatever the evidence says, and a red local run is red whatever the job did.
+
+A red `bed` check names each lane and says why. By case:
+
+- A lane failed on GitHub: read its log, fix the cause and push. A rerun of a hosted lane names
+  its cause on the issue; a lane that fails twice with no cause found in 30 days comes out of
+  `HOSTED_LANES`.
+- A failure that looks unrelated to the change: "Re-run failed jobs" re-runs the lane and `bed`,
+  but the cause of a test that fails only sometimes is found and fixed. Report it as an issue,
+  and never re-run until green.
+- A local red that a later local green superseded: post the green with `make gate-status`, then
+  re-run the `bed` job alone (`gh run rerun --job <id of the bed job>`). A job that failed on
+  GitHub stays red whatever the evidence says, and "Re-run failed jobs" keeps `bed-scope`'s
+  old list, so after an outage re-run all the jobs of the run instead.
+- `bed` says that `budget-scope` failed: read that job's log. If it says `github.sha` is not a
+  merge whose second parent is the head, push again.
+
+A failed cache fill on `main` opens no issue; pull requests then fill their caches for
+themselves.
+
+A hosted lane's key cannot be renamed or retired in one pull request: the trusted commit still
+asks for the old key and the head's table refuses it, so the called run is red. Take the mark off
+in one landing, change the lane in the next, and mark it again in a third.
+
+A push to `main` runs the same three jobs over the landing's range. A pull request can still
+edit the workflows themselves, `ci.yml` and `bed.yml`, and what a lane runs: its Makefile
+target, `scripts/bed/` (the runner's bring-up, and `hosted.py`'s `_record`, which names the
+command a job runs). The jobs guarantee that a change cannot drop its own requirement, not that
+the lane tests anything, so the guard for such a change is the owner's approval, not these jobs.
 
 `make gate-tip` takes [the bed lease](#bed-lease) itself, immediately before
 the first bed lane that will actually run, keeps it through the last, and
@@ -1654,7 +1773,8 @@ exclusive lock, refused unless every stamped lane is green for the tree, so
 a status never outruns its evidence. A tip with no stamped lane (an empty range) earns its status too. `make gate-tip` exits 0 on a
 green gate whose post did not land (the gate passed, and the run says
 `local-gate not posted: <why>`); `make gate-status` exits 1, since posting was
-its job. When a lane goes red on a tree whose `HEAD` already carries a
+its job. A hosted lane that is red here (its own `bed-local` status, see "Local evidence") makes
+both commands exit non-zero without touching `local-gate`. When a lane goes red on a tree whose `HEAD` already carries a
 `local-gate` success, `make gate-tip` posts a failure over it, so the remote
 evidence follows the red marker. The failure path looks at `HEAD`'s sha
 only: a success posted on another sha of the same tree (a message amended
@@ -1669,11 +1789,11 @@ PR's CI and the `local-gate` status are per sha, though: push the final head,
 then `make gate-status`, and the head that lands is the one they are green on. Like the
 coverage stamp, a stamp is a committed-tree contract: a dirty
 tracked tree, or an untracked file the lanes would import, is refused, and so
-is any command-line variable other than `BASE=` and the release's own knobs,
+is any command-line variable other than `BASE=`, `LOCAL_LANES=` and the release's own knobs,
 `BUMP=` and `NEW_VERSION=` (the Makefile's
 `COVERAGE_STAMP_HARMLESS`, which the release's nested `make gate-tip`
 inherits); `make gate-tip X=...` is refused. `BASE=` is the one control a
-landing passes. The runner shares the coverage stamp's
+landing passes, and `LOCAL_LANES=` asks for more lanes, never fewer. The runner shares the coverage stamp's
 boundary for the environment, too: `PYTEST_ADDOPTS`, `MAKEFLAGS`, `MFLAGS`, an
 environment `BASE`, `BED_LABS` and `CONFORMANCE_CELLS` (a sample is not the lane) are
 cleared before a lane runs. Everything else in your environment reaches the lanes

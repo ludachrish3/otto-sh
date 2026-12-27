@@ -1,30 +1,43 @@
 """The workflow that runs the lab bed on a runner (``.github/workflows/bed.yml``).
 
-It reports and blocks nothing. These guards hold what that depends on: it is the one workflow
-that runs a bed lane, the three Unix ones and the guests' conformance lane, each in a job of its
-own with its own bed; the guests lane runs from a firmware job's artifact and is red, never
-skipped, when that job is; every lane takes its base images from a job that keeps them in the
-Actions cache and is red, never skipped, when it is; no required context names a guests lane or
-the firmware job; it waits for the local-gate status through the same step as ``ci.yml``; it holds
-no more than read permissions and publishes nothing.
+Run on its own it reports and blocks nothing; ``ci.yml`` calls it for the lanes that are hosted
+and judges them in its job ``bed``. These guards hold what that depends on: it is the one workflow
+that runs a bed lane, each in a job of its own with its own bed, and the lanes and their labs
+are the table ``RUNNER_LANES`` of ``scripts/bed/hosted.py``, which the workflow reads and never
+restates; the guests lane runs from a firmware job's artifact and is red, never skipped, when that
+job is; every lane takes its base images from a job that keeps them in the Actions cache and is
+red, never skipped, when it is; a push to ``main`` runs only the jobs that fill the caches; no
+required context names a guests lane or the firmware job; it waits for the local-gate status
+through the same step as ``ci.yml``; it holds no more than read permissions and publishes nothing.
 """
 
 import json
 import os
 import re
+import shlex
 import subprocess
 from typing import Any
 
 import pytest
 import yaml
 
+from scripts.bed.hosted import RUNNER_LANES
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
 
 _WORKFLOWS = CHECKOUT_ROOT / ".github" / "workflows"
-LANES = ["coverage-bed-unix", "conformance-bed-unix", "stability-tunnel"]
-GUESTS_LANES = ["conformance-bed-guests"]
+LANE_RUNS = (
+    "uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- $LANE_COMMAND"
+)
+LANE_IF = (
+    "${{ !cancelled() && needs.admission.result == 'success'"
+    " && needs.admission.outputs.unix != '[]' }}"
+)
+GUESTS_IF = (
+    "${{ !cancelled() && needs.admission.result == 'success'"
+    " && needs.admission.outputs.guests != '[]' }}"
+)
 _BED_LANE_WORDS = re.compile(r"coverage-bed|conformance-bed|stability-tunnel")
 
 
@@ -61,11 +74,39 @@ def _step(name_part: str) -> "dict[str, Any]":
     return found
 
 
-def test_it_runs_on_pull_requests_to_main_and_by_hand_and_never_on_a_push():
+def test_it_runs_on_pull_requests_and_pushes_to_main_by_hand_and_when_called():
     triggers = BED[True]
-    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert set(triggers) == {"pull_request", "push", "workflow_dispatch", "workflow_call"}
     assert triggers["pull_request"] == {"branches": ["main"]}
+    assert triggers["push"] == {"branches": ["main"]}
     assert "runs" in triggers["workflow_dispatch"]["inputs"]
+    [(name, declared)] = triggers["workflow_call"]["inputs"].items()
+    assert (name, declared["type"], declared["required"]) == ("lanes", "string", True)
+
+
+def test_a_called_run_and_a_run_of_its_own_never_share_a_concurrency_group():
+    """``github.workflow`` is the CALLER's name in a called run, so the group says which it is;
+    only a pull request's run is cancelled by a newer one, and a push's group is its run's own."""
+    group = BED["concurrency"]["group"]
+    assert "github.workflow" not in group
+    assert "inputs.lanes != '' && 'called' || 'own'" in group
+    assert "github.event_name == 'pull_request' && github.ref || github.run_id" in group
+    assert BED["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    called, own = (
+        group.replace("${{ inputs.lanes != '' && 'called' || 'own' }}", kind)
+        for kind in ("called", "own")
+    )
+    assert called != own
+
+
+def test_a_push_runs_only_the_jobs_that_fill_the_caches():
+    """A push has no lanes (``hosted.py lanes``, tested by its own file), so the lane jobs are
+    skipped by their empty list; admission, the base images and the firmware are not."""
+    assert "unix != '[]'" in LANE_JOB["if"]
+    assert "guests != '[]'" in GUESTS_JOB["if"]
+    for name in ("admission", "base-images", "firmware"):
+        assert name in BED["jobs"]
+    assert set(BED["jobs"]) == {"admission", "lane", "base-images", "firmware", "guests-lane"}
 
 
 def test_the_copies_are_a_validated_list_of_one_to_ten():
@@ -112,13 +153,66 @@ def test_it_uses_only_the_actions_the_other_workflows_pin_the_same_way():
     assert inner == {"./.github/actions/hostless-setup"}
 
 
-def test_the_lanes_are_exactly_the_three_unix_ones_each_a_job_with_its_own_bed():
-    strategy = LANE_JOB["strategy"]
-    assert strategy["fail-fast"] is False
-    assert strategy["matrix"]["lane"] == LANES
+def test_the_lanes_come_from_the_admission_job_each_a_job_with_its_own_bed():
+    for job, output in ((LANE_JOB, "unix"), (GUESTS_JOB, "guests")):
+        strategy = job["strategy"]
+        assert strategy["fail-fast"] is False
+        listed = f"needs.admission.outputs.{output}"
+        assert strategy["matrix"]["record"] == "${{ fromJSON(" + listed + ") }}"
+        assert job["env"]["LANE_COMMAND"] == "${{ matrix.record.command }}"
+        assert job["env"]["BED_LABS"] == "${{ matrix.record.labs }}"
+        assert job["name"] == "${{ matrix.record.lane }} (copy ${{ matrix.copy }})"
     assert LANE_JOB["needs"] == ["admission", "base-images"]
-    assert LANE_JOB["env"]["LANE"] == "${{ matrix.lane }}"
-    assert LANE_JOB["name"] == "${{ matrix.lane }} (copy ${{ matrix.copy }})"
+
+
+def test_the_admission_job_says_which_lanes_run_by_the_one_table():
+    admission = BED["jobs"]["admission"]
+    assert admission["outputs"]["unix"] == "${{ steps.lanes.outputs.unix }}"
+    assert admission["outputs"]["guests"] == "${{ steps.lanes.outputs.guests }}"
+    assert admission["env"]["CALLED_LANES"] == "${{ inputs.lanes }}"
+    [lanes] = [s for s in admission["steps"] if s.get("id") == "lanes"]
+    assert lanes["run"] == (
+        "uv run --no-project --with tomli python scripts/bed/hosted.py lanes"
+        ' --event "$GITHUB_EVENT_NAME" --called "$CALLED_LANES" >> "$GITHUB_OUTPUT"'
+    )
+    assert "if" not in lanes, "every event has a lanes step"
+    assert admission["steps"][-1] is lanes
+
+
+def test_the_lanes_step_reads_the_tree_the_lane_jobs_check_out_and_every_event_has_uv_and_python():
+    """The checkout after the shared steps has no condition and no ref (the default, the tree
+    the lane jobs get), so a branch older than the table still has it; uv and Python are set up
+    only where the shared steps did not."""
+    steps = BED["jobs"]["admission"]["steps"]
+    shared = _load("ci.yml")["jobs"]["gate-admission"]["steps"]
+    extra = steps[1 + len(shared) : -1]
+    assert [s.get("uses", s.get("name")) for s in extra] == [
+        "actions/checkout@v7.0.1",
+        "astral-sh/setup-uv@v10.4.2",
+        "Set up Python 3.10",
+    ]
+    assert "if" not in extra[0]
+    assert "with" not in extra[0]
+    for step in extra[1:]:
+        assert step["if"] == "env.AWAIT_LOCAL_GATE != 'true'"
+    assert extra[1]["with"] == {
+        "version-file": "uv.lock",
+        "save-cache": "${{ github.ref == 'refs/heads/main' }}",
+        "enable-cache": False,
+    }
+    assert extra[2]["run"] == "uv python install 3.10"
+
+
+def test_a_lane_job_with_no_lane_is_skipped_for_github_refuses_an_empty_matrix():
+    assert LANE_JOB["if"] == LANE_IF
+    assert GUESTS_JOB["if"] == GUESTS_IF
+
+
+def test_the_firmware_is_skipped_for_a_called_run_with_no_guests_lane_and_nothing_else():
+    assert FIRMWARE_JOB["if"] == (
+        "${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}"
+    )
+    assert FIRMWARE_JOB["needs"] == ["admission"]
 
 
 def test_the_lane_step_is_one_command_that_returns_the_lanes_own_status():
@@ -126,10 +220,7 @@ def test_the_lane_step_is_one_command_that_returns_the_lanes_own_status():
     without pipefail, which a `run:` step does not set), no `if:`, and no continue-on-error on the
     step or the job. The copy to the log is `runner_bed run --log`'s, tested on real commands."""
     lane = _step("Run the lane")
-    assert lane["run"].strip() == (
-        "uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt"
-        ' -- make "$LANE" $LANE_ARGS'
-    )
+    assert lane["run"].strip() == LANE_RUNS
     for hidden in ("|", ";", "&&", "||", "tee", "pipefail", "rc=", "exit "):
         assert hidden not in lane["run"], hidden
     assert "if" not in lane
@@ -154,7 +245,7 @@ def test_the_output_is_coloured_as_ci_yml_sets_it():
 
 def test_the_view_the_python_and_the_workers_are_the_local_beds():
     env = LANE_JOB["env"]
-    assert env["BED_LABS"] == "unix"
+    assert env["BED_LABS"] == "${{ matrix.record.labs }}"
     assert env["COVERAGE_WORKERS"] == "4"
     floor = (CHECKOUT_ROOT / ".python-versions").read_text().split()[0]
     assert env["UV_PYTHON"] == floor
@@ -164,10 +255,10 @@ def test_the_view_the_python_and_the_workers_are_the_local_beds():
     assert any(s.get("with", {}).get("python") == floor for s in GUESTS_STEPS if "uses" in s)
 
 
-def _labs_a_lane_needs(lane: str) -> "list[str]":
-    """The labs *lane*'s lease line asks for, as a real ``make -n`` reads the Makefile's list."""
+def _labs_a_lane_needs(key: str) -> "list[str]":
+    """The labs lane *key*'s lease line asks for, as ``make -n`` reads the Makefile's list."""
     done = subprocess.run(
-        ["make", "-n", lane],
+        ["make", "-n", *shlex.split(key)[1:]],
         cwd=CHECKOUT_ROOT,
         env={k: v for k, v in os.environ.items() if k not in ("BED_LABS", "MAKEFLAGS")},
         capture_output=True,
@@ -181,12 +272,18 @@ def _labs_a_lane_needs(lane: str) -> "list[str]":
     return re.findall(r"--needs-lab (\S+)", acquire)
 
 
-@pytest.mark.parametrize("lane", LANES)
-def test_the_view_is_exactly_the_labs_each_lane_it_runs_needs(lane):
-    """The workflow's view equals the Makefile's list, which is the list's only copy."""
-    needs = _labs_a_lane_needs(lane)
-    assert needs, f"{lane} names no lab"
-    assert set(LANE_JOB["env"]["BED_LABS"].split(",")) == set(needs)
+@pytest.mark.parametrize("key", list(RUNNER_LANES))
+def test_the_view_is_exactly_the_labs_each_lane_it_runs_needs(key):
+    """The table's labs equal the Makefile's list, which is the list's only copy."""
+    needs = _labs_a_lane_needs(key)
+    assert needs, f"{key} names no lab"
+    assert set(RUNNER_LANES[key].labs.split(",")) == set(needs)
+
+
+@pytest.mark.parametrize("key", list(RUNNER_LANES))
+def test_a_lane_has_guests_exactly_when_its_view_holds_more_than_the_unix_hosts(key):
+    lane = RUNNER_LANES[key]
+    assert lane.guests is (lane.labs != "unix")
 
 
 def test_the_bed_comes_up_before_the_lane_and_what_explains_it_is_kept_after_whatever_it_did():
@@ -226,21 +323,25 @@ def test_a_changed_tree_is_red_by_gitignore_alone():
     ignored = (CHECKOUT_ROOT / ".gitignore").read_text().splitlines()
     assert "reports/" in ignored, "the lanes' own output directory is ignored by .gitignore"
     kept = _step("Keep the results")["with"]
-    assert kept["name"] == "bed-${{ matrix.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}"
+    assert kept["name"] == (
+        "bed-${{ matrix.record.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}"
+    )
 
 
-def test_the_first_job_is_the_gate_admission_step_for_step_with_one_step_more():
-    """One source for the admission: every step of ci.yml's job, in order, equal to this one's
-    (the checkout's ref and depth, the uv setup, the wait), its time limit, permissions, condition
-    and token; the one step added turns ``runs`` into the copies."""
+def test_the_first_job_is_the_gate_admission_step_for_step_with_steps_before_and_after():
+    """One source for the admission: every step of ci.yml's job, in order and with nothing between
+    them, equal to this one's (the checkout's ref and depth, the uv setup, the wait), its time
+    limit, permissions, condition and token. The step before turns ``runs`` into the copies;
+    the steps after are the lanes' (tested above)."""
     ci = _load("ci.yml")["jobs"]["gate-admission"]
     here = BED["jobs"]["admission"]
     assert here["steps"][0]["id"] == "copies"
-    assert here["steps"][1:] == ci["steps"]
+    assert here["steps"][1 : 1 + len(ci["steps"])] == ci["steps"]
     assert here["timeout-minutes"] == ci["timeout-minutes"]
     assert here["permissions"] == ci["permissions"]
     assert here["runs-on"] == ci["runs-on"]
-    assert {k: v for k, v in here["env"].items() if k != "RUNS"} == ci["env"]
+    extra = {"RUNS", "CALLED_LANES"}
+    assert {k: v for k, v in here["env"].items() if k not in extra} == ci["env"]
 
 
 def test_no_other_workflow_runs_or_names_a_bed_lane():
@@ -255,16 +356,14 @@ def test_no_other_workflow_runs_or_names_a_bed_lane():
         assert not [line for line in code if _BED_LANE_WORDS.search(line)], path.name
 
 
-def test_the_workflow_names_no_lane_but_the_three_unix_ones_and_the_guests_conformance():
-    words = set(_BED_LANE_WORDS.findall((_WORKFLOWS / "bed.yml").read_text()))
-    assert words <= {"coverage-bed", "conformance-bed", "stability-tunnel"}
-    code = "\n".join(
-        line
-        for line in (_WORKFLOWS / "bed.yml").read_text().splitlines()
-        if not line.lstrip().startswith("#")
+def test_the_workflow_names_no_lane_for_the_table_of_hosted_py_is_the_only_one():
+    """The lanes a run has, with their commands, labs and guests, are ``RUNNER_LANES``; a name
+    here would be a second copy that a new lane must be added to twice."""
+    text = (_WORKFLOWS / "bed.yml").read_text()
+    assert not _BED_LANE_WORDS.findall(text)
+    assert "make " not in "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
-    named = set(re.findall(r"(?:coverage|conformance)-bed[-\w]*|stability-[\w]+", code))
-    assert named == set(LANES) | set(GUESTS_LANES)
 
 
 # --- the firmware job and the guests lane ---------------------------------------------------
@@ -332,7 +431,7 @@ def test_the_artifact_step_runs_on_a_hit_and_a_miss_and_holds_what_the_lane_need
 
 def test_the_guests_lane_runs_when_admission_passed_and_is_red_not_skipped_without_firmware():
     cond = GUESTS_JOB["if"]
-    assert cond == "${{ !cancelled() && needs.admission.result == 'success' }}"
+    assert cond == GUESTS_IF
     assert GUESTS_JOB["needs"] == ["admission", "firmware", "base-images"]
     # `!cancelled()` and not `always()`: a cancelled run is not turned into a start; admission
     # that failed, was cancelled or skipped is not `success`, so no lane starts; firmware that
@@ -356,9 +455,9 @@ def test_the_guests_lane_runs_when_admission_passed_and_is_red_not_skipped_witho
     assert "uses" not in second
 
 
-def test_the_lane_jobs_run_when_admission_passed_and_the_other_jobs_have_no_condition():
-    assert LANE_JOB["if"] == GUESTS_JOB["if"]
-    assert "if" not in FIRMWARE_JOB
+def test_the_lane_jobs_run_when_admission_passed_and_only_the_firmware_has_another_condition():
+    assert LANE_JOB["if"] == LANE_IF
+    assert "if" in FIRMWARE_JOB
     assert "if" not in IMAGES_JOB
     assert "if" not in BED["jobs"]["admission"]
 
@@ -375,10 +474,7 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     )
     assert names.index(fetch["name"]) < names.index(up["name"]) < names.index(lane["name"])
     assert names.index("The firmware job must have succeeded") == 0
-    assert lane["run"].strip() == (
-        "uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt"
-        ' -- make "$LANE" $LANE_ARGS'
-    )
+    assert lane["run"].strip() == LANE_RUNS
     assert "if" not in lane
     assert "continue-on-error" not in lane
     assert (
@@ -403,24 +499,23 @@ def test_the_guests_lane_shares_the_unix_jobs_setup_and_tree_check_and_the_copie
         assert "./.github/actions/bed-tree-clean" in uses
     assert GUESTS_JOB["strategy"]["fail-fast"] is False
     assert GUESTS_JOB["strategy"]["matrix"]["copy"] == LANE_JOB["strategy"]["matrix"]["copy"]
-    assert GUESTS_JOB["env"]["LANE"] == "${{ matrix.record.lane }}"
+    assert GUESTS_JOB["env"]["LANE_COMMAND"] == LANE_JOB["env"]["LANE_COMMAND"]
 
 
-def test_each_guests_record_holds_the_labs_its_lane_needs():
-    records = GUESTS_JOB["strategy"]["matrix"]["record"]
-    assert [r["lane"] for r in records] == GUESTS_LANES
-    assert GUESTS_JOB["env"]["BED_LABS"] == "${{ matrix.record.labs }}"
-    assert GUESTS_JOB["env"]["LANE_ARGS"] == "${{ matrix.record.args }}"
-    for record in records:
-        assert set(record) == {"lane", "labs", "args"}
-        assert set(record["labs"].split(",")) == set(_labs_a_lane_needs(record["lane"]))
+def test_a_lane_is_run_by_its_own_line_and_no_job_restates_an_argument_of_it():
+    for job in (LANE_JOB, GUESTS_JOB):
+        assert "LANE" not in job["env"]
+        assert "LANE_ARGS" not in job["env"]
 
 
-def test_no_job_of_the_pull_request_workflow_waits_for_the_guests():
+def test_only_the_verdict_and_the_failure_report_wait_for_the_called_bed_workflow():
+    """The guests lane lives in the called workflow, so no job of ci.yml can name it: the called
+    run as a whole is `bed-lanes`, and nothing else of the pull request workflow waits for it."""
     ci = _load("ci.yml")
-    for job in ci["jobs"].values():
+    for job_id, job in ci["jobs"].items():
         needs = job.get("needs", [])
-        assert not {"firmware", "guests-lane"} & set([needs] if isinstance(needs, str) else needs)
+        needs = [needs] if isinstance(needs, str) else needs
+        assert "bed-lanes" not in needs or job_id in {"bed", "report-failure"}, job_id
 
 
 def test_the_restore_step_is_named_and_comes_between_the_key_and_the_build():
@@ -521,9 +616,9 @@ def test_the_base_images_are_verified_after_a_hit_and_a_fill_and_before_the_uplo
 
 
 def test_every_lane_job_is_red_not_skipped_when_the_base_images_job_is():
-    for job in (LANE_JOB, GUESTS_JOB):
+    for job, condition in ((LANE_JOB, LANE_IF), (GUESTS_JOB, GUESTS_IF)):
         assert "base-images" in job["needs"]
-        assert job["if"] == "${{ !cancelled() && needs.admission.result == 'success' }}"
+        assert job["if"] == condition
         [guard] = [s for s in job["steps"] if "The base-images job must have" in s.get("name", "")]
         assert guard["if"] == "needs.base-images.result != 'success'"
         assert "exit 1" in _commands(guard["run"])
@@ -563,3 +658,246 @@ def test_the_image_key_step_has_its_id_and_no_image_download_or_bring_up_has_a_c
         for name in ("Fetch the base images", "Bring the bed up"):
             [step] = [s for s in steps if s.get("name") == name]
             assert "if" not in step, name
+
+
+# --- the jobs of ci.yml that choose, call and judge the hosted lanes ------------------------
+
+CI = _load("ci.yml")
+CI_JOBS = CI["jobs"]
+RUN_LISTED = "needs.bed-scope.outputs.run != '' && needs.bed-scope.outputs.run != '[]'"
+
+
+def _runs(job_id: str) -> "dict[str, str]":
+    """The scripts of a job's steps by step id (a step with no id by its name)."""
+    steps = CI_JOBS[job_id]["steps"]
+    return {s.get("id", s.get("name", "")): s["run"] for s in steps if "run" in s}
+
+
+def test_the_scope_job_uses_the_range_budget_scope_made_and_makes_none_of_its_own():
+    scope = CI_JOBS["bed-scope"]
+    assert scope["needs"] == ["gate-admission", "budget-scope"]
+    for step in scope["steps"]:
+        if step.get("id") in ("base-answer", "head-answer"):
+            assert step["env"]["BASE"] == "${{ needs.budget-scope.outputs.base }}"
+            assert step["env"]["HEAD"] == "${{ needs.budget-scope.outputs.head }}"
+    for script in _runs("bed-scope").values():
+        for restated in ("merge-base", "BEFORE", "origin/main", "0000000"):
+            assert restated not in script, restated
+
+
+def test_the_scope_job_asks_the_base_first_alone_then_the_head_then_says_what_has_to_run():
+    scope = CI_JOBS["bed-scope"]
+    assert set(scope["outputs"]) == {"judge", "base_needed", "head_needed", "run"}
+    ids = [s["id"] for s in scope["steps"] if "id" in s]
+    assert ids == ["workspace", "base-answer", "head-answer", "to-run"]
+    workspace, base, head, run = (_runs("bed-scope")[i] for i in ids)
+    assert 'hosted "$HEAD_TREE"' not in base, "the head's copy is not run for the base's answer"
+    assert 'hosted "$RUNNER_TEMP/bed-head" needed' in head
+    assert 'hosted "$COPY" scope --needed "$BASE_NEEDED" --needed "$HEAD_NEEDED"' in run
+    assert 'git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"' in workspace
+    for script in (workspace, base, head, run):
+        assert "${{" not in script
+
+
+def test_the_judge_is_the_base_when_it_has_the_file_and_the_head_only_when_it_alone_has_it():
+    base = _runs("bed-scope")["base-answer"]
+    has_file = r'-f "\$PWD/scripts/bed/hosted.py" \]; then\n\s+JUDGE=base'
+    assert re.search(has_file, base)
+    head_only = r'elif \[ -f "\$HEAD_TREE/scripts/bed/hosted.py" \]; then\n[^\n]*\n\s+JUDGE=head'
+    assert re.search(head_only, base)
+    neither = r"else\n[^\n]*\n\s+JUDGE=none\n"
+    assert re.search(neither, base)
+    assert base.count("|| ") == 0, "no fallback of any kind when the base has the file"
+
+
+def test_the_called_workflow_runs_for_what_has_no_green_evidence_and_only_for_a_listed_run():
+    lanes = CI_JOBS["bed-lanes"]
+    assert lanes["needs"] == ["gate-admission", "bed-scope"]
+    assert lanes["if"] == RUN_LISTED
+    assert lanes["uses"] == "./.github/workflows/bed.yml"
+    assert lanes["with"] == {"lanes": "${{ needs.bed-scope.outputs.run }}"}
+    assert lanes["permissions"] == {"contents": "read", "statuses": "read"}
+    assert "steps" not in lanes
+
+
+def test_the_verdict_job_always_runs_and_is_red_unless_admission_and_the_range_succeeded():
+    job = CI_JOBS["bed"]
+    assert job["needs"] == ["gate-admission", "budget-scope", "bed-scope", "bed-lanes"]
+    assert job["if"] == "always()"
+    assert job["permissions"] == {"contents": "read", "actions": "read", "statuses": "read"}
+    first = job["steps"][0]
+    assert first["env"] == {
+        "ADMISSION": "${{ needs.gate-admission.result }}",
+        "BUDGET": "${{ needs.budget-scope.result }}",
+    }
+    assert '[ "$ADMISSION" = success ]' in first["run"]
+    assert '[ "$BUDGET" = success ]' in first["run"]
+    assert "exit 1" in first["run"]
+    assert "if" not in first
+
+
+def test_the_verdict_step_checks_the_scope_first_then_names_the_copy_and_joins_both_lists():
+    step = next(s for s in CI_JOBS["bed"]["steps"] if "verdict" in s.get("run", ""))
+    assert step["env"] == {
+        "SCOPE_RESULT": "${{ needs.bed-scope.result }}",
+        "JUDGE": "${{ needs.bed-scope.outputs.judge }}",
+        "BASE_NEEDED": "${{ needs.bed-scope.outputs.base_needed }}",
+        "HEAD_NEEDED": "${{ needs.bed-scope.outputs.head_needed }}",
+        "TRUSTED": "${{ needs.budget-scope.outputs.trusted }}",
+        "EVENT_NAME": "${{ github.event_name }}",
+        "HEAD": "${{ needs.budget-scope.outputs.head }}",
+    }
+    script = step["run"]
+    assert script.index('[ "$SCOPE_RESULT" = success ]') < script.index("COPY=")
+    for judge in ("base)", "head)", "none)", "*)"):
+        assert judge in script
+    assert '[ -n "$TRUSTED" ]' in script
+    assert '--needed "$BASE_NEEDED" --needed "$HEAD_NEEDED"' in script
+    assert "--evidence" not in script
+    assert "${{" not in script
+
+
+def test_local_lane_evidence_is_asked_for_on_pull_requests_only_by_the_judging_copy():
+    """A push runs every needed lane; the evidence names are fixed before the head's code ran."""
+    verdict = next(s for s in CI_JOBS["bed"]["steps"] if "verdict" in s.get("run", ""))["run"]
+    to_run = _runs("bed-scope")["to-run"]
+    for script in (verdict, to_run):
+        assert script.count("EVIDENCE=(") == 2, "emptied first, filled under one condition"
+        filled = script[script.index('if [ "$EVENT_NAME" = pull_request ]') :]
+        closing = re.search(r"\n\s*fi\n", filled)
+        assert closing
+        assert filled.index("--sha") < closing.start(), "inside the condition"
+        assert script.index("EVIDENCE=()") < script.index('"$EVENT_NAME" = pull_request')
+        assert '"${EVIDENCE[@]}"' in script
+        assert '--sha "$HEAD"' in script
+    assert '--tree "$TREE"' in to_run
+    assert '--tree "$(git rev-parse "$HEAD^{tree}")"' in verdict
+    assert '--repo-slug "$GITHUB_REPOSITORY"' in to_run
+    assert "evidence" not in _runs("bed-scope")["head-answer"].lower()
+
+
+def test_the_scope_step_reads_the_statuses_with_a_token_of_its_own_and_the_job_may_only_read():
+    job = CI_JOBS["bed-scope"]
+    assert job["permissions"] == {"contents": "read", "statuses": "read"}
+    to_run = next(s for s in job["steps"] if s.get("id") == "to-run")
+    assert to_run["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert to_run["env"]["TREE"] == "${{ steps.workspace.outputs.tree }}"
+    assert to_run["env"]["HEAD"] == "${{ needs.budget-scope.outputs.head }}"
+    assert "tree=" in _runs("bed-scope")["workspace"], "the tree is read from git, first"
+
+
+def test_the_scope_and_verdict_scripts_take_every_expression_through_env():
+    """An expression holding JSON inlined into a script is code the list can write."""
+    for job_id in ("bed-scope", "bed"):
+        for step in CI_JOBS[job_id]["steps"]:
+            if "run" in step:
+                assert "${{" not in step["run"], (job_id, step.get("name"))
+
+
+def test_the_scope_job_checks_out_the_base_in_full_depth_and_fetches_the_head_to_a_worktree():
+    steps = CI_JOBS["bed-scope"]["steps"]
+    [checkout] = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
+    assert checkout["with"] == {
+        "ref": "${{ needs.budget-scope.outputs.trusted }}",
+        "fetch-depth": 0,
+    }
+    workspace = _runs("bed-scope")["workspace"]
+    assert 'git fetch --no-tags origin "$HEAD"' in workspace
+    assert 'git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"' in workspace
+
+
+def test_the_scope_and_verdict_jobs_are_light_and_the_failure_report_waits_for_all_three():
+    for job_id in ("bed-scope", "bed"):
+        [uv] = [s for s in CI_JOBS[job_id]["steps"] if s.get("uses", "").startswith("astral-sh")]
+        assert uv["with"]["enable-cache"] is False, job_id
+    assert {"bed-scope", "bed-lanes", "bed"} <= set(CI_JOBS["report-failure"]["needs"])
+    assert "bed" not in json.loads((CHECKOUT_ROOT / ".github/required_contexts.json").read_text())
+
+
+@pytest.mark.parametrize("job", [LANE_JOB, GUESTS_JOB])
+def test_the_job_name_the_workflow_gives_a_lane_is_the_one_the_verdict_looks_for(job):
+    """The name format lives in bed.yml and in the pattern of hosted.py: render one, judge it."""
+    from scripts.bed import hosted
+
+    group = "unix" if job is LANE_JOB else "guests"
+    lanes = hosted.lanes_for("workflow_dispatch")[group]
+    assert lanes
+    for record in lanes:
+        name = job["name"].replace("${{ matrix.record.lane }}", record["lane"])
+        name = name.replace("${{ matrix.copy }}", "1")
+        called = f"bed-lanes / {name}"
+        jobs = [{"name": called, "status": "completed", "conclusion": "success"}]
+        pair = json.dumps([[record["command"], record["lane"]]])
+        assert hosted.verdict("success", pair, jobs, {}).ok, called
+
+
+def test_the_range_comes_from_a_git_only_step_that_runs_before_any_project_code():
+    """bed-scope and bed trust budget-scope's `base` and `head`, so no script of the checkout
+    may be able to write them: they come from a step that uses git alone, and the step that
+    does run project code takes them through `env` and writes neither."""
+    job = CI_JOBS["budget-scope"]
+    assert job["outputs"]["base"] == "${{ steps.range.outputs.base }}"
+    assert job["outputs"]["trusted"] == "${{ steps.range.outputs.trusted }}"
+    assert job["outputs"]["head"] == "${{ steps.range.outputs.head }}"
+    steps = job["steps"]
+    ids = [s.get("id") for s in steps]
+    assert ids.index("range") < ids.index("scope")
+    for step in steps[: ids.index("range") + 1]:
+        script = step.get("run", "")
+        for project in ("uv ", "python", "scripts/", "make "):
+            assert project not in script, (step.get("name"), project)
+    assert steps[0].get("uses", "").startswith("actions/checkout")
+    scope = steps[ids.index("scope")]
+    assert scope["env"] == {
+        "BASE": "${{ steps.range.outputs.base }}",
+        "HEAD": "${{ steps.range.outputs.head }}",
+    }
+    assert "base=" not in scope["run"]
+    assert "head=" not in scope["run"]
+    assert "${{" not in scope["run"]
+
+
+def test_the_scope_and_verdict_jobs_run_the_bases_copy_under_no_uv_configuration_of_the_head():
+    """The workspace's own uv.toml or [tool.uv] could name an index or a Python mirror that serves
+    code, and its .python-version could pick the interpreter: neither may, whichever tree it is."""
+    for job_id in ("bed-scope", "bed"):
+        env = CI_JOBS[job_id]["env"]
+        assert env["UV_NO_CONFIG"] == "1", job_id
+        assert env["UV_PYTHON"] == "3.10", job_id
+
+
+def _first_index(steps, wanted):
+    return next(i for i, step in enumerate(steps) if wanted(step))
+
+
+def test_the_base_is_checked_out_before_uv_is_set_up_in_both_jobs():
+    """uv runs a .venv/bin/python it finds in the working directory or above it: the workspace
+    of a job that judges is the base, from before uv is set up, and never the head's tree."""
+    for job_id in ("bed-scope", "bed"):
+        steps = CI_JOBS[job_id]["steps"]
+        checkout = _first_index(steps, lambda s: s.get("uses", "").startswith("actions/checkout"))
+        setup = _first_index(steps, lambda s: s.get("uses", "").startswith("astral-sh/setup-uv"))
+        assert checkout < setup, job_id
+        ref = steps[checkout]["with"]["ref"]
+        assert "needs.budget-scope.outputs.trusted" in ref, job_id
+        assert "github.sha" not in ref, job_id
+        assert "pull_request.head" not in ref, job_id
+    scope_steps = CI_JOBS["bed-scope"]["steps"]
+    assert scope_steps[0]["with"]["ref"] == "${{ needs.budget-scope.outputs.trusted }}"
+    ids = [s.get("id") for s in scope_steps]
+    assert ids.index("workspace") < _first_index(
+        scope_steps, lambda s: s.get("uses", "").startswith("astral-sh/setup-uv")
+    )
+
+
+def test_the_verdict_job_takes_the_head_as_workspace_only_when_the_head_judges():
+    steps = CI_JOBS["bed"]["steps"]
+    [checkout] = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
+    assert checkout["if"] == "needs.bed-scope.outputs.judge != 'none'"
+    assert checkout["with"]["ref"] == (
+        "${{ needs.bed-scope.outputs.judge == 'head' && needs.budget-scope.outputs.head"
+        " || needs.budget-scope.outputs.trusted }}"
+    )
+    for step in steps[1:-1]:
+        assert step["if"] == "needs.bed-scope.outputs.judge != 'none'", step
+    assert "worktree" not in steps[-1]["run"]

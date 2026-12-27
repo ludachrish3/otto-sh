@@ -12,7 +12,6 @@ import types
 from pathlib import Path
 
 import pytest
-import yaml
 from _pytest.mark.expression import Expression
 
 from scripts import check_breaking_marks
@@ -3569,25 +3568,26 @@ def test_a_config_row_is_every_reader_of_its_file(path, names):
     assert gs.config_readers(sources, names) == gs.CONFIG_ROWS[path]
 
 
+def _runner_records() -> "list[dict[str, str]]":
+    from scripts.bed import hosted
+
+    every = hosted.lanes_for("workflow_dispatch")
+    return [*every["unix"], *every["guests"]]
+
+
 def test_the_runners_tunnel_soak_runs_once_as_the_gate_runs_it():
-    """The bed workflow's words for one pass of the soak are :func:`gs.stability_once`'s."""
-    workflow = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())
-    words = gs.stability_once("stability-tunnel").split()[2:]
-    assert words
-    assert workflow["jobs"]["lane"]["env"]["LANE_ARGS"] == (
-        f"${{{{ matrix.lane == 'stability-tunnel' && '{' '.join(words)}' || '' }}}}"
-    )
+    """The runner's command for one pass of the soak is :func:`gs.stability_once`'s line."""
+    [record] = [r for r in _runner_records() if r["lane"] == "stability-tunnel"]
+    assert record["command"] == gs.stability_once("stability-tunnel")
 
 
-def test_the_runners_guests_lanes_take_the_gates_arguments_and_stay_local_for_the_gate():
-    workflow = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())
-    records = workflow["jobs"]["guests-lane"]["strategy"]["matrix"]["record"]
+def test_the_runners_lanes_take_the_gates_arguments():
+    records = _runner_records()
     assert records
     for record in records:
         lane = record["lane"]
-        once = gs.stability_once(lane).split()[2:] if lane.startswith("stability-") else []
-        assert record["args"] == " ".join(once), lane
-        assert not [key for key in gs.HOSTED_LANES if lane in key], lane
+        expected = gs.stability_once(lane) if lane.startswith("stability-") else f"make {lane}"
+        assert record["command"] == expected, lane
 
 
 # --- LANE_PARTS: one table says what a bed lane's parts are --------------------------------

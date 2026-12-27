@@ -8,6 +8,12 @@ oracle named for that diff. The status is an attestation, not a proof: it says
 the author's machine ran the tip lanes on that tree, and CI's ``gate-admission``
 job recomputes the same description from the pushed head and refuses a mismatch.
 
+A hosted lane (``gate_scope.HOSTED_LANES``) a developer ran on the local bed has a status of
+its own, ``bed-local/<slug of the lane key>``, whose description is ``v1 tree=<tree>
+lane=<digest of the key> at=<when the run ended, UTC>``: the evidence ``ci.yml``'s
+``bed-scope`` and ``bed`` read (:func:`bed_evidence`). ``local-gate`` never waits for it and
+its digest does not change.
+
 This file is the only writer and the only reader of that status, and of the
 CI verdict the release consults (:func:`ci_verdict`, read by
 ``release_record.py pending``): ``post`` and ``fail`` write it, ``await`` and
@@ -26,6 +32,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 CONTEXT = "local-gate"
@@ -68,6 +75,45 @@ class Description:
 def lane_digest(keys: "list[str]") -> str:
     """Return the short digest of the lane keys a gate ran (or a plan names)."""
     return hashlib.sha256("\n".join(keys).encode()).hexdigest()[:DIGEST_LEN]
+
+
+def lane_slug(key: str) -> str:
+    """Return a readable, unique file stem: 40 folded characters plus 8 hex of the key's digest.
+
+    The ONE spelling of a lane's name in a file name (the gate's stamp store) and in a status
+    context (:func:`lane_context`).
+    """
+    folded = re.sub(r"[^A-Za-z0-9.-]", "_", key[:40])
+    return f"{folded}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+
+
+LANE_CONTEXT_PREFIX = "bed-local/"
+"""The status context of a hosted lane a developer ran locally: prefix, then :func:`lane_slug`."""
+
+_LANE_DESCRIPTION_RE = re.compile(
+    rf"^{VERSION} tree=([0-9a-f]{{40}}) lane=([0-9a-f]{{{DIGEST_LEN}}})(?: at=(.*))?$"
+)
+_LANE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def lane_context(key: str) -> str:
+    """Return the status context that carries a local run of lane *key*."""
+    return f"{LANE_CONTEXT_PREFIX}{lane_slug(key)}"
+
+
+def lane_time(written_at: str) -> str:
+    """Return the store's ``written_at`` (ISO 8601 with an offset) as UTC, whole seconds, ``Z``."""
+    when = datetime.fromisoformat(written_at)
+    return when.astimezone(timezone.utc).strftime(_LANE_TIME_FORMAT)
+
+
+def lane_description(tree: str, key: str, at: str) -> str:
+    """Return the description of the local run of *key* on *tree* that ended at *at*.
+
+    The status says when the RUN ended (:func:`lane_time`), never when it was posted: a post is
+    a repeat of a result the store holds, and a late one must not outrank a newer run.
+    """
+    return f"{VERSION} tree={tree} lane={lane_digest([key])} at={at}"
 
 
 def format_description(d: Description) -> str:
@@ -120,6 +166,62 @@ def run_gh(args: "list[str]", *, timeout: float = GH_TIMEOUT) -> GhResult:
     return GhResult(done.returncode, done.stdout, done.stderr)
 
 
+GH_API_TIMEOUT = 120.0
+"""Seconds one ``gh api`` call may take: a job's log is large."""
+
+
+def gh_api(
+    endpoint: str,
+    jq: "str | None" = None,
+    *,
+    paginate: bool = False,
+    timeout: float = GH_API_TIMEOUT,
+) -> str:
+    """Return ``gh api <endpoint>``'s output, filtered by *jq* if given, or raise ``OSError``.
+
+    *paginate* follows every page, for a listing that must be whole (a run's
+    jobs). Never for a query that wants the newest row of a long history: it
+    would walk the history.
+    """
+    args = ["api", endpoint]
+    if paginate:
+        args.append("--paginate")
+    if jq is not None:
+        args += ["--jq", jq]
+    result = run_gh(args, timeout=timeout)
+    if result.status != 0:
+        raise OSError(f"gh api {endpoint}: {result.stderr.strip() or result.status}")
+    return result.stdout
+
+
+def gh_rows(api: "Callable[..., str]", endpoint: str, jq: str) -> "list[dict]":
+    """Return every row of a paginated list, read through *api* (:func:`gh_api`).
+
+    The ONE reader of a paged ``gh api`` list: every page, one JSON object a line (a paginated
+    answer is not one JSON document). Raises ``OSError`` naming the reason when GitHub does
+    not answer, the answer is not JSON, or a row is not an object.
+    """
+    listing = api(endpoint, jq, paginate=True)
+    try:
+        rows = [json.loads(line) for line in listing.splitlines() if line.strip()]
+    except ValueError as exc:
+        raise OSError(f"gh api {endpoint}: the answer is not JSON ({exc})") from exc
+    if not all(isinstance(row, dict) for row in rows):
+        raise OSError(f"gh api {endpoint}: a row is not an object")
+    return rows
+
+
+def run_jobs(api: "Callable[..., str]", slug: str, run_id: str) -> "list[dict]":
+    """Return every job of the latest attempt of run *run_id*, read through *api* (:func:`gh_api`).
+
+    The ONE reader of a run's jobs: every page, one JSON object a line (a paginated
+    answer is not one JSON document). Raises ``OSError`` naming the reason when GitHub
+    does not answer or the answer is not JSON.
+    """
+    endpoint = f"repos/{slug}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"
+    return gh_rows(api, endpoint, ".jobs[]")
+
+
 def poll(
     predicate: "Callable[[], bool]",
     *,
@@ -153,10 +255,19 @@ class PostOutcome:
     ok: bool
     message: str
     no_commit: bool
+    warning: str = ""
 
 
-def _post(slug: str, sha: str, *, state: str, description: str, gh: GhRunner) -> GhResult:
-    """Post a ``local-gate`` status on *sha*: the one place the status is written."""
+def _post(
+    slug: str,
+    sha: str,
+    *,
+    state: str,
+    description: str,
+    gh: GhRunner,
+    context: str = CONTEXT,
+) -> GhResult:
+    """Post a status on *sha*, ``local-gate`` unless *context* says otherwise: the one writer."""
     return gh(
         [
             "api",
@@ -166,23 +277,129 @@ def _post(slug: str, sha: str, *, state: str, description: str, gh: GhRunner) ->
             "-f",
             f"state={state}",
             "-f",
-            f"context={CONTEXT}",
+            f"context={context}",
             "-f",
             f"description={description}",
         ]
     )
 
 
-def post_status(
-    slug: str, sha: str, desc: Description, *, state: str, gh: GhRunner = run_gh
-) -> PostOutcome:
-    """Post the ``local-gate`` status for *sha* in *state* (``success`` or ``failure``)."""
-    result = _post(slug, sha, state=state, description=format_description(desc), gh=gh)
+def _outcome(result: GhResult) -> PostOutcome:
     if result.status == 0:
         return PostOutcome(True, "", False)
     if "No commit found" in result.stderr + result.stdout:
         return PostOutcome(False, "push the branch, then make gate-status", True)
     return PostOutcome(False, result.stderr.strip(), False)
+
+
+def post_status(
+    slug: str, sha: str, desc: Description, *, state: str, gh: GhRunner = run_gh
+) -> PostOutcome:
+    """Post the ``local-gate`` status for *sha* in *state* (``success`` or ``failure``)."""
+    return _outcome(_post(slug, sha, state=state, description=format_description(desc), gh=gh))
+
+
+def post_lane_status(
+    slug: str, sha: str, tree: str, key: str, *, state: str, at: str, gh: GhRunner = run_gh
+) -> PostOutcome:
+    """Post the ``bed-local/...`` status of the run of lane *key* on *tree* that ended at *at*."""
+    result = _post(
+        slug,
+        sha,
+        state=state,
+        description=lane_description(tree, key, at),
+        gh=gh,
+        context=lane_context(key),
+    )
+    outcome = _outcome(result)
+    if outcome.ok and state == "success" and _posted_before_it_ended(result.stdout, at):
+        return PostOutcome(
+            True,
+            "",
+            False,
+            f"{key}: GitHub stamped the post earlier than the run's end time {at}, so the "
+            "success will not count: this machine's clock is ahead of GitHub's",
+        )
+    return outcome
+
+
+def _posted_before_it_ended(response: str, at: str) -> bool:
+    """Return whether the POST *response*'s ``created_at`` is earlier than the run's end *at*."""
+    try:
+        created = _run_time(json.loads(response).get("created_at"))
+    except (ValueError, AttributeError):
+        return False
+    ended = _run_time(at)
+    return created is not None and ended is not None and created < ended
+
+
+def _run_time(text: "str | None") -> "datetime | None":
+    """Return the UTC time of a status's ``at=`` field, or None when it is missing or unparsable."""
+    if not text:
+        return None
+    try:
+        return datetime.strptime(text, _LANE_TIME_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def bed_evidence(
+    slug: str,
+    sha: str,
+    tree: str,
+    keys: "list[str]",
+    *,
+    api: "Callable[..., str]" = gh_api,
+) -> "dict[str, str]":
+    """Return ``{key: "success" | "failure"}`` for the lanes of *keys* a local run speaks for.
+
+    Evidence is per lane key, exactly: only the statuses of the lane's own context count (a
+    whole lane's result never stands in for a part's). The latest run among them decides, by
+    the ``at=`` of the description (when the run ended), never by when it was posted; at the
+    same second a failure wins. Every status of the commit is read, not the newest of each
+    context. One attestation is one (state, at), however often it is posted, and its time is its
+    EARLIEST post. A status of another tree or lane digest, in another state than success or
+    failure, or that does not parse counts as none. So does a success with no readable ``at=``,
+    and a success whose ``at=`` is later than its earliest post (a run cannot end after GitHub
+    heard of it); a failure without a readable ``at=`` stays a failure and outranks everything.
+    A clock that runs behind, or a first post long after the run, cannot be told from the
+    statuses alone. A key with no evidence is absent. An answer GitHub cannot give raises
+    ``GateError``: never "no evidence", never green.
+    """
+    from scripts.gate_stamp_common import GateError  # lazy: stdlib-only at import
+
+    endpoint = f"repos/{slug}/commits/{sha}/statuses?per_page=100"
+    try:
+        rows = gh_rows(api, endpoint, ".[]")
+    except OSError as exc:
+        raise GateError(f"the local lane statuses of {sha[:12]} could not be read: {exc}") from exc
+    found: "dict[str, str]" = {}
+    for key in keys:
+        runs: "dict[tuple[str, str | None], datetime | None]" = {}
+        for row in rows:
+            parsed = _LANE_DESCRIPTION_RE.match(str(row.get("description", "")))
+            state = row.get("state")
+            if row.get("context") != lane_context(key) or parsed is None:
+                continue
+            if state not in ("success", "failure"):
+                continue
+            if parsed.group(1) != tree or parsed.group(2) != lane_digest([key]):
+                continue
+            known = [
+                t
+                for t in (runs.get((state, parsed.group(3))), _run_time(row.get("created_at")))
+                if t
+            ]
+            runs[(state, parsed.group(3))] = min(known) if known else None
+        best: "tuple[datetime, int] | None" = None
+        for (state, at), posted in runs.items():
+            when = _run_time(at)
+            if state == "success" and (when is None or (posted is not None and when > posted)):
+                continue
+            rank = (when or datetime.max.replace(tzinfo=timezone.utc), int(state == "failure"))
+            if best is None or rank > best:
+                best, found[key] = rank, state
+    return found
 
 
 def head_status(slug: str, sha: str, *, gh: GhRunner = run_gh) -> "Description | None":

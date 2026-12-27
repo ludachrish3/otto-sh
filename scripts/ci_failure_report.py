@@ -34,7 +34,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-from scripts.local_gate_status import run_gh  # noqa: E402 -- path set up above
+from scripts.local_gate_status import gh_api, run_jobs  # noqa: E402 -- path set up above
 
 NOT_PASSED = ["failure", "timed_out", "cancelled"]
 """The job conclusions the report lists. ``skipped`` is a job a failed ``needs`` never started."""
@@ -55,9 +55,6 @@ LINE_LIMIT = 500
 COMMIT_LIMIT = 40
 """Commits the body lists; a longer range says how many more there are."""
 
-LOG_TIMEOUT = 120.0
-"""Seconds one job's log download may take: a matrix leg's log runs to megabytes."""
-
 RULE_ANCHOR = "docs/contributing.md#when-main-goes-red"
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z ")
@@ -67,30 +64,6 @@ _ANNOTATION = "##[error]"
 
 GhApi = Callable[..., str]
 """``gh_api(endpoint, jq=None, paginate=False)``: the response text, or ``OSError``."""
-
-
-def gh_api(
-    endpoint: str,
-    jq: "str | None" = None,
-    *,
-    paginate: bool = False,
-    timeout: float = LOG_TIMEOUT,
-) -> str:
-    """Return ``gh api <endpoint>``'s output, filtered by *jq* if given.
-
-    *paginate* follows every page, for a listing that must be whole (a run's
-    jobs). Never for a query that wants the newest row of a long history: it
-    would walk the history.
-    """
-    args = ["api", endpoint]
-    if paginate:
-        args.append("--paginate")
-    if jq is not None:
-        args += ["--jq", jq]
-    result = run_gh(args, timeout=timeout)
-    if result.status != 0:
-        raise OSError(f"gh api {endpoint}: {result.stderr.strip() or result.status}")
-    return result.stdout
 
 
 def _lines(log: str) -> "list[str]":
@@ -265,11 +238,8 @@ def render(
 
 def _failed_jobs(gh: GhApi, repo: str, run_id: str) -> "list[dict]":
     try:
-        listing = gh(
-            f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", ".jobs[]", paginate=True
-        )
-        jobs = [json.loads(line) for line in listing.splitlines() if line.strip()]
-    except (OSError, ValueError):
+        jobs = run_jobs(gh, repo, run_id)
+    except OSError:
         return []
     failed = []
     for job in jobs:

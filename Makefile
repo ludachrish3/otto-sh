@@ -2372,13 +2372,21 @@ gate-scope: ## (Quality) Classify the diff and print the exact gates for THIS co
 # (COVERAGE_STAMP_HARMLESS: the release's own knobs, not a lane's behaviour). BASE is the
 # runner's own control (the landing base), honoured from the command line like
 # gate-scope's, and never a lane knob; the runner strips it from lane envs.
-GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE $(COVERAGE_STAMP_HARMLESS),$(COVERAGE_STAMP_OVERRIDE_NAMES)),--overridden $(n))
+GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(COVERAGE_STAMP_HARMLESS),$(COVERAGE_STAMP_OVERRIDE_NAMES)),--overridden $(n))
 
-gate-tip: ## (Quality) The landing's gate: run the oracle's tip lanes over merge-base(base, HEAD)..HEAD, the base being origin's main, fetched, unless BASE= names one, and stamp the committed tree per lane on green, then post the local-gate status. The pre-push hook refuses an unstamped tip on every branch push, and any push to main; `make land` chains gate-tip, the push, the pull request and gate-status. Lanes already stamped for this tree are skipped. Refuses any other command-line variable. `uv run python scripts/gate_tip.py --force` re-runs, `--dry-run` only lists, `--timings [REV]` prints the stored lane timings of a rev's tree (the run ends with a table of the same shape).
-	@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) --remote origin --base "$(if $(filter command line,$(origin BASE)),$(BASE),)" $(GATE_TIP_OVERRIDES)
+# LOCAL_LANES="<lane key>;<lane key>" names hosted lanes (gate_scope.HOSTED_LANES keys; a whole lane
+# stands for its hosted parts) to run here as well, under the lease and with a stamp like any bed lane; gate-tip
+# refuses a value that is no hosted lane before it runs anything. It is a request to run more, never a
+# knob of a lane, so the override guard above exempts it. Like BASE it counts only from the command
+# line (an exported one is ignored), and it is passed as one shell word (a quote inside is escaped);
+# gate_tip.py splits it at `;`.
+LOCAL_LANE_ARGS = $(if $(filter command line,$(origin LOCAL_LANES)),$(if $(LOCAL_LANES),--local-lane $(call shell_word,$(LOCAL_LANES))))
+
+gate-tip: ## (Quality) The landing's gate: run the oracle's tip lanes over merge-base(base, HEAD)..HEAD, the base being origin's main, fetched, unless BASE= names one, and stamp the committed tree per lane on green, then post the local-gate status. The pre-push hook refuses an unstamped tip on every branch push, and any push to main; `make land` chains gate-tip, the push, the pull request and gate-status. Lanes already stamped for this tree are skipped. Refuses any other command-line variable. `LOCAL_LANES="<hosted lane key>;..."` also runs those hosted lanes here and posts their `bed-local/...` status. `uv run python scripts/gate_tip.py --force` re-runs, `--dry-run` only lists, `--timings [REV]` prints the stored lane timings of a rev's tree (the run ends with a table of the same shape).
+	@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) --remote origin --base "$(if $(filter command line,$(origin BASE)),$(BASE),)" $(GATE_TIP_OVERRIDES) $(LOCAL_LANE_ARGS)
 
 gate-status: ## (Quality) Post the local-gate status for HEAD (every stamped lane green for its tree; no pull request needed) and, when a pull request run exists, wait out or re-run its gate-admission job
-	@uv run --locked python scripts/gate_tip.py --repo . --status --remote origin
+	@uv run --locked python scripts/gate_tip.py --repo . --status --remote origin $(LOCAL_LANE_ARGS)
 
 land: ## (Quality) The landing in one command, from a feature branch: gate-tip, push the branch, a DRAFT pull request (an existing pull request for the branch is left alone), then gate-status
 	@b="$$(git branch --show-current)"; [ -n "$$b" ] && [ "$$b" != main ] || { echo "land: run on a feature branch (main takes no direct push)" >&2; exit 1; }
