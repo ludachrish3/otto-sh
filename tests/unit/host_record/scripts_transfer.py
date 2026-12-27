@@ -100,19 +100,19 @@ WALK = (
     'if [ -r "$p" ] && [ -x "$p" ]; then w "$p"; '
     "else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; "
     'elif [ -f "$p" ]; then printf \'f %s\\n\' "$p"; c=$((c+1)); fi; '
-    "done; }; c=0; "
-    "if [ -d {ra} ]; then printf 't d\\n'; "
-    "if [ -r {rb} ] && [ -x {rc} ]; then w {rd}; "
-    "else printf 'e %s\\n' {re}; c=$((c+1)); fi; "
-    "elif [ -e {rf} ] || [ -L {rg} ]; then printf 't f\\n'; "
-    "else a={rh}; while :; do "
+    "done; }; c=0\n"
+    "w0() { if [ -d \"$1\" ]; then printf 't d\\n'; "
+    'if [ -r "$1" ] && [ -x "$1" ]; then w "$1"; '
+    "else printf 'e %s\\n' \"$1\"; c=$((c+1)); fi; "
+    'elif [ -e "$1" ] || [ -L "$1" ]; then printf \'t f\\n\'; '
+    "else a=$1; while :; do "
     'case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n "$a" ] || a=/; '
     'if [ -e "$a" ] || [ "$a" = / ]; then break; fi; done; '
     "if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; "
-    "fi; "
+    "fi; }; w0 {root}; "
     "printf 'n %s\\n' \"$c\""
 )
-"""``recursive_transfer.walk_script``: the root operand eight times, each its own hole."""
+"""``recursive_transfer.walk_script``."""
 
 CHMOD = "chmod {mode} -- {paths}"
 """``transfer.chmod_command`` and the elevated transfer's ``chmod 600``/``chmod 0711``."""
@@ -608,10 +608,7 @@ def _walk_in_sh_c(shell: Shell, holes: dict[str, str]) -> Result:
 def _walk(shell: Shell, holes: dict[str, str]) -> Result:
     """``walk_script``: the listing as the shell's user, ``t``, entries, then ``n``."""
     files, who = shell.world.files, shell.who
-    roots = {holes[f"r{n}"] for n in "abcdefgh"}
-    if len(roots) != 1:
-        raise shell.fault(f"the walk names more than one root: {sorted(roots)!r}")
-    root = absolute(shell, one_word(shell, roots.pop()))
+    root = absolute(shell, one_word(shell, holes["root"]))
     lines: list[str] = []
 
     def walk(directory: str) -> None:
@@ -673,7 +670,6 @@ OWNER = r"[0-9]+(?::[0-9]+)?"
 
 _ONE = {"dir": PATH}
 _TWO = {"src": PATH, "dst": PATH}
-_ROOTS = "abcdefgh"
 
 SCRIPTS_TRANSFER: tuple[Script, ...] = (
     Script(
@@ -690,8 +686,8 @@ SCRIPTS_TRANSFER: tuple[Script, ...] = (
     Script("ran", sh_c(COPY_REGULAR, "{src} {dst}"), _copy_regular, _TWO),
     Script("ran", ACCOUNT, _account, dict.fromkeys(("ua", "ub", "uc"), ACCOUNT_NAME)),
     Script("ran", OWNERSHIP, _ownership, {"paths": PATHS}),
-    Script("ran", WALK, _walk, {f"r{h}": PATH for h in _ROOTS}),
-    Script("ran", f"sh -c {shlex.quote(WALK)}", _walk_in_sh_c, {f"r{h}": IN_SH_C for h in _ROOTS}),
+    Script("ran", WALK, _walk, {"root": PATH}),
+    Script("ran", f"sh -c {shlex.quote(WALK)}", _walk_in_sh_c, {"root": IN_SH_C}),
     Script("ran", CHMOD, _chmod, {"mode": MODE, "paths": PATHS}),
     Script("ran", CHOWN, _chown, {"owner": OWNER, "paths": PATHS}),
     Script("ran", MOVE, _move, _TWO),

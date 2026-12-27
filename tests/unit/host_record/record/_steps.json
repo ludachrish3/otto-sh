@@ -3754,6 +3754,18 @@
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
+"ran.06b2f8db": {
+"as": "erin",
+"channel": "c1.ch2",
+"command": "sh -c 'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'d %s\\n'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'e %s\\n'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'f %s\\n'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf '\"'\"'t d\\n'\"'\"'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf '\"'\"'e %s\\n'\"'\"' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf '\"'\"'t f\\n'\"'\"'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'t -\\n'\"'\"'; else printf '\"'\"'t ?\\n'\"'\"'; fi; fi; }; w0 /tmp/tree; printf '\"'\"'n %s\\n'\"'\"' \"$c\"'",
+"step": "ran"
+},
+"ran.06b664a7": {
+"as": "alice",
+"channel": "t1",
+"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf 't d\\n'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf 'e %s\\n' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf 't f\\n'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; }; w0 /tmp/tree; printf 'n %s\\n' \"$c\"",
+"step": "ran"
+},
 "ran.06ec8ddd": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4396,12 +4408,6 @@
 "command": "stat -L -c '%s %F' -- /tmp/file.bin",
 "step": "ran"
 },
-"ran.2cf46571": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf 't d\\n'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf 'e %s\\n' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf 't f\\n'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; printf 'n %s\\n' \"$c\"",
-"step": "ran"
-},
 "ran.2d4f8329": {
 "as": "alice",
 "channel": "t1",
@@ -4834,12 +4840,6 @@
 "command": "mv -- /tmp/file.bin.otto-00000001 /tmp/file.bin",
 "step": "ran"
 },
-"ran.441f1652": {
-"as": "erin",
-"channel": "c1.ch2",
-"command": "sh -c 'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'d %s\\n'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'e %s\\n'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'f %s\\n'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'t d\\n'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'e %s\\n'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'t f\\n'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'t -\\n'\"'\"'; else printf '\"'\"'t ?\\n'\"'\"'; fi; fi; printf '\"'\"'n %s\\n'\"'\"' \"$c\"'",
-"step": "ran"
-},
 "ran.446248e9": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -4904,6 +4904,12 @@
 "as": "worker",
 "channel": "p1.api",
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
+"step": "ran"
+},
+"ran.4693f3e3": {
+"as": "carol",
+"channel": "c1.ch1",
+"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf 't d\\n'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf 'e %s\\n' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf 't f\\n'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; }; w0 /tmp/tree; printf 'n %s\\n' \"$c\"",
 "step": "ran"
 },
 "ran.46da4c57": {
@@ -5396,6 +5402,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R0> 1003",
+"step": "ran"
+},
+"ran.61a28b54": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf 't d\\n'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf 'e %s\\n' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf 't f\\n'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; }; w0 /tmp/tree; printf 'n %s\\n' \"$c\"",
 "step": "ran"
 },
 "ran.61ec47d3": {
@@ -6400,12 +6412,6 @@
 "command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
-"ran.9aa85ad1": {
-"as": "carol",
-"channel": "c1.ch1",
-"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf 't d\\n'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf 'e %s\\n' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf 't f\\n'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; printf 'n %s\\n' \"$c\"",
-"step": "ran"
-},
 "ran.9aea2b4c": {
 "as": "root",
 "channel": "c2.ch2",
@@ -6844,6 +6850,12 @@
 "command": "mv -- /tmp/tree/sub/nested.bin.otto-00000002 /tmp/tree/sub/nested.bin",
 "step": "ran"
 },
+"ran.b6e5113d": {
+"as": "root",
+"channel": "c1.ch1",
+"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf 't d\\n'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf 'e %s\\n' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf 't f\\n'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; }; w0 /tmp/tree; printf 'n %s\\n' \"$c\"",
+"step": "ran"
+},
 "ran.b703008b": {
 "as": "bob",
 "channel": "t2",
@@ -7184,12 +7196,6 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c 'cp -- \"$1\" \"$2\" || exit; exec rm -f -- \"$1\"' sh /tmp/otto-xfer-root-<R0>/hold/file.bin /tmp/otto-xfer-root-<R0>/new/file.bin",
-"step": "ran"
-},
-"ran.c95fc031": {
-"as": "root",
-"channel": "c1.ch1",
-"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf 't d\\n'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf 'e %s\\n' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf 't f\\n'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; printf 'n %s\\n' \"$c\"",
 "step": "ran"
 },
 "ran.c9b8e7f1": {
@@ -8246,12 +8252,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "md5sum -- /tmp/otto-xfer-root-<R1>/in/file.bin.otto-00000001",
-"step": "ran"
-},
-"ran.fd9695d2": {
-"as": "alice",
-"channel": "t1",
-"command": "w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf 'd %s\\n' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf 'f %s\\n' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf 't d\\n'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf 'e %s\\n' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf 't f\\n'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; fi; printf 'n %s\\n' \"$c\"",
 "step": "ran"
 },
 "ran.fec5a257": {
@@ -10838,12 +10838,6 @@
 "command": "SUDO_PROMPT='<R8>:' sudo -S sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
 "step": "typed"
 },
-"typed.00d7275f": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R1>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
-"step": "typed"
-},
 "typed.01361921": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -10944,6 +10938,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R2>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R0> 1001",
+"step": "typed"
+},
+"typed.07f9cfa3": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; }; w0 /tmp/tree; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
 "step": "typed"
 },
 "typed.08da7243": {
@@ -11124,6 +11124,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0'\"'\"' sh /tmp/otto-xfer-root-<R3>/in'",
+"step": "typed"
+},
+"typed.162e1b86": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; }; w0 /tmp/tree; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
 "step": "typed"
 },
 "typed.169e5b76": {
@@ -11948,12 +11954,6 @@
 "command": "SUDO_PROMPT='<R4>:' sudo -S sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R1>/in/file.bin /tmp/otto-xfer-root-<R1>/hold/file.bin",
 "step": "typed"
 },
-"typed.5bcf41f0": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
-"step": "typed"
-},
 "typed.5bd96725": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -12020,12 +12020,6 @@
 "command": "SUDO_PROMPT='<R1>:' sudo -S sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R2> 0",
 "step": "typed"
 },
-"typed.5f215b4c": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R2>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
-"step": "typed"
-},
 "typed.5f432303": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -12054,6 +12048,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R13>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/nested.bin /tmp/tree/sub/nested.bin'",
+"step": "typed"
+},
+"typed.605caf50": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R3>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; }; w0 /tmp/tree; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
 "step": "typed"
 },
 "typed.613f44f0": {
@@ -12192,12 +12192,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "su -s /bin/sh erin -c 'sh -c '\"'\"'exec cat -- \"$1\" > \"$2\"'\"'\"' sh /tmp/otto-xfer-root-<R0>/hold/top.bin /tmp/tree/top.bin'",
-"step": "typed"
-},
-"typed.6afd0869": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R3>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
 "step": "typed"
 },
 "typed.6bbfe7cc": {
@@ -12552,6 +12546,12 @@
 "as": "carol",
 "channel": "c1.ch2",
 "line": "su - erin",
+"step": "typed"
+},
+"typed.80c96ce5": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R1>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; }; w0 /tmp/tree; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
 "step": "typed"
 },
 "typed.812c3dd3": {
@@ -13134,6 +13134,12 @@
 "as": "alice",
 "channel": "c1.ch11",
 "line": "su - erin",
+"step": "typed"
+},
+"typed.ae340cbe": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "SUDO_PROMPT='<R2>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0\nw0() { if [ -d \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r \"$1\" ] && [ -x \"$1\" ]; then w \"$1\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$1\"; c=$((c+1)); fi; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; }; w0 /tmp/tree; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
 "step": "typed"
 },
 "typed.ae934d9e": {
@@ -14004,12 +14010,6 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "SUDO_PROMPT='<R13>:' sudo -S chown -h 1004:1004 -- /tmp/otto-xfer-root-<R5>/hold/top.bin",
-"step": "typed"
-},
-"typed.f1687bd6": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "SUDO_PROMPT='<R4>:' sudo -S su -s /bin/sh erin -c 'sh -c '\"'\"'w() { for p in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do [ -e \"$p\" ] || [ -L \"$p\" ] || continue; if [ -d \"$p\" ] && [ ! -L \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'d %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); if [ -r \"$p\" ] && [ -x \"$p\" ]; then w \"$p\"; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; elif [ -f \"$p\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'f %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$p\"; c=$((c+1)); fi; done; }; c=0; if [ -d /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t d\\n'\"'\"'\"'\"'\"'\"'\"'\"'; if [ -r /tmp/tree ] && [ -x /tmp/tree ]; then w /tmp/tree; else printf '\"'\"'\"'\"'\"'\"'\"'\"'e %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' /tmp/tree; c=$((c+1)); fi; elif [ -e /tmp/tree ] || [ -L /tmp/tree ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t f\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else a=/tmp/tree; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n \"$a\" ] || a=/; if [ -e \"$a\" ] || [ \"$a\" = / ]; then break; fi; done; if [ -x \"$a\" ]; then printf '\"'\"'\"'\"'\"'\"'\"'\"'t -\\n'\"'\"'\"'\"'\"'\"'\"'\"'; else printf '\"'\"'\"'\"'\"'\"'\"'\"'t ?\\n'\"'\"'\"'\"'\"'\"'\"'\"'; fi; fi; printf '\"'\"'\"'\"'\"'\"'\"'\"'n %s\\n'\"'\"'\"'\"'\"'\"'\"'\"' \"$c\"'\"'\"''",
 "step": "typed"
 },
 "typed.f1b61da7": {

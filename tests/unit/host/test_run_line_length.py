@@ -53,6 +53,7 @@ from otto.host.element import Element
 from otto.host.errors import UnsupportedOnUserlandError
 from otto.host.host import ElevatedCommand
 from otto.host.login_proxy import Cred
+from otto.host.recursive_transfer import walk_script
 from otto.host.session import (
     _SESSION_ID_LEN,
     SessionManager,
@@ -1461,6 +1462,13 @@ class TestOwnedLinesAreMeasuredRendered:
             return len(_synthetic_lines(AshFrame(), "", exec_input=XI[xi], owned=owned)[0])
 
         assert first(True) - first(False) == 35
+
+    @pytest.mark.parametrize("xi", ["BASE", "START"])
+    @pytest.mark.parametrize("root", ["/tmp", "/var/lib/" + "a" * 200])
+    def test_a_recursive_download_s_listing_fits_an_echoing_console(self, root, xi):
+        refuse_if_typed_line_would_be_cut(
+            AshFrame(), walk_script(root), echoes=True, exec_input=XI[xi], owned=True
+        )
 
     def test_the_unquoted_chunk_line_is_276_owned(self):
         t = "printf %s  | base64 -d >> /tmp/.otto.abc"

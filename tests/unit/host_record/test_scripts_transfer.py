@@ -163,9 +163,7 @@ def _product_texts() -> dict[str, str]:
     from otto.host import docker_host, elevated_transfer, recursive_transfer
     from otto.host.transfer import chmod_command
 
-    walk = recursive_transfer.walk_script("ROOT")
-    for hole in "abcdefgh":
-        walk = walk.replace("ROOT", f"{{r{hole}}}", 1)
+    walk = recursive_transfer.walk_script("{root}")
     ownership = docker_host._ownership_command([Path("/PATHS")], None)
     chmod = chmod_command(mode=0o644, paths=[Path("/PATHS")])
     return {

@@ -58,7 +58,7 @@ _WALK_FN = (
     'if [ -r "$p" ] && [ -x "$p" ]; then w "$p"; '
     "else printf 'e %s\\n' \"$p\"; c=$((c+1)); fi; "
     'elif [ -f "$p" ]; then printf \'f %s\\n\' "$p"; c=$((c+1)); fi; '
-    "done; }; c=0; "
+    "done; }; c=0\n"
 )
 
 
@@ -76,22 +76,27 @@ def walk_script(quoted_root: str) -> str:
     instead of a listing this host could not take. A root that is not there
     is ``t -`` only when the directory above it could be searched, and
     ``t ?`` otherwise (see ``_ABSENT_OR_UNKNOWN``).
+
+    Two lines, with the root named once: a terminal limits each line (a
+    BusyBox console, to about 1000 characters), so the room left for the
+    root is a line's, less one part of the script. The root is a
+    function's argument, which no variable of the shell's can change.
     """
     return (
         _WALK_FN
-        + f"if [ -d {quoted_root} ]; then printf 't d\\n'; "
-        + f"if [ -r {quoted_root} ] && [ -x {quoted_root} ]; then w {quoted_root}; "
-        + f"else printf 'e %s\\n' {quoted_root}; c=$((c+1)); fi; "
-        + f"elif [ -e {quoted_root} ] || [ -L {quoted_root} ]; then printf 't f\\n'; "
-        + _ABSENT_OR_UNKNOWN.format(root=quoted_root)
-        + "fi; "
+        + "w0() { if [ -d \"$1\" ]; then printf 't d\\n'; "
+        + 'if [ -r "$1" ] && [ -x "$1" ]; then w "$1"; '
+        + "else printf 'e %s\\n' \"$1\"; c=$((c+1)); fi; "
+        + 'elif [ -e "$1" ] || [ -L "$1" ]; then printf \'t f\\n\'; '
+        + _ABSENT_OR_UNKNOWN
+        + f"fi; }}; w0 {quoted_root}; "
         + "printf 'n %s\\n' \"$c\""
     )
 
 
 _ABSENT_OR_UNKNOWN = (
-    "else a={root}; while :; do "
-    'case $a in */*) a=${{a%/*}};; *) a=.;; esac; [ -n "$a" ] || a=/; '
+    "else a=$1; while :; do "
+    'case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n "$a" ] || a=/; '
     'if [ -e "$a" ] || [ "$a" = / ]; then break; fi; done; '
     "if [ -x \"$a\" ]; then printf 't -\\n'; else printf 't ?\\n'; fi; "
 )

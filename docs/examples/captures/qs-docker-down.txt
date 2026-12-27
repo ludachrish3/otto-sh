@@ -11,18 +11,13 @@ INFO     @docker-host > | directory 1000 700
 INFO     @docker-host   | w() { for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ]
          || continue; if [ -d "$p" ] && [ ! -L "$p" ]; then printf 'd %s\n' "$p"; c=$((c+1)); if [
          -r "$p" ] && [ -x "$p" ]; then w "$p"; else printf 'e %s\n' "$p"; c=$((c+1)); fi; elif [ -f
-         "$p" ]; then printf 'f %s\n' "$p"; c=$((c+1)); fi; done; }; c=0; if [ -d
-         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose ]; then printf 't d\n'; if [
-         -r /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose ] && [ -x
-         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose ]; then w
-         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose; else printf 'e %s\n'
-         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose; c=$((c+1)); fi; elif [ -e
-         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose ] || [ -L
-         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose ]; then printf 't f\n'; else
-         a=/tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose; while :; do case $a in */*)
-         a=${a%/*};; *) a=.;; esac; [ -n "$a" ] || a=/; if [ -e "$a" ] || [ "$a" = / ]; then break;
-         fi; done; if [ -x "$a" ]; then printf 't -\n'; else printf 't ?\n'; fi; fi; printf 'n %s\n'
-         "$c"
+         "$p" ]; then printf 'f %s\n' "$p"; c=$((c+1)); fi; done; }; c=0
+INFO     w0() { if [ -d "$1" ]; then printf 't d\n'; if [ -r "$1" ] && [ -x "$1" ]; then w "$1";
+         else printf 'e %s\n' "$1"; c=$((c+1)); fi; elif [ -e "$1" ] || [ -L "$1" ]; then printf 't
+         f\n'; else a=$1; while :; do case $a in */*) a=${a%/*};; *) a=.;; esac; [ -n "$a" ] || a=/;
+         if [ -e "$a" ] || [ "$a" = / ]; then break; fi; done; if [ -x "$a" ]; then printf 't -\n';
+         else printf 't ?\n'; fi; fi; }; w0
+         /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose; printf 'n %s\n' "$c"
 INFO     @docker-host > | t d
 INFO     @docker-host > | d /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/0
 INFO     @docker-host > | f /tmp/otto-docker-vagrant/example_lab-quickstart-docs/compose/0/tools.yml
