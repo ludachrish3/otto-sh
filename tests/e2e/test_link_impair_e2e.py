@@ -744,6 +744,41 @@ async def test_scoped_impair_readback_and_pristine_repair(impair_lab: Lab) -> No
     assert "netem" not in line, f"expected pristine root after bare repair, got: {qdisc.output!r}"
 
 
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_port_impairment_works_beside_a_users_clsact(impair_lab: Lab) -> None:
+    """A user's own ``clsact`` hook on the netdev does not stop a port-scoped
+    impairment: it is applied, read back and repaired, and the hook is still there."""
+    test1 = impair_lab.hosts[_TEST1]
+    sel = Selector(port=_SCOPED_PORT, proto="tcp")
+    hook = "qdisc clsact ffff: parent ffff:fff1"
+    await _root(test1, f"tc qdisc add dev {_VLAN100_DEV} clsact")
+    try:
+        assert hook in await _dev_qdisc_text(test1, _VLAN100_DEV)
+        await impair_link(
+            impair_lab,
+            ident="edge",
+            params=ImpairmentParams(delay_ms=_SCOPED_DELAY_MS),
+            from_host=_TEST1,
+            selector=sel,
+        )
+        states = await read_link_states(impair_lab)
+        edge_state = next(s for s in states if s.link.id == "edge")
+        a = edge_state.by_direction[FlowDirection.A_TO_B]
+        assert isinstance(a, DirectionState)
+        assert not a.foreign
+        assert set(a.scoped) == {sel}
+        assert equivalent(a=a.scoped[sel], b=ImpairmentParams(delay_ms=_SCOPED_DELAY_MS))
+
+        await repair_link(impair_lab, ident="edge")
+        shown = await _dev_qdisc_text(test1, _VLAN100_DEV)
+        assert hook in shown, f"the repair removed the user's hook: {shown!r}"
+        assert "netem" not in shown, f"the repair left the impairment: {shown!r}"
+    finally:
+        # The hook goes first, so the repair can read the tree whatever failed above.
+        await _root_best_effort(test1, f"tc qdisc del dev {_VLAN100_DEV} clsact")
+        await repair_link(impair_lab, ident="edge")
+
+
 # ---------------------------------------------------------------------------
 # Test 7: differential traffic proof + two concurrent selectors
 # ---------------------------------------------------------------------------

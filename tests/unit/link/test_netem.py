@@ -1481,6 +1481,52 @@ def test_plain_trees_still_parse_without_guard() -> None:
     assert whole.guard is None
 
 
+_WHOLE_ROOT = "qdisc netem 6f74: root refcnt 2 limit 1000 loss 100%\n"
+
+
+@pytest.mark.parametrize(
+    "hook",
+    [
+        "qdisc clsact ffff: parent ffff:fff1 \n",
+        "qdisc ingress ffff: parent ffff:fff1 ---------------- \n",
+    ],
+    ids=["clsact", "ingress"],
+)
+@pytest.mark.parametrize(
+    ("tree", "kind"),
+    [
+        (ScopedTree("qdisc noqueue 0: root refcnt 2 \n", ""), "clean"),
+        (ScopedTree(_WHOLE_ROOT, ""), "whole"),
+        (_guarded_whole(_GUARD, modern=True), "whole"),
+        (_guarded_scoped(modern=True), "scoped"),
+    ],
+    ids=["clean", "whole", "guarded-whole", "scoped"],
+)
+def test_a_receive_hook_does_not_change_how_the_root_is_read(
+    tree: ScopedTree, kind: str, hook: str
+) -> None:
+    """A user's hook for received packets sits beside the root, not in the root's tree."""
+    without = _parse(tree)
+    assert without.kind == kind
+    assert _parse(ScopedTree(tree.qdisc + hook, tree.filters)) == without
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "qdisc clsact 1: parent 1:4 \n",
+        "qdisc clsact ffff: parent 1:4 \n",
+        "qdisc clsact 1: parent ffff:fff1 \n",
+        "qdisc fq_codel ffff: parent ffff:fff1 limit 10240p \n",
+    ],
+    ids=["under-the-root", "wrong-parent", "wrong-handle", "unknown-kind"],
+)
+def test_a_hook_that_is_not_the_receive_hook_is_foreign(line: str) -> None:
+    """Only the exact receive hook is passed over; any other line otto did not write is foreign."""
+    tree = _guarded_scoped(modern=True)
+    assert _parse(ScopedTree(tree.qdisc + line, tree.filters)) == ScopedState.foreign()
+
+
 def test_a_capability_less_impairer_has_no_guard() -> None:
     assert LinkImpairer.supports_guard is False
     assert NetEmImpairer().scoped_empty_condition(netdev=_GDEV) == (
