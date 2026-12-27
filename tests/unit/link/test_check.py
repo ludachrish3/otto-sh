@@ -137,7 +137,7 @@ class TestRefusalAndDryRun:
                 in plan
             )
             assert (
-                f"would sweep leftover otto-check-* namespaces older than 65 min on {host}; "
+                f"would sweep leftover otto-check-* namespaces older than 95 min on {host}; "
                 "a younger one may be a running check's, and would be left"
             ) in plan
             assert (
@@ -145,7 +145,7 @@ class TestRefusalAndDryRun:
                 f"picks: its first address on ock<id> ↔ its second inside) and test: {tested}"
             ) in plan
         assert (
-            "would sweep leftover otto-check processes older than 65 min on test1 and test2; "
+            "would sweep leftover otto-check processes older than 95 min on test1 and test2; "
             "a younger one may be a running check's, and would be left"
         ) in plan
         assert plan.count("would run echo listeners inside it on tcp 5205, 5211, 5299") == 2

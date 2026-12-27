@@ -16,7 +16,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 from urllib.parse import quote, unquote
 
 from .shell_quote import bash_script
@@ -217,13 +217,13 @@ they are restricted to characters that are inert in BOTH contexts."""
 
 
 PS_FAILED = "@ps-failed"
-"""The line a failure-marking :func:`ps_listing` prints when ``ps`` itself failed, so
+"""The line a failure-marking scan prints when its ``ps`` or its ``grep`` failed, so
 found-nothing and could-not-look read differently. The tunnel and link checks'
 sweeps print it."""
 
 
 def ps_failed(output: str) -> bool:
-    """Say whether a failure-marking listing's *output* is :data:`PS_FAILED`: ``ps`` listed nothing.
+    """Say whether a failure-marking listing's *output* is :data:`PS_FAILED`: it could not look.
 
     The one reading of the marker, for every sweep that prints it: nothing is
     known about such a host's processes, which is not the same as none running.
@@ -232,10 +232,13 @@ def ps_failed(output: str) -> bool:
 
 
 _PS_FIELDS = "-eo pid= -eo etime= -eo args="
+_GROUP_FIELDS = "-eo pid= -eo pgid= -eo stat= -eo args="
 
 
-def ps_listing(*, mark_failure: bool) -> str:
+def ps_listing(*, mark_failure: bool, fields: str = _PS_FIELDS) -> str:
     """Build the one portable ``ps`` listing every scan pipes into its ``grep``: pid, age, argv.
+
+    *fields* replaces those three for :func:`group_listing`.
 
     Each field is its own ``-eo`` flag rather than one comma-joined
     ``-eo pid=,etime=,args=`` (found via live-bed e2e against a centos:7
@@ -257,14 +260,25 @@ def ps_listing(*, mark_failure: bool) -> str:
     nothing, so a sweep can say it could not look.
     """
     marker = f" || echo {PS_FAILED}" if mark_failure else ""
-    return f"{{ ps -ww {_PS_FIELDS} 2>/dev/null || ps {_PS_FIELDS} 2>/dev/null{marker}; }}"
+    return f"{{ ps -ww {fields} 2>/dev/null || ps {fields} 2>/dev/null{marker}; }}"
 
 
-def ps_scan_command(prefix: str) -> str:
+def scan_end(*, mark_failure: bool) -> str:
+    """Return what follows a scan's ``grep``, so that a scan with no match is not a failed command.
+
+    ``grep`` exits 1 when nothing matched, and above that when it could not
+    search at all. With *mark_failure* only the 1 passes for an empty scan,
+    and any other status prints :data:`PS_FAILED`. Without it both read as
+    nothing found.
+    """
+    return f"|| [ $? -eq 1 ] || echo {PS_FAILED}" if mark_failure else "|| true"
+
+
+def ps_scan_command(prefix: str, *, mark_failure: bool = False) -> str:
     r"""Portable ``ps`` scan for daemons whose argv[0] starts with ``<prefix>:``.
 
     The listing is :func:`ps_listing`'s (see it for the fields and ``-ww``);
-    ``|| true`` so a no-match grep (exit 1) is not a command failure.
+    :func:`scan_end` so a no-match grep (exit 1) is not a command failure.
 
     ``\grep`` (backslash-escaped) is load-bearing: sessions that run an
     interactive login shell (telnet terms) apply the distro alias
@@ -279,6 +293,10 @@ def ps_scan_command(prefix: str) -> str:
     metacharacter would change match semantics, and the ``|| true`` tail would
     mask the resulting grep failure as an empty (falsely clean) scan.
 
+    With *mark_failure*, a ``ps`` or a ``grep`` that failed reads as :data:`PS_FAILED`
+    rather than as nothing found, and the reader asks :func:`ps_failed`
+    before it takes an empty answer for "none".
+
     Raises:
         ValueError: If *prefix* contains characters outside that safe set.
     """
@@ -287,7 +305,86 @@ def ps_scan_command(prefix: str) -> str:
             f"daemon sentinel prefix {prefix!r} must match [A-Za-z0-9][A-Za-z0-9-]* — "
             "it is spliced into a single-quoted grep pattern"
         )
-    return f"{ps_listing(mark_failure=False)} | \\grep -a ' {prefix}:' || true"
+    pattern = f"' {prefix}:'"
+    if mark_failure:
+        pattern = f"-e {pattern} -e '^{PS_FAILED}$'"
+    return (
+        f"{ps_listing(mark_failure=mark_failure)} | \\grep -a {pattern} "
+        f"{scan_end(mark_failure=mark_failure)}"
+    )
+
+
+def group_listing() -> str:
+    """Build the listing of every process with its group and state: pid, pgid, stat, argv.
+
+    A daemon started by :func:`launch_command` leads a process group of its
+    own, and what it starts stays in that group. So this listing says which
+    processes belong to a daemon and whether each one is running, stopped or
+    gone. A ``ps`` that fails prints :data:`PS_FAILED`.
+    """
+    return ps_listing(mark_failure=True, fields=_GROUP_FIELDS)
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMember:
+    """One process of a :func:`group_listing`."""
+
+    pid: int
+    group: int
+    stat: str
+    """The state as ``ps`` prints it; its first letter is the state itself."""
+    args: str
+
+    @property
+    def stopped(self) -> bool:
+        """Whether the process is stopped, so that it runs nothing until it is continued."""
+        return self.stat[:1] in ("T", "t")
+
+    @property
+    def gone(self) -> bool:
+        """Whether the process has exited and only waits for its parent to collect it."""
+        return self.stat[:1] in ("Z", "X")
+
+
+_GROUP_FIELD_COUNT = 4
+
+
+def parse_group_listing(output: str) -> dict[int, list[GroupMember]]:
+    """Read a :func:`group_listing`: each process group's members, in the order listed.
+
+    A process that has exited (:attr:`GroupMember.gone`) is included; the
+    reader decides what it means. Ask :func:`ps_failed` first: a listing that
+    failed parses as no group at all.
+    """
+    groups: dict[int, list[GroupMember]] = {}
+    for line in output.splitlines():
+        fields = line.split(maxsplit=_GROUP_FIELD_COUNT - 1)
+        if len(fields) < _GROUP_FIELD_COUNT - 1:
+            continue
+        if not (fields[0].isdigit() and fields[1].isdigit()):
+            continue
+        args = fields[3].rstrip() if len(fields) == _GROUP_FIELD_COUNT else ""
+        member = GroupMember(pid=int(fields[0]), group=int(fields[1]), stat=fields[2], args=args)
+        groups.setdefault(member.group, []).append(member)
+    return groups
+
+
+def signal_groups_command(signal: Literal["STOP", "CONT", "KILL"], groups: Iterable[int]) -> str:
+    """``kill -<signal> -- -<group> …`` line signalling every process of each group.
+
+    ``kill`` exits 1 when one of several groups is gone, although it signalled
+    the rest, so its status says nothing about any one group: read the
+    :func:`group_listing` back instead.
+
+    Raises:
+        ValueError: If *groups* is empty (a usage error on the host), or holds
+            a number below 2: ``-0`` and ``-1`` name the caller's own group
+            and every process there is.
+    """
+    ordered = sorted(groups)
+    if not ordered or ordered[0] <= 1:
+        raise ValueError(f"signal_groups_command needs process groups above 1, got {ordered}")
+    return f"kill -{signal} -- {' '.join(f'-{group}' for group in ordered)}"
 
 
 def etime_seconds(text: str) -> int | None:

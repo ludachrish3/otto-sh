@@ -2,6 +2,9 @@
 link-impairment timers — launch, ps scan/parse, etime parsing, kill, and the
 argv-tag sentinel framing codec."""
 
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from otto.host.daemon import (
@@ -10,12 +13,16 @@ from otto.host.daemon import (
     enc,
     encode_token,
     etime_seconds,
+    group_listing,
     kill_command,
     launch_command,
     parse_etime,
+    parse_group_listing,
     parse_ps_output,
+    ps_failed,
     ps_listing,
     ps_scan_command,
+    signal_groups_command,
     split_token,
 )
 from otto.host.process_stop import SESSION_MARK
@@ -102,6 +109,47 @@ class TestPsScanCommand:
             " | \\grep -a ' otto-impair:' || true"
         )
 
+    def test_a_marked_scan_keeps_a_failed_ps_through_the_grep(self) -> None:
+        """The other prefixes' bytes do not change; only this caller's pattern is wider."""
+        assert ps_scan_command("otto-impair", mark_failure=True) == (
+            "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null"
+            " || ps -eo pid= -eo etime= -eo args= 2>/dev/null || echo @ps-failed; }"
+            " | \\grep -a -e ' otto-impair:' -e '^@ps-failed$'"
+            " || [ $? -eq 1 ] || echo @ps-failed"
+        )
+
+    @pytest.mark.parametrize("shell", ["sh", "bash"])
+    @pytest.mark.parametrize("scan", ["timers", "echoes", "link check"])
+    @pytest.mark.parametrize(
+        ("grep_status", "expected"),
+        [(1, ""), (2, "@ps-failed\n"), (127, "@ps-failed\n")],
+        ids=["no match", "grep fails", "no grep"],
+    )
+    def test_only_a_grep_that_searched_makes_an_empty_scan(
+        self, shell: str, scan: str, grep_status: int, expected: str, tmp_path: Path
+    ) -> None:
+        from otto.link.check_live import SWEEP_SCAN
+        from otto.link.sentinel import IMPAIR_PS_COMMAND
+        from otto.tunnel.check_probes import SWEEP_COMMAND
+
+        for name, body in {"ps": "echo '1 05:00 init'", "grep": f"exit {grep_status}"}.items():
+            (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tmp_path / name).chmod(0o755)
+        command = {
+            "timers": IMPAIR_PS_COMMAND,
+            "echoes": SWEEP_COMMAND,
+            "link check": SWEEP_SCAN,
+        }[scan]
+        ran = subprocess.run(
+            [f"/bin/{shell}", "-c", command],
+            env={"PATH": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, "")
+
     def test_sweeps_share_one_listing_core(self) -> None:
         """The two failure-marking sweeps are the daemon scan's listing, not restatements."""
         from otto.host import daemon
@@ -111,6 +159,66 @@ class TestPsScanCommand:
         assert check_probes.SWEEP_COMMAND.startswith(ps_listing(mark_failure=True))
         assert check_live.SWEEP_SCAN.startswith(ps_listing(mark_failure=True))
         assert check_probes.PS_FAILED is check_live.PS_FAILED is daemon.PS_FAILED
+
+
+class TestGroupListing:
+    """Which processes belong to a daemon, and what state each one is in."""
+
+    def test_golden(self) -> None:
+        # One flag per field, as in the scans: procps 3.3.10 misreads a joined list.
+        assert group_listing() == (
+            "{ ps -ww -eo pid= -eo pgid= -eo stat= -eo args= 2>/dev/null"
+            " || ps -eo pid= -eo pgid= -eo stat= -eo args= 2>/dev/null || echo @ps-failed; }"
+        )
+
+    @pytest.mark.parametrize(
+        "listing",
+        [
+            "   4242    4242 Ss   otto-x:v1:a -c sleep 30 && tc a\n   4243    4242 S    sleep 30\n",
+            " 4242  4242 S    otto-x:v1:a -c sleep 30 && tc a\n 4243  4242 S    sleep 30\n",
+        ],
+        ids=["procps-4", "procps-3.3.10"],
+    )
+    def test_members_are_read_by_group_with_their_whole_command_line(self, listing) -> None:
+        [(group, [leader, child])] = parse_group_listing(listing).items()
+        assert group == leader.pid == leader.group == child.group == 4242
+        assert leader.args == "otto-x:v1:a -c sleep 30 && tc a"
+        assert (child.pid, child.args) == (4243, "sleep 30")
+
+    @pytest.mark.parametrize(
+        ("stat", "stopped", "gone"),
+        [
+            ("T", True, False),
+            ("Ts", True, False),
+            ("t", True, False),
+            ("S+", False, False),
+            ("R", False, False),
+            ("Z", False, True),
+            ("X", False, True),
+        ],
+    )
+    def test_the_first_letter_of_stat_is_the_state(self, stat, stopped, gone) -> None:
+        [[member]] = parse_group_listing(f"12 12 {stat} sleep 5\n").values()
+        assert (member.stopped, member.gone) == (stopped, gone)
+
+    def test_a_process_with_no_command_line_and_a_line_that_is_none_are_told_apart(self) -> None:
+        groups = parse_group_listing("12 12 Z\n@ps-failed\nnot a process line\n")
+        assert [m.args for m in groups[12]] == [""]
+        assert list(groups) == [12]
+        assert ps_failed("12 12 Z\n@ps-failed\n")
+
+
+class TestSignalGroups:
+    def test_every_group_is_named_after_the_end_of_the_options(self) -> None:
+        assert signal_groups_command("STOP", [34, 12]) == "kill -STOP -- -12 -34"
+        assert signal_groups_command("CONT", {12}) == "kill -CONT -- -12"
+        assert signal_groups_command("KILL", (12,)) == "kill -KILL -- -12"
+
+    @pytest.mark.parametrize("groups", [[], [0], [1], [-5], [1, 12]])
+    def test_a_target_that_is_not_one_daemon_s_group_is_refused(self, groups) -> None:
+        """``-0`` and ``-1`` name the caller's own group and every process there is."""
+        with pytest.raises(ValueError, match="groups above 1"):
+            signal_groups_command("KILL", groups)
 
 
 class TestParseEtime:

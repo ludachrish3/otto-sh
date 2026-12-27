@@ -153,6 +153,7 @@ from otto.link.manage import (
     LinkHostUnreachableError,
     LinkNotMeasuredError,
 )
+from otto.link.sitecore import UnfinishedCleanupError
 from otto.monitor.archive_edit import ArchiveLockedError
 from otto.monitor.db import UnsupportedDBError
 from otto.monitor.errors import (
@@ -367,6 +368,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (LinkHostUnreachableError, RuntimeError),
     (LinkCommandFailedError, RuntimeError),
     (LinkNotMeasuredError, RuntimeError),
+    (UnfinishedCleanupError, RuntimeError),
     (CheckHostUnreachableError, RuntimeError),
     (CheckCommandFailedError, RuntimeError),
     (RegistrationRefused, ValueError),

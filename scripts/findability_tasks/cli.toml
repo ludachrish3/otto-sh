@@ -44,6 +44,12 @@ answers = ["cli/link/index", "cli/link/impair", "configuration/lab/host-fields"]
 source = "a task for #596: otto impairs only hosts marked netem_capable"
 
 [[task]]
+id = "impairment-outlives-its-end-time"
+ask = "I gave a delay between two lab hosts an end time, and otto crashed while I was changing it. The end time has passed, but the delay is still there. Why, and how do I get rid of it?"
+answers = ["cli/link/impair", "cli/link/repair", "cli/link/port-scoped"]
+source = "a task for #2390: a timer that was paused when otto was killed"
+
+[[task]]
 id = "editor-completion"
 ask = "I'd like my editor to autocomplete and check the fields in lab.json."
 answers = ["cli/schema/editors"]

@@ -1,6 +1,6 @@
 """Host reads, privileged runs and the errors they raise for link work.
 
-Reads go through :func:`~otto.host.errors.exec_or_raise` (no privilege needed);
+Reads go through :func:`~otto.host.errors.exec_or_unreachable` (no privilege needed);
 mutations through :func:`~otto.host.errors.root_run_or_unreachable`. Every host
 call passes ``timeout=IMPAIR_HOST_TIMEOUT`` and a down host is a loud,
 host-named :class:`LinkHostUnreachableError`, never a skip.
@@ -9,7 +9,7 @@ host-named :class:`LinkHostUnreachableError`, never a skip.
 from typing import Any
 
 from ..errors import OttoError
-from ..host.errors import exec_or_raise, root_run_or_unreachable
+from ..host.errors import exec_or_unreachable, root_run_or_unreachable
 from ..host.host import is_dry_run
 
 IMPAIR_HOST_TIMEOUT = 30.0
@@ -78,15 +78,30 @@ class LinkNotMeasuredError(OttoError, RuntimeError):
     """
 
 
+async def exec_result(host: Any, cmd: str) -> Any:
+    """Run a read-only *cmd* on *host* and return its result, a failed one too.
+
+    :func:`exec_read` without its last check, for a caller to whom a command
+    that failed and a session that died are not the same.
+    """
+    if is_dry_run():
+        raise LinkNotMeasuredError(
+            f"{cmd!r} was not run on host {host.id!r}: a dry run makes no device contact, "
+            f"so nothing about this host's state was measured"
+        )
+    return await exec_or_unreachable(
+        host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
+    )
+
+
 async def exec_read(host: Any, cmd: str) -> Any:
     """Run a read-only *cmd* on *host*; timeout/transport errors are host-named.
 
-    The shared :func:`~otto.host.errors.exec_or_raise` sequence with this
-    package's OWN pair of errors substituted — transport, then timed-out, then
-    non-ok. The messages are unchanged because they are where that helper's
-    pattern came from.
+    The :func:`~otto.host.errors.exec_or_raise` sequence with this package's
+    OWN pair of errors — transport, then timed-out (:func:`exec_result`), then
+    non-ok.
 
-    **THE DRY-RUN BACKSTOP LIVES HERE**, at the single funnel every read in
+    **THE DRY-RUN BACKSTOP LIVES IN** :func:`exec_result`, at the single funnel every read in
     this package goes through — :func:`~otto.link.sitecore.read_site`, the
     placement resolver's address-table read and the timer cancels all arrive
     by it. A dry run reaching this line
@@ -111,18 +126,8 @@ async def exec_read(host: Any, cmd: str) -> Any:
     gets the opposite treatment: nothing parses its output, so it needs no
     backstop, and a dry run never reaches it either.
     """
-    if is_dry_run():
-        raise LinkNotMeasuredError(
-            f"{cmd!r} was not run on host {host.id!r}: a dry run makes no device contact, "
-            f"so nothing about this host's state was measured"
-        )
-    return await exec_or_raise(
-        host,
-        cmd,
-        timeout=IMPAIR_HOST_TIMEOUT,
-        unreachable=LinkHostUnreachableError,
-        failed=LinkCommandFailedError,
-    )
+    result = await exec_result(host, cmd)
+    return result.raise_for_status(error=LinkCommandFailedError, host=host.id)
 
 
 async def root_run(host: Any, cmd: str) -> Any:

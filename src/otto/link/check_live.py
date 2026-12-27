@@ -16,7 +16,8 @@ The rules the cycle keeps:
   (Every direction counts, because a whole-link repair clears them all.)
 - Directions run one at a time. Every step impairs with a
   :data:`LIVE_EXPIRE_S` expire — a dead-man switch if otto dies mid-step —
-  and repairs in a ``finally``.
+  and repairs in a ``finally``. A repair that fails is the step's own failure,
+  whatever it measured, and ends the cycle.
 - Probes run on the direction's origin endpoint and aim at the far
   endpoint's address. The echo listeners run on the far endpoint, tagged
   ``otto-check-<token>`` and killed in a ``finally``; before anything runs,
@@ -30,6 +31,7 @@ The measurements themselves are the sandbox's (``otto.link._check_rows``);
 only where they aim and how the impairment is applied differ.
 """
 
+import asyncio
 import dataclasses
 import functools
 import math
@@ -39,6 +41,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..check.errors import CheckHostUnreachableError
 from ..check.fingerprint import (
     LINK_TOOLS,
     LINK_VERSIONS,
@@ -55,10 +58,19 @@ from ..check.sweep import (
     swept_note,
 )
 from ..check.verdict import FeatureResult, Verdict
-from ..host.daemon import PS_FAILED, etime_seconds, kill_command, ps_failed, ps_listing
+from ..host.daemon import (
+    KILL_SETTLE_S,
+    PS_FAILED,
+    etime_seconds,
+    kill_command,
+    ps_failed,
+    ps_listing,
+    scan_end,
+)
 from ..host.errors import UnsupportedOnUserlandError
 from . import _check_rows as rows
 from ._check_rows import ProbeCtx
+from .commands import site_commands
 from .hostio import VERIFY_FAILED, LinkCommandFailedError
 from .judge import describe_shape
 from .manage import (
@@ -69,10 +81,20 @@ from .manage import (
     repair_link,
 )
 from .model import Link
-from .params import ImpairmentParams, Selector, equivalent
+from .netem import NetEmImpairer
+from .params import (
+    FIRST_SELECTOR_BAND,
+    Guard,
+    ImpairmentParams,
+    ScopedState,
+    Selector,
+    equivalent,
+)
 from .placement import FlowDirection, far_end, origin_end
 from .probes import pick_backend
 from .sandbox import new_sandbox
+from .sitecore import UnfinishedCleanupError, repair_line
+from .timers import TIMER_WAIT_S
 
 LIVE_DELAY_MS = 50.0
 """The delay every live step that proves a delay applies."""
@@ -96,16 +118,18 @@ _TAG_RE = re.compile(r"otto-check-[0-9a-f]{6}")
 SWEEP_SCAN = (
     f"{ps_listing(mark_failure=True)} | "
     "\\grep -aE "
-    f"{shlex.quote(rows.kill_pattern('otto-check-') + '[0-9a-f]{6}|^' + PS_FAILED + '$')} || true"
+    f"{shlex.quote(rows.kill_pattern('otto-check-') + '[0-9a-f]{6}|^' + PS_FAILED + '$')} "
+    f"{scan_end(mark_failure=True)}"
 )
 """Every process carrying an ``otto-check-<6 hex>`` tag, with its pid and age.
 
 The listing is :func:`~otto.host.daemon.ps_listing`'s, with its failure
-marker: a ``ps`` that fails it prints :data:`~otto.host.daemon.PS_FAILED`, so
-the sweep says it could not look rather than that it found nothing. The
-pattern's ``[o]`` keeps ``grep`` from matching its own command line, or the
-``sudo`` and shell around it (see ``otto.link._check_rows.kill_pattern``), and
-``\\grep`` skips a colouring alias."""
+marker: a ``ps`` or a ``grep`` that fails prints
+:data:`~otto.host.daemon.PS_FAILED`, so the sweep says it could not look
+rather than that it found nothing. The pattern's ``[o]`` keeps ``grep`` from
+matching its own command line, or the ``sudo`` and shell around it (see
+``otto.link._check_rows.kill_pattern``), and ``\\grep`` skips a colouring
+alias."""
 _MIN_SCAN_FIELDS = 3
 
 
@@ -175,7 +199,13 @@ class _Scope:
     """The repair calls made on the way out, as row evidence."""
 
     async def impair(self, params: ImpairmentParams, selector: Selector | None = None) -> None:
-        """Impair this direction with *params* (on *selector*'s traffic only, when given)."""
+        """Impair this direction with *params* (on *selector*'s traffic only, when given).
+
+        The impairment counts as applied, and is repaired on the way out, when
+        the call returns, when it was made and only its clean-up is
+        unfinished, and when it was cancelled, since nothing then says how far
+        its undo got. A refusal changed nothing, so nothing is repaired for it.
+        """
         link = self.live.link
         origin = origin_end(link, self.direction).host
         where = f" on {selector.describe()}" if selector is not None else ""
@@ -193,6 +223,12 @@ class _Scope:
                 expire=LIVE_EXPIRE_S,
                 selector=selector,
             )
+        except asyncio.CancelledError:
+            self.applied.append(selector)
+            raise
+        except UnfinishedCleanupError as e:
+            self.applied.append(selector)
+            raise _StepFailedError(str(e)) from e
         except (ValueError, UnsupportedOnUserlandError) as e:
             raise _RefusedError(str(e)) from e
         except LinkCommandFailedError as e:
@@ -201,27 +237,30 @@ class _Scope:
             raise _StepFailedError(str(e)) from e
         self.applied.append(selector)
 
-    async def repair(self) -> None:
-        """Repair everything :meth:`impair` applied; a failure halts the cycle.
+    async def repair(self) -> str | None:
+        """Repair everything :meth:`impair` applied; return what failed, which halts the cycle.
 
-        ``repair_link`` cancels the expire timer before it clears, so a repair
-        that fails leaves an impairment nothing will remove: no further step
-        may run on it, and the heal check reports it.
+        Never raises for a repair that failed, whether the host refused, failed
+        or fell silent: what the step measured is kept, and so is the interrupt
+        this may be running under. The expire timer of an impairment that is
+        left in place still runs, unless otto lost the host while it was
+        paused. Until it fires the link is impaired, so no further step may run.
         """
         link = self.live.link
+        failed: list[str] = []
         for selector in self.applied:
             self.repaired.append(
                 f"repair_link {link.id}" + (f" {selector.describe()}" if selector else "")
             )
             try:
                 report = await repair_link(self.live.lab, ident=link.id, selector=selector)
-            except (ValueError, LinkCommandFailedError) as e:
-                self.live.halted = self.live.halted or f"repair failed: {e}"
+            except (ValueError, RuntimeError) as e:
+                failed.append(str(e))
                 continue
-            missed = [*report.unresolved, *report.unreachable] if report is not None else []
-            if missed:
+            if report is not None:
                 # A partial repair left an end unexamined: not repaired.
-                self.live.halted = self.live.halted or f"repair failed: {'; '.join(missed)}"
+                failed += [*report.unresolved, *report.unreachable]
+        return f"repair failed: {'; '.join(failed)}" if failed else None
 
     def close(self, result: FeatureResult) -> FeatureResult:
         """Add the repair calls to *result*'s evidence."""
@@ -348,22 +387,52 @@ def live_seconds(features: list[str]) -> int:
     return math.ceil(sum(_ROUND_TRIP_S + step.impaired_s for step in steps))
 
 
-_IMPAIR_COMMANDS = 10
-"""Host commands one ``impair_link`` call sends, at most: resolve the placement,
-cancel an old timer (list, kill), read the tree, apply it (a scoped apply is a
-root, a band and its filters), read it back, and launch the expire timer.
-Counted from the commands :mod:`otto.link.sitecore` sends, rounded up: update it
-when adding a host command to :func:`~otto.link.manage.impair_link`."""
-_REPAIR_COMMANDS = 10
-"""Host commands one ``repair_link`` call sends, at most: resolve, cancel the
-timer, read, clear, read back. Counted from the commands :mod:`otto.link.sitecore`
-sends, rounded up: update it when adding a host command to
-:func:`~otto.link.manage.repair_link`."""
+_GUARDED_PORTS = 4
+"""TCP ports a charged guard keeps unimpaired: otto's login to the host, and three it dials on.
+
+This is the workload the bound covers: four guarded ports, and a name and a
+route looked up for a handful of destinations. A host that more of the lab is
+reached through takes longer, and nothing here grows with the lab."""
+_IMPAIR_COMMANDS = 21
+"""Host commands one ``impair_link`` call sends besides :func:`_apply_commands`, at most:
+the route that places the end, the address and device tables, a name and a route
+for each of the guard's :data:`_GUARDED_PORTS` ports, the queue length, the
+timer scan, the tree read before the change, after the guard and after the
+impairment (two commands each), the launch and its listing. A step starts on a
+clean link, so there is no earlier timer to pause. The listings read again while
+a timer has not got there yet are charged as the waits' own bound,
+:data:`~otto.link.timers.TIMER_WAIT_S`. Counted from the commands
+:mod:`otto.link.sitecore` sends: update it when adding a host command to
+:func:`~otto.link.manage.impair_link`."""
+_REPAIR_COMMANDS = 20
+"""Host commands one ``repair_link`` call sends, at most: the routes that place both
+ends, the scan and the tree read of the end that is not impaired, and on the other
+one: pause the timer (scan, list, stop, list), read, let a clear that was
+under way finish (continue, list, read), clear, read back, and discard the timer
+(kill, list). Counted as :data:`_IMPAIR_COMMANDS` is, from
+:func:`~otto.link.manage.repair_link`. The undo of a repair that fails is not
+charged: it ends the cycle, so it happens once."""
+_IMPAIR_WAITS_S = TIMER_WAIT_S
+"""The one wait of an impair on a clean link: its new timer is seen running."""
+_REPAIR_WAITS_S = 3 * TIMER_WAIT_S + KILL_SETTLE_S
+"""The waits of a repair: the timer matched to its process, seen paused, seen to finish
+the clear it was in the middle of, and seen gone."""
 _STATE_COMMANDS = 6
 """Host commands one ``read_link_state`` sends: the tree reads on each endpoint.
 
 Hand-counted: update it when adding a host command to
 :func:`~otto.link.manage.read_link_state`."""
+
+
+def _apply_commands() -> int:
+    """How many commands otto builds for the longest impair of a step: a port range, guarded."""
+    guard = Guard(
+        source_ports=frozenset({1}), destination_ports=frozenset(range(1, _GUARDED_PORTS))
+    )
+    band = (FIRST_SELECTOR_BAND, ImpairmentParams(delay_ms=LIVE_DELAY_MS))
+    target = ScopedState.from_selectors(selectors={rows.RANGE_SELECTOR: band}, guard=guard)
+    clean = ScopedState.clean()
+    return len(list(site_commands(NetEmImpairer(), "dev", current=clean, target=target)))
 
 
 def _step_worst_s(features: list[str]) -> float:
@@ -372,8 +441,8 @@ def _step_worst_s(features: list[str]) -> float:
     Hand-counted: update it when adding a probe or host command to a
     ``_step_*`` function.
     """
-    impair = _IMPAIR_COMMANDS * COMMAND_ALLOWANCE_S
-    repair = _REPAIR_COMMANDS * COMMAND_ALLOWANCE_S
+    impair = (_IMPAIR_COMMANDS + _apply_commands()) * COMMAND_ALLOWANCE_S + _IMPAIR_WAITS_S
+    repair = _REPAIR_COMMANDS * COMMAND_ALLOWANCE_S + _REPAIR_WAITS_S
     state = _STATE_COMMANDS * COMMAND_ALLOWANCE_S
     measure: dict[Step, float] = {
         _step_delay: state + rows.ping_worst_s(rows.DELAY_PING),
@@ -432,6 +501,27 @@ def _unreachable_end(live: _Live, direction: FlowDirection) -> str | None:
     return None
 
 
+def _failed_after(link: Link, result: FeatureResult, why: str, **kw: Any) -> FeatureResult:
+    """Turn *result* into a ``fail`` for *why*, which came after it was measured."""
+    kept = result.detail if result.verdict.fails and result.detail else None
+    return dataclasses.replace(
+        result,
+        verdict=Verdict.FAIL,
+        reason=None,
+        detail=f"{kept}; {why}" if kept else why,
+        hint=_clear_it(link),
+        **kw,
+    )
+
+
+def _clear_it(link: Link) -> str:
+    """Say what to run about an impairment a failed repair left."""
+    return (
+        f"run `{repair_line(link.id, None)}` to clear it — a repair that failed may have left "
+        "the expire timer paused, and then nothing else will"
+    )
+
+
 async def _run_steps(
     live: _Live,
     ctx: ProbeCtx,
@@ -442,6 +532,8 @@ async def _run_steps(
 ) -> None:
     """Run every step that still has a row to fill, recording each row in *out*."""
     for step in _STEPS:
+        if live.halted is not None:
+            break
         wanted = []
         for feature in (f for f in step.features if f in live.features and f not in out):
             pre = rows.preempted(feature, voided, blocked)
@@ -451,18 +543,15 @@ async def _run_steps(
                 wanted.append(feature)
         if not wanted:
             continue
-        if live.halted is not None:
-            break
         ctx.ran, ctx.said = [], []
         scope = _Scope(live, direction, ctx)
         try:
             try:
                 found = await step.run(scope, wanted)
             finally:
-                await scope.repair()
+                live.halted = await scope.repair()
         except _RefusedError as e:
             out.update(_skip_all([f for f in live.features if f not in out], hint=str(e)))
-            return
         except _UnverifiedError as e:
             out["read-back"] = FeatureResult(
                 "read-back", Verdict.FAIL, detail=str(e), commands=list(ctx.ran)
@@ -482,6 +571,9 @@ async def _run_steps(
             )
         else:
             out.update({f: scope.close(r) for f, r in found.items()})
+        if live.halted is not None:
+            # On the step's first row: a step with two keeps what the other measured.
+            out[wanted[0]] = _failed_after(live.link, out[wanted[0]], live.halted)
     if live.halted is not None:
         out.update(_skip_all([f for f in live.features if f not in out], hint=live.halted))
 
@@ -515,7 +607,12 @@ async def _run_direction(
         await _run_steps(live, ctx, direction, out, voided, blocked)
     finally:
         if listening:
-            await check_root_run(far, f"pkill -f {shlex.quote(rows.kill_pattern(live.tag))}")
+            try:
+                await check_root_run(far, f"pkill -f {shlex.quote(rows.kill_pattern(live.tag))}")
+            except CheckHostUnreachableError:
+                # A failed repair is reported with what was measured; a later run sweeps these.
+                if live.halted is None:
+                    raise
     return out
 
 
@@ -648,24 +745,6 @@ async def _sweep(live: _Live) -> list[str]:
     return said
 
 
-_NOT_HEALED = "link did not heal after repair"
-
-
-def _heal_failed(link: Link, result: FeatureResult, state: LinkState) -> FeatureResult:
-    """Turn *result* into a ``fail``: the link still carries state after the last repair."""
-    kept = result.detail if result.verdict.fails and result.detail else None
-    return dataclasses.replace(
-        result,
-        verdict=Verdict.FAIL,
-        reason=None,
-        detail=f"{kept}; {_NOT_HEALED}" if kept else _NOT_HEALED,
-        measured=_shapes(state.by_direction),
-        wanted="clean",
-        hint=f"run `otto link repair {link.id}` to clear it — a repair that failed has "
-        "already cancelled the expire timer, so nothing else will",
-    )
-
-
 def _healed(state: LinkState) -> bool:
     return all(_same(DirectionState(), state.by_direction.get(d)) for d in FlowDirection)
 
@@ -688,7 +767,8 @@ async def run_live(
     Raises:
         ~otto.check.CheckHostUnreachableError: a probe host did not answer.
         ~otto.link.hostio.LinkHostUnreachableError: a placement host did not
-            answer ``impair`` or ``repair``. A down host is never a skip.
+            answer ``impair``. A down host is never a skip. One lost during a
+            ``repair`` is that step's failure, so what was measured is kept.
     """
     live = _Live(lab, link, features, new_sandbox().name, dict(fingerprints))
     ordered = [d for d in FlowDirection if d in directions]
@@ -702,7 +782,13 @@ async def run_live(
         if not _healed(state):
             for d in live.touched:
                 if "read-back" in found[d]:
-                    found[d]["read-back"] = _heal_failed(link, found[d]["read-back"], state)
+                    found[d]["read-back"] = _failed_after(
+                        link,
+                        found[d]["read-back"],
+                        "link did not heal after repair",
+                        measured=_shapes(state.by_direction),
+                        wanted="clean",
+                    )
     by_direction = {d: [found[d][f] for f in features] for d in ordered}
     return LiveResults(by_direction, swept + live.reused)
 
@@ -715,8 +801,9 @@ def combine_directions(
 ) -> list[FeatureResult]:
     """One row per feature for a host that carries several directions (an in-path middlebox).
 
-    The worst verdict wins, and a non-passing row names the direction it
-    came from; a single direction's rows come back unchanged.
+    The worst verdict wins, and a non-passing row names the direction it came
+    from, with the details of both when both failed; a single direction's rows
+    come back unchanged.
     """
     if len(by_direction) == 1:
         [only] = by_direction.values()
@@ -724,9 +811,10 @@ def combine_directions(
     combined = []
     for results in zip(*by_direction.values(), strict=True):
         pairs = list(zip(by_direction, results, strict=True))
-        direction, worst = min(pairs, key=lambda p: _RANK.get(p[1].verdict, 3))
+        first, worst = min(pairs, key=lambda p: _RANK.get(p[1].verdict, 3))
         if worst.verdict is not Verdict.PASS:
-            detail = f"{direction.value}: {worst.detail}" if worst.detail else direction.value
-            worst = dataclasses.replace(worst, detail=detail)
+            named = [p for p in pairs if p[0] is first or p[1].verdict.fails]
+            details = [f"{d.value}: {r.detail}" if r.detail else d.value for d, r in named]
+            worst = dataclasses.replace(worst, detail="; ".join(details))
         combined.append(worst)
     return combined

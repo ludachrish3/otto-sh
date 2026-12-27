@@ -12,8 +12,10 @@ otto --lab unix link repair --all
 
 `repair <link>` clears **every** currently-impaired placement of that link
 unconditionally (no merge — a placement with anything applied gets a
-`tc qdisc del`) and cancels any live `--expire` timer for it, whether or not
-that placement actually had an impairment to clear. This bare form clears a
+`tc qdisc del`) and cancels every live `--expire` timer on its interfaces,
+whether or not that placement actually had an impairment to clear. A timer
+belongs to the interface, not to the link: one that another link started on the
+same interface is cancelled too. This bare form clears a
 whole-link impairment OR an entire port-scoped tree, whichever the placement
 carries. Adding `--port N|START:END [--proto P] [--side S]` narrows `repair` to one
 selector instead of the whole placement — see
@@ -117,11 +119,15 @@ otto --lab unix link repair edge
 
 `repair <link> --port N|START:END [--proto P] [--side S]` clears just that
 one selector — deleting the whole classful tree if it was the last selector
-standing — and cancels only its own timer, leaving every other selector on
-the placement untouched. A bare `repair` (no `--port`) still clears
+standing — and cancels only that selector's own timer, leaving every other
+selector on the placement untouched. A bare `repair` (no `--port`) still clears
 **everything**, as described above. `--port` and `--all` don't compose:
 `--port` repairs one selector on one link, `--all` sweeps every static link,
 and passing both is a usage error.
+
+The timers are {ref}`paused while repair works <expire-auto-clearing>`. If
+a repair fails, the timer of an impairment that is still there runs on with its
+original end time.
 
 The flags must name the selector exactly as it was impaired — `5000:5000`
 and `5000` are the same selector, but a narrower `--port` never carves a

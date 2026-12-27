@@ -11,8 +11,9 @@ from dataclasses import dataclass, field
 
 from otto.link.netem import NetEmImpairer, netem_args
 from otto.link.params import ImpairmentParams, Selector
-from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.result import CommandResult, Results, Status
+
+from ._timer_host import TimerTable
 
 ROOT_LINE = "qdisc prio 1: root refcnt 2 bands 11 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1\n"
 GUARDED_ROOT_LINE = "qdisc prio 1: root refcnt 2 bands 3 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1\n"
@@ -100,6 +101,10 @@ def filter_show_text(add_commands: list[str], *, modern: bool = False) -> str:
     return "".join(out)
 
 
+class TcRejectedError(Exception):
+    """The kernel refuses the command, as it refuses to delete what is not there."""
+
+
 def apply_tc(qdisc: str, filters: list[str], command: str) -> str:
     """Return the ``tc qdisc show`` text after *command*, keeping *filters* (add commands) in step.
 
@@ -107,18 +112,26 @@ def apply_tc(qdisc: str, filters: list[str], command: str) -> str:
     another kind or band count, or a root ``del``, drops every leaf and
     filter; a leaf ``replace`` sets that leaf; ``filter add``/``del`` edit the
     list in place. Mutates *filters*.
+
+    Raises:
+        TcRejectedError: the command deletes something that is not there, or
+            needs a prio root that is not there. The tree is unchanged.
     """
     words = command.split()
     lines = [line for line in qdisc.splitlines() if line]
     root = next((line for line in lines if " root " in line), None)
     is_root = "root" in words and "parent" not in words
     if command.startswith("tc qdisc del") and is_root:
-        assert root is not None, "deleting a root that is not there fails"
+        if root is None:
+            raise TcRejectedError("Error: Cannot delete qdisc with handle of zero.")
         filters.clear()
         return ""
     if command.startswith("tc qdisc del"):
         parent = words[words.index("parent") + 1]
-        return "".join(f"{line}\n" for line in lines if f"parent {parent} " not in line)
+        kept = [line for line in lines if f"parent {parent} " not in line]
+        if len(kept) == len(lines):
+            raise TcRejectedError("RTNETLINK answers: No such file or directory")
+        return "".join(f"{line}\n" for line in kept)
     if command.startswith("tc qdisc replace") and is_root:
         handle = words[words.index("handle") + 1]
         kind = words[words.index("handle") + 2]
@@ -130,14 +143,17 @@ def apply_tc(qdisc: str, filters: list[str], command: str) -> str:
             priomap = " ".join(words[words.index("priomap") + 1 :])
             new_root = f"qdisc prio {handle} root refcnt 2 bands {bands} priomap {priomap}"
         if root is not None and root.split()[2] == handle:
-            # The same handle is a change of the live root: never another
-            # kind (the kernel refuses it) and never another band count.
-            assert root == new_root, f"{command!r} would tune the live root {root!r}"
-            return qdisc
+            # The same handle is a change of the live root. A netem root takes
+            # new parameters; a prio root keeps its leaves. Never another kind
+            # (the kernel refuses it) and never another band count.
+            assert root == new_root or root.split()[1] == kind == "netem", (
+                f"{command!r} would tune the live root {root!r}"
+            )
+            return qdisc if root == new_root else new_root + "\n"
         filters.clear()
         return new_root + "\n"
-    assert root is not None, f"{command!r} needs a root"
-    assert " prio " in root, f"{command!r} needs a prio root"
+    if root is None or " prio " not in root:
+        raise TcRejectedError("Error: Parent Qdisc doesn't exists.")
     if command.startswith("tc qdisc replace"):
         parent = words[words.index("parent") + 1]
         handle = words[words.index("handle") + 1]
@@ -152,7 +168,10 @@ def apply_tc(qdisc: str, filters: list[str], command: str) -> str:
         return qdisc
     if command.startswith("tc filter del"):
         pref = words[words.index("pref") + 1]
-        filters[:] = [f for f in filters if f" pref {pref} " not in f]
+        left = [f for f in filters if f" pref {pref} " not in f]
+        if len(left) == len(filters):
+            raise TcRejectedError("Error: Filter with specified priority/protocol not found.")
+        filters[:] = left
         return qdisc
     raise AssertionError(f"unmodelled command {command!r}")
 
@@ -169,9 +188,11 @@ class KernelHost:
 
     Every sudo command is applied in order and recorded in ``sudo_commands``.
     ``fail_on`` makes the first sudo command containing it fail without
-    changing anything. ``watch`` lists guard commands: after every command
-    the host asserts that no netem leaf sits under a prio root unless each
-    of them is in place. ``qlen`` is the queue length the link read reports.
+    changing anything, and ``broken`` every one. ``timers`` are the host's
+    expire timers: what their clears run changes the same tree. ``watch`` lists
+    guard commands: after every command the host asserts that no netem leaf
+    sits under a prio root unless each of them is in place. ``qlen`` is the
+    queue length the link read reports.
     """
 
     id: str = "test1"
@@ -179,8 +200,9 @@ class KernelHost:
     qdisc: str = ""
     filters: list[str] = field(default_factory=list)
     qlen: int = 1000
-    ps_text: str = ""
+    timers: TimerTable = field(default_factory=TimerTable)
     fail_on: str | None = None
+    broken: str | None = None
     watch: list[str] = field(default_factory=list)
     impairer: str = "netem"
     current_user: str = "vagrant"
@@ -188,11 +210,26 @@ class KernelHost:
     sudo_commands: list[str] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        self.timers.clear = self._tc
+        self.timers.leafless = lambda: "parent 1:" not in self.qdisc
+
+    def _tc(self, cmd: str) -> bool:
+        """Apply one ``tc`` command to the tree; false when the kernel rejects it."""
+        try:
+            self.qdisc = apply_tc(self.qdisc, self.filters, cmd)
+        except TcRejectedError:
+            return False
+        return True
+
     def _ok(self, cmd: str, output: str = "") -> CommandResult:
         return CommandResult(status=Status.Success, output=output, command=cmd)
 
     async def exec(self, cmd: str, timeout: float | None = None, **_: object) -> CommandResult:
         self.commands.append(cmd)
+        return await self.timers.play(cmd, lambda: self._read(cmd))
+
+    def _read(self, cmd: str) -> CommandResult:
         if cmd.startswith("tc qdisc show"):
             return self._ok(cmd, self.qdisc)
         if cmd.startswith("tc filter show"):
@@ -201,24 +238,33 @@ class KernelHost:
             dev = cmd.rsplit(maxsplit=1)[-1]
             qlen = f" qlen {self.qlen}" if self.qlen else ""
             return self._ok(cmd, f"3: {dev}: <UP> mtu 1500 qdisc prio state UP{qlen}\\    x\n")
-        if cmd == IMPAIR_PS_COMMAND:
-            return self._ok(cmd, self.ps_text)
-        return self._ok(cmd)
+        found = self.timers.answer(cmd)
+        return self._ok(cmd) if found is None else found
 
     async def run(self, cmd: str, sudo: bool = False, **_: object) -> Results:
         self.commands.append(cmd)
         if sudo:
             self.sudo_commands.append(cmd)
+        return Results.collect(items=[await self.timers.play(cmd, lambda: self._change(cmd))])
+
+    def _change(self, cmd: str) -> CommandResult:
         if self.fail_on is not None and self.fail_on in cmd:
             self.fail_on = None
-            failed = CommandResult(status=Status.Failed, output="", command=cmd, msg="scripted")
-            return Results.collect(items=[failed])
+            return CommandResult(
+                status=Status.Failed, output="", command=cmd, msg="scripted", retcode=1
+            )
+        if self.broken is not None and self.broken in cmd:
+            return CommandResult(
+                status=Status.Failed, output="", command=cmd, msg="broken", retcode=1
+            )
         if cmd.startswith("tc "):
-            self.qdisc = apply_tc(self.qdisc, self.filters, cmd)
+            if not self._tc(cmd):
+                return CommandResult(status=Status.Failed, output="", command=cmd, retcode=2)
             assert not guarded_leaf_unguarded(self.qdisc, self.filters, self.watch), (
                 f"an impaired leaf without its guards after {cmd!r}"
             )
-        return Results.collect(items=[self._ok(cmd)])
+        found = self.timers.answer(cmd)
+        return self._ok(cmd) if found is None else found
 
 
 @dataclass

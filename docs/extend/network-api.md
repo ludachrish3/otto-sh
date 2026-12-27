@@ -95,6 +95,16 @@ request routed to a host whose impairer doesn't declare
 `supports_selectors = True` is a loud capability error naming the impairer
 and the host — never a silent fallback to whole-link impairment.
 
+One more member of that surface is optional for an impairer that supports
+selectors: `scoped_clear_progress(*, qdisc_output, filter_output, clears)`.
+otto asks when it paused an `--expire` timer and `parse_scoped` found no
+selectors. It gets the two outputs of `scoped_read_commands` and a set of `(band,
+selector)` pairs, one for each paused timer. It returns a dictionary with every
+selector on the tree: `True` for a pair that is complete, `False` for one whose
+own clear removed part of it. A timer may finish a clear that is `False`, and
+the timer of a complete selector is kept. The default returns an empty
+dictionary, and otto then removes the paused timers.
+
 ```{note}
 **Tunnels are out of scope.** Port-scoped impairment is a link-only
 feature: it operates on `otto.link` placements exclusively, and

@@ -34,10 +34,12 @@ Each writer names its own version; a test holds the two equal to
 ``IMPAIR_SENTINEL_WRITE_VERSIONS`` (``otto.link.params``), so neither can emit
 an undeclared one."""
 
-IMPAIR_PS_COMMAND: str = ps_scan_command(IMPAIR_SENTINEL_PREFIX)
+IMPAIR_PS_COMMAND: str = ps_scan_command(IMPAIR_SENTINEL_PREFIX, mark_failure=True)
 """The per-host expire-timer scan. Built by
 :func:`otto.host.daemon.ps_scan_command` — see it for the procps
-portability story; bytes pinned by ``TestWireGolden``."""
+portability story; bytes pinned by ``TestWireGolden``. A ``ps`` that failed
+prints a marker instead of nothing, so every reader asks
+:func:`otto.host.daemon.ps_failed` before it takes an empty answer for "none"."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +50,7 @@ class ImpairTimer:
     link_id: str
     netdev: str
     selector: Selector | None
-    """``None`` = a v1 whole-link timer; set = a v2 per-selector timer."""
+    """``None`` = a v1 whole-link timer; set = a v2 or v3 per-selector timer."""
 
 
 def encode_impair_sentinel(link_id: str, netdev: str) -> str:

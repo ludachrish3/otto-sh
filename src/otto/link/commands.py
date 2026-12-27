@@ -6,6 +6,7 @@ the commands instead of ordering the impairer's builders itself, and
 :func:`timer_argv` is the one place a timer's command line is assembled.
 """
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -15,6 +16,7 @@ from .params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
 
 __all__ = [
     "SitePlan",
+    "clear_script_in",
     "selector_clear_script",
     "selector_removal_commands",
     "single_command",
@@ -308,6 +310,20 @@ def single_command(impairer: LinkImpairer, netdev: str, target: ScopedState) -> 
 def timer_argv(clear_script: str, expire: int) -> list[str]:
     """Return a detached timer's command line: sleep *expire* seconds, then run *clear_script*."""
     return ["bash", "-c", f"sleep {int(expire)} && {clear_script}"]
+
+
+_TIMER_ARGS_RE = re.compile(r"\S+ -c sleep \d+ && (?P<clear>.+)")
+
+
+def clear_script_in(args: str) -> str | None:
+    """Return the clear script of a running timer's command line *args*; ``None`` if it has none.
+
+    The inverse of :func:`timer_argv`, on the line ``ps`` prints: the timer's
+    tag in place of ``bash``, then ``-c`` and the script. The script comes
+    back whole, for an exact comparison with the one otto writes.
+    """
+    found = _TIMER_ARGS_RE.fullmatch(args.strip())
+    return None if found is None else found["clear"]
 
 
 def whole_clear_script(impairer: LinkImpairer, netdev: str) -> str:

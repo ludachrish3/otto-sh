@@ -12,7 +12,7 @@ from otto.link.params import (
     Selector,
 )
 from otto.link.site import Site, SiteOwner, SiteRecord, Way
-from otto.link.sitecore import ClearOutcome, clear_site, impair_site, restore_site
+from otto.link.sitecore import ClearOutcome, SiteChange, clear_site, impair_site, restore_site
 
 from ._tc_render import render_scoped_tree
 from .test_manage_impair import DELAY_50_TEXT, FILTER_SCOPED_ONE, QDISC_SCOPED_ONE, FakeHost
@@ -29,79 +29,60 @@ def _host() -> FakeHost:
     return FakeHost("test1", "10.0.0.1")
 
 
-async def _impair(
-    host: FakeHost,
-    params: ImpairmentParams,
-    seen: list[ScopedState],
-    selector: Selector | None = None,
-) -> SiteRecord:
-    return await impair_site(
-        host,
-        NetEmImpairer(),
-        SITE,
-        OWNER,
-        params,
-        selector=selector,
-        expire=None,
-        on_prior=seen.append,
-        launch=never,
-    )
+def _change(host: FakeHost, selector: Selector | None = None) -> SiteChange:
+    return SiteChange(host, NetEmImpairer(), SITE, OWNER, selector)
+
+
+async def _impair(change: SiteChange, params: ImpairmentParams) -> SiteRecord:
+    return await impair_site(change, params, expire=None, launch=never)
 
 
 @pytest.mark.asyncio
 async def test_impair_site_returns_the_verified_record() -> None:
     host = _host()
     host.qdisc_texts = ["", DELAY_50_TEXT]
-    seen: list[ScopedState] = []
-    record = await _impair(host, ImpairmentParams(delay_ms=50.0), seen)
+    change = _change(host)
+    record = await _impair(change, ImpairmentParams(delay_ms=50.0))
     assert record == SiteRecord("test1", "eth1.100", Way.OUT, ImpairmentParams(delay_ms=50.0))
-    assert seen == [ScopedState.clean()]
+    assert change.prior == ScopedState.clean()
     assert host.sudo_commands == [
         "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
     ]
 
 
 @pytest.mark.asyncio
-async def test_on_prior_runs_before_anything_is_sent() -> None:
+async def test_the_undo_record_is_complete_before_the_first_change_is_sent() -> None:
     host = _host()
     host.qdisc_texts = ["", DELAY_50_TEXT]
-    sent: list[list[str]] = []
-    await impair_site(
-        host,
-        NetEmImpairer(),
-        SITE,
-        OWNER,
-        ImpairmentParams(delay_ms=50.0),
-        selector=None,
-        expire=None,
-        on_prior=lambda _prior: sent.append(list(host.sudo_commands)),
-        launch=never,
-    )
-    assert sent == [[]]
+    change = _change(host)
+    seen: list[tuple[ScopedState | None, bool]] = []
+    host.timers.when("tc qdisc replace", lambda: seen.append((change.prior, change.touched)))
+    await _impair(change, ImpairmentParams(delay_ms=50.0))
+    assert seen == [(ScopedState.clean(), True)]
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_never_calls_on_prior() -> None:
+async def test_a_refusal_leaves_no_prior_to_restore() -> None:
     host = _host()
     host.qdisc_texts = ["qdisc htb 1: root refcnt 2 r2q 10 default 0\n"]
-    seen: list[ScopedState] = []
+    change = _change(host)
     with pytest.raises(ValueError, match="foreign qdisc"):
-        await _impair(host, ImpairmentParams(delay_ms=50.0), seen)
-    assert seen == []
+        await _impair(change, ImpairmentParams(delay_ms=50.0))
+    assert change.prior is None
 
 
 @pytest.mark.asyncio
-async def test_a_validation_error_comes_after_on_prior() -> None:
+async def test_a_validation_error_comes_after_the_prior_state_is_recorded() -> None:
     host = _host()
-    seen: list[ScopedState] = []
+    change = _change(host)
     with pytest.raises(ValueError, match="--jitter requires a delay"):
-        await _impair(host, ImpairmentParams(jitter_ms=5.0), seen)
-    assert seen == [ScopedState.clean()]
+        await _impair(change, ImpairmentParams(jitter_ms=5.0))
+    assert change.prior == ScopedState.clean()
     assert host.sudo_commands == []
 
 
 @pytest.mark.asyncio
-async def test_a_full_band_table_comes_after_on_prior() -> None:
+async def test_a_full_band_table_comes_after_the_prior_state_is_recorded() -> None:
     mapping = {
         Selector(port=6000 + n, proto="tcp"): (
             FIRST_SELECTOR_BAND + n,
@@ -112,21 +93,19 @@ async def test_a_full_band_table_comes_after_on_prior() -> None:
     tree = render_scoped_tree(mapping)
     host = _host()
     host.qdisc_texts, host.filter_texts = [tree.qdisc], [tree.filters]
-    seen: list[ScopedState] = []
+    change = _change(host, Selector(port=7000, proto="tcp"))
     with pytest.raises(ValueError, match="limit 8"):
-        await _impair(
-            host, ImpairmentParams(delay_ms=5.0), seen, selector=Selector(port=7000, proto="tcp")
-        )
-    assert len(seen) == 1
+        await _impair(change, ImpairmentParams(delay_ms=5.0))
+    assert change.prior is not None
+    assert not change.touched
 
 
 @pytest.mark.asyncio
 async def test_clearing_an_absent_selector_sends_nothing() -> None:
     host = _host()
     host.qdisc_texts, host.filter_texts = [QDISC_SCOPED_ONE], [FILTER_SCOPED_ONE]
-    record = await _impair(
-        host, ImpairmentParams(delay_ms=0.0), [], selector=Selector(port=53, proto="udp")
-    )
+    change = _change(host, Selector(port=53, proto="udp"))
+    record = await _impair(change, ImpairmentParams(delay_ms=0.0))
     assert host.sudo_commands == []
     assert record.params.is_empty()
 
@@ -175,10 +154,12 @@ async def test_impair_over_a_legacy_root_sends_one_replace_and_verifies() -> Non
     """A root without otto's handle on a link's site is otto's: merged, rewritten once, marked."""
     host = _host()
     host.qdisc_texts = [LEGACY_20_TEXT, MARKED_50_TEXT]
-    seen: list[ScopedState] = []
-    record = await _impair(host, ImpairmentParams(delay_ms=50.0), seen)
+    change = _change(host)
+    record = await _impair(change, ImpairmentParams(delay_ms=50.0))
     assert record.params == ImpairmentParams(delay_ms=50.0)
-    assert seen == [ScopedState.whole_link(params=ImpairmentParams(delay_ms=20.0), legacy=True)]
+    assert change.prior == ScopedState.whole_link(
+        params=ImpairmentParams(delay_ms=20.0), legacy=True
+    )
     assert host.sudo_commands == [
         "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
     ]

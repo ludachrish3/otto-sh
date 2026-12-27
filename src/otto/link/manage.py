@@ -1,7 +1,7 @@
 """Link-level impair/repair/list orchestration — kernel qdisc state is the ONLY state.
 
 This module resolves a link to its placements, calls the per-interface core
-for each one, rolls the placements back when a later one fails, plans the dry
+for each one, undoes the changes made when a later one fails, plans the dry
 run, builds the reports and reads a link's state; it calls
 :mod:`otto.link.sitecore`, :mod:`otto.link.hostio`, :mod:`otto.link.commands`,
 :mod:`otto.link.site` and :mod:`otto.link.resolve` for the rest (the
@@ -23,19 +23,18 @@ so it reads and places a link exactly the way ``impair`` does. Nothing here
 prints or knows about exit codes/colors.
 """
 
-import contextlib
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from dataclasses import replace as dc_replace
 from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final
 
 from ..host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
 from ..host.daemon import launch_command, refuse_if_launch_wrapper_needs_bash
+from ..host.exit_status import ran_to_its_end
 from ..host.host import is_dry_run
 from ..result import CommandResult
-from .commands import single_command
+from .commands import single_command, timer_argv
 from .hostio import IMPAIR_HOST_TIMEOUT as _IMPAIR_HOST_TIMEOUT  # noqa: F401 — re-bound for the modules and tests that import it from here
 from .hostio import (
     VERIFY_FAILED,  # noqa: F401 — re-bound for the modules and tests that import it from here
@@ -76,16 +75,15 @@ from .route import LOOPBACK_NETDEV, resolve_unnamed_end, route_get_command, rout
 from .sentinel import timer_sentinel
 from .site import Site, SiteOwner, site_of
 from .sitecore import (
-    _target_guard,
+    SiteChange,
     cancel_all_timers,  # noqa: F401 — re-bound for the bed reap and tests that import it from here
-    cancel_site_timers,
     clear_site,
     ensure_site_allowed,
     exempt_of,
     impair_site,
-    launch_whole_timer,
     read_site,
-    restore_site,
+    retire_changes,
+    undo_changes,
     wants_timer,
 )
 from .sitecore import (
@@ -705,9 +703,9 @@ async def _launch_daemon(host: Any, sentinel: str, argv: list[str]) -> "TimerLau
 
     A launch the host rejects is returned, not raised:
     :func:`~otto.link.hostio.root_run` does not raise on a non-ok result, so
-    each caller judges it. ``impair`` never reads the netdev again after a
-    launch, so :func:`_launch_timer` makes it an error there; ``otto link
-    check`` waits, reads the tree and judges whether the timer cleared it.
+    each caller judges it. ``impair`` makes it an error
+    (:func:`_launch_timer`) and then looks for the timer's process; ``otto
+    link check`` waits, reads the tree and judges whether the timer cleared it.
 
     A ``--dry-run`` asks the same guard the same question from
     :func:`_plan_impair`, before anything else, and never arrives here. That
@@ -744,70 +742,45 @@ async def launch_clear_timer(
     Public so ``otto link check`` can drive the SAME timer path
     ``impair --expire`` uses rather than a second, drifting reimplementation.
     """
-    return await launch_whole_timer(
-        host, link_id, netdev, clear_command, expire, launch=_launch_through_daemon
-    )
-
-
-async def _launch_through_daemon(host: Any, sentinel: str, argv: list[str]) -> TimerLaunch:
-    """Hand a launch to :func:`_launch_daemon`, looked up at call time."""
-    return await _launch_daemon(host, sentinel, argv)
+    sentinel = timer_sentinel(link_id, netdev, None)
+    return await _launch_daemon(host, sentinel, timer_argv(clear_command, expire))
 
 
 async def _launch_timer(host: Any, sentinel: str, argv: list[str]) -> TimerLaunch:
     """Launch an impairment's expire timer; raise when the host reports a failed launch.
 
     Without its timer the impairment would never clear, so the error takes
-    :func:`impair_link`'s rollback. An accepted launch is not proof that the
-    timer runs: once bash runs the launch wrapper it reports success, and
-    nothing looks at the timer again.
+    :func:`impair_link`'s undo. An accepted launch is not proof that the timer
+    runs, since the launch wrapper reports success once bash runs it:
+    :func:`~otto.link.sitecore.impair_site` looks for the timer itself.
+
+    Raises:
+        LinkCommandFailedError: the host rejected the launch.
+        LinkHostUnreachableError: the launch was sent and its answer was
+            lost, so the timer may have started.
     """
     launch = await _launch_daemon(host, sentinel, argv)
     if not launch.result.is_ok:
         result = launch.result
         said = result.msg or result.output or f"the launch exited with code {result.retcode}"
+        if not ran_to_its_end(result):
+            raise LinkHostUnreachableError(
+                f"host {host.id!r} did not say whether the expire timer started: {said}"
+            )
         raise LinkCommandFailedError(f"the expire timer did not start on {host.id}: {said}")
     return launch
 
 
-_RollbackEntry = tuple[Placement, Any, LinkImpairer, ScopedState, "ProtectedTraffic | None"]
+def _by_site(placements: list[Placement]) -> dict[Site, list[Placement]]:
+    """Group *placements* by the interface they land on, in the order they came.
 
-
-async def _rollback(entries: list[_RollbackEntry], *, selector: Selector | None) -> None:
-    """Best-effort restoration of already-applied placements after a mid-way failure.
-
-    Restores in reverse application order to each placement's full pre-call
-    shape — clean, whole-link params, or a complete scoped mapping. Any timer
-    this run may have launched on the placement is cancelled first, matching
-    the ordinary cancel-before-mutate invariant — scoped to the SAME
-    *selector* the run's own pre-mutation cancel used (spec: a bare run only
-    ever owns v1 timers, a scoped run only ever owns its own selector's
-    per-selector (v2/v3) timer), so a sibling selector's still-live expire
-    timer is left running.
-
-    Note the inherent, acceptable race this leaves: if a sibling's detached
-    timer fires between this run's read and its verify, the post-apply
-    verify will observe the sibling's now-cleared state, fail, and this
-    rollback will resurrect the selector that just legitimately expired —
-    loud (a verify-mismatch RuntimeError), vanishingly unlikely, and
-    unavoidable under the kernel-qdisc-is-the-only-state model (no locking
-    primitive spans "read state" and "verify state" across a detached timer).
-
-    A prior impairment is restored behind THIS call's guard, not the one
-    read before the call: a leg that became protected is never restored
-    unguarded. The restore also keeps any guard the live tree holds.
-
-    One placement's restore failing must not stop the others from being
-    attempted.
+    Both directions of a link can place on one interface, which holds one
+    tree: it is changed once, and reported for each of them.
     """
-    for placement, host, impairer, prior, protection in reversed(entries):
-        with contextlib.suppress(Exception):
-            site = site_of(placement)
-            await cancel_site_timers(host, site, selector=selector)
-            restored = prior
-            if protection is not None and prior.kind in ("whole", "scoped"):
-                restored = dc_replace(prior, guard=_target_guard(prior.guard, protection.guard))
-            await restore_site(host, impairer, site, restored)
+    grouped: dict[Site, list[Placement]] = {}
+    for placement in placements:
+        grouped.setdefault(site_of(placement), []).append(placement)
+    return grouped
 
 
 ####################
@@ -836,9 +809,10 @@ _UNCHECKED_FOREIGN = (
 )
 
 _UNCHECKED_TIMERS_AND_VERIFY = (
-    "live expire timers (a real run scans `ps` on each host and cancels this link's own "
-    "before mutating) and the post-apply verify (a real run re-reads the netdev and fails "
-    "loudly, rolling everything back, if the impairment did not take)"
+    "live expire timers (a real run scans `ps` on each host, pauses the ones that would clear "
+    "what this call changes, and discards them once every change is verified) and the "
+    "post-apply verify (a real run re-reads the netdev and fails loudly, putting everything "
+    "back and letting those timers run on, if the impairment did not take)"
 )
 
 _UNCHECKED_BAND = (
@@ -1111,7 +1085,7 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
                 f"{where}: {single_command(impairer, placement.netdev, ScopedState.clean())} "
                 f"(only if the netdev carries otto impairment)"
             )
-            would.append(f"{where}: cancel every live expire timer for this link")
+            would.append(f"{where}: cancel every live expire timer of this interface")
         else:
             _ensure_selector_capable(host, impairer)
             would.append(
@@ -1140,11 +1114,14 @@ async def impair_link(
 
     *params* merges over each placement's CURRENTLY-applied state
     (:meth:`~otto.link.params.ImpairmentParams.merged_over`) — a bare re-impair layers onto
-    what's already there, an explicit zero clears just that one param. Every
-    placement's existing expire-timer is cancelled before the mutation runs;
-    a fresh one is launched after a successful verify when *expire* is given
-    and the change leaves something applied. A launch the host rejects fails
-    the call (:class:`~otto.link.hostio.LinkCommandFailedError`).
+    what's already there, an explicit zero clears just that one param. Two
+    placements on one interface are one change with one timer, reported for each.
+
+    Every placement's existing expire timer is paused before its interface is
+    read and discarded once all of them are changed; a fresh one is launched
+    after a successful verify when *expire* is given and the change leaves
+    something applied. A timer the host rejects, or that is not seen running,
+    fails the call (:class:`~otto.link.hostio.LinkCommandFailedError`).
 
     ``--from`` (*from_host*) narrows endpoint mode to the direction
     originating at that host; omitted, both directions are impaired. In-path
@@ -1162,8 +1139,8 @@ async def impair_link(
     :class:`ValueError` telling the operator to repair first. A host whose
     impairer doesn't declare :attr:`~otto.link.params.LinkImpairer.supports_selectors`
     is also a loud capability error — never a silent fallback to whole-link.
-    Expire-timers follow the same split: a bare impair only ever cancels/launches
-    v1 whole-link timers; a scoped impair only ever cancels/launches its OWN
+    Expire-timers follow the same split: a bare impair only ever replaces
+    v1 whole-link timers; a scoped impair only ever replaces its OWN
     selector's per-selector (v2/v3) timer, leaving every other selector's
     timer (and any v1 timer, which scoped state can't have anyway) untouched.
     A selector that overlaps an existing one on a placement without strictly
@@ -1182,7 +1159,13 @@ async def impair_link(
     verify, host unreachable, a rejected timer launch, etc.), every
     placement touched in this call — INCLUDING the one that just failed — is
     put back to its PRIOR state before the error propagates, as far as its
-    host still accepts the commands.
+    host still accepts the commands, and its expire timer runs on with its
+    original end time. What could not be put back is logged as a warning.
+
+    The one error raised with the change IN PLACE is
+    :class:`~otto.link.sitecore.UnfinishedCleanupError`: every placement is
+    impaired and verified, and an earlier expire timer that may still clear
+    one of them could not be discarded.
 
     Under ``--dry-run`` nothing below the short-circuit runs: the report comes
     back with :attr:`~ImpairReport.applied` empty and
@@ -1201,8 +1184,10 @@ async def impair_link(
         )
     resolved = await _resolve_placements(lab, link, directions)
 
-    # Every refusal of every placement is raised here, before the first host
-    # changes and before any timer is cancelled.
+    # Every refusal that needs no tree is raised here, for every placement,
+    # before any timer is paused. Those that need the tree come from
+    # impair_site, once that interface's timers are paused: that interface is
+    # not changed then, the earlier ones are put back, and the timers run on.
     for placement in resolved.placements:
         host = lab_host(lab, placement.host_id)
         await ensure_site_allowed(
@@ -1214,71 +1199,52 @@ async def impair_link(
         )
 
     applied: list[AppliedPlacement] = []
-    rollback_entries: list[_RollbackEntry] = []
+    changes: list[SiteChange] = []
     try:
-        for placement in resolved.placements:
-            host = lab_host(lab, placement.host_id)
-            impairer = _impairer_for(host)
-            owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
-            protection = resolved.protection[placement]
-            # The rollback entry is registered BEFORE anything is mutated: a
-            # verify or timer failure on THIS placement must roll its own
-            # just-applied mutation back too, not only the earlier placements'.
+        for site, placements in _by_site(resolved.placements).items():
+            host = lab_host(lab, site.host_id)
+            owner = SiteOwner(link.id, link.name or link.id, placements[0].direction.value)
+            protection = resolved.protection[placements[0]]
+            change = SiteChange(host, _impairer_for(host), site, owner, selector, protection)
+            # Listed BEFORE its first command: a failure on THIS interface
+            # must undo what it had done too, not only the earlier ones'.
+            changes.append(change)
             record = await impair_site(
-                host,
-                impairer,
-                site_of(placement),
-                owner,
-                params,
-                selector=selector,
-                expire=expire,
-                on_prior=lambda prior, p=placement, h=host, i=impairer, g=protection: (
-                    rollback_entries.append((p, h, i, prior, g))
-                ),
-                launch=_launch_timer,
-                protection=protection,
-                checked=True,
+                change, params, expire=expire, launch=_launch_timer, checked=True
             )
-            applied.append(
+            applied.extend(
                 AppliedPlacement(
                     placement, record.params, record.selector, exempt=list(record.exempt)
                 )
+                for placement in placements
             )
     except BaseException as exc:
         # BaseException, not Exception: a Ctrl+C (CancelledError) mid-impair
-        # must trigger the same no-half-impairments restore. compensate()
-        # shields the restore from a further interrupt (chaos spec: shielded
-        # compensating actions), and holds the caught cancellation, so a
-        # failing restore cannot replace it; any other error keeps its
-        # precedence (a failing restore replaces it, as before).
-        # Imported here, not at module scope: otto.lifecycle is only needed once
-        # a compensating action actually runs, and a top-level import drags it
-        # onto every CLI --help path (import-budget guard).
-        from ..lifecycle import compensate, held_cancellation
-
-        await compensate(
-            _rollback(rollback_entries, selector=selector),
-            what=f"link {link.id} rollback",
-            held=held_cancellation(exc),
-        )
+        # must trigger the same no-half-impairments restore.
+        await undo_changes(changes, exc)
         raise
+    # Every change is verified, so nothing from here on is rolled back.
+    await retire_changes(changes, made=f"link {link.id} was impaired as asked")
     return ImpairReport(link.id, applied)
 
 
 async def repair_link(
     lab: "LabView", *, ident: str, selector: Selector | None = None
 ) -> RepairReport:
-    """Clear link *ident*'s impairment state and cancel its timers.
+    """Clear link *ident*'s impairment state and discard its timers.
 
     Bare (``selector=None``): clears EVERYTHING per placement that has any
     otto state — whole-link or the entire scoped tree, each a single root
-    delete — and cancels every v1 and per-selector (v2/v3) timer. With
+    delete — and discards every v1 and per-selector (v2/v3) timer. With
     *selector*: clears just that selector (deleting the root when it is the
-    last one) and cancels only its own per-selector (v2/v3) timer; a
+    last one) and discards only its own per-selector (v2/v3) timer; a
     selector that isn't present clears nothing.
 
     Every clear is verified by a post-clear re-read: a clear that silently
     didn't take is a loud, host-named failure, never reported as ``cleared``.
+    The timers of a placement that fails run on with their original end time.
+    A clear that was made, and left a timer that may still run, raises
+    :class:`~otto.link.sitecore.UnfinishedCleanupError`.
 
     Under ``--dry-run`` this returns a plan and clears nothing — see
     :attr:`RepairReport.plan`. Before the short-circuit existed the synthetic
@@ -1316,30 +1282,34 @@ async def _repair_link(lab: "LabView", link: Link, *, selector: Selector | None)
     resolved = await _resolve_placements(lab, link, directions, clearing=True)
 
     cleared: list[Placement] = []
-    unreachable: list[str] = [
-        f"{origin_end(link, d).host}: {why}" for d, why in resolved.unreachable.items()
-    ]
+    unplaced = [f"{origin_end(link, d).host}: {why}" for d, why in resolved.unreachable.items()]
+    unreachable = list(unplaced)
     outside: list[Placement] = []
     failed: list[Exception] = []
     timers_cancelled = 0
-    for placement in resolved.placements:
+    for site, placements in _by_site(resolved.placements).items():
         try:
-            host = lab_host(lab, placement.host_id)
+            host = lab_host(lab, site.host_id)
         except ValueError as e:
-            unreachable.append(f"{placement.host_id}/{placement.netdev}: {e}")
-            outside.append(placement)
+            unreachable.extend(f"{p.host_id}/{p.netdev}: {e}" for p in placements)
+            outside.extend(placements)
             continue
-        owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
+        owner = SiteOwner(link.id, link.name or link.id, placements[0].direction.value)
         try:
             impairer = _impairer_for(host)
-            outcome = await clear_site(host, impairer, site_of(placement), owner, selector=selector)
+            outcome = await clear_site(host, impairer, site, owner, selector=selector)
         except Exception as e:  # noqa: BLE001 — each end is attempted; raised below
             failed.append(e)
             continue
         timers_cancelled += outcome.timers_cancelled
         if outcome.cleared:
-            cleared.append(placement)
+            cleared.extend(placements)
     if failed:
+        # What is known of the ends otto could not place is said too. A silent
+        # host is a failure; an end no route places is a refusal, like the
+        # refusals above, and does not turn one into a failure.
+        failed += map(LinkHostUnreachableError, unplaced)
+        failed += map(ValueError, resolved.unresolved.values())
         raise _first_failure(failed)
     return RepairReport(
         link.id,
@@ -1355,17 +1325,23 @@ async def _repair_link(lab: "LabView", link: Link, *, selector: Selector | None)
 def _first_failure(failed: list[Exception]) -> Exception:
     """Return the error a repair raises after every end was attempted.
 
-    One failure is raised as it came. Several raise the first one's type,
-    its message followed by the others', so none is lost.
+    One failure is raised as it came. Several raise one error whose message
+    holds all of them. Its type is that of the first operational failure (a
+    ``RuntimeError``: a failed command, a silent host), whatever order they
+    came in, because a sweep files a refusal as skipped: a refusal at one end
+    must not hide that the other end failed.
     """
-    first = failed[0]
+    first = next((e for e in failed if isinstance(e, RuntimeError)), failed[0])
     if len(failed) == 1:
         return first
-    others = "; ".join(str(e) for e in failed[1:])
+    others = "; ".join(str(e) for e in failed if e is not first)
+    message = f"{first}; also: {others}"
     try:
-        combined = type(first)(f"{first}; also: {others}")
-    except TypeError:
-        return first
+        combined = type(first)(message)
+    except TypeError:  # its constructor takes more than a message
+        combined = (LinkCommandFailedError if isinstance(first, RuntimeError) else ValueError)(
+            message
+        )
     combined.__cause__ = first
     return combined
 

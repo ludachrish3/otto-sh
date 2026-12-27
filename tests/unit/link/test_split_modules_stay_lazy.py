@@ -7,6 +7,7 @@ _SPLIT = [
     "otto.link.commands",
     "otto.link.site",
     "otto.link.sitecore",
+    "otto.link.timers",
     "otto.link.resolve",
     "otto.link.manage",
 ]

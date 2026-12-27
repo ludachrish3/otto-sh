@@ -106,12 +106,14 @@ sweep can't tell a killed run's from one that a check running right now
 still needs. It goes by age instead, and judges each run's leftovers
 together: a run is as old as its oldest leftover, so a killed run's last
 echo, started seconds before it died, goes with the rest. A run older than
-65 minutes is removed. That's longer than either check can run, even with
+95 minutes is removed. That's longer than either check can run, even with
 every probe on a slow host waiting out its timeout, for a tunnel path of up
-to five hosts that run echoes and a link check on its two placement hosts.
-A longer path, or a host slow on every command, can run past it, and
-another check's sweep may then take that run's leftovers while it is still
-using them; `otto tunnel check` notices, and says so in its `teardown` row.
+to five hosts that run echoes, and for a link check on two placement hosts
+where otto keeps at most four TCP ports unimpaired and looks up a handful of
+destinations. A longer path, a host that otto reaches much of the lab
+through, or a host slow on every command can run past it, and another
+check's sweep may then take that run's leftovers while it is still using
+them; `otto tunnel check` notices, and says so in its `teardown` row.
 A younger run is left alone, and the run says so under the host's heading:
 
 ```text

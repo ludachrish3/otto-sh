@@ -24,12 +24,13 @@ from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, Selector
 from otto.link.placement import FlowDirection
-from otto.link.sentinel import IMPAIR_PS_COMMAND, encode_impair_sentinel_v3, timer_sentinel
+from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
 from ._tc_render import LabKernelHost, filter_show_text, render_scoped_tree
+from ._timer_host import TimerTable, timer_line
 
 imp = NetEmImpairer()
 SSH_GUARD = Guard(source_ports=frozenset({22}))
@@ -58,16 +59,16 @@ exact params and needs the verify re-read to observe it, mirroring how
 @dataclass
 class FakeHost:
     """Self-consistent fake: `ip -o addr` -> addr_text; `tc qdisc show` -> qdisc_text
-    (a queue: pop while >1 left, then repeat); IMPAIR_PS_COMMAND -> ps_text; every
-    mutation is recorded verbatim in `commands` and succeeds unless `fail_on`
-    matches."""
+    (a queue: pop while >1 left, then repeat); the commands about expire timers
+    -> `timers`, whose processes a launch adds to; every mutation is recorded
+    verbatim in `commands` and succeeds unless `fail_on` matches."""
 
     id: str
     ip: str
     addr_text: str = ""
     qdisc_texts: list[str] = field(default_factory=lambda: [""])
     filter_texts: list[str] = field(default_factory=lambda: [""])
-    ps_text: str = ""
+    timers: TimerTable = field(default_factory=TimerTable)
     impairer: str = "netem"
     netem_capable: bool = True
     """The lab entry's flag: every link fixture here is a host otto may impair."""
@@ -84,29 +85,30 @@ class FakeHost:
     def _result(self, cmd: str) -> CommandResult:
         if self.fail_on is not None and self.fail_on in cmd:
             return CommandResult(
-                status=Status.Failed, output="", command=cmd, msg="scripted failure"
+                status=Status.Failed, output="", command=cmd, msg="scripted failure", retcode=1
             )
         if cmd == "ip -o addr show":
             return CommandResult(status=Status.Success, output=self.addr_text, command=cmd)
-        if cmd == IMPAIR_PS_COMMAND:
-            return CommandResult(status=Status.Success, output=self.ps_text, command=cmd)
         if cmd.startswith("tc filter show"):
             text = self.filter_texts.pop(0) if len(self.filter_texts) > 1 else self.filter_texts[0]
             return CommandResult(status=Status.Success, output=text, command=cmd)
         if cmd.startswith("tc qdisc show"):
             text = self.qdisc_texts.pop(0) if len(self.qdisc_texts) > 1 else self.qdisc_texts[0]
             return CommandResult(status=Status.Success, output=text, command=cmd)
+        about_timers = self.timers.answer(cmd)
+        if about_timers is not None:
+            return about_timers
         return CommandResult(status=Status.Success, output="", command=cmd)
 
     async def exec(self, cmd: str, timeout: float | None = None, **_: object) -> CommandResult:
         self.commands.append(cmd)
-        return self._result(cmd)
+        return await self.timers.play(cmd, lambda: self._result(cmd))
 
     async def run(self, cmd: str, sudo: bool = False, **_: object) -> Results:
         self.commands.append(cmd)
         if sudo:
             self.sudo_commands.append(cmd)
-        return Results.collect(items=[self._result(cmd)])
+        return Results.collect(items=[await self.timers.play(cmd, lambda: self._result(cmd))])
 
 
 FakeLab = DoubleLab
@@ -421,7 +423,7 @@ class TestRefusalsAndSafety:
                 lab, ident="mgmt-edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
             )
         assert not test1.sudo_commands
-        assert IMPAIR_PS_COMMAND not in test1.commands, "the refusal came after the timer cancel"
+        assert IMPAIR_PS_COMMAND not in test1.commands, "the refusal came after the timer scan"
 
     @pytest.mark.asyncio
     async def test_rollback_restores_behind_this_calls_guard(self) -> None:
@@ -652,16 +654,22 @@ class TestExpireTimers:
 
     @pytest.mark.asyncio
     async def test_impair_cancels_stale_timers_first(self) -> None:
-        from otto.link.sentinel import encode_impair_sentinel
+        """A timer with nothing left to clear is paused before the read and gone before the change.
 
-        lab, test1, _, _ = _bed()
-        token = encode_impair_sentinel(LINK.id, "eth1.100")
-        test1.ps_text = f"  4242 05:00 {token} -c sleep 600 && tc qdisc del dev eth1.100 root\n"
-        test1.qdisc_texts = ["", DELAY_50_TEXT]  # pre-read, then post-apply verify
-        await impair_link(
-            lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
-        )
-        assert "kill 4242" in test1.sudo_commands
+        One whose impairment is still there is kept paused until the change
+        is verified, and discarded then.
+        """
+        change = "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
+        stop, kill = "kill -STOP -- -4242", "kill -KILL -- -4242"
+        for prior, order in (("", [stop, kill, change]), (DELAY_50_TEXT, [stop, change, kill])):
+            lab, test1, _, _ = _bed()
+            test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+            test1.qdisc_texts = [prior, DELAY_50_TEXT]  # pre-read, then post-apply verify
+            await impair_link(
+                lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
+            )
+            assert test1.sudo_commands == order
+            assert test1.timers.alive() == []
 
 
 class TestRegistryRoundtrip:
@@ -1014,11 +1022,10 @@ class TestScopedTimers:
 
     @pytest.mark.asyncio
     async def test_scoped_impair_cancels_only_its_selectors_v2_timer(self) -> None:
-        v2_mine = encode_impair_sentinel_v3(LINK.id, "eth1.100", Selector(port=5201, proto="tcp"))
-        v2_other = encode_impair_sentinel_v3(LINK.id, "eth1.100", Selector(port=53, proto="udp"))
         lab, test1, _, _ = _bed()
-        test1.ps_text = (
-            f"  4242 05:00 {v2_mine} -c sleep 600\n  4243 05:00 {v2_other} -c sleep 600\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100", Selector(port=5201, proto="tcp")))
+        test1.timers.seed(
+            timer_line(4243, LINK.id, "eth1.100", Selector(port=53, proto="udp"), band=5)
         )
         merged_qdisc = QDISC_SCOPED_ONE.replace("delay 200ms", "delay 200ms loss 2%")
         test1.qdisc_texts = [QDISC_SCOPED_ONE, merged_qdisc]
@@ -1030,16 +1037,16 @@ class TestScopedTimers:
             from_host="test1",
             selector=Selector(port=5201, proto="tcp"),
         )
-        assert "kill 4242" in test1.sudo_commands
+        assert test1.sudo_commands[0] == "kill -STOP -- -4242"
+        assert test1.sudo_commands[-1] == "kill -KILL -- -4242"
         assert not any("4243" in c for c in test1.sudo_commands)
 
     @pytest.mark.asyncio
     async def test_whole_link_impair_does_not_cancel_v2_timers(self) -> None:
         # a v2 timer for another link's netdev-sharing selector must survive a
         # bare impair (which only owns v1 whole-link timers)
-        v2 = encode_impair_sentinel_v3(LINK.id, "eth1.100", Selector(port=5201, proto="tcp"))
         lab, test1, _, _ = _bed()
-        test1.ps_text = f"  4242 05:00 {v2} -c sleep 600\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100", Selector(port=5201, proto="tcp")))
         test1.qdisc_texts = ["", DELAY_50_TEXT]
         test1.filter_texts = [""]
         await impair_link(
@@ -1056,9 +1063,10 @@ class TestScopedTimers:
         # live sibling selector's expire timer too — leaving that sibling's
         # restored impairment with a dead timer, persisting forever instead
         # of expiring).
-        v2_sibling = encode_impair_sentinel_v3(LINK.id, "eth1.100", Selector(port=53, proto="udp"))
         lab, test1, _, _ = _bed()
-        test1.ps_text = f"  4243 05:00 {v2_sibling} -c sleep 600\n"
+        test1.timers.seed(
+            timer_line(4243, LINK.id, "eth1.100", Selector(port=53, proto="udp"), band=5)
+        )
         test1.qdisc_texts = [QDISC_SCOPED_TWO, ""]  # prior: both selectors; verify: nothing there
         test1.filter_texts = [FILTER_SCOPED_TWO, ""]
         with pytest.raises(RuntimeError, match="post-apply verify failed"):
@@ -1216,8 +1224,8 @@ class TestExpireOnAHostWithoutBash:
     async def test_a_port_scoped_expire_is_refused_too(self) -> None:
         """The v2 timer is a SECOND launch site on a mutually exclusive branch.
 
-        `--port` routes through `launch_selector_timer`, which the whole-link
-        test above never touches; both funnel through `_launch_daemon`, and
+        `--port` launches from the port-scoped path, which the whole-link test
+        above never touches; both funnel through `_launch_daemon`, and
         this is what says so.
         """
         from otto.host.errors import UnsupportedOnUserlandError
@@ -1261,19 +1269,17 @@ class TestExpireOnAHostWithoutBash:
 
     @pytest.mark.asyncio
     async def test_repair_is_not_refused_either(self) -> None:
-        """Repair kills timers, it never launches one, so it needs no bash.
+        """Repair pauses and kills timers, it never launches one, so it needs no bash.
 
-        `cancel_site_timers` reaps through a `ps` scan and `kill`, neither of which
-        is the bash wrapper. Nothing on this path goes near `launch_command`.
+        It works through `ps` listings and `kill`, neither of which is the
+        bash wrapper. Nothing on this path goes near `launch_command`.
         """
-        from otto.link.sentinel import encode_impair_sentinel
-
         lab, test1, _, _ = _bed(has_bash=False)
-        token = encode_impair_sentinel(LINK.id, "eth1.100")
-        test1.ps_text = f"  4242 05:00 {token} -c sleep 600 && tc qdisc del dev eth1.100 root\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
         test1.qdisc_texts = [DELAY_50_TEXT, ""]
         await repair_link(lab, ident="edge")
-        assert "kill 4242" in test1.sudo_commands
+        assert test1.sudo_commands[-1] == "kill -KILL -- -4242"
+        assert test1.timers.alive() == []
 
     @pytest.mark.asyncio
     async def test_a_failed_launch_is_an_error_and_is_rolled_back(self) -> None:
@@ -1331,8 +1337,7 @@ class TestExpireOnAHostWithoutBash:
             selector=sibling,
         )
         before = (test1.qdisc, list(test1.filters))
-        timer = encode_impair_sentinel_v3(LINK.id, "eth1.100", sibling)
-        test1.ps_text = f"  4243 05:00 {timer} -c sleep 600\n"
+        test1.timers.seed(timer_line(4243, LINK.id, "eth1.100", sibling))
         test1.sudo_commands.clear()
         test1.fail_on = "exec -a"
         with pytest.raises(LinkCommandFailedError, match="timer did not start on test1: scripted"):
@@ -1961,22 +1966,22 @@ class TestATimerBelongsToItsInterface:
     async def test_a_bare_impair_kills_the_other_links_whole_timer_on_its_netdev(self) -> None:
         lab, test1, _, _ = _bed()
         lab.links.append(SHARED)
-        theirs = timer_sentinel(LINK.id, "eth1.100", None)
-        test1.ps_text = f"  4242 05:00 {theirs} -c sleep 600\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
         test1.qdisc_texts = [DELAY_50_TEXT, DELAY_50_TEXT]
         await impair_link(
             lab, ident="shared", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
         )
-        assert "kill 4242" in test1.sudo_commands
+        assert test1.sudo_commands[-1] == "kill -KILL -- -4242"
 
     @pytest.mark.asyncio
     async def test_a_scoped_impair_kills_only_its_selectors_timer_whichever_link(self) -> None:
         lab, test1, _, _ = _bed()
         lab.links.append(SHARED)
         mine = Selector(port=5201, proto="tcp")
-        same = timer_sentinel(LINK.id, "eth1.100", mine)
-        sibling = timer_sentinel(LINK.id, "eth1.100", Selector(port=53, proto="udp"))
-        test1.ps_text = f"  4242 05:00 {same} -c sleep 600\n  4243 05:00 {sibling} -c sleep 600\n"
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100", mine))
+        test1.timers.seed(
+            timer_line(4243, LINK.id, "eth1.100", Selector(port=53, proto="udp"), band=5)
+        )
         merged_qdisc = QDISC_SCOPED_ONE.replace("delay 200ms", "delay 200ms loss 2%")
         test1.qdisc_texts = [QDISC_SCOPED_ONE, merged_qdisc]
         test1.filter_texts = [FILTER_SCOPED_ONE]
@@ -1987,24 +1992,27 @@ class TestATimerBelongsToItsInterface:
             from_host="test1",
             selector=mine,
         )
-        assert "kill 4242" in test1.sudo_commands
+        assert test1.sudo_commands[-1] == "kill -KILL -- -4242"
         assert not any("4243" in c for c in test1.sudo_commands)
 
     @pytest.mark.asyncio
     async def test_repair_cancels_every_timer_on_its_netdev(self) -> None:
         lab, test1, _, _ = _bed()
         lab.links.append(SHARED)
-        whole = timer_sentinel(LINK.id, "eth1.100", None)
-        scoped = timer_sentinel(LINK.id, "eth1.100", Selector(port=53, proto="udp"))
-        elsewhere = timer_sentinel(LINK.id, "eth2", None)
-        test1.ps_text = (
-            f"  4242 05:00 {whole} -c sleep 600\n"
-            f"  4243 05:00 {scoped} -c sleep 600\n"
-            f"  4244 05:00 {elsewhere} -c sleep 600\n"
-        )
+        test1.timers.seed(timer_line(4242, LINK.id, "eth1.100"))
+        test1.timers.seed(timer_line(4243, LINK.id, "eth1.100", Selector(port=53, proto="udp")))
+        test1.timers.seed(timer_line(4244, LINK.id, "eth2"))
         test1.qdisc_texts = [DELAY_50_TEXT, ""]
-        await repair_link(lab, ident="shared")
-        assert "kill 4242 4243" in test1.sudo_commands
+        report = await repair_link(lab, ident="shared")
+        # The selector's timer has nothing to clear on a whole-link tree, so it
+        # goes before the clear; the whole-link one goes once the clear is verified.
+        assert test1.sudo_commands == [
+            "kill -STOP -- -4242 -4243",
+            "kill -KILL -- -4243",
+            "tc qdisc del dev eth1.100 root",
+            "kill -KILL -- -4242",
+        ]
+        assert report.timers_cancelled == 2
         assert not any("4244" in c for c in test1.sudo_commands)
 
 
@@ -2236,16 +2244,13 @@ class TestEveryRefusalComesFirst:
     @pytest.mark.asyncio
     async def test_second_end_refused_leaves_first_end_and_its_timer_alone(self) -> None:
         """The second end's netdev is refused: the first end is not changed, its timer lives."""
-        from otto.link.sentinel import encode_impair_sentinel
-
         half = Link(
             a=LinkEndpoint(host="test1", interface="eth1.100", ip="10.10.201.11"),
             b=LinkEndpoint(host="test2", ip="10.10.200.12"),
             name="half",
         )
         lab, test1, *_ = _bed(link=half)
-        token = encode_impair_sentinel(half.id, "eth1.100")
-        test1.ps_text = f"  4242 05:00 {token} -c sleep 600 && tc qdisc del dev eth1.100 root\n"
+        test1.timers.seed(timer_line(4242, half.id, "eth1.100"))
         test1.qdisc_texts = [DELAY_50_TEXT]
         test2 = LabKernelHost(
             id="test2",
