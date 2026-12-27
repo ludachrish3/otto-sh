@@ -28,7 +28,7 @@ from ..errors import OttoError
 from ..utils import run_length_text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Collection, Iterable
 
     from ..invocation import ActiveRun
     from ..lab_view import LabView
@@ -240,6 +240,39 @@ class ReservationGate:
         return build_report(
             lab=lab, username=self.identity.username, backend=backend, host_ids=host_ids
         )
+
+    def release_reservations(self, *, resources: "Collection[str] | None") -> "list[Reservation]":
+        """Release this gate's user's reservations; return the rows released.
+
+        Acts only as the resolved identity — never another user's booking.
+        Like :meth:`report` it ignores ``-R``: the backend is built now if the
+        gate skipped building it.
+
+        Parameters
+        ----------
+        resources : Collection[str] | None
+            The identifiers to release, or ``None`` for everything held.
+
+        Raises
+        ------
+        RuntimeError
+            No identity was resolved, or there is no backend and no factory.
+        otto.reservations.capability.UnsupportedCapabilityError
+            The backend does not implement
+            :class:`~otto.reservations.protocol.SupportsRelease`.
+        ReservationBackendError
+            The backend cannot be built, read or written.
+        """
+        from .capability import require_capability
+        from .protocol import SupportsRelease
+
+        if self.identity is None:
+            raise RuntimeError("identity must be resolved before release_reservations() runs")
+        backend = self._backend_for_report()
+        if backend is None:
+            raise RuntimeError("the gate has no backend and no backend_factory")
+        releaser = require_capability(backend, capability=SupportsRelease, action="release")
+        return releaser.release(self.identity.username, resources=resources)
 
     def evaluate(
         self, *, lab: "LabView | None" = None, host_ids: "Iterable[str] | None" = None

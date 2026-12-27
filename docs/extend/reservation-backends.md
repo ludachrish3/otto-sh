@@ -16,8 +16,10 @@ When your team already has a scheduler (Jira, a web API, a database), write a
 backend that talks to it instead of using the JSON file. A backend is a
 subclass of [`ReservationBackendBase`](../api/reservations.rst) that
 implements its two abstract read-only methods — `fetch_reservations` and
-`backend_name`. Otto never calls a write method; the scheduler stays
-authoritative.
+`backend_name`. The scheduler stays authoritative: the one write otto can ask
+for, releasing a user's own bookings, is an optional capability
+([below](#the-optional-release-capability)), and a backend without it is
+never written to.
 
 ```python
 def fetch_reservations(
@@ -226,6 +228,40 @@ optional `list_usernames` completion capability:
 >>> backend.list_usernames()
 ['alice', 'bob']
 ```
+
+## The optional `release` capability
+
+`otto reservation release` ({doc}`../cli/reservation/release`) gives back the
+invoking user's bookings. A backend opts in with the
+[`SupportsRelease`](../api/reservations.rst) capability:
+
+```python
+def release(
+    self, username: str, *, resources: Collection[str] | None = None
+) -> list[Reservation]: ...
+```
+
+`resources=None` releases everything *username* holds right now; otherwise
+only those identifiers. Return the rows released, as `fetch_reservations`
+reported them just before, and `[]` when nothing was held — so a second call
+is harmless. Never touch another user's booking, even on a named resource;
+skip an identifier the user does not hold rather than raising. Raise
+`ReservationBackendError` when the scheduler cannot be read or written.
+
+Release is the first capability that *writes*, and its absence is not silent.
+A backend that omits `release` is still fully supported for everything else,
+but `otto reservation release` refuses with a message naming the backend and
+the missing `SupportsRelease`, and changes nothing. That refusal is made in
+one place, [`require_capability`](../api/reservations.rst), which a future
+write capability such as booking reuses rather than restating.
+
+The conformance helper does not call `release`: it runs against your live
+scheduler, and releasing there is not a check it may make on your behalf.
+Test `release` against a fixture of your own: seed two users, release one
+user's bookings (all, then by name), and assert the returned rows match what
+`fetch_reservations` reported, that user now holds nothing released, and the
+other user's bookings are unchanged. Otto holds its built-in backends to
+exactly those assertions.
 
 ## Selecting it in settings
 
@@ -444,6 +480,8 @@ the kwarg asserts *your* capability set rather than tightening the contract.
   completion (see [Username tab-completion](../cli/reservation/identity.md#username-tab-completion)).
 - **Optionally implement `holders()`** if your scheduler can answer the
   inverted query — see [above](#the-optional-holders-capability).
+- **Optionally implement `release()`** if your scheduler lets a user give a
+  booking back — see [above](#the-optional-release-capability).
 
 ## Signalling optional capabilities
 
@@ -451,7 +489,8 @@ Implementing the method **is** the signal. Otto detects each capability with
 `isinstance` against a `runtime_checkable` Protocol —
 [`SupportsUsernameCompletion`](../api/reservations.rst) is "has a callable
 `list_usernames`", [`SupportsResourceHolders`](../api/reservations.rst) is
-"has a callable `holders`". There is no flag to set, nothing to
+"has a callable `holders`", [`SupportsRelease`](../api/reservations.rst) is
+"has a callable `release`". There is no flag to set, nothing to
 register, and nothing on the base class to override: add the method to your
 subclass and the feature is on from the next run. Failing to implement the
 method is the declaration that you cannot.

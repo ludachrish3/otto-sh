@@ -15,6 +15,7 @@ from ..models.base import OttoModel
 from .base import ReservationBackendBase
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
 
     from ..registry import Configured
@@ -46,6 +47,15 @@ class NullReservationBackend(ReservationBackendBase):
 
     def holders(self, resource: str) -> "list[Reservation]":  # noqa: ARG002 — capability signature: nothing is ever held, so the resource is not consulted
         """Return an empty list — this backend tracks no reservations."""
+        return []
+
+    def release(
+        self,
+        username: str,  # noqa: ARG002 — capability signature: nothing is ever held, so nobody's bookings are consulted
+        *,
+        resources: "Collection[str] | None" = None,  # noqa: ARG002 — likewise
+    ) -> "list[Reservation]":
+        """Return an empty list — nothing is held, so nothing is released."""
         return []
 
     @override

@@ -32,7 +32,7 @@ Global options go before the command ({doc}`global-options`).
 | [`otto tunnel`](tunnel/index.md) | Create, list and remove host-resident tunnels — paths that do not exist until you build them |
 | [`otto monitor`](monitor/index.md) | Launch an interactive performance dashboard |
 | [`otto cov`](cov/index.md) | Collect coverage from the lab and render reports |
-| [`otto reservation`](reservation/index.md) | Inspect and verify lab reservations |
+| [`otto reservation`](reservation/index.md) | Inspect, verify and release lab reservations |
 | [`otto inventory`](inventory/index.md) | Inspect, export and diff the configured host inventory |
 | [`otto lab`](lab/index.md) | Inspect what the lab sources make of their files: print a Jsonnet entry's rendered document |
 | [`otto schema`](schema/index.md) | Export JSON Schema for `lab.json`, `settings.toml`, reservations and the inventory file |

@@ -179,6 +179,7 @@ from otto.params import (
 )
 from otto.project.orchestrator import InactiveRequiredDependencyError
 from otto.registry import DuplicateRegistration, IncompleteRegistration, RegistrationRefused
+from otto.reservations.capability import UnsupportedCapabilityError
 from otto.reservations.check import (
     MissingReservationError,
     ReservationBackendError,
@@ -357,6 +358,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (ReservationBackendError, Exception),
     (ReservationConstructionError, ValueError),
     (MissingReservationError, Exception),
+    (UnsupportedCapabilityError, Exception),
     (CommandNotRunError, RuntimeError),
     (NoTestsMatchedError, ValueError),
     (RetryAttemptTimeoutError, TimeoutError),
@@ -487,6 +489,10 @@ DELIBERATELY_ROOTLESS: frozenset[type[BaseException]] = frozenset(
         RenderCancelled,
         ReservationBackendError,
         MissingReservationError,
+        # A backend that lacks a write capability (release; booking later):
+        # the capability model is otto's own, and no stdlib type was raised for
+        # it before release existed.
+        UnsupportedCapabilityError,
         # A host's power control that could not be set up or could not act:
         # a lab's power controller is otto's own concept, like the backends
         # above; the construction error beneath keeps ValueError.
