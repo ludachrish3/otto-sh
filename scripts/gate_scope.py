@@ -953,8 +953,9 @@ HOSTED_LANES: "dict[str, str]" = {}
 """Lane keys a CI job runs on a GitHub-hosted runner, each with that job's name.
 
 The oracle still names a hosted lane, but :func:`plan` lists it under ``hosted`` instead of
-``stamped``: `make gate-tip` prints it with its job and runs nothing, the push hook demands no
-stamp for it, the `local-gate` digest omits it, and it takes no local bed lease. A hosted lane
+``stamped``: `make gate-tip` prints it with its job and, by default, runs nothing (``LOCAL_LANES``
+runs it on request, under the lease, and posts its own ``bed-local`` status), the push hook
+demands no stamp for it, and the `local-gate` digest omits it. A hosted lane
 still *reaches* the bed (:attr:`Plan.reaches_bed`), so a stamp is never carried across a change
 it would re-run on.
 Empty means every lane runs locally."""
@@ -991,6 +992,17 @@ one after another. Once a part is held back (:func:`held_back`) and the lane its
 :func:`expand_parts` replaces the lane with all its parts, once, over the composed list, and
 each is then hosted, suspended or stamped on its own key. Each key and each part is one line
 of one goal, a goal in :data:`BED_GOALS`, and no part is a key. Empty means no lane has parts."""
+
+
+def is_hosted(key: str) -> bool:
+    """Return whether *key* is a lane a CI job hosts (:func:`held_back` decides, suspended wins)."""
+    held = held_back(key)
+    return held is not None and held[0] == "hosted"
+
+
+def hosted_parts(whole: str) -> "list[str]":
+    """Return the parts of lane *whole* (:data:`LANE_PARTS`) that a CI job hosts, in run order."""
+    return [part for part in LANE_PARTS.get(whole, ()) if is_hosted(part)]
 
 
 class UnknownGoalError(ValueError):

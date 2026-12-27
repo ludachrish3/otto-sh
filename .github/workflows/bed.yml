@@ -1,21 +1,26 @@
 # The lab bed on a GitHub runner: test1, test2 and test3 are containers of one image built from
-# the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and three Unix lanes run against
-# them, each in its own job with its own bed: `coverage-bed-unix`, `conformance-bed-unix` and
-# `stability-tunnel`. A fourth job, `guests-lane`, runs `conformance-bed-guests` on all four
-# containers and the QEMU guests in them, from the Zephyr firmware that the job `firmware` builds.
-# Every lane job also takes its base images from the job `base-images`, which keeps them in the
-# Actions cache, so that Docker Hub is asked only when the cache has no entry for these names (a
-# first run, a changed name, an expired entry) or when the mirror lacks something. A pull
-# request's cache is its own and `main` has an entry only after a run by hand there, so the first
-# run of every pull request fills from Docker Hub.
-# This workflow REPORTS: nothing requires it, a red run holds no merge, and it is a workflow of
-# its own so that a red run cannot hold a Dependabot bump, which waits on ci.yml alone. A lane is
-# named by its job.
+# the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and the Unix lanes run against
+# them, each in its own job with its own bed. The job `guests-lane` runs the lanes that need all
+# four containers and the QEMU guests in them, from the Zephyr firmware that the job `firmware`
+# builds. Which lanes a run has, and what each needs (its command, its labs, whether it has
+# guests), is the table RUNNER_LANES in scripts/bed/hosted.py, read by the step `The lanes to run`
+# of the first job; no lane is named here. Every lane job also takes its base images from the
+# job `base-images`, which keeps them in the Actions cache, so that Docker Hub is asked only when
+# the cache has no entry for these names (a first run, a changed name, an expired entry) or when
+# the mirror lacks something. A pull request reads the caches of `main` but cannot fill them, so
+# a push to `main` runs `admission`, `base-images` and `firmware` alone, to fill them.
 #
-# It starts on a pull request to main, and by hand with `runs` fresh copies (1 to 10) of all
-# the lanes, each copy on a bed of its own. No image is published and no job writes anything
-# but its own artifacts, the firmware and base-image caches and the caches the setup action
-# writes: the permissions are read-only, and `statuses: read` is held by the first job alone.
+# A run on its own REPORTS: nothing requires it, a red run holds no merge, and it is a workflow of
+# its own so that a red run cannot hold a Dependabot bump, which waits on ci.yml alone. A lane
+# that is required is one `gate_scope.HOSTED_LANES` names: ci.yml calls this workflow for those
+# lanes (`lanes`), and its job `bed` judges them.
+#
+# It starts on a pull request to main (the lanes no CI job hosts), on a push to main (the caches
+# only), by hand with `runs` fresh copies (1 to 10) of all the lanes, each copy on a bed of its
+# own, and when ci.yml calls it with a JSON list of lane keys, one copy of each. No image is
+# published and no job writes anything but its own artifacts, the firmware and base-image caches
+# and the caches the setup action writes: the permissions are read-only, and `statuses: read` is
+# held by the first job alone.
 #
 # The Python is the one the local bed runs, the first line of .python-versions (3.10).
 name: bed
@@ -23,12 +28,20 @@ name: bed
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       runs:
         description: "How many fresh copies of the lanes to run (1 to 10), each on its own bed"
         required: false
         default: "1"
+  workflow_call:
+    inputs:
+      lanes:
+        description: "JSON list of the lane keys to run, one copy of each (scripts/bed/hosted.py)"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -38,8 +51,11 @@ env:
   NO_COLOR: "1"
   TERM: dumb
 
+# `github.workflow` names the CALLER in a called run, so the group is built from `inputs.lanes`
+# instead: a called run and a run of this workflow's own on one pull request must not cancel each
+# other. A push (a called one included) has the run's id in its group and is never cancelled.
 concurrency:
-  group: bed-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: bed-${{ inputs.lanes != '' && 'called' || 'own' }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -47,7 +63,9 @@ jobs:
   # all): the bed lanes wait for the local-gate status of the head, so that a pull request that is
   # still being gated does not start them. A manual run has no pull request and no status to await,
   # and a Dependabot pull request has none either (ci.yml's own rule, in AWAIT_LOCAL_GATE). Its
-  # first step, which ci.yml lacks, turns `runs` into the list of copies.
+  # first step, which ci.yml lacks, turns `runs` into the list of copies; the steps after the
+  # shared ones set up a checkout, uv and Python where the shared ones did not (every event), and
+  # say which lanes this run has.
   admission:
     name: admission
     runs-on: ubuntu-latest
@@ -57,10 +75,13 @@ jobs:
       contents: read
     outputs:
       copies: ${{ steps.copies.outputs.copies }}
+      unix: ${{ steps.lanes.outputs.unix }}
+      guests: ${{ steps.lanes.outputs.guests }}
     env:
       GH_TOKEN: ${{ github.token }}
       AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
       RUNS: ${{ inputs.runs || '1' }}
+      CALLED_LANES: ${{ inputs.lanes }}
     steps:
       - name: The copies to run
         id: copies
@@ -93,25 +114,45 @@ jobs:
         run: |
           base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
           uv run --no-project --with tomli python scripts/local_gate_status.py await --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.pull_request.head.sha }}" --base "$base"
+      # The tree the lane jobs check out (no ref), whatever the shared steps checked out, so that
+      # the table `lanes` reads is the one the lanes run from.
+      - uses: actions/checkout@v7.0.1
+      # uv and Python where the shared steps above set up none (every event but a pull request
+      # that awaits the status).
+      - name: Set up uv
+        if: env.AWAIT_LOCAL_GATE != 'true'
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
+      - name: Set up Python 3.10
+        if: env.AWAIT_LOCAL_GATE != 'true'
+        run: uv python install 3.10
+      # The one table of lanes is scripts/bed/hosted.py's. A called run has the caller's event, so
+      # `CALLED_LANES` decides first; a push of its own has none, and no lane.
+      - name: The lanes to run
+        id: lanes
+        run: uv run --no-project --with tomli python scripts/bed/hosted.py lanes --event "$GITHUB_EVENT_NAME" --called "$CALLED_LANES" >> "$GITHUB_OUTPUT"
 
+  # The Unix lanes of this run: a record of admission's `unix` output names a lane (its job name),
+  # its command and its labs. An empty list is skipped, for GitHub refuses an empty matrix.
   lane:
-    name: ${{ matrix.lane }} (copy ${{ matrix.copy }})
+    name: ${{ matrix.record.lane }} (copy ${{ matrix.copy }})
     needs: [admission, base-images]
-    if: ${{ !cancelled() && needs.admission.result == 'success' }}
+    if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.unix != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        lane: [coverage-bed-unix, conformance-bed-unix, stability-tunnel]
+        record: ${{ fromJSON(needs.admission.outputs.unix) }}
         copy: ${{ fromJSON(needs.admission.outputs.copies) }}
     env:
-      BED_LABS: unix
+      BED_LABS: ${{ matrix.record.labs }}
       UV_PYTHON: "3.10"
       COVERAGE_WORKERS: "4"
-      LANE: ${{ matrix.lane }}
-      # What a lane takes besides the target: the tunnel soak runs once, with two cycles a test.
-      LANE_ARGS: ${{ matrix.lane == 'stability-tunnel' && 'COUNT=1 CYCLES=2' || '' }}
+      LANE_COMMAND: ${{ matrix.record.command }}
     steps:
       - name: The base-images job must have succeeded
         if: needs.base-images.result != 'success'
@@ -140,11 +181,11 @@ jobs:
       # `reports/` is ignored by .gitignore, so the lane's output and these files leave the tree
       # clean. `run` copies the output to the screen and reports/bed/lane.txt and returns the lane's
       # own status, so no pipe is needed; this step has no `if:` and no continue-on-error, and its
-      # time limit is below the job's so that the diagnostics always run. LANE_ARGS is words on
-      # purpose: it holds NAME=VALUE pairs for make.
+      # time limit is below the job's so that the diagnostics always run. LANE_COMMAND is words on
+      # purpose: it is the lane's own line, `make <target>` and any NAME=VALUE pairs for make.
       - name: Run the lane
         timeout-minutes: 85
-        run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- make "$LANE" $LANE_ARGS
+        run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- $LANE_COMMAND
 
       - name: A lane that leaves the tree changed is red
         if: always() && needs.base-images.result == 'success'
@@ -161,7 +202,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: bed-${{ matrix.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
+          name: bed-${{ matrix.record.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
           path: |
             reports/junit
             reports/bed
@@ -245,9 +286,12 @@ jobs:
   # What comes out of the cache is verified like what a build makes, and a directory that does not
   # verify fails here, naming the file: it is never rebuilt in silence. Only a build that verified
   # saves the cache. A clean build takes about nine minutes.
+  # A called run with no guests lane has no use for it and skips it; every other run builds it
+  # (a push to `main` for the cache).
   firmware:
     name: firmware
     needs: [admission]
+    if: ${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -297,7 +341,8 @@ jobs:
           key: ${{ steps.key.outputs.key }}
 
   # The lanes that run on the guests as well: test1 to test4 and the QEMU guests, in one container
-  # each, from this run's firmware. A record names a lane, the labs its view holds and its arguments.
+  # each, from this run's firmware. A record of admission's `guests` output names a lane, its
+  # command and the labs its view holds; an empty list is skipped.
   # The job runs whenever admission passed, and its first steps fail unless the firmware and
   # base-images jobs succeeded, so one of them that failed, ran out of time or was skipped turns
   # every guests lane red instead of skipping it (a run cancelled as a whole starts no lane); the
@@ -306,23 +351,19 @@ jobs:
   guests-lane:
     name: ${{ matrix.record.lane }} (copy ${{ matrix.copy }})
     needs: [admission, firmware, base-images]
-    if: ${{ !cancelled() && needs.admission.result == 'success' }}
+    if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.guests != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        record:
-          - lane: conformance-bed-guests
-            labs: unix,busybox,embedded,chaos
-            args: ""
+        record: ${{ fromJSON(needs.admission.outputs.guests) }}
         copy: ${{ fromJSON(needs.admission.outputs.copies) }}
     env:
       BED_LABS: ${{ matrix.record.labs }}
       UV_PYTHON: "3.10"
       COVERAGE_WORKERS: "4"
-      LANE: ${{ matrix.record.lane }}
-      LANE_ARGS: ${{ matrix.record.args }}
+      LANE_COMMAND: ${{ matrix.record.command }}
     steps:
       - name: The firmware job must have succeeded
         if: needs.firmware.result != 'success'
@@ -365,7 +406,7 @@ jobs:
 
       - name: Run the lane
         timeout-minutes: 75
-        run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- make "$LANE" $LANE_ARGS
+        run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- $LANE_COMMAND
 
       - name: A lane that leaves the tree changed is red
         if: always() && needs.firmware.result == 'success' && needs.base-images.result == 'success'

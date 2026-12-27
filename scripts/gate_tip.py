@@ -48,7 +48,6 @@ the other in the same process.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -97,9 +96,13 @@ from scripts.gate_stamp_common import (  # noqa: E402
 )
 from scripts.local_gate_status import (  # noqa: E402
     GhRunner,
+    PostOutcome,
     admit_pr_run,
     expected,
     head_status,
+    lane_slug,
+    lane_time,
+    post_lane_status,
     post_status,
     run_gh,
 )
@@ -111,10 +114,8 @@ _STR_FIELDS = ("tree", "command", "base", "written_at", "checkout")
 _RED_FIELDS = ("tree", "command", "written_at", "checkout")
 
 
-def slug(key: str) -> str:
-    """Return a readable, unique file stem: 40 folded characters plus 8 hex of the key's digest."""
-    folded = re.sub(r"[^A-Za-z0-9.-]", "_", key[:40])
-    return f"{folded}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+slug = lane_slug
+"""A lane key's file stem: the one spelling, shared with the status context of a local run."""
 
 
 def stamp_path(root: Path, tree: str, key: str) -> Path:
@@ -867,8 +868,9 @@ Runner = Callable[["list[str] | str", Path, "dict[str, str]"], RunOutcome]
 LANE_KNOBS = ("MAKEFLAGS", "MFLAGS", "PYTEST_ADDOPTS", "BASE", "CONFORMANCE_CELLS")
 """The variables a lane never inherits from its caller: make's, pytest's, and the ones that would
 narrow a lane (a sample of cells, a base). The one list: ``runner_bed run`` drops the same."""
-_STRIPPED = (*LANE_KNOBS, "BED_LABS")
-"""A gate's lanes also lose the bed view; a runner's lane keeps it (``BED_LABS=unix``)."""
+_STRIPPED = (*LANE_KNOBS, "BED_LABS", "LOCAL_LANES")
+"""A gate's lanes also lose the bed view (a runner's lane keeps it, ``BED_LABS=unix``) and the
+request for more lanes (``LOCAL_LANES``), which a lane that reads ``make -n gate-tip`` would see."""
 LEASE_PURPOSE = "gate-tip"
 """The purpose the runner's own lease record names (``make bed-status`` shows it)."""
 CANONICAL_REMOTE = "origin"
@@ -920,6 +922,9 @@ class Options:
     """The cell's lab file (the Makefile's LAB_FILE): the bed a bed lane leases and reaps."""
     gh: GhRunner = run_gh
     """Runs ``gh``; bounded by ``GH_TIMEOUT``, so a hung post holds the store lock that long."""
+    local_lanes: "list[str]" = field(default_factory=list)
+    """Hosted lanes (``gate_scope.HOSTED_LANES`` keys; a whole lane of ``LANE_PARTS`` stands for
+    its hosted parts) to run here as well: ``make gate-tip LOCAL_LANES="<key>;<key>"``."""
 
 
 def _say(opts: Options, text: str) -> None:
@@ -1028,6 +1033,12 @@ class _Run:
     missing: "list[str]" = field(default_factory=list)
     red_keys: "list[str]" = field(default_factory=list)
     """The lanes that left a red marker in this run: what a failure status names."""
+    local: "list[str]" = field(default_factory=list)
+    """The hosted lanes this run was asked to run here and the plan names (:func:`_walk_local`)."""
+    local_red: "list[str]" = field(default_factory=list)
+    """The local lanes that left a red marker: never what the ``local-gate`` failure names."""
+    plan_red: int = 0
+    """How many lanes of the plan itself went red or were not stamped (the local ones not)."""
     rows: "list[Row]" = field(default_factory=list)
 
     @property
@@ -1089,6 +1100,8 @@ class ReapInterrupted(KeyboardInterrupt):
 
 def _interrupted(ctx: _Run) -> int:
     """After an interrupt whose lanes are gone: reap the bed and release, when a lease is held."""
+    if ctx.local:
+        _say(ctx.opts, "interrupted: nothing was posted; make gate-status posts what is stamped")
     if ctx.lease is None:
         _say(ctx.opts, "interrupted before any bed lane; no lease was taken, nothing to reap")
         return EXIT_INTERRUPTED
@@ -1233,7 +1246,7 @@ def _mark_red(ctx: _Run, key: str, timing: "dict | None") -> None:
             repo=ctx.opts.repo,
         )
     ctx.red += 1
-    ctx.red_keys.append(key)
+    (ctx.local_red if key in ctx.local else ctx.red_keys).append(key)
     ctx.rows.append(Row(key, "red", timing["elapsed_s"] if timing else None))
 
 
@@ -1299,6 +1312,83 @@ def _held_detail(key: str) -> str:
     return found[1]
 
 
+def local_lane_keys(values: "list[str]") -> "list[str]":
+    """Return the hosted lanes *values* ask for, once each, or refuse (``GateError``) a value.
+
+    A value is the key of a hosted lane (``gate_scope.is_hosted``), or a whole lane of
+    ``gate_scope.LANE_PARTS`` as shorthand for its HOSTED parts, each of which runs and is posted
+    under its own key (its other parts are the plan's own business). Anything else, a whole lane
+    with no hosted part included, is refused. The text is only compared: the line a lane runs is
+    the key itself, never the text given.
+    """
+    keys: "list[str]" = []
+    refused: "list[str]" = []
+    for key in (k.strip() for value in values for k in value.split(";") if k.strip()):
+        found = [key] if gate_scope.is_hosted(key) else gate_scope.hosted_parts(key)
+        (keys.extend(found) if found else refused.append(key))
+    if refused:
+        known = [key for key in gate_scope.HOSTED_LANES if gate_scope.is_hosted(key)]
+        raise GateError(
+            "not a hosted lane: "
+            + "; ".join(refused)
+            + ". The hosted lanes are "
+            + ("; ".join(known) if known else "(none)")
+        )
+    return list(dict.fromkeys(keys))
+
+
+@dataclass(frozen=True)
+class LaneResult:
+    """What the store holds of a REAL run of one lane on one tree: its state and when it ended."""
+
+    state: str
+    """``success`` or ``failure``."""
+    at: str
+    """When the run ended, as the status says it (:func:`scripts.local_gate_status.lane_time`)."""
+
+
+def _lane_result(root: Path, tree: str, key: str) -> "LaneResult | None":
+    """Return the result of a REAL run of *key* on *tree*; the caller holds the store lock.
+
+    A stamp promoted from another tree (a carry) is no run on this one, and counts as none.
+    """
+    entry = _exact_entry(root, tree, key)
+    try:
+        if isinstance(entry, Stamp) and not entry.promoted_from:
+            return LaneResult("success", lane_time(entry.written_at))
+        if isinstance(entry, Red):
+            return LaneResult("failure", lane_time(entry.written_at))
+    except ValueError:
+        return None  # a time the store file does not hold: no result, as any unreadable file
+    return None
+
+
+def lane_result(root: Path, tree: str, key: str) -> "LaneResult | None":
+    """Return :func:`_lane_result` under the store's shared lock."""
+    with store_lock(root, shared=True):
+        return _lane_result(root, tree, key)
+
+
+def _walk_local(ctx: _Run) -> None:
+    """Run each local lane the tree has no REAL green result for, under the lease.
+
+    Evidence is a run on this exact tree: a carried or promoted stamp is no evidence, so the lane
+    runs. A red lane stops the walk and never changes what ``local-gate`` says.
+    """
+    total = len(ctx.local)
+    for index, key in enumerate(ctx.local, 1):
+        label = f"[local {index}/{total}] {key}"
+        found = lane_result(ctx.root, ctx.tree, key)
+        if not ctx.opts.force and found is not None and found.state == "success":
+            _report_stamped(ctx, label, key, "already stamped on this tree")
+            continue
+        if ctx.opts.dry_run:
+            _say(ctx.opts, f"{label} … would run")
+            continue
+        if not _stamp_lane(ctx, label, key):
+            break
+
+
 def _walk(ctx: _Run) -> None:
     """Visit each lane in order: name live ones, skip stamped ones, list or run the rest.
 
@@ -1317,8 +1407,8 @@ def _walk(ctx: _Run) -> None:
         _say(ctx.opts, f"[{index}/{total}] {key} … suspended ({_held_detail(key)})")
         ctx.rows.append(Row(key, "suspended"))
     for index, key in enumerate(plan.hosted, len(plan.live) + len(plan.suspended) + 1):
-        # named by the oracle, run by a CI job (gate_scope.HOSTED_LANES): never run here,
-        # never stamped, never demanded by the push hook
+        # named by the oracle, run by a CI job (gate_scope.HOSTED_LANES): run here only when
+        # LOCAL_LANES asks, never part of local-gate, never demanded by the push hook
         _say(ctx.opts, f"[{index}/{total}] {key} … hosted (CI job {_held_detail(key)})")
         ctx.rows.append(Row(key, "hosted"))
     first = len(plan.live) + len(plan.suspended) + len(plan.hosted) + 1
@@ -1333,6 +1423,11 @@ def _walk(ctx: _Run) -> None:
             continue
         if not _stamp_lane(ctx, label, key):
             break
+    ctx.plan_red = ctx.red
+    if not ctx.red:
+        _walk_local(ctx)
+    elif ctx.local:
+        _say(ctx.opts, "the local lanes were not run: a lane of the plan is red")
 
 
 def run(opts: Options) -> int:
@@ -1351,6 +1446,11 @@ def run(opts: Options) -> int:
             + ", ".join(opts.overridden),
         )
         return 2
+    try:
+        wanted = local_lane_keys(opts.local_lanes)
+    except GateError as exc:
+        _say(opts, f"refusing — {exc}")
+        return 2
     why = dirt_refusals(tree_state(repo), test_roots(repo))
     if why:
         _say(opts, "refusing — " + "; ".join(why))
@@ -1364,6 +1464,10 @@ def run(opts: Options) -> int:
     base = opts.base or f"{opts.remote}'s main"
     _say(opts, f"merge-base {plan.base_sha[:9]} with {base}, {count} commit(s) to land")
     ctx = _new_run(opts, plan)
+    ctx.local = [key for key in plan.hosted if key in wanted]
+    for key in wanted:
+        if key not in ctx.local:
+            _say(opts, f"{key} … not named by this plan: not run here")
     undrained = False
     try:
         _walk(ctx)
@@ -1386,11 +1490,19 @@ def run(opts: Options) -> int:
             print(row, file=opts.out, flush=True)
     if opts.dry_run:
         return 1 if ctx.missing else 0
-    if ctx.red:
+    reds = _publish_hosted(opts, plan)
+    if ctx.plan_red:
         if ctx.red_keys:
             _publish_failure(ctx)
         return 1
     _publish_success(opts, plan)
+    if reds or ctx.red > ctx.plan_red:
+        _say(
+            opts,
+            "exit 1: a hosted lane is red here or a local lane did not stamp; "
+            "local-gate does not depend on it",
+        )
+        return 1
     return 0
 
 
@@ -1527,6 +1639,57 @@ def _publish_failure(ctx: _Run) -> None:
     _report(opts, ctx.plan, "failure", outcome)
 
 
+RERUN_BED = (
+    "a `bed` check that is already green stays green until its job is re-run "
+    "(gh run rerun --job <id of the `bed` job of this commit's run>, or its Re-run button)"
+)
+"""What a red hosted lane cannot do by itself: CI has no trigger on a status."""
+
+
+def _publish_hosted(opts: Options, plan: gate_scope.Plan) -> "list[str]":
+    """Post the store's current result of this tree for each hosted lane; return the red ones.
+
+    The lanes are the plan's hosted ones and those ``LOCAL_LANES`` asked for: the ONE path of
+    ``make gate-tip``, with or without ``LOCAL_LANES``, and ``make gate-status``. A green REAL
+    run posts success, a red marker failure, each with the time its own run ended; a lane with no
+    result posts nothing. Each lane is read and posted under the exclusive store lock, as
+    :func:`publish` does, and a remote that cannot be resolved is a refused post like any other.
+    A red lane is said, whatever GitHub did with it, and returned: the caller exits non-zero.
+    """
+    keys = list(dict.fromkeys([*plan.hosted, *local_lane_keys(opts.local_lanes)]))
+    if not keys:
+        return []
+    try:
+        slug, why = remote_slug(opts.repo, opts.remote), ""
+    except GateError as exc:
+        slug, why = "", str(exc)
+    root = stamps_root(opts.repo, STORE)
+    reds: "list[str]" = []
+    for key in keys:
+        with store_lock(root):
+            found = _lane_result(root, plan.tree, key)
+            if found is None:
+                continue
+            outcome = (
+                post_lane_status(
+                    slug, plan.tip_sha, plan.tree, key, state=found.state, at=found.at, gh=opts.gh
+                )
+                if slug
+                else PostOutcome(False, why, False)
+            )
+        if found.state == "failure":
+            reds.append(key)
+            got = "GitHub has it" if outcome.ok else f"GitHub does not ({outcome.message})"
+            _say(opts, f"{key} is RED here; {got}; {RERUN_BED}")
+        elif outcome.ok:
+            _say(opts, f"posted bed-local success for {key} on {plan.tip_sha[:12]}")
+            if outcome.warning:
+                _say(opts, outcome.warning)
+        else:
+            _say(opts, f"bed-local not posted for {key}: {outcome.message}")
+    return reds
+
+
 def _publish_success(opts: Options, plan: gate_scope.Plan) -> None:
     """Post ``local-gate`` for a green run's tip and say what happened."""
     try:
@@ -1538,9 +1701,19 @@ def _publish_success(opts: Options, plan: gate_scope.Plan) -> None:
 
 
 def status_command(opts: Options) -> int:
-    """`make gate-status`: post ``local-gate`` for HEAD's stamped tree, then admit its PR run."""
+    """`make gate-status`: post ``local-gate`` for HEAD's stamped tree, then admit its PR run.
+
+    The hosted lanes are published first, whatever else is red, by the path ``make gate-tip``
+    uses (:func:`_publish_hosted`); a red one makes this exit non-zero.
+    """
+    try:
+        local_lane_keys(opts.local_lanes)
+    except GateError as exc:
+        print(f"gate-status: refusing: {exc}", file=sys.stderr)
+        return 2
     plan = _plan(opts)
     refusal = stamp_refusal(opts.repo, plan, ref="HEAD", who="gate-status")
+    reds = _publish_hosted(opts, plan)
     if refusal:
         print("\n".join(refusal), file=sys.stderr)
         return 1
@@ -1554,7 +1727,7 @@ def status_command(opts: Options) -> int:
         print(f"gate-status: local-gate not posted: {outcome.message}", file=sys.stderr)
         return 1
     print(f"gate-status: posted local-gate on {plan.tip_sha[:12]}", file=opts.out, flush=True)
-    return admit_pr_run(slug, plan.tip_sha, gh=opts.gh)
+    return admit_pr_run(slug, plan.tip_sha, gh=opts.gh) or int(bool(reds))
 
 
 def stamp_refusal(repo: Path, plan: gate_scope.Plan, *, ref: str, who: str) -> "list[str]":
@@ -1756,6 +1929,14 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument("--overridden", action="append", default=[], metavar="NAME")
     parser.add_argument("--remote", default=CANONICAL_REMOTE)
     parser.add_argument(
+        "--local-lane",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help="hosted lanes to run here as well, separated by ';' (repeatable): a HOSTED_LANES key, "
+        "or a whole lane as shorthand for its hosted parts",
+    )
+    parser.add_argument(
         "--lab", type=Path, default=None, metavar="LAB_FILE", help="the cell a bed lane leases"
     )
     mode = parser.add_mutually_exclusive_group()
@@ -1791,7 +1972,8 @@ def main(argv: "list[str] | None" = None) -> int:
             )
         if args.status:
             return _run_interruptible(
-                Options(repo=repo, base=base, remote=args.remote), status_command
+                Options(repo=repo, base=base, remote=args.remote, local_lanes=args.local_lane),
+                status_command,
             )
         return _run_interruptible(
             Options(
@@ -1802,6 +1984,7 @@ def main(argv: "list[str] | None" = None) -> int:
                 dry_run=args.dry_run,
                 overridden=args.overridden,
                 lab=args.lab,
+                local_lanes=args.local_lane,
             )
         )
     except (GateError, gate_scope.GateScopeError) as exc:

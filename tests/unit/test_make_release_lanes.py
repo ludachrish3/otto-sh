@@ -576,11 +576,11 @@ def test_the_gate_tip_recipe_and_its_overrides_are_the_declared_wiring():
         "@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) "
         f"--remote {gt.CANONICAL_REMOTE} "
         '--base "$(if $(filter command line,$(origin BASE)),$(BASE),)" '
-        "$(GATE_TIP_OVERRIDES)"
+        "$(GATE_TIP_OVERRIDES) $(LOCAL_LANE_ARGS)"
     )
     text = (CHECKOUT_ROOT / "Makefile").read_text()
     assert (
-        "GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE $(COVERAGE_STAMP_HARMLESS),"
+        "GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(COVERAGE_STAMP_HARMLESS),"
         "$(COVERAGE_STAMP_OVERRIDE_NAMES)),--overridden $(n))\n"
     ) in text
 
