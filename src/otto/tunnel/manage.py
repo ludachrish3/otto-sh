@@ -1690,3 +1690,4 @@ async def remove_all_tunnels(*, lab: "LabView") -> RemovedReport:
     if is_dry_run():
         return _plan_remove(lab, tunnel_id=None)
     return await _reap(lab, lambda _t: True)
+# spike: reaches a hosted lane

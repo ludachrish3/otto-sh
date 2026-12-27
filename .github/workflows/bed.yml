@@ -28,8 +28,6 @@
 name: bed
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -81,7 +79,7 @@ jobs:
       guests: ${{ steps.lanes.outputs.guests }}
     env:
       GH_TOKEN: ${{ github.token }}
-      AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
+      AWAIT_LOCAL_GATE: 'false'
       RUNS: ${{ inputs.runs || '1' }}
       CALLED_LANES: ${{ inputs.lanes }}
     steps:

@@ -1,0 +1,53 @@
+name: spike
+on:
+  push:
+    branches: [spike/bed-on-runner-1047]
+permissions:
+  contents: read
+env:
+  NO_COLOR: "1"
+  TERM: dumb
+jobs:
+  tests:
+    name: ${{ matrix.what.name }} ${{ matrix.session }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - {name: verdict, sha: af19d211c6541a546aa6fbfba4046993135ec953}
+          - {name: guests, sha: feba4b743960075606b1add00a7e10a59a19379a}
+        session: [tests_hostless_unit, tests_hostless_guards]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.what.sha }}
+          fetch-depth: 0
+      - uses: ./.github/actions/hostless-setup
+        with:
+          python: "3.10"
+      - run: uv run nox -s ${{ matrix.session }}-3.10
+  static:
+    name: ${{ matrix.what.name }} static
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - {name: verdict, sha: af19d211c6541a546aa6fbfba4046993135ec953}
+          - {name: guests, sha: feba4b743960075606b1add00a7e10a59a19379a}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.what.sha }}
+          fetch-depth: 0
+      - uses: ./.github/actions/hostless-setup
+        with:
+          python: "3.10"
+      - run: make check-python
+      - if: always()
+        run: make docs-prose
+      - if: always()
+        run: make collect-check

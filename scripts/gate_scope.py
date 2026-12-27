@@ -949,7 +949,10 @@ lanes, and the census keeps proving so), but :func:`plan` lists it under ``suspe
 instead of ``stamped``: `make gate-tip` prints it and runs nothing, the push hook demands no
 stamp for it, and the `local-gate` digest omits it. The lanes still run by hand. Empty means
 nothing is suspended."""
-HOSTED_LANES: "dict[str, str]" = {}
+HOSTED_LANES: "dict[str, str]" = {
+    STABILITY_TUNNEL: "stability-tunnel",
+    "make conformance-bed-guests": "conformance-bed-guests",
+}
 """Lane keys a CI job runs on a GitHub-hosted runner, each with that job's name.
 
 The oracle still names a hosted lane, but :func:`plan` lists it under ``hosted`` instead of

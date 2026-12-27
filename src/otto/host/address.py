@@ -99,3 +99,4 @@ def validate_address(value: str, *, allow_hostname: bool) -> str:
         return value
     what = "a valid IP address or DNS hostname" if allow_hostname else "a valid IP address"
     raise ValueError(f"address {value!r} is not {what}")
+# spike: reaches a hosted lane
