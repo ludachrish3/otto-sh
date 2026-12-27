@@ -115,8 +115,15 @@ class RunPolicy:
 
     dry_run: bool = False
     """Whether the run declines every device-changing command (``--dry-run``)."""
-    log_command_output: bool = True
-    """Whether hosts log each command and its output."""
+    log_command_output: bool = False
+    """Whether a host's command and its output show on the console by default (``--show-commands``).
+
+    The run's default for command I/O that no call, session or host sets a
+    mode for (:func:`otto.host.host.run_default_log_mode`): ``False`` keeps it
+    in ``verbose.log`` and off the console and ``console.log``
+    (``LogMode.QUIET``), ``True`` shows it (``LogMode.NORMAL``). A mode a
+    layer sets wins either way; to quiet every command, a block enters
+    :class:`otto.host.host.SuppressCommandOutput`."""
     output_dir: "Path | None" = None
     """The run's output directory, the base of the session log and retrieved logs."""
     variant: Variant = "debug"

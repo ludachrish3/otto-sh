@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 
 from otto import context
-from otto.host.host import SuppressCommandOutput, get_logging_command_output_enabled, is_dry_run
+from otto.host.host import (
+    SuppressCommandOutput,
+    _is_suppressed,
+    get_logging_command_output_enabled,
+    is_dry_run,
+)
 from otto.invocation import RunPolicy, current_policy, installed_policy, installed_resolver
 from otto.labs.loader import Lab
 from otto.run_context import LIBRARY_LAB_NAME, OttoContext, reset_context, set_context
@@ -21,11 +26,13 @@ from tests._fixtures.run_state import cleared_run_state, installed_run_state
 
 def test_with_no_policy_the_readers_see_the_defaults_and_suppression_still_applies():
     """No policy is installed, so nothing is written to one; the block is quiet all the same."""
-    assert (is_dry_run(), get_logging_command_output_enabled()) == (False, True)
+    # The default policy keeps command output off the console (quiet by default).
+    assert (is_dry_run(), get_logging_command_output_enabled()) == (False, False)
+    assert not _is_suppressed(None)
     with SuppressCommandOutput():
         assert installed_policy() is None
-        assert get_logging_command_output_enabled() is False
-    assert get_logging_command_output_enabled() is True
+        assert _is_suppressed(None)
+    assert not _is_suppressed(None)
 
 
 def test_the_manual_pattern_runs_under_the_variant_set_before_the_context():
@@ -98,7 +105,7 @@ def test_policy_is_the_only_setter_and_the_flags_read_it_live():
         with pytest.raises(AttributeError):
             setattr(ctx, flag, None)
     plain = OttoContext(lab=Lab(name="rig"))
-    assert (plain.dry_run, plain.log_command_output, plain.output_dir) == (False, True, None)
+    assert (plain.dry_run, plain.log_command_output, plain.output_dir) == (False, False, None)
 
 
 def test_a_context_built_before_set_variant_keeps_the_variant_it_copied():

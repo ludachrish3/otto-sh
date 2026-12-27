@@ -291,7 +291,7 @@ async def test_the_run_user_recursion_passes_the_same_keywords_owned_or_not(owne
         {
             "expects": None,
             "timeout": 7,
-            "log": LogMode.NORMAL,
+            "log": LogMode.DEFAULT,
             "sudo": False,
             "user": None,
             "terminal": True,

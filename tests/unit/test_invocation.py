@@ -22,7 +22,7 @@ def test_with_nothing_installed_readers_get_a_fresh_default_each_time():
     assert first == inv.RunPolicy()
     assert (first.dry_run, first.log_command_output, first.output_dir, first.variant) == (
         False,
-        True,
+        False,
         None,
         "debug",
     )

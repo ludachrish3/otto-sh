@@ -82,6 +82,7 @@ from contextlib import contextmanager
 
 from otto.context import OttoContext, reset_context, set_context
 from otto.host.factory import create_host_from_dict
+from otto.invocation import current_policy
 from otto.labs.loader import Lab
 from tests._fixtures.labdata import element_for, flatten_lab_doc, host_data, lab_document
 
@@ -187,9 +188,14 @@ def bed_lab_context(tech: str) -> "Iterator[Lab]":
     where it started. The root conftest's ``_reset_otto_context`` would catch
     a leak at the end of the test; this catches it at the end of the OPEN,
     which is where a second cell drawn into the same test would notice.
+
+    The context carries the run policy already installed, not a fresh one: it
+    adds a lab and nothing else, so a caller's policy (the frame watch's
+    ``--show-commands``, :func:`tests.conformance._sinks.watched_sinks`) holds
+    for the block as it does outside it.
     """
     lab = bed_lab(tech)
-    token = set_context(OttoContext(lab=lab))
+    token = set_context(OttoContext(lab=lab, policy=current_policy()))
     try:
         yield lab
     finally:

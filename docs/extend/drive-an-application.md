@@ -296,8 +296,8 @@ times out, is cancelled or fails keeps in the log every complete line it had
 read. The launch is logged the same way: the application's banner as it
 arrives, its prompt line not at all.
 
-`cmd()` takes `log=`, with the same modes as `run`: `normal` (the default),
-`quiet` and `never` ({ref}`the log modes <log-modes>` says what each keeps).
+`cmd()` takes `log=`, with the same modes as `run`: `default` (inherit the
+session's, the host's, then the run's mode), `normal`, `quiet` and `never` ({ref}`the log modes <log-modes>` says what each keeps).
 
 (appshell-launch-errors)=
 

@@ -120,7 +120,8 @@ writes:
   or is interrupted still has it.
 - `console.log`: the log records the console showed, at `--log-level`.
 - `verbose.log`: every log record at INFO and above (DEBUG too with
-  `--log-level DEBUG`), including the ones the console hid.
+  `--log-level DEBUG`), including the ones the console hid: by default,
+  every command otto ran on a host and its output ({ref}`log-mode-knob`).
 
 When a command fails, both log files keep its traceback, with every frame's
 local variables, whatever `--log-level` is: a crash's full traceback, the

@@ -10,6 +10,7 @@ line given to either sink is checked for otto's marker text.
 
 import pytest
 
+from otto.host.host import run_default_log_mode
 from otto.host.login_proxy import Cred
 from otto.logger.mode import LogMode
 from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX
@@ -39,10 +40,10 @@ async def test_opening_a_proxied_login_logs_no_frame_text() -> None:
         if mode is not LogMode.NEVER and OTTO_SENTINEL_PREFIX in text
     ]
     assert leaked == []
-    # What a person needs is still there: the proxy's own line and su's prompt,
-    # and the password is not.
-    assert ("command", "su - mysql", LogMode.NORMAL) in logged
-    assert ("output", "Password:", LogMode.NORMAL) in logged
+    # What a person needs is still logged, at the run's default mode like any
+    # host command: the proxy's own line and su's prompt, and the password is not.
+    assert ("command", "su - mysql", run_default_log_mode()) in logged
+    assert ("output", "Password:", run_default_log_mode()) in logged
     assert not any("mysqlpw" in text for _sink, text, _mode in logged)
 
 
@@ -160,8 +161,8 @@ async def test_a_named_session_as_user_round_trip_logs_no_frame_text() -> None:
         if mode is not LogMode.NEVER and OTTO_SENTINEL_PREFIX in text
     ]
     assert leaked == []
-    assert ("command", "su - mysql", LogMode.NORMAL) in logged
-    assert ("command", "exit", LogMode.NORMAL) in logged
+    assert ("command", "su - mysql", run_default_log_mode()) in logged
+    assert ("command", "exit", run_default_log_mode()) in logged
 
 
 def _probe(nonce: str) -> str:

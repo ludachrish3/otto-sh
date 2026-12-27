@@ -33,6 +33,7 @@ from ..config.env import (
     LOG_LVL_ENV_VAR,
     LOG_RICH_ENV_VAR,
     OTTOPATH_ENV_VAR,
+    SHOW_COMMANDS_ENV_VAR,
     XDIR_ENV_VAR,
 )
 from ..logger.levels import LEVEL_NAMES
@@ -892,6 +893,18 @@ def main(  # noqa: PLR0913 — CLI command params
             help="Show per-line timestamps on the live console (log files are always timestamped).",
         ),
     ] = False,
+    show_commands: Annotated[
+        bool,
+        typer.Option(
+            "--show-commands",
+            envvar=SHOW_COMMANDS_ENV_VAR,
+            help=(
+                "Show each host command and its output on the console and in console.log. "
+                "Without it they are kept in verbose.log only, unless a host or call sets "
+                "log mode normal."
+            ),
+        ),
+    ] = False,
     list_products: Annotated[
         bool,
         typer.Option(
@@ -979,8 +992,9 @@ def main(  # noqa: PLR0913 — CLI command params
     are structurally incapable of touching host state. The only exceptions are
     ``--list-products`` / ``--list-tools``, which load the lab inline here
     before printing and exiting when ``--lab`` is given.
-    It installs the run's policy (``--field``/``--debug`` and ``--dry-run``,
-    with the teardown deadline from ``OTTO_TEARDOWN_DEADLINE``) and registers
+    It installs the run's policy (``--field``/``--debug``, ``--dry-run`` and
+    ``--show-commands``, with the teardown deadline from
+    ``OTTO_TEARDOWN_DEADLINE``) and registers
     its reset on the root context's ``call_on_close``, so the policy never
     outlives the invocation.
     """
@@ -990,6 +1004,7 @@ def main(  # noqa: PLR0913 — CLI command params
     from .invoke import (
         ROOT_OPTIONS_KEY,
         RootOptions,
+        root_policy,
         selection_from_params,
         settle_for_root_listing,
     )
@@ -1013,9 +1028,9 @@ def main(  # noqa: PLR0913 — CLI command params
     _root_log_level = log_level
 
     from ..config.project import discovered_teardown_deadline
-    from ..invocation import RunPolicy, install_policy, reset_binding
+    from ..invocation import install_policy, reset_binding
 
-    policy = RunPolicy(dry_run=dry_run, variant="field" if field else "debug")
+    policy = root_policy(dry_run=dry_run, field=field, show_commands=show_commands)
     policy_binding = install_policy(policy)
     # Undone when Click closes this invocation's root context: exactly once, on this
     # thread and in this execution context, for the console script and app() /
@@ -1044,6 +1059,7 @@ def main(  # noqa: PLR0913 — CLI command params
         log_level=log_level,
         rich_log_file=rich_log_file,
         show_time=show_time,
+        show_commands=show_commands,
         dry_run=dry_run,
         probe=probe,
         holder=holder,

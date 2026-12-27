@@ -71,6 +71,7 @@ from .host import (
     CredentialExpect,
     Host,
     ShellCommand,
+    _quieted,
     _RunIdentity,
     _terminal_choice,
     _validate_user,
@@ -945,7 +946,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             return True
         return False
 
-    async def _probe_container(self, log: LogMode = LogMode.NORMAL) -> CommandResult:
+    async def _probe_container(self, log: LogMode = LogMode.DEFAULT) -> CommandResult:
         """Ask the parent for this service's running container; return its raw answer.
 
         A dry run's decline cannot be read as any of the probe's answers:
@@ -964,7 +965,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
         refuse_declined_fact(result, asked=f"is_running({self.id})")
         return result
 
-    async def _resolve_container_id(self, log: LogMode = LogMode.NORMAL) -> str:
+    async def _resolve_container_id(self, log: LogMode = LogMode.DEFAULT) -> str:
         """Return the running container id for this service, or ``""``.
 
         ``""`` is this method's whole vocabulary for "not running", and every
@@ -1170,7 +1171,7 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
             float,
             Opt(help="Seconds before the command is abandoned; use inf for unbounded.", min=0.0),
         ] = DEFAULT_COMMAND_TIMEOUT,
-        log: Annotated[LogMode, Exclude] = LogMode.NORMAL,
+        log: Annotated[LogMode, Exclude] = LogMode.DEFAULT,
         sudo: bool = False,
         user: Annotated[
             "str | None",
@@ -1279,19 +1280,25 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
     def _exec_log_mode(self, log: LogMode) -> LogMode:
         """Return the most restrictive mode over this container and its parent.
 
-        This container contributes its fold of *log*; an otto parent its own
-        standing fold (its ``log`` and any suppression of it).
+        This container contributes its fold of *log* (its ``log``, *log* and
+        the run's default); an otto parent its standing ``log`` when it sets
+        one, and any suppression of it. A parent that sets no mode adds
+        nothing: the run's default is already in the container's fold, and
+        folding it in again would keep a command the call shows off the
+        console.
         """
-        modes = [self._effective_log(log)]
-        if isinstance(self.parent, BaseHost):
-            modes.append(self.parent._effective_log(LogMode.NORMAL))  # noqa: SLF001 — the parent's own fold
-        return effective_mode(*modes)
+        mode = self._effective_log(log)
+        parent = self.parent
+        if not isinstance(parent, BaseHost):
+            return mode
+        standing = mode if parent.log is LogMode.DEFAULT else effective_mode(mode, parent.log)
+        return _quieted(parent, standing)
 
     async def _exec_via_parent(
         self,
         cmd: str,
         timeout: float,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode = LogMode.DEFAULT,
         user: "str | None" = None,
         expects: "list[Expect | CredentialExpect] | None" = None,
     ) -> CommandResult:

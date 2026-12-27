@@ -30,13 +30,13 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
 from otto.cancel_safe import _cancel_and_join, result_within
+from otto.host.session import ShellSession
 from otto.utils import wait_for_async
 from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.fake_shell import end_record_for, parse_bash_frame, probe_marker
 
 if TYPE_CHECKING:
     from otto.host.command_frame import CommandFrame, SessionMarkers
-    from otto.host.session import ShellSession
     from otto.result import CommandResult
     from tests.unit.host.test_session import MockSession
 
@@ -117,6 +117,15 @@ class FeedAfterWriteMixin:
     pair into an explicit feeder-ordering primitive."""
 
     written: list[str]
+
+    # A double answers a handshake once, when its feeder sees the probe
+    # written; it is never a shell slower than the resend interval. With the
+    # product's 0.5 s interval, a feeder a loaded runner held past it saw the
+    # session resend, and the one answer left the handshake UNSETTLED (an
+    # error at fixture setup, seen under CI's repeat lane). So a double's
+    # probe interval is its whole deadline: it sends one probe and waits.
+    # A test about resends sets its own interval on the instance.
+    _init_probe_interval: float = ShellSession._init_timeout
 
     def feed(self, data: str) -> None:  # pragma: no cover - provided by the double
         raise NotImplementedError

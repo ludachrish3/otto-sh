@@ -50,7 +50,8 @@ def host_log_label(host: str, session: str = "") -> str:
     one decision of the label: the command prefix
     (:func:`host_command_prefix`) and the output prefix
     (:func:`host_output_prefix`) both take what this returns. A name that
-    holds a slash is shown as written.
+    holds a slash is shown as written. :ref:`session-log-label` shows the
+    label from a test's side.
 
     >>> from otto.logger.relay import host_log_label
     >>> host_log_label("router1"), host_log_label("carrier:web", "aux")

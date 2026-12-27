@@ -14,7 +14,7 @@ import re
 
 import pytest
 
-from otto.host.session import _SessionProxyIO
+from otto.host.session import ShellSession, _SessionProxyIO
 from otto.logger.mode import LogMode
 from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.dialect_shell import CHANGED_SETTINGS
@@ -207,6 +207,7 @@ def _marker_records(caplog) -> list[str]:
 async def test_a_handshake_whose_line_is_not_cleared_fails_the_open(caplog) -> None:
     """Two READY answers, the closing probe unanswered: the open fails; no reader is admitted."""
     s = MockSession()
+    s._init_probe_interval = ShellSession._init_probe_interval  # this test is about the resend
     await s.open_transport()
     with caplog.at_level(logging.DEBUG, logger="otto"), stepped_loop_clock() as clock:
         opening = asyncio.ensure_future(s._ensure_initialized())

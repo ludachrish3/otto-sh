@@ -235,7 +235,7 @@ class _HostProxyIO:
     def __init__(self, host: "PosixPrivilege") -> None:
         self._host = host
 
-    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
+    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.DEFAULT) -> None:
         await self._host.send(text, log=log)  # ty: ignore[missing-attribute]
 
     async def expect(
@@ -243,7 +243,7 @@ class _HostProxyIO:
         pattern: str | re.Pattern[str],
         *,
         timeout: float = DEFAULT_COMMAND_TIMEOUT,
-        log: LogMode = LogMode.NORMAL,
+        log: LogMode = LogMode.DEFAULT,
     ) -> str:
         return await self._host.expect(pattern, timeout=timeout, log=log)  # ty: ignore[missing-attribute]
 

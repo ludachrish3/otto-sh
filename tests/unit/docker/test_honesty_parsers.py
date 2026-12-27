@@ -23,6 +23,7 @@ from otto.docker.reports import BuildReport, ImageBuild, ProjectBuild
 from otto.host.errors import HostCommandError
 from otto.host.host import BaseHost
 from otto.logger import management
+from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
 from tests.e2e.docker._cli import _WIDE
@@ -115,7 +116,7 @@ def test_parse_daemon_rows_reads_the_console_relay_of_a_host_command(console, ca
         ]
     )
     BaseHost._log_command(host, DAEMON_LIST_COMMAND)  # ty: ignore[invalid-argument-type] — a name-only stand-in is all the logger reads
-    BaseHost._log_output(host, output)  # ty: ignore[invalid-argument-type] — as above
+    BaseHost._log_output(host, output, LogMode.NORMAL)  # ty: ignore[invalid-argument-type] — as above
     out = capsys.readouterr().out
 
     # What the relay really looks like: a level column, then `@host > | row`, with
@@ -142,7 +143,7 @@ def test_parse_daemon_rows_ignores_the_echo_of_the_command_itself(console, capsy
 
 
 def test_the_relay_logs_at_info_so_no_debug_level_is_needed(console, capsys):
-    BaseHost._log_output(SimpleNamespace(name="test3"), f"{MARK} a:b 0123456789ab")  # ty: ignore[invalid-argument-type] — a name-only stand-in is all the logger reads
+    BaseHost._log_output(SimpleNamespace(name="test3"), f"{MARK} a:b 0123456789ab", LogMode.NORMAL)  # ty: ignore[invalid-argument-type] — a name-only stand-in is all the logger reads
     assert logging.getLogger().getEffectiveLevel() <= logging.INFO
     assert parse_daemon_rows(capsys.readouterr().out) == {"a:b": "0123456789ab"}
 
@@ -156,7 +157,9 @@ def test_parse_daemon_pairs_keeps_the_daemons_order_and_skips_the_echo(console, 
         f"{MARK} lonely",  # marked, one field
         "unmarked two",  # two fields, no mark: not the daemon query's row
     ]
-    BaseHost._log_output(host, "\n".join([*stray, *(f"{MARK} {name} {cid}" for name, cid in rows)]))  # ty: ignore[invalid-argument-type] — as above
+    BaseHost._log_output(
+        host, "\n".join([*stray, *(f"{MARK} {name} {cid}" for name, cid in rows)]), LogMode.NORMAL
+    )  # ty: ignore[invalid-argument-type] — as above
     out = capsys.readouterr().out
 
     assert "{{.Names}}" in out, (
@@ -171,6 +174,7 @@ def test_parse_daemon_pairs_reads_the_images_command_and_keeps_a_repeated_id(con
     BaseHost._log_output(
         host,  # ty: ignore[invalid-argument-type] — as above
         f"{MARK} a:1 cbd8571d4b6e\n{MARK} a:2 cbd8571d4b6e\n{MARK} <none>:<none> 0123456789ab",
+        LogMode.NORMAL,
     )
     assert parse_daemon_pairs(capsys.readouterr().out) == [
         ["a:1", "cbd8571d4b6e"],
@@ -189,7 +193,7 @@ def test_parse_project_image_ids_reads_the_console_relay_of_docker_inspect(conso
     # docker prints one `sha256:<64 hex>` per container, after the mark the format string wrote
     output = "\n".join(f"{MARK} sha256:{image_id}" for image_id in (_FULL_ID, other))
     BaseHost._log_command(host, command)  # ty: ignore[invalid-argument-type] — a name-only stand-in is all the logger reads
-    BaseHost._log_output(host, output)  # ty: ignore[invalid-argument-type] — as above
+    BaseHost._log_output(host, output, LogMode.NORMAL)  # ty: ignore[invalid-argument-type] — as above
     out = capsys.readouterr().out
 
     assert any(
@@ -204,9 +208,10 @@ import sys
 from types import SimpleNamespace
 from otto.host.host import BaseHost
 from otto.logger import management
+from otto.logger.mode import LogMode
 
 management.install_console("INFO")
-BaseHost._log_output(SimpleNamespace(name="test3"), sys.argv[1])
+BaseHost._log_output(SimpleNamespace(name="test3"), sys.argv[1], LogMode.NORMAL)
 """
 
 
@@ -480,5 +485,5 @@ def test_probe_values_reads_the_probe_and_never_the_echo_of_the_command(console,
     assert probe_values(echoed, "listed") == []
 
     BaseHost._log_command(host, command)  # ty: ignore[invalid-argument-type] — as above
-    BaseHost._log_output(host, f"{MARK}-listed 0")  # ty: ignore[invalid-argument-type] — as above
+    BaseHost._log_output(host, f"{MARK}-listed 0", LogMode.NORMAL)  # ty: ignore[invalid-argument-type] — as above
     assert probe_values(capsys.readouterr().out, "listed") == ["0"]

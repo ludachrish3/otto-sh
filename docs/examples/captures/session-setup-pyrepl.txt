@@ -1,4 +1,4 @@
-$ otto --lab pyrepl host test1-py exec '1 + 1'
+$ otto --show-commands --lab pyrepl host test1-py exec '1 + 1'
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
 INFO     @test1-py   | command -v python3
 INFO     @test1-py > | /usr/bin/python3

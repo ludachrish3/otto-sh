@@ -73,7 +73,7 @@ def test_a_quiet_hosts_output_leaks_in_verbose_log_and_not_on_the_console(tmp_pa
 def test_a_named_sessions_output_record_is_output(tmp_path):
     host = LocalHost()
     with watched_sinks(tmp_path) as watch:
-        host._log_output(f"x {MARKER}", session="aux")
+        host._log_output(f"x {MARKER}", LogMode.NORMAL, session="aux")
     assert "output record otto.host.host INFO" in _places(watch)
 
 
@@ -171,8 +171,8 @@ def test_output_session_tells_output_from_commands():
     host = LocalHost()
     records: "list[logging.LogRecord]" = []
     with watching_records(records.append, level=logging.DEBUG):
-        host._log_output("own")
-        host._log_output("named", session="aux")
+        host._log_output("own", LogMode.NORMAL)
+        host._log_output("named", LogMode.NORMAL, session="aux")
         host._log_command("cmd")
     assert [output_session(r) for r in records] == ["", "aux", None]
     assert [output_record(r, host) is not None for r in records] == [True, False, False]

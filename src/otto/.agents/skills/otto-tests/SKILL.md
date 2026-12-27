@@ -30,6 +30,8 @@ error: no otto project found: OTTOPATH is unset and /tmp/otto-gs is not a projec
 2. **Global options go before the verb**: `otto --lab bench -n run acme-disk`, never
    `otto run acme-disk --lab bench`. `--lab`/`-l` (or `OTTO_LAB`), `-n` (dry run) and
    `--log-level` belong to `otto` itself; the verb's own flags come after its name.
+   Host commands and their output are kept off the console (they are in the run's
+   `verbose.log`); `--show-commands` puts them back.
 
 3. **Only `init` modules register.** At startup otto adds each `libs` directory to
    `sys.path` and imports each module named in `init`. An `@instruction` or an
@@ -212,13 +214,9 @@ $ otto --lab bench test --all
 INFO     fleet of interest: 1 of 2 lab hosts (1 project(s), 0 excluded)
 INFO     random test order, seed <n> (reproduce with --seed <n>)
 ======================================= test session starts ========================================
-INFO     @localhost   | echo ready
-INFO     @localhost > | ready
-INFO     === test_shell_answers ===
-INFO     @localhost   | true
 INFO     === test_the_mount_is_a_directory ===
-INFO     @localhost   | test -d /
 INFO     === test_parse_df_reads_back_what_df_prints ===
+INFO     === test_shell_answers ===
 
 ------------- generated xml file: /tmp/otto-gs/xdir/test/<run>/junit.xml -------------
 === 3 passed in <t>s ===

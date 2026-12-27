@@ -135,7 +135,7 @@ async def test_an_app_that_already_ended_is_left_without_typing():
         app.raise_for_status()
     assert caught.value.output == "bye now"
     # The pending text is the leave's output, logged once.
-    assert outputs.count(("bye now", LogMode.NORMAL)) == 1
+    assert outputs.count(("bye now", LogMode.QUIET)) == 1
     assert not inner._needs_recovery
     await _runs_true(session)
     await _runs_true(session)
@@ -181,7 +181,7 @@ async def test_an_end_record_split_across_the_pending_take_is_still_read():
     with pytest.raises(AppShellStatusError) as caught:
         app.raise_for_status()
     assert caught.value.output == "closing"
-    assert outputs.count(("closing", LogMode.NORMAL)) == 1
+    assert outputs.count(("closing", LogMode.QUIET)) == 1
     # The fake's console back at its shell, as the record said.
     inner.shell.app_exits(3)
     await _runs_true(session)
@@ -372,12 +372,12 @@ async def test_log_never_keeps_the_leave_s_output_out_of_the_log():
     assert app.exit_status == 0
     assert outputs == []
     assert not [text for text, _mode in commands if text == "quit"]
-    # The same leave under the default mode logs both.
+    # The same leave under the run's default mode (QUIET) logs both.
     session, _inner, commands, outputs = await app_session(_shell(**kw))
     async with DemoShell(session):
         pass
-    assert ("quit", LogMode.NORMAL) in commands
-    assert ("Bye", LogMode.NORMAL) in outputs
+    assert ("quit", LogMode.QUIET) in commands
+    assert ("Bye", LogMode.QUIET) in outputs
 
 
 # --------------------------------------------------------------------------- #
