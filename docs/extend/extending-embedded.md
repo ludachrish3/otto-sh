@@ -195,7 +195,7 @@ A frame that overrides it also supplies what the session needs around it:
 | Member | Responsibility |
 |--------|----------------|
 | `extract_exec_retcode(buffer, m=m)` | The status of what `frame_exec` ran (`extract_retcode` by default). |
-| `restore_line(restore, m)` / `restored_pattern(m)` | The line the session writes once after recovering from an interrupted `exec` (a timeout, a refused password), whose own end never ran, and the pattern proving it ran. Both `None` by default; a session that would need them and finds `None` marks itself unusable. |
+| `restore_line(restore, m)` / `restored_pattern(m)` | The line the session writes once after recovering from an interrupted `exec` (a timeout, a refused password), whose own end may not have run, and the pattern proving it ran. Both `None` by default; a session that would need them and finds `None` marks itself unusable. |
 | `exec_baseline_present(buffer, m=m)` | Whether the terminal record the `exec` restores was there when it ended (`True` by default). |
 
 Registration refuses a frame that overrides `frame_exec` but keeps the default

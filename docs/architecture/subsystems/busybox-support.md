@@ -648,10 +648,12 @@ frame saves the shell's state on that line, so **3944** is its most
 refusal renders the line it would type and names both numbers from that render
 (a test pins this paragraph's figures to the code). On bash and ash, otto
 types a command it wrote for itself ({ref}`otto-own-exec`) as
-`( \unalias -a 2>&- || :; \eval '<cmd>' )`: the backslashes stop an alias
-named `unalias` or `eval` from replacing those words, and `eval` reads the
-command only once the aliases are gone. So its line costs 35 characters
-more, plus 3 for each single quote in the command. A multi-line
+`( \unalias -a 2>&- || :; <trap>\eval '<cmd>' )`: the backslashes stop an alias
+named `unalias`, `trap` or `eval` from replacing those words, and `eval` reads
+the command only once the aliases are gone. `<trap>` is `OWN_INT_TRAP` in
+`otto.host.command_frame`: on ash and dash it makes the subshell wait for its
+command when otto stops it with Ctrl-C. So its line costs 122
+characters more, plus 3 for each single quote in the command. A multi-line
 script is judged line by line, because the terminal's buffer holds one line —
 a long here-doc is fine as long as no individual line is over.
 

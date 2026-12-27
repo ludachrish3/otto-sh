@@ -161,6 +161,49 @@ async def test_ctrl_c_reaches_an_evald_command(aliased):
     )
 
 
+_TRAPPED_PID = "/tmp/otto-own-trapped-pid"
+"""Where the INT-trapping own command writes its pid; removed before and after each run."""
+
+
+async def test_an_int_trapping_own_command_is_gone_once_its_stop_returns(aliased):
+    """A stopped own run that traps INT has exited by the time the stop returns.
+
+    Its handler sleeps 2 s before it exits. Without the wrapper's INT trap,
+    ``^C`` kills the wrapper's subshell at once, the shell answers otto's
+    recovery, and the command is still in its handler when the next
+    command runs. ``kill -0`` on the pid it recorded is the check, read by
+    the very next command on the same session. A ``run``, not an ``exec``:
+    a stopped exec's pooled session is closed, and the hang-up would end
+    the command whether or not the stop waited for it.
+    """
+    host, version = aliased
+    await host.run(f"rm -f {_TRAPPED_PID}; otto_same=yes")
+    cmd = (
+        f'sh -c \'trap "sleep 2; exit 0" INT; echo $$ > {_TRAPPED_PID}; '
+        f'echo arm""ed; while :; do sleep 1; done\''
+    )
+    try:
+        stopped = (await run_own(host, cmd, timeout=3.0)).only
+        assert stopped.timed_out, f"{host.element.name}: expected a timeout, got {stopped!r}"
+        assert "armed" in stopped.output, (
+            f"{host.element.name} (BusyBox {version}): the own run timed out before it "
+            f"started ({stopped.output!r})"
+        )
+        left = (
+            await host.run(
+                f"p=$(cat {_TRAPPED_PID}); case $p in ''|*[!0-9]*) echo NOPID;; *) "
+                f"kill -0 $p 2>/dev/null && echo ALIVE || echo GONE;; esac; echo ${{otto_same-no}}"
+            )
+        ).only
+        assert left.output.split() == ["GONE", "yes"], (
+            f"{host.element.name} (BusyBox {version}): the INT-trapping own run was still "
+            f"running when its stop returned, left no pid, or its session was replaced "
+            f"({left.output!r})"
+        )
+    finally:
+        await host.run(f"rm -f {_TRAPPED_PID}")
+
+
 async def test_the_nested_exec_subshell_runs(aliased):
     """An own exec is the wrapper's subshell inside the exec frame's: both run."""
     host, version = aliased

@@ -173,13 +173,17 @@ async def test_an_owned_run_under_set_e_behaves_as_the_unowned_run(name):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shape", _SHAPES)
 @pytest.mark.parametrize("name", PTY_SHELLS)
-async def test_aliases_named_unalias_and_eval_are_bypassed(name, shape):
+async def test_aliases_of_the_wrapper_s_own_words_are_bypassed(name, shape):
     async with pty_session(name, rc=_rc(name)) as s:
         # Not in `rc`: zsh's handshake runs a bare `eval`.
-        defined = await _go(s, "alias unalias='echo U'; alias eval='echo E'", "run", False)
+        defined = await _go(
+            s, "alias unalias='echo U'; alias eval='echo E'; alias trap='echo T'", "run", False
+        )
         assert defined.retcode == 0, defined
-        r = await _go(s, "echo ok", shape, True)
-    assert (r.output, r.retcode) == ("ok", 0)
+        if name == "zsh":
+            await _go(s, "alias -g INT=')' 2=')'", "run", False)
+        r = await _go(s, "echo ok; exit 3", shape, True)
+    assert (r.output, r.retcode) == ("ok", 3)
 
 
 @pytest.mark.asyncio
