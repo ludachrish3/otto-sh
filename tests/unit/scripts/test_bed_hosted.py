@@ -412,7 +412,7 @@ def test_a_lane_is_named_by_its_goal_and_runs_its_own_line():
     assert hosted.job_name("make coverage-bed-unix") == "coverage-bed-unix"
     assert hosted.job_name(gate_scope.STABILITY_TUNNEL) == "stability-tunnel"
     assert hosted.job_name("make conformance-bed-guests") == "conformance-bed-guests"
-    assert {hosted.job_name(k) for k in hosted.RUNNER_LANES} == {
+    assert {hosted.job_name(k) for k in hosted.RUNNER_LANES} >= {
         "coverage-bed-unix",
         "conformance-bed-unix",
         "stability-tunnel",
@@ -421,6 +421,15 @@ def test_a_lane_is_named_by_its_goal_and_runs_its_own_line():
         "stability-unix",
         "stability-embedded",
     }
+
+
+def test_two_rows_of_one_target_never_share_a_job_or_an_artifact_name():
+    """A single pass and a soak of one target are two rows; jobs, and the artifacts named after
+    them, are told apart by the name alone."""
+    names = [hosted.job_name(key) for key in hosted.RUNNER_LANES]
+    assert len(set(names)) == len(names), sorted(n for n in names if names.count(n) > 1)
+    assert hosted.job_name("make stability-unix COUNT=10") == "stability-unix-soak"
+    assert hosted.job_name(gate_scope.STABILITY_UNIX) == "stability-unix"
 
 
 def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_products():
@@ -442,9 +451,14 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
         gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True, by_hand=True),
         gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True, by_hand=True),
     }
-    assert expected == hosted.RUNNER_LANES
-    assert [key for key, row in hosted.RUNNER_LANES.items() if row.guests] == [
-        key for key in expected if expected[key].labs != "unix"
+    assert {k: v for k, v in hosted.RUNNER_LANES.items() if not v.nightly} == expected
+    assert sorted(hosted.NIGHTLY_LANES) == [
+        "make chaos",
+        "make chaos-embedded",
+        "make console-release-bed",
+        "make stability-embedded COUNT=5",
+        "make stability-tunnel COUNT=1 CYCLES=5",
+        "make stability-unix COUNT=10",
     ]
 
 
@@ -479,9 +493,11 @@ def _keys(records):
     return [r["command"] for r in records]
 
 
-def test_a_manual_run_has_every_lane_and_a_push_has_none():
+def test_a_manual_run_has_every_lane_but_the_nightly_ones_and_a_push_has_none():
     every = hosted.lanes_for("workflow_dispatch")
-    assert sorted(_keys(every["unix"]) + _keys(every["guests"])) == sorted(hosted.RUNNER_LANES)
+    assert sorted(_keys(every["unix"]) + _keys(every["guests"])) == sorted(
+        set(hosted.RUNNER_LANES) - set(hosted.NIGHTLY_LANES)
+    )
     assert hosted.lanes_for("push") == {"unix": [], "guests": []}
 
 
@@ -500,8 +516,16 @@ def test_the_by_hand_lanes_are_in_a_manual_run_and_a_call_but_never_a_pull_reque
     assert not set(by_hand) & set(_keys(ran["unix"]) + _keys(ran["guests"]))
 
 
+def test_the_word_nightly_asks_for_the_nightly_lanes_on_any_event():
+    assert all(hosted.RUNNER_LANES[key].by_hand for key in hosted.NIGHTLY_LANES)
+    for event in ("schedule", "workflow_dispatch", "pull_request"):
+        asked = hosted.lanes_for(event, "nightly")
+        assert sorted(_keys(asked["unix"]) + _keys(asked["guests"])) == sorted(hosted.NIGHTLY_LANES)
+
+
 def test_a_record_names_the_job_the_command_and_the_labs():
-    guests = hosted.lanes_for("workflow_dispatch")["guests"]
+    both = hosted.lanes_for("workflow_dispatch")
+    guests = both["guests"]
     assert guests == [
         {
             "lane": "conformance-bed-guests",
@@ -536,7 +560,7 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "products": "",
         },
     ]
-    tunnel = [r for r in hosted.lanes_for("workflow_dispatch")["unix"] if "tunnel" in r["lane"]]
+    tunnel = [r for r in both["unix"] if "tunnel" in r["lane"]]
     assert tunnel == [
         {
             "lane": "stability-tunnel",

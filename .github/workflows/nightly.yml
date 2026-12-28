@@ -14,7 +14,7 @@ name: Nightly
 # (OTTO_CHAOS_DOCKER=loopback) rather than a bed host — real `docker
 # kill`/`pause`/`restart`/daemon-restart, safe only on a disposable runner.
 # The manager interleaving above still runs via FakeSession (mocked
-# transports); the VM-dependent Python tiers are still out.
+# transports); the lab bed's lanes run in `bed-lanes` (below), on GitHub's runners.
 #
 # Also runs the host-contract conformance suite (tests/conformance) once per
 # night in its hermetic venue — no lab, no VMs — for a different reason from
@@ -38,6 +38,10 @@ name: Nightly
 # here because it is exhaustive and slow (~12k cases, each a fresh shell and
 # the session's 0.5 s probe interval), which the per-push unit lane cannot
 # afford. Its fast fixed hazard cases run on every push in ci.yml.
+#
+# Also runs the soak and chaos lanes of the lab bed on GitHub runners (`bed-lanes` below, which
+# calls bed.yml), each on a bed of its own: the stability soaks, both chaos lanes and the
+# console-release proof.
 #
 # Deterministic gates (lint-python, typecheck-python, check-ts, docs) are
 # deliberately NOT duplicated here — they run on every push in ci.yml and
@@ -1186,6 +1190,18 @@ jobs:
         shell: bash
         run: uv run --no-project --no-build --with nox --with nox-uv nox -s packaging_offline-${{ matrix.python }}
 
+  # The soak and chaos lanes of the lab bed, each on a bed of its own on a GitHub runner, run by
+  # bed.yml. `nightly` names the lanes (scripts/bed/hosted.py's NIGHTLY_LANES), so no lane is named
+  # here. No other test job waits for it, and each lane is a job of its own in the called run, so a red
+  # lane hides no other. report-failure lists a red lane by its job name.
+  bed-lanes:
+    permissions:
+      contents: read
+      statuses: read
+    uses: ./.github/workflows/bed.yml
+    with:
+      lanes: nightly
+
   # If any job fails, open (or update) a tracking issue so a flaky nightly
   # surfaces without anyone having to watch the Actions tab.
   report-failure:
@@ -1208,6 +1224,7 @@ jobs:
         probe-cut-sweep,
         packaging-offline-wheel,
         packaging-offline,
+        bed-lanes,
       ]
     # Only a run on main files an issue, the same condition as ci.yml's
     # reporter: a workflow_dispatch on a branch is someone's experiment, and its
@@ -1250,6 +1267,16 @@ jobs:
             echo "the applet set is unchanged, then update busybox_pins.json in"
             echo "a reviewed commit. An unreachable busybox.net does NOT fail"
             echo "this job; it is annotated as a warning on a green run."
+            echo
+            echo "**A red bed-lanes job is a lane of the lab bed on GitHub.** If its"
+            echo "firmware, guest-files or base-images job is red, that is the cause"
+            echo "of every red lane that needs it: rerun the failed jobs. Otherwise"
+            echo "the lane's artifact holds its log, the journals of the hosts and"
+            echo "guests and the JUnit files, as far as the lane got. A red chaos"
+            echo "lane is as often a finding about the bed as about otto. To run one"
+            echo "lane again alone:"
+            echo "gh workflow run bed.yml -f lanes='[\"make chaos\"]'. More in"
+            echo "docs/contributing.md, \"The nightly's bed lanes\"."
             echo
             echo "**python-canary may not be a failure on a supported Python.** A"
             echo "leg (x86_64 or aarch64) is red when the next Python's climb stops"

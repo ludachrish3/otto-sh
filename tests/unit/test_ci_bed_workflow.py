@@ -87,7 +87,7 @@ def test_it_runs_on_pull_requests_and_pushes_to_main_by_hand_and_when_called():
     assert "runs" in manual
     # The same list a call gives, optional: the one `inputs.lanes` admission reads in both.
     assert (manual["lanes"]["type"], manual["lanes"]["required"]) == ("string", False)
-    assert "default" not in manual["lanes"], "an empty value runs every lane"
+    assert "default" not in manual["lanes"], "an empty value runs every lane but the nightly ones"
     [(name, declared)] = triggers["workflow_call"]["inputs"].items()
     assert (name, declared["type"], declared["required"]) == ("lanes", "string", True)
 
@@ -488,6 +488,10 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     up, lane = _guests_step("Bring the bed up"), _guests_step("Run the lane")
     assert fetch["uses"] == "actions/download-artifact@v8"
     assert fetch["with"] == {"name": "firmware", "path": "${{ runner.temp }}/firmware"}
+    assert fetch["if"] == "matrix.record.firmware == 'true'"
+    env = GUESTS_JOB["env"]
+    assert env["NEEDS_FIRMWARE"] == "${{ matrix.record.firmware }}"
+    assert env["NEEDS_GUEST_FILES"] == "${{ matrix.record.guest_files }}"
     assert _commands(up["run"]) == [
         "set -euo pipefail",
         'options=(--images "$RUNNER_TEMP/images")',

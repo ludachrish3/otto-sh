@@ -474,20 +474,22 @@ once the local gate of the head has posted its status (the same wait as `ci.yml`
 `bed` check judges them, and the local gate does not require them.
 
 `RUNNER_LANES` in `scripts/bed/hosted.py` is the one table of what it can run: each lane's key (the
-oracle's exact line, which is also the command), the labs its bed holds, which of the guests'
+oracle's exact line, or a soak's own line, which is also the command), the labs its bed holds, which of the guests'
 downloads its view needs, and the group of guests whose Zephyr versions it builds the coverage
 products for, if any. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
 job matrices of the run: a pull request gets every lane that is not hosted and does not start by
-hand, a manual run gets every lane, a push gets none, and a call from `ci.yml` gets exactly the
-lanes it lists.
+hand, a manual run gets the seven lanes that are not nightly ones (only when `lanes` is left
+out), a push gets none, and a call gets exactly the
+lanes it lists (or the nightly ones, for the word `nightly`).
 
 ### Lanes that start by hand
 
-Three lanes only report and start only by hand: `coverage-bed-guests`, `stability-unix` and
-`stability-embedded`. None is [hosted](#hosted-lanes): the local gate still runs them for the diffs
-that reach them, the required `bed` check does not wait for them, and a pull request's run has no
-job for them. The stability lanes run the gate's own line: one pass, never the soak. A lane takes
-whole labs, so it also starts guests its tests do not lease:
+Nine lanes only report and start only by hand or by a caller: `coverage-bed-guests`,
+`stability-unix` and `stability-embedded` (one pass each), and the six of [the nightly](#the-nightlys-bed-lanes).
+None is [hosted](#hosted-lanes): the required `bed` check does not wait for any of them, and a pull
+request's run has no job for them. The local gate still runs the first three, and the two chaos
+lanes, for the diffs that reach them. The single-pass stability lanes run the gate's own line, never
+the soak. A lane takes whole labs, so it also starts guests its tests do not lease:
 
 | Lane | Local command | Labs of the bed | Downloads |
 |---|---|---|---|
@@ -504,12 +506,13 @@ workspaces, virtual environments and SDKs of the group of the lane's record, und
 runner's `$HOME`). The job makes that directory and its `build` directory first. None of it is
 cached: all of it took under five minutes on the first run on a runner (2026-12-28), and an entry
 of several GB would crowd the 10 GB the Actions cache has in all. The step has a 30-minute limit and
-the job 150 minutes, against 120 for the other lanes. A piece that is missing fails where it is
+the job 150 minutes, against 120 for the other guests jobs (the Unix jobs have 100). A piece that is missing fails where it is
 first needed, naming it, and never turns into a skipped test.
 
 To start them, open Actions, pick `bed` and run it on a branch with `runs` set to a number from 1 to
-10. `lanes` is optional: a JSON list of lane keys, which are the local commands in the table. Without
-it every copy runs every lane. Each copy runs its lanes on fresh runners (the firmware, guest-files and
+10. `lanes` is optional: a JSON list of lane keys, which are the local commands in the table, or the
+word `nightly` for the nightly's six. Without it every copy runs every lane but the nightly ones. Each
+copy runs its lanes on fresh runners (the firmware, guest-files and
 base-images jobs run once, whatever `runs` is), so ten copies of all seven lanes are 74 jobs with
 `admission`, `firmware`, `guest-files` and `base-images`. From a terminal:
 
@@ -519,8 +522,37 @@ gh workflow run bed.yml --ref <branch> -f runs=3 \
 ```
 
 A bed with only a lane's labs serves it by hand as well: `BED_LABS=unix,busybox make stability-unix
-COUNT=1`. The soak count and depth of the Makefile are for the dev VM, and a run on GitHub is the
-single pass.
+COUNT=1`.
+
+### The nightly's bed lanes
+
+The nightly run (`nightly.yml`, job `bed-lanes`) calls `bed.yml` with
+`lanes: nightly`, which `scripts/bed/hosted.py` expands to the rows of `RUNNER_LANES` marked
+`nightly`: one copy of each, on a bed of its own. No other nightly test job waits for it, a red lane does
+not stop another, and the nightly's issue names a red lane by its job, `bed-lanes / <lane> (copy 1)`.
+A soak has a job name of its own (`-soak`), so that it shares no job or artifact with the single pass
+of its target. Job times are those of the first run (2026-12-28); each lane's step has 75 minutes
+(85 for the Unix lanes).
+
+If `firmware`, `guest-files` or `base-images` is red, it is the cause of the red lanes that need it:
+rerun the failed jobs. Otherwise look in the lane's artifact, which holds its log, the journals of the
+hosts and guests and the JUnit files, as far as the lane got, and run the lane again alone:
+`gh workflow run bed.yml -f lanes='["make chaos"]'`.
+
+| Lane key | Labs | Downloads | Job time |
+|---|---|---|---|
+| `make stability-tunnel COUNT=1 CYCLES=5` | `unix` | none | 8 minutes |
+| `make stability-unix COUNT=10` | `unix`, `busybox` | guest files | 13 minutes |
+| `make stability-embedded COUNT=5` | `embedded` | firmware | 9 minutes |
+| `make chaos` | `unix`, `busybox`, `chaos` | guest files | 14 minutes |
+| `make chaos-embedded` | `embedded` | firmware | 4 minutes |
+| `make console-release-bed` | `embedded` | firmware | 12 minutes |
+
+Each lane's labs are the Makefile's list for it (`CHAOS_LABS`, `CHAOS_EMBEDDED_LABS`,
+`CONSOLE_RELEASE_LABS`, and the stability lists), which a view that lacks one refuses before any
+lease; with no `BED_LABS` the lanes take the whole bed. `runner_bed up` gives each host's bed
+interfaces the transmit queue length of a lab VM's network card (1000), because otto refuses to
+impair an interface whose length is 0, as a container's is.
 
 ### The firmware's cache
 
@@ -582,10 +614,10 @@ exit $status
 When `up` fails it leaves what it made, so that you can look at it. `$bed down` removes the bed
 by its names, whoever made it, so run it only when no other lane uses that bed.
 
-A guests lane is the same sequence with four differences, and needs `/dev/kvm` and an x86_64
-machine (`busybox.sh fetch`, which makes the guest files, refuses any other). The view names every
-lab, the firmware and the guest files are made first (outside the checkout, so the tree stays
-clean), `up` is given them, and the lane is `conformance-bed-guests`:
+The example for a guests lane is `conformance-bed-guests`. It is the same sequence with four
+differences, and needs `/dev/kvm` and an x86_64 machine (`busybox.sh fetch`, which makes the guest
+files, refuses any other). The view names every lab the lane needs, the firmware and the guest files
+it takes are made first (outside the checkout, so the tree stays clean), and `up` is given them:
 
 ```bash
 export BED_LABS=unix,busybox,embedded,chaos
@@ -1373,11 +1405,11 @@ outside those areas runs no stability lane at all, unless it changes what the
 soaks `stability-unit` at `COUNT=100` on every Python, and `make release-campaign`
 runs `make stability COUNT=1` in each release: a single pass of the unit, unix and
 embedded tiers, and the tunnel tier at its full depth (`CYCLES` 5). A
-`stability-unix` soak (its default `COUNT=10`) or an embedded one runs only by
-hand. So a regression that only a soak shows is found at nightly for unit, at
-release for tunnel, and only by a hand-run soak for unix and embedded; never at
-the commit. The test-isolation guard is never a local lane, and since #795 not a PR
-check either: nightly's `unit-repeat` job runs the same session once a night.
+`stability-unix` soak (`COUNT=10`), an embedded one (`COUNT=5`) and a tunnel one at its full
+depth run in [nightly's bed lanes](#the-nightlys-bed-lanes) on GitHub. So a regression that only
+a soak shows is found at nightly, and for tunnel at release as well; never at the commit. The
+test-isolation guard is never a local lane, and since #795 not a PR check either:
+nightly's `unit-repeat` job runs the same session once a night.
 At about an hour it was CI's longest job by a factor of two and set every
 PR's wall clock, while the leak classes it was built for are restored per
 test by the root conftest or purged by their fixtures; what it still catches
@@ -2246,8 +2278,9 @@ Only the commands that read or clean hosts, and the suites that touch only
 the hosts of the labs they name, accept a view: `make bed-reap`, `make vm-health`,
 `make qemu-restart`, `make console-logout`, `make lab-reachability`,
 `make coverage-bed-unix`, `make conformance-bed-unix`, `make stability-tunnel`,
-`make coverage-bed-guests`, `make conformance-bed-guests`, `make stability-unix` and
-`make stability-embedded`. They touch only the view's
+`make coverage-bed-guests`, `make conformance-bed-guests`, `make stability-unix`,
+`make stability-embedded`, `make chaos`, `make chaos-embedded` and `make console-release-bed`.
+They touch only the view's
 hosts, and the lease reserves only the view's resources. Each names the labs it
 needs, and a view that holds every one serves it:
 
@@ -2256,7 +2289,8 @@ needs, and a view that holds every one serves it:
 | `coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel` | `unix` |
 | `coverage-bed-guests`, `conformance-bed-guests` | `unix`, `busybox`, `embedded`, `chaos` |
 | `stability-unix` | `unix`, `busybox` |
-| `stability-embedded` | `embedded` |
+| `stability-embedded`, `chaos-embedded`, `console-release-bed` | `embedded` |
+| `chaos` | `unix`, `busybox`, `chaos` |
 
 A view that lacks any one (`BED_LABS=embedded` for `make conformance-bed-unix`, or
 `BED_LABS=unix,busybox` for `make conformance-bed-guests`) is refused before any lease,
@@ -2523,8 +2557,8 @@ what you want to exercise:
 | Multi-hop only | `uv run pytest -m "hops and not stability"` | three VMs |
 | Stability / soak — every tier runs and the target fails at the end if any did (so `make release-campaign` can rely on it) | `make stability` (or `stability-unit` / `stability-unix` / `stability-tunnel` / `stability-embedded`) | lab VMs (`-unit` needs none) |
 | Probe-line cut sweep (#853): every tail of the readiness handshake, the resync probe, the recovery probe and the exec restore line, typed into each installed interactive shell on a pty, then the line whole (`stability`-marked; nightly's `probe-cut-sweep` job; never a release stage) | `make stability-cut-sweep` (`CUT_SWEEP_WORKERS=N`, default 4; `CUT_SWEEP_SHARD=i/n` for one shard) | none |
-| The #386 console-release bed proof (opt-in, dev VM only; `make release-campaign` runs it; what it runs: `tests/integration/host/test_console_release_bed.py`) | `make console-release-bed` | the telnet Zephyr guests and their hop |
-| Chaos lane (tier 3, opt-in — interrupt/SIGKILL/reboot scenarios + BedHygiene, incl. docker kill/pause/restart/daemon-restart and privilege `as_user` interrupt) | `make chaos` / `make chaos-embedded`. On demand only — never part of `make release` (owner decision, 2026-10-15; see [quality gates](architecture/quality-gates.md#the-last-two-rows-are-the-point)); its reboot scenarios reboot only [the chaos reboot guest](architecture/subsystems/chaos-guest.md) behind test4, never a lab VM ([#985](https://github.com/ludachrish3/otto-sh/issues/985)). | leased unix host, incl. test3 for docker and the chaos reboot guest on test4 (+ zephyr board for the embedded leg) |
+| The #386 console-release bed proof (opt-in; `make release-campaign` runs it, and [the nightly](#the-nightlys-bed-lanes) on GitHub; what it runs: `tests/integration/host/test_console_release_bed.py`) | `make console-release-bed` | the telnet Zephyr guests and their hop |
+| Chaos lane (tier 3, opt-in — interrupt/SIGKILL/reboot scenarios + BedHygiene, incl. docker kill/pause/restart/daemon-restart and privilege `as_user` interrupt) | `make chaos` / `make chaos-embedded`. On demand, and [nightly on GitHub](#the-nightlys-bed-lanes) — never part of `make release` (owner decision, 2026-10-15; see [quality gates](architecture/quality-gates.md#the-last-two-rows-are-the-point)); its reboot scenarios reboot only [the chaos reboot guest](architecture/subsystems/chaos-guest.md) behind test4, never a lab VM ([#985](https://github.com/ludachrish3/otto-sh/issues/985)). | leased unix host, incl. test3 for docker and the chaos reboot guest on test4 (+ zephyr board for the embedded leg) |
 | Chaos lane, docker slice only (GitHub nightly, no lab needed) | automatic — `nightly.yml`'s `chaos-docker` job (`OTTO_CHAOS_DOCKER=loopback`) | none — loopback sshd wrapping the runner's own docker daemon |
 | Host-contract conformance, hermetic venue (opt-in; also the GitHub nightly job) | `make conformance` (`OTTO_CONFORMANCE_CELLS=N\|all`) | none — loopback sshd + pinned BusyBox artifacts as subprocesses |
 | Host-contract conformance, real bed venue (opt-in; the whole on the dev VM only) | `make conformance-bed` (`CONFORMANCE_CELLS=N` to sample); verifies against `schemas/support_matrix.json` and leaves the tree clean; the release certifies (`make release-matrix`). [Its parts](#the-parts-of-conformance-bed): `make conformance-bed-unix` and `make conformance-bed-guests` | full lab: test1–test4, the five BusyBox guests, the seven Zephyr guests (the unix part: `test1` to `test3` alone) |

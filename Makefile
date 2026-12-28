@@ -369,8 +369,8 @@ BED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE_ARG) $(BED_LABS
 # work not yet split out to run on a narrower bed): `--whole-bed`
 # refuses a named view, exported or on the command line, before any lease is taken, and says
 # which commands accept one. The four that read or reap hosts take `bed_acquire_view`. A suite
-# that touches only some labs' hosts (`coverage-bed-unix`: the unix lab; the guests parts
-# and the stability soaks: several) takes
+# that touches only some labs' hosts (`coverage-bed-unix`: the unix lab; the guests parts,
+# the stability soaks and the chaos and console-release lanes: several) takes
 # `bed_acquire_lab`, which names those labs (a space-separated list, expanded to one
 # `--needs-lab` each: a comma would end the macro's argument): a view without any one of
 # them is refused before any lease. The lists are spelled once, here.
@@ -379,6 +379,9 @@ BED_LEASE := uv run python scripts/bed_lease.py --lab $(LAB_FILE_ARG) $(BED_LABS
 override GUESTS_LABS := unix busybox embedded chaos
 override STABILITY_UNIX_LABS := unix busybox
 override STABILITY_EMBEDDED_LABS := embedded
+override CHAOS_LABS := unix busybox chaos
+override CHAOS_EMBEDDED_LABS := embedded
+override CONSOLE_RELEASE_LABS := embedded
 bed_acquire = @$(BED_LEASE) acquire --whole-bed --pid $$PPID --purpose "$(1)"
 bed_acquire_view = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"
 bed_acquire_lab = @$(BED_LEASE) acquire $(if $(strip $(2)),$(foreach lab,$(2),--needs-lab $(lab)),$(error bed_acquire_lab: $(1) names no lab)) --pid $$PPID --purpose "$(1)"
@@ -2006,7 +2009,7 @@ stability-embedded: ## Cross-OS stability contract against real telnet/SSH targe
 # arms run serially on one worker (the per-device xdist group); the guests run
 # in parallel. About 17 minutes, estimated from the diagnostic's cycle times.
 console-release-bed: ## Run the #386 console-release bed proof (`release_proof`-marked; excluded from every default lane; what it runs: tests/integration/host/test_console_release_bed.py). Takes the bed lease. ~17 min (estimated). Invoked by `make release-campaign`. JUnit XML lands in reports/junit/console-release-bed/.
-	$(call bed_acquire,console-release-bed)
+	$(call bed_acquire_lab,console-release-bed,$(CONSOLE_RELEASE_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: #386 console-release bed proof"
 	@$(LEAK_DETECT) uv run pytest \
@@ -2020,7 +2023,7 @@ console-release-bed: ## Run the #386 console-release bed proof (`release_proof`-
 	$(call bed_release)
 
 chaos: ## Tier-3 chaos lane, unix legs: interrupt/SIGKILL/reboot scenarios on a leased bed host. Requires lab VMs and EXCLUSIVE bed use (never co-run with other bed lanes). JUnit XML in reports/junit/nox-chaos/.
-	$(call bed_acquire,chaos)
+	$(call bed_acquire_lab,chaos,$(CHAOS_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest chaos: tier-3 scenarios on the live bed (unix legs, leak detector on)"
 	@$(LEAK_DETECT) uv run nox -s chaos $(call bed_fail)
@@ -2028,7 +2031,7 @@ chaos: ## Tier-3 chaos lane, unix legs: interrupt/SIGKILL/reboot scenarios on a 
 	$(call bed_release)
 
 chaos-embedded: ## Tier-3 chaos lane, zephyr console leg (console-client-death). Can wedge a board — run deliberately; a failure may need a zephyr bed restart. JUnit XML in reports/junit/nox-chaos-embedded/.
-	$(call bed_acquire,chaos-embedded)
+	$(call bed_acquire_lab,chaos-embedded,$(CHAOS_EMBEDDED_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest chaos: zephyr console scenarios (leak detector on)"
 	@$(LEAK_DETECT) uv run nox -s chaos_embedded $(call bed_fail)

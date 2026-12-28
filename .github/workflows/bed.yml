@@ -21,8 +21,10 @@
 # It starts on a pull request to main (the lanes no CI job hosts: none today, so only `admission`
 # runs), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
 # lanes (or of those in a JSON list of lane keys), each copy on a bed of its own, and when ci.yml
-# calls it with such a list, one copy of each. Three lanes (the guests' coverage and the two
-# stability lanes) start only by hand: a pull request's run takes no more time because of them.
+# calls it with such a list (nightly.yml does, with the word `nightly`), one copy of each. Nine
+# lanes (the guests' coverage, the two single-pass stability lanes and the six nightly ones) start
+# only by hand or by a caller, and a run by hand without a list leaves the nightly six out: a pull
+# request's run takes no more time because of them.
 # Each takes the labs and the downloads its record names, and the coverage lane also makes the
 # Zephyr workspaces it builds its products in. No image
 # is published and no job writes anything but its own artifacts, the firmware, base-image and
@@ -44,13 +46,13 @@ on:
         required: false
         default: "1"
       lanes:
-        description: "JSON list of the lane keys to run (scripts/bed/hosted.py); empty runs every lane"
+        description: "JSON list of the lane keys to run, or the word nightly for the nightly lanes (scripts/bed/hosted.py); empty runs every lane but those"
         type: string
         required: false
   workflow_call:
     inputs:
       lanes:
-        description: "JSON list of the lane keys to run, one copy of each (scripts/bed/hosted.py)"
+        description: "JSON list of the lane keys to run, or the word nightly for the nightly lanes; one copy of each (scripts/bed/hosted.py)"
         type: string
         required: true
 

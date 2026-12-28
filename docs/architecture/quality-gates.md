@@ -303,7 +303,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | The landing's gate: the oracle's tip lanes that are not hosted, stamped per lane on the committed tree | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset and verified by CI's `gate-admission`; the pre-push hook refuses an unstamped tip on every branch push |
 | the `local-gate` commit status: the head's tree, its merge base and the digest of its stamped lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`) | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
 | the maintainer's approval: a commit status, green at once on the maintainer's own pull request; on anyone else's pending until the maintainer's latest review approves the head, and red only on the maintainer's "Request changes" (`scripts/owner_approval.py`) | — | — | the `owner-approval` status (posted by `owner-approval.yml`, a `workflow_run` workflow, each time `owner-approval-trigger.yml` completes on a pull request event or review) + the ruleset; the release's CI verdict does not read it |
-| chaos / stability lanes | `chaos`, `chaos-embedded`, `stability*`; `release-campaign` runs the stability tiers once inside `make release`, never the chaos lanes; `make gate-scope` names a single pass of a stability tier in the tip a link, tunnel or console change earns, and for a stability test change ({ref}`the rule <gate-stability-lanes>`) | `chaos`, `chaos_embedded` | **not in `ci.yml`**, bar the single pass of `stability-tunnel`, a hosted lane — nightly runs the no-VM legs only |
+| chaos / stability lanes | `chaos`, `chaos-embedded`, `stability*`; `release-campaign` runs the stability tiers once inside `make release`, never the chaos lanes; `make gate-scope` names a single pass of a stability tier in the tip a link, tunnel or console change earns, and for a stability test change ({ref}`the rule <gate-stability-lanes>`) | `chaos`, `chaos_embedded` | **not in `ci.yml`**, bar the single pass of `stability-tunnel`, a hosted lane — nightly runs the no-VM legs and, on GitHub's runners, the soaks, both chaos lanes and the console-release proof ([the nightly's bed lanes](../contributing.md#the-nightlys-bed-lanes)) |
 | `otto_kmodcov` proofs: the fixture rebuilt per compiler and kernel column, the conformance suite and four version controls on each plain guest's gcc and clang cells, one round trip of the library on each debug base guest, and the module-vs-kernel-method comparison on each `-gcov` twin, judged against the committed {ref}`compatibility matrix <kmodcov-matrix>` ([what it proves](../developing/kmodcov-provisioning.md#what-make-kmodcov-proves)). `KMODCOV_GUEST_CELLS` and `KMODCOV_METHOD_GUESTS` select a subset; which image runs which tests is under [Plain and debug images](subsystems/kmodcov-guests.md#plain-and-debug-images); one full run with every published guest took 6136 s (1 h 42 min) on 2026-12-21 | `kmodcov`; `release-kmodcov-matrix` inside `make release` | — | **not in CI** — dev VM and bed only |
 
 ### What the release trusts CI for
@@ -418,13 +418,13 @@ unless the committed approvals file approves it — see
 **The chaos lanes and the stability soaks are not in CI either.** They are bed-hostile
 by construction — they SIGKILL sessions, reboot hosts, and hold a lease on
 the shared testbed — so they are excluded from every default gate and from
-`ci.yml` entirely. Nightly runs only the legs that need no lab: the
+`ci.yml` entirely. Nightly runs the legs that need no lab: the
 tier-2 real-signal chaos suite over a loopback sshd, a dockerized tier-3
 slice, and `stability-unit` across the Python matrix. Nightly also runs the
 hostless [probe-line cut sweep](../contributing.md#regression-test-categories).
-Everything that needs
-a real host — `make chaos` and the soaks of `stability-unix`, `stability-tunnel` and
-`stability-embedded` — runs when a human decides to run it. The gate oracle
+The lanes that need a real host (`make chaos`, `make chaos-embedded`, the soaks of
+`stability-unix`, `stability-tunnel` and `stability-embedded`, and the console-release proof)
+run [nightly on GitHub](../contributing.md#the-nightlys-bed-lanes) too, on a lab bed of containers, and by hand on the dev VM. The gate oracle
 never names a stability soak, only a single pass of a stability tier, and only
 where {ref}`its stability rule <gate-stability-lanes>` says so. That single pass of
 `stability-tunnel` is a hosted lane: CI's `bed` check runs it.
@@ -433,12 +433,12 @@ The stability tiers also run once in every release: `make release-campaign` (a s
 (`make console-release-bed`, the `release_proof` marker), the dashboard replay soak,
 hermetic conformance over every cell, and the BusyBox artifact tier. The
 chaos lanes do **not**: by owner decision (2026-10-15) `chaos` and
-`chaos-embedded` are on demand only, because a red there is as
+`chaos-embedded` are not part of the release, because a red there is as
 often a bed finding as a product defect (two runs on 2026-10-14 each
 stranded a lab VM in its firmware after a warm reboot) and a release must
-not wait on that;
-[#643](https://github.com/ludachrish3/otto-sh/issues/643) tracks a
-scheduled dev-VM run so the lane keeps producing signal. The chaos lanes were
+not wait on that. They run
+[nightly on GitHub](../contributing.md#the-nightlys-bed-lanes) instead, so the lanes keep
+producing signal. The chaos lanes were
 suspended as gate lanes from 2026-11-09, while a warm reboot stranded a lab VM
 in its firmware ([#978](https://github.com/ludachrish3/otto-sh/issues/978));
 [#985](https://github.com/ludachrish3/otto-sh/issues/985) moved their reboot

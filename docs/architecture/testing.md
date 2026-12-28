@@ -58,7 +58,7 @@ full list, from `pyproject.toml`:
 | `browser` | Needs a Playwright browser binary (`make browsers`) |
 | `concurrency` | Fast, no-VM `SessionManager` concurrency/soak test; stays in the default coverage gate |
 | `stability` | Heavy soak/churn test; bed-hostile, excluded from `make coverage`. Runs once in every release (`make release-campaign`), and once in a gate when {ref}`the oracle names its lane <gate-stability-lanes>`. |
-| `chaos` | Tier-3 chaos-lane scenario; bed-hostile like `stability`, excluded from every default gate and from the release — `make chaos` / `make chaos-embedded` are on demand only (why, and how the census accounts for them: [the last two rows are the point](quality-gates.md#the-last-two-rows-are-the-point)). |
+| `chaos` | Tier-3 chaos-lane scenario; bed-hostile like `stability`, excluded from every default gate and from the release — `make chaos` / `make chaos-embedded` run on demand and [nightly on GitHub](../contributing.md#the-nightlys-bed-lanes) (why, and how the census accounts for them: [the last two rows are the point](quality-gates.md#the-last-two-rows-are-the-point)). |
 | `soak` | The heavy browser-driven replay stress test; chromium-only, excluded even from `make dashboard`'s default selection. Runs once in every release (`make release-campaign`). |
 | `busybox` | Needs a real BusyBox artifact (fetched, SHA-256-verified and cached; qemu-user-static on non-x86_64); excluded from every default lane, opt-in via `make busybox`. Runs once in every release (`make release-campaign`). |
 | `conformance` | A host-contract conformance cell. In the default hermetic venue it stands up a throwaway loopback `sshd` and runs real BusyBox artifacts as subprocesses; under `OTTO_CONFORMANCE_BED=1` the same tests resolve against real bed hosts instead. Excluded from every default lane; opt-in via `make conformance` (hermetic) or `make conformance-bed` (real bed, dev VM only) — see below. The hermetic venue runs once, over every cell, in every release (`make release-campaign`); the bed venue verifies against the committed matrix wherever it runs, and `make release-matrix` certifies it (see below). |
@@ -86,8 +86,8 @@ Given a change, here is how to place the test that proves it:
 | A promise that must hold for EVERY host, across every terminal and transfer backend that reaches it | `tests/conformance/` | `conformance` | opt-in (`make conformance` hermetic, also the nightly CI job; `make conformance-bed`, real bed, dev VM only) and in every release (hermetic via `make release-campaign`, bed via `make release-matrix`) |
 | A teardown/cancellation invariant, provable against fakes with no I/O | `tests/unit/` | none — use `sweep_cancellation()` | rides the default gate automatically (chaos tier 1) |
 | A real SIGINT/SIGTERM reaching a real otto subprocess at an exact phase | `tests/integration/chaos/` | (auto-stamped `integration`) | rides `make coverage` / `nox -s tests_integration`; also runs standalone in GitHub nightly (chaos tier 2) |
-| A destructive or randomized scenario against a live, leased bed (docker kill, reboot, SIGKILL, link blackhole) | `tests/e2e/chaos/` | `chaos` + `stability` | opt-in only (`make chaos` / `make chaos-embedded`, chaos tier 3) — never in a release |
-| A heavy soak/churn check that must own the bed exclusively | existing directory | `stability` | opt-in (`make stability*`), once per release via `make release-campaign`, and once in a gate when {ref}`the oracle names its lane <gate-stability-lanes>` |
+| A destructive or randomized scenario against a live, leased bed (docker kill, reboot, SIGKILL, link blackhole) | `tests/e2e/chaos/` | `chaos` + `stability` | opt-in (`make chaos` / `make chaos-embedded`, chaos tier 3) and [nightly on GitHub](../contributing.md#the-nightlys-bed-lanes) — never in a release |
+| A heavy soak/churn check that must own the bed exclusively | existing directory | `stability` | opt-in (`make stability*`), [nightly on GitHub](../contributing.md#the-nightlys-bed-lanes), once per release via `make release-campaign`, and once in a gate when {ref}`the oracle names its lane <gate-stability-lanes>` |
 
 The last three rows are worth their own section, because "chaos" is not one
 lane but three, sized to how much determinism each kind of proof can afford.
@@ -191,11 +191,11 @@ digraph chaos_tiers {
     tier1 [label="Tier 1 — cancellation sweeps\ntests/unit\nfakes + sweep_cancellation()\nrides the default gate"];
     tier2 [label="Tier 2 — real signals\ntests/integration/chaos\nreal otto subprocess,\nphase-marker triggered"];
     tier3 [label="Tier 3 — chaos lane\ntests/e2e/chaos\nBedHygiene + seeded injection\nopt-in: make chaos"];
-    nightly [label="GitHub nightly\nchaos-tier2 + chaos-docker jobs\n(loopback sshd, no bed)", shape=note, style=dashed];
+    nightly [label="GitHub nightly\nchaos-tier2 + chaos-docker jobs\n(loopback sshd, no bed)\nbed-lanes: the lab bed on a runner", shape=note, style=dashed];
 
     tier1 -> tier2 -> tier3;
     tier2 -> nightly [style=dashed];
-    tier3 -> nightly [style=dashed, label=" docker slice only"];
+    tier3 -> nightly [style=dashed, label=" docker slice, and the whole lane on the bed"];
 }
 ```
 
@@ -295,7 +295,8 @@ GitHub nightly's `chaos-docker` job with no lab at all — the one tier-3
 slice that gets both a lab leg and a bedless nightly leg. The rest of tier
 3 (tunnel/link rollback, transfer interrupts, privilege unwind, reboot as
 the remote-side analog of SIGKILL, the embedded console-client-death
-scenario) is lab-only, run from the dev VM, never from GitHub.
+scenario) runs on the lab bed: from the dev VM, and [nightly on GitHub](../contributing.md#the-nightlys-bed-lanes)
+on a bed of containers.
 
 ## The guards that keep the taxonomy honest
 

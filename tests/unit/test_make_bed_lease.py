@@ -397,6 +397,9 @@ _NEEDS_VARIABLES = {
     "coverage-bed-guests": ("GUESTS_LABS", needed_labs("GUESTS_LABS")),
     "stability-unix": ("STABILITY_UNIX_LABS", needed_labs("STABILITY_UNIX_LABS")),
     "stability-embedded": ("STABILITY_EMBEDDED_LABS", needed_labs("STABILITY_EMBEDDED_LABS")),
+    "chaos": ("CHAOS_LABS", needed_labs("CHAOS_LABS")),
+    "chaos-embedded": ("CHAOS_EMBEDDED_LABS", needed_labs("CHAOS_EMBEDDED_LABS")),
+    "console-release-bed": ("CONSOLE_RELEASE_LABS", needed_labs("CONSOLE_RELEASE_LABS")),
 }
 
 

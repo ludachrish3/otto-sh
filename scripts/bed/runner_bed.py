@@ -169,6 +169,8 @@ RUN_FILE = "/etc/otto-bed/run"
 """Where a container finds its run file (``scripts/bed/image/boot.sh`` reads it)."""
 RUN_DIR = ROOT / "reports" / "bed" / "run"
 """Where the runner writes the run files it mounts, one per host."""
+QUEUE_LENGTH = "1000"
+"""The transmit queue length of the lab VMs' network cards: the kernel's default for Ethernet."""
 MODULES = ("sch_netem", "sch_prio", "cls_u32", "8021q", "tun")
 """The kernel modules the link-impairment, VLAN and tunnel tests need on the runner."""
 ROLES_UNIT = "otto-bed.service"
@@ -557,6 +559,30 @@ def _check_interfaces(shell: Shell, table: "dict[str, Any]", key: str) -> None:
         )
 
 
+def _give_queue_length(shell: Shell, table: "dict[str, Any]", key: str) -> None:
+    """Give each of host *key*'s bed interfaces the transmit queue length of an Ethernet card.
+
+    A container's virtual interface has length 0, which otto refuses to impair; the lab VMs' cards
+    have the kernel's default for Ethernet, so the bed does too.
+    """
+    name = table["host"][key]["name"]
+    for net in networks(table):
+        shell.run(
+            [
+                "docker",
+                "exec",
+                name,
+                "ip",
+                "link",
+                "set",
+                "dev",
+                net.ifname,
+                "txqueuelen",
+                QUEUE_LENGTH,
+            ]
+        )
+
+
 def _role_state(shell: Shell, name: str) -> str:
     """Return the roles unit's ActiveState in container *name* ('' while it cannot be asked)."""
     done = shell.run(
@@ -870,6 +896,7 @@ def up(
         )
     for key in chosen:
         _check_interfaces(shell, table, key)
+        _give_queue_length(shell, table, key)
     wait_for_roles(
         shell,
         list(names.values()),
