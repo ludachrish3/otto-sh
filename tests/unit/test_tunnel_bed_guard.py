@@ -16,6 +16,7 @@ guard uses rather than hand-built dataclasses.
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 import tomli
@@ -26,7 +27,7 @@ from otto.labs.loader import Lab
 from otto.result import CommandResult
 from otto.tunnel.discovery import parse_process_discovery
 from otto.tunnel.model import make_tunnel_id
-from otto.utils import Status
+from otto.utils import Status, WaitTimeoutError
 from tests._fixtures import tunnel_bed
 from tests._fixtures.bed_hygiene import ProbeFailedError
 from tests._fixtures.labdata import element_of, entry_of, flatten_lab_doc
@@ -238,8 +239,8 @@ async def test_a_probe_asks_for_no_terminal_where_the_host_offers_one(monkeypatc
     patch_public_exec(monkeypatch)
     host = StockOwnHost(
         plain={
-            "ss -Htln 2>/dev/null || true": "10.0.0.1:5",
-            "ss -H -u -a -n 2>/dev/null || true": "10.0.0.1:5",
+            tunnel_bed.TCP_LISTENERS_COMMAND: _TCP_ROW,
+            tunnel_bed.UDP_SOCKETS_COMMAND: "UNCONN 0      0         10.0.0.1:5        0.0.0.0:*",
             "cat /tmp/out 2>/dev/null || true": "10.0.0.2 payload",
         }
     )
@@ -264,11 +265,77 @@ async def test_a_probe_on_a_terminal_only_host_leaves_the_terminal_unset() -> No
 
         async def exec(self, cmd: str, **kw: object) -> CommandResult:
             seen.append(kw)
-            return CommandResult(status=Status.Success, output="10.0.0.1:5", command=cmd, retcode=0)
+            return CommandResult(status=Status.Success, output=_TCP_ROW, command=cmd, retcode=0)
 
     await tunnel_bed.wait_for_tcp_bound(_TerminalOnly(), "10.0.0.1", 5, 2.0)  # ty: ignore[invalid-argument-type]
     assert seen
     assert all("terminal" not in kw for kw in seen), seen
+
+
+_TCP_ROW = "LISTEN 0      5         10.0.0.1:5        0.0.0.0:*"
+"""One ``ss -Htln`` row: a listener on 10.0.0.1 port 5."""
+
+_SS_ROWS = (
+    "LISTEN 0      4096       0.0.0.0:52010      0.0.0.0:*\n"
+    "ESTAB  0      0       10.0.0.9:41000     10.0.0.1:5201\n"
+    "LISTEN 0      4096          [::]:5201         [::]:*\n"
+)
+"""Rows that hold "5201" everywhere but as an IPv4 wildcard listener's local address."""
+
+
+@pytest.mark.parametrize(
+    ("text", "ip", "port", "bound"),
+    [
+        (_TCP_ROW, "10.0.0.1", 5, True),
+        (_SS_ROWS, "0.0.0.0", 5201, False),
+        (_SS_ROWS, "10.0.0.1", 5201, False),
+        (_SS_ROWS + "LISTEN 0 5 0.0.0.0:5201 0.0.0.0:*\n", "0.0.0.0", 5201, True),
+        ("10.0.0.1:5", "10.0.0.1", 5, False),
+        ("", "0.0.0.0", 5201, False),
+    ],
+    ids=["local", "port-prefix", "peer-only", "wildcard", "not-a-row", "empty"],
+)
+def test_bound_in_ss_reads_only_the_local_address_whole(
+    text: str, ip: str, port: int, bound: bool
+) -> None:
+    """A port is bound when a row's local address is exactly *ip*:*port*.
+
+    Neither a longer port that starts with it, nor a connection whose peer is
+    that address, nor an IPv6 row says an IPv4 listener is there.
+    """
+    assert tunnel_bed.bound_in_ss(text, ip, port) is bound
+
+
+class _ListenerAfter(StockOwnHost):
+    """A host whose listener on 0.0.0.0:5201 appears on its *polls*-th ``ss`` read."""
+
+    def __init__(self, polls: int | None) -> None:
+        super().__init__()
+        self.polls = polls
+
+    async def _exec_own(self, cmd: str, **kw: Any) -> CommandResult:  # ty: ignore[invalid-method-override]
+        self.own_calls.append((cmd, kw))
+        listening = self.polls is not None and len(self.own_calls) >= self.polls
+        row = "LISTEN 0      5          0.0.0.0:5201      0.0.0.0:*" if listening else ""
+        return CommandResult(status=Status.Success, output=row, command=cmd, retcode=0)
+
+
+@pytest.mark.asyncio
+async def test_wait_for_tcp_bound_waits_until_the_listener_appears() -> None:
+    """A backgrounded listener that binds late is waited for, not raced (#1849)."""
+    host = _ListenerAfter(polls=3)
+    await tunnel_bed.wait_for_tcp_bound(host, "0.0.0.0", 5201, 5.0)
+    assert host.commands == [tunnel_bed.TCP_LISTENERS_COMMAND] * 3
+
+
+@pytest.mark.asyncio
+async def test_wait_for_tcp_bound_fails_naming_host_and_address_when_none_appears() -> None:
+    """A listener that never appears ends the wait at its bound with a message that names it."""
+    host = _ListenerAfter(polls=None)
+    with pytest.raises(WaitTimeoutError) as raised:
+        await tunnel_bed.wait_for_tcp_bound(host, "0.0.0.0", 5201, 0.3)
+    assert str(raised.value) == "host 'own1': no TCP listener bound to 0.0.0.0:5201 within 0.3s"
+    assert len(host.own_calls) >= 2
 
 
 def test_cli_project_renders_exactly_the_elements_it_is_given(tmp_path: Path) -> None:

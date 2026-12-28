@@ -31,7 +31,12 @@ from otto.logger.mode import LogMode
 from otto.utils import WaitTimeoutError, wait_for
 from tests._fixtures.bed_hygiene import argv_pattern
 from tests._fixtures.labdata import host_data
-from tests._fixtures.tunnel_bed import cli_project_root, observe_tunnel_processes
+from tests._fixtures.tunnel_bed import (
+    TCP_LISTENERS_COMMAND,
+    bound_in_ss,
+    cli_project_root,
+    observe_tunnel_processes,
+)
 from tests.e2e.chaos._bed import (
     assert_eth2_netem_free,
     closed_unix_link_target,
@@ -211,12 +216,11 @@ def _hold_tcp_port(elem: str, ip: str, port: int) -> None:
     script = _HOLD_SCRIPT.format(ip=ip, port=port)
     cmd = f"setsid python3 -c {shlex.quote(script)} </dev/null >/dev/null 2>&1 &"
     run_probe(elem, lambda h: h.exec(cmd, timeout=15, log=LogMode.QUIET))
-    needle = f"{ip}:{port}"
     wait_for(
-        lambda: needle in probe_text(elem, "ss -H -t -a -n 2>/dev/null || true", timeout=15),
+        lambda: bound_in_ss(probe_text(elem, TCP_LISTENERS_COMMAND, timeout=15), ip, port),
         10.0,
         interval=0.2,
-        on_timeout=f"{elem}: port-hold listener never bound to {needle}",
+        on_timeout=f"{elem}: port-hold listener never bound to {ip}:{port}",
     )
 
 
