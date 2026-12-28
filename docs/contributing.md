@@ -375,10 +375,11 @@ each in a job of its own with its own bed (`test1` to `test3` as containers): `c
 The guests part is three jobs. `firmware` builds the seven Zephyr firmware images from the
 checkout (about nine minutes cold) and keeps them as the artifact `firmware` of the run.
 `guest-files` keeps the files the guests download when they start (below) as the artifact
-`guest-files`. `guests-lane` runs `conformance-bed-guests` on all four containers and the QEMU
-guests in them, from those artifacts; it brings the bed up with `up --firmware` and
-`up --guest-files`, which check each directory against the checkout before any container
-starts. The Unix jobs do not wait for them.
+`guest-files`. `guests-lane` runs the lanes that need the QEMU guests (`conformance-bed-guests`,
+and the lanes that [start by hand](#lanes-that-start-by-hand)) in the containers of the labs each
+names, from those artifacts; it fetches and passes only the directories its lane's view needs, with
+`up --firmware` and `up --guest-files`, which check each directory against the checkout before any
+container starts. The Unix jobs do not wait for them.
 
 Docker Hub is not asked on every run. The job `base-images` keeps the images the bed and its
 tests pull (the `images` of each host, the base of each Dockerfile the bed builds, and the
@@ -467,20 +468,61 @@ no retry (`wget`, where apt retries).
 Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
 once the local gate of the head has posted its status (the same wait as `ci.yml`'s
-`gate-admission`), and it has no lane of its own there: every lane is [hosted](#hosted-lanes), so
-only `admission` runs. `ci.yml` also calls it for the hosted lanes a change needs: the required
+`gate-admission`), and it has no lane of its own there: every lane it can run is
+[hosted](#hosted-lanes) or [starts by hand](#lanes-that-start-by-hand), so only `admission` runs.
+`ci.yml` also calls it for the hosted lanes a change needs: the required
 `bed` check judges them, and the local gate does not require them.
 
 `RUNNER_LANES` in `scripts/bed/hosted.py` is the one table of what it can run: each lane's key (the
-oracle's exact line, which is also the command), the labs its bed holds and whether it has guests.
-The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the job matrices of the
-run: a pull request gets every lane that is not hosted, a manual run gets every lane, a push gets
-none, and a call from `ci.yml` gets exactly the lanes it lists.
+oracle's exact line, which is also the command), the labs its bed holds, which of the guests'
+downloads its view needs, and the group of guests whose Zephyr versions it builds the coverage
+products for, if any. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
+job matrices of the run: a pull request gets every lane that is not hosted and does not start by
+hand, a manual run gets every lane, a push gets none, and a call from `ci.yml` gets exactly the
+lanes it lists.
 
-To start it by hand, open Actions, pick `bed` and run it on a branch with `runs` set to a
-number from 1 to 10. Each copy runs every lane on fresh runners (the firmware, guest-files and
-base-images jobs run once, whatever `runs` is), so ten copies are 44 jobs with `admission`,
-`firmware`, `guest-files` and `base-images`. From a terminal: `gh workflow run bed.yml --ref <branch> -f runs=3`.
+### Lanes that start by hand
+
+Three lanes only report and start only by hand: `coverage-bed-guests`, `stability-unix` and
+`stability-embedded`. None is [hosted](#hosted-lanes): the local gate still runs them for the diffs
+that reach them, the required `bed` check does not wait for them, and a pull request's run has no
+job for them. The stability lanes run the gate's own line: one pass, never the soak. A lane takes
+whole labs, so it also starts guests its tests do not lease:
+
+| Lane | Local command | Labs of the bed | Downloads |
+|---|---|---|---|
+| `coverage-bed-guests` | `make coverage-bed-guests` | `unix`, `busybox`, `embedded`, `chaos` | firmware, guest files |
+| `stability-unix` | `make stability-unix COUNT=1` | `unix`, `busybox` | guest files |
+| `stability-embedded` | `make stability-embedded COUNT=1` | `embedded` | firmware |
+
+`coverage-bed-guests` also builds the coverage products (`tests/project3/product/build.sh`), which
+no other lane does. Its job alone makes what the build needs, with the one installer
+(`scripts/bed/guests/zephyr_build.sh`, the script the `firmware` job runs): the job's checkout takes
+the embedded-gcov submodule for this lane only, and `zephyr_build.sh workspaces <group>` makes the
+workspaces, virtual environments and SDKs of the group of the lane's record, under `install_root` of
+`scripts/bed/zephyr_guests.json`, where the tests and the lab file's toolchains look (not under the
+runner's `$HOME`). The job makes that directory and its `build` directory first. None of it is
+cached: all of it took under five minutes on the first run on a runner (2026-12-28), and an entry
+of several GB would crowd the 10 GB the Actions cache has in all. The step has a 30-minute limit and
+the job 150 minutes, against 120 for the other lanes. A piece that is missing fails where it is
+first needed, naming it, and never turns into a skipped test.
+
+To start them, open Actions, pick `bed` and run it on a branch with `runs` set to a number from 1 to
+10. `lanes` is optional: a JSON list of lane keys, which are the local commands in the table. Without
+it every copy runs every lane. Each copy runs its lanes on fresh runners (the firmware, guest-files and
+base-images jobs run once, whatever `runs` is), so ten copies of all seven lanes are 74 jobs with
+`admission`, `firmware`, `guest-files` and `base-images`. From a terminal:
+
+```bash
+gh workflow run bed.yml --ref <branch> -f runs=3 \
+    -f lanes='["make coverage-bed-guests", "make stability-unix COUNT=1"]'
+```
+
+A bed with only a lane's labs serves it by hand as well: `BED_LABS=unix,busybox make stability-unix
+COUNT=1`. The soak count and depth of the Makefile are for the dev VM, and a run on GitHub is the
+single pass.
+
+### The firmware's cache
 
 The firmware is cached under `bed-firmware-<runner OS>-<architecture>-<hash>`, where the hash
 is that of `bash scripts/bed/guests/zephyr_build.sh inputs`: every file and recipe line the

@@ -34,20 +34,43 @@ from scripts.local_gate_status import bed_evidence, gh_api, run_jobs  # noqa: E4
 
 @dataclass(frozen=True)
 class RunnerLane:
-    """What a runner needs to run one lane: the labs its bed holds, and whether it has guests."""
+    """What a runner needs to run one lane.
+
+    *labs* is the view its bed holds. *firmware* and *guest_files* say which downloads of the
+    guests the bed takes (``runner_bed.up`` refuses one the view does not use); a lane that takes
+    either holds guests. *products* is the group of ``zephyr_guests.json`` whose Zephyr versions
+    the lane builds the coverage products for (``tests/project3/product/build.sh``), or empty.
+    *by_hand* is a lane only a manual run (or a caller that asks) has: a pull request never runs it.
+    """
 
     labs: str
-    guests: bool
+    firmware: bool = False
+    guest_files: bool = False
+    products: str = ""
+    by_hand: bool = False
+
+    @property
+    def guests(self) -> bool:
+        """Whether the lane's view holds guests: the lane takes a download of them."""
+        return self.firmware or self.guest_files
 
 
 RUNNER_LANES: "dict[str, RunnerLane]" = {
-    "make coverage-bed-unix": RunnerLane("unix", False),
-    "make conformance-bed-unix": RunnerLane("unix", False),
-    gate_scope.STABILITY_TUNNEL: RunnerLane("unix", False),
-    "make conformance-bed-guests": RunnerLane("unix,busybox,embedded,chaos", True),
+    "make coverage-bed-unix": RunnerLane("unix"),
+    "make conformance-bed-unix": RunnerLane("unix"),
+    gate_scope.STABILITY_TUNNEL: RunnerLane("unix"),
+    "make conformance-bed-guests": RunnerLane(
+        "unix,busybox,embedded,chaos", firmware=True, guest_files=True
+    ),
+    "make coverage-bed-guests": RunnerLane(
+        "unix,busybox,embedded,chaos", firmware=True, guest_files=True, products="arm", by_hand=True
+    ),
+    gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True, by_hand=True),
+    gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True, by_hand=True),
 }
 """Lane key (the oracle's exact line) to what ``bed.yml`` runs it on: the ONE table of what a
-runner can run. The command a job runs is the key itself."""
+runner can run. The command a job runs is the key itself. The guests' coverage lane and the two
+stability lanes report only and start by hand: ``HOSTED_LANES`` does not name them."""
 
 EVENTS = ("pull_request", "workflow_dispatch", "push")
 """The events :func:`lanes_for` answers for."""
@@ -70,7 +93,15 @@ def job_name(key: str) -> str:
 
 
 def _record(key: str) -> "dict[str, str]":
-    return {"lane": job_name(key), "command": key, "labs": RUNNER_LANES[key].labs}
+    lane = RUNNER_LANES[key]
+    return {
+        "lane": job_name(key),
+        "command": key,
+        "labs": lane.labs,
+        "firmware": str(lane.firmware).lower(),
+        "guest_files": str(lane.guest_files).lower(),
+        "products": lane.products,
+    }
 
 
 def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]":
@@ -78,8 +109,9 @@ def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]"
 
     *called* is the JSON list of keys a calling workflow asks for: exactly those, in the table's
     order, whatever the event. Otherwise a pull request runs every lane no CI job already hosts
-    (``gate_scope.HOSTED_LANES``, so that no lane runs twice), a manual run runs every lane, and a
-    push runs none (it only fills the caches). An unknown key, an empty list or an unknown event
+    (``gate_scope.HOSTED_LANES``, so that no lane runs twice) and none that starts by hand
+    (``RunnerLane.by_hand``), a manual run runs every lane, and a push runs none (it only fills
+    the caches). An unknown key, an empty list or an unknown event
     raises :class:`HostedError`.
     """
     if called.strip():
@@ -93,7 +125,11 @@ def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]"
             raise HostedError(f"no runner lane is named {unknown}; they are {list(RUNNER_LANES)}")
         chosen = [k for k in RUNNER_LANES if k in keys]
     elif event == "pull_request":
-        chosen = [k for k in RUNNER_LANES if k not in gate_scope.HOSTED_LANES]
+        chosen = [
+            k
+            for k, lane in RUNNER_LANES.items()
+            if k not in gate_scope.HOSTED_LANES and not lane.by_hand
+        ]
     elif event == "workflow_dispatch":
         chosen = list(RUNNER_LANES)
     elif event == "push":

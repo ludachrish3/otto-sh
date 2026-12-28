@@ -733,6 +733,16 @@ def test_each_host_is_made_from_the_target_its_roles_and_guest_scripts_fit(view,
     assert found == expected
 
 
+def test_the_downloads_a_runner_lane_takes_are_the_ones_its_view_needs():
+    from scripts.bed import hosted
+
+    for key, lane in hosted.RUNNER_LANES.items():
+        scripts = runner_bed.bed_view(lane.labs.split(",")).scripts()
+        assert lane.firmware is runner_bed.holds_zephyr(scripts), key
+        assert lane.guest_files is bool(runner_bed.seeded_hosts(scripts)), key
+        assert lane.guests is bool(scripts), key
+
+
 def test_a_combination_no_target_serves_is_refused_naming_the_host():
     table = TABLE["host"]
     with pytest.raises(BedError, match=r"test1.*roles docker mysql console_server.*zephyr"):

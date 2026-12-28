@@ -15,6 +15,14 @@
 #                         whether DIR holds a complete build of each group, of this checkout's
 #                         inputs: the one definition of "complete" that an installer asks.
 #   inputs [GROUP...]     the manifest of everything the groups' firmware is built from.
+#   workspaces GROUP...   what `build` sets up and nothing it builds: for each Zephyr version the
+#                         groups use, the venv, the workspace (reset, updated, patched) and the SDK
+#                         with the groups' toolchain. They are made under the table's install root,
+#                         not $HOME, since that is where the tests and the lab file look for them
+#                         (a machine that is not a bed host, a GitHub runner, must make that
+#                         directory first, writable by the user). A group is named, never all of
+#                         them, and no option is taken. Held to the same ownership rules as
+#                         `build`, without --adopt.
 #   qemu                  install only the qemu the x86 guests run: the `hosttools` tarball of the SDK
 #                         that `groups.x86.qemu_sdk` pins, held to the table's checksum and unpacked
 #                         (and relocated by the installer it carries) at the install root's SDK path,
@@ -42,8 +50,9 @@
 # `build --adopt` is for a bed host's own provisioner: on any other machine it stops, before it
 # touches anything, because it takes over directories that a developer's machine has too.
 #
-# Workspaces, venvs, SDKs and build directories are under the home of the user who runs it; the
-# checkout's own files are read under BED_ROOT, wherever it is mounted.
+# Workspaces, venvs, SDKs and build directories are under the home of the user who runs it (the
+# `workspaces` verb: under the table's install root); the checkout's own files are read under
+# BED_ROOT, wherever it is mounted.
 #
 # What this script resets, cleans, deletes or adds to is only what it made: a workspace, an SDK and
 # a venv carry a mark file inside them that it writes when it makes them (so the mark goes with the
@@ -108,7 +117,7 @@ zephyr_table() {
 }
 
 zephyr_usage() {
-    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...] | qemu" >&2
+    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...] | workspaces GROUP... | qemu" >&2
     exit 2
 }
 
@@ -118,6 +127,19 @@ zephyr_usage() {
 zephyr_guest_lib() {
     # shellcheck source=_lib.sh
     . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+}
+
+# zephyr_groups: GROUP_ARGS, as named, is checked by the reader (it refuses a name that is no group)
+# and becomes every group when none is named.
+zephyr_groups() {
+    local names
+    zephyr_table guests ${GROUP_ARGS[@]+"${GROUP_ARGS[@]}"} >/dev/null || exit $?
+    if [ "${#GROUP_ARGS[@]}" -eq 0 ]; then
+        # Asked for apart from the mapfile: a process substitution would drop the reader's status.
+        names=$(zephyr_table groups) || exit $?
+        [ -n "$names" ] || bed_fail "the table names no group"
+        mapfile -t GROUP_ARGS <<<"$names"
+    fi
 }
 
 # zephyr_args ARG...: fill OUT (the default is the table's firmware_dir below the home; a given one
@@ -147,18 +169,12 @@ zephyr_args() {
             ;;
         esac
     done
-    zephyr_table guests ${GROUP_ARGS[@]+"${GROUP_ARGS[@]}"} >/dev/null || exit $?
+    zephyr_groups
     # The one place that decides the directory, for this script and for the guest script that boots
     # from it: the given one, else the table's firmware_dir below the home, made absolute.
     zephyr_guest_lib
     names=$(zephyr_table get firmware_dir) || exit $?
     OUT=$(guest_firmware_dir "--out" "$given" "$HOME" "$names") || exit $?
-    if [ "${#GROUP_ARGS[@]}" -eq 0 ]; then
-        # Asked for apart from the mapfile: a process substitution would drop the reader's status.
-        names=$(zephyr_table groups) || exit $?
-        [ -n "$names" ] || bed_fail "the table names no group"
-        mapfile -t GROUP_ARGS <<<"$names"
-    fi
 }
 
 # zephyr_units GROUP ROWS: the units of the group, one per line, in the table's order.
@@ -561,11 +577,12 @@ zephyr_build_guest() {
     cp "$build_dir/zephyr/zephyr.elf" "$WORK/$unit.elf"
 }
 
-# zephyr_build_version VERSION TAG SDK ROWS: everything one Zephyr version's guests need, in a
+# zephyr_build_version VERSION TAG SDK ROWS [MODE]: everything one Zephyr version's guests need, in a
 # subshell so that its directory, ZEPHYR_BASE and venv reach no other version (`west init` refuses
 # to run inside a workspace, and honours ZEPHYR_BASE). ROWS are the selected guests' table rows.
+# MODE is build (the default) or setup, which stops once the workspace and the SDK are made.
 zephyr_build_version() {
-    local version=$1 tag=$2 sdk=$3 rows=$4
+    local version=$1 tag=$2 sdk=$3 rows=$4 mode=${5:-build}
     local unit ver board sample build_dir group toolchain seen=' '
     cd "$HOME"
     unset ZEPHYR_BASE ZEPHYR_SDK_INSTALL_DIR
@@ -586,11 +603,13 @@ zephyr_build_version() {
     # The SDK this version declares, not the highest one installed: Zephyr's own detection takes
     # the newest, which would build 2.7 and 3.7 with 1.0's far newer gcc once both are installed.
     export ZEPHYR_SDK_INSTALL_DIR=$HOME/zephyr-sdk-$sdk
-    zephyr_cmake_names
-    while IFS=$'\t' read -r unit ver board sample build_dir group; do
-        [ "$ver" = "$version" ] || continue
-        zephyr_build_guest "$unit" "$board" "$sample" "$build_dir" "$group"
-    done <<<"$rows"
+    if [ "$mode" = build ]; then
+        zephyr_cmake_names
+        while IFS=$'\t' read -r unit ver board sample build_dir group; do
+            [ "$ver" = "$version" ] || continue
+            zephyr_build_guest "$unit" "$board" "$sample" "$build_dir" "$group"
+        done <<<"$rows"
+    fi
     # Every git and west command of this workspace has run: a failure above leaves the mark.
     rm -f "${HOME:?}/zephyrproject-$version/$CHANGING_MARK"
     set +u
@@ -609,6 +628,30 @@ zephyr_uses() {
     return 1
 }
 
+# zephyr_begin: what every verb that changes a home starts with, after zephyr_args: one run at a
+# time in a home, held by a lock on a file there for the whole run: a second run, or a git or west
+# that outlived a killed run (it inherits the descriptor), stops this one before anything is
+# changed. The kernel drops the lock with the last process that holds it, so nothing is left behind
+# to block the next run. The compile step is run without the descriptor (zephyr_build_guest), so
+# that nothing long-lived it starts can hold the lock. Then every input is read before any download
+# or build: a missing file ends the run here, naming it. Fills ROWS (the selected guests' table
+# rows) and VERSIONS, refuses what is not this script's (zephyr_preflight) and sweeps what a run cut
+# off in zephyr_remove left.
+zephyr_begin() {
+    local group
+    exec 9>"$HOME/$LOCK_FILE"
+    flock -n 9 || bed_fail "another build in $HOME is running, or a git or west it started is still alive: $HOME/$LOCK_FILE is held (see: fuser $HOME/$LOCK_FILE)"
+    for group in "${GROUP_ARGS[@]}"; do
+        if ! zephyr_table inputs "$group" >/dev/null; then
+            bed_fail "an input of the $group firmware is missing; $COPY_HINT"
+        fi
+    done
+    ROWS=$(zephyr_table guests "${GROUP_ARGS[@]}")
+    VERSIONS=$(zephyr_table versions)
+    zephyr_preflight "$ROWS"
+    rm -rf "${HOME:?}/$TRASH_PREFIX".*
+}
+
 zephyr_build() {
     local work group unit rows version tag sdk versions unit_list
     zephyr_args "$@"
@@ -618,25 +661,9 @@ zephyr_build() {
         # workspaces under the same names), so ask first, before anything is touched.
         guest_need_bed_host
     fi
-    # One build at a time in a home, held by a lock on a file there for the whole run: a second run,
-    # or a git or west that outlived a killed run (it inherits the descriptor), stops this one
-    # before anything is changed. The kernel drops the lock with the last process that holds it,
-    # so nothing is left behind to block the next run. The compile step is run without the
-    # descriptor (zephyr_build_guest), so that nothing long-lived it starts can hold the lock.
-    exec 9>"$HOME/$LOCK_FILE"
-    flock -n 9 || bed_fail "another build in $HOME is running, or a git or west it started is still alive: $HOME/$LOCK_FILE is held (see: fuser $HOME/$LOCK_FILE)"
-    # Every input is read, and each group's manifest taken, before any download or build: a
-    # missing file ends the run here, naming it, and leaves OUT as it was.
-    for group in "${GROUP_ARGS[@]}"; do
-        if ! zephyr_table inputs "$group" >/dev/null; then
-            bed_fail "an input of the $group firmware is missing; $COPY_HINT"
-        fi
-    done
-    rows=$(zephyr_table guests "${GROUP_ARGS[@]}")
-    versions=$(zephyr_table versions)
-    zephyr_preflight "$rows"
-    # What a run cut off in zephyr_remove left.
-    rm -rf "${HOME:?}/$TRASH_PREFIX".*
+    zephyr_begin
+    rows=$ROWS
+    versions=$VERSIONS
     mkdir -p "$OUT"
     work=$OUT/$WORK_NAME
     rm -rf "${work:?}"
@@ -704,6 +731,40 @@ zephyr_verify() {
     done
 }
 
+# zephyr_install_root: the directory the tests and the lab file look for the workspaces in: the
+# table's, which must be there and writable (the script makes no home of its own, and a machine
+# that has none must make it first).
+zephyr_install_root() {
+    local root
+    root=$(zephyr_table get install_root) || exit $?
+    [ -d "$root" ] && [ -w "$root" ] ||
+        bed_fail "$root (the table's install_root) is not a directory this user can write: make it first"
+    echo "$root"
+}
+
+# zephyr_workspaces GROUP...: the `workspaces` verb (see the header): `build` without the builds, in
+# the install root. Only the home changes: the ownership rules, the lock, the venv, the workspace,
+# the patches and the SDK are the build's own functions.
+zephyr_workspaces() {
+    local version tag sdk root
+    [ "$#" -ge 1 ] || zephyr_usage
+    for tag in "$@"; do
+        case $tag in -*) zephyr_usage ;; esac
+    done
+    root=$(zephyr_install_root) || exit $?
+    HOME=$root
+    export HOME
+    GROUP_ARGS=("$@")
+    ADOPT=0
+    zephyr_groups
+    zephyr_begin
+    while IFS=$'\t' read -r version tag sdk; do
+        if zephyr_uses "$version" "$ROWS"; then
+            (zephyr_build_version "$version" "$tag" "$sdk" "$ROWS" setup)
+        fi
+    done <<<"$VERSIONS"
+}
+
 case "${1:-}" in
 packages)
     zephyr_packages
@@ -719,6 +780,10 @@ verify)
 inputs)
     shift
     zephyr_table inputs "$@"
+    ;;
+workspaces)
+    shift
+    zephyr_workspaces "$@"
     ;;
 qemu)
     [ "$#" -eq 1 ] || zephyr_usage

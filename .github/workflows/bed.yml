@@ -1,9 +1,10 @@
 # The lab bed on a GitHub runner: test1, test2 and test3 are containers of one image built from
 # the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and the Unix lanes run against
-# them, each in its own job with its own bed. The job `guests-lane` runs the lanes that need all
-# four containers and the QEMU guests in them, from the Zephyr firmware that the job `firmware`
-# builds and the files the guests would download (their kernel, dropbear, libcrypt, BusyBox binaries
-# and the reboot guest's cloud image) that the job `guest-files` keeps. Which lanes a run has, and
+# them, each in its own job with its own bed. The job `guests-lane` runs the lanes that need the
+# QEMU guests, in the containers of the labs its record names, from the Zephyr firmware that the job
+# `firmware` builds and the files the guests would download (their kernel, dropbear, libcrypt,
+# BusyBox binaries and the reboot guest's cloud image) that the job `guest-files` keeps, each only
+# for a lane whose record says it needs them. Which lanes a run has, and
 # what each needs (its command, its labs, whether it has guests), is the table RUNNER_LANES in
 # scripts/bed/hosted.py, read by the step `The lanes to run`
 # of the first job; no lane is named here. Every lane job also takes its base images from the
@@ -19,10 +20,14 @@
 #
 # It starts on a pull request to main (the lanes no CI job hosts: none today, so only `admission`
 # runs), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
-# lanes, each copy on a bed of its own, and when ci.yml calls it with a JSON list of lane keys, one copy of each. No image is
-# published and no job writes anything but its own artifacts, the firmware, base-image and
-# guest-file caches and the caches the setup action writes: the permissions are read-only, and `statuses: read` is
-# held by the first job alone.
+# lanes (or of those in a JSON list of lane keys), each copy on a bed of its own, and when ci.yml
+# calls it with such a list, one copy of each. Three lanes (the guests' coverage and the two
+# stability lanes) start only by hand: a pull request's run takes no more time because of them.
+# Each takes the labs and the downloads its record names, and the coverage lane also makes the
+# Zephyr workspaces it builds its products in. No image
+# is published and no job writes anything but its own artifacts, the firmware, base-image and
+# guest-file caches and the caches the setup action writes: the permissions are read-only, and
+# `statuses: read` is held by the first job alone.
 #
 # The Python is the one the local bed runs, the first line of .python-versions (3.10).
 name: bed
@@ -38,6 +43,10 @@ on:
         description: "How many fresh copies of the lanes to run (1 to 10), each on its own bed"
         required: false
         default: "1"
+      lanes:
+        description: "JSON list of the lane keys to run (scripts/bed/hosted.py); empty runs every lane"
+        type: string
+        required: false
   workflow_call:
     inputs:
       lanes:
@@ -55,7 +64,8 @@ env:
 
 # `github.workflow` names the CALLER in a called run, so the group is built from `inputs.lanes`
 # instead: a called run and a run of this workflow's own on one pull request must not cancel each
-# other. A push (a called one included) has the run's id in its group and is never cancelled.
+# other. A push (a called one included) and a manual run have the run's id in their group and are
+# never cancelled.
 concurrency:
   group: bed-${{ inputs.lanes != '' && 'called' || 'own' }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -430,9 +440,10 @@ jobs:
           path: guest-files
           key: ${{ steps.key.outputs.key }}
 
-  # The lanes that run on the guests as well: test1 to test4 and the QEMU guests, in one container
-  # each, from this run's firmware. A record of admission's `guests` output names a lane, its
-  # command and the labs its view holds; an empty list is skipped.
+  # The lanes that run on the guests as well: the QEMU guests and the hosts of the labs a record
+  # names, in one container each, from this run's firmware and guest files as the record takes them.
+  # A record of admission's `guests` output names a lane, its command, its labs, its downloads and
+  # its products group; an empty list is skipped.
   # The job runs whenever admission passed, and its first steps fail unless the firmware, guest-files
   # and base-images jobs succeeded, so one of them that failed, ran out of time or was skipped turns
   # every guests lane red instead of skipping it (a run cancelled as a whole starts no lane); the
@@ -443,7 +454,8 @@ jobs:
     needs: [admission, firmware, guest-files, base-images]
     if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.guests != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # The lane that builds the products has the preparation of the Zephyr workspaces besides.
+    timeout-minutes: ${{ matrix.record.products != '' && 150 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -454,6 +466,8 @@ jobs:
       UV_PYTHON: "3.10"
       COVERAGE_WORKERS: "4"
       LANE_COMMAND: ${{ matrix.record.command }}
+      NEEDS_FIRMWARE: ${{ matrix.record.firmware }}
+      NEEDS_GUEST_FILES: ${{ matrix.record.guest_files }}
     steps:
       - name: The firmware job must have succeeded
         if: needs.firmware.result != 'success'
@@ -473,12 +487,38 @@ jobs:
           echo "the guest-files job's result is '${{ needs.guest-files.result }}': the guests have no files to start from" >&2
           exit 1
 
+      # The embedded-gcov submodule, for the lane that builds the coverage products and no other.
       - uses: actions/checkout@v7.0.1
+        with:
+          submodules: ${{ matrix.record.products != '' }}
 
       - name: Set up the toolchain and the bed's own commands
         uses: ./.github/actions/bed-setup
         with:
           python: "3.10"
+
+      # What only the lane that builds the coverage products needs (the record's `products`, the
+      # group of guests whose Zephyr versions it builds them for): the Zephyr workspaces, venvs and
+      # SDKs where the tests and the lab file look for them (the table's `install_root`, which a
+      # runner makes first), made fresh each run by the one installer, the verb `workspaces` of
+      # zephyr_build.sh (nothing of it is cached).
+      - name: The home of the Zephyr workspaces
+        if: matrix.record.products != ''
+        run: |
+          set -euo pipefail
+          root="$(python3 -B scripts/bed/zephyr_guests.py get install_root)"
+          sudo install -d -o "$(id -un)" -g "$(id -gn)" "$root" "$root/build"
+
+      - name: The packages the Zephyr builds need
+        if: matrix.record.products != ''
+        run: sudo bash scripts/bed/guests/zephyr_build.sh packages
+
+      - name: Make the Zephyr workspaces, venvs and SDKs the products build in
+        if: matrix.record.products != ''
+        timeout-minutes: 30
+        env:
+          PRODUCT_GROUP: ${{ matrix.record.products }}
+        run: bash scripts/bed/guests/zephyr_build.sh workspaces "$PRODUCT_GROUP"
 
       - name: Fetch the base images
         uses: actions/download-artifact@v8
@@ -486,13 +526,17 @@ jobs:
           name: images
           path: ${{ runner.temp }}/images
 
+      # Each lane takes the downloads its own view needs (the record's `firmware` and
+      # `guest_files`, which `runner_bed up` checks against the view) and no more.
       - name: Fetch the guest files
+        if: matrix.record.guest_files == 'true'
         uses: actions/download-artifact@v8
         with:
           name: guest-files
           path: ${{ runner.temp }}/guest-files
 
       - name: Fetch the firmware
+        if: matrix.record.firmware == 'true'
         uses: actions/download-artifact@v8
         with:
           name: firmware
@@ -505,7 +549,12 @@ jobs:
       # diagnostics always run.
       - name: Bring the bed up
         timeout-minutes: 30
-        run: uv run python -m scripts.bed.runner_bed up --firmware "$RUNNER_TEMP/firmware" --images "$RUNNER_TEMP/images" --guest-files "$RUNNER_TEMP/guest-files"
+        run: |
+          set -euo pipefail
+          options=(--images "$RUNNER_TEMP/images")
+          if [ "$NEEDS_FIRMWARE" = true ]; then options+=(--firmware "$RUNNER_TEMP/firmware"); fi
+          if [ "$NEEDS_GUEST_FILES" = true ]; then options+=(--guest-files "$RUNNER_TEMP/guest-files"); fi
+          uv run python -m scripts.bed.runner_bed up "${options[@]}"
 
       - name: Run the lane
         timeout-minutes: 75
