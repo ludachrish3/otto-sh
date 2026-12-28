@@ -1301,7 +1301,7 @@ BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1
 # sits below the dist variables on purpose: Make expands a rule's
 # prerequisites when it reads the rule, so a variable defined later is empty
 # there (tests/unit/test_lane_invariants.py pins the order for every rule).
-coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no coverage stamp: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`. Requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
+coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no coverage stamp: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`; the unix and guests parts are hosted (GitHub's `bed` check runs them), and the tip runs `coverage-bed-modules` here. Requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
 	$(call bed_acquire,coverage-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: the bed half of the coverage selection (-n $(COVERAGE_WORKERS), no coverage)"
@@ -1340,7 +1340,7 @@ coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#176
 	$(call bed_reap)
 	$(call bed_release)
 
-coverage-bed-guests: $(COVAPP_DIST) ## The guests part of `coverage-bed` (#1769): the bed-half tests marked `embedded` or `bed_guests` (the Zephyr boards, the BusyBox guests, test4, ubu2404), which a view holding the unix, busybox, embedded and chaos labs serves. Uninstrumented, pass/fail. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-guests/ and reports/junit/coverage-bed-guests-serial/.
+coverage-bed-guests: $(COVAPP_DIST) ## The guests part of `coverage-bed` (#1769): the bed-half tests marked `embedded` or `bed_guests` (the Zephyr boards, the BusyBox guests, test4, ubu2404), which a view holding the unix, busybox, embedded and chaos labs serves. Uninstrumented, pass/fail. Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML in reports/junit/coverage-bed-guests/ and reports/junit/coverage-bed-guests-serial/.
 	$(call bed_acquire_lab,coverage-bed-guests,$(GUESTS_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: the guests part of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"
@@ -1949,7 +1949,7 @@ stability-cut-sweep: ## Run the nightly every-offset probe-line cut sweep (#853,
 	    -n $(CUT_SWEEP_WORKERS) \
 	    $(call junitxml,stability-cut-sweep)
 
-stability-unix: ## Real telnet/SSH soak against the Unix Vagrant VMs (incl. multi-hop). Requires lab VMs. JUnit XML in reports/junit/stability-unix/. Override iterations with COUNT=N (default 10).
+stability-unix: ## Real telnet/SSH soak against the Unix Vagrant VMs (incl. multi-hop). Hosted (one pass, COUNT=1): GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML in reports/junit/stability-unix/. Override iterations with COUNT=N (default 10).
 	$(call bed_acquire_lab,stability-unix,$(STABILITY_UNIX_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest soak: real telnet/SSH on the Unix VMs (x$(STABILITY_UNIX_COUNT), leak detector on)"
@@ -1987,7 +1987,7 @@ stability-tunnel: ## Tunnel soak against the live bed (churn/concurrency/traffic
 	$(call bed_reap)
 	$(call bed_release)
 
-stability-embedded: ## Cross-OS stability contract against real telnet/SSH targets (Zephyr). Requires Vagrant lab up. JUnit XML lands in reports/junit/stability-embedded/. Override iterations with COUNT=N (default 1).
+stability-embedded: ## Cross-OS stability contract against real telnet/SSH targets (Zephyr). Hosted (one pass, COUNT=1): GitHub's `bed` check runs it; a local run needs the Vagrant lab up. JUnit XML lands in reports/junit/stability-embedded/. Override iterations with COUNT=N (default 1).
 	$(call bed_acquire_lab,stability-embedded,$(STABILITY_EMBEDDED_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest soak: cross-OS contract incl. Zephyr (x$(STABILITY_EMBEDDED_COUNT), leak detector on)"

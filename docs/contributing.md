@@ -370,13 +370,15 @@ those journals for each host that runs guests, and the reboot guest's console.
 The `bed` workflow runs the lab bed on a GitHub runner, in two parts. Three Unix lanes run
 when `ci.yml` calls it for a diff that needs them (`bed-lanes / <lane> (copy 1)` in the CI run),
 each in a job of its own with its own bed (`test1` to `test3` as containers): `coverage-bed-unix`,
-`conformance-bed-unix` and `stability-tunnel` (once, two cycles). A red job names its lane.
+`conformance-bed-unix` and `stability-tunnel` (once, two cycles). A red job names its lane. The
+guests lanes (below) are called the same way.
 
 The guests part is three jobs. `firmware` builds the seven Zephyr firmware images from the
 checkout (about nine minutes cold) and keeps them as the artifact `firmware` of the run.
 `guest-files` keeps the files the guests download when they start (below) as the artifact
 `guest-files`. `guests-lane` runs the lanes that need the QEMU guests (`conformance-bed-guests`,
-and the lanes that [start by hand](#lanes-that-start-by-hand)) in the containers of the labs each
+`coverage-bed-guests`, `stability-unix`, `stability-embedded` and the guests lanes of [the
+nightly](#the-nightlys-bed-lanes)) in the containers of the labs each
 names, from those artifacts; it fetches and passes only the directories its lane's view needs, with
 `up --firmware` and `up --guest-files`, which check each directory against the checkout before any
 container starts. The Unix jobs do not wait for them.
@@ -469,7 +471,7 @@ Run on its own, it reports and does not block. Nothing requires it, and it is a 
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
 once the local gate of the head has posted its status (the same wait as `ci.yml`'s
 `gate-admission`), and it has no lane of its own there: every lane it can run is
-[hosted](#hosted-lanes) or [starts by hand](#lanes-that-start-by-hand), so only `admission` runs.
+[hosted](#hosted-lanes) or [a nightly one](#the-nightlys-bed-lanes), so only `admission` runs.
 `ci.yml` also calls it for the hosted lanes a change needs: the required
 `bed` check judges them, and the local gate does not require them.
 
@@ -477,25 +479,10 @@ once the local gate of the head has posted its status (the same wait as `ci.yml`
 oracle's exact line, or a soak's own line, which is also the command), the labs its bed holds, which of the guests'
 downloads its view needs, and the group of guests whose Zephyr versions it builds the coverage
 products for, if any. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
-job matrices of the run: a pull request gets every lane that is not hosted and does not start by
-hand, a manual run gets the seven lanes that are not nightly ones (only when `lanes` is left
+job matrices of the run: a pull request gets every lane that is neither hosted nor
+a nightly one, a manual run gets the seven lanes that are not nightly ones (only when `lanes` is left
 out), a push gets none, and a call gets exactly the
 lanes it lists (or the nightly ones, for the word `nightly`).
-
-### Lanes that start by hand
-
-Nine lanes only report and start only by hand or by a caller: `coverage-bed-guests`,
-`stability-unix` and `stability-embedded` (one pass each), and the six of [the nightly](#the-nightlys-bed-lanes).
-None is [hosted](#hosted-lanes): the required `bed` check does not wait for any of them, and a pull
-request's run has no job for them. The local gate still runs the first three, and the two chaos
-lanes, for the diffs that reach them. The single-pass stability lanes run the gate's own line, never
-the soak. A lane takes whole labs, so it also starts guests its tests do not lease:
-
-| Lane | Local command | Labs of the bed | Downloads |
-|---|---|---|---|
-| `coverage-bed-guests` | `make coverage-bed-guests` | `unix`, `busybox`, `embedded`, `chaos` | firmware, guest files |
-| `stability-unix` | `make stability-unix COUNT=1` | `unix`, `busybox` | guest files |
-| `stability-embedded` | `make stability-embedded COUNT=1` | `embedded` | firmware |
 
 `coverage-bed-guests` also builds the coverage products (`tests/project3/product/build.sh`), which
 no other lane does. Its job alone makes what the build needs, with the one installer
@@ -509,8 +496,10 @@ of several GB would crowd the 10 GB the Actions cache has in all. The step has a
 the job 150 minutes, against 120 for the other guests jobs (the Unix jobs have 100). A piece that is missing fails where it is
 first needed, naming it, and never turns into a skipped test.
 
-To start them, open Actions, pick `bed` and run it on a branch with `runs` set to a number from 1 to
-10. `lanes` is optional: a JSON list of lane keys, which are the local commands in the table, or the
+### Starting lanes by hand
+
+Open Actions, pick `bed` and run it on a branch with `runs` set to a number
+from 1 to 10. `lanes` is optional: a JSON list of lane keys, which are the lanes' local commands, or the
 word `nightly` for the nightly's six. Without it every copy runs every lane but the nightly ones. Each
 copy runs its lanes on fresh runners (the firmware, guest-files and
 base-images jobs run once, whatever `runs` is), so ten copies of all seven lanes are 74 jobs with
@@ -1371,14 +1360,15 @@ bed trees, which need the lab VMs: run them on the dev VM.
 (gate-stability-lanes)=
 
 **Stability lanes and the test-isolation guard (`nox-unit-repeat`).**
-A package's bed lane rides every tip whose diff touches the package, beside `make coverage-bed`, each as its parts that are not hosted: `make conformance-bed`
+A package's bed lane rides every tip whose diff touches the package, beside `make coverage-bed`: `make conformance-bed`
 for `src/otto/host/`, and a stability tier for `src/otto/link/`
 (`stability-unix`), `src/otto/tunnel/` (`stability-tunnel`) and
 `src/otto/console.py` (`stability-embedded`). The stability tiers have two more
 areas, the stability test files (the files the `stability-*` Makefile targets
 run) and the tunnel-stability tree, which name their lanes in both columns. So a
 commit that changes only a src leaf under `src/otto/link/` runs no stability
-lane before the tip, and the landing's tip runs it. The probe-line cut sweep
+lane before the tip. A lane that is [hosted](#hosted-lanes) runs in the pull request's `bed` check instead of
+on the dev VM. The probe-line cut sweep
 (`make stability-cut-sweep`) names its lane in the commit column only, as a
 working check. It lives in a tree of its own, `tests/cut_sweep/`, so that no
 `tests/unit` run builds its cases only to deselect them (#1399). No tip runs
@@ -1507,7 +1497,7 @@ selection in one go, because that is faster than the three parts one after anoth
 the lanes that have parts. Once one part of a lane is [hosted](#hosted-lanes) or
 suspended, the tip names all the parts of that lane in place of the whole, and the
 parts that are not held back run on the local bed. A lane suspended as a whole stays whole.
-Today the Unix part is hosted, and `coverage-bed-modules` and `coverage-bed-guests` run here.
+Today the unix and guests parts are hosted, and `coverage-bed-modules` runs here.
 
 | Part | Selects | Needs | Lease |
 |---|---|---|---|
@@ -1781,8 +1771,8 @@ whether the oracle named any bed lane at all; a hosted or suspended lane
 counts. A carried stamp asks that, so a change that reaches the bed is never
 carried across, whoever runs its lanes.
 
-Today the table names `coverage-bed-unix`, `conformance-bed-unix`, `conformance-bed-guests` and
-`stability-tunnel`. A lane joins it after 30 green runs in a row on fresh runners, a break on
+Today the table names `coverage-bed-unix`, `conformance-bed-unix`, `conformance-bed-guests`,
+`coverage-bed-guests`, `stability-unix`, `stability-embedded` and `stability-tunnel`. A lane joins it after 30 green runs in a row on fresh runners, a break on
 purpose that turns it red, and a run whose every test has the outcome a local run of the same
 tree has. "By case" below says when one leaves.
 
@@ -3942,8 +3932,7 @@ uv run python scripts/junit_durations.py --top 40 reports/junit/coverage-python/
 
 The suite's time splits by venue, and the split is what [the landing's
 tip](#gating-a-branch-before-it-lands) is built on: the pull request's CI runs
-the hostless half, and the tip runs the bed half (`make coverage-bed`, less its hosted
-Unix part). Of
+the hostless half and the hosted parts of the bed half, and the tip runs `make coverage-bed-modules`. Of
 `make coverage`'s 5,721 test-seconds on
 2026-11-01 (22,887 tests), `tests/unit` held 3,542 and everything outside it
 about 2,180, nearly all of it the bed half (the `tests/integration` tree and
