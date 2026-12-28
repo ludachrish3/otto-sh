@@ -115,7 +115,7 @@ COVERAGE_THRESHOLD := 96
 # VMs that don't exist in GitHub Actions), so its achievable number is lower.
 # The floor lives only here. Two recipes read it: `coverage-hostless` (by
 # hand, `--cov-fail-under=`) and `coverage-hostless-fold` (CI, `--fail-under=`
-# on the fold of the primary's three nox legs, each of which writes its slice
+# on the fold of the primary's four nox legs, each of which writes its slice
 # at `--cov-fail-under=0`). tests/unit/test_coverage_floors.py pins both.
 CI_COVERAGE_THRESHOLD := 94.75
 
@@ -662,7 +662,7 @@ nox-embedded: ## Run the embedded (Zephyr) suite across all supported Pythons. R
 
 nox-hostless: ## Run the three no-testbed sessions across their Pythons: tests_hostless_unit (tests/unit minus the `interpreter_agnostic` family; instrumented on 3.10, no coverage on 3.11-3.14), tests_hostless_e2e (the no-VM e2e tier; instrumented on 3.10, no coverage on 3.14) and tests_hostless_guards (the family, 3.10 only). No VMs. Override COUNT=N (default 1); JUnit XML lands in reports/junit/nox-hostless/.
 	@$(SAY) "nox: hostless CI gate, all Pythons (x$(NOX_COUNT))"
-	@uv run nox -s $(HOSTLESS_FOLD_SESSIONS) -- --count=$(NOX_COUNT) --repeat-scope=session
+	@uv run nox -s $(HOSTLESS_NOX_SESSIONS) -- --count=$(NOX_COUNT) --repeat-scope=session
 
 nox-unit-repeat: ## Repeat the tests/unit tree (minus the stateless `interpreter_agnostic` guards and the ~4 min shim differential, which it ignores by path) twice in one process — the test-isolation leak guard (registry/tmp-import/module-identity) that nightly runs. No VMs. JUnit XML lands in reports/junit/nox-unit-repeat/. (Count is fixed at 2; the check is pass/fail, not a soak.)
 	@$(SAY) "nox: tests/unit twice in one process (isolation-leak guard)"
@@ -727,12 +727,16 @@ NOX_PRIMARY := 3.10
 NOX_CANARY := 3.14
 NOX_MIDDLE := 3.11 3.12 3.13
 
-# The hostless selection's three nox sessions (one per tier). CI uploads each
-# primary leg's `.coverage` under HOSTLESS_FOLD_DIR as
-# coverage-<session>-$(NOX_PRIMARY)/.coverage, and `coverage-hostless-fold`
-# combines exactly these three files — never a glob, so a stray sibling
-# directory cannot enter the fold and a missing leg fails by name.
-HOSTLESS_FOLD_SESSIONS := tests_hostless_unit tests_hostless_e2e tests_hostless_guards
+# The hostless selection's three nox sessions (one per tier), which `nox-hostless`
+# runs across their Pythons. CI runs the unit session's primary leg as two parts
+# (HOSTLESS_FOLD_SESSIONS below), which together select what it does.
+HOSTLESS_NOX_SESSIONS := tests_hostless_unit tests_hostless_e2e tests_hostless_guards
+# The legs CI runs on the primary Python: HOSTLESS_NOX_SESSIONS with the unit
+# session as its two parts. CI uploads each leg's `.coverage` under
+# HOSTLESS_FOLD_DIR as coverage-<session>-$(NOX_PRIMARY)/.coverage, and
+# `coverage-hostless-fold` combines exactly these four files — never a glob, so a
+# stray sibling directory cannot enter the fold and a missing leg fails by name.
+HOSTLESS_FOLD_SESSIONS := tests_hostless_unit_heavy tests_hostless_unit_rest tests_hostless_e2e tests_hostless_guards
 HOSTLESS_FOLD_DIR ?= reports/coverage/hostless
 HOSTLESS_FOLD_FILES := $(foreach s,$(HOSTLESS_FOLD_SESSIONS),$(HOSTLESS_FOLD_DIR)/coverage-$(s)-$(NOX_PRIMARY)/.coverage)
 
@@ -1216,7 +1220,7 @@ coverage-hostless: ## Run the no-testbed CI gate suite (tests/unit + no-VM e2e) 
 	@$(SAY) "pytest: serial_timing discriminators, -n0 (gate: $(CI_COVERAGE_THRESHOLD)% lines+branches on the full fold)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest tests/unit tests/e2e -m "serial_timing and $(M_HOSTLESS)" -n0 --cov-append --cov-fail-under=$(CI_COVERAGE_THRESHOLD) --cov-report=html $(call junitxml,coverage-hostless-serial)
 
-coverage-hostless-fold: ## CI's hostless floor: combine the primary's three nox legs' coverage data (HOSTLESS_FOLD_DIR/coverage-<session>-$(NOX_PRIMARY)/.coverage, exactly those three) and enforce CI_COVERAGE_THRESHOLD on the fold. Runs no tests; a missing leg fails by name. `make coverage-hostless` stays the by-hand floor. No VMs.
+coverage-hostless-fold: ## CI's hostless floor: combine the primary's four nox legs' coverage data (HOSTLESS_FOLD_DIR/coverage-<session>-$(NOX_PRIMARY)/.coverage, exactly those four) and enforce CI_COVERAGE_THRESHOLD on the fold. Runs no tests; a missing leg fails by name. `make coverage-hostless` stays the by-hand floor. No VMs.
 	@for f in $(HOSTLESS_FOLD_FILES); do test -f "$$f" || { echo "coverage-hostless-fold: missing $$f"; exit 1; }; done
 	uv run coverage combine --keep $(HOSTLESS_FOLD_FILES)
 	uv run coverage report --show-missing --fail-under=$(CI_COVERAGE_THRESHOLD)

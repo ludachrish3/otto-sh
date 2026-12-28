@@ -6,8 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to a pull request cancels the run of the one before it. Each push
+# to main has a group of its own, so its run starts at once: in a shared group
+# it would wait for the landing before it, and GitHub keeps only the newest
+# waiting run, so of several quick landings some would never be tested.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -99,9 +103,15 @@ jobs:
   # A healthy session finishes well inside the budget. Without a timeout the job
   # inherits GitHub's 6-hour default, and one stalled runner (2026-09-11: both
   # xdist workers went silent mid-file at 75% with no failure and no
-  # pytest-timeout, run 34592801664) then blocks every later push in this
-  # branch's concurrency group until it expires. 60, not 30: a slow apt mirror
-  # alone once took 8.5 minutes of the budget (run 40372930261).
+  # pytest-timeout, run 34592801664) then holds the verdict back until it
+  # expires. 60, not 30: a slow apt mirror alone once took 8.5 minutes of the
+  # budget (run 40372930261).
+  #
+  # The unit tier is two legs, `tests_hostless_unit_heavy` and
+  # `tests_hostless_unit_rest`, which together select what `tests_hostless_unit`
+  # does: as one job it took 32 to 51 of its 60 minutes and was cancelled at the
+  # limit on `main` (#2408). noxfile.py's HOSTLESS_HEAVY_DIRS says which
+  # directories are the heavy leg's and how to re-balance them.
   tests-primary:
     needs: [gate-admission]
     name: ${{ matrix.session }}-3.10
@@ -110,7 +120,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        session: [tests_hostless_unit, tests_hostless_e2e, tests_hostless_guards]
+        session:
+          - tests_hostless_unit_heavy
+          - tests_hostless_unit_rest
+          - tests_hostless_e2e
+          - tests_hostless_guards
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -154,9 +168,12 @@ jobs:
   #
   # Each include row runs one repeat session (`repeat`), which repeats a lane's
   # selection over the test files the pull request adds or modifies (the
-  # session itself is defined in noxfile.py), and names the lane leg it repeats
-  # (`session`, a row of `tests-primary`). No step reads `session`: it is the
-  # key tests/unit/test_changed_repeat_lanes.py pairs each row with its lane on.
+  # session itself is defined in noxfile.py), and names the lane it repeats
+  # (`session`). No step reads `session`: it is the key
+  # tests/unit/test_changed_repeat_lanes.py pairs each row with its lane on. A
+  # lane that `tests-primary` runs as parts (the unit tier: heavy and rest) is
+  # named by the session that runs all of them, `tests_hostless_unit`, and its
+  # one repeat covers every part.
   # Depth 2: on a pull request the checkout is the merge commit, and the repeat
   # reads its diff against the first parent.
   #

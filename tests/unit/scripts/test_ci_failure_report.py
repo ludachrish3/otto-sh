@@ -189,7 +189,12 @@ def test_a_failing_file_the_landing_changed_points_at_the_revert_rule():
 def test_a_failing_file_the_landing_did_not_change_says_so_and_never_says_revert_it():
     out = _render(landing_files=["src/otto/cli/run.py"])
     assert "`tests/unit/test_snmp_leaf.py` is not in this landing's diff" in out["body"]
-    assert "fails only sometimes" in out["body"]
+    body = out["body"]
+    overlap = body.index("an earlier landing's run is red or still going")
+    own_range = body.index("attributes only this landing's own push range")
+    conclusion = body.index("fails only sometimes")
+    # the overlap check and the attribution limit come first; the "not reverted" verdict last
+    assert overlap < own_range < conclusion
 
 
 def test_one_failing_file_in_the_diff_decides_whatever_else_failed_beside_it():
@@ -333,6 +338,7 @@ def test_collect_reports_the_jobs_that_did_not_pass_each_with_its_first_failing_
             ),
             "/actions/jobs/2/logs": _log(_SNMP),
             "/actions/jobs/3/logs": _log("##[error]The operation was canceled."),
+            "/actions/runs/42": "2026-11-10T02:00:00Z\n",
             "/actions/workflows/ci.yml/runs": json.dumps(
                 {"head_sha": "a" * 40, "html_url": "green", "created_at": "t"}
             ),
@@ -352,8 +358,7 @@ def test_collect_reports_the_jobs_that_did_not_pass_each_with_its_first_failing_
         },
     ]
     assert got["last_green"] == {"sha": "a" * 40, "url": "green", "created": "t"}
-    # No creation time could be read for run 42, so the newest green run stands in.
-    assert "created=" not in green_of(gh)
+    assert "&created=%3C2026-11-10T02:00:00Z" in green_of(gh)
     # A landing's last green is a push's: a fork's pull request from its own `main` is not.
     assert "event=push" not in green_of(gh)
     pushed = _Gh(dict(gh.answers))
@@ -380,6 +385,23 @@ def test_the_last_green_run_is_one_from_before_the_failed_run():
     )
     collect(gh, repo="owner/repo", run_id="42", workflow="nightly.yml")
     assert "&created=%3C2026-11-10T02:00:00Z" in green_of(gh)
+
+
+@pytest.mark.parametrize("created", [None, "", "\n"])
+def test_a_failed_run_whose_creation_time_cannot_be_read_has_no_baseline(created):
+    """Never the newest green run: it may be a later run than the failure, named as its baseline."""
+    answers = {
+        "/actions/runs/42/jobs": "",
+        "/actions/workflows/ci.yml/runs": json.dumps(
+            {"head_sha": "b" * 40, "html_url": "newer green", "created_at": "t"}
+        ),
+    }
+    if created is not None:
+        answers["/actions/runs/42"] = created
+    gh = _Gh(answers)
+    got = collect(gh, repo="owner/repo", run_id="42", workflow="ci.yml")
+    assert got["last_green"] is None
+    assert not [e for e in gh.asked if "/workflows/" in e], "no unbounded query was made"
 
 
 def test_collect_still_reports_when_github_answers_nothing():

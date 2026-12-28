@@ -75,6 +75,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -260,6 +261,8 @@ _CONSTANT_PAIRS = (
     ("INTEGRATION_TEST_ARGS", "INTEGRATION_SERIAL_ARGS"),
     ("INTEGRATION_NONPRIMARY_TEST_ARGS", "INTEGRATION_NONPRIMARY_SERIAL_ARGS"),
     ("HOSTLESS_UNIT_TEST_ARGS", "HOSTLESS_UNIT_SERIAL_ARGS"),
+    ("HOSTLESS_HEAVY_TEST_ARGS", "HOSTLESS_HEAVY_SERIAL_ARGS"),
+    ("HOSTLESS_REST_TEST_ARGS", "HOSTLESS_REST_SERIAL_ARGS"),
     ("HOSTLESS_E2E_TEST_ARGS", "HOSTLESS_E2E_SERIAL_ARGS"),
     ("HOSTLESS_E2E_CANARY_TEST_ARGS", "HOSTLESS_E2E_CANARY_SERIAL_ARGS"),
     ("HOSTLESS_MIDDLE_TEST_ARGS", "HOSTLESS_MIDDLE_SERIAL_ARGS"),
@@ -756,10 +759,14 @@ class _Leg:
     roots: "tuple[str, ...]"
     # Carries pytest-repeat's `--count`, which multiplies what `roots` COLLECT.
     repeated: bool = False
+    # The paths under `roots` the leg skips (`--ignore=`): a plain exclusion that a leg
+    # of the noxfile's sessions carries as data (see `_legs_including_markerless`).
+    ignored: "tuple[str, ...]" = ()
 
     def __str__(self) -> str:
         where = " ".join(self.roots) if self.roots else "<testpaths>"
-        return f"{self.surface}: `-m {self.expr}` over {where}"
+        skipping = f" except {' '.join(self.ignored)}" if self.ignored else ""
+        return f"{self.surface}: `-m {self.expr}` over {where}{skipping}"
 
 
 def _legs_from_invocations(
@@ -793,8 +800,19 @@ def _legs_from_invocations(
         fixed = [token for token in tokens if token != _PATHS_TOKEN]
         roots = parametric + tuple(str(path.relative_to(_REPO)) for path in _selected_roots(fixed))
         repeated = any(token == "--count" or token.startswith("--count=") for token in tokens)
-        legs.append(_Leg(surface, expr, roots, repeated))
+        legs.append(_Leg(surface, expr, roots, repeated, _ignored_paths(tokens)))
     return legs
+
+
+def _ignored_paths(tokens: "list[str]") -> "tuple[str, ...]":
+    """The paths a pytest argv skips: each `--ignore=<path>` and `--ignore <path>`, in order."""
+    found: "list[str]" = []
+    for index, token in enumerate(tokens):
+        if token.startswith("--ignore="):
+            found.append(token.partition("=")[2])
+        elif token == "--ignore" and index + 1 < len(tokens):
+            found.append(tokens[index + 1])
+    return tuple(found)
 
 
 _PATHS_TOKEN = "$(PATHS)"
@@ -1068,7 +1086,8 @@ def _lane_leg_offenders(legs: "list[_Leg]", collect) -> "list[str]":
             continue
         if _is_parametric(leg):
             continue
-        collected = collect(leg.roots)
+        # what pytest collects there, less the paths the leg skips
+        collected = [item for item in collect(leg.roots) if _reaches(leg, item.path)]
         if not collected:
             offenders.append(f"{leg} — those paths collect no tests at all")
             continue
@@ -1182,6 +1201,26 @@ def test_the_lane_leg_gate_reddens_on_the_issue_229_leg(collect_marker_sets) -> 
     # control above would pass on a gate that condemns everything.
     live = _Leg("synthetic", "serial_timing and not stability", ())
     assert _lane_leg_offenders([live], collect_marker_sets) == []
+
+
+def test_the_lane_leg_gate_judges_a_leg_over_what_it_does_not_skip() -> None:
+    """Positive control: the only item a leg's expression matches lies in a skipped directory.
+
+    Judged over everything under its roots the leg looks live; judged over what it collects
+    (roots less `ignored`) it selects nothing, and is reported.
+    """
+    items = [
+        _Item("tests/unit/shim/test_a.py::t", frozenset({"only_here"})),
+        _Item("tests/unit/other/test_b.py::t", frozenset()),
+    ]
+    skipping = _Leg("synthetic", "only_here", ("tests/unit",), False, ("tests/unit/shim",))
+    (report,) = _lane_leg_offenders([skipping], lambda roots: items)
+    assert "selects 0 of the 1 tests collected there" in report, report
+    assert _lane_leg_offenders([dataclasses.replace(skipping, ignored=())], lambda r: items) == []
+    everything_skipped = dataclasses.replace(skipping, expr="not no_such_marker_ever")
+    nothing = [_Item("tests/unit/shim/test_a.py::t", frozenset())]
+    (report,) = _lane_leg_offenders([everything_skipped], lambda roots: nothing)
+    assert "collect no tests at all" in report, report
 
 
 def test_the_quick_legs_are_parametric_not_testpaths_wide() -> None:
@@ -1524,7 +1563,8 @@ def serial_twin_offenders(legs: "list[_Leg]") -> "tuple[int, list[str]]":
     """How many pairs were judged, and the serial legs that disagree with their twin.
 
     Pairing is by ADJACENCY within a surface: the leg right after a
-    `not serial_timing` parallel leg, on the same roots, whose expression
+    `not serial_timing` parallel leg, on the same roots and the same ignored
+    paths, whose expression
     begins `serial_timing and`. That is the shape every lane spells today
     (the recipe's next line, the session's next `session.run`), and the count
     is returned so the caller can hold it EQUAL to the number of parallel
@@ -1534,7 +1574,11 @@ def serial_twin_offenders(legs: "list[_Leg]") -> "tuple[int, list[str]]":
     offenders: "list[str]" = []
     pairs = 0
     for parallel, serial in itertools.pairwise(legs):
-        if parallel.surface != serial.surface or parallel.roots != serial.roots:
+        if (
+            parallel.surface != serial.surface
+            or parallel.roots != serial.roots
+            or parallel.ignored != serial.ignored
+        ):
             continue
         if "not serial_timing" not in parallel.expr or not serial.expr.startswith(
             "serial_timing and "
@@ -1585,6 +1629,12 @@ def test_the_serial_twin_scanner_reddens_on_a_dropped_exclusion() -> None:
     # Different roots are not a pair, whatever the expressions say.
     elsewhere = _Leg("x", "serial_timing and not stability", ("tests/e2e",))
     assert serial_twin_offenders([parallel, elsewhere]) == (0, [])
+
+    # A twin must skip the same paths as its parallel leg, or it is no twin and goes uncounted.
+    skipping = dataclasses.replace(parallel, ignored=("tests/unit/shim",))
+    skipping_twin = dataclasses.replace(faithful, ignored=skipping.ignored)
+    assert serial_twin_offenders([skipping, skipping_twin]) == (1, [])
+    assert serial_twin_offenders([skipping, faithful]) == (0, [])
 
 
 def test_the_serial_twin_scanner_refuses_a_shape_it_cannot_read() -> None:
@@ -1653,10 +1703,16 @@ _FILTER_FLAGS = (
 _OVERRIDE_FLAGS = ("-o", "--override-ini")
 
 
-def _narrowing(tokens: "list[str]") -> "list[str]":
-    """The tokens of *tokens* that narrow pytest's selection past its roots and `-m`."""
+def _narrowing(tokens: "list[str]", *, exclusions: bool = False) -> "list[str]":
+    """The tokens of *tokens* that narrow pytest's selection past its roots and `-m`.
+
+    With *exclusions*, `--ignore` and `--ignore=<path>` do not count: the leg carries the
+    paths it skips (:attr:`_Leg.ignored`), so the census judges the selection as it is.
+    """
     found: "list[str]" = []
     for index, token in enumerate(tokens):
+        if exclusions and (token == "--ignore" or token.startswith("--ignore=")):
+            continue
         attached = token.startswith((*(f"{f}=" for f in _FILTER_FLAGS), "-k"))
         # `-o testpaths=x`, `-o=testpaths=x`, `-otestpaths=x` and the long spellings
         overrides = index > 0 and tokens[index - 1] in _OVERRIDE_FLAGS
@@ -1811,7 +1867,11 @@ def nox_sessions_run_by(
 
 
 def _legs_including_markerless(
-    surface: str, invocations: "list[list[str]]", variables: "dict[str, str] | None" = None
+    surface: str,
+    invocations: "list[list[str]]",
+    variables: "dict[str, str] | None" = None,
+    *,
+    exclusions: "tuple[str, ...] | None" = None,
 ) -> "list[_Leg]":
     """Like _legs_from_invocations, but a `-m`-less pytest is a leg over all of its roots.
 
@@ -1822,16 +1882,33 @@ def _legs_including_markerless(
     `--sw` run less than they select. A `-m`-less leg must further NAME its
     roots: path-less, it would be `_ANY_MARKER` over testpaths — a row that
     selects every item and makes the census vacuously green.
+
+    *exclusions* is the one set of paths a leg of this surface may skip: the noxfile's
+    `tests_hostless_unit_rest` skips, in both its legs, exactly the directories its sibling
+    runs. A leg with `--ignore` must spell them exactly as *exclusions* does (no `./`, no
+    other path, none missing); the paths become :attr:`_Leg.ignored`, which the census
+    subtracts, so nothing is hidden. Without *exclusions* every `--ignore` is refused.
     """
     legs: "list[_Leg]" = []
     for tokens in invocations:
         argv = " ".join(tokens[tokens.index("pytest") :])
-        narrowing = _narrowing(tokens[tokens.index("pytest") :])
+        ignored = _ignored_paths(tokens)
+        if ignored and exclusions is not None:
+            refused = (
+                f"{surface}: `{argv}` ignores {list(ignored)}; it may skip only exactly "
+                f"{list(exclusions)}"
+            )
+            assert ignored == exclusions, refused
+        else:
+            ignored = ()
+        narrowing = _narrowing(tokens[tokens.index("pytest") :], exclusions=bool(ignored))
         assert not narrowing, (
             f"{surface}: `{argv}` narrows with {narrowing}; a reached leg selects by its "
             f"roots and `-m` only — drop the flag, or teach the reader (and the census) "
             f"what it deselects"
         )
+        missing = [path for path in ignored if not (_REPO / path).exists()]
+        assert not missing, f"{surface}: `{argv}` ignores {missing}, which does not exist"
         if "-m" in tokens:
             legs += _legs_from_invocations(surface, [tokens], variables)
             continue
@@ -1841,13 +1918,32 @@ def _legs_including_markerless(
             f"testpaths — a row that would make the census vacuously green"
         )
         repeated = any(token == "--count" or token.startswith("--count=") for token in tokens)
-        legs.append(_Leg(surface, _ANY_MARKER, roots, repeated))
+        legs.append(_Leg(surface, _ANY_MARKER, roots, repeated, ignored))
     return legs
 
 
-# The hostless sessions the pull request runs on the primary Python, one per
-# tier; together they are the hostless half of the coverage selection.
-_PRIMARY_CI_SESSIONS = ("tests_hostless_unit", "tests_hostless_e2e", "tests_hostless_guards")
+def _session_legs(
+    session: str, python: str, *, exclusions: "tuple[str, ...] | None" = None
+) -> "list[_Leg]":
+    """The legs one noxfile session runs on *python*, read from the noxfile.
+
+    Labelled `noxfile.py:<session>@<python>`, as the release census labels them.
+    """
+    return _legs_including_markerless(
+        f"noxfile.py:{session}@{python}",
+        _python_pytest_invocations(
+            _REPO / "noxfile.py", resolve_names=True, scope=session, python=python
+        ),
+        exclusions=exclusions,
+    )
+
+
+# The hostless sessions the pull request runs on the primary Python; together they are the
+# hostless half of the coverage selection. The unit tier is two parts (`tests_hostless_unit`
+# run as `_UNIT_PARTS`), which ci.yml runs as two jobs.
+_UNIT_SESSION = "tests_hostless_unit"
+_UNIT_PARTS = ("tests_hostless_unit_heavy", "tests_hostless_unit_rest")
+_PRIMARY_CI_SESSIONS = (*_UNIT_PARTS, "tests_hostless_e2e", "tests_hostless_guards")
 _PRIMARY_CI_PATH_SESSIONS = ("tests_host_record",)
 """The primary's CI sessions that run only when the diff reaches their inputs (ci.yml's
 `host-record` job, decided by scripts/gate_scope.py's HOST_RECORD_INPUTS): a diff that changes
@@ -1868,13 +1964,22 @@ def _primary_ci_legs() -> "tuple[_Leg, ...]":
     run, and the censuses ask for these legs once per row and once per census test (#1253)."""
     legs: "list[_Leg]" = []
     for session in (*_PRIMARY_CI_SESSIONS, *_PRIMARY_CI_PATH_SESSIONS):
-        legs += _legs_including_markerless(
-            f"noxfile.py:{session}@3.10",
-            _python_pytest_invocations(
-                _REPO / "noxfile.py", resolve_names=True, scope=session, python="3.10"
-            ),
-        )
+        legs += _session_legs(session, "3.10", exclusions=_session_exclusions(session))
     return tuple(legs)
+
+
+def _session_exclusions(session: str) -> "tuple[str, ...] | None":
+    """The paths each leg of *session* may skip: only the rest part, and exactly the
+    directories the heavy part runs. ``None`` for every other session (any ``--ignore`` refused).
+    """
+    return _heavy_roots() if session == _UNIT_PARTS[1] else None
+
+
+def _heavy_roots() -> "tuple[str, ...]":
+    """The directories `tests_hostless_unit_heavy` runs on 3.10: its legs' shared roots."""
+    parallel, serial = _session_legs(_UNIT_PARTS[0], "3.10")
+    assert parallel.roots == serial.roots, (parallel, serial)
+    return parallel.roots
 
 
 def release_legs() -> "list[_Leg]":
@@ -2142,18 +2247,31 @@ def _within(path: str, roots: "tuple[str, ...]") -> bool:
 def _selected_node_ids(legs: "list[_Leg] | tuple[_Leg, ...]", items) -> "set[str]":
     """The node ids *legs* select from *items*: the one selection every census shares.
 
-    A leg selects an item when its roots contain the item's file (:func:`_within`) AND its
-    `-m` expression matches the item's markers; each leg is judged over its own roots only.
+    A leg selects an item when its roots contain the item's file (:func:`_within`), none of
+    its ignored paths does, AND its `-m` expression matches the item's markers; each leg is
+    judged over its own roots only.
+    """
+    return set(_selection_counts(legs, items))
+
+
+def _selection_counts(legs: "list[_Leg] | tuple[_Leg, ...]", items) -> "Counter[str]":
+    """How many of *legs* select each node id of *items*: the selection with its multiplicity.
+
+    An item no leg selects is absent. :func:`_selected_node_ids` is this one's keys, so the
+    two censuses cannot read a leg differently.
     """
     compiled = [(leg, Expression.compile(leg.expr)) for leg in legs]
-    return {
+    return Counter(
         item.nodeid
         for item in items
-        if any(
-            _within(item.path, leg.roots) and expr.evaluate(_marker_matcher(item.markers))
-            for leg, expr in compiled
-        )
-    }
+        for leg, expr in compiled
+        if _reaches(leg, item.path) and expr.evaluate(_marker_matcher(item.markers))
+    )
+
+
+def _reaches(leg: _Leg, path: str) -> bool:
+    """Whether *leg* collects *path*: under one of its roots and under none of its ignores."""
+    return _within(path, leg.roots) and not (leg.ignored and gs._within(path, leg.ignored))
 
 
 def _release_census_gaps(rows: "tuple[_Leg, ...]", collect) -> "list[str]":
@@ -3397,7 +3515,7 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     The bed lane selects `M_COVERAGE_BED` = `(integration or embedded) and
     $(M_COVERAGE)`; the hostless slice selects `not integration and not
     embedded and` the same body, in two spellings: the Makefile's `M_HOSTLESS`
-    and the noxfile's `HOSTLESS_CLAUSES`, which the pull request's three hostless
+    and the noxfile's `HOSTLESS_CLAUSES`, which the pull request's hostless
     sessions run on the primary Python (:func:`primary_ci_legs`). Together they
     are the coverage selection and they share no item, so a src-leaf tip that
     runs the bed lane and lets the PR's CI run the hostless slice has run every
@@ -3405,9 +3523,9 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     `testpaths`, the hostless slice over `tests/unit tests/e2e` — and the
     partition still holds because every `tests/integration` item is
     integration-marked by its conftest (the bed's) and `tests/busybox`,
-    `tests/conformance` and `tests/cut_sweep` are excluded by marker on both sides. The three legs
+    `tests/conformance` and `tests/cut_sweep` are excluded by marker on both sides. The legs
     together select what the former single primary pair did — pinned by
-    `test_the_three_primary_legs_select_what_the_former_primary_pair_did`. The bed lane is
+    `test_the_primary_legs_select_what_the_former_primary_pair_did`. The bed lane is
     uninstrumented on both legs (`--no-cov`: a floor-less pass/fail lane that
     leaves no coverage stamp) and its twin is the `-n0` leg. The collected-set
     check was run once at the landing (the spec's measurement); this is the
@@ -3423,18 +3541,23 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
         session: [leg for leg in ci if leg.surface == f"noxfile.py:{session}@3.10"]
         for session in _PRIMARY_CI_SESSIONS
     }
-    unit, e2e, guards = (by_session[session] for session in _PRIMARY_CI_SESSIONS)
+    heavy, rest, e2e, guards = (by_session[session] for session in _PRIMARY_CI_SESSIONS)
+    unit = [*heavy, *rest]
     family = "interpreter_agnostic"
-    assert [leg.expr for leg in unit] == [
-        f"{hostless} and not serial_timing and not {family}",
-        f"serial_timing and {hostless} and not {family}",
-    ], unit
+    parallel = f"{hostless} and not serial_timing and not {family}"
+    serial = f"serial_timing and {hostless} and not {family}"
+    assert [leg.expr for leg in heavy] == [parallel, serial], heavy
+    assert [leg.expr for leg in rest] == [parallel, serial], rest
     assert [leg.expr for leg in e2e] == [
         f"{hostless} and not serial_timing",
         f"serial_timing and {hostless}",
     ], e2e
     assert [leg.expr for leg in guards] == [f"{hostless} and {family}"], guards
-    assert all(leg.roots == ("tests/unit",) for leg in (*unit, *guards)), ci
+    assert all(leg.roots == ("tests/unit",) for leg in (*rest, *guards)), ci
+    assert len(heavy[0].roots) > 1
+    assert all((_REPO / root).is_dir() for root in heavy[0].roots)
+    assert [leg.ignored for leg in rest] == [heavy[0].roots] * 2, rest
+    assert [leg.roots for leg in heavy] == [heavy[0].roots] * 2, heavy
     assert all(leg.roots == ("tests/e2e",) for leg in e2e), ci
     # The family is selected by exactly the guards leg and deselected by the unit legs.
     clauses = [{c.strip() for c in leg.expr.split(" and ")} for leg in ci]
@@ -3656,23 +3779,132 @@ _FORMER_PRIMARY_LEGS = (
 
 @pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
 @pytest.mark.xdist_group("lane_leg_membership")
-def test_the_three_primary_legs_select_what_the_former_primary_pair_did(
+def test_the_primary_legs_select_what_the_former_primary_pair_did(
     collect_marker_sets,
 ) -> None:
-    """Splitting the hostless session per tier moved no test in or out of the primary run.
+    """Splitting the hostless session per tier, and the unit tier into two parts, moved no
+    test in or out of the primary run, and none runs twice.
 
     Both selections are evaluated over one real collection of `tests/unit` and
-    `tests/e2e`; the mutation control drops the guards leg, and the union then
-    misses the `interpreter_agnostic` family.
+    `tests/e2e`. Three mutation controls: dropping the guards leg misses the
+    `interpreter_agnostic` family; dropping the heavy part misses tests of its directories; the
+    rest part without its `--ignore=` flags runs those directories a second time.
     """
     items = collect_marker_sets(("tests/unit", "tests/e2e"))
     former = _selected_node_ids(_FORMER_PRIMARY_LEGS, items)
     assert former, "the former pair selects nothing, so this compares nothing"
     current = primary_ci_legs()
-    assert _selected_node_ids(current, items) == former
+    counts = _selection_counts(current, items)
+    assert set(counts) == former
+    assert set(counts.values()) == {1}, sorted(i for i, n in counts.items() if n > 1)[:20]
     without_guards = [leg for leg in current if "tests_hostless_guards" not in leg.surface]
     assert len(without_guards) == len(current) - 1, current
     missed = former - _selected_node_ids(without_guards, items)
     assert missed, "dropping the guards leg must lose the family"
     family = {item.nodeid for item in items if "interpreter_agnostic" in item.markers}
     assert missed <= family, sorted(missed - family)[:20]
+    heavy = [leg for leg in current if leg.surface == f"noxfile.py:{_UNIT_PARTS[0]}@3.10"]
+    assert heavy, current
+    missed = former - _selected_node_ids([leg for leg in current if leg not in heavy], items)
+    assert missed, "dropping the heavy part must lose its directories"
+    where = {item.nodeid: item.path for item in items}
+    assert all(_within(where[nodeid], heavy[0].roots) for nodeid in missed), sorted(missed)[:20]
+    unfenced = [dataclasses.replace(leg, ignored=()) for leg in current]
+    doubled = {i for i, n in _selection_counts(unfenced, items).items() if n > 1}
+    assert doubled, "the rest part without its ignores must run the heavy directories twice"
+    assert all(_within(where[nodeid], heavy[0].roots) for nodeid in doubled), sorted(doubled)[:20]
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+def test_the_two_unit_parts_select_what_the_whole_unit_session_does(collect_marker_sets) -> None:
+    """`tests_hostless_unit_heavy` and `_rest` together are `tests_hostless_unit` on 3.10.
+
+    The nightly run, the interior and canary legs and a run by hand use the whole session; CI
+    runs the parts. Over one real collection of `tests/unit` they select the same node ids,
+    each once.
+    """
+    items = collect_marker_sets(("tests/unit",))
+    whole = _session_legs(_UNIT_SESSION, "3.10")
+    assert len(whole) == 2, whole
+    surfaces = {f"noxfile.py:{part}@3.10" for part in _UNIT_PARTS}
+    parts = [leg for leg in primary_ci_legs() if leg.surface in surfaces]
+    assert len(parts) == 4, parts
+    expected = _selected_node_ids(whole, items)
+    assert expected, "the whole unit session selects nothing, so this compares nothing"
+    counts = _selection_counts(parts, items)
+    assert set(counts) == expected, sorted(set(counts) ^ expected)[:20]
+    assert set(counts.values()) == {1}, sorted(i for i, n in counts.items() if n > 1)[:20]
+
+
+def test_a_leg_may_skip_paths_only_where_the_census_is_told() -> None:
+    """Positive controls for `exclusions`: an `--ignore` is data on the leg, never a hidden skip.
+
+    Refused by default, as every narrowing flag is; read with the exact set the one session may
+    skip it becomes the leg's `ignored` paths, which the census subtracts. A different set, a
+    non-canonical spelling, a missing path, or any other session is refused.
+    """
+    base = ["uv", "run", "pytest", "tests/unit", "-m", "not stability", "--no-cov"]
+    only = ("tests/unit/shim",)
+    for spelling in (["--ignore=tests/unit/shim"], ["--ignore", "tests/unit/shim"]):
+        with pytest.raises(AssertionError, match="narrows with"):
+            _legs_including_markerless("synthetic", [[*base, *spelling]])
+        (leg,) = _legs_including_markerless("synthetic", [[*base, *spelling]], exclusions=only)
+        assert leg == _Leg(
+            "synthetic", "not stability", ("tests/unit",), False, ("tests/unit/shim",)
+        )
+    (serial,) = _legs_including_markerless(
+        "synthetic", [[*base, "--ignore=tests/unit/shim", "-n0"]], exclusions=only
+    )
+    assert serial.ignored == only  # the serial twin skips what its parallel leg does
+    for refused in (
+        ["--ignore=./tests/unit/shim"],  # not the canonical spelling
+        ["--ignore=tests/unit/host"],  # not the set this session may skip
+        ["--ignore=tests/unit/shim", "--ignore=tests/unit/host"],  # more than the set
+    ):
+        for leg_flags in ([], ["-n0"]):  # a serial leg is held to the same set
+            with pytest.raises(AssertionError, match="only exactly"):
+                _legs_including_markerless(
+                    "synthetic", [[*base, *refused, *leg_flags]], exclusions=only
+                )
+    with pytest.raises(AssertionError, match="does not exist"):
+        _legs_including_markerless(
+            "synthetic",
+            [[*base, "--ignore=tests/unit/no_such_dir"]],
+            exclusions=("tests/unit/no_such_dir",),
+        )
+    with pytest.raises(AssertionError, match="narrows with"):
+        _legs_including_markerless(
+            "synthetic", [[*base, "--ignore-glob=tests/unit/s*"]], exclusions=only
+        )
+    # an authorised `--ignore` beside an `--ignore-glob` is still refused: the glob is a
+    # narrowing the exclusion grant never covers
+    for glob in (["--ignore-glob=tests/unit/s*"], ["--ignore-glob", "tests/unit/s*"]):
+        with pytest.raises(AssertionError, match="narrows with"):
+            _legs_including_markerless(
+                "synthetic", [[*base, "--ignore=tests/unit/shim", *glob]], exclusions=only
+            )
+    # the real decision `_primary_ci_legs` uses: a synthetic heavy `--ignore` is read for the
+    # rest part alone and refused in every other primary session (e2e, guards, heavy, host-record)
+    heavy_ignore = [f"--ignore={path}" for path in _heavy_roots()]
+    asked = [[*base, *heavy_ignore]]
+    asked_serial = [[*base, *heavy_ignore, "-n0"]]
+    for session in (*_PRIMARY_CI_SESSIONS, *_PRIMARY_CI_PATH_SESSIONS):
+        granted = _session_exclusions(session)
+        if session == _UNIT_PARTS[1]:
+            (leg,) = _legs_including_markerless("synthetic", asked, exclusions=granted)
+            assert leg.ignored == _heavy_roots()
+            continue
+        for legs in (asked, asked_serial):
+            with pytest.raises(AssertionError, match="narrows with"):
+                _legs_including_markerless("synthetic", legs, exclusions=granted)
+    # in the noxfile itself: the rest part carries the heavy roots and no other session an ignore
+    rest = _session_legs(_UNIT_PARTS[1], "3.10", exclusions=_session_exclusions(_UNIT_PARTS[1]))
+    assert [leg.ignored for leg in rest] == [_heavy_roots()] * 2
+    for session in (_UNIT_PARTS[0], "tests_hostless_e2e", "tests_hostless_guards"):
+        assert not [leg for leg in _session_legs(session, "3.10") if leg.ignored], session
+    leg = _Leg("x", "not stability", ("tests/unit",), False, ("tests/unit/shim",))
+    assert not _reaches(leg, "tests/unit/shim/test_a.py")
+    assert not _reaches(leg, "tests/unit/shim/sub/test_a.py")
+    assert _reaches(leg, "tests/unit/shim_other/test_a.py")
+    assert _reaches(leg, "tests/unit/host/test_a.py")

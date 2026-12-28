@@ -46,7 +46,7 @@ from tests.unit.test_tier_marker_invariants import (
     _module_pytestmark_names,
     _python_pytest_invocations,
     _string_constants,
-    resolve_string,
+    sequence_bundles,
 )
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -58,6 +58,9 @@ _MIDDLE_PAIR = ("HOSTLESS_MIDDLE_TEST_ARGS", "HOSTLESS_MIDDLE_SERIAL_ARGS")
 _E2E_PAIR = ("HOSTLESS_E2E_TEST_ARGS", "HOSTLESS_E2E_SERIAL_ARGS")
 _E2E_CANARY_PAIR = ("HOSTLESS_E2E_CANARY_TEST_ARGS", "HOSTLESS_E2E_CANARY_SERIAL_ARGS")
 _GUARDS = ("HOSTLESS_GUARDS_ARGS",)
+# The primary's unit pair run as two parts, each an ordinary pair over its own paths.
+_HEAVY_PAIR = ("HOSTLESS_HEAVY_TEST_ARGS", "HOSTLESS_HEAVY_SERIAL_ARGS")
+_REST_PAIR = ("HOSTLESS_REST_TEST_ARGS", "HOSTLESS_REST_SERIAL_ARGS")
 _COVERAGE_FLAGS = ("--cov-append", "--cov-fail-under=", "--no-cov")
 
 # The carriers whose cost is the reason the trim exists. Measured 2026-09-11
@@ -75,20 +78,12 @@ _LOAD_BEARING_CARRIERS = (
 
 
 def _bundles(tree: ast.Module) -> "dict[str, list[str]]":
-    """Name -> literal string tokens for every module-level tuple/list assignment."""
-    constants = _string_constants(tree)
-    out: "dict[str, list[str]]" = {}
-    for node in tree.body:
-        if not (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and isinstance(node.value, (ast.Tuple, ast.List))
-        ):
-            continue
-        resolved = [resolve_string(elt, constants) for elt in node.value.elts]
-        out[node.targets[0].id] = [t for t in resolved if t is not None]
-    return out
+    """Name -> literal string tokens for every tuple/list assignment, unpacked bundles included.
+
+    The one reader of the noxfile's bundles (:func:`sequence_bundles`), so a bundle that
+    unpacks another (`*HOSTLESS_HEAVY_DIRS`) reads as the whole here as it does to the lane gates.
+    """
+    return sequence_bundles(tree, _string_constants(tree))
 
 
 def _marker_expr(tokens: "list[str]") -> str:
@@ -185,6 +180,8 @@ _SELECTED = "selected"  # the primary selects exactly the family
 _UNDECLARED = "undeclared"  # no bundle mentions it: its roots hold no carrier
 _FAMILY_POLICY = {
     "tests_hostless_unit": _EXCLUDED,
+    "tests_hostless_unit_heavy": _EXCLUDED,
+    "tests_hostless_unit_rest": _EXCLUDED,
     "tests_hostless_e2e": _UNDECLARED,
     "tests_hostless_guards": _SELECTED,
 }
@@ -200,6 +197,8 @@ _CATCH_ALL = {
         (("INTEGRATION_NONPRIMARY_TEST_ARGS", "INTEGRATION_NONPRIMARY_SERIAL_ARGS"),),
     ),
     "tests_hostless_unit": (_UNIT_PAIR, (_MIDDLE_PAIR,)),
+    "tests_hostless_unit_heavy": (_HEAVY_PAIR, ()),
+    "tests_hostless_unit_rest": (_REST_PAIR, ()),
     "tests_hostless_e2e": (_E2E_PAIR, (_E2E_CANARY_PAIR,)),
     "tests_hostless_guards": (_GUARDS, ()),
     "tests_all": (
@@ -228,6 +227,63 @@ def canary_gaps(primary: "list[str]", canary: "list[str]") -> "list[str]":
     if any(t.startswith(("--cov-append", "--cov-fail-under=")) for t in canary):
         gaps.append("canary leg carries a coverage gate it never measures")
     return gaps
+
+
+def _without_paths(tokens: "list[str]") -> "list[str]":
+    """*tokens* less the paths a bundle selects over and the paths it skips."""
+    return [t for t in tokens if not t.startswith(("tests/", "--ignore="))]
+
+
+def test_the_unit_parts_are_the_unit_pair_over_two_sets_of_directories(
+    noxfile_tree: ast.Module,
+) -> None:
+    """The heavy part names directories; the rest part is `tests/unit` less exactly those.
+
+    Each part's pair carries the unit pair's marker expression and coverage flags, and nothing
+    else beyond its paths, so the two parts select what `tests_hostless_unit` does on the
+    primary (the census over a real collection is in test_lane_invariants.py). The rest part's
+    `--ignore=` flags are the heavy directories, in order, in both its legs: the tuple that
+    names them is the one home.
+    """
+    bundles = _bundles(noxfile_tree)
+    for part, whole in zip(_HEAVY_PAIR, _UNIT_PAIR, strict=True):
+        assert _without_paths(bundles[part]) == _without_paths(bundles[whole]), part
+    for part, whole in zip(_REST_PAIR, _UNIT_PAIR, strict=True):
+        assert _without_paths(bundles[part]) == _without_paths(bundles[whole]), part
+    unit = bundles["HOSTLESS_UNIT_TEST_ARGS"]
+    heavy, rest = bundles["HOSTLESS_HEAVY_TEST_ARGS"], bundles["HOSTLESS_REST_TEST_ARGS"]
+    directories = _roots(heavy)
+    assert len(directories) > 1, directories
+    assert all(d.startswith("tests/unit/") and (CHECKOUT_ROOT / d).is_dir() for d in directories)
+    assert _roots(unit) == _roots(rest) == ("tests/unit",)
+    assert [t.removeprefix("--ignore=") for t in rest if t.startswith("--ignore=")] == list(
+        directories
+    )
+    assert not [t for t in heavy if t.startswith("--ignore")], heavy
+    # the serial legs name the same paths as their parallel twins
+    assert _roots(bundles[_HEAVY_PAIR[1]]) == _roots(heavy)
+    assert _roots(bundles[_REST_PAIR[1]]) == _roots(rest)
+    assert [t for t in bundles[_REST_PAIR[1]] if t.startswith("--ignore=")] == [
+        t for t in rest if t.startswith("--ignore=")
+    ]
+
+
+def test_only_the_whole_unit_session_is_a_default_session(noxfile_tree: ast.Module) -> None:
+    """`nox` with no `-s` runs `tests_hostless_unit`, never its two parts as well.
+
+    The parts exist for ci.yml; listing them in `nox.options.sessions` would run the primary's
+    unit tests twice. They run on the primary Python only, the whole session on every one.
+    """
+    [assignment] = [
+        node
+        for node in noxfile_tree.body
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "nox.options.sessions"
+    ]
+    defaults = ast.literal_eval(assignment.value)
+    assert "tests_hostless_unit" in defaults, defaults
+    assert not [name for name in defaults if name.startswith("tests_hostless_unit_")], defaults
+    for part in ("tests_hostless_unit_heavy", "tests_hostless_unit_rest"):
+        assert _session_python_gaps(noxfile_tree, part, "[PRIMARY_PYTHON]") == [], part
 
 
 def test_the_canary_runs_the_middle_pair_and_the_e2e_pair_uninstrumented(
@@ -329,6 +385,8 @@ def _session_pythons(session: ast.FunctionDef) -> str:
 
 _HOSTLESS_PYTHONS = {
     "tests_hostless_unit": "PYTHON_VERSIONS",
+    "tests_hostless_unit_heavy": "[PRIMARY_PYTHON]",
+    "tests_hostless_unit_rest": "[PRIMARY_PYTHON]",
     "tests_hostless_e2e": "list(BOOKEND_PYTHONS)",
     "tests_hostless_guards": "[PRIMARY_PYTHON]",
 }

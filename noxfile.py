@@ -73,6 +73,10 @@ def _junitxml(session: nox.Session, group: str) -> str:
 nox.options.default_venv_backend = "uv"
 # `lint` runs ruff check + format --check; it is part of the default gate now
 # that the strict config (select=ALL minus the deny-list) is green.
+# `tests_hostless_unit` stays the default and runs the whole unit tier in one
+# session; `tests_hostless_unit_heavy` and `tests_hostless_unit_rest` are the
+# same selection in two parts, which only ci.yml runs on the primary Python.
+# Listing them here would run the primary's unit tests twice.
 nox.options.sessions = [
     "lint",
     "tests_hostless_unit",
@@ -83,10 +87,11 @@ nox.options.sessions = [
 ]
 
 # Coverage floors: no floor lives in the noxfile. The hostless selection is
-# three sessions (one per tier, below) whose instrumented primary legs each
-# write a partial report with `--cov-fail-under=0`. The hostless floor is the
-# Makefile's CI_COVERAGE_THRESHOLD, judged by `make coverage-hostless-fold` on
-# the fold of those three primary legs, never on any one session's slice.
+# three sessions (one per tier, below), the unit one run as two parts on the
+# primary, whose instrumented primary legs (four) each write a partial report
+# with `--cov-fail-under=0`. The hostless floor is the Makefile's
+# CI_COVERAGE_THRESHOLD, judged by `make coverage-hostless-fold` on the fold of
+# those four primary legs, never on any one session's slice.
 # Every other leg runs with coverage OFF: the canary's job is "does otto
 # still work on the newest
 # interpreter", the interior's trimmed selection cannot meet a floor, and
@@ -195,7 +200,9 @@ TESTS_BED_SERIAL_ARGS = (
 # tests_hostless_e2e (tests/e2e, the bookends) and tests_hostless_guards (the
 # `interpreter_agnostic` family, the primary only). On the primary the three
 # together select exactly what one session over `tests/unit tests/e2e` did —
-# tests/unit/test_lane_invariants.py pins that against a literal baseline.
+# tests/unit/test_lane_invariants.py pins that against a literal baseline. CI
+# runs the primary's unit session as two parts (HOSTLESS_HEAVY_DIRS, below), so
+# its primary matrix has four rows; the pin covers the parts too.
 # Each instrumented leg writes a partial report (`--cov-fail-under=0`); no
 # floor judges a slice.
 #
@@ -208,6 +215,63 @@ HOSTLESS_UNIT_TEST_ARGS = (
 )
 HOSTLESS_UNIT_SERIAL_ARGS = (
     "tests/unit",
+    "-m",
+    "serial_timing and " + HOSTLESS_CLAUSES + " and not interpreter_agnostic",
+    "-n0",
+    "--cov-append",
+    "--cov-fail-under=0",
+)
+
+# The UNIT pair in two parts, which ci.yml runs as two jobs on the primary
+# Python so that neither comes near its time limit (#2408). The heavy part is
+# these directories; the rest part is every other test under tests/unit, and
+# derives its `--ignore=` flags from the same tuple, so a directory moves
+# between the parts in one edit. Measured on a green run (worker-seconds, 9856
+# in all): tests/unit/shim 1890, host 1568, suite 687 and import_budget 597,
+# 48 % of the leg. To re-balance, re-measure with `--durations` over a whole
+# run, move a directory that is large and self-contained into this tuple (or
+# out of it), and keep the two parts within a few minutes of each other.
+# Directories rather than a deselection because collecting everything costs
+# about four minutes, which a part that skips most of it should not pay.
+#
+# Each part is an ordinary pair, a parallel leg and its `-n0` twin over the same
+# paths. Each part needs at least one `serial_timing` test in its paths, because
+# pytest exits 5 on an empty selection: the heavy part has them in host and
+# suite, the rest part in monitor and tests/unit/*.py. The two parts together
+# select exactly what HOSTLESS_UNIT_TEST_ARGS and HOSTLESS_UNIT_SERIAL_ARGS
+# select, and spell the same marker expression; tests/unit/test_lane_invariants.py
+# and test_python_matrix_tiering.py pin both.
+HOSTLESS_HEAVY_DIRS = (
+    "tests/unit/shim",
+    "tests/unit/host",
+    "tests/unit/suite",
+    "tests/unit/import_budget",
+)
+HOSTLESS_REST_IGNORE_ARGS = tuple(f"--ignore={path}" for path in HOSTLESS_HEAVY_DIRS)
+HOSTLESS_HEAVY_TEST_ARGS = (
+    *HOSTLESS_HEAVY_DIRS,
+    "-m",
+    HOSTLESS_CLAUSES + " and not serial_timing and not interpreter_agnostic",
+    "--cov-fail-under=0",
+)
+HOSTLESS_REST_TEST_ARGS = (
+    "tests/unit",
+    *HOSTLESS_REST_IGNORE_ARGS,
+    "-m",
+    HOSTLESS_CLAUSES + " and not serial_timing and not interpreter_agnostic",
+    "--cov-fail-under=0",
+)
+HOSTLESS_HEAVY_SERIAL_ARGS = (
+    *HOSTLESS_HEAVY_DIRS,
+    "-m",
+    "serial_timing and " + HOSTLESS_CLAUSES + " and not interpreter_agnostic",
+    "-n0",
+    "--cov-append",
+    "--cov-fail-under=0",
+)
+HOSTLESS_REST_SERIAL_ARGS = (
+    "tests/unit",
+    *HOSTLESS_REST_IGNORE_ARGS,
     "-m",
     "serial_timing and " + HOSTLESS_CLAUSES + " and not interpreter_agnostic",
     "-n0",
@@ -570,9 +634,13 @@ def tests_hostless_unit(session: nox.Session) -> None:
     The PRIMARY_PYTHON runs the instrumented UNIT pair; every other
     interpreter the HOSTLESS_MIDDLE pair (the same selection, coverage off).
     One of the three hostless sessions (with ``tests_hostless_e2e`` and
-    ``tests_hostless_guards``) that ``.github/workflows/ci.yml`` runs and
-    ``nox.options.sessions`` defaults to. The junit group names are shared,
-    so reports/junit/nox-hostless/<session>.xml is one file per session.
+    ``tests_hostless_guards``) that ``nox.options.sessions`` defaults to.
+    The nightly run, the interior and canary legs and a run by hand use this
+    session as it is; ``.github/workflows/ci.yml`` runs the primary's
+    selection as its two parts, ``tests_hostless_unit_heavy`` and
+    ``tests_hostless_unit_rest``, in two jobs. The junit group names are
+    shared, so reports/junit/nox-hostless/<session>.xml is one file per
+    session.
     """
     # Each branch spells its bundles by NAME: the lane scanners in
     # tests/unit/test_tier_marker_invariants.py expand `*MODULE_CONSTANT` and
@@ -594,6 +662,43 @@ def tests_hostless_unit(session: nox.Session) -> None:
         session.run(
             "pytest", *HOSTLESS_MIDDLE_SERIAL_ARGS, serial_junit, *session.posargs, env=_LEAK_ENV
         )
+
+
+@nox_uv.session(python=[PRIMARY_PYTHON], uv_groups=["dev"])
+def tests_hostless_unit_heavy(session: nox.Session) -> None:
+    """Run the heaviest directories of ``tests/unit`` (HOSTLESS_HEAVY_DIRS), instrumented.
+
+    The first of two parts of ``tests_hostless_unit``'s primary selection, run
+    by ``.github/workflows/ci.yml`` beside ``tests_hostless_unit_rest``. A
+    parallel leg and its ``-n0`` serial twin over the same directories. Its
+    coverage data is one of the files ``make coverage-hostless-fold`` combines;
+    the floor is judged on the fold, never on this part.
+    """
+    parallel_junit = _junitxml(session, "nox-hostless")
+    serial_junit = _junitxml(session, "nox-hostless-serial")
+    # each leg spells its bundle by NAME, as the lane scanners read it
+    session.run(
+        "pytest", *HOSTLESS_HEAVY_TEST_ARGS, parallel_junit, *session.posargs, env=_LEAK_ENV
+    )
+    session.run(
+        "pytest", *HOSTLESS_HEAVY_SERIAL_ARGS, serial_junit, *session.posargs, env=_LEAK_ENV
+    )
+
+
+@nox_uv.session(python=[PRIMARY_PYTHON], uv_groups=["dev"])
+def tests_hostless_unit_rest(session: nox.Session) -> None:
+    """Run the rest of ``tests/unit`` (all but HOSTLESS_HEAVY_DIRS), instrumented.
+
+    The second of two parts of ``tests_hostless_unit``'s primary selection, run
+    by ``.github/workflows/ci.yml`` beside ``tests_hostless_unit_heavy``. A
+    parallel leg and its ``-n0`` serial twin, both ignoring the heavy
+    directories. The floor is judged on the fold of the primary's four
+    sessions' data (both parts, e2e and guards).
+    """
+    parallel_junit = _junitxml(session, "nox-hostless")
+    serial_junit = _junitxml(session, "nox-hostless-serial")
+    session.run("pytest", *HOSTLESS_REST_TEST_ARGS, parallel_junit, *session.posargs, env=_LEAK_ENV)
+    session.run("pytest", *HOSTLESS_REST_SERIAL_ARGS, serial_junit, *session.posargs, env=_LEAK_ENV)
 
 
 @nox_uv.session(python=PYTHON_VERSIONS, uv_groups=["dev"])
@@ -1078,7 +1183,10 @@ def tests_changed_repeat_unit(session: nox.Session) -> None:
 
     The changed-test repeat (#1044): the lane ``tests_hostless_unit`` runs,
     over the diff's files only, ``CHANGED_REPEAT_COUNT`` times each. One
-    failure in any repeat fails the session; nothing is retried.
+    failure in any repeat fails the session; nothing is retried. CI runs that
+    lane as two parts (``tests_hostless_unit_heavy`` and
+    ``tests_hostless_unit_rest``) but repeats it once: the parts together
+    select what ``tests_hostless_unit`` does, so this one session covers both.
     """
     files = _changed_test_files(session, CHANGED_REPEAT_UNIT_ROOTS)
     if not files:

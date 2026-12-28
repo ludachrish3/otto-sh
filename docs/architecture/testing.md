@@ -396,11 +396,21 @@ Three more axes sit alongside level/resource, each narrower in scope:
   | `tests_hostless_e2e` | the bookends, 3.10 and 3.14 | the no-VM `tests/e2e` tier | instrumented on 3.10; coverage off on 3.14 |
   | `tests_hostless_guards` | 3.10 only | the `interpreter_agnostic` family, one parallel leg and no serial twin | instrumented |
 
-  The primary's three sessions together select exactly what the one session
+  CI runs the primary's unit session as two jobs, `tests_hostless_unit_heavy`
+  (the directories `HOSTLESS_HEAVY_DIRS` names in `noxfile.py`: `shim`,
+  `host`, `suite` and `import_budget`) and
+  `tests_hostless_unit_rest` (the rest of `tests/unit`), each a parallel leg and
+  its `-n0` serial twin, so that neither is near its time limit. They are primary
+  only and instrumented; nothing else runs them, and `nox` with no `-s`
+  still runs the whole `tests_hostless_unit`, as nightly and the other
+  Pythons do. The two parts together select exactly what
+  `tests_hostless_unit` does.
+
+  The primary's sessions together select exactly what the one session
   used to; the canary's two select exactly its old pair. **No session
-  enforces a coverage floor.** The three instrumented 3.10 sessions each
+  enforces a coverage floor.** The instrumented 3.10 sessions each
   write a partial report, and the floor is judged once, on the fold of
-  those three data files (see [Coverage: a floor, not a scorecard](#coverage-a-floor-not-a-scorecard)).
+  those four data files (see [Coverage: a floor, not a scorecard](#coverage-a-floor-not-a-scorecard)).
 
 ## The host axis space: what a bed host *is*
 
@@ -828,10 +838,11 @@ the full-run number. The floor has one home, the Makefile's
 `CI_COVERAGE_THRESHOLD`, and two recipes read it. `make coverage-hostless`
 is the by-hand certificate: the whole hostless selection in one run, gated
 with `--cov-fail-under=`. CI's `coverage-hostless` job runs
-`make coverage-hostless-fold`: it downloads the data file each of the three
-primary sessions (`tests_hostless_unit`, `tests_hostless_e2e`,
-`tests_hostless_guards` on 3.10) uploaded, runs `coverage combine --keep`
-over exactly those three and `coverage report --fail-under=` on the result.
+`make coverage-hostless-fold`: it downloads the data file each of the four
+primary sessions (`tests_hostless_unit_heavy`, `tests_hostless_unit_rest`,
+`tests_hostless_e2e`, `tests_hostless_guards` on 3.10) uploaded, runs
+`coverage combine --keep` over exactly those four and `coverage report
+--fail-under=` on the result.
 A missing file fails the job by name, so a producer that wrote nothing can
 never read as a green fold. The noxfile enforces none: `uv run nox -s
 tests_hostless_unit` prints a report and gates nothing, because one tier's
