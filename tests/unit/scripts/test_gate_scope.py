@@ -2837,8 +2837,7 @@ def test_a_script_change_takes_no_lease_unless_the_bed_half_runs_on_the_script()
 
 
 def test_a_provisioning_change_selects_the_bed_lanes_its_hosts_run_and_nothing_else():
-    """The row names whole lanes (the Unix parts stand in for them once a part is held back),
-    and a script of `scripts/bed` earns no lease through `BED_SCRIPTS`."""
+    """The row names whole lanes, and a `scripts/bed` script takes no lease via `BED_SCRIPTS`."""
     for path in ("scripts/bed/provision/base.sh", "scripts/bed/provision/docker.sh"):
         scope = _scope([gs.Change(path, "M")])
         assert scope.classes == [gs.SCRIPTS], path
@@ -3869,14 +3868,16 @@ def test_a_provisioning_change_plans_the_hosted_lanes_for_github_and_the_rest_he
         "make conformance-bed-unix",
         "make conformance-bed-guests",
         "make coverage-bed-unix",
+        "make coverage-bed-guests",
         gs.STABILITY_TUNNEL,
+        gs.STABILITY_UNIX,
+        gs.STABILITY_EMBEDDED,
     ]
     assert p.stamped == [
         "make check-vocabulary",
         "make check-python",
         "make collect-check",
         "make coverage-bed-modules",
-        "make coverage-bed-guests",
     ]
     assert p.reaches_bed is True
 

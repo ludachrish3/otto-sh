@@ -446,10 +446,9 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
             firmware=True,
             guest_files=True,
             products="arm",
-            by_hand=True,
         ),
-        gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True, by_hand=True),
-        gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True, by_hand=True),
+        gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True),
+        gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True),
     }
     assert {k: v for k, v in hosted.RUNNER_LANES.items() if not v.nightly} == expected
     assert sorted(hosted.NIGHTLY_LANES) == [
@@ -468,12 +467,15 @@ def test_no_lane_that_starts_by_hand_is_hosted():
     assert not by_hand & set(gate_scope.HOSTED_LANES)
 
 
-def test_the_table_hosts_exactly_the_four_proven_lanes():
+def test_the_table_hosts_exactly_the_seven_proven_lanes():
     assert gate_scope.HOSTED_LANES == {
         "make coverage-bed-unix": "coverage-bed-unix",
         "make conformance-bed-unix": "conformance-bed-unix",
         gate_scope.STABILITY_TUNNEL: "stability-tunnel",
         "make conformance-bed-guests": "conformance-bed-guests",
+        "make coverage-bed-guests": "coverage-bed-guests",
+        gate_scope.STABILITY_UNIX: "stability-unix",
+        gate_scope.STABILITY_EMBEDDED: "stability-embedded",
     }
     assert all(key in hosted.RUNNER_LANES for key in gate_scope.HOSTED_LANES)
 
@@ -501,19 +503,13 @@ def test_a_manual_run_has_every_lane_but_the_nightly_ones_and_a_push_has_none():
     assert hosted.lanes_for("push") == {"unix": [], "guests": []}
 
 
-def test_the_by_hand_lanes_are_in_a_manual_run_and_a_call_but_never_a_pull_requests():
-    by_hand = [
-        "make coverage-bed-guests",
-        gate_scope.STABILITY_UNIX,
-        gate_scope.STABILITY_EMBEDDED,
-    ]
-    manual = hosted.lanes_for("workflow_dispatch")
-    assert set(by_hand) <= set(_keys(manual["guests"]))
-    asked = hosted.lanes_for("pull_request", json.dumps(by_hand))
-    assert _keys(asked["guests"]) == by_hand
-    assert asked["unix"] == []
-    ran = hosted.lanes_for("pull_request")
-    assert not set(by_hand) & set(_keys(ran["unix"]) + _keys(ran["guests"]))
+def test_the_nightly_lanes_are_in_a_call_but_never_in_a_pull_requests_or_a_manual_run():
+    nightly = list(hosted.NIGHTLY_LANES)
+    asked = hosted.lanes_for("pull_request", json.dumps(nightly))
+    assert sorted(_keys(asked["unix"]) + _keys(asked["guests"])) == sorted(nightly)
+    for event in ("pull_request", "workflow_dispatch"):
+        ran = hosted.lanes_for(event)
+        assert not set(nightly) & set(_keys(ran["unix"]) + _keys(ran["guests"])), event
 
 
 def test_the_word_nightly_asks_for_the_nightly_lanes_on_any_event():

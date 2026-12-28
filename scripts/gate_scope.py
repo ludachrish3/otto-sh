@@ -425,9 +425,7 @@ The row is its own, not :data:`BED_SCRIPTS`: that set is what the bed half *impo
 only `make coverage-bed`, and these are shell and data the hosts run, which a hostless test
 reads but no bed test imports. A directory and two files need no list upkeep."""
 PROVISION_LANES = ["make coverage-bed", "make conformance-bed", STABILITY_TUNNEL]
-"""The lanes a provisioning change reaches: the whole lanes, as the oracle always names them.
-The Unix parts of the first two (:data:`LANE_PARTS`) are what a host change moves, and they
-stand in for their lanes only once a part is held back (:func:`expand_parts`)."""
+"""The lanes a provisioning change reaches: the whole lanes, as the oracle always names them."""
 GUEST_PATHS = (
     "scripts/bed/guests/",
     "scripts/bed/guest_scripts.py",
@@ -974,6 +972,9 @@ HOSTED_LANES: "dict[str, str]" = {
     "make conformance-bed-unix": "conformance-bed-unix",
     STABILITY_TUNNEL: "stability-tunnel",
     "make conformance-bed-guests": "conformance-bed-guests",
+    "make coverage-bed-guests": "coverage-bed-guests",
+    STABILITY_UNIX: "stability-unix",
+    STABILITY_EMBEDDED: "stability-embedded",
 }
 """Lane keys a CI job runs on a GitHub-hosted runner, each with that job's name.
 

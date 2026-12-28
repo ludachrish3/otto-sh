@@ -69,18 +69,19 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
         "unix,busybox,embedded,chaos", firmware=True, guest_files=True
     ),
     "make coverage-bed-guests": RunnerLane(
-        "unix,busybox,embedded,chaos", firmware=True, guest_files=True, products="arm", by_hand=True
+        "unix,busybox,embedded,chaos", firmware=True, guest_files=True, products="arm"
     ),
-    gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True, by_hand=True),
-    gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True, by_hand=True),
+    gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True),
+    gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True),
     "make chaos": RunnerLane("unix,busybox,chaos", guest_files=True, by_hand=True, nightly=True),
     "make chaos-embedded": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
     "make console-release-bed": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
 }
 """Lane key (the oracle's exact line, or a soak's own) to what ``bed.yml`` runs it on: the ONE
 table of what a runner can run. The command a job runs is the key itself. The guests' coverage
-lane, the two single-pass stability lanes and the six lanes of :data:`NIGHTLY_LANES` report only and
-start by hand or by a caller: no pull request gets them and ``HOSTED_LANES`` does not name them."""
+lane and the two single-pass stability lanes are hosted, as the rows of ``HOSTED_LANES`` say; the
+six lanes of :data:`NIGHTLY_LANES` report only and start by hand or by a caller: no pull request
+gets them and ``HOSTED_LANES`` does not name them."""
 
 _SOAKS = (
     # (the single pass it repeats, its own line, its job name)
