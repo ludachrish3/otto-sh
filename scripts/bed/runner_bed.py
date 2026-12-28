@@ -1026,7 +1026,10 @@ def setup(shell: Shell, found: "Sequence[Need]") -> None:
     absent = missing(found)
     packages = sorted({need.package for need in absent if need.package})
     if packages:
-        shell.run(["scripts/ci_apt_install.sh", *packages])
+        # Streamed, so that a job whose install hangs shows where.
+        status = shell.stream(["scripts/ci_apt_install.sh", *packages])
+        if status != 0:
+            raise BedError(f"scripts/ci_apt_install.sh failed ({status}); its output is above")
     if any(need.name == "the built coverage web app" for need in absent):
         shell.run(["make", COVAPP])
 
