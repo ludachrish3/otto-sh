@@ -137,9 +137,12 @@ def _attribution(failures: "list[str]", landing_files: "list[str] | None", rule_
         )
     verb = "is" if len(paths) == 1 else "are"
     return (
-        f"{_named(paths)} {verb} not in this landing's diff. If the landing did not change "
-        "the code under test either, this is a test that fails only sometimes: `main` is not "
-        f"reverted, and the test's cause is fixed ([When main goes red]({rule_url}))."
+        f"{_named(paths)} {verb} not in this landing's diff. Runs on `main` can overlap, so "
+        "first check whether an earlier landing's run is red or still going: the failure may "
+        "be that landing's, and this report attributes only this landing's own push range. "
+        "If none is, and the landing did not change the code under test either, this is a "
+        "test that fails only sometimes: `main` is not reverted, and the test's cause is "
+        f"fixed ([When main goes red]({rule_url}))."
     )
 
 
@@ -263,17 +266,20 @@ def _last_green(
     Before, not merely newest: a failed run re-run after a later one went
     green would otherwise name a baseline that is ahead of it. The bound is
     the failed run's creation time, which a re-run keeps; when it cannot be
-    read the newest green run stands in.
+    read there is no baseline (``None``), never the newest green run, which
+    may be a later one than the failure.
     """
     try:
         created = gh(f"repos/{repo}/actions/runs/{run_id}", ".created_at").strip()
     except OSError:
-        created = ""
+        return None
+    if not created:
+        return None
     # `branch=main` alone also matches a pull request from a fork's own `main`.
     endpoint = (
         f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&status=success&per_page=1"
         + (f"&event={event}" if event else "")
-        + (f"&created=%3C{created}" if created else "")
+        + f"&created=%3C{created}"
     )
     try:
         run = json.loads(gh(endpoint, ".workflow_runs[0]"))

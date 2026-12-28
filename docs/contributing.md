@@ -1602,8 +1602,14 @@ between). Work from it:
    first, on a branch, gated and pushed like any other pull request. The
    maintainer lands it. The fix is then made on a branch and lands again
    through the normal flow, with nobody waiting on it.
-2. **The failure is not in the landing's diff.** An older test failed that
-   fails only sometimes, and the landing was only the run it failed on.
+2. **The failure is not in the landing's diff.** First look at the runs
+   before this one: `main`'s CI runs can overlap, so landing A may break
+   `main` while landing B, landed after it, goes red first. If an earlier
+   landing's run on `main` is red, or still going, the failure may be that
+   landing's, and its author is asked under case 1; the issue attributes
+   only the failed run's own push range, never the landings before it. When
+   every earlier run is green, this is an older test that fails only
+   sometimes, and the landing was only the run it failed on.
    `main` is not reverted: a revert would remove work that broke nothing and
    leave the test as it is. Whoever takes the issue finds why the test fails
    and fixes that cause, with the failing run linked from the fix. A retry, a
@@ -2731,7 +2737,7 @@ so a test is repeated in the lanes that ordinarily run it:
 
 | Session | Files under | Repeats | Runs in |
 |---|---|---|---|
-| `tests_changed_repeat_unit` | `tests/unit` | 20 | a job beside every Python's unit leg |
+| `tests_changed_repeat_unit` | `tests/unit` | 20 | a job beside every Python's unit leg (on 3.10, where the unit leg is two jobs, one job repeats both) |
 | `tests_changed_repeat_guards` | `tests/unit` (the `interpreter_agnostic` family) | 5 | a job beside the 3.10 guards leg |
 | `tests_changed_repeat_e2e` | `tests/e2e` | 20 | a job beside the 3.10 and 3.14 e2e legs |
 | `tests_changed_repeat_browser` | the two browser suites | 10 | a step of each engine's `dashboard-e2e` job |

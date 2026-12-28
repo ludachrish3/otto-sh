@@ -236,6 +236,144 @@ def resolve_string(node: ast.expr, constants: "dict[str, str]") -> "str | None":
     return None
 
 
+def _template_tokens(template: ast.expr, target: str, values: "list[str]") -> "list[str] | None":
+    """*template* (an f-string over *target*, or *target* alone) spelled once per value.
+
+    Anything else an element can be (a call, a format spec, a second name) is not read.
+    """
+    if isinstance(template, ast.Name) and template.id == target:
+        return list(values)
+    if not isinstance(template, ast.JoinedStr):
+        return None
+    pieces: "list[str | None]" = []  # a literal piece, or None for the target
+    for piece in template.values:
+        if isinstance(piece, ast.Constant) and isinstance(piece.value, str):
+            pieces.append(piece.value)
+        elif (
+            isinstance(piece, ast.FormattedValue)
+            and isinstance(piece.value, ast.Name)
+            and piece.value.id == target
+            and piece.conversion == -1
+            and piece.format_spec is None
+        ):
+            pieces.append(None)
+        else:
+            return None
+    return ["".join(value if piece is None else piece for piece in pieces) for value in values]
+
+
+def _sequence_tokens(
+    node: ast.expr, bundles: "dict[str, list[str]]", constants: "dict[str, str]"
+) -> "list[str] | None":
+    """The string tokens of a sequence expression, or None when it is not one this reader knows.
+
+    A tuple or list literal; ``tuple(...)``/``list(...)`` of a comprehension (or a bare
+    comprehension) with one ``for`` over a known bundle or literal and no ``if``, whose element
+    is an f-string over the loop name.
+    """
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return flatten_tokens(node.elts, bundles, constants)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in ("tuple", "list")
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        return _sequence_tokens(node.args[0], bundles, constants)
+    if isinstance(node, (ast.GeneratorExp, ast.ListComp)) and len(node.generators) == 1:
+        generator = node.generators[0]
+        if generator.ifs or generator.is_async or not isinstance(generator.target, ast.Name):
+            return None
+        values = (
+            bundles.get(generator.iter.id)
+            if isinstance(generator.iter, ast.Name)
+            else _sequence_tokens(generator.iter, bundles, constants)
+        )
+        if values is None:
+            return None
+        return _template_tokens(node.elt, generator.target.id, values)
+    return None
+
+
+def flatten_tokens(
+    elements: "list[ast.expr]", bundles: "dict[str, list[str]]", constants: "dict[str, str]"
+) -> "list[str]":
+    """The string tokens *elements* spell, each ``*sequence`` expanded in place, at any depth.
+
+    A starred bundle name, or a starred sequence expression (:func:`_sequence_tokens`), is
+    replaced by its tokens, so a tuple that unpacks another tuple reads as the whole. What
+    this reader cannot resolve to a string (``*session.posargs``, a call) is dropped.
+    """
+    out: "list[str]" = []
+    for element in elements:
+        if isinstance(element, ast.Starred):
+            inner = (
+                bundles.get(element.value.id, [])
+                if isinstance(element.value, ast.Name)
+                else _sequence_tokens(element.value, bundles, constants)
+            )
+            out += inner or []
+        elif (token := resolve_string(element, constants)) is not None:
+            out.append(token)
+    return out
+
+
+def _read_bundles(
+    statements: "list[ast.stmt]", bundles: "dict[str, list[str]]", constants: "dict[str, str]"
+) -> None:
+    """Add to *bundles* each sequence assignment of *statements*, in source order."""
+    for node in statements:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and (tokens := _sequence_tokens(node.value, bundles, constants)) is not None
+        ):
+            bundles[node.targets[0].id] = tokens
+
+
+def _module_level(statements: "list[ast.stmt]") -> "list[ast.stmt]":
+    """*statements* in source order, with the bodies of module-level ``if``/``try``/``with``
+    spliced in; a function or class body is not entered."""
+    found: "list[ast.stmt]" = []
+    for node in statements:
+        found.append(node)
+        if isinstance(node, (ast.If, ast.With)):
+            found += _module_level([*node.body, *getattr(node, "orelse", [])])
+        elif isinstance(node, ast.Try):
+            handlers = [stmt for handler in node.handlers for stmt in handler.body]
+            found += _module_level([*node.body, *handlers, *node.orelse, *node.finalbody])
+    return found
+
+
+def sequence_bundles(tree: ast.Module, constants: "dict[str, str]") -> "dict[str, list[str]]":
+    """Name -> string tokens of every module-level tuple, list or ``tuple(<comprehension>)``.
+
+    Read in source order, through module-level ``if``/``try``/``with`` blocks and not into a
+    function, so a bundle may unpack one defined above it (``*OTHER``); the one reader of the
+    noxfile's argument bundles, shared by the invocation scan and the matrix pins. A name
+    assigned inside a function is not here: see :func:`local_bundles`.
+    """
+    bundles: "dict[str, list[str]]" = {}
+    _read_bundles(_module_level(tree.body), bundles, constants)
+    return bundles
+
+
+def local_bundles(
+    function: ast.FunctionDef, bundles: "dict[str, list[str]]", constants: "dict[str, str]"
+) -> "dict[str, list[str]]":
+    """*bundles* as *function* sees them: its own assignments over a copy, never the module's.
+
+    Read in ``ast.walk`` order (outer statements before the blocks nested in them), which is
+    source order for a function whose assignments are not nested. A local of the same name
+    shadows the module bundle inside the function only.
+    """
+    visible = dict(bundles)
+    _read_bundles([n for n in ast.walk(function) if isinstance(n, ast.Assign)], visible, constants)
+    return visible
+
+
 def _python_marker_expressions(source: Path) -> list[str]:
     """Every marker expression passed via ``-m`` anywhere in *source*.
 
@@ -838,8 +976,10 @@ def _python_pytest_invocations(
     which is precisely the distinction G8f is about. Keeping each invocation
     whole makes the ABSENCE of a flag readable.
 
-    ``*BUNDLE`` arguments are expanded from module-level tuple/list
-    assignments (``HOSTLESS_TEST_ARGS``). Non-literal arguments are dropped
+    ``*BUNDLE`` arguments are expanded from tuple/list assignments
+    (``HOSTLESS_TEST_ARGS``), a bundle that unpacks another bundle and a
+    ``tuple(f"--ignore={d}" for d in OTHER)`` over one included
+    (:func:`sequence_bundles`). Non-literal arguments are dropped
     (``_junitxml(session, ...)``, ``*session.posargs``, and by default
     ``DASHBOARD_MARKER_EXPR``); every way that can be wrong is wrong in the
     loud direction FOR G8f — a dropped path makes an invocation look path-less
@@ -864,30 +1004,23 @@ def _python_pytest_invocations(
     """
     tree = ast.parse(source.read_text())
     constants = _string_constants(tree) if resolve_names else {}
-    bundles: "dict[str, list[ast.expr]]" = {
-        node.targets[0].id: list(node.value.elts)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and len(node.targets) == 1
-        and isinstance(node.targets[0], ast.Name)
-        and isinstance(node.value, (ast.Tuple, ast.List))
-    }
-
-    def literals(seq: "list[ast.expr]") -> "list[str]":
-        out: "list[str]" = []
-        for elt in seq:
-            if isinstance(elt, ast.Starred) and isinstance(elt.value, ast.Name):
-                members = [resolve_string(e, constants) for e in bundles.get(elt.value.id, [])]
-            else:
-                members = [resolve_string(elt, constants)]
-            out += [m for m in members if m is not None]
-        return out
-
+    bundles = sequence_bundles(tree, constants)
     root: "ast.AST" = tree
+    # (a subtree, the bundles it sees): a function's own assignments are visible in it only
+    views: "list[tuple[ast.AST, dict[str, list[str]]]]" = [
+        (
+            node,
+            local_bundles(node, bundles, constants)
+            if isinstance(node, ast.FunctionDef)
+            else bundles,
+        )
+        for node in tree.body
+    ]
     if scope is not None:
         matches = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == scope]
         assert matches, f"{source.name} has no top-level function {scope!r}"
         root = matches[0]
+        views = [(root, local_bundles(matches[0], bundles, constants))]
         if python is not None:
             root = ast.Module(
                 body=_branch_for(python, root.body, _string_constants(tree)), type_ignores=[]
@@ -907,17 +1040,20 @@ def _python_pytest_invocations(
             f"shape this reader cannot resolve — only a top-level `if`/`elif`/`else` "
             f"ladder is read, and only for a run that names its interpreter"
         )
+    if scope is not None and python is not None:
+        views = [(root, views[0][1])]  # the ladder resolved for *python*, not the whole function
     found: "list[list[str]]" = []
-    for node in ast.walk(root):
-        if isinstance(node, ast.Call):
-            seq = list(node.args)
-        elif isinstance(node, (ast.Tuple, ast.List)):
-            seq = list(node.elts)
-        else:
-            continue
-        tokens = literals(seq)
-        if "pytest" in tokens:
-            found.append(tokens)
+    for subtree, visible in views:
+        for node in ast.walk(subtree):
+            if isinstance(node, ast.Call):
+                seq = list(node.args)
+            elif isinstance(node, (ast.Tuple, ast.List)):
+                seq = list(node.elts)
+            else:
+                continue
+            tokens = flatten_tokens(seq, visible, constants)
+            if "pytest" in tokens:
+                found.append(tokens)
     return found
 
 
@@ -2581,6 +2717,98 @@ def test_the_stability_campaign_spells_no_lane_of_its_own(tmp_path: Path) -> Non
     )
     assert _python_pytest_invocations(probe) == [["uv", "run", "pytest", "-m", "concurrency"]]
     assert _python_marker_expressions(probe) == ["concurrency"]
+
+
+def test_a_bundle_in_a_module_level_block_is_read_and_one_in_a_function_is_not() -> None:
+    source = (
+        'TOP = ("a",)\n'
+        "if True:\n"
+        '    IN_IF = (*TOP, "b")\n'
+        "try:\n"
+        '    IN_TRY = ("c",)\n'
+        "except ImportError:\n"
+        '    IN_EXCEPT = ("d",)\n'
+        "with open('x'):\n"
+        '    IN_WITH = ("e",)\n'
+        "def f():\n"
+        '    IN_FUNCTION = ("z",)\n'
+    )
+    assert sequence_bundles(ast.parse(source), {}) == {
+        "TOP": ["a"],
+        "IN_IF": ["a", "b"],
+        "IN_TRY": ["c"],
+        "IN_EXCEPT": ["d"],
+        "IN_WITH": ["e"],
+    }
+
+
+def test_a_function_local_name_never_overwrites_a_module_bundle(tmp_path: Path) -> None:
+    """Module bundles come from the module body; a local of the same name is read inside its
+    own function only, in the scan and in the shared bundle reader."""
+    source = (
+        'BUNDLE = ("tests/unit", "-m", "module")\n'
+        "def shadows(session):\n"
+        '    BUNDLE = ("tests/e2e", "-m", "local")\n'
+        '    session.run("pytest", *BUNDLE)\n'
+        "def plain(session):\n"
+        '    session.run("pytest", *BUNDLE)\n'
+    )
+    tree = ast.parse(source)
+    assert sequence_bundles(tree, {})["BUNDLE"] == ["tests/unit", "-m", "module"]
+    probe = tmp_path / "shadow.py"
+    probe.write_text(source)
+    assert _python_pytest_invocations(probe, scope="plain") == [
+        ["pytest", "tests/unit", "-m", "module"]
+    ]
+    assert _python_pytest_invocations(probe, scope="shadows") == [
+        ["pytest", "tests/e2e", "-m", "local"]
+    ]
+    # unscoped, each function still sees its own view
+    assert _python_pytest_invocations(probe) == [
+        ["pytest", "tests/e2e", "-m", "local"],
+        ["pytest", "tests/unit", "-m", "module"],
+    ]
+
+
+def test_the_invocation_scan_reads_a_bundle_that_unpacks_another_and_a_derived_ignore_list(
+    tmp_path: Path,
+) -> None:
+    """Positive control for the noxfile's two-part unit session: a tuple expanded in a tuple, and
+    `--ignore=` flags derived from the directory tuple by a comprehension, read as written.
+
+    A reader that dropped either would see the heavy part with no roots (a path-less run, the
+    widest reach there is) and the rest part with no skips (the heavy directories twice).
+    """
+    probe = tmp_path / "parts.py"
+    probe.write_text(
+        'DIRS = ("tests/unit/a", "tests/unit/b")\n'
+        'SKIPS = tuple(f"--ignore={d}" for d in DIRS)\n'
+        "BARE = tuple(d for d in DIRS)\n"
+        'HEAVY = (*DIRS, "-m", "not x")\n'
+        'REST = ("tests/unit", *SKIPS, "-m", "not x")\n'
+        'ODD = tuple(f"{d!r}" for d in DIRS)\n'
+        "FILTERED = tuple(d for d in DIRS if d)\n"
+        "def heavy(session):\n"
+        '    session.run("pytest", *HEAVY, *session.posargs)\n'
+        "def rest(session):\n"
+        '    session.run("pytest", *REST, *ODD, *FILTERED, *BARE)\n'
+    )
+    assert _python_pytest_invocations(probe, scope="heavy") == [
+        ["pytest", "tests/unit/a", "tests/unit/b", "-m", "not x"]
+    ]
+    # ODD (a conversion) and FILTERED (an `if`) are shapes the reader refuses: nothing of them
+    assert _python_pytest_invocations(probe, scope="rest") == [
+        [
+            "pytest",
+            "tests/unit",
+            "--ignore=tests/unit/a",
+            "--ignore=tests/unit/b",
+            "-m",
+            "not x",
+            "tests/unit/a",
+            "tests/unit/b",
+        ]
+    ]
 
 
 # --- Bed proofs (`release_proof`: tests/integration/host/test_console_release_bed.py)

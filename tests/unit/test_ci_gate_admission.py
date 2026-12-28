@@ -16,7 +16,7 @@ from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_coverage_floors import makefile_variable
-from tests.unit.test_lane_invariants import _PRIMARY_CI_SESSIONS
+from tests.unit.test_lane_invariants import _PRIMARY_CI_SESSIONS, _UNIT_PARTS, _UNIT_SESSION
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -54,6 +54,18 @@ def test_gate_admission_runs_on_every_event_and_polls_only_when_it_awaits_the_st
     }
     noop = [s for s in job["steps"] if s.get("if") == SKIPS]
     assert len(noop) == 1
+
+
+def test_each_push_to_main_has_its_own_run_and_a_pull_request_keeps_only_its_newest():
+    """In one group for all of main, a landing's run would wait for the one before it, and
+    GitHub would drop all but the newest of the waiting ones."""
+    pull_request = "github.event_name == 'pull_request'"
+    assert CI["concurrency"] == {
+        "group": "ci-${{ github.workflow }}-${{ "
+        + pull_request
+        + " && github.ref || github.sha }}",
+        "cancel-in-progress": "${{ " + pull_request + " }}",
+    }
 
 
 def test_only_a_pull_request_dependabot_did_not_author_awaits_the_status():
@@ -320,18 +332,35 @@ def _fold_sessions() -> "list[str]":
     return makefile_variable(_MAKEFILE, "HOSTLESS_FOLD_SESSIONS").split()
 
 
+def _nox_sessions() -> "list[str]":
+    """The three hostless sessions, as nightly and `make nox-hostless` run them whole."""
+    return makefile_variable(_MAKEFILE, "HOSTLESS_NOX_SESSIONS").split()
+
+
 def test_every_list_of_the_primarys_sessions_is_the_fold_list():
-    """CI's primary matrix, nightly's 3.10 row and the partition pin's list are the sessions
-    the fold combines: a session uploaded but not folded would leave the floor judged on part
-    of the primary's selection."""
+    """CI's primary matrix and the partition pin's list are the sessions the fold combines: a
+    session uploaded but not folded would leave the floor judged on part of the primary's
+    selection. Nightly's 3.10 row runs the three whole sessions, which are the fold's with the
+    unit session as its two parts."""
     fold = set(_fold_sessions())
     assert fold, "the fold names no session"
     assert set(CI["jobs"]["tests-primary"]["strategy"]["matrix"]["session"]) == fold
     (row,) = [
         r for r in matrix_rows(NIGHTLY["jobs"]["unit-matrix"]) if r["python-version"] == "3.10"
     ]
-    assert {s.removesuffix("-3.10") for s in row["sessions"].split()} == fold
+    assert {s.removesuffix("-3.10") for s in row["sessions"].split()} == set(_nox_sessions())
     assert set(_PRIMARY_CI_SESSIONS) == fold
+
+
+def test_the_fold_is_the_whole_sessions_with_the_unit_session_as_its_two_parts():
+    """`make nox-hostless` runs the whole unit session on every Python; CI's primary leg runs
+    it as two parts, each uploading its own data. Two lists, one decision: the fold is the
+    other with the unit session replaced by its parts, in place."""
+    whole = _nox_sessions()
+    assert whole.count(_UNIT_SESSION) == 1, whole
+    expected = [p for s in whole for p in (_UNIT_PARTS if s == _UNIT_SESSION else (s,))]
+    assert _fold_sessions() == expected
+    assert not set(_UNIT_PARTS) & set(whole), "a part is not a session `make nox-hostless` runs"
 
 
 def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downloads_it():

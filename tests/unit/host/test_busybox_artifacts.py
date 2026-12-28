@@ -1795,10 +1795,14 @@ _ARTIFACT_CACHE_PATH = "~/.cache/otto/busybox"
 # substituted from the job's matrix rows first, so these are the literal
 # session names a row executes, never the expression that names them.
 #
-# The changed-test repeats of those two lanes select it too, when a pull
-# request changes it, and run in jobs of their own (#1252).
+# The support-matrix file is `interpreter_agnostic`: the guards session runs it,
+# and so does the guards repeat when a pull request changes it, in a job of its
+# own (#1252). The unit spellings, the primary's two parts among them, are here
+# because each enters `tests/unit`; that they deselect the file is not modelled.
 _UNIT_TREE_ENTRYPOINTS = (
     "nox -s tests_hostless_unit-",
+    "nox -s tests_hostless_unit_heavy-",
+    "nox -s tests_hostless_unit_rest-",
     "nox -s tests_hostless_guards-",
     "nox -s tests_changed_repeat_unit-",
     "nox -s tests_changed_repeat_guards-",

@@ -23,6 +23,7 @@ from scripts.local_gate_status import REQUIRED_CONTEXTS_FILE, required_contexts
 from tests._fixtures.gha_matrix import expand_names, matrix_rows, render
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.root_conftest_pytester import outer_session_free_env
+from tests.unit.test_lane_invariants import _UNIT_PARTS, _UNIT_SESSION
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -44,11 +45,16 @@ _REPEAT_JOBS = {
     "repeat-canary": "tests-canary",
     "repeat-interior": "tests",
 }
+# Each lane session -> the repeat session that repeats it. The unit tier's two parts, which only
+# the primary runs, are repeated together by the unit session's one repeat.
 _LANE_OF = {
     "tests_hostless_unit": "tests_changed_repeat_unit",
+    **dict.fromkeys(_UNIT_PARTS, "tests_changed_repeat_unit"),
     "tests_hostless_e2e": "tests_changed_repeat_e2e",
     "tests_hostless_guards": "tests_changed_repeat_guards",
 }
+# lane job -> {the session a repeat row names -> the lane sessions the job runs for it}.
+_PARTS_OF = {"tests-primary": {_UNIT_SESSION: _UNIT_PARTS}}
 
 
 def _noxfile():
@@ -501,7 +507,7 @@ def test_ci_checks_out_the_parent_the_repeat_diffs_against(job_id: str) -> None:
 def test_each_hostless_lane_row_has_one_repeat_row_that_repeats_it_on_its_python(
     job_id: str,
 ) -> None:
-    """The repeat job's rows are the lane job's rows, each paired with its lane's repeat."""
+    """Every row of the lane job is covered by its family's repeat row on the same Python."""
     lane_id = _REPEAT_JOBS[job_id]
     job = _CI["jobs"][job_id]
     step = _repeat_step(job)
@@ -510,10 +516,30 @@ def test_each_hostless_lane_row_has_one_repeat_row_that_repeats_it_on_its_python
         lane_run = render(_CI_JOBS[lane_id], row)
         lane, python = lane_run.removeprefix("uv run nox -s ").rsplit("-", 1)
         assert render(step["run"], row) == f"uv run nox -s {_LANE_OF[lane]}-{python}"
-        lane_runs.append(lane_run)
+        # one repeat row may cover several lane legs: a family run as parts (the unit session)
+        # is one repeat row here and one lane row per part there
+        parts = _PARTS_OF.get(lane_id, {}).get(lane, (lane,))
+        lane_runs += [f"uv run nox -s {part}-{python}" for part in parts]
     assert lane_runs == [
         render(_CI_JOBS[lane_id], row) for row in matrix_rows(_CI["jobs"][lane_id])
     ]
+
+
+def test_the_unit_tiers_two_parts_are_repeated_by_one_job() -> None:
+    """The primary runs the unit tier as two lane rows and repeats it once.
+
+    The one repeat row names the whole unit session, whose selection is what the two parts
+    share out between them; neither part has a repeat row of its own, and nothing runs the
+    repeat twice (a second job would repeat every changed unit file twice).
+    """
+    lane_rows = matrix_rows(_CI["jobs"]["tests-primary"])
+    repeat_rows = matrix_rows(_CI["jobs"]["repeat-primary"])
+    unit_repeat = _LANE_OF[_UNIT_SESSION]
+    parts = [row["session"] for row in lane_rows if _LANE_OF[row["session"]] == unit_repeat]
+    assert parts == list(_UNIT_PARTS), lane_rows
+    assert [row["session"] for row in repeat_rows].count(_UNIT_SESSION) == 1, repeat_rows
+    assert not [row for row in repeat_rows if row["session"] in _UNIT_PARTS], repeat_rows
+    assert [row["repeat"] for row in repeat_rows].count(unit_repeat) == 1, repeat_rows
 
 
 def test_every_repeat_session_ci_names_exists_for_that_python() -> None:
