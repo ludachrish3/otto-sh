@@ -975,7 +975,8 @@ Vagrant.configure("2") do |config|
     def provision_busybox_bed(vm)
         provision_bed_script(
             vm, "busybox", nil, "busybox-qemu", dir: "guests",
-            reads: ["scripts/build_busybox_guest_images.py", "tests/_ambient_env.py",
+            reads: ["scripts/bed/guests/_seed.sh", "scripts/build_busybox_guest_images.py",
+                    "tests/_ambient_env.py",
                     "tests/_fixtures/busybox.py", "tests/_fixtures/busybox_pins.json"]
         )
     end
@@ -1135,7 +1136,7 @@ EOF
     def provision_chaos_guest(vm)
         provision_bed_script(
             vm, "chaos", nil, "chaos-guest", dir: "guests",
-            reads: ["scripts/render_chaos_guest_seed.py"]
+            reads: ["scripts/bed/guests/_seed.sh", "scripts/render_chaos_guest_seed.py"]
         )
     end
 

@@ -802,6 +802,11 @@ def _fetch(release: BusyBoxRelease, target: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def pin_of(release: BusyBoxRelease) -> str:
+    """Return the sha256 *release* is pinned to, or an empty string when it has no pin."""
+    return _load_pins().get(release.filename, "")
+
+
 def require_pin(release: BusyBoxRelease) -> None:
     """Raise :class:`BusyBoxDriftError` unless *release* has a non-empty pin.
 
@@ -809,7 +814,7 @@ def require_pin(release: BusyBoxRelease) -> None:
     skips the comparison for a release with no pin, so a consumer that must not trust an unpinned
     artifact asks here first.
     """
-    if not _load_pins().get(release.filename):
+    if not pin_of(release):
         raise BusyBoxDriftError(f"BusyBox {release.filename} has no pin in {_PINS.name}")
 
 

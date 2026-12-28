@@ -2,13 +2,15 @@
 # the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and the Unix lanes run against
 # them, each in its own job with its own bed. The job `guests-lane` runs the lanes that need all
 # four containers and the QEMU guests in them, from the Zephyr firmware that the job `firmware`
-# builds. Which lanes a run has, and what each needs (its command, its labs, whether it has
-# guests), is the table RUNNER_LANES in scripts/bed/hosted.py, read by the step `The lanes to run`
+# builds and the files the guests would download (their kernel, dropbear, libcrypt, BusyBox binaries
+# and the reboot guest's cloud image) that the job `guest-files` keeps. Which lanes a run has, and
+# what each needs (its command, its labs, whether it has guests), is the table RUNNER_LANES in
+# scripts/bed/hosted.py, read by the step `The lanes to run`
 # of the first job; no lane is named here. Every lane job also takes its base images from the
 # job `base-images`, which keeps them in the Actions cache, so that Docker Hub is asked only when
 # the cache has no entry for these names (a first run, a changed name, an expired entry) or when
 # the mirror lacks something. A pull request reads the caches of `main` but cannot fill them, so
-# a push to `main` runs `admission`, `base-images` and `firmware` alone, to fill them.
+# a push to `main` runs `admission`, `base-images`, `firmware` and `guest-files` alone, to fill them.
 #
 # A run on its own REPORTS: nothing requires it, a red run holds no merge, and it is a workflow of
 # its own so that a red run cannot hold a Dependabot bump, which waits on ci.yml alone. A lane
@@ -18,8 +20,8 @@
 # It starts on a pull request to main (the lanes no CI job hosts), on a push to main (the caches
 # only), by hand with `runs` fresh copies (1 to 10) of all the lanes, each copy on a bed of its
 # own, and when ci.yml calls it with a JSON list of lane keys, one copy of each. No image is
-# published and no job writes anything but its own artifacts, the firmware and base-image caches
-# and the caches the setup action writes: the permissions are read-only, and `statuses: read` is
+# published and no job writes anything but its own artifacts, the firmware, base-image and
+# guest-file caches and the caches the setup action writes: the permissions are read-only, and `statuses: read` is
 # held by the first job alone.
 #
 # The Python is the one the local bed runs, the first line of .python-versions (3.10).
@@ -340,17 +342,106 @@ jobs:
           path: firmware
           key: ${{ steps.key.outputs.key }}
 
+  # The files the guests download while a bed comes up, kept in the Actions cache and handed to the
+  # guests lanes as an artifact of this run (scripts/bed/guest_files.py): the BusyBox guests' kernel
+  # and dropbear, their pinned BusyBox binaries and the reboot guest's cloud image. The cache key is
+  # the hash of `guest_files names`: every file's name, pin and URLs and a hash of the guest
+  # scripts' own download functions, so a changed pin, URL or recipe refills it, and no `restore-keys`,
+  # so a changed name never meets older bytes. A kernel or libcrypt deb is the archive's current one
+  # when the entry is filled; the key does not name the day, so an entry GitHub dropped is refilled
+  # with the archive's current debs, and a pull request's entry may differ from main's. One run is
+  # consistent: it takes one directory, whole. What comes out of the cache is
+  # verified like what a fill makes (every sum, every pin, nothing missing or extra), and a
+  # directory that does not verify fails here, naming what is wrong: it is never filled again in
+  # silence. Only a fill that verified saves the cache. The artifact is about 660 MB of files that
+  # do not compress (an image, debs, a bz2), so it is stored as they are, and only when a guests
+  # lane will take it: the verify and the cache save are every run's. The files are held more
+  # than once for a while (the cache, the directory, the artifact), and each guests lane copies the
+  # image into its container as well; the step after the verify prints the disk this job leaves,
+  # and the lane's own diagnostics keep the disk of the runner.
+  # A called run with no guests lane has no use for it and skips it, as it does the firmware; every
+  # other run fills it (a push to `main` for the cache).
+  guest-files:
+    name: guest-files
+    needs: [admission]
+    if: ${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}
+    # The debs are this release's own, and the key does not name it: with another release, raise
+    # LAYOUT in scripts/bed/guest_files.py.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.10"
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # No uv cache, as admission's: this job runs one short command.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
+
+      - name: Set up Python 3.10
+        run: uv python install 3.10
+
+      - name: The cache key
+        id: key
+        run: |
+          set -euo pipefail
+          hash=$(uv run python -m scripts.bed.guest_files names | sha256sum | cut -d' ' -f1)
+          echo "key=bed-guest-files-${RUNNER_OS}-${RUNNER_ARCH}-${hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the guest files of these names
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: guest-files
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Download the guest files
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: uv run python -m scripts.bed.guest_files fill --out "$PWD/guest-files"
+
+      # After a hit and after a fill alike: the one definition of a complete directory.
+      - name: Verify the guest files
+        run: uv run python -m scripts.bed.guest_files verify --dir "$PWD/guest-files"
+
+      - name: The disk the guest files leave
+        run: |
+          set -euo pipefail
+          du -sh guest-files
+          df -h .
+
+      - name: Hand the guest files to the guests lanes
+        if: needs.admission.outputs.guests != '[]'
+        uses: actions/upload-artifact@v7
+        with:
+          name: guest-files
+          path: guest-files
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Keep the guest files for the next run of these names
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: guest-files
+          key: ${{ steps.key.outputs.key }}
+
   # The lanes that run on the guests as well: test1 to test4 and the QEMU guests, in one container
   # each, from this run's firmware. A record of admission's `guests` output names a lane, its
   # command and the labs its view holds; an empty list is skipped.
-  # The job runs whenever admission passed, and its first steps fail unless the firmware and
-  # base-images jobs succeeded, so one of them that failed, ran out of time or was skipped turns
+  # The job runs whenever admission passed, and its first steps fail unless the firmware, guest-files
+  # and base-images jobs succeeded, so one of them that failed, ran out of time or was skipped turns
   # every guests lane red instead of skipping it (a run cancelled as a whole starts no lane); the
   # Unix lanes above wait for the base images alone, and fail the same way. A job that fails there
   # has no bed, so the steps after are for a job that got past it.
   guests-lane:
     name: ${{ matrix.record.lane }} (copy ${{ matrix.copy }})
-    needs: [admission, firmware, base-images]
+    needs: [admission, firmware, guest-files, base-images]
     if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.guests != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -377,6 +468,12 @@ jobs:
           echo "the base-images job's result is '${{ needs.base-images.result }}': the bed has no images to build from" >&2
           exit 1
 
+      - name: The guest-files job must have succeeded
+        if: needs.guest-files.result != 'success'
+        run: |
+          echo "the guest-files job's result is '${{ needs.guest-files.result }}': the guests have no files to start from" >&2
+          exit 1
+
       - uses: actions/checkout@v7.0.1
 
       - name: Set up the toolchain and the bed's own commands
@@ -390,36 +487,43 @@ jobs:
           name: images
           path: ${{ runner.temp }}/images
 
+      - name: Fetch the guest files
+        uses: actions/download-artifact@v8
+        with:
+          name: guest-files
+          path: ${{ runner.temp }}/guest-files
+
       - name: Fetch the firmware
         uses: actions/download-artifact@v8
         with:
           name: firmware
           path: ${{ runner.temp }}/firmware
 
-      # `up` checks the firmware against this checkout's inputs (zephyr_build.sh verify) and the
-      # base images against its names before any container starts, and a file that fails is named.
+      # `up` checks the firmware against this checkout's inputs (zephyr_build.sh verify), the base
+      # images against its names and the guest files against theirs before any container starts,
+      # and a file that fails is named. The guests download nothing while they start.
       # Its time limit, the lane's and the diagnostics' together are below the job's, so the
       # diagnostics always run.
       - name: Bring the bed up
         timeout-minutes: 30
-        run: uv run python -m scripts.bed.runner_bed up --firmware "$RUNNER_TEMP/firmware" --images "$RUNNER_TEMP/images"
+        run: uv run python -m scripts.bed.runner_bed up --firmware "$RUNNER_TEMP/firmware" --images "$RUNNER_TEMP/images" --guest-files "$RUNNER_TEMP/guest-files"
 
       - name: Run the lane
         timeout-minutes: 75
         run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- $LANE_COMMAND
 
       - name: A lane that leaves the tree changed is red
-        if: always() && needs.firmware.result == 'success' && needs.base-images.result == 'success'
+        if: always() && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'
         uses: ./.github/actions/bed-tree-clean
 
       - name: Diagnostics, peak memory and disk
-        if: always() && needs.firmware.result == 'success' && needs.base-images.result == 'success'
+        if: always() && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'
         continue-on-error: true
         timeout-minutes: 5
         run: uv run python -m scripts.bed.runner_bed diagnostics --out reports/bed/diag
 
       - name: Keep the results
-        if: always() && needs.firmware.result == 'success' && needs.base-images.result == 'success'
+        if: always() && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:

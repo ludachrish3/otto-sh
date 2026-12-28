@@ -15,7 +15,7 @@ import pytest
 
 from scripts.build_busybox_guest_images import GUEST_TABLE
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.unit.scripts._bed_guest_harness import GuestBed, GuestScriptBed
+from tests.unit.scripts._bed_guest_harness import GuestBed, GuestScriptBed, seed_directory
 from tests.unit.scripts._bed_guest_harness import restarts as _restarts
 from tests.unit.scripts._chaos_guest_harness import UNIT as CHAOS_UNIT
 from tests.unit.scripts._chaos_guest_harness import ChaosGuestBed
@@ -388,3 +388,81 @@ def test_uname_names_a_bed_host_by_default_and_is_the_real_one_otherwise(tmp_pat
     assert (bed.root / "arch").read_text().strip() == "aarch64"
     bed.run_inline("uname -n > name", STUB_HOSTNAME="otto")
     assert (bed.root / "name").read_text().strip() == "otto"
+
+
+# --- the guest-files directory, the one rule of the scripts that download -------------------
+
+
+def _first_download_busybox(tmp_path: Path) -> GuestScriptBed:
+    bed = GuestBed(tmp_path)
+    bed.seed(kernel=False, dropbear=False)
+    return bed
+
+
+def _first_download_chaos(tmp_path: Path) -> GuestScriptBed:
+    bed = ChaosGuestBed(tmp_path)
+    bed.seed()
+    return bed
+
+
+@pytest.mark.parametrize("make", [_first_download_busybox, _first_download_chaos])
+def test_a_directory_with_none_of_a_scripts_files_fails_its_install_and_downloads_nothing(
+    tmp_path, make
+):
+    """The same input to both scripts: with the directory present, a missing file is a failure
+    that names where it was looked for, and no download, package list or `apt-get download`
+    is made in its place."""
+    bed = make(tmp_path)
+    directory = seed_directory(bed, {"unrelated": b"x"})
+    run = bed.run_guest("install")
+    assert run.returncode == 1
+    assert str(directory) in run.stderr
+    assert "nothing is downloaded in its place" in run.stderr
+    assert [c for c in run.calls if c.startswith(("curl", "apt-get download", "apt-cache"))] == []
+    assert [c for c in run.calls if c.startswith("apt-get") and c.endswith(" update")] == []
+
+
+@pytest.mark.parametrize("make", [_first_download_busybox, _first_download_chaos])
+def test_the_scripts_read_the_directorys_path_from_hosts_json_and_restate_it_nowhere(
+    tmp_path, make
+):
+    bed = make(tmp_path)
+    hosts = bed.checkout / "scripts/bed/hosts.json"
+    where = json.loads(hosts.read_text())["bed"]["guest_files_dir"]
+    hosts.write_text(hosts.read_text().replace(where, "/srv/elsewhere"))
+    elsewhere = bed.root / "srv/elsewhere"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "manifest.sha256").write_text("")
+    run = bed.run_guest("install")
+    assert run.returncode == 1
+    assert str(elsewhere) in run.stderr
+    for script in ("_lib.sh", "_seed.sh", "busybox.sh", "chaos.sh"):
+        assert where not in (CHECKOUT_ROOT / "scripts/bed/guests" / script).read_text()
+
+
+@pytest.mark.parametrize("make", [_first_download_busybox, _first_download_chaos])
+def test_a_runner_container_that_does_not_find_the_directory_fails_and_downloads_nothing(
+    tmp_path, make
+):
+    """runner_bed mounts the directory in every container that runs these scripts, and puts the run
+    file there: a run file and no directory is a mount that failed, never a machine to download."""
+    bed = make(tmp_path)
+    run_file = bed.root / "etc/otto-bed/run"
+    run_file.parent.mkdir(parents=True)
+    run_file.write_text("test1 busybox\n")
+    run = bed.run_guest("install")
+    assert run.returncode == 1
+    assert "is not mounted: nothing is downloaded in its place" in run.stderr
+    assert [c for c in run.calls if c.startswith(("curl", "apt-get", "apt-cache"))] == []
+
+
+def test_the_seed_mechanism_is_no_part_of_the_firmware_recipe():
+    """The Zephyr firmware's cache key and the local bed's `zephyr_build.sh verify` hash the recipe
+    files; a seed function there would make every edit of it a firmware rebuild."""
+    from scripts.bed import zephyr_guests
+
+    assert "scripts/bed/guests/_seed.sh" not in zephyr_guests.RECIPE
+    for relative in zephyr_guests.RECIPE:
+        text = (CHECKOUT_ROOT / relative).read_text()
+        for word in ("guest_seed_", "guest_fetch_verb", "guest_files_dir", "_seed.sh"):
+            assert word not in text, (relative, word)
