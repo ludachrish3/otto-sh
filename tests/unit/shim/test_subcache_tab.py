@@ -243,15 +243,16 @@ def test_a_tab_meeting_another_installations_refresher_does_not_wait(shim_ws, mo
     monkeypatch.setattr(subcache_refresh, "poll", counted)
     try:
         out = shim_answer(shim_ws, "otto host ")
+        # Read under the lock: once it is free, the refresher that warmed this workspace, if it
+        # has not ended yet, may take the request.
+        requested = subcache_refresh.pending(workspace, store_name())
     finally:
         lock.release(generation)
     assert out.items is not None
     assert _host_ids(out.items) == set(), "answered at once, with what is present"
     assert polls == [], "it read the lock's owner and polled nothing"
     # Its one request also carries the absent records its next words may need (holders).
-    assert "labs_hosts" in subcache_refresh.pending(workspace, store_name()), (
-        "its request stays for a refresher of this version"
-    )
+    assert "labs_hosts" in requested, "its request stays for a refresher of this version"
 
 
 def test_a_burst_of_tabs_against_a_stale_subcache_starts_exactly_one_refresher(
@@ -574,12 +575,14 @@ def test_a_tab_never_waits_on_a_lock_with_no_owner(shim_ws, monkeypatch):
     monkeypatch.setattr(subcache_refresh, "start", lambda *a, **k: pytest.fail("spawned"))
     try:
         out = shim_answer({**shim_ws, subcache.BUILD_TIMEOUT_ENV_VAR: "30"}, "otto host ")
+        # Read under the lock, while no refresher can take it.
+        requested = subcache_refresh.pending(workspace, store_name())
     finally:
         Path(lock.path).rmdir()
     assert out.items is not None
     assert _host_ids(out.items) == set()
     assert polls == [], "it never polled the ownerless lock"
-    assert "labs_hosts" in subcache_refresh.pending(workspace, store_name())
+    assert "labs_hosts" in requested
 
 
 # --- workspaces --------------------------------------------------------------------------
