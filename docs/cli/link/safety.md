@@ -263,7 +263,9 @@ not change it. An `ingress` or `clsact` qdisc of your own (`ffff:`) is not part
 of the tree: otto leaves it alone, and what the interface sends is impaired
 beside it. A netem root without the handle, such as one an earlier otto
 release placed, still counts as otto's on an interface that a link places
-on, and the next `impair` rewrites it with the handle.
+on, and the next `impair` rewrites it with the handle. On any other interface it
+is foreign. An empty `prio` root with neither a selector nor a guard in it
+impairs nothing and is not reported there, also when it was otto's.
 
 For what an interface receives, the same trees sit on an `ifb` device of otto's.
 Its name is `ottoifb` and the interface's index, which is the first number in
@@ -284,6 +286,10 @@ Two things otto does not check. A filter of your own on another interface that
 sends packets to otto's device loses its target when the device goes. And like on
 the sending side, a change you make between otto's read and its next command is
 not seen.
+
+`otto link repair --all` and `otto run cleanup` go by these marks alone where no
+link places an impairment, so they also end one that somebody else's otto made
+(see [Impairments somebody left behind](repair.md#impairments-somebody-left-behind)).
 
 ## Elevation
 

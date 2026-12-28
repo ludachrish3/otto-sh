@@ -572,6 +572,27 @@ def test_an_unplaced_end_beside_a_host_that_does_not_answer_still_fails_the_reap
     assert "unresolved" not in capsys.readouterr().out
 
 
+def test_a_host_whose_qdiscs_cannot_be_read_fails_the_reap(cell, doubles, monkeypatch, capsys):
+    """The repair pass that follows a cancelled timer may have missed an impairment there."""
+    from tests.unit.link.test_manage_impair import _bed
+
+    links_lab, test1, *_ = _bed()
+    monkeypatch.setattr(bed_lease, "load_labs", lambda *args: links_lab)
+    monkeypatch.setattr(bed_reap, "repair_links", _real_repair_links)
+    answered = test1.exec
+
+    async def lost(cmd, **kw):
+        if cmd == receive.ALL_QDISCS_COMMAND:
+            raise ConnectionError("down")
+        return await answered(cmd, **kw)
+
+    test1.exec = lost
+    doubles.snapshots["test2"] = [_snap(impair_timers=frozenset({"200 edge eth1.100"})), _snap()]
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "test1: could not be fully read for impairments no link places" in out
+
+
 def test_a_sibling_link_sharing_the_id_keeps_its_live_failure(monkeypatch, capsys):
     """Defensive filter test for two failure messages sharing a link id."""
     from otto.link.manage import RepairAllReport

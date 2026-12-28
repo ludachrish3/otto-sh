@@ -187,7 +187,7 @@ async def test_clear_of_a_legacy_root_deletes_it() -> None:
     host = _host()
     host.qdisc_texts = [LEGACY_20_TEXT, ""]
     outcome = await clear_site(host, NetEmImpairer(), SITE, OWNER, selector=None)
-    assert outcome == ClearOutcome(True, 0)
+    assert outcome == ClearOutcome(True, 0, root_removed=True)
     assert host.sudo_commands == ["tc qdisc del dev eth1.100 root"]
 
 

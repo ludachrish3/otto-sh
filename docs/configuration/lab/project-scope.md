@@ -405,7 +405,9 @@ Some commands still run with nothing in scope:
 | the unscoped commands ({ref}`project-scope-exceptions`) | run |
 
 `otto run cleanup` exits 0 when its lab-wide steps succeed.  It resets
-impairments and reaps tunnels across the whole lab as always, and declines
+impairments (also those that [no link
+places](../../cli/link/repair.md#impairments-somebody-left-behind)) and reaps
+tunnels across the whole lab as always, and declines
 the steps that need a host in play, one line each.  The first line carries
 the `skipped:` label every skipped result gets:
 

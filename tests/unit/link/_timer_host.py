@@ -141,8 +141,8 @@ class TimerTable:
     clearing: int = 0
     """The group whose clear is running a command: each timer is a shell of its own."""
 
-    leafless: Callable[[], bool] = lambda: True
-    """What the test before a clear's root delete says."""
+    leafless: Callable[[str], bool] = lambda _test: True
+    """What the test before a clear's root delete says, given that test."""
 
     procs: list[Proc] = field(default_factory=list)
     cleared: list[str] = field(default_factory=list)
@@ -377,7 +377,7 @@ class TimerTable:
                 return
             timer.step += 1
             if command.startswith("if "):
-                if not self.leafless():
+                if not self.leafless(command):
                     break
                 continue
             self.cleared.append(command)

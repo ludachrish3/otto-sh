@@ -24,6 +24,7 @@ from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, Selector
 from otto.link.placement import FlowDirection
+from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
@@ -60,7 +61,8 @@ exact params and needs the verify re-read to observe it, mirroring how
 @dataclass
 class FakeHost:
     """Self-consistent fake: `ip -o addr` -> addr_text; `tc qdisc show` -> qdisc_text
-    (a queue: pop while >1 left, then repeat); the commands about expire timers
+    (a queue: pop while >1 left, then repeat), and nothing for every interface at
+    once, so a scan takes no text from the queue; the commands about expire timers
     -> `timers`, whose processes a launch adds to; every mutation is recorded
     verbatim in `commands` and succeeds unless `fail_on` matches."""
 
@@ -95,6 +97,8 @@ class FakeHost:
         if cmd.startswith("tc filter show"):
             text = self.filter_texts.pop(0) if len(self.filter_texts) > 1 else self.filter_texts[0]
             return CommandResult(status=Status.Success, output=text, command=cmd)
+        if cmd == ALL_QDISCS_COMMAND:
+            return CommandResult(status=Status.Success, output="", command=cmd)
         if cmd.startswith("tc qdisc show"):
             text = self.qdisc_texts.pop(0) if len(self.qdisc_texts) > 1 else self.qdisc_texts[0]
             return CommandResult(status=Status.Success, output=text, command=cmd)

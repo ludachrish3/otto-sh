@@ -60,8 +60,9 @@ class SiteOwner:
     link_id: str
     """The timer sentinel's id, and the id error texts print."""
 
-    name: str
-    """The link's name, or its id, as the collision text and its repair hint print it."""
+    name: str | None
+    """The link's name, or its id, as the collision text and its repair hint print it. ``None``
+    where no link places and only a sweep clears the site."""
 
     direction: str
     """The placement's direction value, printed by the collision text."""

@@ -43,31 +43,58 @@ occurred, the command reports them and **exits non-zero** — a script
 checking the exit code learns the sweep was incomplete rather than being
 told it fully succeeded.
 
-The sweep also removes every `ifb` device of otto's on the lab's
-`netem_capable` hosts that no link places any more, for example after a link
-was taken out of `lab.json`. It names each one:
+## Impairments somebody left behind
+
+`repair --all` also ends every impairment that carries otto's mark on the lab's
+`netem_capable` hosts, whoever made it. No link has to place it: it goes also
+when its link was taken out of `lab.json`. This holds for what an interface
+sends and for what it receives, and the impairment's `--expire` timers go with
+it. The sweep names each interface:
 
 ```text
 repaired 2 link(s)
+  removed what otto had left on test1/eth2
   removed what otto had left on test1/eth3 (in)
 ```
 
-So does a device whose interface is gone, and the one an interrupted `impair`
-had tried the host out on. These are named by the device, such as
-`test1/ottoifb77`.
+To see them first, run `otto run status --full`. Like the sweep, it looks at the
+whole lab, but it can
+[leave out one end of a link](#when-one-end-is-out-of-scope). `otto link list` shows only the hosts in your
+[project's scope](../../configuration/lab/project-scope.md), so the sweep can clear
+more than it lists. What neither finds is in
+[Impairments no link places](list.md#impairments-no-link-places), and the sweep
+leaves it without a word.
+
+The sweep also removes an `ifb` device of otto's whose interface is gone, and the
+one an interrupted `impair` had tried the host out on. These are named by the
+device, such as `test1/ottoifb77`.
+
+Other people's qdiscs stay. Where no link places an impairment, a netem root
+without the handle `6f74:` is not otto's either, and the sweep leaves it without a
+word. Clear one that an earlier otto release placed with
+`sudo tc qdisc del dev <netdev> root`.
 
 :::{warning}
 Do not run `repair --all` while another otto impairs a link on one of these
-hosts. It repairs that link too, and it removes the device that run may be trying
-the host out on. On a shared host it also ends an impairment of received traffic
-that somebody else's otto made, whether or not your lab has the link. So does
+hosts. It ends that impairment too, whether or not your lab has the link, and it
+removes the device that run may be trying the host out on. So does
 `otto run cleanup`, which runs the same sweep. A sandbox that a running
-`otto link check` may be using is left alone.
+`otto link check` may be using is left alone. But `otto link check --live` impairs
+the real link, and the sweep ends that like any other impairment.
 :::
 
+otto reads an interface once more right before it clears it. A change somebody
+makes between that read and otto's next command is not seen.
+
 The sweep asks every `netem_capable` host of the lab, also one that no link uses.
-When one of them is down, otto cannot tell what is left there, so `repair --all`
-reports it as a failure and exits non-zero.
+When one of them is down, or otto cannot read an interface there, otto cannot tell
+what is left, so `repair --all` reports it as a failure and exits non-zero. The one
+exception is a host where the `tc` command is not found (exit status 127): the sweep
+does not say that it could not look for impairments no link places there. A link or a
+device of otto's that needs `tc` on that host still fails, and so does the sweep when
+`tc` is refused in any other way.
+
+## When something stays
 
 otto takes an impairment of received traffic down in this order: the impairment,
 the redirect, the device. When a step fails, `repair` says what is left and exits
@@ -124,6 +151,10 @@ reports the same link as declined when it cleared something on the loaded
 end, and says nothing of it when it cleared nothing: the link was never
 impaired from this scope.
 
+`otto run status --full` checks the whole loaded lab, but it can leave out the
+loaded end of a link otto refuses to impair, such as this one. A sweep still
+clears an impairment there.
+
 ## When the route moves
 
 An end on a host that declares no interfaces is placed on the netdev its
@@ -132,12 +163,13 @@ route names (see
 `repair` looks the route up again and clears the netdev it names now.
 
 If the route changed between `impair` and `repair`, the earlier impairment
-is on a netdev the route no longer names, and `repair` does not find it.
-Three things still reach it:
+is on a netdev the route no longer names, and `repair <link>` does not find it.
+These still reach it:
 
 - An `--expire` timer set at `impair` still clears it.
-- `otto link list` reports it on its own line, with the command that clears
-  it (see [Impairments no link places](list.md#impairments-no-link-places)).
+- `otto link list` reports it on its own line, and `otto link repair --all`
+  clears it (see
+  [Impairments somebody left behind](#impairments-somebody-left-behind)).
 - Declaring `interfaces` on the host avoids the case: the end then always
   lands on the same netdev.
 

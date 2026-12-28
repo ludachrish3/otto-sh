@@ -544,6 +544,7 @@ GOLDEN: dict[str, object] = {
         "tc qdisc show dev eth1.100",
         "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
         "ip -o link show",
+        "tc qdisc show",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
             "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "
@@ -571,6 +572,7 @@ GOLDEN: dict[str, object] = {
         "tc qdisc show dev eth1.200",
         "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
         "ip -o link show",
+        "tc qdisc show",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
             "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "
@@ -582,5 +584,5 @@ GOLDEN: dict[str, object] = {
         "tc qdisc show dev eth1.200",
         "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
     ],
-    "test3": ["ip -o link show"],
+    "test3": ["ip -o link show", "tc qdisc show"],
 }

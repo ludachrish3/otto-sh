@@ -220,7 +220,9 @@ async def impair(  # noqa: PLR0913 — CLI command params
             lab, ident=link, params=params, from_host=from_host, expire=expire, selector=selector
         )
     except (ValueError, RuntimeError) as e:
-        fail(e)
+        # soft_wrap=True: a refusal can hold the exact `otto link repair` line to
+        # paste. Folded after the link's name, its first line repairs the whole link.
+        fail(e, soft_wrap=True)
     _print_impair_report(report)
 
 
@@ -246,9 +248,9 @@ def _print_repair_report(report: "RepairReport") -> None:
         )
     )
     for entry in report.unreachable:
-        print_error(f"  could not reach {entry}")
+        print_error(f"  could not reach {entry}", soft_wrap=True)
     for entry in report.unresolved:
-        print_error(f"  not placed: {entry}")
+        print_error(f"  not placed: {entry}", soft_wrap=True)
 
 
 @link_app.command()
@@ -256,7 +258,14 @@ async def repair(
     link: str | None = typer.Argument(
         None, help="Link id or name.", autocompletion=_link_completer
     ),
-    all_: bool = typer.Option(False, "--all", help="Repair every static link in the lab."),
+    all_: bool = typer.Option(
+        False,
+        "--all",
+        help=(
+            "Repair every static link and clear every impairment with otto's mark on the lab's "
+            "netem_capable hosts, also one no link places."
+        ),
+    ),
     port: str | None = typer.Option(
         None,
         "--port",
@@ -269,7 +278,7 @@ async def repair(
         None, "--side", help="With --port: match only the dst or src port (default: either)."
     ),
 ) -> None:
-    """Clear a link's impairment(s) and cancel its timers, or repair --all."""
+    """Clear a link's impairments and cancel its timers, or every one of otto's with --all."""
     from rich.text import Text
 
     from ..run_context import get_context
@@ -325,9 +334,12 @@ async def repair(
             # "repaired 0 link(s)" and exit 0 with nothing said about it.
             # Exit code unchanged — declining a link otto never impaired is
             # not a failure.
-            rprint(Text.assemble(("skipped", "yellow"), f" {len(sweep.skipped)} link(s):"))
+            # An interface the sweep left where no link places is among them,
+            # and a host that cannot list its devices.
+            skipped = f" {len(sweep.skipped)} link(s), interface(s) or host(s):"
+            rprint(Text.assemble(("skipped", "yellow"), skipped))
             for skip in sweep.skipped:
-                print_error(f"  {skip}")
+                print_error(f"  {skip}", soft_wrap=True)
         if sweep.out_of_scope:
             # A decline, like a skip: the loaded ends were cleared, and the
             # other end is on a host this lab scope does not load.
@@ -337,17 +349,18 @@ async def repair(
                 )
             )
             for entry in sweep.out_of_scope:
-                print_error(f"  {describe_out_of_scope(entry)}")
+                print_error(f"  {describe_out_of_scope(entry)}", soft_wrap=True)
         if sweep.failures:
             rprint("[red]failures:[/red]")
             for failure in sweep.failures:
-                print_error(f"  {failure}")
+                print_error(f"  {failure}", soft_wrap=True)
             raise typer.Exit(1)
         return
     try:
         report = await repair_link(lab, ident=link or "", selector=selector)
     except (ValueError, RuntimeError) as e:
-        fail(e)
+        # soft_wrap=True: as in `impair`, it can hold a repair line to paste.
+        fail(e, soft_wrap=True)
     _print_repair_report(report)
     if report.unreachable or report.unresolved:
         # Outside the try above on purpose: `typer.Exit` subclasses
@@ -501,7 +514,7 @@ def _selector_rows(state: "LinkState") -> list[str]:
 
 @link_app.command(name="list")
 async def list_links() -> None:
-    """List every static link's current impairment state."""
+    """List every static link's impairment state, and otto's impairments that no link places."""
     from rich.text import Text
 
     from ..fleet import get_lab
@@ -552,8 +565,8 @@ async def list_links() -> None:
         for row in _exempt_rows(state):
             _row(row)
     for site in await unaccounted_sites(lab, states):
-        # A route that moved since impair leaves a tree repair no longer
-        # finds, and an edited lab a device that only `repair --all` finds.
+        # A route that moved since impair, an edited lab, or somebody else's
+        # otto: what they leave only `repair --all` finds.
         _row(site.describe())
     unreachable_ids = sorted(state.link.id for state in states if state.unreachable)
     if unreachable_ids:

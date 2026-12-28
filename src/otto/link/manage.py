@@ -23,7 +23,7 @@ so it reads and places a link exactly the way ``impair`` does. Nothing here
 prints or knows about exit codes/colors.
 """
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from typing import TYPE_CHECKING, Any
@@ -77,7 +77,11 @@ from .receive import (
     CommandRejectedError,
     HookKind,
     OwnDevice,
+    is_check_veth,
+    is_reserved_name,
     own_devices,
+    owns_root,
+    read_all_qdiscs,
     read_links,
     remove_device,
 )
@@ -101,6 +105,7 @@ from .sitecore import (
     exempt_of,
     impair_site,
     read_site,
+    repair_line,
     retire_changes,
     undo_changes,
     view_site,
@@ -251,11 +256,18 @@ class RepairAllReport:
 
     failures: list[str] = dc_field(default_factory=list)
     """``"<link id>: <why>"`` per link that FAILED to repair — host down, a
-    command that errored, a clear that did not take. These set the exit code."""
+    command that errored, a clear that did not take. These set the exit code.
+
+    An interface no link places is named as ``<host>/<netdev>`` in place of the
+    link, and a host that could not be fully read for such ones by its id."""
 
     skipped: list[str] = dc_field(default_factory=list)
     """``"<link id>: <why>"`` per link otto DECLINED to touch, such as a local
     link or a foreign qdisc.
+
+    An interface that otto left where no link places is named as
+    ``<host>/<netdev>`` in place of the link, and a host that cannot list its
+    devices by its id.
 
     Reported rather than merely skipped: this bucket used to be a bare
     ``continue``, so ``repair --all`` against a link carrying a foreign qdisc
@@ -313,8 +325,14 @@ class RepairAllReport:
     """
 
     interfaces: list[str] = dc_field(default_factory=list)
-    """``"<host>/<netdev> (in)"`` per interface the sweep cleared outside any link: what
-    otto had put there to impair what it receives, and no link places any more."""
+    """``"<host>/<netdev>"`` per interface the sweep cleared outside any link, with `` (in)``
+    for what it receives: an impairment that carries otto's mark, and that no
+    link places. One of what the interface sends is here only when the sweep's
+    own delete ended it, and not when it expired just before."""
+
+    skipped_sites: list[str] = dc_field(default_factory=list)
+    """The entries of :attr:`skipped` that are about an interface or a host and not about a link.
+    Their text cannot tell, because a link's id can be any text."""
 
 
 @final
@@ -1385,7 +1403,7 @@ async def repair_link(
     answer the lookup, in :attr:`RepairReport.unreachable`; the other end is
     cleared either way. An impairment left on a netdev the route no longer
     names is not found here: ``otto link list`` reports it
-    (:func:`unaccounted_sites`).
+    (:func:`unaccounted_sites`), and :func:`repair_all` clears it.
     """
     return await _repair_link(lab, find_link(lab=lab, ident=ident), selector=selector)
 
@@ -1496,7 +1514,10 @@ def describe_out_of_scope(report: RepairReport) -> str:
 
 
 async def repair_all(*, lab: "LabView") -> RepairAllReport:
-    """Repair every static link in *lab*; never raises.
+    """Repair every static link in *lab*, then clear what no link places; never raises.
+
+    The second part finds otto's impairments by their own mark on every
+    ``netem_capable`` host, whoever made them (``_repair_unplaced``).
 
     A link none of whose placement hosts is marked ``netem_capable`` is passed
     over before any host is contacted, and named nowhere: lab data says otto
@@ -1566,12 +1587,14 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
 
 
 async def _repair_unplaced(lab: Any, report: RepairAllReport, tried: set[Site]) -> None:
-    """Remove what otto made to impair received traffic on interfaces outside *tried*.
+    """Clear what carries otto's mark on interfaces outside *tried*, in both directions.
 
-    A device of otto's is known by its name and address, so one that no link
-    places any more, or whose interface is gone, is found as well. What has to
-    stay is named among the skipped, and what could not be read is a failure.
+    A device of otto's for received traffic is known by its name and address,
+    so one that no link places any more, or whose interface is gone, is found
+    as well. What has to stay is named among the skipped, and what could not
+    be read is a failure.
     """
+    of_links = len(report.skipped)
     inventory = await receive_inventory(lab)
     for errors, bucket in (
         (inventory.unread, report.failures),
@@ -1590,17 +1613,46 @@ async def _repair_unplaced(lab: Any, report: RepairAllReport, tried: set[Site]) 
         kept = entry.kept
         if entry.dirty:
             host = lab_host(lab, entry.host_id)
-            try:
-                outcome = await remove_entry(host, impairer_for(host), entry.own)
-            except (ValueError, RuntimeError) as e:
-                declined = isinstance(e, ValueError)
-                (report.skipped if declined else report.failures).append(f"{entry.where}: {e}")
+            removing = remove_entry(host, impairer_for(host), entry.own)
+            outcome = await _attempt(report, entry.where, removing)
+            if outcome is None:
                 continue
             kept = outcome.kept
             if outcome.cleared:
                 report.interfaces.append(entry.where)
         if kept:
             report.skipped.append(f"{entry.where}: {kept}")
+    scan = await _marked_trees(lab, inventory, without=tried)
+    for tree in scan.trees:
+        host, site = lab_host(lab, tree.host_id), tree.site
+        clearing = clear_site(
+            host, impairer_for(host), site, _sweep_owner(site), selector=None, placed=False
+        )
+        outcome = await _attempt(report, tree.where, clearing)
+        if outcome is not None and outcome.root_removed:
+            report.interfaces.append(tree.where)
+    report.failures.extend(f"{item.host_id}: {_not_read(item)}" for item in scan.unread)
+    report.skipped_sites.extend(report.skipped[of_links:])
+
+
+async def _attempt(
+    report: RepairAllReport, where: str, clearing: Awaitable[ClearOutcome]
+) -> ClearOutcome | None:
+    """Return what *clearing* did, or file why it did not and return ``None``.
+
+    A refusal is a skip and anything else a failure, so one site never stops the others.
+    """
+    try:
+        return await clearing
+    except (ValueError, RuntimeError) as e:
+        declined = isinstance(e, ValueError)
+        (report.skipped if declined else report.failures).append(f"{where}: {e}")
+        return None
+
+
+def _sweep_owner(site: Site) -> SiteOwner:
+    """Return the owner a sweep names for a *site* it clears without a link."""
+    return SiteOwner(site.describe(), None, "")
 
 
 @final
@@ -1620,6 +1672,11 @@ class ReceiveInventory:
     excused: dict[str, RuntimeError] = dc_field(default_factory=dict)
     """Host id -> why it cannot list its devices, where that is no failure. The host answered, and
     no link is impaired on what it receives, so otto never made a device there."""
+
+    @property
+    def asked(self) -> set[str]:
+        """Return every host that was asked, whatever it answered."""
+        return {*self.links, *self.unread, *self.excused}
 
 
 def _receiving_hosts(lab: Any) -> set[str]:
@@ -1642,7 +1699,7 @@ async def receive_inventory(lab: Any) -> ReceiveInventory:
 
     What a failed read means is decided here, for the listing and the sweep.
     """
-    from .sandbox import checked_interfaces, is_check_veth
+    from .sandbox import checked_interfaces
 
     inventory = ReceiveInventory()
     if is_dry_run():
@@ -1688,7 +1745,7 @@ async def _receive_entry(
         host_id=host.id,
         netdev=served or own.name,
         kind=RECEIVED if served else ORPHAN,
-        clear_command="otto link repair --all",
+        clear_command=repair_line(None, None),
         way=Way.IN if served else Way.OUT,
         dirty=True,
         own=own,
@@ -1723,8 +1780,7 @@ async def remove_entry(host: Any, impairer: LinkImpairer, own: OwnDevice) -> Cle
         await remove_device(host, own.name)
         return ClearOutcome(cleared=True, timers_cancelled=0)
     site = Site(host.id, own.netdev, Way.IN)
-    owner = SiteOwner(site.describe(), "--all", "")
-    return await clear_site(host, impairer, site, owner, selector=None)
+    return await clear_site(host, impairer, site, _sweep_owner(site), selector=None)
 
 
 async def read_link_state(
@@ -1902,13 +1958,14 @@ class UnaccountedSite:
     may_belong_to: list[str] = dc_field(default_factory=list)
     """The links with an end on this host that otto could not place, which may own the tree."""
     clear_command: str = dc_field(default="", compare=False)
-    """The command that removes the tree, as the host's impairer spells it."""
+    """What to run to remove it. When *dirty* that is the sweep, else the impairer's own command."""
     reason: str = dc_field(default="", compare=False)
     """Why the host could not be fully read, for an ``unread`` item."""
     way: Way = Way.OUT
     dirty: bool = dc_field(default=False, compare=False)
-    """``repair --all`` has something to do here. Never for a tree on what an interface sends,
-    which only a link names as otto's."""
+    """``repair --all`` has something to do here. For a tree on what an interface sends, that needs
+    otto's own mark on it and an impairer that otto may look for it with
+    (:attr:`~otto.link.params.LinkImpairer.supports_host_scan`)."""
     kept: str = dc_field(default="", compare=False)
     """Why a sweep has to leave this device of otto's, or ``""`` when it removes it."""
     failed: bool = dc_field(default=False, compare=False)
@@ -1929,11 +1986,7 @@ class UnaccountedSite:
     def describe(self) -> str:
         """Return the line ``otto link list`` prints for this site."""
         if self.kind == UNREAD:
-            what = f" ({self.netdev})" if self.netdev else ""
-            return (
-                f"{self.host_id} could not be fully read for impairments no link "
-                f"places{what}: {self.reason}"
-            )
+            return f"{self.host_id} {_not_read(self)}"
         clear = f"clear it with '{self.clear_command}'" if self.dirty else ""
         stays = f"the device stays: {self.kept}" if self.kept else ""
         clear = "; ".join(filter(None, [clear, stays]))
@@ -1954,9 +2007,11 @@ class UnaccountedSite:
                 f"{self.where} holds a device of otto's for the traffic it receives, "
                 f"which {owner}: {clear}"
             )
+        found = f"{self.where} holds an impairment of otto's that {owner}"
+        if self.dirty:
+            return f"{found}: {clear}"
         return (
-            f"{self.host_id}/{self.netdev} holds an impairment of otto's that {owner}: "
-            f"clear it with 'sudo {self.clear_command}' on {self.host_id}, "
+            f"{found}: clear it with 'sudo {self.clear_command}' on {self.host_id}, "
             "or declare interfaces on the link's hosts"
         )
 
@@ -2047,76 +2102,213 @@ async def _claims(lab: Any, states: list[LinkState], hosts: set[str]) -> dict[st
     return claims
 
 
+@final
+@dataclass(slots=True)
+class SentScan:
+    """What a look at the marks on a lab's hosts found of what their interfaces send."""
+
+    trees: list[UnaccountedSite] = dc_field(default_factory=list)
+    """Each tree with otto's own mark. A sweep clears it."""
+
+    unread: list[UnaccountedSite] = dc_field(default_factory=list)
+    """One item per host with something that could not be read, so there may be more trees."""
+
+
+def _scanned_hosts(lab: Any, inventory: ReceiveInventory) -> set[str]:
+    """Return the hosts *inventory* asked whose impairer's trees can be told by their mark.
+
+    The one place that asks for :attr:`~otto.link.params.LinkImpairer.supports_host_scan`.
+    """
+    return {
+        host_id
+        for host_id in inventory.asked
+        if impairer_for(lab_host(lab, host_id)).supports_host_scan
+    }
+
+
+async def _marked_trees(lab: Any, inventory: ReceiveInventory, *, without: set[Site]) -> SentScan:
+    """Find the trees with otto's own mark on what the hosts of *inventory* send.
+
+    Every host the inventory asked is looked at, except one that did not
+    answer it, which is not asked again. One that refused ``ip`` is, because
+    ``tc`` is another command. An impairer has to say that its trees can be
+    told apart like this (``_scanned_hosts``).
+
+    The first look, one command for a host, only names candidates
+    (``_candidates``). Each is then read by itself and judged by its mark
+    alone. A site in *without* is not read.
+    """
+    scan = SentScan()
+    for host_id in sorted(_scanned_hosts(lab, inventory)):
+        refused = inventory.unread.get(host_id)
+        if refused is not None and not isinstance(refused, CommandRejectedError):
+            continue
+        host = lab_host(lab, host_id)
+        impairer = impairer_for(host)
+        try:
+            netdevs = await _candidates(host, impairer)
+        except RuntimeError as e:
+            scan.unread.append(_unread_item(host_id, {"": str(e)}))
+            continue
+        hidden: dict[str, str] = {}
+        for site in (Site(host_id, netdev) for netdev in netdevs):
+            if site in without:
+                continue
+            try:
+                state = (await view_site(host, impairer, site, marked_only=True)).tree
+            except RuntimeError as e:
+                hidden[site.netdev] = str(e)
+                continue
+            if _is_ottos_tree(state):
+                tree = UnaccountedSite(
+                    host_id=host_id,
+                    netdev=site.netdev,
+                    kind=state.kind,
+                    clear_command=repair_line(None, None),
+                    dirty=True,
+                )
+                scan.trees.append(tree)
+        if hidden:
+            scan.unread.append(_unread_item(host_id, hidden))
+    return scan
+
+
+async def _candidates(host: Any, impairer: LinkImpairer) -> list[str]:
+    """Return the interfaces of *host* that may hold a tree of otto's, from one read of all.
+
+    Those with a root of a kind and handle *impairer* writes. An account that
+    cannot run ``tc`` at all gets none, so what an account that could left
+    there is not seen. Interfaces with a reserved name are left out
+    (:func:`~otto.link.receive.is_reserved_name`).
+
+    Only ``tc``'s own names will do. ``ip`` writes ``if17@blue`` for an
+    interface of that name and for ``if17`` above ``blue``, and ``tc`` takes an
+    ``if17`` that is not there for the interface with that index.
+
+    Raises:
+        CommandRejectedError: *host* refuses the read.
+        LinkHostUnreachableError: *host* did not answer it to the end.
+    """
+    try:
+        listed = await read_all_qdiscs(host)
+    except CommandRejectedError as e:
+        if e.no_such_command:
+            return []
+        raise
+    return [
+        netdev
+        for netdev, qdiscs in listed.items()
+        if owns_root(impairer, qdiscs) and not is_reserved_name(netdev)
+    ]
+
+
+def _not_read(item: UnaccountedSite) -> str:
+    """Say what the host of the unread *item* could not tell, without its name in front."""
+    what = f" ({item.netdev})" if item.netdev else ""
+    reason = item.reason.removeprefix(f"{item.host_id}: ")
+    return f"could not be fully read for impairments no link places{what}: {reason}"
+
+
+def _unread_item(host_id: str, hidden: dict[str, str]) -> UnaccountedSite:
+    """Return the one item for what could not be read on a host: *hidden*, netdev -> why."""
+    return UnaccountedSite(
+        host_id=host_id,
+        netdev=", ".join(filter(None, hidden)),
+        kind=UNREAD,
+        reason="; ".join(dict.fromkeys(hidden.values())),
+    )
+
+
+def _shown_sites(states: list[LinkState]) -> set[Site]:
+    """Return the sites the rows of *states* speak of, those that could not be read included."""
+    placements = [
+        dstate.placement
+        for state in states
+        for dstate in state.by_direction.values()
+        if dstate is not None and dstate.placement is not None
+    ]
+    for state in states:
+        placements += [] if state.resolved is None else state.resolved.placements
+    return {site_of(placement) for placement in placements}
+
+
 async def unaccounted_sites(lab: Any, states: list[LinkState]) -> list[UnaccountedSite]:
-    """Return what otto left that no link places.
+    """Return what otto left that no link places, in both directions.
 
     What impairs received traffic is known to be otto's by its own mark, so
-    every host is asked for it (:func:`receive_inventory`). A sweep clears it.
-
-    A tree on what an interface sends is looked for on hosts with an end
-    placed by route alone.
+    every host is asked for it (:func:`receive_inventory`). So is a tree on
+    what an interface sends, when the host's impairer says that its trees
+    can be found this way (``_marked_trees``). A sweep clears both.
 
     An end whose host declares no interface is placed where its route points
     at the moment, so a route that moved since ``impair`` leaves a tree that
-    ``repair`` no longer finds. This finds it, to report it, never to clear
-    it. Only a ``netem_capable`` host with such an end is read: its netdevs
-    (``ip -o link show``), then each netdev no link of the lab places there.
-    A dry run reads nothing. A read that fails does not hide the rest: the host
-    gets an item of kind ``UNREAD`` saying what could not be read.
+    ``repair`` no longer finds. It is one of those. With an impairer that does
+    not say so, only a host with such an end is read, each netdev that no link
+    of the lab places there, and what is found is reported and never cleared.
+
+    *states* are the links' own rows, and what they show is not repeated. A dry
+    run reads nothing. A read that fails does not hide the rest: the host gets
+    an item of kind ``UNREAD`` saying what could not be read.
     """
     if is_dry_run():
         return []
-    hosts, inventory = _routed_hosts(lab, states), await receive_inventory(lab)
+    inventory = await receive_inventory(lab)
+    scan = await _marked_trees(lab, inventory, without=_shown_sites(states))
+    routed = _routed_hosts(lab, states) & (inventory.asked - _scanned_hosts(lab, inventory))
     orphans = [e for e in inventory.entries if e.kind == ORPHAN]
-    received = [e for e in inventory.entries if e.kind == RECEIVED]
-    claims = await _claims(lab, states, hosts | {e.host_id for e in received})
+    marked = [*(e for e in inventory.entries if e.kind == RECEIVED), *scan.trees]
+    claims = await _claims(lab, states, routed | {e.host_id for e in marked})
     # An excused host has no device of otto's. It can still hide a tree on what
-    # it sends, where a route placed one.
-    unread = inventory.unread | {h: e for h, e in inventory.excused.items() if h in hosts}
-    found = [
-        UnaccountedSite(host_id=host_id, netdev="", kind=UNREAD, reason=str(e))
-        for host_id, e in unread.items()
-    ]
-    found += [
+    # it sends, where a route placed one and no scan by its mark looks for it.
+    unread = inventory.unread | {h: e for h, e in inventory.excused.items() if h in routed}
+    found = [_unread_item(host_id, {"": str(e)}) for host_id, e in unread.items()]
+    unplaced = [
         replace(entry, may_belong_to=list(claims[entry.host_id].unsure))
-        for entry in received
+        for entry in marked
         if entry.site not in claims[entry.host_id].sites
     ]
+    found += [entry for entry in unplaced if entry.way is Way.IN]
     found += orphans
-    for host_id in sorted(hosts & set(inventory.links)):
-        claim, host = claims[host_id], lab_host(lab, host_id)
-        impairer = impairer_for(host)
-        if not (impairer.supports_selectors or impairer.supports_guard):
-            continue  # its read cannot tell otto's mark from a legacy root
-        hidden: dict[str, str] = {}
-        links = inventory.links[host_id]
-        ours = {LOOPBACK_NETDEV, *(own.name for own in own_devices(links))}
-        for netdev in links:
-            site = Site(host_id, netdev)
-            if site in claim.sites or netdev in ours:
-                continue
-            try:
-                state = await read_site(host, impairer, site)
-            except RuntimeError as e:
-                hidden[netdev] = str(e)
-                continue
-            if _is_ottos_tree(state):
-                found.append(
-                    UnaccountedSite(
-                        host_id=host_id,
-                        netdev=netdev,
-                        kind=state.kind,
-                        may_belong_to=list(claim.unsure),
-                        clear_command=single_command(impairer, netdev, ScopedState.clean()),
-                    )
-                )
-        if hidden:
+    found += [entry for entry in unplaced if entry.way is Way.OUT]
+    found += scan.unread
+    for host_id in sorted(routed & set(inventory.links)):
+        found += await _routed_leftovers(
+            lab_host(lab, host_id), inventory.links[host_id], claims[host_id]
+        )
+    return found
+
+
+async def _routed_leftovers(
+    host: Any, links: dict[str, LinkInfo], claim: _HostClaims
+) -> list[UnaccountedSite]:
+    """Read every netdev of *host* that no link places, with the impairer's own commands.
+
+    For a host with an end placed by route whose impairer does not say that
+    its trees can be found by their mark, so what is found is only reported.
+    """
+    impairer = impairer_for(host)
+    if not (impairer.supports_selectors or impairer.supports_guard):
+        return []  # its read cannot tell otto's mark from a legacy root
+    found: list[UnaccountedSite] = []
+    hidden: dict[str, str] = {}
+    ours = {LOOPBACK_NETDEV, *(own.name for own in own_devices(links))}
+    for netdev in links:
+        site = Site(host.id, netdev)
+        if site in claim.sites or netdev in ours:
+            continue
+        try:
+            state = await read_site(host, impairer, site)
+        except RuntimeError as e:
+            hidden[netdev] = str(e)
+            continue
+        if _is_ottos_tree(state):
             found.append(
                 UnaccountedSite(
-                    host_id=host_id,
-                    netdev=", ".join(hidden),
-                    kind=UNREAD,
-                    reason="; ".join(dict.fromkeys(hidden.values())),
+                    host_id=host.id,
+                    netdev=netdev,
+                    kind=state.kind,
+                    may_belong_to=list(claim.unsure),
+                    clear_command=single_command(impairer, netdev, ScopedState.clean()),
                 )
             )
-    return found
+    return [*found, _unread_item(host.id, hidden)] if hidden else found

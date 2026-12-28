@@ -482,8 +482,12 @@ async def test_cleanup_names_a_foreign_qdisc_on_the_named_end_of_a_half_named_li
     assert result.status is Status.Skipped, result.msg
     assert HALF_NAMED.id in result.msg
     # test2's end names no interface: each sweep asks its route, and every
-    # flagged host for the devices otto made, and nothing more.
-    assert set(test2.commands) == {"ip route get 10.10.201.11", "ip -o link show"}
+    # flagged host for the devices and the trees otto made, and nothing more.
+    assert set(test2.commands) == {
+        "ip route get 10.10.201.11",
+        "ip -o link show",
+        "tc qdisc show",
+    }
 
 
 @pytest.mark.asyncio
@@ -498,6 +502,6 @@ async def test_cleanup_fails_a_link_whose_unnamed_ends_have_no_route(monkeypatch
     assert result.status is Status.Failed, result.msg
     assert "declare interfaces on 'test1'" in result.msg
     assert (test1.commands, test2.commands) == (
-        ["ip route get 10.10.202.12", "ip -o link show"],
-        ["ip route get 10.10.201.11", "ip -o link show"],
+        ["ip route get 10.10.202.12", "ip -o link show", "tc qdisc show"],
+        ["ip route get 10.10.201.11", "ip -o link show", "tc qdisc show"],
     )

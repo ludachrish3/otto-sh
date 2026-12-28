@@ -210,12 +210,12 @@ def pids_text(groups: Iterable[int]) -> str:
     return ", ".join(str(group) for group in sorted(groups))
 
 
-def left_behind(host: Any, timers: Iterable[HeldTimer], repair: str) -> str:
-    """Say what *timers* may do when otto lets go of them now, and what to run about it."""
+def left_behind(host: Any, timers: Iterable[HeldTimer], advice: str) -> str:
+    """Say what *timers* may do when otto lets go of them now, with the *advice* to end that."""
     return (
         f"expire timer(s) {pids_text(t.group for t in timers)} on {host.id} may be left behind: a "
         "paused one never clears its impairment, and a running one may still clear the "
-        f"interface: run '{repair}'"
+        f"interface: {advice}"
     )
 
 

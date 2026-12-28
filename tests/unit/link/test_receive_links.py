@@ -4,6 +4,9 @@ The other end is a :class:`SilentHost`, which fails the test on any command, so
 "never contacted" is proven by every test here.
 """
 
+import asyncio
+import re
+import shlex
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -29,16 +32,20 @@ from otto.link.manage import (
 )
 from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.netem import NetEmImpairer
-from otto.link.params import ImpairmentParams, Selector
+from otto.link.params import Guard, ImpairmentParams, Selector
 from otto.link.placement import FlowDirection
+from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.link.sandbox import NETNS_DIR
+from otto.link.sentinel import IMPAIR_PS_COMMAND
+from otto.link.sitecore import repair_line
 from otto.project.state import Cleanliness
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
 from ._receive_model import SECOND_FILTER, ReceiveHost
-from ._timer_host import install_clock
+from ._tc_render import ROOT_LINE
+from ._timer_host import install_clock, timer_line
 from .test_manage_impair import TEST1_ADDR, TEST2_ADDR
 from .test_netem_capable import LINK, SilentHost
 from .test_sitecore_receive import SendsOnly
@@ -48,7 +55,13 @@ DEV = "eth1.100"
 IFB = "ottoifb2"
 D50 = ImpairmentParams(delay_ms=50.0)
 NOTHING = ImpairmentParams(delay_ms=0.0)
+PORT = Selector(port=5201, proto="tcp")
 runner = DispatchRunner()
+IP_LINKS = "ip -o link show"
+MARKED = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
+UNMARKED = MARKED.replace("6f74:", "8001:")
+FOREIGN = "qdisc htb 1: root refcnt 2 r2q 10 default 0 direct_packets_stat 0\n"
+imp = NetEmImpairer()
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +74,48 @@ def _bed(*links: Link, **kw) -> tuple[DoubleLab, ReceiveHost]:
     test1 = ReceiveHost(id="test1", ip="10.10.200.11", addr_text=TEST1_ADDR, **kw)
     test2 = SilentHost(id="test2", ip="10.10.200.2")
     return DoubleLab(hosts={"test1": test1, "test2": test2}, links=list(links or [LINK])), test1
+
+
+def _sending() -> tuple[DoubleLab, ReceiveHost]:
+    """The same link with both ends marked, so each end only sends."""
+    lab, test1 = _bed()
+    lab.hosts["test2"] = ReceiveHost(
+        id="test2", ip="10.10.200.12", addr_text=TEST2_ADDR, netdevs=["eth1.200"]
+    )
+    return lab, test1
+
+
+SHAPES = ["whole", "scoped", "guarded", "guard alone"]
+
+
+def _leave(host: ReceiveHost, netdev: str, shape: str = "whole") -> None:
+    """Put a tree of otto's on what *netdev* sends, as an ``impair`` nobody undid left it."""
+    if netdev not in (*host.netdevs, *host.rx.ifbs):
+        host.netdevs.append(netdev)
+    guards = imp.guard_filter_commands(netdev=netdev, guard=Guard(source_ports=frozenset({22})))
+    commands = {
+        "whole": [imp.apply_command(netdev, params=D50)],
+        "scoped": [
+            imp.scoped_root_command(netdev=netdev),
+            imp.scoped_band_command(netdev=netdev, band=4, params=D50),
+            *imp.scoped_filter_commands(netdev=netdev, band=4, selector=PORT),
+        ],
+        "guarded": [
+            imp.guarded_root_command(netdev=netdev, shape="whole"),
+            *guards,
+            imp.guarded_leaf_command(netdev=netdev, params=D50),
+        ],
+        "guard alone": [imp.guarded_root_command(netdev=netdev, shape="whole"), *guards],
+    }[shape]
+    host.tree(netdev)
+    for command in commands:
+        assert host._tc(command), command
+
+
+def _put(host: ReceiveHost, netdev: str, qdisc: str) -> None:
+    """Put somebody else's *qdisc* on what *netdev* sends."""
+    host.netdevs.append(netdev)
+    host.tree(netdev).qdisc = qdisc
 
 
 def _reversed_bed() -> tuple[DoubleLab, ReceiveHost]:
@@ -82,6 +137,14 @@ def _cli(lab: DoubleLab, *args: str, dry_run: bool = False) -> str:
     with active_context(lab, dry_run=dry_run), patch("otto.fleet.get_lab", return_value=lab):
         result = runner.invoke(link_app, list(args))
     assert result.exit_code == 0, result.output
+    return result.output
+
+
+def _failed(lab: DoubleLab, *args: str) -> str:
+    """What the command prints when it ends with exit status 1."""
+    with active_context(lab), patch("otto.fleet.get_lab", return_value=lab):
+        result = runner.invoke(link_app, list(args))
+    assert result.exit_code == 1, result.output
     return result.output
 
 
@@ -113,6 +176,20 @@ class TestImpairAndRepair:
             test1.timers.fire(group)
         assert test1.rx.clean
         assert test1.qdisc == ""
+
+    @pytest.mark.asyncio
+    async def test_a_timer_on_a_quoted_name_leaves_the_sibling(self) -> None:
+        dev, sibling = "data[1]", Selector(port=53, proto="udp")
+        lab, test1 = _sending()
+        test1.netdevs.append(dev)
+        lab.links[:] = [replace(LINK, a=LinkEndpoint(host="test1", interface=dev, ip=LINK.a.ip))]
+        await impair_link(lab, ident="edge", params=D50, selector=sibling)
+        await impair_link(lab, ident="edge", params=D50, selector=PORT, expire=60)
+        [group] = test1.timers.running()
+        test1.timers.fire(group)
+        state = (await read_link_state(lab, lab.links[0])).by_direction[A_TO_B]
+        assert state is not None
+        assert set(state.scoped) == {sibling}
 
     @pytest.mark.asyncio
     async def test_a_refusal_on_what_is_received_comes_before_any_change(self) -> None:
@@ -197,6 +274,29 @@ class TestImpairAndRepair:
         test2.routes = {"10.10.201.11": "eth1.200"}
         assert "bare  test1@- <-> test2@eth1.200 (resolved)" in _cli(other, "list")
 
+    def test_a_printed_repair_line_is_never_folded(self, monkeypatch) -> None:
+        """Folded after the name, its first line would be a repair of the whole link."""
+        monkeypatch.setenv("COLUMNS", "80")
+        lab, test1 = _bed()
+        lab.links[:] = [replace(LINK, id="to my lab", name="to my lab")]
+        impair = ("impair", "to my lab", "--delay", "50", "--proto", "tcp", "--port")
+        _cli(lab, *impair, "5200:5201")
+        [line] = _failed(lab, *impair, "5201:5202").splitlines()
+        whole = "otto link repair 'to my lab' --port 5200:5201 --proto tcp"
+        assert f"({whole})" in line
+        test1.broken = f"tc qdisc del dev {DEV} ingress"
+        said = _failed(lab, *shlex.split(whole)[2:])
+        assert any(f"run '{whole}'" in line for line in said.splitlines()), said
+
+    def test_the_line_printed_for_a_failed_sweep_is_never_folded(self, monkeypatch) -> None:
+        monkeypatch.setenv("COLUMNS", "40")
+        lab, test1 = _bed()
+        lab.links[:] = [replace(LINK, id="to my lab", name="to my lab")]
+        _cli(lab, "impair", "to my lab", "--delay", "50")
+        test1.broken = f"tc qdisc del dev {DEV} ingress"
+        said = _failed(lab, "repair", "--all")
+        assert any("run 'otto link repair 'to my lab''" in line for line in said.splitlines()), said
+
     def test_both_directions_of_a_management_interface_keep_the_login(self) -> None:
         """A packet to the login port leaves with it as the source and arrives with it as target."""
         lab, test1 = _bed()
@@ -210,18 +310,9 @@ class TestImpairAndRepair:
 class TestAHostThatCannotListItsDevices:
     """Otto never made one there, so only a link that needs one there has a problem."""
 
-    @staticmethod
-    def _sending() -> tuple[DoubleLab, ReceiveHost]:
-        """Both ends are marked, so each end only sends."""
-        lab, test1 = _bed()
-        lab.hosts["test2"] = ReceiveHost(
-            id="test2", ip="10.10.200.12", addr_text=TEST2_ADDR, netdevs=["eth1.200"]
-        )
-        return lab, test1
-
     @pytest.mark.asyncio
     async def test_a_link_that_only_sends_there_is_as_it_always_was(self) -> None:
-        lab, test1 = self._sending()
+        lab, test1 = _sending()
         await impair_link(lab, ident="edge", params=D50, expire=600)
         test1.failing = ["ip -o link show"]
         assert (await repair_link(lab, ident="edge")).timers_cancelled == 2
@@ -260,13 +351,13 @@ class TestAHostThatCannotListItsDevices:
     @pytest.mark.asyncio
     async def test_a_middlebox_that_faces_neither_end_is_not_asked_again(self) -> None:
         """It has no device of otto's, so no listing depends on what a link places there."""
-        lab, _test1 = self._sending()
+        lab, _test1 = _sending()
         mid = ReceiveHost(id="mid", ip="10.10.200.13")
         lab.hosts["mid"] = mid
         lab.links[:] = [replace(LINK, impair="mid")]
         states = await read_link_states(lab)
         assert await unaccounted_sites(lab, states) == []
-        assert mid.commands.count("ip -o addr show") == 1
+        assert mid.commands == ["ip -o addr show", IP_LINKS, ALL_QDISCS_COMMAND]
 
 
 class TestTheDryRun:
@@ -419,7 +510,7 @@ class TestWhatNoLinkPlaces:
         lab, test1 = _bed()
         lab.links.clear()
         test1.rx.install(IFB, DEV)
-        test1.failing = ["tc qdisc show"]
+        test1.failing = ["tc qdisc show dev"]
         (found,) = await unaccounted_sites(lab, [])
         assert not found.dirty
         assert found.kept.startswith("otto could not read it: ")
@@ -445,6 +536,420 @@ class TestWhatNoLinkPlaces:
         assert "b->a: not impaired, but an ifb device of otto's was left" in _cli(lab, "list")
 
 
+class TestTheScanOfWhatIsSent:
+    """A tree with otto's own mark is found on every marked host, whatever the links say."""
+
+    @pytest.mark.asyncio
+    async def test_a_marked_tree_on_a_host_whose_links_name_their_interfaces_is_found(self) -> None:
+        lab, test1 = _sending()
+        _leave(test1, "eth2")
+        (found,) = await unaccounted_sites(lab, await read_link_states(lab))
+        assert (found.where, found.kind, found.way) == ("test1/eth2", "whole", Way.OUT)
+        assert (found.dirty, found.may_belong_to) == (True, [])
+        assert found.describe() == (
+            "test1/eth2 holds an impairment of otto's that no link places there: clear it with "
+            "'otto link repair --all'"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_links_own_impairment_is_not_found_on_a_neighbour(self) -> None:
+        lab, test1 = _sending()
+        test1.netdevs.append("eth2")
+        await impair_link(lab, ident="edge", params=D50)
+        test1.commands.clear()
+        assert await unaccounted_sites(lab, await read_link_states(lab)) == []
+        assert "tc qdisc show dev eth2" not in test1.commands
+
+    @pytest.mark.asyncio
+    async def test_a_clean_host_costs_one_more_command(self) -> None:
+        lab, test1 = _sending()
+        test1.netdevs += ["eth2", "eth3"]
+        states = await read_link_states(lab)
+        for host in lab.hosts.values():
+            host.commands.clear()
+        assert await unaccounted_sites(lab, states) == []
+        for host in lab.hosts.values():
+            assert host.commands == [IP_LINKS, ALL_QDISCS_COMMAND]
+
+    @pytest.mark.asyncio
+    async def test_an_unmarked_root_and_a_foreign_one_are_not_mentioned(self) -> None:
+        lab, test1 = _sending()
+        theirs = {
+            "eth2": UNMARKED,
+            "eth3": FOREIGN,
+            "eth4": ROOT_LINE.replace("bands 11", "bands 5"),
+            "eth5": ROOT_LINE,
+            "eth6": MARKED + "qdisc fq_codel 8002: parent 6f74:1 limit 10240p flows 1024\n",
+        }
+        for netdev, qdisc in theirs.items():
+            _put(test1, netdev, qdisc)
+        assert await unaccounted_sites(lab, await read_link_states(lab)) == []
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.skipped, report.interfaces) == ([], [], [])
+        assert test1.sudo_commands == []
+        assert {netdev: test1.tree(netdev).qdisc for netdev in theirs} == theirs
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("receives", [False, True], ids=["sends only", "receives"])
+    @pytest.mark.parametrize("ip", ["answered", "refused", "lost"])
+    @pytest.mark.parametrize("tc", ["answered", "refused", "lost", "missing"])
+    async def test_each_row_of_the_scan_table(self, receives: bool, ip: str, tc: str) -> None:
+        """*tc* is the answer to ``tc qdisc show``, for the listing and for the sweep."""
+        status = {"refused": 1, "lost": -1, "missing": 127}
+
+        def bed() -> tuple[DoubleLab, ReceiveHost]:
+            lab, test1 = _bed() if receives else _sending()
+            _leave(test1, "eth2")
+            return lab, test1
+
+        def answer(test1: ReceiveHost) -> None:
+            asked = {IP_LINKS: ip, ALL_QDISCS_COMMAND: tc}
+            test1.refused = {cmd: status[how] for cmd, how in asked.items() if how in status}
+
+        sent = ip != "lost"
+        found = sent and tc == "answered"
+        no_devices = ip == "lost" or (ip == "refused" and receives)
+        no_trees = sent and tc in ("lost", "refused")
+
+        lab, test1 = bed()
+        states = await read_link_states(lab)
+        test1.commands.clear()
+        answer(test1)
+        items = await unaccounted_sites(lab, states)
+        assert [i.netdev for i in items if i.kind != UNREAD] == ["eth2"] * found
+        said = [i.reason for i in items if i.kind == UNREAD]
+        assert [IP_LINKS in why for why in said] == [True] * no_devices + [False] * no_trees
+        assert test1.commands == [
+            IP_LINKS,
+            *([ALL_QDISCS_COMMAND] if sent else []),
+            *(["tc qdisc show dev eth2"] if found else []),
+        ]
+
+        lab, test1 = bed()
+        answer(test1)
+        report = await repair_all(lab=lab)
+        assert report.interfaces == ["test1/eth2"] * found
+        assert (test1.tree("eth2").qdisc == "") == found
+        failed = [failure for failure in report.failures if not failure.startswith(LINK.id)]
+        looked = ["otto could not look for its ifb devices there" in f for f in failed]
+        assert looked == [True] * no_devices + [False] * no_trees
+        assert len(report.skipped) == (ip == "refused" and not receives)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ip", ["answered", "refused"])
+    async def test_a_kernel_that_lacks_something_is_no_account_without_tc(self, ip: str) -> None:
+        """It is said. Only the exit status of a missing command ends the scan in silence."""
+        for sweep in (False, True):
+            lab, test1 = _sending()
+            _leave(test1, "eth2")
+            states = await read_link_states(lab)
+            test1.refused = {ALL_QDISCS_COMMAND: 1} | ({IP_LINKS: 1} if ip == "refused" else {})
+            test1.refusal = "RTNETLINK answers: Operation not supported\n"
+            if sweep:
+                report = await repair_all(lab=lab)
+                found = [*report.interfaces, *report.failures]
+            else:
+                items = await unaccounted_sites(lab, states)
+                found = [i.describe() if i.kind == UNREAD else i.where for i in items]
+            [only] = found
+            assert only.startswith(f"test1{':' * sweep} could not be fully read")
+            assert only.count("test1") == 1
+            assert "Operation not supported" in only
+
+    @pytest.mark.asyncio
+    async def test_an_account_without_tc_still_owes_the_devices_of_ottos_it_has(self) -> None:
+        """The scan is silent there, and a device ``ip`` shows is a failure of its own."""
+        lab, test1 = _bed()
+        lab.links.clear()
+        test1.rx.install(IFB, DEV)
+        test1.refused = dict.fromkeys(
+            [ALL_QDISCS_COMMAND, *(f"tc qdisc show dev {dev}" for dev in (IFB, DEV))], 127
+        )
+        report = await repair_all(lab=lab)
+        assert [f.partition(": ")[0] for f in report.failures] == ["test1/eth1.100 (in)"]
+        assert (report.skipped, report.interfaces) == ([], [])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("placed", [True, False])
+    async def test_a_received_impairment_alone_is_listed_only_where_no_link_places_it(
+        self, placed: bool
+    ) -> None:
+        lab, _test1 = _bed()
+        await impair_link(lab, ident="edge", params=D50, from_host="test2")
+        if not placed:
+            lab.links.clear()
+        found = await unaccounted_sites(lab, await read_link_states(lab))
+        assert [site.where for site in found] == ([] if placed else ["test1/eth1.100 (in)"])
+
+    @pytest.mark.asyncio
+    async def test_a_failed_filter_read_is_said(self) -> None:
+        """Without it nobody knows whose the root is, so it is not left out in silence."""
+        lab, test1 = _sending()
+        _leave(test1, "eth2", "scoped")
+        _leave(test1, "eth3", "scoped")
+        test1.refused = {"tc filter show dev eth2 parent 1:": 1}
+        found = await unaccounted_sites(lab, await read_link_states(lab))
+        assert [(s.netdev, s.kind) for s in found] == [("eth3", "scoped"), ("eth2", UNREAD)]
+        report = await repair_all(lab=lab)
+        assert report.interfaces == ["test1/eth3"]
+        assert [f.split(": ")[0] for f in report.failures] == ["test1"]
+        assert "read for impairments no link places (eth2): " in report.failures[0]
+
+    @pytest.mark.asyncio
+    async def test_a_hook_beside_a_marked_root_is_no_part_of_it(self) -> None:
+        lab, test1 = _sending()
+        for netdev, kind in (("eth2", "ingress"), ("eth3", "clsact")):
+            _leave(test1, netdev)
+            test1.rx.hooks[netdev] = []
+            test1.hook_kind[netdev] = kind
+        report = await repair_all(lab=lab)
+        assert report.interfaces == ["test1/eth2", "test1/eth3"]
+
+    @pytest.mark.asyncio
+    async def test_a_candidate_that_cannot_be_judged_does_not_hide_the_others(
+        self, monkeypatch
+    ) -> None:
+        """An impairer, or a terminal that cannot type the name, answers with ``ValueError``."""
+        lab, test1 = _sending()
+        for netdev in ("eth2", "eth3", "eth4"):
+            _leave(test1, netdev)
+        test1.tree("eth3").qdisc = MARKED.replace("50ms", "odd")
+        parse = NetEmImpairer.parse_scoped
+
+        def picky(self: NetEmImpairer, *, qdisc_output: str, filter_output: str) -> object:
+            if "odd" in qdisc_output:
+                raise ValueError("cannot read 'odd'")
+            return parse(self, qdisc_output=qdisc_output, filter_output=filter_output)
+
+        monkeypatch.setattr(NetEmImpairer, "parse_scoped", picky)
+        found = await unaccounted_sites(lab, await read_link_states(lab))
+        assert [(s.netdev, s.kind) for s in found] == [
+            ("eth2", "whole"),
+            ("eth4", "whole"),
+            ("eth3", UNREAD),
+        ]
+        assert found[-1].reason == "test1/eth3 could not be read: cannot read 'odd'"
+        report = await repair_all(lab=lab)
+        assert report.interfaces == ["test1/eth2", "test1/eth4"]
+        assert [failure.partition(":")[0] for failure in report.failures] == ["test1"]
+        assert report.failures[0] == (
+            "test1: could not be fully read for impairments no link places (eth3): "
+            "test1/eth3 could not be read: cannot read 'odd'"
+        )
+
+    @pytest.mark.asyncio
+    async def test_devices_a_check_makes_during_the_scan_are_no_candidates(self) -> None:
+        """They appear after the devices were listed, with the trees the check puts on them."""
+        lab, test1 = _bed()
+        lab.links.clear()
+        names = ["ottoifb3", "ottotry3", "ocka1b2c3"]
+
+        def check() -> None:
+            for name in names:
+                if name.startswith("otto"):
+                    test1.rx.add(name)
+                _leave(test1, name)
+            test1.rx.ifbs["ottotry3"].address = "52:54:00:12:34:56"
+
+        for scan in (lambda: unaccounted_sites(lab, []), lambda: repair_all(lab=lab)):
+            test1.timers.when(ALL_QDISCS_COMMAND, check)
+            await scan()
+            assert test1.timers.before == [], "the premise: they were there for the answer"
+            assert not [c for c in test1.commands if any(name in c for name in names)]
+            test1.rx.ifbs.clear()
+            test1.netdevs.remove("ocka1b2c3")
+            test1.trees.clear()
+
+    @pytest.mark.asyncio
+    async def test_an_interface_whose_name_starts_with_a_dash_is_read(self) -> None:
+        lab, test1 = _sending()
+        _leave(test1, "-x")
+        _leave(test1, "eth2")
+        found = await unaccounted_sites(lab, await read_link_states(lab))
+        assert [site.where for site in found] == ["test1/-x", "test1/eth2"]
+        report = await repair_all(lab=lab)
+        assert report.interfaces == ["test1/-x", "test1/eth2"]
+        assert (report.failures, report.skipped) == ([], [])
+
+    @pytest.mark.asyncio
+    async def test_a_dry_run_scans_none(self) -> None:
+        lab, test1 = _sending()
+        _leave(test1, "eth2")
+        with active_context(lab, dry_run=True):
+            assert await unaccounted_sites(lab, await read_link_states(lab)) == []
+            report = await repair_all(lab=lab)
+        assert (report.failures, report.interfaces) == ([], [])
+        assert test1.commands == []
+
+
+class TestTheSweepOfWhatIsSent:
+    """``repair --all`` clears what the scan found, and says what it did itself."""
+
+    @staticmethod
+    def _alone(*netdevs: str) -> tuple[DoubleLab, ReceiveHost]:
+        """No link is left in the lab, and each of *netdevs* still has a whole impairment."""
+        lab, test1 = _bed()
+        lab.links.clear()
+        for netdev in netdevs:
+            _leave(test1, netdev)
+        return lab, test1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("shape", SHAPES)
+    async def test_repair_all_clears_each_marked_shape(self, shape: str) -> None:
+        lab, test1 = self._alone()
+        _leave(test1, "eth2", shape)
+        selector = PORT if shape == "scoped" else None
+        test1.timers.seed(timer_line(4242, "gone", "eth2", selector))
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.skipped) == ([], [])
+        assert report.interfaces == ["test1/eth2"]
+        assert test1.tree("eth2").qdisc == ""
+        assert test1.timers.alive() == []
+        assert test1.sudo_commands == [
+            "kill -STOP -- -4242",
+            *(["kill -KILL -- -4242"] if shape == "guard alone" else []),
+            "tc qdisc del dev eth2 root",
+            *([] if shape == "guard alone" else ["kill -KILL -- -4242"]),
+        ]
+        test1.sudo_commands.clear()
+        assert (await repair_all(lab=lab)).interfaces == []
+        assert test1.sudo_commands == []
+        assert await unaccounted_sites(lab, []) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("moment", [IMPAIR_PS_COMMAND, "tc qdisc del dev eth2"])
+    async def test_an_impairment_that_expired_after_the_scan_is_not_claimed(
+        self, moment: str
+    ) -> None:
+        """Nor one that somebody else deleted right before otto's own delete."""
+        lab, test1 = self._alone("eth2")
+        test1.timers.when(moment, lambda: setattr(test1.tree("eth2"), "qdisc", ""))
+        report = await repair_all(lab=lab)
+        assert test1.timers.before == [], "the premise"
+        assert (report.failures, report.skipped, report.interfaces) == ([], [], [])
+
+    @pytest.mark.asyncio
+    async def test_a_site_its_links_repair_failed_on_is_not_read_again(self) -> None:
+        lab, test1 = _sending()
+        await impair_link(lab, ident="edge", params=D50)
+        test1.broken = "tc qdisc del dev eth1.100"
+        _leave(test1, "eth3")
+        test1.refused = {"tc qdisc show dev eth3": 1}
+        report = await repair_all(lab=lab)
+        ours, other = report.failures
+        assert ours.startswith(f"{LINK.id}: repair failed on test1/eth1.100")
+        assert other.startswith("test1: could not be fully read")
+        assert "(eth3)" in other
+        scanned = test1.commands[test1.commands.index(ALL_QDISCS_COMMAND) :]
+        assert scanned == [ALL_QDISCS_COMMAND, "tc qdisc show dev eth3"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("nth", [2, 3, 4], ids=["settled", "before the delete", "verified"])
+    async def test_a_read_that_cannot_be_judged_is_a_failure_and_no_refusal(
+        self, nth: int, monkeypatch
+    ) -> None:
+        """Found first, and then what is there is not known, even after the delete."""
+        lab, test1 = self._alone("eth2", "eth3", "eth4")
+        parse, read = NetEmImpairer.parse_scoped, "tc qdisc show dev eth3"
+
+        def picky(self: NetEmImpairer, *, qdisc_output: str, filter_output: str) -> object:
+            if test1.commands[-1] == read and test1.commands.count(read) == nth:
+                raise ValueError("cannot read 'odd'")
+            return parse(self, qdisc_output=qdisc_output, filter_output=filter_output)
+
+        monkeypatch.setattr(NetEmImpairer, "parse_scoped", picky)
+        report = await repair_all(lab=lab)
+        assert report.skipped == []
+        assert report.failures == ["test1/eth3: test1/eth3 could not be read: cannot read 'odd'"]
+        assert report.interfaces == ["test1/eth2", "test1/eth4"]
+        assert ("tc qdisc del dev eth3 root" in test1.sudo_commands) == (nth == 4)
+
+    def test_a_link_named_like_the_sweeps_flag_is_repaired_alone(self) -> None:
+        """The line otto prints for it, given to the command as it stands."""
+        lab, test1 = _sending()
+        lab.links[:] = [replace(LINK, id="--all", name="--all")]
+        _leave(test1, "eth2")
+        low, high = (Selector(port=n, end=n + 1, proto="tcp") for n in (5200, 5201))
+        asyncio.run(impair_link(lab, ident="--all", params=D50, selector=low))
+        with pytest.raises(ValueError, match="collides with") as refused:
+            asyncio.run(impair_link(lab, ident="--all", params=D50, selector=high))
+        [line] = re.findall(r"Clear it first \((.*?)\), ", str(refused.value))
+        assert line == "otto link repair --port 5200:5201 --proto tcp -- --all"
+        assert "cleared test1/eth1.100" in _cli(lab, *shlex.split(line)[2:])
+        assert test1.qdisc == ""
+        assert test1.tree("eth2").qdisc == MARKED, "no sweep"
+
+    def test_the_printed_line_reaches_the_link_whose_name_the_shell_would_change(self) -> None:
+        lab, test1 = _sending()
+        test1.netdevs.append("eth2")
+        lab.hosts["test2"].netdevs.append("eth9")
+        neighbour = replace(
+            LINK,
+            a=LinkEndpoint(host="test1", interface="eth2", ip="10.10.203.11"),
+            b=LinkEndpoint(host="test2", interface="eth9", ip="10.10.203.12"),
+        )
+        names = ["--edge'2'", "--edge2"]
+        lab.links[:] = [
+            replace(link, id=name, name=name)
+            for link, name in zip((LINK, neighbour), names, strict=True)
+        ]
+        for name in names:
+            asyncio.run(impair_link(lab, ident=name, params=D50, selector=PORT))
+        words = shlex.split(repair_line(names[0], PORT))
+        _cli(lab, *words[2:])
+        assert test1.qdisc == ""
+        assert "netem" in test1.tree("eth2").qdisc, "the neighbour's is still there"
+
+    @pytest.mark.asyncio
+    async def test_a_half_done_clear_that_cannot_be_judged_is_a_failure(self, monkeypatch) -> None:
+        """The tree was read. What its timers have done to it is another question."""
+        lab, test1 = self._alone()
+        _leave(test1, "eth2", "scoped")
+        _leave(test1, "eth3")
+        test1.timers.seed(timer_line(4242, "gone", "eth2", PORT))
+        test1.timers.when(IMPAIR_PS_COMMAND, lambda: test1.timers.fire(4242, hold_at=1))
+
+        def odd(_self: NetEmImpairer, **_outputs: object) -> object:
+            raise ValueError("cannot read 'odd'")
+
+        monkeypatch.setattr(NetEmImpairer, "scoped_clear_progress", odd)
+        report = await repair_all(lab=lab)
+        assert report.skipped == []
+        assert report.failures == ["test1/eth2: test1/eth2 could not be read: cannot read 'odd'"]
+        assert report.interfaces == ["test1/eth3"]
+        assert "tc qdisc del dev eth2 root" not in test1.sudo_commands
+
+    @pytest.mark.asyncio
+    async def test_the_report_tells_a_refused_link_from_a_refused_place(self) -> None:
+        """Both lines start alike, because the link is named like the interface."""
+        lab, test1 = _sending()
+        lab.links[:] = [replace(LINK, id="test1/eth4", name="test1/eth4")]
+        test1.qdisc = FOREIGN
+        _leave(test1, "eth4")
+        read = "tc qdisc show dev eth4"
+        test1.timers.when(read, lambda: setattr(test1.tree("eth4"), "qdisc", UNMARKED), after=True)
+        report = await repair_all(lab=lab)
+        link, place = report.skipped
+        assert link.startswith("test1/eth4: test1/eth1.100 has a foreign qdisc")
+        assert place.startswith("test1/eth4: test1/eth4 has a foreign qdisc")
+        assert report.skipped_sites == [place]
+
+    @pytest.mark.asyncio
+    async def test_one_site_that_fails_does_not_stop_the_others(self) -> None:
+        lab, test1 = self._alone("eth2", "eth3", "eth4")
+        test1.broken = "tc qdisc del dev eth2"
+        test1.timers.when(
+            "tc qdisc del dev eth3", lambda: setattr(test1.tree("eth4"), "qdisc", UNMARKED)
+        )
+        report = await repair_all(lab=lab)
+        [failure], [skipped] = report.failures, report.skipped
+        assert failure == "test1/eth2: repair failed on test1/eth2: impairment still present"
+        assert skipped.startswith("test1/eth4: test1/eth4 has a foreign qdisc")
+        assert report.interfaces == ["test1/eth3"]
+        assert test1.tree("eth4").qdisc == UNMARKED
+
+
 class TestCleanupAndStatus:
     @staticmethod
     def _ctx(monkeypatch: pytest.MonkeyPatch, lab: DoubleLab) -> OttoContext:
@@ -467,6 +972,77 @@ class TestCleanupAndStatus:
             assert (await _reset_impairments(ctx)).status is Status.Success
             assert test1.rx.clean
             assert all(i.state is Cleanliness.CLEAN for i in await _impairment_items(ctx))
+
+    @pytest.mark.asyncio
+    async def test_the_status_row_is_not_clean(self, monkeypatch) -> None:
+        """For a tree on what is sent, also beside an interface that cannot be read."""
+        from otto.project.orchestrator import _impairment_items, _verdict
+
+        lab, test1 = _bed()
+        lab.links.clear()
+        _leave(test1, "eth2")
+        ctx = self._ctx(monkeypatch, lab)
+        (item,) = await _impairment_items(ctx)
+        assert (item.name, item.state) == ("test1/eth2", Cleanliness.DIRTY)
+        assert "clear it with 'otto link repair --all'" in item.detail
+        _leave(test1, "eth3")
+        test1.refused = {"tc qdisc show dev eth3": 1}
+        assert [s.dirty for s in await unaccounted_sites(lab, [])] == [True, False]
+        items = await _impairment_items(ctx)
+        assert [i.state for i in items] == [Cleanliness.DIRTY, Cleanliness.UNKNOWN]
+        assert _verdict(items) is False
+        assert _verdict(reversed(items)) is False
+
+    @pytest.mark.asyncio
+    async def test_cleanup_clears_it_and_the_status_is_clean(self, monkeypatch) -> None:
+        from otto.project.orchestrator import _impairment_items, _reset_impairments
+        from otto.result import Status
+
+        lab, test1 = _bed()
+        _leave(test1, "eth2")
+        ctx = self._ctx(monkeypatch, lab)
+        assert (await _reset_impairments(ctx)).status is Status.Success
+        assert test1.tree("eth2").qdisc == ""
+        assert [i.state for i in await _impairment_items(ctx)] == [Cleanliness.CLEAN]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["test1/eth4", "test1"])
+    async def test_a_link_named_like_a_place_does_not_hide_what_was_left_there(
+        self, monkeypatch, name: str
+    ) -> None:
+        """Cleanup says nothing of a link otto never impairs, and a link's name is anybody's."""
+        from otto.project.orchestrator import _reset_impairments
+        from otto.result import Status
+
+        lab, test1 = _bed()
+        lab.hosts["test3"] = SilentHost(id="test3", ip="10.10.200.3")
+        silent = [LinkEndpoint(host=host, interface="eth0", ip="") for host in ("test2", "test3")]
+        lab.links[:] = [Link(a=silent[0], b=silent[1], id=name, name=name)]
+        if name == "test1":
+            test1.refused = {IP_LINKS: 1}
+        else:
+            _leave(test1, "eth4")
+            test1.timers.when(
+                IMPAIR_PS_COMMAND, lambda: setattr(test1.tree("eth4"), "qdisc", UNMARKED)
+            )
+        result = await _reset_impairments(self._ctx(monkeypatch, lab))
+        assert result.status is Status.Skipped
+        assert f"{name}: " in result.msg
+
+    @pytest.mark.asyncio
+    async def test_an_unread_host_fails_the_sweep_and_the_cleanup(self, monkeypatch) -> None:
+        from otto.project.orchestrator import _reset_impairments
+        from otto.result import Status
+
+        lab, test1 = _bed()
+        test1.refused = {ALL_QDISCS_COMMAND: -1}
+        report = await repair_all(lab=lab)
+        assert len(report.repaired) == 1, "its link is repaired all the same"
+        [failure] = report.failures
+        assert failure.startswith("test1: could not be fully read for impairments no link places: ")
+        result = await _reset_impairments(self._ctx(monkeypatch, lab))
+        assert result.status is Status.Failed
+        assert "test1: could not be fully read" in result.msg
 
     @pytest.mark.asyncio
     async def test_one_that_has_to_stay_is_neither_clean_nor_for_cleanup(self, monkeypatch) -> None:

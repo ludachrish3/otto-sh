@@ -23,12 +23,14 @@ from otto.host.host import exec_own
 from otto.link.netem import NetEmImpairer, parse_scoped_outputs
 from otto.link.placement import LINK_SHOW_COMMAND, parse_ip_link
 from otto.link.receive import (
+    ALL_QDISCS_COMMAND,
     HookKind,
     ReceiveSide,
     filter_command,
     own_devices,
     parse_receive_side,
     qdisc_command,
+    qdiscs_by_device,
 )
 from otto.link.sentinel import IMPAIR_PS_COMMAND, ImpairTimer, parse_impair_ps
 from otto.logger.mode import LogMode
@@ -73,7 +75,7 @@ def argv_pattern(needle: str) -> str:
 # qdiscs a fixed list would never see. Per netdev the probe reads the qdisc
 # and filter pair `NetEmImpairer.scoped_read_commands` reads, because a scoped
 # otto tree classifies as foreign without its filters.
-_NETDEV_PROBE = "tc qdisc show"
+_NETDEV_PROBE = ALL_QDISCS_COMMAND
 _IMPAIRER = NetEmImpairer()
 # Bracket-tricked so the probe's own wrapper shell can never appear in (or be
 # filtered from) the listener list: the old `| grep -v "$$"` self-filter also
@@ -333,14 +335,7 @@ async def read_receive_sides(host, netdevs: "list[str] | None" = None) -> Receiv
 
 def netdevs_listed(qdisc_show: str) -> list[str]:
     """The netdevs a bare ``tc qdisc show`` names, in first-seen order."""
-    seen: list[str] = []
-    for line in qdisc_show.splitlines():
-        tokens = line.split()
-        if "dev" in tokens[:-1]:
-            dev = tokens[tokens.index("dev") + 1]
-            if dev not in seen:
-                seen.append(dev)
-    return seen
+    return list(qdiscs_by_device(qdisc_show))
 
 
 async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:

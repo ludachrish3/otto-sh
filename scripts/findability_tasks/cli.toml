@@ -50,6 +50,12 @@ answers = ["cli/link/impair", "cli/link/repair", "cli/link/port-scoped"]
 source = "a task for #2390: a timer that was paused when otto was killed"
 
 [[task]]
+id = "impairment-somebody-left-behind"
+ask = "Traffic on one of our shared lab hosts is slow, and I think somebody else added a delay with otto and forgot about it. No link in my lab file uses that network interface. How do I find that delay and get rid of it?"
+answers = ["cli/link/repair", "cli/link/list"]
+source = "a task for #596: the sweep clears impairments that no link of the lab places"
+
+[[task]]
 id = "editor-completion"
 ask = "I'd like my editor to autocomplete and check the fields in lab.json."
 answers = ["cli/schema/editors"]
