@@ -3225,6 +3225,10 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.link:ImpairRequest"]
+construct = false
+subclass = false
+
 [symbols."otto.link:Guard"]
 subclass = false
 

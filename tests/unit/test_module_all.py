@@ -45,7 +45,7 @@ FIRST_ALL = {
         "try_get_context",
         "variant",
     ],
-    "otto.errors": ["EnsureStateError", "OttoError"],
+    "otto.errors": ["EnsureStateError", "InvalidOptionError", "OttoError"],
     "otto.examples.app_shell": ["Listing", "PyRepl", "Row", "Version"],
     "otto.examples.lab_repository": ["ExampleLabRepository"],
     "otto.examples.login_proxy": ["enter_container"],

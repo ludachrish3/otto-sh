@@ -1357,6 +1357,39 @@ async def test_a_bug_in_a_host_verb_still_raises():
     host.close.assert_awaited_once()
 
 
+def test_a_verb_that_refuses_its_arguments_exits_2_with_one_line(monkeypatch):
+    """``InvalidOptionError`` out of a verb is a usage error: its own line, exit 2, host closed."""
+    import otto.host.os_profile as op
+    from otto.errors import InvalidOptionError
+
+    refusal = "--color needs --paint."
+
+    class _Host:
+        id = "h1"
+        close = AsyncMock()
+
+        @cli_exposed
+        async def paint(self, *, color: str | None = None) -> None:
+            raise InvalidOptionError(refusal)
+
+    monkeypatch.setattr(op, "HOST_CLASSES", {"h": _entry(_Host)})
+    monkeypatch.setattr("otto.cli.expose.host_class_for_id", lambda hid: _Host)
+    app = typer.Typer(name="host", cls=HostGroup)
+
+    @app.callback(invoke_without_command=True)
+    def main(ctx: typer.Context, host_id: str = typer.Argument("")):
+        if ctx.resilient_parsing:
+            return
+        ctx.obj = _Host()
+
+    result = DispatchRunner().invoke(app, ["h1", "paint", "--color", "red"])
+
+    assert result.exit_code == 2, result.output
+    assert result.stdout.splitlines() == [refusal]
+    assert "Traceback" not in result.output
+    _Host.close.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_debug_log_level_prints_the_unreachable_hosts_traceback(capsys, monkeypatch):
     monkeypatch.setenv("OTTO_LOG_LEVEL", "debug")

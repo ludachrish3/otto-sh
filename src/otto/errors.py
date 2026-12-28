@@ -10,7 +10,7 @@ the same ``try`` — the first lexical match wins.
 DEFINES, not raises, and the difference is not small: otto also raises plain
 stdlib exceptions at hundreds of sites — an argument otto validates and rejects is
 usually a bare ``ValueError``, not a named class. ``except OttoError``
-therefore means "one of otto's 161 NAMED failures", not "anything otto
+therefore means "one of otto's 162 NAMED failures", not "anything otto
 raised".
 
 There is no one clause that catches everything, and it is worth being exact
@@ -25,7 +25,7 @@ rather than offering a comforting near-miss:
   purpose (see below). The sixth is :class:`otto.errors.RefreshTimeout`, the completion
   refresher's build deadline, raised only inside the refresher process.
 * ``except (ValueError, RuntimeError)`` covers most of those raise sites,
-  and 93 of the 161 named classes. Of the other 68, forty-four are rooted at
+  and 94 of the 162 named classes. Of the other 68, forty-four are rooted at
   plain ``Exception`` (the bootstrap, project-activation,
   project-instruction, lab-repository, term-backend, transfer-backend,
   inventory, creds, templating, reservation, power-controller, field, monitor,
@@ -48,7 +48,7 @@ rather than offering a comforting near-miss:
   source does not hold, ``HostOutOfScopeError``, a ``KeyError`` for a
   host lookup outside the run's scope, ``UnknownHostError``, a ``KeyError``
   for a host id no host has, and ``UnknownHopError``, a ``KeyError`` for a hop
-  or console server that is no host of the lab) — 93 + 44 + 19 + 5 = 161,
+  or console server that is no host of the lab) — 94 + 44 + 19 + 5 = 162,
   so the split accounts for every named class.
 
 The class counts are measured, not maintained by arithmetic, and gated
@@ -96,7 +96,7 @@ from collections.abc import Mapping
 
 from typing_extensions import override
 
-__all__ = ["EnsureStateError", "OttoError"]
+__all__ = ["EnsureStateError", "InvalidOptionError", "OttoError"]
 
 
 class RefreshTimeout(BaseException):
@@ -273,6 +273,18 @@ class FieldError(OttoError):
     def __init__(self, message: str, *, field: "str | None") -> None:
         super().__init__(message)
         self.field = field
+
+
+class InvalidOptionError(OttoError, ValueError):
+    """The arguments given to a call are refused, by value or by combination.
+
+    A value that does not parse, or a combination that is not allowed. It
+    says nothing about what the call had already sent to a host.
+
+    An exposed host verb that raises it (``otto host <id> <verb>``) prints the
+    message without a traceback and exits 2, as a usage error does. An ordinary
+    ``ValueError`` out of a verb does not.
+    """
 
 
 class _UnquotedKeyError(OttoError, KeyError):

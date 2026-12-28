@@ -261,6 +261,7 @@ declared exceptions.
 | Any other verb: `Status.Failed` | 1 |
 | Any other verb: `Status.Error` | 2 (note: Click also uses 2 for CLI usage errors) |
 | Any other verb: `Status.Unstable` | 3 |
+| Verb refused its own arguments ({class}`~otto.errors.InvalidOptionError`) | 2 |
 | Predicate verb returned `False` | 1 |
 
 The predicate verbs (`exists`, `is-installed`, `is-uninstalled`, `is-clean`)

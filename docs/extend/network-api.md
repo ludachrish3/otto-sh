@@ -213,6 +213,17 @@ states = await read_link_states(lab)  # every link's current impairment, list's 
 await repair_link(lab, ident="edge")
 ```
 
+To take the values as the CLI spells them (`"50ms"`, `"2%"`, `"10mbit"`), let
+`impair_request` read them. A value it cannot use raises
+{class}`~otto.errors.InvalidOptionError` with the CLI's message:
+
+```python
+from otto.link import impair_link, impair_request
+
+request = impair_request(delay="50ms", loss="2%", expire=60)
+await impair_link(lab, ident="edge", params=request.params, expire=request.expire)
+```
+
 `selector` is the same optional keyword on both mutators — pass a `Selector`
 to route through the port-scoped path instead of the whole-interface one;
 omitted (the default), the whole interface is impaired or repaired. `end`

@@ -836,45 +836,55 @@
       "minor": "3.10",
       "buckets": {
         "fd": 2,
-        "workspace": 1
+        "workspace": 1,
+        "otto:cli": 4,
+        "otto:link": 4
       },
-      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The shared impairment options (#596): two small modules of otto's own, otto.link.options (otto:link +4) and otto.cli.param_synth (otto:cli +4), each found, opened and read once. The first holds the option declarations and what their values mean, so that `otto link` and a host's own verbs cannot drift apart; the second is what already turns such declarations into command-line options for `otto host`."
     },
     {
       "surface": "tracked_link",
       "minor": "3.11",
       "buckets": {
         "fd": 2,
-        "workspace": 1
+        "workspace": 1,
+        "otto:cli": 4,
+        "otto:link": 4
       },
-      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The shared impairment options (#596): two small modules of otto's own, otto.link.options (otto:link +4) and otto.cli.param_synth (otto:cli +4), each found, opened and read once. The first holds the option declarations and what their values mean, so that `otto link` and a host's own verbs cannot drift apart; the second is what already turns such declarations into command-line options for `otto host`."
     },
     {
       "surface": "tracked_link",
       "minor": "3.12",
       "buckets": {
         "fd": 2,
-        "workspace": 1
+        "workspace": 1,
+        "otto:cli": 4,
+        "otto:link": 4
       },
-      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The shared impairment options (#596): two small modules of otto's own, otto.link.options (otto:link +4) and otto.cli.param_synth (otto:cli +4), each found, opened and read once. The first holds the option declarations and what their values mean, so that `otto link` and a host's own verbs cannot drift apart; the second is what already turns such declarations into command-line options for `otto host`."
     },
     {
       "surface": "tracked_link",
       "minor": "3.13",
       "buckets": {
         "fd": 2,
-        "workspace": 1
+        "workspace": 1,
+        "otto:cli": 4,
+        "otto:link": 4
       },
-      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The shared impairment options (#596): two small modules of otto's own, otto.link.options (otto:link +4) and otto.cli.param_synth (otto:cli +4), each found, opened and read once. The first holds the option declarations and what their values mean, so that `otto link` and a host's own verbs cannot drift apart; the second is what already turns such declarations into command-line options for `otto host`."
     },
     {
       "surface": "tracked_link",
       "minor": "3.14",
       "buckets": {
         "fd": 2,
-        "workspace": 1
+        "workspace": 1,
+        "otto:cli": 4,
+        "otto:link": 4
       },
-      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read."
+      "why": "Products and dev tools in list files (#2118): one listing of the generated project's .otto/ directory, by discovery: the openat of genproject/.otto (workspace +1) and the two getdents64 calls that read it to its end (fd +2). Discovery must know whether .otto/products.jsonnet, .otto/products.json, .otto/dev_tools.jsonnet or .otto/dev_tools.json exists before it can tell a project with no list file from one with a list file, a list declared twice, or a [[products]] array beside a file (otto.config.scope.present_defaults). One listing answers all four candidates where a stat each would cost four; it is taken once per project per process, and nothing in that process stats .otto/ again (the names digest keys the list files themselves: a new default file becomes a source or refuses its project, so the key set moves without the directory). The generated project has no list file, so the listing is the whole cost: no list module is imported and no list file is read. The shared impairment options (#596): two small modules of otto's own, otto.link.options (otto:link +4) and otto.cli.param_synth (otto:cli +4), each found, opened and read once. The first holds the option declarations and what their values mean, so that `otto link` and a host's own verbs cannot drift apart; the second is what already turns such declarations into command-line options for `otto host`."
     },
     {
       "surface": "tracked_monitor",
@@ -1232,7 +1242,7 @@
         "otto:invocation": 1,
         "otto:labs": 9,
         "otto:layout": 1,
-        "otto:link": 6,
+        "otto:link": 7,
         "otto:logger": 19,
         "otto:models": 33,
         "otto:monitor": 4,
@@ -1272,7 +1282,7 @@
         "stdlib": 723,
         "workspace": 58
       },
-      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's."
+      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's. One file operation more for the source of a new module, otto/link/options.py (otto:link +1), which holds the impairment options that `otto link` and a host's own verbs share (#596)."
     },
     {
       "surface": "tracked_refresher_due",
@@ -1311,7 +1321,7 @@
         "otto:invocation": 1,
         "otto:labs": 9,
         "otto:layout": 1,
-        "otto:link": 6,
+        "otto:link": 7,
         "otto:logger": 19,
         "otto:models": 33,
         "otto:monitor": 4,
@@ -1352,7 +1362,7 @@
         "stdlib": 689,
         "workspace": 58
       },
-      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's."
+      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's. One file operation more for the source of a new module, otto/link/options.py (otto:link +1), which holds the impairment options that `otto link` and a host's own verbs share (#596)."
     },
     {
       "surface": "tracked_refresher_due",
@@ -1391,7 +1401,7 @@
         "otto:invocation": 1,
         "otto:labs": 9,
         "otto:layout": 1,
-        "otto:link": 6,
+        "otto:link": 7,
         "otto:logger": 19,
         "otto:models": 33,
         "otto:monitor": 4,
@@ -1432,7 +1442,7 @@
         "stdlib": 714,
         "workspace": 58
       },
-      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's."
+      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's. One file operation more for the source of a new module, otto/link/options.py (otto:link +1), which holds the impairment options that `otto link` and a host's own verbs share (#596)."
     },
     {
       "surface": "tracked_refresher_due",
@@ -1471,7 +1481,7 @@
         "otto:invocation": 1,
         "otto:labs": 9,
         "otto:layout": 1,
-        "otto:link": 6,
+        "otto:link": 7,
         "otto:logger": 19,
         "otto:models": 33,
         "otto:monitor": 4,
@@ -1512,7 +1522,7 @@
         "stdlib": 648,
         "workspace": 58
       },
-      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's."
+      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's. One file operation more for the source of a new module, otto/link/options.py (otto:link +1), which holds the impairment options that `otto link` and a host's own verbs share (#596)."
     },
     {
       "surface": "tracked_refresher_due",
@@ -1551,7 +1561,7 @@
         "otto:invocation": 1,
         "otto:labs": 9,
         "otto:layout": 1,
-        "otto:link": 6,
+        "otto:link": 7,
         "otto:logger": 19,
         "otto:models": 33,
         "otto:monitor": 4,
@@ -1592,7 +1602,7 @@
         "stdlib": 728,
         "workspace": 58
       },
-      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's."
+      "why": "A new surface (#2171): the background refresher child itself, which v0.23.0 does not have, so its base is 0. It runs detached after a TAB has answered, rebuilds only the sub-caches that fell due, and writes them; no user waits on it. It does the bootstrap the old TAB path did in the foreground, which is why its count is close to bootstrap_project's. One file operation more for the source of a new module, otto/link/options.py (otto:link +1), which holds the impairment options that `otto link` and a host's own verbs share (#596)."
     }
   ]
 }

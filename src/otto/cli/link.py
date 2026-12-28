@@ -3,29 +3,36 @@
 Thin consumer of the ``otto.link`` library API. Reservation-group shaped
 (Typer group + callback + command leaves), like ``otto tunnel``. Runs no
 per-invocation output dir. Every decision (direction mapping, merge,
-refusals) lives in the library — this module only parses CLI strings via the
-``otto.link`` parsers, calls the library, and renders the result.
+refusals) lives in the library, and so do the impairment options and what
+their spellings mean (``otto.link.options``) — this module only builds the
+commands, calls the library, and renders the result.
 """
 
+import inspect
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 import typer
 from rich import get_console
 from rich import print as rprint
 
 from ..config.completion_cache import collect_link_ids
+from ..errors import InvalidOptionError
 from ..link.model import Way
-from ..link.params import ImpairmentParams, Selector, parse_percent, parse_rate, parse_time_ms
+from ..link.options import impair_request, repair_selector
 from ..link.placement import FlowDirection, seen_from_placed
 from .completers import completion_source, lab_scoped_host_ids, selected_lab_names
 from .invoke import EMPTY_SCOPE_ATTR, fail, print_check_dry_run, print_dry_run_plan, print_error
+from .param_synth import build_cli_binding
 
 if TYPE_CHECKING:
     from rich.text import Text
 
     from ..link.check import LinkCheckReport
     from ..link.manage import DirectionState, ImpairReport, LinkState, RepairReport
+
+_Command = TypeVar("_Command", bound=Callable[..., Any])
 
 link_app = typer.Typer(
     name="link",
@@ -73,28 +80,30 @@ def _link_completer(ctx: typer.Context, incomplete: str) -> list[str]:
     return sorted(i for i in ids if i.startswith(incomplete))
 
 
-def _parse_params(given: dict[str, str | None]) -> ImpairmentParams:
-    """Parse the given ``--<param>`` strings into :class:`ImpairmentParams`.
+def _with_options_of(
+    declaring: Callable[..., Any], *, own_before: dict[str, str] | None = None
+) -> Callable[[_Command], _Command]:
+    """Give a command the options *declaring* declares, in place of its ``**options``.
 
-    Unset (``None``) options are simply omitted, so ``impair_link`` merges
-    only what was actually given over whatever is already applied.
+    The command's own parameters come first, except those *own_before* names:
+    each of them goes right before the shared option it is mapped to. Typer
+    reads the signature set here when it builds the command.
     """
-    kwargs: dict[str, float | str] = {}
-    if given["--delay"] is not None:
-        kwargs["delay_ms"] = parse_time_ms(text=given["--delay"], option="--delay")
-    if given["--jitter"] is not None:
-        kwargs["jitter_ms"] = parse_time_ms(text=given["--jitter"], option="--jitter")
-    if given["--loss"] is not None:
-        kwargs["loss_pct"] = parse_percent(text=given["--loss"], option="--loss")
-    if given["--corrupt"] is not None:
-        kwargs["corrupt_pct"] = parse_percent(text=given["--corrupt"], option="--corrupt")
-    if given["--duplicate"] is not None:
-        kwargs["duplicate_pct"] = parse_percent(text=given["--duplicate"], option="--duplicate")
-    if given["--reorder"] is not None:
-        kwargs["reorder_pct"] = parse_percent(text=given["--reorder"], option="--reorder")
-    if given["--rate"] is not None:
-        kwargs["rate"] = parse_rate(text=given["--rate"])
-    return ImpairmentParams(**kwargs)  # ty: ignore[invalid-argument-type]
+    before = own_before or {}
+
+    def decorate(command: _Command) -> _Command:
+        signature = inspect.signature(command)
+        own = [
+            p for p in signature.parameters.values() if p.kind is not inspect.Parameter.VAR_KEYWORD
+        ]
+        params = [p for p in own if p.name not in before]
+        for option in build_cli_binding(declaring).params:
+            params.extend(p for p in own if before.get(p.name) == option.name)
+            params.append(option)
+        command.__signature__ = signature.replace(parameters=params)  # ty: ignore[missing-attribute]
+        return command
+
+    return decorate
 
 
 def _row(text: "str | Text") -> None:
@@ -134,90 +143,33 @@ def _print_impair_report(report: "ImpairReport") -> None:
 
 
 @link_app.command()
-async def impair(  # noqa: PLR0913 — CLI command params
+@_with_options_of(impair_request, own_before={"from_host": "expire"})
+async def impair(
     link: str = typer.Argument(..., help="Link id or name.", autocompletion=_link_completer),
     *,
-    delay: str | None = typer.Option(
-        None, "--delay", help="Delay: bare number = ms, or an explicit us/ms/s suffix."
-    ),
-    jitter: str | None = typer.Option(
-        None, "--jitter", help="Jitter (requires a delay, given now or already applied)."
-    ),
-    loss: str | None = typer.Option(
-        None, "--loss", help="Packet loss: bare number = percent, or a % suffix."
-    ),
-    rate: str | None = typer.Option(
-        None, "--rate", help="Rate limit; an explicit tc unit is required (e.g. 10mbit)."
-    ),
-    corrupt: str | None = typer.Option(
-        None, "--corrupt", help="Corruption: bare number = percent, or a % suffix."
-    ),
-    duplicate: str | None = typer.Option(
-        None, "--duplicate", help="Duplication: bare number = percent, or a % suffix."
-    ),
-    reorder: str | None = typer.Option(
-        None, "--reorder", help="Reorder (requires a delay, given now or already applied)."
-    ),
     from_host: str | None = typer.Option(
         None, "--from", help="Narrow to the direction originating at this host (both by default)."
     ),
-    expire: int | None = typer.Option(
-        None, "--expire", min=1, help="Auto-clear this impairment after N seconds."
-    ),
-    port: str | None = typer.Option(
-        None,
-        "--port",
-        help=(
-            "Scope to one port or a START:END range "
-            "(matches source OR dest unless --side; see the guide)."
-        ),
-    ),
-    proto: str | None = typer.Option(
-        None, "--proto", help="With --port: narrow to tcp or udp (default: both)."
-    ),
-    side: str | None = typer.Option(
-        None, "--side", help="With --port: match only the dst or src port (default: either)."
-    ),
+    **options: Any,
 ) -> None:
     """Impair a static link (merge-read-modify-replace, verified)."""
     from ..fleet import get_lab
 
-    given: dict[str, str | None] = {
-        "--delay": delay,
-        "--jitter": jitter,
-        "--loss": loss,
-        "--rate": rate,
-        "--corrupt": corrupt,
-        "--duplicate": duplicate,
-        "--reorder": reorder,
-    }
-    # Usage errors are deliberately kept OUT of the try/except below: typer's
-    # vendored click fork makes `typer.Exit` a `RuntimeError` subclass, so
-    # raising them inside a try guarded by `except (ValueError, RuntimeError)`
-    # would get them re-wrapped as a spurious error message instead of exiting
-    # clean.
     try:
-        params = _parse_params(given)
-    except ValueError as e:
+        request = impair_request(**options)
+    except InvalidOptionError as e:
         fail(e, 2)
-    if all(v is None for v in given.values()):
-        rprint("[red]impair needs at least one parameter option (--delay/--loss/--rate/...).[/red]")
-        raise typer.Exit(2)
-    for flag, value in (("--proto", proto), ("--side", side)):
-        if value is not None and port is None:
-            fail(f"{flag} needs --port.", 2)
-    selector: Selector | None = None
-    if port is not None:
-        try:
-            selector = Selector.parse(port_text=port, proto=proto, side=side)
-        except ValueError as e:
-            fail(e, 2)
     from ..link.manage import impair_link
 
     lab = get_lab()
     try:
         report = await impair_link(
-            lab, ident=link, params=params, from_host=from_host, expire=expire, selector=selector
+            lab,
+            ident=link,
+            params=request.params,
+            from_host=from_host,
+            expire=request.expire,
+            selector=request.selector,
         )
     except (ValueError, RuntimeError) as e:
         # soft_wrap=True: a refusal can hold the exact `otto link repair` line to
@@ -254,6 +206,7 @@ def _print_repair_report(report: "RepairReport") -> None:
 
 
 @link_app.command()
+@_with_options_of(repair_selector)
 async def repair(
     link: str | None = typer.Argument(
         None, help="Link id or name.", autocompletion=_link_completer
@@ -266,40 +219,26 @@ async def repair(
             "netem_capable hosts, also one no link places."
         ),
     ),
-    port: str | None = typer.Option(
-        None,
-        "--port",
-        help="Repair only this port/range's scoped impairment (single link only).",
-    ),
-    proto: str | None = typer.Option(
-        None, "--proto", help="With --port: narrow to tcp or udp (default: both)."
-    ),
-    side: str | None = typer.Option(
-        None, "--side", help="With --port: match only the dst or src port (default: either)."
-    ),
+    **options: Any,
 ) -> None:
     """Clear a link's impairments and cancel its timers, or every one of otto's with --all."""
     from rich.text import Text
 
     from ..run_context import get_context
 
-    # This usage-error exit is deliberately kept OUT of the try/except below,
-    # for the same typer.Exit-is-a-RuntimeError reason as `impair` above.
+    # Kept out of the `except RuntimeError` below: typer's vendored click
+    # fork makes `typer.Exit` a `RuntimeError` subclass, so raised inside that
+    # try it would be printed as an error message instead of exiting.
     if bool(link) == bool(all_):
         rprint("[red]give a link id/name, or --all (not both).[/red]")
         raise typer.Exit(2)
-    for flag, value in (("--proto", proto), ("--side", side)):
-        if value is not None and port is None:
-            fail(f"{flag} needs --port.", 2)
-    if all_ and port is not None:
+    if all_ and options["port"] is not None:
         rprint("[red]--port repairs one selector on one link; it cannot combine with --all.[/red]")
         raise typer.Exit(2)
-    selector: Selector | None = None
-    if port is not None:
-        try:
-            selector = Selector.parse(port_text=port, proto=proto, side=side)
-        except ValueError as e:
-            fail(e, 2)
+    try:
+        selector = repair_selector(**options)
+    except InvalidOptionError as e:
+        fail(e, 2)
     # The whole lab: an impairment otto placed stays clearable from here after
     # its link's hosts leave the run's scope.
     from ..link.manage import describe_out_of_scope, repair_all, repair_link

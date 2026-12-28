@@ -13,6 +13,10 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.options
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.impairer
    :ignore-module-all:
    :members:

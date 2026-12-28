@@ -333,11 +333,13 @@ IMPORT_ONLY_DECLARED: dict[str, list[str]] = {
     # from the pre-lab scope leaf when called, and options_parameter refuses a
     # non-options class through otto.params when called (#1942).
     "otto.instruction_catalog": ["otto.pre_lab_scope", "otto.params"],
-    # The impairment vocabulary, the impairer registry and the built-in netem
-    # impairer sit in the foundation layer, below the host specs that read the
-    # registry. Each loads its declared dependencies at import, and nothing else.
+    # The impairment vocabulary, the impairer registry, the built-in netem
+    # impairer and the impairment options sit in the foundation layer, below the
+    # host specs that read the registry. Each loads its declared dependencies at
+    # import, and nothing else.
     "otto.link.impairer": [],
     "otto.link.netem": [],
+    "otto.link.options": [],
     "otto.link.params": [],
     # The leaf otto.host and otto.models share: OttoModel, CredSpec, Cred. The
     # json sources' fingerprint classifies a stat through corpus_snapshot when

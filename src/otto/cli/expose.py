@@ -19,6 +19,7 @@ import typer
 from typing_extensions import override
 
 from ..config._typer import UsageError
+from ..errors import InvalidOptionError
 from .invoke import GATE_ATTR, RENDER_POLICY_KEY, RenderPolicy, fail
 
 if TYPE_CHECKING:
@@ -137,6 +138,9 @@ def make_method_command(
             result = await method(**call_kw)
         except NotImplementedError as e:
             fail(f"host {getattr(host, 'id', '?')!r} does not support {verb!r}: {e}")
+        except InvalidOptionError as e:
+            # The verb refuses its own arguments: a usage error, like one Typer finds.
+            fail(e, 2, soft_wrap=True)
         except Exception as e:
             if not _is_unreachable_host_error(e):
                 raise

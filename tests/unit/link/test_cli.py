@@ -6,13 +6,17 @@ so these tests drive ``link_app`` through the production dispatch seam
 """
 
 import json
+from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import typer
 from rich import get_console
 
 from otto.check import CheckHostUnreachableError, FeatureResult, UnmeasuredReason, Verdict
 from otto.cli.link import _link_completer, link_app
+from otto.cli.main import PENDING_SUBCMD_ARGS_KEY
+from otto.config.completion_tree import serialize_tree
 from otto.link import (
     AppliedPlacement,
     FlowDirection,
@@ -1107,6 +1111,277 @@ class TestCheckCommand:
         assert result.exit_code == 1, result.output
         assert "'tc qdisc show' timed out on 'test1'" in result.output
         assert "Traceback" not in result.output
+
+
+class _Param(NamedTuple):
+    """What a command line parameter is to its user."""
+
+    name: str
+    flags: list[str]
+    type: type
+    default: object
+    help: str
+    min: int | None = None
+
+
+LINK_PARAM = _Param("link", [], str, None, "Link id or name.")
+PROTO_PARAM = _Param(
+    "proto", ["--proto"], str, None, "With --port: narrow to tcp or udp (default: both)."
+)
+SIDE_PARAM = _Param(
+    "side", ["--side"], str, None, "With --port: match only the dst or src port (default: either)."
+)
+
+IMPAIR_PARAMS = [
+    LINK_PARAM,
+    _Param(
+        "delay",
+        ["--delay"],
+        str,
+        None,
+        "Delay: bare number = ms, or an explicit us/ms/s suffix.",
+    ),
+    _Param(
+        "jitter",
+        ["--jitter"],
+        str,
+        None,
+        "Jitter (requires a delay, given now or already applied).",
+    ),
+    _Param("loss", ["--loss"], str, None, "Packet loss: bare number = percent, or a % suffix."),
+    _Param(
+        "rate",
+        ["--rate"],
+        str,
+        None,
+        "Rate limit; an explicit tc unit is required (e.g. 10mbit).",
+    ),
+    _Param(
+        "corrupt", ["--corrupt"], str, None, "Corruption: bare number = percent, or a % suffix."
+    ),
+    _Param(
+        "duplicate",
+        ["--duplicate"],
+        str,
+        None,
+        "Duplication: bare number = percent, or a % suffix.",
+    ),
+    _Param(
+        "reorder",
+        ["--reorder"],
+        str,
+        None,
+        "Reorder (requires a delay, given now or already applied).",
+    ),
+    _Param(
+        "from_host",
+        ["--from"],
+        str,
+        None,
+        "Narrow to the direction originating at this host (both by default).",
+    ),
+    _Param("expire", ["--expire"], int, None, "Auto-clear this impairment after N seconds.", 1),
+    _Param(
+        "port",
+        ["--port"],
+        str,
+        None,
+        (
+            "Scope to one port or a START:END range "
+            "(matches source OR dest unless --side; see the guide)."
+        ),
+    ),
+    PROTO_PARAM,
+    SIDE_PARAM,
+]
+
+REPAIR_PARAMS = [
+    LINK_PARAM,
+    _Param(
+        "all_",
+        ["--all"],
+        bool,
+        False,
+        (
+            "Repair every static link and clear every impairment with otto's mark on the lab's "
+            "netem_capable hosts, also one no link places."
+        ),
+    ),
+    _Param(
+        "port",
+        ["--port"],
+        str,
+        None,
+        "Repair only this port/range's scoped impairment.",
+    ),
+    PROTO_PARAM,
+    SIDE_PARAM,
+]
+
+LINK_ROW = {
+    "flags": [],
+    "name": "link",
+    "takes_value": True,
+    "source": {
+        "kind": "payload",
+        "key": "links",
+        "lab_scoped": True,
+        "sort": True,
+        "always": ["local"],
+    },
+}
+HELP_ROW = {"flags": ["-h", "--help"], "name": "help", "takes_value": False}
+
+
+def _value_rows(*names: str) -> list[dict[str, Any]]:
+    return [{"flags": [f"--{name}"], "name": name, "takes_value": True} for name in names]
+
+
+IMPAIR_ROWS = [
+    LINK_ROW,
+    *_value_rows("delay", "jitter", "loss", "rate", "corrupt", "duplicate", "reorder"),
+    {"flags": ["--from"], "name": "from_host", "takes_value": True},
+    *_value_rows("expire", "port", "proto", "side"),
+    HELP_ROW,
+]
+REPAIR_ROWS = [
+    LINK_ROW,
+    {"flags": ["--all"], "name": "all_", "takes_value": False},
+    *_value_rows("port", "proto", "side"),
+    HELP_ROW,
+]
+
+
+class TestCommandSurface:
+    """What ``impair`` and ``repair`` offer, as literal data: the options are declared elsewhere."""
+
+    @pytest.mark.parametrize(
+        ("verb", "expected", "required"),
+        [("impair", IMPAIR_PARAMS, ["link"]), ("repair", REPAIR_PARAMS, [])],
+    )
+    def test_parameters(self, verb: str, expected: list[_Param], required: list[str]) -> None:
+        root: Any = typer.main.get_command(link_app)
+        params = root.commands[verb].params
+        assert [
+            _Param(
+                name=p.name,
+                flags=[*p.opts, *p.secondary_opts] if p.param_type_name == "option" else [],
+                type=p.type_descriptor.annotation,
+                default=p.default,
+                help=p.help,
+                min=p.min,
+            )
+            for p in params
+        ] == expected
+        assert [p.name for p in params if p.required] == required
+
+    @pytest.mark.parametrize(("verb", "rows"), [("impair", IMPAIR_ROWS), ("repair", REPAIR_ROWS)])
+    def test_completion_entry(self, verb: str, rows: list[dict[str, Any]]) -> None:
+        serialized = serialize_tree(
+            typer.main.get_command(link_app), pending_key=PENDING_SUBCMD_ARGS_KEY
+        )
+        assert serialized.unregistered == []
+        assert serialized.tree["commands"][verb] == {
+            "name": verb,
+            "params": rows,
+            "commands": {},
+            "group": False,
+        }
+
+
+class TestOptionsReachTheLibrary:
+    def test_impair_hands_over_every_option(self) -> None:
+        mock = AsyncMock(return_value=ImpairReport(link_id="lnk-abc", applied=[]))
+        lab = DoubleLab(hosts={})
+        # fmt: off
+        args = [
+            "impair", "edge", "--delay", "50ms", "--jitter", "5", "--loss", "2%",
+            "--rate", "10mbit", "--corrupt", "0.5", "--duplicate", "1", "--reorder", "25",
+            "--from", "test1", "--expire", "60", "--port", "5000:5010", "--proto", "tcp",
+            "--side", "dst",
+        ]
+        # fmt: on
+        with (
+            patch("otto.fleet.get_lab", return_value=lab),
+            patch("otto.link.manage.impair_link", mock),
+        ):
+            result = runner.invoke(link_app, args)
+        assert result.exit_code == 0, result.output
+        mock.assert_awaited_once_with(
+            lab,
+            ident="edge",
+            params=ImpairmentParams(
+                delay_ms=50.0,
+                jitter_ms=5.0,
+                loss_pct=2.0,
+                corrupt_pct=0.5,
+                duplicate_pct=1.0,
+                reorder_pct=25.0,
+                rate="10mbit",
+            ),
+            from_host="test1",
+            expire=60,
+            selector=Selector(port=5000, end=5010, proto="tcp", side="dst"),
+        )
+
+    def test_a_zero_delay_is_an_option_given(self) -> None:
+        mock = AsyncMock(return_value=ImpairReport(link_id="lnk-abc", applied=[]))
+        with (
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
+            patch("otto.link.manage.impair_link", mock),
+        ):
+            result = runner.invoke(link_app, ["impair", "edge", "--delay", "0"])
+        assert result.exit_code == 0, result.output
+        assert mock.call_args.kwargs["params"] == ImpairmentParams(delay_ms=0.0)
+
+
+NOT_AN_IMPAIRMENT = "impair needs at least one parameter option (--delay/--loss/--rate/...)."
+NOT_ONE_TARGET = "give a link id/name, or --all (not both)."
+NOT_WITH_ALL = "--port repairs one selector on one link; it cannot combine with --all."
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ["impair", "edge", "--delay", ""],
+            "--delay '' is not a time value (bare number = ms; us/ms/s suffixes)",
+        ),
+        (
+            ["impair", "edge", "--delay", "1", "--port", ""],
+            "port '' must be PORT or START:END (e.g. 5201 or 5000:5010)",
+        ),
+        # Two wrong values: the order of the checks, not of the options, names one.
+        (
+            ["impair", "edge", "--rate", "x", "--corrupt", "y"],
+            "--corrupt 'y' is not a percentage (bare number = percent)",
+        ),
+        (["impair", "edge", "--proto", "tcp"], NOT_AN_IMPAIRMENT),
+        (["impair", "edge", "--port", "x", "--expire", "5"], NOT_AN_IMPAIRMENT),
+        (
+            ["impair", "edge", "--delay", "1", "--proto", "tcp", "--side", "dst"],
+            "--proto needs --port.",
+        ),
+        (["repair", "--proto", "tcp"], NOT_ONE_TARGET),
+        (["repair", "edge", "--all", "--port", "x"], NOT_ONE_TARGET),
+        (["repair", "--all", "--side", "dst"], "--side needs --port."),
+        (["repair", "--all", "--port", "x", "--proto", "y"], NOT_WITH_ALL),
+        (["repair", "--all", "--port", ""], NOT_WITH_ALL),
+        (
+            ["repair", "edge", "--port", ""],
+            "port '' must be PORT or START:END (e.g. 5201 or 5000:5010)",
+        ),
+        (
+            ["repair", "edge", "--port", "80", "--proto", "icmp"],
+            "selector proto 'icmp' must be tcp or udp",
+        ),
+    ],
+)
+def test_a_usage_error_is_one_message_and_exit_2(args: list[str], message: str) -> None:
+    result = runner.invoke(link_app, args)
+    assert result.exit_code == 2, result.output
+    assert " ".join(result.stdout.split()) == message
+    assert result.stderr == ""
 
 
 class TestCompleter:
