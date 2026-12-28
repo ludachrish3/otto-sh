@@ -76,7 +76,13 @@ from otto.env import (
     EnvUninstallableProjectError,
 )
 from otto.env.backends import UvNotFoundError
-from otto.errors import EnsureStateError, FieldError, OttoError, describe_refused
+from otto.errors import (
+    EnsureStateError,
+    FieldError,
+    InvalidOptionError,
+    OttoError,
+    describe_refused,
+)
 from otto.host.app_shell import (
     AppShellActiveError,
     AppShellExitedError,
@@ -240,6 +246,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (GitCommandFailedError, RuntimeError),
     (EnsureStateError, RuntimeError),
     (FieldError, Exception),
+    (InvalidOptionError, ValueError),
     (MonitorInputError, Exception),
     (InitInputError, Exception),
     (ProjectSelectionError, ValueError),

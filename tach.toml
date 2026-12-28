@@ -140,7 +140,7 @@ layer = "entry"
 # through failure_reason, the one "error as a line" decision (a settings
 # ValidationError compacted). Function-local, in the error branch. A
 # foundation leaf: downward, no cycle.
-depends_on = ["otto._agent_skills", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope", "otto.models.base", "otto.subcache", "otto._shim_complete", "otto.subcache_refresh"]
+depends_on = ["otto._agent_skills", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.options", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope", "otto.models.base", "otto.subcache", "otto._shim_complete", "otto.subcache_refresh"]
 
 [[modules]]
 path = "otto.config"
@@ -879,6 +879,13 @@ depends_on = ["otto.link.params", "otto.registry"]
 path = "otto.link.netem"
 layer = "foundation"
 depends_on = ["otto.link.params"]
+
+[[modules]]
+path = "otto.link.options"
+layer = "foundation"
+# The impairment options, declared once as annotated parameters, and what their
+# spellings mean. otto.utils: the Opt marker. otto.errors: InvalidOptionError.
+depends_on = ["otto.errors", "otto.link.params", "otto.utils"]
 
 [[modules]]
 path = "otto.link.params"

@@ -15,8 +15,9 @@ lab's links), and never ``.manage`` (``otto.host.daemon``,
 only ``otto link`` itself calls. The built-in netem impairer is registered by
 reference in ``.impairer``, so no import here exists for its side effect.
 ``.params`` (the impairment vocabulary and the impairer contract),
-``.impairer`` (the registry) and ``.netem`` are tach modules of their own, in
-the foundation layer, below the host specs that read them. The resolver does
+``.impairer`` (the registry), ``.netem`` and ``.options`` (the impairment
+options and what they mean) are tach modules of their own, in the foundation
+layer, below the host specs that read the registry. The resolver does
 not write a resolved name back into the module dict; see ``otto.config``'s
 ``__dir__`` for why.
 """
@@ -53,6 +54,9 @@ if TYPE_CHECKING:
     from .model import make_link_id as make_link_id
     from .model import make_static_link_id as make_static_link_id
     from .netem import NetEmImpairer as NetEmImpairer
+    from .options import ImpairRequest as ImpairRequest
+    from .options import impair_request as impair_request
+    from .options import repair_selector as repair_selector
     from .params import Guard as Guard
     from .params import ImpairmentParams as ImpairmentParams
     from .params import LinkImpairer as LinkImpairer
@@ -100,6 +104,9 @@ _LAZY_ATTRS: dict[str, str] = {
     "make_link_id": "otto.link.model",
     "make_static_link_id": "otto.link.model",
     "NetEmImpairer": "otto.link.netem",
+    "ImpairRequest": "otto.link.options",
+    "impair_request": "otto.link.options",
+    "repair_selector": "otto.link.options",
     "Guard": "otto.link.params",
     "ImpairmentParams": "otto.link.params",
     "LinkImpairer": "otto.link.params",
@@ -143,6 +150,7 @@ __all__ = [
     "Guard",
     "HostAddressing",
     "ImpairReport",
+    "ImpairRequest",
     "ImpairmentParams",
     "Link",
     "LinkCheckReport",
@@ -166,6 +174,7 @@ __all__ = [
     "equivalent",
     "find_link",
     "impair_link",
+    "impair_request",
     "impairment_refusal",
     "is_netem_capable",
     "make_link_id",
@@ -177,4 +186,5 @@ __all__ = [
     "register_impairer",
     "repair_all",
     "repair_link",
+    "repair_selector",
 ]

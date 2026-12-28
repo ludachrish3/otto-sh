@@ -70,6 +70,28 @@ returning a `bool` prints it and exits 0 for `True`, 1 for `False`; any other
 plain value exits 0 ({ref}`cli-return-values`). See
 [Exit codes](../cli/host/index.md#exit-codes).
 
+A verb that finds its own arguments wrong (a value it cannot use, or two
+options that do not go together) raises {class}`~otto.errors.InvalidOptionError`.
+The command prints the message without a traceback and exits 2, as for any
+other usage error. An ordinary `ValueError` is not treated as one:
+
+```python
+from otto.errors import InvalidOptionError
+
+
+class MyHost(UnixHost):
+    @cli_exposed(help_="Set the board's LED")
+    async def set_led(self, *, color: str | None = None, blink: bool = False) -> None:
+        if blink and color is None:
+            raise InvalidOptionError("--blink needs --color.")
+        ...
+```
+
+```text
+$ otto host <my-host-id> set-led --blink
+--blink needs --color.
+```
+
 (cli-follows-signature)=
 ### The signature decides arguments and options
 

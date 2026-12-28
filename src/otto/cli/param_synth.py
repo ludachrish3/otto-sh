@@ -242,7 +242,7 @@ def build_cli_binding(func: Callable[..., Any]) -> CliBinding:
     CLI with its default passed through. ``**kwargs`` is not exposed.
 
     Args:
-        func: An unbound method or function whose first parameter is ``self``.
+        func: An unbound method, whose ``self`` is left out, or a plain function.
 
     Returns:
         A :class:`CliBinding` with Typer-facing parameters, excluded params,
