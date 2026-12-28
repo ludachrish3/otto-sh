@@ -422,6 +422,15 @@ def test_setup_installs_only_what_is_missing_and_builds_the_web_app_once():
     assert len(rec.calls) == 2
 
 
+def test_setup_streams_the_install_and_stops_when_it_fails():
+    rec = Recorder()
+    rec.exit_status = 1
+    with pytest.raises(runner_bed.BedError, match=r"ci_apt_install\.sh failed \(1\)"):
+        runner_bed.setup(rec, _machine(have=set()))
+    assert len(rec.calls) == 1, "nothing is built after a failed install"
+    assert rec.logs == [None], "the output goes to the job's log as it comes"
+
+
 def test_setup_with_nothing_missing_runs_nothing():
     have = {f"{tool}-{v}" for tool in ("gcc", "gcov") for v in range(9, 15)} | {
         "clang", "llvm-cov", "lcov", "cmake", "g++-13", "sshpass", "docker",

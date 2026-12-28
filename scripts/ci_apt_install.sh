@@ -23,6 +23,13 @@
 #     is loaded, this says so, writes the distribution's default deb822
 #     sources for the runner's codename, and updates again.
 #
+# (c) GitHub's Azure mirror, the first in the runner's list, sent 40 to 110 kB/s,
+#     so an install took from ten minutes to more than half an hour (#2412).
+#     apt leaves a mirror that fails, never one that is slow, and
+#     Acquire::http::Timeout ends only a silent connection. A download from it
+#     that is not done within a short limit is stopped, the Azure mirror leaves
+#     the list, and the download goes on from the next one.
+#
 # Every failure names which case it hit, so the job log says whether the
 # mirror, the sources or the package list is at fault.
 set -euo pipefail
@@ -30,6 +37,7 @@ set -euo pipefail
 me=ci_apt_install
 sources_dir=${CI_APT_SOURCES_DIR:-/etc/apt/sources.list.d}
 os_release=${CI_APT_OS_RELEASE:-/etc/os-release}
+mirrors=${CI_APT_MIRRORS:-/etc/apt/apt-mirrors.txt}
 
 die() {
   echo "::error::${me}: $*" >&2
@@ -61,8 +69,49 @@ apt_opts=(
   -o DPkg::Lock::Timeout=120
 )
 
+# The seconds a download may take: while the Azure mirror can still be left, and otherwise.
+azure_limit=120
+limit=600
+azure="^http://azure\.archive\.ubuntu\.com/"
+
+# download SECONDS VERB ARG...: one apt-get call that only downloads, stopped (124) after SECONDS,
+# killed (137) if it is still there 30 s later.
+download() {
+  "${sudo[@]}" timeout --kill-after=30 "$1" apt-get "${apt_opts[@]}" "${@:2}"
+}
+
+# True when the runner's list has the Azure mirror and another one to go on with. Leaving it writes
+# a system path: never on a developer's machine.
+can_leave_azure() {
+  [[ "${CI:-}" == "true" ]] || return 1
+  grep -qs "$azure" "$mirrors" || return 1
+  (($(grep "^http" "$mirrors" | grep -vc "$azure") > 0))
+}
+
+# fetch VERB ARG...: download, from the next mirror when the Azure one is too slow.
+fetch() {
+  local status=0
+  if can_leave_azure; then
+    download "$azure_limit" "$@" || status=$?
+    if ((status == 124)); then
+      echo "::notice::${me}: apt-get $1 was not done after ${azure_limit} s: leaving the Azure mirror"
+      "${sudo[@]}" sed -i "\\|${azure}|d" "$mirrors" || die "cannot take the Azure mirror off ${mirrors}"
+      # Another mirror may hold other versions than the index says, so the index comes first.
+      [[ "$1" == update ]] || update
+      fetch "$@"
+      return
+    fi
+  else
+    download "$limit" "$@" || status=$?
+  fi
+  ((status != 124)) ||
+    die "apt-get $1 was still downloading after ${limit} s and was stopped (the last lines above say from where)"
+  ((status != 137)) || die "apt-get $1 was killed: by its time limit, or by the system"
+  return "$status"
+}
+
 update() {
-  "${sudo[@]}" apt-get "${apt_opts[@]}" update ||
+  fetch update ||
     die "apt-get update failed after retries: an apt mirror refused or dropped the connection (see the Err: lines above)"
 }
 
@@ -133,5 +182,9 @@ if ((${#missing[@]})); then
     die "the Ubuntu archive sources were missing; after restoring them there is still no install candidate for: ${missing[*]}"
 fi
 
-"${sudo[@]}" apt-get "${apt_opts[@]}" install "${install_flags[@]}" "${packages[@]}" ||
+# Downloaded first, under the limit; then installed without one, because dpkg must not be stopped
+# while it configures a package.
+fetch install --download-only "${install_flags[@]}" "${packages[@]}" ||
   die "apt-get install ${packages[*]} failed after retries: an apt mirror refused or dropped a download (see the Err: lines above)"
+"${sudo[@]}" apt-get "${apt_opts[@]}" install --no-download "${install_flags[@]}" "${packages[@]}" ||
+  die "apt-get install ${packages[*]} failed after its packages were downloaded (see the lines above)"
