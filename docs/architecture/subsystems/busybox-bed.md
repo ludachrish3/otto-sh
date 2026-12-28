@@ -252,8 +252,8 @@ Facts worth knowing before you read a failure:
   declared in `lab.json` and `otto link list` shows it. From test1, `otto link impair`
   impairs the TAP behind a guard: test1 dials the guest's telnet login over it, so
   that port stays unimpaired and the guest stays reachable ({doc}`../../cli/link/safety`).
-  The guest's own end is refused, because the guest is not marked `netem_capable`
-  (BusyBox has no `tc`). A guest with one NIC has no data plane to degrade separately
+  What the guest sends is impaired on that TAP too, where test1 receives it,
+  because the guest is not marked `netem_capable` (BusyBox has no `tc`). A guest with one NIC has no data plane to degrade separately
   from its management path. The other four guests' TAPs are not declared, because
   nothing names them.
 

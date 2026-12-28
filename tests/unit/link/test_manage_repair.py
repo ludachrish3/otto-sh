@@ -26,6 +26,7 @@ from otto.link.site import Site
 from otto.link.sitecore import site_timers
 from otto.link.timers import HeldTimer, discard_timers, pause_timers
 from otto.result import CommandResult, Results, Status
+from tests._fixtures.ip_link import LINK_LO, link_line
 from tests.conftest import active_context
 
 from ._tc_render import LabKernelHost, render_scoped_tree
@@ -884,9 +885,8 @@ class _Netdevs(LabKernelHost):
         self.filters: dict[str, str] = {}
         self.broken: set[str] = set()
         """Netdevs whose ``tc qdisc show`` fails."""
-        self.link_text = "".join(
-            f"{i}: {dev}: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
-            for i, dev in enumerate(["lo", *qdiscs], start=1)
+        self.link_text = LINK_LO + "".join(
+            link_line(i, dev) for i, dev in enumerate(qdiscs, start=2)
         )
 
     async def exec(self, cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
@@ -1088,16 +1088,18 @@ class TestUnnamedEndRepair:
         assert await unaccounted_sites(lab, states) == []
 
     @pytest.mark.asyncio
-    async def test_a_lab_of_named_ends_sends_no_orphan_read(self) -> None:
-        lab, test1, test2, _ = _bed()
+    async def test_a_lab_of_named_ends_asks_each_host_only_for_its_devices(self) -> None:
+        """Otto's own ``ifb`` devices name what they serve, so one listing finds them all."""
+        lab, *hosts = _bed()
         states = await read_link_states(lab)
-        before = len(test1.commands) + len(test2.commands)
+        for host in hosts:
+            host.commands.clear()
         assert await unaccounted_sites(lab, states) == []
-        assert len(test1.commands) + len(test2.commands) == before
+        assert [host.commands for host in hosts] == [["ip -o link show"]] * 3
 
     @pytest.mark.asyncio
     async def test_a_listing_reads_each_host_once(self) -> None:
-        """A8: one link list, one ``ip -o link show`` per host with an unnamed end."""
+        """One link list, one ``ip -o link show`` per host: no second one for an unnamed end."""
         lab, test1, test2 = _two(
             BARE,
             routes1={"10.10.210.12": "eth2"},
@@ -1203,7 +1205,7 @@ def _guarded_tree() -> tuple[str, str]:
     return qdisc, filter_show_text(filters)
 
 
-EXTRA_DEV = "9: eth7: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    x\n"
+EXTRA_DEV = link_line(9, "eth7")
 
 
 class TestUnaccountedClaims:

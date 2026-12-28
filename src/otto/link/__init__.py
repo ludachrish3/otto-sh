@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from .model import Link as Link
     from .model import LinkEndpoint as LinkEndpoint
     from .model import Provenance as Provenance
+    from .model import Way as Way
     from .model import make_link_id as make_link_id
     from .model import make_static_link_id as make_static_link_id
     from .netem import NetEmImpairer as NetEmImpairer
@@ -95,6 +96,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "Link": "otto.link.model",
     "LinkEndpoint": "otto.link.model",
     "Provenance": "otto.link.model",
+    "Way": "otto.link.model",
     "make_link_id": "otto.link.model",
     "make_static_link_id": "otto.link.model",
     "NetEmImpairer": "otto.link.netem",
@@ -157,6 +159,7 @@ __all__ = [
     "RepairReport",
     "ScopedState",
     "Selector",
+    "Way",
     "build_impairer",
     "canonical_key",
     "check_link",

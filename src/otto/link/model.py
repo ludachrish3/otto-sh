@@ -11,6 +11,21 @@ from dataclasses import dataclass
 from typing_extensions import final
 
 
+class Way(enum.Enum):
+    """Which way across an interface an impairment shapes traffic."""
+
+    OUT = "out"
+    """What the host sends on it."""
+
+    IN = "in"
+    """What the host receives on it."""
+
+    @property
+    def mark(self) -> str:
+        """What a message puts after an interface's name, which is nothing for ``OUT``."""
+        return " (in)" if self is Way.IN else ""
+
+
 class Provenance(enum.Enum):
     """Where a link came from."""
 

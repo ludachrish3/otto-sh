@@ -21,7 +21,7 @@ from otto.check import (
 )
 from otto.check.fingerprint import parse_fingerprint
 from otto.link import check
-from otto.link._check_rows import NETEM_MISSING_HINT, NETEM_UNKNOWN_HINT
+from otto.link._check_rows import MEASURED, NETEM_MISSING_HINT, NETEM_UNKNOWN_HINT
 from otto.link.check import (
     FEATURES,
     LIVE_FEATURES,
@@ -34,10 +34,12 @@ from otto.link.model import Link
 from otto.link.netem import NetEmImpairer
 from otto.link.probes import PROBE_TIMEOUT_S, timed_connect_command
 from otto.link.sandbox import new_sandbox
+from tests._fixtures.ip_link import link_line
 from tests.conftest import active_context
 from tests.unit.check.test_fingerprint import MODERN
 
 from ._check_fakes import EDGE, NS_IP, SandboxHost, bed, patch_sleep, pin_sandbox
+from ._receive_model import SECOND_FILTER, trial_commands
 
 
 @pytest.fixture(autouse=True)
@@ -137,7 +139,7 @@ class TestRefusalAndDryRun:
                 in plan
             )
             assert (
-                f"would sweep leftover otto-check-* namespaces older than 95 min on {host}; "
+                f"would sweep leftover otto-check-* namespaces older than 105 min on {host}; "
                 "a younger one may be a running check's, and would be left"
             ) in plan
             assert (
@@ -145,7 +147,7 @@ class TestRefusalAndDryRun:
                 f"picks: its first address on ock<id> ↔ its second inside) and test: {tested}"
             ) in plan
         assert (
-            "would sweep leftover otto-check processes older than 95 min on test1 and test2; "
+            "would sweep leftover otto-check processes older than 105 min on test1 and test2; "
             "a younger one may be a running check's, and would be left"
         ) in plan
         assert plan.count("would run echo listeners inside it on tcp 5205, 5211, 5299") == 2
@@ -464,7 +466,7 @@ class TestSandboxRows:
         lab, *_ = bed(noisy=True)
         report = await check_link(lab=lab, ident="edge", from_host="test1")
         rows = _rows(report)
-        for name in FEATURES[1:-1]:  # every row but read-back and expire
+        for name in MEASURED:
             assert rows[name].verdict is Verdict.UNMEASURED, name
             assert rows[name].reason is UnmeasuredReason.NOISY_BASELINE
             assert rows[name].measured is not None
@@ -598,6 +600,173 @@ class TestSandboxRows:
         assert "bash" in row.hint
 
 
+class TestReceive:
+    """The row that impairs what the sandbox's veth receives, by the calls of impair and repair."""
+
+    @staticmethod
+    async def _check(lab, *features: str) -> LinkCheckReport:
+        return await check_link(lab=lab, ident="edge", features=list(features), from_host="test1")
+
+    @pytest.mark.asyncio
+    async def test_it_measures_the_redirect_and_leaves_nothing(self, monkeypatch) -> None:
+        pin_sandbox(monkeypatch)
+        lab, test1, *_ = bed()
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.PASS, row
+        assert row.commands[:6] == trial_commands("ottotry20")
+        assert row.commands[6:11] == [
+            "ip link add ottoifb20 address 02:6f:74:74:6f:01 type ifb",
+            "ip link set dev ottoifb20 up",
+            "tc qdisc replace dev ottoifb20 root handle 6f74: netem delay 100ms",
+            "tc qdisc add dev ock000000 handle ffff: ingress",
+            (
+                "tc filter add dev ock000000 parent ffff: pref 1 protocol all u32 match u32 0 0 "
+                "action mirred egress redirect dev ottoifb20"
+            ),
+        ]
+        assert row.commands[-3:] == [
+            "tc qdisc del dev ottoifb20 root",
+            "tc qdisc del dev ock000000 ingress",
+            "ip link del dev ottoifb20",
+        ]
+        assert test1.rx.clean
+        assert test1.clean()
+
+    @pytest.mark.asyncio
+    async def test_its_charge_covers_every_command_it_sends(self, monkeypatch) -> None:
+        pin_sandbox(monkeypatch)
+        sent = []
+        for features in ([], ["receive"]):
+            lab, test1, *_ = bed()
+            await self._check(lab, "read-back", *features)
+            sent.append(len(test1.commands))
+        own = sent[1] - sent[0] - 2  # its ping, and the clear that follows every row
+        assert own == check._RECEIVE_COMMANDS
+
+    @pytest.mark.asyncio
+    async def test_a_host_that_cannot_make_an_ifb_device_skips_it_with_the_reason(self) -> None:
+        lab, test1, *_ = bed()
+        test1.answer("ip link add ottotry", "RTNETLINK answers: Not supported", ok=False)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.SKIPPED
+        assert row.hint is not None
+        assert "RTNETLINK answers: Not supported" in row.hint
+        assert test1.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_host_without_netem_skips_it(self) -> None:
+        lab, test1, *_ = bed()
+        said = "Error: Specified qdisc kind is unknown."
+        test1.answer("tc qdisc replace dev ottotry", said, ok=False)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.SKIPPED
+        assert row.hint is not None
+        assert said in row.hint
+        assert test1.rx.clean
+
+    @pytest.mark.parametrize("command", ["ip link add ottotry", "ip link set dev ottotry"])
+    @pytest.mark.asyncio
+    async def test_a_host_that_only_fails_to_do_it_now_fails_the_row(self, command: str) -> None:
+        lab, test1, *_ = bed()
+        test1.answer(command, "RTNETLINK answers: Cannot allocate memory", ok=False)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.FAIL
+        assert row.detail is not None
+        assert "Cannot allocate memory" in row.detail
+
+    @pytest.mark.asyncio
+    async def test_a_name_that_is_taken_fails_the_row(self, monkeypatch) -> None:
+        pin_sandbox(monkeypatch)
+        lab, test1, *_ = bed()
+        test1.rx.add("ottotry20")
+        test1.rx.ifbs["ottotry20"].address = "52:54:00:00:00:01"
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.FAIL
+        assert list(test1.rx.ifbs) == ["ottotry20"]
+
+    @pytest.mark.asyncio
+    async def test_a_trial_that_cannot_be_removed_fails_the_row(self) -> None:
+        """The host has the feature, so this is no reason to skip."""
+        lab, test1, *_ = bed()
+        test1.answer("ip link del dev ottotry", "Error: busy", ok=False)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.FAIL
+        assert row.detail is not None
+        assert "Error: busy" in row.detail
+
+    @pytest.mark.asyncio
+    async def test_a_hook_that_stays_after_the_clear_fails_the_row(self, monkeypatch) -> None:
+        """Somebody's filter keeps the hook, and the clear alone would call that done."""
+        pin_sandbox(monkeypatch)
+        lab, test1, *_ = bed()
+        ping = test1._ping
+
+        def and_somebodys_filter(count, dev):
+            if "ock000000" in test1.rx.hooks:
+                test1.rx.foreign["ock000000"] = SECOND_FILTER
+            return ping(count, dev)
+
+        monkeypatch.setattr(test1, "_ping", and_somebodys_filter)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.FAIL
+        assert row.detail is not None
+        assert "left something there" in row.detail
+
+    @pytest.mark.asyncio
+    async def test_a_redirect_that_is_rejected_fails_and_is_put_back(self, monkeypatch) -> None:
+        pin_sandbox(monkeypatch)
+        lab, test1, *_ = bed()
+        test1.answer("tc filter add dev ock000000 parent ffff:", "Error: no mirred", ok=False)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.FAIL
+        assert row.detail is not None
+        assert "Error: no mirred" in row.detail
+        assert row.output is not None
+        assert "Error: no mirred" in row.output
+        assert "ip link add ottoifb20 address 02:6f:74:74:6f:01 type ifb" in row.commands
+        assert test1.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_redirect_that_is_lost_before_the_ping_fails(self, monkeypatch) -> None:
+        """Nothing is redirected when the ping runs, and that is no reason to skip the row."""
+        pin_sandbox(monkeypatch)
+        lab, test1, *_ = bed()
+        ping = test1._ping
+
+        def after_the_loss(count, dev):
+            if test1.rx.hooks.pop("ock000000", None) is not None:
+                dev = test1._dev("ock000000")
+            return ping(count, dev)
+
+        monkeypatch.setattr(test1, "_ping", after_the_loss)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.FAIL, row
+        assert test1.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_clear_that_does_not_work_fails_the_row(self, monkeypatch) -> None:
+        pin_sandbox(monkeypatch)
+        lab, test1, *_ = bed()
+        test1.answer("tc qdisc del dev ock000000 ingress", "Error: busy", ok=False)
+        row = _rows(await self._check(lab, "receive"))["receive"]
+        assert row.verdict is Verdict.FAIL
+        assert row.detail is not None
+        assert "was not wholly removed" in row.detail
+
+    @pytest.mark.asyncio
+    async def test_an_interrupt_after_the_install_still_clears_it(self, monkeypatch) -> None:
+        pin_sandbox(monkeypatch)
+        lab, test1, *_ = bed(interleave=True, signal_on="ping -c")
+        task = asyncio.ensure_future(self._check(lab, "receive"))
+        while "ock000000" not in test1.rx.hooks:  # the control ping comes first
+            await test1.signalled.wait()
+            test1.signalled.clear()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert test1.rx.clean
+
+
 class TestEvidence:
     @pytest.mark.asyncio
     async def test_read_back_keeps_the_judges_detail(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -632,7 +801,7 @@ class TestEvidence:
         lab, test1, *_ = bed(fingerprint=MODERN.replace("tool:ping=1", "tool:ping=0"))
         report = await check_link(lab=lab, ident="edge", from_host="test1")
         rows = _rows(report)
-        for name in FEATURES[1:-1]:  # every row but read-back and expire
+        for name in MEASURED:
             assert rows[name].verdict is Verdict.UNMEASURED, name
             assert rows[name].reason is UnmeasuredReason.MISSING_TOOL
             assert rows[name].detail == "needs ping on test1"
@@ -673,7 +842,7 @@ class TestSections:
         # test2's session arrives on the very device the link's b->a leaves by.
         lab, _, test2, _ = bed()
         test2.addr = "3: eth1.200    inet 10.10.200.12/24 brd 10.10.200.255 scope global x\n"
-        test2.links = "3: eth1: <UP> mtu 1500 qlen 1000\n4: eth1.200@eth1: <UP> mtu 1500\n"
+        test2.links = link_line(3, "eth1") + link_line(4, "eth1.200@eth1")
         report = await check_link(lab=lab, ident="edge", features=["read-back"])
         test1_host, test2_host = report.hosts
         assert test1_host.management == "10.10.200.11:22 (from the session)"
@@ -704,7 +873,7 @@ class TestSections:
     async def test_check_reports_a_refused_interface(self) -> None:
         lab, _, test2, _ = bed()
         test2.addr = "3: eth1.200    inet 10.10.200.12/24 brd 10.10.200.255 scope global x\n"
-        test2.links = "3: eth1: <UP> mtu 1500 qlen 1000\n4: eth1.200@eth1: <UP> mtu 1500\n"
+        test2.links = link_line(3, "eth1") + link_line(4, "eth1.200@eth1")
         broken = Link(a=EDGE.a, b=dataclasses.replace(EDGE.b, interface="eth1"), name="lower")
         lab.links.append(broken)
         report = await check_link(lab=lab, ident="lower", features=["read-back"], from_host="test2")
@@ -933,12 +1102,12 @@ class TestNetemModule:
 
 class TestSharedHint:
     @pytest.mark.asyncio
-    async def test_eleven_rows_skipped_for_one_cause_print_it_once(self) -> None:
+    async def test_rows_skipped_for_one_cause_print_it_once(self) -> None:
         said = "sudo: a password is required"
         lab, *_ = bed(elevation=(False, said))
         report = await check_link(lab=lab, ident="edge", from_host="test1")
         [hint] = {r.hint for r in report.hosts[0].sandbox}
-        assert len(report.hosts[0].sandbox) == 11
+        assert len(report.hosts[0].sandbox) == len(FEATURES)
         text = _render(report)
         assert text.count(said) == 1, text
         assert f"\nhint: {hint}" in text

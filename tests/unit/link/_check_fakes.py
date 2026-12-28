@@ -14,7 +14,9 @@ device keeps unimpaired: its address table and devices (:attr:`addr` and
 :attr:`links`, the management ``ip`` on ``eth0`` by default), and otto's
 session, which arrives at its ``ip`` on port 22. The namespaces ``ip netns add`` creates show in the
 sweep's listing, created at the listing's own clock, until ``ip netns del``
-removes them. Explicit ``answer`` rules still win over the model, for
+removes them. What a device receives is modelled too (:attr:`rx`): once its
+hook redirects to an ``ifb`` device, a ping through it meets the state of that
+device. Explicit ``answer`` rules still win over the model, for
 scripting a rejected apply or a failed setup step.
 """
 
@@ -37,10 +39,12 @@ from otto.link.params import ImpairmentParams
 from otto.link.sandbox import SWEEP_LIST_COMMAND, new_sandbox
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
+from tests._fixtures.ip_link import LINK_LO, link_line
 from tests.unit.check._fakes import ScriptedHost
 from tests.unit.check.test_fingerprint import MODERN
 
-from ._tc_render import ROOT_LINE, filter_show_text
+from ._receive_model import ReceiveModel
+from ._tc_render import ROOT_LINE, TcRejectedError, filter_show_text
 
 PINNED_TOKEN = "000000"
 """The sandbox token :func:`pin_sandbox` fixes, so its addresses are known."""
@@ -128,6 +132,8 @@ class SandboxHost(ScriptedHost):
     """Device name -> its netem state; a device never touched is clean."""
     routes: dict[str, str] = field(default_factory=dict)
     """``/30`` -> the veth whose connected route reaches it: the first one added wins."""
+    indexes: dict[str, int] = field(default_factory=dict)
+    """The veths' interface indexes: 20 for the first. No later one gets it again."""
     namespaces: list[str] = field(default_factory=list)
     """Namespaces ``ip netns add`` made and ``ip netns del`` has not removed."""
     interleave: bool = False
@@ -138,8 +144,12 @@ class SandboxHost(ScriptedHost):
     term: str = "ssh"
     addr: str | None = None
     """What ``ip -o addr show`` answers; ``None`` puts the host's ``ip`` on ``eth0``."""
-    links: str = "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel qlen 1000\n"
-    """What ``ip -o link show`` answers."""
+    links: str = LINK_LO + link_line(2, "eth0")
+    """What ``ip -o link show`` answers, before the sandboxes' veths and otto's ``ifb`` devices."""
+    rx: ReceiveModel = field(default_factory=ReceiveModel)
+    """The receiving side of the devices: otto's ``ifb`` devices and the redirects to them."""
+    link_dev: str | None = None
+    """The host's own interface that :meth:`netem` was last asked to change."""
 
     def dial_port(self, term: str | None = None) -> int | None:
         return 22 if (term or self.term) == "ssh" else None
@@ -177,14 +187,15 @@ class SandboxHost(ScriptedHost):
         return self.devs.setdefault(name, Netdev())
 
     def _dev_for(self, ip: str) -> Netdev:
-        """The device a packet to *ip* leaves by: a sandbox veth whose ``/30`` covers it, or
-        else the host's real link device (any device that is not a sandbox veth)."""
+        """The device that delays a packet to *ip* or its reply: a sandbox veth whose ``/30``
+        covers it, the ``ifb`` device what that veth receives is redirected to, or else the
+        interface of the checked link."""
         dst = ip_address(ip)
         veth = next((d for net, d in self.routes.items() if dst in ip_network(net)), None)
         if veth is not None:
-            return self._dev(veth)
-        link = next((d for name, d in self.devs.items() if not name.startswith("ock")), None)
-        return link or Netdev()
+            [received] = self.rx.hooks.get(veth) or [veth]
+            return self._dev(received)
+        return Netdev() if self.link_dev is None else self._dev(self.link_dev)
 
     def _result(self, cmd: str) -> CommandResult:
         if self.fail_all:
@@ -203,12 +214,25 @@ class SandboxHost(ScriptedHost):
                 )
             ok, output = self.elevation
             return _reply(cmd, output, ok=ok)
+        if self.rx.handles(cmd):
+            try:
+                self.rx.change(cmd)
+            except TcRejectedError as e:
+                return _reply(cmd, str(e), ok=False)
+            # What was on an ``ifb`` device goes with it.
+            ours = ("ottoifb", "ottotry")
+            gone = [d for d in self.devs if d.startswith(ours) and d not in self.rx.ifbs]
+            for name in gone:
+                del self.devs[name]
+            return _reply(cmd, "")
         return _reply(cmd, self._simulate(cmd))
 
     def netem(self, *cmds: str) -> None:
         """Apply *cmds* to the model as if otto's ``impair``/``repair`` had run them here."""
         for cmd in cmds:
             assert self._mutate(cmd), cmd
+            named = _DEV_RE.search(cmd)
+            self.link_dev = named["dev"] if named is not None else None
 
     def _simulate(self, cmd: str) -> str:
         routed = self._route(cmd)
@@ -229,6 +253,7 @@ class SandboxHost(ScriptedHost):
             return ""
         if m := _LINK_DEL_RE.match(cmd):
             self.routes = {net: dev for net, dev in self.routes.items() if dev != m["dev"]}
+            self.rx.hooks.pop(m["dev"], None)
             return ""
         if m := _ROUTE_GET_RE.match(cmd):
             dst = ip_address(m["dst"])
@@ -264,12 +289,15 @@ class SandboxHost(ScriptedHost):
         session_read = self._session_read(cmd)
         if session_read is not None:
             return session_read
+        if cmd == "tc qdisc show":
+            return self.rx.all_hook_lines()
         if cmd.startswith(("tc qdisc show", "tc filter show")):
             named = _DEV_RE.search(cmd)
-            dev = self._dev(named["dev"]) if named is not None else Netdev()
+            name = named["dev"] if named is not None else ""
+            dev = self._dev(name) if name else Netdev()
             if cmd.startswith("tc qdisc show"):
-                return self._qdisc_show(dev)
-            return filter_show_text(dev.filters)
+                return self._qdisc_show(dev) + self.rx.hook_line(name)
+            return self.rx.filters(name) if "ffff:" in cmd else filter_show_text(dev.filters)
         if m := _PING_RE.search(cmd):
             return self._ping(int(m[1]), self._dev_for(m["ip"]))
         if (m := _SOCAT_PORT_RE.search(cmd) or _PY_PORT_RE.search(cmd)) is not None:
@@ -283,7 +311,10 @@ class SandboxHost(ScriptedHost):
                 return self.addr
             return f"2: eth0    inet {self.ip}/24 scope global eth0\\  x\n"
         if cmd == "ip -o link show":
-            return self.links
+            for veth in self.routes.values():
+                self.indexes.setdefault(veth, 20 + len(self.indexes))
+            veths = (link_line(self.indexes[veth], veth) for veth in self.routes.values())
+            return self.links + "".join(veths) + self.rx.link_lines()
         if cmd == SSH_CONNECTION_COMMAND:
             return f"10.10.200.1 51234 {self.ip} 22\n"
         return None

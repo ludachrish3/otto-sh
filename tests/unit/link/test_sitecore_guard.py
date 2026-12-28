@@ -1,6 +1,6 @@
 """The per-site core on an interface otto depends on: the guard goes in first and stays.
 
-Every test drives :func:`impair_site`, :func:`clear_site` or :func:`restore_site`
+Every test drives :func:`impair_site`, :func:`clear_site` or :func:`rebuild_tree`
 against :class:`KernelHost`, whose tc reads come from a model of the kernel
 applying each command in order. The host asserts after every command that no
 impaired leaf sits on the tree without every guard entry in front of it.
@@ -14,12 +14,12 @@ import pytest
 from otto.link import check_live
 from otto.link._check_rows import RANGE_SELECTOR
 from otto.link.hostio import LinkCommandFailedError
-from otto.link.manage import _launch_timer
+from otto.link.manage import launch_timer
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
 from otto.link.protect import Leg, LegKind, ProtectedTraffic
 from otto.link.site import Site, SiteOwner
-from otto.link.sitecore import SiteChange, clear_site, impair_site, read_site, restore_site
+from otto.link.sitecore import SiteChange, clear_site, impair_site, read_site, rebuild_tree
 
 from ._tc_render import KernelHost
 from ._timer_host import install_clock, timer_line
@@ -257,7 +257,7 @@ class TestScopedGuard:
         host = _host(WIDER)
         protection = _protection(WIDER, legs=(SESSION, HOP))
         change = SiteChange(host, imp, SITE, OWNER, RANGE_SELECTOR, protection)
-        await impair_site(change, D50, expire=60, launch=_launch_timer)
+        await impair_site(change, D50, expire=60, launch=launch_timer)
         built = len([c for c in host.sudo_commands if c.startswith("tc ")])
         assert built <= check_live._apply_commands()
         assert len(host.commands) - built <= check_live._IMPAIR_COMMANDS
@@ -423,12 +423,16 @@ class TestGuardPhaseFailure:
         assert host.sudo_commands[-1] == imp.clear_command(DEV)
 
 
+async def _restore(host, state: ScopedState) -> None:
+    await rebuild_tree(host, imp, SITE.netdev, state, await read_site(host, imp, SITE))
+
+
 class TestRestore:
     @pytest.mark.asyncio
     async def test_restore_rebuilds_guard_before_leaf(self) -> None:
         host = _host()
         state = ScopedState.whole_link(params=D50, guard=GUARD)
-        await restore_site(host, imp, SITE, state)
+        await _restore(host, state)
         assert host.sudo_commands == [
             imp.guarded_root_command(netdev=DEV, shape="whole"),
             *_guards(),
@@ -440,7 +444,7 @@ class TestRestore:
         host = _host(WIDER)
         await _impair(host, L5, protection=_protection(WIDER, legs=(SESSION, HOP)))
         host.sudo_commands.clear()
-        await restore_site(host, imp, SITE, ScopedState.whole_link(params=D50, guard=GUARD))
+        await _restore(host, ScopedState.whole_link(params=D50, guard=GUARD))
         assert host.sudo_commands == [imp.guarded_leaf_command(netdev=DEV, params=D50)]
         assert (await _state(host)).guard == WIDER
 
@@ -449,7 +453,7 @@ class TestRestore:
         host = _host()
         await _impair(host, L5, protection=_protection())
         host.sudo_commands.clear()
-        await restore_site(host, imp, SITE, ScopedState.clean())
+        await _restore(host, ScopedState.clean())
         assert host.sudo_commands == [imp.clear_command(DEV)]
 
 

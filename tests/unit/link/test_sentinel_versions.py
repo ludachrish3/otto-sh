@@ -3,11 +3,13 @@
 import pytest
 
 from otto.link import params, sentinel
+from otto.link.model import Way
 from otto.link.params import Selector
 from otto.link.sentinel import (
     ImpairTimer,
     encode_impair_sentinel,
     encode_impair_sentinel_v3,
+    encode_impair_sentinel_v4,
     parse_impair_ps,
 )
 from tests._fixtures.paths import TESTS_ROOT
@@ -19,12 +21,17 @@ MEANING = {
     "v1": [ImpairTimer(4242, "lnk-abc123", "eth1.100", None)],
     "v2": [ImpairTimer(4243, "lnk-abc123", "eth1.100", Selector(port=5201, proto="tcp"))],
     "v3": [ImpairTimer(4244, "lnk-abc123", "eth1.100", RANGE)],
+    "v4": [
+        ImpairTimer(4245, "lnk-abc123", "eth1.100", RANGE, Way.IN),
+        ImpairTimer(4246, "lnk-abc123", "eth1.100", None, Way.IN),
+    ],
 }
 """What each declared read version's sample must decode to; a version with no entry fails."""
 
 WRITERS = {
     "v1": lambda: encode_impair_sentinel("lnk-abc123", "eth1.100"),
     "v3": lambda: encode_impair_sentinel_v3("lnk-abc123", "eth1.100", RANGE),
+    "v4": lambda: encode_impair_sentinel_v4("lnk-abc123", "eth1.100", RANGE, Way.IN),
 }
 """Each write version's writer, called with the sample's own values."""
 
@@ -50,7 +57,11 @@ def test_every_declared_write_version_is_also_read():
 
 
 def test_the_named_writer_versions_are_the_declared_writes():
-    named = [sentinel.IMPAIR_SENTINEL_VERSION, sentinel.IMPAIR_SENTINEL_VERSION_V3]
+    named = [
+        sentinel.IMPAIR_SENTINEL_VERSION,
+        sentinel.IMPAIR_SENTINEL_VERSION_V3,
+        sentinel.IMPAIR_SENTINEL_VERSION_V4,
+    ]
     assert sorted(named) == sorted(params.IMPAIR_SENTINEL_WRITE_VERSIONS) == sorted(WRITERS)
 
 

@@ -11,11 +11,11 @@ live address table can name, comes back as ``None`` so each caller can do its
 own reading.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from .derive import addressing_of_host, declared_interface
-from .model import Link
+from .model import Link, Way
 from .placement import (
     BOTH_DIRECTIONS,
     EndpointPlan,
@@ -27,21 +27,25 @@ from .placement import (
     first_unflagged_host,
     is_netem_capable,
     lab_host,
+    link_ways,
     local_role,
     not_netem_capable,
-    origin_end,
+    placed_end,
     placement_host_ids,
     unnamed_end_error,
 )
 
 
 def _flagged_for_clearing(
-    lab: Any, link: Link, directions: Collection[FlowDirection]
+    lab: Any,
+    link: Link,
+    directions: Collection[FlowDirection],
+    ways: Mapping[FlowDirection, Way],
 ) -> frozenset[FlowDirection]:
     """Narrow *directions* to those a clear may contact: their placement host is flagged.
 
-    An endpoint direction whose origin host lacks ``netem_capable`` is
-    dropped: otto never impairs such a host, so it is never asked. A direction whose origin the
+    An endpoint direction whose placement host lacks ``netem_capable`` is
+    dropped: otto never impairs such a host, so it is never asked. A direction whose host the
     lab cannot resolve is kept, so the caller reports that end as it does
     today. When no direction is left the link is refused with the sentence
     naming the first unflagged host. An in-path link clears on its middlebox
@@ -58,7 +62,7 @@ def _flagged_for_clearing(
         if direction not in directions:
             continue
         try:
-            host = lab_host(lab, origin_end(link, direction).host)
+            host = lab_host(lab, placed_end(link, direction, ways[direction]).host)
         except ValueError:
             kept.add(direction)
             continue
@@ -87,58 +91,60 @@ def lab_endpoint_plan(
     middlebox's interfaces faces each endpoint is decided by subnet-matching
     its live address table, and guessing is not available.
 
-    Every other link is placed on the interface each direction's origin
-    endpoint names. An origin that names none lands on the one interface its
-    host declares. When its host declares several, otto cannot place the end
-    and files the sentence saying so in
+    Every other link is placed on the interface named by the end that
+    carries each direction (:func:`~otto.link.placement.link_ways`): its
+    origin, or the one end that can be impaired. An end that names none
+    lands on the one interface its host declares. When its host declares
+    several, otto cannot place the end and files the sentence saying so in
     :attr:`~otto.link.placement.EndpointPlan.refused`, so a change refuses it
     and a clear or a read reports it. When its host declares none, the
     direction is left in :attr:`~otto.link.placement.EndpointPlan.unnamed`
     for the route lookup (:func:`otto.link.route.resolve_unnamed_end`).
 
-    *clearing* marks a call that removes state: a direction whose origin host
+    *clearing* marks a call that removes state: a direction whose placement host
     lacks the flag is dropped rather than refused, because otto never
     impairs it. Only when nothing is left is the link refused.
     """
     ensure_not_local_link(link)
+    ways = link_ways(lab, link)
     if clearing:
-        directions = _flagged_for_clearing(lab, link, directions)
+        directions = _flagged_for_clearing(lab, link, directions, ways)
     else:
         unflagged = first_unflagged_host(lab, link, directions)
         if unflagged is not None:
             raise ValueError(not_netem_capable(unflagged, lab=lab))
     if link.impair:
         return None
-    plan = endpoint_plan(link, directions)
+    plan = endpoint_plan(link, directions, ways)
     placements = list(plan.placements)
     unnamed: list[FlowDirection] = []
     refused: dict[FlowDirection, str] = {}
     for direction in plan.unnamed:
+        host_id = placed_end(link, direction, ways[direction]).host
         try:
-            interface = _declared_on_origin(lab, link, direction)
+            interface = _declared_on(lab, host_id)
         except _SeveralDeclaredError as several:
             refused[direction] = str(several)
             continue
         if interface is None:
             unnamed.append(direction)
         else:
-            placements.append(Placement(origin_end(link, direction).host, interface, direction))
+            placements.append(Placement(host_id, interface, direction, way=ways[direction]))
     order = list(FlowDirection)
     placements.sort(key=lambda p: order.index(p.direction))
-    return EndpointPlan(placements=placements, unnamed=unnamed, refused=refused)
+    return EndpointPlan(placements=placements, unnamed=unnamed, refused=refused, ways=ways)
 
 
 class _SeveralDeclaredError(ValueError):
-    """An origin naming no interface on a host that declares several."""
+    """An end naming no interface on a host that declares several."""
 
 
-def _declared_on_origin(lab: Any, link: Link, direction: FlowDirection) -> str | None:
-    """Return the one interface *direction*'s origin host declares, or ``None`` for none.
+def _declared_on(lab: Any, host_id: str) -> str | None:
+    """Return the one interface the host *host_id* declares, or ``None`` for none.
 
     A host the lab cannot resolve gives ``None``: the live half then raises
     the lab's own reason for it.
     """
-    host_id = origin_end(link, direction).host
     try:
         host = lab_host(lab, host_id)
     except ValueError:
@@ -166,7 +172,8 @@ def lab_placements(
     if plan.refused:
         raise ValueError(next(iter(plan.refused.values())))
     if plan.unnamed:
-        raise ValueError(unnamed_end_error(link, plan.unnamed[0]))
+        direction = plan.unnamed[0]
+        raise ValueError(unnamed_end_error(link, direction, plan.ways[direction]))
     return plan.placements
 
 
@@ -183,7 +190,7 @@ def clears_no_site(lab: Any, link: Link) -> bool:
     same as nothing of otto's being there.
     """
     try:
-        for host_id in placement_host_ids(link, BOTH_DIRECTIONS):
+        for host_id in placement_host_ids(link, BOTH_DIRECTIONS, link_ways(lab, link)):
             lab_host(lab, host_id)
     except ValueError:
         return False
@@ -206,7 +213,8 @@ def has_no_flagged_host(lab: Any, link: Link) -> bool:
     if local_role(link) is not LocalRole.NONE:
         return False
     try:
-        hosts = [lab_host(lab, host_id) for host_id in placement_host_ids(link, BOTH_DIRECTIONS)]
+        ids = placement_host_ids(link, BOTH_DIRECTIONS, link_ways(lab, link))
+        hosts = [lab_host(lab, host_id) for host_id in ids]
     except ValueError:
         return False
     return not any(is_netem_capable(host) for host in hosts)

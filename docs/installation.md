@@ -45,6 +45,7 @@ says so.
 | Docker | A docker parent: container hosts, Docker images and Compose stacks ([Where docker runs](cli/docker/index.md#where-docker-runs)) | Engine and CLI 20.10; CLI 25 or newer for otto to remove root-owned staging files |
 | Docker Compose, the `docker compose` plugin | Compose stacks. otto never runs the older `docker-compose` command | 2.19. Before 2.19, rolling back a deploy that named its services fails; `--pull` needs 2.8 and teardown of named services 2.4 |
 | `tc` with the `sch_netem` kernel module | `otto link` impairments | iproute2's `tc`; BusyBox's is not enough |
+| `ip`, and the `ifb`, `sch_ingress` and `act_mirred` kernel modules | `otto link` impairments of what a host receives, for a link with one `netem_capable` end ([Where each direction is placed](cli/link/impair.md#where-each-direction-is-placed)) | iproute2's `ip`, allowed as root like `tc`: a sudoers rule naming only `tc` supports what a host sends only |
 | `ip` with `ip netns`, `ping`, and python3 or `socat` | `otto link check` ([What each host needs](cli/link/check.md#what-each-host-needs)) | any |
 | `socat` | Tunnels with the default carrier, on every hop ({doc}`cli/tunnel/endpoints`) | 1.7; otto's own tests run 1.8 |
 | `ssh`, `ssh-keygen` and a running sshd | Tunnels with the `ssh` carrier, on every hop ({doc}`cli/tunnel/carriers`) | OpenSSH 7.6 |

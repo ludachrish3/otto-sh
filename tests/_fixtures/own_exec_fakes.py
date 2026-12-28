@@ -14,8 +14,10 @@ import pytest
 
 from otto.host.host import BaseHost
 from otto.host.unix_host import UnixHost
+from otto.link.placement import LINK_SHOW_COMMAND
 from otto.result import CommandResult
 from otto.utils import Status
+from tests._fixtures.ip_link import LINK_LO
 
 
 class StockOwnHost(UnixHost):
@@ -26,7 +28,7 @@ class StockOwnHost(UnixHost):
     def __init__(
         self, plain: dict[str, str] | None = None, coloured: dict[str, str] | None = None
     ) -> None:  # no super().__init__: no connection is ever made
-        self.plain = plain or {}
+        self.plain = {LINK_SHOW_COMMAND: LINK_LO, **(plain or {})}
         self.coloured = coloured or {}
         self.own_calls: list[tuple[str, dict[str, Any]]] = []
         self.public_calls: list[tuple[str, dict[str, Any]]] = []

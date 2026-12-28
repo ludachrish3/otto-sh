@@ -26,6 +26,7 @@ from typing_extensions import final
 from ..host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
 from ..host.shell_quote import shell_operand
 from .hostio import LinkCommandFailedError, exec_read
+from .model import Way
 from .params import Guard
 from .placement import (
     ADDR_SHOW_COMMAND,
@@ -149,6 +150,19 @@ class ProtectedTraffic:
     refusal: str | None
     """Why the interface cannot be impaired, or ``None``."""
     management: ManagementAddress | None
+    way: Way = Way.OUT
+    """The way across the interface that :attr:`guard` is for."""
+
+    def for_way(self, way: Way) -> "ProtectedTraffic":
+        """Return the same answer for traffic that crosses the interface the *way* given.
+
+        The connections to keep are the same ones. On what the interface
+        receives, their ports are in each other's place.
+        """
+        if way is self.way:
+            return self
+        guard = None if self.guard is None else self.guard.received()
+        return replace(self, way=way, guard=guard)
 
     def exempt(self) -> list[str]:
         """Return the traffic the guard keeps unimpaired, one line each, or ``[]``."""

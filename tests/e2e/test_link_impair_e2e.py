@@ -75,10 +75,12 @@ Host-down is a loud ``RuntimeError`` naming the unreachable VM -- never a
 
 import asyncio
 import contextlib
+from collections.abc import AsyncIterator
 
 import pytest
 import pytest_asyncio
 
+from otto.check import Verdict
 from otto.host.host import exec_own
 from otto.host.interface import Interface
 from otto.host.unix_host import UnixHost
@@ -90,6 +92,7 @@ from otto.link import (
     Link,
     LinkEndpoint,
     Selector,
+    Way,
     equivalent,
     impair_link,
     read_link_states,
@@ -97,7 +100,18 @@ from otto.link import (
     repair_link,
 )
 from otto.link.check import LinkCheckReport
+from otto.link.judge import judge_delay
+from otto.link.manage import RECEIVED, unaccounted_sites
 from otto.link.netem import parse_qdisc_show
+from otto.link.probes import PingStats, parse_ping, ping_command
+from otto.link.receive import (
+    HookKind,
+    OwnDevice,
+    device_commands,
+    own_devices,
+    read_links,
+    read_receive_side,
+)
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.link.site import Site
 from otto.link.sitecore import site_timers
@@ -680,34 +694,327 @@ async def _qdisc_text(host: UnixHost) -> str:
     return "".join([await _dev_qdisc_text(host, dev) for dev in sorted(_VLAN_INTERFACES[host.id])])
 
 
-@pytest.mark.asyncio(loop_scope="module")
-async def test_an_unflagged_host_is_refused_and_never_touched(impair_lab: Lab) -> None:
-    """With test3 not marked ``netem_capable`` in this view, ``edge`` is refused with
-    the one sentence, and neither the refusal nor the sweeps change test3's qdiscs (#596).
+@contextlib.asynccontextmanager
+async def _unmarked(lab: Lab, *host_ids: str) -> AsyncIterator[None]:
+    """Take ``netem_capable`` off *host_ids* for a block, then repair ``edge`` and put it back.
 
-    The flag is overridden on the loaded host, not in the bed's lab data, and
-    put back afterwards so the rest of the module sees the bed as declared.
+    The flag is overridden on the loaded host, not in the bed's lab data, so
+    the rest of the module sees the bed as declared. ``edge`` is repaired
+    before the flag comes back: a marked host is placed on its own end. With
+    neither end marked nothing could be impaired, and a repair is refused.
     """
-    test3 = impair_lab.hosts[_TEST3]
-    before = await _qdisc_text(test3)
-    was = test3.netem_capable
-    test3.netem_capable = False
+    hosts = [lab.hosts[host_id] for host_id in host_ids]
+    was = [host.netem_capable for host in hosts]
+    for host in hosts:
+        host.netem_capable = False
     try:
-        with pytest.raises(ValueError, match="not marked netem_capable") as refused:
+        yield
+    finally:
+        try:
+            if {_TEST1, _TEST3} - set(host_ids):
+                await repair_link(lab, ident="edge")
+        finally:
+            for host, flag in zip(hosts, was, strict=True):
+                host.netem_capable = flag
+
+
+async def _ping_stats(host: UnixHost, target_ip: str) -> PingStats | None:
+    """Ten pings from *host* to *target_ip*, read as ``otto link check`` reads its own."""
+    ping = ping_command(target_ip, count=10, interval=0.2)
+    result = await exec_own(host, ping, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+    return parse_ping(result.output)
+
+
+def _assert_delayed(baseline: PingStats | None, now: PingStats | None, by_ms: float) -> None:
+    """The round trip grew by *by_ms*, as ``otto link check`` judges a delay."""
+    judged = judge_delay(baseline, now, by_ms)
+    assert judged.verdict is Verdict.PASS, (judged, baseline, now)
+
+
+async def _nothing_received(host: UnixHost) -> bool:
+    """Whether *host* has no hook on its ``eth1.100`` and no device of otto's for it."""
+    if any(own.netdev == _VLAN100_DEV for own in own_devices(await read_links(host))):
+        return False
+    return "ingress" not in await _dev_qdisc_text(host, _VLAN100_DEV)
+
+
+async def _edge_direction(lab: Lab, direction: FlowDirection) -> DirectionState:
+    """What otto reads for one direction of ``edge``."""
+    (edge,) = [s for s in await read_link_states(lab) if s.link.id == "edge"]
+    read = edge.by_direction[direction]
+    assert read is not None, f"{direction} unreadable: {edge!r}"
+    return read
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_link_with_one_marked_end_is_impaired_in_both_directions(
+    impair_lab: Lab,
+) -> None:
+    """With only test1 marked, test1's end carries both directions of ``edge``.
+
+    The round trip grows by both delays, what otto reads is what ``tc`` and
+    ``ip`` show, and the unmarked host's qdiscs do not change.
+    """
+    test1, test3 = impair_lab.hosts[_TEST1], impair_lab.hosts[_TEST3]
+    before = await _qdisc_text(test3)
+    baseline = await _ping_stats(test1, _TEST3_VLAN100_IP)
+    delay = ImpairmentParams(delay_ms=100.0)
+    async with _unmarked(impair_lab, _TEST3):
+        report = await impair_link(impair_lab, ident="edge", params=delay, expire=_LONG_EXPIRE)
+        assert [p.placement.describe() for p in report.applied] == [
+            f"{_TEST1}/{_VLAN100_DEV}",
+            f"{_TEST1}/{_VLAN100_DEV} (in)",
+        ]
+        _assert_delayed(baseline, await _ping_stats(test1, _TEST3_VLAN100_IP), 200.0)
+        for direction in FlowDirection.A_TO_B, FlowDirection.B_TO_A:
+            assert (await _edge_direction(impair_lab, direction)).whole == delay
+
+        # The same state, from the host's own tools.
+        links = await read_links(test1)
+        side = await read_receive_side(test1, _VLAN100_DEV, links=links)
+        assert (side.hook, side.feeds) == (HookKind.OURS, True), side
+        assert side.info is not None
+        assert side.info.up
+        assert own_devices(links) == [OwnDevice(side.device, _VLAN100_DEV, trial=False)]
+        assert "qdisc ingress ffff:" in await _dev_qdisc_text(test1, _VLAN100_DEV)
+        assert "netem 6f74: root" in await _dev_qdisc_text(test1, side.device)
+        filters = await exec_own(
+            test1,
+            f"tc filter show dev {_VLAN100_DEV} parent ffff:",
+            timeout=_HOST_CMD_TIMEOUT,
+            log=LogMode.QUIET,
+        )
+        assert f"mirred (Egress Redirect to device {side.device})" in filters.output
+
+        repaired = await repair_link(impair_lab, ident="edge")
+        assert len(repaired.cleared) == 2, repaired
+        assert await _nothing_received(test1)
+    assert await _qdisc_text(test3) == before
+
+
+@pytest.mark.parametrize("from_host", [_TEST1, _TEST3])
+@pytest.mark.asyncio(loop_scope="module")
+async def test_each_direction_of_a_link_with_one_marked_end_works_alone(
+    impair_lab: Lab, from_host: str
+) -> None:
+    """One direction adds its delay once, so neither side only looks as if it worked."""
+    test1 = impair_lab.hosts[_TEST1]
+    baseline = await _ping_stats(test1, _TEST3_VLAN100_IP)
+    async with _unmarked(impair_lab, _TEST3):
+        report = await impair_link(
+            impair_lab,
+            ident="edge",
+            params=ImpairmentParams(delay_ms=100.0),
+            from_host=from_host,
+            expire=_LONG_EXPIRE,
+        )
+        assert [p.placement.host_id for p in report.applied] == [_TEST1]
+        _assert_delayed(baseline, await _ping_stats(test1, _TEST3_VLAN100_IP), 100.0)
+        assert await _nothing_received(test1) is (from_host == _TEST1)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_port_of_the_received_traffic_is_delayed_and_another_is_not(
+    impair_lab: Lab,
+) -> None:
+    """A port selector on what test1 receives slows the replies of that port only."""
+    test1, test3 = impair_lab.hosts[_TEST1], impair_lab.hosts[_TEST3]
+    sel = Selector(port=_SCOPED_PORT, proto="tcp")
+    await _start_echo(test3, _SCOPED_PORT, _CLEAN_PORT)
+    try:
+        base_scoped = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _SCOPED_PORT)
+        base_clean = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _CLEAN_PORT)
+        async with _unmarked(impair_lab, _TEST3):
+            await impair_link(
+                impair_lab,
+                ident="edge",
+                params=ImpairmentParams(delay_ms=_SCOPED_DELAY_MS),
+                from_host=_TEST3,
+                selector=sel,
+                expire=_LONG_EXPIRE,
+            )
+            slow = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _SCOPED_PORT) - base_scoped
+            fast = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _CLEAN_PORT) - base_clean
+            assert slow >= _TCP_DELTA_MIN_MS, (slow, fast)
+            assert fast < _TCP_DELTA_MIN_MS, (slow, fast)
+            read = await _edge_direction(impair_lab, FlowDirection.B_TO_A)
+            assert set(read.scoped) == {sel}, read
+        assert await _nothing_received(test1)
+    finally:
+        await _stop_echo(test3, _SCOPED_PORT, _CLEAN_PORT)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_expired_impairment_of_the_received_traffic_leaves_nothing(
+    impair_lab: Lab,
+) -> None:
+    """The timer takes away the redirect and the device, not only the delay."""
+    test1 = impair_lab.hosts[_TEST1]
+    async with _unmarked(impair_lab, _TEST3):
+        await impair_link(
+            impair_lab,
+            ident="edge",
+            params=ImpairmentParams(delay_ms=100.0),
+            from_host=_TEST3,
+            expire=_EXPIRE_SECONDS,
+        )
+        (group,) = await _edge_timers(test1, None, Way.IN)
+
+        async def _gone() -> bool:
+            # The timer's shell and whatever it runs end last, so they are waited for too.
+            return await _nothing_received(test1) and group not in await timer_groups(test1)
+
+        await wait_for_async(
+            _gone,
+            _EXPIRE_POLL_MAX,
+            interval=_EXPIRE_POLL_INTERVAL,
+            probe_first=False,
+            on_timeout="the timer left the redirect, the device or itself on test1",
+        )
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_expired_port_of_the_received_traffic_leaves_the_other_port(
+    impair_lab: Lab,
+) -> None:
+    """The timer of one selector takes only its own; the last one's takes the rest."""
+    test1 = impair_lab.hosts[_TEST1]
+    keep, expiring = (Selector(port=p, proto="tcp") for p in (_SCOPED_PORT, _CLEAN_PORT))
+    async with _unmarked(impair_lab, _TEST3):
+        for selector, expire in ((keep, _LONG_EXPIRE), (expiring, _EXPIRE_SECONDS)):
+            await impair_link(
+                impair_lab,
+                ident="edge",
+                params=ImpairmentParams(delay_ms=50.0),
+                from_host=_TEST3,
+                selector=selector,
+                expire=expire,
+            )
+        (group,) = await _edge_timers(test1, expiring, Way.IN)
+
+        async def _ended() -> bool:
+            return group not in await timer_groups(test1)
+
+        await wait_for_async(
+            _ended,
+            _EXPIRE_POLL_MAX,
+            interval=_EXPIRE_POLL_INTERVAL,
+            probe_first=False,
+            on_timeout="the timer of the expiring port still runs on test1",
+        )
+        read = await _edge_direction(impair_lab, FlowDirection.B_TO_A)
+        assert set(read.scoped) == {keep}, read
+        assert (await read_receive_side(test1, _VLAN100_DEV)).hook is HookKind.OURS
+        assert len(await _edge_timers(test1, keep, Way.IN)) == 1
+
+        await impair_link(
+            impair_lab,
+            ident="edge",
+            params=ImpairmentParams(delay_ms=50.0),
+            from_host=_TEST3,
+            selector=keep,
+            expire=_EXPIRE_SECONDS,
+        )
+
+        async def _nothing_left() -> bool:
+            timers = await _edge_timers(test1, keep, Way.IN)
+            return timers == [] and await _nothing_received(test1)
+
+        await wait_for_async(
+            _nothing_left,
+            _EXPIRE_POLL_MAX,
+            interval=_EXPIRE_POLL_INTERVAL,
+            probe_first=False,
+            on_timeout="the last port's timer left the redirect, the device or itself on test1",
+        )
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_received_traffic_impaired_for_a_link_that_left_the_lab_is_listed_and_swept(
+    impair_lab: Lab,
+) -> None:
+    """The device names what it serves, so neither ``list`` nor the sweep needs the link."""
+    test1 = impair_lab.hosts[_TEST1]
+    async with _unmarked(impair_lab, _TEST3):
+        await impair_link(
+            impair_lab,
+            ident="edge",
+            params=ImpairmentParams(delay_ms=50.0),
+            from_host=_TEST3,
+            expire=_LONG_EXPIRE,
+        )
+        links = list(impair_lab.links)
+        impair_lab.links[:] = [link for link in links if link.name != "edge"]
+        try:
+            where = f"{_TEST1}/{_VLAN100_DEV} (in)"
+            found = await unaccounted_sites(impair_lab, await read_link_states(impair_lab))
+            assert (RECEIVED, True) in [(s.kind, s.dirty) for s in found if s.where == where], found
+
+            sweep = await repair_all(lab=impair_lab)
+            assert where in sweep.interfaces, sweep
+            assert sweep.failures == [], sweep
+        finally:
+            impair_lab.links[:] = links
+        assert await _nothing_received(test1)
+        assert await _edge_timers(test1, None, Way.IN) == []
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_received_traffic_is_not_impaired_beside_a_users_clsact(impair_lab: Lab) -> None:
+    """The direction is refused, and the hook is as it was."""
+    test1 = impair_lab.hosts[_TEST1]
+    async with _unmarked(impair_lab, _TEST3):
+        await _root(test1, f"tc qdisc add dev {_VLAN100_DEV} clsact")
+        try:
+            before = await _dev_qdisc_text(test1, _VLAN100_DEV)
+            assert "qdisc clsact ffff:" in before
+            with pytest.raises(ValueError, match="has an ingress hook otto did not create"):
+                await impair_link(
+                    impair_lab,
+                    ident="edge",
+                    params=ImpairmentParams(delay_ms=50.0),
+                    from_host=_TEST3,
+                    expire=_LONG_EXPIRE,
+                )
+            assert await _dev_qdisc_text(test1, _VLAN100_DEV) == before
+            assert await _edge_timers(test1, None, Way.IN) == []
+        finally:
+            await _root_best_effort(test1, f"tc qdisc del dev {_VLAN100_DEV} clsact")
+        assert await _nothing_received(test1)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_repair_removes_a_device_that_nothing_redirects_to(impair_lab: Lab) -> None:
+    """An impairment that was killed half way leaves a device; ``repair`` takes it away."""
+    test1 = impair_lab.hosts[_TEST1]
+    async with _unmarked(impair_lab, _TEST3):
+        device = (await read_receive_side(test1, _VLAN100_DEV)).device
+        for command in device_commands(device):
+            await _root(test1, command)
+        read = await _edge_direction(impair_lab, FlowDirection.B_TO_A)
+        assert read.leftover, read
+        repaired = await repair_link(impair_lab, ident="edge")
+        assert [p.describe() for p in repaired.cleared] == [f"{_TEST1}/{_VLAN100_DEV} (in)"]
+        assert await _nothing_received(test1)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_link_with_no_marked_end_is_refused_and_never_touched(impair_lab: Lab) -> None:
+    """With neither end marked ``netem_capable``, ``edge`` is refused with the one
+    sentence, and neither the refusal nor the sweeps change either host's qdiscs."""
+    test1, test3 = impair_lab.hosts[_TEST1], impair_lab.hosts[_TEST3]
+    before = await _qdisc_text(test1) + await _qdisc_text(test3)
+    async with _unmarked(impair_lab, _TEST1, _TEST3):
+        with pytest.raises(ValueError, match="not marked netem_capable"):
             await impair_link(impair_lab, ident="edge", params=ImpairmentParams(delay_ms=10.0))
-        assert str(refused.value).startswith(
-            "host 'test3' is not marked netem_capable; add \"netem_capable\": true"
-        ), str(refused.value)
         sweep = await repair_all(lab=impair_lab)
         assert sweep.failures == [], sweep.failures
         assert [s for s in sweep.skipped if s.startswith("edge: ")] == [], sweep.skipped
         states = await read_link_states(impair_lab)
         edge = next(s for s in states if s.link.id == "edge")
         assert not edge.impairable
-        assert (edge.refusal or "").startswith("host 'test3' is not marked netem_capable")
-    finally:
-        test3.netem_capable = was
-    assert await _qdisc_text(test3) == before
+        assert "is not marked netem_capable" in (edge.refusal or ""), edge.refusal
+    assert await _qdisc_text(test1) + await _qdisc_text(test3) == before
 
 
 # ---------------------------------------------------------------------------
@@ -789,6 +1096,42 @@ async def test_a_port_impairment_works_beside_a_users_clsact(impair_lab: Lab) ->
 # ---------------------------------------------------------------------------
 
 
+async def _stop_echo(host: UnixHost, *ports: int) -> None:
+    """Stop the echo listeners on *ports* of *host*, if they run."""
+    for port in ports:
+        # argv_pattern: the plain text would also match the shell that runs pkill.
+        await _root_best_effort(host, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
+
+
+async def _start_echo(host: UnixHost, *ports: int) -> None:
+    """Start a TCP echo listener on each of *ports* of *host*, replacing one that is there.
+
+    It returns once each of them listens. When it fails, none is left.
+    """
+    await _stop_echo(host, *ports)
+
+    async def _listening() -> bool:
+        shown = await exec_own(host, "ss -ltn", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+        return all(f":{port} " in shown.output for port in ports)
+
+    try:
+        for port in ports:
+            await host.exec(
+                f"setsid socat TCP4-LISTEN:{port},fork,reuseaddr EXEC:cat "
+                "</dev/null >/dev/null 2>&1 &",
+                timeout=_HOST_CMD_TIMEOUT,
+                log=LogMode.QUIET,
+            )
+        await wait_for_async(
+            _listening,
+            _HOST_CMD_TIMEOUT,
+            on_timeout=f"no echo listener on every one of {ports} of {host.id}",
+        )
+    except BaseException:
+        await _stop_echo(host, *ports)
+        raise
+
+
 async def _tcp_rtt_ms(host: UnixHost, target_ip: str, port: int) -> float:
     """Wall-clock ms for one tiny TCP echo exchange, timed ON the host so ssh
     overhead cancels out of the differential comparison."""
@@ -816,15 +1159,7 @@ async def test_scoped_differential_and_two_selectors(impair_lab: Lab) -> None:
 
     test1 = impair_lab.hosts[_TEST1]
     test3 = impair_lab.hosts[_TEST3]
-    for port in (_SCOPED_PORT, _CLEAN_PORT):
-        # Bracket-tricked (Wave 14): the bare spelling matched the pkill's own
-        # wrapper shell too — see tests/_fixtures/bed_hygiene.argv_pattern.
-        await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
-        await test3.exec(
-            f"setsid socat TCP4-LISTEN:{port},fork,reuseaddr EXEC:cat </dev/null >/dev/null 2>&1 &",
-            timeout=_HOST_CMD_TIMEOUT,
-            log=LogMode.QUIET,
-        )
+    await _start_echo(test3, _SCOPED_PORT, _CLEAN_PORT)
     try:
         base_scoped = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _SCOPED_PORT)
         base_clean = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _CLEAN_PORT)
@@ -865,8 +1200,7 @@ async def test_scoped_differential_and_two_selectors(impair_lab: Lab) -> None:
         finally:
             await repair_link(impair_lab, ident="edge")
     finally:
-        for port in (_SCOPED_PORT, _CLEAN_PORT):
-            await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
+        await _stop_echo(test3, _SCOPED_PORT, _CLEAN_PORT)
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -879,13 +1213,7 @@ async def test_range_dst_selector_live(impair_lab: Lab) -> None:
     test1 = impair_lab.hosts[_TEST1]
     test3 = impair_lab.hosts[_TEST3]
     sel = Selector(port=_SCOPED_PORT - 1, proto="tcp", end=_SCOPED_PORT, side="dst")
-    for port in (_SCOPED_PORT, _CLEAN_PORT):
-        await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
-        await test3.exec(
-            f"setsid socat TCP4-LISTEN:{port},fork,reuseaddr EXEC:cat </dev/null >/dev/null 2>&1 &",
-            timeout=_HOST_CMD_TIMEOUT,
-            log=LogMode.QUIET,
-        )
+    await _start_echo(test3, _SCOPED_PORT, _CLEAN_PORT)
     try:
         base_scoped = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _SCOPED_PORT)
         base_clean = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _CLEAN_PORT)
@@ -935,8 +1263,7 @@ async def test_range_dst_selector_live(impair_lab: Lab) -> None:
         assert "prio 1:" not in first, qdisc.output
         assert "netem" not in first, qdisc.output
     finally:
-        for port in (_SCOPED_PORT, _CLEAN_PORT):
-            await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{port}')}'")
+        await _stop_echo(test3, _SCOPED_PORT, _CLEAN_PORT)
 
 
 # ---------------------------------------------------------------------------
@@ -1041,13 +1368,7 @@ async def test_narrower_nested_selector_outranks_its_wide_parent(impair_lab: Lab
     test3 = impair_lab.hosts[_TEST3]
     wide = Selector(port=_WIDE_RANGE_LO, end=_WIDE_RANGE_HI)
     narrow = Selector(port=_NARROW_PORT, proto="tcp")
-    await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{_NARROW_PORT}')}'")
-    await test3.exec(
-        f"setsid socat TCP4-LISTEN:{_NARROW_PORT},fork,reuseaddr EXEC:cat </dev/null "
-        ">/dev/null 2>&1 &",
-        timeout=_HOST_CMD_TIMEOUT,
-        log=LogMode.QUIET,
-    )
+    await _start_echo(test3, _NARROW_PORT)
     try:
         baseline = await _tcp_rtt_ms(test1, _TEST3_VLAN100_IP, _NARROW_PORT)
 
@@ -1096,7 +1417,7 @@ async def test_narrower_nested_selector_outranks_its_wide_parent(impair_lab: Lab
         assert "prio 1:" not in first, qdisc.output
         assert "netem" not in first, qdisc.output
     finally:
-        await _root_best_effort(test3, f"pkill -f '{argv_pattern(f'TCP4-LISTEN:{_NARROW_PORT}')}'")
+        await _stop_echo(test3, _NARROW_PORT)
 
 
 # ---------------------------------------------------------------------------
@@ -1128,7 +1449,6 @@ async def _check_netns_left(host: UnixHost) -> str:
 @pytest.mark.asyncio(loop_scope="module")
 async def test_link_check_sandbox_passes_on_the_bed(impair_lab: Lab) -> None:
     """Every sandbox row passes on the modern-userland bed host, and nothing is left behind."""
-    from otto.check import Verdict
     from otto.link import check_link
     from otto.link.check import FEATURES
 
@@ -1145,7 +1465,6 @@ async def test_link_check_sandbox_passes_on_the_bed(impair_lab: Lab) -> None:
 @pytest.mark.asyncio(loop_scope="module")
 async def test_link_check_live_passes_and_heals(impair_lab: Lab) -> None:
     """--live on edge: every live row passes, and the link is clean afterwards."""
-    from otto.check import Verdict
     from otto.link import check_link
     from otto.link.check import FEATURES, LIVE_FEATURES
 
@@ -1209,7 +1528,6 @@ async def test_link_check_leaves_a_sandbox_too_young_to_sweep(impair_lab: Lab) -
     """
     import re
 
-    from otto.check import Verdict
     from otto.link import check_link
     from otto.link.sandbox import new_sandbox, setup_commands
 
@@ -1253,7 +1571,6 @@ async def test_link_check_two_sandbox_runs_at_once_on_one_host_both_pass(impair_
     run's ``delay`` measures its own namespace. Not ``--live``: two live runs
     on one link impair the same interface, which the docs say not to do.
     """
-    from otto.check import Verdict
     from otto.link import check_link
 
     second_lab = Lab(name="impair_e2e_second_check")
@@ -1403,13 +1720,16 @@ _TIMER_SCOPES = pytest.mark.parametrize(
 )
 
 
-async def _edge_timers(host: UnixHost, selector: Selector | None) -> list[int]:
-    """The pids of the timers that would clear *selector* (or the whole link) on ``edge``."""
+async def _edge_timers(host: UnixHost, selector: Selector | None, way: Way = Way.OUT) -> list[int]:
+    """The pids of the timers that would clear *selector* (or the whole link) on ``edge``.
+
+    Each is also the number of the timer's process group.
+    """
     listed = await exec_own(host, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
     return [
         t.pid
         for t in impair_timers_listed(listed.output, host.id)
-        if t.netdev == _VLAN100_DEV and t.selector == selector
+        if t.netdev == _VLAN100_DEV and t.selector == selector and t.way is way
     ]
 
 

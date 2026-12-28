@@ -1569,6 +1569,10 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     A tree of otto's that no link places (a route that moved after
     ``impair``) is reported as an unreadable row too
     (:func:`otto.link.manage.unaccounted_sites`): cleanup does not clear it.
+    What otto made to impair received traffic is recognised without a link, so
+    cleanup removes it, and it makes the row unclean, also when no impairment
+    is in it. A device cleanup has to leave, because somebody else has a part
+    in it, is an unreadable row with the reason, whether a link places it or not.
 
     A link whose state could not be READ becomes an unreadable row.
     ``read_link_states`` promises never to raise per link -- it reports the
@@ -1642,14 +1646,25 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
             impaired = sorted(
                 direction.value
                 for direction, shape in state.by_direction.items()
-                if shape is not None and (shape.whole is not None or shape.scoped)
+                if shape is not None
+                and (shape.whole is not None or shape.scoped or (shape.leftover and not shape.kept))
             )
+            # What cleanup reports and leaves: a device that has to stay, a redirect to none.
+            left = {s.kept or s.lost for s in state.by_direction.values() if s is not None} - {""}
+            if left and not impaired:
+                why = "; ".join(sorted(left))
+                items.append(_unreadable(kind, link_id, LinkCommandFailedError(why), why))
+                continue
             items.append(_row(kind, link_id, not impaired, detail=", ".join(impaired)))
     for site in await unaccounted_sites(lab, states):
+        where = site.where
+        if site.dirty:
+            # Known as otto's by its own mark, so cleanup clears it.
+            items.append(_row(kind, where, clean=False, detail=site.describe()))
+            continue
         # Reported, never counted dirty: cleanup does not clear a tree no link
-        # places, so a dirty row would send every converge into a cleanup that
-        # cannot change it.
-        where = f"{site.host_id}/{site.netdev}"
+        # places, or a device that has to stay, so a dirty row would send every
+        # converge into a cleanup that cannot change it.
         items.append(
             _unreadable(kind, where, LinkCommandFailedError(site.describe()), site.describe())
         )

@@ -7,22 +7,26 @@ Wire formats, percent-encoded segments, framing via :mod:`otto.host.daemon`:
   ``otto-impair:v2:<link-id>:<netdev>:<port>:<proto-or-empty>``
 - v3 (per-selector timers):
   ``otto-impair:v3:<link-id>:<netdev>:<port>:<end-or-empty>:<proto-or-empty>:<side-or-empty>``
+- v4 (timers of what an interface receives, whole or per selector):
+  ``otto-impair:v4:<way>:<link-id>:<netdev>:<port>:<end>:<proto>:<side>``, each of the last
+  four empty when it is not given. An empty port is the whole interface.
+
+The first three are timers of what an interface sends.
 
 v1 stays parseable forever so repair cancels timers launched by older otto.
 The timer process's argv IS the state — discoverable via ``ps``, unambiguously
 otto's, owner-agnostic.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ..host.daemon import dec, enc, encode_token, parse_ps_output, ps_scan_command, split_token
+from .model import Way
 from .params import IMPAIR_SENTINEL_READ_VERSIONS, Selector
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    _Decoded = tuple[str, str, Selector | None] | None
 
 IMPAIR_SENTINEL_PREFIX = "otto-impair"
 IMPAIR_SENTINEL_VERSION = "v1"
@@ -30,9 +34,11 @@ IMPAIR_SENTINEL_VERSION = "v1"
 IMPAIR_SENTINEL_VERSION_V3 = "v3"
 """The per-selector writer's version (:func:`encode_impair_sentinel_v3`).
 
-Each writer names its own version; a test holds the two equal to
-``IMPAIR_SENTINEL_WRITE_VERSIONS`` (``otto.link.params``), so neither can emit
+Each writer names its own version; a test holds the three equal to
+``IMPAIR_SENTINEL_WRITE_VERSIONS`` (``otto.link.params``), so none can emit
 an undeclared one."""
+IMPAIR_SENTINEL_VERSION_V4 = "v4"
+"""The version of :func:`encode_impair_sentinel_v4`, for what an interface receives."""
 
 IMPAIR_PS_COMMAND: str = ps_scan_command(IMPAIR_SENTINEL_PREFIX, mark_failure=True)
 """The per-host expire-timer scan. Built by
@@ -50,7 +56,9 @@ class ImpairTimer:
     link_id: str
     netdev: str
     selector: Selector | None
-    """``None`` = a v1 whole-link timer; set = a v2 or v3 per-selector timer."""
+    """``None`` = a timer of the whole interface; set = a per-selector timer."""
+    way: Way = Way.OUT
+    """Whether it clears what the interface sends (v1 to v3) or receives (v4)."""
 
 
 def encode_impair_sentinel(link_id: str, netdev: str) -> str:
@@ -64,24 +72,41 @@ def encode_impair_sentinel(link_id: str, netdev: str) -> str:
     )
 
 
+def _selector_payload(link_id: str, netdev: str, selector: Selector) -> list[str]:
+    """Return the encoded fields that v3 and v4 share for a timer of one *selector*."""
+    values = (link_id, netdev, selector.port, selector.end, selector.proto, selector.side)
+    return [enc(value) for value in values]
+
+
 def encode_impair_sentinel_v3(link_id: str, netdev: str, selector: Selector) -> str:
     """v3 sentinel token tagging one selector's expire timer on one placement."""
     return encode_token(
         IMPAIR_SENTINEL_PREFIX,
         IMPAIR_SENTINEL_VERSION_V3,
-        (
-            enc(link_id),
-            enc(netdev),
-            enc(selector.port),
-            enc(selector.end),
-            enc(selector.proto),
-            enc(selector.side),
-        ),
+        _selector_payload(link_id, netdev, selector),
     )
 
 
-def timer_sentinel(link_id: str, netdev: str, selector: Selector | None) -> str:
-    """Return the sentinel for an expire timer: v3 for one *selector*, v1 for the whole link."""
+def encode_impair_sentinel_v4(
+    link_id: str, netdev: str, selector: Selector | None, way: Way
+) -> str:
+    """v4 sentinel token tagging a timer of one *way* across an interface."""
+    payload = (
+        [enc(link_id), enc(netdev), "", "", "", ""]
+        if selector is None
+        else _selector_payload(link_id, netdev, selector)
+    )
+    return encode_token(IMPAIR_SENTINEL_PREFIX, IMPAIR_SENTINEL_VERSION_V4, (way.value, *payload))
+
+
+def timer_sentinel(link_id: str, netdev: str, selector: Selector | None, way: Way = Way.OUT) -> str:
+    """Return the sentinel for an expire timer.
+
+    v4 for what *netdev* receives; for what it sends, v3 for one *selector*
+    and v1 for the whole link.
+    """
+    if way is Way.IN:
+        return encode_impair_sentinel_v4(link_id, netdev, selector, way)
     if selector is None:
         return encode_impair_sentinel(link_id, netdev)
     return encode_impair_sentinel_v3(link_id, netdev, selector)
@@ -95,30 +120,61 @@ def _selector_or_none(port_text: str, proto_text: str, side_text: str) -> Select
         return None
 
 
-def _decode_v1(payload: list[str]) -> "_Decoded":
-    return dec(payload[0]), dec(payload[1]), None
+def _decode_v1(pid: int, payload: list[str]) -> ImpairTimer | None:
+    return ImpairTimer(pid, dec(payload[0]), dec(payload[1]), None)
 
 
-def _decode_v2(payload: list[str]) -> "_Decoded":
+def _decode_v2(pid: int, payload: list[str]) -> ImpairTimer | None:
     selector = _selector_or_none(dec(payload[2]), dec(payload[3]), "")
-    return None if selector is None else (dec(payload[0]), dec(payload[1]), selector)
+    if selector is None:
+        return None
+    return ImpairTimer(pid, dec(payload[0]), dec(payload[1]), selector)
 
 
-def _decode_v3(payload: list[str]) -> "_Decoded":
+def _decode_v3(pid: int, payload: list[str]) -> ImpairTimer | None:
     port, end = dec(payload[2]), dec(payload[3])
     selector = _selector_or_none(f"{port}:{end}" if end else port, dec(payload[4]), dec(payload[5]))
-    return None if selector is None else (dec(payload[0]), dec(payload[1]), selector)
+    if selector is None:
+        return None
+    return ImpairTimer(pid, dec(payload[0]), dec(payload[1]), selector)
 
 
-_DECODERS: "dict[str, tuple[int, Callable[[list[str]], _Decoded]]]" = {
+def _decode_v4(pid: int, payload: list[str]) -> ImpairTimer | None:
+    way = next((way for way in Way if way.value == payload[0]), None)
+    if way is None:
+        return None
+    if not any(payload[3:]):
+        return ImpairTimer(pid, dec(payload[1]), dec(payload[2]), None, way)
+    decoded = _decode_v3(pid, payload[1:])
+    return None if decoded is None else replace(decoded, way=way)
+
+
+_DECODERS: "dict[str, tuple[int, Callable[[int, list[str]], ImpairTimer | None]]]" = {
     "v1": (2, _decode_v1),
     "v2": (4, _decode_v2),
     "v3": (6, _decode_v3),
+    "v4": (7, _decode_v4),
 }
 """Each readable version's payload segment count and decoder; keys equal the declared reads.
 
-:func:`parse_impair_sentinel` walks ``IMPAIR_SENTINEL_READ_VERSIONS``, never
+:func:`parse_impair_timer` walks ``IMPAIR_SENTINEL_READ_VERSIONS``, never
 this table's keys, so a decoder whose version is not declared reads nothing."""
+
+
+def parse_impair_timer(pid: int, token: str) -> ImpairTimer | None:
+    """Decode the *token* that process *pid* carries; ``None`` if not ours or undeclared.
+
+    v2 (older otto) decodes to a single-port, either-side selector. Versions
+    outside ``IMPAIR_SENTINEL_READ_VERSIONS`` and malformed payloads
+    (non-numeric/out-of-range port, unknown proto/side/way) parse to ``None``,
+    never an error — the framing stability contract.
+    """
+    for version in IMPAIR_SENTINEL_READ_VERSIONS:
+        segments, decode = _DECODERS[version]
+        payload = split_token(token, IMPAIR_SENTINEL_PREFIX, version, segments)
+        if payload is not None:
+            return decode(pid, payload)
+    return None
 
 
 # DEBT(no-tuple-return): three parsed fields; callers index into it.
@@ -126,26 +182,16 @@ this table's keys, so a decoder whose version is not declared reads nothing."""
 def parse_impair_sentinel(token: str) -> tuple[str, str, Selector | None] | None:
     """Decode a token to ``(link_id, netdev, selector)``; ``None`` if not ours or undeclared.
 
-    v1 decodes with ``selector=None``; v2 (older otto) decodes to a
-    single-port, either-side selector. Versions outside
-    ``IMPAIR_SENTINEL_READ_VERSIONS`` and malformed payloads
-    (non-numeric/out-of-range port, unknown proto/side) parse to ``None``,
-    never an error — the framing stability contract.
+    The names :func:`parse_impair_timer` reads, without the way.
     """
-    for version in IMPAIR_SENTINEL_READ_VERSIONS:
-        segments, decode = _DECODERS[version]
-        payload = split_token(token, IMPAIR_SENTINEL_PREFIX, version, segments)
-        if payload is not None:
-            return decode(payload)
-    return None
+    timer = parse_impair_timer(0, token)
+    return None if timer is None else (timer.link_id, timer.netdev, timer.selector)
 
 
 def parse_impair_ps(output: str) -> list[ImpairTimer]:
-    """Reconstruct live timers from :data:`IMPAIR_PS_COMMAND` output (v1, v2, and v3)."""
-    out: list[ImpairTimer] = []
-    for proc in parse_ps_output(output, IMPAIR_SENTINEL_PREFIX):
-        parsed = parse_impair_sentinel(proc.token)
-        if parsed is None:
-            continue
-        out.append(ImpairTimer(proc.pid, parsed[0], parsed[1], parsed[2]))
-    return out
+    """Reconstruct live timers from :data:`IMPAIR_PS_COMMAND` output, whatever their version."""
+    found = (
+        parse_impair_timer(proc.pid, proc.token)
+        for proc in parse_ps_output(output, IMPAIR_SENTINEL_PREFIX)
+    )
+    return [timer for timer in found if timer is not None]

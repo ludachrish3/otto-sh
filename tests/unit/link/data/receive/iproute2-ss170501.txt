@@ -1,0 +1,226 @@
+=== STATE no ingress
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+[rc=0]
+=== STATE device only
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+5: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 1e:30:39:41:73:bc brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE ingress without a filter
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+5: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 1e:30:39:41:73:bc brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE installed
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol all pref 1 u32 chain 0 
+filter protocol all pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol all pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000000/00000000 at 0
+	action order 1: mirred (Egress Redirect to device ottoifb0) stolen
+ 	index 1 ref 1 bind 1
+ 
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+5: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 1e:30:39:41:73:bc brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE our redirect and a second filter
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol all pref 1 u32 chain 0 
+filter protocol all pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol all pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000000/00000000 at 0
+	action order 1: mirred (Egress Redirect to device ottoifb0) stolen
+ 	index 1 ref 1 bind 1
+ 
+filter protocol ip pref 7 u32 chain 0 
+filter protocol ip pref 7 u32 chain 0 fh 801: ht divisor 1 
+filter protocol ip pref 7 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 flowid ffff:1 not_in_hw 
+  match 00000050/0000ffff at 20
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+5: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 1e:30:39:41:73:bc brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE two actions on one filter
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol all pref 1 u32 chain 0 
+filter protocol all pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol all pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000000/00000000 at 0
+	action order 1: mirred (Egress Mirror to device ottoifb0) pipe
+ 	index 1 ref 1 bind 1
+ 
+	action order 2: mirred (Egress Redirect to device ottoifb0) stolen
+ 	index 2 ref 1 bind 1
+ 
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+6: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 8e:fe:38:da:c1:81 brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE redirect in chain 1
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol all pref 1 u32 chain 1 
+filter protocol all pref 1 u32 chain 1 fh 800: ht divisor 1 
+filter protocol all pref 1 u32 chain 1 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000000/00000000 at 0
+	action order 1: mirred (Egress Redirect to device ottoifb0) stolen
+ 	index 1 ref 1 bind 1
+ 
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+7: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 22:82:f4:67:57:60 brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE mirror
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol all pref 1 u32 chain 0 
+filter protocol all pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol all pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000000/00000000 at 0
+	action order 1: mirred (Egress Mirror to device ottoifb0) pipe
+ 	index 1 ref 1 bind 1
+ 
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+8: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 8a:dd:1b:6d:af:0d brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE redirect of one port only
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol ip pref 1 u32 chain 0 
+filter protocol ip pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol ip pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000050/0000ffff at 20
+	action order 1: mirred (Egress Redirect to device ottoifb0) stolen
+ 	index 1 ref 1 bind 1
+ 
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+9: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether de:91:96:76:fa:eb brd ff:ff:ff:ff:ff:ff\    alias otto-impair:ifb:omeas0
+[rc=0]
+=== STATE device with another address
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol all pref 1 u32 chain 0 
+filter protocol all pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol all pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000000/00000000 at 0
+	action order 1: mirred (Egress Redirect to device ottoifb0) stolen
+ 	index 1 ref 1 bind 1
+ 
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+10: ottoifb0: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 32\    link/ether 36:84:72:e3:6f:b3 brd ff:ff:ff:ff:ff:ff
+[rc=0]
+=== STATE clsact
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc clsact ffff: parent ffff:fff1 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+[rc=0]
+=== STATE redirect to a device that is gone
+$ tc qdisc show dev omeas0
+qdisc noqueue 0: root refcnt 2 
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+[rc=0]
+$ tc filter show dev omeas0 parent ffff:
+filter protocol all pref 1 u32 chain 0 
+filter protocol all pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol all pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid ??? not_in_hw 
+  match 00000000/00000000 at 0
+	action order 1: mirred (Egress Redirect to device *) stolen
+ 	index 1 ref 1 bind 1
+ 
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if1780: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether de:0f:0e:3f:7a:c1 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: omeas1@omeas0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 1e:96:5f:ca:55:a4 brd ff:ff:ff:ff:ff:ff
+4: omeas0@omeas1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000\    link/ether 4e:fe:32:7a:a5:c7 brd ff:ff:ff:ff:ff:ff
+[rc=0]

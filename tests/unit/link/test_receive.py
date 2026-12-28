@@ -1,0 +1,645 @@
+"""Otto's ``ifb`` devices and the redirect to them: read, judged, installed and removed.
+
+The parser and the shell text of an expire timer are judged against the same
+captures of real hosts (``data/receive``), so they cannot disagree about what
+otto may remove.
+"""
+
+import asyncio
+import os
+import re
+import stat
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from otto.link.commands import selector_clear_script, whole_clear_script
+from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
+from otto.link.netem import NetEmImpairer
+from otto.link.params import Selector
+from otto.link.placement import parse_ip_link
+from otto.link.receive import (
+    IFB_ADDRESS,
+    CommandRejectedError,
+    HookKind,
+    OwnDevice,
+    ReceiveSide,
+    ReceiveUnsupportedError,
+    device_commands,
+    device_removal_command,
+    ensure_receive_works,
+    hook_removal_command,
+    ifb_name,
+    own_devices,
+    parse_receive_side,
+    read_links,
+    read_receive_side,
+    redirect_commands,
+    removal_script,
+)
+from otto.result import CommandResult, Status
+from tests._fixtures.ip_link import LINK_LO, link_line
+
+from ._receive_model import HOOK_LINE, SECOND_FILTER, ReceiveHost, redirect_text, trial_commands
+from ._timer_host import install_clock
+
+imp = NetEmImpairer()
+DEV = "eth1.100"
+IFB = "ottoifb2"
+TRIAL = "ottotry2"
+FOREIGN_TREE = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms\n"
+
+
+@pytest.fixture(autouse=True)
+def _virtual_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_clock(monkeypatch)
+
+
+####################
+#  What real hosts printed
+####################
+
+DATA = Path(__file__).parent / "data" / "receive"
+USERLANDS = ["iproute2-6.1.0", "iproute2-ss170501"]
+CAPTURED_DEV = "omeas0"
+
+
+@dataclass
+class Captured:
+    """One state of a host, as its three reads printed it."""
+
+    qdisc: str
+    filters: str
+    links: str
+    device: str = ""
+
+
+def _captures(userland: str) -> dict[str, Captured]:
+    """The captured states, with the device named and marked as otto does now.
+
+    The texts were captured with another name and mark on the device
+    (``ottoifb0``, and an alias in place of the address). Only those are
+    changed here, and the bed test sees the present ones printed.
+    """
+    text = (DATA / f"{userland}.txt").read_text()
+    found = {}
+    for section in re.split(r"(?m)^=== STATE ", text)[1:]:
+        name, _, body = section.partition("\n")
+        captured = Captured(*re.findall(r"(?ms)^\$ [^\n]*\n(.*?)^\[rc=0\]$", body))
+        links = re.sub(
+            r"(ottoifb0: .*link/ether )\S+( brd \S+)\\    alias \S+",
+            rf"\g<1>{IFB_ADDRESS}\g<2>",
+            captured.links,
+        )
+        device = ifb_name(parse_ip_link(links)[CAPTURED_DEV].index)
+        found[name] = Captured(
+            captured.qdisc,
+            captured.filters.replace("ottoifb0", device),
+            links.replace("ottoifb0", device),
+            device,
+        )
+    return found
+
+
+CASES = [
+    # state, kind of hook, whether otto's device is there, whether a filter sends packets to it
+    ("no ingress", HookKind.NONE, False, False),
+    ("device only", HookKind.NONE, True, False),
+    ("ingress without a filter", HookKind.EMPTY, True, False),
+    ("installed", HookKind.OURS, True, True),
+    ("our redirect and a second filter", HookKind.FOREIGN, True, True),
+    ("two actions on one filter", HookKind.FOREIGN, True, True),
+    ("redirect in chain 1", HookKind.FOREIGN, True, True),
+    ("mirror", HookKind.FOREIGN, True, True),
+    ("redirect of one port only", HookKind.FOREIGN, True, True),
+    ("device with another address", HookKind.FOREIGN, False, False),
+    ("clsact", HookKind.FOREIGN, False, False),
+    ("redirect to a device that is gone", HookKind.FOREIGN, False, False),
+]
+
+
+def _parse(state: Captured, netdev: str = CAPTURED_DEV) -> ReceiveSide:
+    return parse_receive_side(
+        netdev,
+        parse_ip_link(state.links),
+        qdisc_output=state.qdisc,
+        filter_output=state.filters,
+    )
+
+
+@pytest.mark.parametrize("userland", USERLANDS)
+class TestEachKindAsRealHostsPrintIt:
+    def test_every_captured_state_is_judged_here(self, userland: str) -> None:
+        assert list(_captures(userland)) == [case[0] for case in CASES]
+
+    @pytest.mark.parametrize(("state", "kind", "there", "feeds"), CASES)
+    def test_the_kind(self, userland, state, kind, there, feeds) -> None:
+        captured = _captures(userland)[state]
+        side = _parse(captured)
+        assert (side.hook, side.device) == (kind, captured.device)
+        assert (side.info is not None, side.feeds) == (there, feeds)
+        assert side.takes_all == (state in ("installed", "our redirect and a second filter"))
+        assert side.gone == ("gone" in state)
+        assert side.clsact == (state == "clsact")
+        assert side.taken == (state == "device with another address"), "it has another address"
+
+    def test_a_copy_to_a_device_that_is_gone_drops_nothing(self, userland) -> None:
+        state = _captures(userland)["redirect to a device that is gone"]
+        state.filters = state.filters.replace("Redirect", "Mirror")
+        assert "Mirror to device *" in state.filters
+        side = _parse(state)
+        assert (side.hook, side.gone) == (HookKind.FOREIGN, False)
+
+    def test_a_redirect_to_another_interfaces_device_is_not_this_ones(self, userland) -> None:
+        state = _captures(userland)["installed"]
+        links, filters = (
+            text.replace(state.device, "ottoifb77") for text in (state.links, state.filters)
+        )
+        side = _parse(Captured(state.qdisc, filters, links))
+        assert (side.hook, side.info, side.feeds) == (HookKind.FOREIGN, None, False)
+
+
+####################
+#  Names and marks
+####################
+
+
+def test_the_name_holds_the_index_of_the_interface() -> None:
+    assert ifb_name(7) == "ottoifb7"
+    assert len(ifb_name(99_999_999)) == 15, "the longest name a device can have"
+    for index in (0, 100_000_000):
+        with pytest.raises(ValueError, match=f"index {index} does not fit"):
+            ifb_name(index)
+
+
+def test_the_commands_of_an_install() -> None:
+    assert device_commands("ottoifb12") == [
+        "ip link add ottoifb12 address 02:6f:74:74:6f:01 type ifb",
+        "ip link set dev ottoifb12 up",
+    ]
+    assert redirect_commands(DEV, IFB) == [
+        "tc qdisc add dev eth1.100 handle ffff: ingress",
+        (
+            "tc filter add dev eth1.100 parent ffff: pref 1 protocol all u32 match u32 0 0 "
+            "action mirred egress redirect dev ottoifb2"
+        ),
+    ]
+    assert hook_removal_command(DEV) == "tc qdisc del dev eth1.100 ingress"
+    assert device_removal_command(IFB) == "ip link del dev ottoifb2"
+
+
+def test_which_devices_are_ottos_and_what_each_one_serves() -> None:
+    """The index is the interface's own, and never the one of what it is stacked on."""
+    links = parse_ip_link(
+        LINK_LO
+        + link_line(2, "eth1")
+        + link_line(12, "eth1.7@eth1")
+        + link_line(20, "ottoifb2", address=IFB_ADDRESS)
+        + link_line(21, "ottoifb12", address=IFB_ADDRESS)
+        + link_line(22, "ottotry2", address=IFB_ADDRESS)
+        + link_line(23, "ottoifb99", address=IFB_ADDRESS)  # no interface has this index
+        + link_line(24, "ottoifb1")  # somebody else's address
+        + link_line(25, "ottoifb02", address=IFB_ADDRESS)  # no name otto gives
+        + link_line(26, "ottoifb123456789", address=IFB_ADDRESS)
+        + link_line(27, "ifb0", address=IFB_ADDRESS)
+    )
+    assert own_devices(links) == [
+        OwnDevice("ottoifb2", "eth1", trial=False),
+        OwnDevice("ottoifb12", "eth1.7", trial=False),
+        OwnDevice("ottotry2", "eth1", trial=True),
+        OwnDevice("ottoifb99", None, trial=False),
+    ]
+
+
+####################
+#  The shell text of an expire timer
+####################
+
+_STUB = """#!/bin/sh
+said="$(basename "$0") $*"
+echo "$said" >> "$STUB_DIR/log"
+n=$(grep -Fxc -- "$said" "$STUB_DIR/log")
+failed=0
+[ "$STUB_FAIL" = "$n $said" ] && failed=1
+answer="$STUB_DIR/$(echo "$said" | tr ' /:' '___').$n"
+[ -f "$answer" ] || answer="${answer%.*}"
+[ -f "$answer" ] && /bin/cat "$answer"
+exit $failed
+"""
+"""``tc``, ``ip`` and ``cat``: log the call, print the answer file for it, and fail when told
+to, after a good answer: only the exit status shows that it is not the whole one."""
+
+DEFAULT_ROOT = "qdisc fq_codel 0: root refcnt 2 limit 10240p\n"
+
+
+class Shell:
+    """Runs one of otto's scripts under a real shell, with ``tc``, ``ip`` and ``cat`` stubbed."""
+
+    def __init__(self, tmp_path: Path, name: str) -> None:
+        self.dir = tmp_path
+        self.name = name
+        for command in ("tc", "ip", "cat"):
+            stub = tmp_path / command
+            stub.write_text(_STUB)
+            stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+
+    def answer(self, command: str, output: str, *, nth: int | None = None) -> None:
+        """Print *output* for *command*, or only the *nth* time it runs."""
+        name = re.sub(r"[ /:]", "_", command) + ("" if nth is None else f".{nth}")
+        (self.dir / name).write_text(output)
+
+    def run(self, script: str, *, fail: str = "") -> list[str]:
+        """Return the commands *script* ran that change something."""
+        (self.dir / "log").unlink(missing_ok=True)
+        env = {
+            **os.environ,
+            "PATH": f"{self.dir}:{os.environ['PATH']}",
+            "STUB_DIR": str(self.dir),
+            "STUB_FAIL": fail,
+        }
+        subprocess.run([self.name, "-c", script], env=env, check=False, timeout=30)
+        log = (self.dir / "log").read_text().splitlines()
+        return [line for line in log if " show " not in line and not line.startswith("cat ")]
+
+    def stage(self, state: Captured, *, tree: str = DEFAULT_ROOT) -> None:
+        """Answer as a host in *state*, with *tree* on the device."""
+        info = parse_ip_link(state.links).get(state.device)
+        self.answer(f"tc qdisc show dev {CAPTURED_DEV}", state.qdisc)
+        self.answer(f"tc filter show dev {CAPTURED_DEV} parent ffff:", state.filters)
+        self.answer(f"tc qdisc show dev {state.device}", tree)
+        self.answer(_address_read(state.device), "" if info is None else f"{info.address}\n")
+
+
+def _address_read(device: str) -> str:
+    return f"cat /sys/class/net/{device}/address"
+
+
+@pytest.fixture(params=["sh", "bash"])
+def shell(tmp_path: Path, request: pytest.FixtureRequest) -> Shell:
+    """A timer runs in ``bash``. The text is plain ``sh`` all the same."""
+    return Shell(tmp_path, request.param)
+
+
+def _taken_away(device: str) -> list[str]:
+    return [hook_removal_command(CAPTURED_DEV), device_removal_command(device)]
+
+
+WHOLE_TREE = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
+
+
+@pytest.mark.parametrize("userland", USERLANDS)
+class TestTheRemovalScript:
+    @pytest.mark.parametrize("case", CASES, ids=[case[0] for case in CASES])
+    def test_a_whole_clear_does_what_the_parser_says(self, userland, case, shell) -> None:
+        """Otto's tree goes from otto's device whatever the hook is, and the rest only if ours."""
+        name, kind, there, _feeds = case
+        state = _captures(userland)[name]
+        shell.stage(state)
+        shell.answer(f"tc qdisc show dev {state.device}", WHOLE_TREE, nth=1)
+        cleared = [imp.clear_command(state.device)] if there else []
+        expected = cleared + (_taken_away(state.device) if kind is HookKind.OURS else [])
+        assert shell.run(whole_clear_script(imp, state.device, source=CAPTURED_DEV)) == expected
+
+    def test_a_tree_or_somebody_elses_hook_on_the_device_keeps_all_of_it(
+        self, userland, shell
+    ) -> None:
+        state = _captures(userland)["installed"]
+        for tree in (
+            FOREIGN_TREE,
+            WHOLE_TREE,
+            DEFAULT_ROOT + HOOK_LINE,
+            DEFAULT_ROOT + "qdisc clsact ffff: parent ffff:fff1 \n",
+        ):
+            shell.stage(state, tree=tree)
+            assert shell.run(removal_script(CAPTURED_DEV, state.device)) == [], tree
+
+    def test_a_read_that_fails_stops_it(self, userland, shell) -> None:
+        state = _captures(userland)["installed"]
+        shell.stage(state)
+        script = removal_script(CAPTURED_DEV, state.device)
+        for command in (
+            f"tc qdisc show dev {state.device}",
+            f"tc qdisc show dev {CAPTURED_DEV}",
+            f"tc filter show dev {CAPTURED_DEV} parent ffff:",
+        ):
+            assert shell.run(script, fail=f"1 {command}") == [], command
+
+    def test_the_device_goes_only_after_the_hook(self, userland, shell) -> None:
+        state = _captures(userland)["installed"]
+        shell.stage(state)
+        script = removal_script(CAPTURED_DEV, state.device)
+        hook = hook_removal_command(CAPTURED_DEV)
+        assert shell.run(script, fail=f"1 {hook}") == [hook]
+
+
+ROOT = "qdisc prio 1: root refcnt 2 bands 11 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1\n"
+LEAF_4 = "qdisc netem 40: parent 1:4 limit 1000 delay 50ms\n"
+LEAF_5 = "qdisc netem 50: parent 1:5 limit 1000 delay 7ms\n"
+SELECTOR = Selector(port=5201, proto="tcp", side="dst")
+IFB_THERE = "ottoifb3"
+"""The device of the captured interface in the first userland's captures."""
+
+
+class TestTheWholeScriptsOfATimer:
+    """The tree goes first, whoever else uses the hook, and only while it is otto's."""
+
+    CLEAR = imp.clear_command(IFB_THERE)
+    OWN_BAND = imp.scoped_clear_selector_commands(netdev=IFB_THERE, band=4, selector=SELECTOR)
+
+    @staticmethod
+    def _state(name: str) -> Captured:
+        return _captures(USERLANDS[0])[name]
+
+    def _whole(self) -> str:
+        return whole_clear_script(imp, IFB_THERE, source=CAPTURED_DEV)
+
+    def _port(self) -> str:
+        return selector_clear_script(imp, IFB_THERE, band=4, selector=SELECTOR, source=CAPTURED_DEV)
+
+    def test_the_whole_link_clear(self, shell) -> None:
+        shell.stage(self._state("installed"))
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", WHOLE_TREE, nth=1)
+        assert shell.run(self._whole()) == [self.CLEAR, *_taken_away(IFB_THERE)]
+
+    def test_a_first_read_that_fails_clears_nothing(self, shell) -> None:
+        shell.stage(self._state("installed"), tree=WHOLE_TREE)
+        for command in (_address_read(IFB_THERE), f"tc qdisc show dev {IFB_THERE}"):
+            for script in (self._whole(), self._port()):
+                assert shell.run(script, fail=f"1 {command}") == [], command
+
+    def test_a_second_filter_keeps_the_hook_and_not_the_impairment(self, shell) -> None:
+        shell.stage(self._state("our redirect and a second filter"))
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", WHOLE_TREE, nth=1)
+        assert shell.run(self._whole()) == [self.CLEAR]
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", ROOT + LEAF_4, nth=1)
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", ROOT, nth=2)
+        assert shell.run(self._port()) == [*self.OWN_BAND, self.CLEAR]
+
+    def test_somebody_elses_tree_or_device_is_left_alone(self, shell) -> None:
+        for state, tree in (
+            ("installed", FOREIGN_TREE),
+            ("device with another address", WHOLE_TREE),
+        ):
+            shell.stage(self._state(state), tree=tree)
+            assert shell.run(self._whole()) == [], state
+            assert shell.run(self._port()) == [], state
+
+    def test_an_address_that_only_begins_like_ottos_is_not_ottos(self, shell) -> None:
+        shell.stage(self._state("installed"), tree=WHOLE_TREE)
+        shell.answer(_address_read(IFB_THERE), f"{IFB_ADDRESS}:00:00\n")
+        assert shell.run(self._whole()) == []
+
+    def test_the_last_selector_takes_everything_along(self, shell) -> None:
+        shell.stage(self._state("installed"))
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", ROOT + LEAF_4, nth=1)
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", ROOT, nth=2)
+        assert shell.run(self._port()) == [*self.OWN_BAND, self.CLEAR, *_taken_away(IFB_THERE)]
+
+    def test_a_sibling_keeps_the_root_also_when_the_read_that_shows_it_fails(self, shell) -> None:
+        shell.stage(self._state("installed"))
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", ROOT + LEAF_4 + LEAF_5, nth=1)
+        shell.answer(f"tc qdisc show dev {IFB_THERE}", ROOT + LEAF_5, nth=2)
+        assert shell.run(self._port()) == self.OWN_BAND
+        fails = f"2 tc qdisc show dev {IFB_THERE}"
+        assert shell.run(self._port(), fail=fails) == self.OWN_BAND
+
+    def test_an_interface_name_is_never_run(self, shell) -> None:
+        name = "a$(touch${IFS}x)"
+        for script in (
+            removal_script(name, IFB_THERE),
+            whole_clear_script(imp, IFB_THERE, source=name),
+        ):
+            shell.answer(_address_read(IFB_THERE), f"{IFB_ADDRESS}\n")
+            shell.answer(f"tc qdisc show dev {IFB_THERE}", DEFAULT_ROOT)
+            subprocess.run([shell.name, "-n", "-c", script], check=True)
+            shell.run(f"cd {shell.dir} && {script}")
+            assert not (shell.dir / "x").exists()
+
+    def test_a_script_fits_one_line_of_ps(self) -> None:
+        """``ps`` prints at most a page of a command line, and otto compares scripts whole."""
+        widest = selector_clear_script(
+            imp,
+            ifb_name(99_999_999),
+            band=11,
+            selector=Selector(port=1, end=65534),
+            source="e" * 15,
+        )
+        assert len(widest) < 4096
+
+
+####################
+#  On a host
+####################
+
+
+def _host(**kw) -> ReceiveHost:
+    return ReceiveHost(id="test1", **kw)
+
+
+async def _trial(host: ReceiveHost) -> None:
+    await ensure_receive_works(host, DEV, await read_links(host), imp)
+
+
+REMAINS = f"otto's device {TRIAL} may still be there: 'sudo ip link del dev {TRIAL}' removes it"
+
+
+class TestTheTrial:
+    @pytest.mark.asyncio
+    async def test_it_runs_what_an_install_runs_and_leaves_nothing(self) -> None:
+        host = _host()
+        await _trial(host)
+        assert host.sudo_commands == trial_commands(TRIAL)
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_the_interface_and_its_device_are_not_touched(self) -> None:
+        host = _host()
+        host.rx.install(IFB, DEV)
+        await _trial(host)
+        assert not [c for c in host.sudo_commands if IFB in c or DEV in c]
+        assert host.rx.hooks == {DEV: [IFB]}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("nth", range(1, 6))
+    async def test_each_command_that_is_rejected_is_named(self, nth: int) -> None:
+        host = _host(fail_nth=nth)
+        with pytest.raises(ValueError, match="refusing to impair") as refused:
+            await _trial(host)
+        assert str(refused.value) == (
+            f"refusing to impair what 'test1' receives on 'eth1.100': "
+            f"'{trial_commands(TRIAL)[nth - 1]}' did not succeed: scripted; "
+            "impair only the direction it sends with --from test1"
+        )
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_device_that_cannot_be_removed_is_a_failure_and_is_named(self, caplog) -> None:
+        """The host can do all that is needed for an impairment, so it is no refusal."""
+        host = _host(broken="ip link del")
+        with pytest.raises(LinkCommandFailedError, match=f"'ip link del dev {TRIAL}' did not"):
+            await _trial(host)
+        assert REMAINS in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_what_a_killed_trial_left_is_replaced(self) -> None:
+        host = _host()
+        host.rx.install(TRIAL, TRIAL)
+        await _trial(host)
+        assert host.sudo_commands == [device_removal_command(TRIAL), *trial_commands(TRIAL)]
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_somebody_elses_device_with_that_name_is_refused_and_stays(self) -> None:
+        host = _host()
+        host.rx.add(TRIAL)
+        host.rx.ifbs[TRIAL].address = "52:54:00:00:00:01"
+        with pytest.raises(ValueError, match=f"has a device {TRIAL} otto did not create"):
+            await _trial(host)
+        assert host.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_an_address_the_host_changed_is_a_failure_and_the_device_goes(self) -> None:
+        """A network manager can give a new device an address of its own."""
+        host = _host()
+        host.timers.when(
+            f"ip link set dev {TRIAL} up",
+            lambda: setattr(host.rx.ifbs[TRIAL], "address", "52:54:00:00:00:01"),
+            after=True,
+        )
+        with pytest.raises(LinkCommandFailedError, match="is not there as otto made it"):
+            await _trial(host)
+        assert host.rx.clean
+
+    @pytest.mark.parametrize("lost", [False, True], ids=["rejected", "answer lost"])
+    @pytest.mark.asyncio
+    async def test_a_device_somebody_made_a_moment_before_stays(self, lost: bool) -> None:
+        """A create that was not confirmed shows no owner."""
+        host = _host()
+
+        def theirs() -> None:
+            host.rx.add(TRIAL)
+            host.rx.ifbs[TRIAL].address = "52:54:00:00:00:01"
+
+        create = device_commands(TRIAL)[0]
+        host.timers.when(create, theirs)
+        host.timers.lost = create if lost else None
+        with pytest.raises(LinkHostUnreachableError if lost else ValueError):
+            await _trial(host)
+        assert host.sudo_commands == [create]
+        assert list(host.rx.ifbs) == [TRIAL]
+
+    @pytest.mark.parametrize(
+        ("said", "lacks"),
+        [
+            ("RTNETLINK answers: Operation not supported", True),
+            ("Error: Specified qdisc kind is unknown.", True),
+            ("Error: Failed to load TC action module.", True),
+            ("RTNETLINK answers: No such file or directory", True),
+            ("Error: TC classifier not found.\nWe have an error talking to the kernel", True),
+            ("Sorry, user lab may not run '/sbin/ip link add' as root on unknown-node.", False),
+            ("lab is not in the sudoers file. Error: unknown", False),
+            ("RTNETLINK answers: Cannot allocate memory", False),
+            ("RTNETLINK answers: Operation not permitted", False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_only_a_host_that_does_not_know_a_command_lacks_the_feature(
+        self, said: str, lacks: bool
+    ) -> None:
+        host = _host()
+        change = host._change
+
+        def answer(cmd: str) -> CommandResult:
+            if cmd != device_commands(TRIAL)[0]:
+                return change(cmd)
+            return CommandResult(status=Status.Failed, output=said, command=cmd, retcode=2)
+
+        host._change = answer  # type: ignore[method-assign]
+        with pytest.raises(ValueError, match="refusing to impair") as refused:
+            await _trial(host)
+        assert isinstance(refused.value, ReceiveUnsupportedError) == lacks
+        assert said in str(refused.value)
+
+    @pytest.mark.asyncio
+    async def test_an_interface_that_went_away_is_an_error(self) -> None:
+        host = _host(netdevs=[])
+        with pytest.raises(LinkCommandFailedError, match="there is no interface"):
+            await _trial(host)
+
+    @pytest.mark.asyncio
+    async def test_a_create_whose_answer_was_lost_is_removed_all_the_same(self) -> None:
+        host = _host()
+        host.timers.lost = "ip link add"
+        with pytest.raises(LinkHostUnreachableError):
+            await _trial(host)
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_removal_that_fails_after_an_interrupt_is_not_lost_behind_it(
+        self, caplog
+    ) -> None:
+        host = _host(broken="ip link del")
+        task = asyncio.ensure_future(_trial(host))
+        host.timers.when(trial_commands(TRIAL)[2], lambda: task.cancel() and None)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert REMAINS in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_device_with_no_queue_is_refused(self) -> None:
+        host = _host()
+        host.timers.when("up", lambda: setattr(host.rx.ifbs[TRIAL], "qlen", 0), after=True)
+        with pytest.raises(ValueError, match="queue length of 0"):
+            await _trial(host)
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_redirect_that_reads_otherwise_is_refused_with_what_was_read(self) -> None:
+        """Otto would not know its own redirect again, on the interface or for a repair."""
+        host = _host()
+        host.rx.foreign[TRIAL] = "\tnew_field 7\n"
+        with pytest.raises(ValueError, match="a form otto does not know") as refused:
+            await _trial(host)
+        assert not isinstance(refused.value, ReceiveUnsupportedError), "the host lacks nothing"
+        assert "index 1 ref 1 bind 1 new_field 7'" in str(refused.value)
+        assert host.sudo_commands == trial_commands(TRIAL)
+        assert (host.rx.ifbs, host.rx.hooks) == ({}, {})
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+    @pytest.mark.parametrize("nth", range(2, 11))
+    async def test_an_interrupt_at_any_command_leaves_nothing(self, nth: int, after: bool) -> None:
+        """The first command counted is the test's own listing."""
+        host = _host()
+        task = asyncio.ensure_future(_trial(host))
+        hooks = host.timers.after_nth if after else host.timers.before_nth
+        hooks[nth] = lambda: task.cancel() and None
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert host.rx.clean
+
+
+@pytest.mark.asyncio
+async def test_a_listing_that_was_rejected_and_one_that_was_lost_differ() -> None:
+    host = _host(failing=["ip -o link show"])
+    with pytest.raises(CommandRejectedError, match="ip -o link show"):
+        await read_links(host)
+    host = _host()
+    host.timers.lost = "ip -o link show"
+    with pytest.raises(LinkHostUnreachableError, match="ip -o link show"):
+        await read_links(host)
+
+
+@pytest.mark.asyncio
+async def test_an_interface_that_is_not_there_is_an_error() -> None:
+    with pytest.raises(LinkCommandFailedError, match=r"no interface 'eth1\.100' on test1"):
+        await read_receive_side(_host(netdevs=[]), DEV)
+
+
+def test_the_model_prints_a_redirect_as_the_capture_does() -> None:
+    """The fake host's texts are the measured ones, so tests on it judge the same shapes."""
+    assert redirect_text(IFB_THERE) == _captures(USERLANDS[0])["installed"].filters
+    second = _captures(USERLANDS[0])["our redirect and a second filter"].filters
+    assert redirect_text(IFB_THERE) + SECOND_FILTER == second

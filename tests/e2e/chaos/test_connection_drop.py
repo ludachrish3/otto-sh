@@ -10,8 +10,9 @@ THE BUSYBOX GUEST ARM BELOW IMPAIRS THE GUEST'S ONLY WIRE FROM ITS HOP, and
 pins that otto keeps the guest while it does (#596). From test1, the TAP is
 impaired behind a guard whose exempt traffic includes the TCP port test1
 dials to log in to the guest, so the guest stays reachable through the hop
-while every other packet to it is lost. The guest's own end is still refused,
-because the guest is not marked ``netem_capable``. The history below is why
+while every other packet to it is lost. The guest is not marked
+``netem_capable``, so what it sends is impaired on test1 too, where the TAP
+receives it. The history below is why
 that arm was a refusal until the guard existed.
 
 The 2026-08-22 TAP move removed the old blocker exactly as
@@ -42,9 +43,8 @@ MEASURED ON THE LIVE BED, 2026-08-22, in this order:
    A guest with ONE NIC has no data plane distinct from its management path.
    #596 replaced both refusals with a guard: on an interface otto depends
    on, the impairment sits behind a ``prio`` root whose first band carries
-   otto's login traffic unimpaired. test1's end is now impaired that way. The
-   guest's end is refused by the ``netem_capable`` flag before any host is
-   asked (BusyBox has no ``tc``).
+   otto's login traffic unimpaired. test1's end is now impaired that way, in
+   both directions. The guest has no ``tc`` (BusyBox) and is never asked.
 
 The numbers in (1) were obtained by naming the link from ``-l unix``, where
 the guest was not a loaded host and the hop-transit guard therefore could not
@@ -95,6 +95,7 @@ import pytest
 
 from otto.host.host import exec_own
 from otto.link.placement import parse_ip_addr
+from otto.link.receive import ifb_name
 from otto.logger.mode import LogMode
 from tests._fixtures import guard_safety
 from tests._fixtures.bed_hygiene import argv_pattern
@@ -380,10 +381,8 @@ def _assert_tap_unimpaired(qdisc: str, why: str) -> None:
     """
     assert "netem" not in qdisc, f"{why}: netem on test1/{BUSYBOX_TAP_NETDEV}: {qdisc!r}"
     assert "prio" not in qdisc, f"{why}: prio root on test1/{BUSYBOX_TAP_NETDEV}: {qdisc!r}"
+    assert "ingress" not in qdisc, f"{why}: redirect on test1/{BUSYBOX_TAP_NETDEV}: {qdisc!r}"
 
-
-_NOT_FLAGGED = f"host '{BUSYBOX_CHAOS_HOST_ID}' is not marked netem_capable"
-"""The flag refusal's head: the guest has no ``tc``, so the bed leaves it unflagged."""
 
 _GUEST_DIAL_PORT = 23
 """The TCP port test1 dials to log in to the guest: bb1350's lab term is
@@ -391,8 +390,8 @@ _GUEST_DIAL_PORT = 23
 the default port. The guard on the TAP exempts it as a destination port."""
 
 _TAP_SAFETY_S = 120
-"""test1's host-local safety timer: it clears the TAP even if otto loses the
-guest before its own ``--expire 60`` timer starts, and outlasts that timer."""
+"""test1's host-local safety timers: they clear the TAP even if otto loses the
+guest before its own ``--expire 60`` timer starts, and outlast that timer."""
 
 
 def _test1_root(cmd: str) -> None:
@@ -400,9 +399,13 @@ def _test1_root(cmd: str) -> None:
     run_probe("test1", lambda h: exec_own(h, cmd, sudo=True, timeout=15, log=LogMode.QUIET))
 
 
-def _tap_safety_timer_state() -> str:
-    """``RUNNING`` or ``STOPPED``: whether test1's safety timer for the TAP is alive."""
-    probe = guard_safety.probe_command(BUSYBOX_TAP_NETDEV)
+_TAP_HOOKS = ("root", guard_safety.INGRESS)
+"""What test1's safety timers for the TAP clear, one each."""
+
+
+def _tap_safety_timer_state(hook: str) -> str:
+    """``RUNNING`` or ``STOPPED``: whether test1's safety timer for the TAP's *hook* is alive."""
+    probe = guard_safety.probe_command(BUSYBOX_TAP_NETDEV, hook=hook)
     return probe_text("test1", f"{probe} >/dev/null && echo RUNNING || echo STOPPED").strip()
 
 
@@ -412,7 +415,7 @@ def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
 ):
     """The guest arm: from test1, ``otto link impair`` places 100% loss on the
     TAP behind a guard, and the guest stays reachable through the hop; a
-    selector on the guest's login port and the guest's own end are refused.
+    selector on the guest's login port is refused.
 
     See the module docstring for the history. The TAP is the guest's only
     wire, and test1 dials the guest's login over it, so the TAP carries a
@@ -428,13 +431,14 @@ def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
       destination port. While it is live, a fresh telnet login through the
       hop still runs a command on the guest, and test1's ping to the guest
       loses every packet. ``otto link repair`` then clears the TAP;
-    * a bare ``impair`` (both directions) and ``--from`` the guest are refused
-      by the flag: the guest is not marked ``netem_capable``.
+    * a bare ``impair`` (both directions) and ``--from`` the guest are placed
+      on the TAP as well, since the guest is not marked ``netem_capable``: the
+      guest stays reachable, and ``otto link repair`` removes the redirect.
 
-    Safety: before anything is impaired, test1 gets a host-local timer
-    (``tests/_fixtures/guard_safety.py``) that deletes the TAP's root qdisc
+    Safety: before anything is impaired, test1 gets two host-local timers
+    (``tests/_fixtures/guard_safety.py``) that clear the TAP's two sides
     after two minutes whatever otto does, so a wrong guard cannot strand the
-    guest. It is cancelled in the ``finally``, after the repair. Every impair
+    guest. They are cancelled in the ``finally``, after the repair. Every impair
     also passes ``--expire 60``, otto's own safety net.
     """
     link_id = busybox_link_id()  # resolved by otto's own loader, not spelled here
@@ -467,9 +471,13 @@ def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
         "a stranded qdisc from an earlier run was already here BEFORE this test ran",
     )
 
-    _test1_root(guard_safety.arm_command(BUSYBOX_TAP_NETDEV, _TAP_SAFETY_S))
+    index = probe_text("test1", f"cat /sys/class/net/{BUSYBOX_TAP_NETDEV}/ifindex")
+    for device in (None, ifb_name(int(index))):
+        _test1_root(guard_safety.arm_command(BUSYBOX_TAP_NETDEV, _TAP_SAFETY_S, device=device))
     try:
-        assert _tap_safety_timer_state() == "RUNNING", "test1's safety timer did not start"
+        for hook in _TAP_HOOKS:
+            state = _tap_safety_timer_state(hook)
+            assert state == "RUNNING", f"test1's safety timer for the {hook} did not start"
 
         # 1) A selector on the guest's login port: refused, nothing placed.
         port = _link_attempt(
@@ -523,36 +531,37 @@ def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
         assert repaired.rc == 0, repaired.diag
         _assert_tap_unimpaired(tap_qdisc(), "repair left the guarded tree on the TAP")
 
-        # 3) Both directions -- what a user actually types. The guest is not
-        #    marked netem_capable (BusyBox has no tc), so the flag refuses the
-        #    link from lab data before any host is asked (#596).
-        both = _link_attempt(
-            tmp_path / "both", target, ["link", "impair", link_id, "--loss", "100", *expire]
-        )
-        assert both.rc != 0, (
-            f"otto IMPAIRED the guest's only wire instead of refusing:\n{both.diag}"
-        )
-        assert _NOT_FLAGGED in both.out, both.diag
-        assert '"netem_capable": true' in both.out, both.diag
-
-        # 4) The guest end: the same flag refusal, and otto never reaches the
-        #    guest to ask.
-        guest = _link_attempt(
-            tmp_path / "guest",
-            target,
-            ["link", "impair", link_id, "--from", BUSYBOX_CHAOS_HOST_ID, "--loss", "100", *expire],
-        )
-        assert guest.rc != 0, (
-            f"otto IMPAIRED the guest's own NIC instead of refusing:\n{guest.diag}"
-        )
-        assert _NOT_FLAGGED in guest.out, guest.diag
+        # 3) Both directions -- what a user actually types -- and the one that
+        #    starts at the guest. The guest is not marked netem_capable
+        #    (BusyBox has no tc), so test1 impairs what it receives from it.
+        for extra in ([], ["--from", BUSYBOX_CHAOS_HOST_ID]):
+            received = _link_attempt(
+                tmp_path / f"received-{len(extra)}",
+                target,
+                ["link", "impair", link_id, *extra, "--loss", "100", *expire],
+            )
+            assert received.rc == 0, received.diag
+            assert f"exempt on test1/{BUSYBOX_TAP_NETDEV} (in):" in received.out, received.diag
+            assert f"TCP source port {_GUEST_DIAL_PORT}" in received.out, received.diag
+            assert "qdisc ingress ffff:" in tap_qdisc(), received.diag
+            assert "GUEST-STILL-ANSWERS" in busybox_probe_text("echo GUEST-STILL-ANSWERS")
+            ping = probe_text("test1", f"ping -c 3 -W 1 {guest_ip} || true")
+            assert "100% packet loss" in ping, ping
+            repaired = _link_attempt(
+                tmp_path / f"repair-received-{len(extra)}", target, ["link", "repair", link_id]
+            )
+            assert repaired.rc == 0, repaired.diag
+            _assert_tap_unimpaired(tap_qdisc(), "repair left state on the TAP")
     finally:
         # A real teardown: `repair` works out no guard, so it reaches the TAP
-        # whatever the attempts above did. The safety timer goes only after it.
+        # whatever the attempts above did. The safety timers go only once the
+        # TAP is seen to be clean. Where it is not, they stay and end by themselves.
         _link_attempt(tmp_path / "repair", target, ["link", "repair", link_id])
-        _test1_root(guard_safety.cancel_command(BUSYBOX_TAP_NETDEV))
-        assert _tap_safety_timer_state() == "STOPPED", "test1's safety timer survived its cancel"
         _assert_tap_unimpaired(tap_qdisc(), "the TAP is not clean after the repair")
+        for hook in _TAP_HOOKS:
+            _test1_root(guard_safety.cancel_command(BUSYBOX_TAP_NETDEV, hook=hook))
+            state = _tap_safety_timer_state(hook)
+            assert state == "STOPPED", f"test1's safety timer for the {hook} survived its cancel"
         # The guest is the thing the guard protects; prove it still answers.
         assert "GUEST-REACHABLE" in busybox_probe_text("echo GUEST-REACHABLE"), (
             f"{busybox_chaos_bed.element}: unreachable after the guest arm"

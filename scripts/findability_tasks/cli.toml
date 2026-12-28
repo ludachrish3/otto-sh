@@ -218,6 +218,12 @@ answers = ["cli/link/safety"]
 source = "a task for #596: an interface otto depends on is impaired behind a guard"
 
 [[task]]
+id = "impair-from-an-unreachable-device"
+ask = "One of my lab hosts is connected to a device otto cannot log in to. How do I add delay to the traffic coming back from that device?"
+answers = ["cli/link/impair", "cli/link/index"]
+source = "a task for #596: one marked end carries both directions of a link"
+
+[[task]]
 id = "skill-install-check"
 ask = "How do I check in CI that my project's otto agent skills match the installed otto?"
 answers = ["cli/skill", "setup/ai-agents"]

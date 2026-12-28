@@ -23,6 +23,7 @@ from otto.link.manage import find_link, impair_link, read_link_states
 from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams
+from otto.link.placement import LINK_SHOW_COMMAND
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import install_scoped_double
 from tests.conftest import active_context
@@ -213,10 +214,15 @@ def test_link_list_keeps_an_outside_middlebox_link_and_impair_exits_1(tmp_path) 
     ctx, test1, test2, test3 = _scoped(tmp_path, targets=["test1", "test2"], link=INPATH)
 
     listed = runner.invoke(link_app, ["list"])
-    impaired = runner.invoke(link_app, ["impair", "dataplane", "--delay", "1"])
-
     assert listed.exit_code == 0, listed.output
     assert INPATH.id in listed.output
+    # Each host in scope is asked for otto's devices, and nothing else.
+    assert test1.commands == test2.commands == [LINK_SHOW_COMMAND]
+    assert test3.commands == []
+    test1.commands.clear()
+    test2.commands.clear()
+
+    impaired = runner.invoke(link_app, ["impair", "dataplane", "--delay", "1"])
     assert impaired.exit_code == 1, impaired.output
     assert "".join(_refusal(ctx, "test3").split()) in "".join(impaired.output.split())
     assert test1.commands + test2.commands + test3.commands == []

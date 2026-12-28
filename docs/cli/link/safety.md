@@ -35,10 +35,14 @@ interface is guarded or refused like a named one.
 
 On an interface with a guard, these packets are not impaired:
 
-- TCP on each login port otto depends on, for every client. The port is the
-  source port for a login that arrives at this host (otto's session, or a
-  console port this host serves), and the destination port for a login
-  this host makes for otto (to a host behind it).
+- TCP on each login port otto depends on, for every client. In what the host
+  sends, the port is the source port for a login that arrives at this host
+  (otto's session, or a console port this host serves), and the destination
+  port for a login this host makes for otto (to a host behind it). In what the
+  host receives (see
+  [Where each direction is placed](impair.md#where-each-direction-is-placed)),
+  the two are the other way round: the row for `(in)` says
+  `TCP destination port 22` for otto's own ssh session.
 - ARP.
 - DHCP (UDP ports 67 and 68).
 - ICMP destination-unreachable. A connection needs it to find the path MTU.
@@ -139,6 +143,33 @@ On the interface, from what otto reads on the host:
   test2/eth0 has a foreign qdisc otto did not create — refusing to modify it (clear it manually with tc if it is expendable)
   ```
 
+- The interface has an `ingress` or `clsact` hook that otto did not create,
+  and the direction is one it receives. A redirect there would take the traffic
+  away from that hook. What the interface sends can still be impaired.
+
+  ```text
+  test1/eth1.100 has an ingress hook otto did not create — refusing to modify it; what test1 sends on eth1.100 can still be impaired with --from test1
+  ```
+
+  A hook with nothing in it is refused as well, because otto cannot tell who made
+  it. The line then ends with the command that removes it.
+
+- The direction is one the host receives, and the host has a device with the name
+  otto needs for it that otto did not create.
+
+  ```text
+  test1 has a device ottoifb4 otto did not create — otto needs that name for what eth1.100 receives
+  ```
+
+- The direction is one the interface receives, and otto's device for it was set
+  down. Everything the interface receives is lost until you repair the link.
+
+- The host cannot redirect what an interface receives: a kernel module is
+  missing, otto may not run `ip link` as root there, or its `tc` prints a
+  redirect in a form otto doesn't know. otto tries this out on a device of its
+  own before it changes anything. The line names the command that failed, or
+  shows what `tc` printed.
+
 - otto cannot tell which address its own session arrives on. The usual
   case is a telnet host whose `ip` in the lab is a hostname. A host whose
   term is `console` has no network session of its own, so this refusal does
@@ -229,13 +260,37 @@ otto writes three kinds of tree, and reads each one back as its own:
 `tc qdisc show` and `tc filter show dev <netdev> parent 1:` on the host show
 these. A tree that differs from them in any detail is foreign, and otto does
 not change it. An `ingress` or `clsact` qdisc of your own (`ffff:`) is not part
-of the tree: otto leaves it alone and works beside it. A netem root without the handle, such as one an earlier otto
+of the tree: otto leaves it alone, and what the interface sends is impaired
+beside it. A netem root without the handle, such as one an earlier otto
 release placed, still counts as otto's on an interface that a link places
 on, and the next `impair` rewrites it with the handle.
 
+For what an interface receives, the same trees sit on an `ifb` device of otto's.
+Its name is `ottoifb` and the interface's index, which is the first number in
+`ip link show dev <netdev>`: for `4: eth1.100@eth1`, the device is `ottoifb4`.
+Before otto first creates it, it tries the host out on `ottotry4`, and removes
+that one again. Both have the address `02:6f:74:74:6f:01`, and otto never changes
+or deletes a device of such a name without it.
+
+On the interface, otto's hook is an `ingress` qdisc whose only filter redirects
+every packet to that device. Any other filter there makes the hook foreign. otto
+keeps the device of an interface while it holds a qdisc or a hook otto did not
+create, or while the interface's hook holds anything beside otto's redirect. On
+otto's device a netem root without the handle is foreign too. A device whose
+interface is gone receives nothing any more, and otto removes it whatever is on
+it.
+
+Two things otto does not check. A filter of your own on another interface that
+sends packets to otto's device loses its target when the device goes. And like on
+the sending side, a change you make between otto's read and its next command is
+not seen.
+
 ## Elevation
 
-`tc qdisc` needs root. `impair` and `repair` run their changes through the
+`tc qdisc` needs root, and so does `ip link`, which otto runs to make and
+remove an `ifb` device for received traffic. A sudoers rule that names only `tc`
+is enough for the directions a host sends, and not for those it receives.
+`impair` and `repair` run their changes through the
 placement host's elevation mechanism (`sudo`, unless the connected user is
 already `root`). Reads (`list`, and the check of the current state before a
 change) need no privilege. A placement host with no elevation configured

@@ -26,9 +26,11 @@ import pytest
 from otto import invocation
 from otto.config.project import Project
 from otto.docker.compose import project_staging_keys
+from otto.link.placement import LINK_SHOW_COMMAND
 from otto.result import CommandResult, Result
 from otto.utils import Status
 from tests._fixtures.bed_hygiene import ProbeFailedError, argv_pattern, snapshot_host
+from tests._fixtures.ip_link import LINK_LO
 from tests._fixtures.paths import TESTS_ROOT
 from tests.e2e import _otto_subprocess
 from tests.e2e.chaos import _bed
@@ -66,7 +68,8 @@ class _StubHost:
             return CommandResult(
                 status=Status.Error, output=_TIMEOUT_TEXT, command=cmd, timed_out=True
             )
-        return CommandResult(status=Status.Success, output=self.canned.get(cmd, ""), command=cmd)
+        output = {LINK_SHOW_COMMAND: LINK_LO, **self.canned}.get(cmd, "")
+        return CommandResult(status=Status.Success, output=output, command=cmd)
 
     async def close(self) -> None:
         pass

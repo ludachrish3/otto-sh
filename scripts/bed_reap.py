@@ -29,7 +29,8 @@ there was nothing:
    tunnel check``'s confirmed kill), otto-impair timers, otto-placed
    qdiscs (a netem root with otto's handle or a guarded tree anywhere, a
    netem root without the handle only on a netdev a declared link places
-   on), nc listeners and ``/tmp/otto*``
+   on), the ``ifb`` devices and redirects otto made to impair what an
+   interface receives, nc listeners and ``/tmp/otto*``
    staging entries are removed through otto's own removers.
    An unresolved end prints ``unresolved, left to the qdisc sweep`` when
    every affected host was swept. Otherwise ``unresolved, on a host this
@@ -223,6 +224,7 @@ def link_netdevs(lab: Any, host_id: str) -> frozenset[str]:
     middlebox's live address table could say which netdev it uses. A link the
     resolution refuses places nothing.
     """
+    from otto.link.model import Way
     from otto.link.placement import BOTH_DIRECTIONS
     from otto.link.resolve import lab_placements
 
@@ -232,7 +234,9 @@ def link_netdevs(lab: Any, host_id: str) -> frozenset[str]:
             placements = lab_placements(lab, link, BOTH_DIRECTIONS, clearing=True)
         except ValueError:
             continue
-        netdevs.update(p.netdev for p in placements or () if p.host_id == host_id)
+        netdevs.update(
+            p.netdev for p in placements or () if p.host_id == host_id and p.way is Way.OUT
+        )
     return frozenset(netdevs)
 
 
@@ -493,6 +497,10 @@ async def _reap_host_state(lab: Any, host: Any, snapshot: "HygieneSnapshot", out
     if tunnel_ids:
         for tunnel_id in await remove_tunnels(lab, tunnel_ids):
             out.removed.append(f"{host.id}: otto-tunnel {tunnel_id}")
+    # Before the timers are cancelled: a clear lets a timer that is in the
+    # middle of its own finish it, and discards the others.
+    if snapshot.receive.devices:
+        await _reap_receive(host, out)
     if snapshot.impair_timers:
         cancelled = await cancel_timers(host)
         out.removed.append(f"{host.id}: {cancelled} otto-impair timer(s)")
@@ -520,6 +528,29 @@ async def _reap_host_state(lab: Any, host: Any, snapshot: "HygieneSnapshot", out
         out.removed.extend(
             f"{host.id}: tunnel-check echo {line}" for line in sorted(snapshot.check_echoes)
         )
+
+
+async def _reap_receive(host: Any, out: Outcome) -> None:
+    """Remove the ``ifb`` devices otto made on *host*, each with its redirect and its timers.
+
+    One that fails does not stop the rest. A check's device is removed whatever
+    its age: the reap runs under the bed's lease, so no check runs beside it.
+    """
+    from otto.link.manage import remove_entry
+    from otto.link.netem import NetEmImpairer
+    from otto.link.receive import own_devices, read_links
+
+    for own in own_devices(await read_links(host)):
+        what = f"{host.id}: otto ifb device {own.name} for {own.netdev or 'no interface'}"
+        try:
+            outcome = await remove_entry(host, NetEmImpairer(), own)
+        except Exception as exc:  # noqa: BLE001 -- reported, never fatal to the other devices
+            out.failures.append(f"{what}: {exc}")
+            continue
+        if outcome.cleared:
+            out.removed.append(what)
+        if outcome.kept:
+            out.failures.append(f"{what} stays: {outcome.kept}")
 
 
 async def _guarded(host: Any, bucket: list[str], step: Any) -> bool:

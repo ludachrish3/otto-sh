@@ -1,0 +1,1079 @@
+"""Impair, clear and put back what an interface receives, one site at a time.
+
+The host is ``_receive_model``'s: a kernel model with a tree on what each
+interface sends, a tree on each ``ifb`` device, and the redirects between them.
+Its expire timers run their real scripts on the same model.
+"""
+
+import asyncio
+import contextlib
+import itertools
+import logging
+import re
+from typing import Any, ClassVar
+
+import pytest
+
+from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
+from otto.link.manage import launch_timer
+from otto.link.model import Way
+from otto.link.netem import NetEmImpairer
+from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
+from otto.link.protect import ProtectedTraffic
+from otto.link.receive import (
+    device_commands,
+    device_removal_command,
+    hook_removal_command,
+    redirect_commands,
+)
+from otto.link.site import Site, SiteOwner, SiteRecord
+from otto.link.sitecore import (
+    ClearOutcome,
+    SiteChange,
+    UnfinishedCleanupError,
+    clear_site,
+    impair_site,
+    retire_changes,
+    undo_changes,
+    view_site,
+)
+
+from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text, trial_commands
+from ._tc_render import filter_show_text
+from ._timer_host import clear_steps, install_clock
+
+imp = NetEmImpairer()
+DEV = "eth1.100"
+IFB = "ottoifb2"
+TRIAL_DEVICE = "ottotry2"
+SITE = Site("test1", DEV, Way.IN)
+SENDS = Site("test1", DEV)
+OWNER = SiteOwner("edge", "edge", "b->a")
+D50 = ImpairmentParams(delay_ms=50.0)
+L5 = ImpairmentParams(loss_pct=5.0)
+BOTH = L5.merged_over(base=D50)
+LOST = ImpairmentParams(loss_pct=100.0)
+MIRROR = redirect_text(IFB).replace("Redirect", "Mirror")
+NOTHING = ImpairmentParams(delay_ms=0.0)
+PORT = Selector(port=5201, proto="tcp")
+SIBLING = Selector(port=53, proto="udp")
+FOREIGN_TREE = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms\n"
+SCOPES = pytest.mark.parametrize("selector", [None, PORT], ids=["whole", "port"])
+TRIAL = len(trial_commands(TRIAL_DEVICE))
+"""How many privileged commands come before the ones of the change itself."""
+
+
+@pytest.fixture(autouse=True)
+def _virtual_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_clock(monkeypatch)
+
+
+def _host(**kw) -> ReceiveHost:
+    return ReceiveHost(id="test1", **kw)
+
+
+async def _impair(
+    host: ReceiveHost,
+    params: ImpairmentParams = D50,
+    selector: Selector | None = None,
+    *,
+    site: Site = SITE,
+    expire: int | None = None,
+    protection: ProtectedTraffic | None = None,
+    impairer: LinkImpairer = imp,
+) -> SiteRecord:
+    """Do for one site what ``impair_link`` does for all of a link's."""
+    change = SiteChange(host, impairer, site, OWNER, selector, protection)
+    try:
+        record = await impair_site(change, params, expire=expire, launch=launch_timer)
+    except BaseException as exc:
+        await undo_changes([change], exc)
+        raise
+    await retire_changes([change], made="the change was made")
+    return record
+
+
+async def _clear(
+    host: ReceiveHost, selector: Selector | None = None, *, site: Site = SITE
+) -> ClearOutcome:
+    return await clear_site(host, imp, site, OWNER, selector=selector)
+
+
+def _state(host: ReceiveHost, device: str = IFB) -> ScopedState:
+    tree = host.tree(device)
+    return imp.parse_scoped(qdisc_output=tree.qdisc, filter_output=filter_show_text(tree.filters))
+
+
+def _own(host: ReceiveHost, selector: Selector | None) -> ImpairmentParams | None:
+    state = _state(host)
+    if selector is None:
+        return state.whole
+    entry = state.selectors.get(selector)
+    return None if entry is None else entry[1]
+
+
+def _everything(host: ReceiveHost) -> object:
+    """What is on the host, to compare a moment with another."""
+    ifbs = {name: (ifb.address, ifb.up) for name, ifb in host.rx.ifbs.items()}
+    trees = {name: (t.qdisc, sorted(t.filters)) for name, t in host.trees.items() if t.qdisc}
+    return ifbs, {k: list(v) for k, v in host.rx.hooks.items()}, trees, host.timers.running()
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> str:
+    return "\n".join(r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
+
+
+async def _impaired(selector: Selector | None = None, *, expire: int | None = 600) -> ReceiveHost:
+    """Return a host whose received traffic otto impairs, with its log of commands empty."""
+    host = _host()
+    await _impair(host, selector=selector, expire=expire)
+    host.sudo_commands.clear()
+    host.changes = 0
+    host.timers.count = 0
+    return host
+
+
+class TestInstall:
+    @pytest.mark.asyncio
+    async def test_the_tree_is_on_the_device_before_anything_is_redirected(self) -> None:
+        host = _host()
+        record = await _impair(host)
+        assert record == SiteRecord("test1", DEV, Way.IN, D50)
+        assert host.sudo_commands == [
+            *trial_commands(TRIAL_DEVICE),
+            *device_commands(IFB),
+            "tc qdisc replace dev ottoifb2 root handle 6f74: netem delay 50ms",
+            *redirect_commands(DEV, IFB),
+        ]
+        assert _state(host) == ScopedState.whole_link(params=D50)
+        assert host.rx.hooks == {DEV: [IFB]}
+        assert host.qdisc == "", "what it sends is not impaired"
+
+    @pytest.mark.asyncio
+    async def test_a_port(self) -> None:
+        host = _host()
+        await _impair(host, selector=PORT)
+        assert host.sudo_commands[TRIAL : TRIAL + 2] == device_commands(IFB)
+        assert host.sudo_commands[-2:] == redirect_commands(DEV, IFB)
+        assert _state(host).selectors == {PORT: (4, D50)}
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_second_impair_merges_and_sends_no_redirect(self, selector) -> None:
+        host = await _impaired(selector)
+        await _impair(host, L5, selector)
+        assert _own(host, selector) == BOTH
+        assert not [c for c in host.sudo_commands if DEV in c]
+        assert not [c for c in host.sudo_commands if c.startswith("ip link")], "nor is it tried out"
+
+    @pytest.mark.asyncio
+    async def test_the_guard_is_in_place_before_anything_is_redirected(self) -> None:
+        """What comes to a login's port arrives with it as the destination."""
+        host = _host()
+        guard = Guard(source_ports=frozenset({22})).received()
+        assert guard == Guard(destination_ports=frozenset({22}))
+        record = await _impair(host, protection=_protection(guard))
+        assert host.sudo_commands[TRIAL + 2 : -2] == [
+            imp.guarded_root_command(netdev=IFB, shape="whole"),
+            *imp.guard_filter_commands(netdev=IFB, guard=guard),
+            imp.guarded_leaf_command(netdev=IFB, params=D50),
+        ]
+        assert record.exempt == tuple(guard.describe())
+
+    @pytest.mark.asyncio
+    async def test_what_a_killed_install_left_for_the_interface_is_replaced(self) -> None:
+        """Another interface's device, and one without an interface, are not this change's."""
+        host = _host()
+        for device in (IFB, "ottoifb77"):
+            host.rx.add(device)
+        await _impair(host)
+        assert list(host.rx.ifbs) == ["ottoifb77", IFB]
+        assert host.rx.hooks == {DEV: [IFB]}
+
+    @pytest.mark.asyncio
+    async def test_a_device_whose_address_the_host_changed_fails_and_goes(self) -> None:
+        """Without its address otto would not know it again."""
+        host = _host()
+        host.timers.when(
+            f"ip link set dev {IFB} up",
+            lambda: setattr(host.rx.ifbs[IFB], "address", "52:54:00:00:00:01"),
+            after=True,
+        )
+        with pytest.raises(LinkCommandFailedError, match="is not there as otto made it"):
+            await _impair(host)
+        assert host.rx.clean
+
+
+def _protection(guard: Guard) -> ProtectedTraffic:
+    return ProtectedTraffic(
+        host_id="test1",
+        netdev=DEV,
+        legs=[],
+        guard=guard,
+        refusal=None,
+        management=None,
+        way=Way.IN,
+    )
+
+
+class SendsOnly(LinkImpairer):
+    """What a project's own impairer is until it says otherwise."""
+
+    host_families: ClassVar[frozenset[str]] = frozenset({"unix"})
+
+    def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
+        return f"shape {netdev} {params.describe()}"
+
+    def read_command(self, netdev: str) -> str:
+        return f"show {netdev}"
+
+    def clear_command(self, netdev: str) -> str:
+        return f"clear {netdev}"
+
+    def parse_read(self, output: str) -> ImpairmentParams | None:
+        return None
+
+
+class TestRefusals:
+    """Each comes before anything changes, so there is nothing to put back."""
+
+    @staticmethod
+    async def _refused(host: ReceiveHost, **kw: Any) -> str:
+        with pytest.raises(ValueError, match=r"refus") as refused:
+            await _impair(host, **kw)
+        assert host.sudo_commands == []
+        return str(refused.value)
+
+    @pytest.mark.asyncio
+    async def test_somebody_elses_hook(self) -> None:
+        host = _host()
+        host.rx.hooks[DEV] = []
+        host.rx.foreign[DEV] = SECOND_FILTER
+        theirs = (
+            "test1/eth1.100 has an ingress hook otto did not create — refusing to modify it; "
+            "what test1 sends on eth1.100 can still be impaired with --from test1"
+        )
+        assert await self._refused(host) == theirs
+        removes = "'sudo tc qdisc del dev eth1.100 ingress' on test1 removes it"
+        host.rx.foreign.clear()
+        assert await self._refused(host) == (
+            f"{theirs}. It is empty, so an otto that was killed may have left it: {removes}"
+        )
+        host.rx.hooks[DEV] = ["*"]
+        assert (await self._refused(host)).endswith(
+            f". Its redirect points at a device that is gone, so it drops what eth1.100 "
+            f"receives: {removes}"
+        )
+        await _impair(host, site=SENDS)
+
+    @pytest.mark.asyncio
+    async def test_somebody_elses_device_with_ottos_name(self) -> None:
+        host = _host()
+        host.rx.add(IFB)
+        host.rx.ifbs[IFB].address = "52:54:00:00:00:01"
+        with pytest.raises(ValueError, match=f"has a device {IFB} otto did not create"):
+            await _impair(host)
+        assert host.sudo_commands == []
+        assert not (await _clear(host)).cleared
+        assert list(host.rx.ifbs) == [IFB]
+
+    @pytest.mark.asyncio
+    async def test_a_tree_its_impairer_does_not_know_is_somebody_elses(self) -> None:
+        """A repair clears nothing it cannot read, and says so."""
+        host = await _impaired(expire=None)
+        before = _everything(host)
+        with pytest.raises(ValueError, match="test1/ottoifb2 has a foreign qdisc"):
+            await clear_site(host, SendsOnly(), SITE, OWNER, selector=None)
+        assert _everything(host) == before
+
+    @pytest.mark.asyncio
+    async def test_a_device_somebody_set_down(self) -> None:
+        host = await _impaired()
+        host.rx.ifbs[IFB].up = False
+        said = await self._refused(host)
+        assert "ottoifb2 is down" in said
+        assert "repair the link first" in said
+        assert (await _clear(host)).cleared
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_device_in_use_with_no_queue(self) -> None:
+        host = await _impaired()
+        host.rx.ifbs[IFB].qlen = 0
+        assert (await self._refused(host)).endswith("its transmit queue length is 0")
+        guard = _protection(Guard(destination_ports=frozenset({22})))
+        assert "guarded tree's bands" in await self._refused(host, protection=guard)
+
+    @pytest.mark.asyncio
+    async def test_an_impairer_that_only_sends(self) -> None:
+        host = _host()
+        assert await self._refused(host, impairer=SendsOnly()) == (
+            "refusing to impair what 'test1' receives on 'eth1.100': the host's impairer 'netem' "
+            "can only impair what it sends; impair only that with --from test1"
+        )
+        assert host.commands == []
+
+    @pytest.mark.asyncio
+    async def test_somebody_elses_tree_on_the_device(self) -> None:
+        host = await _impaired(expire=None)
+        host.tree(IFB).qdisc = FOREIGN_TREE
+        for verb in (_impair, _clear):
+            with pytest.raises(ValueError, match="test1/ottoifb2 has a foreign qdisc"):
+                await verb(host)
+        assert host.tree(IFB).qdisc == FOREIGN_TREE
+        assert host.rx.hooks == {DEV: [IFB]}
+
+
+class TestAFailedChange:
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_rejected_command_leaves_nothing_this_call_made(self, selector) -> None:
+        whole = _host()
+        await _impair(whole, selector=selector, expire=30)
+        commands = list(whole.sudo_commands)
+        for nth in range(1, len(commands) + 1):
+            if nth == TRIAL:
+                continue  # the removal of the trial's own device
+            host = _host(fail_nth=nth)
+            with pytest.raises((ValueError, LinkCommandFailedError)):
+                await _impair(host, selector=selector, expire=30)
+            assert host.rx.clean, commands[nth - 1]
+            assert host.timers.alive() == []
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_rejected_command_leaves_what_was_there(self, selector) -> None:
+        for nth in itertools.count(1):
+            host = await _impaired(selector)
+            before = _everything(host)
+            host.fail_nth = nth
+            try:
+                await _impair(host, L5, selector, expire=30)
+            except (ValueError, LinkCommandFailedError):
+                pass
+            else:
+                break  # the change is made, and the discarding goes another way
+            assert _everything(host) == before, host.sudo_commands[nth - 1]
+        assert nth > 1
+
+    @SCOPES
+    @pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+    @pytest.mark.parametrize("there", [False, True], ids=["nothing there", "impaired"])
+    @pytest.mark.asyncio
+    async def test_an_interrupt_at_any_command_leaves_the_old_or_the_new(
+        self, selector, there: bool, after: bool
+    ) -> None:
+        wanted = BOTH if there else L5
+        seen: set[str] = set()
+        for nth in itertools.count(1):
+            host = await _impaired(selector) if there else _host()
+            before = _everything(host)
+            task = asyncio.ensure_future(_impair(host, L5, selector, expire=30))
+            hooks = host.timers.after_nth if after else host.timers.before_nth
+            hooks[nth] = lambda task=task: task.cancel() and None
+            try:
+                await task
+            except asyncio.CancelledError:
+                assert not hooks, nth
+            if hooks:
+                break
+            if _everything(host) == before:
+                seen.add("old")
+                continue
+            assert _own(host, selector) == wanted, nth
+            assert host.rx.hooks == {DEV: [IFB]}, nth
+            assert host.timers.running() == host.timers.alive() == [host.timers.newest()], nth
+            seen.add("new")
+        # Without an earlier timer to discard, no command follows the last thing that can fail.
+        assert seen == ({"old", "new"} if there else {"old"})
+
+    @pytest.mark.asyncio
+    async def test_a_device_with_an_empty_tree_gets_its_empty_tree_back(self) -> None:
+        host = _host(broken="exec -a")
+        host.rx.install(IFB, DEV)
+        with pytest.raises(LinkCommandFailedError, match="did not start"):
+            await _impair(host, LOST, expire=30)
+        assert host.tree(IFB).qdisc == ""
+        assert host.rx.hooks == {DEV: [IFB]}
+
+    @pytest.mark.parametrize("lost", [False, True], ids=["rejected", "answer lost"])
+    @pytest.mark.asyncio
+    async def test_a_hook_somebody_added_a_moment_before_stays(self, lost: bool, caplog) -> None:
+        host = _host()
+        add_hook = redirect_commands(DEV, IFB)[0]
+        host.timers.when(add_hook, lambda: host.rx.hooks.update({DEV: []}))
+        host.timers.lost = add_hook if lost else None
+        with pytest.raises((LinkCommandFailedError, LinkHostUnreachableError)):
+            await _impair(host)
+        assert host.rx.hooks == {DEV: []}
+        assert host.rx.ifbs == {}
+        assert "has an empty ingress hook, and otto cannot tell who made it" in _warnings(caplog)
+
+    @pytest.mark.asyncio
+    async def test_an_empty_hook_that_replaced_ottos_before_the_check_stays(self, caplog) -> None:
+        host = _host()
+        host.timers.when(
+            redirect_commands(DEV, IFB)[1],
+            lambda: host.rx.hooks.update({DEV: []}),
+            after=True,
+        )
+        with pytest.raises(LinkCommandFailedError, match="verify failed"):
+            await _impair(host)
+        assert host.rx.hooks == {DEV: []}
+        assert host.rx.ifbs == {}
+        assert "has an empty ingress hook, and otto cannot tell who made it" in _warnings(caplog)
+
+    @pytest.mark.asyncio
+    async def test_a_leg_that_became_protected_is_exempt_in_what_is_put_back(self) -> None:
+        host = await _impaired(expire=None)
+        guard = Guard(destination_ports=frozenset({22}))
+        host.broken = "loss"
+        with pytest.raises(LinkCommandFailedError):
+            await _impair(host, L5, protection=_protection(guard))
+        assert _state(host) == ScopedState.whole_link(params=D50, guard=guard)
+
+
+class TestAnInstallThatWasKilled:
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_after_any_command_a_repair_cleans_it_up(self, selector, caplog) -> None:
+        """And so does the next impair, except beside the empty hook, which nobody can tell."""
+        whole = _host()
+        await _impair(whole, selector=selector)
+        install = whole.sudo_commands[TRIAL:]
+        for n in range(1, len(install)):
+            hook = n == len(install) - 1
+            for verb in ("impair", "clear"):
+                host = _host()
+                for command in install[:n]:
+                    assert host._tc(command), command
+                caplog.clear()
+                if verb == "clear":
+                    assert (await _clear(host)).cleared, n
+                    assert host.rx.ifbs == {}, n
+                    assert host.rx.hooks == ({DEV: []} if hook else {}), n
+                    assert ("has an empty ingress hook" in _warnings(caplog)) == hook
+                elif hook:
+                    with pytest.raises(ValueError, match="It is empty"):
+                        await _impair(host, selector=selector)
+                else:
+                    await _impair(host, selector=selector)
+                    assert _own(host, selector) == D50, n
+                    assert host.rx.hooks == {DEV: [IFB]}, n
+                    assert list(host.rx.ifbs) == [IFB], n
+
+
+class TestClear:
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_the_impairment_ends_first_then_the_hook_then_the_device(self, selector) -> None:
+        host = await _impaired(selector)
+        outcome = await _clear(host, selector)
+        assert outcome == ClearOutcome(cleared=True, timers_cancelled=1)
+        assert [c for c in host.sudo_commands if not c.startswith("kill ")] == [
+            imp.clear_command(IFB),
+            hook_removal_command(DEV),
+            device_removal_command(IFB),
+        ]
+        assert host.rx.clean
+        assert (await view_site(host, imp, SITE)).device is None
+        assert await _clear(host) == ClearOutcome(cleared=False, timers_cancelled=0)
+
+    @pytest.mark.asyncio
+    async def test_the_device_goes_with_the_last_selector(self) -> None:
+        host = await _impaired(PORT)
+        await _impair(host, L5, SIBLING)
+        await _clear(host, PORT)
+        assert list(_state(host).selectors) == [SIBLING]
+        assert host.rx.hooks == {DEV: [IFB]}
+        await _clear(host, SIBLING)
+        assert host.rx.clean
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_merge_to_nothing_is_a_clear(self, selector) -> None:
+        host = await _impaired(selector)
+        await _impair(host, NOTHING, selector)
+        assert host.rx.clean
+        assert host.timers.alive() == []
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_somebodys_second_filter_keeps_the_hook_and_the_device(
+        self, selector, caplog
+    ) -> None:
+        host = await _impaired(selector)
+        host.rx.foreign[DEV] = SECOND_FILTER
+        outcome = await _clear(host, selector)
+        assert outcome.cleared
+        assert outcome.kept == "its ingress hook holds something otto did not create"
+        assert _state(host) == ScopedState.clean()
+        assert host.rx.hooks == {DEV: [IFB]}
+        said = _warnings(caplog)
+        assert "test1/eth1.100 (in) is not impaired any more" in said
+        assert "otto's device ottoifb2 was kept" in said
+
+    @pytest.mark.parametrize(
+        ("command", "stays"),
+        [(hook_removal_command(DEV), {DEV: [IFB]}), (device_removal_command(IFB), {})],
+        ids=["hook", "device"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_finishing_command_that_fails_is_an_error_and_the_clear_stands(
+        self, command: str, stays: dict
+    ) -> None:
+        """Without its device the redirect would drop all the interface receives, so both stay."""
+        host = await _impaired()
+        host.broken = command
+        with pytest.raises(UnfinishedCleanupError, match="was not wholly removed") as left:
+            await _clear(host)
+        assert "run 'otto link repair edge'" in str(left.value)
+        assert _state(host) == ScopedState.clean()
+        assert list(host.rx.ifbs) == [IFB]
+        assert host.rx.hooks == stays
+        assert host.timers.alive() == []
+        host.broken = None
+        assert (await _clear(host)).cleared
+        assert host.rx.clean
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_device_that_is_down_under_a_shared_hook_is_said(
+        self, selector, caplog
+    ) -> None:
+        """Nothing is impaired after the clear, and still nothing arrives."""
+        host = await _impaired(selector)
+        host.rx.foreign[DEV] = SECOND_FILTER
+        host.rx.ifbs[IFB].up = False
+        outcome = await _clear(host, selector)
+        assert _state(host) == ScopedState.clean()
+        assert "everything it receives is lost" in outcome.kept
+        assert "'sudo ip link set dev ottoifb2 up' on test1 ends that" in _warnings(caplog)
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_an_interrupt_leaves_it_impaired_or_wholly_gone(self, selector) -> None:
+        seen: set[str] = set()
+        for nth in itertools.count(1):
+            host = await _impaired(selector)
+            before = _everything(host)
+            task = asyncio.ensure_future(_clear(host, selector))
+            host.timers.before_nth[nth] = lambda task=task: task.cancel() and None
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            if host.timers.before_nth:
+                break
+            if host.rx.clean:
+                assert host.timers.alive() == [], nth
+                seen.add("gone")
+            else:
+                assert _everything(host) == before, nth
+                seen.add("impaired")
+        assert seen == {"gone", "impaired"}
+
+    @pytest.mark.asyncio
+    async def test_an_interrupt_never_leaves_half_of_a_selector_beside_another(self) -> None:
+        """A half cleared selector would make the tree read as somebody else's."""
+        seen: set[int] = set()
+        for nth in itertools.count(1):
+            host = await _impaired(PORT, expire=None)
+            await _impair(host, L5, SIBLING)
+            host.timers.count = 0
+            task = asyncio.ensure_future(_clear(host, PORT))
+            host.timers.before_nth[nth] = lambda task=task: task.cancel() and None
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            if host.timers.before_nth:
+                break
+            left = _state(host).selectors
+            assert left in ({PORT: (4, D50), SIBLING: (5, L5)}, {SIBLING: (5, L5)}), nth
+            assert host.rx.hooks == {DEV: [IFB]}, nth
+            seen.add(len(left))
+        assert seen == {1, 2}
+
+
+class TestWhatSomebodyElseHasAPartIn:
+    """Otto's device goes with everything on it, so anything else there keeps it."""
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_clsact_hook_on_the_interface_keeps_the_device(self, selector, caplog) -> None:
+        """Its filters are not in what otto reads, so any of them may send packets there."""
+        host = await _impaired(selector)
+        host.rx.hooks[DEV] = []
+        host.hook_kind[DEV] = "clsact"
+        assert (await view_site(host, imp, SITE)).tree.kind != "clean"
+        outcome = await _clear(host, selector)
+        assert outcome.cleared
+        assert "eth1.100 has a clsact hook otto did not create" in outcome.kept
+        assert "eth1.100 has a clsact hook otto did not create" in _warnings(caplog)
+        assert _state(host) == ScopedState.clean()
+        assert list(host.rx.ifbs) == [IFB]
+        assert host.rx.hooks == {DEV: []}
+
+    @pytest.mark.parametrize("kind", ["ingress", "clsact"])
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_hook_on_the_device(self, selector, kind: str) -> None:
+        for expires in (False, True):
+            host = await _impaired(selector)
+            host.rx.hooks[IFB] = []
+            host.hook_kind[IFB] = kind
+            if expires:
+                host.timers.fire(host.timers.newest())
+            else:
+                outcome = await _clear(host, selector)
+                assert outcome.cleared
+                assert "has an ingress hook of its own" in outcome.kept
+            assert _state(host) == ScopedState.clean()
+            assert host.rx.hooks == {DEV: [IFB], IFB: []}
+
+    @pytest.mark.asyncio
+    async def test_a_mirror_to_the_device(self) -> None:
+        """With otto's redirect replaced by it, what it copies is still impaired, and ends."""
+        host = await _impaired()
+        host.rx.hooks[DEV] = []
+        host.rx.foreign[DEV] = MIRROR
+        outcome = await _clear(host)
+        assert outcome.cleared
+        assert outcome.kept
+        assert _state(host) == ScopedState.clean()
+        assert list(host.rx.ifbs) == [IFB]
+
+    @pytest.mark.asyncio
+    async def test_a_mirror_to_a_device_that_is_down_loses_nothing(self) -> None:
+        """It only copies, so what is received still arrives."""
+        host = await _impaired()
+        host.rx.ifbs[IFB].up = False
+        assert "everything it receives is lost" in (await view_site(host, imp, SITE)).lost
+        host.rx.hooks[DEV] = []
+        host.rx.foreign[DEV] = MIRROR
+        view = await view_site(host, imp, SITE)
+        assert view.lost == ""
+        assert view.kept == "its ingress hook holds something otto did not create"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("selector", [None, PORT])
+    async def test_a_redirect_whose_device_is_gone_is_refused_and_stays(self, selector) -> None:
+        """It drops all the interface receives, and nothing shows that it was otto's."""
+        host = await _impaired(expire=None)
+        assert host._tc(device_removal_command(IFB))
+        lost = (
+            "everything it receives is lost, because the device its redirect points at is gone: "
+            f"'sudo {hook_removal_command(DEV)}' on test1 ends that"
+        )
+        assert (await view_site(host, imp, SITE)).lost == lost
+        with pytest.raises(ValueError, match=re.escape(f"test1/eth1.100 (in): {lost}")):
+            await _clear(host, selector)
+        assert host.rx.hooks == {DEV: ["*"]}
+
+    @pytest.mark.asyncio
+    async def test_a_device_that_stays_beside_such_a_redirect_is_not_to_be_set_up(self) -> None:
+        """The device that is missing is another one, so that would not end the loss."""
+        host = await _impaired(expire=None)
+        host.rx.hooks[DEV] = ["*"]
+        host.tree(IFB).qdisc = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms\n"
+        view = await view_site(host, imp, SITE)
+        assert view.lost
+        assert view.kept.endswith(view.lost)
+
+    @pytest.mark.asyncio
+    async def test_a_root_without_ottos_handle_is_not_ottos(self) -> None:
+        """Otto never made one there, so there is no older form of it to recognise."""
+        host = await _impaired(expire=None)
+        theirs = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms\n"
+        host.tree(IFB).qdisc = theirs
+        for verb in (_impair, _clear):
+            with pytest.raises(ValueError, match="test1/ottoifb2 has a foreign qdisc"):
+                await verb(host)
+        assert host.tree(IFB).qdisc == theirs
+
+    @pytest.mark.asyncio
+    async def test_a_foreign_tree_on_a_device_nothing_is_sent_to(self) -> None:
+        host = _host()
+        host.rx.add(IFB)
+        host.tree(IFB).qdisc = FOREIGN_TREE
+        why = "ottoifb2 has a qdisc otto did not create"
+        with pytest.raises(ValueError, match=why):
+            await _impair(host)
+        assert await _clear(host) == ClearOutcome(cleared=False, timers_cancelled=0, kept=why)
+        assert list(host.rx.ifbs) == [IFB]
+
+
+class TestStoppedInTheMiddle:
+    @pytest.mark.parametrize("read", ["tc filter show dev ottoifb2 parent 1:", "tc qdisc show"])
+    @pytest.mark.asyncio
+    async def test_nothing_is_removed_on_a_read_that_failed(self, read: str) -> None:
+        host = await _impaired(PORT, expire=None)
+        before = _everything(host)
+        host.failing = [read]
+        for verb in (_impair, _clear):
+            with pytest.raises(LinkCommandFailedError):
+                await verb(host, selector=PORT)
+            assert host.sudo_commands == []
+        assert _everything(host) == before
+
+    @pytest.mark.asyncio
+    async def test_an_expiry_that_ended_before_the_root_is_finished_by_a_repair(self) -> None:
+        """An empty root of otto's impairs nothing and still has to go."""
+        for selector in (None, PORT):
+            host = await _impaired(PORT)
+            timer = host.timers.newest()
+            [args] = [p.args for p in host.timers.procs if p.pid == timer]
+            steps = clear_steps(args.split(" && ", 1)[1])
+            host.timers.fire(timer, hold_at=steps.index(imp.clear_command(IFB)))
+            host.timers.end(timer)
+            assert "qdisc prio 1: root" in host.tree(IFB).qdisc, "the premise"
+            assert (await _clear(host, selector)).cleared
+            assert host.rx.clean
+
+
+class TestAnUndoBesideSomebodyElse:
+    @staticmethod
+    async def _changed(host: ReceiveHost, params: ImpairmentParams) -> SiteChange:
+        change = SiteChange(host, imp, SITE, OWNER)
+        await impair_site(change, params, expire=900, launch=launch_timer)
+        return change
+
+    @pytest.mark.parametrize(
+        ("redirects", "foreign"), [([IFB], SECOND_FILTER), ([], MIRROR)], ids=["filter", "mirror"]
+    )
+    @pytest.mark.asyncio
+    async def test_a_new_install_is_not_left_impaired_under_a_shared_hook(
+        self, redirects, foreign: str, caplog
+    ) -> None:
+        host = _host()
+        change = await self._changed(host, LOST)
+        host.rx.hooks[DEV] = redirects
+        host.rx.foreign[DEV] = foreign
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _state(host) == ScopedState.clean()
+        assert list(host.rx.ifbs) == [IFB]
+        assert host.timers.alive() == []
+        assert "otto's device ottoifb2 was kept" in _warnings(caplog)
+
+    @pytest.mark.asyncio
+    async def test_a_filter_added_while_the_tree_is_cleared_stays(self) -> None:
+        host = _host()
+        change = await self._changed(host, D50)
+
+        def add() -> None:
+            host.rx.foreign[DEV] = SECOND_FILTER
+
+        host.timers.when(imp.clear_command(IFB), add, after=True)
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _state(host) == ScopedState.clean()
+        assert host.rx.hooks == {DEV: [IFB]}
+        assert host.rx.foreign == {DEV: SECOND_FILTER}
+
+    @pytest.mark.parametrize("theirs", ["device", "hook"])
+    @pytest.mark.asyncio
+    async def test_what_took_the_place_of_what_a_timer_removed_stays(self, theirs: str) -> None:
+        """This change made one of that name, and that one is gone."""
+        host = _host()
+        change = await self._changed(host, D50)
+        host.timers.fire(host.timers.newest())
+        assert host.rx.clean, "the premise"
+        if theirs == "device":
+            host.rx.add(IFB)
+            host.rx.ifbs[IFB].address = "52:54:00:00:00:01"
+        else:
+            host.rx.hooks[DEV] = []
+        before = _everything(host)
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _everything(host) == before
+
+    @pytest.mark.asyncio
+    async def test_the_hook_goes_right_after_its_filters_were_read(self) -> None:
+        """So nobody's filter can be on it that otto has not seen."""
+        read = f"tc filter show dev {DEV} parent ffff:"
+        for undone in (False, True):
+            host = _host()
+            change = await self._changed(host, D50)
+            if undone:
+                await undo_changes([change], RuntimeError("a later end failed"))
+            else:
+                await _clear(host)
+            assert host.rx.clean
+            assert host.commands[host.commands.index(hook_removal_command(DEV)) - 1] == read
+
+    @pytest.mark.asyncio
+    async def test_a_redirect_that_was_replaced_is_not_put_back_though_nothing_was_impaired(
+        self, caplog
+    ) -> None:
+        host = _host()
+        host.rx.install(IFB, DEV)
+        change = await self._changed(host, D50)
+        host.rx.hooks[DEV] = []
+        host.rx.foreign[DEV] = MIRROR
+        await undo_changes([change], RuntimeError("a later end failed"))
+        said = "was not put back as it was: what it receives does not go through otto's device"
+        assert said in _warnings(caplog)
+
+    @pytest.mark.asyncio
+    async def test_a_lost_answer_does_not_stop_the_taking_down(self, caplog) -> None:
+        host = _host()
+        change = await self._changed(host, D50)
+        host.timers.lost = imp.clear_command(IFB)
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert host.rx.clean
+        assert "did not say whether" in _warnings(caplog)
+
+    @pytest.mark.asyncio
+    async def test_a_tree_somebody_put_there_since_is_not_replaced(self, caplog) -> None:
+        """The earlier timer goes too: what it was to clear is not there any more."""
+        host = await _impaired()
+        change = await self._changed(host, L5)
+        host.tree(IFB).qdisc = FOREIGN_TREE
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert host.tree(IFB).qdisc == FOREIGN_TREE
+        assert host.timers.alive() == []
+        said = _warnings(caplog)
+        assert "was not put back as it was: test1/ottoifb2 has a foreign qdisc" in said
+
+
+class TestExpiry:
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_timer_takes_the_impairment_the_hook_and_the_device(self, selector) -> None:
+        host = await _impaired(selector)
+        host.timers.fire(host.timers.newest())
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_the_last_of_two_selectors_takes_the_device(self) -> None:
+        host = await _impaired(PORT)
+        first = host.timers.newest()
+        await _impair(host, L5, SIBLING, expire=900)
+        host.timers.fire(first)
+        assert list(_state(host).selectors) == [SIBLING]
+        assert host.rx.hooks == {DEV: [IFB]}
+        host.timers.fire(host.timers.newest())
+        assert host.rx.clean
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_with_somebodys_second_filter_only_the_impairment_goes(self, selector) -> None:
+        host = await _impaired(selector)
+        host.rx.foreign[DEV] = SECOND_FILTER
+        host.timers.fire(host.timers.newest())
+        assert _state(host) == ScopedState.clean()
+        assert host.rx.hooks == {DEV: [IFB]}
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_somebody_elses_tree_is_left(self, selector) -> None:
+        host = await _impaired(selector)
+        host.tree(IFB).qdisc = FOREIGN_TREE
+        host.timers.fire(host.timers.newest())
+        assert host.tree(IFB).qdisc == FOREIGN_TREE
+        assert host.rx.hooks == {DEV: [IFB]}
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_timer_that_left_the_device_has_still_ended_the_impairment(
+        self, selector
+    ) -> None:
+        """What stays is a leftover, and the next repair takes it away."""
+        host = _host()
+
+        def fire() -> None:
+            host.failing = ["ip link del"]
+            host.timers.fire(host.timers.newest())
+            host.failing = []
+
+        host.timers.when("exec -a", fire, after=True)
+        await _impair(host, selector=selector, expire=1)
+        assert (_state(host), host.rx.hooks) == (ScopedState.clean(), {})
+        assert (await _clear(host)).cleared
+        assert host.rx.clean
+
+    @pytest.mark.parametrize("moment", ["at its launch", "before the undo"])
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_new_timer_that_removed_the_device_is_undone(
+        self, selector, moment: str, caplog
+    ) -> None:
+        """The old tree comes back under the same name, so the earlier timer still clears it."""
+        host = await _impaired(selector)
+        before, earlier = _everything(host), host.timers.newest()
+
+        def fire() -> None:
+            host.timers.fire(host.timers.newest())
+            assert host.rx.clean, "the premise: it took the device along"
+
+        if moment == "at its launch":
+            host.timers.when("exec -a", fire, after=True)
+        change = SiteChange(host, imp, SITE, OWNER, selector)
+        await impair_site(change, D50, expire=1, launch=launch_timer)
+        if moment == "before the undo":
+            fire()
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _everything(host) == before
+        assert host.timers.running() == [earlier]
+        assert _warnings(caplog) == ""
+        host.timers.fire(earlier)
+        assert host.rx.clean
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_new_timer_stopped_between_the_hook_and_the_device(self, selector) -> None:
+        host = await _impaired(selector)
+        before = _everything(host)
+        change = SiteChange(host, imp, SITE, OWNER, selector)
+        await impair_site(change, D50, expire=1, launch=launch_timer)
+        new = host.timers.newest()
+        [args] = [p.args for p in host.timers.procs if p.pid == new]
+        steps = clear_steps(args.split(" && ", 1)[1])
+        assert steps[-1] == device_removal_command(IFB)
+        host.timers.fire(new, hold_at=len(steps) - 1)
+        assert host.rx.hooks == {}, "the premise: the hook is gone and the device is not"
+        assert list(host.rx.ifbs) == [IFB]
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _everything(host) == before
+
+
+class TestTheTimerAfterARestoreThatFailed:
+    """It runs on while what it clears is there, whether or not the restore worked."""
+
+    @staticmethod
+    async def _undone(host: ReceiveHost, selector: Selector | None, broken: str) -> None:
+        change = SiteChange(host, imp, SITE, OWNER, selector)
+        await impair_site(change, L5, expire=None, launch=launch_timer)
+        host.broken = broken
+        await undo_changes([change], RuntimeError("a later end failed"))
+        host.broken = None
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_the_same_device_with_other_values_keeps_it(self, selector, caplog) -> None:
+        host = await _impaired(selector)
+        await self._undone(host, selector, "tc qdisc replace")
+        assert _own(host, selector) == BOTH, "the premise: the restore did not take"
+        assert host.timers.running() == [host.timers.newest()]
+        assert "was not put back as it was" in _warnings(caplog)
+        host.timers.fire(host.timers.newest())
+        assert host.rx.clean
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_device_that_could_not_be_made_again_discards_it(
+        self, selector, caplog
+    ) -> None:
+        host = await _impaired(selector)
+        change = SiteChange(host, imp, SITE, OWNER, selector)
+        await impair_site(change, L5, expire=None, launch=launch_timer)
+        for command in (hook_removal_command(DEV), device_removal_command(IFB)):
+            assert host._tc(command)
+        host.broken = "ip link add"
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert host.rx.clean
+        assert host.timers.alive() == []
+        assert "was not put back as it was" in _warnings(caplog)
+
+    @pytest.mark.asyncio
+    async def test_a_device_made_again_whose_address_the_host_changed_goes(self, caplog) -> None:
+        """Otto would not know it again, and it would take the name for ever."""
+        host = await _impaired()
+        change = SiteChange(host, imp, SITE, OWNER)
+        await impair_site(change, L5, expire=1, launch=launch_timer)
+        host.timers.fire(host.timers.newest())
+        assert host.rx.clean, "the premise: the new timer took the device along"
+        host.timers.when(
+            f"ip link set dev {IFB} up",
+            lambda: setattr(host.rx.ifbs[IFB], "address", "52:54:00:00:00:01"),
+            after=True,
+        )
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert host.rx.clean
+        assert change.created == set()
+        assert "is not there as otto made it" in _warnings(caplog)
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_device_set_down_since_is_not_put_back(self, selector, caplog) -> None:
+        """The redirect and the tree are as before, and still nothing arrives."""
+        host = await _impaired(selector)
+        change = SiteChange(host, imp, SITE, OWNER, selector)
+        await impair_site(change, L5, expire=None, launch=launch_timer)
+        host.rx.ifbs[IFB].up = False
+        await undo_changes([change], RuntimeError("a later end failed"))
+        said = _warnings(caplog)
+        assert "was not put back as it was: everything it receives is lost" in said
+        assert host.timers.running() == [host.timers.newest()]
+
+
+@SCOPES
+@pytest.mark.parametrize("site", [SITE, SENDS], ids=["in", "out"])
+class TestATimerThatEndedWithoutClearing:
+    """It was let finish the clear it had started, and the clear failed."""
+
+    @staticmethod
+    async def _held(site: Site, selector: Selector | None) -> ReceiveHost:
+        host = _host()
+        await _impair(host, L5, selector, site=site, expire=600)
+        host.timers.fire(host.timers.newest(), hold_at=0)
+        host.timers.clear = lambda _command: False
+        return host
+
+    @pytest.mark.asyncio
+    async def test_a_refused_change_says_what_has_no_timer(self, site, selector, caplog) -> None:
+        host = await self._held(site, selector)
+        with pytest.raises(ValueError, match="jitter"):
+            await _impair(host, ImpairmentParams(jitter_ms=5.0), selector, site=site)
+        assert host.timers.alive() == []
+        assert (await view_site(host, imp, site)).tree.kind != "clean", "the premise"
+        said = _warnings(caplog)
+        assert f"on {site.describe()} has no expire timer any more" in said
+        line = "otto link repair edge" + ("" if selector is None else " --port 5201 --proto tcp")
+        assert f"until you run '{line}'" in said
+
+    @pytest.mark.asyncio
+    async def test_an_interrupt_before_its_end_was_seen_says_it_too(
+        self, site, selector, caplog
+    ) -> None:
+        host = await self._held(site, selector)
+        task = asyncio.ensure_future(_impair(host, D50, selector, site=site))
+        host.timers.when("kill -CONT", lambda: task.cancel() and None, after=True)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert host.timers.alive() == []
+        assert (await view_site(host, imp, site)).tree.kind != "clean", "the premise"
+        assert f"on {site.describe()} has no expire timer any more" in _warnings(caplog)
+
+    @pytest.mark.asyncio
+    async def test_a_repair_clears_it_and_has_nothing_to_say(self, site, selector, caplog) -> None:
+        host = await self._held(site, selector)
+        assert (await _clear(host, selector, site=site)).cleared
+        assert (await view_site(host, imp, site)).tree.kind == "clean"
+        assert _warnings(caplog) == ""
+
+
+class TestBothWaysOfOneInterface:
+    """What it sends and what it receives are two sites that share nothing but a name."""
+
+    @SCOPES
+    @pytest.mark.parametrize("first", [SITE, SENDS], ids=["in", "out"])
+    @pytest.mark.asyncio
+    async def test_clearing_one_leaves_the_other_with_its_timer(self, selector, first) -> None:
+        other = SENDS if first is SITE else SITE
+        host = _host()
+        pids = {}
+        for site in (first, other):
+            await _impair(host, selector=selector, site=site, expire=600)
+            pids[site] = host.timers.newest()
+        host.sudo_commands.clear()
+        await _clear(host, site=first)
+        assert host.timers.running() == [pids[other]]
+        assert host.rx.clean == (first is SITE)
+        assert (host.qdisc == "") == (first is SENDS)
+        assert (await view_site(host, imp, other)).tree.kind != "clean"
+
+    @pytest.mark.asyncio
+    async def test_impairing_what_it_sends_never_asks_about_the_hook(self) -> None:
+        host = _host()
+        host.rx.hooks[DEV] = ["*"]
+        await _impair(host, site=SENDS)
+        await _clear(host, site=SENDS)
+        assert host.rx.hooks == {DEV: ["*"]}
+        assert not [c for c in host.commands if c.startswith("ip ") or "ffff:" in c]

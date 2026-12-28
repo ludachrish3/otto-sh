@@ -49,6 +49,7 @@ from .probes import (
 
 MEASURED = [
     "delay", "jitter", "loss", "duplicate", "reorder", "corrupt", "rate", "port range", "side",
+    "receive",
 ]  # fmt: skip
 """Rows whose verdict compares against the control ping (so a noisy control voids them)."""
 
@@ -276,9 +277,9 @@ async def connect_median(ctx: ProbeCtx, port: int) -> float:
     return statistics.median([await connect(ctx, port) for _ in range(CONNECT_SAMPLES)])
 
 
-async def delay_verdict(ctx: ProbeCtx, want_ms: float) -> FeatureResult:
-    """Ping through an applied *want_ms* delay and judge it against the control."""
-    return judge_delay(ctx.control, await ping(ctx, DELAY_PING), want_ms)
+async def delay_verdict(ctx: ProbeCtx, want_ms: float, feature: str = "delay") -> FeatureResult:
+    """Ping through an applied *want_ms* delay and judge it against the control, for *feature*."""
+    return judge_delay(ctx.control, await ping(ctx, DELAY_PING), want_ms, feature=feature)
 
 
 async def loss_verdict(ctx: ProbeCtx) -> FeatureResult:

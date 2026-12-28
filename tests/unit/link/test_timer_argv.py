@@ -8,8 +8,7 @@ from otto.link.commands import selector_clear_script, timer_argv
 from otto.link.manage import TimerLaunch, impair_link
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, ScopedState, Selector
-from otto.link.site import Site
-from otto.link.sitecore import restore_site
+from otto.link.sitecore import rebuild_tree
 from otto.result import CommandResult, Status
 
 from .test_manage_impair import (
@@ -66,5 +65,7 @@ async def test_a_selector_expire_launches_todays_script(recorded) -> None:
 @pytest.mark.asyncio
 async def test_restoring_a_foreign_state_is_one_root_delete() -> None:
     host = FakeHost(id="test1", ip="10.10.200.11")
-    await restore_site(host, NetEmImpairer(), Site("test1", "eth1.100"), ScopedState.foreign())
+    await rebuild_tree(
+        host, NetEmImpairer(), "eth1.100", ScopedState.foreign(), ScopedState.clean()
+    )
     assert host.sudo_commands == ["tc qdisc del dev eth1.100 root"]

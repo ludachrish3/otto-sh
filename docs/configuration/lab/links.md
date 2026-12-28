@@ -35,8 +35,10 @@ that `otto link impair` (see {doc}`../../cli/link/index`) targets to impair it:
 | `management` | string | Optional; accepted but currently has no effect. |
 
 otto impairs a link only through hosts whose entry sets `"netem_capable": true`
-(see {doc}`host-fields`): each endpoint a direction leaves from, or the
-`impair` middlebox alone.
+(see {doc}`host-fields`): at least one of the two endpoints, or the `impair`
+middlebox. With one endpoint marked, that host carries both directions, so the
+other can be a device otto cannot log in to (see
+[Where each direction is placed](../../cli/link/impair.md#where-each-direction-is-placed)).
 
 **Lab membership is derived, not authored** — a link carries no membership of
 its own. It belongs to the union of both endpoints' *elements'* labs: loading

@@ -37,6 +37,10 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.receive
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.sitecore
    :ignore-module-all:
    :members:

@@ -1,0 +1,611 @@
+"""What otto puts on an interface to impair what it receives, and how it knows that again.
+
+``tc`` impairs only what leaves a device. So the traffic an interface receives
+is redirected to an ``ifb`` device of otto's own, and the impairment's tree
+sits on that device's sending side. This module owns the two things around the
+tree: the device, and the redirect in the interface's receive hook. The tree
+itself is :mod:`otto.link.sitecore`'s, built by the same builders as on any
+other device.
+
+**A device says by itself whose it is.** Its name holds the index of the
+interface it serves, and it is created with otto's address. Both are there
+from the first moment, so there is no device without an owner. A device whose
+index no interface has is an orphan. A device with such a name and another
+address is somebody else's.
+
+**The hook is otto's only when it holds exactly otto's redirect.** The shape
+is spelled once, in :func:`redirect_pattern`, for the parser here and for the
+shell text an expire timer runs (:func:`removal_script`), so both judge alike.
+"""
+
+import contextlib
+import enum
+import functools
+import logging
+import re
+import shlex
+from collections.abc import Collection
+from dataclasses import dataclass
+from typing import Any, TypeGuard
+
+from typing_extensions import final
+
+from ..errors import OttoError
+from ..host.exit_status import ran_to_its_end
+from ..host.shell_quote import shell_operand
+from ..result import CommandResult
+from .hostio import (
+    LinkCommandFailedError,
+    LinkHostUnreachableError,
+    exec_read,
+    exec_result,
+    root_run,
+)
+from .netem import is_receive_hook
+from .params import ImpairmentParams, LinkImpairer
+from .placement import LINK_SHOW_COMMAND, LinkInfo, parse_ip_link
+
+logger = logging.getLogger(__name__)
+
+IFB_ADDRESS = "02:6f:74:74:6f:01"
+"""The address of every device otto makes, set in the command that creates it."""
+
+_SERVING = "ottoifb"
+_TRIAL = "ottotry"
+_OWN_NAME_RE = re.compile(rf"(?P<kind>{_SERVING}|{_TRIAL})(?P<index>[1-9]\d{{0,7}})")
+_MAX_INDEX = 99_999_999
+"""The largest interface index that still fits a device's name."""
+
+HOOK = "hook"
+"""The receive hook, among the names of what one call created."""
+
+
+####################
+#  Names and commands
+####################
+
+
+def ifb_name(index: int, kind: str = _SERVING) -> str:
+    """Return the name of otto's device for the interface with this *index*."""
+    if not 0 < index <= _MAX_INDEX:
+        raise ValueError(f"interface index {index} does not fit the name of otto's device for it")
+    return f"{kind}{index}"
+
+
+def device_commands(device: str) -> list[str]:
+    """Return the commands that create *device* and bring it up."""
+    ifb = shell_operand(device)
+    return [f"ip link add {ifb} address {IFB_ADDRESS} type ifb", f"ip link set dev {ifb} up"]
+
+
+def redirect_commands(netdev: str, device: str) -> list[str]:
+    """Return the commands that send everything *netdev* receives to *device*: hook, then filter."""
+    dev = shell_operand(netdev)
+    return [
+        f"tc qdisc add dev {dev} handle ffff: ingress",
+        (
+            f"tc filter add dev {dev} parent ffff: pref 1 protocol all u32 match u32 0 0 "
+            f"action mirred egress redirect dev {shell_operand(device)}"
+        ),
+    ]
+
+
+def hook_removal_command(netdev: str) -> str:
+    """Return the command that removes *netdev*'s ingress hook, its filters included."""
+    return f"tc qdisc del dev {shell_operand(netdev)} ingress"
+
+
+def device_removal_command(device: str) -> str:
+    """Return the command that removes *device*, the tree on it included."""
+    return f"ip link del dev {shell_operand(device)}"
+
+
+def qdisc_command(device: str) -> str:
+    """Return the read of *device*'s qdiscs."""
+    return f"tc qdisc show dev {shell_operand(device)}"
+
+
+def filter_command(device: str, parent: str = "ffff:") -> str:
+    """Return the read of *device*'s filters under *parent*, its receive hook by default."""
+    return f"tc filter show dev {shell_operand(device)} parent {parent}"
+
+
+####################
+#  Reading a host's answers
+####################
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class OwnDevice:
+    """One device otto made, by its name and address."""
+
+    name: str
+
+    netdev: str | None
+    """The interface with the index in :attr:`name`; ``None`` when there is none any more."""
+
+    trial: bool
+    """It was made only to try out what the host can do."""
+
+
+def is_own(info: LinkInfo | None) -> TypeGuard[LinkInfo]:
+    """Whether the device *info* is there and has the address otto gives its own."""
+    return info is not None and info.address == IFB_ADDRESS
+
+
+def own_devices(links: dict[str, LinkInfo]) -> list[OwnDevice]:
+    """Return the devices of *links* that otto made."""
+    names = {info.index: name for name, info in links.items()}
+    found = ((_OWN_NAME_RE.fullmatch(name), info) for name, info in links.items())
+    return [
+        OwnDevice(info.name, names.get(int(own["index"])), own["kind"] == _TRIAL)
+        for own, info in found
+        if own is not None and is_own(info)
+    ]
+
+
+class HookKind(enum.Enum):
+    """What an interface's receive hook is to otto."""
+
+    NONE = "none"
+    """There is no hook."""
+
+    EMPTY = "empty"
+    """The hook holds nothing. Whose it is does not show, because an install of otto's that was
+    killed can have left it, and so can anybody else."""
+
+    OURS = "ours"
+    """The hook holds exactly otto's redirect, to otto's device for this interface."""
+
+    FOREIGN = "foreign"
+    """The hook holds something otto did not put there."""
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReceiveSide:
+    """What one interface has on its receiving side, as read."""
+
+    hook: HookKind
+
+    device: str
+    """The name of otto's device for this interface, whether it is there or not."""
+
+    info: LinkInfo | None = None
+    """Otto's device, or ``None`` when it is not there."""
+
+    taken: bool = False
+    """Somebody else has a device with that name."""
+
+    feeds: bool = False
+    """A filter of the hook sends packets to :attr:`device`, otto's own or somebody else's."""
+
+    takes_all: bool = False
+    """The first filter of the hook is otto's redirect, so everything received goes to
+    :attr:`device`, whatever other filters there are. A copy sent there is not enough."""
+
+    gone: bool = False
+    """The first filter redirects everything to a device that no longer exists."""
+
+    clsact: bool = False
+    """The hook is a ``clsact``. The read of the filters shows none of its own."""
+
+
+_FILTER = "filter protocol all pref 1 u32( chain 0)?"
+
+
+def redirect_pattern(device: str) -> str:
+    """Return the pattern of ``tc filter show`` for otto's redirect to *device* and nothing else.
+
+    It matches the whole output with each run of white space made one space.
+    It is an extended regular expression that ``grep -E`` and :mod:`re` read
+    alike.
+    """
+    return (
+        f"{_FILTER} {_FILTER} fh [0-9a-f]+: ht divisor 1 "
+        f"{_FILTER} fh [0-9a-f]+::[0-9a-f]+ order [0-9]+ key ht [0-9a-f]+ bkt 0 "
+        "terminal flowid( [?][?][?])?( not_in_hw)? match 00000000/00000000 at 0 "
+        f"action order 1: mirred [(]Egress Redirect to device {device}[)] stolen "
+        "index [0-9]+ ref [0-9]+ bind [0-9]+"
+    )
+
+
+_TARGET_RE = re.compile(r"(?:Redirect|Mirror) to device ([^ ()]+)")
+
+
+def hook_kinds(qdisc_output: str) -> list[str]:
+    """Return the kind of each receive hook in *qdisc_output*: none, or one."""
+    lines = (line.split() for line in qdisc_output.splitlines() if line.strip())
+    return [words[1] for words in lines if is_receive_hook(words)]
+
+
+def parse_receive_side(
+    netdev: str, links: dict[str, LinkInfo], *, qdisc_output: str, filter_output: str
+) -> ReceiveSide:
+    """Read what *netdev* has on its receiving side: its qdiscs, its hook's filters, *links*."""
+    device = ifb_name(links[netdev].index)
+    info = links.get(device)
+    taken = info is not None and not is_own(info)
+    if taken:
+        info = None
+    hooks, filters = hook_kinds(qdisc_output), " ".join(filter_output.split())
+    targets = _TARGET_RE.findall(filters)
+    redirect = re.match(redirect_pattern(device) + "( |$)", filters) if info else None
+    gone = re.match(redirect_pattern("[*]") + "( |$)", filters)
+    kind = HookKind.FOREIGN
+    if not hooks:
+        kind = HookKind.NONE
+    elif hooks == ["ingress"] and not filters:
+        kind = HookKind.EMPTY
+    elif hooks == ["ingress"] and redirect and redirect.end() == len(filters):
+        kind = HookKind.OURS
+    return ReceiveSide(
+        hook=kind,
+        device=device,
+        info=info,
+        taken=taken,
+        feeds=info is not None and device in targets,
+        takes_all=redirect is not None,
+        gone=gone is not None,
+        clsact="clsact" in hooks,
+    )
+
+
+def loss(host_id: str, netdev: str, side: ReceiveSide) -> str:
+    """Say that all *netdev* receives is lost, because the device it goes to is down or gone."""
+    if side.gone:
+        return (
+            "everything it receives is lost, because the device its redirect points at is gone: "
+            f"'sudo {hook_removal_command(netdev)}' on {host_id} ends that"
+        )
+    if side.takes_all and side.info is not None and not side.info.up:
+        return f"everything it receives is lost, because otto's device {side.device} is down"
+    return ""
+
+
+_NO_TREE = " 0: root"
+"""In ``tc qdisc show``, what only a root the kernel put there by itself has."""
+
+
+def owns_root(impairer: LinkImpairer, qdisc_output: str) -> bool:
+    """Whether the root in *qdisc_output* is of a kind and handle *impairer* writes."""
+    return any(root in qdisc_output for root in impairer.own_roots)
+
+
+def is_foreign_root(impairer: LinkImpairer, qdisc_output: str) -> bool:
+    """Whether *qdisc_output* has a root that neither the kernel nor *impairer* put there."""
+    root = " root" in qdisc_output and _NO_TREE not in qdisc_output
+    return root and not owns_root(impairer, qdisc_output)
+
+
+def foreign_part(impairer: LinkImpairer, device: str, qdisc_output: str) -> str:
+    """Return why *device* has to stay: what somebody else put on it, or ``""``.
+
+    A device goes with everything on it, so nothing foreign may be there.
+    """
+    if hook_kinds(qdisc_output):
+        return f"{device} has an ingress hook of its own, which otto did not create"
+    if is_foreign_root(impairer, qdisc_output):
+        return f"{device} has a qdisc otto did not create"
+    return ""
+
+
+####################
+#  The same judgements as shell text, for an expire timer
+####################
+
+
+def _shell_read(command: str, *, refused: Collection[str] = (), wanted: Collection[str]) -> str:
+    """Return a shell list that is true when *command* succeeds and its output is as asked.
+
+    The output must hold none of the texts *refused*, and one of *wanted*. An
+    empty text stands for no output at all.
+    """
+
+    def alternatives(texts: Collection[str]) -> str:
+        return "|".join(f"*{shlex.quote(text)}*" if text else "''" for text in texts)
+
+    no = f"{alternatives(refused)}) false;; " if refused else ""
+    return f'q=$({command}) && case "$q" in {no}{alternatives(wanted)}) ;; *) false;; esac'
+
+
+def own_tree_condition(impairer: LinkImpairer, device: str) -> str:
+    """Return a shell test that is true while *device* is otto's and holds otto's root."""
+    return (
+        f"q=$(cat /sys/class/net/{shell_operand(device)}/address) && "
+        f'[ "$q" = {IFB_ADDRESS} ] && '
+        f"{_shell_read(qdisc_command(device), wanted=impairer.own_roots)}"
+    )
+
+
+def no_leaf_condition(impairer: LinkImpairer, device: str) -> str:
+    """Return a shell test that is true when *device* holds otto's root and nothing impaired."""
+    return _shell_read(
+        qdisc_command(device), refused=[impairer.own_leaf], wanted=impairer.own_roots
+    )
+
+
+def removal_script(netdev: str, device: str) -> str:
+    """Return the shell text that removes the redirect and then *device*, once its tree is gone.
+
+    It goes on only while every read succeeds and shows what it must: no tree
+    and no hook on the device, and exactly otto's redirect on *netdev*.
+    """
+    return " && ".join(
+        [
+            _shell_read(
+                qdisc_command(device),
+                refused=["qdisc ingress", "qdisc clsact"],
+                wanted=["", _NO_TREE],
+            ),
+            _shell_read(qdisc_command(netdev), wanted=["qdisc ingress ffff: parent ffff:fff1"]),
+            f"q=$({filter_command(netdev)})",
+            (
+                "printf '%s' \"$q\" | tr -s '[:space:]' ' ' | "
+                f"grep -Eqx {shlex.quote(redirect_pattern(device) + ' ?')}"
+            ),
+            hook_removal_command(netdev),
+            device_removal_command(device),
+        ]
+    )
+
+
+####################
+#  On a host
+####################
+
+
+_LACKING_RE = re.compile(
+    "^(RTNETLINK answers|Error): .*(not supported|unknown|no such file|failed to load|not found)",
+    re.IGNORECASE | re.MULTILINE,
+)
+"""What ``tc`` or ``ip`` prints for something the kernel does not know. A denial by ``sudo`` can
+hold such a word too, in a host's name for instance."""
+_NO_SUCH_COMMAND = 127
+
+
+class CommandRejectedError(LinkCommandFailedError):
+    """A host answered that one command did not work."""
+
+    def __init__(self, host: Any, command: str, said: str, *, unsupported: bool = False) -> None:
+        self.what = f"'{command}' did not succeed: {said}"
+        self.unsupported = unsupported
+        """The host does not know what was asked, so asking again cannot help."""
+        super().__init__(f"{host.id}: {self.what}")
+
+
+class ReceiveUnsupportedError(OttoError, ValueError):
+    """The host, or its impairer, lacks what it takes to impair what an interface receives."""
+
+
+def _checked(host: Any, command: str, result: CommandResult) -> CommandResult:
+    """Return the *result* of *command*, or raise what tells a no from no answer.
+
+    Raises:
+        CommandRejectedError: the command ran to its end and did not work.
+        LinkHostUnreachableError: it did not, so nothing is known.
+    """
+    if result.is_ok:
+        return result
+    said = (result.output or result.msg or f"exit code {result.retcode}").strip()
+    if not ran_to_its_end(result):
+        raise LinkHostUnreachableError(
+            f"host {host.id!r} did not say whether {command!r} worked: {said}"
+        )
+    lacking = result.retcode == _NO_SUCH_COMMAND or _LACKING_RE.search(said) is not None
+    raise CommandRejectedError(host, command, said, unsupported=lacking)
+
+
+async def run_checked(host: Any, command: str) -> None:
+    """Run one privileged *command* on *host*; raise when it did not work or did not answer."""
+    _checked(host, command, await root_run(host, command))
+
+
+async def _create(host: Any, created: set[str], what: str, command: str) -> None:
+    """Run the *command* that creates *what*, and add it to *created* once the host says so.
+
+    An interrupt waits for the answer, because what is there does not always
+    show who made it.
+    """
+    from ..lifecycle import compensate
+
+    async def ask() -> None:
+        await run_checked(host, command)
+        created.add(what)
+
+    await compensate(ask(), what=command)
+
+
+async def read_links(host: Any) -> dict[str, LinkInfo]:
+    """Read which devices *host* has; a host that cannot say and one that was lost differ."""
+    result = _checked(host, LINK_SHOW_COMMAND, await exec_result(host, LINK_SHOW_COMMAND))
+    return parse_ip_link(result.output)
+
+
+def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
+    """Return the index of *netdev* among *host*'s *links*; raise when it is not there."""
+    if netdev not in links:
+        raise LinkCommandFailedError(f"there is no interface {netdev!r} on {host.id}")
+    return links[netdev].index
+
+
+async def read_receive_side(
+    host: Any, netdev: str, *, links: dict[str, LinkInfo] | None = None
+) -> ReceiveSide:
+    """Read what *netdev* has on its receiving side on *host*, whose *links* may be given.
+
+    The hook's filters are read last. Whoever deletes the hook on this
+    answer runs no other command before that.
+    """
+    if links is None:
+        links = await read_links(host)
+    interface_index(host, netdev, links)
+    return parse_receive_side(
+        netdev,
+        links,
+        qdisc_output=(await exec_read(host, qdisc_command(netdev))).output,
+        filter_output=(await exec_read(host, filter_command(netdev))).output,
+    )
+
+
+async def make_device(host: Any, device: str, created: set[str]) -> LinkInfo:
+    """Create *device*, bring it up, and return it as it reads back; leave nothing on a failure.
+
+    Raises:
+        LinkCommandFailedError: a command failed, or the device is not what
+            was asked for. Something on the host may have changed its address.
+    """
+    # Imported in the calls that change a host: at module scope it would load for every --help.
+    from ..lifecycle import compensate, held_cancellation
+
+    add, set_up = device_commands(device)
+    try:
+        await _create(host, created, device, add)
+        await run_checked(host, set_up)
+        info = await _read_back(host, device)
+    except BaseException as exc:
+        with contextlib.suppress(Exception):  # it is in a warning, and *exc* says what went wrong
+            await compensate(
+                discard_device(host, device, created),
+                what=f"the removal of {device} on {host.id}",
+                held=held_cancellation(exc),
+            )
+        raise
+    return info
+
+
+async def _read_back(host: Any, device: str) -> LinkInfo:
+    """Return *device* as *host* has it, once it is up and still carries otto's address."""
+    info = (await read_links(host)).get(device)
+    if not is_own(info) or not info.up:
+        raise LinkCommandFailedError(f"{device} on {host.id} is not there as otto made it: {info}")
+    return info
+
+
+async def discard_device(host: Any, device: str, created: set[str]) -> None:
+    """Remove *device* when it is this call's, or otto's by its address, and forget it.
+
+    It is this call's when *created* says that the host confirmed its create.
+    A create that was rejected or lost its answer shows nothing. One that may
+    still be there is named in a warning, because the error alone could be
+    lost behind an interrupt.
+    """
+    try:
+        if device not in created and not is_own((await read_links(host)).get(device)):
+            return
+        await remove_device(host, device)
+        created.discard(device)
+    except Exception:
+        logger.warning(
+            f"otto link: {host.id}: otto's device {device} may still be there: "
+            f"'sudo {device_removal_command(device)}' removes it"
+        )
+        raise
+
+
+async def attach(host: Any, netdev: str, device: str, created: set[str]) -> None:
+    """Redirect what *netdev* receives to *device*.
+
+    The hook is created exclusively: somebody else's, an empty one included,
+    makes the host reject the command and stays as it is. With the redirect
+    in it, the hook shows itself whose it is, so *created* forgets it then.
+    """
+    add_hook, add_redirect = redirect_commands(netdev, device)
+    await _create(host, created, HOOK, add_hook)
+    await run_checked(host, add_redirect)
+    created.discard(HOOK)
+
+
+async def remove_device(host: Any, device: str) -> None:
+    """Remove *device*, and see that it went."""
+    await run_checked(host, device_removal_command(device))
+    if device in await read_links(host):
+        raise LinkCommandFailedError(f"{device} on {host.id} did not go away")
+
+
+####################
+#  Before anything changes
+####################
+
+
+def ensure_usable(host_id: str, netdev: str, side: ReceiveSide) -> None:
+    """Refuse a device or a hook that is not otto's, or may not be."""
+    if side.taken:
+        raise ValueError(
+            f"{host_id} has a device {side.device} otto did not create — otto needs that name for "
+            f"what {netdev} receives"
+        )
+    if side.hook is HookKind.OURS and side.info is not None and not side.info.up:
+        raise ValueError(
+            f"refusing to impair what {host_id} receives on {netdev}: otto's device {side.device} "
+            f"is down, so everything {netdev} receives is lost; repair the link first"
+        )
+    if side.hook in (HookKind.NONE, HookKind.OURS):
+        return
+    said = (
+        f"{host_id}/{netdev} has an ingress hook otto did not create — refusing to modify it; "
+        f"what {host_id} sends on {netdev} can still be impaired with --from {host_id}"
+    )
+    removes = f"'sudo {hook_removal_command(netdev)}' on {host_id} removes it"
+    if side.hook is HookKind.EMPTY:
+        said += f". It is empty, so an otto that was killed may have left it: {removes}"
+    elif side.gone:
+        said += (
+            f". Its redirect points at a device that is gone, so it drops what {netdev} "
+            f"receives: {removes}"
+        )
+    raise ValueError(said)
+
+
+async def ensure_receive_works(
+    host: Any, netdev: str, links: dict[str, LinkInfo], impairer: LinkImpairer
+) -> None:
+    """Prove on a device of its own that otto can impair what *host* receives; change nothing else.
+
+    It loads the modules, and shows that *impairer*'s root and the ``mirred``
+    action work, that otto may run every command an install and its removal need, and that
+    ``tc`` prints the redirect in the form otto knows its own by. The device
+    redirects what it receives to itself. It is taken away again, also when
+    this is interrupted, and so is one that a killed trial left.
+
+    Raises:
+        ReceiveUnsupportedError: the host does not know a command or what it
+            asks for. The sentence names it.
+        ValueError: the host rejected a command for another reason, prints the
+            redirect in a form otto does not know, or has somebody else's
+            device with the trial's name.
+        LinkCommandFailedError: the trial's device could not be removed, or
+            *netdev* is not there.
+    """
+    # Imported in the calls that change a host: at module scope it would load for every --help.
+    from ..lifecycle import undone_after
+
+    device = ifb_name(interface_index(host, netdev, links), _TRIAL)
+    created: set[str] = set()
+    refused, lacks = "", True
+    if device in links:
+        if not is_own(links[device]):
+            raise ValueError(f"{host.id} has a device {device} otto did not create")
+        await remove_device(host, device)
+    ending = functools.partial(discard_device, host, device, created)
+    async with undone_after(ending, what=f"otto's trial device {device} on {host.id}"):
+        try:
+            info = await make_device(host, device, created)
+            delay = ImpairmentParams(delay_ms=1.0)
+            await run_checked(host, impairer.apply_command(device, params=delay))
+            await attach(host, device, device, created)
+            shown = " ".join((await exec_read(host, filter_command(device))).output.split())
+        except CommandRejectedError as why:
+            refused, lacks = why.what, why.unsupported
+        else:
+            if info.qlen == 0:
+                refused = "an ifb device has a transmit queue length of 0 there"
+            elif not re.fullmatch(redirect_pattern(device), shown):
+                lacks = False
+                refused = f"its tc prints a redirect in a form otto does not know: {shown!r}"
+    if refused:
+        raise (ReceiveUnsupportedError if lacks else ValueError)(
+            f"refusing to impair what {host.id!r} receives on {netdev!r}: {refused}; "
+            f"impair only the direction it sends with --from {host.id}"
+        )

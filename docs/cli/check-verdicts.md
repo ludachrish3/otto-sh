@@ -106,7 +106,7 @@ sweep can't tell a killed run's from one that a check running right now
 still needs. It goes by age instead, and judges each run's leftovers
 together: a run is as old as its oldest leftover, so a killed run's last
 echo, started seconds before it died, goes with the rest. A run older than
-95 minutes is removed. That's longer than either check can run, even with
+105 minutes is removed. That's longer than either check can run, even with
 every probe on a slow host waiting out its timeout, for a tunnel path of up
 to five hosts that run echoes, and for a link check on two placement hosts
 where otto keeps at most four TCP ports unimpaired and looks up a handful of
