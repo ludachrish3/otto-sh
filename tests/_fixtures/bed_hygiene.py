@@ -21,6 +21,15 @@ from typing import TYPE_CHECKING
 from otto.host.daemon import parse_ps_output, ps_failed
 from otto.host.host import exec_own
 from otto.link.netem import NetEmImpairer, parse_scoped_outputs
+from otto.link.placement import LINK_SHOW_COMMAND, parse_ip_link
+from otto.link.receive import (
+    HookKind,
+    ReceiveSide,
+    filter_command,
+    own_devices,
+    parse_receive_side,
+    qdisc_command,
+)
 from otto.link.sentinel import IMPAIR_PS_COMMAND, ImpairTimer, parse_impair_ps
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result, Results, ShellResult
@@ -260,6 +269,20 @@ class QdiscReads:
 
 
 @dataclasses.dataclass(frozen=True)
+class ReceiveSides:
+    """What one host has on the receiving side of its interfaces, otto's or not."""
+
+    sides: dict = dataclasses.field(default_factory=dict)
+    """netdev -> ``ReceiveSide``, for each netdev with a hook or a device otto made for it."""
+
+    unused: frozenset = frozenset()
+    """The devices of otto's that serve no interface."""
+
+    devices: frozenset = frozenset()
+    """Every ``ifb`` device otto made on the host."""
+
+
+@dataclasses.dataclass(frozen=True)
 class HygieneSnapshot:
     tunnel_procs: frozenset  # str lines: "pid tunnel-id" from sentinel parse
     impair_timers: frozenset  # str lines: "pid link-id netdev [selector]"
@@ -271,6 +294,41 @@ class HygieneSnapshot:
     docker_networks: frozenset  # docker network names
     docker_images: frozenset = frozenset()  # full ids of the e2e-labelled images
     check_echoes: frozenset = frozenset()  # "pid token" per otto-check echo the tunnel sweep sees
+    receive: ReceiveSides = dataclasses.field(default_factory=ReceiveSides)
+
+
+async def read_receive_sides(host, netdevs: "list[str] | None" = None) -> ReceiveSides:
+    """Read every receive hook and every ``ifb`` device of otto's on *host*; never mutates anything.
+
+    *netdevs* are the ones to look at (what a bare ``tc qdisc show`` named,
+    which is asked for when they are not given).
+    """
+
+    async def _out(cmd: str) -> str:
+        result = await exec_own(host, cmd, timeout=_PROBE_TIMEOUT, log=LogMode.QUIET)
+        check_probe_result(getattr(host, "id", "<unknown host>"), result)
+        return result.output
+
+    if netdevs is None:
+        netdevs = netdevs_listed(await _out(_NETDEV_PROBE))
+    links = parse_ip_link(await _out(LINK_SHOW_COMMAND))
+    own = own_devices(links)
+    names = frozenset(device.name for device in own)
+    serving = [device.netdev for device in own if device.netdev and not device.trial]
+    sides: dict[str, ReceiveSide] = {}
+    for dev in dict.fromkeys([*netdevs, *serving]):
+        if dev in names or dev not in links:
+            continue
+        side = parse_receive_side(
+            dev,
+            links,
+            qdisc_output=await _out(qdisc_command(dev)),
+            filter_output=await _out(filter_command(dev)),
+        )
+        if side.hook is not HookKind.NONE or side.info is not None:
+            sides[dev] = side
+    unused = frozenset(device.name for device in own if device.trial or device.netdev is None)
+    return ReceiveSides(sides, unused, names)
 
 
 def netdevs_listed(qdisc_show: str) -> list[str]:
@@ -306,9 +364,13 @@ async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:
     echoes = check_echo_procs(await _out(SWEEP_COMMAND), getattr(host, "id", "<unknown host>"))
     tunnel_raw = await _out(DISCOVERY_PS_COMMAND)
     impair_raw = await _out(IMPAIR_PS_COMMAND) if link_state else ""
-    qdiscs = {}
+    qdiscs, receive = {}, ReceiveSides()
     if link_state:
-        for dev in netdevs_listed(await _out(_NETDEV_PROBE)):
+        listed = netdevs_listed(await _out(_NETDEV_PROBE))
+        receive = await read_receive_sides(host, listed)
+        for dev in listed:
+            if dev in receive.devices:
+                continue  # its tree goes with it, and only with the redirect to it
             qdisc_cmd, filter_cmd = _IMPAIRER.scoped_read_commands(netdev=dev)
             qdiscs[dev] = QdiscReads(await _out(qdisc_cmd), await _out(filter_cmd))
     return HygieneSnapshot(
@@ -316,7 +378,8 @@ async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:
             f"{o.pid} {o.parsed.tunnel.id}" for o in parse_process_discovery(tunnel_raw)
         ),
         impair_timers=frozenset(
-            f"{t.pid} {t.link_id} {t.netdev} {t.selector.describe() if t.selector else ''}".strip()
+            f"{t.pid} {t.link_id} {t.netdev}{t.way.mark} "
+            f"{t.selector.describe() if t.selector else ''}".strip()
             for t in impair_timers_listed(impair_raw, getattr(host, "id", "<unknown host>"))
         ),
         nc_listeners=frozenset(probe_lines(await _out(_NC_LISTENER_PROBE))),
@@ -327,6 +390,7 @@ async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:
         docker_networks=frozenset(probe_lines(await _out(_DOCKER_NET_PROBE))),
         docker_images=frozenset(probe_lines(await _out(_DOCKER_IMAGES_PROBE))),
         check_echoes=frozenset(f"{pid} {token}" for pid, token in echoes),
+        receive=receive,
     )
 
 
@@ -420,6 +484,7 @@ def diff_snapshots(before: HygieneSnapshot, after: HygieneSnapshot) -> list:
         ("docker container", before.docker_containers, after.docker_containers),
         ("docker network", before.docker_networks, after.docker_networks),
         ("docker image", before.docker_images, after.docker_images),
+        ("unused otto ifb device", before.receive.unused, after.receive.unused),
     ):
         leftovers.extend(f"new {label}: {item}" for item in sorted(a - b))
     # Every netdev either side lists. One a scenario added or removed (a veth,
@@ -432,6 +497,10 @@ def diff_snapshots(before: HygieneSnapshot, after: HygieneSnapshot) -> list:
         if (a is None or b is None) and _kind(a if b is None else b) == "clean":
             continue
         leftovers.append(f"{dev}: qdisc changed: before={b!r} after={a!r}")
+    for dev in sorted(set(before.receive.sides) | set(after.receive.sides)):
+        was, now = before.receive.sides.get(dev), after.receive.sides.get(dev)
+        if was != now:
+            leftovers.append(f"{dev}: receiving side changed: before={was!r} after={now!r}")
     before_empty = not before.history_digest
     after_empty = not after.history_digest
     if before_empty != after_empty:
@@ -510,7 +579,9 @@ def residual_dirt(
     classifier ``netem.py`` already has, through :func:`qdisc_kind`, with
     *link_netdevs* the netdevs a lab link resolves to). A ``foreign`` tree is reported too,
     marked as such: the reap never deletes what otto did not create, but a
-    bed is not clean while it is there. A ``clean`` netdev is silent.
+    bed is not clean while it is there. A ``clean`` netdev is silent. The
+    receiving side is judged the same way: what otto made there is dirt, and
+    so is a hook of somebody else's, which stays.
     """
     found: list[str] = []
     for label, items in (
@@ -534,6 +605,16 @@ def residual_dirt(
             found.append(f"{dev}: otto qdisc ({kind}): {reads.qdisc.strip()!r}")
         elif kind == "foreign":
             found.append(f"{dev}: foreign qdisc (not otto's, kept): {reads.qdisc.strip()!r}")
+    for dev, side in sorted(snapshot.receive.sides.items()):
+        device = f"otto ifb device {side.device}" if side.info is not None else ""
+        if side.hook is HookKind.FOREIGN:
+            kept = f", with {device}" if device else ""
+            found.append(f"{dev}: foreign ingress hook (not otto's, kept){kept}")
+        elif side.hook is HookKind.EMPTY and not device:
+            found.append(f"{dev}: empty ingress hook (nobody's, kept)")
+        else:
+            found.append(f"{dev}: {device}")
+    found.extend(f"unused otto ifb device: {dev}" for dev in sorted(snapshot.receive.unused))
     return found
 
 

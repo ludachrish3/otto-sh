@@ -59,7 +59,7 @@ _RATE_RE = re.compile(rf"^(?P<num>\d+(?:\.\d+)?)(?P<unit>{_RATE_UNIT_ALT})$")
 _TIME_TO_MS = {"us": 0.001, "ms": 1.0, "s": 1000.0, None: 1.0}
 _MAX_PERCENT = 100.0
 
-IMPAIR_SENTINEL_READ_VERSIONS: list[str] = ["v1", "v2", "v3"]
+IMPAIR_SENTINEL_READ_VERSIONS: list[str] = ["v1", "v2", "v3", "v4"]
 """``otto-impair`` expire-timer sentinel versions :mod:`otto.link.sentinel` decodes (dump spec §13).
 
 ``v2`` comes from older otto: it is read so repair cancels its timers, never
@@ -67,10 +67,11 @@ written. The lists live here, not in the sentinel module, because this module
 imports only the standard library and every sentinel reader already imports
 it; a module of their own would add an import to ``otto link`` help."""
 
-IMPAIR_SENTINEL_WRITE_VERSIONS: list[str] = ["v1", "v3"]
+IMPAIR_SENTINEL_WRITE_VERSIONS: list[str] = ["v1", "v3", "v4"]
 """``otto-impair`` sentinel versions otto launches timers under.
 
-``v1`` tags a whole-link timer and ``v3`` a per-selector one."""
+``v1`` tags a whole-link timer, ``v3`` a per-selector one, and ``v4`` either
+kind for what an interface receives."""
 
 
 def parse_time_ms(*, text: str, option: str) -> float:
@@ -442,6 +443,13 @@ class Guard:
             *_FIXED_EXEMPTIONS,
         ]
 
+    def received(self) -> "Guard":
+        """Return the guard that keeps the same connections on the traffic the interface receives.
+
+        A packet of a connection that arrives carries the ports the other way round.
+        """
+        return Guard(source_ports=self.destination_ports, destination_ports=self.source_ports)
+
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -522,6 +530,24 @@ class LinkImpairer(ABC):
     """Whether this impairer can build a guarded tree (the ``guard*`` builders and
     :meth:`link_read_command`). Defaults off so third-party impairers are
     unaffected; such an impairer is refused on an interface otto depends on."""
+
+    supports_ingress: ClassVar[bool] = False
+    """Whether otto may use this impairer on what an interface *receives*.
+
+    otto then redirects that traffic to an ``ifb`` device of its own and asks
+    this impairer for its usual tree on that device, so there is nothing more
+    to build. It has to say how its trees are recognised (:attr:`own_roots`,
+    :attr:`own_leaf`). Defaults off so third-party impairers are unaffected;
+    such an impairer is refused for the receiving direction."""
+
+    own_roots: ClassVar[list[str]] = []
+    """For :attr:`supports_ingress`: each text that ``tc qdisc show`` prints for a root
+    this impairer writes, and for no other, such as ``qdisc netem 6f74: root``.
+    An expire timer clears an ``ifb`` device only while it holds one of them."""
+
+    own_leaf: ClassVar[str] = ""
+    """For :attr:`supports_ingress` with :attr:`supports_selectors`: the text that ``tc qdisc
+    show`` prints for every impaired leaf under this impairer's root."""
 
     @abstractmethod
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:

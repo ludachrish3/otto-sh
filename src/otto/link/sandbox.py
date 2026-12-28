@@ -20,31 +20,41 @@ error.
 
 import contextlib
 import functools
+import re
 import secrets
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from ipaddress import ip_network
 from typing import Any
 
+from ..check.errors import CheckHostUnreachableError
 from ..check.fingerprint import check_exec, check_root_run
 from ..check.sweep import left_line, sweepable, swept_note
 from ..host.shell_quote import shell_operand
 from ..result import CommandResult
+from .hostio import LinkCommandFailedError, LinkHostUnreachableError, exec_read
 from .placement import route_dev
+from .receive import own_devices, read_links, remove_device
 from .route import route_get_command
 
 NETNS_DIR = "/var/run/netns"
 """Where ``ip netns add`` puts each namespace's file (a symlink into ``/run`` on
 modern systems); its mtime is when the namespace was created."""
 SWEEP_LIST_COMMAND = (
-    "ip netns list 2>/dev/null || true; "
+    f"ip netns list 2>/dev/null && ls {NETNS_DIR}/. >/dev/null 2>&1 || "
+    f"[ ! -d {NETNS_DIR} ] || echo @unlisted; "
     'echo "@now $(date +%s)"; '
     f"stat -c '@mtime %Y %n' {NETNS_DIR}/otto-check-* 2>/dev/null || true"
 )
 """One read-only command that lists every namespace, the host's clock, and
-each ``otto-check-*`` namespace file's mtime, for :func:`parse_stale`."""
+each ``otto-check-*`` namespace file's mtime, for :func:`parse_stale`.
+
+A failed list is marked, except on a host that keeps no namespaces at all.
+``ip`` also succeeds when it may not open the directory, so ``ls`` says whether
+that can be read and searched."""
 _NAME_PREFIX = "otto-check-"
 _VETH_PREFIX = "ock"
+_TOKEN_RE = re.compile(r"[0-9a-f]{6}")
 
 
 SUBNET = ip_network("198.18.0.0/15")
@@ -201,7 +211,12 @@ def parse_stale(output: str) -> list[StaleNamespace]:
     mtime (an ``@mtime`` line), which ``ip netns add`` sets once, when it
     creates the namespace. Both come from the host, so the controller's clock
     never enters into it.
+
+    Raises:
+        LinkCommandFailedError: the host could not list its namespaces.
     """
+    if "@unlisted" in output:
+        raise LinkCommandFailedError("the host could not list its network namespaces")
     now: int | None = None
     created: dict[str, int] = {}
     names: list[str] = []
@@ -235,25 +250,73 @@ class SweepResult:
     :func:`fresh_sandbox` to step around."""
 
 
+SWEPT_DEVICE_COMMANDS = 2
+"""The commands :func:`sweep_stale` sends to remove one leftover ``ifb`` device: the removal and
+the listing that proves it."""
+
+
+def _still_in_use(found: list[StaleNamespace]) -> list[str]:
+    """Return the namespaces of *found* that are too young to be leftovers for sure."""
+    return [ns.name for ns in found if ns.age_s is not None and not sweepable(ns.age_s)]
+
+
+def is_check_veth(netdev: str | None) -> bool:
+    """Whether *netdev* has the name of the root-side veth of a link check's sandbox."""
+    return netdev is not None and (
+        netdev.startswith(_VETH_PREFIX)
+        and _TOKEN_RE.fullmatch(netdev.removeprefix(_VETH_PREFIX)) is not None
+    )
+
+
+async def checked_interfaces(host: Any) -> set[str]:
+    """Return the interfaces on *host* of the link checks that may be running there."""
+    listing = (await exec_read(host, SWEEP_LIST_COMMAND)).output
+    return {sandbox_from_name(name).veth for name in _still_in_use(parse_stale(listing))}
+
+
+async def _sweep_devices(host: Any) -> list[str]:
+    """Remove the ``ifb`` devices of otto's whose interface is gone from *host*; say so.
+
+    A device otto made for a sandbox's veth is one of them once the sandbox is
+    gone. One whose interface is there belongs to that interface.
+    """
+    said: list[str] = []
+    try:
+        for own in own_devices(await read_links(host)):
+            if own.netdev is None:
+                await remove_device(host, own.name)
+                said.append(f"swept leftover ifb device {own.name} on {host.id}")
+    except LinkHostUnreachableError as e:
+        raise CheckHostUnreachableError(str(e)) from e
+    except LinkCommandFailedError as e:
+        said.append(f"could not remove leftover ifb devices on {host.id}: {e}")
+    return said
+
+
 async def sweep_stale(host: Any) -> SweepResult:
     """Tear down every ``otto-check-*`` namespace on *host* old enough to sweep; say what happened.
 
     A namespace older than :data:`~otto.check.sweep.SWEEP_MIN_AGE_S`, or one whose
     age the host could not give, is torn down the way :func:`open_sandbox`
     would have; a younger one may be a check running on this host right now,
-    and is left. One display line per namespace found, either way.
+    and is left. One display line per namespace found, either way. An ``ifb``
+    device that served a sandbox goes when the sandbox is gone.
     """
     listing = await check_exec(host, SWEEP_LIST_COMMAND)
-    found = parse_stale(listing.output)
-    said = []
+    try:
+        found = parse_stale(listing.output)
+    except LinkCommandFailedError as e:
+        return SweepResult([f"looked for no leftovers on {host.id}: {e}"], [])
+    said, in_use = [], _still_in_use(found)
     for stale in found:
-        if stale.age_s is not None and not sweepable(stale.age_s):
+        if stale.age_s is not None and stale.name in in_use:
             said.append(left_line(f"{stale.name} namespace", host.id, stale.age_s, verb="created"))
             continue
         for cmd in teardown_commands(sandbox_from_name(stale.name)):
             await check_root_run(host, cmd)
         note = swept_note(stale.age_s, verb="created")
         said.append(f"swept leftover sandbox {stale.name} on {host.id} ({note})")
+    said += await _sweep_devices(host)
     return SweepResult(said, [stale.name for stale in found])
 
 

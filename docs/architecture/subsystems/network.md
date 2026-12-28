@@ -42,7 +42,10 @@ clobbering it.
 directions are separate *placements*, each with its own netem qdisc, so they
 can be impaired asymmetrically. Where a direction's placement lands is resolved
 at impair time ({mod}`otto.link.placement`). In the default **endpoint mode**
-each direction lands on its own physical endpoint interface. A link may instead
+each direction lands on its own physical endpoint interface, or, when only one
+end is marked `netem_capable`, both land on that end's interface: one on what it
+sends and one on what it receives. A placement therefore names a host, a netdev
+and a **way**, `out` or `in`. A link may instead
 name an in-path middlebox in its `impair` field, in which case both directions
 place on that host — and the *facing* interface is never declared: otto
 resolves it by matching each endpoint's IP against the middlebox's live
@@ -91,6 +94,34 @@ otto out of the lab. `repair` does not work out a guard, because clearing a
 qdisc cannot degrade a path. The local-host refusal still applies to it:
 otto runs no `tc` on its own machine. The user-facing rules are in
 {doc}`../../cli/link/safety`.
+
+**Received traffic is impaired on a device of otto's.** Linux queues only what
+an interface sends, so for the `in` way otto creates an `ifb` device, puts the
+usual tree on it, and redirects what the interface receives to it
+({mod}`otto.link.receive`). Everything above that is shared with the `out` way:
+the same impairer writes and reads the tree, with another device name. The
+order of the steps keeps a killed otto harmless. The tree is built before the
+redirect, so no packet meets a half-built one. An impairment is taken down in
+one order everywhere, for a repair, an expiry, an undo and a check: the tree,
+the redirect, the device. After the first step nothing is impaired, so whatever
+fails later is a leftover. The redirect goes before the device, because a redirect to a device that is gone drops every
+packet. An ingress hook otto did not create is never changed, so the `in` way
+is refused beside one.
+
+**The device says by itself whose it is.** Its name holds the index of the
+interface it serves, `ottoifb<index>`, and it is created with an address only
+otto uses. Both are there from the first moment, so no device is ever without
+an owner, and two runs on different interfaces never want the same name. The
+mark is the only record: `list` and `repair --all` find what an earlier run
+left, also when the link is no longer in the lab data. A device belongs to its
+interface as long as that exists, and only work on that interface touches it.
+When no interface has the index any more, nothing can use the device, and every
+sweep removes it. The device that `impair` first tries the host out on is named
+`ottotry<index>` and carries the same address.
+
+Everything otto decides about a receiving side comes from one reading of it
+({func}`~otto.link.sitecore.view_site`). The `--expire` timer judges by the same
+patterns, written as shell text.
 
 **Mutations are verified, never half-applied.** Applying an impairment is
 merge-read-modify-verify ({mod}`otto.link.sitecore`): otto reads a placement's
@@ -244,6 +275,8 @@ Static links — `otto.link`:
   impairer by reference, so reading it never imports netem
 - {mod}`otto.link.netem` — the `tc`/netem impairer: whole-interface and the
   scoped `prio` tree
+- {mod}`otto.link.receive` — the `ifb` device and the redirect that let the same
+  tree impair what an interface receives
 - {mod}`otto.link.hostio` — how a read or a privileged command reaches a host,
   and the three errors a link's host work raises
 - {mod}`otto.link.commands` — the order of every `tc` command that changes an

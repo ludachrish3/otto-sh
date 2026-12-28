@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final, override
 
+from ..check.errors import CheckHostUnreachableError
 from ..check.fingerprint import (
     ELEVATION_TIMEOUT_S,
     LINK_TOOLS,
@@ -64,7 +65,7 @@ from .check_live import (
     run_live,
 )
 from .commands import single_command, site_commands, whole_clear_script
-from .hostio import LinkCommandFailedError
+from .hostio import ON_CHANGE, LinkCommandFailedError, LinkHostUnreachableError
 from .judge import (
     judge_corrupt,
     judge_duplicate,
@@ -75,14 +76,16 @@ from .judge import (
 )
 from .manage import (
     find_link,
+    impairer_for,
     launch_clear_timer,
+    launch_timer,
     place_endpoints,
     planned_placements,
     resolve_directions,
     route_placeholders,
     unchecked_route,
 )
-from .model import Link
+from .model import Link, Way
 from .netem import NetEmImpairer
 from .params import FIRST_SELECTOR_BAND, ImpairmentParams, ScopedState, Selector
 from .placement import (
@@ -96,14 +99,22 @@ from .placement import (
     is_netem_capable,
     lab_host,
     not_netem_capable,
-    origin_end,
     parse_ip_addr,
+    placed_end,
 )
 from .probes import PingStats, pick_backend
-from .protect import protected_traffic
+from .protect import ProtectedTraffic, protected_traffic
+from .receive import (
+    HookKind,
+    ReceiveUnsupportedError,
+    ensure_receive_works,
+    read_links,
+    read_receive_side,
+)
 from .resolve import lab_endpoint_plan
 from .sandbox import (
     SUBNET,
+    SWEPT_DEVICE_COMMANDS,
     Sandbox,
     fresh_sandbox,
     new_sandbox,
@@ -113,13 +124,15 @@ from .sandbox import (
     sweep_stale,
     teardown_commands,
 )
+from .site import Site, SiteOwner
+from .sitecore import SiteChange, clear_site, ensure_ingress_capable, impair_site, undo_changes
 
 if TYPE_CHECKING:
     from ..lab_view import LabView
 
 FEATURES = [
     "read-back", "delay", "jitter", "loss", "duplicate", "reorder",
-    "corrupt", "rate", "port range", "side", "expire",
+    "corrupt", "rate", "port range", "side", "expire", "receive",
 ]  # fmt: skip
 """Every feature ``otto link check`` knows, in report order."""
 
@@ -177,7 +190,8 @@ class LinkCheckHost:
     cannot tell."""
     protected: dict[str, list[str]] = field(default_factory=dict)
     """Placement netdev -> the traffic an impairment there keeps unimpaired,
-    one line each, empty when otto depends on nothing there. A netdev that
+    one line each, empty when otto depends on nothing there. The traffic a
+    netdev receives has its own entry, ``"<netdev> (in)"``. A netdev that
     cannot be impaired has one line, ``refused:`` and the reason."""
 
 
@@ -347,6 +361,55 @@ async def _run_expire(ctx: _SandboxCtx) -> FeatureResult:
     return judge_expire(await _read(ctx), waited_s=_EXPIRE_WAIT_S, expire_s=_EXPIRE_S)
 
 
+async def _run_receive(ctx: _SandboxCtx) -> FeatureResult:
+    """Impair what the veth receives, by the calls ``impair`` and ``repair`` make, and judge it.
+
+    It uses the host's own impairer, since that decides whether the receiving
+    side can be impaired there. Only a host that lacks the feature skips the row.
+    Whatever the probe says, the clear is made after it, and it has to leave
+    nothing behind.
+    """
+    host, site = ctx.host, Site(ctx.host.id, ctx.dev, Way.IN)
+    owner = SiteOwner(ctx.sb.name, ctx.sb.name, "receive")
+
+    def note(command: str, result: CommandResult) -> None:
+        ctx.ran.append(command)
+        if result.output:
+            ctx.said.append(result.output)
+
+    async def clear() -> None:
+        await clear_site(host, impairer, site, owner, selector=None)
+        side = await read_receive_side(host, ctx.dev)
+        if side.info is not None or side.hook is not HookKind.NONE:
+            raise LinkCommandFailedError(f"the clear of {ctx.dev} left something there: {side}")
+
+    from ..lifecycle import undone_after
+
+    noting = ON_CHANGE.set(note)
+    try:
+        impairer = impairer_for(host)
+        try:
+            ensure_ingress_capable(host, impairer, site)
+            await ensure_receive_works(host, ctx.dev, await read_links(host), impairer)
+        except ReceiveUnsupportedError as e:
+            return FeatureResult("receive", Verdict.SKIPPED, hint=str(e))
+        change = SiteChange(host, impairer, site, owner)
+        params = ImpairmentParams(delay_ms=_DELAY_MS)
+        try:
+            await impair_site(change, params, expire=None, launch=launch_timer, checked=True)
+        except BaseException as exc:
+            await undo_changes([change], exc)
+            raise
+        async with undone_after(clear, what=f"the clear of {ctx.dev} on {host.id}"):
+            return await rows.delay_verdict(ctx, _DELAY_MS, feature="receive")
+    except LinkHostUnreachableError as e:
+        raise CheckHostUnreachableError(str(e)) from e
+    except (LinkCommandFailedError, ValueError) as e:
+        return FeatureResult("receive", Verdict.FAIL, detail=str(e))
+    finally:
+        ON_CHANGE.reset(noting)
+
+
 _RUNNERS: dict[str, Callable[[_SandboxCtx], Awaitable[FeatureResult]]] = {
     "read-back": _run_read_back,
     "delay": _run_delay,
@@ -359,6 +422,7 @@ _RUNNERS: dict[str, Callable[[_SandboxCtx], Awaitable[FeatureResult]]] = {
     "port range": _run_port_range,
     "side": _run_side,
     "expire": _run_expire,
+    "receive": _run_receive,
 }
 
 
@@ -435,22 +499,32 @@ class _Protection:
     protected: dict[str, list[str]]
 
 
+def _netdev(placement: Placement) -> str:
+    """Name a placement's netdev, and that it is the traffic it receives when it is."""
+    return f"{placement.netdev}{placement.way.mark}"
+
+
 async def _protection(lab: Any, host: Any, placements: list[Placement]) -> _Protection:
     """Ask :func:`~otto.link.protect.protected_traffic` about each placement netdev of *host*."""
     management = None
     protected: dict[str, list[str]] = {}
+    asked: dict[str, ProtectedTraffic | LinkCommandFailedError] = {}
     for placement in placements:
-        if placement.netdev in protected:
-            continue
-        try:
-            found = await protected_traffic(lab, host, placement.netdev)
-        except LinkCommandFailedError as exc:
-            protected[placement.netdev] = [f"{_NOT_READ}{exc}"]
+        if placement.netdev not in asked:
+            try:
+                asked[placement.netdev] = await protected_traffic(lab, host, placement.netdev)
+            except LinkCommandFailedError as exc:
+                asked[placement.netdev] = exc
+        found = asked[placement.netdev]
+        if isinstance(found, LinkCommandFailedError):
+            protected[_netdev(placement)] = [f"{_NOT_READ}{found}"]
             continue
         if found.management is not None:
             management = found.management.describe()
-        protected[placement.netdev] = (
-            [f"{_REFUSED}{found.refusal}"] if found.refusal is not None else found.exempt()
+        protected[_netdev(placement)] = (
+            [f"{_REFUSED}{found.refusal}"]
+            if found.refusal is not None
+            else found.for_way(placement.way).exempt()
         )
     return _Protection(management, protected)
 
@@ -597,10 +671,10 @@ async def _placements(lab: Any, link: Link, directions: frozenset[FlowDirection]
             placements = (await place_endpoints(lab, link, plan, tolerant=False)).placements
         except ValueError as refused:
             return _Resolved([], {}, refusal=str(refused))
-        # Each named direction lands on its ORIGIN endpoint, whose ip is on that
-        # netdev. A routed one's netdev may not carry that ip, so it gets none.
-        origins = {p: origin_end(link, p.direction) for p in placements if not p.resolved}
-        return _Resolved(placements, {p: end.ip for p, end in origins.items() if end.ip})
+        # The ip of the endpoint a direction is placed on is on that netdev. A
+        # routed one's netdev may not carry that ip, so it gets none.
+        ends = {p: placed_end(link, p.direction, p.way) for p in placements if not p.resolved}
+        return _Resolved(placements, {p: end.ip for p, end in ends.items() if end.ip})
     middlebox_id = link.impair or ""
     middlebox = lab_host(lab, middlebox_id)
     addr = await check_read(middlebox, _ADDR_SHOW_COMMAND)
@@ -632,9 +706,9 @@ def _dry_run_plan(
         host_ids = [middlebox]
     else:
         placements = route_placeholders(link, plan)
-        lines = [f"placement {p.direction.value} on {p.host_id}/{p.netdev}" for p in placements]
-        lines += [f"not checked: {unchecked_route(link, d)}" for d in plan.unnamed]
-        wheres = {p.direction: f"{p.host_id}/{p.netdev}" for p in placements}
+        wheres = {p.direction: f"{p.host_id}/{_netdev(p)}" for p in placements}
+        lines = [f"placement {d.value} on {where}" for d, where in wheres.items()]
+        lines += [f"not checked: {unchecked_route(link, d, plan.ways[d])}" for d in plan.unnamed]
         host_ids = list(dict.fromkeys(p.host_id for p in placements))
     probing = any(f in rows.PROBE_ROWS for f in features)
     ports = ", ".join(str(p) for p in rows.LISTEN_PORTS)
@@ -812,7 +886,7 @@ def _heading(host: LinkCheckHost) -> str:
 
     def netdev(p: Placement) -> str:
         address = host.addresses.get(p.netdev)
-        return f"{p.netdev} {address}" if address else p.netdev
+        return f"{_netdev(p)} {address}" if address else _netdev(p)
 
     if not host.placements:
         where = "(interfaces unresolved)"
@@ -878,6 +952,14 @@ def link_sections(report: LinkCheckReport) -> list[CheckSection]:
 # --------------------------------------------------------------------------
 
 
+_RECEIVE_COMMANDS = 45
+"""The commands the ``receive`` row sends beside its ping, each without a timer of its own.
+
+Hand-counted for a veth the check has just made, so nothing is left on it, and
+nothing keeps its traffic unimpaired. One that fails ends the row sooner, and
+what is then put back is less than what was still to come."""
+
+
 def _row_worst_s(feature: str) -> float:
     """One sandbox row with every probe timing out, plus the clear that follows it.
 
@@ -903,6 +985,7 @@ def _row_worst_s(feature: str) -> float:
         "port range": 3 * rows.CONNECT_SAMPLES * rows.connect_worst_s() + scoped,
         "side": 2 * rows.CONNECT_SAMPLES * rows.connect_worst_s() + scoped,
         "expire": k + k + _EXPIRE_WAIT_S + read,
+        "receive": _RECEIVE_COMMANDS * k + rows.ping_worst_s(rows.DELAY_PING),
     }
     return cost[feature] + k
 
@@ -916,7 +999,8 @@ def _sandbox_worst_s(features: list[str]) -> float:
     """
     k = COMMAND_ALLOWANCE_S
     sb = new_sandbox("000000")
-    sweep = k + len(teardown_commands(sb)) * k  # the listing, then one leftover's teardown
+    # The two listings, then one leftover's teardown and the removal of its ifb device.
+    sweep = 2 * k + (len(teardown_commands(sb)) + SWEPT_DEVICE_COMMANDS) * k
     return (
         k
         + probe_worst_s(ELEVATION_TIMEOUT_S)

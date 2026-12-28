@@ -18,11 +18,12 @@ from otto.link.manage import (
     repair_all,
     repair_link,
 )
-from otto.link.model import Link, LinkEndpoint
+from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.params import ImpairmentParams
 from otto.link.placement import (
     BOTH_DIRECTIONS,
     FlowDirection,
+    Placement,
     impairment_refusal,
     is_netem_capable,
     not_netem_capable,
@@ -31,6 +32,7 @@ from otto.link.resolve import lab_placements
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
+from ._receive_model import ReceiveHost
 from .test_manage_impair import TEST1_ADDR, TEST2_ADDR, TEST3_ADDR, FakeHost
 
 
@@ -189,54 +191,56 @@ def test_lab_placements_and_impairment_refusal_give_one_answer():
 # --- one flagged end -------------------------------------------------------------
 
 
+SENT = Placement("test1", "eth1.100", FlowDirection.A_TO_B)
+RECEIVED = Placement("test1", "eth1.100", FlowDirection.B_TO_A, way=Way.IN)
+
+
 def _half_lab():
-    test1, test2 = _flagged("test1"), _silent("test2")
+    test1 = ReceiveHost(id="test1", ip="10.10.200.11", addr_text=TEST1_ADDR)
+    test2 = _silent("test2")
     return _lab(test1, test2), test1, test2
 
 
 @pytest.mark.asyncio
 async def test_from_the_flagged_end_is_accepted_and_only_it_is_contacted():
     lab, test1, test2 = _half_lab()
-    test1.qdisc_texts = ["", "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms\n"]
     report = await impair_link(
         lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1"
     )
-    assert [p.placement.host_id for p in report.applied] == ["test1"]
-    assert test1.commands
+    assert [p.placement for p in report.applied] == [SENT]
+    assert test1.rx.clean
     _nothing_sent([test2])
 
 
 @pytest.mark.asyncio
-async def test_both_directions_are_refused_naming_the_unflagged_end():
+async def test_both_directions_are_impaired_on_the_flagged_end():
     lab, test1, test2 = _half_lab()
-    with pytest.raises(ValueError, match="not marked netem_capable") as refused:
-        await impair_link(lab, ident="edge", params=ImpairmentParams(delay_ms=50.0))
-    assert str(refused.value) == SENTENCE_TEST2
-    assert test1.commands == []
+    report = await impair_link(lab, ident="edge", params=ImpairmentParams(delay_ms=50.0))
+    assert [p.placement for p in report.applied] == [SENT, RECEIVED]
+    assert test1.rx.hooks == {"eth1.100": ["ottoifb2"]}
+    repaired = await repair_link(lab, ident="edge")
+    assert repaired.cleared == [SENT, RECEIVED]
+    assert test1.rx.clean
     _nothing_sent([test2])
 
 
 @pytest.mark.asyncio
-async def test_from_the_unflagged_end_is_refused():
-    lab, _test1, test2 = _half_lab()
-    with pytest.raises(ValueError, match="not marked netem_capable") as refused:
-        await impair_link(
-            lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test2"
-        )
-    assert str(refused.value) == SENTENCE_TEST2
-    _nothing_sent([test2])
-
-
-@pytest.mark.asyncio
-async def test_repair_clears_the_flagged_origin_and_leaves_the_other_unasked():
+async def test_from_the_unflagged_end_is_what_the_flagged_one_receives():
     lab, test1, test2 = _half_lab()
-    report = await repair_link(lab, ident="edge")
-    assert report.unreachable == []
-    assert test1.commands, "the flagged origin's direction was not looked at"
-    _nothing_sent([test2])
-    assert lab_placements(lab, LINK, BOTH_DIRECTIONS, clearing=True) == lab_placements(
-        lab, LINK, {FlowDirection.A_TO_B}
+    report = await impair_link(
+        lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test2"
     )
+    assert [p.placement for p in report.applied] == [RECEIVED]
+    assert test1.qdisc == ""
+    _nothing_sent([test2])
+
+
+def test_every_verb_places_a_half_flagged_link_the_same_way():
+    lab, _test1, _test2 = _half_lab()
+    for clearing in (False, True):
+        placed = lab_placements(lab, LINK, BOTH_DIRECTIONS, clearing=clearing)
+        assert placed == [SENT, RECEIVED]
+    assert impairment_refusal(lab=lab, link=LINK) is None
 
 
 # --- in-path ------------------------------------------------------------------------
@@ -323,7 +327,8 @@ async def test_read_link_states_rows_carry_the_sentence_as_the_reason():
 
 @pytest.mark.asyncio
 async def test_a_mixed_lab_s_sweeps_contact_flagged_hosts_only():
-    test1, test2, test3 = _flagged("test1"), _silent("test2"), _silent("test3")
+    _half, test1, test2 = _half_lab()
+    test3 = _silent("test3")
     lab = _lab(test1, test2, test3, links=[LINK, INPATH])
     report = await repair_all(lab=lab)
     assert report.skipped == []
@@ -433,7 +438,7 @@ async def test_cleanup_names_a_decline_on_the_flagged_end_of_a_half_flagged_link
     from otto.result import Status
 
     lab, test1, test2 = _half_lab()
-    test1.qdisc_texts = ["qdisc tbf 8001: root refcnt 2 rate 1Mbit burst 1600b lat 10ms\n"]
+    test1.qdisc = "qdisc tbf 8001: root refcnt 2 rate 1Mbit burst 1600b lat 10ms\n"
     result = await _reset_impairments(_ctx(monkeypatch, lab))
     assert result.status is Status.Skipped, result.msg
     assert LINK.id in result.msg
@@ -476,8 +481,9 @@ async def test_cleanup_names_a_foreign_qdisc_on_the_named_end_of_a_half_named_li
     result = await _reset_impairments(_ctx(monkeypatch, lab))
     assert result.status is Status.Skipped, result.msg
     assert HALF_NAMED.id in result.msg
-    # test2's end names no interface: each sweep asks its route, and nothing more.
-    assert set(test2.commands) == {"ip route get 10.10.201.11"}
+    # test2's end names no interface: each sweep asks its route, and every
+    # flagged host for the devices otto made, and nothing more.
+    assert set(test2.commands) == {"ip route get 10.10.201.11", "ip -o link show"}
 
 
 @pytest.mark.asyncio
@@ -492,6 +498,6 @@ async def test_cleanup_fails_a_link_whose_unnamed_ends_have_no_route(monkeypatch
     assert result.status is Status.Failed, result.msg
     assert "declare interfaces on 'test1'" in result.msg
     assert (test1.commands, test2.commands) == (
-        ["ip route get 10.10.202.12"],
-        ["ip route get 10.10.201.11"],
+        ["ip route get 10.10.202.12", "ip -o link show"],
+        ["ip route get 10.10.201.11", "ip -o link show"],
     )

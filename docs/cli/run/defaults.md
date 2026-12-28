@@ -426,13 +426,13 @@ the library that owns it rather than issuing `tc` or `kill` itself:
 
 | Step | Call | Scope |
 | ---- | ---- | ----- |
-| `--reset-impairments` | `otto.link.manage.repair_all(lab=ctx.unscoped.lab)` | every static link in the lab, in the run's scope or not — only the impairable ones can carry otto's netem |
+| `--reset-impairments` | `otto.link.manage.repair_all(lab=ctx.unscoped.lab)` | every static link in the lab, in the run's scope or not — only the impairable ones can carry otto's netem — and every device otto made for received traffic on the lab's `netem_capable` hosts |
 | `--remove-tunnels` | `otto.tunnel.manage.remove_all_tunnels(lab=ctx.unscoped.lab)` | every otto tunnel in the lab, found by scanning |
 
 Both run even when no host is in play; {ref}`project-scope-empty` says what
 `cleanup` declines then.
 
-Two consequences worth knowing before you rely on either.
+These are worth knowing before you rely on either.
 
 **A qdisc otto did not create is left alone.** `repair_all` refuses to clear a
 foreign root qdisc — the `tc` configuration a colleague put on a shared host is
@@ -446,6 +446,13 @@ cleared an impairment on the end it can see, and is not mentioned when it
 cleared nothing (see
 [When one end is out of scope](../link/repair.md#when-one-end-is-out-of-scope)).
 A link otto tried and failed to repair is a failure, as usual.
+
+**An impairment of received traffic goes, whoever made it.** otto knows the
+device it makes for received traffic without a link. So on a shared host
+`cleanup` also ends such an impairment that somebody else's otto made, even when
+your lab has no link there (see
+[repairing every link](../link/repair.md)). A `netem_capable` host that is down
+makes the reset a failure, because something may be left on it.
 
 **A link that could never have been impaired is not a decline at all.**
 `repair_all` files those in the same bucket (an implicit edge to the local

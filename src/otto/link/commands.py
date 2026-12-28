@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing_extensions import final
 
 from .params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
+from .receive import no_leaf_condition, own_tree_condition, removal_script
 
 __all__ = [
     "SitePlan",
@@ -326,27 +327,51 @@ def clear_script_in(args: str) -> str | None:
     return None if found is None else found["clear"]
 
 
-def whole_clear_script(impairer: LinkImpairer, netdev: str) -> str:
-    """Return the script that removes everything otto put on *netdev*."""
-    return " && ".join(site_commands(impairer, netdev, current=None, target=ScopedState.clean()))
+def whole_clear_script(impairer: LinkImpairer, netdev: str, *, source: str | None = None) -> str:
+    """Return the script that removes everything otto put on *netdev*.
+
+    With *source*, *netdev* is the device otto redirects what *source*
+    receives to. The script then clears it only while it is otto's and
+    holds a root of otto's, and removes the redirect and the device after it.
+    """
+    clear = " && ".join(site_commands(impairer, netdev, current=None, target=ScopedState.clean()))
+    if source is None:
+        return clear
+    return " && ".join(
+        [
+            own_tree_condition(impairer, netdev),
+            clear,
+            removal_script(source, netdev),
+        ]
+    )
 
 
 def selector_clear_script(
-    impairer: LinkImpairer, netdev: str, *, band: int, selector: Selector
+    impairer: LinkImpairer, netdev: str, *, band: int, selector: Selector, source: str | None = None
 ) -> str:
     """Return the script that removes one selector, then the root when nothing impaired is left.
 
     The impairer names the test for an empty tree. One that names none gets
     the plain test, true when no filter is left on the root.
+
+    With *source*, as in :func:`whole_clear_script`, that test must come from
+    a read that succeeded, so a read that failed ends the script with the
+    other selectors in place.
     """
+    removal = " && ".join(selector_removal_commands(impairer, netdev, band=band, selector=selector))
+    if source is not None:
+        return " && ".join(
+            [
+                own_tree_condition(impairer, netdev),
+                removal,
+                no_leaf_condition(impairer, netdev),
+                impairer.clear_command(netdev),
+                removal_script(source, netdev),
+            ]
+        )
     condition = impairer.scoped_empty_condition(netdev=netdev)
     if condition is None:
         condition = '[ -z "$(' + impairer.scoped_read_commands(netdev=netdev)[1] + ')" ]'
     return (
-        " && ".join(selector_removal_commands(impairer, netdev, band=band, selector=selector))
-        + " && if "
-        + condition
-        + "; then "
-        + whole_clear_script(impairer, netdev)
-        + "; fi"
+        removal + " && if " + condition + "; then " + whole_clear_script(impairer, netdev) + "; fi"
     )

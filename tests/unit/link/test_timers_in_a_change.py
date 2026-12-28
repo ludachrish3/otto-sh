@@ -1052,9 +1052,9 @@ class TestFootprints:
 
     async def _judge(self, host: LabKernelHost, held: list[HeldTimer]) -> bool | None:
         site = Site("test1", DEVS["test1"])
-        tree = await read_tree(host, imp, site)
+        tree = await read_tree(host, imp, site.netdev)
         [timer] = held
-        clear = clear_of(imp, site, timer)
+        clear = clear_of(imp, site, timer, site.netdev)
         return footprints(imp, tree, [clear]).get(clear)
 
     @pytest.mark.asyncio

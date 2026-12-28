@@ -24,6 +24,28 @@ dataplane  test1@eth1.100 <-> test2@eth1.200  via test3  a->b: -  b->a: -
   not otto's` for a root qdisc otto did not generate, `-` for a clean
   (unimpaired) placement, or `?` when that placement's host couldn't be
   reached this pass — absence there means "unknown," not "clean."
+- A direction impaired where it is received (see
+  [Where each direction is placed](impair.md#where-each-direction-is-placed))
+  has an indented row that names the interface. The row is there whether or not
+  the direction is impaired:
+
+  ```text
+  edge  test1@eth1.100 <-> test2@eth1.200  via -  a->b: delay 50ms  b->a: delay 50ms
+    b->a placed on test1/eth1.100 (in)
+  ```
+
+  Four texts appear only in such a direction. `foreign ingress hook or qdisc
+  — not otto's` means the interface has an ingress hook otto did not create.
+  `not impaired, but an ifb device of otto's was left (repair removes it)` is
+  what an interrupted `impair` leaves. `everything is lost` means the interface
+  receives nothing, because the device its traffic is redirected to is down or
+  gone. The indented row says which. `repair` ends the first; for the second the
+  row has the `tc` command. `not supported by the host's impairer`
+  means a [custom impairer](../../extend/network-api.md#custom-impairers-and-received-traffic)
+  that handles only what a host sends.
+
+  When `repair` could not remove the device, the indented row ends with the
+  reason: `otto's ifb device stays there: <why>`.
 - A link that can't be impaired shows `n/a` in both direction columns and
   states why on its own indented row:
 
@@ -39,9 +61,8 @@ dataplane  test1@eth1.100 <-> test2@eth1.200  via test3  a->b: -  b->a: -
   The structural half is also available on its own, as
   `otto.link.placement.impairment_refusal(link=link)` — no lab, no `await`, no live
   address fetch; `find_link` resolving a link does not mean `impair` can act on
-  it. It takes the directions you mean, and they matter: a link between one
-  host marked `netem_capable` and one host without the flag is refused both ways but accepted for
-  `--from` the flagged end.
+  it. Pass it the lab as well and it also judges the `netem_capable` flags: a
+  link with one marked end is accepted in both directions.
 
 An end that names no interface, on a host that declares none, is shown on
 the netdev its route names, marked `(resolved)` (see
@@ -101,11 +122,26 @@ this shape:
 <host> could not be fully read for impairments no link places (<netdevs>): <why>
 ```
 
-`list` looks for these only on `netem_capable` hosts that have a link end
-with no interface. A lab whose links all name their interfaces sends no
-extra command. An in-path link's middlebox placement and the named end of a
-link with one `netem_capable` host count as placed, so they are never
+`list` looks for these trees only on `netem_capable` hosts that have a link
+end with no interface. An in-path link's middlebox placement and the named end
+of a link with one `netem_capable` host count as placed, so they are never
 reported here.
+
+The name of the device otto makes for received traffic says which interface it
+serves, so otto knows it without a link. `list` looks for it with
+one `ip -o link show` on every `netem_capable` host, and `repair --all` removes
+it:
+
+```text
+test1/eth3 (in) holds a device of otto's for the traffic it receives, which no link places there: clear it with 'otto link repair --all'
+test1/ottoifb77 is a device of otto's that serves no interface: clear it with 'otto link repair --all'
+```
+
+The second line is for a device whose interface is gone, or one that an
+interrupted `impair` had tried the host out on. A device that has to stay for
+now has the reason in its row, for example `the device stays: an 'otto link
+check' that may still be running uses it`. The command is there too while
+something is impaired through the device, because `repair --all` ends that.
 
 ## Listing: selector rows
 

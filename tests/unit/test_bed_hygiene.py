@@ -13,6 +13,8 @@ import pytest
 
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams
+from otto.link.placement import LINK_SHOW_COMMAND, parse_ip_link
+from otto.link.receive import IFB_ADDRESS, HookKind, ReceiveSide
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
@@ -25,6 +27,7 @@ from tests._fixtures.bed_hygiene import (
     HygieneSnapshot,
     ProbeFailedError,
     QdiscReads,
+    ReceiveSides,
     diff_snapshots,
     echo_pids,
     format_hygiene_report,
@@ -38,6 +41,7 @@ from tests._fixtures.bed_hygiene import (
     snapshot_host,
     tunnel_ids,
 )
+from tests._fixtures.ip_link import LINK_LO, link_line
 from tests._fixtures.own_exec_fakes import StockOwnHost, patch_public_exec
 from tests.unit.link.test_manage_impair import FILTER_SCOPED_ONE, QDISC_SCOPED_ONE
 
@@ -184,7 +188,7 @@ class _ScriptedHost:
     canned_outputs: dict[str, str] = field(default_factory=dict)
 
     async def exec(self, cmd: str, timeout: float | None = None, **_: object) -> CommandResult:
-        output = self.canned_outputs.get(cmd, "")
+        output = {LINK_SHOW_COMMAND: LINK_LO, **self.canned_outputs}.get(cmd, "")
         return CommandResult(status=Status.Success, output=output, command=cmd)
 
 
@@ -267,7 +271,8 @@ class _TerminalOnlyHost:
     async def exec(self, cmd: str, **kw: object) -> CommandResult:
         assert "terminal" not in kw, f"a terminal-only host refuses terminal=..., got {kw}"
         self.calls.append((cmd, kw))
-        return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
+        output = LINK_LO if cmd == LINK_SHOW_COMMAND else ""
+        return CommandResult(status=Status.Success, output=output, command=cmd, retcode=0)
 
 
 @pytest.mark.asyncio
@@ -291,6 +296,60 @@ async def test_netdevs_from_a_coloured_listing_are_never_typed(monkeypatch):
     snap = await snapshot_host(host)
     assert sorted(snap.qdiscs) == ["lo"]
     assert not [c for c in host.commands if "\x1b" in c], host.commands
+
+
+LINKS = (
+    LINK_LO
+    + link_line(2, "eth1")
+    + link_line(5, "ottoifb2", address=IFB_ADDRESS)
+    + link_line(6, "ottotry2", address=IFB_ADDRESS)
+    + link_line(7, "ottoifb77", address=IFB_ADDRESS)
+)
+LEFT = ReceiveSide(hook=HookKind.NONE, device="ottoifb2", info=parse_ip_link(LINKS)["ottoifb2"])
+FOREIGN_HOOK = ReceiveSide(hook=HookKind.FOREIGN, device="ottoifb3")
+EMPTY_HOOK = ReceiveSide(hook=HookKind.EMPTY, device="ottoifb4")
+
+
+@pytest.mark.asyncio
+async def test_snapshot_host_reads_each_receiving_side_and_ottos_devices_apart():
+    """An ifb device of otto's goes with its redirect, so it is no qdisc of its own."""
+    listing = "".join(
+        f"qdisc noqueue 0: dev {dev} root refcnt 2\n" for dev in ("lo", "eth1", "ottoifb2")
+    )
+    snap = await snapshot_host(
+        _ScriptedHost(canned_outputs={LINK_SHOW_COMMAND: LINKS, _NETDEV_PROBE: listing})
+    )
+    assert sorted(snap.qdiscs) == ["eth1", "lo"]
+    assert snap.receive == ReceiveSides(
+        sides={"eth1": LEFT},
+        unused=frozenset({"ottotry2", "ottoifb77"}),
+        devices=frozenset({"ottoifb2", "ottotry2", "ottoifb77"}),
+    )
+
+
+def test_a_new_receiving_side_is_a_leftover_and_an_old_one_is_not():
+    left = ReceiveSides(sides={"eth1": LEFT}, unused=frozenset({"ottoifb77"}))
+    joined = "\n".join(diff_snapshots(_snap(), _snap(receive=left)))
+    assert "eth1: receiving side changed" in joined
+    assert "ottoifb77" in joined
+    assert diff_snapshots(_snap(receive=left), _snap(receive=left)) == []
+
+
+def test_every_receiving_side_is_residual_and_a_foreign_hook_is_said_to_stay():
+    dirt = residual_dirt(
+        _snap(
+            receive=ReceiveSides(
+                sides={"eth1": LEFT, "eth2": FOREIGN_HOOK, "eth3": EMPTY_HOOK},
+                unused=frozenset({"ottoifb77"}),
+            )
+        )
+    )
+    assert dirt == [
+        "eth1: otto ifb device ottoifb2",
+        "eth2: foreign ingress hook (not otto's, kept)",
+        "eth3: empty ingress hook (nobody's, kept)",
+        "unused otto ifb device: ottoifb77",
+    ]
 
 
 def test_tunnel_ids_and_listener_pids_read_the_snapshots_own_lines():

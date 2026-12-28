@@ -6,6 +6,8 @@ call passes ``timeout=IMPAIR_HOST_TIMEOUT`` and a down host is a loud,
 host-named :class:`LinkHostUnreachableError`, never a skip.
 """
 
+from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Any
 
 from ..errors import OttoError
@@ -19,6 +21,11 @@ VERIFY_FAILED = "post-apply verify failed"
 The one outcome ``otto link check --live`` must tell apart from the other
 command failures: it means otto could not read back the tree it just wrote.
 """
+
+
+ON_CHANGE: ContextVar[Callable[[str, Any], None] | None] = ContextVar("on_change", default=None)
+"""Called with each privileged command and its result. ``otto link check`` sets it, to show
+what the calls that ``impair`` and ``repair`` make really sent."""
 
 
 class LinkHostUnreachableError(OttoError, RuntimeError):
@@ -149,6 +156,10 @@ async def root_run(host: Any, cmd: str) -> Any:
     re-read), or by the caller judging the result itself, as a timer's launch
     is. It is returned, so the caller can.
     """
-    return await root_run_or_unreachable(
+    result = await root_run_or_unreachable(
         host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
     )
+    on_change = ON_CHANGE.get()
+    if on_change is not None:
+        on_change(cmd, result)
+    return result

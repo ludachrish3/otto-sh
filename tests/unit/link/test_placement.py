@@ -1,11 +1,12 @@
 """Placement resolution (endpoint + in-path) and the two mandatory refusals."""
 
 from ipaddress import IPv6Interface
+from types import SimpleNamespace
 
 import pytest
 
 from otto.host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
-from otto.link.model import Link, LinkEndpoint
+from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.placement import (
     ADDR_SHOW_COMMAND,
     LINK_SHOW_COMMAND,
@@ -17,12 +18,16 @@ from otto.link.placement import (
     endpoint_plan,
     ensure_not_local_link,
     inpath_placements,
+    link_ways,
     parse_ip6_addr,
     parse_ip_addr,
     parse_ip_link,
     route_dev,
+    seen_from_placed,
+    sending_ways,
     stacked_below,
 )
+from tests._fixtures.fleet import DoubleLab
 
 BOTH = {FlowDirection.A_TO_B, FlowDirection.B_TO_A}
 
@@ -70,12 +75,57 @@ class TestEndpointPlacements:
 
     def test_endpoint_plan_splits_named_and_unnamed(self) -> None:
         bare = Link(a=LinkEndpoint(host="a-seed"), b=LINK.b)
-        plan = endpoint_plan(bare, BOTH)
+        plan = endpoint_plan(bare, BOTH, sending_ways())
         assert plan == EndpointPlan(
             placements=[Placement("test2", "eth1.200", FlowDirection.B_TO_A)],
             unnamed=[FlowDirection.A_TO_B],
+            ways=sending_ways(),
         )
-        assert endpoint_plan(LINK, BOTH).unnamed == []
+        assert endpoint_plan(LINK, BOTH, sending_ways()).unnamed == []
+
+    def test_a_direction_that_is_received_is_placed_on_the_other_end(self) -> None:
+        ways = {FlowDirection.A_TO_B: Way.OUT, FlowDirection.B_TO_A: Way.IN}
+        assert endpoint_plan(LINK, BOTH, ways).placements == [
+            Placement("test1", "eth1.100", FlowDirection.A_TO_B),
+            Placement("test1", "eth1.100", FlowDirection.B_TO_A, way=Way.IN),
+        ]
+
+
+class TestWhereEachDirectionIsPlaced:
+    """An end otto may impair carries its peer's direction too when the peer is not marked."""
+
+    @staticmethod
+    def _ways(*, a: bool, b: bool, link: Link = LINK) -> dict[FlowDirection, Way]:
+        hosts = {
+            "test1": SimpleNamespace(id="test1", netem_capable=a),
+            "test2": SimpleNamespace(id="test2", netem_capable=b),
+        }
+        return link_ways(DoubleLab(hosts=hosts, links=[link]), link)
+
+    @pytest.mark.parametrize(
+        ("a", "b", "a_to_b", "b_to_a"),
+        [
+            (True, True, Way.OUT, Way.OUT),
+            (True, False, Way.OUT, Way.IN),
+            (False, True, Way.IN, Way.OUT),
+            (False, False, Way.OUT, Way.OUT),
+        ],
+    )
+    def test_by_which_ends_are_marked(self, a: bool, b: bool, a_to_b: Way, b_to_a: Way) -> None:
+        assert self._ways(a=a, b=b) == {
+            FlowDirection.A_TO_B: a_to_b,
+            FlowDirection.B_TO_A: b_to_a,
+        }
+
+    def test_the_direction_seen_from_a_receiving_placement_is_turned_round(self) -> None:
+        for direction in BOTH:
+            assert seen_from_placed(direction, Way.OUT) is direction
+            assert seen_from_placed(direction, Way.IN) is not direction
+
+    def test_describe_marks_what_is_received(self) -> None:
+        sent = Placement("test1", "eth1", FlowDirection.A_TO_B)
+        received = Placement("test1", "eth1", FlowDirection.B_TO_A, way=Way.IN)
+        assert (sent.describe(), received.describe()) == ("test1/eth1", "test1/eth1 (in)")
 
 
 class TestPlacementDescribe:
@@ -155,7 +205,13 @@ class TestParseIpLink:
     def test_a_vlan_names_its_lower_device(self) -> None:
         links = parse_ip_link(LINK_SHOW)
         assert links["bond0.100"] == LinkInfo(
-            name="bond0.100", lower="bond0", master=None, qlen=1000
+            name="bond0.100",
+            lower="bond0",
+            master=None,
+            qlen=1000,
+            index=4,
+            up=True,
+            address="52:54:00:12:34:56",
         )
         assert links["eth2.7"].lower == "eth2"
 

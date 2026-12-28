@@ -14,6 +14,7 @@ from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.link import protect, route
 from otto.link.hostio import LinkCommandFailedError
+from otto.link.model import Way
 from otto.link.params import Guard
 from otto.link.placement import parse_ip6_addr, parse_ip_addr, parse_ip_link
 from otto.link.protect import (
@@ -656,6 +657,19 @@ def test_guard_describe_lists_ports_then_the_fixed_exemptions() -> None:
         "ICMP destination-unreachable",
         "IPv4 packets with options",
     ]
+
+
+def test_the_guard_for_received_traffic_has_the_ports_in_each_others_place() -> None:
+    """A login to port 22 arrives with 22 as its destination, and leaves with it as its source."""
+    guard = Guard(source_ports=frozenset({22}), destination_ports=frozenset({23}))
+    sent = protect.ProtectedTraffic(
+        host_id="h", netdev="eth0", legs=[], guard=guard, refusal=None, management=None
+    )
+    received = sent.for_way(Way.IN)
+    assert received.guard == Guard(source_ports=frozenset({23}), destination_ports=frozenset({22}))
+    assert received.for_way(Way.IN) is received
+    assert received.for_way(Way.OUT).guard == guard
+    assert sent.for_way(Way.OUT) is sent
 
 
 class TestRawRouteAnswers:

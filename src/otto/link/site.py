@@ -6,25 +6,18 @@ there; a :class:`SiteOwner` is the link's own words for error text. None of
 them reads or changes a host: the functions in :mod:`otto.link.sitecore` do.
 """
 
-import enum
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from typing_extensions import final
 
+from .model import Way
 from .params import ImpairmentParams, Selector
 
 if TYPE_CHECKING:
     from .placement import Placement
 
 __all__ = ["Site", "SiteOwner", "SiteRecord", "Way", "site_of"]
-
-
-class Way(enum.Enum):
-    """Which way across the interface the impairment shapes traffic."""
-
-    OUT = "out"
-    IN = "in"
 
 
 @final
@@ -35,6 +28,10 @@ class Site:
     host_id: str
     netdev: str
     way: Way = Way.OUT
+
+    def describe(self) -> str:
+        """Return ``host/netdev``, with `` (in)`` for what it receives."""
+        return f"{self.host_id}/{self.netdev}{self.way.mark}"
 
 
 @final
@@ -51,8 +48,8 @@ class SiteRecord:
 
 
 def site_of(placement: "Placement") -> Site:
-    """Return the site a link placement lands on: its host and netdev, outbound."""
-    return Site(placement.host_id, placement.netdev, Way.OUT)
+    """Return the site a link placement lands on."""
+    return Site(placement.host_id, placement.netdev, placement.way)
 
 
 @final

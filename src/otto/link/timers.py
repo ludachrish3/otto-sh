@@ -40,7 +40,7 @@ from .hostio import (
     exec_result,
     root_run,
 )
-from .sentinel import IMPAIR_PS_COMMAND, ImpairTimer, parse_impair_ps, parse_impair_sentinel
+from .sentinel import IMPAIR_PS_COMMAND, ImpairTimer, parse_impair_ps, parse_impair_timer
 
 __all__ = [
     "TIMER_POLL_S",
@@ -178,7 +178,7 @@ def _is_waiting(groups: _Groups, group: int) -> bool:
         return False
     [other] = [m for m in members if m is not leader]
     return (
-        parse_impair_sentinel(_tag(leader)) is not None
+        parse_impair_timer(group, _tag(leader)) is not None
         and _SLEEP_RE.fullmatch(other.args) is not None
     )
 
@@ -351,8 +351,7 @@ async def identify_timers(
             if group not in groups:
                 continue
             leader = _leader(groups, group)
-            named = (timer.link_id, timer.netdev, timer.selector)
-            if leader is None or parse_impair_sentinel(_tag(leader)) != named:
+            if leader is None or parse_impair_timer(timer.pid, _tag(leader)) != timer:
                 unsettled.append(timer.pid)
                 continue
             by_group[group] = HeldTimer(

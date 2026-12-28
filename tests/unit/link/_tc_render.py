@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from otto.link.netem import NetEmImpairer, netem_args
 from otto.link.params import ImpairmentParams, Selector
 from otto.result import CommandResult, Results, Status
+from tests._fixtures.ip_link import LINK_LO
 
 from ._timer_host import TimerTable
 
@@ -285,7 +286,7 @@ class LabKernelHost(KernelHost):
     port: int = 22
     hop: str | None = None
     netem_capable: bool = True
-    link_text: str = ""
+    link_text: str = LINK_LO
     """What ``ip -o link show`` answers, the devices and what they are stacked on."""
 
     def dial_port(self, term: str | None = None) -> int | None:

@@ -27,6 +27,7 @@ from otto.link.placement import FlowDirection
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
+from tests._fixtures.ip_link import LINK_LO
 from tests.conftest import active_context
 
 from ._tc_render import LabKernelHost, filter_show_text, render_scoped_tree
@@ -89,6 +90,8 @@ class FakeHost:
             )
         if cmd == "ip -o addr show":
             return CommandResult(status=Status.Success, output=self.addr_text, command=cmd)
+        if cmd == "ip -o link show":
+            return CommandResult(status=Status.Success, output=LINK_LO, command=cmd)
         if cmd.startswith("tc filter show"):
             text = self.filter_texts.pop(0) if len(self.filter_texts) > 1 else self.filter_texts[0]
             return CommandResult(status=Status.Success, output=text, command=cmd)
@@ -578,7 +581,7 @@ class TestRefusalsAndSafety:
         cancel landing while the restore command is actually in flight must
         not tear it — that is exactly what lifecycle.compensate's shield at
         this call site is for. Without it (bare `await _rollback(...)`), the
-        second cancel lands inside `restore_site`'s `root_run` await and
+        second cancel lands inside `rebuild_tree`'s `root_run` await and
         test1's restore command never reaches the host."""
         lab, test1, test2, _ = _bed()
         test1.qdisc_texts = [

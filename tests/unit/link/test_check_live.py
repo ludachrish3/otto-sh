@@ -772,7 +772,8 @@ class TestEveryCommandSurvivesElevation:
     """Otto elevates by prefix (``SUDO_PROMPT='…' sudo -S <cmd>``), which covers one simple command.
 
     So every command the check sends through ``check_root_run`` must reach
-    ``host.run`` as ONE ``sh -c`` word, and the fully elevated line — built by
+    ``host.run`` as ONE ``sh -c`` word (what ``impair`` and ``repair`` send is
+    one simple command already), and the fully elevated line — built by
     the same ``_elevate`` every posix host uses — must parse in real bash. A
     ``for`` loop, a ``;`` list or a trailing ``&`` sent bare would split
     around ``sudo``. The commands are captured from real check runs (sandbox
@@ -832,7 +833,12 @@ class TestEveryCommandSurvivesElevation:
             # Parsing is not enough: `sudo … s=$X; echo …` parses and still runs its
             # tail unelevated. check_root_run's `sh -c`, or the expire row's timer
             # launch (otto.link.manage), which arrives as its own `bash -c` word.
+            # What the calls of `impair` and `repair` send is one simple command, and
+            # goes bare, so that a sudoers rule for `tc` matches it.
             words = shlex.split(cmd)
+            if words[0] in ("tc", "ip"):
+                assert not set(cmd) & set(";|&<>$`\n"), f"not one simple command: {cmd!r}"
+                continue
             assert words[0] in ("sh", "bash"), cmd
             assert words[1:2] == ["-c"], cmd
             assert len(words) == 3, f"not one shell word: {cmd!r}"

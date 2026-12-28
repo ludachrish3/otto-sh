@@ -21,6 +21,16 @@ carries. Adding `--port N|START:END [--proto P] [--side S]` narrows `repair` to 
 selector instead of the whole placement — see
 [Repairing one selector](#repairing-one-selector).
 
+Where a direction is impaired on what an interface receives (see
+[Where each direction is placed](impair.md#where-each-direction-is-placed)),
+`repair` also removes the redirect and the `ifb` device otto made for it, also
+when an interrupted `impair` left them without an impairment. The row names such
+a placement with `(in)`:
+
+```text
+repaired edge: cleared test1/eth1.100, test1/eth1.100 (in), timers cancelled 0
+```
+
 `repair --all` walks every static link in the lab and never raises: a link
 that structurally can't be impaired (the local-host refusal, a foreign
 qdisc; see [Refusals](safety.md#refusals)) is
@@ -32,6 +42,55 @@ collected as a named failure instead of aborting the rest; if any failures
 occurred, the command reports them and **exits non-zero** — a script
 checking the exit code learns the sweep was incomplete rather than being
 told it fully succeeded.
+
+The sweep also removes every `ifb` device of otto's on the lab's
+`netem_capable` hosts that no link places any more, for example after a link
+was taken out of `lab.json`. It names each one:
+
+```text
+repaired 2 link(s)
+  removed what otto had left on test1/eth3 (in)
+```
+
+So does a device whose interface is gone, and the one an interrupted `impair`
+had tried the host out on. These are named by the device, such as
+`test1/ottoifb77`.
+
+:::{warning}
+Do not run `repair --all` while another otto impairs a link on one of these
+hosts. It repairs that link too, and it removes the device that run may be trying
+the host out on. On a shared host it also ends an impairment of received traffic
+that somebody else's otto made, whether or not your lab has the link. So does
+`otto run cleanup`, which runs the same sweep. A sandbox that a running
+`otto link check` may be using is left alone.
+:::
+
+The sweep asks every `netem_capable` host of the lab, also one that no link uses.
+When one of them is down, otto cannot tell what is left there, so `repair --all`
+reports it as a failure and exits non-zero.
+
+otto takes an impairment of received traffic down in this order: the impairment,
+the redirect, the device. When a step fails, `repair` says what is left and exits
+non-zero; run it again.
+
+These stay, and `repair` says so:
+
+- When you added a filter beside otto's redirect, or put a qdisc or a hook on
+  the device, `repair` ends the impairment and keeps the redirect and the
+  device. The sweep names such a device among the skipped. Remove what you added
+  and run it again.
+- The device, when the interface has a `clsact` hook. otto does not read the
+  filters of such a hook, and one of them may send packets to the device.
+- An ingress hook with nothing in it. An `impair` that was killed can leave one,
+  and so can you. The message names the `tc` command that removes it.
+- A redirect whose device is gone. It drops everything the interface receives,
+  so `repair` fails, and the message names the `tc` command that removes the
+  redirect. The sweep names the interface among the skipped.
+
+On a host whose `ip` cannot list its devices (`ip -o link show`), otto never made
+one. `repair --all` names such a host among the skipped, and still repairs what
+it sends. When a link is impaired where that host receives it, or the host did
+not answer, this is a failure instead.
 
 ## When one end is out of scope
 

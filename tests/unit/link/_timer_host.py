@@ -138,6 +138,9 @@ class TimerTable:
     clear: Callable[[str], bool] = lambda _command: True
     """Runs one command of a clear on the host's tree; false when the kernel rejects it."""
 
+    clearing: int = 0
+    """The group whose clear is running a command: each timer is a shell of its own."""
+
     leafless: Callable[[], bool] = lambda: True
     """What the test before a clear's root delete says."""
 
@@ -378,6 +381,7 @@ class TimerTable:
                     break
                 continue
             self.cleared.append(command)
+            self.clearing = timer.group
             if not self.clear(command):
                 break
         self.end(timer.group)

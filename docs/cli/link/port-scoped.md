@@ -175,9 +175,12 @@ to single out one leg of one service's traffic. `--from a --port 5201
 --side dst` impairs only `a`'s requests to `b`'s service — `a`'s own
 placement, matching packets destined for port 5201 — while `--from b --port
 5201 --side src` impairs only `b`'s replies, matching packets sourced from
-port 5201. No separate ingress/ifb mode is needed: on a static link,
-traffic arriving at `b` *is* traffic leaving `a`, so `--from` alone already
-selects that direction.
+port 5201. This does not depend on which end is marked `netem_capable`: on a
+link, traffic arriving at `b` *is* traffic leaving `a`. When only `a` is marked,
+otto impairs `b`'s replies where `a` receives them (see
+[Where each direction is placed](impair.md#where-each-direction-is-placed)). You
+write the same `--from`, `--port` and `--side`: a selector's ports are those in
+the packet, whichever end impairs it.
 
 ## Mechanism
 

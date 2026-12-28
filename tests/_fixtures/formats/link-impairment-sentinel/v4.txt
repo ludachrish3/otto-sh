@@ -1,0 +1,2 @@
+  4245 08:00 otto-impair:v4:in:lnk-abc123:eth1.100:5000:5010:tcp:dst -c sleep 30
+  4246 08:00 otto-impair:v4:in:lnk-abc123:eth1.100:::: -c sleep 30

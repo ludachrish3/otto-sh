@@ -1,5 +1,6 @@
 """otto-impair sentinel codec + ps-scan parsing (mirrors tunnel sentinel style)."""
 
+from otto.link.model import Way
 from otto.link.params import Selector
 from otto.link.sentinel import (
     IMPAIR_PS_COMMAND,
@@ -8,6 +9,8 @@ from otto.link.sentinel import (
     encode_impair_sentinel_v3,
     parse_impair_ps,
     parse_impair_sentinel,
+    parse_impair_timer,
+    timer_sentinel,
 )
 
 
@@ -110,3 +113,33 @@ class TestV3:
         assert parse_impair_sentinel("otto-impair:v3:a:b:80::tcp:both") is None
         assert parse_impair_sentinel("otto-impair:v3:a:b:80::tcp") is None  # 5 segments
         assert parse_impair_sentinel("otto-impair:v4:a:b:80::tcp:") is None
+
+
+class TestV4:
+    """What an interface receives: the way comes first, and an empty port is the whole site."""
+
+    def test_both_shapes_round_trip(self) -> None:
+        sel = Selector(port=5000, proto="tcp", end=5010, side="dst")
+        for selector, said in ((None, ":::"), (sel, "5000:5010:tcp:dst")):
+            token = timer_sentinel("a:b", "eth1.100", selector, Way.IN)
+            assert token == f"otto-impair:v4:in:a%3Ab:eth1.100:{said}"
+            assert parse_impair_timer(7, token) == ImpairTimer(
+                7, "a:b", "eth1.100", selector, Way.IN
+            )
+
+    def test_what_an_interface_sends_keeps_its_versions(self) -> None:
+        assert timer_sentinel("lnk", "eth1", None) == "otto-impair:v1:lnk:eth1"
+        assert timer_sentinel("lnk", "eth1", Selector(port=80)) == "otto-impair:v3:lnk:eth1:80:::"
+        for token in ("otto-impair:v1:lnk:eth1", "otto-impair:v3:lnk:eth1:80:::"):
+            timer = parse_impair_timer(7, token)
+            assert timer is not None
+            assert timer.way is Way.OUT
+
+    def test_malformed_v4_is_not_ours(self) -> None:
+        for token in (
+            "otto-impair:v4:up:lnk:eth1::::",
+            "otto-impair:v4:in:lnk:eth1:::",
+            "otto-impair:v4:in:lnk:eth1::5010:tcp:",
+            "otto-impair:v4:in:lnk:eth1:x:::",
+        ):
+            assert parse_impair_timer(7, token) is None, token

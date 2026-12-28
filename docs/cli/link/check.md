@@ -45,7 +45,7 @@ waiting on the `expire` row, plus a round trip for every command otto sends.
 | ------ | ----------- |
 | `<link>` (argument) | Link id or name. Tab-completes from the loaded lab. |
 | `--live` | After the sandbox, run a short real impair, measure, repair cycle on the link. See [Checking the real link](#checking-the-real-link---live). |
-| `--feature` | Check only these features, comma-separated: `read-back`, `delay`, `jitter`, `loss`, `duplicate`, `reorder`, `corrupt`, `rate`, `port range`, `side`, `expire`. Quote the list if it contains `port range`. `read-back` always runs, because every other verdict depends on otto reading back what it wrote. An unknown name is a usage error (exit 2). |
+| `--feature` | Check only these features, comma-separated: `read-back`, `delay`, `jitter`, `loss`, `duplicate`, `reorder`, `corrupt`, `rate`, `port range`, `side`, `expire`, `receive`. Quote the list if it contains `port range`. `read-back` always runs, because every other verdict depends on otto reading back what it wrote. An unknown name is a usage error (exit 2). |
 | `--from` | Check only the direction that starts at this host, which must be one of the link's two endpoints. Both directions by default. |
 | `--report` | Also write the full result as JSON to this path. See {doc}`../check-verdicts`. |
 | `--verbose`, `-v` | Also print every probe's raw output. |
@@ -59,10 +59,13 @@ file, and the proven-range labels are defined once, on
 ## Which hosts it checks
 
 otto checks the hosts that [`otto link impair`](impair.md) would change. Each
-direction of a link is impaired on the host that direction starts from, or,
+direction of a link is impaired on the host that direction starts from; on the
+other end, when only that one is marked `netem_capable` (see
+[Where each direction is placed](impair.md#where-each-direction-is-placed)); or,
 when the link names an in-path middlebox, on that middlebox (see
 {doc}`in-path`). So an endpoint link checks both endpoint hosts (one, with
-`--from`), and an in-path link checks only the middlebox. `--live` also runs
+`--from` or with one marked end), and an in-path link checks only the
+middlebox. `--live` also runs
 probes on the link's two endpoints.
 
 If otto can't impair the link at all, the check stops there and reports the
@@ -104,6 +107,10 @@ On every host otto checks:
   fingerprint can't find the module, the heading says `no sch_netem` (or
   `sch_netem ?` when the host can't tell), and any `unsupported` row's
   hint names it (see [When a row isn't pass](#when-a-row-isnt-pass)).
+- **The `ifb`, `sch_ingress` and `act_mirred` modules**, for the `receive` row
+  only, with `ip link` allowed as root. Without a module that row is `skipped`,
+  and its hint names the command that failed. When otto may not run `ip link`,
+  the row is `fail`. otto can still impair what the host sends.
 - **`ping`**, for every row that measures timing or loss. Without it, those
   rows are `unmeasured`, with the detail `missing-tool: needs ping on <host>`.
 - **python3 or socat**, for the `rate`, `port range` and `side` rows, which
@@ -179,6 +186,7 @@ sandbox's probe traffic and are never changed.
 | `port range` | 100 ms delay on TCP destination ports 5200–5210 only. otto times connections to port 5211 first, then to 5205 (inside the range) and 5211 (outside it). Each reading is the median of three connections, so one slow round trip on a loaded host does not decide the row. | A connection crosses the delayed direction twice, so delayed traffic slows by about twice the delay and clean traffic by about nothing; one delay is the midpoint. The median connection to 5205 slows by at least one delay and under four delays; the cap catches gross over-application, and a delay applied twice rises about four delays, right at it. The median connection to 5211 slows by less than one delay (100 ms). |
 | `side` | 100 ms delay on TCP *source* port 5205 (`--side src`). otto times connections to destination port 5205 before and after, taking the median of three each time. | The median connection does not slow down (by less than one delay, 100 ms): a source-port selector must not match traffic to that destination port. |
 | `expire` | 100 ms delay with a 3-second expire timer; otto waits 6 seconds. | The delay is gone. |
+| `receive` | 100 ms delay on what the host end of the veth *receives*, through the `ifb` device and redirect that `impair` makes for a direction placed on the receiving end; 10 pings. | The added round-trip time is within the same band as for `delay`, and the redirect and the device are gone after the repair. |
 
 The `rate`, `port range` and `side` rows use three echo listeners inside the
 namespace, on TCP ports 5205, 5211 and 5299. Before those rows run, otto
@@ -306,8 +314,9 @@ rate        pass     fail  measured 380 kbit/s, want 500-2000 kbit/s
 port range  pass     pass
 side        pass     pass
 expire      pass     n/a
+receive     pass     n/a
 n/a: sandbox result applies; a real link doesn't change this feature
-test1: 16 pass · 1 fail
+test1: 17 pass · 1 fail
 ```
 
 Each host gets one block:
@@ -375,7 +384,8 @@ The first line says where the session arrives, and how otto knows:
 
 When neither works, the line says otto cannot tell.
 
-Then one line per interface:
+Then one line per interface, and one more, marked `(in)`, for one whose
+received traffic the link would impair:
 
 - `keeps unimpaired: TCP source port 22, ARP, …` lists what an impairment
   there would leave alone: the TCP ports of the connections otto depends on,
@@ -402,10 +412,10 @@ $ otto -n --lab unix link check edge --from test1 --live --feature delay,rate
 dry run edge:
   placement a->b on test1/eth1.100
   would fingerprint test1 (one read-only command) and check it can become root
-  would sweep leftover otto-check-* namespaces older than 95 min on test1; a younger one may be a running check's, and would be left
+  would sweep leftover otto-check-* namespaces older than 105 min on test1; a younger one may be a running check's, and would be left
   would build netns otto-check-<id> on test1 (the /30 of 198.18.0.0/15 <id> picks: its first address on ock<id> ↔ its second inside) and test: read-back, delay, rate
   would run echo listeners inside it on tcp 5205, 5211, 5299
-  would sweep leftover otto-check processes older than 95 min on test1 and test2; a younger one may be a running check's, and would be left
+  would sweep leftover otto-check processes older than 105 min on test1 and test2; a younger one may be a running check's, and would be left
   would impair edge a->b on test1/eth1.100 for about 7s (read-back, delay, rate), each step with expire 60s
   would run echo listeners on test2 10.10.202.12 tcp 5205, 5211, 5299 for a->b
   not checked: which traffic each interface keeps unimpaired: otto's session and the paths of hosts behind this one are read from the host
@@ -452,6 +462,9 @@ run starts with a sweep:
   ago than [the sweep's age bound](../check-verdicts.md#leftovers-and-concurrent-checks), by the host's own clock. It says so under the heading:
   `swept leftover sandbox otto-check-1a2b3c on test1 (earlier or concurrent
   run, created 52 min ago)`.
+  Then it removes every `ifb` device of otto's whose interface is gone, such as
+  one a killed `receive` row made for that namespace's veth:
+  `swept leftover ifb device ottoifb77 on test1`.
 - **Listeners (`--live` only).** Before the live cycle, otto kills every
   process on either endpoint whose command line contains `otto-check-`
   followed by six hex digits, once that tag's oldest process started longer
@@ -512,6 +525,16 @@ a way to become root, `ip netns`, or `tc` (see
 it printed. On an in-path link, `could not resolve <middlebox>'s interfaces
 from its address table` means `ip -o addr show` failed there, so otto
 couldn't tell which interfaces to name; the row shows what it printed.
+
+**`receive` `skipped`.** The hint names the command that failed. Usually a
+module is missing: try `modprobe ifb`, `modprobe sch_ingress` and `modprobe
+act_mirred` on the host. Until then, otto can impair only what this host sends.
+
+**`receive` `fail`.** The detail says which of these it was: the host knows the
+commands and rejected one, for example because `sudo` does not allow `ip link`;
+its `tc` prints a redirect in a form otto doesn't know;
+somebody else's device has the name otto needs; the delay was wrong; or something
+was left on the interface after the repair.
 
 **`read-back` or `expire` `fail` with `reading the tree back failed`.**
 `tc` accepted the impairment, but reading it back failed. The `ran:` line is

@@ -263,7 +263,7 @@ def _prio_root_shape(tokens: list[str]) -> Literal["scoped", "guarded_whole"] | 
     return None
 
 
-def _is_receive_hook(tokens: list[str]) -> bool:
+def is_receive_hook(tokens: list[str]) -> bool:
     """Whether a qdisc line is the interface's hook for received packets (``ingress``/``clsact``).
 
     The kernel keeps that hook beside the root, always at this handle and
@@ -286,7 +286,7 @@ def _parse_band_leaves(output: str, bands: range) -> dict[int, ImpairmentParams]
         tokens = line.split()
         if len(tokens) < _ROOT_MIN_TOKENS or tokens[0] != "qdisc" or "root" in tokens:
             continue
-        if _is_receive_hook(tokens):
+        if is_receive_hook(tokens):
             continue
         try:
             parent = tokens[tokens.index("parent") + 1]
@@ -842,6 +842,9 @@ class NetEmImpairer(LinkImpairer):
     host_families: ClassVar[frozenset[str]] = frozenset({"unix"})
     supports_selectors: ClassVar[bool] = True
     supports_guard: ClassVar[bool] = True
+    supports_ingress: ClassVar[bool] = True
+    own_roots: ClassVar[list[str]] = [f"qdisc netem {WHOLE_ROOT_HANDLE} root", "qdisc prio 1: root"]
+    own_leaf: ClassVar[str] = "parent 1:"
 
     @override
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
@@ -1010,4 +1013,4 @@ class NetEmImpairer(LinkImpairer):
         Guards are filters, not leaves, so the leaves are what tells a tree
         with an impairment left from one with only its guard.
         """
-        return f'! tc qdisc show {_dev(netdev)} | grep -q "parent 1:"'
+        return f'! tc qdisc show {_dev(netdev)} | grep -q "{self.own_leaf}"'

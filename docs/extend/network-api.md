@@ -143,6 +143,32 @@ depends on, the impairment is refused before any host is changed:
 refusing to impair 'eth0' on 'test2': it carries otto's session (TCP port 22), and the host's impairer 'my_impairer' cannot build a guard
 ```
 
+## Custom impairers and received traffic
+
+When only one end of a link is marked `netem_capable`, otto also impairs what
+that end receives (see
+[Where each direction is placed](../cli/link/impair.md#where-each-direction-is-placed)).
+It makes an `ifb` device, redirects the received traffic to it, and asks the
+impairer for its usual commands with that device as `netdev`. So there is no new
+command to build. An impairer that works on any network device sets these:
+
+| Member | Default | What it says |
+| ------ | ------- | ------------ |
+| `supports_ingress` | `False` | Whether otto may use the impairer on such a device. |
+| `own_roots` | `[]` | Each text that `tc qdisc show` prints for a root this impairer writes, and for no other, such as `qdisc netem 6f74: root`. |
+| `own_leaf` | `""` | With `supports_selectors`: the text that `tc qdisc show` prints for every impaired leaf under that root, such as `"parent 1:"`. |
+
+An `--expire` timer reads the last two on the host. It clears a device only
+while it holds one of `own_roots`, and removes the device only when no impaired
+leaf is left.
+
+Without `supports_ingress`, a direction the host receives is refused, and
+`otto link list` shows `not supported by the host's impairer` for it:
+
+```text
+refusing to impair what 'test1' receives on 'eth1.100': the host's impairer 'my_impairer' can only impair what it sends; impair only that with --from test1
+```
+
 
 ## The link Python API
 
@@ -197,7 +223,11 @@ the message the CLI prints — see
 value is a `DirectionState` (`whole: ImpairmentParams | None`, `scoped: dict[Selector,
 ImpairmentParams]`, `foreign: bool` — at most one of `whole`/`scoped` is
 ever populated, since the two are exclusive per placement) or `None` when
-that direction's host couldn't be read this pass. When `impairable` is
+that direction's host couldn't be read this pass. Its `placement.way` is
+`Way.IN` (from `otto.link.model`) for a direction impaired where it is received;
+there `leftover` says that an unused `ifb` device of otto's is on the host, and
+`unsupported` that the host's impairer handles only what it sends. `kept` says
+why otto cannot remove that device, and is empty when it can. When `impairable` is
 `False`, `by_direction` is empty and `refusal: str | None` carries the reason
 — the string `list` prints — covering both the structural refusals and the
 live ones.

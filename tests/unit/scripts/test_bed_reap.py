@@ -19,10 +19,15 @@ from unittest import mock
 
 import pytest
 
+from otto.link import manage, receive
 from otto.link.model import Link, LinkEndpoint
+from otto.link.placement import LINK_SHOW_COMMAND
+from otto.link.receive import OwnDevice
+from otto.link.sitecore import ClearOutcome
 from scripts import bed_lease, bed_reap
 from tests._fixtures import bed_hygiene
-from tests._fixtures.bed_hygiene import HygieneSnapshot, QdiscReads
+from tests._fixtures.bed_hygiene import HygieneSnapshot, QdiscReads, ReceiveSides
+from tests._fixtures.ip_link import LINK_LO
 from tests._fixtures.labdata import lab_data_path
 from tests._fixtures.lease_env import lease_free_environ
 from tests.unit.link.test_manage_impair import FILTER_SCOPED_ONE, QDISC_SCOPED_ONE
@@ -39,6 +44,8 @@ FOREIGN_ROOT = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms"
 LEGACY_ROOT = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms"
 """A whole netem root without otto's handle: otto's only on a netdev a lab link resolves to."""
 MARKED_ROOT = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms"
+RECEIVES = ReceiveSides(devices=frozenset({"ottoifb2", "ottoifb77"}))
+"""Otto has a device for what ``eth1`` receives, and one whose interface is gone."""
 
 
 @dataclass
@@ -100,6 +107,26 @@ class Doubles:
         """The view each script call was given, by call name: ``None`` is the whole bed."""
         self.link_state: dict[str, list[bool]] = {}
         """Each host's ``link_state`` argument, per snapshot taken."""
+        self.own_devices = [
+            OwnDevice("ottoifb2", "eth1", trial=False),
+            OwnDevice("ottoifb77", None, trial=False),
+        ]
+        """What each host has of otto's ``ifb`` devices when the reap looks."""
+        self.receive_kept: dict[str, str] = {}
+        """device -> why it has to stay."""
+        self.receive_failures: dict[str, str] = {}
+        """device -> why its removal fails."""
+
+    async def read_links(self, host):
+        self.calls.append(("read_links", host.id))
+        return {}
+
+    async def remove_entry(self, host, _impairer, own):
+        self.calls.append(("remove_entry", host.id, own.name))
+        if own.name in self.receive_failures:
+            raise RuntimeError(self.receive_failures[own.name])
+        kept = self.receive_kept.get(own.name, "")
+        return ClearOutcome(not kept, 0, kept)
 
     async def snapshot_host(self, host, *, link_state=True):
         self.link_state.setdefault(host.id, []).append(link_state)
@@ -130,6 +157,9 @@ class Doubles:
 def doubles(monkeypatch, tmp_path):
     d = Doubles()
     hygiene = types.SimpleNamespace(**{**vars(bed_hygiene), "snapshot_host": d.snapshot_host})
+    monkeypatch.setattr(receive, "read_links", d.read_links)
+    monkeypatch.setattr(receive, "own_devices", lambda _links: d.own_devices)
+    monkeypatch.setattr(manage, "remove_entry", d.remove_entry)
     monkeypatch.setattr(bed_reap, "_hygiene", lambda: hygiene)
     for name in (
         "kill_echoes",
@@ -326,12 +356,16 @@ def test_every_kind_of_leftover_is_removed_through_its_own_remover(cell, doubles
             "eth2": QdiscReads(""),
         },
         check_echoes=frozenset({"401 otto-check:v1:5e8f68:-:tcp:segment:test1"}),
+        receive=RECEIVES,
     )
     doubles.snapshots["test1"] = [dirty, _snap()]
     status, out = _reap(cell, capsys)
     assert status == 0, out
     assert doubles.calls == [
         ("remove_tunnels", lab, ["t-1", "t-2"]),
+        ("read_links", "test1"),
+        ("remove_entry", "test1", "ottoifb2"),
+        ("remove_entry", "test1", "ottoifb77"),
         ("cancel_timers", "test1"),
         ("kill_listeners", "test1", [300, 301]),
         ("remove_staging", "test1", ["/tmp/otto-abc", "/tmp/otto_old"]),
@@ -347,9 +381,30 @@ def test_every_kind_of_leftover_is_removed_through_its_own_remover(cell, doubles
         "removed test1: nc listener pid 300",
         "removed test1: staging entry /tmp/otto_old",
         "removed test1: otto qdisc on eth1.100 (scoped)",
+        "removed test1: otto ifb device ottoifb2 for eth1",
+        "removed test1: otto ifb device ottoifb77 for no interface",
         "clean",
     ):
         assert f"bed-reap: {line}" in out, (line, out)
+
+
+def test_one_device_that_cannot_be_removed_does_not_stop_the_others(cell, doubles, lab, capsys):
+    doubles.snapshots["test1"] = [_snap(receive=RECEIVES), _snap()]
+    doubles.receive_failures["ottoifb2"] = "the host said no"
+    status, out = _reap(cell, capsys)
+    assert status == 1, out
+    assert "test1: otto ifb device ottoifb2 for eth1: the host said no" in out
+    assert "removed test1: otto ifb device ottoifb77 for no interface" in out
+
+
+def test_a_device_that_has_to_stay_is_never_called_removed(cell, doubles, lab, capsys):
+    doubles.snapshots["test1"] = [_snap(receive=RECEIVES), _snap()]
+    for device in ("ottoifb2", "ottoifb77"):
+        doubles.receive_kept[device] = "its ingress hook holds something otto did not create"
+    status, out = _reap(cell, capsys)
+    assert status == 1, out
+    assert "test1: otto ifb device ottoifb2 for eth1 stays: its ingress hook holds" in out
+    assert "removed test1" not in out
 
 
 def test_an_unflagged_host_is_reaped_but_its_link_state_is_never_read(cell, doubles, lab, capsys):
@@ -1304,7 +1359,7 @@ def _inventory(monkeypatch, failures):
             command=cmd,
             status=Status.Failed if code else Status.Success,
             retcode=code,
-            output="",
+            output=LINK_LO if cmd == LINK_SHOW_COMMAND else "",
         )
 
     monkeypatch.setattr(bed_hygiene, "exec_own", execute)

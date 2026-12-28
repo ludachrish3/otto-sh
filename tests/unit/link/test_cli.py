@@ -25,6 +25,7 @@ from otto.link.model import Link, LinkEndpoint
 from otto.link.params import Guard
 from tests._fixtures.clickctx import chain
 from tests._fixtures.dispatch import DispatchRunner
+from tests._fixtures.fleet import DoubleLab
 from tests._fixtures.literal_text import HOSTILE, assert_one_verbatim_line
 from tests.conftest import active_context
 
@@ -54,7 +55,7 @@ class TestImpairCommand:
             ],
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["impair", "edge", "--delay", "50"])
@@ -74,7 +75,7 @@ class TestImpairCommand:
 
     def test_known_failure_exits_1(self) -> None:
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch(
                 "otto.link.manage.impair_link",
                 AsyncMock(side_effect=ValueError(IPV6_REFUSAL)),
@@ -98,7 +99,7 @@ class TestImpairCommand:
             ],
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["impair", "edge", "--delay", "50"])
@@ -272,7 +273,7 @@ class TestListCommand:
             by_direction={FlowDirection.A_TO_B: None, FlowDirection.B_TO_A: None},
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[state, down])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -283,7 +284,7 @@ class TestListCommand:
     @staticmethod
     def _list_output(state: LinkState) -> str:
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[state])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -488,7 +489,7 @@ class TestListUnnamedEnds:
             ],
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["impair", "edge", "--delay", "50"])
@@ -501,7 +502,7 @@ class TestScopedCli:
         report = ImpairReport(link_id="lnk-abc", applied=[])
         mock = AsyncMock(return_value=report)
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.impair_link", mock),
         ):
             result = runner.invoke(
@@ -523,7 +524,7 @@ class TestScopedCli:
             ],
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.impair_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["impair", "edge", "--delay", "200", "--port", "5201"])
@@ -543,7 +544,7 @@ class TestScopedCli:
     def test_impair_range_and_side_pass_one_selector(self) -> None:
         mock = AsyncMock(return_value=ImpairReport(link_id="lnk-abc", applied=[]))
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.impair_link", mock),
         ):
             result = runner.invoke(
@@ -585,7 +586,7 @@ class TestScopedCli:
     def test_collision_refusal_surfaces_as_a_failure(self) -> None:
         refusal = ValueError("5205/tcp collides with 5200:5220/tcp")  # short: Rich wraps at 80 cols
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.impair_link", AsyncMock(side_effect=refusal)),
         ):
             result = runner.invoke(
@@ -648,7 +649,7 @@ class TestScopedCli:
             },
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[scoped])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -676,7 +677,7 @@ class TestScopedCli:
             },
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[scoped])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -701,7 +702,7 @@ class TestScopedCli:
             },
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[broken])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -723,7 +724,7 @@ class TestScopedCli:
             read_errors={FlowDirection.B_TO_A: "'tc qdisc show' failed on 'test2': nope"},
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[mixed])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -746,7 +747,7 @@ class TestScopedCli:
             },
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[both])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -761,7 +762,7 @@ class TestScopedCli:
             by_direction={FlowDirection.A_TO_B: None},
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=[gone])),
         ):
             result = runner.invoke(link_app, ["list"])
@@ -819,7 +820,7 @@ class TestCheckCommand:
         host = _check_host(sandbox=[FeatureResult("read-back", Verdict.PASS)])
         report = _check_report(hosts=[host])
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -832,7 +833,7 @@ class TestCheckCommand:
         host = _check_host(sandbox=[FeatureResult("delay", Verdict.FAIL)])
         report = _check_report(hosts=[host])
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -847,7 +848,7 @@ class TestCheckCommand:
         )
         report = _check_report(hosts=[host])
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -860,7 +861,7 @@ class TestCheckCommand:
         the mock records zero calls, not just a matching exit code."""
         mock = AsyncMock()
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", mock),
         ):
             result = runner.invoke(link_app, ["check", "edge", "--feature", "bogus"])
@@ -878,7 +879,7 @@ class TestCheckCommand:
         `except (ValueError, RuntimeError)`, not a usage error."""
         error = ValueError("no link 'nope' in this lab; known: edge, mgmt-edge")
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(side_effect=error)),
         ):
             result = runner.invoke(link_app, ["check", "nope"])
@@ -900,7 +901,7 @@ class TestCheckCommand:
             refusal_hint="declare this link in lab.json with an interface on each endpoint",
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -914,7 +915,7 @@ class TestCheckCommand:
         report = _check_report(hosts=[host])
         dest = tmp_path / "out.json"
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge", "--report", str(dest)])
@@ -932,7 +933,7 @@ class TestCheckCommand:
         before = sorted(tmp_path.iterdir())
         monkeypatch.chdir(tmp_path)
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -947,7 +948,7 @@ class TestCheckCommand:
         report = _check_report(hosts=[host])
         dest = tmp_path / "missing-dir" / "out.json"
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge", "--report", str(dest)])
@@ -964,7 +965,7 @@ class TestCheckCommand:
             refusal_hint="declare this link in lab.json with an interface on each endpoint",
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge", "--report", str(dest)])
@@ -981,7 +982,7 @@ class TestCheckCommand:
         plan = ["placement a->b on test1/eth1.100", "no device was contacted"]
         report = _check_report(dry_run_plan=plan)
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge", "--report", str(dest)])
@@ -1000,7 +1001,7 @@ class TestCheckCommand:
         )
         with (
             active_context(dry_run=True),
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge", "--report", str(dest)])
@@ -1021,7 +1022,7 @@ class TestCheckCommand:
             refusal_hint="impair 'eth0.100' instead, not eth0[dataplane]",
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=refusal_report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -1037,7 +1038,7 @@ class TestCheckCommand:
             hosts=[host], live_swept=["swept otto-check-eth0[dataplane] from an earlier run"]
         )
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=swept_report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -1047,7 +1048,7 @@ class TestCheckCommand:
     def test_check_passes_live_feature_and_from_through(self) -> None:
         mock = AsyncMock(return_value=_check_report())
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", mock),
         ):
             result = runner.invoke(
@@ -1066,7 +1067,7 @@ class TestCheckCommand:
         ]
         report = _check_report(dry_run_plan=plan)
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(return_value=report)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -1083,7 +1084,7 @@ class TestCheckCommand:
         host-named exit 1 the dispatch seam prints — never a traceback."""
         error = CheckHostUnreachableError("'tc qdisc show' timed out on 'test1'")
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.check.check_link", AsyncMock(side_effect=error)),
         ):
             result = runner.invoke(link_app, ["check", "edge"])
@@ -1259,7 +1260,7 @@ class TestLiteralOutput:
     @staticmethod
     def _list_output(*states: LinkState) -> str:
         with (
-            patch("otto.fleet.get_lab", return_value=object()),
+            patch("otto.fleet.get_lab", return_value=DoubleLab(hosts={})),
             patch("otto.link.manage.read_link_states", AsyncMock(return_value=list(states))),
         ):
             result = runner.invoke(link_app, ["list"])

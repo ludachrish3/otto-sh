@@ -3,8 +3,23 @@
 *Reference.*
 
 Degrade a link's traffic with delay, jitter, loss, a rate limit, corruption,
-duplication or reordering, in both directions or one. To impair only some
+duplication or reordering, in both directions or one. One end of the link is
+enough: the other can be a device otto cannot log in to. To impair only some
 ports, see {doc}`port-scoped`.
+
+This adds 50 ms to what goes to the other end of the link `edge`, and 50 ms to
+what comes back:
+
+```bash
+otto --lab unix link impair edge --delay 50
+```
+
+With `--from`, only what that end sends is impaired. The end can be the device
+otto cannot log in to. This delays only what comes back from `test2`:
+
+```bash
+otto --lab unix link impair edge --delay 50 --from test2
+```
 
 ```text
 otto link impair <link> [--delay <time>] [--jitter <time>] [--loss <percent>] [--rate <rate>]
@@ -13,15 +28,15 @@ otto link impair <link> [--delay <time>] [--jitter <time>] [--loss <percent>] [-
 ```
 
 ```bash
-otto --lab unix link impair edge --delay 50
 otto --lab unix link impair edge --loss 2 --delay 10
 otto --lab unix link impair edge --rate 10mbit --from test1
 otto --lab unix link impair edge --expire 300 --loss 5
 ```
 
 otto impairs a link only through hosts whose lab entry sets
-`"netem_capable": true`; without it `impair` is refused with a line naming
-the host and the field. See [Which hosts otto impairs](index.md#which-hosts-otto-impairs).
+`"netem_capable": true`. One end is enough; with neither, `impair` is refused
+with a line naming the host and the field. See
+[Which hosts otto impairs](index.md#which-hosts-otto-impairs).
 
 `<link>` accepts a link's id or its `name` (the same value when a `name` is
 declared — see {ref}`lab-links`); both tab-complete
@@ -58,10 +73,49 @@ An end on a host that declares no interfaces is placed on the netdev the
 route to the other end names, and its row says `(resolved)`. See
 [Which interface otto impairs](index.md#which-interface-otto-impairs).
 
+## Where each direction is placed
+
+| Hosts marked `netem_capable` | a->b is impaired on | b->a is impaired on |
+| --- | --- | --- |
+| both ends | what `a` sends | what `b` sends |
+| only `a` | what `a` sends | what `a` receives |
+| only `b` | what `b` receives | what `b` sends |
+
+The report marks a direction impaired where it is received with `(in)`. Here
+only `test1` is marked:
+
+```console
+$ otto --lab unix link impair edge --delay 50
+impaired edge a->b on test1/eth1.100: delay 50ms
+impaired edge b->a on test1/eth1.100 (in): delay 50ms
+```
+
+`--from` still names the end the traffic starts from, marked or not. For this
+link, `--from test2` impairs only what `test1` receives.
+
+Linux can queue only what an interface sends. So for received traffic otto
+creates an `ifb` device on the host, redirects what the interface receives to
+it, and puts the impairment there. `repair`, or the `--expire` timer, removes
+the redirect and the device. The host needs a few more kernel modules for this
+(see [Prerequisites](../../installation.md#system-tools)). Before otto first
+creates the device it tries the whole thing out on a spare one, and refuses
+with the reason when the host cannot do it.
+
+Delay, jitter, corruption and reordering act the same on both sides. These
+differ, because received traffic has already crossed the wire:
+
+| Impairment | On what an interface receives |
+| --- | --- |
+| `--rate` | The limit applies after the wire. The sender still fills the link, and packets that come in faster than the limit wait or are dropped on the receiving host. |
+| `--loss` | A dropped packet has already used the link's bandwidth. |
+| `--duplicate` | The copies are made on the receiving host, so they do not load the link. |
+| any percentage | It applies to each packet the host's kernel sees. With receive offload (GRO or LRO) on, that is several packets of the wire merged into one. `ethtool -K <interface> gro off lro off` turns it off. |
+
 ## Both directions and the RTT math
 
 By default `impair` places the **same** merged parameters independently on
-both directions' placements — A→B and B→A each get their own netem qdisc.
+both directions' placements — A→B and B→A each get their own netem qdisc, on
+one host or on two.
 That means `--delay 50` doesn't add 50 ms to a round trip, it adds 50 ms to
 *each leg*: a client on one end sees 50 ms out and 50 ms back, i.e. **100 ms
 of added RTT**. `--from test1` restricts to the one direction
@@ -113,7 +167,8 @@ impairment left behind.
 without `--expire` stays until `otto link repair` clears it, which matters
 for long-running tests. Given, `--expire <seconds>` launches a detached,
 sentinel-tagged timer process on each impaired placement's host (`sleep N`
-then clear the qdisc) that survives otto exiting. A change that leaves nothing
+then clear the qdisc, and the redirect of received traffic with it) that
+survives otto exiting. A change that leaves nothing
 applied starts no timer. otto then checks that the timer is running, or that
 it is already done and has cleared the impairment. If neither is true, the
 command fails and otto restores the link to how it was before, as far as the

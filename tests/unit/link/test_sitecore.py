@@ -12,7 +12,14 @@ from otto.link.params import (
     Selector,
 )
 from otto.link.site import Site, SiteOwner, SiteRecord, Way
-from otto.link.sitecore import ClearOutcome, SiteChange, clear_site, impair_site, restore_site
+from otto.link.sitecore import (
+    ClearOutcome,
+    SiteChange,
+    clear_site,
+    impair_site,
+    read_site,
+    rebuild_tree,
+)
 
 from ._tc_render import render_scoped_tree
 from .test_manage_impair import DELAY_50_TEXT, FILTER_SCOPED_ONE, QDISC_SCOPED_ONE, FakeHost
@@ -44,7 +51,8 @@ async def test_impair_site_returns_the_verified_record() -> None:
     change = _change(host)
     record = await _impair(change, ImpairmentParams(delay_ms=50.0))
     assert record == SiteRecord("test1", "eth1.100", Way.OUT, ImpairmentParams(delay_ms=50.0))
-    assert change.prior == ScopedState.clean()
+    assert change.prior is not None
+    assert change.prior.tree == ScopedState.clean()
     assert host.sudo_commands == [
         "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
     ]
@@ -56,7 +64,10 @@ async def test_the_undo_record_is_complete_before_the_first_change_is_sent() -> 
     host.qdisc_texts = ["", DELAY_50_TEXT]
     change = _change(host)
     seen: list[tuple[ScopedState | None, bool]] = []
-    host.timers.when("tc qdisc replace", lambda: seen.append((change.prior, change.touched)))
+    host.timers.when(
+        "tc qdisc replace",
+        lambda: seen.append((change.prior and change.prior.tree, change.touched)),
+    )
     await _impair(change, ImpairmentParams(delay_ms=50.0))
     assert seen == [(ScopedState.clean(), True)]
 
@@ -77,7 +88,8 @@ async def test_a_validation_error_comes_after_the_prior_state_is_recorded() -> N
     change = _change(host)
     with pytest.raises(ValueError, match="--jitter requires a delay"):
         await _impair(change, ImpairmentParams(jitter_ms=5.0))
-    assert change.prior == ScopedState.clean()
+    assert change.prior is not None
+    assert change.prior.tree == ScopedState.clean()
     assert host.sudo_commands == []
 
 
@@ -124,15 +136,19 @@ async def test_clear_site_reports_whether_it_cleared() -> None:
     assert host.sudo_commands == ["tc qdisc del dev eth1.100 root"]
 
 
+async def _restore(host, impairer, netdev: str, state: ScopedState) -> None:
+    current = await read_site(host, impairer, SITE)
+    await rebuild_tree(host, impairer, netdev, state, current)
+
+
 @pytest.mark.asyncio
-async def test_restore_site_reads_then_rebuilds_from_what_is_there() -> None:
+async def test_a_restore_rebuilds_from_what_is_there() -> None:
     imp = NetEmImpairer()
     one = ScopedState.from_selectors(
         selectors={Selector(port=5201, proto="tcp"): (4, ImpairmentParams(delay_ms=200.0))}
     )
     host = _host()
-    await restore_site(host, imp, SITE, one)
-    assert host.commands[0] == "tc qdisc show dev eth1.100"
+    await _restore(host, imp, SITE.netdev, one)
     assert host.sudo_commands == list(
         site_commands(imp, "eth1.100", current=ScopedState.clean(), target=one)
     )
@@ -141,7 +157,7 @@ async def test_restore_site_reads_then_rebuilds_from_what_is_there() -> None:
 @pytest.mark.asyncio
 async def test_restoring_a_foreign_state_is_one_root_delete() -> None:
     host = _host()
-    await restore_site(host, NetEmImpairer(), SITE, ScopedState.foreign())
+    await _restore(host, NetEmImpairer(), SITE.netdev, ScopedState.foreign())
     assert host.sudo_commands == ["tc qdisc del dev eth1.100 root"]
 
 
@@ -157,7 +173,8 @@ async def test_impair_over_a_legacy_root_sends_one_replace_and_verifies() -> Non
     change = _change(host)
     record = await _impair(change, ImpairmentParams(delay_ms=50.0))
     assert record.params == ImpairmentParams(delay_ms=50.0)
-    assert change.prior == ScopedState.whole_link(
+    assert change.prior is not None
+    assert change.prior.tree == ScopedState.whole_link(
         params=ImpairmentParams(delay_ms=20.0), legacy=True
     )
     assert host.sudo_commands == [
@@ -178,7 +195,7 @@ async def test_clear_of_a_legacy_root_deletes_it() -> None:
 async def test_restore_of_a_legacy_state_rebuilds_it_with_otto_handle() -> None:
     host = _host()
     legacy = ScopedState.whole_link(params=ImpairmentParams(delay_ms=20.0), legacy=True)
-    await restore_site(host, NetEmImpairer(), SITE, legacy)
+    await _restore(host, NetEmImpairer(), SITE.netdev, legacy)
     assert host.sudo_commands == [
         "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 20ms"
     ]

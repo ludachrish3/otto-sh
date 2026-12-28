@@ -15,8 +15,9 @@ from rich import get_console
 from rich import print as rprint
 
 from ..config.completion_cache import collect_link_ids
+from ..link.model import Way
 from ..link.params import ImpairmentParams, Selector, parse_percent, parse_rate, parse_time_ms
-from ..link.placement import FlowDirection
+from ..link.placement import FlowDirection, seen_from_placed
 from .completers import completion_source, lab_scoped_host_ids, selected_lab_names
 from .invoke import EMPTY_SCOPE_ATTR, fail, print_check_dry_run, print_dry_run_plan, print_error
 
@@ -315,6 +316,8 @@ async def repair(
             )
         else:
             rprint(Text.assemble(("repaired", "green"), f" {len(sweep.repaired)} link(s)"))
+            for interface in sweep.interfaces:
+                _row(f"  removed what otto had left on {interface}")
         if sweep.skipped:
             # Named, and deliberately BEFORE the failures block so it prints
             # even on the success path: a skip used to be a silent `continue`,
@@ -384,12 +387,26 @@ def _dir_text(state: "LinkState", direction: FlowDirection) -> str:
         if direction in state.read_errors:
             return "!"
         return "?" if state.unreachable else "-"
+    return _shape_text(dstate)
+
+
+def _shape_text(dstate: "DirectionState") -> str:
+    """Say what was read in one direction."""
+    if dstate.unsupported:
+        return "not supported by the host's impairer"
+    if dstate.lost:
+        return "everything is lost"
+    if dstate.foreign and dstate.placement is not None and dstate.placement.way is Way.IN:
+        return "foreign ingress hook or qdisc — not otto's"
     if dstate.foreign:
         return "foreign qdisc — not otto's"
     if dstate.scoped:
         return f"port-scoped ({len(dstate.scoped)})"
     if dstate.whole is not None:
         return dstate.whole.describe()
+    if dstate.leftover:
+        removes = "" if dstate.kept else " (repair removes it)"
+        return f"not impaired, but an ifb device of otto's was left{removes}"
     return "-"
 
 
@@ -423,15 +440,37 @@ def _exempt_rows(state: "LinkState") -> list[str]:
 
 
 def _end_text(state: "LinkState", direction: FlowDirection) -> str:
-    """Name *direction*'s origin end: ``host@interface``, its routed netdev, or ``host@-``."""
+    """Name *direction*'s origin end: ``host@interface``, its routed netdev, or ``host@-``.
+
+    The routed netdev is on the end a direction is placed on, which is the
+    other direction's origin when the end receives it.
+    """
     end = state.link.a if direction is FlowDirection.A_TO_B else state.link.b
     if end.interface is not None:
         return f"{end.host}@{end.interface}"
-    dstate = state.by_direction.get(direction)
-    placement = dstate.placement if dstate is not None else None
-    if placement is not None and placement.resolved:
-        return f"{end.host}@{placement.netdev} (resolved)"
+    for placed, dstate in state.by_direction.items():
+        placement = dstate.placement if dstate is not None else None
+        if placement is None or not placement.resolved:
+            continue
+        if seen_from_placed(placed, placement.way) is direction:
+            return f"{end.host}@{placement.netdev} (resolved)"
     return f"{end.host}@-"
+
+
+def _received_rows(state: "LinkState") -> list[str]:
+    """One row per direction impaired where it is received, naming the interface.
+
+    With why otto's device has to stay there, or why all it receives is lost, when it is so.
+    """
+    rows: list[str] = []
+    for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
+        dstate = state.by_direction.get(direction)
+        if dstate is not None and dstate.placement is not None and dstate.placement.way is Way.IN:
+            why = f"; {dstate.lost}" if dstate.lost else ""
+            if dstate.kept:  # it says a loss too
+                why = f"; otto's ifb device stays there: {dstate.kept}"
+            rows.append(f"  {direction.value} placed on {dstate.placement.describe()}{why}")
+    return rows
 
 
 def _unresolved_rows(state: "LinkState") -> list[str]:
@@ -500,6 +539,8 @@ async def list_links() -> None:
             # (an in-path middlebox with no facing interface) are full
             # sentences that would be printed twice on one line.
             _row(f"  not impairable: {state.refusal}")
+        for row in _received_rows(state):
+            _row(row)
         for row in _unresolved_rows(state):
             _row(row)
         for row in _read_error_rows(state):
@@ -511,8 +552,8 @@ async def list_links() -> None:
         for row in _exempt_rows(state):
             _row(row)
     for site in await unaccounted_sites(lab, states):
-        # Found by reading the hosts whose ends are placed by route: a route
-        # that moved since impair leaves a tree repair no longer finds.
+        # A route that moved since impair leaves a tree repair no longer
+        # finds, and an edited lab a device that only `repair --all` finds.
         _row(site.describe())
     unreachable_ids = sorted(state.link.id for state in states if state.unreachable)
     if unreachable_ids:

@@ -4910,8 +4910,12 @@ member	otto.link:DirectionState.__eq__	method	sync	PK:other:-
 member	otto.link:DirectionState.__hash__	method	sync	-
 member	otto.link:DirectionState.exempt	field
 member	otto.link:DirectionState.foreign	field
+member	otto.link:DirectionState.kept	field
+member	otto.link:DirectionState.leftover	field
+member	otto.link:DirectionState.lost	field
 member	otto.link:DirectionState.placement	field
 member	otto.link:DirectionState.scoped	field
+member	otto.link:DirectionState.unsupported	field
 member	otto.link:DirectionState.whole	field
 abstract	otto.link:DirectionState	@final @manifest:subclass=false
 name	otto.link:DryRunPlan	class
@@ -4933,6 +4937,7 @@ member	otto.link:Guard.__eq__	method	sync	PK:other:-
 member	otto.link:Guard.__hash__	method	sync	-
 member	otto.link:Guard.describe	method	sync	-
 member	otto.link:Guard.destination_ports	field
+member	otto.link:Guard.received	method	sync	-
 member	otto.link:Guard.source_ports	field
 abstract	otto.link:Guard	@final @manifest:subclass=false
 name	otto.link:HostAddressing	class
@@ -5029,6 +5034,8 @@ member	otto.link:LinkImpairer.guarded_leaf_command	method	sync	KO:netdev:- KO:pa
 member	otto.link:LinkImpairer.guarded_root_command	method	sync	KO:netdev:- KO:shape:-
 member	otto.link:LinkImpairer.host_families	attribute
 member	otto.link:LinkImpairer.link_read_command	method	sync	KO:netdev:-
+member	otto.link:LinkImpairer.own_leaf	attribute
+member	otto.link:LinkImpairer.own_roots	attribute
 member	otto.link:LinkImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:LinkImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:LinkImpairer.read_command	method	sync	PK:netdev:-
@@ -5040,6 +5047,7 @@ member	otto.link:LinkImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO:
 member	otto.link:LinkImpairer.scoped_read_commands	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.scoped_root_command	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.supports_guard	attribute
+member	otto.link:LinkImpairer.supports_ingress	attribute
 member	otto.link:LinkImpairer.supports_selectors	attribute
 abstract	otto.link:LinkImpairer	apply_command clear_command parse_read read_command
 name	otto.link:LinkNotMeasuredError	class
@@ -5058,6 +5066,7 @@ member	otto.link:LinkState.not_measured	field
 member	otto.link:LinkState.read_errors	field
 member	otto.link:LinkState.read_failed	property:g--
 member	otto.link:LinkState.refusal	field
+member	otto.link:LinkState.resolved	field
 member	otto.link:LinkState.unreachable	field
 member	otto.link:LinkState.unresolved	field
 abstract	otto.link:LinkState	@final @manifest:subclass=false
@@ -5071,6 +5080,8 @@ member	otto.link:NetEmImpairer.guarded_leaf_command	method	sync	KO:netdev:- KO:p
 member	otto.link:NetEmImpairer.guarded_root_command	method	sync	KO:netdev:- KO:shape:-
 member	otto.link:NetEmImpairer.host_families	attribute
 member	otto.link:NetEmImpairer.link_read_command	method	sync	KO:netdev:-
+member	otto.link:NetEmImpairer.own_leaf	attribute
+member	otto.link:NetEmImpairer.own_roots	attribute
 member	otto.link:NetEmImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:NetEmImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:NetEmImpairer.read_command	method	sync	PK:netdev:-
@@ -5082,6 +5093,7 @@ member	otto.link:NetEmImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO
 member	otto.link:NetEmImpairer.scoped_read_commands	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.scoped_root_command	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.supports_guard	attribute
+member	otto.link:NetEmImpairer.supports_ingress	attribute
 member	otto.link:NetEmImpairer.supports_selectors	attribute
 abstract	otto.link:NetEmImpairer	@final @manifest:subclass=false
 name	otto.link:Placement	class
@@ -5094,6 +5106,7 @@ member	otto.link:Placement.direction	field
 member	otto.link:Placement.host_id	field
 member	otto.link:Placement.netdev	field
 member	otto.link:Placement.resolved	field
+member	otto.link:Placement.way	field
 abstract	otto.link:Placement	@final @manifest:subclass=false
 name	otto.link:Provenance	enum
 mro	otto.link:Provenance	-
@@ -5107,6 +5120,7 @@ member	otto.link:RepairAllReport.__eq__	method	sync	PK:other:-
 member	otto.link:RepairAllReport.__hash__	method	sync	-
 member	otto.link:RepairAllReport.dry_run	field
 member	otto.link:RepairAllReport.failures	field
+member	otto.link:RepairAllReport.interfaces	field
 member	otto.link:RepairAllReport.out_of_scope	field
 member	otto.link:RepairAllReport.planned	field
 member	otto.link:RepairAllReport.repaired	field
@@ -5158,6 +5172,11 @@ member	otto.link:Selector.side	field
 member	otto.link:Selector.sides	property:g--
 member	otto.link:Selector.tier	property:g--
 abstract	otto.link:Selector	@final @manifest:subclass=false
+name	otto.link:Way	enum
+mro	otto.link:Way	-
+member	otto.link:Way.mark	property:g--
+enum	otto.link:Way	OUT	S:"out"
+enum	otto.link:Way	IN	S:"in"
 name	otto.link:build_impairer	function
 call	otto.link:build_impairer	sync	KO:name:-
 name	otto.link:canonical_key	function
@@ -7295,7 +7314,7 @@ format	coverage-capture	I:4	I:4
 format	coverage-store	I:11	I:11
 format	coverage-tickets	-	I:2
 format	kmodcov-interface	I:2	-
-format	link-impairment-sentinel	S:"v1" S:"v2" S:"v3"	S:"v1" S:"v3"
+format	link-impairment-sentinel	S:"v1" S:"v2" S:"v3" S:"v4"	S:"v1" S:"v3" S:"v4"
 format	monitor-database	I:2	I:2
 format	monitor-export	I:1	I:1
 format	monitor-live-stream	I:1	I:1

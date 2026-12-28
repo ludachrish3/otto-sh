@@ -1,13 +1,17 @@
 """The throwaway netns sandbox otto link check tests netem in."""
 
+import os
+import subprocess
 from ipaddress import ip_address, ip_network
 
 import pytest
 
 from otto.check import SWEEP_MIN_AGE_S
 from otto.link.sandbox import (
+    NETNS_DIR,
     SUBNET,
     SWEEP_LIST_COMMAND,
+    SWEPT_DEVICE_COMMANDS,
     SandboxProblem,
     StaleNamespace,
     fresh_sandbox,
@@ -19,7 +23,10 @@ from otto.link.sandbox import (
     sweep_stale,
     teardown_commands,
 )
+from tests._fixtures.ip_link import LINK_LO
 from tests.unit.check._fakes import ScriptedHost
+
+from ._check_fakes import SandboxHost
 
 
 def test_names_fit_the_15_char_netdev_limit_and_round_trip() -> None:
@@ -104,7 +111,7 @@ async def test_sweep_removes_an_old_namespace_and_leaves_a_young_one() -> None:
         f"@mtime {_NOW - SWEEP_MIN_AGE_S - 1} /var/run/netns/otto-check-a1b2c3\n"
         f"@mtime {_NOW - 40} /var/run/netns/otto-check-b0b0b0\n"
     )
-    host = ScriptedHost("test1").answer("ip netns list", listing)
+    host = ScriptedHost("test1").answer("ip netns list", listing).answer("ip -o link show", LINK_LO)
     swept = await sweep_stale(host)
     assert swept.listed == ["otto-check-a1b2c3", "otto-check-b0b0b0"]
     assert swept.said == [
@@ -115,6 +122,89 @@ async def test_sweep_removes_an_old_namespace_and_leaves_a_young_one() -> None:
         "left otto-check-b0b0b0 namespace on test1 (created 40 s ago — may be a running check)",
     ]
     assert host.sudo_commands == teardown_commands(sandbox_from_name("otto-check-a1b2c3"))
+
+
+class TestSweepingIfbDevices:
+    """A device whose interface is gone serves nothing: a killed check leaves one, for instance."""
+
+    @staticmethod
+    def _host(**kw) -> SandboxHost:
+        host = SandboxHost("test1", **kw)
+        host.rx.add("ottoifb77")
+        return host
+
+    @pytest.mark.asyncio
+    async def test_a_device_without_its_interface_is_removed(self) -> None:
+        host = self._host()
+        swept = await sweep_stale(host)
+        assert swept.said == ["swept leftover ifb device ottoifb77 on test1"]
+        assert host.rx.clean
+        # The namespaces and the devices are listed first.
+        assert len(host.commands) == 2 + SWEPT_DEVICE_COMMANDS
+
+    @pytest.mark.asyncio
+    async def test_one_whose_interface_is_there_is_that_interfaces(self) -> None:
+        """A sandbox's veth too: the check that made it may still run."""
+        host = SandboxHost("test1", routes={"198.18.0.0/30": "ocka1b2c3"})
+        host.rx.install("ottoifb2", "eth0")
+        host.rx.add("ottoifb20")
+        host.rx.add("ottotry20")
+        assert (await sweep_stale(host)).said == []
+        assert list(host.rx.ifbs) == ["ottoifb2", "ottoifb20", "ottotry20"]
+
+    @pytest.mark.asyncio
+    async def test_a_removal_that_fails_is_not_called_swept(self) -> None:
+        host = self._host().answer("ip link del dev ottoifb77", "Error: busy", ok=False)
+        (said,) = (await sweep_stale(host)).said
+        assert said.startswith("could not remove leftover ifb devices on test1: ")
+
+    @pytest.mark.asyncio
+    async def test_namespaces_that_cannot_be_listed_are_not_none(self) -> None:
+        host = self._host(stale="@unlisted\n")
+        swept = await sweep_stale(host)
+        assert swept.said == [
+            "looked for no leftovers on test1: the host could not list its network namespaces"
+        ]
+        assert list(host.rx.ifbs) == ["ottoifb77"]
+
+
+@pytest.mark.parametrize(
+    ("rc", "mode", "marked"),
+    [
+        (0, 0o755, False),
+        (1, 0o755, True),
+        (0, 0o000, True),
+        (0, 0o444, True),
+        (0, 0o111, True),
+        (0, None, False),
+        (1, None, False),
+    ],
+)
+def test_the_listing_marks_a_failed_list_of_namespaces(tmp_path, rc, mode, marked) -> None:
+    """Except where there is no directory of namespaces, so there are none.
+
+    ``ip`` prints nothing and succeeds when it may not open the directory.
+    """
+    if marked and rc == 0 and os.geteuid() == 0:
+        pytest.skip("root may open every directory")
+    ip = tmp_path / "ip"
+    ip.write_text(f"#!/bin/sh\nexit {rc}\n")
+    ip.chmod(0o755)
+    directory = tmp_path / "netns"
+    if mode is not None:
+        directory.mkdir()
+        directory.chmod(mode)
+    ran = subprocess.run(
+        ["sh", "-c", SWEEP_LIST_COMMAND.replace(NETNS_DIR, str(directory))],
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    if mode is not None:
+        directory.chmod(0o755)
+    assert ("@unlisted" in ran.stdout) == marked
+    assert "@now " in ran.stdout
 
 
 def _routed(sb, dev: str | None = None) -> ScriptedHost:

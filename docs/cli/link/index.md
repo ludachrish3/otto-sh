@@ -90,28 +90,38 @@ impairment:
 { "ip": "10.10.200.11", "netem_capable": true }
 ```
 
-For an endpoint link, each direction needs the flag on the host it leaves
-from. For an in-path link, only the middlebox needs it. otto sends no command
-to a host without the flag: no `tc`, no `ip`, no probe. `impair`, `repair` and
-`check` refuse such a link with one line that names the fix:
+An endpoint link needs the flag on at least one of its two hosts. With both
+flagged, each direction is impaired on the host it leaves from. With one
+flagged, that host carries both directions: what it sends, and what it receives
+from the other end (see
+[Where each direction is placed](impair.md#where-each-direction-is-placed)). So
+you can impair a link to a device otto cannot log in to. An in-path link needs
+the flag on the middlebox only. otto sends no command to a host without the
+flag: no `tc`, no `ip`, no probe. `impair`, `repair` and `check` refuse a link
+with no flagged host with one line that names the fix:
 
 ```text
 host 'test2' is not marked netem_capable; add "netem_capable": true to its entry in lab 'unix'
 ```
 
-If only one end of a link is flagged, `--from` that end still works for
-`impair` and `check`, and `repair` clears that end alone. `check --live` is
-the exception: it runs commands on both ends, so it needs every host it uses
-flagged. `list`, `repair --all`, `otto run cleanup` and
+`check --live` is the exception: it runs commands on both ends, so it needs
+every host it uses flagged. `list`, `repair --all`, `otto run cleanup` and
 `otto run status --full` treat a link with no flagged host as not impairable
 and never contact its hosts. See {doc}`../../configuration/lab/host-fields` for the field.
+
+:::{note}
+The flag decides where a direction is placed. Repair a link before you add or
+remove `netem_capable` on one of its hosts. If you did not,
+`otto link repair --all` still finds and removes what otto made for received
+traffic on a flagged host. It does not look at a host that lost the flag.
+:::
 
 (link-end-interface)=
 
 ## Which interface otto impairs
 
 Each direction of an endpoint link is impaired on the interface of the end
-it leaves from. otto picks that interface in this order:
+it is placed on. otto picks that interface in this order:
 
 1. The interface the link's end names in `lab.json`.
 2. The host's one interface, when its `interfaces` map declares exactly one.
