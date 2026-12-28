@@ -217,10 +217,14 @@ def test_a_lane_job_with_no_lane_is_skipped_for_github_refuses_an_empty_matrix()
     assert GUESTS_JOB["if"] == GUESTS_IF
 
 
-def test_the_firmware_is_skipped_for_a_called_run_with_no_guests_lane_and_nothing_else():
-    assert FIRMWARE_JOB["if"] == (
-        "${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}"
-    )
+_GUESTS_OR_THE_CACHE_FILL = (
+    "${{ needs.admission.outputs.guests != '[]'"
+    " || (inputs.lanes == '' && github.event_name == 'push') }}"
+)
+
+
+def test_the_firmware_runs_only_for_a_guests_lane_or_the_push_that_fills_the_cache():
+    assert FIRMWARE_JOB["if"] == _GUESTS_OR_THE_CACHE_FILL
     assert FIRMWARE_JOB["needs"] == ["admission"]
 
 
@@ -465,10 +469,10 @@ def test_the_guests_lane_runs_when_admission_passed_and_is_red_not_skipped_witho
     assert "uses" not in second
 
 
-def test_the_lane_jobs_run_when_admission_passed_and_only_the_firmware_has_another_condition():
+def test_the_lane_jobs_run_when_admission_passed_and_the_cache_jobs_say_when_they_have_a_use():
     assert LANE_JOB["if"] == LANE_IF
     assert "if" in FIRMWARE_JOB
-    assert "if" not in IMAGES_JOB
+    assert "if" in IMAGES_JOB
     assert "if" not in BED["jobs"]["admission"]
 
 
@@ -594,6 +598,10 @@ def _images_step(name_part: str) -> "dict[str, Any]":
 
 def test_the_base_images_job_waits_for_admission_and_keys_its_cache_on_the_names_alone():
     assert IMAGES_JOB["needs"] == ["admission"]
+    assert IMAGES_JOB["if"] == (
+        "${{ needs.admission.outputs.unix != '[]' || needs.admission.outputs.guests != '[]'"
+        " || (inputs.lanes == '' && github.event_name == 'push') }}"
+    )
     assert "permissions" not in IMAGES_JOB
     key = _images_step("The cache key")
     assert "uv run python -m scripts.bed.base_images names | sha256sum" in key["run"]
@@ -682,11 +690,7 @@ def _files_step(name_part: str) -> "dict[str, Any]":
 def test_the_guest_files_job_waits_for_admission_and_is_skipped_as_the_firmware_is():
     assert FILES_JOB["needs"] == ["admission"]
     assert "permissions" not in FILES_JOB
-    assert (
-        FILES_JOB["if"]
-        == FIRMWARE_JOB["if"]
-        == ("${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}")
-    )
+    assert FILES_JOB["if"] == FIRMWARE_JOB["if"] == _GUESTS_OR_THE_CACHE_FILL
     assert "guest-files" not in yaml.safe_dump(LANE_JOB), "the Unix lanes never wait for it"
 
 

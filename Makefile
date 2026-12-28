@@ -1663,7 +1663,7 @@ MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
 # directory EMPTY (unset, and the records go to the default directory the fold reads), so an
 # exported value cannot turn the certifying run into a partial one; CONFORMANCE_CELLS stays
 # the by-hand sampling knob, and `release-matrix` forces it to `all` and empties PYTEST_ADDOPTS.
-conformance-bed: ## Run the host-contract conformance suite against the REAL BED (dev VM only; needs the lab VMs and the Zephyr guests): the same exec/transfer/timeout contracts as `make conformance`, crossed over every (term, transfer) each bed host's menus permit. Exhaustive by default; CONFORMANCE_CELLS=N samples N cells off the session seed instead. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.support-matrix-candidate.json and a downgrade fails the lane; `make release-matrix` copies the judged candidate over the matrix. The whole selection in one run; its parts are `conformance-bed-unix` and `conformance-bed-guests`. JUnit XML lands in reports/junit/conformance-bed/.
+conformance-bed: ## Run the host-contract conformance suite against the REAL BED (dev VM only; needs the lab VMs and the Zephyr guests): the same exec/transfer/timeout contracts as `make conformance`, crossed over every (term, transfer) each bed host's menus permit. Exhaustive by default; CONFORMANCE_CELLS=N samples N cells off the session seed instead. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.support-matrix-candidate.json and a downgrade fails the lane; `make release-matrix` copies the judged candidate over the matrix. The whole selection in one run; its parts are `conformance-bed-unix` and `conformance-bed-guests`, both hosted (GitHub's `bed` check runs them; the tip does not run this, the release and a run by hand do). JUnit XML lands in reports/junit/conformance-bed/.
 	$(call bed_acquire,conformance-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue (real lab hosts, cells=$(CONFORMANCE_CELLS))"
@@ -1709,7 +1709,7 @@ conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items o
 	$(call bed_reap)
 	$(call bed_release)
 
-conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which a view holding the unix, busybox, embedded and chaos labs serves. Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). JUnit XML lands in reports/junit/conformance-bed-guests/.
+conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which a view holding the unix, busybox, embedded and chaos labs serves. Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-guests/.
 	$(call bed_acquire_lab,conformance-bed-guests,$(GUESTS_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue, the guests part (real lab hosts)"

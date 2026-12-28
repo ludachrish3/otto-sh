@@ -528,7 +528,8 @@ venue's cells:
   or exit, [#828](https://github.com/ludachrish3/otto-sh/issues/828)). `make conformance-bed` and its two
   parts, `make conformance-bed-unix` and `make conformance-bed-guests` ({ref}`the
   parts <the-parts-of-conformance-bed>` in the contributing guide),
-  are its only lanes; they are **dev VM only** (nothing in CI runs them, and
+  are its only lanes; the whole is **dev VM only**, and CI runs the parts on a lab bed of its own
+  ({ref}`hosted lanes <hosted-lanes>`;
   `tests/unit/test_tier_marker_invariants.py` asserts that no other lane
   can set the knob), and the lane is **exhaustive by
   default** rather than sampled (a part always is), because a budget of 8 against a space of 55
@@ -777,9 +778,9 @@ genuinely bigger than a budget (55 against 8), which is why its lane sets
 
 The lane is excluded from every default gate by its own `conformance`
 marker. Exactly two lanes positively select it — `make conformance`
-(hermetic) and `make conformance-bed` (the real bed, dev VM only) — and
-nightly's `conformance-hermetic` job is the only place CI runs either. That
-is not a cost decision. Selection here is *random per run*, so a per-push gate
+(hermetic) and `make conformance-bed` (the real bed), whose parts CI runs, exhaustively, for a
+change that needs them — and nightly's `conformance-hermetic` job is the only place CI runs the
+hermetic one. That is not a cost decision. Selection here is *random per run*, so a per-push gate
 could fail an unrelated PR on pre-existing breakage in a cell nothing had
 ever drawn before — the same reason the kernel keeps randconfig in `-next`
 and 0-day rather than in per-patch CI. Nightly is where a sampled lane

@@ -212,6 +212,14 @@ def test_a_whole_conformance_lane_is_shorthand_for_its_hosted_parts_too(
     assert runner.keys == [conf_part]
 
 
+def test_a_whole_conformance_lane_with_both_parts_hosted_is_both_parts(monkeypatch):
+    unix, guests = "make conformance-bed-unix", "make conformance-bed-guests"
+    monkeypatch.setattr(
+        gs, "HOSTED_LANES", {unix: "conformance-bed-unix", guests: "conformance-bed-guests"}
+    )
+    assert gt.local_lane_keys(["make conformance-bed"]) == [unix, guests]
+
+
 def test_a_whole_lane_with_no_hosted_part_is_refused(monkeypatch, hosted):
     with pytest.raises(gt.GateError, match="not a hosted lane: make conformance-bed"):
         gt.local_lane_keys(["make conformance-bed"])

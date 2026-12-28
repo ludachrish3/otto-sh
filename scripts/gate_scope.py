@@ -482,12 +482,14 @@ HOSTED_RUN_FILES = (
     "scripts/ci_apt_install.sh",
     "scripts/gate_tip.py",
     "scripts/local_gate_status.py",
+    "tests/_fixtures/busybox_pins.json",
 )
 """What a hosted lane runs on: a tip that changes one of these needs every lane of
 :data:`HOSTED_LANES`, and no local lane for it (a row above may add some).
 
 The guests' files and `gate_tip.py` (its ``LANE_KNOBS``) are here because
-``scripts/bed/runner_bed.py`` imports them whatever bed it starts. Such a change reaches the bed
+``scripts/bed/runner_bed.py`` imports them whatever bed it starts; the pins, because the
+`guest-files` job downloads by them. Such a change reaches the bed
 (:attr:`Plan.reaches_bed`), so no stamp of a bed lane is carried across it."""
 GUARD_RIDERS = [
     "tests/unit/test_error_base.py",
@@ -971,6 +973,7 @@ HOSTED_LANES: "dict[str, str]" = {
     "make coverage-bed-unix": "coverage-bed-unix",
     "make conformance-bed-unix": "conformance-bed-unix",
     STABILITY_TUNNEL: "stability-tunnel",
+    "make conformance-bed-guests": "conformance-bed-guests",
 }
 """Lane keys a CI job runs on a GitHub-hosted runner, each with that job's name.
 

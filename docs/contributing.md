@@ -467,8 +467,9 @@ no retry (`wget`, where apt retries).
 Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
 once the local gate of the head has posted its status (the same wait as `ci.yml`'s
-`gate-admission`), and it runs the lanes no CI job hosts (see [Hosted lanes](#hosted-lanes)).
-`ci.yml` also calls it for the lanes that are hosted, and then a job of `ci.yml` judges them.
+`gate-admission`), and it has no lane of its own there: every lane is [hosted](#hosted-lanes), so
+only `admission` runs. `ci.yml` also calls it for the hosted lanes a change needs: the required
+`bed` check judges them, and the local gate does not require them.
 
 `RUNNER_LANES` in `scripts/bed/hosted.py` is the one table of what it can run: each lane's key (the
 oracle's exact line, which is also the command), the labs its bed holds and whether it has guests.
@@ -502,9 +503,6 @@ By case:
   so that the entry of `main` is not deleted with it), then re-run.
 - To look at the files of a run that verified, download its `firmware` artifact. A run that did
   not verify uploads none: the verify step names the file that failed.
-
-The three Unix lanes are [hosted](#hosted-lanes): the required `bed` check judges them, and the
-local gate no longer requires them. The local gate still runs the guests lanes.
 
 Every lane job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
 files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
@@ -1435,7 +1433,7 @@ selection in one go, because that is faster than the three parts one after anoth
 the lanes that have parts. Once one part of a lane is [hosted](#hosted-lanes) or
 suspended, the tip names all the parts of that lane in place of the whole, and the
 parts that are not held back run on the local bed. A lane suspended as a whole stays whole.
-That is so today: the Unix parts are hosted.
+Today the Unix part is hosted, and `coverage-bed-modules` and `coverage-bed-guests` run here.
 
 | Part | Selects | Needs | Lease |
 |---|---|---|---|
@@ -1488,10 +1486,8 @@ runs the other parts of that lane once more.
 
 The host-contract conformance suite against the real bed has two parts,
 `make conformance-bed-unix` and `make conformance-bed-guests`, each a lane with its
-own lease, reap and stamp. The tip runs `make conformance-bed`, the whole selection in
-one run, until a part is held back, by the same rule as
-[the parts of `coverage-bed`](#the-parts-of-coverage-bed). The release always runs the
-whole (`make release-matrix`): only a whole run is committed to the matrix.
+own lease, reap and stamp. Both parts are hosted, so the tip runs none of it here. The release
+always runs the whole (`make release-matrix`): only a whole run is committed to the matrix.
 
 A part is a division of the suite's items by the host they reach, not by a marker
 (`OTTO_CONFORMANCE_PART`, set by each target itself, which also sets
@@ -1705,7 +1701,7 @@ whether the oracle named any bed lane at all; a hosted or suspended lane
 counts. A carried stamp asks that, so a change that reaches the bed is never
 carried across, whoever runs its lanes.
 
-Today the table names the three Unix lanes: `coverage-bed-unix`, `conformance-bed-unix` and
+Today the table names `coverage-bed-unix`, `conformance-bed-unix`, `conformance-bed-guests` and
 `stability-tunnel`. A lane joins it after 30 green runs in a row on fresh runners, a break on
 purpose that turns it red, and a run whose every test has the outcome a local run of the same
 tree has. "By case" below says when one leaves.
@@ -2483,7 +2479,7 @@ what you want to exercise:
 | Chaos lane (tier 3, opt-in — interrupt/SIGKILL/reboot scenarios + BedHygiene, incl. docker kill/pause/restart/daemon-restart and privilege `as_user` interrupt) | `make chaos` / `make chaos-embedded`. On demand only — never part of `make release` (owner decision, 2026-10-15; see [quality gates](architecture/quality-gates.md#the-last-two-rows-are-the-point)); its reboot scenarios reboot only [the chaos reboot guest](architecture/subsystems/chaos-guest.md) behind test4, never a lab VM ([#985](https://github.com/ludachrish3/otto-sh/issues/985)). | leased unix host, incl. test3 for docker and the chaos reboot guest on test4 (+ zephyr board for the embedded leg) |
 | Chaos lane, docker slice only (GitHub nightly, no lab needed) | automatic — `nightly.yml`'s `chaos-docker` job (`OTTO_CHAOS_DOCKER=loopback`) | none — loopback sshd wrapping the runner's own docker daemon |
 | Host-contract conformance, hermetic venue (opt-in; also the GitHub nightly job) | `make conformance` (`OTTO_CONFORMANCE_CELLS=N\|all`) | none — loopback sshd + pinned BusyBox artifacts as subprocesses |
-| Host-contract conformance, real bed venue (opt-in, dev VM only) | `make conformance-bed` (`CONFORMANCE_CELLS=N` to sample); verifies against `schemas/support_matrix.json` and leaves the tree clean; the release certifies (`make release-matrix`). [Its parts](#the-parts-of-conformance-bed): `make conformance-bed-unix` and `make conformance-bed-guests` | full lab: test1–test4, the five BusyBox guests, the seven Zephyr guests (the unix part: `test1` to `test3` alone) |
+| Host-contract conformance, real bed venue (opt-in; the whole on the dev VM only) | `make conformance-bed` (`CONFORMANCE_CELLS=N` to sample); verifies against `schemas/support_matrix.json` and leaves the tree clean; the release certifies (`make release-matrix`). [Its parts](#the-parts-of-conformance-bed): `make conformance-bed-unix` and `make conformance-bed-guests` | full lab: test1–test4, the five BusyBox guests, the seven Zephyr guests (the unix part: `test1` to `test3` alone) |
 | `otto_kmodcov` toolchain proofs (opt-in, dev VM only; `make release` runs it) | `make kmodcov` (`KMODCOV_TOOLCHAINS=gcc-9,…,clang`, `KMODCOV_CROSS_KDIR=<prepared kernel source tree>`, `KMODCOV_KERNELS=x86_64-cross,2.6.32,…,6.17` — the host's own cross build plus the kernels `scripts/provision_kmodcov_kernels.sh` provisions under `KMODCOV_KERNELS_DIR` (the script itself reads `OTTO_KMODCOV_KERNELS_DIR`), idempotently: re-runs are cheap, and a re-pin rebuilds only what it changes; `KMODCOV_GUEST_CELLS=kg2625-64-plain/gcc,…` — the guest cells, `<guest>/<gcc\|clang21>` (`gcc` is the guest kernel's era gcc), each guest booted on test1 for its own conformance tests and version controls, one at a time; empty or unset, the default set: the 22 cells of the eleven plain guests, each plain guest's `gcc` cell plus its `clang21` cell where `tests/_fixtures/kmodcov_route_support.json` records that tree's route supported; to run one cell, name it: `KMODCOV_GUEST_CELLS=kg54-64-plain/clang21 make kmodcov`; a debug guest's cell named by hand (`kg54-64/gcc`) builds and runs, but its matrix column is retired, so its records are discarded; each debug base guest also gets one round trip of the library, which this variable does not select; a guest's build tree that is missing is staged just before its cells and removed after them, `KMODCOV_STAGE_TREES=1` by default (a tree prepared from the pinned archive is used as found and never removed, and any other tree already there is refused), while a direct pytest run stages only with `OTTO_KMODCOV_STAGE_TREES=1`); verifies against `schemas/kmodcov_matrix.json` (the {ref}`compatibility matrix <kmodcov-matrix>`) and leaves the tree clean; the release certifies (`make release-kmodcov-matrix`) | test1/test2 and the twenty-eight kmodcov guests behind test1, plus gcc 9–14, clang 18, the 6.8 source tree, docker with the qemu-x86_64 binfmt (`qemu-user-static` with `binfmt-support`) and the provisioned kernel set on the dev VM |
 | Everything (the dev-VM contract) | `make all` | lab VMs |
 | Cross-Python matrix | `make nox-unit` (quick, no VMs) / `make nox` (full on 3.10 + 3.14, trimmed hostless on the middle versions) / `make nox-full` (full, all Pythons) | `nox`/`nox-full` need VMs |
