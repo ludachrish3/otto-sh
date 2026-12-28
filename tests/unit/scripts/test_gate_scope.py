@@ -46,6 +46,17 @@ pytestmark = pytest.mark.interpreter_agnostic
 collect_marker_sets = _lane_invariants.collect_marker_sets
 
 
+PRODUCTION_HOSTED = dict(gs.HOSTED_LANES)
+"""The table as the product ships it, read before any test patches it."""
+
+
+@pytest.fixture(autouse=True)
+def _nothing_hosted(monkeypatch):
+    """The oracle's tests judge the oracle with no lane hosted; a test that wants the shipped
+    table (or any other) says so."""
+    monkeypatch.setattr(gs, "HOSTED_LANES", {})
+
+
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
@@ -3657,7 +3668,8 @@ def test_the_scenarios_hold_every_conformance_row():
     assert rows == _BED_ONLY_CONFORMANCE_PATHS
 
 
-def test_the_real_split_table_is_made_of_single_bed_goal_lines():
+def test_the_real_split_table_is_made_of_single_bed_goal_lines(monkeypatch):
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
     assert {k: list(v) for k, v in gs.LANE_PARTS.items()} == _SPLITS, "these parts, in run order"
     parts = [part for found in gs.LANE_PARTS.values() for part in found]
     assert len(parts) == len(set(parts)), "a part is named once"
@@ -3837,3 +3849,99 @@ def test_main_reports_an_unclassified_line_and_exits_2(tmp_path, monkeypatch, ca
     monkeypatch.setattr(gs, "render", refuse)
     assert _main(monkeypatch, repo, "--base", "main") == 2
     assert "does not classify: make x" in capsys.readouterr().err
+
+
+def test_a_provisioning_change_plans_the_unix_lanes_for_github_and_the_rest_here(
+    tmp_path, monkeypatch
+):
+    """The shipped table: the change reaches all three hosted lanes and the local bed's parts."""
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
+    repo = _repo(tmp_path)
+    base = _git(repo, "rev-parse", "feature").strip()
+    (repo / "scripts/bed/provision").mkdir(parents=True)
+    (repo / "scripts/bed/provision/docker.sh").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "provision")
+    tip = _git(repo, "rev-parse", "HEAD").strip()
+    p = gs.plan(repo, base, tip, git_env(repo))
+    assert p.hosted == [
+        "make conformance-bed-unix",
+        "make coverage-bed-unix",
+        gs.STABILITY_TUNNEL,
+    ]
+    assert p.stamped == [
+        "make check-vocabulary",
+        "make check-python",
+        "make collect-check",
+        "make conformance-bed-guests",
+        "make coverage-bed-modules",
+        "make coverage-bed-guests",
+    ]
+    assert p.reaches_bed is True
+
+
+def _tip_hosted(path, status="M"):
+    lines = gs.commands(_scope([gs.Change(path, status)]), **TIP)
+    return {key for key in map(gs.lane_key, lines) if gs.is_hosted(key)}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/bed.yml",
+        ".github/actions/bed-setup/action.yml",
+        ".github/actions/bed-tree-clean/action.yml",
+        "scripts/bed/runner_bed.py",
+        "scripts/bed/hosted.py",
+        "scripts/bed/image/Dockerfile",
+        "scripts/bed/guest_files.py",
+        "scripts/bed/guests/busybox.sh",
+        ".github/actions/hostless-setup/action.yml",
+        "scripts/ci_apt_install.sh",
+        "scripts/gate_tip.py",
+        "scripts/local_gate_status.py",
+    ],
+)
+def test_a_change_to_what_the_hosted_lanes_run_on_needs_them_all(monkeypatch, path):
+    assert _tip_hosted(path) == set(), "nothing is hosted: the rule adds nothing"
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
+    assert _tip_hosted(path) == set(PRODUCTION_HOSTED)
+    assert _tip_hosted(path, "D") == set(PRODUCTION_HOSTED)
+
+
+def test_every_file_the_unix_job_starts_from_reaches_a_hosted_lane(monkeypatch):
+    """The scripts and actions that bed.yml's jobs, their actions and ``runner_bed.py`` name
+    themselves; what those scripts import in turn is not followed."""
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
+    actions = {".github/workflows/bed.yml"}
+    todo = list(actions)
+    while todo:
+        text = (CHECKOUT_ROOT / todo.pop()).read_text()
+        named = re.findall(r"uses: \./(\.github/actions/[\w-]+)", text)
+        new = {f"{name}/action.yml" for name in named} - actions
+        actions |= new
+        todo += new
+    read = actions | {"scripts/bed/runner_bed.py"}
+    text = "\n".join((CHECKOUT_ROOT / path).read_text() for path in read)
+    imported = re.findall(r"^\s*from scripts\.(\w+) import", text, re.MULTILINE)
+    imported += re.findall(r"^\s*from scripts import (\w+)", text, re.MULTILINE)
+    files = {f"scripts/{name}.py" for name in imported} | set(
+        re.findall(r"scripts/[\w/]+\.(?:sh|py)", text)
+    )
+    files = read | {path for path in files if (CHECKOUT_ROOT / path).is_file()}
+    assert {"scripts/ci_apt_install.sh", "scripts/gate_tip.py", "scripts/lab_health.py"} <= files
+    assert [path for path in sorted(files) if not _tip_hosted(path)] == []
+
+
+def test_a_suspended_lane_is_not_added_for_what_it_runs_on(monkeypatch):
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {gs.STABILITY_TUNNEL: "why"})
+    lines = gs.commands(_scope([gs.Change("scripts/bed/runner_bed.py", "M")]), **TIP)
+    assert "make conformance-bed-unix" in lines
+    assert gs.STABILITY_TUNNEL not in lines
+
+
+@pytest.mark.parametrize("path", ["docs/contributing.md", "scripts/junit_durations.py"])
+def test_a_change_beside_what_the_hosted_lanes_run_on_needs_none_of_them(monkeypatch, path):
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
+    assert _tip_hosted(path) == set()

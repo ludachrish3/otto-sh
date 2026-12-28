@@ -1315,7 +1315,7 @@ coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection 
 # test is `serial_timing`, so the modules part runs one leg, which names no serial_timing
 # at all (a -n0 twin would select nothing and exit 5);
 # tests/unit/test_lane_invariants.py fails the day a module test carries the mark.
-coverage-bed-unix: $(COVAPP_DIST) ## The unix part of `coverage-bed` (#1769): the bed-half tests that reach only test1, test2 and test3 and load no kernel module, which a bed with only those hosts serves (BED_LABS=unix). Uninstrumented, pass/fail. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-unix/ and reports/junit/coverage-bed-unix-serial/.
+coverage-bed-unix: $(COVAPP_DIST) ## The unix part of `coverage-bed` (#1769): the bed-half tests that reach only test1, test2 and test3 and load no kernel module, which a bed with only those hosts serves (BED_LABS=unix). Uninstrumented, pass/fail. Hosted: GitHub's `bed` check runs it; a local run (`make gate-tip LOCAL_LANES=...` or by hand) needs lab VMs. JUnit XML in reports/junit/coverage-bed-unix/ and reports/junit/coverage-bed-unix-serial/.
 	$(call bed_acquire_lab,coverage-bed-unix,unix)
 	$(call bed_reap)
 	@$(SAY) "pytest: the unix part of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"
@@ -1701,7 +1701,7 @@ conformance_part = run=$$(date -u +%Y%m%dT%H%M%SZ)-$$$$; dir=$(CONFORMANCE_PART_
 	  if [ $$rc -eq 0 ]; then rm -rf $$dir; else echo "conformance-bed-$(1): run $$run is red; its records are kept in $$dir"; fi; \
 	  ( exit $$rc )
 
-conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items of test1, test2 and test3 (cells, the containers on them, their netcat cells, and the controls and the test2 opener witness that have no cell), which a bed with only those hosts serves (BED_LABS=unix). Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). JUnit XML lands in reports/junit/conformance-bed-unix/.
+conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items of test1, test2 and test3 (cells, the containers on them, their netcat cells, and the controls and the test2 opener witness that have no cell), which a bed with only those hosts serves (BED_LABS=unix). Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-unix/.
 	$(call bed_acquire_lab,conformance-bed-unix,unix)
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue, the unix part (real lab hosts)"
@@ -1965,7 +1965,7 @@ stability-unix: ## Real telnet/SSH soak against the Unix Vagrant VMs (incl. mult
 # worker with its siblings idle: sibling counterfeiting was never possible
 # here, and splitting the lane would only buy a second full live-bed
 # setup/teardown. Same reasoning as dashboard-soak below.
-stability-tunnel: ## Tunnel soak against the live bed (churn/concurrency/traffic/adversity/health/monitor-loop). Requires lab VMs; its tests touch only test1, test2 and test3, so a bed with only the unix lab serves it (BED_LABS=unix). JUnit XML in reports/junit/stability-tunnel/. COUNT=N repeats the suite (default 1); CYCLES=N sets internal loop depth (default 5).
+stability-tunnel: ## Tunnel soak against the live bed (churn/concurrency/traffic/adversity/health/monitor-loop). Hosted (one pass, COUNT=1 CYCLES=2): GitHub's `bed` check runs it; a local run needs lab VMs. Its tests touch only test1, test2 and test3, so a bed with only the unix lab serves it (BED_LABS=unix). JUnit XML in reports/junit/stability-tunnel/. COUNT=N repeats the suite (default 1); CYCLES=N sets internal loop depth (default 5).
 	$(call bed_acquire_lab,stability-tunnel,unix)
 	$(call bed_reap)
 	@$(SAY) "pytest soak: tunnels on the live bed (x$(STABILITY_TUNNEL_COUNT), $(STABILITY_TUNNEL_CYCLES) cycles/test)"
@@ -2382,10 +2382,10 @@ GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(COVERAGE_STAMP_
 # gate_tip.py splits it at `;`.
 LOCAL_LANE_ARGS = $(if $(filter command line,$(origin LOCAL_LANES)),$(if $(LOCAL_LANES),--local-lane $(call shell_word,$(LOCAL_LANES))))
 
-gate-tip: ## (Quality) The landing's gate: run the oracle's tip lanes over merge-base(base, HEAD)..HEAD, the base being origin's main, fetched, unless BASE= names one, and stamp the committed tree per lane on green, then post the local-gate status. The pre-push hook refuses an unstamped tip on every branch push, and any push to main; `make land` chains gate-tip, the push, the pull request and gate-status. Lanes already stamped for this tree are skipped. Refuses any other command-line variable. `LOCAL_LANES="<hosted lane key>;..."` also runs those hosted lanes here and posts their `bed-local/...` status. `uv run python scripts/gate_tip.py --force` re-runs, `--dry-run` only lists, `--timings [REV]` prints the stored lane timings of a rev's tree (the run ends with a table of the same shape).
+gate-tip: ## (Quality) The landing's gate: run the oracle's tip lanes over merge-base(base, HEAD)..HEAD, the base being origin's main, fetched, unless BASE= names one, and stamp the committed tree per lane on green, then post the local-gate status. The pre-push hook refuses an unstamped tip on every branch push, and any push to main; `make land` chains gate-tip, the push, the pull request and gate-status. Lanes already stamped for this tree are skipped. A hosted lane (`HOSTED_LANES`) is not required here: CI runs it and its `bed` check judges it. Refuses any other command-line variable. `LOCAL_LANES="<hosted lane key>;..."` also runs those hosted lanes here and posts their `bed-local/...` status. `uv run python scripts/gate_tip.py --force` re-runs, `--dry-run` only lists, `--timings [REV]` prints the stored lane timings of a rev's tree (the run ends with a table of the same shape).
 	@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) --remote origin --base "$(if $(filter command line,$(origin BASE)),$(BASE),)" $(GATE_TIP_OVERRIDES) $(LOCAL_LANE_ARGS)
 
-gate-status: ## (Quality) Post the local-gate status for HEAD (every stamped lane green for its tree; no pull request needed) and, when a pull request run exists, wait out or re-run its gate-admission job
+gate-status: ## (Quality) Post the local-gate status for HEAD (every stamped lane green for its tree; no pull request needed), post the stamp store's bed-local/... evidence of the hosted lanes (`LOCAL_LANES=...` names more), and, when a pull request run exists, wait out or re-run its gate-admission job
 	@uv run --locked python scripts/gate_tip.py --repo . --status --remote origin $(LOCAL_LANE_ARGS)
 
 land: ## (Quality) The landing in one command, from a feature branch: gate-tip, push the branch, a DRAFT pull request (an existing pull request for the branch is left alone), then gate-status

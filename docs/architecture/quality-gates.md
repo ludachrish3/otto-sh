@@ -296,14 +296,14 @@ job that enforces it on the pull request and again on the push to `main`.
 | browser e2e | `dashboard` (Chromium; `dashboard-all` for all three) | `dashboard` (all three, serially) | `dashboard` (one parallel job per engine) |
 | docs | `docs` | `docs` | `docs` |
 | vendored-UI upstream drift | — | — | `untitledui-drift.yml` (its own workflow) |
-| the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`, `conformance-bed-guests`): reports, blocks nothing, except the lanes `gate_scope.HOSTED_LANES` names (none today), which `ci.yml`'s `bed-scope`, `bed-lanes` and `bed` run through `bed.yml` and judge | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub" and "Hosted lanes") |
+| the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`, `conformance-bed-guests`): the lanes `gate_scope.HOSTED_LANES` names are required through the `bed` check: `ci.yml`'s `bed-scope`, `bed-lanes` and `bed` run them through `bed.yml` and judge, and the local gate no longer requires them; this run of `conformance-bed-guests` reports and blocks nothing: the local gate requires that lane | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub" and "Hosted lanes") |
 | Actions cache room: only `main` saves uv's cache, every `setup-uv` step restoring it elsewhere (pinned by `tests/unit/test_ci_uv_version.py`), and the caches a closed pull request's runs saved are deleted daily (`scripts/prune_actions_caches.py`) | — | — | `actions-cache-prune.yml` (its own workflow) |
 | Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` trusts the coverage stamp (`make coverage` passed on the released tree under this venv, with these assets) or runs `make coverage` itself first |
-| the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | **not in CI** — every `BED_REACH` tip's stamped lane; the pull request's CI runs the hostless half |
-| The landing's gate: the oracle's tip lanes, stamped per lane on the committed tree | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset and verified by CI's `gate-admission`; the pre-push hook refuses an unstamped tip on every branch push |
-| the `local-gate` commit status: the head's tree, its merge base and the digest of its tip lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`) | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
+| the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | its Unix part through `bed` (the lab bed on a runner, above); the modules and guests parts are **not in CI**: they are every `BED_REACH` tip's stamped lanes |
+| The landing's gate: the oracle's tip lanes that are not hosted, stamped per lane on the committed tree | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset and verified by CI's `gate-admission`; the pre-push hook refuses an unstamped tip on every branch push |
+| the `local-gate` commit status: the head's tree, its merge base and the digest of its stamped lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`) | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
 | the maintainer's approval: a commit status, green at once on the maintainer's own pull request; on anyone else's pending until the maintainer's latest review approves the head, and red only on the maintainer's "Request changes" (`scripts/owner_approval.py`) | — | — | the `owner-approval` status (posted by `owner-approval.yml`, a `workflow_run` workflow, each time `owner-approval-trigger.yml` completes on a pull request event or review) + the ruleset; the release's CI verdict does not read it |
-| chaos / stability lanes | `chaos`, `chaos-embedded`, `stability*`; `release-campaign` runs the stability tiers once inside `make release`, never the chaos lanes; `make gate-scope` names a single pass of a stability tier in the tip a link, tunnel or console change earns, and for a stability test change ({ref}`the rule <gate-stability-lanes>`) | `chaos`, `chaos_embedded` | **not in `ci.yml`** — nightly runs the no-VM legs only |
+| chaos / stability lanes | `chaos`, `chaos-embedded`, `stability*`; `release-campaign` runs the stability tiers once inside `make release`, never the chaos lanes; `make gate-scope` names a single pass of a stability tier in the tip a link, tunnel or console change earns, and for a stability test change ({ref}`the rule <gate-stability-lanes>`) | `chaos`, `chaos_embedded` | **not in `ci.yml`**, bar the single pass of `stability-tunnel`, a hosted lane — nightly runs the no-VM legs only |
 | `otto_kmodcov` proofs: the fixture rebuilt per compiler and kernel column, the conformance suite and four version controls on each plain guest's gcc and clang cells, one round trip of the library on each debug base guest, and the module-vs-kernel-method comparison on each `-gcov` twin, judged against the committed {ref}`compatibility matrix <kmodcov-matrix>` ([what it proves](../developing/kmodcov-provisioning.md#what-make-kmodcov-proves)). `KMODCOV_GUEST_CELLS` and `KMODCOV_METHOD_GUESTS` select a subset; which image runs which tests is under [Plain and debug images](subsystems/kmodcov-guests.md#plain-and-debug-images); one full run with every published guest took 6136 s (1 h 42 min) on 2026-12-21 | `kmodcov`; `release-kmodcov-matrix` inside `make release` | — | **not in CI** — dev VM and bed only |
 
 ### What the release trusts CI for
@@ -349,14 +349,14 @@ it. CI gates the *hostless* slice at 94.75 (`make coverage-hostless-fold`, the
 It is the release's: `make release` reaches it through the **coverage
 stamp**, and runs `make coverage` itself when the tip has none.
 
-The landing runs the other half. **The bed lanes are local, and the
-`local-gate` status attests them.** `make gate-tip` runs the lanes the oracle
+The landing runs the other half. **The bed lanes that are not hosted on
+GitHub run locally, and the `local-gate` status attests them.** `make gate-tip` runs the lanes the oracle
 names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
 `make check-vocabulary` for every diff, `make check-python` and `make
 collect-check` for a diff that touches Python,
-`make coverage-bed` (the bed half of `make coverage`'s selection) for every
-`BED_REACH` tip, and the diff's bed lanes. It records each as a stamp under the
+`make coverage-bed` (the bed half of `make coverage`'s selection, or its parts that are
+not hosted) for every `BED_REACH` tip, and the diff's bed lanes. It records each as a stamp under the
 clone's common git dir, keyed by the committed tree (`HEAD^{tree}`), and posts
 the `local-gate` commit status on the head, binding its tree, its merge base
 and a digest of its lanes. `check-breaking` is the one live goal, never
@@ -364,7 +364,7 @@ stamped, because it depends on the pushed range: the pre-push hook runs it
 over the landing range, and CI's `lint-python` over the pull request's. See
 [the landing's gate is stamped](../contributing.md#the-landings-gate-is-stamped).
 The one exception is a Dependabot pull request: no local gate runs on it,
-and CI posts its `local-gate` status once the hostless lanes pass (see
+and CI posts its `local-gate` status once CI passes (see
 {ref}`Dependency updates <dependency-updates>`).
 
 **CI admits the pull request on that status**: its first job,
@@ -413,7 +413,7 @@ surface that costs more file operations than it did at the previous tag
 unless the committed approvals file approves it — see
 [the release process](../release_process.md#the-import-budget-delta).
 
-**The chaos and stability lanes are not in CI either.** They are bed-hostile
+**The chaos lanes and the stability soaks are not in CI either.** They are bed-hostile
 by construction — they SIGKILL sessions, reboot hosts, and hold a lease on
 the shared testbed — so they are excluded from every default gate and from
 `ci.yml` entirely. Nightly runs only the legs that need no lab: the
@@ -421,10 +421,11 @@ tier-2 real-signal chaos suite over a loopback sshd, a dockerized tier-3
 slice, and `stability-unit` across the Python matrix. Nightly also runs the
 hostless [probe-line cut sweep](../contributing.md#regression-test-categories).
 Everything that needs
-a real host — `make chaos`, `stability-unix`, `stability-tunnel`,
+a real host — `make chaos` and the soaks of `stability-unix`, `stability-tunnel` and
 `stability-embedded` — runs when a human decides to run it. The gate oracle
 never names a stability soak, only a single pass of a stability tier, and only
-where {ref}`its stability rule <gate-stability-lanes>` says so.
+where {ref}`its stability rule <gate-stability-lanes>` says so. That single pass of
+`stability-tunnel` is a hosted lane: CI's `bed` check runs it.
 The stability tiers also run once in every release: `make release-campaign` (a stage of
 `make release`) runs them at `COUNT=1`, then the console-release bed proof
 (`make console-release-bed`, the `release_proof` marker), the dashboard replay soak,
