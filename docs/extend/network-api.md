@@ -169,6 +169,32 @@ Without `supports_ingress`, a direction the host receives is refused, and
 refusing to impair what 'test1' receives on 'eth1.100': the host's impairer 'my_impairer' can only impair what it sends; impair only that with --from test1
 ```
 
+## Custom impairers and leftover impairments
+
+`otto link repair --all` and `otto run cleanup` also clear impairments that no
+link places, for example after a link was taken out of `lab.json`. otto knows
+the built-in impairer's by the marks on them. For a custom impairer, set one
+member:
+
+| Member | Default | What it says |
+| ------ | ------- | ------------ |
+| `supports_host_scan` | `False` | Whether otto may look for the impairer's trees on every interface of a host, and clear the ones it finds. |
+
+Set it to `True` only when all of these hold:
+
+- `own_roots` is filled (see above). A root with none of its texts is never
+  taken for otto's.
+- The filters of a tree hang on parent `1:`.
+- A whole impairment without a guard is one qdisc. otto takes a qdisc under its
+  root for somebody else's, and leaves the tree.
+- `parse_scoped` reads the output of `tc qdisc show dev <netdev>` and
+  `tc filter show dev <netdev> parent 1:`. otto calls it here also when the
+  impairer sets neither `supports_selectors` nor `supports_guard`. For a tree
+  otto must not touch it returns `ScopedState.foreign()`.
+
+Without it, otto looks for such trees only on a host that has a link end with no
+interface. `otto link list` then names what it finds with the command that
+clears it, and `repair --all` leaves it.
 
 ## The link Python API
 

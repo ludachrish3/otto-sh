@@ -14,6 +14,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from otto.link.receive import (
+    ALL_QDISCS_COMMAND,
     IFB_ADDRESS,
     device_commands,
     device_removal_command,
@@ -23,7 +24,14 @@ from otto.link.sandbox import SWEEP_LIST_COMMAND
 from otto.result import CommandResult, Status
 from tests._fixtures.ip_link import LINK_LO, link_line
 
-from ._tc_render import LabKernelHost, TcRejectedError, apply_tc, filter_show_text
+from ._tc_render import (
+    LabKernelHost,
+    TcRejectedError,
+    apply_tc,
+    device_of,
+    filter_show_text,
+    with_device,
+)
 
 HOOK_LINE = "qdisc ingress ffff: parent ffff:fff1 ---------------- \n"
 _ADDRESS_RE = re.compile(r"cat /sys/class/net/(?P<dev>\S+)/address")
@@ -193,7 +201,7 @@ class ReceiveModel:
 
 @dataclass
 class Tree:
-    """The tree on one ``ifb`` device."""
+    """The tree on one device."""
 
     qdisc: str = ""
     filters: list[str] = field(default_factory=list)
@@ -203,16 +211,20 @@ class Tree:
 class ReceiveHost(LabKernelHost):
     """A :class:`LabKernelHost` whose netdevs also have a receiving side.
 
-    ``qdisc`` and ``filters`` stay the tree on what its netdevs send; ``trees``
-    are the ones on otto's devices. ``failing`` holds texts: every read, and
-    every command of a timer's clear, that contains one of them fails.
-    ``fail_nth`` makes the host reject that privileged command, counted from 1.
+    ``qdisc`` and ``filters`` stay the tree on what the first of its netdevs
+    sends; ``trees`` are the ones on every other device. ``failing`` holds
+    texts: every read, and every command of a timer's clear, that contains one
+    of them fails. ``refused`` maps a whole read to the exit status it fails
+    with, and ``refusal`` is what such a read prints. ``fail_nth`` makes the
+    host reject that privileged command, counted from 1.
     """
 
     netdevs: list[str] = field(default_factory=lambda: ["eth1.100"])
     rx: ReceiveModel = field(default_factory=ReceiveModel)
     trees: dict[str, Tree] = field(default_factory=dict)
     failing: list[str] = field(default_factory=list)
+    refused: dict[str, int] = field(default_factory=dict)
+    refusal: str = ""
     fail_nth: int | None = None
     changes: int = 0
     namespaces: str = "@now 9000\n"
@@ -227,10 +239,12 @@ class ReceiveHost(LabKernelHost):
     def __post_init__(self) -> None:
         super().__post_init__()
         self.timers.clear = self._step
+        self.timers.leafless = self._leafless
         self.rx.others = self.netdevs
 
     def tree(self, device: str) -> Tree:
-        """The tree on the ``ifb`` device *device*."""
+        """The tree on *device*, which is not the first netdev."""
+        assert device not in self.netdevs[:1], "its tree is `qdisc` and `filters`"
         return self.trees.setdefault(device, Tree())
 
     async def exec(self, cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
@@ -240,6 +254,10 @@ class ReceiveHost(LabKernelHost):
         return await super().exec(cmd, timeout, **kw)
 
     def _read(self, cmd: str) -> CommandResult:
+        if cmd in self.refused:
+            return CommandResult(
+                status=Status.Failed, output=self.refusal, command=cmd, retcode=self.refused[cmd]
+            )
         if any(text in cmd for text in self.failing):
             return CommandResult(
                 status=Status.Failed, output="", command=cmd, msg="scripted", retcode=1
@@ -255,49 +273,62 @@ class ReceiveHost(LabKernelHost):
             return CommandResult(status=status, output=said, command=cmd, retcode=int(ifb is None))
         whole_host = {
             SWEEP_LIST_COMMAND: self.namespaces,
-            "tc qdisc show": self.rx.all_hook_lines(),
+            ALL_QDISCS_COMMAND: "".join(
+                with_device(self._qdiscs(dev), dev) for dev in ("lo", *self.netdevs, *self.rx.ifbs)
+            ),
         }
         if cmd in whole_host:
             return self._ok(cmd, whole_host[cmd])
-        words = cmd.split()
-        dev = words[words.index("dev") + 1] if "dev" in words else ""
+        words, dev = shlex.split(cmd), device_of(cmd)
         if words[0] == "tc" and not self._has(dev):
             return CommandResult(
                 status=Status.Failed, output="Cannot find device", command=cmd, retcode=1
             )
         if cmd.startswith("tc filter show") and "ffff:" in words:
             return self._ok(cmd, self.rx.filters(dev))
-        if cmd.startswith("tc filter show") and dev in self.rx.ifbs:
+        if cmd.startswith("tc filter show") and self._has_own_tree(dev):
             return self._ok(cmd, filter_show_text(self.tree(dev).filters))
         if cmd.startswith("tc qdisc show"):
-            hook = self.rx.hook_line(dev).replace("ingress", self.hook_kind.get(dev, "ingress"))
-            return self._ok(cmd, self._root(dev) + hook)
+            return self._ok(cmd, self._qdiscs(dev))
         return super()._read(cmd)
 
     def _has(self, dev: str) -> bool:
         return dev in self.netdevs or dev in self.rx.ifbs
 
+    def _has_own_tree(self, dev: str) -> bool:
+        return dev not in self.netdevs[:1]
+
+    def _qdiscs(self, dev: str) -> str:
+        """What ``tc qdisc show dev <dev>`` prints."""
+        hook = self.rx.hook_line(dev).replace("ingress", self.hook_kind.get(dev, "ingress"))
+        return self._root(dev) + hook
+
     def _root(self, dev: str) -> str:
         """The tree on *dev* as ``tc qdisc show`` prints it, or the kernel's own root."""
         ifb = self.rx.ifbs.get(dev)
+        tree = self.tree(dev).qdisc if self._has_own_tree(dev) else self.qdisc
         if ifb is None:
-            return self.qdisc or "qdisc noqueue 0: root refcnt 2 \n"
-        return self.tree(dev).qdisc or (
+            return tree or "qdisc noqueue 0: root refcnt 2 \n"
+        return tree or (
             "qdisc fq_codel 0: root refcnt 2 \n" if ifb.up else "qdisc noop 0: root refcnt 2 \n"
         )
 
+    def _leafless(self, test: str) -> bool:
+        """Answer the *test* before a root delete for the device it names."""
+        return "parent 1:" not in self._qdiscs(device_of(test))
+
     def _tc(self, cmd: str) -> bool:
         """Apply one ``tc`` or ``ip link`` command; false when the kernel rejects it."""
-        words = cmd.split()
-        if words[0] == "tc" and not self._has(words[words.index("dev") + 1]):
+        dev = device_of(cmd)
+        if cmd.startswith("tc ") and not self._has(dev):
             return False
         try:
             if self.rx.handles(cmd):
                 self.rx.change(cmd)
-                self.trees = {dev: tree for dev, tree in self.trees.items() if dev in self.rx.ifbs}
+                there = (*self.rx.ifbs, *self.netdevs)
+                self.trees = {dev: tree for dev, tree in self.trees.items() if dev in there}
                 return True
-            dev = words[words.index("dev") + 1]
-            if dev not in self.rx.ifbs:
+            if not self._has_own_tree(dev):
                 return super()._tc(cmd)
             tree = self.tree(dev)
             tree.qdisc = apply_tc(tree.qdisc, tree.filters, cmd)

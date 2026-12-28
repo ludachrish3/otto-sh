@@ -21,6 +21,7 @@ shell text an expire timer runs (:func:`removal_script`), so both judge alike.
 import contextlib
 import enum
 import functools
+import io
 import logging
 import re
 import shlex
@@ -41,9 +42,10 @@ from .hostio import (
     exec_result,
     root_run,
 )
-from .netem import is_receive_hook
+from .netem import dev_arg, is_receive_hook
 from .params import ImpairmentParams, LinkImpairer
 from .placement import LINK_SHOW_COMMAND, LinkInfo, parse_ip_link
+from .route import LOOPBACK_NETDEV
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +61,38 @@ _MAX_INDEX = 99_999_999
 HOOK = "hook"
 """The receive hook, among the names of what one call created."""
 
+CHECK_VETH_PREFIX = "ock"
+"""What the root-side veth of a link check's sandbox is called, before the sandbox's token."""
+_CHECK_VETH_RE = re.compile(rf"{CHECK_VETH_PREFIX}[0-9a-f]{{6}}")
+_BY_INDEX_RE = re.compile(r"if[+-]?[0-9]")
+"""How a name starts that ``tc`` takes for an index when no interface has the name."""
+
 
 ####################
 #  Names and commands
 ####################
+
+
+def is_check_veth(netdev: str | None) -> bool:
+    """Whether *netdev* has the name of the root-side veth of a link check's sandbox."""
+    return netdev is not None and _CHECK_VETH_RE.fullmatch(netdev) is not None
+
+
+def is_reserved_name(name: str) -> bool:
+    """Whether no interface called *name* is looked at for an impairment of what it sends.
+
+    Those are loopback and the names otto gives what it makes itself: its
+    ``ifb`` devices and the veth of a link check. The name alone decides, so
+    one that a check makes while otto looks is passed over as well. A name like
+    ``if17`` is another: once that interface is gone, ``tc`` takes the name for
+    the interface with index 17, which may be a running check's.
+    """
+    return (
+        name == LOOPBACK_NETDEV
+        or _OWN_NAME_RE.fullmatch(name) is not None
+        or is_check_veth(name)
+        or _BY_INDEX_RE.match(name) is not None
+    )
 
 
 def ifb_name(index: int, kind: str = _SERVING) -> str:
@@ -80,34 +110,38 @@ def device_commands(device: str) -> list[str]:
 
 def redirect_commands(netdev: str, device: str) -> list[str]:
     """Return the commands that send everything *netdev* receives to *device*: hook, then filter."""
-    dev = shell_operand(netdev)
+    dev = dev_arg(netdev)
     return [
-        f"tc qdisc add dev {dev} handle ffff: ingress",
+        f"tc qdisc add {dev} handle ffff: ingress",
         (
-            f"tc filter add dev {dev} parent ffff: pref 1 protocol all u32 match u32 0 0 "
-            f"action mirred egress redirect dev {shell_operand(device)}"
+            f"tc filter add {dev} parent ffff: pref 1 protocol all u32 match u32 0 0 "
+            f"action mirred egress redirect {dev_arg(device)}"
         ),
     ]
 
 
 def hook_removal_command(netdev: str) -> str:
     """Return the command that removes *netdev*'s ingress hook, its filters included."""
-    return f"tc qdisc del dev {shell_operand(netdev)} ingress"
+    return f"tc qdisc del {dev_arg(netdev)} ingress"
 
 
 def device_removal_command(device: str) -> str:
     """Return the command that removes *device*, the tree on it included."""
-    return f"ip link del dev {shell_operand(device)}"
+    return f"ip link del {dev_arg(device)}"
+
+
+ALL_QDISCS_COMMAND = "tc qdisc show"
+"""The read of the qdiscs of every interface; :func:`qdiscs_by_device` takes it apart."""
 
 
 def qdisc_command(device: str) -> str:
     """Return the read of *device*'s qdiscs."""
-    return f"tc qdisc show dev {shell_operand(device)}"
+    return f"tc qdisc show {dev_arg(device)}"
 
 
 def filter_command(device: str, parent: str = "ffff:") -> str:
     """Return the read of *device*'s filters under *parent*, its receive hook by default."""
-    return f"tc filter show dev {shell_operand(device)} parent {parent}"
+    return f"tc filter show {dev_arg(device)} parent {parent}"
 
 
 ####################
@@ -264,6 +298,29 @@ def loss(host_id: str, netdev: str, side: ReceiveSide) -> str:
     return ""
 
 
+_DEV_RE = re.compile(r" dev (\S+) ?", re.ASCII)
+
+
+def qdiscs_by_device(output: str) -> dict[str, str]:
+    """Return each interface in *output*, :data:`ALL_QDISCS_COMMAND`'s, with its own lines.
+
+    ``tc`` puts ``dev <name>`` in every line there, and nowhere when it is
+    asked for one interface. Without it a line is what :func:`qdisc_command`
+    prints. A line that is not the start of a qdisc goes on with the one above.
+    """
+    lines: dict[str, str] = {}
+    device: str | None = None
+    # Only a newline ends a line here. ``splitlines`` also cuts at characters a name may hold.
+    for line in io.StringIO(output):
+        if line.startswith("qdisc "):
+            named = _DEV_RE.search(line)
+            device = None if named is None else str(named[1])
+            line = _DEV_RE.sub(" ", line, count=1)  # noqa: PLW2901 - the line, as one interface has it
+        if device is not None:
+            lines[device] = lines.get(device, "") + line
+    return lines
+
+
 _NO_TREE = " 0: root"
 """In ``tc qdisc show``, what only a root the kernel put there by itself has."""
 
@@ -277,6 +334,15 @@ def is_foreign_root(impairer: LinkImpairer, qdisc_output: str) -> bool:
     """Whether *qdisc_output* has a root that neither the kernel nor *impairer* put there."""
     root = " root" in qdisc_output and _NO_TREE not in qdisc_output
     return root and not owns_root(impairer, qdisc_output)
+
+
+def is_lone_root(qdisc_output: str) -> bool:
+    """Whether *qdisc_output* has one qdisc, not counting the hook for received packets.
+
+    That hook stands beside the root. Anything else hangs under it, and goes with it.
+    """
+    lines = [line.split() for line in qdisc_output.splitlines() if line.startswith("qdisc ")]
+    return len([tokens for tokens in lines if not is_receive_hook(tokens)]) == 1
 
 
 def foreign_part(impairer: LinkImpairer, device: str, qdisc_output: str) -> str:
@@ -368,10 +434,20 @@ _NO_SUCH_COMMAND = 127
 class CommandRejectedError(LinkCommandFailedError):
     """A host answered that one command did not work."""
 
-    def __init__(self, host: Any, command: str, said: str, *, unsupported: bool = False) -> None:
+    def __init__(
+        self,
+        host: Any,
+        command: str,
+        said: str,
+        *,
+        unsupported: bool = False,
+        no_such_command: bool = False,
+    ) -> None:
         self.what = f"'{command}' did not succeed: {said}"
         self.unsupported = unsupported
         """The host does not know what was asked, so asking again cannot help."""
+        self.no_such_command = no_such_command
+        """The account cannot run the command at all, by its exit status and not by its words."""
         super().__init__(f"{host.id}: {self.what}")
 
 
@@ -393,8 +469,9 @@ def _checked(host: Any, command: str, result: CommandResult) -> CommandResult:
         raise LinkHostUnreachableError(
             f"host {host.id!r} did not say whether {command!r} worked: {said}"
         )
-    lacking = result.retcode == _NO_SUCH_COMMAND or _LACKING_RE.search(said) is not None
-    raise CommandRejectedError(host, command, said, unsupported=lacking)
+    missing = result.retcode == _NO_SUCH_COMMAND
+    lacking = missing or _LACKING_RE.search(said) is not None
+    raise CommandRejectedError(host, command, said, unsupported=lacking, no_such_command=missing)
 
 
 async def run_checked(host: Any, command: str) -> None:
@@ -421,6 +498,17 @@ async def read_links(host: Any) -> dict[str, LinkInfo]:
     """Read which devices *host* has; a host that cannot say and one that was lost differ."""
     result = _checked(host, LINK_SHOW_COMMAND, await exec_result(host, LINK_SHOW_COMMAND))
     return parse_ip_link(result.output)
+
+
+async def read_all_qdiscs(host: Any) -> dict[str, str]:
+    """Read the qdiscs of every interface of *host*, as :func:`qdiscs_by_device` gives them.
+
+    Raises:
+        CommandRejectedError: *host* answered that it does not say.
+        LinkHostUnreachableError: it did not answer to the end, so nothing is known.
+    """
+    result = _checked(host, ALL_QDISCS_COMMAND, await exec_result(host, ALL_QDISCS_COMMAND))
+    return qdiscs_by_device(result.output)
 
 
 def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:

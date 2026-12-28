@@ -81,7 +81,9 @@ import pytest
 import pytest_asyncio
 
 from otto.check import Verdict
-from otto.host.host import exec_own
+from otto.context import OttoContext, reset_context, set_context
+from otto.host.builtin_hosts import make_builtin_local_host
+from otto.host.host import Host, exec_own
 from otto.host.interface import Interface
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
@@ -91,6 +93,7 @@ from otto.link import (
     ImpairmentParams,
     Link,
     LinkEndpoint,
+    RepairAllReport,
     Selector,
     Way,
     equivalent,
@@ -117,6 +120,10 @@ from otto.link.site import Site
 from otto.link.sitecore import site_timers
 from otto.link.timers import HeldTimer, continue_timers, pause_timers, timer_groups
 from otto.logger.mode import LogMode
+from otto.project.options import CleanupOptions
+from otto.project.orchestrator import _impairment_items, cleanup
+from otto.project.state import Cleanliness
+from otto.result import Result, Status
 from otto.utils import wait_for_async
 from tests._fixtures.bed_hygiene import argv_pattern, impair_timers_listed
 from tests._fixtures.labdata import host_data, make_host
@@ -1739,6 +1746,90 @@ async def _edge_applied(lab: Lab, selector: Selector | None) -> ImpairmentParams
     a_to_b = state.by_direction[FlowDirection.A_TO_B]
     assert a_to_b is not None, f"a->b unreadable: {state!r}"
     return a_to_b.whole if selector is None else a_to_b.scoped.get(selector)
+
+
+@pytest.mark.parametrize("through", ["repair --all", "cleanup"])
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_impairment_no_link_places_is_shown_and_swept_and_an_unmarked_root_stays(
+    impair_lab: Lab, monkeypatch: pytest.MonkeyPatch, through: str
+) -> None:
+    """The lab without its links still finds what otto put on test1, by its mark, timer included.
+
+    test3 carries a netem root somebody placed by hand. Nothing shows it as
+    otto's, and it is still there after the sweep. Of ``cleanup``'s other
+    steps none reaches the hosts, which other tests use at the same time.
+    """
+    test1, test3 = impair_lab.hosts[_TEST1], impair_lab.hosts[_TEST3]
+    ours, theirs = f"{_TEST1}/{_VLAN100_DEV}", f"{_TEST3}/{_VLAN200_DEV}"
+    # Not through add_host, which would make this lab the hosts' own.
+    local = make_builtin_local_host()
+    linkless = Lab(name="impair_e2e_without_links", hosts={**impair_lab.hosts, local.id: local})
+    ctx = OttoContext(lab=linkless)
+
+    reports: list[RepairAllReport] = []
+
+    async def recorded(*, lab: Lab) -> RepairAllReport:
+        reports.append(await repair_all(lab=lab))
+        return reports[-1]
+
+    async def tools_stay(_host: Host) -> Result:
+        return Result(status=Status.Success)
+
+    monkeypatch.setattr("otto.link.manage.repair_all", recorded)
+    monkeypatch.setattr("otto.project.orchestrator._dispatch_remove_toolchain_tools", tools_stay)
+
+    async def assert_both_there() -> str:
+        assert "netem 6f74: root" in await _dev_qdisc_text(test1, _VLAN100_DEV)
+        assert pid in await timer_groups(test1)
+        foreign = await _dev_qdisc_text(test3, _VLAN200_DEV)
+        assert "netem" in foreign, foreign
+        assert "6f74:" not in foreign, foreign
+        return foreign
+
+    try:
+        await impair_link(
+            impair_lab, ident="edge", params=_TIMER_DELAY, from_host=_TEST1, expire=_LONG_EXPIRE
+        )
+        (pid,) = await _edge_timers(test1, None)
+        await _root(test3, f"tc qdisc add dev {_VLAN200_DEV} root netem delay 5ms")
+        try:
+            await assert_both_there()
+            found = await unaccounted_sites(linkless, await read_link_states(linkless))
+            assert [s.dirty for s in found if s.where == ours] == [True], found
+            assert [s for s in found if s.where == theirs] == [], found
+
+            await assert_both_there()
+            rows = {item.name: item.state for item in await _impairment_items(ctx)}
+            assert rows.get(ours) is Cleanliness.DIRTY, rows
+            assert theirs not in rows, rows
+
+            foreign = await assert_both_there()
+            if through == "cleanup":
+                binding = set_context(ctx)
+                try:
+                    result = await cleanup(
+                        opts=CleanupOptions(debug_logs=False, remove_tunnels=False)
+                    )
+                finally:
+                    reset_context(binding)
+                assert result.is_ok, result
+            else:
+                await recorded(lab=linkless)
+            (sweep,) = reports
+            # Named only when the sweep's own delete took the root away.
+            assert ours in sweep.interfaces, sweep
+            assert theirs not in sweep.interfaces, sweep
+            # Other tests use these hosts at the same time, so there may be other entries.
+            said = [*sweep.failures, *sweep.skipped_sites]
+            assert [entry for entry in said if ours in entry or theirs in entry] == [], sweep
+
+            assert "netem" not in await _dev_qdisc_text(test1, _VLAN100_DEV)
+            assert pid not in await timer_groups(test1)
+            assert await _dev_qdisc_text(test3, _VLAN200_DEV) == foreign
+        finally:
+            await _root(test3, f"tc qdisc del dev {_VLAN200_DEV} root")
+    finally:
+        await repair_link(impair_lab, ident="edge")
 
 
 @_TIMER_SCOPES

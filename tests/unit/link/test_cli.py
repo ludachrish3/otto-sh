@@ -8,6 +8,7 @@ so these tests drive ``link_app`` through the production dispatch seam
 import json
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from rich import get_console
 
 from otto.check import CheckHostUnreachableError, FeatureResult, UnmeasuredReason, Verdict
@@ -178,7 +179,7 @@ class TestRepairCommand:
         ):
             result = runner.invoke(link_app, ["repair", "--all"])
         assert result.exit_code == 0, result.output
-        assert "skipped 1 link(s)" in result.output
+        assert "skipped 1 link(s), interface(s) or host(s):" in result.output
         assert "foreign qdisc otto did not create" in result.output
 
     def test_repair_all_names_a_link_end_outside_the_lab_scope_without_failing(self) -> None:
@@ -399,6 +400,22 @@ class TestListCommand:
 from otto.link import DirectionState, Selector
 
 
+@pytest.mark.parametrize(
+    ("verb", "said"),
+    [
+        ("repair", "Repair every static link and clear every impairment with otto's mark"),
+        ("repair", "also one no link places"),
+        ("list", "and otto's impairments that no link places"),
+    ],
+)
+def test_the_help_says_that_impairments_outside_the_links_are_included(
+    verb: str, said: str
+) -> None:
+    result = runner.invoke(link_app, [verb, "--help"])
+    # The options are a table, so a sentence that wraps has its borders in it.
+    assert said in " ".join(result.output.replace("│", " ").split())
+
+
 class TestListUnnamedEnds:
     """An end with no interface is listed on the netdev its route names, or says why not."""
 
@@ -460,8 +477,7 @@ class TestListUnnamedEnds:
         )
         assert self._list(lab).splitlines()[-1] == (
             "test1/eth2 holds an impairment of otto's that no link places there: clear it "
-            "with 'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the "
-            "link's hosts"
+            "with 'otto link repair --all'"
         )
 
     def test_repair_of_an_unresolved_end_exits_1_naming_it(self) -> None:

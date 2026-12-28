@@ -18,7 +18,7 @@ import pytest
 from otto.link.commands import selector_clear_script, whole_clear_script
 from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
 from otto.link.netem import NetEmImpairer
-from otto.link.params import Selector
+from otto.link.params import ScopedState, Selector
 from otto.link.placement import parse_ip_link
 from otto.link.receive import (
     IFB_ADDRESS,
@@ -32,8 +32,11 @@ from otto.link.receive import (
     ensure_receive_works,
     hook_removal_command,
     ifb_name,
+    is_reserved_name,
     own_devices,
+    owns_root,
     parse_receive_side,
+    qdiscs_by_device,
     read_links,
     read_receive_side,
     redirect_commands,
@@ -43,18 +46,83 @@ from otto.result import CommandResult, Status
 from tests._fixtures.ip_link import LINK_LO, link_line
 
 from ._receive_model import HOOK_LINE, SECOND_FILTER, ReceiveHost, redirect_text, trial_commands
+from ._tc_render import GUARDED_ROOT_LINE, with_device
 from ._timer_host import install_clock
 
 imp = NetEmImpairer()
 DEV = "eth1.100"
 IFB = "ottoifb2"
 TRIAL = "ottotry2"
+WHOLE_HOST = (
+    "qdisc noqueue 0: dev lo root refcnt 2 \n"
+    "qdisc prio 1: dev eth2 root refcnt 2 bands 3 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1\n"
+    "qdisc netem 20: dev eth2 parent 1:2 limit 1000 delay 50ms\n"
+    "qdisc clsact ffff: dev eth2 parent ffff:fff1 \n"
+    "qdisc netem 6f74: dev eth2.999 root refcnt 2 limit 1000 delay 50ms\n"
+    "qdisc mqprio 8001: dev eth3 root tc 2 map 0 1 \n"
+    "             queues:(0:0) (1:1) \n"
+)
 FOREIGN_TREE = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms\n"
 
 
 @pytest.fixture(autouse=True)
 def _virtual_time(monkeypatch: pytest.MonkeyPatch) -> None:
     install_clock(monkeypatch)
+
+
+def test_the_qdiscs_of_a_whole_host_are_told_apart() -> None:
+    """Without ``dev <name>`` a line is what the read of that one interface prints."""
+    found = qdiscs_by_device(WHOLE_HOST)
+    assert list(found) == ["lo", "eth2", "eth2.999", "eth3"]
+    assert found["lo"] == "qdisc noqueue 0: root refcnt 2 \n"
+    assert found["eth2"] == (
+        GUARDED_ROOT_LINE
+        + "qdisc netem 20: parent 1:2 limit 1000 delay 50ms\n"
+        + "qdisc clsact ffff: parent ffff:fff1 \n"
+    )
+    assert found["eth2.999"] == "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
+    assert found["eth3"].endswith("queues:(0:0) (1:1) \n")
+    assert "".join(with_device(text, dev) for dev, text in found.items()) == WHOLE_HOST
+
+
+def test_an_interface_name_may_hold_an_at_sign() -> None:
+    """``tc`` prints names as they are; only ``ip`` puts ``@<lower device>`` behind one."""
+    clean, marked = "qdisc noqueue 0: root refcnt 2 \n", "qdisc netem 6f74: root refcnt 2\n"
+    text = with_device(clean, "data") + with_device(marked, "data@blue")
+    assert qdiscs_by_device(text) == {"data": clean, "data@blue": marked}
+
+
+@pytest.mark.parametrize("space", ["\u2003", "\u2028", "\x85"])
+def test_an_interface_name_may_hold_a_space_that_is_not_ascii(space: str) -> None:
+    """Linux refuses only ASCII white space in a name."""
+    marked = "qdisc netem 6f74: root refcnt 2\n"
+    text = with_device(marked, f"a{space}b")
+    assert qdiscs_by_device(text) == {f"a{space}b": marked}
+
+
+@pytest.mark.parametrize(
+    ("name", "reserved"),
+    [
+        ("lo", True),
+        ("ottoifb4", True),
+        ("ottotry12", True),
+        ("ocka1b2c3", True),
+        ("if17", True),
+        ("if17up", True),
+        ("if+17", True),
+        ("ifb0", False),
+        ("ottoifb", False),
+        ("ottoifb04", False),
+        ("ocka1b2c3p", False),
+        ("ockham", False),
+        ("eth0", False),
+        ("lo1", False),
+    ],
+)
+def test_names_of_ottos_own_and_names_tc_takes_for_an_index_are_reserved(
+    name: str, reserved: bool
+) -> None:
+    assert is_reserved_name(name) is reserved
 
 
 ####################
@@ -101,6 +169,45 @@ def _captures(userland: str) -> dict[str, Captured]:
             device,
         )
     return found
+
+
+HOST_SCANS = Path(__file__).parent / "data" / "host_scan"
+
+
+@pytest.mark.parametrize("userland", USERLANDS)
+def test_a_captured_host_is_taken_apart_and_judged_by_its_marks(userland: str) -> None:
+    """What the read of all says of an interface is what the read of that one says."""
+    text = (HOST_SCANS / f"{userland}.txt").read_text()
+    [whole] = re.findall(r"(?ms)^\$ tc qdisc show\n(.*?)^\[rc=0\]$", text)
+    found = qdiscs_by_device(whole)
+    alone = re.findall(
+        r"(?ms)^\$ tc qdisc show dev (\S+)\n(.*?)^\[rc=0\]\n\$ tc filter[^\n]*\n(.*?)^\[rc=0\]$",
+        text,
+    )
+    assert {name: found[name] for name, _, _ in alone} == {name: q for name, q, _ in alone}
+
+    judged = {
+        name: imp.parse_scoped(qdisc_output=qdisc, filter_output=filters)
+        for name, qdisc, filters in alone
+    }
+    candidates = [name for name, qdisc, _ in alone if owns_root(imp, qdisc)]
+    ottos = ["mwhole", "mscoped", "mguarded", "mguard", "mclsact", "mvlan.99", "-mdash"]
+    # A `prio 1:` root is a candidate, and only its own read shows whether otto marked it.
+    assert sorted(candidates) == sorted([*ottos, "mempty", "mprio"])
+    assert judged["mempty"] == ScopedState.clean()
+    assert judged["mprio"] == ScopedState.foreign()
+    assert {name: judged[name].kind for name in ottos} == {
+        "mwhole": "whole",
+        "mscoped": "scoped",
+        "mguarded": "whole",
+        "mguard": "clean",
+        "mclsact": "scoped",
+        "mvlan.99": "whole",
+        "-mdash": "whole",
+    }
+    assert [name for name in judged if judged[name].guard is not None] == ["mguarded", "mguard"]
+    assert judged["mscoped"].selectors.keys() == judged["mclsact"].selectors.keys()
+    assert len(alone) == 11, "the premise: every device of the capture was compared"
 
 
 CASES = [

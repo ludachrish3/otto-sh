@@ -19,11 +19,12 @@ import pytest
 from otto.cli.link import link_app
 from otto.host.remote_host import Dial
 from otto.link.check import check_link
-from otto.link.manage import find_link, impair_link, read_link_states
+from otto.link.manage import find_link, impair_link, read_link_states, unaccounted_sites
 from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams
 from otto.link.placement import LINK_SHOW_COMMAND
+from otto.link.receive import ALL_QDISCS_COMMAND
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import install_scoped_double
 from tests.conftest import active_context
@@ -216,8 +217,8 @@ def test_link_list_keeps_an_outside_middlebox_link_and_impair_exits_1(tmp_path) 
     listed = runner.invoke(link_app, ["list"])
     assert listed.exit_code == 0, listed.output
     assert INPATH.id in listed.output
-    # Each host in scope is asked for otto's devices, and nothing else.
-    assert test1.commands == test2.commands == [LINK_SHOW_COMMAND]
+    # Each host in scope is asked for otto's devices and trees, and nothing else.
+    assert test1.commands == test2.commands == [LINK_SHOW_COMMAND, ALL_QDISCS_COMMAND]
     assert test3.commands == []
     test1.commands.clear()
     test2.commands.clear()
@@ -226,6 +227,26 @@ def test_link_list_keeps_an_outside_middlebox_link_and_impair_exits_1(tmp_path) 
     assert impaired.exit_code == 1, impaired.output
     assert "".join(_refusal(ctx, "test3").split()) in "".join(impaired.output.split())
     assert test1.commands + test2.commands + test3.commands == []
+
+
+@pytest.mark.asyncio
+async def test_a_scoped_view_scans_only_its_hosts(tmp_path) -> None:
+    """Regression: a tree no link places is looked for on the view's hosts, and on no other."""
+    marked = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
+    inside, outside = (
+        LabKernelHost(id=name, ip=ip, qdisc=marked, netdev="eth9")
+        for name, ip in (("test5", "10.10.200.15"), ("test6", "10.10.200.16"))
+    )
+    ctx, _, _, test3 = _scoped(
+        tmp_path, targets=["test1", "test2", "test5"], extra_hosts=[inside, outside]
+    )
+
+    found = await unaccounted_sites(ctx.lab, await read_link_states(ctx.lab))
+
+    assert [site.where for site in found] == ["test5/eth9"]
+    assert test3.commands == outside.commands == []
+    whole = await unaccounted_sites(ctx.unscoped.lab, await read_link_states(ctx.unscoped.lab))
+    assert [site.where for site in whole] == ["test5/eth9", "test6/eth9"]
 
 
 def test_link_check_exits_1_on_an_outside_middlebox(tmp_path) -> None:

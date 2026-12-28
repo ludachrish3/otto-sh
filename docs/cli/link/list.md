@@ -97,40 +97,72 @@ silently dropping those links from the picture.
 
 ## Impairments no link places
 
-An end with no interface lands where its route points when you impair it.
-If the route changes before you repair, the impairment stays on the old
-netdev and `repair` does not find it (see
-[When the route moves](repair.md#when-the-route-moves)). `list` reports
-such a tree on its own line at the end, with the command that clears it:
+An impairment can be on an interface that no link of your lab places one on. For
+example, the link was taken out of `lab.json`, somebody else's otto made it, or
+the link's [route moved](repair.md#when-the-route-moves). otto marks what it
+makes, so it knows such an impairment without a link. `list` reports it on its
+own line at the end, with the command that clears it:
 
 ```text
-test1/eth2 holds an impairment of otto's that no link places there: clear it with 'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the link's hosts
+test1/eth2 holds an impairment of otto's that no link places there: clear it with 'otto link repair --all'
 ```
 
 When a link's route on that host could not be looked up, otto cannot rule
 that link out, and the line names it:
 
 ```text
-test1/eth2 holds an impairment of otto's that may belong to 'bare', whose route otto could not resolve: clear it with 'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the link's hosts
+test1/eth2 holds an impairment of otto's that may belong to 'bare', whose route otto could not resolve: clear it with 'otto link repair --all'
 ```
 
-When otto could not read every netdev of such a host, it says so on one
-line, so a missing report does not read as "nothing there". The line has
-this shape:
+When otto could not read all it needs on a host, it says so, so a missing report
+does not read as "nothing there". A host can have two such lines, one for what it
+receives and one for what it sends. They have this shape:
 
 ```text
 <host> could not be fully read for impairments no link places (<netdevs>): <why>
 ```
 
-`list` looks for these trees only on `netem_capable` hosts that have a link
-end with no interface. An in-path link's middlebox placement and the named end
-of a link with one `netem_capable` host count as placed, so they are never
-reported here.
+`list` looks on every `netem_capable` host in your
+[project's scope](../../configuration/lab/project-scope.md), with one `tc qdisc show`
+for each. It then reads only the interfaces that may hold a tree of otto's. An
+in-path link's middlebox placement and the named end of a link with one
+`netem_capable` host count as placed, so they are never reported here.
+If the lab data names a link's interface by an alternative name (`altname` in
+`ip link show`), the link's impairment can be listed a second time, under the name
+`tc` uses.
+
+`repair --all` and `otto run cleanup` clear the whole lab, also outside that scope.
+`otto run status --full` checks the whole lab too, except for
+[one end of some links](repair.md#when-one-end-is-out-of-scope).
+
+`list` does not report:
+
+- A qdisc without otto's mark. That includes a netem root without the handle
+  `6f74:`, such as one an earlier otto release placed (see
+  [How otto knows a tree is its own](safety.md#how-otto-knows-a-tree-is-its-own)).
+- Anything on `lo`, or on an interface with a name otto gives its own devices:
+  `ottoifb` or `ottotry` and a number, or `ock` and six hexadecimal digits.
+- Anything on an interface whose name starts with `if` and a number, such as `if17`.
+  `tc` can take such a name for the index of another interface.
+- An empty `prio` root with neither a selector nor a guard in it, also when it was
+  otto's. It impairs nothing.
+- An otto root that somebody hung another qdisc under. Clearing it would delete
+  that qdisc too.
+- What is left on a host where the `tc` command is not found now (exit status 127),
+  for example because it was removed after the impairment was made. A host that
+  refuses `tc` in any other way is named as not fully read.
+- An `--expire` timer that has no impairment left to clear.
+- A port-scoped impairment whose repair was cut off half way. otto cannot tell what
+  is left there from somebody else's qdisc.
+
+With a [custom impairer](../../extend/network-api.md#custom-impairers-and-leftover-impairments)
+that does not support this, otto looks only on hosts that have a link end with no
+interface. The line then names the `tc` command that clears the tree, and
+`repair --all` leaves it.
 
 The name of the device otto makes for received traffic says which interface it
-serves, so otto knows it without a link. `list` looks for it with
-one `ip -o link show` on every `netem_capable` host, and `repair --all` removes
-it:
+serves. `list` looks for it with one `ip -o link show` on every `netem_capable`
+host, and `repair --all` removes it:
 
 ```text
 test1/eth3 (in) holds a device of otto's for the traffic it receives, which no link places there: clear it with 'otto link repair --all'

@@ -20,7 +20,6 @@ error.
 
 import contextlib
 import functools
-import re
 import secrets
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
@@ -34,7 +33,7 @@ from ..host.shell_quote import shell_operand
 from ..result import CommandResult
 from .hostio import LinkCommandFailedError, LinkHostUnreachableError, exec_read
 from .placement import route_dev
-from .receive import own_devices, read_links, remove_device
+from .receive import CHECK_VETH_PREFIX, own_devices, read_links, remove_device
 from .route import route_get_command
 
 NETNS_DIR = "/var/run/netns"
@@ -53,8 +52,6 @@ A failed list is marked, except on a host that keeps no namespaces at all.
 ``ip`` also succeeds when it may not open the directory, so ``ls`` says whether
 that can be read and searched."""
 _NAME_PREFIX = "otto-check-"
-_VETH_PREFIX = "ock"
-_TOKEN_RE = re.compile(r"[0-9a-f]{6}")
 
 
 SUBNET = ip_network("198.18.0.0/15")
@@ -113,8 +110,8 @@ def _from_token(token: str) -> Sandbox:
     base = SUBNET.network_address + 4 * slot
     return Sandbox(
         name=f"{_NAME_PREFIX}{token}",
-        veth=f"{_VETH_PREFIX}{token}",
-        peer=f"{_VETH_PREFIX}{token}p",
+        veth=f"{CHECK_VETH_PREFIX}{token}",
+        peer=f"{CHECK_VETH_PREFIX}{token}p",
         root_ip=str(base + 1),
         ns_ip=str(base + 2),
     )
@@ -258,14 +255,6 @@ the listing that proves it."""
 def _still_in_use(found: list[StaleNamespace]) -> list[str]:
     """Return the namespaces of *found* that are too young to be leftovers for sure."""
     return [ns.name for ns in found if ns.age_s is not None and not sweepable(ns.age_s)]
-
-
-def is_check_veth(netdev: str | None) -> bool:
-    """Whether *netdev* has the name of the root-side veth of a link check's sandbox."""
-    return netdev is not None and (
-        netdev.startswith(_VETH_PREFIX)
-        and _TOKEN_RE.fullmatch(netdev.removeprefix(_VETH_PREFIX)) is not None
-    )
 
 
 async def checked_interfaces(host: Any) -> set[str]:

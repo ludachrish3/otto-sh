@@ -823,7 +823,7 @@ def _selectors_from_blocks(
     return selectors
 
 
-def _dev(netdev: str) -> str:
+def dev_arg(netdev: str) -> str:
     """``dev <netdev>``, the name quoted as one shell word (interface names come from lab data).
 
     ``shlex.quote`` itself rather than :func:`otto.host.shell_quote.shell_operand`:
@@ -843,6 +843,7 @@ class NetEmImpairer(LinkImpairer):
     supports_selectors: ClassVar[bool] = True
     supports_guard: ClassVar[bool] = True
     supports_ingress: ClassVar[bool] = True
+    supports_host_scan: ClassVar[bool] = True
     own_roots: ClassVar[list[str]] = [f"qdisc netem {WHOLE_ROOT_HANDLE} root", "qdisc prio 1: root"]
     own_leaf: ClassVar[str] = "parent 1:"
 
@@ -850,19 +851,19 @@ class NetEmImpairer(LinkImpairer):
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
         """Idempotent ``tc qdisc replace`` command applying *params* to *netdev*."""
         return (
-            f"tc qdisc replace {_dev(netdev)} root handle {WHOLE_ROOT_HANDLE} "
+            f"tc qdisc replace {dev_arg(netdev)} root handle {WHOLE_ROOT_HANDLE} "
             f"netem {netem_args(params)}"
         )
 
     @override
     def read_command(self, netdev: str) -> str:
         """``tc qdisc show`` command; output is understood by :func:`parse_qdisc_show`."""
-        return f"tc qdisc show {_dev(netdev)}"
+        return f"tc qdisc show {dev_arg(netdev)}"
 
     @override
     def clear_command(self, netdev: str) -> str:
         """``tc qdisc del`` command removing the root netem qdisc from *netdev*."""
-        return f"tc qdisc del {_dev(netdev)} root"
+        return f"tc qdisc del {dev_arg(netdev)} root"
 
     @override
     def parse_read(self, output: str) -> ImpairmentParams | None:
@@ -873,7 +874,7 @@ class NetEmImpairer(LinkImpairer):
     def scoped_root_command(self, *, netdev: str) -> str:
         """Idempotent 11-band prio root; bands 1-3 keep kernel-default semantics."""
         return (
-            f"tc qdisc replace {_dev(netdev)} root handle 1: "
+            f"tc qdisc replace {dev_arg(netdev)} root handle 1: "
             f"prio bands {_SCOPED_BANDS} priomap {_KERNEL_DEFAULT_PRIOMAP}"
         )
 
@@ -881,7 +882,7 @@ class NetEmImpairer(LinkImpairer):
     def scoped_band_command(self, *, netdev: str, band: int, params: ImpairmentParams) -> str:
         """Idempotent netem leaf for *band*. classid/handle minors are HEX."""
         return (
-            f"tc qdisc replace {_dev(netdev)} parent 1:{band:x} "
+            f"tc qdisc replace {dev_arg(netdev)} parent 1:{band:x} "
             f"handle {band:x}0: netem {netem_args(params)}"
         )
 
@@ -894,7 +895,7 @@ class NetEmImpairer(LinkImpairer):
         """
         prefixes = port_prefixes(selector.port, selector.last)
         return [
-            f"tc filter add {_dev(netdev)} parent 1: pref {_filter_pref(selector, band, slot)} "
+            f"tc filter add {dev_arg(netdev)} parent 1: pref {_filter_pref(selector, band, slot)} "
             f"protocol ip u32 match ip protocol {_PROTO_NUM[slot.proto]} 0xff "
             f"match ip {_SIDE_MATCH[slot.side]} {prefix.value} 0x{prefix.mask:04x} "
             f"flowid 1:{band:x}"
@@ -908,11 +909,11 @@ class NetEmImpairer(LinkImpairer):
     ) -> list[str]:
         """Delete *selector*'s slots (one ``tc filter del`` per pref) then its band's leaf."""
         cmds = [
-            f"tc filter del {_dev(netdev)} parent 1: pref {_filter_pref(selector, band, slot)} "
+            f"tc filter del {dev_arg(netdev)} parent 1: pref {_filter_pref(selector, band, slot)} "
             "protocol ip u32"
             for slot in _selector_slots(selector)
         ]
-        cmds.append(f"tc qdisc del {_dev(netdev)} parent 1:{band:x} handle {band:x}0:")
+        cmds.append(f"tc qdisc del {dev_arg(netdev)} parent 1:{band:x} handle {band:x}0:")
         return cmds
 
     @override
@@ -929,8 +930,8 @@ class NetEmImpairer(LinkImpairer):
         error.
         """
         return [
-            f"tc qdisc show {_dev(netdev)}",
-            f"tc filter show {_dev(netdev)} parent 1: 2>/dev/null || true",
+            f"tc qdisc show {dev_arg(netdev)}",
+            f"tc filter show {dev_arg(netdev)} parent 1: 2>/dev/null || true",
         ]
 
     @override
@@ -951,7 +952,7 @@ class NetEmImpairer(LinkImpairer):
         if shape == "scoped":
             return self.scoped_root_command(netdev=netdev)
         return (
-            f"tc qdisc replace {_dev(netdev)} root handle 1: "
+            f"tc qdisc replace {dev_arg(netdev)} root handle 1: "
             f"prio bands {GUARDED_WHOLE_BANDS} priomap {_GUARDED_WHOLE_PRIOMAP}"
         )
 
@@ -962,7 +963,7 @@ class NetEmImpairer(LinkImpairer):
         Every guard pref is below every selector pref, so the kernel's walk
         reaches a guard entry before any selector can claim the packet.
         """
-        add = f"tc filter add {_dev(netdev)} parent 1: pref"
+        add = f"tc filter add {dev_arg(netdev)} parent 1: pref"
         flow = f"flowid 1:{GUARD_BAND}"
         tcp = f"match ip protocol {_PROTO_NUM['tcp']} 0xff"
         udp = f"match ip protocol {_PROTO_NUM['udp']} 0xff"
@@ -997,14 +998,14 @@ class NetEmImpairer(LinkImpairer):
         """Return the idempotent netem leaf on band 2 of a guarded whole tree."""
         band = GUARDED_WHOLE_LEAF_BAND
         return (
-            f"tc qdisc replace {_dev(netdev)} parent 1:{band:x} "
+            f"tc qdisc replace {dev_arg(netdev)} parent 1:{band:x} "
             f"handle {band:x}0: netem {netem_args(params)}"
         )
 
     @override
     def link_read_command(self, *, netdev: str) -> str:
         """Return the ``ip -o link show`` command, whose line carries the queue length."""
-        return f"ip -o link show {_dev(netdev)}"
+        return f"ip -o link show {dev_arg(netdev)}"
 
     @override
     def scoped_empty_condition(self, *, netdev: str) -> str | None:
@@ -1013,4 +1014,4 @@ class NetEmImpairer(LinkImpairer):
         Guards are filters, not leaves, so the leaves are what tells a tree
         with an impairment left from one with only its guard.
         """
-        return f'! tc qdisc show {_dev(netdev)} | grep -q "{self.own_leaf}"'
+        return f'! tc qdisc show {dev_arg(netdev)} | grep -q "{self.own_leaf}"'

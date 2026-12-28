@@ -826,7 +826,7 @@ async def _sweep_debug_logs(ctx: "OttoContext") -> Result:
 
 
 def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
-    """Return the ``repair_all`` skips worth reporting, dropping the structural ones.
+    """Return the ``repair_all`` skips of links worth reporting, dropping the structural ones.
 
     ``repair_all`` files every refusal in one bucket, and two very different
     facts land there. A link ``repair_all`` COULD NEVER HAVE REPAIRED -- every
@@ -872,7 +872,7 @@ def _live_refusals(lab: "Lab", skipped: "list[str]") -> "list[str]":
 
 
 async def _reset_impairments(ctx: "OttoContext") -> Result:
-    """Repair every lab link that can carry otto's netem, refusals and all.
+    """Repair every lab link that can carry otto's netem, and clear what no link places.
 
     Goes through :func:`otto.link.manage.repair_all`, which walks the lab's own
     static links -- refusing the ones it could never have impaired -- and keeps
@@ -880,13 +880,15 @@ async def _reset_impairments(ctx: "OttoContext") -> Result:
     did not create is never cleared. That rail is the reason this step is not a device-side "delete
     every qdisc" enumeration -- such a sweep would clobber the ``tc``
     configuration a human put on a shared host, and a cleanup that does that
-    once is a cleanup nobody runs again.
+    once is a cleanup nobody runs again. Where no link places, only a tree or a
+    device with otto's own mark is cleared, whoever made it.
 
     ``repair_all`` never raises. Its outcomes become four different answers,
     because they are four different facts:
 
-    * :attr:`~otto.link.manage.RepairAllReport.failures` -- a link otto tried
-      and could not repair (host down, a clear that did not take). A failure.
+    * :attr:`~otto.link.manage.RepairAllReport.failures` -- a link or an
+      interface otto tried and could not repair (host down, a clear that did
+      not take), or a host it could not fully read. A failure.
     * :attr:`~otto.link.manage.RepairAllReport.skipped` -- a link otto DECLINED
       to touch, once :func:`_live_refusals` has dropped the links that were
       never impairable in the first place. Not a failure, and not a success
@@ -917,7 +919,9 @@ async def _reset_impairments(ctx: "OttoContext") -> Result:
     # carry the rest. One that cleared nothing is dropped, like a structural
     # refusal: `run status` already reads it as clean.
     outside = [describe_out_of_scope(r) for r in report.out_of_scope if r.cleared]
-    declined = "; ".join([*_live_refusals(ctx.unscoped.lab, report.skipped), *outside])
+    sites = report.skipped_sites
+    links = _live_refusals(ctx.unscoped.lab, [s for s in report.skipped if s not in sites])
+    declined = "; ".join([*links, *sites, *outside])
     if report.failures:
         also = f" (declined: {declined})" if declined else ""
         failed = "; ".join(report.failures)
@@ -1566,13 +1570,15 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     ``Skipped`` message, from the verb that declined it, rather than as a status
     row that could only repeat the refusal without the action behind it.
 
-    A tree of otto's that no link places (a route that moved after
-    ``impair``) is reported as an unreadable row too
-    (:func:`otto.link.manage.unaccounted_sites`): cleanup does not clear it.
-    What otto made to impair received traffic is recognised without a link, so
-    cleanup removes it, and it makes the row unclean, also when no impairment
-    is in it. A device cleanup has to leave, because somebody else has a part
-    in it, is an unreadable row with the reason, whether a link places it or not.
+    WHAT NO LINK PLACES GETS A ROW OF ITS OWN
+    (:func:`otto.link.manage.unaccounted_sites`). A tree of otto's (a route
+    that moved after ``impair``, a link that left the lab) and a device it made
+    for received traffic carry otto's mark, so cleanup removes them, and the
+    row is unclean, also when no impairment is in it. A device cleanup has to
+    leave, because somebody else has a part in it, is an unreadable row with
+    the reason, whether a link places it or not. So is a tree on a host whose
+    impairer does not say that its trees can be told by their mark: cleanup
+    does not clear that one.
 
     A link whose state could not be READ becomes an unreadable row.
     ``read_link_states`` promises never to raise per link -- it reports the
@@ -1662,9 +1668,9 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
             # Known as otto's by its own mark, so cleanup clears it.
             items.append(_row(kind, where, clean=False, detail=site.describe()))
             continue
-        # Reported, never counted dirty: cleanup does not clear a tree no link
-        # places, or a device that has to stay, so a dirty row would send every
-        # converge into a cleanup that cannot change it.
+        # Reported, never counted dirty: cleanup does not clear a tree it cannot
+        # tell by its mark, or a device that has to stay, so a dirty row would
+        # send every converge into a cleanup that cannot change it.
         items.append(
             _unreadable(kind, where, LinkCommandFailedError(site.describe()), site.describe())
         )

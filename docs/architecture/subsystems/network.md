@@ -119,6 +119,14 @@ When no interface has the index any more, nothing can use the device, and every
 sweep removes it. The device that `impair` first tries the host out on is named
 `ottotry<index>` and carries the same address.
 
+**A tree on what an interface sends carries otto's mark as well.** So `list` and
+`repair --all` also find such a tree where no link places one. One `tc qdisc show`
+per host only names candidates, by the roots the impairer says it writes
+({attr}`~otto.link.params.LinkImpairer.own_roots`). Each candidate is then read by
+itself and judged by its mark alone, and a clear judges it once more right before
+it deletes. Where a link places, a netem root without the mark still counts as
+otto's; here it never does.
+
 Everything otto decides about a receiving side comes from one reading of it
 ({func}`~otto.link.sitecore.view_site`). The `--expire` timer judges by the same
 patterns, written as shell text.

@@ -39,7 +39,7 @@ from otto.link.sitecore import (
 )
 
 from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text, trial_commands
-from ._tc_render import filter_show_text
+from ._tc_render import ROOT_LINE, filter_show_text
 from ._timer_host import clear_steps, install_clock
 
 imp = NetEmImpairer()
@@ -469,7 +469,7 @@ class TestClear:
     async def test_the_impairment_ends_first_then_the_hook_then_the_device(self, selector) -> None:
         host = await _impaired(selector)
         outcome = await _clear(host, selector)
-        assert outcome == ClearOutcome(cleared=True, timers_cancelled=1)
+        assert outcome == ClearOutcome(cleared=True, timers_cancelled=1, root_removed=True)
         assert [c for c in host.sudo_commands if not c.startswith("kill ")] == [
             imp.clear_command(IFB),
             hook_removal_command(DEV),
@@ -698,6 +698,30 @@ class TestWhatSomebodyElseHasAPartIn:
             await _impair(host)
         assert await _clear(host) == ClearOutcome(cleared=False, timers_cancelled=0, kept=why)
         assert list(host.rx.ifbs) == [IFB]
+
+
+class TestTheReadOfAChange:
+    """The device is otto's own, so what is on it must show whose it is."""
+
+    @pytest.mark.asyncio
+    async def test_a_receiving_site_is_always_read_strictly(self) -> None:
+        host = await _impaired(PORT, expire=None)
+        change = SiteChange(host, imp, SITE, OWNER)
+        assert (await change.view()).tree.kind == "scoped"
+        host.failing = ["tc filter show dev ottoifb2 parent 1:"]
+        with pytest.raises(LinkCommandFailedError):
+            await change.view()
+        host.failing = []
+        for theirs in ("qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms\n", FOREIGN_TREE):
+            host.tree(IFB).qdisc, host.tree(IFB).filters = theirs, []
+            assert (await change.view()).tree == ScopedState.foreign()
+        host.tree(IFB).qdisc = ROOT_LINE
+        assert (await change.view()).tree == ScopedState.clean(guard=Guard())
+
+    @pytest.mark.parametrize(("site", "selector"), [(SITE, None), (SENDS, PORT)])
+    def test_only_a_bare_clear_of_what_is_sent_may_be_unplaced(self, site, selector) -> None:
+        with pytest.raises(AssertionError, match="a bare clear of what an interface sends"):
+            SiteChange(_host(), imp, site, OWNER, selector, placed=False)
 
 
 class TestStoppedInTheMiddle:

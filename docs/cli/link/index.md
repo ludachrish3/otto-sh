@@ -56,8 +56,8 @@ otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
 | Subcommand | Description |
 | ---------- | ----------- |
 | `impair` | Merge-apply netem parameters to a link's resolved placement(s) |
-| `repair` | Clear a link's impairment(s) and cancel its timers, or every link with `--all` |
-| `list` | List every static link's current impairment state |
+| `repair` | Clear a link's impairments and cancel its timers, or every impairment of otto's with `--all` |
+| `list` | List every static link's impairment state, and otto's impairments that no link places |
 | `check` | Survey which netem features work on the hosts that would impair a link |
 
 ## Options
@@ -74,7 +74,7 @@ otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
 | `--reorder` | `impair` | Reorder; requires a delay (given now or already applied) |
 | `--from` | `impair`, `check` | Narrow to the direction originating at this host (both by default) |
 | `--expire` | `impair` | Auto-clear this impairment after N seconds |
-| `--all` | `repair` | Repair every static link in the lab |
+| `--all` | `repair` | Repair every static link, and clear [every impairment with otto's mark](repair.md#impairments-somebody-left-behind) on the lab's `netem_capable` hosts, also one no link places |
 | `--live` | `check` | Also run a short real impair, measure, repair cycle on the link |
 | `--feature` | `check` | Check only these features (`read-back` always runs) |
 | `--report` | `check` | Also write the full result as JSON to this path |
@@ -112,8 +112,8 @@ and never contact its hosts. See {doc}`../../configuration/lab/host-fields` for 
 :::{note}
 The flag decides where a direction is placed. Repair a link before you add or
 remove `netem_capable` on one of its hosts. If you did not,
-`otto link repair --all` still finds and removes what otto made for received
-traffic on a flagged host. It does not look at a host that lost the flag.
+`otto link repair --all` still finds and clears otto's impairments on a flagged
+host. It does not look at a host that lost the flag.
 :::
 
 (link-end-interface)=

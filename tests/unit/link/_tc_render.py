@@ -7,10 +7,12 @@ form on request; the live captures in ``test_netem.py`` pin both.
 """
 
 import re
+import shlex
 from dataclasses import dataclass, field
 
 from otto.link.netem import NetEmImpairer, netem_args
 from otto.link.params import ImpairmentParams, Selector
+from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.ip_link import LINK_LO
 
@@ -100,6 +102,17 @@ def filter_show_text(add_commands: list[str], *, modern: bool = False) -> str:
         )
         out.extend(f"  {_u32_line(clause)}\n" for clause in _CLAUSE_RE.findall(m["matches"]))
     return "".join(out)
+
+
+def with_device(qdisc: str, device: str) -> str:
+    """*device*'s own ``tc qdisc show`` lines as a bare ``tc qdisc show`` prints them."""
+    return re.sub(r"(?m)^(qdisc \S+ \S+) ", lambda head: f"{head[1]} dev {device} ", qdisc)
+
+
+def device_of(command: str) -> str:
+    """The interface *command* names after ``dev``, as the shell reads it; ``""`` without one."""
+    words = shlex.split(command)
+    return words[words.index("dev") + 1] if "dev" in words else ""
 
 
 class TcRejectedError(Exception):
@@ -193,7 +206,8 @@ class KernelHost:
     expire timers: what their clears run changes the same tree. ``watch`` lists
     guard commands: after every command the host asserts that no netem leaf
     sits under a prio root unless each of them is in place. ``qlen`` is the
-    queue length the link read reports.
+    queue length the link read reports. ``netdev`` is the interface the tree is
+    on in a bare ``tc qdisc show``, which shows nothing while it is empty.
     """
 
     id: str = "test1"
@@ -210,10 +224,11 @@ class KernelHost:
     has_bash: bool = True
     sudo_commands: list[str] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
+    netdev: str = ""
 
     def __post_init__(self) -> None:
         self.timers.clear = self._tc
-        self.timers.leafless = lambda: "parent 1:" not in self.qdisc
+        self.timers.leafless = lambda _test: "parent 1:" not in self.qdisc
 
     def _tc(self, cmd: str) -> bool:
         """Apply one ``tc`` command to the tree; false when the kernel rejects it."""
@@ -231,6 +246,8 @@ class KernelHost:
         return await self.timers.play(cmd, lambda: self._read(cmd))
 
     def _read(self, cmd: str) -> CommandResult:
+        if cmd == ALL_QDISCS_COMMAND:
+            return self._ok(cmd, with_device(self.qdisc, self.netdev) if self.netdev else "")
         if cmd.startswith("tc qdisc show"):
             return self._ok(cmd, self.qdisc)
         if cmd.startswith("tc filter show"):
@@ -301,7 +318,7 @@ class LabKernelHost(KernelHost):
             return self._ok(cmd, self.addr_text)
         if cmd == "ip -o link show":
             self.commands.append(cmd)
-            return self._ok(cmd, self.link_text)
+            return await self.timers.play(cmd, lambda: self._ok(cmd, self.link_text))
         if cmd.startswith("ip route get "):
             self.commands.append(cmd)
             dev = self.routes.get(cmd.split()[3])

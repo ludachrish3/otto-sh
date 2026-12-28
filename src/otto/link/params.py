@@ -540,9 +540,23 @@ class LinkImpairer(ABC):
     :attr:`own_leaf`). Defaults off so third-party impairers are unaffected;
     such an impairer is refused for the receiving direction."""
 
+    supports_host_scan: ClassVar[bool] = False
+    """Whether otto may look for this impairer's trees on every interface of a host.
+
+    A link says that a tree on its interface is otto's. With this set, otto
+    also finds and clears the trees no link places, by the marks on them, so
+    these have to hold: :attr:`own_roots` is filled; the filters of a tree
+    hang on parent ``1:``; a whole impairment without a guard is one qdisc,
+    since anything under its root counts as somebody else's; and
+    :meth:`parse_scoped` reads the plain ``tc qdisc show`` and ``tc filter
+    show`` of one interface, whatever :attr:`supports_selectors` and
+    :attr:`supports_guard` say. Defaults off so third-party impairers are
+    unaffected."""
+
     own_roots: ClassVar[list[str]] = []
-    """For :attr:`supports_ingress`: each text that ``tc qdisc show`` prints for a root
-    this impairer writes, and for no other, such as ``qdisc netem 6f74: root``.
+    """For :attr:`supports_ingress` and :attr:`supports_host_scan`: each text that ``tc qdisc
+    show`` prints for a root this impairer writes, and for no other, such as ``qdisc netem 6f74:
+    root``. A root with none of them is never taken for otto's there.
     An expire timer clears an ``ifb`` device only while it holds one of them."""
 
     own_leaf: ClassVar[str] = ""

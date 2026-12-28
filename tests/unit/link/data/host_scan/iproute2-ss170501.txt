@@ -1,0 +1,229 @@
+$ tc -V
+tc utility, iproute2-ss170501
+[rc=0]
+$ uname -r
+6.8.0-86-generic
+[rc=0]
+=== WHOLE HOST
+$ tc qdisc show
+qdisc noqueue 0: dev lo root refcnt 2 
+qdisc noqueue 0: dev eth0 root refcnt 2 
+qdisc noqueue 0: dev mclean root refcnt 2 
+qdisc netem 6f74: dev mwhole root refcnt 3 limit 1000 delay 50.0ms
+qdisc prio 1: dev mscoped root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc netem 40: dev mscoped parent 1:4 limit 1000 delay 50.0ms
+qdisc prio 1: dev mguarded root refcnt 3 bands 3 priomap  1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+qdisc netem 20: dev mguarded parent 1:2 limit 1000 delay 50.0ms
+qdisc prio 1: dev mguard root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc prio 1: dev mempty root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc netem 8023: dev mlegacy root refcnt 3 limit 1000 delay 50.0ms
+qdisc prio 1: dev mprio root refcnt 3 bands 4 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc prio 1: dev mclsact root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc netem 40: dev mclsact parent 1:4 limit 1000 delay 50.0ms
+qdisc clsact ffff: dev mclsact parent ffff:fff1 
+qdisc noqueue 0: dev mvlan root refcnt 2 
+qdisc netem 6f74: dev mvlan.99 root refcnt 2 limit 1000 delay 50.0ms
+qdisc netem 6f74: dev -mdash root refcnt 3 limit 1000 delay 50.0ms
+[rc=0]
+$ ip -o link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: eth0@if2281: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether 26:95:2f:8c:01:d6 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+3: mp0@mclean: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether be:78:e4:7a:5c:36 brd ff:ff:ff:ff:ff:ff
+4: mclean@mp0: <NO-CARRIER,BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue state LOWERLAYERDOWN mode DEFAULT group default qlen 1000\    link/ether 9e:19:aa:67:d9:04 brd ff:ff:ff:ff:ff:ff
+5: mp1@mwhole: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether a6:b3:d2:ff:0d:8f brd ff:ff:ff:ff:ff:ff
+6: mwhole@mp1: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc netem state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether 8e:7d:d1:41:4a:6a brd ff:ff:ff:ff:ff:ff
+7: mp2@mscoped: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether 1a:f1:16:d4:a0:24 brd ff:ff:ff:ff:ff:ff
+8: mscoped@mp2: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc prio state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether 0a:a7:a5:08:6f:e7 brd ff:ff:ff:ff:ff:ff
+9: mp3@mguarded: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether e6:d6:d3:9e:da:ec brd ff:ff:ff:ff:ff:ff
+10: mguarded@mp3: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc prio state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether 46:99:95:05:a2:fb brd ff:ff:ff:ff:ff:ff
+11: mp4@mguard: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether ae:68:46:74:49:a7 brd ff:ff:ff:ff:ff:ff
+12: mguard@mp4: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc prio state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether 7e:59:2c:67:43:b3 brd ff:ff:ff:ff:ff:ff
+13: mp5@mempty: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether 96:37:72:90:38:84 brd ff:ff:ff:ff:ff:ff
+14: mempty@mp5: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc prio state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether c2:32:d3:98:bf:07 brd ff:ff:ff:ff:ff:ff
+15: mp6@mlegacy: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether 9a:ee:6d:e1:7e:94 brd ff:ff:ff:ff:ff:ff
+16: mlegacy@mp6: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc netem state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether be:d4:8b:82:ef:9a brd ff:ff:ff:ff:ff:ff
+17: mp7@mprio: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether 32:bf:b0:62:e3:16 brd ff:ff:ff:ff:ff:ff
+18: mprio@mp7: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc prio state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether fa:c5:b2:52:02:3a brd ff:ff:ff:ff:ff:ff
+19: mp8@mclsact: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether 7a:3b:73:21:ca:20 brd ff:ff:ff:ff:ff:ff
+20: mclsact@mp8: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc prio state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether 8e:e2:1d:af:df:87 brd ff:ff:ff:ff:ff:ff
+21: mpv@mvlan: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether e6:c3:45:68:6c:1e brd ff:ff:ff:ff:ff:ff
+22: mvlan@mpv: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether 6e:d6:f7:21:7a:87 brd ff:ff:ff:ff:ff:ff
+23: mvlan.99@mvlan: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc netem state LOWERLAYERDOWN mode DEFAULT group default qlen 1000\    link/ether 6e:d6:f7:21:7a:87 brd ff:ff:ff:ff:ff:ff
+24: mp10@-mdash: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 1000\    link/ether 42:0e:77:0d:ae:e1 brd ff:ff:ff:ff:ff:ff
+25: -mdash@mp10: <BROADCAST,MULTICAST,UP,M-DOWN> mtu 1500 qdisc netem state UNKNOWN mode DEFAULT group default qlen 1000\    link/ether de:21:e3:ff:06:10 brd ff:ff:ff:ff:ff:ff
+[rc=0]
+=== DEVICE mclean
+$ tc qdisc show dev mclean
+qdisc noqueue 0: root refcnt 2 
+[rc=0]
+$ tc filter show dev mclean parent 1:
+[rc=0]
+=== DEVICE mwhole
+$ tc qdisc show dev mwhole
+qdisc netem 6f74: root refcnt 3 limit 1000 delay 50.0ms
+[rc=0]
+$ tc filter show dev mwhole parent 1:
+[rc=0]
+=== DEVICE mscoped
+$ tc qdisc show dev mscoped
+qdisc prio 1: root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc netem 40: parent 1:4 limit 1000 delay 50.0ms
+[rc=0]
+$ tc filter show dev mscoped parent 1:
+filter protocol ip pref 40 u32 chain 0 
+filter protocol ip pref 40 u32 chain 0 fh 800: ht divisor 1 
+filter protocol ip pref 40 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 flowid 1:4 not_in_hw 
+  match 00060000/00ff0000 at 8
+  match 00001451/0000ffff at 20
+[rc=0]
+=== DEVICE mguarded
+$ tc qdisc show dev mguarded
+qdisc prio 1: root refcnt 3 bands 3 priomap  1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+qdisc netem 20: parent 1:2 limit 1000 delay 50.0ms
+[rc=0]
+$ tc filter show dev mguarded parent 1:
+filter protocol arp pref 1 u32 chain 0 
+filter protocol arp pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol arp pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 flowid 1:1 not_in_hw 
+  match 00000000/00000000 at 0
+filter protocol ip pref 2 u32 chain 0 
+filter protocol ip pref 2 u32 chain 0 fh 801: ht divisor 1 
+filter protocol ip pref 2 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 06000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::801 order 2049 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 07000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::802 order 2050 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 08000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::803 order 2051 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 09000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::804 order 2052 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0a000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::805 order 2053 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0b000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::806 order 2054 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0c000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::807 order 2055 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0d000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::808 order 2056 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0e000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::809 order 2057 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0f000000/0f000000 at 0
+filter protocol ip pref 3 u32 chain 0 
+filter protocol ip pref 3 u32 chain 0 fh 802: ht divisor 1 
+filter protocol ip pref 3 u32 chain 0 fh 802::800 order 2048 key ht 802 bkt 0 flowid 1:1 not_in_hw 
+  match 00010000/00ff0000 at 8
+  match 03000000/ff000000 at 20
+filter protocol ip pref 4 u32 chain 0 
+filter protocol ip pref 4 u32 chain 0 fh 803: ht divisor 1 
+filter protocol ip pref 4 u32 chain 0 fh 803::800 order 2048 key ht 803 bkt 0 flowid 1:1 not_in_hw 
+  match 00110000/00ff0000 at 8
+  match 00000043/0000ffff at 20
+filter protocol ip pref 4 u32 chain 0 fh 803::801 order 2049 key ht 803 bkt 0 flowid 1:1 not_in_hw 
+  match 00110000/00ff0000 at 8
+  match 00000044/0000ffff at 20
+filter protocol ip pref 5 u32 chain 0 
+filter protocol ip pref 5 u32 chain 0 fh 804: ht divisor 1 
+filter protocol ip pref 5 u32 chain 0 fh 804::800 order 2048 key ht 804 bkt 0 flowid 1:1 not_in_hw 
+  match 00060000/00ff0000 at 8
+  match 00160000/ffff0000 at 20
+[rc=0]
+=== DEVICE mguard
+$ tc qdisc show dev mguard
+qdisc prio 1: root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+[rc=0]
+$ tc filter show dev mguard parent 1:
+filter protocol arp pref 1 u32 chain 0 
+filter protocol arp pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter protocol arp pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 flowid 1:1 not_in_hw 
+  match 00000000/00000000 at 0
+filter protocol ip pref 2 u32 chain 0 
+filter protocol ip pref 2 u32 chain 0 fh 801: ht divisor 1 
+filter protocol ip pref 2 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 06000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::801 order 2049 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 07000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::802 order 2050 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 08000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::803 order 2051 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 09000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::804 order 2052 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0a000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::805 order 2053 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0b000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::806 order 2054 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0c000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::807 order 2055 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0d000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::808 order 2056 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0e000000/0f000000 at 0
+filter protocol ip pref 2 u32 chain 0 fh 801::809 order 2057 key ht 801 bkt 0 flowid 1:1 not_in_hw 
+  match 0f000000/0f000000 at 0
+filter protocol ip pref 3 u32 chain 0 
+filter protocol ip pref 3 u32 chain 0 fh 802: ht divisor 1 
+filter protocol ip pref 3 u32 chain 0 fh 802::800 order 2048 key ht 802 bkt 0 flowid 1:1 not_in_hw 
+  match 00010000/00ff0000 at 8
+  match 03000000/ff000000 at 20
+filter protocol ip pref 4 u32 chain 0 
+filter protocol ip pref 4 u32 chain 0 fh 803: ht divisor 1 
+filter protocol ip pref 4 u32 chain 0 fh 803::800 order 2048 key ht 803 bkt 0 flowid 1:1 not_in_hw 
+  match 00110000/00ff0000 at 8
+  match 00000043/0000ffff at 20
+filter protocol ip pref 4 u32 chain 0 fh 803::801 order 2049 key ht 803 bkt 0 flowid 1:1 not_in_hw 
+  match 00110000/00ff0000 at 8
+  match 00000044/0000ffff at 20
+filter protocol ip pref 5 u32 chain 0 
+filter protocol ip pref 5 u32 chain 0 fh 804: ht divisor 1 
+filter protocol ip pref 5 u32 chain 0 fh 804::800 order 2048 key ht 804 bkt 0 flowid 1:1 not_in_hw 
+  match 00060000/00ff0000 at 8
+  match 00160000/ffff0000 at 20
+[rc=0]
+=== DEVICE mempty
+$ tc qdisc show dev mempty
+qdisc prio 1: root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+[rc=0]
+$ tc filter show dev mempty parent 1:
+[rc=0]
+=== DEVICE mlegacy
+$ tc qdisc show dev mlegacy
+qdisc netem 8023: root refcnt 3 limit 1000 delay 50.0ms
+[rc=0]
+$ tc filter show dev mlegacy parent 1:
+[rc=0]
+=== DEVICE mprio
+$ tc qdisc show dev mprio
+qdisc prio 1: root refcnt 3 bands 4 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+[rc=0]
+$ tc filter show dev mprio parent 1:
+[rc=0]
+=== DEVICE mclsact
+$ tc qdisc show dev mclsact
+qdisc prio 1: root refcnt 3 bands 11 priomap  1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc netem 40: parent 1:4 limit 1000 delay 50.0ms
+qdisc clsact ffff: parent ffff:fff1 
+[rc=0]
+$ tc filter show dev mclsact parent 1:
+filter protocol ip pref 40 u32 chain 0 
+filter protocol ip pref 40 u32 chain 0 fh 800: ht divisor 1 
+filter protocol ip pref 40 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 flowid 1:4 not_in_hw 
+  match 00060000/00ff0000 at 8
+  match 00001451/0000ffff at 20
+[rc=0]
+=== DEVICE mvlan.99
+$ tc qdisc show dev mvlan.99
+qdisc netem 6f74: root refcnt 2 limit 1000 delay 50.0ms
+[rc=0]
+$ tc filter show dev mvlan.99 parent 1:
+[rc=0]
+=== DEVICE -mdash
+$ tc qdisc show dev -mdash
+qdisc netem 6f74: root refcnt 3 limit 1000 delay 50.0ms
+[rc=0]
+$ tc filter show dev -mdash parent 1:
+[rc=0]
+=== A DEVICE THAT IS NOT THERE
+$ tc qdisc show dev mnone
+Cannot find device "mnone"
+[rc=1]
+$ tc filter show dev mnone parent 1:
+Cannot find device "mnone"
+[rc=1]

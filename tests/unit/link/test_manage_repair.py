@@ -2,10 +2,13 @@
 fake hosts (no bed); fakes imported from ``test_manage_impair`` (same dir)."""
 
 import asyncio
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
+from otto.context import OttoContext
 from otto.host.daemon import group_listing
+from otto.link.impairer import register_impairer
 from otto.link.manage import (
     LinkCommandFailedError,
     LinkHostUnreachableError,
@@ -19,17 +22,20 @@ from otto.link.manage import (
 )
 from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
-from otto.link.params import Guard, ImpairmentParams, Selector
+from otto.link.params import Guard, ImpairmentParams, LinkImpairer, Selector
 from otto.link.placement import BOTH_DIRECTIONS, FlowDirection, Placement, impairment_refusal
+from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.link.site import Site
 from otto.link.sitecore import site_timers
 from otto.link.timers import HeldTimer, discard_timers, pause_timers
+from otto.project.orchestrator import _impairment_items
+from otto.project.state import Cleanliness
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.ip_link import LINK_LO, link_line
 from tests.conftest import active_context
 
-from ._tc_render import LabKernelHost, render_scoped_tree
+from ._tc_render import LabKernelHost, device_of, render_scoped_tree, with_device
 from ._timer_host import install_clock, timer_line
 from .test_manage_impair import (
     FILTER_SCOPED_ONE,
@@ -118,11 +124,16 @@ class TestRepair:
         unnamed = Link(a=LinkEndpoint(host="test1"), b=LinkEndpoint(host="test2"), name="bare")
         lab, test1, _, _ = _bed()
         lab.links.extend([unnamed, LOCAL_LINK])
-        test1.fail_on = "tc qdisc show"  # the impairable link's read fails
+        test1.fail_on = "tc qdisc show"  # the impairable link's read fails, and the scan's
         sweep = await repair_all(lab=lab)
         assert sweep.repaired == []  # the impairable link failed, the local one skipped
         # The bare link's ends could not be placed: not repaired, so a failure.
-        assert [f.split(":")[0] for f in sweep.failures] == [LINK.id, unnamed.id]
+        assert [f.split(":")[0] for f in sweep.failures] == [
+            LINK.id,
+            unnamed.id,
+            "test1",
+        ]
+        assert "could not be fully read for impairments no link places" in sweep.failures[2]
         assert "declare interfaces on 'test1'" in sweep.failures[1]
         # The local link is NAMED, not silently dropped: a sweep that declines
         # a link has to say which one and why.
@@ -877,7 +888,11 @@ HALF = Link(
 
 
 class _Netdevs(LabKernelHost):
-    """A kernel-model host with several netdevs, each with its own ``tc qdisc show`` text."""
+    """A kernel-model host with several netdevs, each with its own ``tc qdisc show`` text.
+
+    Like a real one it fails a read of a netdev it does not have, and the
+    delete of a root that is not there.
+    """
 
     def __init__(self, host_id: str, ip: str, routes: dict[str, str], qdiscs: dict[str, str]):
         super().__init__(id=host_id, ip=ip, routes=routes)
@@ -890,15 +905,23 @@ class _Netdevs(LabKernelHost):
         )
 
     async def exec(self, cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
+        if cmd == ALL_QDISCS_COMMAND:
+            self.commands.append(cmd)
+            clean = "qdisc noqueue 0: root refcnt 2 \n"
+            return self._ok(
+                cmd, "".join(with_device(text or clean, dev) for dev, text in self.qdiscs.items())
+            )
         if cmd.startswith("tc qdisc show dev "):
             self.commands.append(cmd)
-            dev = cmd.rsplit(maxsplit=1)[-1]
+            dev = device_of(cmd)
             if dev in self.broken:
                 return CommandResult(status=Status.Failed, output="", command=cmd, msg="tc broke")
-            return self._ok(cmd, self.qdiscs.get(dev, ""))
+            return self._ok(cmd, self.qdiscs[dev]) if dev in self.qdiscs else self._gone(cmd)
         if cmd.startswith("tc filter show"):
             self.commands.append(cmd)
-            return self._ok(cmd, self.filters.get(cmd.split()[4], ""))
+            dev = device_of(cmd)
+            found = dev in self.qdiscs
+            return self._ok(cmd, self.filters.get(dev, "")) if found else self._gone(cmd)
         return await super().exec(cmd, timeout, **kw)
 
     async def run(self, cmd: str, sudo: bool = False, **kw: object) -> Results:
@@ -906,8 +929,17 @@ class _Netdevs(LabKernelHost):
         if sudo:
             self.sudo_commands.append(cmd)
         if cmd.startswith("tc qdisc del dev "):
-            self.qdiscs[cmd.split()[4]] = ""
+            dev = device_of(cmd)
+            if not self.qdiscs.get(dev):
+                return Results.collect(items=[self._gone(cmd)])
+            self.qdiscs[dev] = ""
         return Results.collect(items=[self._ok(cmd)])
+
+    @staticmethod
+    def _gone(cmd: str) -> CommandResult:
+        return CommandResult(
+            status=Status.Failed, output="Cannot find device", command=cmd, retcode=1
+        )
 
 
 def _two(link: Link, *, routes1=None, routes2=None, q1=None, q2=None):
@@ -917,6 +949,134 @@ def _two(link: Link, *, routes1=None, routes2=None, q1=None, q2=None):
     lab.hosts["test1"] = test1
     lab.hosts["test2"] = test2
     return lab, test1, test2
+
+
+_STOCK = NetEmImpairer()
+
+
+def _own_impairer(*hosts: LabKernelHost, **said: object) -> None:
+    """Give *hosts* a project's own impairer: the stock one's trees, and only *said* of itself."""
+
+    def delegate(name: str) -> object:
+        return lambda _self, *args, **kw: getattr(_STOCK, name)(*args, **kw)
+
+    names = [n for n, member in vars(NetEmImpairer).items() if callable(member) and n[0] != "_"]
+    body = {
+        "host_families": NetEmImpairer.host_families,
+        "own_roots": NetEmImpairer.own_roots,
+        "own_leaf": NetEmImpairer.own_leaf,
+        **{name: delegate(name) for name in names},
+        **said,
+    }
+    register_impairer("project", type("Project", (LinkImpairer,), body), overwrite=True)
+    for host in hosts:
+        host.impairer = "project"
+
+
+class TestAProjectsOwnImpairer:
+    """Its trees are looked for by their mark only when it says that they can be."""
+
+    OWN = MappingProxyType(
+        {
+            "supports_selectors": True,
+            "supports_ingress": True,
+            "scoped_read_commands": lambda _self, *, netdev: [
+                f"tc qdisc show dev {netdev}",
+                f"tc filter show dev {netdev} parent 2:",
+            ],
+        }
+    )
+
+    @staticmethod
+    def _moved(eth2: str = WHOLE_MARKED):
+        """*eth2* was impaired, then the route moved to eth3."""
+        return _two(
+            BARE,
+            routes1={"10.10.210.12": "eth3"},
+            routes2={"10.10.210.11": "eth2"},
+            q1={"eth2": eth2, "eth3": ""},
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_backend_that_did_not_opt_in_is_read_with_its_own_commands_and_not_swept(
+        self, monkeypatch
+    ) -> None:
+        lab, test1, test2 = self._moved()
+        _own_impairer(test1, test2, **self.OWN)
+        states = await read_link_states(lab)
+        test1.commands.clear()
+        (found,) = await unaccounted_sites(lab, states)
+        assert test1.commands == [
+            "ip -o link show",
+            "tc qdisc show dev eth2",
+            "tc filter show dev eth2 parent 2:",
+        ], "its own commands, and no look at the whole host"
+        assert (found.netdev, found.kind, found.dirty) == ("eth2", "whole", False)
+        assert found.describe() == (
+            "test1/eth2 holds an impairment of otto's that no link places there: clear it with "
+            "'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the link's hosts"
+        )
+        whole = property(lambda _ctx: SimpleNamespace(lab=lab))
+        monkeypatch.setattr(OttoContext, "unscoped", whole, raising=False)
+        rows = {item.name: item.state for item in await _impairment_items(OttoContext(lab=lab))}
+        assert rows["test1/eth2"] is Cleanliness.UNKNOWN, "cleanup does not clear it"
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.skipped, report.interfaces) == ([], [], [])
+        assert test1.qdiscs["eth2"] == WHOLE_MARKED
+
+    @pytest.mark.asyncio
+    async def test_its_clean_routed_host_and_one_that_refuses_its_devices(self) -> None:
+        lab, test1, test2 = self._moved(eth2="")
+        _own_impairer(test1, test2, **self.OWN)
+        states = await read_link_states(lab)
+        assert await unaccounted_sites(lab, states) == []
+        exec_ = test1.exec
+
+        async def refuses(cmd: str, **kw: object) -> CommandResult:
+            if cmd == "ip -o link show":
+                return CommandResult(status=Status.Failed, output="no", command=cmd, retcode=1)
+            return await exec_(cmd, **kw)
+
+        test1.exec = refuses  # type: ignore[method-assign]
+        (unread,) = await unaccounted_sites(lab, states)
+        assert (unread.host_id, unread.netdev, unread.kind) == ("test1", "", "unread")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("supports", [True, False])
+    async def test_a_custom_backend_that_opted_in_is_scanned_and_swept(
+        self, supports: bool
+    ) -> None:
+        """What it can build beside a whole impairment makes no difference."""
+        lab, test1, test2 = self._moved()
+        test1.qdiscs["eth3"] = WHOLE_LEGACY
+        judged: list[str] = []
+
+        def strict(_self: object, *, qdisc_output: str, filter_output: str) -> object:
+            judged.append(qdisc_output)
+            return _STOCK.parse_scoped(qdisc_output=qdisc_output, filter_output=filter_output)
+
+        def lenient(_self: object, _output: str) -> None:
+            raise AssertionError("it takes a root without otto's mark for otto's")
+
+        _own_impairer(
+            test1,
+            test2,
+            supports_host_scan=True,
+            supports_selectors=supports,
+            supports_guard=supports,
+            parse_scoped=strict,
+            parse_read=lenient,
+        )
+        (found,) = await unaccounted_sites(lab, [])
+        assert (found.netdev, found.dirty) == ("eth2", True)
+        lab.links.clear()
+        judged.clear()
+        report = await repair_all(lab=lab)
+        # Found, settled, read once more right before the clear, and verified.
+        assert judged == [WHOLE_MARKED] * 3 + [""]
+        assert (report.failures, report.skipped) == ([], [])
+        assert report.interfaces == ["test1/eth2"]
+        assert test1.qdiscs == {"eth2": "", "eth3": WHOLE_LEGACY}
 
 
 class TestUnnamedEndRepair:
@@ -1055,8 +1215,7 @@ class TestUnnamedEndRepair:
         assert orphan == UnaccountedSite(host_id="test1", netdev="eth2", kind="whole")
         assert orphan.describe() == (
             "test1/eth2 holds an impairment of otto's that no link places there: clear it "
-            "with 'sudo tc qdisc del dev eth2 root' on test1, or declare interfaces on the "
-            "link's hosts"
+            "with 'otto link repair --all'"
         )
 
     @pytest.mark.asyncio
@@ -1072,8 +1231,7 @@ class TestUnnamedEndRepair:
         assert site.may_belong_to == ["bare"]
         assert site.describe() == (
             "test1/eth2 holds an impairment of otto's that may belong to 'bare', whose route "
-            "otto could not resolve: clear it with 'sudo tc qdisc del dev eth2 root' on "
-            "test1, or declare interfaces on the link's hosts"
+            "otto could not resolve: clear it with 'otto link repair --all'"
         )
 
     @pytest.mark.asyncio
@@ -1088,14 +1246,14 @@ class TestUnnamedEndRepair:
         assert await unaccounted_sites(lab, states) == []
 
     @pytest.mark.asyncio
-    async def test_a_lab_of_named_ends_asks_each_host_only_for_its_devices(self) -> None:
-        """Otto's own ``ifb`` devices name what they serve, so one listing finds them all."""
+    async def test_a_lab_of_named_ends_asks_each_host_for_its_devices_and_qdiscs(self) -> None:
+        """What otto made shows whose it is, so one listing of each finds it all."""
         lab, *hosts = _bed()
         states = await read_link_states(lab)
         for host in hosts:
             host.commands.clear()
         assert await unaccounted_sites(lab, states) == []
-        assert [host.commands for host in hosts] == [["ip -o link show"]] * 3
+        assert [host.commands for host in hosts] == [["ip -o link show", "tc qdisc show"]] * 3
 
     @pytest.mark.asyncio
     async def test_a_listing_reads_each_host_once(self) -> None:
@@ -1110,9 +1268,10 @@ class TestUnnamedEndRepair:
         await unaccounted_sites(lab, states)
         assert test1.commands.count("ip -o link show") == 1
         assert test1.commands.count("ip route get 10.10.210.12") == 1
-        # eth2 was read once by the listing; only eth3 is read for orphans.
+        # eth2 was read once by the listing, and one look at all shows that eth3 is clean.
         assert test1.commands.count("tc qdisc show dev eth2") == 1
-        assert test1.commands.count("tc qdisc show dev eth3") == 1
+        assert test1.commands.count("tc qdisc show") == 1
+        assert test1.commands.count("tc qdisc show dev eth3") == 0
         assert test2.commands.count("ip -o link show") == 1
 
     @pytest.mark.asyncio
@@ -1254,6 +1413,43 @@ class TestUnaccountedClaims:
         assert await unaccounted_sites(lab, states) == []
 
     @pytest.mark.asyncio
+    async def test_the_loaded_end_of_a_refused_link_is_claimed_after_it_was_found(self) -> None:
+        """No row shows where such a link is placed, and its repair clears that end."""
+        lab, test3 = self._bed()
+        refused = Link(
+            a=LinkEndpoint(host="test3", interface="eth6", ip="10.10.206.13"),
+            b=LinkEndpoint(host="elsewhere", interface="eth0", ip="10.10.206.15"),
+            name="refused",
+        )
+        lab.links.append(refused)
+        test3.qdiscs["eth6"] = WHOLE_MARKED
+        states = await read_link_states(lab)
+        assert [s.resolved for s in states if not s.impairable] == [None], "the premise"
+        test3.commands.clear()
+        assert await unaccounted_sites(lab, states) == []
+        assert "tc qdisc show dev eth6" in test3.commands, "the premise: it was a candidate"
+        lab.links.remove(refused)
+        (found,) = await unaccounted_sites(lab, await read_link_states(lab))
+        assert found.where == "test3/eth6"
+
+    @pytest.mark.asyncio
+    async def test_a_name_the_shell_would_expand_is_read_and_cleared(self) -> None:
+        lab, test3 = self._bed()
+        test3.qdiscs["data[1]"] = WHOLE_MARKED
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.interfaces) == ([], ["test3/data[1]"])
+        assert test3.qdiscs["data[1]"] == ""
+
+    @pytest.mark.asyncio
+    async def test_the_sweep_lets_each_link_clear_its_own_and_reads_none_twice(self) -> None:
+        lab, test3 = self._bed()
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.interfaces) == ([], [])
+        assert (test3.qdiscs["eth3"], test3.qdiscs["eth5"]) == ("", "")
+        scanned = test3.commands[test3.commands.index(ALL_QDISCS_COMMAND) :]
+        assert scanned == [ALL_QDISCS_COMMAND]
+
+    @pytest.mark.asyncio
     async def test_guarded_and_scoped_orphans_are_reported(self) -> None:
         from ._tc_render import render_scoped_tree
 
@@ -1280,7 +1476,7 @@ class TestUnaccountedClaims:
     async def test_a_failed_read_keeps_the_others_and_says_the_host_is_incomplete(self) -> None:
         lab, test3 = self._bed()
         test3.broken = {"eth6"}
-        test3.qdiscs["eth7"] = WHOLE_MARKED
+        test3.qdiscs["eth6"] = test3.qdiscs["eth7"] = WHOLE_MARKED
         test3.link_text += EXTRA_DEV
         states = await read_link_states(lab)
         found = await unaccounted_sites(lab, states)

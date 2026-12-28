@@ -426,7 +426,7 @@ the library that owns it rather than issuing `tc` or `kill` itself:
 
 | Step | Call | Scope |
 | ---- | ---- | ----- |
-| `--reset-impairments` | `otto.link.manage.repair_all(lab=ctx.unscoped.lab)` | every static link in the lab, in the run's scope or not — only the impairable ones can carry otto's netem — and every device otto made for received traffic on the lab's `netem_capable` hosts |
+| `--reset-impairments` | `otto.link.manage.repair_all(lab=ctx.unscoped.lab)` | every static link in the lab, in the run's scope or not — only the impairable ones can carry otto's netem — and every impairment with otto's mark on the lab's `netem_capable` hosts, also where no link places it |
 | `--remove-tunnels` | `otto.tunnel.manage.remove_all_tunnels(lab=ctx.unscoped.lab)` | every otto tunnel in the lab, found by scanning |
 
 Both run even when no host is in play; {ref}`project-scope-empty` says what
@@ -447,12 +447,24 @@ cleared nothing (see
 [When one end is out of scope](../link/repair.md#when-one-end-is-out-of-scope)).
 A link otto tried and failed to repair is a failure, as usual.
 
-**An impairment of received traffic goes, whoever made it.** otto knows the
-device it makes for received traffic without a link. So on a shared host
-`cleanup` also ends such an impairment that somebody else's otto made, even when
-your lab has no link there (see
-[repairing every link](../link/repair.md)). A `netem_capable` host that is down
-makes the reset a failure, because something may be left on it.
+**An impairment with otto's mark goes, whoever made it.** otto knows what it
+made without a link, for the traffic an interface sends and for what it receives.
+So on a shared host `cleanup` also ends an impairment that somebody else's otto
+made, even when your lab has no link there (see
+[Impairments somebody left behind](../link/repair.md#impairments-somebody-left-behind)).
+It does not find everything: the list is in
+[Impairments no link places](../link/list.md#impairments-no-link-places). A
+`netem_capable` host that is down, or that otto cannot fully read, makes the reset a
+failure, because something may be left on it. A host where the `tc` command is not
+found (exit status 127) fails it only where a link or a device of otto's needs `tc`.
+[`otto run status --full`](#--full-the-labs-other-axis) shows beforehand what is
+there, except for
+[one end of some links](../link/repair.md#when-one-end-is-out-of-scope).
+`otto link list` shows only your project's scope.
+
+Do not run `cleanup` while somebody measures there. The sandbox of a running
+`otto link check` stays, but `otto link check --live` impairs the real link, and
+`cleanup` ends that like any other impairment.
 
 **A link that could never have been impaired is not a decline at all.**
 `repair_all` files those in the same bucket (an implicit edge to the local
@@ -759,12 +771,15 @@ Three things about that are contracts rather than styling:
   Links otto refuses to impair get no row at all, such as a hop edge to the
   local host. A refused link is never read, so there is no state to show; `cleanup` names
   the scan-found refusals in its own `Skipped` message. A lab with no link
-  otto can impair has no `impairments` section at all. A link with an end
-  whose route otto could not look up, and an impairment of otto's that no
-  link places (see
-  [Impairments no link places](../link/list.md#impairments-no-link-places)),
-  each show as `unknown`, not clean. So does a host otto could not fully
-  read while looking for such impairments.
+  otto can impair has no `impairments` section, unless otto left something
+  on one of its hosts or could not read one. An impairment of otto's that no link
+  places has a row of its own (see
+  [Impairments no link places](../link/list.md#impairments-no-link-places)). It
+  shows as `dirty` when `cleanup` clears it. With a custom impairer whose
+  impairments `cleanup` leaves, it shows as `unknown`.
+  A link with an end whose route otto could not look up shows as `unknown`, not
+  clean. So does a host otto could not fully read while looking for such
+  impairments.
 
 The install answer still prints after the cleanliness line: `lab is installed`
 (exit `0`), `lab is uninstalled` (exit `1`) or `lab is partially installed`

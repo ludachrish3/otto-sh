@@ -5047,6 +5047,7 @@ member	otto.link:LinkImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO:
 member	otto.link:LinkImpairer.scoped_read_commands	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.scoped_root_command	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.supports_guard	attribute
+member	otto.link:LinkImpairer.supports_host_scan	attribute
 member	otto.link:LinkImpairer.supports_ingress	attribute
 member	otto.link:LinkImpairer.supports_selectors	attribute
 abstract	otto.link:LinkImpairer	apply_command clear_command parse_read read_command
@@ -5093,6 +5094,7 @@ member	otto.link:NetEmImpairer.scoped_filter_commands	method	sync	KO:netdev:- KO
 member	otto.link:NetEmImpairer.scoped_read_commands	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.scoped_root_command	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.supports_guard	attribute
+member	otto.link:NetEmImpairer.supports_host_scan	attribute
 member	otto.link:NetEmImpairer.supports_ingress	attribute
 member	otto.link:NetEmImpairer.supports_selectors	attribute
 abstract	otto.link:NetEmImpairer	@final @manifest:subclass=false
@@ -5125,6 +5127,7 @@ member	otto.link:RepairAllReport.out_of_scope	field
 member	otto.link:RepairAllReport.planned	field
 member	otto.link:RepairAllReport.repaired	field
 member	otto.link:RepairAllReport.skipped	field
+member	otto.link:RepairAllReport.skipped_sites	field
 member	otto.link:RepairAllReport.unresolved_hosts	field
 abstract	otto.link:RepairAllReport	@final @manifest:subclass=false
 name	otto.link:RepairReport	class

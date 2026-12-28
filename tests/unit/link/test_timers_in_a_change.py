@@ -22,14 +22,23 @@ from otto.host.daemon import group_listing
 from otto.link import sitecore
 from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
 from otto.link.manage import impair_link, repair_all, repair_link
-from otto.link.model import Link, LinkEndpoint
+from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.netem import NetEmImpairer
-from otto.link.params import ImpairmentParams, ScopedState, Selector
-from otto.link.site import Site
-from otto.link.sitecore import UnfinishedCleanupError, clear_of, footprints, read_tree
+from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
+from otto.link.receive import ALL_QDISCS_COMMAND
+from otto.link.site import Site, SiteOwner
+from otto.link.sitecore import (
+    ClearOutcome,
+    UnfinishedCleanupError,
+    clear_of,
+    clear_site,
+    footprints,
+    read_tree,
+    repair_line,
+)
 from otto.link.timers import HeldTimer, pause_timers
 
-from ._tc_render import LabKernelHost, apply_tc, filter_show_text
+from ._tc_render import ROOT_LINE, LabKernelHost, apply_tc, filter_show_text
 from ._timer_host import catch_force_exit_hooks, clear_steps, install_clock, timer_line
 from .test_manage_impair import INPATH, LINK, TEST1_ADDR, TEST2_ADDR, FakeLab
 
@@ -45,6 +54,9 @@ WIDE = Selector(port=5200, proto="tcp", end=5202, side="dst")
 NARROW = Selector(port=5200, proto="tcp", end=5201, side="dst")
 SIBLING_PARAMS = ImpairmentParams(delay_ms=7.0)
 FOREIGN = "qdisc htb 1: root refcnt 2 r2q 10 default 0 direct_packets_stat 0\n"
+MARKED = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
+UNMARKED = MARKED.replace("6f74:", "8001:")
+CHILD = "qdisc fq_codel 8002: parent 6f74:1 limit 10240p flows 1024 quantum 1514\n"
 SCOPES = pytest.mark.parametrize("selector", [None, PORT], ids=["whole", "port"])
 
 
@@ -54,7 +66,7 @@ def _virtual_time(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _host(host_id: str, ip: str, addr_text: str) -> LabKernelHost:
-    return LabKernelHost(id=host_id, ip=ip, addr_text=addr_text)
+    return LabKernelHost(id=host_id, ip=ip, addr_text=addr_text, netdev=DEVS.get(host_id, ""))
 
 
 def _state(host: LabKernelHost) -> ScopedState:
@@ -869,7 +881,12 @@ class TestASweepFilesWhatFailedAsFailed:
             assert any(other.id in said for said in _warnings(caplog))
             return
         assert sweep.skipped == []
-        [failure] = sweep.failures
+        [failure] = [failed for failed in sweep.failures if failed.startswith(LINK.id)]
+        unread = [failed for failed in sweep.failures if failed != failure]
+        down = [f"{other.id}: otto could not look for its ifb devices there"]
+        gone = how in ("host gone", "host down")
+        assert [failed.split(": host")[0] for failed in unread] == (down if gone else [])
+        assert (ALL_QDISCS_COMMAND in other.commands) is not gone
         assert other.id in failure
         assert "foreign qdisc" in failure, "every message is kept"
 
@@ -974,6 +991,253 @@ class TestATimerFoundStopped:
         await bed.impair(from_host="test1")
         assert pid not in bed.test1.timers.alive()
         assert bed.own(bed.test1) == L5
+
+
+async def _sweep(host: LabKernelHost, *, placed: bool = False) -> ClearOutcome:
+    """Clear *host*'s interface as the sweep does where no link places it."""
+    site = Site(host.id, DEVS[host.id])
+    owner = SiteOwner(site.describe(), None, "")
+    return await clear_site(host, imp, site, owner, selector=None, placed=placed)
+
+
+def _empty_root(host: LabKernelHost, group: int, timer: str | None) -> None:
+    """Put somebody's own empty 11-band root in the place of the tree that *group* clears."""
+    if timer is None:
+        host.timers.end(group)
+    elif timer != "waiting":
+        steps = len(clear_steps(timer_line(1, "x", "d", PORT).split(" && ", 1)[1].rstrip()))
+        host.timers.fire(group, hold_at=steps - 1)
+        assert host.timers.alive() == [group], "the premise"
+    host.sudo_commands.clear()
+    host.timers.signals.clear()
+    host.qdisc, host.filters = ROOT_LINE, []
+
+
+def _tc_changes(host: LabKernelHost) -> list[str]:
+    return [command for command in host.sudo_commands if command.startswith("tc ")]
+
+
+class TestASiteNoLinkPlaces:
+    """Only a tree with otto's own mark is cleared there, whatever happens on the way."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timer", [None, "waiting", "clearing"])
+    async def test_an_unmarked_netem_that_replaced_ottos_is_left(self, timer: str | None) -> None:
+        bed = await _bed(None, expire=600 if timer else None)
+        host, table = bed.test1, bed.test1.timers
+        if timer == "clearing":
+            table.fire(bed.pids["test1"], hold_at=0)
+        host.qdisc = UNMARKED
+        with pytest.raises(ValueError, match="foreign qdisc"):
+            await _sweep(host)
+        assert host.qdisc == UNMARKED
+        assert _tc_changes(host) == []
+        assert (table.alive(), table.cleared) == ([], [])
+        group = bed.pids.get("test1")
+        signals = [f"kill -STOP -- -{group}", f"kill -KILL -- -{group}"] if timer else []
+        assert table.signals == signals, "discarded, and never continued"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timer", ["waiting", "clearing"])
+    async def test_a_marked_root_with_somebody_elses_child_is_left(self, timer: str) -> None:
+        """The kernel deletes the child with the root, and the timer would delete it too."""
+        bed = await _bed(None)
+        host, table, group = bed.test1, bed.test1.timers, bed.pids["test1"]
+        if timer == "clearing":
+            table.fire(group, hold_at=0)
+        host.qdisc = MARKED + CHILD
+        with pytest.raises(ValueError, match="foreign qdisc"):
+            await _sweep(host)
+        assert host.qdisc == MARKED + CHILD
+        assert _tc_changes(host) == []
+        assert (table.alive(), table.cleared) == ([], [])
+        assert table.signals == [f"kill -STOP -- -{group}", f"kill -KILL -- -{group}"]
+
+    @pytest.mark.asyncio
+    async def test_a_links_own_site_with_such_a_child_still_reads_as_whole(self) -> None:
+        bed = await _bed(None, expire=None)
+        bed.test1.qdisc = MARKED + CHILD
+        assert (await read_tree(bed.test1, imp, DEVS["test1"])).state.kind == "whole"
+        received = await read_tree(bed.test1, imp, DEVS["test1"], Way.IN)
+        assert received.state.kind == "whole"
+
+    @pytest.mark.asyncio
+    async def test_one_that_appears_while_a_timer_is_discarded_is_left(self) -> None:
+        """The tree that was found is otto's, and the timer beside it clears another one."""
+        bed = await _alone()
+        host, group = bed.test1, bed.pids["test1"]
+        host.sudo_commands.clear()
+        host.qdisc, host.filters = MARKED, []
+        host.timers.when("kill -KILL", lambda: setattr(host, "qdisc", UNMARKED))
+        with pytest.raises(ValueError, match="foreign qdisc"):
+            await _sweep(host)
+        assert host.qdisc == UNMARKED
+        assert host.sudo_commands == [f"kill -STOP -- -{group}", f"kill -KILL -- -{group}"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timer", [None, "waiting", "before its root delete"])
+    async def test_an_empty_prio_root_of_somebody_elses_is_left(
+        self, timer: str | None, caplog
+    ) -> None:
+        bed = await _alone()
+        host, group = bed.test1, bed.pids["test1"]
+        _empty_root(host, group, timer)
+        ran = list(host.timers.cleared)
+        assert await _sweep(host) == ClearOutcome(cleared=False, timers_cancelled=bool(timer))
+        assert host.qdisc == ROOT_LINE
+        assert _tc_changes(host) == []
+        signals = [f"kill -STOP -- -{group}", f"kill -KILL -- -{group}"] if timer else []
+        assert host.timers.signals == signals, "discarded, and never continued"
+        assert host.timers.cleared == ran
+        assert _warnings(caplog) == [], "nothing of otto's is known to be left"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timer", ["waiting", "before its root delete"])
+    async def test_nor_on_the_way_back(self, timer: str) -> None:
+        bed = await _alone()
+        host, group = bed.test1, bed.pids["test1"]
+        _empty_root(host, group, timer)
+        ran = list(host.timers.cleared)
+        task = asyncio.ensure_future(_sweep(host))
+        host.timers.when("tc qdisc show", lambda: task.cancel() and None)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert host.qdisc == ROOT_LINE
+        assert host.timers.signals == [f"kill -STOP -- -{group}", f"kill -KILL -- -{group}"]
+        assert (host.timers.alive(), host.timers.cleared) == ([], ran)
+
+    @pytest.mark.asyncio
+    async def test_a_guard_alone_is_removed(self) -> None:
+        bed = await _bed(None, expire=None)
+        host, dev = bed.test1, DEVS["test1"]
+        host.qdisc = ""
+        for command in [
+            imp.guarded_root_command(netdev=dev, shape="whole"),
+            *imp.guard_filter_commands(netdev=dev, guard=Guard(source_ports=frozenset({22}))),
+        ]:
+            assert host._tc(command)
+        outcome = await _sweep(host)
+        assert outcome == ClearOutcome(cleared=False, timers_cancelled=0, root_removed=True)
+        assert host.sudo_commands == [f"tc qdisc del dev {dev} root"]
+        assert host.qdisc == ""
+
+    @pytest.mark.asyncio
+    async def test_the_way_back_does_not_take_it_either(self) -> None:
+        """The clear is cancelled, and its timer is not continued over somebody else's tree."""
+        bed = await _bed(None)
+        host, table, group = bed.test1, bed.test1.timers, bed.pids["test1"]
+        task = asyncio.ensure_future(_sweep(host))
+
+        def replaced() -> None:
+            host.qdisc = UNMARKED
+            task.cancel()
+
+        table.when("tc qdisc show", replaced)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert host.qdisc == UNMARKED
+        assert host.sudo_commands == [f"kill -STOP -- -{group}", f"kill -KILL -- -{group}"]
+        assert (table.alive(), table.cleared) == ([], [])
+
+    @pytest.mark.asyncio
+    async def test_a_selector_half_cleared_after_the_scan_is_finished(self) -> None:
+        bed = await _alone()
+        host, group = bed.test1, bed.pids["test1"]
+        host.sudo_commands.clear()
+        host.timers.signals.clear()
+        host.timers.fire(group, hold_at=1)
+        assert _state(host).kind == "foreign", "the premise"
+        assert await _sweep(host) == ClearOutcome(cleared=False, timers_cancelled=0)
+        assert host.qdisc == ""
+        assert host.sudo_commands == [f"kill -STOP -- -{group}", f"kill -CONT -- -{group}"]
+        assert host.timers.alive() == []
+
+    @pytest.mark.asyncio
+    async def test_a_links_own_site_still_loses_an_unmarked_root(self) -> None:
+        bed = await _bed(None, expire=None)
+        bed.test1.qdisc = UNMARKED
+        outcome = await _sweep(bed.test1, placed=True)
+        assert outcome == ClearOutcome(cleared=True, timers_cancelled=0, root_removed=True)
+        assert bed.test1.sudo_commands == ["tc qdisc del dev eth1.100 root"]
+        assert bed.test1.qdisc == ""
+
+    @pytest.mark.asyncio
+    async def test_the_root_goes_only_with_the_last_selector(self) -> None:
+        bed = await _bed(PORT)
+        site, owner = Site("test1", DEVS["test1"]), SiteOwner("edge", "edge", "")
+        for selector, last in ((PORT, False), (SIBLING, True)):
+            outcome = await clear_site(bed.test1, imp, site, owner, selector=selector)
+            assert outcome == ClearOutcome(cleared=True, timers_cancelled=1, root_removed=last)
+
+    @pytest.mark.asyncio
+    async def test_a_root_somebody_else_deleted_first_is_not_counted_as_removed(self) -> None:
+        bed = await _bed(None)
+        bed.test1.timers.when("tc qdisc del", lambda: setattr(bed.test1, "qdisc", ""))
+        outcome = await _sweep(bed.test1)
+        assert outcome == ClearOutcome(cleared=True, timers_cancelled=1)
+        assert bed.test1.qdisc == ""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("how", ["running", "held", "found stopped"])
+    async def test_what_a_failed_unplaced_clear_advises(self, how: str, caplog) -> None:
+        """No sweep looks for a timer whose impairment is gone, so none is promised."""
+        bed = await _bed(None)
+        host, group = bed.test1, bed.pids["test1"]
+        if how == "running":
+            _discard_fails(host, group, "running")
+        elif how == "held":
+            host.timers.fire(group, hold_at=0)
+            host.timers.deaf["CONT"] = {group}
+        else:
+            host.timers.answer(f"kill -STOP -- -{group}")
+            host.broken = "root"
+        with pytest.raises(LinkCommandFailedError) as failed:
+            await _sweep(host)
+        said = " ".join([str(failed.value), *_warnings(caplog)])
+        assert f"'sudo kill -KILL -- -{group}' on test1" in said
+        assert "otto link repair" not in said
+
+    def test_the_sweeps_own_line_never_names_a_port(self) -> None:
+        assert repair_line(None, PORT) == "otto link repair --all"
+        assert repair_line("edge", PORT) == "otto link repair edge --port 5201 --proto tcp"
+
+    def test_a_link_named_like_a_flag_is_no_flag(self) -> None:
+        assert repair_line("--all", None) == "otto link repair -- --all"
+        assert repair_line("--all", PORT) == "otto link repair --port 5201 --proto tcp -- --all"
+
+    def test_a_links_name_is_one_word_for_the_shell(self) -> None:
+        assert repair_line("to the lab", PORT) == (
+            "otto link repair 'to the lab' --port 5201 --proto tcp"
+        )
+        for plain in ("edge", "bb1350-wire", "test1--test2", "test1/eth4"):
+            assert repair_line(plain, None) == f"otto link repair {plain}"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timed", [True, False], ids=["with a timer", "without one"])
+    async def test_what_is_left_beside_a_half_clear_is_said_without_a_sweep(
+        self, timed: bool, caplog
+    ) -> None:
+        """Once that tree is deleted by hand, no sweep finds the other selector's timer.
+
+        It could clear what somebody impairs there next, so it is not called harmless.
+        """
+        bed = await _bed(PORT)
+        host, sibling = bed.test1, bed.siblings["test1"]
+        if not timed:
+            host.timers.end(sibling)
+        [first, *_rest] = imp.scoped_clear_selector_commands(
+            netdev=DEVS["test1"], band=5, selector=PORT
+        )
+        assert host._tc(first)
+        with pytest.raises(ValueError, match="foreign qdisc"):
+            await _sweep(host)
+        [warning] = _warnings(caplog)
+        assert f"({SIBLING.describe()})" in warning
+        assert "otto link repair" not in warning
+        advice = f"'sudo kill -KILL -- -{sibling}' on test1 ends that"
+        assert (advice in warning) == timed
+        assert ("expire timer" in warning) == timed
+        assert host.timers.running() == [sibling] * timed
 
 
 class TestTwoPlacementsOnOneInterface:
