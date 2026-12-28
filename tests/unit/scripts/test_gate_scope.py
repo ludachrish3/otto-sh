@@ -3851,10 +3851,11 @@ def test_main_reports_an_unclassified_line_and_exits_2(tmp_path, monkeypatch, ca
     assert "does not classify: make x" in capsys.readouterr().err
 
 
-def test_a_provisioning_change_plans_the_unix_lanes_for_github_and_the_rest_here(
+def test_a_provisioning_change_plans_the_hosted_lanes_for_github_and_the_rest_here(
     tmp_path, monkeypatch
 ):
-    """The shipped table: the change reaches all three hosted lanes and the local bed's parts."""
+    """The shipped table: the change reaches every hosted lane, and the local bed keeps the
+    coverage parts that are not hosted."""
     monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
     repo = _repo(tmp_path)
     base = _git(repo, "rev-parse", "feature").strip()
@@ -3866,6 +3867,7 @@ def test_a_provisioning_change_plans_the_unix_lanes_for_github_and_the_rest_here
     p = gs.plan(repo, base, tip, git_env(repo))
     assert p.hosted == [
         "make conformance-bed-unix",
+        "make conformance-bed-guests",
         "make coverage-bed-unix",
         gs.STABILITY_TUNNEL,
     ]
@@ -3873,7 +3875,6 @@ def test_a_provisioning_change_plans_the_unix_lanes_for_github_and_the_rest_here
         "make check-vocabulary",
         "make check-python",
         "make collect-check",
-        "make conformance-bed-guests",
         "make coverage-bed-modules",
         "make coverage-bed-guests",
     ]
@@ -3900,6 +3901,7 @@ def _tip_hosted(path, status="M"):
         "scripts/ci_apt_install.sh",
         "scripts/gate_tip.py",
         "scripts/local_gate_status.py",
+        "tests/_fixtures/busybox_pins.json",
     ],
 )
 def test_a_change_to_what_the_hosted_lanes_run_on_needs_them_all(monkeypatch, path):
@@ -3945,3 +3947,10 @@ def test_a_suspended_lane_is_not_added_for_what_it_runs_on(monkeypatch):
 def test_a_change_beside_what_the_hosted_lanes_run_on_needs_none_of_them(monkeypatch, path):
     monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
     assert _tip_hosted(path) == set()
+
+
+def test_with_both_conformance_parts_hosted_the_tip_names_no_local_part_of_it(monkeypatch):
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
+    parts = gs.expand_parts(["make conformance-bed"])
+    assert parts == ["make conformance-bed-unix", "make conformance-bed-guests"]
+    assert all(gs.held_back(part) is not None for part in parts)

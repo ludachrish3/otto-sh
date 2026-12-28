@@ -2131,19 +2131,20 @@ def test_the_parts_of_the_bed_lane_together_run_the_whole_selection_in_the_bed_v
         assert f"$(call conformance_part,{part})" in recipe, (target, recipe)
 
 
-def test_no_ci_workflow_invokes_a_part_of_the_bed_lane():
-    """G11k for the parts: they are the bed lane too, and CI has no lab.
+def test_no_ci_workflow_names_a_part_of_the_bed_lane():
+    """G11k for the parts: a workflow job that names one would run it with no lab.
 
-    G11k derives the bed lane as whichever target exports the venue knob in its own recipe;
-    a part exports it through a macro, so it is named here by the macro it calls.
+    ``bed.yml`` brings a lab up first and takes its lanes from ``scripts/bed/hosted.py``, so it
+    names none. G11k derives the bed lane as whichever target exports the venue knob in its own
+    recipe; a part exports it through a macro, so it is named here by the macro it calls.
     """
     lanes = sorted(_conformance_part_targets())
     assert lanes, "no Makefile target calls the conformance_part macro (G11i for parts covers this)"
     running = sorted({(lane, *pair) for lane in lanes for pair in _workflow_jobs_invoking(lane)})
     assert not running, (
-        f"a workflow job runs a part of the conformance suite's BED lane: {running}. CI has "
-        f"no lab, so every cell would fail to open for the one reason that says nothing "
-        f"about otto."
+        f"a workflow job names a part of the conformance suite's BED lane: {running}. Only "
+        f"bed.yml has a lab, and it reads its lanes from scripts/bed/hosted.py; elsewhere every "
+        f"cell would fail to open for the one reason that says nothing about otto."
     )
 
 

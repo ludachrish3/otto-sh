@@ -430,20 +430,19 @@ def test_the_table_is_what_bed_yml_ran_before_it_had_one():
     assert expected == hosted.RUNNER_LANES
 
 
-def test_the_table_hosts_exactly_the_three_proven_unix_lanes():
+def test_the_table_hosts_exactly_the_four_proven_lanes():
     assert gate_scope.HOSTED_LANES == {
         "make coverage-bed-unix": "coverage-bed-unix",
         "make conformance-bed-unix": "conformance-bed-unix",
         gate_scope.STABILITY_TUNNEL: "stability-tunnel",
+        "make conformance-bed-guests": "conformance-bed-guests",
     }
     assert all(key in hosted.RUNNER_LANES for key in gate_scope.HOSTED_LANES)
 
 
-def test_a_pull_requests_own_bed_run_has_only_the_lanes_no_job_hosts():
-    """bed.yml's own run: the Unix matrix is empty (its job is skipped), the guests lane stays."""
-    got = hosted.lanes_for("pull_request")
-    assert got["unix"] == []
-    assert _keys(got["guests"]) == ["make conformance-bed-guests"]
+def test_a_pull_requests_own_bed_run_has_no_lane_for_every_lane_is_hosted():
+    """bed.yml's own run: both matrices are empty and their jobs are skipped."""
+    assert hosted.lanes_for("pull_request") == {"unix": [], "guests": []}
 
 
 def test_every_hosted_lane_is_a_runner_lane_with_its_job_name():

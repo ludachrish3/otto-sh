@@ -13,13 +13,13 @@
 # a push to `main` runs `admission`, `base-images`, `firmware` and `guest-files` alone, to fill them.
 #
 # A run on its own REPORTS: nothing requires it, a red run holds no merge, and it is a workflow of
-# its own so that a red run cannot hold a Dependabot bump, which waits on ci.yml alone. A lane
-# that is required is one `gate_scope.HOSTED_LANES` names: ci.yml calls this workflow for those
-# lanes (`lanes`), and its job `bed` judges them.
+# its own so that a red run cannot hold a Dependabot bump, which waits on ci.yml alone. The lanes
+# `gate_scope.HOSTED_LANES` names are required: ci.yml calls this workflow for those (`lanes`), and
+# its job `bed` judges them.
 #
-# It starts on a pull request to main (the lanes no CI job hosts), on a push to main (the caches
-# only), by hand with `runs` fresh copies (1 to 10) of all the lanes, each copy on a bed of its
-# own, and when ci.yml calls it with a JSON list of lane keys, one copy of each. No image is
+# It starts on a pull request to main (the lanes no CI job hosts: none today, so only `admission`
+# runs), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
+# lanes, each copy on a bed of its own, and when ci.yml calls it with a JSON list of lane keys, one copy of each. No image is
 # published and no job writes anything but its own artifacts, the firmware, base-image and
 # guest-file caches and the caches the setup action writes: the permissions are read-only, and `statuses: read` is
 # held by the first job alone.
@@ -225,6 +225,7 @@ jobs:
   base-images:
     name: base-images
     needs: [admission]
+    if: ${{ needs.admission.outputs.unix != '[]' || needs.admission.outputs.guests != '[]' || (inputs.lanes == '' && github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -288,12 +289,11 @@ jobs:
   # What comes out of the cache is verified like what a build makes, and a directory that does not
   # verify fails here, naming the file: it is never rebuilt in silence. Only a build that verified
   # saves the cache. A clean build takes about nine minutes.
-  # A called run with no guests lane has no use for it and skips it; every other run builds it
-  # (a push to `main` for the cache).
+  # A run with no guests lane skips it, bar a push to `main`, which builds it for the cache.
   firmware:
     name: firmware
     needs: [admission]
-    if: ${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}
+    if: ${{ needs.admission.outputs.guests != '[]' || (inputs.lanes == '' && github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -355,16 +355,15 @@ jobs:
   # directory that does not verify fails here, naming what is wrong: it is never filled again in
   # silence. Only a fill that verified saves the cache. The artifact is about 660 MB of files that
   # do not compress (an image, debs, a bz2), so it is stored as they are, and only when a guests
-  # lane will take it: the verify and the cache save are every run's. The files are held more
+  # lane will take it; the verify and the cache save do not depend on that. The files are held more
   # than once for a while (the cache, the directory, the artifact), and each guests lane copies the
   # image into its container as well; the step after the verify prints the disk this job leaves,
   # and the lane's own diagnostics keep the disk of the runner.
-  # A called run with no guests lane has no use for it and skips it, as it does the firmware; every
-  # other run fills it (a push to `main` for the cache).
+  # A run with no guests lane skips it, as the firmware does, bar a push to `main`.
   guest-files:
     name: guest-files
     needs: [admission]
-    if: ${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}
+    if: ${{ needs.admission.outputs.guests != '[]' || (inputs.lanes == '' && github.event_name == 'push') }}
     # The debs are this release's own, and the key does not name it: with another release, raise
     # LAYOUT in scripts/bed/guest_files.py.
     runs-on: ubuntu-24.04
