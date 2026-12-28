@@ -2178,12 +2178,12 @@ def test_the_evidence_map_is_exactly_the_legs_the_release_stopped_running() -> N
 # Never add a row here without the owner.
 _CUT_SWEEP_TREE = "tests/cut_sweep"
 _RELEASE_EXEMPT_LANES: "tuple[_Leg, ...]" = (
-    # Chris, 2026-10-15: the chaos lanes are on demand only. They are
-    # bed-hostile by construction (warm reboots, SIGKILL mid-impair, SSH
-    # blackholes) and a red there is as often a bed finding as a product
-    # defect — two runs on 2026-10-14 each stranded a lab VM in its firmware
-    # after a warm reboot. A release must not wait on that. #643 tracks a
-    # scheduled dev-VM run so the lane keeps producing signal.
+    # Chris, 2026-10-15, confirmed 2026-12-28: the release does not run the chaos
+    # lanes. They are bed-hostile by construction (warm reboots, SIGKILL
+    # mid-impair, SSH blackholes) and a red there is as often a bed finding as a
+    # product defect — two runs on 2026-10-14 each stranded a lab VM in its
+    # firmware after a warm reboot. A release must not wait on that. They run
+    # nightly on GitHub and by hand.
     _Leg("noxfile.py:chaos@default", "chaos and not embedded", ("tests/e2e/chaos",)),
     _Leg("noxfile.py:chaos_embedded@default", "chaos and embedded", ("tests/e2e/chaos",)),
     # Chris, 2026-11-07 (#853): the every-offset probe-line cut sweep is nightly-only,
@@ -2652,6 +2652,9 @@ VIEW_SUITE_LANES = {
     "conformance-bed-guests": " ".join(needed_labs("GUESTS_LABS")),
     "stability-unix": " ".join(needed_labs("STABILITY_UNIX_LABS")),
     "stability-embedded": " ".join(needed_labs("STABILITY_EMBEDDED_LABS")),
+    "chaos": " ".join(needed_labs("CHAOS_LABS")),
+    "chaos-embedded": " ".join(needed_labs("CHAOS_EMBEDDED_LABS")),
+    "console-release-bed": " ".join(needed_labs("CONSOLE_RELEASE_LABS")),
 }
 """The suites that accept a view, each with the labs it needs (space-separated, as the Makefile
 spells them). They touch only those labs' hosts, so they take ``bed_acquire_lab``, which refuses
@@ -3178,7 +3181,14 @@ def test_every_lab_a_lane_needs_is_declared_by_the_lab_file() -> None:
 
     declared = declared_labs()
     variables = lab_variables()
-    assert set(variables) == {"GUESTS_LABS", "STABILITY_UNIX_LABS", "STABILITY_EMBEDDED_LABS"}
+    assert set(variables) == {
+        "GUESTS_LABS",
+        "STABILITY_UNIX_LABS",
+        "STABILITY_EMBEDDED_LABS",
+        "CHAOS_LABS",
+        "CHAOS_EMBEDDED_LABS",
+        "CONSOLE_RELEASE_LABS",
+    }
     for name, labs in variables.items():
         assert labs, name
         assert set(labs) <= declared, (name, sorted(set(labs) - declared))
@@ -3211,13 +3221,47 @@ def test_stability_unix_needs_the_labs_of_the_hosts_its_tests_lease() -> None:
     from tests.integration.host.test_host_stability_contract import _BUSYBOX_STABILITY_BACKENDS
 
     guests = {_BUSYBOX_BACKEND_NE[backend] for backend in _BUSYBOX_STABILITY_BACKENDS}
-    labs_of = _labs_of_elements({*UNIX_POOL, *guests})
-    listed = set(VIEW_SUITE_LANES["stability-unix"].split())
+    _assert_labs_serve_exactly("stability-unix", {*UNIX_POOL, *guests})
+
+
+def _assert_labs_serve_exactly(lane: str, elements: "set[str]") -> None:
+    """Every one of *elements* shares a lab with *lane*'s list, and each listed lab is needed."""
+    listed = set(VIEW_SUITE_LANES[lane].split())
+    labs_of = _labs_of_elements(elements)
     for element, labs in labs_of.items():
         assert labs & listed, f"{element} shares no lab with the list {sorted(listed)}"
     for lab in sorted(listed):
         stranded = [e for e, labs in labs_of.items() if not labs & (listed - {lab})]
-        assert stranded, f"the list holds {lab}, which no leased host needs"
+        assert stranded, f"the list holds {lab}, which no host of {lane} needs"
+
+
+def _hosts_leased_by(lane: str) -> "set[str]":
+    """The elements the lane's tests lease or reach, from the tests' own constants."""
+    if lane == "chaos":
+        from tests._fixtures._host_pool import DOCKER_HOST
+        from tests.e2e.chaos._bed import (
+            BUSYBOX_CHAOS_ELEMENT,
+            BUSYBOX_HOP_ELEMENT,
+            CHAOS_PAIR,
+            CHAOS_POOL,
+        )
+
+        return {*CHAOS_POOL, DOCKER_HOST, BUSYBOX_CHAOS_ELEMENT, BUSYBOX_HOP_ELEMENT, *CHAOS_PAIR}
+    if lane == "chaos-embedded":
+        from tests.e2e.chaos._bed import CONSOLE_PAIR
+
+        return set(CONSOLE_PAIR)
+    from tests.conftest import _ZEPHYR_BACKEND_NE
+    from tests.integration.host._hop_journal import TELNET_GUESTS
+
+    return {"test4", *(_ZEPHYR_BACKEND_NE[backend] for backend in TELNET_GUESTS)}
+
+
+@pytest.mark.parametrize("lane", ["chaos", "chaos-embedded", "console-release-bed"])
+def test_each_lab_of_the_chaos_and_release_lanes_holds_a_host_its_tests_reach(lane) -> None:
+    """Every host the lane's tests reach shares a lab with the Makefile's list, and the list
+    holds no lab that none of them needs."""
+    _assert_labs_serve_exactly(lane, _hosts_leased_by(lane))
 
 
 def test_the_tunnel_soak_touches_only_the_unix_labs_hosts() -> None:

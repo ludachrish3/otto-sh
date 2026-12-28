@@ -209,6 +209,22 @@ def test_nightly_has_a_dashboard_soak_job_the_failure_report_watches():
     assert "dashboard-soak" in NIGHTLY["jobs"]["report-failure"]["needs"]
 
 
+def test_nightly_calls_the_bed_workflow_for_the_nightly_lanes_and_nothing_waits_for_it():
+    """No lane is named in nightly.yml (`nightly` is hosted.py's word for them), no other job
+    waits for the called run, and the failure report waits for it, so that a red lane files the
+    issue."""
+    called = NIGHTLY["jobs"]["bed-lanes"]
+    assert called["uses"] == "./.github/workflows/bed.yml"
+    assert called["with"] == {"lanes": "nightly"}
+    assert called["permissions"] == {"contents": "read", "statuses": "read"}
+    assert "needs" not in called
+    for name, job in NIGHTLY["jobs"].items():
+        waits = job.get("needs", [])
+        waits = [waits] if isinstance(waits, str) else waits
+        assert "bed-lanes" not in waits or name == "report-failure", name
+    assert "bed-lanes" in NIGHTLY["jobs"]["report-failure"]["needs"]
+
+
 def test_include_entries_merge_into_matching_rows_and_append_only_when_none_match():
     job = {
         "strategy": {

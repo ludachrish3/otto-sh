@@ -227,6 +227,19 @@ def test_a_wrong_interface_name_or_address_stops_up_naming_the_host_and_interfac
     assert not [line for line in rec.lines() if "systemctl show" in line or "lab_health" in line]
 
 
+def test_every_bed_interface_gets_the_lab_vms_queue_length_before_the_roles_are_awaited():
+    """A container's interface has queue length 0, which otto refuses to impair."""
+    rec = _happy()
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    lines = rec.lines()
+    for host in HOSTS:
+        for net in runner_bed.networks(TABLE):
+            want = f"docker exec {host} ip link set dev {net.ifname} txqueuelen 1000"
+            assert want in lines, want
+    last_set = max(i for i, line in enumerate(lines) if "txqueuelen" in line)
+    assert last_set < min(i for i, line in enumerate(lines) if "systemctl show" in line)
+
+
 def test_only_the_nat_network_asks_for_the_default_route():
     """The default route is eth0 on the VMs: only the NAT network has the gateway priority."""
     for key in HOSTS:
@@ -640,6 +653,7 @@ GUESTS = needed_labs("GUESTS_LABS")
         ("coverage-bed-guests", "chaos,embedded,busybox,unix,kmodcov", GUESTS),
         ("stability-unix", "unix,busybox", needed_labs("STABILITY_UNIX_LABS")),
         ("stability-embedded", "embedded", needed_labs("STABILITY_EMBEDDED_LABS")),
+        ("chaos", "unix,busybox,chaos", needed_labs("CHAOS_LABS")),
     ],
 )  # fmt: skip
 def test_a_real_make_of_a_lane_through_the_runners_wrapper_keeps_the_view_and_the_labs(

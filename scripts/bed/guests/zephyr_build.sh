@@ -628,6 +628,18 @@ zephyr_uses() {
     return 1
 }
 
+# zephyr_each_version VERSIONS ROWS [MODE]: zephyr_build_version for each version a selected guest
+# is of, from the table's VERSIONS lines, each in its own subshell.
+zephyr_each_version() {
+    local versions=$1 rows=$2 version tag sdk
+    shift 2
+    while IFS=$'\t' read -r version tag sdk; do
+        if zephyr_uses "$version" "$rows"; then
+            (zephyr_build_version "$version" "$tag" "$sdk" "$rows" "$@")
+        fi
+    done <<<"$versions"
+}
+
 # zephyr_begin: what every verb that changes a home starts with, after zephyr_args: one run at a
 # time in a home, held by a lock on a file there for the whole run: a second run, or a git or west
 # that outlived a killed run (it inherits the descriptor), stops this one before anything is
@@ -676,11 +688,7 @@ zephyr_build() {
         zephyr_table inputs "$group" >"$work/$group.manifest"
         rm -f "${OUT:?}/$group.manifest" "${OUT:?}/$group.sha256"
     done
-    while IFS=$'\t' read -r version tag sdk; do
-        if zephyr_uses "$version" "$rows"; then
-            (zephyr_build_version "$version" "$tag" "$sdk" "$rows")
-        fi
-    done <<<"$versions"
+    zephyr_each_version "$versions" "$rows"
     for group in "${GROUP_ARGS[@]}"; do
         local units=()
         unit_list=$(zephyr_units "$group" "$rows")
@@ -758,11 +766,7 @@ zephyr_workspaces() {
     ADOPT=0
     zephyr_groups
     zephyr_begin
-    while IFS=$'\t' read -r version tag sdk; do
-        if zephyr_uses "$version" "$ROWS"; then
-            (zephyr_build_version "$version" "$tag" "$sdk" "$ROWS" setup)
-        fi
-    done <<<"$VERSIONS"
+    zephyr_each_version "$VERSIONS" "$ROWS" setup
 }
 
 case "${1:-}" in

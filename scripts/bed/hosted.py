@@ -5,7 +5,7 @@ runner (``.github/workflows/bed.yml``). GitHub counts a skipped job as passed, s
 job (``bed`` in ``ci.yml``) decides instead: red when the scope calculation failed, or when a lane
 the change needs did not pass. This file holds the three decisions it takes:
 
-* ``RUNNER_LANES``: the one table of what ``bed.yml`` can run, and the ``lanes`` verb that turns it
+* ``RUNNER_LANES``: the one table of what ``bed.yml`` can run and the ``lanes`` verb that turns it
   into the job matrices of a run;
 * ``needed``: the lanes ``gate_scope.plan`` names as hosted for a range, and ``scope``, which joins
   two such lists and says which still have to run;
@@ -17,6 +17,7 @@ judges: it puts its OWN checkout on ``sys.path`` and reads the judged one throug
 """
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -41,6 +42,9 @@ class RunnerLane:
     either holds guests. *products* is the group of ``zephyr_guests.json`` whose Zephyr versions
     the lane builds the coverage products for (``tests/project3/product/build.sh``), or empty.
     *by_hand* is a lane only a manual run (or a caller that asks) has: a pull request never runs it.
+    *name* is the lane's job name when its goal does not say it (:func:`job_name`): a soak of a
+    target another row runs once. *nightly* is a lane the nightly run asks for
+    (:data:`NIGHTLY_LANES`); a manual run without a list leaves it out.
     """
 
     labs: str
@@ -48,6 +52,8 @@ class RunnerLane:
     guest_files: bool = False
     products: str = ""
     by_hand: bool = False
+    name: str = ""
+    nightly: bool = False
 
     @property
     def guests(self) -> bool:
@@ -67,10 +73,36 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
     ),
     gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True, by_hand=True),
     gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True, by_hand=True),
+    "make chaos": RunnerLane("unix,busybox,chaos", guest_files=True, by_hand=True, nightly=True),
+    "make chaos-embedded": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
+    "make console-release-bed": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
 }
-"""Lane key (the oracle's exact line) to what ``bed.yml`` runs it on: the ONE table of what a
-runner can run. The command a job runs is the key itself. The guests' coverage lane and the two
-stability lanes report only and start by hand: ``HOSTED_LANES`` does not name them."""
+"""Lane key (the oracle's exact line, or a soak's own) to what ``bed.yml`` runs it on: the ONE
+table of what a runner can run. The command a job runs is the key itself. The guests' coverage
+lane, the two single-pass stability lanes and the six lanes of :data:`NIGHTLY_LANES` report only and
+start by hand or by a caller: no pull request gets them and ``HOSTED_LANES`` does not name them."""
+
+_SOAKS = (
+    # (the single pass it repeats, its own line, its job name)
+    (
+        gate_scope.STABILITY_TUNNEL,
+        "make stability-tunnel COUNT=1 CYCLES=5",
+        "stability-tunnel-soak",
+    ),
+    (gate_scope.STABILITY_UNIX, "make stability-unix COUNT=10", "stability-unix-soak"),
+    (gate_scope.STABILITY_EMBEDDED, "make stability-embedded COUNT=5", "stability-embedded-soak"),
+)
+for _once, _key, _name in _SOAKS:
+    RUNNER_LANES[_key] = dataclasses.replace(
+        RUNNER_LANES[_once], by_hand=True, name=_name, nightly=True
+    )
+
+NIGHTLY_LANES: "tuple[str, ...]" = tuple(key for key, lane in RUNNER_LANES.items() if lane.nightly)
+"""The lane keys the nightly run asks ``bed.yml`` for, as ``lanes: nightly``: the three soaks, the
+two chaos lanes and the console-release proof."""
+
+NIGHTLY = "nightly"
+"""The word that names :data:`NIGHTLY_LANES` where a JSON list of lane keys is asked for."""
 
 EVENTS = ("pull_request", "workflow_dispatch", "push")
 """The events :func:`lanes_for` answers for."""
@@ -88,8 +120,12 @@ class HostedError(ValueError):
 
 
 def job_name(key: str) -> str:
-    """Return the name of the CI job that runs lane *key*: its goal, as the oracle names it."""
-    return gate_scope.goals(key)[0]
+    """Return the name of the CI job that runs lane *key*: its own, else its goal.
+
+    Two rows of one target (a single pass and a soak) have two names, so that their jobs and
+    artifacts never meet.
+    """
+    return RUNNER_LANES[key].name or gate_scope.goals(key)[0]
 
 
 def _record(key: str) -> "dict[str, str]":
@@ -108,16 +144,22 @@ def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]"
     """Return the ``unix`` and ``guests`` matrix records of a run of *event*.
 
     *called* is the JSON list of keys a calling workflow asks for: exactly those, in the table's
-    order, whatever the event. Otherwise a pull request runs every lane no CI job already hosts
+    order, whatever the event; or the word :data:`NIGHTLY`, for the lanes of
+    :data:`NIGHTLY_LANES`. Otherwise a pull request runs every lane no CI job already hosts
     (``gate_scope.HOSTED_LANES``, so that no lane runs twice) and none that starts by hand
-    (``RunnerLane.by_hand``), a manual run runs every lane, and a push runs none (it only fills
-    the caches). An unknown key, an empty list or an unknown event
+    (``RunnerLane.by_hand``), a manual run runs every lane but the nightly ones, and a push runs
+    none (it only fills the caches). An unknown key, an empty list or an unknown event
     raises :class:`HostedError`.
     """
-    if called.strip():
+    if called.strip() == NIGHTLY:
+        chosen = list(NIGHTLY_LANES)
+    elif called.strip():
         keys = _json_list(called, "the lanes asked for")
         if not keys:
-            raise HostedError("the lanes asked for are an empty list: nothing to run")
+            raise HostedError(
+                "the lanes asked for are an empty list: nothing to run (name lane keys or the word "
+                "nightly, or leave the list out for the run's own lanes)"
+            )
         if not all(isinstance(k, str) for k in keys):
             raise HostedError("the lanes asked for are not a list of strings")
         unknown = [k for k in keys if k not in RUNNER_LANES]
@@ -131,7 +173,7 @@ def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]"
             if k not in gate_scope.HOSTED_LANES and not lane.by_hand
         ]
     elif event == "workflow_dispatch":
-        chosen = list(RUNNER_LANES)
+        chosen = [k for k, lane in RUNNER_LANES.items() if not lane.nightly]
     elif event == "push":
         chosen = []
     else:
@@ -300,7 +342,11 @@ def _parser() -> argparse.ArgumentParser:
     verbs = parser.add_subparsers(dest="verb", required=True)
     lanes = verbs.add_parser("lanes", help="print the job matrices of a run")
     lanes.add_argument("--event", required=True)
-    lanes.add_argument("--called", default="", help="JSON list of the lane keys a caller asks for")
+    lanes.add_argument(
+        "--called",
+        default="",
+        help="JSON list of the lane keys a caller asks for, or `nightly`; empty is no call",
+    )
     need = verbs.add_parser("needed", help="print the hosted lanes base..tip reaches, as JSON")
     need.add_argument("--repo", type=Path, default=Path.cwd())
     need.add_argument("--base", required=True)

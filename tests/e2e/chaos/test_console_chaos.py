@@ -84,6 +84,7 @@ import pytest
 
 from tests._fixtures.labdata import flat_hosts, lab_json_v2
 from tests._fixtures.project_scaffold import make_project
+from tests.e2e.chaos._bed import CONSOLE_PAIR
 from tests.integration.chaos._driver import spawn_otto
 from tests.integration.chaos._target import ChaosTarget
 
@@ -143,7 +144,7 @@ def _make_console_target(root: Path) -> ChaosTarget:
     hosts = []
     test4 = None
     for raw in all_hosts:
-        if raw["element"] not in ("test4", "zephyr37_fat"):
+        if raw["element"] not in CONSOLE_PAIR:
             continue
         host = dict(raw)
         host["labs"] = [_LAB_NAME]

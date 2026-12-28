@@ -360,6 +360,9 @@ CHAOS_HOP_DATA_TAP = CHAOS_GUEST.data.tap
 CHAOS_PAIR = (CHAOS_GUEST_HOP, CHAOS_GUEST_ELEMENT)
 """The reboot lane's pair: the hop and the QEMU guest behind it (element names)."""
 
+CONSOLE_PAIR = ("test4", "zephyr37_fat")
+"""The console scenario's pair: the hop and the Zephyr guest behind it (element names)."""
+
 
 def busybox_link_id() -> str:
     """The declared ``test1:bbeth-1350 <-> bb1350-qemu:eth0`` link's id.
