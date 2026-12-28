@@ -367,7 +367,8 @@ those journals for each host that runs guests, and the reboot guest's console.
 
 ### The bed on GitHub
 
-The `bed` workflow runs the lab bed on a GitHub runner, in two parts. Three Unix lanes run,
+The `bed` workflow runs the lab bed on a GitHub runner, in two parts. Three Unix lanes run
+when `ci.yml` calls it for a diff that needs them (`bed-lanes / <lane> (copy 1)` in the CI run),
 each in a job of its own with its own bed (`test1` to `test3` as containers): `coverage-bed-unix`,
 `conformance-bed-unix` and `stability-tunnel` (once, two cycles). A red job names its lane.
 
@@ -502,8 +503,8 @@ By case:
 - To look at the files of a run that verified, download its `firmware` artifact. A run that did
   not verify uploads none: the verify step names the file that failed.
 
-The local gate still runs the guests lanes: `HOSTED_LANES` is empty, so the `bed` workflow
-replaces nothing yet.
+The three Unix lanes are [hosted](#hosted-lanes): the required `bed` check judges them, and the
+local gate no longer requires them. The local gate still runs the guests lanes.
 
 Every lane job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
 files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
@@ -993,8 +994,8 @@ local tip adds what CI cannot run, and the cheap static lanes beside it**:
 `make check-breaking` over the landing range; `make check-vocabulary` (the
 vocabulary guard, seconds long) for every diff; `make check-python` and `make
 collect-check` for any diff that touches Python; and the bed lanes the diff
-reaches, `make coverage-bed` (the bed half of `make coverage`'s selection) and
-the diff's own bed lanes ([the class table](#gate-class-table) below has every
+reaches that are not [hosted](#hosted-lanes): `make coverage-bed` (the bed half of
+`make coverage`'s selection) or its parts that are not, and the diff's own bed lanes ([the class table](#gate-class-table) below has every
 column). The hostless matrix, `make docs` and `make check-ts` are not local
 tip lanes: CI runs them before anything lands, and `make nox-hostless` stays
 for running the matrix by hand. A tip that reaches no bed lane costs about
@@ -1159,8 +1160,8 @@ once the maintainer approves its head. Until then `owner-approval` waits,
 pending, and it does not fail; each Dependabot rebase is a new head and
 waits for a new approval. The status says
 `dependabot: CI-only, no local gate`, never a gate's `v1` description. The
-cost is accepted: a bump reaches the lab hosts first in nightly and the
-next `make release`, not before it merges.
+cost is accepted: CI runs the [hosted lanes](#hosted-lanes) the bump selects, but no other bed
+lane is required before it merges; the next `make release` certifies the rest.
 
 The stamp is only for a branch that is Dependabot's alone: an open pull
 request that `dependabot[bot]` opened, with every commit on it authored by
@@ -1221,7 +1222,8 @@ stops rebasing a branch someone else has pushed to.
 Each changed path has a class; a diff takes the union of its paths' classes.
 Every range that changes a path, whatever its classes, also runs `make
 check-vocabulary` first among its stamped lanes, at the tip and per commit (see
-[the always lane](#the-always-lane) below); the table leaves it out:
+[the always lane](#the-always-lane) below), and a tip that changes what the
+[hosted lanes](#hosted-lanes) run on also needs those; the table leaves both out:
 
 | Class | Paths | This commit | Tip |
 | --- | --- | --- | --- |
@@ -1258,8 +1260,8 @@ example captures and the two capture scripts) also runs `make
 docs-captures-check`, a bed lane.
 
 **`BED_REACH`** (`bed_reach()` in `scripts/gate_scope.py`) decides whether
-the tip runs `make coverage-bed`. It holds
-when the diff's classes include `src-leaf`, `escalate` or `full`;
+the tip runs `make coverage-bed`, or [its parts](#the-parts-of-coverage-bed) that are not
+hosted. It holds when the diff's classes include `src-leaf`, `escalate` or `full`;
 when a changed script is one the bed half runs on (`BED_SCRIPTS` in the same
 file: a script that a bed-half test module or a conftest above one imports,
 directly or through other `tests` and `scripts` modules, and the lease and
@@ -1282,7 +1284,7 @@ longer, the price of one lane.
 
 The full gate is the commit column of an `escalate` or `full` commit: `make
 check-python`, `make check-ts` (together, `make check`), `make docs` and `make
-coverage-bed`, in that order, plus the diff's bed lanes. The lint, type and
+coverage-bed` (or its parts that are not hosted), in that order, plus the diff's bed lanes. The lint, type and
 docs checks run first, so that run by hand a lint, type or docs failure costs minutes rather
 than the minutes the bed half takes to reach it. The tip never runs the full
 gate. Beyond the `escalate`
@@ -1297,7 +1299,7 @@ bed trees, which need the lab VMs: run them on the dev VM.
 (gate-stability-lanes)=
 
 **Stability lanes and the test-isolation guard (`nox-unit-repeat`).**
-A package's bed lane rides every tip whose diff touches the package, beside `make coverage-bed`: `make conformance-bed`
+A package's bed lane rides every tip whose diff touches the package, beside `make coverage-bed`, each as its parts that are not hosted: `make conformance-bed`
 for `src/otto/host/`, and a stability tier for `src/otto/link/`
 (`stability-unix`), `src/otto/tunnel/` (`stability-tunnel`) and
 `src/otto/console.py` (`stability-embedded`). The stability tiers have two more
@@ -1326,7 +1328,8 @@ selects it, a
 stability lane runs **once**: `make stability-<tier> COUNT=1`, and for the tunnel
 tier, whose tests loop internally, `make stability-tunnel COUNT=1 CYCLES=2`, its
 smoke depth. It never runs at the Makefile's soak count or depth, and a diff
-outside those areas runs no stability lane at all. Outside the gate, nightly CI
+outside those areas runs no stability lane at all, unless it changes what the
+[hosted lanes](#hosted-lanes) run on. Outside the gate, nightly CI
 soaks `stability-unit` at `COUNT=100` on every Python, and `make release-campaign`
 runs `make stability COUNT=1` in each release: a single pass of the unit, unix and
 embedded tiers, and the tunnel tier at its full depth (`CYCLES` 5). A
@@ -1425,13 +1428,14 @@ does not carry over.
 
 The bed half of `make coverage`'s selection has three parts, each a lane with its
 own lease, reap and stamp, so a bed that has only some of the lab's hosts can run the
-part that fits it. The tip runs `make coverage-bed`, the whole selection in one go,
-because that is faster than the three parts one after another.
+part that fits it. While no part is held back the tip runs `make coverage-bed`, the whole
+selection in one go, because that is faster than the three parts one after another.
 
 **When the tip runs the parts instead.** `LANE_PARTS` in `scripts/gate_scope.py` lists
 the lanes that have parts. Once one part of a lane is [hosted](#hosted-lanes) or
 suspended, the tip names all the parts of that lane in place of the whole, and the
 parts that are not held back run on the local bed. A lane suspended as a whole stays whole.
+That is so today: the Unix parts are hosted.
 
 | Part | Selects | Needs | Lease |
 |---|---|---|---|
@@ -1666,10 +1670,10 @@ the first. A lock on `otto-gate-stamps/.lock` keeps two runs from
 interleaving their writes, and the pre-push check holds it shared while it
 reads, so it judges one state of the store and never sees a write half done.
 The always lane (`make check-vocabulary`), the static lanes (`make
-check-python`, `make collect-check`) and the bed lanes are stamped. It skips the one **live** lane, `make check-breaking`: it depends
+check-python`, `make collect-check`) and the bed lanes that are not hosted are stamped. It skips the one **live** lane, `make check-breaking`: it depends
 on the pushed range and the push runs it (`.githooks/pre-push`), so a stamp
-for it would certify the wrong thing. `make coverage-bed` is the suite lane of
-every `BED_REACH` tip, a pass/fail lane that leaves no coverage stamp; `make
+for it would certify the wrong thing. `make coverage-bed` (or its parts that are not hosted)
+is the suite lane of every `BED_REACH` tip, a pass/fail lane that leaves no coverage stamp; `make
 coverage` is never a tip lane. `uv run python scripts/gate_tip.py --dry-run`
 lists the lanes without running them and `--force` re-runs lanes that are
 already stamped. Every run ends with a timing table, and each stamp records
@@ -1699,7 +1703,15 @@ actually runs, so a hosted lane never takes it by default (a lane asked for with
 takes it, see "Local evidence"). `Plan.reaches_bed` asks
 whether the oracle named any bed lane at all; a hosted or suspended lane
 counts. A carried stamp asks that, so a change that reaches the bed is never
-carried across, whoever runs its lanes. Today the table is empty.
+carried across, whoever runs its lanes.
+
+Today the table names the three Unix lanes: `coverage-bed-unix`, `conformance-bed-unix` and
+`stability-tunnel`. A lane joins it after 30 green runs in a row on fresh runners, a break on
+purpose that turns it red, and a run whose every test has the outcome a local run of the same
+tree has. "By case" below says when one leaves.
+
+A range that touches what those lanes run on (`bed.yml`, its actions, `scripts/bed/` and what they call:
+`HOSTED_RUN_FILES` in `scripts/gate_scope.py`) needs all of them.
 
 Three jobs of `ci.yml` run and judge the hosted lanes. `bed-scope` needs `budget-scope` and takes
 the range from it. Its workspace is the trusted commit, checked out before uv is set up: uv runs a
@@ -1739,8 +1751,8 @@ count for the exact tree:
 $ make gate-tip LOCAL_LANES="make stability-tunnel COUNT=1 CYCLES=2;make coverage-bed-unix"
 ```
 
-`HOSTED_LANES` is empty today, so this command is refused for now ("not a hosted lane"). Once a
-lane is hosted, `make gate-scope` prints its key to copy. Each value, separated by `;`, must be the
+`make gate-scope` prints the key of a hosted lane to copy; a key that is not hosted is refused
+("not a hosted lane"). Each value, separated by `;`, must be the
 key of a hosted lane exactly, or a whole lane (`LANE_PARTS`: `make coverage-bed`,
 `make conformance-bed`) as shorthand for its HOSTED parts: each of those runs, is stamped and is
 posted under its own key (the other parts are the plan's own business), so every part keeps its own
@@ -1889,7 +1901,7 @@ refuses and says which, as in:
 
 ```text
 gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamped on tree 7b0c91ae2d44 (range 9e1d4b7a0c33..3f9a1c2d4e5b):
-  make coverage-bed: no stamp
+  make coverage-bed-modules: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
 git push --no-verify skips this check; the local-gate status then stays absent and gate-admission holds the pull request's CI.
 ```
@@ -3852,7 +3864,8 @@ uv run python scripts/junit_durations.py --top 40 reports/junit/coverage-python/
 
 The suite's time splits by venue, and the split is what [the landing's
 tip](#gating-a-branch-before-it-lands) is built on: the pull request's CI runs
-the hostless half, and the tip runs the bed half (`make coverage-bed`). Of
+the hostless half, and the tip runs the bed half (`make coverage-bed`, less its hosted
+Unix part). Of
 `make coverage`'s 5,721 test-seconds on
 2026-11-01 (22,887 tests), `tests/unit` held 3,542 and everything outside it
 about 2,180, nearly all of it the bed half (the `tests/integration` tree and
@@ -3863,7 +3876,7 @@ host e2e 92, the rest under 70 each. `make coverage-bed`'s reports
 (`reports/junit/coverage-bed/` and `coverage-bed-serial/`) measure the bed
 half alone, and each part's (`coverage-bed-unix/`, `coverage-bed-modules/`,
 `coverage-bed-guests/`, each with a `-serial` twin but the modules part's) its own. An escalating commit therefore runs no hostless half locally either:
-its full gate ends with `make coverage-bed`; `make coverage-hostless` is the
+its full gate ends with the bed half; `make coverage-hostless` is the
 by-hand certificate when you want one, and CI owns the hostless sessions and
 the fold.
 
@@ -3938,11 +3951,11 @@ leftover record takes marks until the next `start` rewrites it, and a mark
 is never a leg's verdict.
 
 `make gate-tip` ends with the table for the run — elapsed, outcome
-(`stamped`, `already stamped`, `red`, `not stamped`, `live at push`, or
+(`stamped`, `already stamped`, `red`, `not stamped`, `hosted`, `live at push`, or
 `missing` in a dry run) and lane — then says what publishing did: `posted
 local-gate on <sha>`, `local-gate not posted: <why>`, or, when a red run
 flipped a success `HEAD` carried, `posted local-gate failure on <sha>`. On
-the dev VM a tip that reaches no bed lane costs about 50 s, and one that
+the dev VM (measured before the Unix lanes moved to GitHub) a tip that reaches no bed lane costs about 50 s, and one that
 reaches the bed half about 19 minutes with `COVERAGE_WORKERS=3` (`make coverage-bed`
 takes 18 of them; run as parts, the unix part takes 14, the modules part 4 and the
 guests part 8). A change that also reaches `make conformance-bed` adds about 44

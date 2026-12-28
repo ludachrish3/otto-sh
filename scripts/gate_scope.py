@@ -471,7 +471,24 @@ BED_SCRIPT_ROWS = (
     (GUEST_PATHS, GUEST_LANES),
 )
 """Each place a set-up change can come from, with the lanes it reaches: the one table
-:func:`_path_bed_lanes` reads."""
+:func:`_path_bed_lanes` reads. What only a GitHub runner's bed runs on is
+:data:`HOSTED_RUN_FILES`."""
+HOSTED_RUN_FILES = (
+    ".github/workflows/bed.yml",
+    ".github/actions/bed-setup/*",
+    ".github/actions/bed-tree-clean/*",
+    ".github/actions/hostless-setup/*",
+    "scripts/bed/*",
+    "scripts/ci_apt_install.sh",
+    "scripts/gate_tip.py",
+    "scripts/local_gate_status.py",
+)
+"""What a hosted lane runs on: a tip that changes one of these needs every lane of
+:data:`HOSTED_LANES`, and no local lane for it (a row above may add some).
+
+The guests' files and `gate_tip.py` (its ``LANE_KNOBS``) are here because
+``scripts/bed/runner_bed.py`` imports them whatever bed it starts. Such a change reaches the bed
+(:attr:`Plan.reaches_bed`), so no stamp of a bed lane is carried across it."""
 GUARD_RIDERS = [
     "tests/unit/test_error_base.py",
     "tests/unit/test_declared_additions.py",
@@ -543,7 +560,8 @@ WORKFLOW_ROWS = {
 }
 """The workflows no gate runs (#952): the commit runs the tests that read them (`make quick`
 over the non-family readers, `make quick-guards` for the family ones), and the tip adds
-nothing of its own. `ci.yml` is not here: it decides what pull-request CI
+nothing of its own, bar the hosted lanes for a file they run on (:data:`HOSTED_RUN_FILES`).
+`ci.yml` is not here: it decides what pull-request CI
 runs, so it stays a trigger and build file, and escalates."""
 CONFIG_ROWS = {
     ".github/required_contexts.json": [
@@ -949,7 +967,11 @@ lanes, and the census keeps proving so), but :func:`plan` lists it under ``suspe
 instead of ``stamped``: `make gate-tip` prints it and runs nothing, the push hook demands no
 stamp for it, and the `local-gate` digest omits it. The lanes still run by hand. Empty means
 nothing is suspended."""
-HOSTED_LANES: "dict[str, str]" = {}
+HOSTED_LANES: "dict[str, str]" = {
+    "make coverage-bed-unix": "coverage-bed-unix",
+    "make conformance-bed-unix": "conformance-bed-unix",
+    STABILITY_TUNNEL: "stability-tunnel",
+}
 """Lane keys a CI job runs on a GitHub-hosted runner, each with that job's name.
 
 The oracle still names a hosted lane, but :func:`plan` lists it under ``hosted`` instead of
@@ -958,7 +980,8 @@ runs it on request, under the lease, and posts its own ``bed-local`` status), th
 demands no stamp for it, and the `local-gate` digest omits it. A hosted lane
 still *reaches* the bed (:attr:`Plan.reaches_bed`), so a stamp is never carried across a change
 it would re-run on.
-Empty means every lane runs locally."""
+A lane joins the table once it has earned it (docs/contributing.md, "Hosted lanes"); a lane that is
+not here runs locally."""
 
 
 def held_back(key: str) -> "tuple[str, str] | None":
@@ -1936,6 +1959,8 @@ def _tip_lines(scope: Scope) -> "list[str]":
         out += TEST_SUITE_LANES
     out += scope.bed_lanes
     out += [line for line in scope.special_tip if all(g in BED_GOALS for g in goals(line))]
+    if any(_match(path, HOSTED_RUN_FILES) for path in scope.changed_paths):
+        out += [key for key in HOSTED_LANES if is_hosted(key)]
     return out
 
 
@@ -1945,7 +1970,8 @@ def commands(scope: Scope, *, tip: bool, base: str, tip_rev: str = "HEAD") -> "l
     The tip: `make check-vocabulary` (:data:`ALWAYS_GOALS`) for any range that changes a
     path, then `make check-python` and `make collect-check` when :func:`static_reach` holds,
     `make coverage-bed` when :func:`bed_reach` holds, the diff's bed lanes, and the special
-    rows' tip lines whose every goal is a bed goal. Nothing else runs locally at the tip:
+    rows' tip lines whose every goal is a bed goal, and every hosted lane when the range
+    changes what those run on (:data:`HOSTED_RUN_FILES`). Nothing else runs locally at the tip:
     the hostless matrix, docs and TypeScript are the pull request's CI.
 
     Per commit (a working check, never a landing gate) — every range that changes a path

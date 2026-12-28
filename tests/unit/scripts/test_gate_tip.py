@@ -67,6 +67,13 @@ def _repo(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _nothing_hosted(monkeypatch):
+    """These runner tests run every lane the oracle names; hosting is pinned in
+    ``test_gate_tip_local_lanes.py`` and ``test_gate_scope.py``."""
+    monkeypatch.setattr(gs, "HOSTED_LANES", {})
+
+
+@pytest.fixture(autouse=True)
 def _default_lease(monkeypatch):
     """Every runner test gets a lease backend that never touches a lab file or the bed.
 

@@ -928,7 +928,8 @@ def test_the_scope_and_verdict_jobs_are_light_and_the_failure_report_waits_for_a
         [uv] = [s for s in CI_JOBS[job_id]["steps"] if s.get("uses", "").startswith("astral-sh")]
         assert uv["with"]["enable-cache"] is False, job_id
     assert {"bed-scope", "bed-lanes", "bed"} <= set(CI_JOBS["report-failure"]["needs"])
-    assert "bed" not in json.loads((CHECKOUT_ROOT / ".github/required_contexts.json").read_text())
+    required = json.loads((CHECKOUT_ROOT / ".github/required_contexts.json").read_text())
+    assert "bed" in required, "the verdict is the one required bed context"
 
 
 @pytest.mark.parametrize("job", [LANE_JOB, GUESTS_JOB])
