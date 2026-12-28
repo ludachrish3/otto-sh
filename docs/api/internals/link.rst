@@ -17,6 +17,10 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.host_slot
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.impairer
    :ignore-module-all:
    :members:
@@ -42,6 +46,14 @@ link internals
    :members:
 
 .. automodule:: otto.link.receive
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.host_reads
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.host_form
    :ignore-module-all:
    :members:
 

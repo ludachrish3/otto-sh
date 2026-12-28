@@ -85,6 +85,14 @@ class LinkNotMeasuredError(OttoError, RuntimeError):
     """
 
 
+class ImpairmentRefusedError(OttoError, ValueError):
+    """otto declines to impair a host, or to look for its impairments there.
+
+    Decided from what the host is declared to be, before any command. Nothing
+    failed, so it is a ``ValueError``, like every refusal of this package.
+    """
+
+
 async def exec_result(host: Any, cmd: str) -> Any:
     """Run a read-only *cmd* on *host* and return its result, a failed one too.
 

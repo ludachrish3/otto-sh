@@ -140,7 +140,7 @@ layer = "entry"
 # through failure_reason, the one "error as a line" decision (a settings
 # ValidationError compacted). Function-local, in the error branch. A
 # foundation leaf: downward, no cycle.
-depends_on = ["otto._agent_skills", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.options", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope", "otto.models.base", "otto.subcache", "otto._shim_complete", "otto.subcache_refresh"]
+depends_on = ["otto._agent_skills", "otto.invocation", "otto.instruction_catalog", "otto.instructions", "otto.registry", "otto.logger", "otto.link", "otto.link.options", "otto.link.params", "otto.reservations", "otto.coverage", "otto.tunnel", "otto.utils", "otto.models", "otto.bootstrap", "otto.suite", "otto.monitor", "otto.host", "otto.docker", "otto.config", "otto.inventory", "otto.labs", "otto.kmodcov", "otto.coverage.embedded_gcov", "otto.params", "otto.version", "otto.result", "otto.lifecycle", "otto.run_context", "otto.errors", "otto.check", "otto.project", "otto.init", "otto.env", "otto.session.activation", "otto.session.dependencies", "otto.session.errors", "otto.session.lab", "otto.session.logs", "otto.session.projects", "otto.monitor.errors", "otto.config.scope", "otto.config.home", "otto.config.user_settings", "otto.declared", "otto.fleet", "otto.layout", "otto.console", "otto.home_root", "otto.pre_lab_scope", "otto.models.base", "otto.subcache", "otto._shim_complete", "otto.subcache_refresh"]
 
 [[modules]]
 path = "otto.config"
@@ -668,6 +668,10 @@ depends_on = [
     # otto.link.impairer: a host spec's impairer pin and menu are checked
     # against the impairer registry, a foundation module.
     "otto.link.impairer",
+    # otto.link.host_slot: a unix host's impairment verbs call what it holds and return
+    # its report types. otto.link.options: their options, shared with `otto link`.
+    "otto.link.host_slot",
+    "otto.link.options",
     "otto.lifecycle",
     "otto.console",
     "otto.result",
@@ -859,16 +863,26 @@ layer = "topology"
 # failure_reason, the foundation leaf otto.models itself builds on.
 # otto.lab_view: the self-lockout guard and its endpoint check read the whole
 # lab (whole_lab), a foundation leaf.
-depends_on = ["otto.lifecycle", "otto.models", "otto.models.base", "otto.host", "otto.errors", "otto.check", "otto.result", "otto.utils", "otto.link.impairer", "otto.link.netem", "otto.link.params", "otto.lab_view"]
+# otto.link.host_slot: the package's init fills it, and host_form.py builds the
+# reports it declares.
+depends_on = ["otto.lifecycle", "otto.models", "otto.models.base", "otto.host", "otto.errors", "otto.check", "otto.result", "otto.utils", "otto.link.host_slot", "otto.link.impairer", "otto.link.netem", "otto.link.params", "otto.lab_view"]
 
 # The impairment vocabulary and the impairer registry, carved out of otto.link
 # into the foundation layer (spec 2026-10-11 placement-and-phases §3.3), so the
 # host specs can read the registry without importing the link layer. The
 # contract (LinkImpairer, ScopedState, the selector bands) lives in
-# otto.link.params, which is standard library only; otto.link.netem imports
+# otto.link.params, which imports no other otto module; otto.link.netem imports
 # only that, and otto.link.impairer names netem by reference (a Ref string the
 # string audit lists), so the three form no loop. Their public names stay
 # exported from the otto.link facade.
+
+[[modules]]
+path = "otto.link.host_slot"
+layer = "foundation"
+# How a unix host's impairment verbs reach otto.link, which is above otto.host: a
+# slot otto/link/__init__.py fills, and the report types. Way, ImpairmentParams and
+# Selector are named under TYPE_CHECKING only.
+depends_on = []
 
 [[modules]]
 path = "otto.link.impairer"

@@ -73,6 +73,17 @@ rule:
         - has:
             kind: aliased_import
             regex: '^load_otto_env\s+as\s+load_otto_env$'
+      # src/otto/link/__init__.py: a unix host's impairment verbs reach the link
+      # code through a slot in otto.link.host_slot, and this init fills it, so
+      # that a host built in Python finds it filled whatever else is imported.
+      # Every command that loads the host specs loads this package, and the
+      # leaf is stdlib only. Matches an import from `.host_slot` that contains
+      # `install_host_form as _install_host_form`.
+      - all:
+        - pattern: from .host_slot import $$$
+        - has:
+            kind: aliased_import
+            regex: '^install_host_form\s+as\s+_install_host_form$'
       # src/otto/host/transfer/__init__.py: the package's documented contract
       # is "importing this package imports only the shared base types and the
       # registry". The registry's built-in entries are references, so no

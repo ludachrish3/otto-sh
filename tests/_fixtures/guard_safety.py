@@ -31,10 +31,15 @@ INGRESS = "ingress"
 """The *hook* of the timer for what an interface receives."""
 
 
+def sentinel(netdev: str, hook: str = "root") -> str:
+    """Return the tag of *netdev*'s safety timer for *hook*, the first word of its command line."""
+    return f"{_SENTINEL_PREFIX}{hook}-{netdev}"
+
+
 def _needle(netdev: str, hook: str) -> str:
     """What only the process of *netdev*'s safety timer for *hook* has in its command line."""
     # With the blank after it, `eth1` is not `eth1.100` too.
-    return f"{_SENTINEL_PREFIX}{hook}-{netdev} "
+    return f"{sentinel(netdev, hook)} "
 
 
 def arm_command(netdev: str, delay_s: int, *, device: str | None = None) -> str:
@@ -46,15 +51,14 @@ def arm_command(netdev: str, delay_s: int, *, device: str | None = None) -> str:
     """
     if device is not None:
         clear = whole_clear_script(NetEmImpairer(), device, source=netdev)
-        name = f"{_SENTINEL_PREFIX}{INGRESS}-{netdev}"
-        return launch_command(name, timer_argv(clear, delay_s))
+        return launch_command(sentinel(netdev, INGRESS), timer_argv(clear, delay_s))
     is_ottos = " ".join(
         ["grep -qF", *(f"-e {shlex.quote(mark)}" for mark in NetEmImpairer.own_roots)]
     )
     script = (
         f"sleep {delay_s} && {qdisc_command(netdev)} | {is_ottos} && tc qdisc del dev {netdev} root"
     )
-    return launch_command(f"{_SENTINEL_PREFIX}root-{netdev}", ["bash", "-c", script])
+    return launch_command(sentinel(netdev), ["bash", "-c", script])
 
 
 def probe_command(netdev: str, *, hook: str = "root") -> str:

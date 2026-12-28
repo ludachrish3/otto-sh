@@ -729,6 +729,8 @@ CURRENT_LANDING = "P9b"
 # workspace: its lock, requests and spawn, a stdlib-only leaf a TAB reaches after its
 # answer) makes it 88. otto.link.options (the impairment options and what their
 # spellings mean, a foundation module over otto.link.params) makes it 89.
+# otto.link.host_slot (how a unix host's impairment verbs reach otto.link, a
+# stdlib-only foundation leaf) makes it 90.
 LAYERED_AT = {
     "P1a": 19,
     "P1b": 35,
@@ -740,7 +742,7 @@ LAYERED_AT = {
     "P7": 55,
     "P8": 56,
     "P9a": 62,
-    "P9b": 89,
+    "P9b": 90,
 }
 CYCLE_AT = {
     "P1a": 22,
@@ -852,6 +854,8 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/lab/__init__.py", "otto.lab_view:LabView", FACADE_BINDING),
     ("otto/lab/__init__.py", "otto.lab_view:ScopedLab", FACADE_BINDING),
     # The otto.link facade's bindings into its foundation modules.
+    ("otto/link/__init__.py", "otto.link.host_slot:HostImpairment", FACADE_BINDING),
+    ("otto/link/__init__.py", "otto.link.host_slot:HostImpairments", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:IMPAIRERS", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:build_impairer", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:register_impairer", FACADE_BINDING),
@@ -1251,10 +1255,10 @@ def test_the_landing_anchor_allows_a_landing_in_progress_only() -> None:
     assert landing_problems(43, 13, "P4") == []
     assert "bump CURRENT_LANDING to P5" in landing_problems(48, 11, "P3")[0]
     assert landing_problems(70, 0, "P9a") == []
-    assert "bump CURRENT_LANDING to P9b" in landing_problems(89, 0, "P9a")[0]
-    assert landing_problems(89, 0, "P9b") == []
-    for counts in [[88, 0], [90, 0], [89, 1]]:
-        assert "the last landing, has exactly [89, 0]" in landing_problems(*counts, "P9b")[0]
+    assert "bump CURRENT_LANDING to P9b" in landing_problems(90, 0, "P9a")[0]
+    assert landing_problems(90, 0, "P9b") == []
+    for counts in [[89, 0], [91, 0], [90, 1]]:
+        assert "the last landing, has exactly [90, 0]" in landing_problems(*counts, "P9b")[0]
     assert "'P0' is not one of LANDINGS" in landing_problems(19, 22, "P0")[0]
 
 

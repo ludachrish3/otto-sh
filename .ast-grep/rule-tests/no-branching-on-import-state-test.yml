@@ -26,7 +26,7 @@ valid:
   import sys
 
 
-  def _is_unreachable_host_error(exc):
+  def is_unreachable_host_error(exc):
       asyncssh = sys.modules.get("asyncssh")
       return asyncssh is not None and isinstance(exc, asyncssh.Error)
 # An optional platform module is not import state.
@@ -95,6 +95,6 @@ invalid:
   import sys
 
 
-  def _is_unreachable_host_error(exc):
+  def is_unreachable_host_error(exc):
       rich = sys.modules.get("rich")
       return rich is not None

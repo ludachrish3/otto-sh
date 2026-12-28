@@ -10,6 +10,8 @@ _SPLIT = [
     "otto.link.timers",
     "otto.link.resolve",
     "otto.link.manage",
+    "otto.link.host_reads",
+    "otto.link.host_form",
     "otto.link.receive",
 ]
 

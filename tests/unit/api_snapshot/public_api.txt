@@ -3702,6 +3702,7 @@ member	otto.host:UnixHost.hop_host	method	sync	-
 member	otto.host:UnixHost.hw_version	field
 member	otto.host:UnixHost.id	field
 member	otto.host:UnixHost.impairer	field
+member	otto.host:UnixHost.impairments	method	coroutine	KO:interface:N
 member	otto.host:UnixHost.init_timeout	field
 member	otto.host:UnixHost.insmod	method	coroutine	PK:path:- KO:params:S:"" KO:name:N
 member	otto.host:UnixHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
@@ -4952,6 +4953,31 @@ member	otto.link:HostAddressing.__hash__	method	sync	-
 member	otto.link:HostAddressing.interfaces	field
 member	otto.link:HostAddressing.ip	field
 abstract	otto.link:HostAddressing	@final @manifest:subclass=false
+name	otto.link:HostImpairment	class
+mro	otto.link:HostImpairment	-
+call	otto.link:HostImpairment	sync	@manifest:construct=false
+member	otto.link:HostImpairment.__eq__	method	sync	PK:other:-
+member	otto.link:HostImpairment.__hash__	method	sync	-
+member	otto.link:HostImpairment.exempt	field
+member	otto.link:HostImpairment.leftover	field
+member	otto.link:HostImpairment.netdev	field
+member	otto.link:HostImpairment.params	field
+member	otto.link:HostImpairment.selector	field
+member	otto.link:HostImpairment.timer_seen	field
+member	otto.link:HostImpairment.warning	field
+member	otto.link:HostImpairment.way	field
+abstract	otto.link:HostImpairment	@final @manifest:subclass=false
+name	otto.link:HostImpairments	class
+mro	otto.link:HostImpairments	-
+call	otto.link:HostImpairments	sync	@manifest:construct=false
+member	otto.link:HostImpairments.__eq__	method	sync	PK:other:-
+member	otto.link:HostImpairments.__hash__	method	sync	-
+member	otto.link:HostImpairments.dry_run	field
+member	otto.link:HostImpairments.entries	field
+member	otto.link:HostImpairments.host_id	field
+member	otto.link:HostImpairments.interface	field
+member	otto.link:HostImpairments.unread	field
+abstract	otto.link:HostImpairments	@final @manifest:subclass=false
 name	otto.link:IMPAIRERS	value
 name	otto.link:ImpairReport	class
 mro	otto.link:ImpairReport	-
@@ -4988,6 +5014,10 @@ member	otto.link:ImpairmentParams.rate	field
 member	otto.link:ImpairmentParams.reorder_pct	field
 member	otto.link:ImpairmentParams.validate	method	sync	-
 abstract	otto.link:ImpairmentParams	@final @manifest:subclass=false
+name	otto.link:ImpairmentRefusedError	class
+mro	otto.link:ImpairmentRefusedError	{otto.errors:OttoError} @builtin:builtins.ValueError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.link:ImpairmentRefusedError	sync	@builtin:builtins.ValueError
+abstract	otto.link:ImpairmentRefusedError	-
 name	otto.link:Link	class
 mro	otto.link:Link	-
 call	otto.link:Link	sync	@manifest:construct=false

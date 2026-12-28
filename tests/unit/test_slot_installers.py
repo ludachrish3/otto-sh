@@ -150,6 +150,13 @@ SLOTS = [
         privileged=["install_run", "restore_run"],
         tables=["_ACTIVE"],
     ),
+    Slot(
+        name="host form",
+        home="otto/link/host_slot.py",
+        installer="otto/link/__init__.py",
+        privileged=["install_host_form"],
+        tables=["_slot"],
+    ),
 ]
 
 ACTIVE_RUN_API = [

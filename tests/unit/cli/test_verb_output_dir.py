@@ -24,7 +24,15 @@ def _declared_flags() -> dict[str, bool]:
 
 def test_read_only_verbs_declare_no_dir() -> None:
     flags = _declared_flags()
-    for verb in ("exists", "ls", "read-file", "is-installed", "is-uninstalled", "lsmod"):
+    for verb in (
+        "exists",
+        "ls",
+        "read-file",
+        "is-installed",
+        "is-uninstalled",
+        "lsmod",
+        "impairments",
+    ):
         assert flags[verb] is False, verb
 
 

@@ -60,6 +60,8 @@ from typing import (
 from pydantic import SecretStr
 from typing_extensions import override
 
+from ..link.host_slot import HostImpairments, host_form
+from ..link.options import Interface
 from ..logger.mode import LogMode
 from ..models.base import Cred, cred_identity
 from ..result import CommandResult, Result
@@ -1639,6 +1641,42 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
 
         store = known_hosts.KnownHosts(known_hosts.known_hosts_path(self.ssh_options))
         return store.forget(self.id, [self.ssh_options.port])
+
+    ####################
+    #  Impairments
+    ####################
+
+    @cli_exposed(
+        output_dir=False,
+        dry_run_preview=True,
+        help_="List otto's impairments on this host's interfaces, whoever placed them.",
+    )
+    async def impairments(self, *, interface: Interface = None) -> HostImpairments:
+        """List everything of otto's on this host's interfaces, whoever placed it.
+
+        That is each impairment on what an interface sends or receives, with
+        its parameters, and what an interrupted change left. otto knows its own
+        by the marks it puts on them, so no lab and no link is needed. It is a
+        read: nothing changes on the host, and no command needs sudo. A dry run
+        reads nothing.
+
+        A read that fails does not hide the others: the report's ``unread`` says
+        what is missing. Only a host that can say nothing at all is an error.
+
+        Args:
+            interface: Report only this interface, or this device of otto's.
+                Whether the host has it is not checked.
+
+        Raises:
+            ~otto.link.ImpairmentRefusedError: this host is not marked
+                ``netem_capable``, or its impairer cannot find what it placed.
+            ~otto.link.LinkHostUnreachableError: the host could neither list
+                what its interfaces send nor otto's own devices, and gave no
+                answer to the first of the two.
+            ~otto.link.LinkCommandFailedError: the same, but the first of the two
+                failed with an answer.
+        """
+        return await host_form().impairments(self, interface=interface)
 
     ####################
     #  Kernel modules

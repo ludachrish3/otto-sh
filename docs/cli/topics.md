@@ -36,6 +36,7 @@ host/capabilities/products
 host/capabilities/dev-tools
 host/capabilities/files
 host/capabilities/modules
+host/capabilities/impairments
 host/capabilities/userland
 host/capabilities/protocols
 host/capabilities/privilege

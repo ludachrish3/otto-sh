@@ -14,7 +14,7 @@ import sys
 
 import pytest
 
-from otto.link import check, impairer, manage, netem
+from otto.link import check, hostio, impairer, manage, netem
 
 
 def test_manage_name_resolves_to_manage_module_object():
@@ -57,6 +57,12 @@ def test_manage_names_all_resolve():
         "repair_link",
     ):
         assert getattr(link_mod, name) is getattr(manage, name)
+
+
+def test_the_refusal_resolves():
+    import otto.link as link_mod
+
+    assert link_mod.ImpairmentRefusedError is hostio.ImpairmentRefusedError
 
 
 def test_the_registry_and_the_builtin_impairer_resolve():

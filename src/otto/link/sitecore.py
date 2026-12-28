@@ -66,14 +66,18 @@ from .params import (
 from .placement import parse_ip_link
 from .receive import (
     HOOK,
+    NOT_CREATED,
     HookKind,
     ReceiveSide,
     ReceiveUnsupportedError,
     attach,
+    ensure_filters_readable,
+    ensure_qdiscs_readable,
     ensure_receive_works,
     ensure_usable,
     filter_command,
     foreign_part,
+    foreign_qdisc,
     hook_removal_command,
     ifb_name,
     interface_index,
@@ -171,23 +175,31 @@ async def read_site(host: Any, impairer: LinkImpairer, site: Site) -> ScopedStat
 
 
 async def view_site(
-    host: Any, impairer: LinkImpairer, site: Site, *, marked_only: bool = False
+    host: Any,
+    impairer: LinkImpairer,
+    site: Site,
+    *,
+    marked_only: bool = False,
+    host_scan: bool = False,
 ) -> SiteView:
     """Read *site* on *host*: the tree, and for a receiving site what leads to it.
 
     What leads to it is read last (:func:`~otto.link.receive.read_receive_side`).
     *marked_only* is :func:`read_tree`'s, and makes no difference to a
-    receiving site, which is read that strictly anyway.
+    receiving site, which is read that strictly anyway. *host_scan* is
+    :func:`read_tree`'s too, and holds for the reads of what leads to it as well.
     """
     if site.way is Way.OUT:
-        outputs = await read_tree(host, impairer, site.netdev, marked_only=marked_only)
+        outputs = await read_tree(
+            host, impairer, site.netdev, marked_only=marked_only, host_scan=host_scan
+        )
         return SiteView(outputs.state, site.netdev, None, outputs)
-    links, clean = await read_links(host), ScopedState.clean()
+    links, clean = await read_links(host, strict=host_scan), ScopedState.clean()
     device = ifb_name(interface_index(host, site.netdev, links))
     outputs = None
     if is_own(links.get(device)):
-        outputs = await read_tree(host, impairer, device, site.way)
-    side = await read_receive_side(host, site.netdev, links=links)
+        outputs = await read_tree(host, impairer, device, site.way, host_scan=host_scan)
+    side = await read_receive_side(host, site.netdev, links=links, strict=host_scan)
     lost = loss(host.id, site.netdev, side)
     if side.info is None or outputs is None:
         return SiteView(clean, None, side, lost=lost)
@@ -195,11 +207,11 @@ async def view_site(
     # Whether the device has to stay is decided here and nowhere else.
     kept = foreign_part(impairer, side.device, outputs.qdisc)
     if side.clsact:
-        kept = f"{site.netdev} has a clsact hook otto did not create, which may send packets to it"
+        kept = f"{site.netdev} has a clsact hook {NOT_CREATED}, which may send packets to it"
     elif side.feeds and side.hook is HookKind.FOREIGN:
-        kept = "its ingress hook holds something otto did not create"
+        kept = f"its ingress hook holds something {NOT_CREATED}"
     elif tree.kind == "foreign" and not kept:
-        kept = f"{side.device} has a qdisc otto did not create"
+        kept = foreign_qdisc(side.device)
     if kept and lost:
         kept = f"{kept}, and {lost}"
         if not side.gone:
@@ -214,6 +226,7 @@ async def read_tree(
     way: Way = Way.OUT,
     *,
     marked_only: bool = False,
+    host_scan: bool = False,
 ) -> TreeOutputs:
     """Read *device*'s full impairment shape on *host* as a :class:`~otto.link.params.ScopedState`.
 
@@ -237,6 +250,13 @@ async def read_tree(
     qdisc somebody hung under it would be deleted with it. An old kernel may
     list a child of netem that nobody put there, and such a tree is then left.
 
+    *host_scan* is for a caller who has no link to say what the tree should be,
+    and who reports what is there. That caller has asked the impairer whether it
+    may (``supports_host_scan``), so it reads through ``parse_scoped`` whatever
+    else the impairer supports. An answer that does not say what is there is then a ``ValueError``
+    (:func:`~otto.link.receive.ensure_qdiscs_readable`), or what *marked_only*
+    makes of one. Without it such an answer is a clean device.
+
     An empty root of otto's shape on a device of otto's own reads as clean with
     an empty guard: it impairs nothing and still has to go. On any other
     interface it may be anybody's, so there it is just clean.
@@ -249,7 +269,9 @@ async def read_tree(
         LinkHostUnreachableError: the host did not answer.
     """
     with _judging(host, device, marked_only=marked_only):
-        return await _read_tree(host, impairer, device, way, marked_only=marked_only)
+        return await _read_tree(
+            host, impairer, device, way, marked_only=marked_only, host_scan=host_scan
+        )
 
 
 @contextlib.contextmanager
@@ -268,16 +290,25 @@ def _judging(host: Any, device: str, *, marked_only: bool) -> Generator[None]:
 
 
 async def _read_tree(
-    host: Any, impairer: LinkImpairer, device: str, way: Way, *, marked_only: bool
+    host: Any,
+    impairer: LinkImpairer,
+    device: str,
+    way: Way,
+    *,
+    marked_only: bool,
+    host_scan: bool,
 ) -> TreeOutputs:
     """Read *device* for :func:`read_tree`, which says what the read has to show."""
-    strict = marked_only or way is Way.IN
-    scoped = marked_only or impairer.supports_selectors or impairer.supports_guard
+    by_mark = marked_only or way is Way.IN
+    scoped = marked_only or host_scan or impairer.supports_selectors or impairer.supports_guard
     filters = ""
-    if strict:
+    if by_mark:
         qdisc = (await _exec(host, qdisc_command(device))).output
         if " 1: root" in qdisc:
             filters = (await _exec(host, filter_command(device, "1:"))).output
+        if host_scan:
+            ensure_qdiscs_readable(qdisc)
+            ensure_filters_readable(filters)
     elif scoped:
         qdisc_cmd, filter_cmd = impairer.scoped_read_commands(netdev=device)
         qdisc = (await _exec(host, qdisc_cmd)).output
@@ -292,7 +323,7 @@ async def _read_tree(
     shared = (
         marked_only and state.kind == "whole" and state.guard is None and not is_lone_root(qdisc)
     )
-    if shared or (strict and (state.legacy or is_foreign_root(impairer, qdisc))):
+    if shared or (by_mark and (state.legacy or is_foreign_root(impairer, qdisc))):
         state = ScopedState.foreign()
     elif way is Way.IN and state == ScopedState.clean() and owns_root(impairer, qdisc):
         state = ScopedState.clean(guard=Guard())

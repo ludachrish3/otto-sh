@@ -127,6 +127,19 @@ itself and judged by its mark alone, and a clear judges it once more right befor
 it deletes. Where a link places, a netem root without the mark still counts as
 otto's; here it never does.
 
+**A host can be asked by itself.** Because the marks are enough,
+{meth}`UnixHost.impairments() <otto.host.unix_host.UnixHost.impairments>` needs no lab and no
+link. The command `otto host <id> impairments` uses the lab only to find the host.
+The method uses the same two readers as the lab-wide sweep
+({mod}`otto.link.host_reads`), so both see the same trees and devices. They return what
+each read gave, a failure too. What a failure means is for the caller: the sweep looks
+over a host without `tc`, and the host's own verb reports it. The verb is also stricter:
+an answer that does not say what is there is a failed read, and so is a connection that
+ends in the middle. And it calls something an impairment of what an interface receives
+only when otto's own redirect comes first in the hook. The host classes sit below
+`otto.link`, so the verb goes through a slot ({mod}`otto.link.host_slot`) that
+`otto.link` fills when it is imported, and the link code loads when the verb first runs.
+
 Everything otto decides about a receiving side comes from one reading of it
 ({func}`~otto.link.sitecore.view_site`). The `--expire` timer judges by the same
 patterns, written as shell text.
@@ -301,6 +314,11 @@ Static links — `otto.link`:
 - {mod}`otto.link.resolve` — which placements lab data alone gives a link
 - {mod}`otto.link.manage` — the orchestration behind `impair`/`repair`/`list`:
   resolving a link to placements, the rollback across them and the reports
+- {mod}`otto.link.host_reads` — what one host has of otto's on its interfaces, read
+  without asking the lab: one reader for each way
+- {mod}`otto.link.host_form` — what `otto host <id> impairments` does
+- {mod}`otto.link.host_slot` — how a host's own verb reaches the link code above it,
+  and the reports it returns
 - {mod}`otto.link.sentinel` — tags the detached `--expire` timer processes
 
 Tunnels — `otto.tunnel`:

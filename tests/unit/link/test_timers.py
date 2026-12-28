@@ -451,10 +451,10 @@ class TestDiscard:
         assert held == []
 
 
-async def _launch(host: TimerHost) -> None:
+async def _launch(host: TimerHost, tag: str = WHOLE) -> None:
     from otto.host.daemon import launch_command
 
-    line = launch_command(WHOLE, timer_argv(f"tc qdisc del dev {DEV} root", 30))
+    line = launch_command(tag, timer_argv(f"tc qdisc del dev {DEV} root", 30))
     await host.run(line, sudo=True)
 
 
@@ -476,6 +476,18 @@ class TestConfirm:
         )
         assert pid == host.timers.newest()
         assert seen == [pid], "the timer that was there before is not the new one"
+
+    @pytest.mark.asyncio
+    async def test_the_tag_need_not_be_an_expire_timers(self) -> None:
+        """The bed tests' safety timers are launched and confirmed the same way."""
+        host = _host(WHOLE_LINE)
+        await _launch(host, "otto-test-timer")
+        waiting = _cleared(answer=False)
+        pid = await confirm_timer(host, "otto-test-timer", known=(), seen=[], cleared=waiting)
+        assert pid == host.timers.newest()
+        host.timers.fire(pid, hold_at=0)
+        with pytest.raises(LinkCommandFailedError, match="did not start"):
+            await confirm_timer(host, "otto-test-timer", known=(), seen=[], cleared=waiting)
 
     @pytest.mark.asyncio
     async def test_a_timer_that_is_done_before_it_is_looked_for_is_a_success(self) -> None:

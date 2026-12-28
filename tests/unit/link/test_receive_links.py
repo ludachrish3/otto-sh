@@ -782,6 +782,111 @@ class TestTheScanOfWhatIsSent:
         assert test1.commands == []
 
 
+class _Told(list[str]):
+    """A host's commands, each also told to a log that several hosts share."""
+
+    def __init__(self, host_id: str, log: list[str]) -> None:
+        super().__init__()
+        self.host_id = host_id
+        self.log = log
+
+    def append(self, command: str) -> None:
+        super().append(command)
+        self.log.append(f"{self.host_id}: {command}")
+
+
+class TestTheOrderOverSeveralHosts:
+    """Every host is asked for otto's devices first, and then every host for its trees."""
+
+    @staticmethod
+    def _bed() -> tuple[DoubleLab, list[str]]:
+        """No link, and both hosts with a tree on ``eth2`` and a device for their first netdev."""
+        lab, _test1 = _sending()
+        lab.links.clear()
+        log: list[str] = []
+        for host in lab.hosts.values():
+            _leave(host, "eth2")
+            host.rx.install(IFB, host.netdevs[0])
+            host.commands = _Told(host.id, log)
+        return lab, log
+
+    @staticmethod
+    def _side(host_id: str, netdev: str, *, removed: bool = False) -> list[str]:
+        """One read of what *netdev* receives; with *removed*, after its redirect was deleted."""
+        return [
+            f"{host_id}: {IP_LINKS}",
+            *([] if removed else [f"{host_id}: tc qdisc show dev {IFB}"]),
+            f"{host_id}: tc qdisc show dev {netdev}",
+            f"{host_id}: tc filter show dev {netdev} parent ffff:",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_the_listing(self) -> None:
+        lab, log = self._bed()
+        found = await unaccounted_sites(lab, [])
+        assert [site.where for site in found] == [
+            "test1/eth1.100 (in)",
+            "test2/eth1.200 (in)",
+            "test1/eth2",
+            "test2/eth2",
+        ]
+        assert log == [
+            f"test1: {IP_LINKS}",
+            *self._side("test1", "eth1.100"),
+            f"test2: {IP_LINKS}",
+            *self._side("test2", "eth1.200"),
+            f"test1: {ALL_QDISCS_COMMAND}",
+            "test1: tc qdisc show dev eth2",
+            f"test2: {ALL_QDISCS_COMMAND}",
+            "test2: tc qdisc show dev eth2",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_the_sweep_removes_the_devices_before_it_looks_for_trees(self) -> None:
+        lab, log = self._bed()
+        report = await repair_all(lab=lab)
+        assert report.interfaces == [
+            "test1/eth1.100 (in)",
+            "test2/eth1.200 (in)",
+            "test1/eth2",
+            "test2/eth2",
+        ]
+        ends = (("test1", "eth1.100"), ("test2", "eth1.200"))
+        listed = [
+            line for host, dev in ends for line in (f"{host}: {IP_LINKS}", *self._side(host, dev))
+        ]
+        removed = [
+            line
+            for host, dev in ends
+            for line in (
+                f"{host}: {IMPAIR_PS_COMMAND}",
+                *self._side(host, dev),
+                *self._side(host, dev),
+                f"{host}: tc qdisc del dev {dev} ingress",
+                *self._side(host, dev, removed=True),
+                f"{host}: ip link del dev {IFB}",
+                f"{host}: {IP_LINKS}",
+            )
+        ]
+        scanned = [
+            line
+            for host, _dev in ends
+            for line in (f"{host}: {ALL_QDISCS_COMMAND}", f"{host}: tc qdisc show dev eth2")
+        ]
+        cleared = [
+            line
+            for host, _dev in ends
+            for line in (
+                f"{host}: {IMPAIR_PS_COMMAND}",
+                f"{host}: tc qdisc show dev eth2",
+                f"{host}: tc qdisc show dev eth2",
+                f"{host}: tc qdisc del dev eth2 root",
+                f"{host}: tc qdisc show dev eth2",
+            )
+        ]
+        assert log == listed + removed + scanned + cleared
+
+
 class TestTheSweepOfWhatIsSent:
     """``repair --all`` clears what the scan found, and says what it did itself."""
 

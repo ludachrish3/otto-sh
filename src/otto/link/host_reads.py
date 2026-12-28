@@ -1,0 +1,158 @@
+"""What one host has of otto's on its interfaces, read without asking the lab.
+
+Two readers, one for what the host sends and one for what it receives. Each
+returns what every single read gave, its :class:`~otto.link.sitecore.SiteView`
+or its failure, so no caller has to read again. What a failure means, and which
+devices are left unread because a link check may be using them, is for the
+caller: :mod:`otto.link.manage` decides it for a whole lab, and
+:mod:`otto.link.host_form` for the host alone.
+"""
+
+from collections.abc import Collection
+from dataclasses import dataclass
+from typing import Any
+
+from typing_extensions import final
+
+from ..host.errors import is_unreachable_host_error
+from ..host.loop_owner import LOOP_ERRORS
+from .params import LinkImpairer, ScopedState
+from .receive import OwnDevice, is_reserved_name, owns_root, read_all_qdiscs
+from .site import Site, Way
+from .sitecore import SiteView, view_site
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SiteReading:
+    """What one read of an interface, or of a device of otto's, gave."""
+
+    site: Site
+    """The interface and the way across it. A device that serves no interface stands for itself."""
+
+    own: OwnDevice | None = None
+    """The device of otto's that was to be read; ``None`` for what an interface sends."""
+
+    view: SiteView | None = None
+    """What is there; ``None`` when the read failed, or when there was nothing to read."""
+
+    failure: Exception | None = None
+    """Why it could not be read."""
+
+    @property
+    def serves_none(self) -> bool:
+        """Whether :attr:`site` is a device of otto's that serves no interface: nothing to read."""
+        return self.view is None and self.failure is None
+
+
+def is_failed_read(error: Exception, *, host_scan: bool) -> bool:
+    """Whether *error* says that a read of a host failed, so that the other reads still count.
+
+    For the lab's callers that is every ``RuntimeError``. With *host_scan*
+    (:func:`read_sent`) it is also a connection that ended, whatever class the
+    host stack has for it. It is then neither a program error nor one over the
+    event loop, though each is a ``RuntimeError``.
+    """
+    if not host_scan:
+        return isinstance(error, RuntimeError)
+    if isinstance(error, (NotImplementedError, *LOOP_ERRORS)):
+        return False
+    return isinstance(error, RuntimeError) or is_unreachable_host_error(error)
+
+
+async def read_sent(
+    host: Any, impairer: LinkImpairer, *, without: Collection[Site] = (), host_scan: bool = False
+) -> list[SiteReading]:
+    """Read each interface of *host* that may send through a tree of otto's.
+
+    One command for the whole host names the candidates, and each is then
+    judged by the mark on it alone. A site in *without* is not read. The
+    impairer has to say that its trees can be told apart like this
+    (:attr:`~otto.link.params.LinkImpairer.supports_host_scan`).
+
+    A candidate that cannot be read is in the answer with its failure. When the
+    listing itself fails there is no answer, and that is raised.
+
+    *host_scan* is for a caller that reports on this one host, and loses the most
+    when a read ends the call. A connection that ends in the middle is then the
+    failure of that read, whatever the host stack raised for it
+    (:func:`is_failed_read`), and an answer that does not say what is there is a
+    failed one (:func:`~otto.link.sitecore.read_tree`).
+
+    Raises:
+        CommandRejectedError: *host* refuses the listing. With
+            ``no_such_command`` set, the account cannot run ``tc`` at all.
+        LinkHostUnreachableError: *host* did not answer it to the end.
+    """
+    found: list[SiteReading] = []
+    for site in (
+        Site(host.id, netdev) for netdev in await _candidates(host, impairer, host_scan=host_scan)
+    ):
+        if site in without:
+            continue
+        try:
+            view = await view_site(host, impairer, site, marked_only=True, host_scan=host_scan)
+        except Exception as e:
+            if not is_failed_read(e, host_scan=host_scan):
+                raise
+            found.append(SiteReading(site=site, failure=e))
+        else:
+            found.append(SiteReading(site=site, view=view))
+    return found
+
+
+async def _candidates(host: Any, impairer: LinkImpairer, *, host_scan: bool) -> list[str]:
+    """Return the interfaces of *host* that may hold a tree of otto's, from one read of all.
+
+    Those with a root of a kind and handle *impairer* writes. Interfaces with a
+    reserved name are left out (:func:`~otto.link.receive.is_reserved_name`).
+
+    Only ``tc``'s own names will do. ``ip`` writes ``if17@blue`` for an
+    interface of that name and for ``if17`` above ``blue``, and ``tc`` takes an
+    ``if17`` that is not there for the interface with that index.
+    """
+    return [
+        netdev
+        for netdev, qdiscs in (await read_all_qdiscs(host, strict=host_scan)).items()
+        if owns_root(impairer, qdiscs) and not is_reserved_name(netdev)
+    ]
+
+
+async def read_received(
+    host: Any, impairer: LinkImpairer, owned: list[OwnDevice], *, host_scan: bool = False
+) -> list[SiteReading]:
+    """Read what each of the *owned* devices of otto's does on *host*: one reading for each.
+
+    The caller took *owned* from one listing of the host's devices, less those
+    that must not be read. A device that serves no interface has nothing to
+    read. *host_scan* is :func:`read_sent`'s.
+    """
+    found: list[SiteReading] = []
+    for own in owned:
+        if own.trial or own.netdev is None:
+            found.append(SiteReading(site=Site(host.id, own.name), own=own))
+            continue
+        site = Site(host.id, own.netdev, Way.IN)
+        try:
+            view = await view_site(host, impairer, site, host_scan=host_scan)
+        except Exception as e:
+            # A ValueError is a tree the impairer cannot make sense of.
+            if not (isinstance(e, ValueError) or is_failed_read(e, host_scan=host_scan)):
+                raise
+            found.append(SiteReading(site=site, own=own, failure=e))
+        else:
+            found.append(SiteReading(site=site, own=own, view=view))
+    return found
+
+
+def is_ottos_tree(state: ScopedState) -> bool:
+    """Whether *state* is a tree otto wrote, recognizable on its own.
+
+    A whole root with otto's handle, otto's scoped layout, or a guarded root
+    left with no impairment. Never a legacy unmarked root, never foreign.
+    """
+    if state.kind == "whole":
+        return not state.legacy
+    if state.kind == "scoped":
+        return True
+    return state.kind == "clean" and state.guard is not None

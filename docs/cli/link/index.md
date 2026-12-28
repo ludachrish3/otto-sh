@@ -80,6 +80,9 @@ otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
 | `--report` | `check` | Also write the full result as JSON to this path |
 | `--verbose`, `-v` | `check` | Also print every probe's raw output |
 
+To list the impairments on one host, whichever link they belong to, use
+[`otto host <id> impairments`](../host/capabilities/impairments.md).
+
 ## Which hosts otto impairs
 
 otto impairs a link only through hosts marked `netem_capable` in `lab.json`.
