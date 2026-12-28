@@ -36,6 +36,7 @@ elevated unless the session already acts as root) and :func:`root_run`
 """
 
 import enum
+import sys
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from pathlib import Path
@@ -672,6 +673,46 @@ class CoverageToolMissingError(OttoError, RuntimeError):
     ``CoverageToolVersionError``, because the raiser is in ``otto.host`` and
     ``otto.coverage`` depends on ``otto.host``, never the reverse.
     """
+
+
+def is_unreachable_host_error(exc: Exception) -> bool:
+    """Whether *exc* says the host could not be reached or talked to, rather than a bug.
+
+    An ``OSError`` (a refused or reset connection, an unknown name, a missing
+    local file for ``put``) and any of asyncssh's own errors (a refused login,
+    a changed host key, a dropped connection) describe the lab, not otto, so
+    a host verb prints them as one line naming the host, and a reader of several
+    things keeps what it has read. Anything else is a bug, and a bug keeps its
+    traceback. On 3.10 asyncio's ``TimeoutError`` is not yet an ``OSError``, so
+    it is named on its own. otto's own errors are left to ``entry()``'s
+    boundary, which already renders them as one line: several are
+    ``ConnectionError`` subclasses, and their messages name the host
+    themselves. The exception is a host-key refusal
+    (:class:`HostKeyRefusedError`): the host was reached and refused, so the
+    verb reports it as it reports a refused login, with the refusal's own
+    message (the one ``otto run``, ``otto test`` and the survey show) after the
+    host the verb was run on, which matters when the refusal names that host's
+    hop.
+
+    THE ONE PLACE OTTO ASKS ``sys.modules`` WHAT IS LOADED, and it may not
+    become a pattern. Importing ``asyncssh.Error`` to test against runs
+    asyncssh's package ``__init__``, which loads 63 modules, on the error leg
+    of every host verb, including the local ones that never load asyncssh.
+    The lookup cannot change the answer: an asyncssh exception exists only
+    once asyncssh has been imported, so a missing module means this is not
+    one. ``.ast-grep/rules/no-branching-on-import-state.yml`` allows this
+    exact shape in this function and nowhere else.
+    """
+    import asyncio
+
+    if isinstance(exc, HostKeyRefusedError):
+        return True
+    if isinstance(exc, OttoError):
+        return False
+    if isinstance(exc, (OSError, asyncio.TimeoutError)):
+        return True
+    asyncssh = sys.modules.get("asyncssh")
+    return asyncssh is not None and isinstance(exc, asyncssh.Error)
 
 
 async def _reached(

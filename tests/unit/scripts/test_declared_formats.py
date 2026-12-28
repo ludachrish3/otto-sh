@@ -5,7 +5,7 @@ versions otto reads and writes. This runs the real API-dump producer on those
 pointers. It also checks two things the dump alone cannot show: every read
 version has a frozen sample (and no sample outlives its version), and every
 module a pointer names imports nothing beyond the standard library and its
-own package chain, ``typing_extensions`` excepted.
+own package chain, ``typing_extensions`` and :data:`_LOADED_BY_A_PACKAGE` excepted.
 """
 
 import json
@@ -90,6 +90,10 @@ def test_each_read_version_has_a_frozen_sample_and_no_sample_outlives_its_versio
     assert samples == sorted(api_records.split_list(recorded[name].fields[0]))
 
 
+_LOADED_BY_A_PACKAGE = {"otto.link": "otto.link.host_slot"}
+"""What a package of a chain loads itself. Its own imports are judged like the module's."""
+
+
 def _pointer_modules() -> "list[str]":
     return sorted({p.partition(":")[0] for f in FORMATS.values() for p in (f.reads, f.writes) if p})
 
@@ -106,6 +110,7 @@ def test_each_format_module_imports_only_the_standard_library(module):
     not_stdlib = json.loads(out.stdout)
     parts = module.split(".")
     chain = {".".join(parts[: i + 1]) for i in range(len(parts))}
+    chain |= {_LOADED_BY_A_PACKAGE[package] for package in chain & set(_LOADED_BY_A_PACKAGE)}
     otto_extra = [m for m in not_stdlib if m.split(".")[0] == "otto" and m not in chain]
     # ``typing_extensions`` is the typing backport otto's 3.10 floor needs for
     # ``final`` (keyword-only design §4.2); it has no dependencies of its own and

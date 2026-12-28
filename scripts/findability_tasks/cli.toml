@@ -56,6 +56,12 @@ answers = ["cli/link/repair", "cli/link/list"]
 source = "a task for #596: the sweep clears impairments that no link of the lab places"
 
 [[task]]
+id = "impairments-on-one-host"
+ask = "I want to look at one lab machine only: which delays or packet loss has otto put on its network interfaces, and how large are they?"
+answers = ["cli/host/capabilities/impairments"]
+source = "a task for #596: a host lists its own impairments"
+
+[[task]]
 id = "editor-completion"
 ask = "I'd like my editor to autocomplete and check the fields in lab.json."
 answers = ["cli/schema/editors"]

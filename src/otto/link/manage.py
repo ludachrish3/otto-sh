@@ -36,9 +36,11 @@ from ..host.exit_status import ran_to_its_end
 from ..host.host import is_dry_run
 from ..result import CommandResult
 from .commands import single_command, timer_argv
+from .host_reads import SiteReading, is_ottos_tree, read_received, read_sent
 from .hostio import IMPAIR_HOST_TIMEOUT as _IMPAIR_HOST_TIMEOUT  # noqa: F401 — re-bound for the modules and tests that import it from here
 from .hostio import (
     VERIFY_FAILED,  # noqa: F401 — re-bound for the modules and tests that import it from here
+    ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
     LinkNotMeasuredError,
@@ -78,10 +80,7 @@ from .receive import (
     HookKind,
     OwnDevice,
     is_check_veth,
-    is_reserved_name,
     own_devices,
-    owns_root,
-    read_all_qdiscs,
     read_links,
     remove_device,
 )
@@ -517,7 +516,7 @@ def impairer_for(host: Any) -> LinkImpairer:
     """Resolve *host*'s pinned impairer (spec §5/§10 — the registry round-trip)."""
     name = getattr(host, "impairer", None)
     if not name:
-        raise ValueError(f"host {host.id!r} has no impairer support")
+        raise ImpairmentRefusedError(f"host {host.id!r} has no impairer support")
     return build_impairer(name=name)()
 
 
@@ -1458,7 +1457,7 @@ async def _repair_link(
         # refusals above, and does not turn one into a failure.
         failed += map(LinkHostUnreachableError, unplaced)
         failed += map(ValueError, unresolved)
-        raise _first_failure(failed)
+        raise first_failure(failed)
     return RepairReport(
         link.id,
         cleared,
@@ -1472,8 +1471,8 @@ async def _repair_link(
     )
 
 
-def _first_failure(failed: list[Exception]) -> Exception:
-    """Return the error a repair raises after every end was attempted.
+def first_failure(failed: list[Exception]) -> Exception:
+    """Return the one error to raise once everything was attempted, such as a repair's ends.
 
     One failure is raised as it came. Several raise one error whose message
     holds all of them. Its type is that of the first operational failure (a
@@ -1726,23 +1725,22 @@ async def receive_inventory(lab: Any) -> ReceiveInventory:
                 in_use = await checked_interfaces(host)
             except RuntimeError as e:
                 in_use = e
-        for own in owned:
-            checked = in_use if is_check_veth(own.netdev) else set()
-            inventory.entries.append(await _receive_entry(host, impairer, own, checked))
+        spared = {own.name: _spared_entry(host.id, own, in_use) for own in owned}
+        free = [own for own in owned if spared[own.name] is None]
+        read = {
+            reading.own.name: _receive_entry(host.id, reading.own, reading)
+            for reading in await read_received(host, impairer, free)
+            if reading.own is not None
+        }
+        inventory.entries.extend(spared[own.name] or read[own.name] for own in owned)
     return inventory
 
 
-async def _receive_entry(
-    host: Any, impairer: LinkImpairer, own: OwnDevice, in_use: set[str] | RuntimeError
-) -> "UnaccountedSite":
-    """Read what *own* does, and whether a sweep removes it.
-
-    One of a link check that may be running stays. *in_use* has the
-    interfaces of those, or why the host could not name them.
-    """
+def _device_entry(host_id: str, own: OwnDevice) -> "UnaccountedSite":
+    """Return the entry for *own*, as one that a sweep removes."""
     served = None if own.trial else own.netdev
-    entry = UnaccountedSite(
-        host_id=host.id,
+    return UnaccountedSite(
+        host_id=host_id,
         netdev=served or own.name,
         kind=RECEIVED if served else ORPHAN,
         clear_command=repair_line(None, None),
@@ -1750,19 +1748,41 @@ async def _receive_entry(
         dirty=True,
         own=own,
     )
-    try:
-        if isinstance(in_use, RuntimeError):
-            raise in_use
-        if own.netdev in in_use:
-            busy = "an 'otto link check' that may still be running uses it"
-            return replace(entry, kept=busy, dirty=False)
-        if served:
-            view = await view_site(host, impairer, entry.site)
-            impaired = view.tree.kind in ("whole", "scoped")
-            return replace(entry, kept=view.kept, dirty=impaired or not view.kept)
-    except (RuntimeError, ValueError) as e:
-        return replace(entry, kept=f"otto could not read it: {e}", dirty=False, failed=True)
-    return entry
+
+
+def _spared_entry(
+    host_id: str, own: OwnDevice, in_use: set[str] | RuntimeError
+) -> "UnaccountedSite | None":
+    """Return the entry for *own* when a link check may be using it, so that nobody reads it.
+
+    *in_use* has the interfaces of the checks that may be running, or why the
+    host could not name them.
+    """
+    if not is_check_veth(own.netdev):
+        return None
+    entry = _device_entry(host_id, own)
+    if isinstance(in_use, RuntimeError):
+        return _unread_entry(entry, in_use)
+    if own.netdev not in in_use:
+        return None
+    busy = "an 'otto link check' that may still be running uses it"
+    return replace(entry, kept=busy, dirty=False)
+
+
+def _receive_entry(host_id: str, own: OwnDevice, reading: SiteReading) -> "UnaccountedSite":
+    """Say what *own* does by its *reading*, and whether a sweep removes it."""
+    entry = _device_entry(host_id, own)
+    if reading.failure is not None:
+        return _unread_entry(entry, reading.failure)
+    if reading.view is None:
+        return entry
+    impaired = reading.view.tree.kind in ("whole", "scoped")
+    return replace(entry, kept=reading.view.kept, dirty=impaired or not reading.view.kept)
+
+
+def _unread_entry(entry: "UnaccountedSite", why: Exception) -> "UnaccountedSite":
+    """Return *entry* for a device otto could not look at."""
+    return replace(entry, kept=f"otto could not read it: {why}", dirty=False, failed=True)
 
 
 async def remove_entry(host: Any, impairer: LinkImpairer, own: OwnDevice) -> ClearOutcome:
@@ -2026,19 +2046,6 @@ UNREAD = "unread"
 """The kind of an :class:`UnaccountedSite` saying a host could not be fully read."""
 
 
-def _is_ottos_tree(state: ScopedState) -> bool:
-    """Whether *state* is a tree otto wrote, recognisable on its own.
-
-    A whole root with otto's handle, otto's scoped layout, or a guarded root
-    left with no impairment. Never a legacy unmarked root, never foreign.
-    """
-    if state.kind == "whole":
-        return not state.legacy
-    if state.kind == "scoped":
-        return True
-    return state.kind == "clean" and state.guard is not None
-
-
 @final
 @dataclass(slots=True)
 class _HostClaims:
@@ -2117,7 +2124,8 @@ class SentScan:
 def _scanned_hosts(lab: Any, inventory: ReceiveInventory) -> set[str]:
     """Return the hosts *inventory* asked whose impairer's trees can be told by their mark.
 
-    The one place that asks for :attr:`~otto.link.params.LinkImpairer.supports_host_scan`.
+    The one place that asks a lab's hosts for
+    :attr:`~otto.link.params.LinkImpairer.supports_host_scan`.
     """
     return {
         host_id
@@ -2134,9 +2142,9 @@ async def _marked_trees(lab: Any, inventory: ReceiveInventory, *, without: set[S
     ``tc`` is another command. An impairer has to say that its trees can be
     told apart like this (``_scanned_hosts``).
 
-    The first look, one command for a host, only names candidates
-    (``_candidates``). Each is then read by itself and judged by its mark
-    alone. A site in *without* is not read.
+    :func:`~otto.link.host_reads.read_sent` does the looking on each. A site
+    in *without* is not read. An account that cannot run ``tc`` at all gives
+    none, so what an account that could left there is not seen.
     """
     scan = SentScan()
     for host_id in sorted(_scanned_hosts(lab, inventory)):
@@ -2146,24 +2154,21 @@ async def _marked_trees(lab: Any, inventory: ReceiveInventory, *, without: set[S
         host = lab_host(lab, host_id)
         impairer = impairer_for(host)
         try:
-            netdevs = await _candidates(host, impairer)
+            readings = await read_sent(host, impairer, without=without)
         except RuntimeError as e:
-            scan.unread.append(_unread_item(host_id, {"": str(e)}))
+            if not (isinstance(e, CommandRejectedError) and e.no_such_command):
+                scan.unread.append(_unread_item(host_id, {"": str(e)}))
             continue
         hidden: dict[str, str] = {}
-        for site in (Site(host_id, netdev) for netdev in netdevs):
-            if site in without:
-                continue
-            try:
-                state = (await view_site(host, impairer, site, marked_only=True)).tree
-            except RuntimeError as e:
-                hidden[site.netdev] = str(e)
-                continue
-            if _is_ottos_tree(state):
+        for reading in readings:
+            netdev = reading.site.netdev
+            if reading.view is None:
+                hidden[netdev] = str(reading.failure)
+            elif is_ottos_tree(reading.view.tree):
                 tree = UnaccountedSite(
                     host_id=host_id,
-                    netdev=site.netdev,
-                    kind=state.kind,
+                    netdev=netdev,
+                    kind=reading.view.tree.kind,
                     clear_command=repair_line(None, None),
                     dirty=True,
                 )
@@ -2171,35 +2176,6 @@ async def _marked_trees(lab: Any, inventory: ReceiveInventory, *, without: set[S
         if hidden:
             scan.unread.append(_unread_item(host_id, hidden))
     return scan
-
-
-async def _candidates(host: Any, impairer: LinkImpairer) -> list[str]:
-    """Return the interfaces of *host* that may hold a tree of otto's, from one read of all.
-
-    Those with a root of a kind and handle *impairer* writes. An account that
-    cannot run ``tc`` at all gets none, so what an account that could left
-    there is not seen. Interfaces with a reserved name are left out
-    (:func:`~otto.link.receive.is_reserved_name`).
-
-    Only ``tc``'s own names will do. ``ip`` writes ``if17@blue`` for an
-    interface of that name and for ``if17`` above ``blue``, and ``tc`` takes an
-    ``if17`` that is not there for the interface with that index.
-
-    Raises:
-        CommandRejectedError: *host* refuses the read.
-        LinkHostUnreachableError: *host* did not answer it to the end.
-    """
-    try:
-        listed = await read_all_qdiscs(host)
-    except CommandRejectedError as e:
-        if e.no_such_command:
-            return []
-        raise
-    return [
-        netdev
-        for netdev, qdiscs in listed.items()
-        if owns_root(impairer, qdiscs) and not is_reserved_name(netdev)
-    ]
 
 
 def _not_read(item: UnaccountedSite) -> str:
@@ -2301,7 +2277,7 @@ async def _routed_leftovers(
         except RuntimeError as e:
             hidden[netdev] = str(e)
             continue
-        if _is_ottos_tree(state):
+        if is_ottos_tree(state):
             found.append(
                 UnaccountedSite(
                     host_id=host.id,

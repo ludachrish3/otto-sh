@@ -45,7 +45,18 @@ valid:
   )
 
   _LAZY_ATTRS: dict[str, str] = {"NcFileTransfer": "otto.host.transfer.nc"}
+- |
+  from typing import TYPE_CHECKING
+
+  from .host_slot import install_host_form as _install_host_form
+
+  _LAZY_ATTRS: dict[str, str] = {"HostImpairments": "otto.link.host_slot"}
 invalid:
+# The slot's report types stay in the lazy table: only its installer is allowed.
+- |
+  from .host_slot import HostImpairments
+
+  _LAZY_ATTRS: dict[str, str] = {}
 # An init with no lazy table is checked too: every package is lazy, so an
 # eager re-export in one that never converted is exactly what this catches.
 - |

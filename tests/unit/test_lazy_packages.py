@@ -66,11 +66,15 @@ def _modules_after(code: str) -> set[str]:
     return set(json.loads(out.stdout.strip().splitlines()[-1]))
 
 
+EAGER_CHILD = {"otto.link": ["otto.link.host_slot"]}
+"""The one submodule a package's init imports, where its allow-listed import needs one."""
+
+
 @pytest.mark.parametrize("pkg", PACKAGES)
 def test_importing_the_package_imports_none_of_its_submodules(pkg):
     mods = _modules_after(f"import {pkg}")
     loaded = sorted(m for m in mods if m.startswith(pkg + "."))
-    assert not loaded, loaded
+    assert loaded == EAGER_CHILD.get(pkg, []), loaded
 
 
 @pytest.mark.parametrize("pkg", PACKAGES)

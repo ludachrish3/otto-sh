@@ -10,6 +10,7 @@ decides. Which traffic a placement's interface must keep unimpaired is decided i
 """
 
 import enum
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Interface, IPv6Interface, ip_address, ip_interface
@@ -60,11 +61,21 @@ class Placement:
         return f"{self.host_id}/{self.netdev}{resolved}{self.way.mark}"
 
 
+def _words(text: str) -> list[str]:
+    """Return the words of what ``ip`` printed, for every parser of it here.
+
+    Whether an interface carries otto's own session is decided by comparing
+    the names that they read. A name may hold a character that ``str.split``
+    takes for a blank, such as a no-break space, and has to come out whole.
+    """
+    return re.findall(r"\S+", text, re.ASCII)
+
+
 def parse_ip_addr(output: str) -> dict[str, list[IPv4Interface]]:
     """Parse ``ip -o addr show`` output into netdev -> addressed interfaces."""
     table: dict[str, list[IPv4Interface]] = {}
-    for line in output.splitlines():
-        fields = line.split()
+    for line in output.split("\n"):
+        fields = _words(line)
         if len(fields) >= _MIN_ADDR_FIELDS and fields[2] == "inet":
             table.setdefault(fields[1], []).append(
                 ip_interface(fields[3])  # ty: ignore[invalid-argument-type]
@@ -78,8 +89,8 @@ def parse_ip6_addr(output: str) -> dict[str, list[IPv6Interface]]:
     The IPv6 twin of :func:`parse_ip_addr`, which reads only the IPv4 lines.
     """
     table: dict[str, list[IPv6Interface]] = {}
-    for line in output.splitlines():
-        fields = line.split()
+    for line in output.split("\n"):
+        fields = _words(line)
         if len(fields) >= _MIN_ADDR_FIELDS and fields[2] == "inet6":
             table.setdefault(fields[1], []).append(IPv6Interface(fields[3]))
     return table
@@ -106,19 +117,34 @@ class LinkInfo:
     """Its Ethernet address, or ``None``."""
 
 
-def parse_ip_link(output: str) -> dict[str, LinkInfo]:
+def parse_ip_link(output: str, *, strict: bool = False) -> dict[str, LinkInfo]:
     """Parse ``ip -o link show`` output into device name -> :class:`LinkInfo`.
 
     ``-o`` joins a device's lines with a backslash, which can touch the
     ``qlen`` value. The address is on the second of those lines.
+
+    A line that is no device is passed over. With *strict* it is an error, and
+    so is one without its whole address, which says whose the device is. So
+    is an answer without any device: every host has a loopback. And so are two
+    devices of one name: a name may hold an ``@``, which reads as the device below.
+
+    Raises:
+        ValueError: a number in a line is none, or *strict* found one of these.
     """
     links: dict[str, LinkInfo] = {}
-    for line in output.splitlines():
-        head, _, tail = line.partition("\\")
-        fields = head.split()
-        if len(fields) < 2 or not fields[0][:-1].isdigit():  # noqa: PLR2004 — index and name
+    # A name may hold a backslash, and characters at which ``splitlines`` cuts, but no blank.
+    # One blank comes after a name, and four after the backslash that joins two lines.
+    for line in output.split("\n"):
+        head, *rest = re.split(r"\\(?=\s{2}|\s*$)", line, maxsplit=1, flags=re.ASCII)
+        fields, tail = _words(head), _words("".join(rest))
+        no_device = len(fields) < 2 or not fields[0][:-1].isdigit()  # noqa: PLR2004 — index and name
+        if strict and line.strip() and (no_device or not _says_whose(tail)):
+            raise ValueError(f"cannot read the line {line!r}")
+        if no_device:
             continue
         name, _, lower = fields[1].rstrip(":").partition("@")
+        if strict and name in links:
+            raise ValueError(f"it lists two devices that read as {name!r}")
         links[name] = LinkInfo(
             name=name,
             lower=lower if lower and lower != "NONE" else None,
@@ -126,9 +152,23 @@ def parse_ip_link(output: str) -> dict[str, LinkInfo]:
             qlen=int(_token_after(fields, "qlen") or 0),
             index=int(fields[0].rstrip(":")),
             up="UP" in "".join(fields[2:3]).strip("<>").split(","),
-            address=_token_after(tail.split(), "link/ether"),
+            address=_token_after(tail, _ETHER),
         )
+    if strict and not links:
+        raise ValueError("it lists no device")
     return links
+
+
+_ETHER = "link/ether"
+_ADDRESS_RE = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+
+
+def _says_whose(tail: list[str]) -> bool:
+    """Whether *tail*, a device's second line in words, has its kind and an Ethernet's address."""
+    kind, address = "".join(tail[:1]), "".join(tail[1:2])
+    if kind == _ETHER:
+        return _ADDRESS_RE.fullmatch(address) is not None
+    return kind.startswith("link/") and not _ETHER.startswith(kind)
 
 
 def _token_after(fields: list[str], key: str) -> str | None:
@@ -163,7 +203,7 @@ def route_dev(output: str) -> str | None:
     ``None`` when it names none, or more than one (a multipath answer): otto
     never picks one device of several.
     """
-    fields = output.split()
+    fields = _words(output)
     if fields[:-1].count("dev") != 1:
         return None
     return fields[fields.index("dev") + 1]

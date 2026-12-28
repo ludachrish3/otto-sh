@@ -269,11 +269,8 @@ def is_receive_hook(tokens: list[str]) -> bool:
     The kernel keeps that hook beside the root, always at this handle and
     parent, so it is no part of the root's tree and otto's tree works next to it.
     """
-    return (
-        tokens[1] in ("ingress", "clsact")
-        and tokens[2] == "ffff:"
-        and tokens[3:5] == ["parent", "ffff:fff1"]
-    )
+    kind, place = tokens[1:2], tokens[2:5]
+    return kind in (["ingress"], ["clsact"]) and place == ["ffff:", "parent", "ffff:fff1"]
 
 
 def _parse_band_leaves(output: str, bands: range) -> dict[int, ImpairmentParams] | None:

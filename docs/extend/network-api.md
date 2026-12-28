@@ -194,7 +194,8 @@ Set it to `True` only when all of these hold:
 
 Without it, otto looks for such trees only on a host that has a link end with no
 interface. `otto link list` then names what it finds with the command that
-clears it, and `repair --all` leaves it.
+clears it, and `repair --all` leaves it. `otto host <id> impairments` refuses such a
+host, because it has no link to go by.
 
 ## The link Python API
 
@@ -268,6 +269,10 @@ why otto cannot remove that device, and is empty when it can. When `impairable` 
 `False`, `by_direction` is empty and `refusal: str | None` carries the reason
 — the string `list` prints — covering both the structural refusals and the
 live ones.
+
+For one host, without a lab, `await host.impairments()` returns a `HostImpairments`: a
+`HostImpairment` for each impairment of otto's on the host's interfaces, and what could
+not be read in `unread`. See {doc}`../cli/host/capabilities/impairments`.
 
 `find_link`, `repair_all`, and the
 `ImpairReport`/`RepairReport`/`LinkState`/`Selector`/`DirectionState`/`ScopedState`

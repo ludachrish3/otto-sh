@@ -28,6 +28,7 @@ from otto.link.placement import (
     stacked_below,
 )
 from tests._fixtures.fleet import DoubleLab
+from tests._fixtures.ip_link import link_line
 
 BOTH = {FlowDirection.A_TO_B, FlowDirection.B_TO_A}
 
@@ -228,6 +229,57 @@ class TestParseIpLink:
         links = parse_ip_link(LINK_SHOW)
         assert links["eth0"].qlen == 1000
         assert links["eth2"].qlen == 0
+
+    def test_a_name_with_a_backslash_is_read_whole(self) -> None:
+        """The kernel refuses a name only for a blank, a slash or a colon in it."""
+        names = ["eth1", "eth1\\blue", "eth1\\"]
+        said = "".join(link_line(n, name) for n, name in enumerate(names, start=3))
+        links = parse_ip_link(said, strict=True)
+        assert {name: info.index for name, info in links.items()} == {
+            name: n for n, name in enumerate(names, start=3)
+        }
+        assert all(info.up and info.address for info in links.values())
+
+    def test_a_strict_read_refuses_two_names_that_read_alike(self) -> None:
+        said = link_line(3, "ottoifb3") + link_line(4, "ottoifb3@blue", address="52:54:00:00:00:01")
+        assert set(parse_ip_link(said)) == {"ottoifb3"}
+        with pytest.raises(ValueError, match="two devices that read as 'ottoifb3'"):
+            parse_ip_link(said, strict=True)
+
+    @pytest.mark.parametrize("name", ["br0\u2003", "br0\u2028", "br0\u00a0x", "br0\\"])
+    def test_every_parser_reads_a_name_whole(self, name: str) -> None:
+        """Whether an interface carries otto's own session is decided by comparing them."""
+        links = parse_ip_link(link_line(9, f"{name}@eth2"))
+        assert links[name].lower == "eth2"
+        assert set(parse_ip_addr(f"9: {name}    inet 10.4.0.2/24 scope global {name}\n")) == {name}
+        assert set(parse_ip6_addr(f"9: {name}    inet6 2001:db8::2/64 scope global \\  x\n")) == {
+            name
+        }
+        assert route_dev(f"10.0.0.9 dev {name} src 10.4.0.2\n") == name
+
+    @pytest.mark.parametrize(
+        "tail",
+        [
+            "",
+            "link/",
+            "link/eth",
+            "link/ether",
+            "link/ether 02:6f:74:74:6f:",
+            "link/ether 02:6f:74:74:6f:0",
+        ],
+    )
+    def test_a_strict_read_refuses_a_line_without_a_whole_address(self, tail: str) -> None:
+        line = f"9: ottoifb3: <UP> mtu 1500 qlen 32\\    {tail}"
+        assert "ottoifb3" in parse_ip_link(line)
+        with pytest.raises(ValueError, match="cannot read the line"):
+            parse_ip_link(line, strict=True)
+
+    @pytest.mark.parametrize(
+        "tail", ["link/none", "link/ipip 0.0.0.0 brd 0.0.0.0", "link/ether 02:6f:74:74:6f:01"]
+    )
+    def test_a_strict_read_takes_every_kind_of_device(self, tail: str) -> None:
+        line = f"9: dev9: <UP> mtu 1500 qlen 32\\    {tail}"
+        assert set(parse_ip_link(line, strict=True)) == {"dev9"}
 
     def test_every_device_is_listed_once(self) -> None:
         assert list(parse_ip_link(LINK_SHOW)) == [

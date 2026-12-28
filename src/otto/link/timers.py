@@ -171,16 +171,13 @@ def _leader(groups: _Groups, group: int) -> GroupMember | None:
     return next((m for m in groups.get(group, []) if m.pid == group), None)
 
 
-def _is_waiting(groups: _Groups, group: int) -> bool:
-    """Whether *group* is a timer still in its ``sleep``: the tagged shell, and the ``sleep``."""
+def _is_waiting(groups: _Groups, group: int, *, tagged: Callable[[str], bool]) -> bool:
+    """Whether *group* is a timer still in its ``sleep``: the *tagged* shell, and the ``sleep``."""
     members, leader = groups.get(group, []), _leader(groups, group)
     if leader is None or len(members) != _WAITING_MEMBERS:
         return False
     [other] = [m for m in members if m is not leader]
-    return (
-        parse_impair_timer(group, _tag(leader)) is not None
-        and _SLEEP_RE.fullmatch(other.args) is not None
-    )
+    return tagged(_tag(leader)) and _SLEEP_RE.fullmatch(other.args) is not None
 
 
 async def review_timers(host: Any, timers: list[HeldTimer]) -> list[int]:
@@ -192,7 +189,11 @@ async def review_timers(host: Any, timers: list[HeldTimer]) -> list[int]:
     groups = await timer_groups(host)
     timers[:] = [t for t in timers if t.group in groups]
     for timer in timers:
-        timer.clearing = not _is_waiting(groups, timer.group)
+        timer.clearing = not _is_waiting(
+            groups,
+            timer.group,
+            tagged=lambda tag, pid=timer.group: parse_impair_timer(pid, tag) is not None,
+        )
     return _awake(groups, [t.group for t in timers])
 
 
@@ -473,7 +474,10 @@ async def confirm_timer(
     seen: list[int],
     cleared: Callable[[], Awaitable[bool]],
 ) -> int:
-    """Wait until the timer just launched with *sentinel* is running, and return its pid.
+    """Wait until the timer just launched with *sentinel* is in its ``sleep``, and return its pid.
+
+    *sentinel* is any tag that :func:`~otto.host.daemon.launch_command` was
+    given for a :func:`~otto.link.commands.timer_argv`, an expire timer's or not.
 
     *known* are the groups that carried *sentinel* before the launch. Every
     other group that shows up with it is added to *seen* at once, whatever
@@ -496,8 +500,7 @@ async def confirm_timer(
         running[:] = [
             group
             for group in seen
-            if _is_waiting(groups, group)
-            and any(_tag(member) == sentinel for member in groups[group])
+            if _is_waiting(groups, group, tagged=lambda tag: tag == sentinel)
             and not any(member.stopped for member in groups[group])
         ]
         if running:

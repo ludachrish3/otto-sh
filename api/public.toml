@@ -3221,6 +3221,14 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.link:HostImpairment"]
+construct = false
+subclass = false
+
+[symbols."otto.link:HostImpairments"]
+construct = false
+subclass = false
+
 [symbols."otto.link:ImpairReport"]
 construct = false
 subclass = false

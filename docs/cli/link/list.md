@@ -151,7 +151,8 @@ If the lab data names a link's interface by an alternative name (`altname` in
 - What is left on a host where the `tc` command is not found now (exit status 127),
   for example because it was removed after the impairment was made. A host that
   refuses `tc` in any other way is named as not fully read.
-- An `--expire` timer that has no impairment left to clear.
+- An `--expire` timer that has no impairment left to clear. `otto host <id> impairments`
+  does.
 - A port-scoped impairment whose repair was cut off half way. otto cannot tell what
   is left there from somebody else's qdisc.
 
@@ -174,6 +175,9 @@ interrupted `impair` had tried the host out on. A device that has to stay for
 now has the reason in its row, for example `the device stays: an 'otto link
 check' that may still be running uses it`. The command is there too while
 something is impaired through the device, because `repair --all` ends that.
+
+To see one host by itself, with the parameters of every impairment and the timers, use
+[`otto host <id> impairments`](../host/capabilities/impairments.md). It needs no link.
 
 ## Listing: selector rows
 

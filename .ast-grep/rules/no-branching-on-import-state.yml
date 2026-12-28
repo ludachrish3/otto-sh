@@ -28,10 +28,11 @@ note: >
   all of these.
 
   One site is allowed, by shape: `sys.modules.get("asyncssh")` inside a
-  function named `_is_unreachable_host_error`
-  (otto.cli.expose._is_unreachable_host_error). It is the error leg every
-  host verb shares, deciding whether an exception is one of asyncssh's so
-  the verb can print one line instead of a traceback. The lookup cannot
+  function named `is_unreachable_host_error`
+  (otto.host.errors.is_unreachable_host_error). It is the error leg of
+  every host verb and of a report that keeps what it has read when the
+  connection ends, deciding whether an exception is one of asyncssh's, so
+  that it becomes one line instead of a traceback. The lookup cannot
   change the answer, because an asyncssh exception exists only once asyncssh
   is imported. Importing `asyncssh.Error` there instead runs the package
   `__init__` (63 modules) on the local verbs' error legs too. This is not a
@@ -82,4 +83,4 @@ rule:
           stopBy: end
           has:
             field: name
-            regex: '^_is_unreachable_host_error$'
+            regex: '^is_unreachable_host_error$'

@@ -16,7 +16,7 @@ from otto.link import protect, route
 from otto.link.hostio import LinkCommandFailedError
 from otto.link.model import Way
 from otto.link.params import Guard
-from otto.link.placement import parse_ip6_addr, parse_ip_addr, parse_ip_link
+from otto.link.placement import parse_ip6_addr, parse_ip_addr, parse_ip_link, route_dev
 from otto.link.protect import (
     HostFacts,
     Leg,
@@ -408,6 +408,27 @@ class TestJudge:
         found = judge("h1", netdev, [_session_leg(address=address)], facts, _session(address))
         assert found.refusal is not None
         assert f"it is a lower device of {upper!r}" in found.refusal
+
+    @pytest.mark.parametrize("end", ["\u2003", "\u2028", "\u00a0", "\\", "\u00a0\\"])
+    @pytest.mark.parametrize(
+        ("netdev", "address", "upper"),
+        [("eth2", "10.2.0.2", "eth2.100"), ("eth4", "10.4.0.2", "br0")],
+    )
+    def test_a_lower_device_is_refused_whatever_the_name_of_the_upper(
+        self, netdev: str, address: str, upper: str, end: str
+    ) -> None:
+        """All that the host prints of the upper device has the name with *end*."""
+        name = upper + end
+        facts = HostFacts(
+            addresses4=parse_ip_addr(ADDR.replace(upper, name)),
+            addresses6={},
+            links=parse_ip_link(LINKS.replace(upper, name)),
+            routes={f"{CLIENT} from {address}": route_dev(f"{CLIENT} from {address} dev {name} x")},
+            resolved={},
+        )
+        found = judge("h1", netdev, [_session_leg(address=address)], facts, _session(address))
+        assert found.refusal is not None
+        assert f"it is a lower device of {name!r}" in found.refusal
 
     def test_the_upper_of_the_session_device_is_guarded_not_refused(self) -> None:
         facts = _facts({f"{CLIENT} from 10.3.0.2": "bond0"})

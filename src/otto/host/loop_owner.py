@@ -94,4 +94,14 @@ class HostLoopForcedError(_ForcedLoopRefusal, OttoError, RuntimeError):
         )
 
 
-__all__ = ["LOOP_LABELS", "HostLoopError", "HostLoopForcedError", "loop_label"]
+LOOP_ERRORS = (HostLoopError, HostLoopForcedError)
+"""Every error over the event loop a host is used on.
+
+Each is about how otto is used and says nothing of the host, so a caller that
+goes on after a failed read of a host must not take one for that. A new class
+here belongs in the list.
+
+:meta hide-value:
+"""
+
+__all__ = ["LOOP_ERRORS", "LOOP_LABELS", "HostLoopError", "HostLoopForcedError", "loop_label"]

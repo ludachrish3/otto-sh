@@ -61,7 +61,9 @@ To see them first, run `otto run status --full`. Like the sweep, it looks at the
 whole lab, but it can
 [leave out one end of a link](#when-one-end-is-out-of-scope). `otto link list` shows only the hosts in your
 [project's scope](../../configuration/lab/project-scope.md), so the sweep can clear
-more than it lists. What neither finds is in
+more than it lists. For one host,
+[`otto host <id> impairments`](../host/capabilities/impairments.md) also shows their
+parameters. What neither listing finds is in
 [Impairments no link places](list.md#impairments-no-link-places), and the sweep
 leaves it without a word.
 

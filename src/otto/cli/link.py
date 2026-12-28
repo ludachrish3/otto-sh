@@ -435,7 +435,9 @@ def _unresolved_rows(state: "LinkState") -> list[str]:
 
 
 def _selector_rows(state: "LinkState") -> list[str]:
-    """One indented row per selector, a->b first, sorted by (port, last, proto, side)."""
+    """One indented row per selector, a->b first, in :func:`~otto.link.params.selector_order`."""
+    from ..link.params import selector_order
+
     rows: list[str] = []
     for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
         dstate = state.by_direction.get(direction)
@@ -443,10 +445,7 @@ def _selector_rows(state: "LinkState") -> list[str]:
             continue
         rows.extend(
             f"  {direction.value}  {sel.describe()}  {params.describe()}"
-            for sel, params in sorted(
-                dstate.scoped.items(),
-                key=lambda kv: (kv[0].port, kv[0].last, kv[0].proto or "", kv[0].side or ""),
-            )
+            for sel, params in sorted(dstate.scoped.items(), key=lambda kv: selector_order(kv[0]))
         )
     return rows
 

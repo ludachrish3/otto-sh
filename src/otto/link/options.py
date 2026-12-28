@@ -62,6 +62,7 @@ Proto = Annotated[str | None, Opt(help="With --port: narrow to tcp or udp (defau
 Side = Annotated[
     str | None, Opt(help="With --port: match only the dst or src port (default: either).")
 ]
+Interface = Annotated[str | None, Opt(short="-i", help="Only this interface of the host.")]
 
 
 @final

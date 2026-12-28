@@ -17,18 +17,26 @@ reference in ``.impairer``, so no import here exists for its side effect.
 ``.params`` (the impairment vocabulary and the impairer contract),
 ``.impairer`` (the registry), ``.netem`` and ``.options`` (the impairment
 options and what they mean) are tach modules of their own, in the foundation
-layer, below the host specs that read the registry. The resolver does
+layer, below the host specs that read the registry. The one eager import is
+``.host_slot``, through which a unix host's own verbs reach this package: filled
+here, it is filled for every host, whatever else is imported. The resolver does
 not write a resolved name back into the module dict; see ``otto.config``'s
 ``__dir__`` for why.
 """
 
 from typing import TYPE_CHECKING
 
+from .host_slot import install_host_form as _install_host_form
+
 if TYPE_CHECKING:
     from .check import LinkCheckReport as LinkCheckReport
     from .check import check_link as check_link
     from .derive import DeclaredLinkEntry as DeclaredLinkEntry
     from .derive import HostAddressing as HostAddressing
+    from .host_slot import HostForm as _HostForm
+    from .host_slot import HostImpairment as HostImpairment
+    from .host_slot import HostImpairments as HostImpairments
+    from .hostio import ImpairmentRefusedError as ImpairmentRefusedError
     from .hostio import LinkCommandFailedError as LinkCommandFailedError
     from .hostio import LinkHostUnreachableError as LinkHostUnreachableError
     from .hostio import LinkNotMeasuredError as LinkNotMeasuredError
@@ -79,6 +87,8 @@ _LAZY_ATTRS: dict[str, str] = {
     "check_link": "otto.link.check",
     "DeclaredLinkEntry": "otto.link.derive",
     "HostAddressing": "otto.link.derive",
+    "HostImpairment": "otto.link.host_slot",
+    "HostImpairments": "otto.link.host_slot",
     "IMPAIRERS": "otto.link.impairer",
     "build_impairer": "otto.link.impairer",
     "register_impairer": "otto.link.impairer",
@@ -86,6 +96,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "DirectionState": "otto.link.manage",
     "DryRunPlan": "otto.link.manage",
     "ImpairReport": "otto.link.manage",
+    "ImpairmentRefusedError": "otto.link.hostio",
     "LinkCommandFailedError": "otto.link.hostio",
     "LinkHostUnreachableError": "otto.link.hostio",
     "LinkNotMeasuredError": "otto.link.hostio",
@@ -125,6 +136,16 @@ _LAZY_ATTRS: dict[str, str] = {
 }
 
 
+def _load_host_form() -> "_HostForm":
+    """Import what a unix host's impairment verbs do."""
+    from . import host_form
+
+    return host_form
+
+
+_install_host_form(_load_host_form)
+
+
 def __getattr__(name: str) -> object:
     """PEP 562 lazy resolver for otto.link's public exports."""
     import importlib
@@ -149,9 +170,12 @@ __all__ = [
     "FlowDirection",
     "Guard",
     "HostAddressing",
+    "HostImpairment",
+    "HostImpairments",
     "ImpairReport",
     "ImpairRequest",
     "ImpairmentParams",
+    "ImpairmentRefusedError",
     "Link",
     "LinkCheckReport",
     "LinkCommandFailedError",

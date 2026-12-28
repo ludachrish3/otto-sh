@@ -25,7 +25,7 @@ import io
 import logging
 import re
 import shlex
-from collections.abc import Collection
+from collections.abc import Collection, Generator
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
@@ -301,13 +301,21 @@ def loss(host_id: str, netdev: str, side: ReceiveSide) -> str:
 _DEV_RE = re.compile(r" dev (\S+) ?", re.ASCII)
 
 
-def qdiscs_by_device(output: str) -> dict[str, str]:
+def qdiscs_by_device(output: str, *, strict: bool = False) -> dict[str, str]:
     """Return each interface in *output*, :data:`ALL_QDISCS_COMMAND`'s, with its own lines.
 
     ``tc`` puts ``dev <name>`` in every line there, and nowhere when it is
     asked for one interface. Without it a line is what :func:`qdisc_command`
     prints. A line that is not the start of a qdisc goes on with the one above.
+
+    A qdisc without a device is passed over, with the lines that go on with it.
+
+    Raises:
+        ValueError: *strict* was given, and there is such a qdisc, or *output*
+            is not :func:`ensure_qdiscs_readable`.
     """
+    if strict:
+        ensure_qdiscs_readable(output)
     lines: dict[str, str] = {}
     device: str | None = None
     # Only a newline ends a line here. ``splitlines`` also cuts at characters a name may hold.
@@ -315,10 +323,61 @@ def qdiscs_by_device(output: str) -> dict[str, str]:
         if line.startswith("qdisc "):
             named = _DEV_RE.search(line)
             device = None if named is None else str(named[1])
+            if strict and device is None:
+                raise ValueError(f"cannot read the line {line.rstrip()!r}")
             line = _DEV_RE.sub(" ", line, count=1)  # noqa: PLW2901 - the line, as one interface has it
         if device is not None:
             lines[device] = lines.get(device, "") + line
     return lines
+
+
+_PLACE_RE = re.compile(r" (root|parent \S+)( |$)", re.ASCII)
+
+
+def ensure_qdiscs_readable(output: str) -> None:
+    """Refuse a ``tc qdisc show`` answer that does not say what is there.
+
+    For a caller that takes what is not in *output* for not there. No answer at
+    all is one: a kernel does not list the built-in qdisc of a device, so there
+    may be none to show.
+
+    Raises:
+        ValueError: *output* is some text and no qdisc, or a qdisc in it ends
+            before it says where it hangs, or ``tc`` says that it was interrupted.
+    """
+    _ensure_holds(output, "qdisc")
+    for line in io.StringIO(output):
+        said = line.rstrip()
+        # Without its device, whose name can be `root`.
+        hangs = _PLACE_RE.search(_DEV_RE.sub(" ", said, count=1))
+        begins = said.startswith("qdisc") or (said != "" and "qdisc".startswith(said))
+        if begins and hangs is None:
+            raise ValueError(f"cannot read the line {said!r}")
+
+
+def ensure_filters_readable(output: str) -> None:
+    """Refuse a ``tc filter show`` answer that does not say what is there, with a ``ValueError``.
+
+    That is one that is some text and no filter, or in which ``tc`` says that it
+    was interrupted.
+    """
+    _ensure_holds(output, "filter")
+
+
+_INTERRUPTED = "Dump was interrupted"
+"""What ``tc`` and ``ip`` say when what they list changed under them, so a record may be missing."""
+
+
+def _ensure_holds(output: str, word: str) -> None:
+    """Raise unless *output* is blank or has a line that starts with *word*, as a record does.
+
+    Also raise when the listing says that it may lack some.
+    """
+    if _INTERRUPTED in output:
+        raise ValueError("the listing was interrupted, so it may lack something")
+    lines = [line.rstrip() for line in io.StringIO(output) if line.strip()]
+    if lines and not any(line.startswith(word) for line in lines):
+        raise ValueError(f"cannot read the line {lines[0]!r}")
 
 
 _NO_TREE = " 0: root"
@@ -351,10 +410,19 @@ def foreign_part(impairer: LinkImpairer, device: str, qdisc_output: str) -> str:
     A device goes with everything on it, so nothing foreign may be there.
     """
     if hook_kinds(qdisc_output):
-        return f"{device} has an ingress hook of its own, which otto did not create"
+        return f"{device} has an ingress hook of its own, which {NOT_CREATED}"
     if is_foreign_root(impairer, qdisc_output):
-        return f"{device} has a qdisc otto did not create"
+        return foreign_qdisc(device)
     return ""
+
+
+NOT_CREATED = "otto did not create"
+"""How every reason why otto's device has to stay says whose the thing in the way is."""
+
+
+def foreign_qdisc(device: str) -> str:
+    """Say that *device* has to stay for the qdisc on it."""
+    return f"{device} has a qdisc {NOT_CREATED}"
 
 
 ####################
@@ -494,21 +562,41 @@ async def _create(host: Any, created: set[str], what: str, command: str) -> None
     await compensate(ask(), what=command)
 
 
-async def read_links(host: Any) -> dict[str, LinkInfo]:
-    """Read which devices *host* has; a host that cannot say and one that was lost differ."""
+@contextlib.contextmanager
+def _parsing(host: Any, command: str, *, strict: bool) -> Generator[None]:
+    """With *strict*, make an answer to *command* that cannot be parsed a failure of *host*'s."""
+    try:
+        yield
+    except ValueError as e:
+        if not strict:
+            raise
+        raise LinkCommandFailedError(f"{host.id}: {command!r} gave no usable answer: {e}") from e
+
+
+async def read_links(host: Any, *, strict: bool = False) -> dict[str, LinkInfo]:
+    """Read which devices *host* has; a host that cannot say and one that was lost differ.
+
+    With *strict* an answer with a line :func:`parse_ip_link` cannot read is no
+    answer, for a caller to whom a device that is not in it is not there.
+    """
     result = _checked(host, LINK_SHOW_COMMAND, await exec_result(host, LINK_SHOW_COMMAND))
-    return parse_ip_link(result.output)
+    with _parsing(host, LINK_SHOW_COMMAND, strict=strict):
+        return parse_ip_link(result.output, strict=strict)
 
 
-async def read_all_qdiscs(host: Any) -> dict[str, str]:
+async def read_all_qdiscs(host: Any, *, strict: bool = False) -> dict[str, str]:
     """Read the qdiscs of every interface of *host*, as :func:`qdiscs_by_device` gives them.
 
+    *strict* is :func:`read_links`'s.
+
     Raises:
+        LinkCommandFailedError: *strict* was given, and the answer does not say what is there.
         CommandRejectedError: *host* answered that it does not say.
         LinkHostUnreachableError: it did not answer to the end, so nothing is known.
     """
     result = _checked(host, ALL_QDISCS_COMMAND, await exec_result(host, ALL_QDISCS_COMMAND))
-    return qdiscs_by_device(result.output)
+    with _parsing(host, ALL_QDISCS_COMMAND, strict=strict):
+        return qdiscs_by_device(result.output, strict=strict)
 
 
 def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
@@ -519,22 +607,25 @@ def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
 
 
 async def read_receive_side(
-    host: Any, netdev: str, *, links: dict[str, LinkInfo] | None = None
+    host: Any, netdev: str, *, links: dict[str, LinkInfo] | None = None, strict: bool = False
 ) -> ReceiveSide:
     """Read what *netdev* has on its receiving side on *host*, whose *links* may be given.
 
     The hook's filters are read last. Whoever deletes the hook on this
     answer runs no other command before that.
+
+    With *strict* an answer that does not say what is there is a ``ValueError``
+    (:func:`ensure_qdiscs_readable`, :func:`ensure_filters_readable`).
     """
     if links is None:
-        links = await read_links(host)
+        links = await read_links(host, strict=strict)
     interface_index(host, netdev, links)
-    return parse_receive_side(
-        netdev,
-        links,
-        qdisc_output=(await exec_read(host, qdisc_command(netdev))).output,
-        filter_output=(await exec_read(host, filter_command(netdev))).output,
-    )
+    qdiscs = (await exec_read(host, qdisc_command(netdev))).output
+    filters = (await exec_read(host, filter_command(netdev))).output
+    if strict:
+        ensure_qdiscs_readable(qdiscs)
+        ensure_filters_readable(filters)
+    return parse_receive_side(netdev, links, qdisc_output=qdiscs, filter_output=filters)
 
 
 async def make_device(host: Any, device: str, created: set[str]) -> LinkInfo:

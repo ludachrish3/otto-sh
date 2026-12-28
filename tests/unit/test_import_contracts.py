@@ -134,6 +134,15 @@ IMPORT_CONTRACTS: dict[str, list[str]] = {
         "otto.host.embedded_host",
         "otto.host.transfer.nc",
     ],
+    # A unix host's impairment verbs import the link code when one runs.
+    "from otto.host import UnixHost": [
+        "otto.link.host_form",
+        "otto.link.manage",
+        "otto.link.model",
+        "otto.link.netem",
+        "otto.link.placement",
+        "otto.link.sitecore",
+    ],
     # Host-class discovery (the dynamic `otto host` CLI) opens no connection.
     "from otto.host.os_profile import HOST_CLASSES, get_host_class": [
         "aioftp",
@@ -334,9 +343,10 @@ IMPORT_ONLY_DECLARED: dict[str, list[str]] = {
     # non-options class through otto.params when called (#1942).
     "otto.instruction_catalog": ["otto.pre_lab_scope", "otto.params"],
     # The impairment vocabulary, the impairer registry, the built-in netem
-    # impairer and the impairment options sit in the foundation layer, below the
-    # host specs that read the registry. Each loads its declared dependencies at
-    # import, and nothing else.
+    # impairer, the impairment options and the slot a unix host's verbs call sit in
+    # the foundation layer, below the host classes. Each loads its declared
+    # dependencies at import, and nothing else.
+    "otto.link.host_slot": [],
     "otto.link.impairer": [],
     "otto.link.netem": [],
     "otto.link.options": [],

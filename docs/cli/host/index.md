@@ -130,6 +130,7 @@ when called from Python with no explicit `user=` of its own.
 | `read-file` | Print a file's text contents |
 | `write-file` | Write text to a file on the host |
 | `probe` | Measure the host's userland capabilities and its protocols, declared values included, and print one pin to paste; exit 3 when the lab data declares something that cannot work on the host ({ref}`probe-exit-code`). Run it once per Unix host, BusyBox included, while setting up a lab ({ref}`probing-hosts`) |
+| `impairments` | List otto's network impairments on the host's interfaces, whoever placed them ({doc}`capabilities/impairments`) |
 | `forget-key` | Remove the host's SSH host-key entries so the next connection records its new key ({ref}`forget-key`) |
 
 ## Listing hosts

@@ -18,7 +18,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Collection
 from dataclasses import dataclass, field, fields
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from typing_extensions import final
 
@@ -272,6 +272,11 @@ class Selector:
         if self.side:
             text += f" {self.side}"
         return text
+
+
+def selector_order(selector: Selector) -> list[Any]:
+    """Return what every listing sorts its selectors by: the ports first."""
+    return [selector.port, selector.last, selector.proto or "", selector.side or ""]
 
 
 def scope_contains(outer: Selector, inner: Selector) -> bool:
@@ -536,7 +541,7 @@ class LinkImpairer(ABC):
 
     otto then redirects that traffic to an ``ifb`` device of its own and asks
     this impairer for its usual tree on that device, so there is nothing more
-    to build. It has to say how its trees are recognised (:attr:`own_roots`,
+    to build. It has to say how its trees are recognized (:attr:`own_roots`,
     :attr:`own_leaf`). Defaults off so third-party impairers are unaffected;
     such an impairer is refused for the receiving direction."""
 
