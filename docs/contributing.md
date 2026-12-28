@@ -441,7 +441,7 @@ there with their sums, that every file is one the names ask for, that every pinn
 (the kernel's image and modules of one version). It runs after a restore and after a fill alike, and
 `up` runs it again before anything starts. The kernel and `libcrypt` debs are unpinned on purpose: they
 are the archive's current ones on the day the entry is filled. The key does not name that day: an
-entry GitHub dropped (unused for a week, or evicted for room) is refilled under the same key with
+entry that is gone (unused for a week, or evicted for room) is refilled under the same key with
 the archive's current debs, and a pull request's own entry may differ from `main`'s. One run is
 consistent, since it takes one directory, whole. The artifact is stored uncompressed, and uploaded only when a guests lane will take it; a push to
 `main` fills `main`'s entry.
@@ -487,7 +487,7 @@ is that of `bash scripts/bed/guests/zephyr_build.sh inputs`: every file and reci
 firmware is built from. There is no fallback key, so a changed input is a miss and a build.
 A pull request's cache belongs to that pull request: its first run builds, and later pushes
 with the same inputs hit. A push to `main` builds the entry that every pull request can use, and
-GitHub deletes an entry that nobody has used for a week.
+the daily cache prune (`actions-cache-prune.yml`) deletes an entry that nobody has used for a week.
 After a restore or a build alike, `zephyr_build.sh verify` runs before the artifact is
 uploaded, and a directory that does not verify fails the job naming the file; it is never
 rebuilt in silence. Only a build that verified saves the cache.
