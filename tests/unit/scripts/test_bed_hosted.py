@@ -417,17 +417,41 @@ def test_a_lane_is_named_by_its_goal_and_runs_its_own_line():
         "conformance-bed-unix",
         "stability-tunnel",
         "conformance-bed-guests",
+        "coverage-bed-guests",
+        "stability-unix",
+        "stability-embedded",
     }
 
 
-def test_the_table_is_what_bed_yml_ran_before_it_had_one():
+def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_products():
+    lane = hosted.RunnerLane
     expected = {
-        "make coverage-bed-unix": hosted.RunnerLane("unix", False),
-        "make conformance-bed-unix": hosted.RunnerLane("unix", False),
-        gate_scope.STABILITY_TUNNEL: hosted.RunnerLane("unix", False),
-        "make conformance-bed-guests": hosted.RunnerLane("unix,busybox,embedded,chaos", True),
+        "make coverage-bed-unix": lane("unix"),
+        "make conformance-bed-unix": lane("unix"),
+        gate_scope.STABILITY_TUNNEL: lane("unix"),
+        "make conformance-bed-guests": lane(
+            "unix,busybox,embedded,chaos", firmware=True, guest_files=True
+        ),
+        "make coverage-bed-guests": lane(
+            "unix,busybox,embedded,chaos",
+            firmware=True,
+            guest_files=True,
+            products="arm",
+            by_hand=True,
+        ),
+        gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True, by_hand=True),
+        gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True, by_hand=True),
     }
     assert expected == hosted.RUNNER_LANES
+    assert [key for key, row in hosted.RUNNER_LANES.items() if row.guests] == [
+        key for key in expected if expected[key].labs != "unix"
+    ]
+
+
+def test_no_lane_that_starts_by_hand_is_hosted():
+    by_hand = {key for key, row in hosted.RUNNER_LANES.items() if row.by_hand}
+    assert by_hand
+    assert not by_hand & set(gate_scope.HOSTED_LANES)
 
 
 def test_the_table_hosts_exactly_the_four_proven_lanes():
@@ -440,7 +464,7 @@ def test_the_table_hosts_exactly_the_four_proven_lanes():
     assert all(key in hosted.RUNNER_LANES for key in gate_scope.HOSTED_LANES)
 
 
-def test_a_pull_requests_own_bed_run_has_no_lane_for_every_lane_is_hosted():
+def test_a_pull_requests_own_bed_run_has_no_lane_for_every_lane_is_hosted_or_starts_by_hand():
     """bed.yml's own run: both matrices are empty and their jobs are skipped."""
     assert hosted.lanes_for("pull_request") == {"unix": [], "guests": []}
 
@@ -457,8 +481,23 @@ def _keys(records):
 
 def test_a_manual_run_has_every_lane_and_a_push_has_none():
     every = hosted.lanes_for("workflow_dispatch")
-    assert _keys(every["unix"]) + _keys(every["guests"]) == list(hosted.RUNNER_LANES)
+    assert sorted(_keys(every["unix"]) + _keys(every["guests"])) == sorted(hosted.RUNNER_LANES)
     assert hosted.lanes_for("push") == {"unix": [], "guests": []}
+
+
+def test_the_by_hand_lanes_are_in_a_manual_run_and_a_call_but_never_a_pull_requests():
+    by_hand = [
+        "make coverage-bed-guests",
+        gate_scope.STABILITY_UNIX,
+        gate_scope.STABILITY_EMBEDDED,
+    ]
+    manual = hosted.lanes_for("workflow_dispatch")
+    assert set(by_hand) <= set(_keys(manual["guests"]))
+    asked = hosted.lanes_for("pull_request", json.dumps(by_hand))
+    assert _keys(asked["guests"]) == by_hand
+    assert asked["unix"] == []
+    ran = hosted.lanes_for("pull_request")
+    assert not set(by_hand) & set(_keys(ran["unix"]) + _keys(ran["guests"]))
 
 
 def test_a_record_names_the_job_the_command_and_the_labs():
@@ -468,11 +507,45 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "lane": "conformance-bed-guests",
             "command": "make conformance-bed-guests",
             "labs": "unix,busybox,embedded,chaos",
-        }
+            "firmware": "true",
+            "guest_files": "true",
+            "products": "",
+        },
+        {
+            "lane": "coverage-bed-guests",
+            "command": "make coverage-bed-guests",
+            "labs": "unix,busybox,embedded,chaos",
+            "firmware": "true",
+            "guest_files": "true",
+            "products": "arm",
+        },
+        {
+            "lane": "stability-unix",
+            "command": gate_scope.STABILITY_UNIX,
+            "labs": "unix,busybox",
+            "firmware": "false",
+            "guest_files": "true",
+            "products": "",
+        },
+        {
+            "lane": "stability-embedded",
+            "command": gate_scope.STABILITY_EMBEDDED,
+            "labs": "embedded",
+            "firmware": "true",
+            "guest_files": "false",
+            "products": "",
+        },
     ]
     tunnel = [r for r in hosted.lanes_for("workflow_dispatch")["unix"] if "tunnel" in r["lane"]]
     assert tunnel == [
-        {"lane": "stability-tunnel", "command": gate_scope.STABILITY_TUNNEL, "labs": "unix"}
+        {
+            "lane": "stability-tunnel",
+            "command": gate_scope.STABILITY_TUNNEL,
+            "labs": "unix",
+            "firmware": "false",
+            "guest_files": "false",
+            "products": "",
+        }
     ]
 
 
@@ -495,9 +568,12 @@ def test_the_lanes_of_a_pull_request_and_of_a_call_are_disjoint_and_add_up_to_th
     if held:
         called = hosted.lanes_for("pull_request", json.dumps(list(held)))
         asked = _keys(called["unix"]) + _keys(called["guests"])
+    by_hand = [key for key, lane in hosted.RUNNER_LANES.items() if lane.by_hand]
     assert not set(ran) & set(held), "no lane runs twice"
     assert sorted(asked) == sorted(held)
-    assert sorted(ran + asked) == sorted(hosted.RUNNER_LANES)
+    assert not set(ran) & set(by_hand), "a pull request never runs a lane that starts by hand"
+    left = [key for key in by_hand if key not in held]
+    assert sorted(ran + asked + left) == sorted(hosted.RUNNER_LANES)
 
 
 def test_a_called_run_has_exactly_the_lanes_asked_for_whatever_the_event():

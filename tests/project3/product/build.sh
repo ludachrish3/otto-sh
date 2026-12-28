@@ -16,12 +16,14 @@
 #   OTTO                     the otto whose shipped patch and starter this build
 #                            consumes, e.g. <checkout>/.venv/bin/otto
 #
-# Env overrides (default to the dev VM's Vagrant-provisioned locations):
+# Env overrides (default to `install_root` of scripts/bed/zephyr_guests.json, where the lab file's
+# toolchains name them too, not to $HOME. The provisioners (zephyr_build.sh build) install under
+# their own $HOME, which on a bed host is the same directory):
 #   ZVER                     Zephyr version tag                (v3_7)
-#   ZEPHYR_VENV              python venv with west            (~/zephyr-venv-<zver>)
-#   ZEPHYR_WORKSPACE         the Zephyr west workspace        (~/zephyrproject-<zver>)
+#   ZEPHYR_VENV              python venv with west            (<install_root>/zephyr-venv-<zver>)
+#   ZEPHYR_WORKSPACE         the Zephyr west workspace        (<install_root>/zephyrproject-<zver>)
 #   ZSDK                     the Zephyr SDK release           (versions.<zver>.sdk of scripts/bed/zephyr_guests.json)
-#   ZEPHYR_SDK_INSTALL_DIR   the Zephyr SDK                   (~/zephyr-sdk-<ver>)
+#   ZEPHYR_SDK_INSTALL_DIR   the Zephyr SDK                   (<install_root>/zephyr-sdk-<ver>)
 #   BOARD                    board name passed to west build   (the table's ARM board for <zver>; none for v2_7)
 #
 # SDK layout note: SDK 0.16.8 (used for 2.7/3.7) has a flat layout:
@@ -62,8 +64,11 @@ if [ ! -x "$(dirname "$OTTO")/python" ]; then
     exit 1
 fi
 
-ZEPHYR_VENV="${ZEPHYR_VENV:-$HOME/zephyr-venv-${ZVER}}"
-ZEPHYR_WORKSPACE="${ZEPHYR_WORKSPACE:-$HOME/zephyrproject-${ZVER}}"
+# Where the venvs, workspaces and SDKs are: the table's install root, asked of its reader like the
+# SDK and the board below.
+INSTALL_ROOT="$(python3 -B "$TOPLEVEL/scripts/bed/zephyr_guests.py" get install_root)"
+ZEPHYR_VENV="${ZEPHYR_VENV:-$INSTALL_ROOT/zephyr-venv-${ZVER}}"
+ZEPHYR_WORKSPACE="${ZEPHYR_WORKSPACE:-$INSTALL_ROOT/zephyrproject-${ZVER}}"
 # The SDK of each Zephyr version is in scripts/bed/zephyr_guests.json, the one copy of the version
 # map; ask its reader rather than restate it. An unknown version is refused, by name.
 if [ -z "${ZSDK:-}" ]; then
@@ -72,7 +77,7 @@ if [ -z "${ZSDK:-}" ]; then
         exit 1
     }
 fi
-ZEPHYR_SDK_INSTALL_DIR="${ZEPHYR_SDK_INSTALL_DIR:-$HOME/zephyr-sdk-${ZSDK}}"
+ZEPHYR_SDK_INSTALL_DIR="${ZEPHYR_SDK_INSTALL_DIR:-$INSTALL_ROOT/zephyr-sdk-${ZSDK}}"
 export ZEPHYR_SDK_INSTALL_DIR
 
 # The extension is built for the board of the base image it loads into: the one board the table's

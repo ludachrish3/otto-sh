@@ -772,6 +772,18 @@ def verify_firmware(shell: Shell, firmware: Path) -> Path:
     return absolute
 
 
+def holds_zephyr(scripts: "Mapping[str, Sequence[str]]") -> bool:
+    """Whether a view's guest scripts include Zephyr: the view that takes ``--firmware``."""
+    return any("zephyr" in names for names in scripts.values())
+
+
+def seeded_hosts(scripts: "Mapping[str, Sequence[str]]") -> "set[str]":
+    """Return the hosts whose guest scripts download files when they start (``--guest-files``)."""
+    from scripts.bed import guest_files as guest_files_job
+
+    return {key for key, names in scripts.items() if guest_files_job.takes_files(names)}
+
+
 def up(
     shell: Shell,
     *,
@@ -804,13 +816,13 @@ def up(
     chosen = hosts_of(table, view.hosts)
     scripts = view.scripts()
     mounted: "Path | None" = None
-    if any("zephyr" in names for names in scripts.values()):
+    if holds_zephyr(scripts):
         if firmware is None:
             raise BedError("the view holds Zephyr guests: `up` needs --firmware DIR")
         mounted = verify_firmware(shell, firmware)
     elif firmware is not None:
         raise BedError("--firmware was given, and the view holds no Zephyr guest")
-    seeded = {key for key, names in scripts.items() if guest_files_job.takes_files(names)}
+    seeded = seeded_hosts(scripts)
     if seeded:
         if guest_files is None:
             raise BedError(

@@ -39,7 +39,9 @@ GUESTS_IF = (
     "${{ !cancelled() && needs.admission.result == 'success'"
     " && needs.admission.outputs.guests != '[]' }}"
 )
-_BED_LANE_WORDS = re.compile(r"coverage-bed|conformance-bed|stability-tunnel")
+_BED_LANE_WORDS = re.compile(
+    r"coverage-bed|conformance-bed|stability-tunnel|stability-unix|stability-embedded"
+)
 
 
 def _load(name: str) -> "dict[str, Any]":
@@ -81,7 +83,11 @@ def test_it_runs_on_pull_requests_and_pushes_to_main_by_hand_and_when_called():
     assert set(triggers) == {"pull_request", "push", "workflow_dispatch", "workflow_call"}
     assert triggers["pull_request"] == {"branches": ["main"]}
     assert triggers["push"] == {"branches": ["main"]}
-    assert "runs" in triggers["workflow_dispatch"]["inputs"]
+    manual = triggers["workflow_dispatch"]["inputs"]
+    assert "runs" in manual
+    # The same list a call gives, optional: the one `inputs.lanes` admission reads in both.
+    assert (manual["lanes"]["type"], manual["lanes"]["required"]) == ("string", False)
+    assert "default" not in manual["lanes"], "an empty value runs every lane"
     [(name, declared)] = triggers["workflow_call"]["inputs"].items()
     assert (name, declared["type"], declared["required"]) == ("lanes", "string", True)
 
@@ -482,22 +488,30 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     up, lane = _guests_step("Bring the bed up"), _guests_step("Run the lane")
     assert fetch["uses"] == "actions/download-artifact@v8"
     assert fetch["with"] == {"name": "firmware", "path": "${{ runner.temp }}/firmware"}
-    assert (
-        up["run"] == "uv run python -m scripts.bed.runner_bed up"
-        ' --firmware "$RUNNER_TEMP/firmware" --images "$RUNNER_TEMP/images"'
-        ' --guest-files "$RUNNER_TEMP/guest-files"'
-    )
+    assert _commands(up["run"]) == [
+        "set -euo pipefail",
+        'options=(--images "$RUNNER_TEMP/images")',
+        'if [ "$NEEDS_FIRMWARE" = true ]; then options+=(--firmware "$RUNNER_TEMP/firmware"); fi',
+        (
+            'if [ "$NEEDS_GUEST_FILES" = true ]; then'
+            ' options+=(--guest-files "$RUNNER_TEMP/guest-files"); fi'
+        ),
+        'uv run python -m scripts.bed.runner_bed up "${options[@]}"',
+    ]
     assert names.index(fetch["name"]) < names.index(up["name"]) < names.index(lane["name"])
     assert names.index("The firmware job must have succeeded") == 0
     assert lane["run"].strip() == LANE_RUNS
     assert "if" not in lane
     assert "continue-on-error" not in lane
-    assert (
+    bounded = (
         _guests_step("Bring the bed up")["timeout-minutes"]
         + lane["timeout-minutes"]
         + _guests_step("Diagnostics")["timeout-minutes"]
-        < GUESTS_JOB["timeout-minutes"]
     )
+    preparation = _guests_step("Make the Zephyr workspaces")["timeout-minutes"]
+    others, with_products = _guests_timeouts()
+    assert bounded < others, "a lane with no products has the jobs's own 120 minutes"
+    assert bounded + preparation < with_products, "the products lane's preparation is budgeted"
     kept = _guests_step("Keep the results")
     assert "reports/conformance-part-observations" in kept["with"]["path"]
     assert kept["continue-on-error"] is True
@@ -762,7 +776,7 @@ def test_the_guests_lane_is_red_not_skipped_without_the_guest_files_and_takes_th
     setup = "Set up the toolchain and the bed's own commands"
     assert names.index(guard["name"]) < names.index(setup)
     assert names.index(fetch["name"]) < names.index(up["name"])
-    assert "if" not in fetch
+    assert fetch["if"] == "matrix.record.guest_files == 'true'"
     for step in GUESTS_STEPS:
         if "always()" in step.get("if", ""):
             assert "needs.guest-files.result == 'success'" in step["if"], step["name"]
@@ -774,7 +788,7 @@ def test_the_unix_lanes_take_no_guest_files_and_pass_none_to_up():
 
 
 def test_the_guest_files_a_guests_lane_needs_follow_from_the_runner_lanes_table():
-    """Which lanes need the files is the table's ``guests`` flag, read by admission; no lane is
+    """Which lanes need the files is the table's ``guest_files`` flag, read by admission; no lane is
     named in the job, and `up` itself refuses a view that has them without the option."""
     text = (_WORKFLOWS / "bed.yml").read_text()
     for key in RUNNER_LANES:
@@ -1023,3 +1037,61 @@ def test_the_verdict_job_takes_the_head_as_workspace_only_when_the_head_judges()
     for step in steps[1:-1]:
         assert step["if"] == "needs.bed-scope.outputs.judge != 'none'", step
     assert "worktree" not in steps[-1]["run"]
+
+
+# --- what a lane needs of the jobs it depends on, by its own record ---------------------------
+
+
+def _guests_timeouts() -> "tuple[int, int]":
+    """The guests job's time limit for a lane with no products and for one with: the two numbers
+    of the expression the job gives."""
+    found = re.fullmatch(
+        r"\$\{\{ matrix\.record\.products != '' && (\d+) \|\| (\d+) \}\}",
+        GUESTS_JOB["timeout-minutes"],
+    )
+    assert found, GUESTS_JOB["timeout-minutes"]
+    return int(found.group(2)), int(found.group(1))
+
+
+# --- the lane that builds the coverage products ----------------------------------------------
+
+PRODUCTS_IF = "matrix.record.products != ''"
+
+
+def _product_steps() -> "list[dict[str, Any]]":
+    return [s for s in GUESTS_STEPS if s.get("if", "") == PRODUCTS_IF]
+
+
+def test_the_products_steps_are_the_guests_lanes_alone_between_its_setup_and_its_bed():
+    names = [s.get("name") for s in GUESTS_STEPS]
+    steps = _product_steps()
+    assert [s["name"] for s in steps] == [
+        "The home of the Zephyr workspaces",
+        "The packages the Zephyr builds need",
+        "Make the Zephyr workspaces, venvs and SDKs the products build in",
+    ]
+    first, last = (names.index(steps[0]["name"]), names.index(steps[-1]["name"]))
+    setup = names.index("Set up the toolchain and the bed's own commands")
+    assert setup < first < last < names.index("Fetch the base images")
+    for step in STEPS:
+        assert "products" not in str(step.get("if", "")), "the unix lanes install none of it"
+        assert "workspaces" not in step.get("name", "")
+    assert "products" not in str(LANE_JOB.get("env", {}))
+
+
+def test_the_checkout_takes_the_submodule_only_for_the_products_lane():
+    [checkout] = [s for s in GUESTS_STEPS if s.get("uses", "").startswith("actions/checkout")]
+    assert checkout["with"] == {"submodules": "${{ matrix.record.products != '' }}"}
+
+
+def test_the_workspaces_are_made_by_the_scripts_own_verb_for_the_group_of_the_lanes_record():
+    home, packages, make = _product_steps()
+    assert make["env"]["PRODUCT_GROUP"] == "${{ matrix.record.products }}"
+    assert "PRODUCT_GROUP" not in home["run"]
+    assert "zephyr_guests.py get install_root" in home["run"], "the table's, never a path here"
+    assert "/home/" not in "".join(s.get("run", "") for s in _product_steps())
+    assert packages["run"] == "sudo bash scripts/bed/guests/zephyr_build.sh packages"
+    assert make["run"] == 'bash scripts/bed/guests/zephyr_build.sh workspaces "$PRODUCT_GROUP"'
+    names = [s.get("name") for s in GUESTS_STEPS]
+    assert names.index(home["name"]) < names.index(packages["name"]) < names.index(make["name"])
+    assert make["timeout-minutes"] <= 30

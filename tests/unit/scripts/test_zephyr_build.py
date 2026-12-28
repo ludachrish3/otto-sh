@@ -1690,3 +1690,93 @@ def test_a_cut_between_two_groups_leaves_the_first_complete_and_the_second_refus
     again = bed.run_script("build", "x86", "arm")
     assert again.returncode == 0, again.stderr
     assert bed.run_script("verify").returncode == 0
+
+
+# --- workspaces: the products' part of the build ---------------------------------------------
+
+
+@pytest.fixture
+def root_bed(bed: ZephyrBed, tmp_path: Path) -> ZephyrBed:
+    """A bed whose table's install root is a directory of its own, apart from the home: the
+    case of a user whose home is not where the tests and the lab file look."""
+    root = tmp_path / "install-root"
+    root.mkdir()
+    bed.edit_table(lambda table: table.update(install_root=str(root)))
+    return bed
+
+
+def _root(bed: ZephyrBed) -> Path:
+    return Path(bed.table["install_root"])
+
+
+def test_workspaces_make_the_arm_versions_under_the_install_root_and_build_nothing(root_bed):
+    bed = root_bed
+    run = bed.run_script("workspaces", "arm")
+    assert run.returncode == 0, run.stderr
+    root = _root(bed)
+    for version, sdk in (("v3_7", "0.16.8"), ("v4_4", "1.0.1")):
+        assert (root / f"zephyrproject-{version}" / ".west" / "config").is_file()
+        assert (root / f"zephyr-venv-{version}" / "bin" / "activate").is_file()
+        assert (root / f"zephyr-sdk-{sdk}").is_dir()
+    assert not (root / "zephyrproject-v2_7").exists(), "x86's version is not the group's"
+    assert _builds(run) == []
+    assert not bed.out.exists(), "no firmware directory in the home: nothing was built"
+    assert not (root / bed.table["firmware_dir"]).exists(), "nor in the install root"
+    assert sorted(p.name for p in bed.home.iterdir() if p.name.startswith("zephyr")) == []
+
+
+def test_workspaces_apply_the_versions_patches_like_a_build_does(root_bed):
+    run = root_bed.run_script("workspaces", "arm")
+    assert run.returncode == 0, run.stderr
+    tree = _root(root_bed) / "zephyrproject-v3_7" / "zephyr"
+    assert (tree / "p37a.txt").read_text().strip() == "patched by v3_7-first.patch"
+    assert (tree / "p27a.txt").read_text().strip() == "original"
+
+
+def test_workspaces_a_second_time_reuse_what_the_first_made_and_prepare_it_again(root_bed):
+    first = root_bed.run_script("workspaces", "arm")
+    assert first.returncode == 0, first.stderr
+    assert len([c for c in first.calls if c.startswith("west update")]) == 2
+    tree = _root(root_bed) / "zephyrproject-v3_7" / "zephyr"
+    (tree / "p37a.txt").write_text("edited by hand\n")
+    again = root_bed.run_script("workspaces", "arm")
+    assert again.returncode == 0, again.stderr
+    assert [c for c in again.calls if c.startswith("west init")] == []
+    assert [c for c in again.calls if c.startswith("wget")] == []
+    assert [c for c in again.calls if c.startswith("python3 -m venv")] == []
+    assert len([c for c in again.calls if c.startswith("west update")]) == 2, "both are updated"
+    assert (tree / "p37a.txt").read_text().strip() == "patched by v3_7-first.patch"
+
+
+def test_workspaces_refuse_a_workspace_that_is_not_the_scripts_before_changing_anything(root_bed):
+    foreign = _root(root_bed) / "zephyrproject-v3_7"
+    foreign.mkdir()
+    (foreign / "mine.txt").write_text("a person's file\n")
+    run = root_bed.run_script("workspaces", "arm")
+    assert run.returncode != 0
+    assert str(foreign) in run.stderr
+    assert [c for c in run.calls if c.startswith(("west", "wget", "git clone"))] == []
+    assert (foreign / "mine.txt").read_text() == "a person's file\n"
+
+
+def test_workspaces_refuse_an_install_root_that_is_not_a_writable_directory_naming_it(root_bed):
+    root = _root(root_bed)
+    root.rmdir()
+    run = root_bed.run_script("workspaces", "arm")
+    assert run.returncode != 0
+    assert str(root) in run.stderr
+    assert run.calls == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [(), ("--adopt",), ("arm", "--adopt"), ("arm", "--out", "x"), ("--out", "x", "arm"), ("mips",)],
+)
+def test_workspaces_take_one_or_more_groups_and_no_option(root_bed, args):
+    """`--adopt` is for a bed host's own provisioner and `--out` is the build's: not here. A
+    group is named, never taken to be all of them."""
+    run = root_bed.run_script("workspaces", *args)
+    assert run.returncode != 0, args
+    assert run.stderr, args
+    assert [c for c in run.calls if c.startswith(("west", "wget", "git"))] == [], args
+    assert not [p for p in _root(root_bed).iterdir() if p.name.startswith("zephyr")], args
