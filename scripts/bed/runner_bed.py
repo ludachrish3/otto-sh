@@ -18,21 +18,25 @@ bed's own scripts: ``uv run python -m scripts.bed.runner_bed <command>``, with t
 ``setup``, ``preflight``, ``up``, ``down``, ``diagnostics`` and ``run``. The sequence a job (or a
 person) runs is in docs/contributing.md, "The bed on GitHub".
 
-``up [--firmware DIR] [--images DIR]`` builds the image targets the view needs from the checkout,
-each once (``target_of`` chooses a host's from its roles and guest scripts: ``host`` for test1
-to test3, ``busybox`` for test1 with its guests, ``zephyr`` for test4, which has no role), loads the
-kernel modules, makes the networks, starts the containers (each from its own target's image, with a
-one-line run file mounted: its host id and its guest scripts), checks that every
-interface (eth0 to eth2) has its name and an address in its network, waits for every host's roles
-to finish (``otto-bed.service`` is ``active``; a role includes the docker host's image pulls and
-the guest scripts' installs; ``failed`` ends the wait at once, with that host's journal), waits
-for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP answer) and
+``up [--firmware DIR] [--images DIR] [--guest-files DIR]`` builds the image targets the view needs
+from the checkout, each once (``target_of`` chooses a host's from its roles and guest scripts:
+``host`` for test1 to test3, ``busybox`` for test1 with its guests, ``zephyr`` for test4, which has
+no role), loads the kernel modules, makes the networks, starts the containers (each from its own
+target's image, with a one-line run file mounted: its host id and its guest scripts), checks
+that every interface (eth0 to eth2) has its name and an address in its network, waits for every
+host's roles to finish (``otto-bed.service`` is ``active``; a role includes the docker host's image
+pulls and the guest scripts' installs; ``failed`` ends the wait at once, with that host's journal),
+waits for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP answer) and
 runs ``scripts/lab_health.py``. A view with Zephyr guests needs ``--firmware DIR``: the firmware
 job's output, checked by ``zephyr_build.sh verify`` before anything starts and mounted read-only
 where ``zephyr.sh`` looks for it. ``--images DIR`` is the base-images job's output
 (``scripts/bed/base_images.py``): before anything is built it is verified and served by a plain
 registry on the runner, which the runner's Docker and each container's Docker have as their
-mirror, so Docker Hub is asked only for a name the directory lacks. ``setup`` returns
+mirror, so Docker Hub is asked only for a name the directory lacks. A view with guests that
+download files when they start (the BusyBox kernel and dropbear, the reboot guest's cloud image)
+needs ``--guest-files DIR``, the guest-files job's output (``scripts/bed/guest_files.py``): it is
+verified before anything starts and mounted read-only where those guest scripts look for it,
+and they take every such file from it and download nothing. ``setup`` returns
 ``preflight``'s status, so there is no separate preflight step. ``diagnostics`` never opens a
 console: the console server is single-client, and a read would take the test's place, and every
 command it runs has a time limit.
@@ -50,6 +54,7 @@ own processes, with ``docker-init`` as PID 1 to reap them, and runs again as the
 import argparse
 import asyncio
 import getpass
+import hashlib
 import ipaddress
 import os
 import re
@@ -174,8 +179,8 @@ included; the rest is room for a slow registry. ``otto-bed.service``'s own start
 sooner, naming the image."""
 GUEST_SETUP_TIMEOUT_S = 960
 """How long the roles may take when the view holds guests: ``otto-bed.service`` runs their guest
-scripts, which build the BusyBox images and fetch the reboot guest's 600 MB image. The unit's own
-start timeout (900 s) ends first, with that host's journal."""
+scripts, which build the BusyBox images and take the reboot guest's 600 MB image from the
+guest-files directory. The unit's own start timeout (900 s) ends first, with that host's journal."""
 DIAGNOSTIC_TIMEOUT_S = 10
 """How long one diagnostic command may run: a wedged host, whose every command overruns, must
 leave time for the others within the step's limit in bed.yml."""
@@ -252,6 +257,31 @@ def _text(value: "str | bytes | None") -> str:
     if value is None:
         return ""
     return value if isinstance(value, str) else value.decode("utf-8", errors="replace")
+
+
+def sha256_of(path: Path) -> str:
+    """Return the hex sha256 of the file *path*, read in blocks."""
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def require_new_directory(out: Path) -> None:
+    """Refuse *out* unless it is absent or empty: a fill of the bed's caches needs a new one.
+
+    Raises:
+        BedError: *out* holds something.
+    """
+    if out.exists() and any(out.iterdir()):
+        raise BedError(f"{out} is not empty: a fill needs a new directory")
+
+
+def hand_back(shell: Shell, out: Path) -> None:
+    """Give the tree *out*, which a privileged command wrote into, to the user that runs this."""
+    owner = f"{os.getuid()}:{os.getgid()}"
+    shell.run(["chown", "-R", owner, str(out.resolve())], privileged=True)
 
 
 def _status(returncode: int) -> int:
@@ -427,6 +457,7 @@ def container_command(
     *,
     run_file: Path,
     firmware: "Path | None" = None,
+    guest_files: "Path | None" = None,
     daemon_json: "Path | None" = None,
 ) -> "list[str]":
     """Return the ``docker run`` command of host *key*.
@@ -436,7 +467,9 @@ def container_command(
     inner Docker sets its own firewall policy, and each network under its interface name at
     the host's address. *run_file* is mounted where the boot script reads it; *firmware*, for
     the host that runs the Zephyr guests, where ``zephyr.sh`` looks for the elf files, read-only;
-    *daemon_json* is the inner Docker's configuration, read-only, when the runner serves a mirror.
+    *guest_files*, for a host whose guest scripts download files, where they look for them
+    (:func:`guest_files_mount`), read-only; *daemon_json* is the inner Docker's configuration,
+    read-only, when the runner serves a mirror.
     """
     row = table["host"][key]
     addresses = {"mgmt": row["mgmt_ip"], "data": row["data_ip"]}
@@ -459,6 +492,8 @@ def container_command(
     ]
     if firmware is not None:
         argv += ["-v", f"{firmware}:{firmware_mount()}:ro"]
+    if guest_files is not None:
+        argv += ["-v", f"{guest_files}:{guest_files_mount()}:ro"]
     if daemon_json is not None:
         argv += ["-v", f"{daemon_json}:{DAEMON_JSON}:ro"]
     for net in networks(table):
@@ -475,6 +510,14 @@ def firmware_mount() -> str:
     """Return where ``zephyr.sh`` looks for the firmware in a host: the table's own default."""
     table = zephyr_guests.read_table()
     return f"{table['install_root']}/{table['firmware_dir']}"
+
+
+def guest_files_mount() -> str:
+    """Return where the guest scripts look for their downloaded files in a host.
+
+    ``guest_files_dir`` of ``hosts.json``, which ``guests/_seed.sh`` reads as text: one home.
+    """
+    return str(hosts_table.read_hosts()["bed"]["guest_files_dir"])
 
 
 def run_file_text(key: str, scripts: "Mapping[str, list[str]]") -> str:
@@ -734,6 +777,7 @@ def up(
     *,
     firmware: "Path | None" = None,
     images: "Path | None" = None,
+    guest_files: "Path | None" = None,
     timeout_s: "float | None" = None,
     poll_s: float = 2,
     guests_timeout_s: float = GUESTS_TIMEOUT_S,
@@ -743,9 +787,16 @@ def up(
     *timeout_s* is how long the roles may take: :data:`ROLES_TIMEOUT_S`, or with guests
     :data:`GUEST_SETUP_TIMEOUT_S`, since the boot script runs each guest script's install and
     start in them. *images* is a directory ``base_images fill`` made: it is served as the mirror
-    of the runner and its containers before anything is built.
+    of the runner and its containers before anything is built. *guest_files* is a directory
+    ``guest_files fill`` made: the view needs it when a guest script of it downloads files
+    (``guest_files.takes_files``), refuses it otherwise, and it is verified before anything starts.
+
+    Raises:
+        BedError: A needed option is absent, one is given that the view does not use, or a
+            directory does not verify.
     """
     from scripts.bed import base_images
+    from scripts.bed import guest_files as guest_files_job
 
     table = hosts_table.read_hosts()
     labs = view_labs()
@@ -759,6 +810,17 @@ def up(
         mounted = verify_firmware(shell, firmware)
     elif firmware is not None:
         raise BedError("--firmware was given, and the view holds no Zephyr guest")
+    seeded = {key for key, names in scripts.items() if guest_files_job.takes_files(names)}
+    if seeded:
+        if guest_files is None:
+            raise BedError(
+                "the view holds guests that download files when they start: `up` needs "
+                "--guest-files DIR"
+            )
+        guest_files_job.verify(guest_files)
+        guest_files = guest_files.resolve()
+    elif guest_files is not None:
+        raise BedError("--guest-files was given, and the view holds no guest that needs it")
     targets = {key: target_of(key, row, scripts.get(key, [])) for key, row in chosen.items()}
     daemon_json: "Path | None" = None
     if images is not None:
@@ -790,6 +852,7 @@ def up(
                 image_tag(targets[key]),
                 run_file=run_file.resolve(),
                 firmware=mounted if has_zephyr else None,
+                guest_files=guest_files if key in seeded else None,
                 daemon_json=daemon_json.resolve() if daemon_json else None,
             )
         )
@@ -1027,6 +1090,12 @@ def main(argv: "list[str] | None" = None) -> int:
         type=Path,
         help="the base-images job's directory: served as the Docker Hub mirror, when given",
     )
+    up_parser.add_argument(
+        "--guest-files",
+        type=Path,
+        help="the guest-files job's directory of the files the guests download (a view with "
+        "BusyBox or reboot guests)",
+    )
     sub.add_parser("diagnostics").add_argument("--out", type=Path, required=True)
     run_parser = sub.add_parser("run")
     run_parser.add_argument("--log", type=Path)
@@ -1035,7 +1104,12 @@ def main(argv: "list[str] | None" = None) -> int:
     shell = RealShell()
     try:
         if args.command == "up":
-            up(shell, firmware=args.firmware, images=args.images)
+            up(
+                shell,
+                firmware=args.firmware,
+                images=args.images,
+                guest_files=args.guest_files,
+            )
         elif args.command == "down":
             down(shell)
         elif args.command == "diagnostics":
@@ -1058,4 +1132,8 @@ def main(argv: "list[str] | None" = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run as a script this module is `__main__`, and a BedError raised by the modules it imports
+    # (`scripts.bed.runner_bed.BedError`) is not `__main__.BedError`: `main` is the imported one.
+    from scripts.bed.runner_bed import main as _main
+
+    sys.exit(_main())

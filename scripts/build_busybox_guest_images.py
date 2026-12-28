@@ -20,14 +20,20 @@ Usage (scripts/bed/guests/busybox.sh is the caller):
 
     python3 scripts/build_busybox_guest_images.py --table
     python3 scripts/build_busybox_guest_images.py --dropbear-pin
+    python3 scripts/build_busybox_guest_images.py --fetch DIR
+    python3 scripts/build_busybox_guest_images.py --dest ... --seed DIR
 
-The last two print what the guest script reads: the guest table and the dropbear
-pin live here and nowhere else.
+The first two print what the guest script reads: the guest table and the dropbear pin live
+here and nowhere else. ``--fetch DIR`` puts every guest's pinned binary in DIR, the cache layout:
+what a runner's guest-files job (scripts/bed/guest_files.py) keeps so that a bed downloads none.
+``--seed DIR`` builds from those files: each binary is DIR's, held to its pin by
+``verify_busybox``, and one that is not there fails the build naming it; no download is tried.
 """
 
 import argparse
 import gzip
 import hashlib
+import os
 import sys
 import types
 from dataclasses import dataclass
@@ -60,8 +66,12 @@ sys.modules.setdefault("tests", _tests_pkg)
 from tests._fixtures.busybox import (  # noqa: E402
     BUSYBOX_MATRIX,
     BusyBoxDriftError,
+    BusyBoxRelease,
+    BusyBoxUnavailableError,
     busybox_binary,
+    pin_of,  # noqa: F401 -- read by scripts/bed/guest_files.py
     require_pin,
+    verify_busybox,
 )
 
 # Generated once with `openssl passwd -1 -salt bb otto` and pinned —
@@ -341,6 +351,28 @@ def build_initramfs_bytes(
     return gzip.compress(archive, mtime=0)
 
 
+def artifact_releases() -> "list[BusyBoxRelease]":
+    """Return the BusyBox release of every guest of the table, in the table's order."""
+    by_version = {r.version: r for r in BUSYBOX_MATRIX}
+    return [by_version[guest.version] for guest in GUEST_TABLE]
+
+
+def seeded_binary(seed: Path, release: BusyBoxRelease) -> Path:
+    """Return *release*'s binary from the guest-files directory *seed*, held to its pin.
+
+    Raises:
+        BusyBoxUnavailableError: The directory has no such file; nothing is downloaded instead.
+        BusyBoxDriftError: The file is not the pinned one.
+    """
+    path = seed / release.filename
+    if not path.is_file():
+        raise BusyBoxUnavailableError(
+            f"{path} is missing from the guest-files directory: nothing is downloaded in its place"
+        )
+    verify_busybox(release, path)
+    return path
+
+
 def table_rows() -> "list[str]":
     """Return the guest table as tab-separated lines for the guest script's shell.
 
@@ -380,6 +412,20 @@ def main(argv: "list[str] | None" = None) -> int:
         action="store_true",
         help="refuse (exit 2) unless every guest's BusyBox release has a pin, and stop",
     )
+    parser.add_argument(
+        "--seed",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="build from the BusyBox binaries of this guest-files directory, downloading none",
+    )
+    parser.add_argument(
+        "--fetch",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="put every guest's pinned BusyBox binary in DIR (the cache layout) and stop",
+    )
     parser.add_argument("--only", default=None, help="build a single version")
     parser.add_argument(
         "--dropbear", type=Path, default=None, help="static x86_64 dropbear for the sshd guest"
@@ -392,6 +438,16 @@ def main(argv: "list[str] | None" = None) -> int:
             print("\n".join(table_rows()))
         if args.dropbear_pin:
             print(f"{DROPBEAR_PIN.version}\t{DROPBEAR_PIN.sha256}\t{DROPBEAR_PIN.url}")
+        return 0
+    if args.fetch is not None:
+        os.environ["OTTO_BUSYBOX_CACHE"] = str(args.fetch)
+        try:
+            for release in artifact_releases():
+                require_pin(release)
+                busybox_binary(release)  # fetch + sha-pin verify, into the cache named above
+        except (BusyBoxDriftError, BusyBoxUnavailableError) as exc:
+            print(f"build_busybox_guest_images: {exc}", file=sys.stderr)
+            return 2
         return 0
     if not args.check_pins and (args.dest is None or args.kernel_module is None):
         parser.error("--dest and --kernel-module are required to build")
@@ -416,7 +472,17 @@ def main(argv: "list[str] | None" = None) -> int:
         return 2
     for guest in selected:
         release = by_version[guest.version]
-        binary = busybox_binary(release)  # fetch + sha-pin verify (cached)
+        try:
+            binary = (
+                seeded_binary(args.seed, release)
+                if args.seed
+                else busybox_binary(release)  # fetch + sha-pin verify (cached)
+            )
+        except BusyBoxUnavailableError as exc:
+            if not args.seed:
+                raise
+            print(f"build_busybox_guest_images: {exc}", file=sys.stderr)
+            return 2
         blob = build_initramfs_bytes(
             binary,
             args.kernel_module,

@@ -4,9 +4,10 @@ Run on its own it reports and blocks nothing; ``ci.yml`` calls it for the lanes 
 and judges them in its job ``bed``. These guards hold what that depends on: it is the one workflow
 that runs a bed lane, each in a job of its own with its own bed, and the lanes and their labs
 are the table ``RUNNER_LANES`` of ``scripts/bed/hosted.py``, which the workflow reads and never
-restates; the guests lane runs from a firmware job's artifact and is red, never skipped, when that
-job is; every lane takes its base images from a job that keeps them in the Actions cache and is
-red, never skipped, when it is; a push to ``main`` runs only the jobs that fill the caches; no
+restates; the guests lane runs from a firmware job's artifact and a guest-files job's (the files
+the guests would download while they start) and is red, never skipped, when either job is; every
+lane takes its base images from a job that keeps them in the Actions cache and is red, never
+skipped, when it is; a push to ``main`` runs only the jobs that fill the caches; no
 required context names a guests lane or the firmware job; it waits for the local-gate status
 through the same step as ``ci.yml``; it holds no more than read permissions and publishes nothing.
 """
@@ -50,6 +51,7 @@ LANE_JOB = BED["jobs"]["lane"]
 STEPS = LANE_JOB["steps"]
 FIRMWARE_JOB = BED["jobs"]["firmware"]
 IMAGES_JOB = BED["jobs"]["base-images"]
+FILES_JOB = BED["jobs"]["guest-files"]
 GUESTS_JOB = BED["jobs"]["guests-lane"]
 GUESTS_STEPS = GUESTS_JOB["steps"]
 _ACTIONS = CHECKOUT_ROOT / ".github" / "actions"
@@ -104,9 +106,16 @@ def test_a_push_runs_only_the_jobs_that_fill_the_caches():
     skipped by their empty list; admission, the base images and the firmware are not."""
     assert "unix != '[]'" in LANE_JOB["if"]
     assert "guests != '[]'" in GUESTS_JOB["if"]
-    for name in ("admission", "base-images", "firmware"):
+    for name in ("admission", "base-images", "firmware", "guest-files"):
         assert name in BED["jobs"]
-    assert set(BED["jobs"]) == {"admission", "lane", "base-images", "firmware", "guests-lane"}
+    assert set(BED["jobs"]) == {
+        "admission",
+        "lane",
+        "base-images",
+        "firmware",
+        "guest-files",
+        "guests-lane",
+    }
 
 
 def test_the_copies_are_a_validated_list_of_one_to_ten():
@@ -432,7 +441,7 @@ def test_the_artifact_step_runs_on_a_hit_and_a_miss_and_holds_what_the_lane_need
 def test_the_guests_lane_runs_when_admission_passed_and_is_red_not_skipped_without_firmware():
     cond = GUESTS_JOB["if"]
     assert cond == GUESTS_IF
-    assert GUESTS_JOB["needs"] == ["admission", "firmware", "base-images"]
+    assert GUESTS_JOB["needs"] == ["admission", "firmware", "guest-files", "base-images"]
     # `!cancelled()` and not `always()`: a cancelled run is not turned into a start; admission
     # that failed, was cancelled or skipped is not `success`, so no lane starts; firmware that
     # failed, was cancelled or skipped still starts the job, which its first step fails.
@@ -447,6 +456,7 @@ def test_the_guests_lane_runs_when_admission_passed_and_is_red_not_skipped_witho
     ):
         assert _guests_step(name)["if"] == (
             "always() && needs.firmware.result == 'success'"
+            " && needs.guest-files.result == 'success'"
             " && needs.base-images.result == 'success'"
         ), name
     second = GUESTS_STEPS[1]
@@ -471,6 +481,7 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     assert (
         up["run"] == "uv run python -m scripts.bed.runner_bed up"
         ' --firmware "$RUNNER_TEMP/firmware" --images "$RUNNER_TEMP/images"'
+        ' --guest-files "$RUNNER_TEMP/guest-files"'
     )
     assert names.index(fetch["name"]) < names.index(up["name"]) < names.index(lane["name"])
     assert names.index("The firmware job must have succeeded") == 0
@@ -658,6 +669,112 @@ def test_the_image_key_step_has_its_id_and_no_image_download_or_bring_up_has_a_c
         for name in ("Fetch the base images", "Bring the bed up"):
             [step] = [s for s in steps if s.get("name") == name]
             assert "if" not in step, name
+
+
+# --- the guest-files job and the guests lane that takes its files ---------------------------
+
+
+def _files_step(name_part: str) -> "dict[str, Any]":
+    [found] = [s for s in FILES_JOB["steps"] if name_part in s.get("name", "")]
+    return found
+
+
+def test_the_guest_files_job_waits_for_admission_and_is_skipped_as_the_firmware_is():
+    assert FILES_JOB["needs"] == ["admission"]
+    assert "permissions" not in FILES_JOB
+    assert (
+        FILES_JOB["if"]
+        == FIRMWARE_JOB["if"]
+        == ("${{ !(inputs.lanes != '' && needs.admission.outputs.guests == '[]') }}")
+    )
+    assert "guest-files" not in yaml.safe_dump(LANE_JOB), "the Unix lanes never wait for it"
+
+
+def test_the_guest_files_key_is_the_names_hash_with_no_fallback_and_one_home():
+    key = _files_step("The cache key")
+    assert key["id"] == "key"
+    assert "uv run python -m scripts.bed.guest_files names | sha256sum" in key["run"]
+    assert "bed-guest-files-${RUNNER_OS}-${RUNNER_ARCH}-${hash}" in key["run"]
+    restore, save = _files_step("Restore"), _files_step("Keep the guest files")
+    for step in (restore, save):
+        assert step["with"]["key"] == "${{ steps.key.outputs.key }}"
+        assert "restore-keys" not in step["with"]
+        assert step["with"]["path"] == "guest-files"
+    assert restore["uses"] == "actions/cache/restore@v6"
+    assert save["uses"] == "actions/cache/save@v6"
+    assert restore["id"] == "restore"
+    assert (_WORKFLOWS / "bed.yml").read_text().count("bed-guest-files-") == 1
+
+
+def test_the_guest_files_are_verified_after_a_hit_and_a_fill_and_before_the_upload_and_the_save():
+    names = [s["name"] for s in FILES_JOB["steps"] if "name" in s]
+    restore, fill = _files_step("Restore"), _files_step("Download the guest files")
+    verify, upload = _files_step("Verify"), _files_step("Hand the guest files")
+    save = _files_step("Keep the guest files")
+    assert fill["if"] == save["if"] == "steps.restore.outputs.cache-hit != 'true'"
+    assert "if" not in verify, "a hit and a fill alike are verified"
+    assert "continue-on-error" not in verify
+    assert verify["run"] == (
+        'uv run python -m scripts.bed.guest_files verify --dir "$PWD/guest-files"'
+    )
+    assert fill["run"] == 'uv run python -m scripts.bed.guest_files fill --out "$PWD/guest-files"'
+    order = [names.index(step["name"]) for step in (restore, fill, verify, upload, save)]
+    assert order == sorted(order)
+    assert "always()" not in yaml.safe_dump(FILES_JOB)
+    assert upload["if"] == "needs.admission.outputs.guests != '[]'", "only for a lane that takes it"
+
+
+def test_the_guest_files_artifact_is_stored_as_it_is_and_may_be_replaced():
+    upload = _files_step("Hand the guest files")
+    assert upload["uses"] == "actions/upload-artifact@v7"
+    assert upload["with"] == {
+        "name": "guest-files",
+        "path": "guest-files",
+        "include-hidden-files": True,
+        "compression-level": 0,
+        "if-no-files-found": "error",
+        "overwrite": True,
+    }
+
+
+def test_the_disk_the_guest_files_leave_is_printed_before_the_artifact_is_made():
+    names = [s["name"] for s in FILES_JOB["steps"] if "name" in s]
+    disk = _files_step("The disk the guest files leave")
+    assert "df -h" in disk["run"]
+    assert "du -sh guest-files" in disk["run"]
+    assert names.index(disk["name"]) < names.index(_files_step("Hand the guest files")["name"])
+
+
+def test_the_guests_lane_is_red_not_skipped_without_the_guest_files_and_takes_them_to_up():
+    [guard] = [s for s in GUESTS_STEPS if "The guest-files job must have" in s.get("name", "")]
+    assert guard["if"] == "needs.guest-files.result != 'success'"
+    assert "exit 1" in _commands(guard["run"])
+    assert "uses" not in guard
+    names = [s.get("name", s.get("uses")) for s in GUESTS_STEPS]
+    fetch = _guests_step("Fetch the guest files")
+    up = _guests_step("Bring the bed up")
+    assert fetch["uses"] == "actions/download-artifact@v8"
+    assert fetch["with"] == {"name": "guest-files", "path": "${{ runner.temp }}/guest-files"}
+    setup = "Set up the toolchain and the bed's own commands"
+    assert names.index(guard["name"]) < names.index(setup)
+    assert names.index(fetch["name"]) < names.index(up["name"])
+    assert "if" not in fetch
+    for step in GUESTS_STEPS:
+        if "always()" in step.get("if", ""):
+            assert "needs.guest-files.result == 'success'" in step["if"], step["name"]
+
+
+def test_the_unix_lanes_take_no_guest_files_and_pass_none_to_up():
+    assert "--guest-files" not in _step("Bring the bed up")["run"]
+    assert not [s for s in STEPS if "guest files" in s.get("name", "")]
+
+
+def test_the_guest_files_a_guests_lane_needs_follow_from_the_runner_lanes_table():
+    """Which lanes need the files is the table's ``guests`` flag, read by admission; no lane is
+    named in the job, and `up` itself refuses a view that has them without the option."""
+    text = (_WORKFLOWS / "bed.yml").read_text()
+    for key in RUNNER_LANES:
+        assert key not in text, key
 
 
 # --- the jobs of ci.yml that choose, call and judge the hosted lanes ------------------------

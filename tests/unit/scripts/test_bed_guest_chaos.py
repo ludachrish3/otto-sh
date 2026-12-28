@@ -24,6 +24,7 @@ from scripts.render_chaos_guest_seed import (
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_guest_harness import restarts as _restarts
+from tests.unit.scripts._bed_guest_harness import seed_directory
 from tests.unit.scripts._chaos_guest_harness import (
     HOME,
     IMAGE_BYTES,
@@ -897,3 +898,113 @@ def test_a_seed_that_is_not_a_directory_is_refused_before_the_reseed_decision(be
 
 
 # --- a waiting image counts whenever the image is gone ------------------------------------
+
+
+# --- the guest-files directory: a runner downloads nothing ----------------------------------
+
+IMAGE = "ubuntu-24.04-server-cloudimg-amd64.img"
+
+
+def _updates(run) -> "list[str]":
+    return [c for c in run.calls if c.startswith("apt-get") and c.endswith(" update")]
+
+
+def test_with_the_directory_the_image_is_copied_from_it_and_nothing_is_downloaded(bed):
+    seed_directory(bed, {IMAGE: IMAGE_BYTES})
+    run = bed.run_guest("install")
+    assert run.returncode == 0, run.stderr
+    assert bed.calls_matching(run, "curl") == []
+    assert _updates(run) == []
+    assert (bed.home / IMAGE).read_bytes() == IMAGE_BYTES
+    assert not list(bed.home.glob("*.part"))
+    assert f"chown vagrant:vagrant {bed.home}/{IMAGE}.part" in run.calls
+
+
+def test_with_the_directory_the_whole_run_is_what_a_download_makes(tmp_path):
+    """The directory changes where the image comes from and nothing else: the files of the run."""
+    seeded, plain = ChaosGuestBed(tmp_path / "a"), ChaosGuestBed(tmp_path / "b")
+    for bed in (seeded, plain):
+        bed.seed()
+    seed_directory(seeded, {IMAGE: IMAGE_BYTES})
+    _converged(seeded)
+    _converged(plain)
+    left = {k: v for k, v in seeded.tree().items() if "guest-files" not in k}
+    assert left.keys() == plain.tree().keys()
+    assert left == plain.tree()
+
+
+def test_without_the_directory_the_image_is_downloaded_as_it_always_was(bed):
+    run = bed.run_guest("install")
+    assert run.returncode == 0, run.stderr
+    pin = next(pin for pin in CHAOS_GUEST.images if pin.arch == "amd64")
+    assert bed.calls_matching(run, "curl") == [f"curl -fL -o {bed.home}/{IMAGE}.part {pin.url}"]
+
+
+def test_an_image_the_directory_lacks_fails_the_run_naming_it_and_downloads_nothing(bed):
+    seed_directory(bed, {"another-file": b"x"})
+    run = bed.run_guest("install")
+    assert run.returncode == 1
+    assert f"has no {IMAGE}" in run.stderr
+    assert "nothing is downloaded in its place" in run.stderr
+    assert bed.calls_matching(run, "curl") == []
+    assert not (bed.home / IMAGE).exists()
+
+
+def test_a_directory_with_no_manifest_is_refused_naming_it(bed):
+    directory = seed_directory(bed, {IMAGE: IMAGE_BYTES})
+    (directory / "manifest.sha256").unlink()
+    run = bed.run_guest("install")
+    assert run.returncode == 1
+    assert "has no manifest.sha256" in run.stderr
+    assert list(bed.home.glob("ubuntu*")) == []
+
+
+def test_an_image_that_is_not_its_manifest_sum_is_refused_and_its_copy_removed(bed):
+    seed_directory(bed, {IMAGE: IMAGE_BYTES}, sums={IMAGE: "0" * 64})
+    run = bed.run_guest("install")
+    assert run.returncode == 1
+    assert "not the file its manifest records" in run.stderr
+    assert list(bed.home.glob("ubuntu*")) == []
+
+
+def test_an_image_the_manifest_vouches_for_but_the_pin_does_not_is_refused_and_removed(bed):
+    seed_directory(bed, {IMAGE: b"another image"})
+    run = bed.run_guest("install")
+    assert run.returncode == 1
+    assert "does not match its pinned checksum" in run.stderr
+    assert list(bed.home.glob("ubuntu*")) == []
+    assert bed.calls_matching(run, "curl") == []
+
+
+def test_an_image_already_in_place_is_not_taken_again(bed):
+    seed_directory(bed, {IMAGE: IMAGE_BYTES})
+    _converged(bed)
+    again = bed.run_guest("install")
+    assert again.returncode == 0, again.stderr
+    assert bed.calls_matching(again, "curl") == []
+    assert f"chown vagrant:vagrant {bed.home}/{IMAGE}.part" not in again.calls
+
+
+def test_fetch_downloads_the_pinned_image_into_the_directory_it_is_given(bed, tmp_path):
+    out = tmp_path / "out"
+    run = bed.run_guest("fetch", str(out))
+    assert run.returncode == 0, run.stderr
+    pin = next(pin for pin in CHAOS_GUEST.images if pin.arch == "amd64")
+    assert bed.calls_matching(run, "curl") == [f"curl -fL -o {out}/{IMAGE} {pin.url}"]
+    assert (out / IMAGE).read_bytes() == IMAGE_BYTES
+    assert not bed.home.exists() or not (bed.home / IMAGE).exists(), "fetch installs nothing"
+
+
+def test_fetch_refuses_an_image_that_misses_its_pin_and_removes_it(bed, tmp_path):
+    (bed.state / "curl-gives").write_bytes(b"not the image")
+    out = tmp_path / "out"
+    run = bed.run_guest("fetch", str(out))
+    assert run.returncode == 1
+    assert "does not match its pinned checksum" in run.stderr
+    assert not (out / IMAGE).exists()
+
+
+def test_fetch_needs_a_directory(bed):
+    run = bed.run_guest("fetch")
+    assert run.returncode == 1
+    assert "usage: chaos.sh fetch DIR" in run.stderr

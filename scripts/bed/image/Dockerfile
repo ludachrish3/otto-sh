@@ -74,7 +74,8 @@ FROM host AS busybox
 
 # The BusyBox guest script and what it reads from the checkout (the Vagrantfile's `reads` of that
 # provisioner): the builder with its pins.
-COPY scripts/bed/guests/_lib.sh scripts/bed/guests/busybox.sh /opt/otto-bed/scripts/bed/guests/
+COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_seed.sh scripts/bed/guests/busybox.sh \
+     /opt/otto-bed/scripts/bed/guests/
 COPY scripts/build_busybox_guest_images.py /opt/otto-bed/scripts/
 COPY tests/_ambient_env.py /opt/otto-bed/tests/_ambient_env.py
 COPY tests/_fixtures/busybox.py tests/_fixtures/busybox_pins.json /opt/otto-bed/tests/_fixtures/
@@ -90,7 +91,7 @@ FROM base AS zephyr
 # The Zephyr and reboot guest scripts and what they read from the checkout: the reboot guest's
 # renderer, the Zephyr table, the recipe and the firmware recipe's inputs, which `zephyr.sh
 # install` has `zephyr_build.sh verify` hash again.
-COPY scripts/bed/guests/_lib.sh scripts/bed/guests/zephyr.sh scripts/bed/guests/zephyr_build.sh \
+COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_seed.sh scripts/bed/guests/zephyr.sh scripts/bed/guests/zephyr_build.sh \
      scripts/bed/guests/chaos.sh /opt/otto-bed/scripts/bed/guests/
 COPY scripts/bed/zephyr_guests.py scripts/bed/zephyr_guests.json /opt/otto-bed/scripts/bed/
 COPY scripts/render_chaos_guest_seed.py /opt/otto-bed/scripts/

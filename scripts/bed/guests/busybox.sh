@@ -13,6 +13,11 @@
 # The guest table and the dropbear pin are read from scripts/build_busybox_guest_images.py
 # (`--table`, `--dropbear-pin`), and nowhere else; this script restates neither.
 #
+# On a runner the files this script downloads (the kernel and its modules, dropbear's tarball and the
+# libcrypt debs, the BusyBox binaries) come from the guest-files directory instead, and nothing is
+# downloaded (_seed.sh says how). `fetch DIR` makes the directory's debs and tarball with the same
+# downloads `install` makes; `build_busybox_guest_images.py --fetch DIR` makes its BusyBox binaries.
+#
 # Whether a guest restarts is decided from what the guest was last started with (_lib.sh): `start`
 # hashes the guest's kernel, image, wrapper and unit file, and restarts the guest when that differs
 # from the record it left after its last start.
@@ -21,6 +26,8 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../provision/_lib.sh"
 # shellcheck source=_lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+# shellcheck source=_seed.sh
+. "$(dirname "${BASH_SOURCE[0]}")/_seed.sh"
 
 BUILDER=$BED_ROOT/scripts/build_busybox_guest_images.py
 GUEST_HOME=/home/vagrant
@@ -71,9 +78,10 @@ busybox_guest() {
     wrapper=$GUEST_HOME/run-busybox-qemu-$ver.sh
 }
 
-# busybox_apt_update: refresh the package lists once per run, when something has to be fetched.
+# busybox_apt_update: refresh the package lists once per run, when something has to be fetched. With
+# the guest-files directory nothing is fetched, so no list is needed.
 busybox_apt_update() {
-    if [ -z "$LISTS_FRESH" ]; then
+    if [ -z "$LISTS_FRESH" ] && [ -z "$GUEST_SEED" ]; then
         apt-get -o DPkg::Lock::Timeout=600 update
         LISTS_FRESH=1
     fi
@@ -108,6 +116,34 @@ Architectures: amd64
 EOF
 }
 
+# busybox_download_kernel_debs: the debs of the amd64 guest kernel and its modules, in the working
+# directory, and KVER, the kernel's version. Unpinned: whatever linux-image-virtual names now.
+busybox_download_kernel_debs() {
+    local deps kdep
+    # `[^ :]*`, not `[^ ]*`: apt-cache qualifies every non-native package, so the line reads
+    # `Depends: linux-image-6.8.0-51-generic:amd64` on an arm64 host and the qualifier is not
+    # part of the version. Kernel package names carry no colon of their own.
+    deps=$(apt-cache depends linux-image-virtual:amd64)
+    kdep=$(sed -n 's/.*Depends: \(linux-image-[0-9][^ :]*\).*/\1/p' <<<"$deps")
+    kdep=${kdep%%$'\n'*}
+    KVER=${kdep#linux-image-}
+    echo "=== fetching amd64 guest kernel ${KVER} ==="
+    apt-get download "linux-image-${KVER}:amd64" "linux-modules-${KVER}:amd64"
+}
+
+# busybox_seed_kernel_debs: the same two debs and KVER, taken from the guest-files directory: the
+# one kernel image deb in it names the version, and the modules deb must be that version's.
+busybox_seed_kernel_debs() {
+    local image
+    guest_seed_find 'linux-image-*_amd64.deb'
+    image=$GUEST_SEED_FOUND
+    KVER=${image#linux-image-}
+    KVER=${KVER%%_*}
+    guest_seed_take "$image" "$image"
+    guest_seed_find "linux-modules-${KVER}_*_amd64.deb"
+    guest_seed_take "$GUEST_SEED_FOUND" "$GUEST_SEED_FOUND"
+}
+
 # busybox_fetch_kernel: the amd64 guest kernel and its e1000 module, each moved into place only
 # once whole, so that a cut-off run never leaves a half-written file the next run would trust.
 busybox_fetch_kernel() {
@@ -119,19 +155,15 @@ busybox_fetch_kernel() {
         # trailing rm and strand the tree in /tmp.
         trap 'rm -rf "$workdir"' EXIT
         cd "$workdir"
-        # `[^ :]*`, not `[^ ]*`: apt-cache qualifies every non-native package, so the line reads
-        # `Depends: linux-image-6.8.0-51-generic:amd64` on an arm64 host and the qualifier is not
-        # part of the version. Kernel package names carry no colon of their own.
-        deps=$(apt-cache depends linux-image-virtual:amd64)
-        kdep=$(sed -n 's/.*Depends: \(linux-image-[0-9][^ :]*\).*/\1/p' <<<"$deps")
-        kdep=${kdep%%$'\n'*}
-        kver=${kdep#linux-image-}
-        echo "=== fetching amd64 guest kernel ${kver} ==="
-        apt-get download "linux-image-${kver}:amd64" "linux-modules-${kver}:amd64"
-        dpkg-deb --fsys-tarfile linux-image-"${kver}"_*.deb |
-            tar -xO ./boot/vmlinuz-"${kver}" >"$BED/vmlinuz.part"
-        dpkg-deb --fsys-tarfile linux-modules-"${kver}"_*.deb |
-            tar -xO ./lib/modules/"${kver}"/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst \
+        if [ -n "$GUEST_SEED" ]; then
+            busybox_seed_kernel_debs
+        else
+            busybox_download_kernel_debs
+        fi
+        dpkg-deb --fsys-tarfile linux-image-"${KVER}"_*.deb |
+            tar -xO ./boot/vmlinuz-"${KVER}" >"$BED/vmlinuz.part"
+        dpkg-deb --fsys-tarfile linux-modules-"${KVER}"_*.deb |
+            tar -xO ./lib/modules/"${KVER}"/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst \
                 >e1000.ko.zst
         zstd -d -f e1000.ko.zst -o "$BED/e1000.ko.part"
         # The pair is one publication: both old files go first, so that a run cut off between the
@@ -143,33 +175,66 @@ busybox_fetch_kernel() {
     )
 }
 
+# busybox_download_tarball DEST: the pinned dropbear tarball, moved to DEST once whole. Its name
+# (the pin's URL's last part) is what the guest-files directory calls it.
+busybox_download_tarball() {
+    curl -fsSL -o "$1.part" "$PIN_URL"
+    mv "$1.part" "$1"
+}
+
+# busybox_check_tarball FILE: FILE is the pinned tarball, or it is removed and the run refused.
+busybox_check_tarball() {
+    if ! echo "$PIN_SHA256  $1" | sha256sum -c - >/dev/null; then
+        rm -f "$1"
+        bed_fail "the dropbear tarball does not match its pinned checksum; it is removed"
+    fi
+}
+
+# busybox_download_libcrypt_debs: the libcrypt debs of the amd64 archive, in the working directory.
+# glibc dropped crypt(), and no *-amd64-cross package carries libxcrypt, so these debs are unpacked
+# into a sysroot. Deliberately unpinned: the archive moves these debs.
+busybox_download_libcrypt_debs() {
+    apt-get download libcrypt-dev:amd64 libcrypt1:amd64
+}
+
+# busybox_seed_libcrypt_debs: the same two debs, taken from the guest-files directory.
+busybox_seed_libcrypt_debs() {
+    local pattern
+    for pattern in 'libcrypt-dev_*_amd64.deb' 'libcrypt1_*_amd64.deb'; do
+        guest_seed_find "$pattern"
+        guest_seed_take "$GUEST_SEED_FOUND" "$GUEST_SEED_FOUND"
+    done
+}
+
 # busybox_build_dropbear: the pinned dropbear for the one guest that carries it, from a checksum-held
 # tarball. The last release with no elliptic-curve support makes that guest a SHA-1-only sshd, like a
 # real 2012-era device. Two builds of one tarball: a native dropbearkey to mint the host key once, and
 # a static cross-built x86_64 dropbear for the guest. The host key is kept, never reminted: a key
 # that changed on every run would make the guest look like a different device.
 busybox_build_dropbear() {
-    local tarball=$BED/cache/dropbear-$PIN_VERSION.tar.bz2 workdir
+    local tarball=$BED/cache/${PIN_URL##*/} workdir
     # Created here as root, but the builder writes into it as vagrant.
     install -d -o vagrant -g vagrant "$BED/cache"
     if [ ! -f "$tarball" ]; then
-        curl -fsSL -o "$tarball.part" "$PIN_URL"
-        mv "$tarball.part" "$tarball"
+        if [ -n "$GUEST_SEED" ]; then
+            guest_seed_take "${PIN_URL##*/}" "$tarball.part"
+            mv "$tarball.part" "$tarball"
+        else
+            busybox_download_tarball "$tarball"
+        fi
         chown vagrant:vagrant "$tarball"
     fi
-    if ! echo "$PIN_SHA256  $tarball" | sha256sum -c - >/dev/null; then
-        rm -f "$tarball"
-        bed_fail "the dropbear tarball does not match its pinned checksum; it is removed"
-    fi
+    busybox_check_tarball "$tarball"
     busybox_apt_update
     workdir=$(mktemp -d)
     (
         trap 'rm -rf "$workdir"' EXIT
         cd "$workdir"
-        # glibc dropped crypt(), and no *-amd64-cross package carries libxcrypt, so the amd64
-        # archive's own debs are unpacked into a sysroot. Deliberately unpinned: the archive moves
-        # these debs.
-        apt-get download libcrypt-dev:amd64 libcrypt1:amd64
+        if [ -n "$GUEST_SEED" ]; then
+            busybox_seed_libcrypt_debs
+        else
+            busybox_download_libcrypt_debs
+        fi
         mkdir sysroot
         for deb in libcrypt*.deb; do dpkg-deb -x "$deb" sysroot; done
         mkdir native cross
@@ -291,8 +356,30 @@ role_packages() {
         build-essential gcc-x86-64-linux-gnu libc6-dev-amd64-cross autotools-dev
 }
 
+# fetch DIR: the files `install` downloads besides the BusyBox binaries (the builder's `--fetch`
+# makes those), into DIR, by the same functions and held to the same pin. The kernel and the libcrypt
+# debs are amd64 packages and an amd64 machine serves them as it is, so it refuses any other.
+role_fetch() {
+    local dir
+    [ "$(dpkg --print-architecture)" = amd64 ] ||
+        bed_fail "fetch runs on an amd64 machine: the guest kernel and libcrypt are amd64 debs"
+    bed_apt_install python3
+    busybox_read_pin
+    mkdir -p "$1"
+    dir=$(cd "$1" && pwd)
+    busybox_apt_update
+    busybox_download_tarball "$dir/${PIN_URL##*/}"
+    busybox_check_tarball "$dir/${PIN_URL##*/}"
+    (
+        cd "$dir"
+        busybox_download_kernel_debs
+        busybox_download_libcrypt_debs
+    )
+}
+
 role_install() {
     guest_need_bed_host
+    guest_seed_resolve
     bed_apt_install python3
     busybox_read_table
     busybox_read_pin
@@ -311,7 +398,8 @@ role_install() {
     # The images are built (or refreshed) from the pinned artifacts, as vagrant, which owns the cache.
     sudo -u vagrant env OTTO_BUSYBOX_CACHE="$BED/cache" \
         python3 "$BUILDER" --dest "$BED" --kernel-module "$BED/e1000.ko" \
-        --dropbear "$BED/dropbear" --dropbear-host-key "$BED/dropbear_rsa_host_key"
+        --dropbear "$BED/dropbear" --dropbear-host-key "$BED/dropbear_rsa_host_key" \
+        ${GUEST_SEED:+--seed "$GUEST_SEED"}
     local row
     for row in "${GUESTS[@]}"; do
         busybox_write_guest "$row"
@@ -329,4 +417,5 @@ role_start() {
     guest_finish
 }
 
+guest_fetch_verb "$@"
 bed_dispatch "$@"
