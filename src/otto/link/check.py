@@ -87,7 +87,7 @@ from .manage import (
 )
 from .model import Link, Way
 from .netem import NetEmImpairer
-from .params import FIRST_SELECTOR_BAND, ImpairmentParams, ScopedState, Selector
+from .params import FIRST_SELECTOR_BAND, ImpairmentParams, LinkImpairer, ScopedState, Selector
 from .placement import (
     ADDR_SHOW_COMMAND,
     FlowDirection,
@@ -230,6 +230,8 @@ class _SandboxCtx(ProbeCtx):
 
     sb: Sandbox = field(kw_only=True)
     imp: NetEmImpairer = field(kw_only=True)
+    configured: Callable[[], LinkImpairer] = field(kw_only=True)
+    """Returns the host's own impairer, which only the ``receive`` row uses."""
     dev: str = field(kw_only=True)
 
 
@@ -387,10 +389,11 @@ async def _run_receive(ctx: _SandboxCtx) -> FeatureResult:
 
     noting = ON_CHANGE.set(note)
     try:
-        impairer = impairer_for(host)
+        impairer = ctx.configured()
         try:
             ensure_ingress_capable(host, impairer, site, owner)
-            await ensure_receive_works(host, ctx.dev, await read_links(host), impairer, owner)
+            links = await read_links(host, strict=True)
+            await ensure_receive_works(host, ctx.dev, links, impairer, owner)
         except ReceiveUnsupportedError as e:
             return FeatureResult("receive", Verdict.SKIPPED, hint=str(e))
         change = SiteChange(host, impairer, site, owner)
@@ -435,7 +438,11 @@ async def _run_row(ctx: _SandboxCtx, feature: str) -> FeatureResult:
 
 
 async def _sandbox_rows(
-    host: Any, sb: Sandbox, fp: HostFingerprint, features: list[str]
+    host: Any,
+    sb: Sandbox,
+    fp: HostFingerprint,
+    features: list[str],
+    configured: Callable[[], LinkImpairer],
 ) -> list[FeatureResult]:
     """Every requested row, run inside the (already built) sandbox *sb*."""
     ctx = _SandboxCtx(
@@ -445,6 +452,7 @@ async def _sandbox_rows(
         backend=pick_backend(fp.tools),
         sb=sb,
         imp=NetEmImpairer(),
+        configured=configured,
         dev=sb.veth,
     )
     voided = await rows.control(ctx)
@@ -574,7 +582,9 @@ async def _check_host(
         )
         sandbox = _all_rows(features, hint=hint, **evidence)
     else:
-        outcome = await sweep_stale(host)
+        # Made once, and only when a leftover device or a row needs it.
+        configured = functools.cache(functools.partial(impairer_for, host))
+        outcome = await sweep_stale(host, configured)
         swept = outcome.said
         sb = fresh_sandbox(outcome.listed)
         async with open_sandbox(host, sb) as problem:
@@ -597,7 +607,7 @@ async def _check_host(
                     hint=f"could not build the sandbox netns on {host.id}",
                 )
             else:
-                sandbox = await _sandbox_rows(host, sb, fp, features)
+                sandbox = await _sandbox_rows(host, sb, fp, features, configured)
     protection = await _protection(lab, host, placements)
     return LinkCheckHost(
         host.id,
@@ -999,7 +1009,7 @@ def _sandbox_worst_s(features: list[str]) -> float:
     """
     k = COMMAND_ALLOWANCE_S
     sb = new_sandbox("000000")
-    # The two listings, then one leftover's teardown and the removal of its ifb device.
+    # The two listings, then one leftover's teardown and all that its ifb device takes.
     sweep = 2 * k + (len(teardown_commands(sb)) + SWEPT_DEVICE_COMMANDS) * k
     return (
         k

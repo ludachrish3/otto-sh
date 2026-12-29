@@ -96,8 +96,11 @@ link, `--from test2` impairs only what `test1` receives.
 Linux can queue only what an interface sends. So for received traffic otto
 creates an `ifb` device on the host, redirects what the interface receives to
 it, and puts the impairment there. `repair`, or the `--expire` timer, removes
-the redirect and the device. The host needs a few more kernel modules for this
-(see [Prerequisites](../../installation.md#system-tools)). Before otto first
+the redirect and the device. If you added a filter or a hook of your own, the
+redirect and the device can stay after the impairment has ended (see
+[When something stays](repair.md#when-something-stays)). The host needs a few more
+kernel modules for this (see
+[Prerequisites](../../installation.md#system-tools)). Before otto first
 creates the device it tries the whole thing out on a spare one, and refuses
 with the reason when the host cannot do it.
 
@@ -187,9 +190,10 @@ you want it, impair it again afterwards.
 without `--expire` stays until `otto link repair` clears it, which matters
 for long-running tests. Given, `--expire <seconds>` launches a detached,
 sentinel-tagged timer process on each impaired placement's host (`sleep N`
-then clear the qdisc, and the redirect of received traffic with it) that
-survives otto exiting. The timer clears only an impairment of the kind it was
-started for (see
+then clear the qdisc) that survives otto exiting. For received traffic it also removes
+the redirect and otto's device, unless
+[they have to stay](repair.md#when-something-stays). The timer clears only an
+impairment of the kind it was started for (see
 [What an expire timer clears](safety.md#what-an-expire-timer-clears)). A change that
 leaves nothing applied starts no timer. otto then checks that the timer is running, or that
 it is already done and has cleared the impairment. If neither is true, the

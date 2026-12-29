@@ -178,7 +178,9 @@ it receives. One optional member tells otto whose it is:
   otto may then remove the tree when it undoes a change that failed.
 - `False` when it could not have written one of them. otto leaves the tree alone.
 - `None`, the default, when it cannot tell. While otto undoes a change of its own,
-  the text in `own_roots` then decides.
+  the text in `own_roots` then decides. A device of otto's that no link places, or that
+  [serves no interface](../cli/link/safety.md#a-device-that-serves-no-interface), stays
+  while such a tree is on it.
 
 ## Custom impairers and the expire timer
 
@@ -228,6 +230,11 @@ Without it, otto looks for such trees only on a host that has a link end with no
 interface. `otto link list` then names what it finds with the command that
 clears it, and `repair --all` leaves it. `otto host <id> impairments` refuses such a
 host, because it has no link to go by.
+
+An impairment of [received traffic](#custom-impairers-and-received-traffic) is on
+otto's own device, so `repair --all` finds and clears it without this member too.
+There as well, `own_roots` says whose the tree is, and a whole impairment without a
+guard has to be one qdisc.
 
 ## The link Python API
 
@@ -303,7 +310,9 @@ that direction's host couldn't be read this pass. Its `placement.way` is
 `Way.IN` (from `otto.link.model`) for a direction impaired where it is received;
 there `leftover` says that an unused `ifb` device of otto's is on the host, and
 `unsupported` that the host's impairer handles only what it sends. `kept` says
-why otto cannot remove that device, and is empty when it can. When `impairable` is
+why otto cannot remove that device, and is empty when it can. `unproven` is not empty
+when the device is impaired and otto cannot tell whether what the interface receives
+goes through it. When `impairable` is
 `False`, `by_direction` is empty and `refusal: str | None` carries the reason
 — the string `list` prints — covering both the structural refusals and the
 live ones.

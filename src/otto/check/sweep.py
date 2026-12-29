@@ -52,9 +52,9 @@ column + the UDP column + the run end:
   72 + 515.2 + 505.2 + 210 = 1302 s, about 22 min.
 
 ``otto link check`` (``otto.link.check.worst_case_run_s``), every feature, two
-placement hosts, ``--live`` in both directions: 2 x 651 (each host's sandbox
+placement hosts, ``--live`` in both directions: 2 x 659 (each host's sandbox
 pass) + 32 (``--live``'s state reads and listener sweep) + 2 x 1256.5 (each
-direction's live cycle) + 120 (the run end) = 3967 s, about 66 min. That is
+direction's live cycle) + 120 (the run end) = 3983 s, about 66 min. That is
 for hosts where otto keeps at most four TCP ports unimpaired and looks up a
 handful of destinations; one it reaches much of the lab through takes longer.
 

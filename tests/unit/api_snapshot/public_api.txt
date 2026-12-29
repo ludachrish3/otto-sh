@@ -4920,6 +4920,7 @@ member	otto.link:DirectionState.leftover	field
 member	otto.link:DirectionState.lost	field
 member	otto.link:DirectionState.placement	field
 member	otto.link:DirectionState.scoped	field
+member	otto.link:DirectionState.unproven	field
 member	otto.link:DirectionState.unsupported	field
 member	otto.link:DirectionState.whole	field
 abstract	otto.link:DirectionState	@final @manifest:subclass=false

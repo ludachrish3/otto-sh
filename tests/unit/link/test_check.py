@@ -30,6 +30,7 @@ from otto.link.check import (
     check_link,
     link_sections,
 )
+from otto.link.impairer import register_impairer
 from otto.link.model import Link
 from otto.link.netem import NetEmImpairer
 from otto.link.probes import PROBE_TIMEOUT_S, timed_connect_command
@@ -493,7 +494,15 @@ class TestSandboxRows:
         host = SandboxHost(id="test1")
         sb = new_sandbox("abc123")
         fp = parse_fingerprint("test1", "10.10.200.11", MODERN)
-        ctx = check._SandboxCtx(host, fp, NS_IP, sb=sb, imp=NetEmImpairer(), dev=sb.veth)
+        ctx = check._SandboxCtx(
+            host,
+            fp,
+            NS_IP,
+            sb=sb,
+            imp=NetEmImpairer(),
+            configured=NetEmImpairer,
+            dev=sb.veth,
+        )
         row = await check._run_row(ctx, feature)
         assert row.verdict is Verdict.UNMEASURED
         assert row.reason is UnmeasuredReason.MISSING_TOOL
@@ -598,6 +607,39 @@ class TestSandboxRows:
         assert row.verdict is Verdict.SKIPPED
         assert row.hint
         assert "bash" in row.hint
+
+
+class TestTheHostsImpairer:
+    """It judges leftover devices and does the ``receive`` row, and nothing else asks for it."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("feature", "device", "made"),
+        [
+            ("delay", None, 0),
+            ("receive", None, 1),
+            ("delay", "ottoifb77", 1),
+            ("receive", "ottoifb77", 1),
+        ],
+    )
+    async def test_it_is_made_once_when_something_needs_it(
+        self, feature: str, device: str | None, made: int
+    ) -> None:
+        count = []
+
+        class Counted(NetEmImpairer):
+            def __init__(self) -> None:
+                count.append(1)
+                super().__init__()
+
+        register_impairer("counted", Counted, overwrite=True)
+        lab, test1, *_ = bed(impairer="counted")
+        if device is not None:
+            test1.rx.add(device)
+        report = await check_link(lab=lab, ident="edge", features=[feature], from_host="test1")
+        assert _rows(report)[feature].verdict is Verdict.PASS
+        assert len(count) == made
+        assert test1.rx.clean
 
 
 class TestReceive:

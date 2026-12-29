@@ -67,6 +67,37 @@ SECOND_FILTER = (
 """A filter somebody else added to a hook, as ``tc filter show`` prints it."""
 
 
+LEGACY_FW = "filter protocol ip pref 9 fw chain 0 \n"
+"""All that ``tc filter show`` prints of an ``fw`` classifier made without a handle and options."""
+
+LEGACY_ROUTE = "filter protocol ip pref 7 route chain 0 \n"
+"""All that it prints of a ``route`` classifier made without options."""
+
+ROUTE = f"{LEGACY_ROUTE}filter protocol ip pref 7 route chain 0 flowid 1:2 to 0 from 0 \n"
+"""One made with ``route from 0 to 0 classid 1:2``, whose entry has a handle that is not printed."""
+
+BPF = (
+    "filter protocol all pref 1 bpf chain 0 \n"
+    "filter protocol all pref 1 bpf chain 0 handle 0x1 pref 7 u32 u32.o:[tc] direct-action id 5\n"
+)
+"""A program whose file is called like another classifier."""
+
+
+def bpf_redirect_text(device: str) -> str:
+    """``tc filter show`` of a hook on which a program's action sends packets to *device*."""
+    head = "filter protocol all pref 1 bpf chain 0"
+    return (
+        f"{head} \n{head} handle 0x1 u32.o:[tc] id 5 \n"
+        f"\taction order 1: mirred (Egress Redirect to device {device}) stolen\n"
+        "\tindex 1 ref 1 bind 1\n\n"
+    )
+
+
+def cuts(text: str) -> list[str]:
+    """Everything a host can have printed of *text* when its answer was cut off, but nothing."""
+    return [text[:at] for at in range(1, len(text))]
+
+
 @dataclass
 class Ifb:
     """One ``ifb`` device."""

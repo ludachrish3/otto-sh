@@ -69,11 +69,14 @@ leaves it without a word.
 
 The sweep also removes an `ifb` device of otto's whose interface is gone, and the
 one an interrupted `impair` had tried the host out on. These are named by the
-device, such as `test1/ottoifb77`.
+device, such as `test1/ottoifb77`. A device with something on it that is not otto's
+stays, and the sweep names it among the skipped, with the reason (see
+[A device that serves no interface](safety.md#a-device-that-serves-no-interface)).
 
-Other people's qdiscs stay. Where no link places an impairment, a netem root
-without the handle `6f74:` is not otto's either, and the sweep leaves it without a
-word. Clear one that an earlier otto release placed with
+Other people's qdiscs stay. An impairment that no link places also stays when
+somebody put a qdisc under it, because that would go with it. Where no link places an
+impairment, a netem root without the handle `6f74:` is not otto's either, and the
+sweep leaves it without a word. Clear one that an earlier otto release placed with
 `sudo tc qdisc del dev <netdev> root`.
 
 :::{warning}
@@ -90,11 +93,12 @@ makes between that read and otto's next command is not seen.
 
 The sweep asks every `netem_capable` host of the lab, also one that no link uses.
 When one of them is down, or otto cannot read an interface there, otto cannot tell
-what is left, so `repair --all` reports it as a failure and exits non-zero. The one
-exception is a host where the `tc` command is not found (exit status 127): the sweep
-does not say that it could not look for impairments no link places there. A link or a
-device of otto's that needs `tc` on that host still fails, and so does the sweep when
-`tc` is refused in any other way.
+what is left, so `repair --all` reports it as a failure and exits non-zero. An answer
+of the host that was cut off counts as one otto cannot read. The one exception is a host
+where the `tc` command is not found (exit status 127): the sweep does not say that it
+could not look for impairments no link places there. A link or a device of otto's that
+needs `tc` on that host still fails, and so does the sweep when `tc` is refused in any
+other way.
 
 ## When something stays
 
@@ -108,13 +112,21 @@ These stay, and `repair` says so:
   the device, `repair` ends the impairment and keeps the redirect and the
   device. The sweep names such a device among the skipped. Remove what you added
   and run it again.
-- The device, when the interface has a `clsact` hook. otto does not read the
-  filters of such a hook, and one of them may send packets to the device.
+- The device, when the interface has a hook otto did not create, `ingress` or
+  `clsact`. One of its filters may send packets to the device, and otto cannot tell
+  that for every filter. `repair` ends the impairment: traffic that arrives after
+  that goes through the device without it. Packets that were waiting in the delay can
+  be lost. Remove the hook and run `repair` again. Or, if none of your filters sends
+  packets to the device, run `sudo ip link del dev <device>` on the host.
 - An ingress hook with nothing in it. An `impair` that was killed can leave one,
   and so can you. The message names the `tc` command that removes it.
 - A redirect whose device is gone. It drops everything the interface receives,
   so `repair` fails, and the message names the `tc` command that removes the
   redirect. The sweep names the interface among the skipped.
+
+In one case the impairment stays as well: `repair --all` leaves one that no link places
+when somebody put a qdisc under it (see
+[Impairments somebody left behind](#impairments-somebody-left-behind)).
 
 On a host whose `ip` cannot list its devices (`ip -o link show`), otto never made
 one. `repair --all` names such a host among the skipped, and still repairs what

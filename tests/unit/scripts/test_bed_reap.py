@@ -20,6 +20,7 @@ from unittest import mock
 import pytest
 
 from otto.link import manage, receive
+from otto.link.hostio import LinkCommandFailedError
 from otto.link.model import Link, LinkEndpoint
 from otto.link.placement import LINK_SHOW_COMMAND
 from otto.link.receive import OwnDevice
@@ -27,9 +28,11 @@ from otto.link.sitecore import ClearOutcome
 from scripts import bed_lease, bed_reap
 from tests._fixtures import bed_hygiene
 from tests._fixtures.bed_hygiene import HygieneSnapshot, QdiscReads, ReceiveSides
+from tests._fixtures.fleet import DoubleLab
 from tests._fixtures.ip_link import LINK_LO
 from tests._fixtures.labdata import lab_data_path
 from tests._fixtures.lease_env import lease_free_environ
+from tests.unit.link._receive_model import ReceiveHost
 from tests.unit.link.test_manage_impair import FILTER_SCOPED_ONE, QDISC_SCOPED_ONE
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -114,10 +117,13 @@ class Doubles:
         """What each host has of otto's ``ifb`` devices when the reap looks."""
         self.receive_kept: dict[str, str] = {}
         """device -> why it has to stay."""
+        self.receive_cleared: set[str] = set()
+        """The devices that have to stay, and whose impairment goes."""
         self.receive_failures: dict[str, str] = {}
         """device -> why its removal fails."""
 
-    async def read_links(self, host):
+    async def read_links(self, host, *, strict):
+        assert strict, "a line that cannot be read may hide a device"
         self.calls.append(("read_links", host.id))
         return {}
 
@@ -126,7 +132,7 @@ class Doubles:
         if own.name in self.receive_failures:
             raise RuntimeError(self.receive_failures[own.name])
         kept = self.receive_kept.get(own.name, "")
-        return ClearOutcome(not kept, 0, kept)
+        return ClearOutcome(not kept or own.name in self.receive_cleared, 0, kept)
 
     async def snapshot_host(self, host, *, link_state=True):
         self.link_state.setdefault(host.id, []).append(link_state)
@@ -397,6 +403,62 @@ def test_one_device_that_cannot_be_removed_does_not_stop_the_others(cell, double
     assert "removed test1: otto ifb device ottoifb77 for no interface" in out
 
 
+def test_the_reap_says_what_it_left():
+    """Against a host that has the devices, not a double of the removal."""
+    host = ReceiveHost(id="test1")
+    for device in ("ottoifb77", "ottoifb78"):
+        host.rx.add(device)
+    host.tree("ottoifb77").qdisc = "qdisc htb 1: root refcnt 2 r2q 10 default 0\n"
+    out = bed_reap.Outcome()
+    asyncio.run(bed_reap._reap_receive(host, out))
+    what = "test1: otto ifb device ottoifb77 for no interface"
+    assert out.failures == [f"{what} stays: ottoifb77 has a qdisc otto did not create"]
+    assert out.removed == ["test1: otto ifb device ottoifb78 for no interface"]
+    assert list(host.rx.ifbs) == ["ottoifb77"]
+
+
+@pytest.mark.parametrize("hidden", ["ottoifb77", "ocka1b2c3"], ids=["the device", "a check's veth"])
+def test_a_listing_of_devices_that_cannot_be_read_removes_nothing(hidden: str) -> None:
+    host = ReceiveHost(id="test1", netdevs=["eth1", "ocka1b2c3"])
+    host.rx.add("ottoifb77")
+    host.rx.add("ottotry3")
+    read = host._read
+
+    def cut(cmd: str):
+        answer = read(cmd)
+        lines = answer.output.splitlines(keepends=True)
+        return host._ok(cmd, "".join("3\n" if hidden in line else line for line in lines))
+
+    host._read = cut
+    with pytest.raises(LinkCommandFailedError, match="gave no usable answer"):
+        asyncio.run(bed_reap._reap_receive(host, bed_reap.Outcome()))
+    assert host.sudo_commands == []
+
+
+@pytest.mark.parametrize("shown", ["50\n", ""], ids=["a part of its line", "no line"])
+def test_a_snapshot_that_cannot_list_the_devices_reaps_nothing(shown: str) -> None:
+    """The device would pass for an interface, and its tree for one that otto left on it."""
+    host = ReceiveHost(id="test1")
+    host.rx.add("ottoifb77")
+    host.tree("ottoifb77").qdisc = f"{MARKED_ROOT}\nqdisc fq 8003: parent 6f74:1 limit 10000p\n"
+    host.netem_capable = True
+    read = host._read
+
+    def cut(cmd: str):
+        answer = read(cmd)
+        lines = answer.output.splitlines(keepends=True)
+        hidden = cmd == LINK_SHOW_COMMAND
+        said = "".join(shown if hidden and "ottoifb77" in line else line for line in lines)
+        return host._ok(cmd, said)
+
+    host._read = cut
+    out = bed_reap.Outcome()
+    asyncio.run(bed_reap._reap_unix(DoubleLab(hosts={"test1": host}, links=[]), [host], out))
+    assert host.sudo_commands == []
+    [why] = out.unreachable
+    assert "ip -o link show" in why
+
+
 def test_a_device_that_has_to_stay_is_never_called_removed(cell, doubles, lab, capsys):
     doubles.snapshots["test1"] = [_snap(receive=RECEIVES), _snap()]
     for device in ("ottoifb2", "ottoifb77"):
@@ -405,6 +467,17 @@ def test_a_device_that_has_to_stay_is_never_called_removed(cell, doubles, lab, c
     assert status == 1, out
     assert "test1: otto ifb device ottoifb2 for eth1 stays: its ingress hook holds" in out
     assert "removed test1" not in out
+
+
+def test_an_impairment_that_went_and_a_device_that_stays_are_told_apart(cell, doubles, lab, capsys):
+    doubles.snapshots["test1"] = [_snap(receive=RECEIVES), _snap()]
+    doubles.receive_kept["ottoifb2"] = "eth1 has a clsact hook otto did not create"
+    doubles.receive_cleared.add("ottoifb2")
+    status, out = _reap(cell, capsys)
+    assert status == 1, out
+    assert "removed test1: impairment on otto ifb device ottoifb2 for eth1\n" in out
+    assert "test1: otto ifb device ottoifb2 for eth1 stays: eth1 has a clsact hook" in out
+    assert "removed test1: otto ifb device ottoifb2" not in out
 
 
 def test_an_unflagged_host_is_reaped_but_its_link_state_is_never_read(cell, doubles, lab, capsys):

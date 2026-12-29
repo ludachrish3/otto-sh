@@ -740,7 +740,7 @@ def _assert_delayed(baseline: PingStats | None, now: PingStats | None, by_ms: fl
 
 async def _nothing_received(host: UnixHost) -> bool:
     """Whether *host* has no hook on its ``eth1.100`` and no device of otto's for it."""
-    if any(own.netdev == _VLAN100_DEV for own in own_devices(await read_links(host))):
+    if any(own.netdev == _VLAN100_DEV for own in own_devices(await read_links(host, strict=True))):
         return False
     return "ingress" not in await _dev_qdisc_text(host, _VLAN100_DEV)
 
@@ -777,7 +777,7 @@ async def test_a_link_with_one_marked_end_is_impaired_in_both_directions(
             assert (await _edge_direction(impair_lab, direction)).whole == delay
 
         # The same state, from the host's own tools.
-        links = await read_links(test1)
+        links = await read_links(test1, strict=True)
         side = await read_receive_side(test1, _VLAN100_DEV, links=links)
         assert (side.hook, side.feeds) == (HookKind.OURS, True), side
         assert side.info is not None

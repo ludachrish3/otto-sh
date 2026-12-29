@@ -32,9 +32,11 @@ from ..check.sweep import left_line, sweepable, swept_note
 from ..host.shell_quote import shell_operand
 from ..result import CommandResult
 from .hostio import LinkCommandFailedError, LinkHostUnreachableError, exec_read
+from .params import LinkImpairer
 from .placement import route_dev
-from .receive import CHECK_VETH_PREFIX, own_devices, read_links, remove_device
+from .receive import CHECK_VETH_PREFIX, OwnDevice, own_devices, read_links
 from .route import route_get_command
+from .sitecore import discard_unused
 
 NETNS_DIR = "/var/run/netns"
 """Where ``ip netns add`` puts each namespace's file (a symlink into ``/run`` on
@@ -247,9 +249,10 @@ class SweepResult:
     :func:`fresh_sandbox` to step around."""
 
 
-SWEPT_DEVICE_COMMANDS = 2
-"""The commands :func:`sweep_stale` sends to remove one leftover ``ifb`` device: the removal and
-the listing that proves it."""
+SWEPT_DEVICE_COMMANDS = 6
+"""The most commands :func:`sweep_stale` sends for one leftover ``ifb`` device: the listing that
+shows it is still the same one, its qdiscs, their filters, the filters of its receive hook, the
+removal, and the listing that proves it."""
 
 
 def _still_in_use(found: list[StaleNamespace]) -> list[str]:
@@ -263,33 +266,44 @@ async def checked_interfaces(host: Any) -> set[str]:
     return {sandbox_from_name(name).veth for name in _still_in_use(parse_stale(listing))}
 
 
-async def _sweep_devices(host: Any) -> list[str]:
+async def _sweep_devices(host: Any, configured: Callable[[], LinkImpairer]) -> list[str]:
     """Remove the ``ifb`` devices of otto's whose interface is gone from *host*; say so.
 
     A device otto made for a sandbox's veth is one of them once the sandbox is
-    gone. One whose interface is there belongs to that interface.
+    gone. One whose interface is there belongs to that interface. One with
+    something on it that is not otto's stays, and its line says why. One that
+    fails does not stop the others.
     """
-    said: list[str] = []
     try:
-        for own in own_devices(await read_links(host)):
-            if own.netdev is None:
-                await remove_device(host, own.name)
-                said.append(f"swept leftover ifb device {own.name} on {host.id}")
+        found = own_devices(await read_links(host, strict=True))
+        return [await _sweep_device(host, configured, own) for own in found if own.netdev is None]
     except LinkHostUnreachableError as e:
         raise CheckHostUnreachableError(str(e)) from e
     except LinkCommandFailedError as e:
-        said.append(f"could not remove leftover ifb devices on {host.id}: {e}")
-    return said
+        return [f"could not remove leftover ifb devices on {host.id}: {e}"]
 
 
-async def sweep_stale(host: Any) -> SweepResult:
+async def _sweep_device(host: Any, configured: Callable[[], LinkImpairer], own: OwnDevice) -> str:
+    """Remove *own* from *host* unless it has to stay; return the line that says which."""
+    try:
+        why = await discard_unused(host, configured(), own)
+    except (LinkCommandFailedError, ValueError) as e:
+        return f"could not remove leftover ifb device {own.name} on {host.id}: {e}"
+    if why:
+        return f"left ifb device {own.name} on {host.id}: {why}"
+    return f"swept leftover ifb device {own.name} on {host.id}"
+
+
+async def sweep_stale(host: Any, configured: Callable[[], LinkImpairer]) -> SweepResult:
     """Tear down every ``otto-check-*`` namespace on *host* old enough to sweep; say what happened.
 
     A namespace older than :data:`~otto.check.sweep.SWEEP_MIN_AGE_S`, or one whose
     age the host could not give, is torn down the way :func:`open_sandbox`
     would have; a younger one may be a check running on this host right now,
     and is left. One display line per namespace found, either way. An ``ifb``
-    device that served a sandbox goes when the sandbox is gone.
+    device that served a sandbox goes when the sandbox is gone, unless the host's
+    impairer finds something on it that is not otto's. *configured* returns that
+    impairer, and is called only when there is such a device.
     """
     listing = await check_exec(host, SWEEP_LIST_COMMAND)
     try:
@@ -305,7 +319,7 @@ async def sweep_stale(host: Any) -> SweepResult:
             await check_root_run(host, cmd)
         note = swept_note(stale.age_s, verb="created")
         said.append(f"swept leftover sandbox {stale.name} on {host.id} ({note})")
-    said += await _sweep_devices(host)
+    said += await _sweep_devices(host, configured)
     return SweepResult(said, [stale.name for stale in found])
 
 

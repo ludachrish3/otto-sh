@@ -21,9 +21,12 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
 from otto.link.protect import ProtectedTraffic
 from otto.link.receive import (
+    OwnDevice,
     device_commands,
     device_removal_command,
     hook_removal_command,
+    own_devices,
+    read_links,
     redirect_commands,
 )
 from otto.link.site import Site, SiteOwner, SiteRecord
@@ -32,15 +35,28 @@ from otto.link.sitecore import (
     SiteChange,
     UnfinishedCleanupError,
     clear_site,
+    discard_unused,
     impair_site,
     retire_changes,
     undo_changes,
     view_site,
 )
+from otto.result import CommandResult
 
-from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text, trial_commands
+from ._receive_model import (
+    BPF,
+    LEGACY_FW,
+    LEGACY_ROUTE,
+    ROUTE,
+    SECOND_FILTER,
+    ReceiveHost,
+    cuts,
+    redirect_text,
+    trial_commands,
+)
 from ._tc_render import ROOT_LINE, filter_show_text
 from ._timer_host import install_clock
+from .test_roots import LEAF_4, _CannotSay
 
 imp = NetEmImpairer()
 DEV = "eth1.100"
@@ -61,6 +77,12 @@ FOREIGN_TREE = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms\n"
 SCOPES = pytest.mark.parametrize("selector", [None, PORT], ids=["whole", "port"])
 TRIAL = len(trial_commands(TRIAL_DEVICE))
 """How many privileged commands come before the ones of the change itself."""
+
+
+def _answer(host: ReceiveHost, asked: str, said: str) -> None:
+    """Have *host* answer *said* to the one command *asked*."""
+    read = host._read
+    host._read = lambda cmd: host._ok(cmd, said) if cmd == asked else read(cmd)  # type: ignore[method-assign]
 
 
 @pytest.fixture(autouse=True)
@@ -611,6 +633,39 @@ class TestWhatSomebodyElseHasAPartIn:
         assert list(host.rx.ifbs) == [IFB]
         assert host.rx.hooks == {DEV: []}
 
+    @pytest.mark.parametrize("filters", [SECOND_FILTER, BPF], ids=["a class", "a program"])
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_hook_that_shows_nothing_sent_there_keeps_the_device(
+        self, selector, filters: str, caplog
+    ) -> None:
+        """Otto cannot read every filter, so that it sees no redirect proves nothing."""
+        host = await _impaired(selector)
+        host.rx.hooks[DEV], host.rx.foreign[DEV] = [], filters
+        why = "eth1.100 has an ingress hook otto did not create, which may send packets to it"
+        outcome = await _clear(host, selector)
+        assert (outcome.cleared, outcome.kept) == (True, why)
+        assert f"is not impaired any more, but otto's device ottoifb2 was kept, because {why}" in (
+            _warnings(caplog)
+        )
+        for _ in range(2):
+            assert _state(host) == ScopedState.clean()
+            assert host.rx.ifbs[IFB].up
+            assert host.rx.hooks == {DEV: []}
+            outcome = await _clear(host)
+            assert (outcome.cleared, outcome.kept) == (False, why)
+
+    @pytest.mark.asyncio
+    async def test_such_a_hook_keeps_the_device_in_a_rollback_too(self, caplog) -> None:
+        host = _host()
+        change = SiteChange(host, imp, SITE, OWNER)
+        await impair_site(change, D50, expire=None, launch=launch_timer)
+        host.rx.hooks[DEV], host.rx.foreign[DEV] = [], BPF
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _state(host) == ScopedState.clean()
+        assert host.rx.ifbs[IFB].up
+        assert "which may send packets to it" in _warnings(caplog)
+
     @pytest.mark.parametrize("kind", ["ingress", "clsact"])
     @SCOPES
     @pytest.mark.asyncio
@@ -698,6 +753,177 @@ class TestWhatSomebodyElseHasAPartIn:
             await _impair(host)
         assert await _clear(host) == ClearOutcome(cleared=False, timers_cancelled=0, kept=why)
         assert list(host.rx.ifbs) == [IFB]
+
+
+class TestTheRemovalOfAnUnusedDevice:
+    """Only an answer that says all that is on it lets it go."""
+
+    ANSWERS: ClassVar[dict[str, tuple[str, str]]] = {
+        "devices": ("ip -o link show", "link/ether 02:6f:74:74:6f:01"),
+        "qdiscs": (f"tc qdisc show dev {TRIAL_DEVICE}", "ffff: parent"),
+        "filters": (f"tc filter show dev {TRIAL_DEVICE} parent 1:", "ht divisor 1"),
+        "hook filters": (f"tc filter show dev {TRIAL_DEVICE} parent ffff:", "ht divisor 1"),
+    }
+    """What is asked, and where in the answer it is cut off."""
+
+    @staticmethod
+    async def _left() -> tuple[ReceiveHost, OwnDevice]:
+        """A host with a tree and a hook on a trial's device, and the device as it is listed."""
+        host = _host()
+        host.rx.install(TRIAL_DEVICE, TRIAL_DEVICE)
+        for command in (
+            imp.scoped_root_command(netdev=TRIAL_DEVICE),
+            imp.scoped_band_command(netdev=TRIAL_DEVICE, band=4, params=D50),
+            *imp.scoped_filter_commands(netdev=TRIAL_DEVICE, band=4, selector=PORT),
+        ):
+            assert host._tc(command), command
+        [own] = own_devices(await read_links(host))
+        return host, own
+
+    @pytest.mark.asyncio
+    async def test_it_goes_with_all_that_otto_put_there(self) -> None:
+        host, own = await self._left()
+        assert await discard_unused(host, imp, own) == ""
+        assert host.rx.clean
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("which", ANSWERS)
+    @pytest.mark.parametrize("how", ["cut off", "interrupted", "failed"])
+    async def test_an_answer_that_does_not_say_keeps_it(self, which: str, how: str) -> None:
+        host, own = await self._left()
+        read, (asked, cut_at) = host._read, self.ANSWERS[which]
+
+        def answer(cmd: str) -> CommandResult:
+            said = read(cmd)
+            if cmd != asked:
+                return said
+            whole = said.output
+            assert cut_at in whole, "the premise"
+            if how == "cut off":
+                return host._ok(cmd, whole[: whole.rindex(cut_at) + len(cut_at) - 3])
+            return host._ok(cmd, f"{whole}Dump was interrupted and may be inconsistent.\n")
+
+        if how == "failed":
+            host.refused = {asked: 1}
+        else:
+            host._read = answer  # type: ignore[method-assign]
+        with pytest.raises(LinkCommandFailedError):
+            await discard_unused(host, imp, own)
+        assert host.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_no_cut_through_a_trials_own_hook_costs_the_device(self) -> None:
+        """What is not exactly the trial's redirect reads as somebody else's hook."""
+        for cut in cuts(redirect_text(TRIAL_DEVICE).rstrip()):
+            host, own = await self._left()
+            _answer(host, f"tc filter show dev {TRIAL_DEVICE} parent ffff:", cut)
+            with contextlib.suppress(LinkCommandFailedError):
+                assert "has an ingress hook of its own" in await discard_unused(host, imp, own)
+            assert host.sudo_commands == [], cut
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("modern", [True, False])
+    @pytest.mark.parametrize("leaf", ["", LEAF_4], ids=["an empty root", "half a tree"])
+    async def test_no_cut_through_somebodys_filter_costs_the_device(
+        self, leaf: str, modern: bool
+    ) -> None:
+        """All else is otto's, and only the filter shows that somebody uses it."""
+        device = "ottoifb77"
+        theirs = (
+            f"tc filter add dev {device} parent 1: pref 7 protocol ip u32 "
+            "match ip protocol 6 0xff match ip dport 80 0xffff flowid 1:2"
+        )
+        whole = filter_show_text([theirs], modern=modern)
+        for said in cuts(whole):
+            host = _host()
+            host.rx.add(device)
+            host.tree(device).qdisc = ROOT_LINE + leaf
+            [own] = own_devices(await read_links(host))
+            _answer(host, f"tc filter show dev {device} parent 1:", said)
+            with contextlib.suppress(LinkCommandFailedError):
+                assert await discard_unused(host, imp, own) != "", repr(said)
+            assert host.sudo_commands == [], repr(said)
+
+    @staticmethod
+    def _shared() -> tuple[ReceiveHost, OwnDevice, list[str]]:
+        """A device with one port's impairment, and otto's commands for its filters."""
+        host = _host()
+        host.rx.add("ottoifb77")
+        host.tree("ottoifb77").qdisc = ROOT_LINE + LEAF_4
+        index = host.rx.ifbs["ottoifb77"].index
+        ottos = imp.scoped_filter_commands(netdev="ottoifb77", band=4, selector=PORT)
+        return host, OwnDevice("ottoifb77", None, trial=False, index=index), ottos
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("modern", [True, False])
+    @pytest.mark.parametrize("first", [True, False], ids=["before otto's", "after otto's"])
+    async def test_a_table_without_an_entry_keeps_the_device(
+        self, first: bool, modern: bool
+    ) -> None:
+        """Somebody deleted the entry in it, or the listing does not say what is there."""
+        host, own, ottos = self._shared()
+        chain = " chain 0" if modern else ""
+        head = f"filter protocol ip pref 7 u32{chain}"
+        empty = f"{head} \n{head} fh 802: ht divisor 1 \n"
+        said = filter_show_text(ottos, modern=modern)
+        _answer(
+            host,
+            "tc filter show dev ottoifb77 parent 1:",
+            empty + said if first else said + empty,
+        )
+        with pytest.raises(LinkCommandFailedError, match="what a filter does"):
+            await discard_unused(host, imp, own)
+        assert host.sudo_commands == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("modern", [True, False])
+    async def test_a_cut_before_somebodys_filter_costs_the_device_only_between_two(
+        self, modern: bool
+    ) -> None:
+        """An answer that ends where an entry of otto's may end does not show that more followed."""
+        _host, _own, ottos = self._shared()
+        said = filter_show_text(ottos, modern=modern)
+        gone = []
+        for cut in cuts(said + LEGACY_FW):
+            host, own, _ottos = self._shared()
+            _answer(host, "tc filter show dev ottoifb77 parent 1:", cut)
+            with contextlib.suppress(LinkCommandFailedError):
+                await discard_unused(host, imp, own)
+            if not host.rx.ifbs:
+                gone.append(cut)
+        whole = {
+            filter_show_text(ottos[:n], modern=modern).rstrip() for n in range(1, len(ottos) + 1)
+        }
+        assert {cut.rstrip() for cut in gone} == whole
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first", [True, False], ids=["before otto's", "after otto's"])
+    @pytest.mark.parametrize(
+        "complete", [LEGACY_FW, LEGACY_ROUTE, ROUTE, BPF], ids=["fw", "route", "route entry", "bpf"]
+    )
+    async def test_a_classifier_of_somebody_elses_is_no_failed_read(
+        self, complete: str, first: bool
+    ) -> None:
+        host, own, ottos = self._shared()
+        said = filter_show_text(ottos, modern=True)
+        said = complete + said if first else said + complete
+        _answer(host, "tc filter show dev ottoifb77 parent 1:", said)
+        why = "ottoifb77 has a qdisc otto did not create"
+        assert await discard_unused(host, imp, own) == why
+        assert host.sudo_commands == []
+
+
+@pytest.mark.asyncio
+async def test_a_repair_ends_parts_the_impairer_cannot_judge(caplog) -> None:
+    """Nothing is redirected to the device, and a link says that its tree is otto's."""
+    host = _host()
+    host.rx.add(IFB)
+    host.rx.hooks[IFB] = []
+    host.tree(IFB).qdisc = ROOT_LINE + LEAF_4
+    outcome = await clear_site(SiteChange(host, _CannotSay(), SITE, OWNER))
+    assert host.tree(IFB).qdisc == ""
+    assert outcome.kept == f"{IFB} has an ingress hook of its own, which otto did not create"
+    assert IFB in host.rx.ifbs
 
 
 class TestTheReadOfAChange:

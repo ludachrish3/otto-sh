@@ -18,6 +18,7 @@ from .host_reads import (
     is_ottos_tree,
     read_received,
     read_sent,
+    unproven_effect,
 )
 from .host_slot import HostImpairment, HostImpairments
 from .hostio import (
@@ -26,7 +27,7 @@ from .hostio import (
     LinkHostUnreachableError,
 )
 from .manage import first_failure, impairer_for
-from .params import ImpairmentParams, LinkImpairer, ScopedState, Selector, selector_order
+from .params import ImpairmentParams, LinkImpairer, Selector, selector_order
 from .placement import is_netem_capable, not_netem_capable
 from .receive import NOT_CREATED, HookKind, own_devices, read_links
 from .sentinel import ImpairTimer
@@ -174,14 +175,15 @@ class _Findings:
         if reading.failure is not None:
             self.hidden.add(site)
             where = site.describe()
-            self.unread.append(f"{where} could not be read: {self.reason(reading.failure, where)}")
+            read = where if reading.own is None else f"{self.host_id}/{reading.own.name}"
+            self.unread.append(f"{where} could not be read: {self.reason(reading.failure, read)}")
             if reading.own is not None:
                 left = f"otto's device {reading.own.name}, {_USE_UNKNOWN}"
                 self._add(HostImpairment(netdev=site.netdev, way=site.way, leftover=left))
         elif reading.serves_none:
             self._add(HostImpairment(netdev=site.netdev, way=None, leftover=_SERVES_NONE))
         elif reading.view is not None:
-            if _may_be_fed(reading.view):
+            if unproven_effect(reading.view):
                 self.hidden.add(site)
             for entry in _entries_of(site, reading.view):
                 self._add(entry)
@@ -224,19 +226,6 @@ class _Findings:
         self.entries[key] = entry
 
 
-def _may_be_fed(view: SiteView) -> bool:
-    """Whether otto's device in *view* has an impairment, and it does not show what gets there.
-
-    Only otto's own redirect in the first place sends it all that is received.
-    A mirror sends copies, a filter before the redirect takes packets away, and
-    what else is in the hook may be of a kind this does not read.
-    """
-    side, outputs = view.side, view.outputs
-    if side is None or outputs is None or side.takes_all or side.hook is not HookKind.FOREIGN:
-        return False
-    return outputs.state.kind in ("whole", "scoped")
-
-
 def _entries_of(site: Site, view: SiteView) -> list[HostImpairment]:
     """Return the entries for what one read found on *site*."""
     tree = view.tree
@@ -246,12 +235,9 @@ def _entries_of(site: Site, view: SiteView) -> list[HostImpairment]:
         exempt=tuple(exempt_of(tree)),
         warning=_warning(view),
     )
-    if view.outputs is not None and _may_be_fed(view):
-        left = (
-            f"otto's device {view.device} with {_impaired_text(view.outputs.state)}, "
-            "but whether anything received goes through it could not be determined"
-        )
-        entries = [replace(of_site, leftover=left, exempt=())]
+    unproven = unproven_effect(view)
+    if unproven:
+        entries = [replace(of_site, leftover=unproven, exempt=())]
     elif tree.kind == "scoped":
         entries = [
             _with_params(replace(of_site, selector=selector), params)
@@ -279,20 +265,6 @@ def _with_params(entry: HostImpairment, params: ImpairmentParams) -> HostImpairm
     return replace(entry, params=params)
 
 
-def _impaired_text(tree: ScopedState) -> str:
-    """Return the impairments of *tree* in words."""
-
-    def said(params: ImpairmentParams) -> str:
-        return params.describe() or "parameters that tc does not show"
-
-    if tree.whole is not None:
-        return said(tree.whole)
-    return ", ".join(
-        f"{said(tree.selectors[selector][1])} on {selector.describe()}"
-        for selector in sorted(tree.selectors, key=selector_order)
-    )
-
-
 def _warning(view: SiteView) -> str:
     """Return what is wrong with how the interface receives, or ``""``.
 
@@ -308,11 +280,9 @@ def _received_leftover(view: SiteView) -> str:
     if view.device is None:
         # Gone since it was listed. The redirect to it may still be there.
         return "a redirect to a device that is gone" if view.lost else ""
-    # What is on the device itself: behind a strange hook `view.tree` is clean whatever that is.
-    on_device = view.tree if view.outputs is None else view.outputs.state
     if view.side is not None and view.side.hook in (HookKind.NONE, HookKind.EMPTY):
         state = "to which nothing is redirected"
-    elif on_device.kind == "foreign":
+    elif view.tree.kind == "foreign":
         state = f"whose qdisc {_NOT_RECOGNIZED}"
     else:
         state = "which impairs nothing"

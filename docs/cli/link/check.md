@@ -464,7 +464,11 @@ run starts with a sweep:
   run, created 52 min ago)`.
   Then it removes every `ifb` device of otto's whose interface is gone, such as
   one a killed `receive` row made for that namespace's veth:
-  `swept leftover ifb device ottoifb77 on test1`.
+  `swept leftover ifb device ottoifb77 on test1`. One with
+  [something on it that is not otto's](safety.md#a-device-that-serves-no-interface)
+  stays, and the line says why: `left ifb device ottoifb77 on test1: ottoifb77 has a
+  qdisc otto did not create`. When otto cannot read or remove one, the line begins with
+  `could not remove leftover ifb device`, and the sweep goes on with the next.
 - **Listeners (`--live` only).** Before the live cycle, otto kills every
   process on either endpoint whose command line contains `otto-check-`
   followed by six hex digits, once that tag's oldest process started longer

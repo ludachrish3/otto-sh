@@ -73,6 +73,7 @@ from .receive import (
     HOOK,
     NOT_CREATED,
     HookKind,
+    OwnDevice,
     ReceiveSide,
     ReceiveUnsupportedError,
     attach,
@@ -84,6 +85,7 @@ from .receive import (
     filter_command,
     foreign_part,
     foreign_qdisc,
+    has_own_hook,
     has_root_like,
     hook_removal_command,
     ifb_name,
@@ -92,6 +94,7 @@ from .receive import (
     loss,
     make_device,
     not_made,
+    own_devices,
     owns_root,
     qdisc_command,
     read_links,
@@ -247,12 +250,17 @@ async def view_site(
     if side.info is None or outputs is None:
         return SiteView(clean, None, side, lost=lost)
     tree = clean if side.detached else outputs.state
-    # Whether the device has to stay is decided here and nowhere else.
+    # Whether the device has to stay is decided here for one that serves an interface, and in
+    # `why_unused_stays` for one that serves none.
     kept = foreign_part(impairer, side.device, outputs.qdisc)
-    if side.clsact:
-        kept = f"{site.netdev} has a clsact hook {NOT_CREATED}, which may send packets to it"
-    elif side.feeds and side.hook is HookKind.FOREIGN:
-        kept = f"its ingress hook holds something {NOT_CREATED}"
+    if side.hook is HookKind.FOREIGN:
+        # Whatever such a hook does, what it may send there passes a device without a tree.
+        hook = "a clsact" if side.clsact else "an ingress"
+        kept = (
+            f"its ingress hook holds something {NOT_CREATED}"
+            if side.feeds and not side.clsact
+            else f"{site.netdev} has {hook} hook {NOT_CREATED}, which may send packets to it"
+        )
     elif not kept and (
         tree.kind == "foreign"
         if ownership is Ownership.LINK
@@ -271,6 +279,50 @@ def _is_not_ottos_to_remove(root: RootKind, *, detached: bool, begun: bool) -> b
     return root is not RootKind.NONE and not may_write(
         root, Write.REMOVE, Ownership.MARK, own_device=True, detached=detached, begun=begun
     )
+
+
+async def why_unused_stays(host: Any, impairer: LinkImpairer, own: OwnDevice) -> str:
+    """Return why *own*, which serves no interface, has to stay on *host*, or ``""``.
+
+    It may go when everything on it is otto's: a tree by its mark, whole or half
+    built, and on the device of a trial the hook that a trial puts there. What
+    the impairer cannot tell is not otto's. This changes nothing. A filter on
+    another interface that sends packets to the device is not seen.
+
+    Raises:
+        LinkCommandFailedError: a read failed, or its answer does not say what is there.
+        LinkHostUnreachableError: the host did not answer.
+    """
+    with _judging(host, own.name, strict=True):
+        outputs = await read_tree(
+            host, impairer, own.name, Way.IN, ownership=Ownership.MARK, complete=True
+        )
+        own_hook = await has_own_hook(host, own, outputs.qdisc)
+    why = foreign_part(impairer, own.name, outputs.qdisc, own_hook=own_hook)
+    if not why and _is_not_ottos_to_remove(outputs.root, detached=True, begun=False):
+        why = foreign_qdisc(own.name)
+    return why
+
+
+async def discard_unused(host: Any, impairer: LinkImpairer, own: OwnDevice) -> str:
+    """Remove *own*, which served no interface when it was found, or return why it stays.
+
+    One that is already gone is a success. What somebody puts on it between
+    the look and the removal is not seen.
+
+    Raises:
+        LinkCommandFailedError: a step failed, or the device could not be read.
+        LinkHostUnreachableError: the host did not answer.
+    """
+    links = await read_links(host, strict=True)
+    if own.name not in links:
+        return ""
+    if not any(now == own and now.index == own.index for now in own_devices(links)):
+        return f"{own.name} is another device now, or for another interface"
+    why = await why_unused_stays(host, impairer, own)
+    if not why:
+        await remove_device(host, own.name, complete=True)
+    return why
 
 
 async def read_tree(
@@ -296,12 +348,13 @@ async def read_tree(
     device of otto's own (*way* ``IN``), and on any with ``MARK`` for
     *ownership*. Then every read must succeed, and a whole root without
     otto's handle is somebody else's, also when the impairer reads nothing in
-    it. ``MARK`` reads through ``parse_scoped`` whatever the impairer
-    supports, as :attr:`~otto.link.params.LinkImpairer.supports_host_scan`
-    promises.
+    it. *ownership* says whose a tree is, and the impairer how it is read: through
+    ``parse_scoped`` only when it promised that method, and else through ``parse_read``.
 
     With ``MARK`` a whole root without a guard also has to be alone: a
-    qdisc somebody hung under it would be deleted with it.
+    qdisc somebody hung under it would be deleted with it. And on what an
+    interface sends the filters are read only under a root of otto's shape, so that
+    nobody else's can make the read fail.
 
     *complete* is for a caller who takes what is not in the answer for not
     there. An answer that does not say what is there is then a ``ValueError``
@@ -353,8 +406,8 @@ async def _read_tree(
     """Read *device* for :func:`read_tree`, which says what the read has to show."""
     marked_only = ownership is Ownership.MARK
     by_mark = marked_only or way is Way.IN
-    promised = complete and impairer.supports_host_scan
-    scoped = marked_only or promised or impairer.supports_selectors or impairer.supports_guard
+    promised = (complete or marked_only) and impairer.supports_host_scan
+    scoped = promised or impairer.supports_selectors or impairer.supports_guard
     listing, filter_listing = qdisc_command(device), filter_command(device, "1:")
     if by_mark or promised:
         qdisc_cmd, filter_cmd = listing, filter_listing
@@ -371,6 +424,8 @@ async def _read_tree(
     # Where the plain listing shows no such root, asking for its filters can be an error.
     if (by_mark or complete) and [qdisc_cmd, filter_cmd] == [listing, filter_listing]:
         filter_cmd = filter_cmd if " 1: root" in qdisc else ""
+        if marked_only and way is Way.OUT and not _has_ottos_shape(impairer, qdisc):
+            filter_cmd = ""  # The root alone says that the tree is somebody else's.
     if filter_cmd:
         filters = (await _exec(host, filter_cmd)).output
     if complete and filter_cmd == filter_listing:
@@ -386,6 +441,12 @@ async def _read_tree(
     elif way is Way.IN and state == ScopedState.clean() and owns_root(impairer, qdisc):
         state = ScopedState.clean(guard=Guard())
     return TreeOutputs(qdisc, filters, state, root, plain=qdisc_cmd == listing)
+
+
+def _has_ottos_shape(impairer: LinkImpairer, qdisc: str) -> bool:
+    """Whether the root in *qdisc* can be *impairer*'s by its shape, and not only by its handle."""
+    pattern = roots_pattern(impairer, port=None)
+    return pattern is None or has_root_like(pattern, qdisc)
 
 
 def _that_can_fail(command: str, listing: str) -> str:
@@ -548,7 +609,8 @@ async def ensure_site_allowed(change: "SiteChange") -> None:
     ensure_ingress_capable(host, impairer, site, change.owner)
     await _ensure_protection(change)
     if site.way is Way.IN:
-        links = await read_links(host, strict=change.complete)
+        # Strict: a line that cannot be read may hide the device of an earlier trial.
+        links = await read_links(host, strict=True)
         side = await change.receive_side(links)
         ensure_usable(host.id, site.netdev, side, change.owner)
         if side.info is not None:
@@ -972,8 +1034,9 @@ async def _pause_and_read(change: SiteChange, *, everything: bool = False) -> Si
     """Pause the timers this change owns and settle them; return what the site holds then."""
     await _pause(change, everything=everything)
     view = await _settle(change)
-    if change.ownership is Ownership.MARK:
+    if change.ownership is Ownership.MARK and change.site.way is Way.OUT:
         # Discarding a timer takes several commands, and the mark is all that shows whose it is.
+        # Otto's own device is not read again, because otto counts on one writer at a time there.
         view = await change.view()
     return view
 

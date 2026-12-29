@@ -532,21 +532,25 @@ async def _reap_host_state(lab: Any, host: Any, snapshot: "HygieneSnapshot", out
 async def _reap_receive(host: Any, out: Outcome) -> None:
     """Remove the ``ifb`` devices otto made on *host*, each with its redirect and its timers.
 
-    One that fails does not stop the rest. A check's device is removed whatever
-    its age: the reap runs under the bed's lease, so no check runs beside it.
+    One that fails, or has to stay, does not stop the rest. A check's device is
+    removed whatever its age: the reap runs under the bed's lease, so no check
+    runs beside it.
     """
     from otto.link.manage import remove_entry
     from otto.link.netem import NetEmImpairer
     from otto.link.receive import own_devices, read_links
 
-    for own in own_devices(await read_links(host)):
+    for own in own_devices(await read_links(host, strict=True)):
         what = f"{host.id}: otto ifb device {own.name} for {own.netdev or 'no interface'}"
         try:
             outcome = await remove_entry(host, NetEmImpairer(), own)
         except Exception as exc:  # noqa: BLE001 -- reported, never fatal to the other devices
             out.failures.append(f"{what}: {exc}")
             continue
-        if outcome.cleared:
+        if outcome.cleared and outcome.kept:
+            on_it = f"impairment on otto ifb device {own.name} for {own.netdev}"
+            out.removed.append(f"{host.id}: {on_it}")
+        elif outcome.cleared:
             out.removed.append(what)
         if outcome.kept:
             out.failures.append(f"{what} stays: {outcome.kept}")

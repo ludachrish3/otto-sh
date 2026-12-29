@@ -63,6 +63,7 @@ def test_every_root_has_its_text(root: RootKind) -> None:
         RootKind.OURS: (EVERYTHING + ALL, THIS, EVERYTHING + ALL, THIS),
         RootKind.EMPTY: (SHOWN, SHOWN, ALL, ALL_AND_PORTS),
         RootKind.PARTS: (UNREAD, UNREAD, UNREAD_IN, UNREAD_IN),
+        RootKind.UNSURE: (UNREAD, UNREAD, UNREAD_IN, UNREAD_IN),
         RootKind.UNMARKED: (*whole, UNREAD_IN, UNREAD_IN),
         RootKind.SHARED: (*whole, *whole),
         RootKind.ALTERED: (UNREAD, UNREAD, UNREAD_IN, UNREAD_IN),

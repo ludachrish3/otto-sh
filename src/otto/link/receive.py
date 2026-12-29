@@ -26,7 +26,7 @@ import logging
 import re
 import shlex
 from collections.abc import Collection, Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
 from typing_extensions import final
@@ -163,6 +163,9 @@ class OwnDevice:
     trial: bool
     """It was made only to try out what the host can do."""
 
+    index: int = field(default=0, compare=False)
+    """The device's own index, which no later device gets; 0 when it is not from a listing."""
+
 
 def is_own(info: LinkInfo | None) -> TypeGuard[LinkInfo]:
     """Whether the device *info* is there and has the address otto gives its own."""
@@ -174,7 +177,7 @@ def own_devices(links: dict[str, LinkInfo]) -> list[OwnDevice]:
     names = {info.index: name for name, info in links.items()}
     found = ((_OWN_NAME_RE.fullmatch(name), info) for name, info in links.items())
     return [
-        OwnDevice(info.name, names.get(int(own["index"])), own["kind"] == _TRIAL)
+        OwnDevice(info.name, names.get(int(own["index"])), own["kind"] == _TRIAL, info.index)
         for own, info in found
         if own is not None and is_own(info)
     ]
@@ -230,9 +233,10 @@ class ReceiveSide:
     def detached(self) -> bool:
         """Whether the read proved that nothing is sent to :attr:`device`.
 
-        A ``clsact`` hook proves nothing, because its own filters are not shown.
+        Only no hook, or an empty one, proves it. Otto cannot read every filter of
+        somebody else's, so that it sees no redirect in such a hook proves nothing.
         """
-        return not (self.feeds or self.clsact)
+        return self.hook in (HookKind.NONE, HookKind.EMPTY)
 
 
 _FILTER = "filter protocol all pref 1 u32( chain 0)?"
@@ -263,6 +267,24 @@ def hook_kinds(qdisc_output: str) -> list[str]:
     return [words[1] for words in lines if is_receive_hook(words)]
 
 
+def hook_kind(qdisc_output: str, filter_output: str, target: str | None) -> HookKind:
+    """Say what a receive hook is to otto, whose redirect there goes to the device *target*.
+
+    With ``None`` for *target* there is no device that a redirect of otto's could name.
+    What is neither nothing, nor empty, nor exactly otto's redirect is foreign, also
+    filters without a hook, and a listing that broke off.
+    """
+    hooks, filters = hook_kinds(qdisc_output), " ".join(filter_output.split())
+    if not hooks and not filters:
+        return HookKind.NONE
+    if hooks == ["ingress"]:
+        if not filters:
+            return HookKind.EMPTY
+        if target is not None and re.fullmatch(redirect_pattern(target), filters):
+            return HookKind.OURS
+    return HookKind.FOREIGN
+
+
 def parse_receive_side(
     netdev: str, links: dict[str, LinkInfo], *, qdisc_output: str, filter_output: str
 ) -> ReceiveSide:
@@ -276,15 +298,8 @@ def parse_receive_side(
     targets = _TARGET_RE.findall(filters)
     redirect = re.match(redirect_pattern(device) + "( |$)", filters) if info else None
     gone = re.match(redirect_pattern("[*]") + "( |$)", filters)
-    kind = HookKind.FOREIGN
-    if not hooks:
-        kind = HookKind.NONE
-    elif hooks == ["ingress"] and not filters:
-        kind = HookKind.EMPTY
-    elif hooks == ["ingress"] and redirect and redirect.end() == len(filters):
-        kind = HookKind.OURS
     return ReceiveSide(
-        hook=kind,
+        hook=hook_kind(qdisc_output, filter_output, device if info else None),
         device=device,
         info=info,
         taken=taken,
@@ -351,57 +366,79 @@ def ensure_qdiscs_readable(output: str) -> None:
     may be none to show.
 
     Raises:
-        ValueError: *output* is some text and no qdisc, or a qdisc in it ends
-            before it says where it hangs, or ``tc`` says that it was interrupted.
+        ValueError: *output* is some text and no qdisc, or a qdisc or a receive
+            hook in it ends before it says where it hangs, or ``tc`` says that it
+            was interrupted.
     """
     _ensure_holds(output, "qdisc")
     for line in io.StringIO(output):
         said = line.rstrip()
         # Without its device, whose name can be `root`.
-        hangs = _PLACE_RE.search(_DEV_RE.sub(" ", said, count=1))
+        words = _DEV_RE.sub(" ", said, count=1)
+        hangs = _PLACE_RE.search(words) is not None
+        if words.startswith(("qdisc ingress ", "qdisc clsact ")):
+            hangs = is_receive_hook(words.split())
         begins = said.startswith("qdisc") or (said != "" and "qdisc".startswith(said))
-        if begins and hangs is None:
+        if begins and not hangs:
             raise ValueError(f"cannot read the line {said!r}")
 
 
 def ensure_filters_readable(output: str) -> None:
     """Refuse a ``tc filter show`` answer that does not say what is there, with a ``ValueError``.
 
-    That is one that is some text and no filter, or in which ``tc`` says that it
-    was interrupted.
+    That is one that is some text and no filter, one in which ``tc`` says that
+    it was interrupted, and one with something whose entry it does not show
+    (``_without_entry``). A header of ``fw`` or ``route`` can be all there is of
+    it: made without a handle and options, it has no entry.
     """
     _ensure_holds(output, "filter")
+    if set(_without_entry(output).values()) - {"fw", "route"}:
+        raise ValueError("the listing does not say what a filter does")
 
 
-_ACTION = r"action order \d+:"
-_WHOLE_ACTION = rf"{_ACTION} (?!mirred )\S+ \S|{_ACTION} mirred [(]\w+ \w+ to \S+ \S+[)] \S"
-_U32_END = rf" fh \S+ order .* (?:[*]?flowid \S+:\S|terminal flowid .*(?:{_ACTION}|police ))"
-"""How far the last filter of a hook has to go: to its class, or to what it does when it has none.
-An action has words of its own, and a redirect says where to."""
+_FILTER_RE = re.compile(
+    r"filter (?:.*? )?protocol (?P<protocol>\S+) pref (?P<pref>\d+) (?P<kind>\S+)"
+    r"(?: chain (?P<chain>\d+))?(?: (?P<own>.*))?"
+)
+_HANDLE_RE = re.compile(r"(?:^| )(?:fh|handle) \S")
+_U32_HANDLE_RE = re.compile(r"fh (?P<table>[0-9a-f]+):(?P<entry>[0-9a-f]*:[0-9a-f]+)?(?: .*)?")
 
 
-def _ensure_hook_readable(qdiscs: str, filters: str) -> None:
-    """Refuse listings of a receive hook that do not prove where its filters send packets.
+def _without_entry(output: str) -> dict[str, str]:
+    """Return what *output*, of ``tc filter show``, begins and gives no entry for, with its kind.
 
-    Otto takes its device away when nothing is redirected to it. So no line may
-    break off before what shows that, and there are no filters without a hook.
+    ``tc`` prints a header for each classifier at a preference, and then its
+    entries. For ``u32`` it also prints a line for each table, before the
+    entries in it. An entry has a handle, which ``tc`` leaves out for a ``route`` entry
+    that has 0. A header or a table without an entry is where the listing was cut
+    off, or one that somebody left empty.
 
     Raises:
-        ValueError: the two listings do not say it, or contradict each other.
+        ValueError: a line of a filter is none of these, so it was cut off.
     """
-    for line in qdiscs.splitlines():
-        words = line.split()
-        if words[1:2] in (["ingress"], ["clsact"]) and not is_receive_hook(words):
-            raise ValueError(f"cannot read the line {line!r}")
-    text = " ".join(filters.split())
-    if not text:
-        return
-    if not hook_kinds(qdiscs):
-        raise ValueError("there are filters of a receive hook, and no hook")
-    last = " ".join(re.split(r"(?m)^filter ", filters)[-1].split())
-    ended = re.search(_U32_END if " u32" in last else r" (?:fh|handle) \S", last)
-    if not ended or len(re.findall(_ACTION, text)) != len(re.findall(_WHOLE_ACTION, text)):
-        raise ValueError("the listing ends before it says where a filter sends packets")
+    open_ones: dict[str, str] = {}
+    for line in io.StringIO(output):
+        said = " ".join(line.split())
+        cut_off = said != "" and "filter".startswith(line.rstrip())
+        if not (line.startswith("filter ") or cut_off):
+            continue  # what an entry goes on with
+        record = _FILTER_RE.fullmatch(said)
+        if record is None:
+            raise ValueError(f"cannot read the line {said!r}")
+        kind, own = record["kind"], record["own"] or ""
+        header = f"{record['protocol']} {record['pref']} {record['chain']}"
+        handle = _U32_HANDLE_RE.fullmatch(own) if kind == "u32" else None
+        table = f"{header} {handle['table']}" if handle else ""
+        if not own:
+            open_ones[header] = kind
+        elif handle and not handle["entry"]:
+            open_ones[table] = kind
+        elif handle or kind == "route" or (kind != "u32" and _HANDLE_RE.search(own)):
+            open_ones.pop(header, None)
+            open_ones.pop(table, None)
+        else:
+            raise ValueError(f"cannot read the line {said!r}")
+    return open_ones
 
 
 _INTERRUPTED = "Dump was interrupted"
@@ -448,12 +485,15 @@ def is_lone_root(qdisc_output: str) -> bool:
     return len([tokens for tokens in lines if not is_receive_hook(tokens)]) == 1
 
 
-def foreign_part(impairer: LinkImpairer, device: str, qdisc_output: str) -> str:
+def foreign_part(
+    impairer: LinkImpairer, device: str, qdisc_output: str, *, own_hook: bool = False
+) -> str:
     """Return why *device* has to stay: what somebody else put on it, or ``""``.
 
     A device goes with everything on it, so nothing foreign may be there.
+    *own_hook* says that a receive hook on it is otto's (:func:`has_own_hook`).
     """
-    if hook_kinds(qdisc_output):
+    if hook_kinds(qdisc_output) and not own_hook:
         return f"{device} has an ingress hook of its own, which {NOT_CREATED}"
     if is_foreign_root(impairer, qdisc_output):
         return foreign_qdisc(device)
@@ -719,6 +759,19 @@ def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
     return links[netdev].index
 
 
+async def _hook_filters(host: Any, netdev: str, *, strict: bool) -> str:
+    """Read the filters of the receive hook on *netdev*.
+
+    With *strict*, an answer that is not :func:`ensure_filters_readable` is a failure of *host*'s.
+    """
+    command = filter_command(netdev)
+    filters = (await exec_read(host, command)).output
+    if strict:
+        with parsing_answer(host, command, strict=True):
+            ensure_filters_readable(filters)
+    return filters
+
+
 async def read_receive_side(
     host: Any, netdev: str, *, links: dict[str, LinkInfo] | None = None, strict: bool = False
 ) -> ReceiveSide:
@@ -727,20 +780,33 @@ async def read_receive_side(
     The hook's filters are read last. Whoever deletes the hook on this
     answer runs no other command before that.
 
-    With *strict* an answer that does not say what is there is a ``ValueError``
-    (:func:`ensure_qdiscs_readable`, :func:`ensure_filters_readable`), and so
-    is one that does not prove where the hook sends packets.
+    With *strict* an answer that does not say what is there is a failure
+    (:func:`ensure_qdiscs_readable`, :func:`ensure_filters_readable`).
     """
     if links is None:
         links = await read_links(host, strict=strict)
     interface_index(host, netdev, links)
     qdiscs = (await exec_read(host, qdisc_command(netdev))).output
-    filters = (await exec_read(host, filter_command(netdev))).output
     if strict:
         ensure_qdiscs_readable(qdiscs)
-        ensure_filters_readable(filters)
-        _ensure_hook_readable(qdiscs, filters)
+    filters = await _hook_filters(host, netdev, strict=strict)
     return parse_receive_side(netdev, links, qdisc_output=qdiscs, filter_output=filters)
+
+
+async def has_own_hook(host: Any, own: OwnDevice, qdisc_output: str) -> bool:
+    """Whether the receive hook on *own* is one that a trial of otto's puts there.
+
+    *qdisc_output* is the listing of the device. A trial redirects what its
+    device receives to the device itself, and one that was killed can leave the
+    hook without that filter. No other device of otto's gets a hook.
+
+    Raises:
+        ValueError: an answer does not say what is there.
+    """
+    if not (own.trial and hook_kinds(qdisc_output)):
+        return False
+    filters = await _hook_filters(host, own.name, strict=True)
+    return hook_kind(qdisc_output, filters, own.name) in (HookKind.EMPTY, HookKind.OURS)
 
 
 async def make_device(
@@ -788,24 +854,23 @@ async def _read_back(host: Any, device: str, *, complete: bool) -> LinkInfo:
 async def discard_device(
     host: Any, device: str, created: set[str], *, complete: bool = False
 ) -> None:
-    """Remove *device* when it is this call's, or otto's by its address, and forget it.
-
-    It is this call's when *created* says that the host confirmed its create.
-    A create that lost its answer shows nothing, so the address decides. One
-    that was rejected made nothing. A device that may still be there is named in
-    a warning, because the error alone could be lost behind an interrupt.
+    """Remove *device*, whose create the host confirmed to this call, and forget it.
 
     With *complete*, a listing that was cut off does not show that it is gone.
     """
-    try:
-        if device not in created:
-            if not_made(device) in created:
-                return
-            links = await read_links(host, strict=complete)
-            if not is_own(links.get(device)):
-                return
+    with _naming_what_may_be_left(host, device):
         await remove_device(host, device, complete=complete)
         created.discard(device)
+
+
+@contextlib.contextmanager
+def _naming_what_may_be_left(host: Any, device: str) -> Generator[None]:
+    """Name *device* in a warning when its removal fails.
+
+    The error alone could be lost behind an interrupt.
+    """
+    try:
+        yield
     except Exception:
         logger.warning(
             f"otto link: {host.id}: otto's device {device} may still be there: "
@@ -869,14 +934,42 @@ def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: SiteOwner
     raise ImpairmentRefusedError(said)
 
 
-async def _shown_filters(host: Any, device: str, *, complete: bool) -> str:
-    """Return what *host* prints of the filters on *device*'s hook, on one line."""
-    command = filter_command(device)
-    printed = (await exec_read(host, command)).output
-    if complete:
-        with parsing_answer(host, command, strict=True):
-            ensure_filters_readable(printed)
-    return " ".join(printed.split())
+async def _discard_trial(
+    host: Any, impairer: LinkImpairer, device: str, links: dict[str, LinkInfo]
+) -> str:
+    """Remove the trial's *device* when *links* has it as otto's, or return why it stays."""
+    from .sitecore import discard_unused  # it imports this module
+
+    for own in own_devices(links):
+        if own.name == device:
+            return await discard_unused(host, impairer, own)
+    return ""
+
+
+async def _end_trial(
+    host: Any, impairer: LinkImpairer, device: str, created: set[str], *, complete: bool
+) -> None:
+    """Remove the *device* of this call's trial.
+
+    *created* says whether the host confirmed its create, or rejected it, and
+    then it made nothing. A create that lost its answer shows nothing. What is
+    there may then be from before, so it goes only as an earlier trial's would.
+    One without otto's address can be anybody's, and this call's too when
+    something on the host changed that, so it stays and is named.
+    """
+    if device in created:
+        await discard_device(host, device, created, complete=complete)
+    elif not_made(device) not in created:
+        with _naming_what_may_be_left(host, device):
+            links = await read_links(host, strict=True)
+            why = await _discard_trial(host, impairer, device, links)
+        if device in links and not is_own(links[device]):
+            logger.warning(
+                f"otto link: {host.id}: otto cannot tell whose the device {device} is, so it "
+                f"stays: 'ip link show dev {device}' shows it"
+            )
+        elif why:
+            logger.warning(f"otto link: {host.id}: otto's device {device} stays: {why}")
 
 
 async def ensure_receive_works(
@@ -894,17 +987,19 @@ async def ensure_receive_works(
     action work, that otto may run every command an install and its removal need, and that
     ``tc`` prints the redirect in the form otto knows its own by. The device
     redirects what it receives to itself. It is taken away again, also when
-    this is interrupted, and so is one that a killed trial left. With
-    *complete*, a listing that was cut off is a failed read and no refusal.
+    this is interrupted, and so is one that a killed trial left, unless
+    somebody else put something on it. A device that *links* does not have is not
+    there, so they are from a strict read. With *complete*, a listing that was cut
+    off is a failed read and no refusal.
 
     Raises:
         ReceiveUnsupportedError: the host does not know a command or what it
             asks for. The sentence names it.
         ImpairmentRefusedError: the host rejected a command for another reason, prints the
-            redirect in a form otto does not know, or has somebody else's
-            device with the trial's name.
-        LinkCommandFailedError: the trial's device could not be removed, or
-            *netdev* is not there.
+            redirect in a form otto does not know, has somebody else's device
+            with the trial's name, or one of an earlier trial that has to stay.
+        LinkCommandFailedError: the trial's device could not be removed, one of
+            an earlier trial could not be read, or *netdev* is not there.
     """
     # Imported in the calls that change a host: at module scope it would load for every --help.
     from ..lifecycle import undone_after
@@ -915,15 +1010,19 @@ async def ensure_receive_works(
     if device in links:
         if not is_own(links[device]):
             raise ImpairmentRefusedError(f"{host.id} has a device {device} otto did not create")
-        await remove_device(host, device, complete=complete)
-    ending = functools.partial(discard_device, host, device, created, complete=complete)
+        why = await _discard_trial(host, impairer, device, links)
+        if why:
+            raise ImpairmentRefusedError(
+                f"{host.id} has a device {device} of an earlier trial, which has to stay: {why}"
+            )
+    ending = functools.partial(_end_trial, host, impairer, device, created, complete=complete)
     async with undone_after(ending, what=f"otto's trial device {device} on {host.id}"):
         try:
             info = await make_device(host, device, created, complete=complete)
             delay = ImpairmentParams(delay_ms=1.0)
             await run_checked(host, impairer.apply_command(device, params=delay))
             await attach(host, device, device, created)
-            shown = await _shown_filters(host, device, complete=complete)
+            shown = " ".join((await _hook_filters(host, device, strict=complete)).split())
         except CommandRejectedError as why:
             refused, lacks = why.what, why.unsupported
         else:
