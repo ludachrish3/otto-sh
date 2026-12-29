@@ -207,7 +207,7 @@ REPAIR_OF_A_PORT = """
     kill -STOP -- -9008
     <processes>
     tc qdisc show dev eth1.100
-    tc filter show dev eth1.100 parent 1: 2>/dev/null || true
+    tc filter show dev eth1.100 parent 1:
     tc qdisc del dev eth1.100 root
     tc qdisc show dev eth1.100
     tc filter show dev eth1.100 parent 1: 2>/dev/null || true
@@ -458,15 +458,7 @@ TIMERS = [
         "eth1.100: " + _REPAIR,
     ),
     ("unread once", "STOP CONT", "running", ALL_OF_IT, ""),
-    (
-        "unread",
-        "STOP",
-        "paused",
-        ALL_OF_IT,
-        f"the expire timers on test1/eth1.100 were not settled: {_UNREAD}; expire timer(s) 9000 "
-        "on test1 may be left behind: a paused one never clears its impairment, and a running one "
-        "may still clear the interface: " + _REPAIR,
-    ),
+    ("unread", "STOP CONT", "running", ALL_OF_IT, ""),
     ("not to be paused", "STOP STOP CONT", "running", ALL_OF_IT, ""),
 ]
 

@@ -517,7 +517,7 @@ class TestTheCleanUp:
         host.timers.when("netem", lambda: setattr(host, "_read", unread), after=True)
         before = _state(host)
         host.sudo_commands.clear()
-        with pytest.raises(LinkCommandFailedError, match="verify failed"):
+        with pytest.raises(LinkCommandFailedError, match=r"tc filter show .* parent 1:' failed"):
             await impair_sites(
                 [SiteChange(host, Custom(), SITE, OWNER, PORT)],
                 ImpairmentParams(delay_ms=70.0),

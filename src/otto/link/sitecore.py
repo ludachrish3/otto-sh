@@ -28,9 +28,10 @@ checked, and taken away once every interface of the call has been changed.
 """
 
 import contextlib
+import enum
 import logging
 import re
-from collections.abc import Awaitable, Callable, Collection, Generator
+from collections.abc import Awaitable, Callable, Collection, Generator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -97,8 +98,10 @@ from .receive import (
     not_made,
     own_devices,
     owns_root,
+    parsing_answer,
     qdisc_command,
     read_links,
+    read_listing,
     read_receive_side,
     remove_device,
     roots_pattern,
@@ -418,19 +421,24 @@ async def _read_tree(
         qdisc_cmd, filter_cmd = impairer.read_command(device), ""
     if complete:
         qdisc_cmd = _that_can_fail(qdisc_cmd, listing)
-        filter_cmd = _that_can_fail(filter_cmd, filter_listing)
-    qdisc, filters = (await _exec(host, qdisc_cmd)).output, ""
+    qdisc, filters = await read_listing(host, qdisc_cmd), ""
     if complete and qdisc_cmd == listing:
         ensure_qdiscs_readable(qdisc)
-    # Where the plain listing shows no such root, asking for its filters can be an error.
+    # Without such a root there are no filters, and an older `tc` fails when it is asked for them.
+    # Under one, a failure or a message of `tc` has to show.
+    if complete or _HANDLE_WITH_FILTERS in qdisc:
+        filter_cmd = _that_can_fail(filter_cmd, filter_listing)
     if (by_mark or complete) and [qdisc_cmd, filter_cmd] == [listing, filter_listing]:
-        filter_cmd = filter_cmd if " 1: root" in qdisc else ""
+        filter_cmd = filter_cmd if _HANDLE_WITH_FILTERS in qdisc else ""
         if marked_only and way is Way.OUT and not _has_ottos_shape(impairer, qdisc):
             filter_cmd = ""  # The root alone says that the tree is somebody else's.
+    if _NETEM_WITH_HANDLE in qdisc and filter_cmd == filter_listing:
+        filter_cmd = ""  # It takes no filters, and the `tc` of BusyBox rejects the question.
     if filter_cmd:
-        filters = (await _exec(host, filter_cmd)).output
-    if complete and filter_cmd == filter_listing:
-        ensure_filters_readable(filters)
+        filters = await read_listing(host, filter_cmd)
+    if filter_cmd == filter_listing:
+        with parsing_answer(host, filter_listing, strict=True):
+            ensure_filters_readable(filters)
     if scoped:
         state = impairer.parse_scoped(qdisc_output=qdisc, filter_output=filters)
     else:
@@ -453,6 +461,13 @@ def _has_ottos_shape(impairer: LinkImpairer, qdisc: str) -> bool:
 def _that_can_fail(command: str, listing: str) -> str:
     """Return *listing* when *command* is that, made so that its failure does not show."""
     return listing if re.sub(r"( 2>/dev/null| [|][|] true)+$", "", command) == listing else command
+
+
+_HANDLE_WITH_FILTERS = " 1: root"
+"""What ``tc qdisc show`` prints of a root that the listing of the filters asks for."""
+
+_NETEM_WITH_HANDLE = "qdisc netem 1: root"
+"""Such a root when it is a whole impairment that somebody else made."""
 
 
 def _is_somebody_elses(root: RootKind, state: ScopedState, ownership: Ownership, way: Way) -> bool:
@@ -788,11 +803,18 @@ class SiteChange:
     spent: list[int] = field(default_factory=list)
     """The groups of the timers that were asked to finish their clear, recorded before that."""
 
+    stuck: list[int] = field(default_factory=list)
+    """Those of them that did not, as the rollback found. They are left alone."""
+
     prior: SiteView | None = None
     """What was read, once every refusal has passed."""
 
     touched: bool = False
-    """A command that changes the tree may have been sent, by otto or by a timer it started."""
+    """A command that changes the tree may have been sent, by otto or by a timer it started. A
+    clear, which is not undone, has :attr:`clearing` instead."""
+
+    clearing: bool = False
+    """A command that clears the tree may have been sent."""
 
     created: set[str] = field(default_factory=set)
     """What the host said this change made to get at what the interface receives. A device is in it
@@ -823,6 +845,10 @@ class SiteChange:
 
     unconfirmed: set[int] = field(default_factory=set)
     """The groups of timers that were discarded, and not seen gone yet."""
+
+    unfit: set[int] = field(default_factory=set)
+    """The groups of the timers that may only be discarded, by the last tree that was read. It says
+    nothing about whether that was tried."""
 
     leftovers: list[str] = field(default_factory=list)
     """One sentence for each thing left on the host that a person should know about."""
@@ -960,7 +986,7 @@ class SiteChange:
         by_mark = self.ownership is Ownership.MARK
         if by_mark and view.outputs.state == ScopedState.clean():
             return {}
-        with _judging(self.host, self.site.netdev, strict=by_mark or self.complete):
+        with self.reading(complete=by_mark):
             return footprints(self.impairer, view.outputs, self.clears.values())
 
     def advice(self, timers: Collection[int]) -> str:
@@ -1092,6 +1118,90 @@ def _count_discarded(change: SiteChange) -> None:
     change.unconfirmed -= gone
 
 
+class TimerFate(enum.Enum):
+    """What becomes of a timer that a change holds."""
+
+    FINISH = "finish"
+    """It finishes the clear it has begun, before anything is done to the others."""
+
+    RUN_ON = "run on"
+    """It may go on, once the change is over."""
+
+    DISCARD = "discard"
+    STAY = "stay"
+    """It stays as it is, and is said to be left."""
+
+
+def timer_fate(
+    *,
+    untouchable: bool,
+    unfit: bool,
+    changed: bool,
+    clearing: bool,
+    footprint: bool | None,
+    read: bool,
+) -> TimerFate:
+    """Decide what becomes of one timer. This is the one place that does.
+
+    - *untouchable*: it was already paused when it was found, or it could not
+      finish the clear it had begun. Nobody can say more about it.
+    - *read*: the tree is known. Then *footprint* decides, which is whether
+      what the timer clears is all there, ``False`` for a part of it, ``None`` for
+      nothing. A clear stops at the first command that finds nothing to delete.
+    - *clearing*: it has begun its clear. Then a part is what it has left to do.
+    - *unfit*: the last tree that was known said to discard it. That stands when
+      the tree is not known now.
+    - *changed*: the change may have done something to the tree. If it has not,
+      a tree that is not known has what the timer would have met without it.
+    """
+    if untouchable:
+        return TimerFate.STAY
+    if read:
+        if clearing and footprint is not None:
+            return TimerFate.FINISH
+        return TimerFate.RUN_ON if footprint else TimerFate.DISCARD
+    if unfit:
+        return TimerFate.DISCARD
+    return TimerFate.STAY if changed else TimerFate.RUN_ON
+
+
+_Fates = dict[TimerFate, list[HeldTimer]]
+
+
+def _judge(change: SiteChange, footprint: Mapping[int, bool | None] | None) -> _Fates:
+    """Return the held timers by their :func:`timer_fate`; ``None`` = the tree is not known.
+
+    *footprint* has an entry for each timer's group. Which of them are unfit is
+    recorded here, before anything is done to any: a later read can fail.
+    """
+    chosen: _Fates = {fate: [] for fate in TimerFate}
+    for timer in change.timers:
+        fate = timer_fate(
+            untouchable=timer.found_stopped or timer.group in change.stuck,
+            unfit=timer.group in change.unfit,
+            changed=change.touched or change.clearing,
+            clearing=timer.clearing,
+            footprint=footprint[timer.group] if footprint is not None else None,
+            read=footprint is not None,
+        )
+        chosen[fate].append(timer)
+    if footprint is not None:
+        change.unfit = {timer.group for timer in chosen[TimerFate.DISCARD]}
+    return chosen
+
+
+async def _let_go(change: SiteChange, fates: _Fates, *, resume: bool) -> None:
+    """Discard what is to go, and with *resume* let run on what may.
+
+    Without it those stay paused, for a change that is still to come.
+    """
+    try:
+        if resume:
+            await _act_on(change, fates[TimerFate.RUN_ON], continue_timers)
+    finally:
+        await _discard(change, fates[TimerFate.DISCARD])
+
+
 async def _settle(change: SiteChange, *, resume: bool = False) -> SiteView:
     """Settle what the held timers were doing, and return what the site holds after that.
 
@@ -1111,7 +1221,6 @@ async def _settle(change: SiteChange, *, resume: bool = False) -> SiteView:
     the same. What it left is an impairment without a timer. A change that
     succeeds replaces or clears that, so it is said with *resume*.
     """
-    stuck: list[int] = []
     while True:
         view = await change.view()
         for timer in change.timers:
@@ -1120,8 +1229,8 @@ async def _settle(change: SiteChange, *, resume: bool = False) -> SiteView:
                 change.clears[timer.group] = clear_of(change.impairer, change.site, timer, device)
         there = change.footprints(view)
         whole = {t.group: there.get(change.clears[t.group]) for t in change.timers}
-        ours = [t for t in change.timers if not t.found_stopped and t.group not in stuck]
-        ripe = [t for t in ours if t.clearing and whole[t.group] is not None]
+        fates = _judge(change, whole)
+        ripe = fates[TimerFate.FINISH]
         if not ripe:
             break
         change.spent.append(ripe[0].group)
@@ -1130,10 +1239,10 @@ async def _settle(change: SiteChange, *, resume: bool = False) -> SiteView:
         except Exception as e:
             if not resume:
                 raise
-            stuck.append(ripe[0].group)
+            change.stuck.append(ripe[0].group)
             change.leave(f"an expire timer on {change.where} was not settled: {e}")
     others = [clear[1] for clear, intact in there.items() if intact and clear and clear[1]]
-    for timer in ours:
+    for timer in fates[TimerFate.DISCARD]:
         if whole[timer.group] is False and timer.timer.selector is not None:
             change.leave(_unfinished_clear(change, timer.timer.selector, view, others))
     if resume:
@@ -1151,11 +1260,7 @@ async def _settle(change: SiteChange, *, resume: bool = False) -> SiteView:
                 "the one it had ended without clearing it: it stays until you run "
                 f"'{change.owner.repair_line(clear[1])}'"
             )
-    try:
-        if resume:
-            await _act_on(change, [t for t in ours if whole[t.group]], continue_timers)
-    finally:
-        await _discard(change, [t for t in ours if not whole[t.group]])
+    await _let_go(change, fates, resume=resume)
     return view
 
 
@@ -1545,8 +1650,9 @@ async def _give_back_timers(change: SiteChange) -> None:
     not that had finished. One whose end time has passed clears its footprint
     at once, as it was meant to. One that cannot be paused is judged too: it
     is left running over its footprint, and discarded over anything else. When
-    the tree cannot be read they stay as they are, for :func:`report_left`.
-    An impairment that is left without a timer that works is said.
+    the tree cannot be read, :func:`timer_fate` says what they may do. Those that
+    stay as they are are for :func:`report_left`. An impairment that is left
+    without a timer that works is said.
     """
     try:
         if change.timers or change.spent:
@@ -1555,7 +1661,7 @@ async def _give_back_timers(change: SiteChange) -> None:
             except Exception:  # noqa: BLE001 - the next read decides
                 await review_timers(change.host, change.timers)
             change.note()
-            await _settle(change, resume=True)
+            await _resume(change)
     except Exception as e:  # noqa: BLE001 - as in _put_back, the caller raises its own error
         change.leave(f"the expire timers on {change.where} were not settled: {e}")
     _count_discarded(change)
@@ -1578,6 +1684,22 @@ async def _give_back_timers(change: SiteChange) -> None:
             f"{change.site.netdev} stays until you run '{change.repair}'"
         )
     change.note()
+
+
+async def _resume(change: SiteChange) -> None:
+    """Settle *change*'s timers by the tree, or without it when it cannot be read.
+
+    That it was not read is raised when a timer stays as it is because of that.
+    """
+    change.unread = False
+    try:
+        await _settle(change, resume=True)
+    except Exception:
+        if not change.unread:
+            raise
+        await _let_go(change, _judge(change, None), resume=True)
+        if any(not timer.found_stopped for timer in change.timers):
+            raise
 
 
 def report_left(changes: list[SiteChange]) -> None:
@@ -1816,7 +1938,7 @@ async def _ensure_timer_clears(
     if view.outputs is not None and view.outputs.plain:
         qdisc = view.outputs.qdisc
     else:
-        qdisc = (await _exec(change.host, qdisc_command(device))).output
+        qdisc = await read_listing(change.host, qdisc_command(device))
     if not has_root_like(pattern, qdisc):
         raise LinkCommandFailedError(
             f"{VERIFY_FAILED} on {change.host.id}/{device}: its root qdisc is not the one "
@@ -1852,6 +1974,8 @@ async def _start_timer(
         except LinkCommandFailedError:
             return False
 
+    before = change.touched
+
     async def launch_and_confirm() -> int:
         change.unaccounted = True
         try:
@@ -1859,7 +1983,7 @@ async def _start_timer(
         except (LinkCommandFailedError, UnsupportedOnUserlandError):
             # The host rejected it, or was never asked. After any other error
             # it may have started the timer before its answer was lost.
-            change.unaccounted = False
+            change.unaccounted, change.touched = False, before
             raise
         known = {t.group for t in change.timers}
         pid = await confirm_timer(
@@ -2130,6 +2254,7 @@ async def _clear(change: SiteChange) -> None:
     if site.way is Way.IN and state.kind == "clean":
         # Nothing is impaired. What is left there goes as it does after a clear.
         change.emptied = selector is None or _is_left_by_a_port(change.impairer, view)
+        change.clearing = change.emptied
         if not change.emptied and view.device is not None:
             change.kept = view.kept or "a repair without --port removes it"
         return
@@ -2149,6 +2274,7 @@ async def _clear(change: SiteChange) -> None:
     _ensure_writable(change, view, Write.REMOVE)
     ensure_can_build(change.impairer, target)
     # Said first, so that a clear that is cut short is finished and not left half done.
+    change.clearing = True
     change.emptied = site.way is Way.IN and target.kind == "clean"
 
     async def clear() -> None:

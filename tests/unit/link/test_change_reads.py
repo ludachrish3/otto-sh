@@ -200,7 +200,7 @@ class TestACompleteRead:
         await undo_changes([change], failed.value)
         assert host.sudo_commands == [], "nothing is written over what is not known"
         assert "was not put back as it was" in _warnings(caplog)
-        assert "could not be read" in _warnings(caplog)
+        assert "gave no usable answer" in _warnings(caplog)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -236,12 +236,55 @@ class TestACompleteRead:
         )
 
     @pytest.mark.asyncio
-    @WAYS
-    async def test_a_links_own_read_takes_such_an_answer_for_clean(self, way: Way) -> None:
-        host = await _impaired(way)
-        _cut_off(host, "tc qdisc show")
-        view = await SiteChange(host, imp, Site("test1", DEV, way), OWNER).view()
-        assert view.tree == ScopedState.clean()
+    @pytest.mark.parametrize("late", [False, True], ids=["at once", "at its end"])
+    @pytest.mark.parametrize(
+        ("way", "listing"),
+        [
+            (Way.OUT, "tc qdisc show"),
+            (Way.IN, "ip -o link show"),
+            (Way.IN, f"tc qdisc show dev {IFB}"),
+            (Way.IN, f"tc qdisc show dev {DEV}"),
+            (Way.IN, f"tc filter show dev {DEV} parent ffff:"),
+        ],
+    )
+    async def test_a_links_own_read_fails_too_when_it_says_so_itself(
+        self, way: Way, listing: str, late: bool
+    ) -> None:
+        """Taken for a clean interface, it would cost the impairment its timer."""
+        host = await _impaired(way, expire=600)
+        [timer] = host.timers.running()
+        host.timers.when("kill -STOP", lambda: _cut_off(host, listing, late=late))
+        with pytest.raises(LinkCommandFailedError, match="the listing was interrupted"):
+            await clear_site(SiteChange(host, imp, Site("test1", DEV, way), OWNER))
+        assert host.timers.running() == [timer]
+        assert host.sudo_commands == ["kill -STOP -- -9000", "kill -CONT -- -9000"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("complete", [False, True], ids=["as a link", "complete"])
+    async def test_a_netem_root_of_that_handle_is_not_asked_for_filters(
+        self, complete: bool
+    ) -> None:
+        """It takes none, and the ``tc`` of BusyBox rejects the question."""
+        host = ReceiveHost(id="test1")
+        host.qdisc = "qdisc netem 1: root refcnt 2 limit 1000 delay 50ms\n"
+        host.failing = ["tc filter show"]
+        change = SiteChange(host, imp, Site("test1", DEV), OWNER, complete=complete)
+        view = await change.view()
+        assert view.tree == ScopedState.whole_link(params=D50, legacy=True)
+        assert not [c for c in host.commands if c.startswith("tc filter show")]
+        await clear_site(change)
+        assert host.qdisc == ""
+
+    @pytest.mark.asyncio
+    async def test_an_impairers_own_second_read_is_sent_whatever_the_root(self) -> None:
+        class Own(NetEmImpairer):
+            def scoped_read_commands(self, *, netdev: str) -> list[str]:
+                return [f"tc qdisc show dev {netdev}", f"tc filter show dev {netdev} ingress"]
+
+        host = ReceiveHost(id="test1")
+        host.qdisc = "qdisc netem 1: root refcnt 2 limit 1000 delay 50ms\n"
+        await SiteChange(host, Own(), Site("test1", DEV), OWNER).view()
+        assert f"tc filter show dev {DEV} ingress" in host.commands
 
     @pytest.mark.asyncio
     async def test_a_link_can_ask_for_a_complete_answer_too(self) -> None:
@@ -253,7 +296,7 @@ class TestACompleteRead:
         asked = SiteChange(host, imp, port.site, OWNER, PORT, complete=True)
         assert (await asked.view()).tree.kind == "scoped"
         _cut_off(host, "tc filter show")
-        with pytest.raises(LinkCommandFailedError, match="could not be read"):
+        with pytest.raises(LinkCommandFailedError, match="gave no usable answer"):
             await asked.view()
 
 

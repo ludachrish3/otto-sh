@@ -445,13 +445,26 @@ _INTERRUPTED = "Dump was interrupted"
 """What ``tc`` and ``ip`` say when what they list changed under them, so a record may be missing."""
 
 
+_ALIAS_RE = re.compile(r"\\ +alias .*")
+"""What ``ip -o link show`` prints last of a device, and what a person wrote."""
+
+
+def _ensure_not_interrupted(output: str) -> None:
+    """Refuse a listing in which ``tc`` or ``ip`` says that it was, with a ``ValueError``.
+
+    They say it on their standard error, which can come in the middle of a line
+    of the output.
+    """
+    if _INTERRUPTED in _ALIAS_RE.sub("", output):
+        raise ValueError("the listing was interrupted, so it may lack something")
+
+
 def _ensure_holds(output: str, word: str) -> None:
     """Raise unless *output* is blank or has a line that starts with *word*, as a record does.
 
     Also raise when the listing says that it may lack some.
     """
-    if _INTERRUPTED in output:
-        raise ValueError("the listing was interrupted, so it may lack something")
+    _ensure_not_interrupted(output)
     lines = [line.rstrip() for line in io.StringIO(output) if line.strip()]
     if lines and not any(line.startswith(word) for line in lines):
         raise ValueError(f"cannot read the line {lines[0]!r}")
@@ -726,13 +739,28 @@ def parsing_answer(host: Any, command: str, *, strict: bool) -> Generator[None]:
         raise LinkCommandFailedError(f"{host.id}: {command!r} gave no usable answer: {e}") from e
 
 
+async def read_listing(host: Any, command: str) -> str:
+    """Return what the listing *command* prints on *host*.
+
+    One that says that it was interrupted is a failed read, also for a caller
+    that takes any other answer: what it lacks would pass for not there.
+    """
+    output = (await exec_read(host, command)).output
+    with parsing_answer(host, command, strict=True):
+        _ensure_not_interrupted(output)
+    return output
+
+
 async def read_links(host: Any, *, strict: bool = False) -> dict[str, LinkInfo]:
     """Read which devices *host* has; a host that cannot say and one that was lost differ.
 
     With *strict* an answer with a line :func:`parse_ip_link` cannot read is no
-    answer, for a caller to whom a device that is not in it is not there.
+    answer, for a caller to whom a device that is not in it is not there. One
+    that was interrupted never is (:func:`read_listing`).
     """
     result = _checked(host, LINK_SHOW_COMMAND, await exec_result(host, LINK_SHOW_COMMAND))
+    with parsing_answer(host, LINK_SHOW_COMMAND, strict=True):
+        _ensure_not_interrupted(result.output)
     with parsing_answer(host, LINK_SHOW_COMMAND, strict=strict):
         return parse_ip_link(result.output, strict=strict)
 
@@ -765,7 +793,7 @@ async def _hook_filters(host: Any, netdev: str, *, strict: bool) -> str:
     With *strict*, an answer that is not :func:`ensure_filters_readable` is a failure of *host*'s.
     """
     command = filter_command(netdev)
-    filters = (await exec_read(host, command)).output
+    filters = await read_listing(host, command)
     if strict:
         with parsing_answer(host, command, strict=True):
             ensure_filters_readable(filters)
@@ -786,7 +814,7 @@ async def read_receive_side(
     if links is None:
         links = await read_links(host, strict=strict)
     interface_index(host, netdev, links)
-    qdiscs = (await exec_read(host, qdisc_command(netdev))).output
+    qdiscs = await read_listing(host, qdisc_command(netdev))
     if strict:
         ensure_qdiscs_readable(qdiscs)
     filters = await _hook_filters(host, netdev, strict=strict)

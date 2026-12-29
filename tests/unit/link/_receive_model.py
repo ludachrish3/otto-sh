@@ -283,8 +283,13 @@ class ReceiveHost(LabKernelHost):
                 status=Status.Failed, output=self.refusal, command=cmd, retcode=self.refused[cmd]
             )
         if any(text in cmd for text in self.failing):
+            hidden = cmd.endswith("2>/dev/null || true")  # by the shell, for whoever asked so
             return CommandResult(
-                status=Status.Failed, output="", command=cmd, msg="scripted", retcode=1
+                status=Status.Success if hidden else Status.Failed,
+                output="",
+                command=cmd,
+                msg="scripted",
+                retcode=int(not hidden),
             )
         if cmd == "ip -o link show":
             lines = "".join(link_line(n, dev) for n, dev in enumerate(self.netdevs, start=2))
