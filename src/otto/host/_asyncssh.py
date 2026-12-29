@@ -48,8 +48,11 @@ installs the filters that silence exactly those
 
 import contextlib
 import ctypes.util
+import os
+import subprocess
+import types
 import warnings
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any, cast
 
 __all__ = ["asyncssh"]
@@ -147,9 +150,92 @@ def install_asyncssh_warning_filters() -> None:
     ]
 
 
+_LINKER_CACHE_LISTING = ("/sbin/ldconfig", "-p")
+"""The listing the stdlib's cache leg searches, run as that leg runs it.
+
+CPython 3.10 to 3.15 run exactly this, with ``LC_ALL=C`` and ``LANG=C``, once
+per name asked (``ctypes.util._findSoname_ldconfig``)."""
+
+
+def _linker_cache_listing() -> bytes | None:
+    """Return one ``ldconfig -p`` listing, or ``None`` when it cannot be had.
+
+    ``None`` (no ``ldconfig``, a failed run, empty output) makes the
+    prefilter of :func:`_linker_cache_lookup` decide nothing.
+    """
+    try:
+        listed = subprocess.run(  # noqa: S603 — fixed argv, the stdlib's own listing, no shell
+            list(_LINKER_CACHE_LISTING),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={"LC_ALL": "C", "LANG": "C"},
+            check=False,
+        )
+    except OSError:
+        return None
+    if listed.returncode != 0 or not listed.stdout:
+        return None
+    return listed.stdout
+
+
+_LIB_NAME_TEMPLATE = r"\s+(lib%s\.[^\s]+)\s+\(%s"
+"""The one pattern the stdlib's cache leg searches the listing with, before it
+fills in the escaped name and the ABI. Every match holds ``lib<name>.``, which
+is the premise of :func:`_linker_cache_lookup`'s prefilter."""
+
+
+def _code_constants(code: types.CodeType) -> Generator[object, None, None]:
+    """Yield every constant *code* holds, through nested code objects and tuples."""
+    pending: list[object] = list(code.co_consts)
+    while pending:
+        constant = pending.pop()
+        if isinstance(constant, types.CodeType):
+            pending.extend(constant.co_consts)
+        elif isinstance(constant, (tuple, frozenset)):
+            pending.extend(constant)
+        else:
+            yield constant
+
+
+def _code_names(code: types.CodeType) -> set[str]:
+    """Return the global and attribute names *code* and its nested code objects use."""
+    names = set(code.co_names)
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            names |= _code_names(constant)
+    return names
+
+
+def _leg_needs_lib_name(leg: Callable[[str], str | None]) -> bool:
+    """Whether *leg* can find a name only in a listing line holding ``lib<name>.``.
+
+    Read from the leg's own compiled code, never from the Python version:
+    its one format template is :data:`_LIB_NAME_TEMPLATE`, it escapes the
+    name it is given (``re.escape``), and it searches the listing
+    :data:`_LINKER_CACHE_LISTING` names. CPython 3.10 to 3.15 write their leg
+    so. A leg of any other shape (another pattern, a second one, a pattern
+    built without ``%``, another listing, no Python code to read) is
+    ``False``, and :func:`_linker_cache_lookup` then asks it every name.
+    """
+    code = getattr(leg, "__code__", None)
+    if not isinstance(code, types.CodeType):
+        return False
+    strings = {c for c in _code_constants(code) if isinstance(c, str)}
+    templates = {s for s in strings if "%" in s}
+    return (
+        templates == {_LIB_NAME_TEMPLATE}
+        and set(_LINKER_CACHE_LISTING) <= strings
+        and "escape" in _code_names(code)
+    )
+
+
 @contextlib.contextmanager
-def _linker_cache_lookup() -> Generator[None, None, None]:
-    """Hold ``ctypes.util.find_library`` to the dynamic linker's cache.
+def _linker_cache_lookup(
+    listing: Callable[[], bytes | None] = _linker_cache_listing,
+    premise: Callable[[Callable[[str], str | None]], bool] = _leg_needs_lib_name,
+) -> Generator[None, None, None]:
+    """Hold ``ctypes.util.find_library`` to the dynamic linker's cache, listed once.
 
     The cache leg is the stdlib's own function, so what it finds and how it
     reads ``ldconfig`` stay the stdlib's. Only the glibc branch of
@@ -157,13 +243,38 @@ def _linker_cache_lookup() -> Generator[None, None, None]:
     CPython that renamed it) the lookup is left as the platform has it; on
     Linux the SSH surfaces of the import budget would then show the compiler
     runs coming back.
+
+    That leg runs ``ldconfig -p`` once per name, and asyncssh asks five names
+    (eight where nettle is missing). One *listing* is taken at the first
+    name and answers every name it does not hold: the leg's pattern can only
+    match a line holding ``lib<name>.``, so a listing without those bytes is
+    the leg's own ``None``, without another run. A name the listing holds is
+    still decided by the leg itself, and no listing (*listing* returns
+    ``None``) leaves every name to it, as before.
+
+    That premise is checked on the leg itself (*premise*, by default
+    :func:`_leg_needs_lib_name`) before the first name is asked. A leg it does
+    not hold for is asked every name, one ``ldconfig -p`` each, so a rewritten
+    leg costs the runs this saves and never a library asyncssh would have
+    found.
     """
     cache_leg = getattr(ctypes.util, "_findSoname_ldconfig", None)
     if cache_leg is None:
         yield
         return
+    listed: list[bytes | None] = []
+
+    def prefiltered(name: str) -> str | None:
+        if not listed:
+            listed.append(listing())
+        text = listed[0]
+        if text is not None and b"lib" + os.fsencode(name) + b"." not in text:
+            return None
+        return cache_leg(name)
+
+    lookup = prefiltered if premise(cache_leg) else cache_leg
     platform_lookup = ctypes.util.find_library
-    ctypes.util.find_library = cache_leg
+    ctypes.util.find_library = cast("Any", lookup)
     try:
         yield
     finally:
