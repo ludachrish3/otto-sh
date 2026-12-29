@@ -637,6 +637,27 @@ class LinkImpairer(ABC):
         """
         return {}
 
+    def owns_parts(
+        self,
+        *,
+        qdisc_output: str,  # noqa: ARG002 — the override's parameter; this default reads none
+        filter_output: str,  # noqa: ARG002 — as above
+    ) -> bool | None:
+        """Say whether every part of a tree that is not whole is one this impairer writes.
+
+        otto asks this when :meth:`parse_scoped` calls a tree foreign and the root
+        is one of :attr:`own_roots`. A build or a clear that stopped half-way
+        leaves such a tree. The outputs are those that :meth:`parse_scoped` got:
+        of :meth:`scoped_read_commands`, or of ``tc qdisc show dev <netdev>`` and
+        ``tc filter show dev <netdev> parent 1:`` where otto reads a tree by its
+        mark, as on a device of its own.
+
+        ``True`` when the root has a shape this impairer writes and each leaf and
+        each filter on it is one it could have put there. ``False`` when any of it
+        is not. ``None`` (the default) means that it cannot say.
+        """
+        return None
+
     def guarded_root_command(self, *, netdev: str, shape: Literal["whole", "scoped"]) -> str:
         """Command creating the classful root of a guarded *shape* tree on *netdev*."""
         raise NotImplementedError

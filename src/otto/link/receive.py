@@ -389,10 +389,14 @@ def owns_root(impairer: LinkImpairer, qdisc_output: str) -> bool:
     return any(root in qdisc_output for root in impairer.own_roots)
 
 
+def has_root(qdisc_output: str) -> bool:
+    """Whether *qdisc_output* has a root that the kernel did not put there by itself."""
+    return " root" in qdisc_output and _NO_TREE not in qdisc_output
+
+
 def is_foreign_root(impairer: LinkImpairer, qdisc_output: str) -> bool:
     """Whether *qdisc_output* has a root that neither the kernel nor *impairer* put there."""
-    root = " root" in qdisc_output and _NO_TREE not in qdisc_output
-    return root and not owns_root(impairer, qdisc_output)
+    return has_root(qdisc_output) and not owns_root(impairer, qdisc_output)
 
 
 def is_lone_root(qdisc_output: str) -> bool:
@@ -628,8 +632,12 @@ async def read_receive_side(
     return parse_receive_side(netdev, links, qdisc_output=qdiscs, filter_output=filters)
 
 
-async def make_device(host: Any, device: str, created: set[str]) -> LinkInfo:
+async def make_device(
+    host: Any, device: str, created: set[str], *, complete: bool = False
+) -> LinkInfo:
     """Create *device*, bring it up, and return it as it reads back; leave nothing on a failure.
+
+    With *complete*, every listing has to be one that was not cut off.
 
     Raises:
         LinkCommandFailedError: a command failed, or the device is not what
@@ -642,11 +650,11 @@ async def make_device(host: Any, device: str, created: set[str]) -> LinkInfo:
     try:
         await _create(host, created, device, add)
         await run_checked(host, set_up)
-        info = await _read_back(host, device)
+        info = await _read_back(host, device, complete=complete)
     except BaseException as exc:
         with contextlib.suppress(Exception):  # it is in a warning, and *exc* says what went wrong
             await compensate(
-                discard_device(host, device, created),
+                discard_device(host, device, created, complete=complete),
                 what=f"the removal of {device} on {host.id}",
                 held=held_cancellation(exc),
             )
@@ -654,26 +662,32 @@ async def make_device(host: Any, device: str, created: set[str]) -> LinkInfo:
     return info
 
 
-async def _read_back(host: Any, device: str) -> LinkInfo:
+async def _read_back(host: Any, device: str, *, complete: bool) -> LinkInfo:
     """Return *device* as *host* has it, once it is up and still carries otto's address."""
-    info = (await read_links(host)).get(device)
+    info = (await read_links(host, strict=complete)).get(device)
     if not is_own(info) or not info.up:
         raise LinkCommandFailedError(f"{device} on {host.id} is not there as otto made it: {info}")
     return info
 
 
-async def discard_device(host: Any, device: str, created: set[str]) -> None:
+async def discard_device(
+    host: Any, device: str, created: set[str], *, complete: bool = False
+) -> None:
     """Remove *device* when it is this call's, or otto's by its address, and forget it.
 
     It is this call's when *created* says that the host confirmed its create.
     A create that was rejected or lost its answer shows nothing. One that may
     still be there is named in a warning, because the error alone could be
     lost behind an interrupt.
+
+    With *complete*, a listing that was cut off does not show that it is gone.
     """
     try:
-        if device not in created and not is_own((await read_links(host)).get(device)):
-            return
-        await remove_device(host, device)
+        if device not in created:
+            links = await read_links(host, strict=complete)
+            if not is_own(links.get(device)):
+                return
+        await remove_device(host, device, complete=complete)
         created.discard(device)
     except Exception:
         logger.warning(
@@ -696,10 +710,10 @@ async def attach(host: Any, netdev: str, device: str, created: set[str]) -> None
     created.discard(HOOK)
 
 
-async def remove_device(host: Any, device: str) -> None:
-    """Remove *device*, and see that it went."""
+async def remove_device(host: Any, device: str, *, complete: bool = False) -> None:
+    """Remove *device*, and see that it went, with *complete* in a listing that was not cut off."""
     await run_checked(host, device_removal_command(device))
-    if device in await read_links(host):
+    if device in await read_links(host, strict=complete):
         raise LinkCommandFailedError(f"{device} on {host.id} did not go away")
 
 
@@ -737,8 +751,23 @@ def ensure_usable(host_id: str, netdev: str, side: ReceiveSide) -> None:
     raise ValueError(said)
 
 
+async def _shown_filters(host: Any, device: str, *, complete: bool) -> str:
+    """Return what *host* prints of the filters on *device*'s hook, on one line."""
+    command = filter_command(device)
+    printed = (await exec_read(host, command)).output
+    if complete:
+        with _parsing(host, command, strict=True):
+            ensure_filters_readable(printed)
+    return " ".join(printed.split())
+
+
 async def ensure_receive_works(
-    host: Any, netdev: str, links: dict[str, LinkInfo], impairer: LinkImpairer
+    host: Any,
+    netdev: str,
+    links: dict[str, LinkInfo],
+    impairer: LinkImpairer,
+    *,
+    complete: bool = False,
 ) -> None:
     """Prove on a device of its own that otto can impair what *host* receives; change nothing else.
 
@@ -746,7 +775,8 @@ async def ensure_receive_works(
     action work, that otto may run every command an install and its removal need, and that
     ``tc`` prints the redirect in the form otto knows its own by. The device
     redirects what it receives to itself. It is taken away again, also when
-    this is interrupted, and so is one that a killed trial left.
+    this is interrupted, and so is one that a killed trial left. With
+    *complete*, a listing that was cut off is a failed read and no refusal.
 
     Raises:
         ReceiveUnsupportedError: the host does not know a command or what it
@@ -766,15 +796,15 @@ async def ensure_receive_works(
     if device in links:
         if not is_own(links[device]):
             raise ValueError(f"{host.id} has a device {device} otto did not create")
-        await remove_device(host, device)
-    ending = functools.partial(discard_device, host, device, created)
+        await remove_device(host, device, complete=complete)
+    ending = functools.partial(discard_device, host, device, created, complete=complete)
     async with undone_after(ending, what=f"otto's trial device {device} on {host.id}"):
         try:
-            info = await make_device(host, device, created)
+            info = await make_device(host, device, created, complete=complete)
             delay = ImpairmentParams(delay_ms=1.0)
             await run_checked(host, impairer.apply_command(device, params=delay))
             await attach(host, device, device, created)
-            shown = " ".join((await exec_read(host, filter_command(device))).output.split())
+            shown = await _shown_filters(host, device, complete=complete)
         except CommandRejectedError as why:
             refused, lacks = why.what, why.unsupported
         else:

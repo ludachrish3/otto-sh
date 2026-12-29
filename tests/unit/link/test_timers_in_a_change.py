@@ -26,9 +26,11 @@ from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
 from otto.link.receive import ALL_QDISCS_COMMAND
+from otto.link.roots import Ownership
 from otto.link.site import Site, SiteOwner
 from otto.link.sitecore import (
     ClearOutcome,
+    SiteChange,
     UnfinishedCleanupError,
     clear_of,
     clear_site,
@@ -996,8 +998,9 @@ class TestATimerFoundStopped:
 async def _sweep(host: LabKernelHost, *, placed: bool = False) -> ClearOutcome:
     """Clear *host*'s interface as the sweep does where no link places it."""
     site = Site(host.id, DEVS[host.id])
-    owner = SiteOwner(site.describe(), None, "")
-    return await clear_site(host, imp, site, owner, selector=None, placed=placed)
+    owner = SiteOwner(site.describe(), None, "", finds_timers=placed)
+    ownership = Ownership.LINK if placed else Ownership.MARK
+    return await clear_site(SiteChange(host, imp, site, owner, ownership=ownership))
 
 
 def _empty_root(host: LabKernelHost, group: int, timer: str | None) -> None:
@@ -1166,7 +1169,7 @@ class TestASiteNoLinkPlaces:
         bed = await _bed(PORT)
         site, owner = Site("test1", DEVS["test1"]), SiteOwner("edge", "edge", "")
         for selector, last in ((PORT, False), (SIBLING, True)):
-            outcome = await clear_site(bed.test1, imp, site, owner, selector=selector)
+            outcome = await clear_site(SiteChange(bed.test1, imp, site, owner, selector))
             assert outcome == ClearOutcome(cleared=True, timers_cancelled=1, root_removed=last)
 
     @pytest.mark.asyncio

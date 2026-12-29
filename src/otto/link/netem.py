@@ -567,7 +567,10 @@ class _FilterEntry:
 
 
 def _port_half(side: str, word_val: int, word_mask: int) -> PortPrefix | None:
-    """Return the prefix in *side*'s half of the u32 port word (at 20); ``None`` = not ours."""
+    """Return the prefix in *side*'s half of the u32 port word (at 20); ``None`` = not ours.
+
+    One that starts at port 0 is not: a selector begins at port 1.
+    """
     if side == "dst":
         if word_val >> 16 or word_mask >> 16:
             return None
@@ -577,7 +580,7 @@ def _port_half(side: str, word_val: int, word_mask: int) -> PortPrefix | None:
             return None
         value, mask = word_val >> 16, word_mask >> 16
     inverse = ~mask & 0xFFFF
-    if mask == 0 or inverse & (inverse + 1) or value & inverse:
+    if value == 0 or mask == 0 or inverse & (inverse + 1) or value & inverse:
         return None
     return PortPrefix(value, mask)
 
@@ -592,6 +595,7 @@ def _decode_entry(pref: int, band: int, matches: list[_Match]) -> _FilterEntry |
         or tier > _MAX_TIER
         or proto_i >= len(_PROTOS_ORDER)
         or pref_band != band
+        or not _PRIO_MINOR_MIN <= band <= _PRIO_MINOR_MAX
         or len(matches) != _MATCHES_PER_BLOCK
     ):
         return None
@@ -770,19 +774,64 @@ def _is_half_cleared(selector: Selector, band: int, blocks: list[_FilterBlock]) 
     return False
 
 
+def has_only_own_parts(qdisc_output: str, filter_output: str) -> bool:
+    """Whether the root is a ``prio 1:`` of otto's shape, and each thing on it is one otto writes.
+
+    The tree need not be whole. A build that stopped has some guard entries,
+    or a leaf without its filters. A clear that stopped has some of its slots.
+    """
+    root, blocks = _root_tokens(qdisc_output), _parse_filter_blocks(filter_output)
+    shape = None if root is None else _prio_root_shape(root)
+    if shape is None or blocks is None:
+        return False
+    leaves = (
+        _selector_leaves(qdisc_output) if shape == "scoped" else _guarded_whole_leaf(qdisc_output)
+    )
+    entries = [(block.pref, block.protocol, tuple(sorted(block.matches))) for block in blocks]
+    return (
+        leaves is not None
+        and len(set(entries)) == len(entries)
+        and all(
+            _is_guard_entry(block) or (shape == "scoped" and _selector_entry(block) is not None)
+            for block in blocks
+        )
+    )
+
+
+def _is_guard_entry(block: _FilterBlock) -> bool:
+    """Whether *block* is an entry of some guard of otto's."""
+    port = _guard_port(block)
+    ports = frozenset() if port is None else frozenset({port})
+    entry = (block.pref, block.protocol, tuple(sorted(block.matches)))
+    some = Guard(source_ports=ports, destination_ports=ports)
+    return block.band == GUARD_BAND and entry in _guard_read_back(some)
+
+
+def _selector_entry(block: _FilterBlock) -> _FilterEntry | None:
+    """Return the entry *block* is, of those that steer a selector; ``None`` = not one of otto's."""
+    if block.pref < _SELECTOR_PREF_MIN or block.protocol != "ip":
+        return None
+    return _decode_entry(block.pref, block.band, block.matches)
+
+
+def _guarded_whole_leaf(qdisc_output: str) -> dict[int, ImpairmentParams] | None:
+    """Return the netem leaf of a guarded whole root, or none; ``None`` = foreign artifact."""
+    band = GUARDED_WHOLE_LEAF_BAND
+    return _parse_band_leaves(qdisc_output, range(band, band + 1))
+
+
 def _guarded_whole_state(
     qdisc_output: str, guard: Guard | None, selector_blocks: list[_FilterBlock]
 ) -> ScopedState:
     """Return a guarded whole root's state: a full guard, no selector, a leaf on band 2 or none."""
     if guard is None or selector_blocks:
         return ScopedState.foreign()
-    band = GUARDED_WHOLE_LEAF_BAND
-    leaves = _parse_band_leaves(qdisc_output, range(band, band + 1))
+    leaves = _guarded_whole_leaf(qdisc_output)
     if leaves is None:
         return ScopedState.foreign()
     if not leaves:
         return ScopedState.clean(guard=guard)
-    return ScopedState.whole_link(params=leaves[band], guard=guard)
+    return ScopedState.whole_link(params=leaves[GUARDED_WHOLE_LEAF_BAND], guard=guard)
 
 
 def _selectors_from_blocks(
@@ -792,9 +841,7 @@ def _selectors_from_blocks(
     slots_by_band: dict[int, dict[_Slot, set[PortPrefix]]] = {}
     tiers_by_band: dict[int, set[int]] = {}
     for block in blocks:
-        if block.pref < _SELECTOR_PREF_MIN or block.protocol != "ip":
-            return None
-        entry = _decode_entry(block.pref, block.band, block.matches)
+        entry = _selector_entry(block)
         if entry is None:
             return None
         prefixes = slots_by_band.setdefault(block.band, {}).setdefault(entry.slot, set())
@@ -942,6 +989,11 @@ class NetEmImpairer(LinkImpairer):
     ) -> dict[tuple[int, Selector], bool]:
         """Read both outputs via :func:`clear_progress`."""
         return clear_progress(qdisc_output, filter_output, clears)
+
+    @override
+    def owns_parts(self, *, qdisc_output: str, filter_output: str) -> bool | None:
+        """Read both outputs via :func:`has_only_own_parts`."""
+        return has_only_own_parts(qdisc_output, filter_output)
 
     @override
     def guarded_root_command(self, *, netdev: str, shape: Literal["whole", "scoped"]) -> str:

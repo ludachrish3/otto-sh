@@ -125,20 +125,20 @@ async def test_clearing_an_absent_selector_sends_nothing() -> None:
 @pytest.mark.asyncio
 async def test_clear_site_reports_whether_it_cleared() -> None:
     host = _host()
-    outcome = await clear_site(host, NetEmImpairer(), SITE, OWNER, selector=None)
+    outcome = await clear_site(SiteChange(host, NetEmImpairer(), SITE, OWNER))
     assert outcome == ClearOutcome(cleared=False, timers_cancelled=0)
     assert host.sudo_commands == []
 
     host = _host()
     host.qdisc_texts = [DELAY_50_TEXT, ""]
-    outcome = await clear_site(host, NetEmImpairer(), SITE, OWNER, selector=None)
+    outcome = await clear_site(SiteChange(host, NetEmImpairer(), SITE, OWNER))
     assert outcome.cleared is True
     assert host.sudo_commands == ["tc qdisc del dev eth1.100 root"]
 
 
 async def _restore(host, impairer, netdev: str, state: ScopedState) -> None:
     current = await read_site(host, impairer, SITE)
-    await rebuild_tree(host, impairer, netdev, state, current)
+    await rebuild_tree(SiteChange(host, impairer, SITE, OWNER), netdev, state, current)
 
 
 @pytest.mark.asyncio
@@ -186,7 +186,7 @@ async def test_impair_over_a_legacy_root_sends_one_replace_and_verifies() -> Non
 async def test_clear_of_a_legacy_root_deletes_it() -> None:
     host = _host()
     host.qdisc_texts = [LEGACY_20_TEXT, ""]
-    outcome = await clear_site(host, NetEmImpairer(), SITE, OWNER, selector=None)
+    outcome = await clear_site(SiteChange(host, NetEmImpairer(), SITE, OWNER))
     assert outcome == ClearOutcome(True, 0, root_removed=True)
     assert host.sudo_commands == ["tc qdisc del dev eth1.100 root"]
 

@@ -18,6 +18,7 @@ from ..host.errors import is_unreachable_host_error
 from ..host.loop_owner import LOOP_ERRORS
 from .params import LinkImpairer, ScopedState
 from .receive import OwnDevice, is_reserved_name, owns_root, read_all_qdiscs
+from .roots import Ownership
 from .site import Site, Way
 from .sitecore import SiteView, view_site
 
@@ -91,7 +92,9 @@ async def read_sent(
         if site in without:
             continue
         try:
-            view = await view_site(host, impairer, site, marked_only=True, host_scan=host_scan)
+            view = await view_site(
+                host, impairer, site, ownership=Ownership.MARK, complete=host_scan
+            )
         except Exception as e:
             if not is_failed_read(e, host_scan=host_scan):
                 raise
@@ -134,7 +137,7 @@ async def read_received(
             continue
         site = Site(host.id, own.netdev, Way.IN)
         try:
-            view = await view_site(host, impairer, site, host_scan=host_scan)
+            view = await view_site(host, impairer, site, complete=host_scan)
         except Exception as e:
             # A ValueError is a tree the impairer cannot make sense of.
             if not (isinstance(e, ValueError) or is_failed_read(e, host_scan=host_scan)):

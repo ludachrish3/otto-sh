@@ -66,3 +66,7 @@ class SiteOwner:
 
     direction: str
     """The placement's direction value, printed by the collision text."""
+
+    finds_timers: bool = True
+    """Its repair finds an expire timer whose impairment is gone. The sweep does not, for what an
+    interface sends: it looks for impairments, and at the timers of those."""
