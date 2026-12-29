@@ -150,7 +150,7 @@ current netem, overlays only the parameters this call changed, writes the
 result, then re-reads to confirm it matches. If any placement in a
 multi-placement call fails, every placement already touched is rolled back to
 its prior state before the error surfaces, so a partly-applied impairment is
-never left behind ({mod}`otto.link.manage` owns that rollback).
+never left behind ({func}`~otto.link.sitecore.impair_sites` owns that rollback).
 
 **An expire timer never acts on a tree that is being changed.** An `--expire`
 timer is a detached process on the host, so it can come due at any moment of a
@@ -315,7 +315,7 @@ Static links — `otto.link`:
   continued, discarded
 - {mod}`otto.link.resolve` — which placements lab data alone gives a link
 - {mod}`otto.link.manage` — the orchestration behind `impair`/`repair`/`list`:
-  resolving a link to placements, the rollback across them and the reports
+  resolving a link to placements, and the reports
 - {mod}`otto.link.host_reads` — what one host has of otto's on its interfaces, read
   without asking the lab: one reader for each way
 - {mod}`otto.link.host_form` — what `otto host <id> impairments` does

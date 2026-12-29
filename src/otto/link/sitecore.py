@@ -1,9 +1,10 @@
-"""Read, impair, clear and restore one interface on one host.
+"""Read, impair, clear and restore an interface on a host.
 
-Every function here works on one :class:`~otto.link.site.Site` at a time and
-knows nothing of a link's placements, its list of changed sites or its report:
-:mod:`otto.link.manage` walks the sites and hands each one here. The order
-of the host's commands is the contract: capability check, the protection
+Every function here works on one :class:`~otto.link.site.Site` at a time, and
+:func:`impair_sites` on several that are impaired together or not at all.
+Nothing here knows of a link's placements or its report:
+:mod:`otto.link.manage` finds the sites and hands them here. The order of the
+host's commands is the contract: capability check, the protection
 refusals, pause the timers, read, settle what the timers were doing, the
 refusals, merge and validate, apply, read back, verify, launch the new timer
 and confirm it, discard the old ones.
@@ -1663,6 +1664,52 @@ async def impair_site(
         await _start_timer(change, argv, launch=launch, after=target.after)
     exempt = tuple(exempt_of(read.tree))
     return SiteRecord(site.host_id, site.netdev, site.way, target.params, selector, exempt=exempt)
+
+
+async def impair_sites(
+    changes: list[SiteChange],
+    params: ImpairmentParams,
+    *,
+    expire: int | None,
+    launch: Launch,
+    made: str,
+) -> list[SiteRecord]:
+    """Impair every site of *changes* with *params*, or leave each as it was; what was verified.
+
+    Every refusal that needs no tree is raised first, for every site, before
+    any timer is paused. Those that need the tree come from
+    :func:`impair_site`, once that site's timers are paused. That site is not
+    changed then, the earlier ones are put back, and the timers run on.
+
+    Once all are verified, nothing is rolled back any more. *made* says in the
+    error of :func:`retire_changes` that they are.
+
+    Raises:
+        ValueError: a refusal.
+        LinkCommandFailedError: a command or a read failed, or did not take.
+        UnfinishedCleanupError: every site was impaired, and a timer or a
+            device that had to go may still be there.
+    """
+    if len({change.site for change in changes}) != len(changes):
+        raise AssertionError("one interface is changed once, for whoever asks for it")
+    for change in changes:
+        await ensure_site_allowed(change)
+    begun: list[SiteChange] = []
+    records: list[SiteRecord] = []
+    try:
+        for change in changes:
+            # Listed before its first command: a failure on this one must undo
+            # what it had done too, not only what the earlier ones had.
+            begun.append(change)
+            records.append(
+                await impair_site(change, params, expire=expire, launch=launch, checked=True)
+            )
+    except BaseException as exc:
+        # An interrupt must leave nothing half impaired either.
+        await undo_changes(begun, exc)
+        raise
+    await retire_changes(changes, made=made)
+    return records
 
 
 async def clear_site(change: SiteChange) -> ClearOutcome:

@@ -21,7 +21,7 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, Selector
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.link.site import Site, SiteOwner, Way
-from otto.link.sitecore import SiteChange, clear_site, impair_site, undo_changes
+from otto.link.sitecore import SiteChange, clear_site, impair_site, impair_sites, undo_changes
 from otto.result import CommandResult, Status
 from tests._fixtures.fleet import DoubleLab
 
@@ -557,9 +557,8 @@ async def test_what_becomes_of_each_timer(
         params, host.broken = L5, "netem"
     change = SiteChange(host, imp, site, owner, PORT)
     failure = SOONER.get(state) or ENDINGS[ending]
-    with pytest.raises(failure.error, match=re.escape(failure.said)) as raised:
-        await impair_site(change, params, expire=None, launch=launch_timer)
-    await undo_changes([change], raised.value)
+    with pytest.raises(failure.error, match=re.escape(failure.said)):
+        await impair_sites([change], params, expire=None, launch=launch_timer, made="done")
 
     sent = [re.sub(r"^kill -(\w+) -- -9000$", r"\1", line) for line in host.timers.signals]
     assert " ".join(sent) == signals
@@ -569,6 +568,17 @@ async def test_what_becomes_of_each_timer(
     assert now == timer
     assert _shape(host) == tree
     assert _warnings(caplog) == ([f"otto link: test1: {said}"] if said else [])
+
+
+@pytest.mark.asyncio
+async def test_one_interface_is_changed_once() -> None:
+    """Two changes of one tree would undo each other's work, so a caller joins them first."""
+    host = LabKernelHost(id="test1", ip="10.10.200.11", netdev=DEV)
+    owner = SiteOwner("edge", "edge", "a->b")
+    twice = [SiteChange(host, imp, Site("test1", DEV), owner, port) for port in (PORT, None)]
+    with pytest.raises(AssertionError, match="changed once"):
+        await impair_sites(twice, D50, expire=None, launch=launch_timer, made="done")
+    assert host.commands == []
 
 
 ####################
