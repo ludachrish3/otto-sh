@@ -158,3 +158,8 @@ def may_write(
             return ownership is Ownership.LINK
         case RootKind.ALTERED | RootKind.FOREIGN:
             return False
+
+
+def is_kernels(root: RootKind, state: ScopedState) -> bool:
+    """Whether a device has no *root* but the kernel's own, whatever hangs under that."""
+    return root is RootKind.NONE or (root is RootKind.SHARED and state.kind == "clean")

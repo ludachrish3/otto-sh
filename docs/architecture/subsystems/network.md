@@ -311,6 +311,8 @@ Static links — `otto.link`:
 - {mod}`otto.link.sitecore` — impair, clear, read and restore on one site,
   with the merge-read-modify-verify of each mutation, what undoes it, and which
   expire timers are kept
+- {mod}`otto.link.rollback` — what of the earlier impairment is as it was after a
+  change was put back, and what the warning tells a person to do
 - {mod}`otto.link.timers` — an expire timer's life on a host: confirmed, paused,
   continued, discarded
 - {mod}`otto.link.resolve` — which placements lab data alone gives a link
