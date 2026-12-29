@@ -33,6 +33,9 @@ def test_env_is_closed_nothing_ambient_leaks(tmp_path, monkeypatch):
         "GIT_COMMITTER_EMAIL",
         "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
         "GIT_TERMINAL_PROMPT",
         "HOME",
         "PATH",
@@ -45,6 +48,12 @@ def test_env_is_closed_nothing_ambient_leaks(tmp_path, monkeypatch):
     git_repo = TmpGitRepo(tmp_path / "git_repo")
     git_repo.write("f.txt", "x\n")
     git_repo.commit()
+
+
+def test_git_starts_no_maintenance_of_its_own(tmp_path):
+    """Git 2.47 and later run it detached: it outlives the commit that started it."""
+    git_repo = TmpGitRepo(tmp_path / "git_repo")
+    assert git_repo.git("config", "--bool", "--get", "maintenance.auto").strip() == "false"
 
 
 def test_pinned_dates_make_shas_reproducible(tmp_path):

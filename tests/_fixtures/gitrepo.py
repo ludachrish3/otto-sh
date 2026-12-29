@@ -33,7 +33,9 @@ def git_env(home: Path | str, *, dates: str | None = None) -> dict[str, str]:
     Identity pinned; global and system config neutered; ``HOME`` confined to
     *home* (nothing of the developer's dotfiles is reachable); prompts
     disabled (a git that decides to ask for credentials must fail, not
-    block); ``PATH`` reduced to the system binaries — this assumes
+    block); automatic maintenance off (git 2.47 and later run it detached
+    after a commit, and it adds and removes files under ``.git`` while a
+    test reads the tree); ``PATH`` reduced to the system binaries — this assumes
     ``/usr/bin/git`` (true on the dev VM and ubuntu-latest CI; a Homebrew
     git in /usr/local/bin or /opt would need this widened).  The dict is
     COMPLETE — pass it as ``env=`` verbatim, never merged over
@@ -48,6 +50,9 @@ def git_env(home: Path | str, *, dates: str | None = None) -> dict[str, str]:
         **_IDENTITY,
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "maintenance.auto",
+        "GIT_CONFIG_VALUE_0": "false",
         "GIT_TERMINAL_PROMPT": "0",
         "HOME": str(home),
         "PATH": "/usr/bin:/bin",
