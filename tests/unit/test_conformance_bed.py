@@ -1138,6 +1138,26 @@ def test_the_venues_lab_holds_the_hop_targets_and_nothing_else():
     )
 
 
+def test_a_hop_only_a_requested_only_lab_uses_is_no_hop_target(monkeypatch):
+    """The rule is the lab document's own (`requested_only_labs`), read off the document the
+    venue reads, a fabricated one included."""
+    from scripts._lab_document import REQUESTED_ONLY
+
+    kept, left_out = _entry("relay"), _entry("relay2")
+    guest, runner_guest = _entry("guest", hop="relay"), _entry("rguest", hop="relay2")
+    kept["labs"] = guest["labs"] = ["whole"]
+    left_out["labs"] = runner_guest["labs"] = ["runner"]
+    entries = [kept, left_out, guest, runner_guest]
+    document = lab_json_v2(entries)
+    document["labs"]["runner"] = {
+        **document["labs"].get("runner", {}),
+        "metadata": {REQUESTED_ONLY: True},
+    }
+    document["labs"].setdefault("whole", {})
+    monkeypatch.setattr(_lab_context, "lab_document", lambda tech="tech1": document)
+    assert hop_targets("tech1") == ["relay"]
+
+
 def test_the_hop_targets_are_read_off_the_lab_data_rather_than_listed(monkeypatch):
     """INJECTED: lab data whose hop target is a host today's data never names.
 

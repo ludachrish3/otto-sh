@@ -2069,6 +2069,23 @@ def test_the_host_id_sets_follow_the_view():
     assert lab_health.hopped_ssh_host_ids(lab, None) == lab_health.hopped_ssh_host_ids(lab)
 
 
+def test_the_module_guests_are_probed_only_by_the_view_that_names_them():
+    """The local bed has none: the whole bed never asks for them, the modules view does."""
+    from tests._fixtures.labdata import lab_data_path
+
+    lab = lab_data_path("tech1")
+    guests = ["ubumod1-qemu", "ubumod2-qemu"]
+    assert lab_health.direct_ssh_host_ids(lab, ["modules"]) == ["test1", "test2"]
+    assert lab_health.hopped_ssh_host_ids(lab, ["modules"]) == guests
+    for view in (None, ["unix"], ["unix", "busybox", "embedded", "chaos", "kmodcov"]):
+        assert not set(guests) & set(lab_health.hopped_ssh_host_ids(lab, view)), view
+        assert not set(guests) & set(lab_health.direct_ssh_host_ids(lab, view)), view
+        assert not {h["element"] for h in lab_health._load_hosts(lab, view)} & {
+            "ubumod1",
+            "ubumod2",
+        }
+
+
 def test_a_view_with_no_guest_reads_no_guest_unit_and_asks_no_hop(monkeypatch):
     _fail_if_dialled(monkeypatch)
     assert lab_health.guest_unit_selection(DEFAULT_HOSTS, ["unix"]) == ([], ())

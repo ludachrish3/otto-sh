@@ -160,7 +160,8 @@ class Cell:
     name: str
     lab_file: Path
     labs: list[str]
-    """The labs this run's bed has: the view when one is named, else every declared lab."""
+    """The labs this run's bed has: the view when one is named, else the whole bed's (every declared
+    lab but the requested-only ones, :func:`scripts._lab_document.default_labs`)."""
     resources: list[str]
     """Every resource the cell's labs require; loaded for acquire, which records it."""
     root: Path
