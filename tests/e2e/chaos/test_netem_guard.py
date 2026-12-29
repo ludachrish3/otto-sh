@@ -7,8 +7,8 @@ management interface, from test2, and assert otto keeps test2 while a
 neighbour (test1) loses every other packet to it.
 
 Why this is the chaos lane and not ``tests/e2e/test_link_impair_e2e.py``:
-for up to a minute every packet to test2's management address that is not
-a login is dropped. Tunnels, listeners, pulls and pings that another bed
+while it runs, every packet to test2's management address that is not a
+login is dropped. Tunnels, listeners, pulls and pings that another bed
 test sends to test2 at that time would fail at random. The chaos lane holds
 the bed alone and runs its scenarios one at a time (``xdist_group``
 below), so nothing else is talking to test2.
@@ -20,8 +20,9 @@ could leave behind (the qdisc, otto's expire timer, the safety timer).
 
 Safety: before anything is impaired, test2 gets a host-local timer
 (``tests/_fixtures/guard_safety.py``) that deletes the interface's root
-qdisc after 90 s whatever otto does, so a wrong guard cannot strand test2.
-It is cancelled after the repair. Every impairment also passes ``expire``.
+qdisc once no test can still run, whatever otto does, so a wrong guard cannot
+strand test2. It is cancelled once the repair is seen to have worked. Every
+impairment also passes ``expire``.
 
 Host-down is a loud ``RuntimeError`` naming the host, never a skip.
 """
@@ -54,15 +55,18 @@ from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.logger.mode import LogMode
 from otto.utils import wait_for_async
 from tests._fixtures import guard_safety
-from tests._fixtures.bed_hygiene import impair_timers_listed
+from tests._fixtures.bed_hygiene import check_probe_result, impair_timers_listed
 from tests._fixtures.labdata import host_data, make_host
+
+_TEST_BOUND_S = 300
+"""Where a test here is ended, whatever it does."""
 
 pytestmark = [
     pytest.mark.chaos,
     pytest.mark.stability,
     pytest.mark.integration,
     pytest.mark.xdist_group("chaos_lane"),
-    pytest.mark.timeout(300),
+    pytest.mark.timeout(_TEST_BOUND_S),
 ]
 
 _TEST1 = "test1"
@@ -89,9 +93,9 @@ async def _assert_reachable(element: str, ip: str) -> None:
         await writer.wait_closed()
 
 
-_GUARD_SAFETY_S = 90
-"""The host-local safety timer's delay: longer than one test, short enough to heal the bed."""
 _GUARD_EXPIRE_S = 45
+"""For the case that waits for otto's own timer. Every other one expires after the test's end,
+so that the timer cannot stand in for the repair."""
 _GUARD_EXPIRE_POLL_MAX = 75.0
 _FRESH_LOGIN_BOUND = 30.0
 """A fresh login and one ``sudo tc`` round trip must finish inside this."""
@@ -160,7 +164,8 @@ async def _mgmt_site(term: str, *, named_ends: bool = True):
     The safety timer is armed BEFORE anything is impaired, through the test's
     own root shell (``tests/_fixtures/guard_safety.py``): if the guard is
     wrong and otto loses test2, the interface still heals. It is cancelled
-    only after the repair, so it covers the repair too. On a clean exit the
+    only once the interface is read back clean after the repair, so it covers
+    a repair that fails too. On a clean exit the
     interface is clean, no otto timer for the link is left, and the safety
     timer is gone.
     """
@@ -171,22 +176,10 @@ async def _mgmt_site(term: str, *, named_ends: bool = True):
     try:
         test1_dev = await _netdev_of(test1)
         netdev = await _netdev_of(test2)
-        armed = await exec_own(
-            test2,
-            guard_safety.arm_command(netdev, _GUARD_SAFETY_S),
-            sudo=True,
-            timeout=_HOST_CMD_TIMEOUT,
-            log=LogMode.QUIET,
-        )
-        assert armed.is_ok, f"arming test2's safety timer failed: {armed.output!r}"
+        await guard_safety.refuse_old(test2, netdev, guard_safety.ROOT)
+        ready = False
         try:
-            running = await exec_own(
-                test2,
-                guard_safety.probe_command(netdev),
-                timeout=_HOST_CMD_TIMEOUT,
-                log=LogMode.QUIET,
-            )
-            assert running.is_ok, f"test2's safety timer is not running: {running.output!r}"
+            await guard_safety.arm(test2, netdev, _TEST_BOUND_S)
             lab = Lab(name=f"guard_e2e_{term}")
             lab.add_host(test1)
             lab.add_host(test2)
@@ -209,25 +202,19 @@ async def _mgmt_site(term: str, *, named_ends: bool = True):
             site = _MgmtSite(
                 lab=lab, link_id=link.id, test1=test1, test2=test2, netdev=netdev, session_port=port
             )
-            try:
-                yield site
-            finally:
-                await repair_link(lab, ident=link.id)
+            ready = True
+            yield site
         finally:
-            await exec_own(
-                test2,
-                guard_safety.cancel_command(netdev),
-                sudo=True,
-                timeout=_HOST_CMD_TIMEOUT,
-                log=LogMode.QUIET,
-            )
-        gone = await exec_own(
-            test2, guard_safety.probe_command(netdev), timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET
-        )
-        assert not gone.is_ok, f"test2's safety timer survived its cancel: {gone.output!r}"
-        _qdisc, _filters, after = await _kernel_read(test2, netdev)
-        assert after == ScopedState.clean(), f"test2/{netdev} is not clean at the end: {after!r}"
+            if ready:
+                await repair_link(lab, ident=link.id)
+                # Past here test2 is safe. Where it is not, the timer stays and ends by itself.
+                _qdisc, _filters, after = await _kernel_read(test2, netdev)
+                assert after == ScopedState.clean(), (
+                    f"test2/{netdev} is not clean at the end: {after!r}"
+                )
+            await guard_safety.cancel(test2, netdev, guard_safety.ROOT)
         ps = await exec_own(test2, IMPAIR_PS_COMMAND, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+        check_probe_result(test2.id, ps)
         left = [t for t in impair_timers_listed(ps.output, test2.id) if t.link_id == link.id]
         assert not left, f"otto's expire timer for {link.id!r} is still on test2: {left!r}"
     finally:
@@ -286,7 +273,7 @@ async def _management_interface_case(term: str, cleared_by: str) -> None:
             ident=site.link_id,
             params=ImpairmentParams(loss_pct=100.0),
             from_host=_TEST2,
-            expire=_GUARD_EXPIRE_S,
+            expire=_GUARD_EXPIRE_S if cleared_by == "expire" else _TEST_BOUND_S,
         )
         [applied] = report.applied
         assert (applied.placement.host_id, applied.placement.netdev) == (_TEST2, site.netdev)
@@ -357,7 +344,7 @@ async def _scoped_selector_case() -> None:
                 ident=site.link_id,
                 params=ImpairmentParams(loss_pct=100.0),
                 from_host=_TEST2,
-                expire=_GUARD_EXPIRE_S,
+                expire=_TEST_BOUND_S,
                 selector=Selector(port=site.session_port, proto="tcp"),
             )
         assert str(refused.value).startswith(
@@ -372,7 +359,7 @@ async def _scoped_selector_case() -> None:
             ident=site.link_id,
             params=ImpairmentParams(loss_pct=100.0),
             from_host=_TEST2,
-            expire=_GUARD_EXPIRE_S,
+            expire=_TEST_BOUND_S,
             selector=other,
         )
         [applied] = report.applied
@@ -409,7 +396,7 @@ async def _unnamed_management_case() -> None:
             ident=site.link_id,
             params=ImpairmentParams(loss_pct=100.0),
             from_host=_TEST2,
-            expire=_GUARD_EXPIRE_S,
+            expire=_TEST_BOUND_S,
         )
         [applied] = report.applied
         assert applied.placement.resolved, applied.placement
@@ -451,7 +438,7 @@ async def _lookup_failure_case() -> None:
             ident=site.link_id,
             params=ImpairmentParams(delay_ms=_LOOKUP_DELAY_MS),
             from_host=_TEST2,
-            expire=_GUARD_EXPIRE_S,
+            expire=_TEST_BOUND_S,
         )
         [applied] = report.applied
         assert applied.placement.describe() == f"{_TEST2}/{site.netdev} (resolved)"

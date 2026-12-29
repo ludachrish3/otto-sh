@@ -89,14 +89,15 @@ not part of the asserted contract.
 
 import dataclasses
 import re
+import signal
 import time
 
 import pytest
 
-from otto.host.host import exec_own
 from otto.link.placement import parse_ip_addr
 from otto.link.receive import ifb_name
 from otto.logger.mode import LogMode
+from scripts.process_group import drain_after_kill
 from tests._fixtures import guard_safety
 from tests._fixtures.bed_hygiene import argv_pattern
 from tests._fixtures.labdata import host_data, write_lab_json
@@ -112,8 +113,11 @@ from tests.e2e.chaos._bed import (
     unix_link_id,
 )
 from tests.e2e.chaos._seed import offset_in
-from tests.integration.chaos._driver import spawn_otto
+from tests.integration.chaos._driver import OttoProc, spawn_otto
 from tests.integration.chaos._target import ChaosTarget, make_bed_target
+
+_TEST_BOUND_S = 300
+"""Where a test here is ended, whatever it does."""
 
 pytestmark = [
     pytest.mark.chaos,
@@ -121,7 +125,7 @@ pytestmark = [
     pytest.mark.integration,
     pytest.mark.hops,
     pytest.mark.xdist_group("chaos_lane"),
-    pytest.mark.timeout(300),
+    pytest.mark.timeout(_TEST_BOUND_S),
 ]
 
 _CMD = "sleep 120 # otto-chaos-drop"
@@ -358,11 +362,29 @@ class _LinkAttempt:
     """``rc`` plus both streams, for assertion messages only."""
 
 
+def _exit_status(p: OttoProc, timeout: float) -> int:
+    """Wait for *p* and return its exit status. A wait that is cut short ends *p* first.
+
+    An ``otto link`` that is still running could impair the link after the
+    repair. So it is killed with everything it started, and seen gone, before
+    the error goes on. One that a signal ended was cut short as well.
+    """
+    try:
+        status = p.wait(timeout=timeout)
+    except BaseException:
+        drain_after_kill(p.proc)
+        raise
+    # otto itself exits with 128 and the number of the signal, when it can still do that.
+    if status < 0 or status in (128 + signal.SIGINT, 128 + signal.SIGTERM):
+        raise RuntimeError(f"a signal ended otto (exit status {status}): {p.stderr_text()}")
+    return status
+
+
 def _link_attempt(xdir, target, argv: list) -> _LinkAttempt:
     """Run one ``otto link`` command to completion and report how it went."""
     xdir.mkdir()
     p = spawn_otto(argv, xdir=xdir, target=target)
-    rc = p.wait(timeout=120.0)
+    rc = _exit_status(p, 120.0)
     out = " ".join(p.stdout_text().split())
     return _LinkAttempt(
         rc=rc, out=out, diag=f"rc={rc}\n--- stdout ---\n{out}\n--- stderr ---\n{p.stderr_text()}"
@@ -389,24 +411,8 @@ _GUEST_DIAL_PORT = 23
 ``telnet`` (the first of its ``valid_terms``) with no ``telnet_options``, so
 the default port. The guard on the TAP exempts it as a destination port."""
 
-_TAP_SAFETY_S = 120
-"""test1's host-local safety timers: they clear the TAP even if otto loses the
-guest before its own ``--expire 60`` timer starts, and outlast that timer."""
-
-
-def _test1_root(cmd: str) -> None:
-    """Run *cmd* as root on test1 through a fresh probe session."""
-    run_probe("test1", lambda h: exec_own(h, cmd, sudo=True, timeout=15, log=LogMode.QUIET))
-
-
-_TAP_HOOKS = ("root", guard_safety.INGRESS)
+_TAP_HOOKS = (guard_safety.ROOT, guard_safety.INGRESS)
 """What test1's safety timers for the TAP clear, one each."""
-
-
-def _tap_safety_timer_state(hook: str) -> str:
-    """``RUNNING`` or ``STOPPED``: whether test1's safety timer for the TAP's *hook* is alive."""
-    probe = guard_safety.probe_command(BUSYBOX_TAP_NETDEV, hook=hook)
-    return probe_text("test1", f"{probe} >/dev/null && echo RUNNING || echo STOPPED").strip()
 
 
 @pytest.mark.no_hygiene_bracket  # the guest is not the unix host the autouse bracket leases
@@ -437,15 +443,17 @@ def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
 
     Safety: before anything is impaired, test1 gets two host-local timers
     (``tests/_fixtures/guard_safety.py``) that clear the TAP's two sides
-    after two minutes whatever otto does, so a wrong guard cannot strand the
-    guest. They are cancelled in the ``finally``, after the repair. Every impair
-    also passes ``--expire 60``, otto's own safety net.
+    once no test can still run, whatever otto does, so a wrong guard cannot
+    strand the guest. They are cancelled in the ``finally``, after the repair,
+    unless an ``otto`` was cut short and could still impair the TAP. Every impair
+    also passes ``--expire``, otto's own safety net, for longer than the test
+    may take, so that it cannot stand in for a repair.
     """
     link_id = busybox_link_id()  # resolved by otto's own loader, not spelled here
     target = busybox_chaos_bed.target
     test1_mgmt = host_data("test1")["ip"]
     guest_ip = host_data(BUSYBOX_CHAOS_ELEMENT)["ip"]
-    expire = ["--expire", "60"]
+    expire = ["--expire", str(_TEST_BOUND_S)]
 
     def tap_qdisc() -> str:
         return probe_text("test1", f"tc qdisc show dev {BUSYBOX_TAP_NETDEV}")
@@ -466,18 +474,26 @@ def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
         f"test1's management ip {test1_mgmt} sits on {sorted(mgmt_netdevs)} -- the "
         f"guard on the TAP would be for test1's own session, not the guest's path"
     )
+    # The safety timers go over a probe's own session: `otto` itself runs in a subprocess.
+    run_probe("test1", lambda h: guard_safety.refuse_old(h, BUSYBOX_TAP_NETDEV, *_TAP_HOOKS))
     _assert_tap_unimpaired(
         tap_qdisc(),
         "a stranded qdisc from an earlier run was already here BEFORE this test ran",
     )
 
     index = probe_text("test1", f"cat /sys/class/net/{BUSYBOX_TAP_NETDEV}/ifindex")
-    for device in (None, ifb_name(int(index))):
-        _test1_root(guard_safety.arm_command(BUSYBOX_TAP_NETDEV, _TAP_SAFETY_S, device=device))
+    cut_short = False
     try:
-        for hook in _TAP_HOOKS:
-            state = _tap_safety_timer_state(hook)
-            assert state == "RUNNING", f"test1's safety timer for the {hook} did not start"
+        for device in (None, ifb_name(int(index))):
+            run_probe(
+                "test1",
+                lambda h, device=device: guard_safety.arm(
+                    h, BUSYBOX_TAP_NETDEV, _TEST_BOUND_S, device=device
+                ),
+            )
+
+        # Both sessions that launched them are closed. The timers have to outlive those.
+        run_probe("test1", lambda h: guard_safety.confirm(h, BUSYBOX_TAP_NETDEV, *_TAP_HOOKS))
 
         # 1) A selector on the guest's login port: refused, nothing placed.
         port = _link_attempt(
@@ -552,16 +568,21 @@ def test_the_busybox_guests_only_wire_is_impaired_behind_a_guard_from_its_hop(
             )
             assert repaired.rc == 0, repaired.diag
             _assert_tap_unimpaired(tap_qdisc(), "repair left state on the TAP")
+    except BaseException as e:
+        # A failed assertion is about an `otto` that had ended. After anything else one may
+        # have been cut short, and a command it had sent may still be on its way on test1.
+        cut_short = not isinstance(e, AssertionError)
+        raise
     finally:
         # A real teardown: `repair` works out no guard, so it reaches the TAP
         # whatever the attempts above did. The safety timers go only once the
         # TAP is seen to be clean. Where it is not, they stay and end by themselves.
-        _link_attempt(tmp_path / "repair", target, ["link", "repair", link_id])
+        # They stay as well when an `otto` of this test was cut short.
+        last = _link_attempt(tmp_path / "repair", target, ["link", "repair", link_id])
+        assert last.rc == 0, last.diag
         _assert_tap_unimpaired(tap_qdisc(), "the TAP is not clean after the repair")
-        for hook in _TAP_HOOKS:
-            _test1_root(guard_safety.cancel_command(BUSYBOX_TAP_NETDEV, hook=hook))
-            state = _tap_safety_timer_state(hook)
-            assert state == "STOPPED", f"test1's safety timer for the {hook} survived its cancel"
+        if not cut_short:
+            run_probe("test1", lambda h: guard_safety.cancel(h, BUSYBOX_TAP_NETDEV, *_TAP_HOOKS))
         # The guest is the thing the guard protects; prove it still answers.
         assert "GUEST-REACHABLE" in busybox_probe_text("echo GUEST-REACHABLE"), (
             f"{busybox_chaos_bed.element}: unreachable after the guest arm"
