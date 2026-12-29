@@ -37,7 +37,7 @@ from otto.link.placement import FlowDirection
 from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.link.sandbox import NETNS_DIR
 from otto.link.sentinel import IMPAIR_PS_COMMAND
-from otto.link.sitecore import repair_line
+from otto.link.site import repair_line
 from otto.project.state import Cleanliness
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import DoubleLab

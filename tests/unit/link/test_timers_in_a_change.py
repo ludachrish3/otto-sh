@@ -27,7 +27,7 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
 from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.link.roots import Ownership
-from otto.link.site import Site, SiteOwner
+from otto.link.site import Site, SiteOwner, repair_line
 from otto.link.sitecore import (
     ClearOutcome,
     SiteChange,
@@ -36,7 +36,6 @@ from otto.link.sitecore import (
     clear_site,
     footprints,
     read_tree,
-    repair_line,
 )
 from otto.link.timers import HeldTimer, pause_timers
 

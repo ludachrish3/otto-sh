@@ -93,7 +93,8 @@ from .params import (
 from .placement import FlowDirection, far_end, origin_end
 from .probes import pick_backend
 from .sandbox import new_sandbox
-from .sitecore import UnfinishedCleanupError, repair_line
+from .site import repair_line
+from .sitecore import UnfinishedCleanupError
 from .timers import TIMER_WAIT_S
 
 LIVE_DELAY_MS = 50.0

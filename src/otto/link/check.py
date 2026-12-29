@@ -389,8 +389,8 @@ async def _run_receive(ctx: _SandboxCtx) -> FeatureResult:
     try:
         impairer = impairer_for(host)
         try:
-            ensure_ingress_capable(host, impairer, site)
-            await ensure_receive_works(host, ctx.dev, await read_links(host), impairer)
+            ensure_ingress_capable(host, impairer, site, owner)
+            await ensure_receive_works(host, ctx.dev, await read_links(host), impairer, owner)
         except ReceiveUnsupportedError as e:
             return FeatureResult("receive", Verdict.SKIPPED, hint=str(e))
         change = SiteChange(host, impairer, site, owner)

@@ -259,6 +259,11 @@ class Selector:
         """How many of (proto, side) are unnarrowed — 0, 1, or 2; lower is narrower."""
         return int(self.proto is None) + int(self.side is None)
 
+    @property
+    def port_text(self) -> str:
+        """The ports alone, as ``--port`` takes them: ``5201`` or ``5000:5010``."""
+        return str(self.port) if self.end is None else f"{self.port}:{self.end}"
+
     def describe(self) -> str:
         """Return the one string form for the selector.
 
@@ -266,7 +271,7 @@ class Selector:
         used uniformly by the CLI, ``list`` rows, error text and verify
         messages.
         """
-        text = str(self.port) if self.end is None else f"{self.port}:{self.end}"
+        text = self.port_text
         if self.proto:
             text += f"/{self.proto}"
         if self.side:

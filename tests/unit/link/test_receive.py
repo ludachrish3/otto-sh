@@ -42,6 +42,7 @@ from otto.link.receive import (
     redirect_commands,
     removal_script,
 )
+from otto.link.site import SiteOwner
 from otto.result import CommandResult, Status
 from tests._fixtures.ip_link import LINK_LO, link_line
 
@@ -546,7 +547,9 @@ def _host(**kw) -> ReceiveHost:
 
 
 async def _trial(host: ReceiveHost) -> None:
-    await ensure_receive_works(host, DEV, await read_links(host), imp)
+    await ensure_receive_works(
+        host, DEV, await read_links(host), imp, SiteOwner("edge", "edge", "b->a")
+    )
 
 
 REMAINS = f"otto's device {TRIAL} may still be there: 'sudo ip link del dev {TRIAL}' removes it"

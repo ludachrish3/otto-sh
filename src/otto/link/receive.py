@@ -46,6 +46,7 @@ from .netem import dev_arg, is_receive_hook
 from .params import ImpairmentParams, LinkImpairer
 from .placement import LINK_SHOW_COMMAND, LinkInfo, parse_ip_link
 from .route import LOOPBACK_NETDEV
+from .site import SiteOwner
 
 logger = logging.getLogger(__name__)
 
@@ -722,7 +723,7 @@ async def remove_device(host: Any, device: str, *, complete: bool = False) -> No
 ####################
 
 
-def ensure_usable(host_id: str, netdev: str, side: ReceiveSide) -> None:
+def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: SiteOwner) -> None:
     """Refuse a device or a hook that is not otto's, or may not be."""
     if side.taken:
         raise ValueError(
@@ -732,13 +733,14 @@ def ensure_usable(host_id: str, netdev: str, side: ReceiveSide) -> None:
     if side.hook is HookKind.OURS and side.info is not None and not side.info.up:
         raise ValueError(
             f"refusing to impair what {host_id} receives on {netdev}: otto's device {side.device} "
-            f"is down, so everything {netdev} receives is lost; repair the link first"
+            f"is down, so everything {netdev} receives is lost; repair {owner.repairs} first"
         )
     if side.hook in (HookKind.NONE, HookKind.OURS):
         return
     said = (
         f"{host_id}/{netdev} has an ingress hook otto did not create — refusing to modify it; "
-        f"what {host_id} sends on {netdev} can still be impaired with --from {host_id}"
+        f"what {host_id} sends on {netdev} can still be impaired with "
+        f"{owner.sends_only_hint(host_id)}"
     )
     removes = f"'sudo {hook_removal_command(netdev)}' on {host_id} removes it"
     if side.hook is HookKind.EMPTY:
@@ -766,6 +768,7 @@ async def ensure_receive_works(
     netdev: str,
     links: dict[str, LinkInfo],
     impairer: LinkImpairer,
+    owner: SiteOwner,
     *,
     complete: bool = False,
 ) -> None:
@@ -816,5 +819,5 @@ async def ensure_receive_works(
     if refused:
         raise (ReceiveUnsupportedError if lacks else ValueError)(
             f"refusing to impair what {host.id!r} receives on {netdev!r}: {refused}; "
-            f"impair only the direction it sends with --from {host.id}"
+            f"impair only the direction it sends with {owner.sends_only_hint(host.id)}"
         )

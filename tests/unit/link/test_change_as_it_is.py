@@ -16,12 +16,12 @@ import pytest
 from otto.host.daemon import group_listing
 from otto.link.hostio import LinkCommandFailedError
 from otto.link.impairer import register_impairer
-from otto.link.manage import impair_link, launch_timer, repair_all, repair_link
+from otto.link.manage import impair_link, impairer_for, launch_timer, repair_all, repair_link
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, Selector
 from otto.link.sentinel import IMPAIR_PS_COMMAND
-from otto.link.site import Site, SiteOwner
-from otto.link.sitecore import SiteChange, impair_site, undo_changes
+from otto.link.site import Site, SiteOwner, Way
+from otto.link.sitecore import SiteChange, clear_site, impair_site, undo_changes
 from otto.result import CommandResult, Status
 from tests._fixtures.fleet import DoubleLab
 
@@ -733,3 +733,83 @@ async def test_what_a_refused_repair_of_a_link_says() -> None:
         "test1/eth1.100 (in): everything it receives is lost, because the device its redirect "
         "points at is gone: 'sudo tc qdisc del dev eth1.100 ingress' on test1 ends that"
     )
+
+
+####################
+#  Whose words they are
+####################
+
+
+class _Door:
+    """An owner that is no link, and has its own word for everything."""
+
+    link_id, name, direction, finds_timers = "door", "door", "inwards", True
+    whole, repairs = "whole-door", "the door"
+
+    def subject(self, site: Site) -> str:
+        return f"the door at {site.describe()}"
+
+    def sends_only_hint(self, host_id: str) -> str:
+        return f"--outwards of {host_id}"
+
+    def repair_line(self, selector: Selector | None) -> str:
+        return f"otto door shut {selector.port if selector else 'all'}"
+
+
+def _names_a_link(said: str) -> bool:
+    """Whether *said* speaks of a link anywhere but in a command of the host's own."""
+    ours = said.replace("otto link: ", "", 1)  # what every warning of this code begins with
+    return re.search(r"(?<!ip )\blink\b|--from", ours) is not None
+
+
+async def _refused(host: ReceiveHost, way: Way, selector: Selector | None) -> str | None:
+    """Impair *way* for the door, and return what the refusal says, if there is one."""
+    impairer = impairer_for(host)
+    change = SiteChange(host, impairer, Site("test1", DEV, way), _Door(), selector)  # type: ignore[arg-type]
+    try:
+        await impair_site(change, D50, expire=None, launch=launch_timer)
+    except (ValueError, LinkCommandFailedError) as refused:
+        return str(refused)
+    return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("arrange", "selector", "links"), REFUSALS.values(), ids=REFUSALS)
+async def test_no_refusal_names_a_link_by_itself(
+    arrange: Callable[[ReceiveHost], None], selector: Selector | None, links: str
+) -> None:
+    """What a link's owner says there comes from the owner, and from nowhere else."""
+    said = []
+    for way in Way:
+        _lab, host = _bed()
+        arrange(host)
+        said.append(await _refused(host, way, selector))
+    refusals = [text for text in said if text is not None]
+    assert refusals
+    assert [text for text in refusals if _names_a_link(text)] == []
+    if _names_a_link(links):
+        assert any("door" in text or "--outwards of test1" in text for text in refusals)
+
+
+@pytest.mark.asyncio
+async def test_no_other_text_names_a_link_by_itself(caplog) -> None:
+    _lab, host = _bed()
+    _whole(host)
+    site = Site("test1", DEV)
+    with pytest.raises(ValueError, match="the door at") as refused:
+        await clear_site(SiteChange(host, imp, site, _Door(), PORT))  # type: ignore[arg-type]
+    assert str(refused.value) == (
+        "the door at test1/eth1.100 has a whole-door impairment — repair it without --port"
+    )
+    for state in ("half gone", "unknown script", "found stopped", "unread"):
+        bed = LabKernelHost(id="test1", ip="10.10.200.11", netdev=DEV)
+        first = SiteChange(bed, imp, site, _Door(), PORT)  # type: ignore[arg-type]
+        await impair_site(first, D50, expire=600, launch=launch_timer)
+        _bring_about(bed, bed.timers.alive()[0], state)
+        change = SiteChange(bed, imp, site, _Door(), PORT)  # type: ignore[arg-type]
+        with pytest.raises((ValueError, LinkCommandFailedError)) as raised:
+            await impair_site(change, REFUSED, expire=None, launch=launch_timer)
+        await undo_changes([change], raised.value)
+    warnings = _warnings(caplog)
+    assert any("otto door shut 5201" in text for text in warnings)
+    assert [text for text in warnings if _names_a_link(text)] == []

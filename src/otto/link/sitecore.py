@@ -28,7 +28,6 @@ checked, and taken away once every interface of the call has been changed.
 
 import contextlib
 import logging
-import shlex
 from collections.abc import Awaitable, Callable, Collection, Generator
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -395,7 +394,7 @@ def ensure_guard_capable(host: Any, impairer: LinkImpairer, protection: "Protect
     )
 
 
-def ensure_ingress_capable(host: Any, impairer: LinkImpairer, site: Site) -> None:
+def ensure_ingress_capable(host: Any, impairer: LinkImpairer, site: Site, owner: SiteOwner) -> None:
     """Refuse a receiving site when the host's impairer cannot be used on what is received.
 
     Decided from the impairer's class alone, so a dry run asks it too.
@@ -405,7 +404,8 @@ def ensure_ingress_capable(host: Any, impairer: LinkImpairer, site: Site) -> Non
     name = getattr(host, "impairer", None) or type(impairer).__name__
     raise ReceiveUnsupportedError(
         f"refusing to impair what {host.id!r} receives on {site.netdev!r}: the host's impairer "
-        f"{name!r} can only impair what it sends; impair only that with --from {host.id}"
+        f"{name!r} can only impair what it sends; "
+        f"impair only that with {owner.sends_only_hint(host.id)}"
     )
 
 
@@ -416,11 +416,6 @@ def ensure_queue_length(host: Any, netdev: str, qlen: int, *, guarded: bool) -> 
         raise ValueError(
             f"refusing to impair {netdev!r} on {host.id!r}: its transmit queue length is 0{why}"
         )
-
-
-def _port_spec(selector: Selector) -> str:
-    """Return *selector*'s port as the CLI spells it: ``P`` or ``P:Q``."""
-    return str(selector.port) if selector.end is None else f"{selector.port}:{selector.end}"
 
 
 def _ensure_selector_spares_the_guard(
@@ -437,7 +432,7 @@ def _ensure_selector_spares_the_guard(
                 "traffic otto depends on",
             )
             raise ValueError(
-                f"refusing to impair port {_port_spec(selector)} on "
+                f"refusing to impair port {selector.port_text} on "
                 f"{host.id!r}/{protection.netdev!r}: TCP port {port} carries {leg} "
                 "and is kept unimpaired"
             )
@@ -480,17 +475,19 @@ async def ensure_site_allowed(change: "SiteChange") -> None:
     host, impairer, site, protection = change.host, change.impairer, change.site, change.protection
     if change.selector is not None:
         ensure_selector_capable(host, impairer)
-    ensure_ingress_capable(host, impairer, site)
+    ensure_ingress_capable(host, impairer, site, change.owner)
     await _ensure_protection(change)
     if site.way is Way.IN:
         links = await read_links(host, strict=change.complete)
         side = await change.receive_side(links)
-        ensure_usable(host.id, site.netdev, side)
+        ensure_usable(host.id, site.netdev, side, change.owner)
         if side.info is not None:
             guarded = protection is not None and protection.guard is not None
             ensure_queue_length(host, side.device, side.info.qlen, guarded=guarded)
         if side.hook is not HookKind.OURS:
-            await ensure_receive_works(host, site.netdev, links, impairer, complete=change.complete)
+            await ensure_receive_works(
+                host, site.netdev, links, impairer, change.owner, complete=change.complete
+            )
 
 
 def _target_guard(read: Guard | None, wanted: Guard | None) -> Guard | None:
@@ -706,7 +703,7 @@ class SiteChange:
     @property
     def repair(self) -> str:
         """The command that clears what this change works on, timers included."""
-        return repair_line(self.owner.name, self.selector)
+        return self.owner.repair_line(self.selector)
 
     @property
     def outcome(self) -> ClearOutcome:
@@ -948,7 +945,7 @@ async def _settle(change: SiteChange, *, resume: bool = False) -> SiteView:
             change.leave(
                 f"the impairment {what}on {change.where} has no expire timer any more, because "
                 "the one it had ended without clearing it: it stays until you run "
-                f"'{repair_line(change.owner.name, clear[1])}'"
+                f"'{change.owner.repair_line(clear[1])}'"
             )
     try:
         if resume:
@@ -983,7 +980,7 @@ def _unfinished_clear(
             f"there next: {change.advice(theirs)}"
         )
     return (
-        f"{said}. Then run '{repair_line(change.owner.name, None)}', which removes their timers, "
+        f"{said}. Then run '{change.owner.repair_line(None)}', which removes their timers, "
         "and impair those again"
     )
 
@@ -1282,37 +1279,16 @@ def report_left(changes: list[SiteChange]) -> None:
         change.notice.say("")
 
 
-def _assign_band(link_id: str, host: Any, netdev: str, state: ScopedState) -> int:
+def _assign_band(owner: SiteOwner, site: Site, state: ScopedState) -> int:
     """Lowest free selector band; a full tree is a loud cap error."""
     used = {band for band, _params in state.selectors.values()}
     for band in range(FIRST_SELECTOR_BAND, FIRST_SELECTOR_BAND + MAX_SELECTORS):
         if band not in used:
             return band
     raise ValueError(
-        f"link {link_id} already has {MAX_SELECTORS} port-scoped impairments on "
-        f"{host.id}/{netdev} (limit {MAX_SELECTORS}) — repair one first"
+        f"{owner.subject(site)} already has {MAX_SELECTORS} port-scoped impairments on "
+        f"{site.host_id}/{site.netdev} (limit {MAX_SELECTORS}) — repair one first"
     )
-
-
-def repair_line(link: str | None, selector: Selector | None) -> str:
-    """Build the exact ``otto link repair`` line that clears *selector* on *link*, or all of it.
-
-    A *link* of ``None`` is the sweep, for where no link places. It takes no
-    port. A link's name can be anything, so it is quoted as one word for the
-    shell, and one that starts with a dash, which
-    :func:`~otto.host.shell_quote.shell_operand` refuses, is written where the
-    command takes it for no option.
-    """
-    if link is None:
-        return "otto link repair --all"
-    flags: list[str] = []
-    if selector is not None:
-        flags += ["--port", _port_spec(selector)]
-        flags += ["--proto", selector.proto] if selector.proto else []
-        flags += ["--side", selector.side] if selector.side else []
-    name = shlex.quote(link)
-    words = [*flags, "--", name] if link.startswith("-") else [name, *flags]
-    return " ".join(["otto link repair", *words])
 
 
 def _ensure_no_collision(
@@ -1344,7 +1320,7 @@ def _ensure_no_collision(
             f"{selector.describe()} collides with {existing.describe()} on "
             f"{owner.name} {owner.direction} "
             f"({site.describe()}): {reason}, overlapping ports {span}. "
-            f"Clear it first ({repair_line(owner.name, existing)}), {narrow}"
+            f"Clear it first ({owner.repair_line(existing)}), {narrow}"
             "or choose a non-overlapping range."
         )
 
@@ -1595,11 +1571,7 @@ def _selector_target(
         without = replace(without, guard=guard)
     if merged.is_empty():
         return _Target(merged, without, WHOLE_CLEAR, without)
-    band = (
-        _assign_band(change.owner.link_id, change.host, change.site.netdev, state)
-        if prior is None
-        else prior[0]
-    )
+    band = _assign_band(change.owner, change.site, state) if prior is None else prior[0]
     target = ScopedState.from_selectors(
         selectors={**state.selectors, selector: (band, merged)}, guard=guard
     )
@@ -1642,25 +1614,26 @@ async def impair_site(
     :func:`retire_changes`.
     """
     host, impairer, site = change.host, change.impairer, change.site
-    selector, protection, link_id = change.selector, change.protection, change.owner.link_id
+    selector, protection, owner = change.selector, change.protection, change.owner
     if not checked:
         await ensure_site_allowed(change)
     await _pause(change)
     view = await _settle(change)
     state = view.tree
     if view.side is not None:
-        ensure_usable(host.id, site.netdev, view.side)
+        ensure_usable(host.id, site.netdev, view.side, owner)
     ensure_not_foreign(host, view.device or site.netdev, state)
     if view.kept:
         raise ValueError(f"refusing to impair {change.where}: {view.kept}")
     if selector is None and state.kind == "scoped":
         raise ValueError(
-            f"link {link_id} has port-scoped impairments — repair them first or impair with --port"
+            f"{owner.subject(site)} has port-scoped impairments — "
+            "repair them first or impair with --port"
         )
     if selector is not None and state.kind == "whole":
-        raise ValueError(f"link {link_id} has a whole-link impairment — repair it first")
+        raise ValueError(f"{owner.subject(site)} has a {owner.whole} impairment — repair it first")
     if selector is not None:
-        _ensure_no_collision(change.owner, site, state, selector)
+        _ensure_no_collision(owner, site, state, selector)
     change.prior = view
     guard = _target_guard(_live_guard(state), None if protection is None else protection.guard)
     target = (
@@ -1758,7 +1731,7 @@ async def _clear(change: SiteChange) -> None:
     else:
         if state.kind == "whole":
             raise ValueError(
-                f"link {change.owner.link_id} has a whole-link impairment — "
+                f"{change.owner.subject(site)} has a {change.owner.whole} impairment — "
                 "repair it without --port"
             )
         if selector not in state.selectors:
