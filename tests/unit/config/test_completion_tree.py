@@ -110,6 +110,51 @@ def test_host_node_carries_per_class_verb_views():
     assert dest["source"] == {"kind": "live"}
 
 
+def test_the_host_class_views_discover_each_class_once(monkeypatch):
+    """The views ask every class for its verbs per verb of every menu: one walk each answers all.
+
+    Counted on the walk itself, and compared with the tree the same
+    serialiser builds with the block taken away: the block changes how often
+    a class is walked, never what is written.
+    """
+    import contextlib
+
+    from otto.cli import expose
+    from otto.host.os_profile import HOST_CLASSES
+    from otto.registry import resolved
+
+    walked: list[type] = []
+    real = expose._discover_exposed_methods
+
+    def counting(cls: type) -> "dict[str, str]":
+        walked.append(cls)
+        return real(cls)
+
+    monkeypatch.setattr(expose, "_discover_exposed_methods", counting)
+    in_views: list[type] = []
+
+    @contextlib.contextmanager
+    def recording_the_block():
+        start = len(walked)
+        with expose.one_discovery_per_class():
+            yield
+        in_views.extend(walked[start:])
+
+    group = expose.HostGroup
+    monkeypatch.setattr(group, "verbs_discovered_once", staticmethod(recording_the_block))
+    held = serialize_tree(_cli(), pending_key=PENDING_SUBCMD_ARGS_KEY).tree
+
+    classes = {resolved(entry.cls) for _name, entry in HOST_CLASSES.items()}
+    assert set(in_views) == classes, "the views walked a class no menu is built for, or missed one"
+    assert len(in_views) == len(classes), "a class was walked twice inside the views"
+
+    monkeypatch.setattr(group, "verbs_discovered_once", staticmethod(contextlib.nullcontext))
+    walked.clear()
+    live = serialize_tree(_cli(), pending_key=PENDING_SUBCMD_ARGS_KEY).tree
+    assert len(walked) > 10 * len(classes), "control: without the block every question walks"
+    assert json.dumps(held) == json.dumps(live)
+
+
 def test_the_serialiser_sees_typers_vendored_click():
     """Typer vendors click; a serialiser written against upstream `click` classifies NOTHING."""
     from typer.core import TyperGroup, TyperOption
