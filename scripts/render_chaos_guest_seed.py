@@ -218,6 +218,28 @@ GUESTS: dict[str, UbuntuGuest] = {
     g.element: g for g in (CHAOS_GUEST, _module_guest(1), _module_guest(2))
 }
 
+
+def module_guests() -> "list[UbuntuGuest]":
+    """Return the kernel-module guests (the ones the launcher runs), in the order of their hops.
+
+    THE one answer to "which guests are the module guests": the module hosts' definition and the
+    runner's lane both read it.
+    """
+    return sorted((g for g in GUESTS.values() if g.launcher), key=lambda g: g.hop)
+
+
+def module_kernel_release() -> str:
+    """Return the kernel release the module guests run (the release of their headers package).
+
+    The guests are made from one image, so they share it; a table that says otherwise is refused,
+    naming both.
+    """
+    releases = {g.kernel_release for g in module_guests()}
+    if len(releases) != 1:
+        raise ValueError(f"the module guests run different kernels: {sorted(releases)}")
+    return releases.pop()
+
+
 ARCHES = ("arm64", "amd64")
 ACCELS = ("tcg", "kvm")
 ISO_NAME = "seed.iso"

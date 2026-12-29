@@ -19,6 +19,7 @@ import pytest
 from otto import layout
 from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore
+from tests._fixtures.module_hosts import module_hosts
 from tests.e2e._otto_subprocess import PROJECT5, run_otto
 from tests.e2e.cov._kmod_assertions import (
     DEMO,
@@ -58,13 +59,13 @@ def built_modules(tmp_path_factory):
     """Build the kernel-module artifact set when stale."""
     ensure_kmod_artifacts(tmp_path_factory)
     demo_ko = DEMO_SRC / f"{DEMO}.ko"
-    release = subprocess.run(
-        ["uname", "-r"], check=True, capture_output=True, text=True
-    ).stdout.strip()
+    release = module_hosts().kernel_release
     vermagic = subprocess.run(
         ["modinfo", "-F", "vermagic", str(demo_ko)], check=True, capture_output=True, text=True
     ).stdout
-    assert vermagic.startswith(release + " "), f"demo built for {vermagic!r}, dev VM runs {release}"
+    assert vermagic.startswith(release + " "), (
+        f"demo built for {vermagic!r}, the module hosts run {release}"
+    )
     # Interface 2's structural proof: the control files are sysfs, so the
     # built library imports no debugfs symbol. No bed lacks debugfs, which is
     # why the proof is the import table rather than a run without it.
@@ -79,10 +80,18 @@ def built_modules(tmp_path_factory):
 
 
 def _run_otto(argv, *, xdir, timeout):
-    result = run_otto(argv, xdir=xdir, roots=PROJECT5, lab=_LAB, timeout=timeout)
+    hosts = module_hosts()
+    result = run_otto(
+        argv,
+        xdir=xdir,
+        roots=PROJECT5,
+        lab=hosts.lab,
+        extra_env=hosts.child_env(),
+        timeout=timeout,
+    )
     if result.returncode != 0:
         raise AssertionError(
-            f"otto --lab {_LAB} {' '.join(argv)} exited {result.returncode}\n"
+            f"otto --lab {hosts.lab} {' '.join(argv)} exited {result.returncode}\n"
             f"{result.stdout}\n{result.stderr}"
         )
     return result

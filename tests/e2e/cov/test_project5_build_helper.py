@@ -9,6 +9,7 @@ the ``.init_array`` reader's parse of readelf's table.
 import functools
 import json
 import os
+import struct
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -17,6 +18,7 @@ import tomli
 
 from otto.host.product import gcov_prefix_strip
 from tests._fixtures.labdata import tech1_document
+from tests._fixtures.module_hosts import ModuleHosts
 from tests.e2e.cov import _project5_build as helper
 from tests.e2e.cov._kmod_assertions import DEMO2_TICK_LINE, DEMO_POLICY_SWITCH_LINE
 
@@ -120,29 +122,159 @@ def test_a_compiler_that_is_not_installed_fails_naming_it(gcc13_kdir, monkeypatc
         helper.toolchain("gcc-12", gcc13_kdir)
 
 
-def test_the_stamp_makes_artifacts_built_by_another_compiler_stale(tmp_path, monkeypatch):
-    lib = tmp_path / "lib.ko"
-    demo = tmp_path / "demo.ko"
+def _elf_with_modinfo(modinfo: bytes) -> bytes:
+    """A minimal 64-bit little-endian ELF file whose one real section is ``.modinfo``."""
+    names = b"\0.modinfo\0.shstrtab\0"
+    modinfo_off = 64
+    names_off = modinfo_off + len(modinfo)
+    shoff = names_off + len(names)
+    header = bytearray(64)
+    header[0:7] = b"\x7fELF\x02\x01\x01"
+    struct.pack_into("<Q", header, 0x28, shoff)
+    struct.pack_into("<HHH", header, 0x3A, 64, 3, 2)  # section header size, count, names index
+
+    def section(name: int, kind: int, off: int, size: int) -> bytes:
+        return struct.pack("<IIQQQQIIQQ", name, kind, 0, 0, off, size, 0, 0, 0, 0)
+
+    table = (
+        section(0, 0, 0, 0)
+        + section(1, 1, modinfo_off, len(modinfo))
+        + section(1 + len(b".modinfo") + 1, 3, names_off, len(names))
+    )
+    return bytes(header) + modinfo + names + table
+
+
+def _module(path: Path, release: str) -> Path:
+    """Write a module file whose vermagic names *release*."""
+    info = f"license=GPL\0vermagic={release} SMP preempt mod_unload aarch64\0".encode()
+    path.write_bytes(_elf_with_modinfo(info))
+    return path
+
+
+_RELEASE = "6.8.0-147-generic"
+
+
+@pytest.fixture
+def module_hosts_of_a_guest(tmp_path: Path) -> ModuleHosts:
+    return ModuleHosts("modules", ("ga-qemu", "gb-qemu"), _RELEASE, "x86_64", tmp_path / "tree")
+
+
+def test_a_modules_vermagic_release_is_read_from_its_own_file(tmp_path):
+    assert helper.module_vermagic_release(_module(tmp_path / "a.ko", _RELEASE)) == _RELEASE
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"\x7fELF", b"not an object file", _elf_with_modinfo(b"license=GPL\0")],
+    ids=["empty", "truncated", "text", "no-vermagic"],
+)
+def test_a_file_without_a_vermagic_names_no_release(tmp_path, content):
+    ko = tmp_path / "a.ko"
+    ko.write_bytes(content)
+    assert helper.module_vermagic_release(ko) == ""
+
+
+def test_the_stamp_names_the_compiler_the_release_and_the_architecture(
+    module_hosts_of_a_guest, tmp_path
+):
+    tc = helper.Toolchain("gcc-12", {"CC": "gcc-12"})
+    assert helper.kmod_stamp(tc, module_hosts_of_a_guest) == f"gcc-12 {_RELEASE} x86_64"
+
+
+def test_the_build_script_writes_the_stamp_the_helper_expects(module_hosts_of_a_guest, tmp_path):
+    """Run the script's own stamp line, so the writer and the reader cannot drift apart."""
+    (line,) = [
+        ln
+        for ln in helper.KMOD_BUILD.read_text().splitlines()
+        if ln.startswith("printf") and "toolchain" in ln
+    ]
+    (tmp_path / "build").mkdir()
+    env = {
+        "PATH": os.environ["PATH"],
+        "REPO": str(tmp_path),
+        "RELEASE": _RELEASE,
+        "OTTO_KMODCOV_TOOLCHAIN": "gcc-12",
+        "OTTO_KMODCOV_ARCH": "x86_64",
+    }
+    subprocess.run(["bash", "-c", line], env=env, check=True)
+    written = (tmp_path / "build" / "toolchain").read_text().strip()
+    tc = helper.Toolchain("gcc-12", {"CC": "gcc-12"})
+    assert written == helper.kmod_stamp(tc, module_hosts_of_a_guest)
+
+
+def _fresh_set(tmp_path: Path, hosts: ModuleHosts, tc) -> tuple[list[Path], list[Path], Path]:
+    """Three modules for *hosts*' release, one source older than all, and the stamp that fits."""
     src = tmp_path / "src.c"
     src.write_text("int x;\n")
-    lib.write_bytes(b"\x7fELF")
-    demo.write_bytes(b"\x7fELF")
+    os.utime(src, (1, 1))
+    modules = [
+        _module(tmp_path / f"{n}.ko", hosts.kernel_release) for n in ("lib", "demo", "demo2")
+    ]
     stamp = tmp_path / "toolchain"
+    stamp.write_text(helper.kmod_stamp(tc, hosts) + "\n")
+    return modules, [src], stamp
+
+
+def test_a_set_built_by_this_compiler_for_these_hosts_is_reused(
+    module_hosts_of_a_guest, tmp_path, monkeypatch
+):
+    tc = helper.DEFAULT_TOOLCHAIN
+    modules, sources, stamp = _fresh_set(tmp_path, module_hosts_of_a_guest, tc)
     monkeypatch.setattr(helper, "STAMP", stamp)
-    assert helper.kmod_artifacts_are_stale([lib, demo], [src], helper.DEFAULT_TOOLCHAIN)
-    stamp.write_text("default\n")
-    assert not helper.kmod_artifacts_are_stale([lib, demo], [src], helper.DEFAULT_TOOLCHAIN)
-    assert helper.kmod_artifacts_are_stale(
-        [lib, demo], [src], helper.Toolchain("gcc-12", {"CC": "gcc-12"})
-    )
+    assert not helper.kmod_artifacts_are_stale(modules, sources, tc, module_hosts_of_a_guest)
 
 
-def test_ensure_kmod_artifacts_tells_the_build_script_which_toolchain_ran(monkeypatch, tmp_path):
+def test_without_a_stamp_the_set_is_stale(module_hosts_of_a_guest, tmp_path, monkeypatch):
+    tc = helper.DEFAULT_TOOLCHAIN
+    modules, sources, _stamp = _fresh_set(tmp_path, module_hosts_of_a_guest, tc)
+    monkeypatch.setattr(helper, "STAMP", tmp_path / "no-stamp")
+    assert helper.kmod_artifacts_are_stale(modules, sources, tc, module_hosts_of_a_guest)
+
+
+@pytest.mark.parametrize(
+    ("written", "why"),
+    [
+        ("default", "an old stamp names the compiler alone"),
+        (f"default {_RELEASE}", "an old stamp without the architecture"),
+        ("gcc-12 " + _RELEASE + " x86_64", "another compiler"),
+        ("default 6.8.0-86-generic x86_64", "another kernel release"),
+        (f"default {_RELEASE} aarch64", "another architecture"),
+    ],
+)
+def test_a_stamp_that_is_not_this_builds_is_stale(
+    written, why, module_hosts_of_a_guest, tmp_path, monkeypatch
+):
+    tc = helper.DEFAULT_TOOLCHAIN
+    modules, sources, stamp = _fresh_set(tmp_path, module_hosts_of_a_guest, tc)
+    stamp.write_text(written + "\n")
+    monkeypatch.setattr(helper, "STAMP", stamp)
+    assert helper.kmod_artifacts_are_stale(modules, sources, tc, module_hosts_of_a_guest), why
+
+
+@pytest.mark.parametrize("index", [0, 1, 2], ids=["library", "demo", "demo2"])
+def test_a_swapped_module_is_stale_though_the_stamp_is_right(
+    index, module_hosts_of_a_guest, tmp_path, monkeypatch
+):
+    tc = helper.DEFAULT_TOOLCHAIN
+    modules, sources, stamp = _fresh_set(tmp_path, module_hosts_of_a_guest, tc)
+    _module(modules[index], "6.8.0-86-generic")
+    os.utime(modules[index], (2, 2))
+    monkeypatch.setattr(helper, "STAMP", stamp)
+    assert helper.kmod_artifacts_are_stale(modules, sources, tc, module_hosts_of_a_guest)
+
+
+def test_ensure_kmod_artifacts_builds_for_the_module_hosts_kernel(
+    module_hosts_of_a_guest, monkeypatch, tmp_path
+):
     # The ensure clears the unit counters first: never the checkout's own, from
     # a hostless test that may run beside a live stopped-report proof.
     monkeypatch.setattr(helper, "UNIT_BUILD", tmp_path)
     monkeypatch.setattr(helper, "_assert_committed", lambda paths, tmp_path_factory: None)
-    monkeypatch.setattr(helper, "kmod_artifacts_are_stale", lambda artifacts, sources, tc: True)
+    monkeypatch.setattr(helper, "module_hosts", lambda: module_hosts_of_a_guest)
+    monkeypatch.setattr(
+        helper, "kmod_artifacts_are_stale", lambda artifacts, sources, tc, hosts: True
+    )
+    monkeypatch.setenv("KDIR", "/the/runners/own/tree")
     calls = []
 
     def fake_run(argv, **kwargs):
@@ -153,9 +285,20 @@ def test_ensure_kmod_artifacts_tells_the_build_script_which_toolchain_ran(monkey
     helper.ensure_kmod_artifacts(None, helper.Toolchain("gcc-12", {"CC": "gcc-12"}))
     assert len(calls) == 1
     argv, env = calls[0]
-    assert argv == [str(helper.KMOD_BUILD)]
+    assert argv == [str(helper.KMOD_BUILD), _RELEASE]
     assert env["CC"] == "gcc-12"
     assert env["OTTO_KMODCOV_TOOLCHAIN"] == "gcc-12"
+    assert env["KDIR"] == str(module_hosts_of_a_guest.build_tree)
+    assert env["OTTO_KMODCOV_ARCH"] == "x86_64"
+
+
+def test_the_toolchains_name_the_module_hosts_kernel(
+    module_hosts_of_a_guest, gcc13_kdir, compilers_present, monkeypatch
+):
+    monkeypatch.setattr(helper, "module_hosts", lambda: module_hosts_of_a_guest)
+    compilers_present["gcc-14"] = "14.2.0"
+    assert helper.toolchain("gcc-14", gcc13_kdir).kernel_release == _RELEASE
+    assert helper.module_kdir() == module_hosts_of_a_guest.build_tree
 
 
 @pytest.mark.parametrize(
@@ -179,7 +322,9 @@ def test_every_project5_lane_starts_with_no_stranded_unit_counters(ensure, monke
     (unit / "test_math_ops-math_ops.gcno").write_bytes(b"notes")
     monkeypatch.setattr(helper, "UNIT_BUILD", unit)
     monkeypatch.setattr(helper, "_assert_committed", lambda paths, tmp_path_factory: None)
-    monkeypatch.setattr(helper, "kmod_artifacts_are_stale", lambda artifacts, sources, tc: False)
+    monkeypatch.setattr(
+        helper, "kmod_artifacts_are_stale", lambda artifacts, sources, tc, hosts: False
+    )
     monkeypatch.setattr(helper, "_artifacts_are_stale", lambda artifacts, sources: False)
     ensure()
     assert sorted(p.name for p in unit.iterdir()) == ["test_math_ops-math_ops.gcno"]
