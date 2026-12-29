@@ -94,7 +94,7 @@ from .route import (
     route_target,
 )
 from .sentinel import timer_sentinel
-from .site import Site, SiteOwner, site_of
+from .site import Site, SiteOwner, repair_line, site_of
 from .sitecore import (
     ClearOutcome,
     SiteChange,
@@ -105,7 +105,6 @@ from .sitecore import (
     exempt_of,
     impair_site,
     read_site,
-    repair_line,
     retire_changes,
     undo_changes,
     view_site,
@@ -1143,7 +1142,7 @@ def _plan_impair(
         impairer = impairer_for(host)
         if selector is not None:
             _ensure_selector_capable(host, impairer)
-        ensure_ingress_capable(host, impairer, site_of(placement))
+        ensure_ingress_capable(host, impairer, site_of(placement), _link_owner(link, placement))
         if expire is not None:
             sentinel = timer_sentinel(link.id, placement.netdev, selector, placement.way)
             refuse_if_launch_wrapper_needs_bash(host, attempted=_expire_refusal_context(sentinel))
@@ -1324,7 +1323,7 @@ async def impair_link(
     # not changed then, the earlier ones are put back, and the timers run on.
     for placement in resolved.placements:
         host = lab_host(lab, placement.host_id)
-        owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
+        owner = _link_owner(link, placement)
         protection = resolved.protection[placement]
         await ensure_site_allowed(
             SiteChange(host, impairer_for(host), site_of(placement), owner, selector, protection)
@@ -1335,7 +1334,7 @@ async def impair_link(
     try:
         for site, placements in _by_site(resolved.placements).items():
             host = lab_host(lab, site.host_id)
-            owner = SiteOwner(link.id, link.name or link.id, placements[0].direction.value)
+            owner = _link_owner(link, placements[0])
             protection = resolved.protection[placements[0]]
             change = SiteChange(host, impairer_for(host), site, owner, selector, protection)
             # Listed BEFORE its first command: a failure on THIS interface
@@ -1438,7 +1437,7 @@ async def _repair_link(
             unreachable.extend(f"{p.host_id}/{p.netdev}: {e}" for p in placements)
             outside.extend(placements)
             continue
-        owner = SiteOwner(link.id, link.name or link.id, placements[0].direction.value)
+        owner = _link_owner(link, placements[0])
         try:
             impairer = impairer_for(host)
             if tried is not None:
@@ -1646,6 +1645,11 @@ async def _attempt(
         declined = isinstance(e, ValueError)
         (report.skipped if declined else report.failures).append(f"{where}: {e}")
         return None
+
+
+def _link_owner(link: Link, placement: Placement) -> SiteOwner:
+    """Return the owner a command on *link* names for the site of *placement*."""
+    return SiteOwner(link.id, link.name or link.id, placement.direction.value)
 
 
 def _sweep_owner(site: Site) -> SiteOwner:

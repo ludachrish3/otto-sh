@@ -200,6 +200,14 @@ class TestSelector:
         assert Selector(port=5201, proto="tcp").describe() == "5201/tcp"
         assert Selector(port=53, proto="udp").describe() == "53/udp"
 
+    @pytest.mark.parametrize("text", ["5201", "5000:5010"])
+    def test_the_ports_alone_are_what_the_option_takes(self, text: str) -> None:
+        from otto.link.params import Selector
+
+        selector = Selector.parse(port_text=text, proto="tcp", side="dst")
+        assert selector.port_text == text
+        assert selector.describe() == f"{text}/tcp dst"
+
     def test_distinct_keys_proto_none_vs_tcp(self) -> None:
         from otto.link.params import Selector
 
