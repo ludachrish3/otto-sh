@@ -222,6 +222,25 @@ The timers are {ref}`paused while repair works <expire-auto-clearing>`. If
 a repair fails, the timer of an impairment that is still there runs on with its
 original end time.
 
+If you press Ctrl-C during the repair of one port, otto first finishes the clear of that
+port.
+
+If the host refuses one of the commands, the port can be left half cleared. otto then
+reports an error, and a warning may come that shows what to run. Without one, look first
+with `otto link list`, and run the repair again.
+
+If repair refuses with `has a foreign qdisc otto did not create`, run
+`tc qdisc show dev <interface>` on the host, with the interface that the error names. It is
+half of otto's own impairment when the root is `qdisc prio 1: root` with `bands 11`, and each
+qdisc with `parent 1:` is a `netem` one. Only then delete it by hand, with
+`sudo tc qdisc del dev <interface> root`. This removes every other impairment there too, so
+impair those again afterwards. Anything else is not otto's.
+
+If the port is not impaired, there is nothing to clear, and the other ports stay as they
+are. For received traffic, otto also removes the empty tree that the last port left, with
+its redirect and `ifb` device. An interrupted `impair` can leave a redirect and a device
+without such a tree. Run `otto link repair <link>` without `--port` to remove those.
+
 The flags must name the selector exactly as it was impaired — `5000:5000`
 and `5000` are the same selector, but a narrower `--port` never carves a
 piece out of a wider one, so `--port 5205` cannot partially clear a

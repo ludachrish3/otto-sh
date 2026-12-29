@@ -1172,7 +1172,7 @@ async def _retire_device(change: SiteChange) -> None:
     except Exception as e:  # noqa: BLE001 - the change stands, whatever went wrong here
         said = (
             f"what otto redirects from {change.where} was not wholly removed ({e}): "
-            f"run '{change.repair}'"
+            f"{_bare_repair(change)}"
         )
         change.unfinished = "; ".join(filter(None, [change.unfinished, said]))
         change.leave(said)
@@ -2096,15 +2096,17 @@ async def clear_site(change: SiteChange) -> ClearOutcome:
     per-selector timer; a netdev that is already clean is skipped. With
     one: clears just that selector (deleting the root when it is the
     last one) and discards only its own timer; a selector that isn't present
-    clears nothing. Every clear is verified by a post-clear re-read: a clear
+    clears nothing. An interrupt waits until the clear of a selector is done,
+    because it is several commands. Every clear is verified by a post-clear re-read: a clear
     that silently didn't take is a loud, host-named failure.
 
     The timers are paused while this runs. When it fails or is cancelled, each
     one whose impairment is still whole runs on with its original end time.
 
     On a receiving site the redirect and otto's device go with the last
-    impairment, and so does what an install that was killed left there, which
-    counts as cleared. A hook that holds something of somebody else's stays,
+    impairment. Without a selector so does what an install that was killed left
+    there, which counts as cleared. With one, only what the clear of a last
+    selector left. A hook that holds something of somebody else's stays,
     with the device, and a warning says so.
 
     Whatever is raised, :attr:`SiteChange.outcome` still says what was done
@@ -2139,7 +2141,7 @@ async def _clear(change: SiteChange) -> None:
         raise ValueError(f"{change.where}: {view.lost}")
     if site.way is Way.IN and state.kind == "clean":
         # Nothing is impaired. What is left there goes as it does after a clear.
-        change.emptied = True
+        change.emptied = selector is None or _is_left_by_a_port(change.impairer, view)
         return
     if selector is None:
         if not _has_root_of_ottos(state):
@@ -2173,13 +2175,27 @@ async def _clear(change: SiteChange) -> None:
             raise LinkCommandFailedError(f"repair failed on {change.where}: {wrong}")
         change.root_removed = sent and target.kind == "clean"
 
-    if site.way is Way.OUT:
+    if site.way is Way.OUT and selector is None:
         await clear()
     else:
         # A selector is several commands. A half cleared one reads as somebody else's tree.
         from ..lifecycle import compensate
 
         await compensate(clear(), what=f"the clear on {change.where}")
+
+
+def _is_left_by_a_port(impairer: LinkImpairer, view: SiteView) -> bool:
+    """Whether otto's own device has what the clear of its last port leaves until the end.
+
+    That is the root of the ports, with no more than a guard on it. A device
+    without it is left by an impair, and the repair of one port was not asked
+    to end that.
+    """
+    if view.outputs is None or view.outputs.state.kind != "clean":
+        return False
+    return _has_root_of_ottos(view.outputs.state) and clears_root(
+        impairer, view.outputs.qdisc, port=True
+    )
 
 
 async def rebuild_tree(

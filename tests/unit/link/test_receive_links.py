@@ -287,7 +287,7 @@ class TestImpairAndRepair:
         assert f"({whole})" in line
         test1.broken = f"tc qdisc del dev {DEV} ingress"
         said = _failed(lab, *shlex.split(whole)[2:])
-        assert any(f"run '{whole}'" in line for line in said.splitlines()), said
+        assert any("run 'otto link repair 'to my lab''" in line for line in said.splitlines()), said
 
     def test_the_line_printed_for_a_failed_sweep_is_never_folded(self, monkeypatch) -> None:
         monkeypatch.setenv("COLUMNS", "40")
