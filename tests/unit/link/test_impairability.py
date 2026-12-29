@@ -7,12 +7,26 @@ candidate list from 1 to 4, three of them guaranteed errors (`test1--local`,
 `local--test3`, `local--test2`).
 """
 
+import asyncio
+import re
+import shlex
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from otto.cli.host import host_app
+from otto.cli.link import link_app
 from otto.host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
+from otto.host.element import Element
+from otto.host.embedded_host import ZephyrHost
+from otto.host.unix_host import UnixHost
+from otto.link.impairer import register_impairer
+from otto.link.manage import LinkState, impair_link, repair_link
 from otto.link.model import Link, LinkEndpoint, Provenance
+from otto.link.netem import NetEmImpairer
+from otto.link.params import ImpairmentParams
 from otto.link.placement import (
     BOTH_DIRECTIONS as _BOTH,
 )
@@ -22,7 +36,16 @@ from otto.link.placement import (
     ensure_not_local_link,
     impairment_refusal,
 )
+from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import DoubleLab
+from tests.conftest import active_context
+
+
+class Unscanned(NetEmImpairer):
+    """One that can do all that an impair needs, and does not say that otto can find its trees."""
+
+    supports_host_scan = False
+
 
 LAB = DoubleLab(
     hosts={
@@ -135,3 +158,121 @@ def test_a_half_interfaced_link_is_impairable_in_both_directions() -> None:
     endpoint_placements(half, {FlowDirection.A_TO_B})
     with pytest.raises(ValueError, match="not impairable"):
         endpoint_placements(half, {FlowDirection.B_TO_A})
+
+
+####################
+#  What to do instead
+####################
+
+
+def _own_machine_lab() -> DoubleLab:
+    """Two unix hosts that may be impaired, one that may not, and an embedded one."""
+    hosts: dict[str, Any] = {
+        name: UnixHost(ip="192.0.2.1", element=Element(name=name), netem_capable=name != "plain")
+        for name in ("test1", "test2", "plain")
+    }
+    several = {"eth1": "192.0.2.3", "eth2": "192.0.2.4"}
+    register_impairer("unscanned", Unscanned, overwrite=True)
+    for name, fields in {
+        "several": {"interfaces": several},
+        "unscanned": {"impairer": "unscanned", "valid_impairers": ["unscanned"]},
+    }.items():
+        hosts[name] = UnixHost(
+            ip="192.0.2.1", element=Element(name=name), netem_capable=True, **fields
+        )
+    hosts["fat"] = ZephyrHost(ip="192.0.2.2", element=Element(name="fat"))
+    return DoubleLab(hosts=hosts)
+
+
+def _to_local(end: str, interface: str | None = None) -> Link:
+    far = LinkEndpoint(host=end, interface=interface)
+    return _link(LinkEndpoint(host=BUILTIN_LOCAL_HOST_ID), far, name="wire")
+
+
+def _through_local(a: str, b: str) -> Link:
+    ends = LinkEndpoint(host=a), LinkEndpoint(host=b)
+    return _link(*ends, impair=BUILTIN_LOCAL_HOST_ID, name="wire")
+
+
+ONE = (
+    "to impair one interface of 'test2' alone, use for example 'otto host test2 impair --delay 50'"
+)
+TWO = (
+    "to impair one interface of 'test1' or 'test2' alone, use for example "
+    "'otto host test1 impair --delay 50' or 'otto host test2 impair --delay 50'"
+)
+THIS = (
+    "to impair one interface of 'several' alone, use for example "
+    "'otto host several impair -i eth2 --delay 50'"
+)
+
+
+@pytest.mark.parametrize("dry", [False, True], ids=["real", "dry"])
+@pytest.mark.parametrize(
+    ("link", "advice"),
+    [
+        (_to_local("test2"), ONE),
+        (_through_local("test1", "test2"), TWO),
+        (_through_local("plain", "test2"), ONE),
+        (_to_local("fat"), ""),
+        (_to_local("plain"), ""),
+        (_to_local("elsewhere"), ""),
+        (_to_local("several", "eth2"), THIS),
+        (_to_local("several"), ""),
+        (_to_local("several", "eth9"), ""),
+        (_to_local("test2", "eth9"), ONE),
+        (_to_local("unscanned"), ""),
+    ],
+    ids=[
+        "one end",
+        "a middlebox with two",
+        "with one",
+        "embedded",
+        "not marked",
+        "not loaded",
+        "one of several interfaces",
+        "none named of several",
+        "one that is not declared",
+        "not declared and not needed",
+        "an impairer otto cannot look for",
+    ],
+)
+def test_the_advice_for_ottos_own_machine(link: Link, advice: str, dry: bool) -> None:
+    lab = _own_machine_lab()
+    lab.links = [link]
+    with active_context(lab, dry_run=dry), pytest.raises(ValueError, match="wire") as impaired:
+        asyncio.run(impair_link(lab, ident="wire", params=ImpairmentParams(delay_ms=5.0)))
+    said = str(impaired.value)
+    if "elsewhere" not in (link.a.host, link.b.host):
+        assert said.endswith(f"in any placement mode{advice and f'; {advice}'}")
+    assert ("otto host" in said) == bool(advice)
+    for line in re.findall(r"'otto host (.*?)'", said):
+        host_id, *args = shlex.split(line)
+        host = lab.hosts[host_id]
+        with (
+            active_context(lab, dry_run=True),
+            patch("otto.fleet.get_host", return_value=host),
+            patch("otto.cli.expose.host_class_for_id", return_value=type(host)),
+        ):
+            tried = DispatchRunner().invoke(host_app, [host_id, *args])
+        assert tried.exit_code == 0, tried.output
+    if dry:
+        return
+    with pytest.raises(ValueError, match="wire") as repaired:
+        asyncio.run(repair_link(lab, ident="wire"))
+    assert "otto host" not in str(repaired.value), "there is nothing to repair with it"
+
+
+@pytest.mark.parametrize(("link", "advice"), [(_to_local("test2"), ONE), (_to_local("fat"), "")])
+def test_the_list_has_the_advice_too(link: Link, advice: str) -> None:
+    state = LinkState(
+        link=link, impairable=False, unreachable=False, by_direction={}, refusal="'local' is otto's"
+    )
+    with (
+        active_context(_own_machine_lab()),
+        patch("otto.link.manage.read_link_states", AsyncMock(return_value=[state])),
+        patch("otto.link.manage.unaccounted_sites", AsyncMock(return_value=[])),
+    ):
+        result = DispatchRunner().invoke(link_app, ["list"])
+    row = f"  not impairable: 'local' is otto's{advice and f'; {advice}'}"
+    assert row in result.output.splitlines()

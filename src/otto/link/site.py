@@ -96,20 +96,33 @@ def repair_line(link: str | None, selector: Selector | None) -> str:
     return " ".join(["otto link repair", *words])
 
 
+def host_impair_example(host_id: str, netdev: str | None) -> str:
+    """Build an ``otto host <id> impair`` line that runs as it is, naming *netdev* if given."""
+    named = [] if netdev is None else _interface_args(netdev)
+    return " ".join(["otto host", shlex.quote(host_id), "impair", *named, "--delay 50"])
+
+
+def _interface_args(netdev: str) -> list[str]:
+    """Return the options that name *netdev* for one of a host's verbs.
+
+    An interface's name can be anything, so it is quoted as one word for the
+    shell, and one that starts with a dash is written so that the command takes
+    it for no option.
+    """
+    if netdev.startswith("-"):
+        return [shlex.quote(f"--interface={netdev}")]
+    return ["-i", shlex.quote(netdev)]
+
+
 def host_repair_line(
     host_id: str, netdev: str, way: Way | None = None, selector: Selector | None = None
 ) -> str:
     """Build the exact ``otto host <id> repair`` line that clears *selector*, or all, on *netdev*.
 
-    *way* is written when one way is meant. An interface's name can be
-    anything, so it is quoted as one word for the shell, and one that starts
-    with a dash is written so that the command takes it for no option.
+    *way* is written when one way is meant.
     """
-    named = ["-i", shlex.quote(netdev)]
-    if netdev.startswith("-"):
-        named = [shlex.quote(f"--interface={netdev}")]
     direction = [] if way is None else ["--direction", way.value]
-    words = ["otto host", shlex.quote(host_id), "repair", *named, *direction]
+    words = ["otto host", shlex.quote(host_id), "repair", *_interface_args(netdev), *direction]
     return " ".join([*words, *selector_args(selector)])
 
 

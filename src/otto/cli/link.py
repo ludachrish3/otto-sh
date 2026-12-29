@@ -459,7 +459,7 @@ async def list_links() -> None:
     from rich.text import Text
 
     from ..fleet import get_lab
-    from ..link.manage import read_link_states, unaccounted_sites
+    from ..link.manage import advice_on_own_machine, read_link_states, unaccounted_sites
 
     lab = get_lab()
     states = await read_link_states(lab)
@@ -492,7 +492,8 @@ async def list_links() -> None:
             # was the whole table saying only "n/a" — and the live refusals
             # (an in-path middlebox with no facing interface) are full
             # sentences that would be printed twice on one line.
-            _row(f"  not impairable: {state.refusal}")
+            advice = advice_on_own_machine(lab, link)
+            _row(f"  not impairable: {state.refusal}{advice and f'; {advice}'}")
         for row in _received_rows(state):
             _row(row)
         for row in _unresolved_rows(state):

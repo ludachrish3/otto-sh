@@ -50,9 +50,10 @@ from .manage import (
     unchecked_of_impair,
     unchecked_of_repair,
 )
+from .model import Link, LinkEndpoint
 from .options import ImpairRequest
 from .params import ImpairmentParams, LinkImpairer, Selector, selector_order
-from .placement import is_netem_capable, not_netem_capable
+from .placement import is_netem_capable, lab_host, not_netem_capable
 from .protect import HostObservation, ProtectedTraffic, observe_host, on_host, protection_on
 from .receive import (
     NOT_CREATED,
@@ -71,7 +72,14 @@ from .roots import Ownership, RootKind
 from .route import LOOPBACK_NETDEV
 from .sandbox import in_use_by_checks, why_spared
 from .sentinel import ImpairTimer
-from .site import HostOwner, Site, SiteRecord, Way, host_repair_line
+from .site import (
+    HostOwner,
+    Site,
+    SiteRecord,
+    Way,
+    host_impair_example,
+    host_repair_line,
+)
 from .sitecore import (
     Discarded,
     SiteChange,
@@ -453,13 +461,8 @@ async def impair(
         UnfinishedCleanupError: the interface was impaired, and something old may be left.
     """
     ways = _ways(direction)
-    _ensure_can_be_a_name(interface)
-    impairer = _scannable_impairer(host)
-    named = _named_interface(host, interface)
-    if named is not None:
-        _ensure_impairable(named)
-    owners = {site: HostOwner(site) for site in _sites_before_asking(host, named, ways)}
-    ensure_capable(host, impairer, request.selector, owners)
+    asked = _before_asking(host, interface, ways, request.selector)
+    impairer, named = asked.impairer, asked.named
     if is_dry_run():
         plan = _plan_impair(host, impairer, named, ways, request)
         return HostImpairReport(host_id=host.id, plan=plan)
@@ -483,9 +486,71 @@ async def impair(
     return HostImpairReport(host_id=host.id, applied=tuple(map(_applied, records)))
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class _Asked:
+    """What an impair is about, as far as the lab says."""
+
+    impairer: LinkImpairer
+    named: str | None
+    """The interface; ``None`` when only the host can say which one it is."""
+
+
+def _before_asking(
+    host: Any, interface: str | None, ways: tuple[Way, ...], selector: Selector | None
+) -> _Asked:
+    """Run every refusal of an impair that needs no command to *host*."""
+    _ensure_can_be_a_name(interface)
+    impairer = _scannable_impairer(host)
+    named = _named_interface(host, interface)
+    if named is not None:
+        _ensure_impairable(named)
+    sites = _sites_before_asking(host, named, ways)
+    ensure_capable(host, impairer, selector, {site: HostOwner(site) for site in sites})
+    return _Asked(impairer, named)
+
+
 def _sites_before_asking(host: Any, named: str | None, ways: tuple[Way, ...]) -> list[Site]:
     """Return what an impair of *named* is about, before *host* was asked which one it is."""
     return [Site(host.id, named or MANAGEMENT_NETDEV, way) for way in ways]
+
+
+def impair_advice(lab: Any, link: Link) -> str:
+    """Return what impairs an end of *link*, which touches the local host, by itself.
+
+    Otto does not impair such a link, but it can impair one interface of another
+    end, and keeps its own traffic there unimpaired. ``""`` when nothing is known
+    to work on any end.
+    """
+    lines: dict[str, str] = {}
+    for end in (link.a, link.b):
+        line = _impair_example(lab, end)
+        if line:
+            lines[end.host] = line
+    if not lines:
+        return ""
+    names = " or ".join(map(repr, lines))
+    examples = " or ".join(f"'{line}'" for line in lines.values())
+    return f"to impair one interface of {names} alone, use for example {examples}"
+
+
+def _impair_example(lab: Any, end: LinkEndpoint) -> str:
+    """Return a command that impairs the host of *end*, or ``""`` when otto would refuse it.
+
+    It names the interface of *end* where the host declares that one.
+    """
+    from ..host.unix_host import UnixHost
+
+    try:
+        host = lab_host(lab, end.host)
+        if not isinstance(host, UnixHost):
+            return ""
+        declared = addressing_of_host(host).interfaces
+        netdev = end.interface if end.interface in declared else None
+        _before_asking(host, netdev, tuple(Way), None)
+    except ValueError:  # not in the lab, or refused
+        return ""
+    return host_impair_example(host.id, netdev)
 
 
 def _named_interface(host: Any, interface: str | None) -> str | None:

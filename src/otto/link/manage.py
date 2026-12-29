@@ -67,13 +67,16 @@ from .placement import (
     EndpointPlan,
     FlowDirection,
     LinkInfo,
+    LocalRole,
     Placement,
+    ensure_not_local_link,
     far_end,
     impairment_refusal,
     inpath_placements,
     is_netem_capable,
     lab_host,
     link_ways,
+    local_role,
     parse_ip_addr,
     placed_end,
     placement_host_ids,
@@ -1369,6 +1372,19 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
     return DryRunPlan(would, unchecked)
 
 
+def advice_on_own_machine(lab: "LabView", link: Link) -> str:
+    """Return what to run in place of an impair of *link*, or ``""``.
+
+    That is known only of a link that touches otto's own machine, which is
+    never impaired (:func:`~otto.link.placement.ensure_not_local_link`).
+    """
+    if local_role(link) is LocalRole.NONE:
+        return ""
+    from .host_form import impair_advice  # which imports this module
+
+    return impair_advice(lab, link)
+
+
 async def impair_link(
     lab: "LabView",
     *,
@@ -1450,6 +1466,8 @@ async def impair_link(
     link = find_link(lab=lab, ident=ident)
     _ensure_endpoints_are_loaded(lab, link)
     directions = resolve_directions(link, from_host)
+    # Every resolution refuses such a link too. Only an impair has another verb to name.
+    ensure_not_local_link(link, advice=advice_on_own_machine(lab, link))
     if is_dry_run():
         return ImpairReport(
             link.id,
