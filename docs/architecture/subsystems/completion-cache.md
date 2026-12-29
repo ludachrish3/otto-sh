@@ -340,7 +340,9 @@ refresher writes each id it finishes there, and the TAB waits on the pipe
 (`select`) until what it needs is reported, the refresher exits, or the
 deadline passes. A TAB that finds a refresher of its installation already
 running files its ids as requests and polls the records every 0.1 s
-(`POLL_INTERVAL_SECONDS`) until it would accept them or its deadline passes;
+(`POLL_INTERVAL_SECONDS`) until it would accept them or its deadline passes.
+If the lock comes free before that, the TAB takes it and starts the refresher
+itself, unless the last holder has taken it back for the request first;
 one that finds the lock held by another installation's refresher answers at
 once with what is present, since that refresher never builds this
 installation's records. The TAB no longer bootstraps in its own process, so a missing

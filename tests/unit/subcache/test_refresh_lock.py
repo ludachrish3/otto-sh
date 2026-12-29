@@ -566,8 +566,169 @@ def test_a_holder_that_lets_go_before_a_tabs_request_never_leaves_it_waiting(
     assert child.env[sr.REFRESH_IDS_ENV_VAR] == "registered"
 
 
+def test_a_waiting_tab_builds_what_it_waits_for_when_the_lock_is_let_go(
+    tmp_path, popen, monkeypatch
+):
+    """The lock is free and the id not built: the TAB starts the refresher, never answers without.
+
+    A holder that lets go looks at the requests once more a moment later (#2448); a TAB that
+    looks in between must not take the free lock for the end of the build.
+    """
+    workspace = str(tmp_path)
+    lock = sr.workspace_lock(workspace)
+    held = lock.claim(os.getpid())
+    assert held is not None
+    monkeypatch.setattr(sr, "_readiness", None)
+
+    def let_go(_ids) -> bool:
+        lock.release(held)
+        return False
+
+    assert sr.await_build(workspace, ["registered"], {}, time.monotonic() + 30, ready=let_go)
+
+    (child,) = popen
+    assert child.env[sr.REFRESH_IDS_ENV_VAR] == "registered"
+
+
+def test_a_waiting_tab_waits_on_when_the_holder_takes_the_lock_back(tmp_path, popen, monkeypatch):
+    """The holder is back before the TAB takes the lock: the wait goes on until it has built."""
+    workspace = str(tmp_path)
+    lock = sr.workspace_lock(workspace)
+    held = lock.claim(os.getpid())
+    assert held is not None
+    monkeypatch.setattr(sr, "_readiness", None)
+    real_take = sr.take
+    back: list[object] = []
+
+    def take_after_the_holder(taken_lock, now):
+        if lock.owner() is None:
+            back.append(lock.claim(os.getpid()))
+        return real_take(taken_lock, now)
+
+    monkeypatch.setattr(sr, "take", take_after_the_holder)
+
+    def built_once_it_is_back(_ids) -> bool:
+        lock.release(held)
+        return bool(back)
+
+    ready = built_once_it_is_back
+    assert not sr.await_build(workspace, ["registered"], {}, time.monotonic() + 30, ready=ready)
+
+    assert len(back) == 1
+    assert popen == []
+
+
+def test_a_tab_that_sees_its_holder_taking_the_lock_back_waits_for_it(tmp_path, popen, monkeypatch):
+    """The lock was held, and is now made again with its owner not yet written: no end of the build.
+
+    Seen right after the TAB filed its request, before its wait began.
+    """
+    workspace = str(tmp_path)
+    lock = sr.workspace_lock(workspace)
+    held = lock.claim(os.getpid())
+    assert held is not None
+    monkeypatch.setattr(sr, "_readiness", None)
+    real_request = sr.request
+
+    def filed_while_the_holder_takes_it_back(workspace_dir, store, ids):
+        real_request(workspace_dir, store, ids)
+        lock.release(held)
+        Path(lock.path).mkdir()  # claimed again, its owner not yet written
+
+    monkeypatch.setattr(sr, "request", filed_while_the_holder_takes_it_back)
+    asked: list[int] = []
+
+    def ready(_ids) -> bool:
+        asked.append(1)
+        return len(asked) > 2
+
+    assert not sr.await_build(workspace, ["registered"], {}, time.monotonic() + 30, ready=ready)
+
+    assert len(asked) > 2, "it waited"
+    assert popen == []
+
+
+def test_a_tab_that_takes_a_free_lock_builds_neither_the_built_nor_the_failed(
+    tmp_path, popen, monkeypatch
+):
+    """The last holder built one of the two ids and failed the other: nothing is left to build."""
+    workspace = str(tmp_path)
+    lock = sr.workspace_lock(workspace)
+    held = lock.claim(os.getpid())
+    assert held is not None
+    monkeypatch.setattr(sr, "_readiness", None)
+    ended: list[int] = []
+    monkeypatch.setattr(
+        sr, "in_cooldown", lambda _dir, sub_id, _now: bool(ended) and sub_id == "labs_hosts"
+    )
+    monkeypatch.setattr(sr, "_still_due", lambda _dir, ids, _now, _read_at=None: [])
+
+    def ready(ids) -> bool:
+        sr.take_requests(workspace, sr.store_name())  # the holder's, before it let go
+        lock.release(held)
+        ended.append(1)
+        return ids == ["registered"]
+
+    ids = ["registered", "labs_hosts"]
+    assert not sr.await_build(workspace, ids, {}, time.monotonic() + 30, ready=ready)
+
+    assert popen == []
+    assert lock.owner() is None
+
+
+def test_a_tab_that_cannot_open_its_pipe_leaves_no_claim(tmp_path, popen, monkeypatch):
+    """No descriptor is left for the readiness pipe: the lock is free for the next TAB."""
+    workspace = str(tmp_path)
+
+    def no_pipe():
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(os, "pipe", no_pipe)
+    assert not sr.await_build(workspace, ["registered"], {}, time.monotonic() + 5)
+
+    assert sr.workspace_lock(workspace).owner() is None
+    assert popen == []
+
+
+def test_what_was_built_just_before_the_lock_was_let_go_is_not_built_again(tmp_path, popen):
+    """Published after the TAB's look at the records, before its look at the lock."""
+    workspace = str(tmp_path)
+    lock = sr.workspace_lock(workspace)
+    held = lock.claim(os.getpid())
+    assert held is not None
+    asked: list[int] = []
+
+    def built_and_let_go(_ids) -> bool:
+        asked.append(1)
+        lock.release(held)
+        return len(asked) > 1
+
+    ready = built_and_let_go
+    assert not sr.await_build(workspace, ["registered"], {}, time.monotonic() + 30, ready=ready)
+
+    assert popen == []
+    assert lock.owner() is None
+
+
+def test_queue_starts_the_refresher_for_a_request_filed_under_its_claim(
+    tmp_path, popen, monkeypatch
+):
+    """Nothing it came for is still due, but a TAB filed its request and may be waiting on it."""
+    workspace = str(tmp_path)
+
+    def none_left(workspace_dir, _ids, _now, _read_at=None):
+        sr.request(workspace_dir, sr.store_name(), ["registered"])
+        return []
+
+    monkeypatch.setattr(sr, "_still_due", none_left)
+    assert sr.queue(workspace, ["projects"], {}, time.time())
+
+    (child,) = popen
+    assert child.env[sr.REFRESH_IDS_ENV_VAR] == "registered"
+
+
 def test_a_waiting_tab_stops_when_the_lock_is_let_go(tmp_path, popen):
-    """A holder that exits without building the id (it died, or released) ends the wait."""
+    """A TAB that may start no refresher has no one to wait for once the holder exits."""
     workspace = str(tmp_path)
     lock = sr.workspace_lock(workspace)
     held = lock.claim(os.getpid())

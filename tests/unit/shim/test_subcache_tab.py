@@ -302,8 +302,8 @@ def test_a_tab_whose_record_a_refresher_renewed_after_its_answer_starts_none(shi
 
 def test_a_request_filed_while_queue_holds_its_claim_is_built(shim_ws, monkeypatch):
     """queue claims the lock and finds nothing still due; meanwhile a TAB missing a record files
-    its request and waits on that claim. The release looks again and starts the refresher, so
-    the waiting TAB is answered before its deadline."""
+    its request and waits on that claim. The release looks again and starts the refresher, or
+    the waiting TAB finds the lock free first and starts it: answered before its deadline."""
     directory = _directory(shim_ws)
     _record_file(shim_ws, "labs_hosts").unlink()
     old = time.time() - subcache.spec_of("registered").window_seconds - 1
@@ -327,9 +327,7 @@ def test_a_request_filed_while_queue_holds_its_claim_is_built(shim_ws, monkeypat
 
     monkeypatch.setattr(subcache_refresh, "_still_due", meanwhile)
     begun = time.monotonic()
-    assert subcache_refresh.queue(
-        workspace, list(out.refresh), tab_env(shim_ws, "otto "), time.time()
-    )
+    subcache_refresh.queue(workspace, list(out.refresh), tab_env(shim_ws, "otto "), time.time())
     stdout, _ = waiter[0].communicate(timeout=120)
     elapsed = time.monotonic() - begun
     settle(shim_ws)
