@@ -3543,15 +3543,6 @@ the silent cut for the band between the two numbers. Only a new measurement
 moves it, and then to whatever that measurement answered.
 """
 
-MACOS_TYPED_LINE_MAX = 1023
-"""Longest line a macOS terminal holds in canonical mode (``MAX_CANON``, 1024, less the newline).
-
-macOS's counterpart of :data:`PTY_TYPED_LINE_MAX`, read from the platform's
-``MAX_CANON``, NOT measured: otto has no macOS machine in its test bed. It
-bounds a line otto types into a LOCAL terminal session on macOS
-(:func:`otto.host.session.typed_line_ceiling`).
-"""
-
 ASH_ECHOING_LINE_MAX = 1022
 """Longest line BusyBox ash takes from a terminal that still ECHOES. A DISCRIMINATOR.
 
@@ -4118,7 +4109,7 @@ GAPS: list[Gap] = [
             "rides, is refused the same way, by the same check, against that "
             "session's own frame and echo. A LOCAL host's named session with a terminal is "
             "refused too, whatever its frame, against the canonical line of the machine "
-            f"otto runs on ({PTY_TYPED_LINE_MAX} on Linux, {MACOS_TYPED_LINE_MAX} on macOS): "
+            f"otto runs on ({PTY_TYPED_LINE_MAX}): "
             "bash's line editor takes the terminal out of canonical mode only while it "
             "reads a line, so a line typed while the previous command still runs is cut "
             "there; `terminal=False` is the way to send such a line"

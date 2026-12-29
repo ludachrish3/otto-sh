@@ -13,7 +13,8 @@ working without internet access, or managing otto alongside other Python depende
 ## Requirements
 
 - **CPython 3.10 through 3.14** (Python 3.15 is not supported yet, see {ref}`known gaps <jsonnet-known-gaps>`).
-- Linux or Apple Silicon macOS.
+- Linux. otto does not support macOS; a Mac can still open the monitor dashboard and coverage
+  reports in a browser.
 - Internet access to PyPI — or one of the offline sources described under
   [Air-gapped installation](#air-gapped-installation).
 - The system tools below, for the features you use.
@@ -425,7 +426,7 @@ otherwise each need only be 0.11 or newer. The current artifact list lives in
 Fetch otto and every runtime dependency straight from PyPI as wheel files. No clone
 of the otto repository and no Node toolchain is needed — the published wheel already
 embeds the web frontends. The download machine needs [uv](https://docs.astral.sh/uv/)
-and internet access; it can run Linux, macOS or Windows, whatever the hosts in the gap
+and internet access; it can run Linux or Windows, whatever the hosts in the gap
 run. Each pass fetches for one **target**: the platform and Python version of the
 hosts that will install the wheels.
 
@@ -513,8 +514,6 @@ takes a wheel that matches any of its flags):
   (Alpine and other musl Linux are a {ref}`known gap <jsonnet-known-gaps>`)
 - `--python-platform aarch64-manylinux2014` with `--platform manylinux2014_aarch64` —
   Linux ARM64 (musl here too is a {ref}`known gap <jsonnet-known-gaps>`)
-- `--python-platform aarch64-apple-darwin` with `--platform macosx_11_0_arm64` — macOS
-  Apple Silicon
 
 Hosts on more than one platform need one pass per platform, each with its own pair of
 flags, into the same directory, as {ref}`Known gaps <jsonnet-known-gaps>` says. otto's
@@ -659,7 +658,7 @@ download alongside otto: add a `pyserial` line to `otto.in`.
 
 Why `environments` is needed: uv locks *universally*. By default `uv.lock` covers
 every operating system, so `uv add` and `uv lock` must find the packages that only
-Windows or macOS need. pytest, for example, depends on `colorama` on Windows only
+Windows needs. pytest, for example, depends on `colorama` on Windows only
 (the `; sys_platform == 'win32'` marker on that dependency). Step 1 never downloads
 those packages, because it resolves otto for your Linux hosts. So without
 `environments`, `uv add otto-sh` fails with:
@@ -690,11 +689,8 @@ So set `environments` for the hosts you have:
 - Hosts of both types: list both entries, and run the Step 1 loop once for each
   machine type into the same wheels directory.
 
-The same holds for any other platform you add, such as
-`"sys_platform == 'darwin' and platform_machine == 'arm64'"`: run the Step 1
-loop for that platform too, because otherwise its platform-only dependencies are
-still missing. A host on an unlisted platform is not silently mis-installed: its
-`uv sync` fails and names `tool.uv.environments`.
+A host on an unlisted platform is not silently mis-installed: its `uv sync` fails
+and names `tool.uv.environments`.
 
 Why `requires-python` needs an upper bound: uv locks for every Python version
 `requires-python` allows, and `">=3.10"` allows every future version too. Several of

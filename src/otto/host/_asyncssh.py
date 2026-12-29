@@ -153,7 +153,7 @@ def _linker_cache_lookup() -> Generator[None, None, None]:
 
     The cache leg is the stdlib's own function, so what it finds and how it
     reads ``ldconfig`` stay the stdlib's. Only the glibc branch of
-    ``ctypes.util`` defines it. Where it is absent (macOS, the BSDs, or a
+    ``ctypes.util`` defines it. Where it is absent (a libc other than glibc, or a
     CPython that renamed it) the lookup is left as the platform has it; on
     Linux the SSH surfaces of the import budget would then show the compiler
     runs coming back.

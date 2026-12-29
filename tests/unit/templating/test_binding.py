@@ -50,7 +50,7 @@ def test_load_binding_names_the_platform_and_python_when_none_is_installed(
     assert str(raised.value) == (
         f"Jsonnet templating is not available on Linux ppc64le (Python {major}.{minor}): "
         "otto renders templates with `gojsonnet`, which is not installed here. otto installs it "
-        "on CPython 3.10 to 3.14 on Linux x86_64 and aarch64 and on Apple-silicon macOS. "
+        "on CPython 3.10 to 3.14 on Linux x86_64 and aarch64. "
         "Render on one of those."
     )
 
@@ -64,6 +64,18 @@ def test_a_usable_c_binding_is_not_used_in_gojsonnets_place(
 
     with pytest.raises(TemplatingUnavailableError):
         binding.load_binding()
+
+
+@pytest.mark.parametrize(("system", "says"), [("Darwin", True), ("Linux", False)])
+def test_the_message_says_where_otto_runs_on_another_platform_only(
+    monkeypatch: pytest.MonkeyPatch, fresh_binding_cache: None, system: str, says: bool
+) -> None:
+    """Off Linux the cause is the platform, not a package that is missing."""
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setitem(sys.modules, "_gojsonnet", None)
+    with pytest.raises(TemplatingUnavailableError) as raised:
+        binding.load_binding()
+    assert ("otto runs on Linux only." in str(raised.value)) is says
 
 
 def test_pyproject_declares_no_other_jsonnet_binding() -> None:

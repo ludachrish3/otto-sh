@@ -336,7 +336,7 @@ async def test_the_pipe_sessions_take_a_100000_character_line(host: LocalHost) -
 
 
 @pytest.fixture
-def off_posix(monkeypatch: pytest.MonkeyPatch) -> "Iterator[list[object]]":
+def off_linux(monkeypatch: pytest.MonkeyPatch) -> "Iterator[list[object]]":
     """This platform as one that runs no local shells, through the one seam; spawns recorded."""
     spawned: list[object] = []
 
@@ -360,8 +360,8 @@ def off_posix(monkeypatch: pytest.MonkeyPatch) -> "Iterator[list[object]]":
     ],
 )
 @pytest.mark.asyncio
-async def test_a_local_session_is_refused_off_posix(
-    off_posix: "list[object]", entry: str, terminal: "bool | None"
+async def test_a_local_session_is_refused_off_linux(
+    off_linux: "list[object]", entry: str, terminal: "bool | None"
 ) -> None:
     from otto import AppShell
 
@@ -380,14 +380,28 @@ async def test_a_local_session_is_refused_off_posix(
             await h.open_session("s", terminal=terminal)
         else:
             async with _App(h):
-                pytest.fail("the body must not run off POSIX")
+                pytest.fail("the body must not run off Linux")
 
     try:
-        with pytest.raises(UnsupportedOnUserlandError, match=r"need Linux or macOS"):
+        with pytest.raises(UnsupportedOnUserlandError, match=r"need Linux"):
             await enter()
     finally:
         await h.close()
-    assert off_posix == []
+    assert off_linux == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32", "freebsd14"])
+def test_the_platform_check_admits_linux_alone(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    """A Mac is refused as any other platform that is not Linux, naming Linux only."""
+    monkeypatch.setattr(sys, "platform", platform)
+    with pytest.raises(
+        UnsupportedOnUserlandError, match=rf"need Linux; this platform is {platform}"
+    ):
+        session_module.refuse_local_sessions_off_linux()
+    monkeypatch.setattr(sys, "platform", "linux")
+    session_module.refuse_local_sessions_off_linux()
 
 
 @pytest.mark.asyncio
@@ -429,24 +443,13 @@ def test_the_end_of_the_relay_s_input_ends_an_idle_shell() -> None:
     assert b"hello" in done.stdout
 
 
-def test_the_relay_reads_ps_output_as_two_columns() -> None:
-    """``ps -o pid= -o stat=``: a pid and a state per line; a ``Z`` state is a zombie."""
-    listed = "  101 Ss\n  202 Z+\n\n  303 R\n"
-    assert _pty_relay._parse_ps(listed) == {101: False, 202: True, 303: False}
-
-
-def test_the_relay_asks_ps_for_one_column_per_option(monkeypatch: pytest.MonkeyPatch) -> None:
-    """POSIX ps reads all after a first ``=`` as one header: each column gets its own -o."""
-    asked: list[list[str]] = []
-
-    def fake_run(argv: "list[str]", **_: object) -> "subprocess.CompletedProcess[str]":
-        asked.append(argv)
-        return subprocess.CompletedProcess(argv, 0, stdout="  7 S\n  8 Z\n", stderr="")
-
+def test_the_relay_lists_no_process_where_proc_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stop and the sweep then find nothing, and neither fails otto's own teardown."""
     monkeypatch.setattr(_pty_relay, "_PROC", Path("/nonexistent-proc"))
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert _pty_relay._all_pids() == {7: False, 8: True}
-    assert asked == [["ps", "-A", "-o", "pid=", "-o", "stat="]]
+    assert _pty_relay._all_pids() == []
+    assert _pty_relay.parent_of(1) is None
 
 
 def _started(*argv: str) -> "subprocess.Popen[bytes]":

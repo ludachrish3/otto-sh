@@ -84,11 +84,12 @@ NO_BINDING_PREFIX = "Jsonnet templating is not available on"
 
 def _unavailable_message() -> str:
     """Spell the one "no binding" message, naming the platform and the Python."""
+    linux_only = "" if platform.system() == "Linux" else " otto runs on Linux only."
     return (
         f"{NO_BINDING_PREFIX} {platform.system()} {platform.machine()} "
         f"(Python {sys.version_info.major}.{sys.version_info.minor}): otto renders templates "
         "with `gojsonnet`, which is not installed here. otto installs it on CPython 3.10 to "
-        "3.14 on Linux x86_64 and aarch64 and on Apple-silicon macOS. Render on one of those."
+        f"3.14 on Linux x86_64 and aarch64. Render on one of those.{linux_only}"
     )
 
 

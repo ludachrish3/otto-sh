@@ -123,7 +123,6 @@ from .terminal_mapping import (
 from .transport import hold_while_current
 from .userland import (
     ASH_ECHOING_LINE_MAX,
-    MACOS_TYPED_LINE_MAX,
     PTY_TYPED_LINE_MAX,
     gap_for,
     refuse_if_gapped,
@@ -1011,16 +1010,13 @@ def typed_line_ceiling(
     :func:`refuse_if_typed_line_would_be_cut` gives.
 
     *local_terminal* is a local session's terminal (a pseudo-terminal on the
-    machine otto runs on): the canonical line of THAT platform,
-    :data:`~otto.host.userland.MACOS_TYPED_LINE_MAX` on macOS and
-    :data:`~otto.host.userland.PTY_TYPED_LINE_MAX` elsewhere. bash's line
+    machine otto runs on): the Linux terminal's canonical line,
+    :data:`~otto.host.userland.PTY_TYPED_LINE_MAX`. bash's line
     editor takes the terminal out of canonical mode only while it reads a
     line, so a line typed while a command runs, or before bash reads again,
     is cut at the canonical line.
     """
-    if local_terminal:
-        return MACOS_TYPED_LINE_MAX if sys.platform == "darwin" else PTY_TYPED_LINE_MAX
-    if echoes and isinstance(frame, AshFrame):
+    if echoes and not local_terminal and isinstance(frame, AshFrame):
         return ASH_ECHOING_LINE_MAX
     return PTY_TYPED_LINE_MAX
 
@@ -5219,20 +5215,20 @@ class TelnetSession(ShellSession):
 
 
 def _runs_local_shells() -> bool:
-    """Whether this platform runs local shell sessions (``bash``, a pseudo-terminal): POSIX.
+    """Whether this platform runs local shell sessions (``bash``, a pseudo-terminal): Linux.
 
-    The one seam a test replaces to drive the refusal off POSIX, so no test
-    has to change ``os.name`` for the whole process.
+    The one seam a test replaces to drive the refusal off Linux, so no test
+    has to change ``sys.platform`` for the whole process.
     """
-    return os.name == "posix"
+    return sys.platform.startswith("linux")
 
 
-def refuse_local_sessions_off_posix() -> None:
-    """Refuse a local shell session on a platform otto does not run local shells on.
+def refuse_local_sessions_off_linux() -> None:
+    """Refuse a local shell session on a platform other than Linux.
 
     A local session runs ``bash`` and, with a terminal, a pseudo-terminal
-    relay; Windows has neither. Called where every local session is built,
-    before anything is spawned.
+    relay that lists processes through ``/proc``; otto runs on Linux only.
+    Called where every local session is built, before anything is spawned.
 
     Raises:
         ~otto.host.errors.UnsupportedOnUserlandError: naming the platform.
@@ -5241,7 +5237,7 @@ def refuse_local_sessions_off_posix() -> None:
         from .errors import UnsupportedOnUserlandError  # a refusal only: off the startup graph
 
         raise UnsupportedOnUserlandError(
-            f"local shell sessions need Linux or macOS; this platform is {sys.platform}"
+            f"local shell sessions need Linux; this platform is {sys.platform}"
         )
 
 
@@ -5285,10 +5281,10 @@ class LocalSession(_PatternReaderTransport, ShellSession):
         an ssh terminal.
 
         Raises:
-            ~otto.host.errors.UnsupportedOnUserlandError: on Windows, before
-                anything is spawned: a local shell session needs Linux or macOS.
+            ~otto.host.errors.UnsupportedOnUserlandError: on any platform but
+                Linux, before anything is spawned: a local shell session needs Linux.
         """
-        refuse_local_sessions_off_posix()
+        refuse_local_sessions_off_linux()
         # A shell that reads a terminal is interactive, and an interactive
         # bash writes its history file at exit: otto's lines would land in
         # the user's ~/.bash_history. A pipe shell keeps none to write.
@@ -6909,8 +6905,7 @@ def _line_budget_limitation() -> Limitation:
             "in that local session `send`, an app shell's `cmd` and its launch line are "
             "counted and refused the same way. "
             "On the local host the limit is the canonical line of the machine otto runs "
-            f"on: {PTY_TYPED_LINE_MAX} on Linux, {MACOS_TYPED_LINE_MAX} on macOS (its "
-            "`MAX_CANON`, not measured); a session opened with `terminal=False`, and the "
+            f"on: {PTY_TYPED_LINE_MAX}; a session opened with `terminal=False`, and the "
             "local host's own `run()` and `exec()`, which read a pipe, carry a longer "
             "line. Elsewhere the terminal cuts it without an error.\n\n"
             "Not limited this way: a session without a terminal. A Zephyr board's own "
@@ -9369,7 +9364,7 @@ class SessionManager:
         (:meth:`ShellSession._abandon`): a local shell's process group is
         killed, so it cannot outlive otto, and a local terminal session's
         shell session is swept while its relay ran (which lists the machine's
-        processes: ``/proc``, or ``ps`` on macOS). One session's failure is
+        processes through ``/proc``). One session's failure is
         logged at debug level and never skips the others.
         """
         named = [handle._session for handle in self._named_sessions.values()]  # noqa: SLF001 — the manager owns its handles

@@ -94,7 +94,7 @@ DESCRIPTION = f"""
 O.T.T.O. (Our Trusty Testing Orchestrator)
 
 To work on a project, add its project root to {OTTOPATH_ENV_VAR}: a list of
-project roots separated by the OS path separator (`:` on Linux/macOS, `;` on
+project roots separated by the OS path separator (`:` on Linux, `;` on
 Windows), like PATH.
 
 """

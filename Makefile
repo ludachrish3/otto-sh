@@ -128,8 +128,8 @@ CI_COVERAGE_THRESHOLD := 94.75
 # (777/749), 6 workers 745 s (749/742) -- but +2 left under 1 GB of RAM free,
 # too thin, so +1. Override with `make coverage COVERAGE_WORKERS=N` (a
 # command-line variable: the run is then not stamped — see `coverage`).
-# CPU count: nproc, else getconf, else sysctl (stock macOS has only the last two), else 1.
-COVERAGE_WORKERS ?= $(shell n=$$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1); echo $$((n + 1)))
+# CPU count: nproc, else getconf, else 1.
+COVERAGE_WORKERS ?= $(shell n=$$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1); echo $$((n + 1)))
 
 # Iteration count for `make repeat`. Override on the command line:
 #   make repeat COUNT=50

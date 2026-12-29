@@ -313,7 +313,7 @@ DECLARED_BY_SERVICE = "; the service declares them"
 LEFT_OUT: tuple[str, ...] = (
     "a user the host does not have (the call fails after the attempt)",
     "other shell dialects than the default",
-    "the local host off POSIX",
+    "the local host off Linux",
     "a console host with no login",
     "one login with two passwords for two protocols",
     "a host reached through a hop (it changes the connection, not who the work is done as)",

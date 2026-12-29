@@ -1,7 +1,7 @@
 """
 Unix host class.
 
-Unix hosts (Linux being the concrete kernel today; macOS/BSD trivially
+Unix hosts (Linux being the concrete kernel today; BSD trivially
 compatible) accessed over the network via SSH or Telnet, with bash as the
 remote shell. Manages two responsibilities:
 

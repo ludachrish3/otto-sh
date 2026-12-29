@@ -85,7 +85,7 @@ def os_trust_context() -> ssl.SSLContext:
     """Build a fresh TLS client context that verifies against the OS certificate store.
 
     The trust a browser on this machine already has: an internal CA installed
-    once with ``update-ca-certificates`` (Linux), Keychain (macOS) or
+    once with ``update-ca-certificates`` (Linux) or
     ``certutil -addstore Root`` (Windows) is trusted here too. On Linux,
     ``truststore`` reads OpenSSL's default verify paths, so ``SSL_CERT_FILE`` /
     ``SSL_CERT_DIR`` are the escape hatch for a CA that cannot be installed.

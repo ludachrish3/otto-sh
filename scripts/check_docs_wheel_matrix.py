@@ -133,10 +133,8 @@ def classify(wheels: list[dict]) -> str:
     return PER_VERSION_PURE_FALLBACK if len(binary) != len(tags) else PER_VERSION
 
 
-def target_environment(
-    minor: tuple[int, int], arch: str = TARGET_ARCH, system: str = "Linux"
-) -> dict[str, str]:
-    """Return the PEP 508 marker environment of CPython *minor* on *system*, *arch*."""
+def target_environment(minor: tuple[int, int], arch: str = TARGET_ARCH) -> dict[str, str]:
+    """Return the PEP 508 marker environment of CPython *minor* on Linux *arch*."""
     major, minor_number = minor
     version = f"{major}.{minor_number}"
     return {
@@ -146,11 +144,11 @@ def target_environment(
         "platform_machine": arch,
         "platform_python_implementation": "CPython",
         "platform_release": "",
-        "platform_system": system,
+        "platform_system": "Linux",
         "platform_version": "",
         "python_full_version": f"{version}.0",
         "python_version": version,
-        "sys_platform": system.lower(),
+        "sys_platform": "linux",
     }
 
 

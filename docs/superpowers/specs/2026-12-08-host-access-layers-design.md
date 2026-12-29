@@ -2221,7 +2221,7 @@ hand it different credentials (`session.py:7643-7649` against
 
 Left out, and said so on the page: a user the host does not have (the call
 fails after the attempt); other shell dialects than the default;
-the local host off POSIX; a console host with no login; one login with two
+the local host off Linux; a console host with no login; one login with two
 passwords for two protocols; a host reached through a hop (it changes the
 connection, not who the work is done as); a built-in `su` with its
 parameters changed

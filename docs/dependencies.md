@@ -33,7 +33,7 @@ issue. How the bounds are chosen and widened is in
 | `aiosqlite` | 0.21.0 | 0.23 | Async SQLite for persisting monitor metrics |
 | `asyncssh` | 2.25.0 | 3 | SSH connections to remote hosts |
 | `fastapi` | 0.135.1 | 0.163 | Monitor dashboard web server |
-| `gojsonnet` | 0.22.0 | 0.23 | Go Jsonnet binding for lab and inventory templates; Linux x86_64 and aarch64, and Apple-silicon macOS, on Python 3.14 and older ([known gaps](#jsonnet-known-gaps)) |
+| `gojsonnet` | 0.22.0 | 0.23 | Go Jsonnet binding for lab and inventory templates; Linux x86_64 and aarch64, on Python 3.14 and older ([known gaps](#jsonnet-known-gaps)) |
 | `packaging` | 24.0 | 27 | Requirement/marker/specifier evaluation for the dependency preflight |
 | `pydantic` | 2.10.4 | 3 | Boundary validation models for lab JSON, host records, and settings |
 | `pydantic-settings` | 2.7.0 | 3 | Environment-variable settings (`OTTO_*`) |
@@ -75,7 +75,7 @@ get it is under [Known gaps](#jsonnet-known-gaps).
 | `cffi` | cryptography | per-version | C FFI bindings |
 | `charset-normalizer` | requests (direct) | per-version + pure fallback | HTTP body charset detection |
 | `cryptography` | asyncssh | abi3 | SSH encryption; links against OpenSSL |
-| `gojsonnet` | otto (direct) | per-version | Go Jsonnet binding; Linux x86_64 and aarch64 (manylinux2014, glibc 2.17 or newer) and Apple-silicon macOS |
+| `gojsonnet` | otto (direct) | per-version | Go Jsonnet binding; Linux x86_64 and aarch64 (manylinux2014, glibc 2.17 or newer) |
 | `pydantic-core` | pydantic | per-version | Rust-based data validation |
 | `pyyaml` | otto (direct) | per-version | LibYAML-backed C parser; no pure wheel is published |
 | `tomli` | otto (direct) | per-version + pure fallback | TOML parsing |
@@ -116,7 +116,7 @@ otto repository, for development purposes.
 ## Known gaps
 
 otto renders lab and inventory templates with the Go Jsonnet binding, `gojsonnet`.
-otto installs it on Linux x86_64 and aarch64 and on Apple-silicon macOS, for Python
+otto installs it on Linux x86_64 and aarch64, for Python
 3.14 and older. The choice is a marker on the dependency, and a marker sees the
 operating system, the machine and the Python version, never the C library. So some
 platforms get no binding, or one with no wheel to install:
@@ -126,7 +126,7 @@ platforms get no binding, or one with no wheel to install:
 - **Alpine and other musl Linux, Python 3.14 and older.** The marker selects
   `gojsonnet`, which publishes no musllinux wheel. pip builds it from its source
   distribution, which needs a Go toolchain and a C++ compiler, or the install fails.
-- **Intel macOS is unsupported.** otto makes no claim there and tests nothing on it.
+- **macOS is unsupported.** otto does not run there.
 - **Windows is not a platform otto runs on.** It is a machine to download the
   air-gap wheels on ({ref}`Step 1 <air-gap-download>`), not one to run otto on, and
   no binding is installed there.
@@ -136,7 +136,7 @@ platforms get no binding, or one with no wheel to install:
 
 The "no binding" error names the platform and the Python, and says that otto needs
 `gojsonnet`, which is not installed there: render on CPython 3.10 to 3.14 on Linux
-x86_64 or aarch64 or Apple-silicon macOS. Everything in otto that does not render a
+x86_64 or aarch64. Everything in otto that does not render a
 template works without a binding. A project's product and dev-tool lists render too when
 written as `.jsonnet`; where no binding is installed, write them as plain
 `.json` instead ({ref}`declared-list-files`).

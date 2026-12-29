@@ -616,9 +616,7 @@ the same steps a dashboard viewer uses — see step 2 of
 {doc}`../cli/monitor/tls-certificates` — and the error goes
 away with no settings change. On Linux without root, set `SSL_CERT_FILE` to
 the certificate (or `SSL_CERT_DIR` to a hashed directory); these are
-OpenSSL's own overrides and `curl`, `git` and otto all honour them — on
-macOS the platform store is the only source, so the CA must be
-installed there.
+OpenSSL's own overrides and `curl`, `git` and otto all honour them.
 
 The token is read at the **first fetch**, not at construction. A project that
 declares a netbox table can therefore still run every verb that does not need
