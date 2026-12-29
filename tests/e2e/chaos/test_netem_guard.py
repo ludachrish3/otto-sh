@@ -24,12 +24,17 @@ qdisc once no test can still run, whatever otto does, so a wrong guard cannot
 strand test2. It is cancelled once the repair is seen to have worked. Every
 impairment also passes ``expire``.
 
+test1 serves test2's serial console over the same network, so the console goes
+away while that is cut off. The module waits at its end until the console
+answers again.
+
 Host-down is a loud ``RuntimeError`` naming the host, never a skip.
 """
 
 import asyncio
 import contextlib
 import dataclasses
+from collections.abc import Iterator
 
 import pytest
 
@@ -50,13 +55,13 @@ from otto.link import (
     repair_link,
 )
 from otto.link.netem import NetEmImpairer, parse_scoped_outputs
-from otto.link.placement import parse_ip_addr
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.logger.mode import LogMode
-from otto.utils import wait_for_async
+from otto.utils import wait_for, wait_for_async
+from scripts.lab_health import reset_logged_in_consoles
 from tests._fixtures import guard_safety
 from tests._fixtures.bed_hygiene import check_probe_result, impair_timers_listed
-from tests._fixtures.labdata import host_data, make_host
+from tests._fixtures.labdata import host_data, lab_data_path, make_host
 
 _TEST_BOUND_S = 300
 """Where a test here is ended, whatever it does."""
@@ -75,6 +80,36 @@ _SSH_PORT = 22
 _REACHABLE_TIMEOUT = 10
 _HOST_CMD_TIMEOUT = 15.0
 _EXPIRE_POLL_INTERVAL = 2.0
+_CONSOLE_BACK_S = 180
+"""Where the wait for test2's console ends as an error.
+
+The relay between test1 and test2 may have dialled while test2 was cut off. The
+kernel gives such a dial up after about 130 s, and the next one works at once.
+"""
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _console_of_test2_is_back() -> Iterator[None]:
+    """Leave test2's console as the module found it: at its login prompt.
+
+    What runs next would find it busy. The probe is the one of the bed reap.
+    """
+    yield
+    seen: dict[str, object] = {}
+
+    def is_back() -> bool:
+        seen.update(dict(reset_logged_in_consoles(lab_data_path(), ["unix"]))[_TEST2])
+        return bool(seen["ok"])
+
+    wait_for(
+        is_back,
+        _CONSOLE_BACK_S,
+        interval=2.0,
+        on_timeout=lambda: (
+            f"test2's console did not come back in {_CONSOLE_BACK_S} s after its network was "
+            f"cut off: {seen}. `journalctl -u console-link` on test1 and test2 shows the relay"
+        ),
+    )
 
 
 async def _assert_reachable(element: str, ip: str) -> None:
@@ -122,16 +157,6 @@ def _guard_host(ne: str, term: str) -> UnixHost:
     return make_host(ne, term=term, transfer=transfer, log=LogMode.QUIET)
 
 
-async def _netdev_of(host: UnixHost) -> str:
-    """The netdev that carries *host*'s lab ``ip``, read off the host's own address table."""
-    result = await exec_own(host, "ip -o addr show", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
-    assert result.is_ok, f"ip -o addr show failed on {host.id}: {result.output!r}"
-    table = parse_ip_addr(result.output)
-    devs = sorted(dev for dev, ifs in table.items() if any(str(i.ip) == host.ip for i in ifs))
-    assert len(devs) == 1, f"{host.id}: {host.ip} is on {devs!r}, not on exactly one netdev"
-    return devs[0]
-
-
 async def _kernel_read(host: UnixHost, netdev: str) -> tuple[str, str, ScopedState]:
     """``tc qdisc show`` and ``tc filter show`` of *netdev*, and what they parse as.
 
@@ -146,11 +171,6 @@ async def _kernel_read(host: UnixHost, netdev: str) -> tuple[str, str, ScopedSta
         texts.append(result.output)
     qdisc_text, filter_text = texts
     return qdisc_text, filter_text, parse_scoped_outputs(qdisc_text, filter_text)
-
-
-def _sport_key(port: int) -> str:
-    """How ``tc filter show`` prints ``match ip sport <port> 0xffff``: a u32 key at offset 20."""
-    return f"match {port:04x}0000/ffff0000 at 20"
 
 
 @contextlib.asynccontextmanager
@@ -174,8 +194,8 @@ async def _mgmt_site(term: str, *, named_ends: bool = True):
     test1 = _guard_host(_TEST1, "ssh")
     test2 = _guard_host(_TEST2, term)
     try:
-        test1_dev = await _netdev_of(test1)
-        netdev = await _netdev_of(test2)
+        test1_dev = await guard_safety.netdev_of(test1)
+        netdev = await guard_safety.netdev_of(test2)
         await guard_safety.refuse_old(test2, netdev, guard_safety.ROOT)
         ready = False
         try:
@@ -240,6 +260,69 @@ async def _fresh_login_runs_sudo_tc(term: str, netdev: str) -> None:
         await fresh.close()
 
 
+@pytest.mark.no_hygiene_bracket  # pins test1 + test2; checks its own leftovers
+@pytest.mark.parametrize("cleared_by", ["repair", "expiry"])
+def test_a_host_impaired_by_itself_keeps_a_telnet_login(cleared_by: str) -> None:
+    """test2 loses everything it sends and receives, without a link, and otto keeps its login.
+
+    otto finds the interface by its telnet session, and keeps port 23 out of the
+    impairment both ways. A new login works, and test1's ping loses every packet.
+    """
+    asyncio.run(_host_alone_case(cleared_by))
+
+
+async def _host_alone_case(cleared_by: str) -> None:
+    for ne in (_TEST1, _TEST2):
+        await _assert_reachable(ne, host_data(ne)["ip"])
+    test1, test2 = _guard_host(_TEST1, "ssh"), _guard_host(_TEST2, "telnet")
+    assert not getattr(test2, "interfaces", None), f"{test2.id} declares interfaces"
+    lab = Lab(name="guard_e2e_alone")
+    lab.add_host(test1)
+    lab.add_host(test2)
+    try:
+        netdev = await guard_safety.netdev_of(test2)
+        async with guard_safety.kept_safe(test2, netdev, _TEST_BOUND_S, test2.repair):
+            expire = _GUARD_EXPIRE_S if cleared_by == "expiry" else _TEST_BOUND_S
+            report = await test2.impair(loss=100, expire=expire)
+            assert [e.netdev for e in report.applied] == [netdev, netdev]
+            out, into = report.applied
+            port = test2.telnet_options.port
+            assert f"TCP source port {port}" in out.exempt, out.exempt
+            assert f"TCP destination port {port}" in into.exempt, into.exempt
+            assert (out.timer_seen, into.timer_seen) == (True, True)
+            await guard_safety.assert_loses_all_but_logins(test2, netdev, port)
+
+            still = await exec_own(test2, "true", timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+            assert still.is_ok, f"the open telnet session to test2 stopped working: {still!r}"
+            await _fresh_login_runs_sudo_tc("telnet", netdev)
+            ping = f"ping -c 3 -W 1 {test2.ip}"
+            lost = await exec_own(test1, ping, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+            assert "100% packet loss" in lost.output, lost.output
+
+            if cleared_by == "repair":
+                repaired = await test2.repair()
+                assert [(r.cleared, r.timers_cancelled) for r in repaired.records] == [
+                    (True, 1),
+                    (True, 1),
+                ]
+            else:
+
+                async def _healed() -> bool:
+                    return await guard_safety.expire_timers(test2) == []
+
+                await wait_for_async(
+                    _healed,
+                    _GUARD_EXPIRE_POLL_MAX,
+                    interval=_EXPIRE_POLL_INTERVAL,
+                    on_timeout=f"test2's {_GUARD_EXPIRE_S}s expire timers did not end",
+                )
+            await guard_safety.assert_unimpaired(test2, netdev)
+            answered = await exec_own(test1, ping, timeout=_HOST_CMD_TIMEOUT, log=LogMode.QUIET)
+            assert answered.is_ok, f"test2 does not answer afterwards: {answered.output!r}"
+    finally:
+        await asyncio.gather(test1.close(), test2.close(), return_exceptions=True)
+
+
 async def _direction_state(site: _MgmtSite) -> DirectionState:
     """otto's read of the link's test2 -> test1 direction."""
     states = await read_link_states(site.lab)
@@ -300,7 +383,7 @@ async def _management_interface_case(term: str, cleared_by: str) -> None:
         assert "prio 1: root" in qdisc_text, qdisc_text
         assert "netem 20: parent 1:2" in qdisc_text, qdisc_text
         assert "protocol arp" in filter_text, filter_text
-        assert _sport_key(site.session_port) in filter_text, filter_text
+        assert guard_safety.sport_key(site.session_port) in filter_text, filter_text
         assert "flowid 1:1" in filter_text, filter_text
         assert kernel.kind == "whole", kernel
         assert kernel.guard is not None, kernel
@@ -374,7 +457,7 @@ async def _scoped_selector_case() -> None:
         assert kernel.guard is not None, kernel
         assert site.session_port in kernel.guard.source_ports, kernel
         assert kernel.guard.describe() == direction.exempt, (kernel, direction)
-        assert _sport_key(site.session_port) in filter_text, filter_text
+        assert guard_safety.sport_key(site.session_port) in filter_text, filter_text
 
 
 @pytest.mark.no_hygiene_bracket  # pins test1 + test2; checks its own leftovers

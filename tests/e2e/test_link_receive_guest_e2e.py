@@ -6,7 +6,9 @@ only marked end, and loses everything the guest receives there. otto's own
 login traffic is exempt, so the open session, a new login and the repair still
 work while a ping from ``test4`` is lost. A second test puts a small delay on
 what the guest sends and receives there, and has the guest list both by itself.
-A third one uses the guest's data interface, which otto does not log in through:
+Others do it without a link: the guest finds that interface by itself, impairs
+both ways, and is repaired by itself or by its own timers.
+A last group uses the guest's data interface, which otto does not log in through:
 an expire timer comes due there after somebody else put a qdisc in the place of
 the impairment, and has to leave that one alone.
 
@@ -22,7 +24,6 @@ have worked.
 
 import asyncio
 import contextlib
-import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -36,9 +37,9 @@ from otto.lifecycle import compensate, held_cancellation
 from otto.link import (
     ImpairmentParams,
     Link,
+    LinkCommandFailedError,
     LinkEndpoint,
     NetEmImpairer,
-    ScopedState,
     Selector,
     Way,
     impair_link,
@@ -47,25 +48,19 @@ from otto.link import (
 )
 from otto.link.params import FIRST_SELECTOR_BAND
 from otto.link.receive import (
-    HookKind,
-    ensure_qdiscs_readable,
     filter_command,
-    owns_root,
     qdisc_command,
     read_receive_side,
 )
 from otto.link.sentinel import IMPAIR_PS_COMMAND, parse_impair_ps
 from otto.link.site import Site
-from otto.link.sitecore import WHOLE_CLEAR, clear_of, read_site
+from otto.link.sitecore import WHOLE_CLEAR, clear_of
 from otto.link.timers import HeldTimer, identify_timers
 from otto.logger.mode import LogMode
 from otto.utils import wait_for_async
 from tests._fixtures import guard_safety
-from tests._fixtures.bed_hygiene import impair_timers_listed
 from tests._fixtures.labdata import element_for, host_data
 from tests.conftest import NETCAT_GUEST_GROUP
-
-logger = logging.getLogger(__name__)
 
 _TEST_BOUND_S = 300
 """Where a test here is ended, whatever it does."""
@@ -81,6 +76,7 @@ pytestmark = [
 _HOP = "test4"
 _GUEST = "ubu2404"
 _NETDEV = "eth1"
+_LOGIN_PORT = 22
 _HOP_TAP = "ubeth-mgmt"
 _DATA_NETDEV = "eth2"
 _DATA_TAP = "ubeth-data"
@@ -129,19 +125,6 @@ async def _guest_link(*, sends: bool = False) -> AsyncIterator[tuple[Lab, Any, A
     guest holds no redirect, no device, no timer of otto's and no safety timer.
     A test that impairs what the guest sends says so with *sends*, and gets the
     safety timer for that as well.
-
-    The repair would also clear what was there before, whoever put it there. So
-    nothing is touched unless the guest is clean: neither way of the interface
-    holds anything that the repair or a safety timer would delete, and the
-    guest has nothing of otto's on any other. A set-up that fails cancels what
-    it armed, and repairs nothing.
-
-    What the safety timers do not restore: they end an impairment, and no more.
-    One that finds otto's device already without its tree, or an ingress hook
-    without a filter, leaves both. The guest then answers as always, and the
-    next run refuses to start. A lost guest that was repaired only half-way can
-    be left like that. Both go by hand: ``tc qdisc del dev eth1 ingress``, then
-    ``ip link del dev`` with the name of the device.
     """
     async with _hosts() as (lab, hop, guest):
         hop.netem_capable = False
@@ -152,84 +135,30 @@ async def _guest_link(*, sends: bool = False) -> AsyncIterator[tuple[Lab, Any, A
                 name=_LINK_ID,
             )
         )
-        await guard_safety.refuse_old(guest, _NETDEV, guard_safety.ROOT, guard_safety.INGRESS)
-        side = await read_receive_side(guest, _NETDEV, strict=True)
-        assert (side.hook, side.info) == (HookKind.NONE, None), "not clean to begin"
-        await _assert_sends_unimpaired(guest)
-        found = await guest.impairments()
-        assert (found.entries, found.unread) == ((), ()), f"not clean to begin: {found}"
-
-        armed: list[str] = []
-        ready = False
-        what = f"the clean-up of {guest.id}/{_NETDEV}"
-
-        async def clean_up() -> None:
-            if ready:
-                await repair_link(lab, ident=_LINK_ID)
-                # Past here the guest is safe. Where it is not, the timers stay and end by
-                # themselves.
-                assert await read_receive_side(guest, _NETDEV, strict=True) == side
-                await _assert_sends_unimpaired(guest)
-            failures: list[str] = []
-            try:
-                await guard_safety.cancel(guest, _NETDEV, *armed)
-            except AssertionError as e:
-                failures.append(str(e))
-            try:
-                listed = await _run(guest, IMPAIR_PS_COMMAND)
-                assert listed.is_ok, repr(listed)
-                if left := impair_timers_listed(listed.output, guest.id):
-                    failures.append(f"expire timers are left: {left}")
-            except Exception as e:  # noqa: BLE001 - a cancel that failed is named all the same
-                failures.append(f"could not list the expire timers: {e!r}")
-            assert not failures, "; ".join(failures)
-
-        try:
-            # Each is noted first: a launch without an answer may have worked.
-            if sends:
-                armed.append(guard_safety.ROOT)
-                await guard_safety.arm(guest, _NETDEV, _TEST_BOUND_S)
-            armed.append(guard_safety.INGRESS)
-            await guard_safety.arm(guest, _NETDEV, _TEST_BOUND_S, device=side.device)
-            ready = True
+        async with guard_safety.kept_safe(
+            guest,
+            _NETDEV,
+            _TEST_BOUND_S,
+            lambda: repair_link(lab, ident=_LINK_ID),
+            sends=sends,
+        ):
             yield lab, hop, guest
-        except BaseException as exc:
-            held = held_cancellation(exc)
-            try:
-                await compensate(clean_up(), deadline=_TEST_BOUND_S, what=what, held=held)
-            except asyncio.CancelledError:
-                if held is None:  # it goes on as the cancellation, which hides the test's error
-                    logger.error(  # noqa: TRY400 - the traceback to show is the one of the test
-                        f"{what} was cancelled, after this error of the test", exc_info=exc
-                    )
-                raise
-            except Exception:
-                logger.exception(f"{what} failed as well, after the error of the test")
-            raise
-        await compensate(clean_up(), deadline=_TEST_BOUND_S, what=what)
 
 
-async def _assert_sends_unimpaired(guest: Any, netdev: str = _NETDEV) -> None:
-    """What the guest sends on the interface passes nothing that otto would delete.
+@contextlib.asynccontextmanager
+async def _guest_alone() -> AsyncIterator[tuple[Any, Any]]:
+    """The hop and the guest without a link, both ways of the guest's interface kept safe.
 
-    That is any netem, whoever's it is, and any root of a kind and handle that
-    otto writes: an empty ``prio 1:`` reads as clean, and the safety timer
-    deletes it all the same.
+    The guest declares no interface here, so otto finds the one by its own session.
+    The safety timers are for a fixed one, so the guest's addresses have to say
+    first that it is the same.
     """
-    shown = await _run(guest, qdisc_command(netdev))
-    assert shown.is_ok, f"could not read what {netdev} sends through: {shown!r}"
-    ensure_qdiscs_readable(shown.output)
-    assert "netem" not in shown.output, shown.output
-    assert not owns_root(NetEmImpairer(), shown.output), shown.output
-    tree = await read_site(guest, NetEmImpairer(), Site(guest.id, netdev))
-    assert tree == ScopedState.clean(), f"{netdev} is not clean: {tree}"
-
-
-async def _expire_timers(guest: Any) -> list[Any]:
-    """The expire timers of otto's that *guest* lists. No answer to that is a failure."""
-    listed = await _run(guest, IMPAIR_PS_COMMAND)
-    assert listed.is_ok, repr(listed)
-    return impair_timers_listed(listed.output, guest.id)
+    async with _hosts() as (_lab, hop, guest):
+        found = await guard_safety.netdev_of(guest)
+        assert found == _NETDEV, f"otto reaches {guest.id} on {found}, and not on {_NETDEV}"
+        guest.interfaces = {}
+        async with guard_safety.kept_safe(guest, _NETDEV, _TEST_BOUND_S, guest.repair):
+            yield hop, guest
 
 
 @contextlib.asynccontextmanager
@@ -250,8 +179,8 @@ async def _data_link() -> AsyncIterator[tuple[Lab, Any]]:
             )
         )
         await guard_safety.refuse_old(guest, _DATA_NETDEV, guard_safety.ROOT)
-        await _assert_sends_unimpaired(guest, _DATA_NETDEV)
-        assert await _expire_timers(guest) == [], "not clean to begin"
+        await guard_safety.assert_sends_unimpaired(guest, _DATA_NETDEV)
+        assert await guard_safety.expire_timers(guest) == [], "not clean to begin"
         armed = False
 
         async def clean_up() -> None:
@@ -260,8 +189,8 @@ async def _data_link() -> AsyncIterator[tuple[Lab, Any]]:
                 if _SOMEBODYS_ROOT in shown.output:
                     await _run(guest, f"tc qdisc del dev {_DATA_NETDEV} root", sudo=True)
                 await repair_link(lab, ident=_DATA_LINK_ID)
-                await _assert_sends_unimpaired(guest, _DATA_NETDEV)
-                assert await _expire_timers(guest) == []
+                await guard_safety.assert_sends_unimpaired(guest, _DATA_NETDEV)
+                assert await guard_safety.expire_timers(guest) == []
             await guard_safety.cancel(guest, _DATA_NETDEV, guard_safety.ROOT)
 
         what = f"the clean-up of {guest.id}/{_DATA_NETDEV}"
@@ -284,12 +213,18 @@ async def _fresh_login() -> None:
         assert shown.is_ok, f"a new login to the guest could not run sudo tc: {shown!r}"
 
 
+async def _is_answered(hop: Any, guest: Any) -> bool:
+    """Whether *guest* answers a ping of *hop*; ``False`` only when every packet was lost."""
+    pinged = await _run(hop, f"ping -c 3 -W 1 {guest.ip}")
+    assert pinged.is_ok or "100% packet loss" in pinged.output, repr(pinged)
+    return pinged.is_ok
+
+
 @pytest.mark.asyncio
 async def test_a_guest_that_loses_all_it_receives_keeps_ottos_login() -> None:
     """100% loss on what the guest receives: otto stays logged in, everyone else is cut off."""
     async with _guest_link() as (lab, hop, guest):
-        ping = f"ping -c 3 -W 1 {guest.ip}"
-        assert (await _run(hop, ping)).is_ok, "the guest does not answer before the test"
+        assert await _is_answered(hop, guest), "the guest does not answer before the test"
 
         report = await impair_link(
             lab,
@@ -304,12 +239,100 @@ async def test_a_guest_that_loses_all_it_receives_keeps_ottos_login() -> None:
 
         assert (await _run(guest, "true")).is_ok, "the open session stopped working"
         await asyncio.wait_for(_fresh_login(), timeout=_FRESH_LOGIN_BOUND)
-        lost = await _run(hop, ping)
-        assert "100% packet loss" in lost.output, lost.output
+        assert not await _is_answered(hop, guest)
 
         repaired = await repair_link(lab, ident=_LINK_ID)
         assert [p.describe() for p in repaired.cleared] == [f"{guest.id}/{_NETDEV} (in)"]
-        assert (await _run(hop, ping)).is_ok, "the guest does not answer after the repair"
+        assert await _is_answered(hop, guest), "the guest does not answer after the repair"
+
+
+async def _assert_as_before(hop: Any, guest: Any) -> None:
+    """Nothing of otto's is on the guest any more, and it answers."""
+    await guard_safety.assert_unimpaired(guest, _NETDEV)
+    assert await _is_answered(hop, guest), "the guest does not answer"
+
+
+@pytest.mark.asyncio
+async def test_a_guest_impaired_by_itself_keeps_ottos_login() -> None:
+    """100% loss both ways, with no link and no interface declared, and otto stays logged in.
+
+    The timers come due long after the test has ended, so it is the repair that clears.
+    """
+    async with _guest_alone() as (hop, guest):
+        assert await _is_answered(hop, guest), "the guest does not answer before the test"
+        report = await guest.impair(loss=100, expire=_TEST_BOUND_S)
+        assert [(e.netdev, e.way, e.timer_seen) for e in report.applied] == [
+            (_NETDEV, Way.OUT, True),
+            (_NETDEV, Way.IN, True),
+        ]
+        out, into = report.applied
+        assert "TCP source port 22" in out.exempt, out.exempt
+        assert "TCP destination port 22" in into.exempt, into.exempt
+
+        assert (await _run(guest, "true")).is_ok, "the open session stopped working"
+        await asyncio.wait_for(_fresh_login(), timeout=_FRESH_LOGIN_BOUND)
+        assert not await _is_answered(hop, guest)
+        await guard_safety.assert_loses_all_but_logins(guest, _NETDEV, _LOGIN_PORT)
+
+        repaired = await guest.repair()
+        assert [(r.netdev, r.way, r.cleared, r.timers_cancelled) for r in repaired.records] == [
+            (_NETDEV, Way.OUT, True, 1),
+            (_NETDEV, Way.IN, True, 1),
+        ]
+        await _assert_as_before(hop, guest)
+
+
+@pytest.mark.asyncio
+async def test_a_guest_heals_by_its_own_timers() -> None:
+    """The same, and nobody repairs it: both expire timers clear what they are for."""
+    async with _guest_alone() as (hop, guest):
+        report = await guest.impair(loss=100, expire=_EXPIRE_S)
+        assert [(e.netdev, e.way, e.timer_seen) for e in report.applied] == [
+            (_NETDEV, Way.OUT, True),
+            (_NETDEV, Way.IN, True),
+        ]
+        await guard_safety.assert_loses_all_but_logins(guest, _NETDEV, _LOGIN_PORT)
+        assert not await _is_answered(hop, guest)
+
+        async def is_healed() -> bool:
+            return await guard_safety.expire_timers(guest) == []
+
+        await wait_for_async(
+            is_healed,
+            2 * _EXPIRE_S,
+            interval=1.0,
+            on_timeout=f"the expire timers on {guest.id} did not end",
+        )
+        await _assert_as_before(hop, guest)
+
+
+@pytest.mark.asyncio
+async def test_the_host_clears_what_a_link_placed_and_the_other_way_round() -> None:
+    """One port that nothing uses, impaired by one form and repaired by the other."""
+    port = Selector(port=5201, proto="tcp")
+    named: dict[str, Any] = {"interface": _NETDEV, "port": port.port, "proto": port.proto}
+    async with _guest_link(sends=True) as (lab, hop, guest):
+        await impair_link(
+            lab,
+            ident=_LINK_ID,
+            params=ImpairmentParams(delay_ms=20.0),
+            selector=port,
+            expire=_TEST_BOUND_S,
+        )
+        by_host = await guest.repair(**named)
+        assert [(r.way, r.cleared, r.timers_cancelled) for r in by_host.records] == [
+            (Way.OUT, True, 1),
+            (Way.IN, True, 1),
+        ]
+        await _assert_as_before(hop, guest)
+
+        await guest.impair(delay=20, expire=_TEST_BOUND_S, **named)
+        by_link = await repair_link(lab, ident=_LINK_ID, selector=port)
+        assert (len(by_link.cleared), by_link.timers_cancelled) == (2, 2)
+        await _assert_as_before(hop, guest)
+
+        with pytest.raises(LinkCommandFailedError, match="there is no interface 'ottonone0'"):
+            await guest.repair(interface="ottonone0")
 
 
 @pytest.mark.asyncio
@@ -475,7 +498,7 @@ async def test_an_expire_timer_clears_its_own_impairment(
         assert ("user@0.service" in group.output) == (way == "systemd-run"), group.output
 
         async def is_done() -> bool:
-            return await _expire_timers(guest) == []
+            return await guard_safety.expire_timers(guest) == []
 
         await wait_for_async(
             is_done,
@@ -483,7 +506,7 @@ async def test_an_expire_timer_clears_its_own_impairment(
             interval=1.0,
             on_timeout=f"the expire timer on {guest.id} did not end",
         )
-        await _assert_sends_unimpaired(guest, _DATA_NETDEV)
+        await guard_safety.assert_sends_unimpaired(guest, _DATA_NETDEV)
 
 
 @pytest.mark.asyncio
@@ -506,12 +529,12 @@ async def test_an_expire_timer_leaves_what_somebody_put_there_since(port: Select
             sudo=True,
         )
         assert replaced.is_ok, repr(replaced)
-        assert len(await _expire_timers(guest)) == 1, (
+        assert len(await guard_safety.expire_timers(guest)) == 1, (
             "the premise: the timer was not due before the qdisc was replaced"
         )
 
         async def is_done() -> bool:
-            return await _expire_timers(guest) == []
+            return await guard_safety.expire_timers(guest) == []
 
         await wait_for_async(
             is_done,
