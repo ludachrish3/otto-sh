@@ -1094,7 +1094,7 @@ local tip adds what CI cannot run, and the cheap static lanes beside it**:
 `make check-breaking` over the landing range; `make check-vocabulary` (the
 vocabulary guard, seconds long) for every diff; `make check-python` and `make
 collect-check` for any diff that touches Python; and the bed lanes the diff
-reaches that are not [hosted](#hosted-lanes): `make coverage-bed` (the bed half of
+reaches that are neither [hosted](#hosted-lanes) nor suspended: `make coverage-bed` (the bed half of
 `make coverage`'s selection) or its parts that are not, and the diff's own bed lanes ([the class table](#gate-class-table) below has every
 column). The hostless matrix, `make docs` and `make check-ts` are not local
 tip lanes: CI runs them before anything lands, and `make nox-hostless` stays
@@ -1776,7 +1776,7 @@ the first. A lock on `otto-gate-stamps/.lock` keeps two runs from
 interleaving their writes, and the pre-push check holds it shared while it
 reads, so it judges one state of the store and never sees a write half done.
 The always lane (`make check-vocabulary`), the static lanes (`make
-check-python`, `make collect-check`) and the bed lanes that are not hosted are stamped. It skips the one **live** lane, `make check-breaking`: it depends
+check-python`, `make collect-check`) and the bed lanes that are neither hosted nor suspended are stamped. It skips the one **live** lane, `make check-breaking`: it depends
 on the pushed range and the push runs it (`.githooks/pre-push`), so a stamp
 for it would certify the wrong thing. `make coverage-bed` (or its parts that are not hosted)
 is the suite lane of every `BED_REACH` tip, a pass/fail lane that leaves no coverage stamp; `make
@@ -1792,12 +1792,12 @@ the lane (so `make gate-scope` and the census keep saying what a change
 reaches, with the reason beside it), but the plan lists it under `suspended`
 rather than `stamped`: `make gate-tip` prints it and runs nothing, writes no
 stamp, the pre-push check demands none, and the `local-gate` digest omits it.
-Today the table is empty. It held `make chaos` and `make chaos-embedded` from
-2026-11-09, while a warm reboot stranded a lab VM
-([#978](https://github.com/ludachrish3/otto-sh/issues/978));
-[#985](https://github.com/ludachrish3/otto-sh/issues/985) moved the reboot scenarios
-onto [the chaos reboot guest](architecture/subsystems/chaos-guest.md), whose reboot
-strands nothing, and emptied it.
+Today it holds `make chaos` and `make chaos-embedded`: they took most of a
+gate's time, and [the nightly](#the-nightlys-bed-lanes) runs both on GitHub.
+No pull request runs them, so what breaks one shows the next morning, and is
+fixed forward. After a change to the chaos tests or to how otto reboots,
+interrupts or cleans up, run them by hand, on the local bed or on GitHub
+([Starting lanes by hand](#starting-lanes-by-hand)).
 
 (hosted-lanes)=
 **Hosted lanes.** `HOSTED_LANES` in `scripts/gate_scope.py` maps a lane key

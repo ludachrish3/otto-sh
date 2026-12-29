@@ -543,9 +543,8 @@ changelog: ## (Build & Release) Regenerate the WHOLE of CHANGELOG.md from conven
 # replay soak, hermetic conformance over EVERY cell (the lane's default samples
 # 8), and the BusyBox artifact tier (CI runs it per push; a release is cut
 # locally and runs it anyway — owner's call). NOT the chaos lanes: `chaos` and
-# `chaos-embedded` are on demand only, by owner decision (see
-# docs/architecture/quality-gates.md; #643 tracks a scheduled dev-VM run), and
-# the release census names them as its exemption. One plain `@$(MAKE)` line
+# `chaos-embedded` are not part of the release, by owner decision (the nightly
+# runs them; see docs/architecture/quality-gates.md), and the release census names them as its exemption. One plain `@$(MAKE)` line
 # per lane: make aborts at the first
 # non-zero line, so a red lane — or one that collected nothing (exit 5) — stops
 # the release right there. COUNT=1 throughout: completeness is a selection
@@ -554,9 +553,9 @@ changelog: ## (Build & Release) Regenerate the WHOLE of CHANGELOG.md from conven
 # tests/unit/test_tier_marker_invariants.py (G13) and exercised for real by
 # tests/unit/test_make_release_lanes.py; the release census in
 # tests/unit/test_lane_invariants.py proves no collected test is left out.
-release-campaign: ## (Build & Release) Run every lane the default gates exclude, once each: stability (all tiers, COUNT=1), the console-release bed proof, dashboard-soak, hermetic conformance over EVERY cell, the BusyBox artifact tier, then the host-record lane on every Python — not the chaos lanes (on demand only; see docs/architecture/quality-gates.md). Invoked by `make release`; dev VM only (lab VMs + Zephyr guests). Measured at COUNT=1 on the dev VM: stability ~7 min, dashboard-soak ~1 min, conformance ~30 s, busybox ~15 s (measured 2026-10-14); console-release-bed ~17 min (estimated from the bed diagnostic's per-cycle times, not yet measured as a lane) — the whole campaign ≈ 26 min.
+release-campaign: ## (Build & Release) Run every lane the default gates exclude, once each: stability (all tiers, COUNT=1), the console-release bed proof, dashboard-soak, hermetic conformance over EVERY cell, the BusyBox artifact tier, then the host-record lane on every Python — not the chaos lanes (the nightly runs them; see docs/architecture/quality-gates.md). Invoked by `make release`; dev VM only (lab VMs + Zephyr guests). Measured at COUNT=1 on the dev VM: stability ~7 min, dashboard-soak ~1 min, conformance ~30 s, busybox ~15 s (measured 2026-10-14); console-release-bed ~17 min (estimated from the bed diagnostic's per-cycle times, not yet measured as a lane) — the whole campaign ≈ 26 min.
 	$(call bed_acquire,release-campaign)
-	@$(SAY) "release campaign: every excluded lane, once (stability, console-release-bed, soak, conformance=all, busybox, host-record; chaos is on demand only)"
+	@$(SAY) "release campaign: every excluded lane, once (stability, console-release-bed, soak, conformance=all, busybox, host-record; chaos runs in the nightly)"
 	@$(MAKE) stability COUNT=1 $(call bed_fail)
 	@$(MAKE) console-release-bed $(call bed_fail)
 	@$(MAKE) dashboard-soak $(call bed_fail)

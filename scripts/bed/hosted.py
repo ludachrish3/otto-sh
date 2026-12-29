@@ -1,9 +1,10 @@
 """Which lab-bed lanes a change needs on GitHub, which of them ran, and the verdict on them.
 
-A lane the local gate no longer runs is one of ``gate_scope.HOSTED_LANES``: a CI job runs it on a
-runner (``.github/workflows/bed.yml``). GitHub counts a skipped job as passed, so an always-running
-job (``bed`` in ``ci.yml``) decides instead: red when the scope calculation failed, or when a lane
-the change needs did not pass. This file holds the three decisions it takes:
+A lane that a pull request runs in place of the local gate is one of ``gate_scope.HOSTED_LANES``:
+a CI job runs it on a runner (``.github/workflows/bed.yml``). GitHub counts a skipped job as
+passed, so an always-running job (``bed`` in ``ci.yml``) decides instead: red when the scope
+calculation failed, or when a lane the change needs did not pass. This file holds the
+three decisions it takes:
 
 * ``RUNNER_LANES``: the one table of what ``bed.yml`` can run and the ``lanes`` verb that turns it
   into the job matrices of a run;

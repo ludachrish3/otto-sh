@@ -959,7 +959,10 @@ LIVE_GOALS = RANGE_TARGETS
 """History-dependent goals: run by the push itself over the pushed range, never stamped."""
 STAMPED_GOALS = ALWAYS_GOALS + STATIC_GOALS + BED_GOALS
 """Every goal a tip can emit that the runner stamps by tree."""
-SUSPENDED_LANES: "dict[str, str]" = {}
+SUSPENDED_LANES: "dict[str, str]" = {
+    "make chaos": "the nightly runs it on GitHub (#2346)",
+    "make chaos-embedded": "the nightly runs it on GitHub (#2346)",
+}
 """Lane keys the owner has suspended, each with its reason — the ONE place that decides.
 
 The oracle still names a suspended lane (a chaos-tree change still *reaches* the chaos
@@ -985,7 +988,7 @@ demands no stamp for it, and the `local-gate` digest omits it. A hosted lane
 still *reaches* the bed (:attr:`Plan.reaches_bed`), so a stamp is never carried across a change
 it would re-run on.
 A lane joins the table once it has earned it (docs/contributing.md, "Hosted lanes"); a lane that is
-not here runs locally."""
+neither here nor in :data:`SUSPENDED_LANES` runs locally."""
 
 
 def held_back(key: str) -> "tuple[str, str] | None":

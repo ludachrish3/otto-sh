@@ -518,6 +518,11 @@ def test_the_nightly_lanes_are_in_a_call_but_never_in_a_pull_requests_or_a_manua
         assert not set(nightly) & set(_keys(ran["unix"]) + _keys(ran["guests"])), event
 
 
+def test_a_lane_the_local_gate_leaves_out_runs_in_the_nightly():
+    """Neither a gate nor a pull request runs a suspended lane, so the nightly must."""
+    assert set(gate_scope.SUSPENDED_LANES) <= set(hosted.NIGHTLY_LANES)
+
+
 def test_the_word_nightly_asks_for_the_nightly_lanes_on_any_event():
     assert all(hosted.RUNNER_LANES[key].by_hand for key in hosted.NIGHTLY_LANES)
     for event in ("schedule", "workflow_dispatch", "pull_request"):
