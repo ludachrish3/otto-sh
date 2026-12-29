@@ -32,7 +32,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Collection, Generator
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from typing_extensions import final
 
@@ -50,6 +50,7 @@ from .commands import (
 )
 from .hostio import (
     VERIFY_FAILED,
+    ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
 )
@@ -399,20 +400,25 @@ def _is_kernels(root: RootKind, state: ScopedState) -> bool:
 
 
 def ensure_not_foreign(host: Any, netdev: str, state: ScopedState) -> None:
+    """Refuse to change *netdev* when *state* is a tree that otto did not make."""
+    if state.kind == "foreign":
+        _refuse_foreign(host, netdev)
+
+
+def _refuse_foreign(host: Any, netdev: str) -> NoReturn:
     """Refuse to mutate a root qdisc otto did not generate.
 
-    A ``ValueError``, matching the package's convention for a STRUCTURAL
-    refusal: nothing failed, otto is declining. That is what makes a sweep skip
+    An :class:`~otto.link.hostio.ImpairmentRefusedError`, a ``ValueError``: nothing
+    failed, otto is declining. That is what makes a sweep skip
     the link rather than collect it as a failure — a foreign qdisc was never
     otto's impairment, so "repair every link" has nothing to do here. The
     single-link paths still refuse loudly: the CLI catches ``ValueError`` and
     ``RuntimeError`` alike.
     """
-    if state.kind == "foreign":
-        raise ValueError(
-            f"{host.id}/{netdev} has a foreign qdisc otto did not create — "
-            "refusing to modify it (clear it manually with tc if it is expendable)"
-        )
+    raise ImpairmentRefusedError(
+        f"{host.id}/{netdev} has a foreign qdisc otto did not create — "
+        "refusing to modify it (clear it manually with tc if it is expendable)"
+    )
 
 
 def _ensure_writable(change: "SiteChange", view: SiteView, write: Write) -> None:
@@ -421,7 +427,7 @@ def _ensure_writable(change: "SiteChange", view: SiteView, write: Write) -> None
     For otto's own device :attr:`SiteView.kept` says it, whether it is used or not.
     """
     if view.side is None and not change.may(write, view):
-        ensure_not_foreign(change.host, change.site.netdev, ScopedState.foreign())
+        _refuse_foreign(change.host, change.site.netdev)
 
 
 def _has_root_of_ottos(state: ScopedState) -> bool:
@@ -436,7 +442,7 @@ def ensure_selector_capable(host: Any, impairer: LinkImpairer) -> None:
     """Refuse ``--port`` routed to an impairer that cannot scope by selector."""
     if not impairer.supports_selectors:
         name = getattr(host, "impairer", None) or type(impairer).__name__
-        raise ValueError(
+        raise ImpairmentRefusedError(
             f"impairer {name!r} does not support port-scoped impairment (--port); "
             f"host {host.id!r} needs a selector-capable impairer"
         )
@@ -448,7 +454,7 @@ def ensure_guard_capable(host: Any, impairer: LinkImpairer, protection: "Protect
         return
     name = getattr(host, "impairer", None) or type(impairer).__name__
     leg = protection.legs[0].describe() if protection.legs else "traffic otto depends on"
-    raise ValueError(
+    raise ImpairmentRefusedError(
         f"refusing to impair {protection.netdev!r} on {host.id!r}: it carries {leg}, "
         f"and the host's impairer {name!r} cannot build a guard"
     )
@@ -473,7 +479,7 @@ def ensure_queue_length(host: Any, netdev: str, qlen: int, *, guarded: bool) -> 
     """Refuse a device whose transmit queue length is 0; *guarded* says why a guard needs one."""
     if qlen == 0:
         why = ", and a guarded tree's bands are sized from it" if guarded else ""
-        raise ValueError(
+        raise ImpairmentRefusedError(
             f"refusing to impair {netdev!r} on {host.id!r}: its transmit queue length is 0{why}"
         )
 
@@ -491,7 +497,7 @@ def _ensure_selector_spares_the_guard(
                 (leg.describe() for leg in protection.legs if leg.port == port),
                 "traffic otto depends on",
             )
-            raise ValueError(
+            raise ImpairmentRefusedError(
                 f"refusing to impair port {selector.port_text} on "
                 f"{host.id!r}/{protection.netdev!r}: TCP port {port} carries {leg} "
                 "and is kept unimpaired"
@@ -508,7 +514,7 @@ async def _ensure_protection(change: "SiteChange") -> None:
     if protection is None:
         return
     if protection.refusal is not None:
-        raise ValueError(protection.refusal)
+        raise ImpairmentRefusedError(protection.refusal)
     if protection.guard is None:
         return
     ensure_guard_capable(host, impairer, protection)
@@ -1633,7 +1639,7 @@ def _assign_band(owner: SiteOwner, site: Site, state: ScopedState) -> int:
     for band in range(FIRST_SELECTOR_BAND, FIRST_SELECTOR_BAND + MAX_SELECTORS):
         if band not in used:
             return band
-    raise ValueError(
+    raise ImpairmentRefusedError(
         f"{owner.subject(site)} already has {MAX_SELECTORS} port-scoped impairments on "
         f"{site.host_id}/{site.netdev} (limit {MAX_SELECTORS}) — repair one first"
     )
@@ -1644,9 +1650,8 @@ def _ensure_no_collision(
 ) -> None:
     """Refuse *selector* when it overlaps an existing one without strict nesting.
 
-    A ``ValueError`` — the structural refusal: nothing failed, otto is
-    declining, and no state has been touched. Overlapping selectors must nest
-    so "the narrowest wins" always names one of them; see
+    Nothing failed, otto is declining, and no state has been touched.
+    Overlapping selectors must nest so "the narrowest wins" always names one of them; see
     :func:`~otto.link.params.collides`.
     """
     for existing in state.selectors:
@@ -1664,7 +1669,7 @@ def _ensure_no_collision(
             if selector.proto is None or selector.side is None
             else ""
         )
-        raise ValueError(
+        raise ImpairmentRefusedError(
             f"{selector.describe()} collides with {existing.describe()} on "
             f"{owner.name} {owner.direction} "
             f"({site.describe()}): {reason}, overlapping ports {span}. "
@@ -1802,13 +1807,13 @@ async def _connect(change: SiteChange, target: ScopedState, view: SiteView) -> S
     Raises:
         LinkCommandFailedError: a command failed, or somebody has put a hook on
             the interface since it was read.
-        ValueError: the device has a qdisc of somebody else's.
+        ImpairmentRefusedError: the device has a qdisc of somebody else's.
     """
     host, netdev = change.host, change.site.netdev
     current = view.outputs.state if view.outputs else ScopedState.clean()
     device = netdev if view.side is None else view.side.device
     if not _may_restore(change, view, target):
-        ensure_not_foreign(host, device, ScopedState.foreign())
+        _refuse_foreign(host, device)
     if view.device is None:
         await make_device(host, device, change.created, complete=change.complete)
     built = target
@@ -1920,10 +1925,19 @@ class _Target:
     """The selector whose band is written even when its parameters stay the same."""
 
 
+def _merged(params: ImpairmentParams, there: ImpairmentParams | None) -> ImpairmentParams:
+    """Merge *params* over what is *there*, and refuse a mix that cannot be applied."""
+    merged = params.merged_over(base=there or ImpairmentParams())
+    try:
+        merged.validate()
+    except ValueError as e:
+        raise ImpairmentRefusedError(str(e)) from e
+    return merged
+
+
 def _whole_target(params: ImpairmentParams, state: ScopedState, guard: Guard | None) -> _Target:
     """Merge *params* over the whole-link state; a merge to empty clears the interface."""
-    merged = params.merged_over(base=state.whole or ImpairmentParams())
-    merged.validate()
+    merged = _merged(params, state.whole)
     clean = ScopedState.clean()
     target = clean if merged.is_empty() else ScopedState.whole_link(params=merged, guard=guard)
     return _Target(merged, target, WHOLE_CLEAR, clean)
@@ -1938,8 +1952,7 @@ def _selector_target(
 ) -> _Target:
     """Merge *params* over *selector*'s own state; a merge to empty leaves the other selectors."""
     prior = state.selectors.get(selector)
-    merged = params.merged_over(base=ImpairmentParams() if prior is None else prior[1])
-    merged.validate()
+    merged = _merged(params, None if prior is None else prior[1])
     without = state if prior is None else _without_selector(state, selector)
     if without.kind == "scoped":
         without = replace(without, guard=guard)
@@ -1997,15 +2010,17 @@ async def impair_site(
         ensure_usable(host.id, site.netdev, view.side, owner)
     ensure_not_foreign(host, view.device or site.netdev, state)
     if view.kept:
-        raise ValueError(f"refusing to impair {change.where}: {view.kept}")
+        raise ImpairmentRefusedError(f"refusing to impair {change.where}: {view.kept}")
     _ensure_writable(change, view, Write.PUT)
     if selector is None and state.kind == "scoped":
-        raise ValueError(
+        raise ImpairmentRefusedError(
             f"{owner.subject(site)} has port-scoped impairments — "
             "repair them first or impair with --port"
         )
     if selector is not None and state.kind == "whole":
-        raise ValueError(f"{owner.subject(site)} has a {owner.whole} impairment — repair it first")
+        raise ImpairmentRefusedError(
+            f"{owner.subject(site)} has a {owner.whole} impairment — repair it first"
+        )
     if selector is not None:
         _ensure_no_collision(owner, site, state, selector)
     change.prior = view
@@ -2061,7 +2076,7 @@ async def impair_sites(
     error of :func:`retire_changes` that they are.
 
     Raises:
-        ValueError: a refusal.
+        ImpairmentRefusedError: otto declines to change one of the sites.
         LinkCommandFailedError: a command or a read failed, or did not take.
         UnfinishedCleanupError: every site was impaired, and a timer or a
             device that had to go may still be there.
@@ -2113,8 +2128,8 @@ async def clear_site(change: SiteChange) -> ClearOutcome:
     before that: what was cleared, how many timers went, and why a device stayed.
 
     Raises:
-        ValueError: a refusal, for instance somebody else's tree, or a redirect
-            to a device that is gone.
+        ImpairmentRefusedError: otto declines, for instance over somebody else's
+            tree, or a redirect to a device that is gone.
         UnfinishedCleanupError: the clear was made and verified, and one of the
             timers could not be discarded and may still run, or the redirect
             or the device could not be removed.
@@ -2138,7 +2153,7 @@ async def _clear(change: SiteChange) -> None:
     ensure_not_foreign(host, device, state)
     if view.side is not None and view.side.gone:
         # Like a foreign tree: nothing shows whose the redirect is, and the link is not in order.
-        raise ValueError(f"{change.where}: {view.lost}")
+        raise ImpairmentRefusedError(f"{change.where}: {view.lost}")
     if site.way is Way.IN and state.kind == "clean":
         # Nothing is impaired. What is left there goes as it does after a clear.
         change.emptied = selector is None or _is_left_by_a_port(change.impairer, view)
@@ -2149,7 +2164,7 @@ async def _clear(change: SiteChange) -> None:
         target = ScopedState.clean()
     else:
         if state.kind == "whole":
-            raise ValueError(
+            raise ImpairmentRefusedError(
                 f"{change.owner.subject(site)} has a {change.owner.whole} impairment — "
                 "repair it without --port"
             )

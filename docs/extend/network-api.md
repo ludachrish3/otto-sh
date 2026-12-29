@@ -246,6 +246,12 @@ states = await read_link_states(lab)  # every link's current impairment, list's 
 await repair_link(lab, ident="edge")
 ```
 
+When otto declines to change an interface, for example because it has a qdisc of somebody
+else's, `impair_link` and `repair_link` raise `otto.link.ImpairmentRefusedError`. The message
+says why. It is a `ValueError`. A plain `ValueError` is about something else, such as a name
+that no link has, or comes from a custom impairer that cannot read what is there. A command that failed is a `LinkCommandFailedError`, which is a
+`RuntimeError`.
+
 To take the values as the CLI spells them (`"50ms"`, `"2%"`, `"10mbit"`), let
 `impair_request` read them. A value it cannot use raises
 {class}`~otto.errors.InvalidOptionError` with the CLI's message:

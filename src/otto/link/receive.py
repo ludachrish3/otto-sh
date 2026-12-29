@@ -31,11 +31,11 @@ from typing import Any, TypeGuard
 
 from typing_extensions import final
 
-from ..errors import OttoError
 from ..host.exit_status import ran_to_its_end
 from ..host.shell_quote import shell_operand
 from ..result import CommandResult
 from .hostio import (
+    ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
     exec_read,
@@ -618,7 +618,7 @@ class CommandRejectedError(LinkCommandFailedError):
         super().__init__(f"{host.id}: {self.what}")
 
 
-class ReceiveUnsupportedError(OttoError, ValueError):
+class ReceiveUnsupportedError(ImpairmentRefusedError):
     """The host, or its impairer, lacks what it takes to impair what an interface receives."""
 
 
@@ -842,12 +842,12 @@ async def remove_device(host: Any, device: str, *, complete: bool = False) -> No
 def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: SiteOwner) -> None:
     """Refuse a device or a hook that is not otto's, or may not be."""
     if side.taken:
-        raise ValueError(
+        raise ImpairmentRefusedError(
             f"{host_id} has a device {side.device} otto did not create — otto needs that name for "
             f"what {netdev} receives"
         )
     if side.hook is HookKind.OURS and side.info is not None and not side.info.up:
-        raise ValueError(
+        raise ImpairmentRefusedError(
             f"refusing to impair what {host_id} receives on {netdev}: otto's device {side.device} "
             f"is down, so everything {netdev} receives is lost; repair {owner.repairs} first"
         )
@@ -866,7 +866,7 @@ def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: SiteOwner
             f". Its redirect points at a device that is gone, so it drops what {netdev} "
             f"receives: {removes}"
         )
-    raise ValueError(said)
+    raise ImpairmentRefusedError(said)
 
 
 async def _shown_filters(host: Any, device: str, *, complete: bool) -> str:
@@ -900,7 +900,7 @@ async def ensure_receive_works(
     Raises:
         ReceiveUnsupportedError: the host does not know a command or what it
             asks for. The sentence names it.
-        ValueError: the host rejected a command for another reason, prints the
+        ImpairmentRefusedError: the host rejected a command for another reason, prints the
             redirect in a form otto does not know, or has somebody else's
             device with the trial's name.
         LinkCommandFailedError: the trial's device could not be removed, or
@@ -914,7 +914,7 @@ async def ensure_receive_works(
     refused, lacks = "", True
     if device in links:
         if not is_own(links[device]):
-            raise ValueError(f"{host.id} has a device {device} otto did not create")
+            raise ImpairmentRefusedError(f"{host.id} has a device {device} otto did not create")
         await remove_device(host, device, complete=complete)
     ending = functools.partial(discard_device, host, device, created, complete=complete)
     async with undone_after(ending, what=f"otto's trial device {device} on {host.id}"):
@@ -933,7 +933,7 @@ async def ensure_receive_works(
                 lacks = False
                 refused = f"its tc prints a redirect in a form otto does not know: {shown!r}"
     if refused:
-        raise (ReceiveUnsupportedError if lacks else ValueError)(
+        raise (ReceiveUnsupportedError if lacks else ImpairmentRefusedError)(
             f"refusing to impair what {host.id!r} receives on {netdev!r}: {refused}; "
             f"impair only the direction it sends with {owner.sends_only_hint(host.id)}"
         )

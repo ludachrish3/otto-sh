@@ -86,10 +86,16 @@ class LinkNotMeasuredError(OttoError, RuntimeError):
 
 
 class ImpairmentRefusedError(OttoError, ValueError):
-    """otto declines to impair a host, or to look for its impairments there.
+    """otto declines to impair or to repair an interface, or to ask a host for its impairments.
 
-    Decided from what the host is declared to be, before any command. Nothing
-    failed, so it is a ``ValueError``, like every refusal of this package.
+    The message says why: what the host is declared to be, what is on the
+    interface, or what otto would lose with it. Nothing failed, so it is a
+    ``ValueError``, like every refusal of this package. An answer that otto
+    cannot read is not one of these.
+
+    It speaks for the one interface it names. Of a link with several, an
+    earlier one may have been changed and put back by then; the log says when
+    that did not work.
     """
 
 
