@@ -92,8 +92,8 @@ test1@ottoifb77  leftover: a device of otto's that serves no interface
   has such devices too, until it ends.
 - A device can hold an impairment without proof that what the interface receives
   goes through it. That is so when something else is in the way: another filter
-  before otto's redirect, a filter that only copies packets there, or a `clsact`
-  hook. The row names the impairment and says that its effect could not be determined:
+  before otto's redirect, a filter that only copies packets there, or a hook otto
+  did not create. The row names the impairment and says that its effect could not be determined:
 
   ```text
   test1@eth1  in: leftover: otto's device ottoifb3 with delay 50ms, but whether anything received goes through it could not be determined

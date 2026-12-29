@@ -31,6 +31,7 @@ from otto.result import CommandResult, Status
 from ._receive_model import Ifb, ReceiveHost
 from ._tc_render import GUARDED_ROOT_LINE, ROOT_LINE, KernelHost, filter_show_text
 from ._timer_host import install_clock
+from .test_roots import _CannotSay
 
 imp = NetEmImpairer()
 DEV, IFB = "eth1.100", "ottoifb2"
@@ -239,14 +240,17 @@ class TestARootPutThereDuringTheChange:
 ####################
 
 
-async def _rebuilt(host: KernelHost, selector: Selector, *, rejected: str) -> None:
+async def _rebuilt(
+    host: KernelHost, selector: Selector, *, rejected: str, impairer: NetEmImpairer = imp
+) -> None:
     """Clear *selector* by an impair, interrupt it once it is gone, and reject *rejected* after."""
     host.sudo_commands.clear()
 
     def reject() -> None:
         host.broken = rejected
 
-    await _interrupted(host, "tc qdisc del", _impair(host, NOTHING, selector), then=reject)
+    undone = _impair(host, NOTHING, selector, impairer=impairer)
+    await _interrupted(host, "tc qdisc del", undone, then=reject)
 
 
 class TestTheCleanUp:
@@ -384,6 +388,16 @@ class TestTheCleanUp:
         assert f"53/udp, 5200:{last}/tcp dst are not impaired any more" in warning
         assert "an expire timer of 53/udp may still run" in warning
         assert "'otto link repair edge --port 53 --proto udp' (both directions) ends it" in warning
+
+    @pytest.mark.asyncio
+    async def test_parts_the_impairer_cannot_judge_go_after_a_failed_restore(self) -> None:
+        """This change left them, so nobody has to say whose they are."""
+        host, impairer = KernelHost(), _CannotSay()
+        ports = Selector(port=5200, end=5206, proto="tcp", side="dst")
+        await _impair(host, D50, ports, impairer=impairer)
+        await _rebuilt(host, ports, rejected="dport 5204", impairer=impairer)
+        assert host.qdisc == ""
+        assert host.sudo_commands[-1] == DELETE
 
     @pytest.mark.asyncio
     async def test_a_part_of_a_range_that_stays_is_named(self, caplog) -> None:

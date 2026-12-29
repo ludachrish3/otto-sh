@@ -355,6 +355,47 @@ async def test_a_guest_lists_what_a_link_impairs_on_it() -> None:
         assert (after.entries, after.unread) == ((), ())
 
 
+@pytest.mark.asyncio
+async def test_a_device_that_stays_passes_on_what_the_guest_receives() -> None:
+    """A repair beside somebody's filter keeps otto's device, and the guest goes on receiving.
+
+    The filter stands beside otto's redirect, so everything still goes through
+    the device, which has no impairment any more.
+    """
+    somebodys = f"dev {_NETDEV} parent ffff: protocol ip pref 99"
+    async with _guest_link() as (lab, hop, guest):
+        ping = f"ping -c 3 -W 1 {guest.ip}"
+        await impair_link(
+            lab,
+            ident=_LINK_ID,
+            params=ImpairmentParams(loss_pct=100.0),
+            from_host=hop.id,
+            expire=_TEST_BOUND_S,
+        )
+        assert "100% packet loss" in (await _run(hop, ping)).output
+        device = (await read_receive_side(guest, _NETDEV)).device
+        passed = f"cat /sys/class/net/{device}/statistics/rx_packets"
+
+        added = await _run(
+            guest, f"tc filter add {somebodys} u32 match ip dport 9 0xffff action ok", sudo=True
+        )
+        assert added.is_ok, repr(added)
+        try:
+            repaired = await repair_link(lab, ident=_LINK_ID)
+            assert [p.describe() for p in repaired.cleared] == [f"{guest.id}/{_NETDEV} (in)"]
+            shown = await _run(guest, qdisc_command(device))
+            assert shown.is_ok, repr(shown)
+            assert "netem" not in shown.output, shown.output
+
+            before = int((await _run(guest, passed)).output)
+            assert (await _run(hop, ping)).is_ok, "the guest does not answer after the repair"
+            after = int((await _run(guest, passed)).output)
+            assert after >= before + 3, f"{device} did not pass the pings on: {before} -> {after}"
+        finally:
+            removed = await _run(guest, f"tc filter del {somebodys}", sudo=True)
+        assert removed.is_ok, repr(removed)
+
+
 _ONE_OR_ALL = pytest.mark.parametrize(
     "port", [None, Selector(port=5201, proto="tcp")], ids=["whole", "one port"]
 )

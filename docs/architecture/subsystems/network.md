@@ -115,9 +115,9 @@ an owner, and two runs on different interfaces never want the same name. The
 mark is the only record: `list` and `repair --all` find what an earlier run
 left, also when the link is no longer in the lab data. A device belongs to its
 interface as long as that exists, and only work on that interface touches it.
-When no interface has the index any more, nothing can use the device, and every
-sweep removes it. The device that `impair` first tries the host out on is named
-`ottotry<index>` and carries the same address.
+When no interface has the index any more, a sweep removes the device, unless
+somebody else put something on it. The device that `impair` first tries the host
+out on is named `ottotry<index>` and carries the same address.
 
 **A tree on what an interface sends carries otto's mark as well.** So `list` and
 `repair --all` also find such a tree where no link places one. One `tc qdisc show`

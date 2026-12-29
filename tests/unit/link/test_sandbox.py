@@ -7,6 +7,7 @@ from ipaddress import ip_address, ip_network
 import pytest
 
 from otto.check import SWEEP_MIN_AGE_S
+from otto.link.netem import NetEmImpairer
 from otto.link.sandbox import (
     NETNS_DIR,
     SUBNET,
@@ -27,6 +28,10 @@ from tests._fixtures.ip_link import LINK_LO
 from tests.unit.check._fakes import ScriptedHost
 
 from ._check_fakes import SandboxHost
+from ._receive_model import ReceiveHost
+from ._tc_render import ROOT_LINE
+
+LINKS = "ip -o link show"
 
 
 def test_names_fit_the_15_char_netdev_limit_and_round_trip() -> None:
@@ -112,7 +117,7 @@ async def test_sweep_removes_an_old_namespace_and_leaves_a_young_one() -> None:
         f"@mtime {_NOW - 40} /var/run/netns/otto-check-b0b0b0\n"
     )
     host = ScriptedHost("test1").answer("ip netns list", listing).answer("ip -o link show", LINK_LO)
-    swept = await sweep_stale(host)
+    swept = await sweep_stale(host, NetEmImpairer)
     assert swept.listed == ["otto-check-a1b2c3", "otto-check-b0b0b0"]
     assert swept.said == [
         (
@@ -136,11 +141,48 @@ class TestSweepingIfbDevices:
     @pytest.mark.asyncio
     async def test_a_device_without_its_interface_is_removed(self) -> None:
         host = self._host()
-        swept = await sweep_stale(host)
+        swept = await sweep_stale(host, NetEmImpairer)
         assert swept.said == ["swept leftover ifb device ottoifb77 on test1"]
         assert host.rx.clean
-        # The namespaces and the devices are listed first.
-        assert len(host.commands) == 2 + SWEPT_DEVICE_COMMANDS
+        assert host.commands == [
+            SWEEP_LIST_COMMAND,
+            LINKS,
+            LINKS,
+            "tc qdisc show dev ottoifb77",
+            "ip link del dev ottoifb77",
+            LINKS,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_the_longest_sweep_of_one_device_is_charged(self) -> None:
+        """A trial's, with a tree that has filters and the hook otto puts there."""
+        host = ReceiveHost(id="test1")
+        host.rx.install("ottotry77", "ottotry77")
+        host.tree("ottotry77").qdisc = ROOT_LINE
+        swept = await sweep_stale(host, NetEmImpairer)
+        assert swept.said == ["swept leftover ifb device ottotry77 on test1"]
+        of_the_device = [
+            LINKS,
+            "tc qdisc show dev ottotry77",
+            "tc filter show dev ottotry77 parent 1:",
+            "tc filter show dev ottotry77 parent ffff:",
+            "ip link del dev ottotry77",
+            LINKS,
+        ]
+        assert host.commands == [SWEEP_LIST_COMMAND, LINKS, *of_the_device]
+        assert len(of_the_device) == SWEPT_DEVICE_COMMANDS
+
+    @pytest.mark.asyncio
+    async def test_one_that_stays_is_named_and_does_not_stop_the_sweep(self) -> None:
+        host = self._host()
+        host.rx.hooks["ottoifb77"] = []
+        host.rx.add("ottoifb78")
+        why = "ottoifb77 has an ingress hook of its own, which otto did not create"
+        assert (await sweep_stale(host, NetEmImpairer)).said == [
+            f"left ifb device ottoifb77 on test1: {why}",
+            "swept leftover ifb device ottoifb78 on test1",
+        ]
+        assert list(host.rx.ifbs) == ["ottoifb77"]
 
     @pytest.mark.asyncio
     async def test_one_whose_interface_is_there_is_that_interfaces(self) -> None:
@@ -149,19 +191,28 @@ class TestSweepingIfbDevices:
         host.rx.install("ottoifb2", "eth0")
         host.rx.add("ottoifb20")
         host.rx.add("ottotry20")
-        assert (await sweep_stale(host)).said == []
+        assert (await sweep_stale(host, NetEmImpairer)).said == []
         assert list(host.rx.ifbs) == ["ottoifb2", "ottoifb20", "ottotry20"]
 
     @pytest.mark.asyncio
     async def test_a_removal_that_fails_is_not_called_swept(self) -> None:
         host = self._host().answer("ip link del dev ottoifb77", "Error: busy", ok=False)
-        (said,) = (await sweep_stale(host)).said
-        assert said.startswith("could not remove leftover ifb devices on test1: ")
+        (said,) = (await sweep_stale(host, NetEmImpairer)).said
+        assert said.startswith("could not remove leftover ifb device ottoifb77 on test1: ")
+
+    @pytest.mark.asyncio
+    async def test_one_that_cannot_be_read_does_not_stop_the_sweep(self) -> None:
+        host = self._host().answer("tc qdisc show dev ottoifb77", "", ok=False)
+        host.rx.add("ottoifb78")
+        failed, swept = (await sweep_stale(host, NetEmImpairer)).said
+        assert failed.startswith("could not remove leftover ifb device ottoifb77 on test1: ")
+        assert swept == "swept leftover ifb device ottoifb78 on test1"
+        assert list(host.rx.ifbs) == ["ottoifb77"]
 
     @pytest.mark.asyncio
     async def test_namespaces_that_cannot_be_listed_are_not_none(self) -> None:
         host = self._host(stale="@unlisted\n")
-        swept = await sweep_stale(host)
+        swept = await sweep_stale(host, NetEmImpairer)
         assert swept.said == [
             "looked for no leftovers on test1: the host could not list its network namespaces"
         ]

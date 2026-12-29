@@ -345,9 +345,12 @@ def _dir_text(state: "LinkState", direction: FlowDirection) -> str:
 def _shape_text(dstate: "DirectionState") -> str:
     """Say what was read in one direction."""
     if dstate.unsupported:
-        return "not supported by the host's impairer"
+        limit = "not supported by the host's impairer"
+        return f"{dstate.unproven}; {limit}" if dstate.unproven else limit
     if dstate.lost:
         return "everything is lost"
+    if dstate.unproven:
+        return dstate.unproven
     if dstate.foreign and dstate.placement is not None and dstate.placement.way is Way.IN:
         return "foreign ingress hook or qdisc — not otto's"
     if dstate.foreign:
@@ -441,7 +444,7 @@ def _selector_rows(state: "LinkState") -> list[str]:
     rows: list[str] = []
     for direction in (FlowDirection.A_TO_B, FlowDirection.B_TO_A):
         dstate = state.by_direction.get(direction)
-        if dstate is None or not dstate.scoped:
+        if dstate is None or not dstate.scoped or dstate.unproven:
             continue
         rows.extend(
             f"  {direction.value}  {sel.describe()}  {params.describe()}"

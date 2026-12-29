@@ -36,7 +36,13 @@ from ..host.exit_status import ran_to_its_end
 from ..host.host import is_dry_run
 from ..result import CommandResult
 from .commands import single_command, timer_argv
-from .host_reads import SiteReading, is_ottos_tree, read_received, read_sent
+from .host_reads import (
+    SiteReading,
+    is_ottos_tree,
+    read_received,
+    read_sent,
+    unproven_effect,
+)
 from .hostio import IMPAIR_HOST_TIMEOUT as _IMPAIR_HOST_TIMEOUT  # noqa: F401 — re-bound for the modules and tests that import it from here
 from .hostio import (
     VERIFY_FAILED,  # noqa: F401 — re-bound for the modules and tests that import it from here
@@ -82,7 +88,6 @@ from .receive import (
     is_check_veth,
     own_devices,
     read_links,
-    remove_device,
 )
 from .resolve import has_no_flagged_host, lab_endpoint_plan
 from .roots import Ownership
@@ -100,12 +105,14 @@ from .sitecore import (
     SiteChange,
     cancel_all_timers,  # noqa: F401 — re-bound for the bed reap and tests that import it from here
     clear_site,
+    discard_unused,
     ensure_ingress_capable,
     exempt_of,
     impair_sites,
     read_site,
     view_site,
     wants_timer,
+    why_unused_stays,
 )
 from .sitecore import (
     ensure_selector_capable as _ensure_selector_capable,
@@ -363,6 +370,11 @@ class DirectionState:
     lost: str = ""
     """Why everything the interface receives is lost, when the device it is redirected to is
     down or gone. Empty when it is not lost."""
+
+    unproven: str = ""
+    """What is impaired on otto's device for what the interface receives, in words, when otto
+    cannot tell whether any packet gets there. :attr:`whole` or :attr:`scoped` has it as well,
+    and ``repair`` ends it. Empty when otto's own redirect leads there."""
 
     unsupported: bool = False
     """``True`` when this direction would be impaired where the interface receives it, and
@@ -1605,7 +1617,12 @@ async def _repair_unplaced(lab: Any, report: RepairAllReport, tried: set[Site]) 
     for tree in scan.trees:
         host, site = lab_host(lab, tree.host_id), tree.site
         change = SiteChange(
-            host, impairer_for(host), site, _sweep_owner(site), ownership=Ownership.MARK
+            host,
+            impairer_for(host),
+            site,
+            _sweep_owner(site),
+            ownership=Ownership.MARK,
+            complete=True,
         )
         outcome = await _attempt(report, tree.where, clear_site(change))
         if outcome is not None and outcome.root_removed:
@@ -1702,7 +1719,8 @@ async def receive_inventory(lab: Any) -> ReceiveInventory:
         except ValueError:
             continue  # outside the run's scope, or a host no impairer serves
         try:
-            links = inventory.links[host_id] = await read_links(host)
+            # Strict: a line that cannot be read may hide a device, or the interface it serves.
+            links = inventory.links[host_id] = await read_links(host, strict=True)
         except RuntimeError as e:
             excused = isinstance(e, CommandRejectedError) and host_id not in receiving
             (inventory.excused if excused else inventory.unread)[host_id] = e
@@ -1717,7 +1735,7 @@ async def receive_inventory(lab: Any) -> ReceiveInventory:
         spared = {own.name: _spared_entry(host.id, own, in_use) for own in owned}
         free = [own for own in owned if spared[own.name] is None]
         read = {
-            reading.own.name: _receive_entry(host.id, reading.own, reading)
+            reading.own.name: await _receive_entry(host, impairer, reading.own, reading)
             for reading in await read_received(host, impairer, free)
             if reading.own is not None
         }
@@ -1758,13 +1776,22 @@ def _spared_entry(
     return replace(entry, kept=busy, dirty=False)
 
 
-def _receive_entry(host_id: str, own: OwnDevice, reading: SiteReading) -> "UnaccountedSite":
-    """Say what *own* does by its *reading*, and whether a sweep removes it."""
-    entry = _device_entry(host_id, own)
+async def _receive_entry(
+    host: Any, impairer: LinkImpairer, own: OwnDevice, reading: SiteReading
+) -> "UnaccountedSite":
+    """Say what *own* does by its *reading*, and whether a sweep removes it.
+
+    One that serves no interface was not read, and is looked at here.
+    """
+    entry = _device_entry(host.id, own)
     if reading.failure is not None:
         return _unread_entry(entry, reading.failure)
     if reading.view is None:
-        return entry
+        try:
+            kept = await why_unused_stays(host, impairer, own)
+        except RuntimeError as e:
+            return _unread_entry(entry, e)
+        return replace(entry, kept=kept, dirty=not kept)
     impaired = reading.view.tree.kind in ("whole", "scoped")
     return replace(entry, kept=reading.view.kept, dirty=impaired or not reading.view.kept)
 
@@ -1777,8 +1804,9 @@ def _unread_entry(entry: "UnaccountedSite", why: Exception) -> "UnaccountedSite"
 async def remove_entry(host: Any, impairer: LinkImpairer, own: OwnDevice) -> ClearOutcome:
     """Remove *own* from *host* with what is on it, and the redirect to it.
 
-    The one removal of a device that no link's repair asked for. One that
-    serves no interface goes whatever is on it: nothing can go through it.
+    The one removal of a device that no link's repair asked for, so what is not
+    otto's by its mark stays, and the device with it. For one that serves no
+    interface :func:`~otto.link.sitecore.discard_unused` sees to that.
 
     Raises:
         ValueError: a refusal of :func:`~otto.link.sitecore.clear_site`.
@@ -1786,10 +1814,13 @@ async def remove_entry(host: Any, impairer: LinkImpairer, own: OwnDevice) -> Cle
         LinkHostUnreachableError: the host did not answer.
     """
     if own.trial or own.netdev is None:
-        await remove_device(host, own.name)
-        return ClearOutcome(cleared=True, timers_cancelled=0)
+        kept = await discard_unused(host, impairer, own)
+        return ClearOutcome(cleared=not kept, timers_cancelled=0, kept=kept)
     site = Site(host.id, own.netdev, Way.IN)
-    return await clear_site(SiteChange(host, impairer, site, _sweep_owner(site)))
+    change = SiteChange(
+        host, impairer, site, _sweep_owner(site), ownership=Ownership.MARK, complete=True
+    )
+    return await clear_site(change)
 
 
 async def read_link_state(
@@ -1858,17 +1889,18 @@ async def read_link_state(
             try:
                 view = await view_site(host, impairer, site_of(placement))
                 state, side = view.tree, view.side
-                idle = state.kind == "clean"
+                idle, unproven = state.kind == "clean", unproven_effect(view)
                 by_direction[placement.direction] = DirectionState(
                     whole=state.whole,
                     scoped={sel: params for sel, (_band, params) in state.selectors.items()},
                     foreign=state.kind == "foreign"
                     or (idle and side is not None and side.hook is HookKind.FOREIGN),
-                    exempt=exempt_of(state),
+                    exempt=[] if unproven else exempt_of(state),
                     placement=placement,
                     leftover=idle and side is not None and view.device is not None,
                     kept=view.kept,
                     lost=view.lost,
+                    unproven=unproven,
                     unsupported=placement.way is Way.IN and not impairer.supports_ingress,
                 )
             except LinkNotMeasuredError:

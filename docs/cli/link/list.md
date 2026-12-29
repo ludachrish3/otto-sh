@@ -44,6 +44,14 @@ dataplane  test1@eth1.100 <-> test2@eth1.200  via test3  a->b: -  b->a: -
   means a [custom impairer](../../extend/network-api.md#custom-impairers-and-received-traffic)
   that handles only what a host sends.
 
+  A direction can also name otto's device in place of an impairment. The device
+  holds an impairment, but the interface has a filter or a hook that is not otto's, so
+  otto cannot tell whether traffic goes through it. `repair` ends that impairment too:
+
+  ```text
+  b->a: otto's device ottoifb4 with delay 50ms, but whether anything received goes through it could not be determined
+  ```
+
   When `repair` could not remove the device, the indented row ends with the
   reason: `otto's ifb device stays there: <why>`.
 - A link that can't be impaired shows `n/a` in both direction columns and
@@ -174,7 +182,16 @@ The second line is for a device whose interface is gone, or one that an
 interrupted `impair` had tried the host out on. A device that has to stay for
 now has the reason in its row, for example `the device stays: an 'otto link
 check' that may still be running uses it`. The command is there too while
-something is impaired through the device, because `repair --all` ends that.
+something is impaired through the device, because `repair --all` ends that. A device
+that serves no interface stays while something is on it that is not otto's, and its
+row names no command:
+
+```text
+test1/ottoifb77 is a device of otto's that serves no interface: the device stays: ottoifb77 has a qdisc otto did not create
+```
+
+What counts as otto's there is in
+[A device that serves no interface](safety.md#a-device-that-serves-no-interface).
 
 To see one host by itself, with the parameters of every impairment and the timers, use
 [`otto host <id> impairments`](../host/capabilities/impairments.md). It needs no link.

@@ -41,6 +41,7 @@ from tests._fixtures.dispatch import DispatchRunner
 from tests.conftest import active_context
 
 from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text
+from ._tc_render import ROOT_LINE
 from ._timer_host import install_clock, timer_line
 from .test_receive_links import (
     D50,
@@ -329,16 +330,28 @@ class TestALeftover:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("filters", "warned"),
+        ("filters", "warning"),
         [
-            (redirect_text("ottoifb3").replace("Redirect", "Mirror"), True),
-            (SECOND_FILTER + redirect_text("ottoifb3"), True),
-            (SECOND_FILTER, False),
+            (
+                redirect_text("ottoifb3").replace("Redirect", "Mirror"),
+                "its ingress hook holds something otto does not recognize as its own",
+            ),
+            (
+                SECOND_FILTER + redirect_text("ottoifb3"),
+                "its ingress hook holds something otto does not recognize as its own",
+            ),
+            (
+                SECOND_FILTER,
+                (
+                    "eth1 has an ingress hook otto does not recognize as its own, which may "
+                    "send packets to it"
+                ),
+            ),
         ],
         ids=["a mirror", "a redirect after another filter", "another filter alone"],
     )
     async def test_a_tree_that_does_not_get_all_that_is_received(
-        self, filters: str, warned: bool
+        self, filters: str, warning: str
     ) -> None:
         """Only otto's own redirect in the first place makes it an impairment of the interface."""
         host = _host()
@@ -352,9 +365,7 @@ class TestALeftover:
             "otto's device ottoifb3 with delay 50ms, "
             "but whether anything received goes through it could not be determined"
         )
-        assert entry.warning == (
-            "its ingress hook holds something otto does not recognize as its own" if warned else ""
-        )
+        assert entry.warning == warning
 
     @pytest.mark.asyncio
     async def test_a_strange_qdisc_behind_a_strange_hook_is_not_said_to_impair_nothing(
@@ -703,6 +714,14 @@ class TestWhatCannotBeRead:
             "test1/eth2 could not be read",
             "test1/eth1 (in) could not be read",
         ]
+
+    @pytest.mark.asyncio
+    async def test_filters_on_a_root_that_ottos_cannot_be_are_not_asked_for(self) -> None:
+        host = _host()
+        _put(host, "eth2", ROOT_LINE.replace("bands 11", "bands 5"))
+        _printing(host, "tc filter show dev eth2 parent 1:", lambda _said: "filter cut\n")
+        report = await _read(host)
+        assert (report.entries, report.unread) == ((), ())
 
     @pytest.mark.asyncio
     async def test_an_interface_whose_name_would_end_a_line_or_the_first_half(self) -> None:

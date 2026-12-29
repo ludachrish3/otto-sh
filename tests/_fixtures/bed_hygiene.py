@@ -27,6 +27,7 @@ from otto.link.receive import (
     HookKind,
     ReceiveSide,
     filter_command,
+    is_reserved_name,
     own_devices,
     parse_receive_side,
     qdisc_command,
@@ -313,7 +314,15 @@ async def read_receive_sides(host, netdevs: "list[str] | None" = None) -> Receiv
 
     if netdevs is None:
         netdevs = netdevs_listed(await _out(_NETDEV_PROBE))
-    links = parse_ip_link(await _out(LINK_SHOW_COMMAND))
+    # A device of otto's that this does not show would pass for an interface of the host's own.
+    failed = f"probe on {getattr(host, 'id', '<unknown host>')} failed: {LINK_SHOW_COMMAND!r}"
+    try:
+        links = parse_ip_link(await _out(LINK_SHOW_COMMAND), strict=True)
+    except ValueError as e:
+        raise ProbeFailedError(f"{failed}: {e}") from e
+    unshown = [dev for dev in netdevs if is_reserved_name(dev) and dev not in links]
+    if unshown:
+        raise ProbeFailedError(f"{failed} does not have {unshown}, which {_NETDEV_PROBE!r} has")
     own = own_devices(links)
     names = frozenset(device.name for device in own)
     serving = [device.netdev for device in own if device.netdev and not device.trial]

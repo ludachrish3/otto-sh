@@ -48,6 +48,8 @@ TABLE = {
     (K.EMPTY, Write.REMOVE): ("-", "LM", "LM", "LM", "LM", "LM"),
     (K.PARTS, Write.PUT): ("-", "LM", "-", "LM", "LM", "LM"),
     (K.PARTS, Write.REMOVE): ("-", "LM", "-", "LM", "LM", "LM"),
+    (K.UNSURE, Write.PUT): ("-", "LM", "-", "LM", "L", "LM"),
+    (K.UNSURE, Write.REMOVE): ("-", "LM", "-", "LM", "L", "LM"),
     (K.UNMARKED, Write.PUT): ("L", "L", "-", "-", "-", "-"),
     (K.UNMARKED, Write.REMOVE): ("L", "L", "-", "-", "-", "-"),
     (K.SHARED, Write.PUT): ("L", "L", "L", "L", "L", "L"),
@@ -310,7 +312,7 @@ class _NoMark(_CannotSay):
 
 def test_an_impairer_that_cannot_say_goes_by_kind_and_handle() -> None:
     theirs = ROOT_LINE.replace("bands 11", "bands 4")
-    assert _kind(theirs, impairer=_CannotSay()) is K.PARTS
+    assert _kind(theirs, impairer=_CannotSay()) is K.UNSURE
     assert _kind(FOREIGN, impairer=_CannotSay()) is K.FOREIGN
     assert _kind(MARKED, impairer=_CannotSay()) is K.OURS
 
@@ -319,7 +321,7 @@ def test_an_impairer_without_a_mark_goes_by_what_it_reads() -> None:
     """A link's change may write over whatever is there, as soon as it has begun."""
     assert _kind(MARKED, impairer=_NoMark()) is K.UNMARKED
     assert _kind(ROOT_LINE, impairer=_NoMark()) is K.UNMARKED
-    assert _kind(FOREIGN, impairer=_NoMark()) is K.PARTS
+    assert _kind(FOREIGN, impairer=_NoMark()) is K.UNSURE
     assert _kind("", impairer=_NoMark()) is K.NONE
     assert _kind(UNMARKED, impairer=_Plain()) is K.UNMARKED
     assert _kind(FOREIGN, impairer=_Plain()) is K.UNMARKED

@@ -114,7 +114,7 @@ def _what_went(change: "SiteChange", prior: "SiteView", state: ScopedState) -> s
 
 def is_ottos_to_remove(change: "SiteChange", prior: "SiteView", view: "SiteView") -> bool:
     """Whether what a failed restore left is otto's own, and was not there before."""
-    ottos = (RootKind.OURS, RootKind.PARTS, RootKind.EMPTY)
+    ottos = (RootKind.OURS, RootKind.PARTS, RootKind.UNSURE, RootKind.EMPTY)
     return view.root in ottos and not is_gone(prior, view) and change.may(Write.REMOVE, view)
 
 

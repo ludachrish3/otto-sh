@@ -62,6 +62,12 @@ answers = ["cli/host/capabilities/impairments"]
 source = "a task for #596: a host lists its own impairments"
 
 [[task]]
+id = "device-stays-after-repair"
+ask = "I removed a delay between two lab hosts with otto. It says that its device ottoifb2 stays on one of them, because the network interface has a hook otto did not create. Does the delay still slow anything down, and how do I get rid of the device?"
+answers = ["cli/link/repair"]
+source = "a task for #2430: a repair keeps the device when somebody else has a hook on the interface"
+
+[[task]]
 id = "editor-completion"
 ask = "I'd like my editor to autocomplete and check the fields in lab.json."
 answers = ["cli/schema/editors"]

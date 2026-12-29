@@ -276,12 +276,14 @@ that one again. Both have the address `02:6f:74:74:6f:01`, and otto never change
 or deletes a device of such a name without it.
 
 On the interface, otto's hook is an `ingress` qdisc whose only filter redirects
-every packet to that device. Any other filter there makes the hook foreign. otto
-keeps the device of an interface while it holds a qdisc or a hook otto did not
-create, or while the interface's hook holds anything beside otto's redirect. On
-otto's device a netem root without the handle is foreign too. A device whose
-interface is gone receives nothing any more, and otto removes it whatever is on
-it.
+every packet to that device. Any hook that is not exactly this one is foreign. On
+otto's device a netem root without the handle is foreign too.
+
+otto keeps the device of an interface in two cases: while the device holds a qdisc
+or a hook otto did not create, and while the interface has a foreign hook. otto
+cannot tell for every filter where it sends packets, and a filter that sends them to
+a device that is gone loses them. What `repair` removes then, and what it leaves, is in
+[When something stays](repair.md#when-something-stays).
 
 Two things otto does not check. A filter of your own on another interface that
 sends packets to otto's device loses its target when the device goes. And like on
@@ -291,6 +293,35 @@ not seen.
 `otto link repair --all` and `otto run cleanup` go by these marks alone where no
 link places an impairment, so they also end one that somebody else's otto made
 (see [Impairments somebody left behind](repair.md#impairments-somebody-left-behind)).
+
+### A device that serves no interface
+
+Two devices of otto's serve no interface: one whose interface is gone, and an
+`ottotry` device that an interrupted `impair` or `otto link check` left. otto
+looks at what is on such a device before it removes it:
+
+- What otto put there goes with the device. That is its impairment, also a half-built
+  one when the host's impairer recognizes every part of it. A
+  [custom impairer](../../extend/network-api.md#custom-impairers-and-a-half-built-tree)
+  may not, and then the device stays. On an `ottotry` device, otto's own things also
+  include an `ingress` hook that is empty or only redirects to that device.
+- With anything else on it, such as a root qdisc of your own, the device stays.
+  `otto link list`, `otto link repair --all` and `otto run status --full` say why.
+  [`otto host <id> impairments`](../host/capabilities/impairments.md) lists the device
+  and does not look at what is on it.
+- When otto cannot read what is on it, the device stays too, and `repair --all` fails.
+
+While an `ottotry` device has to stay, otto cannot try the host out for that interface.
+So `impair` refuses to impair what the interface receives, unless otto's redirect is
+already there:
+
+```text
+test1 has a device ottotry4 of an earlier trial, which has to stay: ottotry4 has a qdisc otto did not create
+```
+
+Remove what you added, and otto can remove the device, as long as the host's impairer
+recognizes all that is left on it. To remove the device with all that is on it, run
+`sudo ip link del dev <device>` on the host.
 
 ## What an expire timer clears
 

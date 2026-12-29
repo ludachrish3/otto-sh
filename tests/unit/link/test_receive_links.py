@@ -10,6 +10,7 @@ import re
 import shlex
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -17,16 +18,18 @@ import pytest
 from otto.check import SWEEP_MIN_AGE_S
 from otto.cli.link import link_app
 from otto.context import OttoContext
-from otto.link.hostio import LinkCommandFailedError
+from otto.link.hostio import ImpairmentRefusedError, LinkCommandFailedError
 from otto.link.impairer import register_impairer
 from otto.link.manage import (
     ORPHAN,
     RECEIVED,
     UNREAD,
     impair_link,
+    impairer_for,
     read_link_state,
     read_link_states,
     receive_inventory,
+    remove_entry,
     repair_all,
     repair_link,
     unaccounted_sites,
@@ -35,21 +38,24 @@ from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, Selector
 from otto.link.placement import FlowDirection
-from otto.link.receive import ALL_QDISCS_COMMAND
-from otto.link.sandbox import NETNS_DIR
+from otto.link.receive import ALL_QDISCS_COMMAND, own_devices, read_links
+from otto.link.sandbox import NETNS_DIR, sweep_stale
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.link.site import repair_line
 from otto.project.state import Cleanliness
+from otto.result import CommandResult
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
-from ._receive_model import SECOND_FILTER, ReceiveHost
+from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text
 from ._tc_render import ROOT_LINE
 from ._timer_host import install_clock, timer_line
 from .test_manage_impair import TEST1_ADDR, TEST2_ADDR
 from .test_netem_capable import LINK, SilentHost
-from .test_sitecore_receive import SendsOnly
+from .test_roots import LEAF_4, _CannotSay
+from .test_sitecore_guard import _Plain
+from .test_sitecore_receive import SendsOnly, _answer
 
 A_TO_B, B_TO_A = FlowDirection.A_TO_B, FlowDirection.B_TO_A
 DEV = "eth1.100"
@@ -124,6 +130,17 @@ def _reversed_bed() -> tuple[DoubleLab, ReceiveHost]:
     test1 = SilentHost(id="test1", ip="10.10.200.1")
     test2 = ReceiveHost(id="test2", ip="10.10.200.12", addr_text=TEST2_ADDR, netdevs=["eth1.200"])
     return DoubleLab(hosts={"test1": test1, "test2": test2}, links=[LINK]), test2
+
+
+class _WholeOnly(_Plain):
+    """An impairer that handles what is received, and neither ports nor a guard."""
+
+    supports_ingress: ClassVar[bool] = True
+    own_roots: ClassVar[list[str]] = ["qdisc netem 6f74: root"]
+
+
+CHILD = "qdisc fq_codel 8002: parent 6f74:1 limit 10240p\n"
+"""What somebody hung under otto's root."""
 
 
 def _sends_only(host: ReceiveHost) -> None:
@@ -247,6 +264,34 @@ class TestImpairAndRepair:
         _sends_only(test1)
         assert "a->b: -  b->a: not supported by the host's impairer" in _cli(lab, "list")
 
+    def test_the_listing_says_what_an_impairer_that_only_sends_left_unproven(self) -> None:
+        """The host's impairer was changed after the impair."""
+
+        class Sends(NetEmImpairer):
+            supports_ingress: ClassVar[bool] = False
+
+        lab, test1 = _bed()
+        _cli(
+            lab,
+            "impair",
+            "edge",
+            "--delay",
+            "50",
+            "--from",
+            "test2",
+            "--port",
+            "5201",
+            "--proto",
+            "tcp",
+        )
+        test1.rx.hooks[DEV], test1.rx.foreign[DEV] = [], SECOND_FILTER
+        register_impairer("netem-sends", Sends, overwrite=True)
+        test1.impairer = "netem-sends"
+        assert (
+            f"b->a: otto's device {IFB} with delay 50ms on 5201/tcp, but whether anything received "
+            "goes through it could not be determined; not supported by the host's impairer\n"
+        ) in _cli(lab, "list")
+
     def test_the_listing_says_that_a_device_which_is_down_loses_everything(self) -> None:
         lab, test1 = _bed()
         _cli(lab, "impair", "edge", "--delay", "50")
@@ -254,6 +299,32 @@ class TestImpairAndRepair:
         listed = _cli(lab, "list")
         assert "b->a: everything is lost\n" in listed
         assert f"(in); everything it receives is lost, because otto's device {IFB} is" in listed
+
+    @pytest.mark.parametrize("port", [False, True], ids=["whole", "one port"])
+    @pytest.mark.parametrize("hook", ["a filter", "a mirror", "clsact"])
+    def test_the_listing_does_not_call_active_what_may_get_no_packet(
+        self, hook: str, port: bool
+    ) -> None:
+        """Without otto's redirect in the first place nobody knows what the delay meets."""
+        lab, test1 = _bed()
+        scope = ("--port", "5201", "--proto", "tcp") if port else ()
+        _cli(lab, "impair", "edge", "--delay", "50", "--from", "test2", *scope)
+        test1.rx.hooks[DEV] = []
+        if hook == "clsact":
+            test1.hook_kind[DEV] = "clsact"
+        else:
+            mirror = redirect_text(IFB).replace("Redirect", "Mirror")
+            test1.rx.foreign[DEV] = mirror if hook == "a mirror" else SECOND_FILTER
+        listed = _cli(lab, "list")
+        what = f"delay 50ms{' on 5201/tcp' if port else ''}"
+        assert (
+            f"b->a: otto's device {IFB} with {what}, but whether anything received goes through "
+            "it could not be determined\n"
+        ) in listed
+        assert listed.count("delay 50ms") == 1
+        repaired = _cli(lab, "repair", "edge")
+        assert "cleared test1/eth1.100 (in)" in repaired
+        assert "foreign ingress hook" in _cli(lab, "list")
 
     def test_the_listing_says_how_to_end_a_redirect_whose_device_is_gone(self) -> None:
         lab, test1 = _bed()
@@ -506,6 +577,86 @@ class TestWhatNoLinkPlaces:
         (after,) = await unaccounted_sites(lab, [])
         assert (after.dirty, after.kept) == (False, found.kept)
 
+    @pytest.mark.parametrize("foreign", ["", SECOND_FILTER], ids=["otto's hook", "their hook"])
+    @pytest.mark.parametrize("placed", [True, False], ids=["a link places it", "no link does"])
+    @pytest.mark.asyncio
+    async def test_a_qdisc_somebody_hung_under_ottos_goes_only_where_a_link_places(
+        self, placed: bool, foreign: str
+    ) -> None:
+        """A link says that the impairment is otto's. Without one the whole tree has to."""
+        lab, test1 = _bed()
+        await impair_link(lab, ident="edge", params=D50, from_host="test2")
+        test1.tree(IFB).qdisc += CHILD
+        if foreign:
+            test1.rx.hooks[DEV], test1.rx.foreign[DEV] = [], foreign
+        before = test1.tree(IFB).qdisc
+        if placed:
+            await repair_all(lab=lab)
+            assert IFB not in test1.rx.ifbs or test1.tree(IFB).qdisc == ""
+            return
+        lab.links.clear()
+        (found,) = await unaccounted_sites(lab, [])
+        assert (found.dirty, bool(found.kept)) == (False, True)
+        report = await repair_all(lab=lab)
+        assert (report.interfaces, report.failures) == ([], [])
+        assert report.skipped == [f"test1/eth1.100 (in): {found.kept}"]
+        [own] = own_devices(await read_links(test1))
+        with pytest.raises(ValueError, match="has a foreign qdisc"):
+            await remove_entry(test1, NetEmImpairer(), own)
+        assert test1.tree(IFB).qdisc == before
+
+    @pytest.mark.asyncio
+    async def test_a_listing_that_was_cut_off_costs_nobody_a_qdisc(self) -> None:
+        """It ends inside the line that would have shown somebody's under otto's root."""
+        lab, test1 = _bed()
+        await impair_link(lab, ident="edge", params=D50, from_host="test2")
+        test1.tree(IFB).qdisc += CHILD
+        lab.links.clear()
+        [own] = own_devices(await read_links(test1))
+        test1.sudo_commands.clear()
+        shown = test1._read(f"tc qdisc show dev {IFB}").output
+        for cut in range(shown.index(CHILD) + 1, shown.index(CHILD) + len("qdisc fq_codel 8002:")):
+            _answer(test1, f"tc qdisc show dev {IFB}", shown[:cut])
+            (found,) = await unaccounted_sites(lab, [])
+            assert (found.dirty, found.failed) == (False, True), shown[:cut]
+            with pytest.raises(LinkCommandFailedError, match="cannot read the line"):
+                await remove_entry(test1, NetEmImpairer(), own)
+            assert test1.sudo_commands == [], shown[:cut]
+
+    @pytest.mark.asyncio
+    async def test_half_a_tree_that_the_impairer_cannot_judge_stays(self) -> None:
+        register_impairer("cannot-say", _CannotSay, overwrite=True)
+        lab, test1 = _bed()
+        lab.links.clear()
+        test1.rx.add(IFB)
+        test1.tree(IFB).qdisc = ROOT_LINE + LEAF_4
+        test1.impairer = "cannot-say"
+        report = await repair_all(lab=lab)
+        assert report.skipped == [f"test1/eth1.100 (in): {IFB} has a qdisc otto did not create"]
+        assert test1.tree(IFB).qdisc == ROOT_LINE + LEAF_4
+        test1.impairer = "netem"
+        assert (await repair_all(lab=lab)).interfaces == ["test1/eth1.100 (in)"]
+        assert test1.rx.clean
+
+    @pytest.mark.parametrize("child", ["", CHILD], ids=["alone", "with somebody's child"])
+    @pytest.mark.asyncio
+    async def test_an_impairer_that_knows_whole_impairments_alone_is_judged_too(
+        self, child: str
+    ) -> None:
+        """It never promised to read anything else, and its mark still says whose the tree is."""
+        register_impairer("whole-only", _WholeOnly, overwrite=True)
+        lab, test1 = _bed()
+        test1.impairer = "whole-only"
+        await impair_link(lab, ident="edge", params=D50, from_host="test2")
+        test1.tree(IFB).qdisc += child
+        lab.links.clear()
+        (found,) = await unaccounted_sites(lab, [])
+        assert (found.dirty, found.failed) == (not child, False)
+        report = await repair_all(lab=lab)
+        assert report.failures == []
+        assert report.interfaces == ([] if child else ["test1/eth1.100 (in)"])
+        assert test1.rx.clean == (not child)
+
     @pytest.mark.asyncio
     async def test_a_device_that_cannot_be_read_is_a_failure_of_the_sweep(self) -> None:
         lab, test1 = _bed()
@@ -535,6 +686,274 @@ class TestWhatNoLinkPlaces:
         lab, test1 = _bed()
         test1.rx.add(IFB)
         assert "b->a: not impaired, but an ifb device of otto's was left" in _cli(lab, "list")
+
+
+TRIAL = "ottotry2"
+GONE = "ottoifb77"
+"""A device of otto's whose interface no longer exists."""
+ELSEWHERE = ROOT_LINE.replace("bands 11", "bands 5")
+HALF = ROOT_LINE + LEAF_4
+"""A port's impairment without its filters, as a build that was killed leaves it."""
+NOT_OTTOS = {
+    "another root": FOREIGN,
+    "prio 1: with other bands": ELSEWHERE,
+    "a netem root without the mark": UNMARKED,
+    "a qdisc under otto's root": MARKED + "qdisc fq 8003: parent 6f74:1 limit 10000p\n",
+    "a qdisc under the kernel's root": (
+        "qdisc mq 0: root \nqdisc fq 8003: parent :1 limit 10000p\n"
+    ),
+}
+
+
+def _whole_lab(monkeypatch: pytest.MonkeyPatch, lab: DoubleLab) -> OttoContext:
+    """A context whose run is not narrowed to a project's hosts."""
+    whole = property(lambda _ctx: SimpleNamespace(lab=lab))
+    monkeypatch.setattr(OttoContext, "unscoped", whole, raising=False)
+    return OttoContext(lab=lab)
+
+
+async def _swept_by_a_check(host: ReceiveHost) -> list[str]:
+    """What ``otto link check`` says of the leftovers on *host*."""
+    return (await sweep_stale(host, lambda: impairer_for(host))).said
+
+
+class TestAnUnusedDevice:
+    """One that serves no interface goes, unless somebody else put something on it."""
+
+    @staticmethod
+    def _bed(device: str = GONE) -> tuple[DoubleLab, ReceiveHost]:
+        """No link, and one device of otto's that serves no interface."""
+        lab, test1 = _bed()
+        lab.links.clear()
+        test1.rx.add(device)
+        return lab, test1
+
+    @staticmethod
+    async def _stays(lab: DoubleLab, monkeypatch, device: str, why: str) -> None:
+        """Everybody who sees *device* says *why* it stays, and nobody touches it."""
+        from otto.project.orchestrator import _impairment_items, _reset_impairments
+        from otto.result import Status
+
+        test1 = lab.hosts["test1"]
+        (found,) = await unaccounted_sites(lab, [])
+        assert (found.dirty, found.failed, found.kept) == (False, False, why)
+        unused = "is a device of otto's that serves no interface"
+        assert found.describe() == f"test1/{device} {unused}: the device stays: {why}"
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.interfaces) == ([], [])
+        assert report.skipped == [f"test1/{device}: {why}"]
+        ctx = _whole_lab(monkeypatch, lab)
+        (item,) = await _impairment_items(ctx)
+        assert item.state is Cleanliness.UNKNOWN
+        assert (await _reset_impairments(ctx)).status is Status.Skipped
+        own = {own.name: own for own in own_devices(await read_links(test1))}[device]
+        outcome = await remove_entry(test1, impairer_for(test1), own)
+        assert (outcome.cleared, outcome.kept) == (False, why)
+        if own.netdev is None:
+            said = await _swept_by_a_check(test1)
+            assert said == [f"left ifb device {device} on test1: {why}"]
+        assert device in test1.rx.ifbs
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("device", [GONE, TRIAL])
+    @pytest.mark.parametrize("qdisc", NOT_OTTOS.values(), ids=NOT_OTTOS)
+    async def test_it_stays_with_what_is_not_ottos(
+        self, monkeypatch, device: str, qdisc: str
+    ) -> None:
+        lab, test1 = self._bed(device)
+        test1.tree(device).qdisc = qdisc
+        await self._stays(lab, monkeypatch, device, f"{device} has a qdisc otto did not create")
+        assert test1.tree(device).qdisc == qdisc
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("redirects", [[], [GONE]], ids=["empty", "a redirect to itself"])
+    async def test_it_stays_with_a_receive_hook(self, monkeypatch, redirects: list[str]) -> None:
+        """Otto puts one on the device of a trial, and on no other of its own."""
+        lab, test1 = self._bed()
+        test1.rx.hooks[GONE] = redirects
+        why = f"{GONE} has an ingress hook of its own, which otto did not create"
+        await self._stays(lab, monkeypatch, GONE, why)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("case", ["clsact", "a second filter", "a redirect elsewhere"])
+    async def test_a_trial_stays_with_any_other_hook(self, monkeypatch, case: str) -> None:
+        lab, test1 = self._bed(TRIAL)
+        test1.rx.hooks[TRIAL] = {"clsact": [], "a second filter": [TRIAL]}.get(case, [DEV])
+        if case == "clsact":
+            test1.hook_kind[TRIAL] = "clsact"
+        elif case == "a second filter":
+            test1.rx.foreign[TRIAL] = SECOND_FILTER
+        why = f"{TRIAL} has an ingress hook of its own, which otto did not create"
+        await self._stays(lab, monkeypatch, TRIAL, why)
+        lab.links.append(LINK)
+        with pytest.raises(ImpairmentRefusedError) as refused:
+            await impair_link(lab, ident="edge", params=D50)
+        assert str(refused.value) == (
+            f"test1 has a device {TRIAL} of an earlier trial, which has to stay: {why}"
+        )
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("device", "sweeper"),
+        [(GONE, "repair --all"), (TRIAL, "repair --all"), (GONE, "link check")],
+    )
+    @pytest.mark.parametrize("left", ["nothing", *SHAPES, "half a tree", "an empty root"])
+    async def test_what_otto_left_on_it_goes(self, device: str, sweeper: str, left: str) -> None:
+        lab, test1 = self._bed(device)
+        if left in SHAPES:
+            _leave(test1, device, left)
+        elif left != "nothing":
+            test1.tree(device).qdisc = HALF if left == "half a tree" else ROOT_LINE
+        (found,) = await unaccounted_sites(lab, [])
+        assert (found.dirty, found.kept) == (True, "")
+        if sweeper == "repair --all":
+            report = await repair_all(lab=lab)
+            assert (report.failures, report.skipped) == ([], [])
+            assert report.interfaces == [f"test1/{device}"]
+        else:
+            said = await _swept_by_a_check(test1)
+            assert said == [f"swept leftover ifb device {device} on test1"]
+        assert test1.rx.clean
+        assert test1.sudo_commands == [f"ip link del dev {device}"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("hook", [None, [], [TRIAL]], ids=["no hook", "empty", "its redirect"])
+    @pytest.mark.parametrize("by", ["repair --all", "impair"])
+    async def test_a_killed_trial_goes_with_its_own_hook(
+        self, hook: list[str] | None, by: str
+    ) -> None:
+        lab, test1 = self._bed(TRIAL)
+        if hook is not None:
+            test1.rx.hooks[TRIAL] = hook
+        if by == "impair":
+            lab.links.append(LINK)
+            await impair_link(lab, ident="edge", params=D50)
+            assert test1.sudo_commands[0] == f"ip link del dev {TRIAL}"
+        else:
+            assert (await repair_all(lab=lab)).interfaces == [f"test1/{TRIAL}"]
+        assert TRIAL not in test1.rx.ifbs
+
+    @pytest.mark.asyncio
+    async def test_parts_the_impairer_cannot_judge_stay(self, monkeypatch) -> None:
+        """What nobody can call otto's may be somebody else's. The stock impairer knows its own."""
+        register_impairer("cannot-say", _CannotSay, overwrite=True)
+        lab, test1 = self._bed()
+        test1.tree(GONE).qdisc = HALF
+        test1.impairer = "cannot-say"
+        await self._stays(lab, monkeypatch, GONE, f"{GONE} has a qdisc otto did not create")
+        test1.impairer = "netem"
+        assert (await repair_all(lab=lab)).interfaces == [f"test1/{GONE}"]
+        assert test1.rx.clean
+
+    def test_nothing_recommends_a_sweep_that_would_leave_it(self) -> None:
+        lab, test1 = self._bed()
+        test1.tree(GONE).qdisc = FOREIGN
+        listed = _cli(lab, "list")
+        assert f"{GONE} has a qdisc otto did not create" in " ".join(listed.split())
+        assert "repair" not in listed
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("nth", [1, 2], ids=["the listing", "the removal"])
+    async def test_a_device_that_cannot_be_read_is_a_failure(self, nth: int) -> None:
+        lab, test1 = self._bed()
+        read, command, asked = test1._read, f"tc qdisc show dev {GONE}", []
+
+        def cut(cmd: str) -> CommandResult:
+            asked.append(cmd)
+            broken = cmd == command and asked.count(command) == nth
+            return test1._ok(cmd, "qdisc netem 6f74: ro") if broken else read(cmd)
+
+        test1._read = cut  # type: ignore[method-assign]
+        report = await repair_all(lab=lab)
+        assert (report.interfaces, report.skipped) == ([], [])
+        [failure] = report.failures
+        assert failure.startswith(f"test1/{GONE}: ")
+        assert "cannot read the line 'qdisc netem 6f74: ro'" in failure
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("hidden", [GONE, "ocka1b2c3"], ids=["the device", "a check's veth"])
+    async def test_a_first_listing_that_cannot_be_read_removes_nothing(self, hidden: str) -> None:
+        """A trial beside a check's interface that is not shown looks as if it served none."""
+        lab, test1 = self._bed()
+        test1.netdevs.append("ocka1b2c3")
+        test1.rx.add("ottotry3")
+        read = test1._read
+
+        def cut(cmd: str) -> CommandResult:
+            answer = read(cmd)
+            if cmd != IP_LINKS:
+                return answer
+            lines = answer.output.splitlines(keepends=True)
+            return test1._ok(cmd, "".join("3\n" if hidden in line else line for line in lines))
+
+        test1._read = cut  # type: ignore[method-assign]
+        (found,) = await unaccounted_sites(lab, [])
+        assert found.kind == UNREAD
+        report = await repair_all(lab=lab)
+        assert [f.split(": ")[0] for f in report.failures] == ["test1"]
+        [said] = await _swept_by_a_check(test1)
+        assert said.startswith("could not remove leftover ifb devices on test1: ")
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_a_listing_that_hides_a_trial_ends_the_impair(self) -> None:
+        """Otto would create a device that is there, and take it for its own afterwards."""
+        lab, test1 = self._bed(TRIAL)
+        lab.links.append(LINK)
+        test1.tree(TRIAL).qdisc = FOREIGN
+        test1.timers.lost = f"ip link add {TRIAL}"
+        read = test1._read
+
+        def cut(cmd: str) -> CommandResult:
+            answer = read(cmd)
+            if cmd != IP_LINKS or test1.sudo_commands:
+                return answer
+            lines = answer.output.splitlines(keepends=True)
+            return test1._ok(cmd, "".join("50\n" if TRIAL in line else line for line in lines))
+
+        test1._read = cut  # type: ignore[method-assign]
+        with pytest.raises(LinkCommandFailedError, match="gave no usable answer"):
+            await impair_link(lab, ident="edge", params=D50)
+        assert TRIAL in test1.rx.ifbs
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_a_trial_that_got_an_interface_since_stays(self) -> None:
+        """Whether a check may be using it was asked for the interface it had then."""
+        lab, test1 = self._bed("ottotry3")
+        look = "tc qdisc show dev ottotry3"
+        test1.timers.when(look, lambda: test1.netdevs.append("ocka1b2c3"), after=True)
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.interfaces) == ([], [])
+        why = "ottotry3 is another device now, or for another interface"
+        assert report.skipped == [f"test1/ottotry3: {why}"]
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_a_device_replaced_since_the_look_stays(self) -> None:
+        lab, test1 = self._bed()
+
+        def replace_it() -> None:
+            del test1.rx.ifbs[GONE]
+            test1.rx.add(GONE)
+
+        test1.timers.when(f"tc qdisc show dev {GONE}", replace_it, after=True)
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.interfaces) == ([], [])
+        why = f"{GONE} is another device now, or for another interface"
+        assert report.skipped == [f"test1/{GONE}: {why}"]
+        assert test1.sudo_commands == []
+
+    @pytest.mark.asyncio
+    async def test_one_that_went_by_itself_is_no_failure(self) -> None:
+        lab, test1 = self._bed()
+        test1.timers.when(f"tc qdisc show dev {GONE}", test1.rx.ifbs.clear, after=True)
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.skipped) == ([], [])
+        assert test1.sudo_commands == []
 
 
 class TestTheScanOfWhatIsSent:
@@ -1027,6 +1446,59 @@ class TestTheSweepOfWhatIsSent:
         assert report.interfaces == ["test1/eth3"]
         assert "tc qdisc del dev eth2 root" not in test1.sudo_commands
 
+    @pytest.mark.parametrize("since", [False, True], ids=["for the scan", "for the clear"])
+    @pytest.mark.asyncio
+    async def test_a_listing_that_was_cut_off_costs_nobody_a_qdisc(self, since: bool) -> None:
+        """It ends inside the line that would have shown somebody's under otto's root."""
+        whole = MARKED + CHILD
+        for cut in range(len(MARKED) + 1, len(MARKED) + len("qdisc fq_codel 8002:")):
+            lab, test1 = self._alone("eth2")
+
+            def theirs(host: ReceiveHost = test1, cut: int = cut) -> None:
+                host.tree("eth2").qdisc = whole
+                _answer(host, "tc qdisc show dev eth2", whole[:cut])
+
+            if since:
+                test1.timers.when(IMPAIR_PS_COMMAND, theirs)
+            else:
+                theirs()
+            report = await repair_all(lab=lab)
+            assert test1.tree("eth2").qdisc == whole, whole[:cut]
+            assert test1.sudo_commands == []
+            assert report.interfaces == []
+            [failure] = report.failures
+            assert "cannot read the line" in failure
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    @pytest.mark.asyncio
+    async def test_no_cut_through_the_list_of_all_interfaces_hides_an_impairment(
+        self, shape: str
+    ) -> None:
+        """A root of otto's of which only the start is there is still looked at by itself."""
+        lab, test1 = self._alone("eth2")
+        _leave(test1, "eth3", shape)
+        whole = test1._read(ALL_QDISCS_COMMAND).output
+        start = whole.index("\n", whole.index(" dev eth2 ")) + 1
+        for at in range(start + 1, len(whole)):
+            lab, test1 = self._alone("eth2")
+            _leave(test1, "eth3", shape)
+            _answer(test1, ALL_QDISCS_COMMAND, whole[:at])
+            report = await repair_all(lab=lab)
+            assert report.failures or report.interfaces == ["test1/eth2", "test1/eth3"], whole[:at]
+
+    @pytest.mark.asyncio
+    async def test_a_root_of_another_shape_is_left_whatever_its_filters_say(self) -> None:
+        """Somebody's own ``prio 1:`` can have a filter that otto cannot read."""
+        lab, test1 = self._alone("eth3")
+        theirs = ROOT_LINE.replace("bands 11", "bands 5")
+        _put(test1, "eth2", theirs)
+        _answer(test1, "tc filter show dev eth2 parent 1:", "filter protocol ip pref 7 u32 \n")
+        assert [site.where for site in await unaccounted_sites(lab, [])] == ["test1/eth3"]
+        report = await repair_all(lab=lab)
+        assert (report.failures, report.skipped) == ([], [])
+        assert report.interfaces == ["test1/eth3"]
+        assert test1.tree("eth2").qdisc == theirs
+
     @pytest.mark.asyncio
     async def test_the_report_tells_a_refused_link_from_a_refused_place(self) -> None:
         """Both lines start alike, because the link is named like the interface."""
@@ -1058,12 +1530,6 @@ class TestTheSweepOfWhatIsSent:
 
 
 class TestCleanupAndStatus:
-    @staticmethod
-    def _ctx(monkeypatch: pytest.MonkeyPatch, lab: DoubleLab) -> OttoContext:
-        whole = property(lambda _ctx: SimpleNamespace(lab=lab))
-        monkeypatch.setattr(OttoContext, "unscoped", whole, raising=False)
-        return OttoContext(lab=lab)
-
     @pytest.mark.asyncio
     async def test_a_leftover_is_unclean_until_cleanup_removed_it(self, monkeypatch) -> None:
         from otto.project.orchestrator import _impairment_items, _reset_impairments
@@ -1074,7 +1540,7 @@ class TestCleanupAndStatus:
             if not placed:
                 lab.links.clear()
             test1.rx.add(IFB)
-            ctx = self._ctx(monkeypatch, lab)
+            ctx = _whole_lab(monkeypatch, lab)
             assert [i.state for i in await _impairment_items(ctx)] == [Cleanliness.DIRTY], placed
             assert (await _reset_impairments(ctx)).status is Status.Success
             assert test1.rx.clean
@@ -1088,7 +1554,7 @@ class TestCleanupAndStatus:
         lab, test1 = _bed()
         lab.links.clear()
         _leave(test1, "eth2")
-        ctx = self._ctx(monkeypatch, lab)
+        ctx = _whole_lab(monkeypatch, lab)
         (item,) = await _impairment_items(ctx)
         assert (item.name, item.state) == ("test1/eth2", Cleanliness.DIRTY)
         assert "clear it with 'otto link repair --all'" in item.detail
@@ -1107,7 +1573,7 @@ class TestCleanupAndStatus:
 
         lab, test1 = _bed()
         _leave(test1, "eth2")
-        ctx = self._ctx(monkeypatch, lab)
+        ctx = _whole_lab(monkeypatch, lab)
         assert (await _reset_impairments(ctx)).status is Status.Success
         assert test1.tree("eth2").qdisc == ""
         assert [i.state for i in await _impairment_items(ctx)] == [Cleanliness.CLEAN]
@@ -1132,7 +1598,7 @@ class TestCleanupAndStatus:
             test1.timers.when(
                 IMPAIR_PS_COMMAND, lambda: setattr(test1.tree("eth4"), "qdisc", UNMARKED)
             )
-        result = await _reset_impairments(self._ctx(monkeypatch, lab))
+        result = await _reset_impairments(_whole_lab(monkeypatch, lab))
         assert result.status is Status.Skipped
         assert f"{name}: " in result.msg
 
@@ -1147,7 +1613,7 @@ class TestCleanupAndStatus:
         assert len(report.repaired) == 1, "its link is repaired all the same"
         [failure] = report.failures
         assert failure.startswith("test1: could not be fully read for impairments no link places: ")
-        result = await _reset_impairments(self._ctx(monkeypatch, lab))
+        result = await _reset_impairments(_whole_lab(monkeypatch, lab))
         assert result.status is Status.Failed
         assert "test1: could not be fully read" in result.msg
 
@@ -1162,7 +1628,7 @@ class TestCleanupAndStatus:
                 lab.links.clear()
             test1.rx.install(IFB, DEV)
             test1.rx.foreign[DEV] = SECOND_FILTER
-            ctx = self._ctx(monkeypatch, lab)
+            ctx = _whole_lab(monkeypatch, lab)
             items = await _impairment_items(ctx)
             assert [i.state for i in items] == [Cleanliness.UNKNOWN], placed
             assert test1._tc(NetEmImpairer().apply_command(IFB, params=D50))
@@ -1177,7 +1643,7 @@ class TestCleanupAndStatus:
 
         lab, test1 = _bed()
         test1.rx.hooks[DEV] = ["*"]
-        ctx = self._ctx(monkeypatch, lab)
+        ctx = _whole_lab(monkeypatch, lab)
         (item,) = await _impairment_items(ctx)
         assert item.state is Cleanliness.UNKNOWN
         assert "everything it receives is lost" in item.detail

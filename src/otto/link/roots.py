@@ -37,8 +37,11 @@ class RootKind(enum.Enum):
     """The root of otto's for impaired ports, with nothing in it. It may be anybody's."""
 
     PARTS = "parts"
-    """A tree that is not whole, of which every part is one that otto writes, or whose impairer
-    cannot tell."""
+    """A tree that is not whole, of which every part is one that otto writes."""
+
+    UNSURE = "unsure"
+    """A tree that is not whole, and the impairer cannot tell whose its parts are. A link that
+    places there takes it for otto's on a device of otto's own that nothing is redirected to."""
 
     UNMARKED = "unmarked"
     """What otto writes, on a root without its mark."""
@@ -85,7 +88,9 @@ def root_kind(
         return _without_the_mark(impairer, state, clean=clean)
     if state.kind == "foreign":
         ottos = impairer.owns_parts(qdisc_output=qdisc, filter_output=filters)
-        return RootKind.ALTERED if ottos is False else RootKind.PARTS
+        if ottos is None:
+            return RootKind.UNSURE
+        return RootKind.PARTS if ottos else RootKind.ALTERED
     if clean:
         return RootKind.ALTERED if whole_only else RootKind.EMPTY
     alone = state.kind != "whole" or state.guard is not None or is_lone_root(qdisc)
@@ -99,7 +104,7 @@ def _without_the_mark(impairer: LinkImpairer, state: ScopedState, *, clean: bool
     then all there is to go by, and it cannot tell its parts from others'.
     """
     if not impairer.own_roots:
-        return RootKind.PARTS if state.kind == "foreign" else RootKind.UNMARKED
+        return RootKind.UNSURE if state.kind == "foreign" else RootKind.UNMARKED
     return RootKind.FOREIGN if clean or state.kind == "foreign" else RootKind.UNMARKED
 
 
@@ -128,9 +133,9 @@ def may_write(
     """Whether otto may do *write* to a root of this *kind*.
 
     *own_device* is an ``ifb`` device of otto's own, and *detached* says that a
-    read proved nothing is redirected to it. A ``clsact`` hook proves nothing,
-    because its filters are not read. *begun* says that this change may already
-    have sent a command that changes the tree.
+    read proved nothing is redirected to it. No read proves that while the
+    interface has a hook of somebody else's. *begun* says that this change may already have
+    sent a command that changes the tree.
 
     Where there is no root there is nothing to remove, and the answer to
     ``REMOVE`` is no.
@@ -152,6 +157,8 @@ def may_write(
             return write is Write.PUT or begun or own_device
         case RootKind.PARTS:
             return begun or (own_device and detached)
+        case RootKind.UNSURE:
+            return begun or (own_device and detached and ownership is Ownership.LINK)
         case RootKind.UNMARKED:
             return ownership is Ownership.LINK and not own_device
         case RootKind.SHARED:

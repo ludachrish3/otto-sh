@@ -31,6 +31,7 @@ from otto.link.receive import (
     ReceiveUnsupportedError,
     device_commands,
     device_removal_command,
+    ensure_filters_readable,
     ensure_receive_works,
     hook_removal_command,
     ifb_name,
@@ -49,7 +50,19 @@ from otto.link.sitecore import SiteChange, clear_site
 from otto.result import CommandResult, Status
 from tests._fixtures.ip_link import LINK_LO, link_line
 
-from ._receive_model import HOOK_LINE, SECOND_FILTER, ReceiveHost, redirect_text, trial_commands
+from ._receive_model import (
+    BPF,
+    HOOK_LINE,
+    LEGACY_FW,
+    LEGACY_ROUTE,
+    ROUTE,
+    SECOND_FILTER,
+    ReceiveHost,
+    bpf_redirect_text,
+    cuts,
+    redirect_text,
+    trial_commands,
+)
 from ._tc_render import GUARDED_ROOT_LINE, with_device
 from ._timer_host import install_clock
 
@@ -322,6 +335,7 @@ def test_which_devices_are_ottos_and_what_each_one_serves() -> None:
         OwnDevice("ottotry2", "eth1", trial=True),
         OwnDevice("ottoifb99", None, trial=False),
     ]
+    assert [own.index for own in own_devices(links)] == [20, 21, 22, 23]
 
 
 ####################
@@ -563,18 +577,47 @@ async def _trial(host: ReceiveHost) -> None:
 REMAINS = f"otto's device {TRIAL} may still be there: 'sudo ip link del dev {TRIAL}' removes it"
 
 
-def _cuts(text: str) -> list[str]:
-    """*text* cut off in the middle of each word, and after it."""
-    ends = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
-    return list(dict.fromkeys(text[:at] for a, b in ends for at in ((a + b + 1) // 2, b)))
-
+BPF_REDIRECT = bpf_redirect_text(IFB)
 
 INSTALLED_CUTS = [
     pytest.param(userland, which, said, id=f"{userland}-{which}-{len(said)}")
     for userland in USERLANDS
     for which in ("qdisc", "filters")
-    for said in _cuts(getattr(_captures(userland)["installed"], which))
+    for said in cuts(getattr(_captures(userland)["installed"], which))
 ]
+
+
+@pytest.mark.parametrize("userland", USERLANDS)
+def test_no_captured_listing_of_filters_is_refused(userland: str) -> None:
+    listings = [
+        listing
+        for data in ("receive", "host_scan")
+        for listing in re.findall(
+            r"(?ms)^\$ tc [^\n]*filter show[^\n]*\n(.*?)^\[rc=0\]$",
+            (DATA.parent / data / f"{userland}.txt").read_text(),
+        )
+    ]
+    assert len([listing for listing in listings if listing]) > 5, "the premise"
+    for listing in listings:
+        ensure_filters_readable(listing)
+
+
+async def _repair_keeps_what_is_fed(qdiscs: str, filters: str) -> None:
+    """Repair while the host answers with these, and check that no redirect lost its device."""
+    host = _host()
+    host.rx.install(IFB, DEV)
+    read = host._read
+    shown = {f"tc qdisc show dev {DEV}": qdiscs, f"tc filter show dev {DEV} parent ffff:": filters}
+
+    def reads(cmd: str) -> CommandResult:
+        there = cmd in shown and DEV in host.rx.hooks
+        return host._ok(cmd, shown[cmd]) if there else read(cmd)
+
+    host._read = reads  # type: ignore[method-assign]
+    change = SiteChange(host, imp, Site("test1", DEV, Way.IN), SiteOwner("edge", "edge", "b->a"))
+    with contextlib.suppress(LinkCommandFailedError):
+        await clear_site(change)
+    assert IFB in host.rx.ifbs or DEV not in host.rx.hooks
 
 
 @pytest.mark.parametrize(("userland", "which", "said"), INSTALLED_CUTS)
@@ -583,25 +626,16 @@ async def test_the_device_goes_only_when_nothing_is_redirected_to_it(
     userland: str, which: str, said: str
 ) -> None:
     """Without it, all that the interface receives is lost, and any listing can be cut off."""
-    host, captured = _host(), _captures(userland)["installed"]
-    host.rx.install(IFB, DEV)
-    read = host._read
-    shown = {
-        f"tc qdisc show dev {DEV}": captured.qdisc,
-        f"tc filter show dev {DEV} parent ffff:": captured.filters,
-    }
-    shown[list(shown)[which == "filters"]] = said
+    captured = _captures(userland)["installed"]
+    shown = {"qdisc": captured.qdisc, "filters": captured.filters} | {which: said}
+    await _repair_keeps_what_is_fed(shown["qdisc"], shown["filters"].replace(captured.device, IFB))
 
-    def reads(cmd: str) -> CommandResult:
-        if cmd not in shown or DEV not in host.rx.hooks:
-            return read(cmd)
-        return host._ok(cmd, shown[cmd].replace(captured.device, IFB))
 
-    host._read = reads  # type: ignore[method-assign]
-    change = SiteChange(host, imp, Site("test1", DEV, Way.IN), SiteOwner("edge", "edge", "b->a"))
-    with contextlib.suppress(LinkCommandFailedError):
-        await clear_site(change)
-    assert IFB in host.rx.ifbs or DEV not in host.rx.hooks
+@pytest.mark.parametrize("said", [pytest.param(s, id=str(len(s))) for s in cuts(BPF_REDIRECT)])
+@pytest.mark.asyncio
+async def test_a_program_that_redirects_to_the_device_does_not_lose_it(said: str) -> None:
+    """Where the listing broke off, nothing in it may say that packets go there."""
+    await _repair_keeps_what_is_fed(_captures(USERLANDS[0])["installed"].qdisc, said)
 
 
 @pytest.mark.parametrize("userland", USERLANDS)
@@ -616,7 +650,7 @@ async def test_a_complete_redirect_to_another_device_is_a_complete_answer(
     said = captured.filters.replace(captured.device, to)
     host._read = lambda cmd: host._ok(cmd, said) if cmd == hook else read(cmd)  # type: ignore[method-assign]
     side = await read_receive_side(host, DEV, strict=True)
-    assert (side.hook, side.detached) == (HookKind.FOREIGN, True)
+    assert (side.hook, side.feeds, side.detached) == (HookKind.FOREIGN, False, False)
 
 
 @pytest.mark.parametrize("userland", USERLANDS)
@@ -651,18 +685,31 @@ async def test_every_captured_state_is_a_complete_answer(userland: str, state: s
             "filter protocol all pref 1 bpf chain 0 \n"
             "filter protocol all pref 1 bpf chain 0 handle 0x1 x.o:[tc] direct-action id 5\n"
         ),
+        BPF,
+        LEGACY_FW,
+        LEGACY_ROUTE,
+        ROUTE,
     ],
-    ids=["a class", "a policer", "a program"],
+    ids=[
+        "a class",
+        "a policer",
+        "a program",
+        "a program called u32",
+        "fw",
+        "route",
+        "route with an entry",
+    ],
 )
 @pytest.mark.asyncio
-async def test_a_filter_of_somebody_elses_that_redirects_nothing_is_a_complete_answer(
+async def test_a_filter_of_somebody_elses_is_a_complete_answer_and_proves_nothing(
     said: str,
 ) -> None:
     host = _host()
     host.rx.install(IFB, DEV)
     read, hook = host._read, f"tc filter show dev {DEV} parent ffff:"
     host._read = lambda cmd: host._ok(cmd, said) if cmd == hook else read(cmd)  # type: ignore[method-assign]
-    assert (await read_receive_side(host, DEV, strict=True)).detached
+    side = await read_receive_side(host, DEV, strict=True)
+    assert (side.hook, side.feeds, side.detached) == (HookKind.FOREIGN, False, False)
 
 
 @pytest.mark.parametrize("kind", ["ingress", "clsact"])
@@ -722,6 +769,21 @@ class TestTheTrial:
         await _trial(host)
         assert host.sudo_commands == [device_removal_command(TRIAL), *trial_commands(TRIAL)]
         assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_create_that_lost_its_answer_shows_no_owner_of_what_was_there(
+        self, caplog
+    ) -> None:
+        """An earlier trial that no listing showed is not this one's, so it is looked at."""
+        host = _host()
+        links = await read_links(host)
+        host.rx.add(TRIAL)
+        host.tree(TRIAL).qdisc = "qdisc htb 1: root refcnt 2 r2q 10 default 0\n"
+        host.timers.lost = device_commands(TRIAL)[0]
+        with pytest.raises(LinkHostUnreachableError):
+            await ensure_receive_works(host, DEV, links, imp, SiteOwner("edge", "edge", "b->a"))
+        assert TRIAL in host.rx.ifbs
+        assert f"otto's device {TRIAL} stays: {TRIAL} has a qdisc otto did not" in caplog.text
 
     @pytest.mark.asyncio
     async def test_somebody_elses_device_with_that_name_is_refused_and_stays(self) -> None:
@@ -827,6 +889,25 @@ class TestTheTrial:
         with pytest.raises(LinkHostUnreachableError):
             await _trial(host)
         assert host.rx.clean
+
+    @pytest.mark.asyncio
+    async def test_a_device_that_lost_its_answer_and_its_address_is_named(self, caplog) -> None:
+        """Nobody can say whose it is any more, and no later look for otto's devices finds it."""
+        host = _host()
+        create = device_commands(TRIAL)[0]
+        host.timers.when(
+            create,
+            lambda: setattr(host.rx.ifbs[TRIAL], "address", "52:54:00:00:00:01"),
+            after=True,
+        )
+        host.timers.lost = create
+        with pytest.raises(LinkHostUnreachableError):
+            await _trial(host)
+        assert list(host.rx.ifbs) == [TRIAL]
+        assert host.sudo_commands == [create]
+        [warning] = [r.getMessage() for r in caplog.records if TRIAL in r.getMessage()]
+        assert "cannot tell whose the device ottotry2 is" in warning
+        assert "ip link del" not in warning
 
     @pytest.mark.asyncio
     async def test_a_removal_that_fails_after_an_interrupt_is_not_lost_behind_it(
