@@ -21,12 +21,13 @@ import pytest
 from otto.host.daemon import group_listing
 from otto.link import sitecore
 from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
-from otto.link.manage import impair_link, repair_all, repair_link
+from otto.link.manage import impair_link, launch_timer, repair_all, repair_link
 from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
 from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.link.roots import Ownership
+from otto.link.sentinel import timer_sentinel
 from otto.link.site import Site, SiteOwner, repair_line
 from otto.link.sitecore import (
     ClearOutcome,
@@ -35,12 +36,14 @@ from otto.link.sitecore import (
     clear_of,
     clear_site,
     footprints,
+    impair_site,
     read_tree,
 )
 from otto.link.timers import HeldTimer, pause_timers
+from otto.result import CommandResult
 
-from ._tc_render import ROOT_LINE, LabKernelHost, apply_tc, filter_show_text
-from ._timer_host import catch_force_exit_hooks, clear_steps, install_clock, timer_line
+from ._tc_render import ROOT_LINE, KernelHost, LabKernelHost, apply_tc, filter_show_text
+from ._timer_host import catch_force_exit_hooks, clear_steps, install_clock, stops, timer_line
 from .test_manage_impair import INPATH, LINK, TEST1_ADDR, TEST2_ADDR, FakeLab
 
 imp = NetEmImpairer()
@@ -340,7 +343,7 @@ class TestTheTimerIsInTheMiddleOfItsClear:
         """How far it is was never read, and the first try to read it fails."""
         bed = await _bed(selector)
         table = bed.test1.timers
-        table.fire(bed.pids["test1"], hold_at=0 if selector is None else 1)
+        table.fire(bed.pids["test1"], hold_at="tc qdisc del")
         task = asyncio.ensure_future(bed.verb(verb)())
 
         def interrupt() -> None:
@@ -361,12 +364,11 @@ class TestTheTimerIsInTheMiddleOfItsClear:
         """What the clear removed is not merged into the new impairment."""
         band = 4 if selector is None else 5
         [line] = [timer_line(1, "x", DEVS["test1"], selector, band=band)]
-        steps = clear_steps(line.split(" && ", 1)[1].rstrip())
         reached = 0
-        for step in range(len(steps)):
+        for step in stops(line.split(" && ", 1)[1].rstrip()):
             bed = await _bed(selector)
             table, pid = bed.test1.timers, bed.pids["test1"]
-            table.fire(pid, hold_at=step)
+            table.fire(pid, hold_at=step[0], nth=step[1])
             if pid not in table.alive():
                 continue  # with a sibling on the tree, the root delete is never reached
             reached += 1
@@ -381,9 +383,11 @@ class TestTheTimerIsInTheMiddleOfItsClear:
 class TestSomebodyElseReplacedTheTree:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("verb", ["impair", "repair"])
-    @pytest.mark.parametrize("hold_at", [None, 0], ids=["pending", "before its root delete"])
+    @pytest.mark.parametrize(
+        "hold_at", [None, "tc qdisc del"], ids=["pending", "before its root delete"]
+    )
     async def test_both_verbs_refuse_and_the_timer_no_longer_deletes_it(
-        self, verb: str, hold_at: int | None
+        self, verb: str, hold_at: str | None
     ) -> None:
         bed = await _bed(None)
         if hold_at is not None:
@@ -399,8 +403,7 @@ class TestSomebodyElseReplacedTheTree:
     @pytest.mark.parametrize("verb", ["impair", "repair"])
     async def test_a_selector_timer_stopped_before_its_root_delete(self, verb: str) -> None:
         bed = await _alone()
-        steps = len(clear_steps(timer_line(1, "x", "d", PORT).split(" && ", 1)[1].rstrip()))
-        bed.test1.timers.fire(bed.pids["test1"], hold_at=steps - 1)
+        bed.test1.timers.fire(bed.pids["test1"], hold_at="tc qdisc del", nth=2)
         assert bed.test1.timers.alive() == [bed.pids["test1"]], "the premise"
         bed.test1.qdisc, bed.test1.filters = FOREIGN, []
         with pytest.raises(ValueError, match="foreign qdisc"):
@@ -418,6 +421,149 @@ async def _alone(selector: Selector = PORT) -> Bed:
     await impair_link(bed.lab, ident="edge", params=D50, selector=selector, expire=600)
     bed.pids = {h.id: h.timers.newest() for h in bed.hosts}
     return bed
+
+
+EARLIER = {
+    None: "tc qdisc del dev eth1.100 root",
+    PORT: (
+        "tc filter del dev eth1.100 parent 1: pref 240 protocol ip u32 && "
+        "tc filter del dev eth1.100 parent 1: pref 1240 protocol ip u32 && "
+        "tc qdisc del dev eth1.100 parent 1:4 handle 40: && "
+        'if ! tc qdisc show dev eth1.100 | grep -q "parent 1:"; '
+        "then tc qdisc del dev eth1.100 root; fi"
+    ),
+}
+"""The scripts of otto 0.23's timers, by what they clear, on band 4 for the port."""
+
+
+@SCOPES
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what", ["finished", "continued", "discarded"])
+async def test_a_timer_of_an_earlier_release(selector: Selector | None, what: str, caplog) -> None:
+    """It can be asleep across the upgrade, and is known by its script like one of today's."""
+    bed = await (_bed(None) if selector is None else _alone())
+    host, table = bed.test1, bed.test1.timers
+    table.end(bed.pids["test1"])
+    tag = timer_sentinel("edge", "eth1.100", selector)
+    table.seed(f"4242 05:00 {tag} -c sleep 600 && {EARLIER[selector]}\n")
+    bed.pids["test1"] = 4242
+    if what == "finished":
+        nth = 1 if selector is None else 2
+        table.fire(4242, hold_at="tc qdisc del" if selector is None else "tc filter del", nth=nth)
+        await bed.impair()
+        assert bed.own(host) == L5, "what it was clearing is not merged into the new impairment"
+        assert not any("KILL" in line for line in table.signals)
+    elif what == "continued":
+        host.broken = "netem"
+        with pytest.raises(LinkCommandFailedError):
+            await bed.impair()
+        assert table.running() == [4242]
+        table.fire(4242)
+        assert host.qdisc == ""
+    else:
+        await bed.impair()
+        assert bed.own(host) == BOTH
+        assert "kill -KILL -- -4242" in table.signals
+    assert table.alive() == []
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_replacement_of_an_unmarked_root_starts_no_timer() -> None:
+    """The parameters are as asked, and the timer would leave the root for somebody else's."""
+    bed = await _bed(None, expire=None)
+    host = bed.test1
+    host.qdisc, host.fail_on = UNMARKED, "tc qdisc replace"
+    assert _state(host).whole == D50, "the premise"
+    with pytest.raises(LinkCommandFailedError, match="the expire timer would not clear it"):
+        await impair_link(bed.lab, ident="edge", params=D50, from_host="test1", expire=60)
+    assert not any("exec -a" in command for command in host.commands)
+    assert host.timers.alive() == []
+    assert _state(host).whole == D50
+
+
+class _OwnReport(NetEmImpairer):
+    """It reads its impairments in a form of its own, where no pattern of a root is found."""
+
+    supports_selectors = False
+    supports_guard = False
+
+    def read_command(self, netdev: str) -> str:
+        return f"my-report {netdev}"
+
+    def parse_read(self, output: str) -> ImpairmentParams | None:
+        return D50 if "50" in output else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ours", [True, False], ids=["its own root", "another root"])
+async def test_what_a_timer_will_read_is_what_is_checked(ours: bool) -> None:
+    """The timer looks at ``tc qdisc show``, and the impairer at something else."""
+    host, impairer = KernelHost(), _OwnReport()
+    read = host._read
+
+    def reads(command: str) -> CommandResult:
+        if command.startswith("my-report"):
+            return host._ok(command, "delay=50" if host.qdisc else "")
+        return read(command)
+
+    host._read = reads  # type: ignore[method-assign]
+    if not ours:
+        host.timers.when("tc qdisc replace", lambda: setattr(host, "qdisc", UNMARKED), after=True)
+    change = SiteChange(
+        host, impairer, Site("test1", "eth1.100"), SiteOwner("edge", "edge", "a->b")
+    )
+    impair = impair_site(change, D50, expire=60, launch=launch_timer)
+    if ours:
+        await impair
+        assert len(host.timers.running()) == 1
+        return
+    with pytest.raises(LinkCommandFailedError, match="the expire timer would not clear it"):
+        await impair
+    assert host.timers.alive() == []
+
+
+class _OwnShaper(_OwnReport):
+    """It has no ``tc``, and says nothing of what its roots look like."""
+
+    own_roots: list[str] = []  # noqa: RUF012 - as a class of a user has it
+
+    def root_pattern(self, *, port: bool) -> str | None:
+        return None
+
+    def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
+        return f"my-shaper set {netdev}"
+
+    def clear_command(self, netdev: str) -> str:
+        return f"my-shaper clear {netdev}"
+
+
+@pytest.mark.asyncio
+async def test_a_timer_that_cannot_look_is_not_checked_either() -> None:
+    """The host need not have ``tc`` for it."""
+    host, shaped = KernelHost(), [False]
+
+    def reads(command: str) -> CommandResult:
+        assert not command.startswith("tc "), command
+        if command.startswith("my-report"):
+            return host._ok(command, "delay=50" if shaped[0] else "")
+        found = host.timers.answer(command)
+        assert found is not None, command
+        return found
+
+    host._read = reads  # type: ignore[method-assign]
+    change_host = host._change
+
+    def changes(command: str) -> CommandResult:
+        assert not command.startswith("tc "), command
+        shaped[0] = shaped[0] or command.startswith("my-shaper set")
+        return change_host(command)
+
+    host._change = changes  # type: ignore[method-assign]
+    owner = SiteOwner("edge", "edge", "a->b")
+    change = SiteChange(host, _OwnShaper(), Site("test1", "eth1.100"), owner)
+    await impair_site(change, D50, expire=60, launch=launch_timer)
+    assert len(host.timers.running()) == 1
 
 
 class TestABareRepairHoldsEveryTimer:
@@ -442,7 +588,7 @@ class TestABareRepairHoldsEveryTimer:
         order = [bed.siblings["test1"], bed.pids["test1"]]
         busy, idle = order if clearing == "first" else reversed(order)
         left = PORT if clearing == "first" else SIBLING
-        bed.test1.timers.fire(busy, hold_at=1)
+        bed.test1.timers.fire(busy, hold_at="tc filter del", nth=2)
         bed.test1.broken = "root"
         with pytest.raises(LinkCommandFailedError, match="repair failed on test1"):
             await repair_link(bed.lab, ident="edge")
@@ -456,7 +602,8 @@ class TestABareRepairHoldsEveryTimer:
         bed = await _bed(PORT)
         table = bed.test1.timers
         for pid, step in zip([bed.siblings["test1"], bed.pids["test1"]], steps, strict=True):
-            table.fire(pid, hold_at=step)
+            text, nth = [("tc filter del", 1), ("tc filter del", 2), ("tc qdisc del", 1)][step]
+            table.fire(pid, hold_at=text, nth=nth)
         if max(steps) > 0:
             assert _state(bed.test1).kind == "foreign", "the premise: otto cannot read this tree"
         report = await repair_link(bed.lab, ident="edge")
@@ -476,14 +623,16 @@ class TestABareRepairHoldsEveryTimer:
         table = bed.test1.timers
         order = [bed.siblings["test1"], bed.pids["test1"]]
         busy, idle = order if stopped == "first" else reversed(order)
-        table.fire(busy, hold_at=1)
+        table.fire(busy, hold_at="tc filter del", nth=2)
         table.answer(f"kill -STOP -- -{busy}")
         assert _state(bed.test1).kind == "foreign", "the premise"
         with pytest.raises(ValueError, match="foreign qdisc"):
             await repair_link(bed.lab, ident="edge")
         assert table.running() == [idle]
         assert table.stopped(busy), "one that was found stopped is left so"
-        assert table.cleared == [clear_steps(self._script(bed, busy))[0]]
+        assert table.cleared == [
+            next(s for s in clear_steps(self._script(bed, busy)) if s.startswith("tc "))
+        ]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stuck", ["first", "second"])
@@ -494,7 +643,7 @@ class TestABareRepairHoldsEveryTimer:
         table = bed.test1.timers
         order = [bed.siblings["test1"], bed.pids["test1"]]
         busy, idle = order if stuck == "first" else reversed(order)
-        table.fire(busy, hold_at=1)
+        table.fire(busy, hold_at="tc filter del", nth=2)
         table.deaf["CONT"] = {busy}
         with pytest.raises(LinkCommandFailedError, match="could not be seen to finish its clear"):
             await repair_link(bed.lab, ident="edge")
@@ -521,7 +670,8 @@ class TestABareRepairHoldsEveryTimer:
         table = bed.test1.timers
         order = [bed.siblings["test1"], bed.pids["test1"]]
         useless, idle = order if half == "first" else reversed(order)
-        assert bed.test1._tc(clear_steps(self._script(bed, useless))[0])
+        first = next(s for s in clear_steps(self._script(bed, useless)) if s.startswith("tc "))
+        assert bed.test1._tc(first)
         assert _state(bed.test1).kind == "foreign", "the premise"
         with pytest.raises(ValueError, match="foreign qdisc"):
             await repair_link(bed.lab, ident="edge")
@@ -547,9 +697,9 @@ class TestABareRepairHoldsEveryTimer:
     async def test_a_half_cleared_band_nobody_is_clearing_stays_foreign(self) -> None:
         bed = await _bed(PORT)
         table = bed.test1.timers
-        table.fire(bed.siblings["test1"], hold_at=1)
+        table.fire(bed.siblings["test1"], hold_at="tc filter del", nth=2)
         table.end(bed.siblings["test1"])
-        table.fire(bed.pids["test1"], hold_at=1)
+        table.fire(bed.pids["test1"], hold_at="tc filter del", nth=2)
         before = (bed.test1.qdisc, list(bed.test1.filters))
         with pytest.raises(ValueError, match="foreign qdisc"):
             await repair_link(bed.lab, ident="edge")
@@ -610,7 +760,7 @@ class TestOneSelector:
             bed.lab, ident="edge", params=SIBLING_PARAMS, from_host="test1", selector=NARROW
         )
         assert _state(bed.test1).selectors[NARROW][0] == 4, "the premise: the same band"
-        table.fire(stale, hold_at=0)
+        table.fire(stale, hold_at="tc filter del")
         await bed.repair()
         assert table.cleared == []
         assert stale not in table.alive()
@@ -704,7 +854,9 @@ class TestTheNewTimerIsNotAccountedFor:
     ) -> None:
         bed = await _bed(selector)
         table = bed.test1.timers
-        table.when("exec -a", lambda: table.fire(table.newest(), hold_at=0), after=True)
+        table.when(
+            "exec -a", lambda: table.fire(table.newest(), hold_at="tc qdisc del"), after=True
+        )
         with pytest.raises(LinkCommandFailedError, match="did not start on test1"):
             await bed.impair(expire=30)
         assert table.newest() not in table.alive()
@@ -1007,8 +1159,7 @@ def _empty_root(host: LabKernelHost, group: int, timer: str | None) -> None:
     if timer is None:
         host.timers.end(group)
     elif timer != "waiting":
-        steps = len(clear_steps(timer_line(1, "x", "d", PORT).split(" && ", 1)[1].rstrip()))
-        host.timers.fire(group, hold_at=steps - 1)
+        host.timers.fire(group, hold_at="tc qdisc del", nth=2)
         assert host.timers.alive() == [group], "the premise"
     host.sudo_commands.clear()
     host.timers.signals.clear()
@@ -1028,7 +1179,7 @@ class TestASiteNoLinkPlaces:
         bed = await _bed(None, expire=600 if timer else None)
         host, table = bed.test1, bed.test1.timers
         if timer == "clearing":
-            table.fire(bed.pids["test1"], hold_at=0)
+            table.fire(bed.pids["test1"], hold_at="tc qdisc del")
         host.qdisc = UNMARKED
         with pytest.raises(ValueError, match="foreign qdisc"):
             await _sweep(host)
@@ -1046,7 +1197,7 @@ class TestASiteNoLinkPlaces:
         bed = await _bed(None)
         host, table, group = bed.test1, bed.test1.timers, bed.pids["test1"]
         if timer == "clearing":
-            table.fire(group, hold_at=0)
+            table.fire(group, hold_at="tc qdisc del")
         host.qdisc = MARKED + CHILD
         with pytest.raises(ValueError, match="foreign qdisc"):
             await _sweep(host)
@@ -1147,7 +1298,7 @@ class TestASiteNoLinkPlaces:
         host, group = bed.test1, bed.pids["test1"]
         host.sudo_commands.clear()
         host.timers.signals.clear()
-        host.timers.fire(group, hold_at=1)
+        host.timers.fire(group, hold_at="tc filter del", nth=2)
         assert _state(host).kind == "foreign", "the premise"
         assert await _sweep(host) == ClearOutcome(cleared=False, timers_cancelled=0)
         assert host.qdisc == ""
@@ -1188,7 +1339,7 @@ class TestASiteNoLinkPlaces:
         if how == "running":
             _discard_fails(host, group, "running")
         elif how == "held":
-            host.timers.fire(group, hold_at=0)
+            host.timers.fire(group, hold_at="tc qdisc del")
             host.timers.deaf["CONT"] = {group}
         else:
             host.timers.answer(f"kill -STOP -- -{group}")
@@ -1331,7 +1482,7 @@ class TestFootprints:
         steps = [
             s
             for s in clear_steps(held[0].args.split(" && ", 1)[1])
-            if not s.startswith("if ") and not s.endswith(" root")
+            if s.startswith("tc ") and not s.endswith(" root")
         ]
         seen = [await self._judge(host, held)]
         for command in steps:

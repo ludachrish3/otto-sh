@@ -13,12 +13,14 @@ from dataclasses import dataclass
 from typing_extensions import final
 
 from .params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
-from .receive import no_leaf_condition, own_tree_condition, removal_script
+from .receive import own_device_condition, removal_script, root_condition
 
 __all__ = [
     "SitePlan",
     "clear_script_in",
     "covers",
+    "earlier_selector_clear_script",
+    "earlier_whole_clear_script",
     "selector_clear_script",
     "selector_removal_commands",
     "single_command",
@@ -355,23 +357,23 @@ def clear_script_in(args: str) -> str | None:
     return None if found is None else found["clear"]
 
 
-def whole_clear_script(impairer: LinkImpairer, netdev: str, *, source: str | None = None) -> str:
-    """Return the script that removes everything otto put on *netdev*.
+def whole_clear_script(
+    impairer: LinkImpairer, netdev: str, *, source: str | None = None, any_root: bool = False
+) -> str:
+    """Return the script that removes a whole-link impairment and all that is on its root.
+
+    It looks first, and does nothing when *netdev* has another root by then: a
+    timer comes due long after it was started. With *any_root* it takes a
+    port's root of otto's as well.
 
     With *source*, *netdev* is the device otto redirects what *source*
-    receives to. The script then clears it only while it is otto's and
-    holds a root of otto's, and removes the redirect and the device after it.
+    receives to. The script then clears it only while the device is otto's too,
+    and removes the redirect and the device after it.
     """
-    clear = " && ".join(site_commands(impairer, netdev, current=None, target=ScopedState.clean()))
-    if source is None:
-        return clear
-    return " && ".join(
-        [
-            own_tree_condition(impairer, netdev),
-            clear,
-            removal_script(source, netdev),
-        ]
-    )
+    root = root_condition(impairer, netdev, port=None if any_root else False)
+    if root is None:
+        return earlier_whole_clear_script(impairer, netdev)
+    return _around(source, netdev, [root, impairer.clear_command(netdev)])
 
 
 def selector_clear_script(
@@ -379,27 +381,65 @@ def selector_clear_script(
 ) -> str:
     """Return the script that removes one selector, then the root when nothing impaired is left.
 
-    The impairer names the test for an empty tree. One that names none gets
-    the plain test, true when no filter is left on the root.
+    It looks before the first delete whether *netdev* has the root of a port
+    impairment, and again before it deletes that root. A read that failed or
+    was cut off ends it, with the other selectors in place.
 
-    With *source*, as in :func:`whole_clear_script`, that test must come from
-    a read that succeeded, so a read that failed ends the script with the
-    other selectors in place.
+    With *source*, as in :func:`whole_clear_script`.
+    """
+    root = root_condition(impairer, netdev, port=True)
+    if root is None:
+        return earlier_selector_clear_script(impairer, netdev, band=band, selector=selector)
+    steps = [
+        root,
+        *selector_removal_commands(impairer, netdev, band=band, selector=selector),
+        *_empty_root_removal(impairer, netdev, root),
+    ]
+    return _around(source, netdev, steps)
+
+
+def _around(source: str | None, netdev: str, steps: list[str]) -> str:
+    """Join the *steps* that clear *netdev*, with what a device that serves *source* needs."""
+    if source is not None:
+        steps = [own_device_condition(netdev), *steps, removal_script(source, netdev)]
+    return " && ".join(steps)
+
+
+def _empty_root_removal(impairer: LinkImpairer, netdev: str, root: str) -> list[str]:
+    """Return what deletes a port's root once it impairs nothing; nothing when none can tell that.
+
+    *root* is the test for such a root. The text of a leaf tells that it is
+    empty, or else the impairer's own test.
+    """
+    clear = impairer.clear_command(netdev)
+    if impairer.own_leaf:
+        empty = root_condition(impairer, netdev, port=True, refused=[impairer.own_leaf])
+        return [empty or root, clear]
+    condition = impairer.scoped_empty_condition(netdev=netdev)
+    if condition is None:
+        return []
+    return [root, f"if {condition}; then {clear}; fi"]
+
+
+def earlier_whole_clear_script(impairer: LinkImpairer, netdev: str) -> str:
+    """Return the script that a whole-link timer of an earlier otto runs: it deletes any root.
+
+    An impairer that cannot tell its roots still has it.
+    """
+    return impairer.clear_command(netdev)
+
+
+def earlier_selector_clear_script(
+    impairer: LinkImpairer, netdev: str, *, band: int, selector: Selector
+) -> str:
+    """Return the script that a selector's timer of an earlier otto runs.
+
+    An impairer that cannot tell its roots still has it. The impairer names
+    the test for an empty tree. One that names none gets the plain test, true
+    when no filter is left on the root.
     """
     removal = " && ".join(selector_removal_commands(impairer, netdev, band=band, selector=selector))
-    if source is not None:
-        return " && ".join(
-            [
-                own_tree_condition(impairer, netdev),
-                removal,
-                no_leaf_condition(impairer, netdev),
-                impairer.clear_command(netdev),
-                removal_script(source, netdev),
-            ]
-        )
     condition = impairer.scoped_empty_condition(netdev=netdev)
     if condition is None:
         condition = '[ -z "$(' + impairer.scoped_read_commands(netdev=netdev)[1] + ')" ]'
-    return (
-        removal + " && if " + condition + "; then " + whole_clear_script(impairer, netdev) + "; fi"
-    )
+    return f"{removal} && if {condition}; then {impairer.clear_command(netdev)}; fi"

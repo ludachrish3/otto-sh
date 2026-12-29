@@ -2,7 +2,10 @@
 link-impairment timers — launch, ps scan/parse, etime parsing, kill, and the
 argv-tag sentinel framing codec."""
 
+import shlex
+import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -22,10 +25,12 @@ from otto.host.daemon import (
     ps_failed,
     ps_listing,
     ps_scan_command,
+    short_launch_command,
     signal_groups_command,
     split_token,
 )
 from otto.host.process_stop import SESSION_MARK
+from otto.utils import wait_for
 
 
 class TestLaunchCommand:
@@ -73,6 +78,54 @@ class TestLaunchCommand:
         systemd_branch = cmd[: cmd.index("then :; else")]
         assert "unset" not in systemd_branch
         assert "timeout 5 systemd-run --user --collect --quiet -- bash -c" in systemd_branch
+
+
+_LAUNCHERS = pytest.mark.parametrize("build", [launch_command, short_launch_command])
+
+
+class TestWhatALauncherStarts:
+    """Each line, run by a real shell, starts the program it was given under the sentinel's name."""
+
+    SCRIPT = (
+        """tr '\\0' '\\n' </proc/$$/cmdline >"$OUT.part" && """
+        """mv "$OUT.part" "$OUT" && : 'it''s' "$q" """
+    )
+
+    @_LAUNCHERS
+    @pytest.mark.parametrize("way", ["systemd-run", "setsid"])
+    def test_the_process_shows_the_sentinel_and_the_script_as_written(
+        self, way: str, build: Callable[[str, list[str]], str], tmp_path: Path, monkeypatch
+    ) -> None:
+        tools = tmp_path / "bin"
+        tools.mkdir()
+        for tool in ("bash", "setsid", "timeout", "tr", "mv"):
+            found = shutil.which(tool)
+            assert found, f"the launch needs {tool} on this machine's PATH"
+            (tools / tool).symlink_to(found)
+        used, out = tmp_path / "used", tmp_path / "out"
+        if way == "systemd-run":
+            stub = tools / "systemd-run"
+            stub.write_text(
+                f"#!{tools}/bash\n: >{shlex.quote(str(used))}\n"
+                'while [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n'
+            )
+            stub.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tools))
+        monkeypatch.setenv("OUT", str(out))
+        line = build("otto-test:v1:it", ["bash", "-c", self.SCRIPT])
+        assert subprocess.run(["/bin/sh", "-c", line], check=False).returncode == 0
+        wait_for(out.exists, 10.0, interval=0.01, on_timeout="nothing was started")
+        assert out.read_text() == f"otto-test:v1:it\n-c\n{self.SCRIPT}\n"
+        assert used.exists() == (way == "systemd-run")
+
+    def test_the_short_line_has_its_argv_once(self) -> None:
+        script = "sleep 5 && 'a b'"
+        long, short = (
+            build("otto-test:v1:it", ["bash", "-c", script])
+            for build in (launch_command, short_launch_command)
+        )
+        assert [line.count("sleep 5") for line in (long, short)] == [2, 1]
+        assert shlex.split(short)[-5:] == ["_", "otto-test:v1:it", "bash", "-c", script]
 
 
 class TestPsScanCommand:

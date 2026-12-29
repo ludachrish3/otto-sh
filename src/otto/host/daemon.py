@@ -88,7 +88,25 @@ def launch_command(sentinel: str, argv: list[str]) -> str:
     (``systemd-run --user --collect`` or the backgrounded ``setsid`` subshell)
     and exits; the final ``exec -a``'d process is unaffected either way).
     """
-    tagged = bash_script('exec -a "$1" "${@:2}"', sentinel, *argv)
+    return bash_script(_launch_body(bash_script(_TAG_SCRIPT, sentinel, *argv)))
+
+
+def short_launch_command(sentinel: str, argv: list[str]) -> str:
+    """Return the line that launches what :func:`launch_command` launches, with *argv* in it once.
+
+    For an argv that is long, or full of quotes: the terminal a line is typed
+    on takes only so much of it. The wrapper gets the sentinel and the argv as
+    its own parameters, and hands them to whichever way of launching it takes.
+    """
+    return bash_script(_launch_body(f'{bash_script(_TAG_SCRIPT)} _ "$@"'), sentinel, *argv)
+
+
+_TAG_SCRIPT = 'exec -a "$1" "${@:2}"'
+"""Becomes the program ``$2``, with ``$1`` as the name it has in the process list."""
+
+
+def _launch_body(tagged: str) -> str:
+    """Return the bash script that runs *tagged* so that it outlives the login session."""
     # Linger is what lets the daemon outlive the LOGIN SESSIONS on the host:
     # without it, systemd stops the user manager — collecting its transient
     # units, i.e. this daemon — the moment the user's last session ends, so a
@@ -107,11 +125,10 @@ def launch_command(sentinel: str, argv: list[str]) -> str:
     # stop it with everything else the session started. ``systemd-run`` needs
     # no such step: the user manager starts the unit with its own environment.
     setsid = detached_command(tagged)
-    body = (
+    return (
         f"if command -v systemd-run >/dev/null 2>&1 && {linger} && {systemd} 2>/dev/null; "
         f"then :; else ( {setsid} ); fi"
     )
-    return bash_script(body)
 
 
 def detached_command(command: str, *, prefix: str = "") -> str:

@@ -5,12 +5,12 @@ import dataclasses
 import pytest
 
 from otto.link.commands import (
-    selector_clear_script,
+    earlier_selector_clear_script,
+    earlier_whole_clear_script,
     single_command,
     site_commands,
     site_plan,
     timer_argv,
-    whole_clear_script,
 )
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
@@ -101,16 +101,17 @@ def test_a_selector_never_changes_band():
         cmds(one, ScopedState.from_selectors(selectors={S: (6, D200)}))
 
 
-def test_the_scripts_are_todays_bytes():
-    # A registered impairer that does not name an empty-tree test keeps
-    # today's script, which looks for any filter left on the root.
+def test_the_scripts_of_an_earlier_otto_keep_their_bytes():
+    # A timer that otto 0.23 started can be asleep across the upgrade, and an
+    # impairer that cannot tell its roots still gets these. One that does not
+    # name an empty-tree test has the plain one, for any filter on the root.
     class Registered(NetEmImpairer):
         def scoped_empty_condition(self, *, netdev):
             return LinkImpairer.scoped_empty_condition(self, netdev=netdev)
 
     assert timer_argv("X", 30) == ["bash", "-c", "sleep 30 && X"]
-    assert whole_clear_script(imp, DEV) == "tc qdisc del dev eth1.100 root"
-    assert selector_clear_script(Registered(), DEV, band=4, selector=S) == (
+    assert earlier_whole_clear_script(imp, DEV) == "tc qdisc del dev eth1.100 root"
+    assert earlier_selector_clear_script(Registered(), DEV, band=4, selector=S) == (
         " && ".join(gone(4, S))
         + ' && if [ -z "$('
         + imp.scoped_read_commands(netdev=DEV)[1]
@@ -390,8 +391,8 @@ def test_unknown_current_clears_then_installs_guarded():
     assert plan.impair_phase == (leaf(D200),)
 
 
-def test_selector_clear_script_tests_leaves_not_filters():
-    script = selector_clear_script(imp, DEV, band=4, selector=S)
+def test_an_earlier_selector_script_tests_leaves_not_filters():
+    script = earlier_selector_clear_script(imp, DEV, band=4, selector=S)
     assert script == (
         " && ".join(gone(4, S))
         + ' && if ! tc qdisc show dev eth1.100 | grep -q "parent 1:"; then '

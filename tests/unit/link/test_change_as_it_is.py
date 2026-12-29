@@ -514,7 +514,7 @@ def _bring_about(host: LabKernelHost, group: int, state: str) -> None:
     """Bring the timer *group* of *host*, or the tree it clears, into *state*."""
     table = host.timers
     if state == "in its clear":
-        table.fire(group, hold_at=1)
+        table.fire(group, hold_at="tc filter del", nth=2)
     elif state == "half gone":
         assert host._tc(f"tc filter del dev {DEV} parent 1: pref 240 protocol ip u32")
     elif state == "gone":

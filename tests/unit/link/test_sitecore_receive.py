@@ -40,7 +40,7 @@ from otto.link.sitecore import (
 
 from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text, trial_commands
 from ._tc_render import ROOT_LINE, filter_show_text
-from ._timer_host import clear_steps, install_clock
+from ._timer_host import install_clock
 
 imp = NetEmImpairer()
 DEV = "eth1.100"
@@ -738,9 +738,7 @@ class TestStoppedInTheMiddle:
         for selector in (None, PORT):
             host = await _impaired(PORT)
             timer = host.timers.newest()
-            [args] = [p.args for p in host.timers.procs if p.pid == timer]
-            steps = clear_steps(args.split(" && ", 1)[1])
-            host.timers.fire(timer, hold_at=steps.index(imp.clear_command(IFB)))
+            host.timers.fire(timer, hold_at=imp.clear_command(IFB))
             host.timers.end(timer)
             assert "qdisc prio 1: root" in host.tree(IFB).qdisc, "the premise"
             assert (await _clear(host, selector)).cleared
@@ -942,10 +940,7 @@ class TestExpiry:
         change = SiteChange(host, imp, SITE, OWNER, selector)
         await impair_site(change, D50, expire=1, launch=launch_timer)
         new = host.timers.newest()
-        [args] = [p.args for p in host.timers.procs if p.pid == new]
-        steps = clear_steps(args.split(" && ", 1)[1])
-        assert steps[-1] == device_removal_command(IFB)
-        host.timers.fire(new, hold_at=len(steps) - 1)
+        host.timers.fire(new, hold_at=device_removal_command(IFB))
         assert host.rx.hooks == {}, "the premise: the hook is gone and the device is not"
         assert list(host.rx.ifbs) == [IFB]
         await undo_changes([change], RuntimeError("a later end failed"))
@@ -1032,7 +1027,7 @@ class TestATimerThatEndedWithoutClearing:
     async def _held(site: Site, selector: Selector | None) -> ReceiveHost:
         host = _host()
         await _impair(host, L5, selector, site=site, expire=600)
-        host.timers.fire(host.timers.newest(), hold_at=0)
+        host.timers.fire(host.timers.newest(), hold_at="tc qdisc")
         host.timers.clear = lambda _command: False
         return host
 

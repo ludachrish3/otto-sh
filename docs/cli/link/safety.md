@@ -90,7 +90,7 @@ promise that the host stays usable whatever it depends on:
   classes of otto's tree. That process chooses its own band.
 
 For all three cases, pass `--expire`. The impairment then clears itself
-after the time you give, even if otto can no longer reach the host (see
+after the time you give, also when otto cannot reach the host any more (see
 {ref}`auto-clearing <expire-auto-clearing>`). There is one limit. A later
 `impair` or `repair` pauses that timer while it changes the interface. If the
 connection is lost at that moment, the timer can stay paused, and then
@@ -106,12 +106,13 @@ when an `--expire` timer clears it, or when the last parameter is cleared.
 
 ## Refusals
 
-otto refuses to impair in these cases, and the CLI exits 1. A refusal leaves
-every end of the link as it was, and the timers that still have their
-impairment run on. otto makes the refusals that need only lab data or the
-host's addresses before it pauses any timer. For the ones that depend on what
-is on the interface now, it pauses the interface's timers first, so that none
-of them clears it during the check.
+otto refuses to impair in these cases, and the CLI exits 1. The interface that otto
+refuses is not changed, and a timer that still has its impairment runs on.
+
+Most refusals come before otto changes anything. Those that depend on what is on an
+interface now come when otto gets to that interface. If it has already impaired the
+other end of the link, it puts that end back. A warning says so if that did not work
+(see [When an impair fails](impair.md#when-an-impair-fails)).
 
 On the link, from lab data alone (a dry run makes these too):
 
@@ -290,6 +291,48 @@ not seen.
 `otto link repair --all` and `otto run cleanup` go by these marks alone where no
 link places an impairment, so they also end one that somebody else's otto made
 (see [Impairments somebody left behind](repair.md#impairments-somebody-left-behind)).
+
+## What an expire timer clears
+
+An [`--expire`](impair.md#--expire-auto-clearing) timer waits on the host, and otto
+is not there when it comes due. So the timer looks at the interface itself before it
+deletes anything:
+
+- If the interface still has the kind of impairment that the timer was started for,
+  the timer clears it.
+- If something else is there, the timer ends and changes nothing. This is so when
+  somebody put another root qdisc there, and when one port was impaired and the whole
+  interface is now.
+- If the timer cannot read what is there, it stops, and leaves what is still there.
+  The impairment then stays until you run `otto link repair <link>`.
+
+The timer of one port removes that port's impairment. It removes the root qdisc only
+when no other port is impaired.
+
+The timer looks at the root qdisc, and not at all that hangs on it. It does not notice:
+
+- A filter or a qdisc of your own that you added to otto's tree. When the timer deletes
+  otto's root, yours goes with it.
+- Another port in the place of the first one. If you delete the impairment of a port
+  with `tc`, its timer keeps running. When you then impair another port, the old timer
+  can remove part of the new impairment.
+
+So while a timer is running, do not add anything to otto's tree. And to end an
+impairment, run `otto link repair <link>`, which ends its timer too.
+
+Two kinds of timer do not look at the root qdisc first:
+
+- One that an otto release up to 0.23 started, also after you upgrade.
+  `otto link repair <link>` ends it.
+- One for a [custom impairer](../../extend/network-api.md#custom-impairers-and-the-expire-timer)
+  that does not say what its root qdiscs look like.
+
+For a whole link, such a timer deletes the root qdisc whatever it is. For a port, it
+deletes the filters and the band of that port, and then the root qdisc if its test
+finds nothing impaired there.
+
+An otto release up to 0.23 does not know the timers of a newer one. When it changes the
+same impairment, it ends them, and that impairment stays until somebody repairs the link.
 
 ## Elevation
 

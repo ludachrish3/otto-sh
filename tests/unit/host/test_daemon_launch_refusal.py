@@ -169,7 +169,7 @@ class TestTheTableDecidesWhetherTheClassIsRefused:
         """
         gap = gap_for(SURFACE)
         assert gap is not None
-        assert "otto.host.daemon.launch_command" in gap.reason
+        assert "`otto.host.daemon` wraps" in gap.reason
 
 
 # ===========================================================================

@@ -11,7 +11,12 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from otto.host.daemon import group_listing, parse_group_listing
-from otto.link.commands import clear_script_in, selector_clear_script, timer_argv
+from otto.link.commands import (
+    clear_script_in,
+    earlier_selector_clear_script,
+    selector_clear_script,
+    timer_argv,
+)
 from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Selector
@@ -37,6 +42,7 @@ from ._timer_host import (
     catch_force_exit_hooks,
     clear_steps,
     install_clock,
+    stops,
 )
 
 DEV = "eth1.100"
@@ -121,12 +127,12 @@ class TestPause:
         assert host.timers.signals == []
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("step", range(len(clear_steps(SCRIPT))))
+    @pytest.mark.parametrize("step", stops(SCRIPT))
     async def test_a_timer_in_the_middle_of_its_clear_is_clearing_and_stays_paused(
-        self, step: int
+        self, step: tuple[str, int]
     ) -> None:
         host = _host(WHOLE_LINE, PORT_LINE)
-        host.timers.fire(5252, hold_at=step)
+        host.timers.fire(5252, hold_at=step[0], nth=step[1])
         ran = list(host.timers.cleared)
         waiting, clearing = await _pause(host)
         assert (waiting.group, waiting.clearing) == (4242, False)
@@ -270,7 +276,7 @@ class TestHold:
         with pytest.raises(LinkHostUnreachableError):
             await pause_timers(host, _any, held)
         host.timers.down = False
-        host.timers.fire(5252, hold_at=1)
+        host.timers.fire(5252, hold_at="tc filter del", nth=2)
         await hold_timers(host, held)
         [timer] = held
         assert timer.clearing
@@ -287,7 +293,7 @@ class TestHold:
     @pytest.mark.asyncio
     async def test_one_that_cannot_be_paused_stays_listed_with_how_far_it_is(self) -> None:
         host = _host(WHOLE_LINE, PORT_LINE)
-        host.timers.fire(5252, hold_at=1)
+        host.timers.fire(5252, hold_at="tc filter del", nth=2)
         host.timers.deaf["STOP"] = {5252}
         held: list[HeldTimer] = []
         with pytest.raises(LinkCommandFailedError, match="could not be paused"):
@@ -346,13 +352,13 @@ class TestContinueAndFinish:
     @pytest.mark.asyncio
     async def test_finishing_waits_until_the_clear_is_over(self, clock: VirtualClock) -> None:
         host = _host(PORT_LINE)
-        host.timers.fire(5252, hold_at=1)
+        host.timers.fire(5252, hold_at="tc filter del", nth=2)
         held = await _pause(host)
         host.timers.lag[5252] = 3
         await finish_timers(host, held)
         assert held == []
         assert host.timers.alive() == []
-        assert [s for s in clear_steps(SCRIPT) if not s.startswith("if ")] == host.timers.cleared
+        assert [s for s in clear_steps(SCRIPT) if s.startswith("tc ")] == host.timers.cleared
         assert len(clock.sleeps) == 3, "it was still clearing in the listings before"
 
     @pytest.mark.asyncio
@@ -485,7 +491,7 @@ class TestConfirm:
         waiting = _cleared(answer=False)
         pid = await confirm_timer(host, "otto-test-timer", known=(), seen=[], cleared=waiting)
         assert pid == host.timers.newest()
-        host.timers.fire(pid, hold_at=0)
+        host.timers.fire(pid, hold_at="tc qdisc del")
         with pytest.raises(LinkCommandFailedError, match="did not start"):
             await confirm_timer(host, "otto-test-timer", known=(), seen=[], cleared=waiting)
 
@@ -502,7 +508,7 @@ class TestConfirm:
         host = _host()
         await _launch(host)
         new = host.timers.newest()
-        host.timers.fire(new, hold_at=0)
+        host.timers.fire(new, hold_at="tc qdisc del")
         asked: list[bool] = []
 
         async def cleared() -> bool:
@@ -585,7 +591,7 @@ MEASURED_SCRIPT = (
 
 ANY_SIDE = Selector(port=5201)
 # group_listing()'s lines for a real timer of ANY_SIDE on band 4 of
-# eth1.100, kept as they were printed. Never written from selector_clear_script:
+# eth1.100, as otto 0.23 started it, kept as they were printed. Never written by the product:
 # that is what these check.
 SELECTOR_LISTINGS = {
     "centos7": """\
@@ -612,10 +618,10 @@ class TestClearScriptIn:
         assert child.stopped
 
     @pytest.mark.parametrize("userland", SELECTOR_LISTINGS)
-    def test_a_captured_selector_timer_carries_the_script_otto_writes(self, userland: str) -> None:
+    def test_a_captured_selector_timer_carries_an_earlier_ottos_script(self, userland: str) -> None:
         listing = SELECTOR_LISTINGS[userland]
         [[leader, *_child]] = parse_group_listing(listing).values()
-        wanted = selector_clear_script(NetEmImpairer(), DEV, band=4, selector=ANY_SIDE)
+        wanted = earlier_selector_clear_script(NetEmImpairer(), DEV, band=4, selector=ANY_SIDE)
         assert clear_script_in(leader.args) == wanted
         for cut in (1, 20, len(wanted) - 1):
             assert clear_script_in(leader.args[:-cut]) != wanted

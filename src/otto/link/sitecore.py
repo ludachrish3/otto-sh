@@ -41,6 +41,8 @@ from ..host.errors import UnsupportedOnUserlandError
 from .commands import (
     clear_script_in,
     covers,
+    earlier_selector_clear_script,
+    earlier_whole_clear_script,
     selector_clear_script,
     site_plan,
     timer_argv,
@@ -74,6 +76,7 @@ from .receive import (
     ReceiveSide,
     ReceiveUnsupportedError,
     attach,
+    clears_root,
     ensure_filters_readable,
     ensure_qdiscs_readable,
     ensure_receive_works,
@@ -81,6 +84,7 @@ from .receive import (
     filter_command,
     foreign_part,
     foreign_qdisc,
+    has_root_like,
     hook_removal_command,
     ifb_name,
     interface_index,
@@ -93,6 +97,7 @@ from .receive import (
     read_links,
     read_receive_side,
     remove_device,
+    roots_pattern,
     run_checked,
 )
 from .roots import Ownership, RootKind, Write, may_write, root_kind
@@ -145,6 +150,9 @@ class TreeOutputs:
 
     root: RootKind
     """What the root is by itself, whoever's :attr:`state` takes it for."""
+
+    plain: bool
+    """:attr:`qdisc` is what ``tc qdisc show`` prints, and not another command of the impairer's."""
 
 
 @final
@@ -367,7 +375,7 @@ async def _read_tree(
         state = ScopedState.foreign()
     elif way is Way.IN and state == ScopedState.clean() and owns_root(impairer, qdisc):
         state = ScopedState.clean(guard=Guard())
-    return TreeOutputs(qdisc, filters, state, root)
+    return TreeOutputs(qdisc, filters, state, root, plain=qdisc_cmd == listing)
 
 
 def _that_can_fail(command: str, listing: str) -> str:
@@ -630,12 +638,25 @@ WHOLE_CLEAR: Clear = (0, None)
 
 
 def clear_script(impairer: LinkImpairer, site: Site, device: str, clear: Clear) -> str:
-    """Return the script a timer runs to make *clear* on *site*, whose tree is on *device*."""
-    source = site.netdev if site.way is Way.IN else None
+    """Return the script of a timer that makes *clear* on *site*, whose tree is on *device*."""
     band, selector = clear
+    source = site.netdev if site.way is Way.IN else None
     if selector is None:
         return whole_clear_script(impairer, device, source=source)
     return selector_clear_script(impairer, device, band=band, selector=selector, source=source)
+
+
+def _earlier_clear_script(impairer: LinkImpairer, site: Site, device: str, clear: Clear) -> str:
+    """Return the script of :func:`clear_script` that an earlier otto started, or ``""`` for none.
+
+    Its timer may be asleep since. No earlier otto had one for what an interface receives.
+    """
+    band, selector = clear
+    if site.way is Way.IN:
+        return ""
+    if selector is None:
+        return earlier_whole_clear_script(impairer, device)
+    return earlier_selector_clear_script(impairer, device, band=band, selector=selector)
 
 
 @final
@@ -892,16 +913,20 @@ def clear_of(impairer: LinkImpairer, site: Site, timer: HeldTimer, device: str) 
     """Return what *timer* clears on *site*, or ``None`` when otto cannot say.
 
     Its own clear script decides, compared exactly with the ones otto writes
-    for *device*, which has the site's tree: the whole-link clear, or its
-    selector's clear on one of the selector bands. ``None`` is a script otto
-    spells differently now.
+    for *device*, which has the site's tree, and wrote before: the whole-link
+    clear, or its selector's clear on one of the selector bands. ``None`` is a
+    script otto does not know.
     """
     script, selector = clear_script_in(timer.args), timer.timer.selector
     clears = [WHOLE_CLEAR]
     if selector is not None:
         bands = range(FIRST_SELECTOR_BAND, FIRST_SELECTOR_BAND + MAX_SELECTORS)
         clears = [(band, selector) for band in bands] if impairer.supports_selectors else []
-    return next((c for c in clears if script == clear_script(impairer, site, device, c)), None)
+    for script_of in (clear_script, _earlier_clear_script):
+        for clear in clears:
+            if script and script == script_of(impairer, site, device, clear):
+                return clear
+    return None
 
 
 def footprints(
@@ -1810,6 +1835,31 @@ def exempt_of(state: ScopedState) -> list[str]:
     return guard.describe() if guard is not None else []
 
 
+async def _ensure_timer_clears(
+    change: SiteChange, view: SiteView, device: str, clear: Clear
+) -> None:
+    """Refuse to start a timer over a root that its script will leave alone.
+
+    The parameters were as asked, and the root is not the one otto sent: one
+    without otto's mark that was there before, whose replacement was rejected.
+    It is judged by what the script will read, which an impairer with a read
+    of its own did not show yet. A script that does not look is not judged.
+    """
+    pattern = roots_pattern(change.impairer, port=clear[1] is not None)
+    if pattern is None:
+        return
+    if view.outputs is not None and view.outputs.plain:
+        qdisc = view.outputs.qdisc
+    else:
+        qdisc = (await _exec(change.host, qdisc_command(device))).output
+    if not has_root_like(pattern, qdisc):
+        raise LinkCommandFailedError(
+            f"{VERIFY_FAILED} on {change.host.id}/{device}: its root qdisc is not the one "
+            f"otto sent, so the expire timer would not clear it; {_bare_repair(change)}, "
+            "and impair it again"
+        )
+
+
 async def _start_timer(
     change: SiteChange, argv: list[str], *, launch: Launch, after: ScopedState
 ) -> None:
@@ -1985,6 +2035,7 @@ async def impair_site(
     change.created.clear()
     change.emptied = read.side is not None and target.state.kind == "clean"
     if expire is not None and wants_timer(target.params, expire):
+        await _ensure_timer_clears(change, read, device, target.clear)
         argv = timer_argv(clear_script(impairer, site, device, target.clear), expire)
         await _start_timer(change, argv, launch=launch, after=target.after)
     exempt = tuple(exempt_of(read.tree))

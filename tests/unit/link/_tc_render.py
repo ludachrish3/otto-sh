@@ -6,8 +6,10 @@ form the old-userland capture showed by default, and the modern ``*flowid``
 form on request; the live captures in ``test_netem.py`` pin both.
 """
 
+import os
 import re
 import shlex
+import subprocess
 from dataclasses import dataclass, field
 
 from otto.link.netem import NetEmImpairer, netem_args
@@ -16,7 +18,7 @@ from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.ip_link import LINK_LO
 
-from ._timer_host import TimerTable
+from ._timer_host import TimerTable, read_in
 
 ROOT_LINE = "qdisc prio 1: root refcnt 2 bands 11 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1\n"
 GUARDED_ROOT_LINE = "qdisc prio 1: root refcnt 2 bands 3 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1\n"
@@ -225,10 +227,26 @@ class KernelHost:
     sudo_commands: list[str] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
     netdev: str = ""
+    shown: dict[int, str] = field(default_factory=dict)
+    """What the ``q`` of each timer's shell holds, by the timer's group."""
 
     def __post_init__(self) -> None:
-        self.timers.clear = self._tc
+        self.timers.clear = self._step
         self.timers.leafless = lambda _test: "parent 1:" not in self.qdisc
+
+    def _step(self, step: str) -> bool:
+        """Run one step of an expire timer's clear script; true when the script goes on."""
+        read = read_in(step)
+        if read is not None:
+            result = self._read(read)
+            # ast-grep-ignore: no-stripped-command-value -- the shell's own $(...) drops the newline
+            self.shown[self.timers.clearing] = result.output.rstrip("\n")
+            return result.is_ok
+        if step.startswith(("tc ", "ip link")):
+            return self._tc(step)
+        # What is left only looks at `q`, so a real shell judges it.
+        env = {**os.environ, "q": self.shown.get(self.timers.clearing, "")}
+        return subprocess.run(["sh", "-c", step], env=env, check=False).returncode == 0
 
     def _tc(self, cmd: str) -> bool:
         """Apply one ``tc`` command to the tree; false when the kernel rejects it."""

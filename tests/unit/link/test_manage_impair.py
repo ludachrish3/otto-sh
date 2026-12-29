@@ -51,7 +51,7 @@ TEST3_ADDR = (
     "4: eth1.100    inet 10.10.201.13/24 brd 10.10.201.255 scope global eth1.100\\  x\n"
     "5: eth1.200    inet 10.10.202.13/24 brd 10.10.202.255 scope global eth1.200\\  x\n"
 )
-DELAY_50_TEXT = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms\n"
+DELAY_50_TEXT = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
 """Post-apply ``tc qdisc show`` text matching ``ImpairmentParams(delay_ms=50.0)`` —
 staged as the SECOND (post-apply-verify) entry wherever a test applies that
 exact params and needs the verify re-read to observe it, mirroring how
@@ -666,7 +666,9 @@ class TestExpireTimers:
         launch = next(c for c in test1.sudo_commands if "otto-impair:" in c)
         assert "otto-impair:v1:" in launch
         assert "eth1.100" in launch
-        assert "sleep 30 && tc qdisc del dev eth1.100 root" in launch
+        assert "sleep 30 && q=$(tc qdisc show dev eth1.100 2>&1) && " in launch
+        assert "qdisc netem 6f74: root" in launch, "it looks whose root is there"
+        assert " && tc qdisc del dev eth1.100 root" in launch
         # Whole conditional wrapped in an outer `bash -c` so the launch string
         # is one opaque word, safe for `_root_run`'s sudo-prefixing to compose
         # with (see otto.host.daemon.launch_command's docstring).
@@ -1034,10 +1036,8 @@ class TestScopedTimers:
         assert "tc filter del dev eth1.100 parent 1: pref 240 protocol ip u32" in launch
         assert "tc filter del dev eth1.100 parent 1: pref 1240 protocol ip u32" in launch
         assert "tc qdisc del dev eth1.100 parent 1:4 handle 40:" in launch
-        assert (
-            'if ! tc qdisc show dev eth1.100 | grep -q "parent 1:"; '
-            "then tc qdisc del dev eth1.100 root; fi" in launch
-        )
+        assert "parent 1:" in launch.rpartition("handle 40:")[2], "it looks for another leaf"
+        assert " && tc qdisc del dev eth1.100 root" in launch
         assert launch.startswith("bash -c 'if command -v systemd-run")
 
     @pytest.mark.asyncio
@@ -1308,7 +1308,8 @@ class TestExpireOnAHostWithoutBash:
         Nothing would ever clear that impairment, so it is not left behind.
         """
         lab, test1, _, _ = _bed(fail_on="exec -a")
-        test1.qdisc_texts = ["", DELAY_50_TEXT]
+        # The undo reads it once more, deletes it, and sees it gone.
+        test1.qdisc_texts = ["", DELAY_50_TEXT, DELAY_50_TEXT, ""]
         with pytest.raises(LinkCommandFailedError) as failed:
             await impair_link(
                 lab,

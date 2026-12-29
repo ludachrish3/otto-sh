@@ -335,6 +335,7 @@ n=$(grep -Fxc -- "$said" "$STUB_DIR/log")
 failed=0
 [ "$STUB_FAIL" = "$n $said" ] && failed=1
 answer="$STUB_DIR/$(echo "$said" | tr ' /:' '___').$n"
+[ -f "$answer.err" ] && /bin/cat "$answer.err" >&2
 [ -f "$answer" ] || answer="${answer%.*}"
 [ -f "$answer" ] && /bin/cat "$answer"
 exit $failed
@@ -360,6 +361,10 @@ class Shell:
         """Print *output* for *command*, or only the *nth* time it runs."""
         name = re.sub(r"[ /:]", "_", command) + ("" if nth is None else f".{nth}")
         (self.dir / name).write_text(output)
+
+    def complain(self, command: str, output: str, *, nth: int) -> None:
+        """Print *output* on the standard error the *nth* time *command* runs."""
+        (self.dir / f"{re.sub(r'[ /:]', '_', command)}.{nth}.err").write_text(output)
 
     def run(self, script: str, *, fail: str = "") -> list[str]:
         """Return the commands *script* ran that change something."""

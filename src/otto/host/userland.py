@@ -3952,7 +3952,7 @@ GAPS: list[Gap] = [
         surface="daemon-launch",
         status=MEASURED_BROKEN,
         reason=(
-            "`otto.host.daemon.launch_command` wraps every daemon in "
+            "`otto.host.daemon` wraps every daemon it launches in "
             '`setsid bash -c \'exec -a "$1" "${@:2}"\' _ <sentinel> <argv>` so the '
             "process carries a findable `argv[0]`, and a stock BusyBox userland has no "
             "bash. The body is not portable to ash either, so this is not a `bash`->`sh` "
@@ -3995,7 +3995,7 @@ GAPS: list[Gap] = [
                 state=PATH_WIRED,
                 checked_by="otto.host.daemon.refuse_if_launch_wrapper_needs_bash",
                 detail=(
-                    "the only path in `otto.link` that reaches `launch_command`, shared by "
+                    "the only path in `otto.link` that launches a daemon, shared by "
                     "both expire-timer flavours, so the refusal cannot be bypassed by adding "
                     "a third launch. Keys on a DECLARED `has_bash is False` -- free, no probe "
                     "-- and hands the verdict and the message to this record"

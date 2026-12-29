@@ -7,7 +7,7 @@ such a test arms this timer FIRST, through its own root shell: a detached
 process on the host that deletes the interface's root qdisc, or what otto put
 on its receiving side, after a delay, whatever otto does. It looks first, and
 deletes only what is otto's: anything else there is somebody's, and is no
-danger that the test brought. It is started with :func:`otto.host.daemon.launch_command`,
+danger that the test brought. It is started with :func:`otto.host.daemon.short_launch_command`,
 so it survives the test's session. The test cancels it once the interface is
 repaired.
 
@@ -20,16 +20,14 @@ Its sentinel is not otto's ``otto-impair:`` tag, so otto's own timer
 cancellation never touches it.
 """
 
-import shlex
 from typing import Any
 
-from otto.host.daemon import launch_command
+from otto.host.daemon import short_launch_command
 from otto.host.host import exec_own
 from otto.lifecycle import compensate
 from otto.link.commands import timer_argv, whole_clear_script
 from otto.link.hostio import IMPAIR_HOST_TIMEOUT
 from otto.link.netem import NetEmImpairer
-from otto.link.receive import qdisc_command
 from otto.link.timers import confirm_timer, discard_launched
 from otto.logger.mode import LogMode
 from tests._fixtures.bed_hygiene import argv_pattern
@@ -70,20 +68,17 @@ def _delay_s(test_bound_s: int) -> int:
 def _arm_command(netdev: str, delay_s: int, *, device: str | None = None) -> str:
     """Return the command, to run as root, that clears *netdev* after *delay_s*.
 
-    It deletes the qdisc on what the host sends, when that is otto's then.
-    With *device*, the ``ifb`` device otto uses for what *netdev* receives, it
-    runs the script of otto's own expire timer for that side instead.
+    It runs the script of otto's own expire timer for what the host sends, or
+    with *device*, the ``ifb`` device otto uses for what *netdev* receives, the
+    one for that side. Unlike otto's it takes any root of otto's, because the
+    test may impair a port as well as the whole interface.
     """
-    if device is not None:
-        clear = whole_clear_script(NetEmImpairer(), device, source=netdev)
-        return launch_command(_sentinel(netdev, INGRESS), timer_argv(clear, delay_s))
-    is_ottos = " ".join(
-        ["grep -qF", *(f"-e {shlex.quote(mark)}" for mark in NetEmImpairer.own_roots)]
-    )
-    script = (
-        f"sleep {delay_s} && {qdisc_command(netdev)} | {is_ottos} && tc qdisc del dev {netdev} root"
-    )
-    return launch_command(_sentinel(netdev, ROOT), ["bash", "-c", script])
+    if device is None:
+        clear, hook = whole_clear_script(NetEmImpairer(), netdev, any_root=True), ROOT
+    else:
+        clear = whole_clear_script(NetEmImpairer(), device, source=netdev, any_root=True)
+        hook = INGRESS
+    return short_launch_command(_sentinel(netdev, hook), timer_argv(clear, delay_s))
 
 
 async def _is_there(host: Any, netdev: str, hook: str) -> bool:
