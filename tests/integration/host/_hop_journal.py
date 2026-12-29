@@ -3,16 +3,18 @@
 ``test_console_release_bed`` (#386) and ``test_console_put_logs_nothing_bed``
 (#972) both read what a Zephyr guest logged during a run from the hop's
 journal, for the guest's own systemd unit only. The guest-to-unit table and
-:class:`HopJournal` live here once; neither test restates them.
+:func:`open_journal` live here once; neither test restates them.
 """
 
+import asyncio
+import contextlib
 import shlex
+from collections.abc import AsyncGenerator
 
+import asyncssh
 import pytest
 
-# Private, but the lab tooling's, and already imported this way by
-# tests/integration/host/conftest.py: the one password-SSH invocation otto's own tests use.
-from scripts.lab_health import _run_ssh
+from otto.host.transport import teardown_ssh_connection
 from tests._fixtures.console_release_arms import JournalEntry, parse_journal_json
 from tests.conftest import (
     _ZEPHYR_BACKEND_NE as _BACKEND_NE,
@@ -58,44 +60,65 @@ GUESTS = pytest.mark.parametrize(
     "backend", [pytest.param(b, id=embedded_param_id(b)) for b in TELNET_GUESTS]
 )
 
-_SSH_TIMEOUT = 60.0
+_CONNECT_TIMEOUT = 10.0
+_COMMAND_TIMEOUT = 15.0
 
 # Run on the hop: print the cursor of the journal entry ``journalctl -n 1`` emits.
 _PRINT_CURSOR = 'import sys, json; print("CURSOR=" + json.loads(sys.stdin.readline())["__CURSOR"])'
 
 
+@contextlib.asynccontextmanager
+async def open_journal(backend: str) -> AsyncGenerator["HopJournal", None]:
+    """Connect to *backend*'s hop, and give the guest's journal there.
+
+    One connection serves the whole test. It shares the event loop with the
+    guest's console, so the journal can be read while that is open.
+    """
+    target = _hop_ssh_target(backend)
+    if target is None:
+        pytest.fail(f"no hop credentials in lab data for {backend!r}", pytrace=False)
+    ip, login, password = target
+    # The password only, and no host key: the lab's machines are rebuilt often.
+    connection = await asyncssh.connect(
+        ip,
+        username=login,
+        password=password,
+        known_hosts=None,
+        client_keys=None,
+        agent_path=None,
+        config=None,
+        connect_timeout=_CONNECT_TIMEOUT,
+    )
+    try:
+        yield HopJournal(connection, ip, GUEST_UNITS[backend])
+    finally:
+        await teardown_ssh_connection(connection)
+
+
 class HopJournal:
-    """One guest's journal on its hop, over the lab tooling's password SSH."""
+    """One guest's journal on its hop, over a connection that :func:`open_journal` holds."""
 
-    def __init__(self, backend: str) -> None:
-        target = _hop_ssh_target(backend)
-        if target is None:
-            pytest.fail(f"no hop credentials in lab data for {backend!r}", pytrace=False)
-        self.ip, self.login, self.password = target
-        self.unit = GUEST_UNITS[backend]
+    def __init__(self, connection: asyncssh.SSHClientConnection, ip: str, unit: str) -> None:
+        self.connection = connection
+        self.ip = ip
+        self.unit = unit
 
-    def _ssh(self, remote: str) -> str:
-        """Run *remote* on the hop and return its output; any failure fails the test.
-
-        This blocks the event loop for up to ``_SSH_TIMEOUT``, and that is
-        acceptable only because of when it runs: ``run_arm`` calls ``mark()``
-        before its first cycle builds a host and ``since()`` after the final
-        re-open has closed, so no console, keepalive or drain is waiting on the
-        loop, and each guest's test is alone on its worker. It stays
-        synchronous because it is the lab tooling's one password-SSH
-        invocation, and threads beside the loop are not an option here. A call
-        added between cycles would stall a live console and must not be made.
-        """
-        rc, out, err = _run_ssh(self.ip, self.login, self.password, remote, timeout=_SSH_TIMEOUT)
-        if rc != 0:
+    async def _ssh(self, remote: str) -> str:
+        """Run *remote* on the hop and return its output; any failure fails the test."""
+        result = await asyncio.wait_for(
+            self.connection.run(remote, errors="replace"), _COMMAND_TIMEOUT
+        )
+        if result.exit_status != 0:
             pytest.fail(
-                f"hop {self.ip}: {remote[:80]!r} failed (rc={rc}): {err[-300:]}", pytrace=False
+                f"hop {self.ip}: {remote[:80]!r} failed (rc={result.returncode}): "
+                f"{str(result.stderr)[-300:]}",
+                pytrace=False,
             )
-        return out
+        return str(result.stdout)
 
-    def mark(self) -> str:
+    async def mark(self) -> str:
         """The newest journal entry's cursor, after checking the guest's unit is active."""
-        out = self._ssh(
+        out = await self._ssh(
             f"echo ACTIVE=$(systemctl is-active {self.unit}); "
             "journalctl -n 1 -o json --no-pager | "
             f"python3 -c {shlex.quote(_PRINT_CURSOR)}"
@@ -111,9 +134,9 @@ class HopJournal:
             pytest.fail(f"no journal cursor from the hop: {out[-300:]!r}", pytrace=False)
         return kv["CURSOR"]
 
-    def since(self, position: str) -> list[JournalEntry]:
+    async def since(self, position: str) -> list[JournalEntry]:
         """Every entry for the guest's unit after the cursor *position*."""
         after = shlex.quote(position)
         return parse_journal_json(
-            self._ssh(f"journalctl -u {self.unit} --after-cursor {after} -o json --no-pager")
+            await self._ssh(f"journalctl -u {self.unit} --after-cursor {after} -o json --no-pager")
         )

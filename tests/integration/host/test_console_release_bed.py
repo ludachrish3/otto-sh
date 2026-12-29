@@ -42,7 +42,7 @@ from tests.conftest import (
     host_data,
 )
 from tests.integration.host._hop_journal import GUESTS as _GUESTS
-from tests.integration.host._hop_journal import HopJournal
+from tests.integration.host._hop_journal import open_journal
 
 pytestmark = [pytest.mark.embedded, pytest.mark.release_proof, pytest.mark.timeout(1200)]
 
@@ -73,15 +73,15 @@ async def test_release_leaves_the_console_clean(backend: str, arm: str) -> None:
     close.
     """
     cfg = ArmConfig(min_drain_close=_min_drain_close() if arm == "B" else 0.0)
-    journal = HopJournal(backend)
-    outcome = await run_arm(
-        arm,
-        guest=embedded_param_id(backend),
-        unit=journal.unit,
-        build_host=_host_factory(backend),
-        journal=journal,
-        cfg=cfg,
-    )
+    async with open_journal(backend) as journal:
+        outcome = await run_arm(
+            arm,
+            guest=embedded_param_id(backend),
+            unit=journal.unit,
+            build_host=_host_factory(backend),
+            journal=journal,
+            cfg=cfg,
+        )
     assert not outcome.failures(), outcome.report()
 
 
@@ -96,15 +96,15 @@ async def test_cancel_mid_output_leaves_the_console_clean(backend: str) -> None:
     is possible there, and the test reports that as an expected failure rather
     than a pass. The journal is judged either way.
     """
-    journal = HopJournal(backend)
-    outcome = await run_arm(
-        "E",
-        guest=embedded_param_id(backend),
-        unit=journal.unit,
-        build_host=_host_factory(backend),
-        journal=journal,
-        cfg=ArmConfig(),
-    )
+    async with open_journal(backend) as journal:
+        outcome = await run_arm(
+            "E",
+            guest=embedded_param_id(backend),
+            unit=journal.unit,
+            build_host=_host_factory(backend),
+            journal=journal,
+            cfg=ArmConfig(),
+        )
     assert not outcome.failures(), outcome.report()
     if outcome.all_void:
         pytest.xfail("guest emits output in one burst")
