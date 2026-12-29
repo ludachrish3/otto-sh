@@ -3233,6 +3233,17 @@ subclass = false
 construct = false
 subclass = false
 
+[symbols."otto.link:HostRepairError"]
+positional = ["report"]
+
+[symbols."otto.link:HostRepairRecord"]
+construct = false
+subclass = false
+
+[symbols."otto.link:HostRepairReport"]
+construct = false
+subclass = false
+
 [symbols."otto.link:ImpairReport"]
 construct = false
 subclass = false

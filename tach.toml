@@ -865,7 +865,7 @@ layer = "topology"
 # lab (whole_lab), a foundation leaf.
 # otto.link.host_slot: the package's init fills it, and host_form.py builds the
 # reports it declares.
-depends_on = ["otto.lifecycle", "otto.models", "otto.models.base", "otto.host", "otto.errors", "otto.check", "otto.result", "otto.utils", "otto.link.host_slot", "otto.link.impairer", "otto.link.netem", "otto.link.params", "otto.lab_view"]
+depends_on = ["otto.lifecycle", "otto.models", "otto.models.base", "otto.host", "otto.errors", "otto.check", "otto.result", "otto.utils", "otto.link.host_slot", "otto.link.impairer", "otto.link.netem", "otto.link.options", "otto.link.params", "otto.lab_view"]
 
 # The impairment vocabulary and the impairer registry, carved out of otto.link
 # into the foundation layer (spec 2026-10-11 placement-and-phases §3.3), so the

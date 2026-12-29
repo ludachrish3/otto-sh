@@ -3756,6 +3756,7 @@ member	otto.host:UnixHost.rebuild_connections	method	sync	-
 member	otto.host:UnixHost.remove_coverage_dirs	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:UnixHost.remove_toolchain_tools	method	coroutine	-
+member	otto.host:UnixHost.repair	method	coroutine	KO:interface:N KO:direction:N KO:port:N KO:proto:N KO:side:N
 member	otto.host:UnixHost.resources	field
 member	otto.host:UnixHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
 member	otto.host:UnixHost.root_work_needs_sudo	method	sync	-
@@ -4990,6 +4991,35 @@ member	otto.link:HostImpairments.host_id	field
 member	otto.link:HostImpairments.interface	field
 member	otto.link:HostImpairments.unread	field
 abstract	otto.link:HostImpairments	@final @manifest:subclass=false
+name	otto.link:HostRepairError	class
+mro	otto.link:HostRepairError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.link:HostRepairError	sync	PK:report:-
+abstract	otto.link:HostRepairError	-
+name	otto.link:HostRepairRecord	class
+mro	otto.link:HostRepairRecord	-
+call	otto.link:HostRepairRecord	sync	@manifest:construct=false
+member	otto.link:HostRepairRecord.__eq__	method	sync	PK:other:-
+member	otto.link:HostRepairRecord.__hash__	method	sync	-
+member	otto.link:HostRepairRecord.cleared	field
+member	otto.link:HostRepairRecord.failure	field
+member	otto.link:HostRepairRecord.gone	field
+member	otto.link:HostRepairRecord.kept	field
+member	otto.link:HostRepairRecord.netdev	field
+member	otto.link:HostRepairRecord.selector	field
+member	otto.link:HostRepairRecord.timers_cancelled	field
+member	otto.link:HostRepairRecord.way	field
+abstract	otto.link:HostRepairRecord	@final @manifest:subclass=false
+name	otto.link:HostRepairReport	class
+mro	otto.link:HostRepairReport	-
+call	otto.link:HostRepairReport	sync	@manifest:construct=false
+member	otto.link:HostRepairReport.__eq__	method	sync	PK:other:-
+member	otto.link:HostRepairReport.__hash__	method	sync	-
+member	otto.link:HostRepairReport.about	field
+member	otto.link:HostRepairReport.host_id	field
+member	otto.link:HostRepairReport.plan	field
+member	otto.link:HostRepairReport.records	field
+member	otto.link:HostRepairReport.unread	field
+abstract	otto.link:HostRepairReport	@final @manifest:subclass=false
 name	otto.link:IMPAIRERS	value
 name	otto.link:ImpairReport	class
 mro	otto.link:ImpairReport	-

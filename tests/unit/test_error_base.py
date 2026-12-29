@@ -155,7 +155,7 @@ from otto.labs.errors import (
 )
 from otto.lifecycle import SyncPhaseInterrupt
 from otto.link.derive import SeveralInterfacesError
-from otto.link.hostio import ImpairmentRefusedError
+from otto.link.hostio import HostRepairError, ImpairmentRefusedError
 from otto.link.manage import (
     LinkCommandFailedError,
     LinkHostUnreachableError,
@@ -377,6 +377,7 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (NoFreePortError, RuntimeError),
     (LinkHostUnreachableError, RuntimeError),
     (SeveralInterfacesError, ValueError),
+    (HostRepairError, RuntimeError),
     (LinkCommandFailedError, RuntimeError),
     (CommandRejectedError, RuntimeError),
     (UnfinishedCleanupError, RuntimeError),

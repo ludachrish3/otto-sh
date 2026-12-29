@@ -33,6 +33,7 @@ def test_read_only_verbs_declare_no_dir() -> None:
         "lsmod",
         "impairments",
         "impair",
+        "repair",
     ):
         assert flags[verb] is False, verb
 

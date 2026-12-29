@@ -857,6 +857,8 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/link/__init__.py", "otto.link.host_slot:HostImpairment", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.host_slot:HostImpairReport", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.host_slot:HostImpairments", FACADE_BINDING),
+    ("otto/link/__init__.py", "otto.link.host_slot:HostRepairRecord", FACADE_BINDING),
+    ("otto/link/__init__.py", "otto.link.host_slot:HostRepairReport", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:IMPAIRERS", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:build_impairer", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:register_impairer", FACADE_BINDING),

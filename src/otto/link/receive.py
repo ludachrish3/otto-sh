@@ -32,7 +32,7 @@ from typing import Any, TypeGuard
 from typing_extensions import final
 
 from ..host.exit_status import ran_to_its_end
-from ..host.shell_quote import shell_operand
+from ..host.shell_quote import path_operand, shell_operand
 from ..result import CommandResult
 from .hostio import (
     NO_SUCH_COMMAND,
@@ -819,8 +819,59 @@ async def read_all_qdiscs(host: Any, *, strict: bool = False) -> dict[str, str]:
 def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
     """Return the index of *netdev* among *host*'s *links*; raise when it is not there."""
     if netdev not in links:
-        raise LinkCommandFailedError(f"there is no interface {netdev!r} on {host.id}")
+        raise not_there(host, netdev)
     return links[netdev].index
+
+
+def not_there(host: Any, netdev: str) -> LinkCommandFailedError:
+    """Return the error that says that *host* has no interface *netdev*."""
+    return LinkCommandFailedError(f"there is no interface {netdev!r} on {host.id}")
+
+
+def cannot_tell(host: Any, netdev: str, why: str) -> LinkCommandFailedError:
+    """Return the error that says that *host* did not show whether it has *netdev*."""
+    return LinkCommandFailedError(
+        f"{host.id} did not say whether it has an interface {netdev!r}: {why}"
+    )
+
+
+SYS_CLASS_NET = "/sys/class/net"
+"""Where the kernel has one entry for each interface."""
+
+
+def presence_command(netdev: str, *, directory: str = SYS_CLASS_NET) -> str:
+    """Return the command that prints whether *netdev* is there, in one word.
+
+    ``gone`` is only said when loopback has its entry, which shows that the
+    *directory* can be read. No wording of ``ip`` is needed, and a listing of
+    all interfaces proves no absence, because one that was cut off can end
+    after a whole line.
+    """
+    entry, loopback = (path_operand(f"{directory}/{name}") for name in (netdev, LOOPBACK_NETDEV))
+    return (
+        f"if [ -e {entry} ] || [ -L {entry} ]; then echo there; "
+        f"elif [ -e {loopback} ]; then echo gone; else echo unknown; fi"
+    )
+
+
+async def is_there(host: Any, netdev: str) -> bool:
+    """Return whether *host* has the interface *netdev*.
+
+    Raises:
+        LinkCommandFailedError: the host did not say.
+        LinkHostUnreachableError: it did not answer.
+    """
+    result = await exec_result(host, presence_command(netdev))
+    said = result.output.split()
+    if result.is_ok and said in (["there"], ["gone"]):
+        return said == ["there"]
+    if not result.is_ok:
+        why = result.msg or f"the command that looks ended with exit status {result.retcode}"
+    elif said == ["unknown"]:
+        why = f"it does not show its interfaces in {SYS_CLASS_NET}"
+    else:
+        why = f"it answered {result.output!r}"
+    raise cannot_tell(host, netdev, why)
 
 
 async def _hook_filters(host: Any, netdev: str, *, strict: bool) -> str:

@@ -85,7 +85,6 @@ from .receive import (
     CommandRejectedError,
     HookKind,
     OwnDevice,
-    is_check_veth,
     own_devices,
     read_links,
 )
@@ -910,6 +909,9 @@ class PreviewWords:
     strange: str
     """A root qdisc that is never touched."""
 
+    refusals: str
+    """What a repair of a named one does about such a root."""
+
 
 LINK_WORDS = PreviewWords(
     place="placement",
@@ -918,6 +920,10 @@ LINK_WORDS = PreviewWords(
     hosts="each host",
     counted="each placement host",
     strange="a foreign qdisc otto did not create",
+    refusals=(
+        "the refusals. A netdev that turns out to carry a foreign qdisc is REFUSED — this "
+        "repair would fail rather than run, and only a device read decides that"
+    ),
 )
 HOST_WORDS = PreviewWords(
     place="interface",
@@ -926,6 +932,11 @@ HOST_WORDS = PreviewWords(
     hosts="the host",
     counted="the host",
     strange="a qdisc without otto's mark",
+    refusals=(
+        "the refusals. Where the interface has a qdisc without otto's mark, the repair is REFUSED, "
+        "and it ends with an error. That is decided for each direction, so the other direction is "
+        "still repaired if you asked for both"
+    ),
 )
 
 _UNCHECKED_BAND = (
@@ -1002,8 +1013,13 @@ def unchecked_timers_and_verify(words: PreviewWords) -> str:
     )
 
 
-def unchecked_of_repair(words: PreviewWords, selector: Selector | None) -> list[str]:
-    """Say what a real repair decides from the host alone."""
+def unchecked_of_repair(
+    words: PreviewWords, selector: Selector | None, *, refusals: str | None = None
+) -> list[str]:
+    """Say what a real repair decides from the host alone.
+
+    *refusals* is for a repair that finds its interfaces by itself; ``None`` = the one of *words*.
+    """
     anything = (
         f"whether any of these {words.place}s carries an impairment at all. A bare repair SKIPS a "
         "netdev that is already clean, so the clears above are conditional and the count a real "
@@ -1013,7 +1029,7 @@ def unchecked_of_repair(words: PreviewWords, selector: Selector | None) -> list[
         *([_UNCHECKED_BAND] if selector is not None else []),
         anything,
         unchecked_timer_count(words),
-        _UNCHECKED_REPAIR_REFUSALS,
+        refusals or words.refusals,
     ]
 
 
@@ -1023,12 +1039,6 @@ def unchecked_timer_count(words: PreviewWords) -> str:
         f"how many expire timers are live. The count comes from a `ps` scan on {words.counted}, "
         "so a dry run reporting `timers cancelled 0` would be claiming a scan it never ran"
     )
-
-
-_UNCHECKED_REPAIR_REFUSALS = (
-    "the refusals. A netdev that turns out to carry a foreign qdisc is REFUSED — this "
-    "repair would fail rather than run, and only a device read decides that"
-)
 
 
 @final
@@ -1154,9 +1164,16 @@ def preview_impair(
 
 
 def preview_repair(
-    site: Site, label: str, impairer: LinkImpairer, selector: Selector | None
+    site: Site,
+    label: str,
+    impairer: LinkImpairer,
+    selector: Selector | None,
+    *,
+    timers_of: str = "of this interface",
 ) -> list[str]:
     """Render the ``would`` lines for the repair of one *site*, called *label*.
+
+    *timers_of* says which timers end with everything on it.
 
     Every clear is conditional in a way an impair's is not: a bare repair skips
     an interface that is already clean, and a scoped repair skips a selector
@@ -1165,7 +1182,7 @@ def preview_repair(
     if selector is None:
         clear = single_command(impairer, _planned_device(site), ScopedState.clean())
         lines = [f"{label}: {clear} {_ONLY_IF_IMPAIRED}"]
-        timers = "cancel every live expire timer of this interface"
+        timers = f"cancel every live expire timer {timers_of}"
     else:
         lines = [
             (
@@ -1813,7 +1830,7 @@ async def receive_inventory(lab: Any) -> ReceiveInventory:
 
     What a failed read means is decided here, for the listing and the sweep.
     """
-    from .sandbox import checked_interfaces
+    from .sandbox import in_use_by_checks
 
     inventory = ReceiveInventory()
     if is_dry_run():
@@ -1835,12 +1852,7 @@ async def receive_inventory(lab: Any) -> ReceiveInventory:
             (inventory.excused if excused else inventory.unread)[host_id] = e
             continue
         owned = own_devices(links)
-        in_use: set[str] | RuntimeError = set()
-        if any(is_check_veth(own.netdev) for own in owned):
-            try:
-                in_use = await checked_interfaces(host)
-            except RuntimeError as e:
-                in_use = e
+        in_use = await in_use_by_checks(host, [own.netdev for own in owned])
         spared = {own.name: _spared_entry(host.id, own, in_use) for own in owned}
         free = [own for own in owned if spared[own.name] is None]
         read = {
@@ -1869,20 +1881,14 @@ def _device_entry(host_id: str, own: OwnDevice) -> "UnaccountedSite":
 def _spared_entry(
     host_id: str, own: OwnDevice, in_use: set[str] | RuntimeError
 ) -> "UnaccountedSite | None":
-    """Return the entry for *own* when a link check may be using it, so that nobody reads it.
+    """Return the entry for *own* when a link check may be using it, so that nobody reads it."""
+    from .sandbox import why_spared
 
-    *in_use* has the interfaces of the checks that may be running, or why the
-    host could not name them.
-    """
-    if not is_check_veth(own.netdev):
+    spared = why_spared(own.netdev, in_use)
+    if spared is None:
         return None
     entry = _device_entry(host_id, own)
-    if isinstance(in_use, RuntimeError):
-        return _unread_entry(entry, in_use)
-    if own.netdev not in in_use:
-        return None
-    busy = "an 'otto link check' that may still be running uses it"
-    return replace(entry, kept=busy, dirty=False)
+    return replace(entry, kept=spared.why, dirty=False, failed=not spared.busy)
 
 
 async def _receive_entry(

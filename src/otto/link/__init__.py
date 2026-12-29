@@ -37,6 +37,9 @@ if TYPE_CHECKING:
     from .host_slot import HostImpairment as HostImpairment
     from .host_slot import HostImpairments as HostImpairments
     from .host_slot import HostImpairReport as HostImpairReport
+    from .host_slot import HostRepairRecord as HostRepairRecord
+    from .host_slot import HostRepairReport as HostRepairReport
+    from .hostio import HostRepairError as HostRepairError
     from .hostio import ImpairmentRefusedError as ImpairmentRefusedError
     from .hostio import LinkCommandFailedError as LinkCommandFailedError
     from .hostio import LinkHostUnreachableError as LinkHostUnreachableError
@@ -91,6 +94,9 @@ _LAZY_ATTRS: dict[str, str] = {
     "HostImpairment": "otto.link.host_slot",
     "HostImpairments": "otto.link.host_slot",
     "HostImpairReport": "otto.link.host_slot",
+    "HostRepairError": "otto.link.hostio",
+    "HostRepairRecord": "otto.link.host_slot",
+    "HostRepairReport": "otto.link.host_slot",
     "IMPAIRERS": "otto.link.impairer",
     "build_impairer": "otto.link.impairer",
     "register_impairer": "otto.link.impairer",
@@ -175,6 +181,9 @@ __all__ = [
     "HostImpairReport",
     "HostImpairment",
     "HostImpairments",
+    "HostRepairError",
+    "HostRepairRecord",
+    "HostRepairReport",
     "ImpairReport",
     "ImpairRequest",
     "ImpairmentParams",

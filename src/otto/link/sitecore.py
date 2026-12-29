@@ -704,16 +704,62 @@ async def cancel_all_timers(host: Any) -> int:
     host that is down. Everything after that raises, because timers were found
     and may still be there.
     """
+    timers, done = await scan_all_timers(host), Discarded()
+    if timers:
+        await discard_found(host, timers, done)
+    return len(done.gone)
+
+
+@final
+@dataclass(slots=True)
+class Discarded:
+    """What became of timers that were to be discarded, by their process groups."""
+
+    gone: list[int] = field(default_factory=list)
+    """Those that were seen gone after otto ended them."""
+
+    unconfirmed: list[int] = field(default_factory=list)
+    """Those that otto meant to end, and that were not seen gone."""
+
+
+async def discard_found(
+    host: Any,
+    timers: list[ImpairTimer],
+    into: Discarded,
+    *,
+    still: Callable[[], Awaitable[bool]] | None = None,
+) -> bool:
+    """Discard the *timers* that a scan of *host* found, when nothing they were to clear is kept.
+
+    Identifying them can wait for one that is just ending. So *still* is asked
+    after that, also when none is left, and nothing is signalled when it says
+    no or raises. The answer is what it said, and ``True`` without it.
+
+    *into* is right at every moment, also after a failure. An interrupt waits
+    until this is done.
+
+    Raises:
+        LinkCommandFailedError: a process is not a timer after all, or one
+            survived, or ``ps`` could not list them. Also what *still* raises.
+        LinkHostUnreachableError: *host* did not answer.
+    """
     from ..lifecycle import compensate
 
-    timers = await scan_all_timers(host)
-
-    async def discard() -> int:
+    async def discard() -> bool:
         found: list[HeldTimer] = []
         await identify_timers(host, timers, found)
-        return await discard_timers(host, found)
+        if still is not None and not await still():
+            return False
+        into.unconfirmed += [timer.group for timer in found]
+        meant = list(into.unconfirmed)
+        try:
+            await discard_timers(host, found)
+        finally:
+            into.unconfirmed[:] = [timer.group for timer in found]
+            into.gone += [group for group in meant if group not in into.unconfirmed]
+        return True
 
-    return await compensate(discard(), what=f"expire timers of {host.id}") if timers else 0
+    return await compensate(discard(), what=f"expire timers of {host.id}")
 
 
 ####################

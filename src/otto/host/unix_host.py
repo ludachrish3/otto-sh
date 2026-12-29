@@ -61,7 +61,7 @@ from typing import (
 from pydantic import SecretStr
 from typing_extensions import override
 
-from ..link.host_slot import HostImpairments, HostImpairReport, host_form
+from ..link.host_slot import HostImpairments, HostImpairReport, HostRepairReport, host_form
 from ..link.options import (
     Corrupt,
     Delay,
@@ -76,8 +76,10 @@ from ..link.options import (
     Proto,
     Rate,
     Reorder,
+    RepairPort,
     Side,
     impair_request,
+    repair_selector,
 )
 from ..logger.mode import LogMode
 from ..models.base import Cred, cred_identity
@@ -1833,6 +1835,56 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         )
         return await host_form().impair(
             self, request=request, interface=interface, direction=direction
+        )
+
+    @_prints_errors_unfolded
+    @cli_exposed(
+        output_dir=False,
+        dry_run_preview=True,
+        help_="Clear otto's impairments on this host's interfaces, whoever placed them.",
+    )
+    async def repair(
+        self,
+        *,
+        interface: Interface = None,
+        direction: Direction = None,
+        port: RepairPort = None,
+        proto: Proto = None,
+        side: Side = None,
+    ) -> HostRepairReport:
+        """Clear what otto has on this host's interfaces, whoever placed it.
+
+        That is each impairment with otto's mark, its expire timer, and what an
+        interrupted change left. What somebody else placed stays as it is. Only one
+        otto may change an interface at a time. A dry run sends no command and
+        reports what it would do.
+
+        One interface that fails does not stop the others.
+
+        Args:
+            interface: Repair only this interface. The lab need not declare it.
+            direction: ``"out"`` for only what it sends, ``"in"`` for only what
+                it receives; both by default. It can be a
+                :class:`~otto.link.Way` too: it is the ``way`` of the report's
+                records.
+            port: Repair only the impairment of this port or ``START:END`` range.
+            proto: With *port*, ``"tcp"`` or ``"udp"``, as it was impaired.
+            side: With *port*, ``"dst"`` or ``"src"``, as it was impaired.
+
+        Raises:
+            ~otto.errors.InvalidOptionError: an option cannot be read.
+            ~otto.link.ImpairmentRefusedError: otto declines, for instance
+                because this host is not marked ``netem_capable`` or somebody
+                else shapes *interface*, and there was nothing else to do.
+            ~otto.link.LinkCommandFailedError: this host has no such
+                *interface*, or a command failed, and there was nothing else to do.
+            ~otto.link.LinkHostUnreachableError: this host did not answer.
+            ~otto.link.HostRepairError: something failed beside what was done.
+                Its ``report`` has both.
+        """
+        selector = repair_selector(port=port, proto=proto, side=side)
+        return await host_form().repair(
+            self, interface=interface, direction=direction, selector=selector
         )
 
     ####################
