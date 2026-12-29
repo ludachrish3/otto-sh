@@ -274,12 +274,19 @@ def test_the_view_the_python_and_the_workers_are_the_local_beds():
     assert any(s.get("with", {}).get("python") == floor for s in GUESTS_STEPS if "uses" in s)
 
 
-def _labs_a_lane_needs(key: str) -> "list[str]":
-    """The labs lane *key*'s lease line asks for, as ``make -n`` reads the Makefile's list."""
+def _labs_a_lane_needs(key: str, view: str = "") -> "list[str]":
+    """The labs lane *key*'s lease line asks for, as ``make -n`` reads the Makefile's list.
+
+    *view* is the run's ``BED_LABS``: a lane whose lab depends on it (the modules lane) is asked
+    with the view it has on a runner.
+    """
     done = subprocess.run(
         ["make", "-n", *shlex.split(key)[1:]],
         cwd=CHECKOUT_ROOT,
-        env={k: v for k, v in os.environ.items() if k not in ("BED_LABS", "MAKEFLAGS")},
+        env={
+            **{k: v for k, v in os.environ.items() if k not in ("BED_LABS", "MAKEFLAGS")},
+            "BED_LABS": view,
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -294,9 +301,16 @@ def _labs_a_lane_needs(key: str) -> "list[str]":
 @pytest.mark.parametrize("key", list(RUNNER_LANES))
 def test_the_view_is_exactly_the_labs_each_lane_it_runs_needs(key):
     """The table's labs equal the Makefile's list, which is the list's only copy."""
-    needs = _labs_a_lane_needs(key)
+    needs = _labs_a_lane_needs(key, RUNNER_LANES[key].labs)
     assert needs, f"{key} names no lab"
     assert set(RUNNER_LANES[key].labs.split(",")) == set(needs)
+
+
+def test_the_modules_lane_needs_the_unix_lab_on_the_local_bed_and_its_own_on_a_runner():
+    """The same line: with no view it asks for the lab of test1 and test2, with the runner's
+    view for the lab of the module guests."""
+    assert _labs_a_lane_needs("make coverage-bed-modules") == ["unix"]
+    assert _labs_a_lane_needs("make coverage-bed-modules", "modules") == ["modules"]
 
 
 @pytest.mark.parametrize("key", list(RUNNER_LANES))
@@ -589,6 +603,28 @@ def test_the_composites_really_run_the_bed_setup_and_fail_on_a_changed_tree():
     [tree] = _composite("bed-tree-clean")["runs"]["steps"]
     assert "exit 1" in tree["run"]
     assert tree["shell"] == "bash"
+
+
+def test_the_headers_are_installed_for_the_release_the_record_carries_and_only_for_that_lane():
+    from scripts.bed.hosted import _record
+    from scripts.render_chaos_guest_seed import module_kernel_release
+
+    step = _guests_step("The headers, the compiler and kmod")
+    assert step["if"] == "matrix.record.kernel_release != ''"
+    assert step["env"] == {"KERNEL_RELEASE": "${{ matrix.record.kernel_release }}"}
+    assert step["run"].strip() == (
+        'scripts/ci_apt_install.sh "linux-headers-$KERNEL_RELEASE" gcc-13 kmod'
+    )
+    names = [s.get("name") for s in GUESTS_STEPS]
+    assert names.index(step["name"]) < names.index("Bring the bed up")
+    assert names.index(step["name"]) < names.index("Run the lane")
+    assert _record("make coverage-bed-modules")["kernel_release"] == module_kernel_release()
+    others = [key for key, lane in RUNNER_LANES.items() if not lane.headers]
+    assert others
+    assert all("kernel_release" not in _record(key) for key in others)
+    assert module_kernel_release() not in (_WORKFLOWS / "bed.yml").read_text(), (
+        "the release is the guest table's, never a literal in the workflow"
+    )
 
 
 def test_the_bed_setup_comes_before_the_bed_goes_up_in_the_guests_lane_too():

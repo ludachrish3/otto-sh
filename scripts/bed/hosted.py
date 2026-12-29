@@ -31,6 +31,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from scripts import gate_scope  # noqa: E402 -- path set up above
 from scripts.gate_stamp_common import GateError  # noqa: E402
 from scripts.local_gate_status import bed_evidence, gh_api, run_jobs  # noqa: E402
+from scripts.render_chaos_guest_seed import module_kernel_release  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,10 @@ class RunnerLane:
     guests the bed takes (``runner_bed.up`` refuses one the view does not use); a lane that takes
     either holds guests. *products* is the group of ``zephyr_guests.json`` whose Zephyr versions
     the lane builds the coverage products for (``tests/project3/product/build.sh``), or empty.
-    *by_hand* is a lane only a manual run (or a caller that asks) has: a pull request never runs it.
+    *headers* is a lane whose runner also installs the kernel headers and the compiler for the
+    module guests' kernel, so that the modules its tests build match it: the record then carries
+    that release (``render_chaos_guest_seed.module_kernel_release``). *by_hand* is a lane only a
+    manual run (or a caller that asks) has: a pull request never runs it.
     *name* is the lane's job name when its goal does not say it (:func:`job_name`): a soak of a
     target another row runs once. *nightly* is a lane the nightly run asks for
     (:data:`NIGHTLY_LANES`); a manual run without a list leaves it out.
@@ -51,6 +55,7 @@ class RunnerLane:
     firmware: bool = False
     guest_files: bool = False
     products: str = ""
+    headers: bool = False
     by_hand: bool = False
     name: str = ""
     nightly: bool = False
@@ -71,6 +76,7 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
     "make coverage-bed-guests": RunnerLane(
         "unix,busybox,embedded,chaos", firmware=True, guest_files=True, products="arm"
     ),
+    "make coverage-bed-modules": RunnerLane("modules", guest_files=True, headers=True),
     gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True),
     gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True),
     "make chaos": RunnerLane("unix,busybox,chaos", guest_files=True, by_hand=True, nightly=True),
@@ -131,7 +137,7 @@ def job_name(key: str) -> str:
 
 def _record(key: str) -> "dict[str, str]":
     lane = RUNNER_LANES[key]
-    return {
+    record = {
         "lane": job_name(key),
         "command": key,
         "labs": lane.labs,
@@ -139,6 +145,10 @@ def _record(key: str) -> "dict[str, str]":
         "guest_files": str(lane.guest_files).lower(),
         "products": lane.products,
     }
+    if lane.headers:
+        # Only for a lane that needs it: the other lanes' records are as they were.
+        record["kernel_release"] = module_kernel_release()
+    return record
 
 
 def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]":

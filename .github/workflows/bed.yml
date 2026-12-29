@@ -18,8 +18,8 @@
 # `gate_scope.HOSTED_LANES` names are required: ci.yml calls this workflow for those (`lanes`), and
 # its job `bed` judges them.
 #
-# It starts on a pull request to main (the lanes no CI job hosts: none today, so only `admission`
-# runs), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
+# It starts on a pull request to main (the lanes no CI job hosts: today the
+# kernel module lane alone), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
 # lanes (or of those in a JSON list of lane keys), each copy on a bed of its own, and when ci.yml
 # calls it with such a list (nightly.yml does, with the word `nightly`), one copy of each. The six
 # nightly lanes start only by hand or by a caller, and a run by hand without a list leaves them out:
@@ -520,6 +520,17 @@ jobs:
         env:
           PRODUCT_GROUP: ${{ matrix.record.products }}
         run: bash scripts/bed/guests/zephyr_build.sh workspaces "$PRODUCT_GROUP"
+
+      # What the lane that builds kernel modules needs on the runner (the record's `kernel_release`,
+      # which only that lane has; `scripts/render_chaos_guest_seed.py` says it): the headers of
+      # the module guests' kernel (the archive's own pair package comes with them), the compiler
+      # and kmod. The modules are built here against those headers and loaded in the guests.
+      - name: The headers, the compiler and kmod for the module guests' kernel
+        if: matrix.record.kernel_release != ''
+        timeout-minutes: 15
+        env:
+          KERNEL_RELEASE: ${{ matrix.record.kernel_release }}
+        run: scripts/ci_apt_install.sh "linux-headers-$KERNEL_RELEASE" gcc-13 kmod
 
       - name: Fetch the base images
         uses: actions/download-artifact@v8
