@@ -469,26 +469,23 @@ def test_no_lane_that_starts_by_hand_is_hosted():
     assert not by_hand & set(gate_scope.HOSTED_LANES)
 
 
-def test_the_table_hosts_exactly_the_seven_proven_lanes():
+def test_the_table_hosts_exactly_the_eight_proven_lanes():
     assert gate_scope.HOSTED_LANES == {
         "make coverage-bed-unix": "coverage-bed-unix",
         "make conformance-bed-unix": "conformance-bed-unix",
         gate_scope.STABILITY_TUNNEL: "stability-tunnel",
         "make conformance-bed-guests": "conformance-bed-guests",
         "make coverage-bed-guests": "coverage-bed-guests",
+        "make coverage-bed-modules": "coverage-bed-modules",
         gate_scope.STABILITY_UNIX: "stability-unix",
         gate_scope.STABILITY_EMBEDDED: "stability-embedded",
     }
     assert all(key in hosted.RUNNER_LANES for key in gate_scope.HOSTED_LANES)
 
 
-def test_a_pull_requests_own_bed_run_has_the_one_lane_no_ci_job_hosts_yet():
-    """bed.yml's own run: every other lane is hosted by a CI job or starts by hand, so the one
-    lane left is the modules part, a report while it is proven (``HOSTED_LANES`` leaves it out)."""
-    ran = hosted.lanes_for("pull_request")
-    assert ran["unix"] == []
-    assert _keys(ran["guests"]) == ["make coverage-bed-modules"]
-    assert "make coverage-bed-modules" not in gate_scope.HOSTED_LANES
+def test_a_pull_requests_own_bed_run_has_no_lane_because_a_ci_job_hosts_each():
+    """bed.yml's own run: every lane is hosted by a CI job or is a nightly one."""
+    assert hosted.lanes_for("pull_request") == {"unix": [], "guests": []}
 
 
 def test_every_hosted_lane_is_a_runner_lane_with_its_job_name():

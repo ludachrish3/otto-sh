@@ -3853,8 +3853,7 @@ def test_main_reports_an_unclassified_line_and_exits_2(tmp_path, monkeypatch, ca
 def test_a_provisioning_change_plans_the_hosted_lanes_for_github_and_the_rest_here(
     tmp_path, monkeypatch
 ):
-    """The shipped table: the change reaches every hosted lane, and the local bed keeps the
-    coverage parts that are not hosted."""
+    """The shipped table: the change reaches every hosted lane, and no bed lane is left here."""
     monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
     repo = _repo(tmp_path)
     base = _git(repo, "rev-parse", "feature").strip()
@@ -3868,17 +3867,13 @@ def test_a_provisioning_change_plans_the_hosted_lanes_for_github_and_the_rest_he
         "make conformance-bed-unix",
         "make conformance-bed-guests",
         "make coverage-bed-unix",
+        "make coverage-bed-modules",
         "make coverage-bed-guests",
         gs.STABILITY_TUNNEL,
         gs.STABILITY_UNIX,
         gs.STABILITY_EMBEDDED,
     ]
-    assert p.stamped == [
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-        "make coverage-bed-modules",
-    ]
+    assert p.stamped == ["make check-vocabulary", "make check-python", "make collect-check"]
     assert p.reaches_bed is True
 
 
