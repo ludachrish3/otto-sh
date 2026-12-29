@@ -37,7 +37,7 @@ def _index_payload(report_dir: Path) -> dict:
 COV = {
     "tiers": {
         "system": {"kind": "e2e", "precedence": 1},
-        "manual": {"kind": "manual", "precedence": 2, "max_age": "180d"},
+        "manual": {"kind": "manual", "precedence": 2},
     }
 }
 
