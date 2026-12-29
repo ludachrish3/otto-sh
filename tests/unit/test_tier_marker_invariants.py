@@ -2487,7 +2487,7 @@ def test_release_invokes_the_kmodcov_matrix_stage_which_runs_the_lane():
 
 
 # The lanes every default gate excludes, in the order the release campaign
-# runs them. Not the chaos lanes: `chaos` / `chaos-embedded` are on demand only
+# runs them. Not the chaos lanes: `chaos` / `chaos-embedded` run in the nightly only
 # by owner decision (2026-10-15; the reason sits beside _RELEASE_EXEMPT_LANES
 # in test_lane_invariants.py, which also holds the census honest about them).
 _CAMPAIGN_LANES = (

@@ -351,8 +351,8 @@ it. CI gates the *hostless* slice at 94.75 (`make coverage-hostless-fold`, the
 It is the release's: `make release` reaches it through the **coverage
 stamp**, and runs `make coverage` itself when the tip has none.
 
-The landing runs the other half. **The bed lanes that are not hosted on
-GitHub run locally, and the `local-gate` status attests them.** `make gate-tip` runs the lanes the oracle
+The landing runs the other half. **The bed lanes that are neither hosted on
+GitHub nor suspended (the chaos lanes, below) run locally, and the `local-gate` status attests them.** `make gate-tip` runs the lanes the oracle
 names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
 `make check-vocabulary` for every diff, `make check-python` and `make
@@ -438,15 +438,10 @@ often a bed finding as a product defect (two runs on 2026-10-14 each
 stranded a lab VM in its firmware after a warm reboot) and a release must
 not wait on that. They run
 [nightly on GitHub](../contributing.md#the-nightlys-bed-lanes) instead, so the lanes keep
-producing signal. The chaos lanes were
-suspended as gate lanes from 2026-11-09, while a warm reboot stranded a lab VM
-in its firmware ([#978](https://github.com/ludachrish3/otto-sh/issues/978));
-[#985](https://github.com/ludachrish3/otto-sh/issues/985) moved their reboot
-scenarios onto [the chaos reboot guest](subsystems/chaos-guest.md) and lifted
-the suspension, so they are gate lanes again. The mechanism stays:
+producing signal. For the same reason they are not lanes of the local gate:
 `SUSPENDED_LANES` in `scripts/gate_scope.py` ([the suspended-lane
-rule](../contributing.md#the-landings-gate-is-stamped)) holds a lane back
-without touching the oracle, and the table is empty today. The release census
+rule](../contributing.md#the-landings-gate-is-stamped)) holds both back
+without touching the oracle, since the nightly runs them. The release census
 in `tests/unit/test_lane_invariants.py` proves that every test pytest
 collects is selected by some stage of the release **or named in the owner's
 exemption list** beside its reason (the chaos rows and the cut sweep's

@@ -142,7 +142,7 @@ def test_the_tiers_run_at_the_count_the_caller_gave(tmp_path: Path):
     assert all("COUNT=1" in line for line in tier_lines), tier_lines
 
 
-# No chaos lane: `chaos` / `chaos-embedded` are on demand only (owner
+# No chaos lane: `chaos` / `chaos-embedded` run in the nightly only (owner
 # decision 2026-10-15, reason beside _RELEASE_EXEMPT_LANES in
 # test_lane_invariants.py). The equality below is also the pin that they stay out.
 _CAMPAIGN = (
