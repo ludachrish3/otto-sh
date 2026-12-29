@@ -53,19 +53,28 @@ def _commit_file(repo: Path, path: str, text: str, message: str) -> str:
     return _git(repo, "rev-parse", "HEAD").strip()
 
 
-def _published(tmp_path: Path, remote: str = "origin") -> "tuple[Path, Path, str, str]":
+def _published(
+    tmp_path: Path, remote: str = "origin", *, bed: bool = True
+) -> "tuple[Path, Path, str, str]":
     """Two commits: _repo's (published as the remote's main = A), then a
     tests-leaf commit on top (the tip = B, checked out).
 
-    Returns (repo, bare, remote_sha = A, tip_sha = B). The oracle's plan for A..B is the
-    tests-leaf shape: its stamped static lanes, plus the live check-breaking line.
+    Returns (repo, bare, remote_sha = A, tip_sha = B). The test module is in the bed half, so
+    the oracle's plan for A..B stamps ``make coverage-bed``, plus the live check-breaking line:
+    a tip that stamps a lane, so a push or a status has a stamp to ask for. With ``bed=False``
+    the tip adds a docs page instead: a range that reaches no bed lane, so its plan stamps none.
     """
     repo = _repo(tmp_path)
     remote_sha = _git(repo, "rev-parse", "HEAD").strip()
     bare = _bare(tmp_path, remote)
     _git(repo, "remote", "add", remote, str(bare))
     _git(repo, "push", "-q", remote, "HEAD:refs/heads/main")
-    tip_sha = _commit_file(repo, "tests/unit/cli/test_b.py", "def test_b(): pass\n", "tip")
+    path, text = (
+        ("tests/integration/cli/test_b.py", "def test_b(): pass\n")
+        if bed
+        else ("docs/tip.md", "# tip\n")
+    )
+    tip_sha = _commit_file(repo, path, text, "tip")
     return repo, bare, remote_sha, tip_sha
 
 

@@ -14,11 +14,17 @@ lane=<digest of the key> at=<when the run ended, UTC>``: the evidence ``ci.yml``
 ``bed-scope`` and ``bed`` read (:func:`bed_evidence`). ``local-gate`` never waits for it and
 its digest does not change.
 
+A head that needs no local gate (a plan that stamps no lane, ``gate_scope.Plan.needs_local_gate``,
+or a pull request that is Dependabot's alone, :func:`not_dependabots_alone`) is given the status
+by ``stamp-ungated`` (:func:`stamp_ungated`), run with ``main``'s code once CI passed. ``await``
+runs in ``gate-admission`` with the HEAD's own code, so it only decides whether CI starts: it
+passes a plan that stamps no lane at once and never decides whether a head may merge. The ruleset
+requires ``local-gate``.
+
 This file is the only writer and the only reader of that status, and of the
 CI verdict the release consults (:func:`ci_verdict`, read by
 ``release_record.py pending``): ``post`` and ``fail`` write it, ``await`` and
-``admit`` verify it, and ``stamp-dependabot`` writes it for a Dependabot-only
-pull request whose CI passed (no local gate runs on one). It is stdlib only
+``admit`` verify it. It is stdlib only
 because CI runs it with ``uv run --no-project --with tomli python``; the
 ``await`` command imports ``scripts.gate_scope`` lazily for the same reason.
 """
@@ -402,12 +408,14 @@ def bed_evidence(
     return found
 
 
-def head_status(slug: str, sha: str, *, gh: GhRunner = run_gh) -> "Description | None":
-    """Return the description of *sha*'s successful ``local-gate`` status, or ``None``.
+def head_success(slug: str, sha: str, *, gh: GhRunner = run_gh) -> "dict | None":
+    """Return *sha*'s successful ``local-gate`` status row, whoever posted it, or ``None``.
 
-    ``None`` also covers a sha GitHub does not know yet (404 or 422: the endpoint can lag a
-    push). Any other ``gh`` failure (permissions, auth, network, no ``gh``) raises ``GateError``
-    carrying ``gh``'s words, so it never reads as "nobody gated".
+    The row's description may be a gate's ``v1`` one or one GitHub's ``stamp-ungated`` wrote;
+    :func:`head_status` is the question whether it attests a plan. ``None`` also covers a sha
+    GitHub does not know yet (404 or 422: the endpoint can lag a push). Any other ``gh``
+    failure (permissions, auth, network, no ``gh``) raises ``GateError`` carrying ``gh``'s
+    words, so it never reads as "nobody gated".
     """
     result = gh(["api", f"repos/{slug}/commits/{sha}/status"])
     if result.status != 0:
@@ -422,8 +430,18 @@ def head_status(slug: str, sha: str, *, gh: GhRunner = run_gh) -> "Description |
         return None
     for status in statuses:
         if status.get("context") == CONTEXT and status.get("state") == "success":
-            return parse_description(status.get("description", ""))
+            return status
     return None
+
+
+def head_status(slug: str, sha: str, *, gh: GhRunner = run_gh) -> "Description | None":
+    """Return the ``v1`` description of *sha*'s successful ``local-gate`` status, or ``None``.
+
+    A success whose description is not a ``v1`` one (GitHub's own stamp) attests no plan, so it
+    is ``None`` here; :func:`head_success` says whether any success is there.
+    """
+    found = head_success(slug, sha, gh=gh)
+    return None if found is None else parse_description(found.get("description", ""))
 
 
 def _mismatches(posted: Description, want: Description) -> "list[str]":
@@ -526,9 +544,32 @@ def _gh_json(result: GhResult) -> "_Fetched":
     if result.status != 0:  # a failure is never an empty error, which reads as "no run"
         return _Fetched(None, result.stderr.strip() or f"gh exited {result.status}")
     try:
-        return _Fetched({"value": json.loads(result.stdout or "[]")}, "")
+        return _Fetched({"value": _documents(result.stdout)}, "")
     except ValueError:
         return _Fetched(None, _UNPARSABLE)
+
+
+def _documents(text: str) -> object:
+    """Parse *text* as one JSON document, or as the several that ``gh api --paginate`` prints.
+
+    ``gh`` before 2.48 (no ``--slurp``) prints one array per page back to back; they are one
+    list here. Anything else that is more than one document is no JSON answer.
+    """
+    decoder, at, found = json.JSONDecoder(), 0, []
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at >= len(text):
+            break
+        value, at = decoder.raw_decode(text, at)
+        found.append(value)
+    if not found:
+        return []
+    if len(found) == 1:
+        return found[0]
+    if not all(isinstance(value, list) for value in found):
+        raise ValueError("several documents that are not all arrays")
+    return [row for page in found for row in page]
 
 
 def _newest_run(
@@ -694,62 +735,189 @@ def admit_pr_run(
 
 
 DEPENDABOT = "dependabot[bot]"
-"""The login of the pull requests (and their commits) that CI stamps instead of a local gate."""
+"""The login of the pull requests (and their commits) that are admitted without a local gate."""
+
+
+def not_dependabots_alone(
+    slug: str, base: str, sha: str, author: str, *, gh: GhRunner = run_gh
+) -> str:
+    """Return why *sha*'s pull request is not Dependabot's alone, or ``""`` when it is.
+
+    The ONE place that decides it: a Dependabot pull request merges on green CI and the
+    maintainer's approval, with no local gate. It is Dependabot's alone when *author*, the login
+    of the pull request's author, is ``dependabot[bot]`` and every commit *sha* carries over
+    *base* (the merge-base with the target) is Dependabot's. A branch someone pushed fixes onto
+    is gated as usual, and so is one whose commit list GitHub cut off (``total_commits`` differs
+    from the commits listed). A ``gh`` failure raises ``GateError``: never "Dependabot's alone".
+    """
+    if author != DEPENDABOT:
+        return f"the pull request is not Dependabot's (its author is {author or 'unknown'})"
+    compared = _gh_json(gh(["api", f"repos/{slug}/compare/{base}...{sha}"]))
+    if compared.data is None:
+        from scripts.gate_stamp_common import GateError  # lazy: stdlib-only at import time
+
+        raise GateError(f"cannot list the commits of {sha[:12]} over {base[:12]}: {compared.error}")
+    answer = compared.data["value"] or {}
+    carried = answer.get("commits", [])
+    if not carried:
+        return f"{sha[:12]} carries no commits over its base"
+    if answer.get("total_commits", len(carried)) != len(carried):
+        return f"GitHub listed {len(carried)} of {answer.get('total_commits')} commits"
+    others = [
+        c.get("sha", "")[:12] for c in carried if (c.get("author") or {}).get("login") != DEPENDABOT
+    ]
+    if others:
+        return f"it carries commits that are not Dependabot's ({', '.join(others)})"
+    return ""
+
 
 DEPENDABOT_DESCRIPTION = "dependabot: CI-only, no local gate (docs/contributing.md)"
-"""The ``local-gate`` description of a stamped Dependabot head; never a ``v1`` description."""
+"""The ``local-gate`` description of a stamped Dependabot-only head; never a ``v1`` description."""
+
+NO_LANE_DESCRIPTION = "no local gate needed: the plan stamps no lane (docs/contributing.md)"
+"""The ``local-gate`` description of a stamped head whose plan stamps no lane; never ``v1``."""
 
 
-def stamp_dependabot(slug: str, sha: str, *, gh: GhRunner = run_gh) -> "tuple[int, str]":
-    """Post ``local-gate`` success on *sha* when it heads a Dependabot-only pull request.
+class _HeadMovedError(Exception):
+    """The pull request's head is no longer the SHA a run was for: its newer head has a run."""
 
-    A Dependabot pull request merges on green CI alone: nobody runs a local gate
-    on it, so CI's ``dependabot-local-gate`` workflow calls this once the CI run
-    on *sha* passed. *sha* is stamped only when it is the head of an open pull
-    request that ``dependabot[bot]`` opened and every commit on it is
-    Dependabot's. A branch someone pushed fixes onto is gated as usual. Returns
-    ``(exit code, what happened)``: a head that is not stamped is exit 0, since
-    that is the answer for every other pull request, and a ``gh`` failure is 1.
+
+def _fetch_head(repo: Path, number: object, sha: str) -> str:
+    """Fetch pull request *number*'s head into *repo* as objects only; return why not, or ``""``.
+
+    The head's commit is fetched by ``refs/pull/<n>/head`` (a fork's head lives nowhere else;
+    the project is public, so no token is needed) and ``FETCH_HEAD`` must be *sha*, else
+    :class:`_HeadMovedError`. Nothing of it is checked out, run or imported.
     """
-    pulls = _gh_json(gh(["api", f"repos/{slug}/commits/{sha}/pulls"]))
+    from scripts.gate_stamp_common import run_git
+
+    fetched = run_git(
+        repo, "fetch", "--no-tags", "--no-recurse-submodules", "origin", f"refs/pull/{number}/head"
+    )
+    if fetched.returncode != 0:
+        return f"cannot fetch refs/pull/{number}/head: {fetched.stderr.strip()}"
+    now = run_git(repo, "rev-parse", "FETCH_HEAD^{commit}")
+    if now.returncode != 0:
+        return f"cannot read FETCH_HEAD of refs/pull/{number}/head: {now.stderr.strip()}"
+    if now.stdout.strip() != sha:
+        raise _HeadMovedError(
+            f"#{number}'s head moved to {now.stdout.strip()[:12]} since {sha[:12]}; "
+            "its newer head has a run of its own"
+        )
+    return ""
+
+
+def _stamped_lanes(repo: Path, base_sha: str, sha: str) -> "list[str]":
+    """Return the lanes main's oracle stamps over merge-base(*base_sha*, *sha*)..*sha*.
+
+    The plan is read through git alone: ``gate_scope.plan`` shows sources and parses them, and
+    runs or imports none of the head's. Raises ``GateError`` when git or the oracle cannot answer.
+    """
+    from scripts import gate_scope
+    from scripts.gate_stamp_common import GateError, run_git
+
+    try:
+        found = run_git(repo, "merge-base", base_sha, sha)
+        if found.returncode != 0:
+            raise GateError(f"cannot find the merge base of {base_sha[:12]} and {sha[:12]}")
+        return gate_scope.plan(repo, found.stdout.strip(), sha).stamped
+    except (gate_scope.GateScopeError, gate_scope.UnknownGoalError) as err:
+        raise GateError(f"cannot compute the plan of {sha[:12]}: {err}") from err
+
+
+def stamp_ungated(
+    slug: str,
+    sha: str,
+    *,
+    repo: "Path | None" = None,
+    gh: GhRunner = run_gh,
+) -> "tuple[int, str]":
+    """Post ``local-gate`` success on *sha* when it heads a pull request that needs no local gate.
+
+    The ONE function that decides it, run by CI's ``local-gate-stamp`` workflow with ``main``'s
+    code once the CI run on *sha* passed. *sha* is stamped only when it heads an open pull
+    request against ``main`` AND (that pull request is Dependabot's alone OR ``main``'s plan over
+    merge-base(base, *sha*)..*sha* stamps no lane), and only when it carries no ``local-gate``
+    status of any state, read right before the post, after the plan: a red gate stays red, a
+    gate posted while the plan was computed is kept, and a green one is there already. Every
+    other head is gated with ``make gate-tip``. Returns ``(exit code, what happened)``: a head
+    that is not stamped is exit 0, and a ``gh`` or git failure is 1.
+    """
+    sys.path.insert(0, str(REPO_ROOT))  # run by path, only scripts/ is on sys.path
+    # the open pull requests against main, every page: `commits/<sha>/pulls` answers nothing
+    # for a fork's head, which lives in another project
+    listing = f"repos/{slug}/pulls?state=open&base=main&per_page=100"
+    pulls = _gh_json(gh(["api", "--paginate", listing]))
     if pulls.data is None:
         return 1, f"cannot list the pull requests of {sha[:12]}: {pulls.error}"
     heads = [
         pr
         for pr in pulls.data["value"]
-        if pr.get("state") == "open" and (pr.get("head") or {}).get("sha") == sha
+        if pr.get("state") == "open"
+        and (pr.get("head") or {}).get("sha") == sha
+        and (pr.get("base") or {}).get("ref") == "main"
     ]
     if not heads:
-        return 0, f"{sha[:12]} heads no open pull request; nothing to stamp"
+        return 0, f"{sha[:12]} heads no open pull request against main; nothing to stamp"
     pr = heads[0]
     number = pr.get("number")
-    if (pr.get("user") or {}).get("login") != DEPENDABOT:
-        return 0, f"#{number} is not Dependabot's; it is gated with make gate-tip"
-    # The commits *sha* itself carries over the base, never the pull request's
-    # current head: the branch may move while this runs.
     base = (pr.get("base") or {}).get("sha", "")
-    compared = _gh_json(gh(["api", f"repos/{slug}/compare/{base}...{sha}"]))
-    if compared.data is None:
-        return 1, f"cannot list the commits of #{number} at {sha[:12]}: {compared.error}"
-    carried = (compared.data["value"] or {}).get("commits", [])
-    if not carried:
-        return 0, f"#{number} carries no commits over its base at {sha[:12]}; nothing to stamp"
-    others = [
-        c.get("sha", "")[:12] for c in carried if (c.get("author") or {}).get("login") != DEPENDABOT
-    ]
-    if others:
-        return 0, (
-            f"#{number} carries commits that are not Dependabot's ({', '.join(others)}); "
-            "it is gated with make gate-tip"
+    from scripts.gate_stamp_common import GateError
+
+    try:
+        why_not = not_dependabots_alone(
+            slug, base, sha, (pr.get("user") or {}).get("login", ""), gh=gh
         )
-    posted = _post(slug, sha, state="success", description=DEPENDABOT_DESCRIPTION, gh=gh)
-    if posted.status != 0:
-        return 1, f"cannot post local-gate on {sha[:12]}: {posted.stderr.strip()}"
-    return 0, f"stamped local-gate on #{number}'s head {sha[:12]}"
+    except GateError as err:
+        return 1, str(err)
+    if not why_not:
+        description = DEPENDABOT_DESCRIPTION
+    else:
+        root = repo or REPO_ROOT
+        try:
+            failed = _fetch_head(root, number, sha)
+        except _HeadMovedError as moved:
+            return 0, str(moved)
+        if failed:
+            return 1, failed
+        try:
+            lanes = _stamped_lanes(root, base, sha)
+        except GateError as err:
+            return 1, str(err)
+        if lanes:
+            return 0, (
+                f"#{number} needs a local gate: its plan stamps {', '.join(lanes)}; "
+                "it is gated with make gate-tip"
+            )
+        description = NO_LANE_DESCRIPTION
+    return _post_unless_gated(slug, sha, number, description, gh=gh)
 
 
-def _stamp_dependabot_command(args: argparse.Namespace) -> int:
-    code, message = stamp_dependabot(args.repo_slug, args.sha)
+def _post_unless_gated(
+    slug: str, sha: str, number: object, description: str, *, gh: GhRunner
+) -> "tuple[int, str]":
+    """Post ``local-gate`` success with *description* unless *sha* carries a status of any state.
+
+    Read right before the post, so a gate posted while the plan was computed is kept.
+    """
+    status = _gh_json(gh(["api", f"repos/{slug}/commits/{sha}/status"]))
+    if status.data is None:
+        return 1, f"cannot read the statuses of {sha[:12]}: {status.error}"
+    rows = (status.data["value"] or {}).get("statuses", [])
+    posted = [row for row in rows if row.get("context") == CONTEXT]
+    if posted:
+        return (
+            0,
+            f"#{number} already carries local-gate ({posted[0].get('state')}); nothing to post",
+        )
+    result = _post(slug, sha, state="success", description=description, gh=gh)
+    if result.status != 0:
+        return 1, f"cannot post local-gate on {sha[:12]}: {result.stderr.strip()}"
+    return 0, f"stamped local-gate on #{number}'s head {sha[:12]}: {description}"
+
+
+def _stamp_ungated_command(args: argparse.Namespace) -> int:
+    code, message = stamp_ungated(args.repo_slug, args.sha)
     print(message, file=sys.stderr if code else sys.stdout)
     return code
 
@@ -772,12 +940,19 @@ def _await_command(args: argparse.Namespace) -> int:
         print(f"gate-admission: cannot load the oracle: {err}", file=sys.stderr)
         return 1
     try:
-        want = expected(gate_scope.plan(Path(args.repo), args.base, args.sha))
+        plan = gate_scope.plan(Path(args.repo), args.base, args.sha)
+        want = expected(plan)
     # git could not answer, or the oracle met a lane it does not classify (gate_tip's
     # pre-push check refuses that in one line too); any other error is a bug and propagates
     except (GateError, gate_scope.GateScopeError, gate_scope.UnknownGoalError) as err:
         print(f"gate-admission: cannot compute the expected description: {err}", file=sys.stderr)
         return 1
+    if not plan.needs_local_gate:
+        print(
+            "gate-admission: this head's plan stamps no lane; CI starts, and GitHub posts "
+            "local-gate once CI is green"
+        )
+        return 0
     try:
         lines = await_status(
             args.repo_slug,
@@ -807,17 +982,17 @@ def _parser() -> argparse.ArgumentParser:
     wait.add_argument("--repo", default=".")
     wait.add_argument("--attempts", type=int, default=30)
     wait.add_argument("--interval", type=float, default=10.0)
+    stamp = commands.add_parser("stamp-ungated")
+    for flag in ("--repo-slug", "--sha"):
+        stamp.add_argument(flag, required=True)
     admit = commands.add_parser("admit")
     for flag in ("--repo-slug", "--sha"):
         admit.add_argument(flag, required=True)
-    stamp = commands.add_parser("stamp-dependabot")
-    for flag in ("--repo-slug", "--sha"):
-        stamp.add_argument(flag, required=True)
     return parser
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    """Run the command line: post, fail, await, admit, stamp-dependabot."""
+    """Run the command line: post, fail, await, admit, stamp-ungated."""
     args = _parser().parse_args(argv)
     if args.command == "post":
         return _post_command(args, "success")
@@ -825,8 +1000,8 @@ def main(argv: "list[str] | None" = None) -> int:
         return _post_command(args, "failure")
     if args.command == "await":
         return _await_command(args)
-    if args.command == "stamp-dependabot":
-        return _stamp_dependabot_command(args)
+    if args.command == "stamp-ungated":
+        return _stamp_ungated_command(args)
     return admit_pr_run(args.repo_slug, args.sha)
 
 

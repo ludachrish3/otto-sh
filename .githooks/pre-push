@@ -6,7 +6,9 @@
 # - a push to `main` is refused outright: a pull request lands it;
 # - every other branch's tip must carry the stamps of its landing's lanes
 #   (`make gate-tip`, planned over merge-base(<remote>/main, tip)..tip, the
-#   remote's main fetched first); an unstamped tip is refused with the remedy;
+#   remote's main fetched first); an unstamped tip is refused with the remedy.
+#   A landing whose plan stamps no lane (no bed lane that needs the lab VMs)
+#   needs no stamp: GitHub posts the local-gate status once CI is green;
 # - for the branch at the checked-out HEAD, the plan's history check
 #   (`make check-breaking` over the landing range) runs here, over a working
 #   tree that must speak for its commit; another branch's history is CI's
@@ -16,7 +18,8 @@
 # is the remote whose main the landing is planned against.
 #
 # Escape hatch: `git push --no-verify` (a mirror, an emergency); the local-gate
-# status then stays absent and the pull request's gate-admission holds its CI.
+# status then stays absent and the pull request's gate-admission holds its CI
+# when its plan stamps a lane.
 #
 # Installed by `make dev` via: git config core.hooksPath .githooks
 set -euo pipefail

@@ -1,8 +1,10 @@
 """CI's admission job, the release guard and the nightly dashboard soak.
 
 ``gate-admission`` is CI's first job: on a pull request it waits for the
-``local-gate`` commit status the local gate posted for the head, and every
-other job ``needs:`` it, so no validation runs for a head nobody gated.
+``local-gate`` commit status the local gate posted for the head (and passes at once a head whose
+plan stamps no lane), and every other job ``needs:`` it, so no validation runs for a head nobody
+gated. It runs the head's own code, so it decides only whether CI starts: ``local-gate`` stays a
+required status, and the ``local-gate-stamp`` workflow posts it with main's code.
 """
 
 import json
@@ -175,10 +177,13 @@ def test_the_release_guard_checks_the_tag_is_on_main_and_never_reads_ci():
     assert not any("|| true" in s.get("run", "") for s in guard["steps"])
 
 
-def test_a_dependabot_head_gets_local_gate_from_a_workflow_that_never_runs_its_code():
-    """#1555: once CI passes on a Dependabot pull request, a workflow_run workflow posts
-    local-gate through stamp-dependabot. It checks out main (no ref), never the head."""
-    stamp = yaml.safe_load((_WORKFLOWS / "dependabot-local-gate.yml").read_text())
+def test_a_head_that_needs_no_local_gate_gets_it_from_a_workflow_that_never_runs_its_code():
+    """Once CI passes on a pull request, a workflow_run workflow posts local-gate through
+    stamp-ungated, from main's checkout, for a Dependabot-only head or a plan that stamps no
+    lane (a fork included: it fetches the head as objects, never checks it out)."""
+    assert not (_WORKFLOWS / "dependabot-local-gate.yml").exists()
+    stamp = yaml.safe_load((_WORKFLOWS / "local-gate-stamp.yml").read_text())
+    assert stamp["name"] == "Local-gate stamp"
     # PyYAML reads the bare `on:` key as True
     assert stamp[True] == {"workflow_run": {"workflows": [CI["name"]], "types": ["completed"]}}
     [job] = stamp["jobs"].values()
@@ -186,20 +191,29 @@ def test_a_dependabot_head_gets_local_gate_from_a_workflow_that_never_runs_its_c
         f"github.event.workflow_run.path == '.github/workflows/{local_gate_status.WORKFLOW}'",
         "github.event.workflow_run.event == 'pull_request'",
         "github.event.workflow_run.conclusion == 'success'",
-        "startsWith(github.event.workflow_run.head_branch, 'dependabot/')",
     ):
         assert clause in job["if"]
+    assert "dependabot" not in job["if"], "every pull request's run is judged"
     assert job["permissions"] == {
         "contents": "read",
         "pull-requests": "read",
         "statuses": "write",
     }
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
-    # main's scripts, never the pull request's, and no credentials left behind
-    assert checkout["with"] == {"persist-credentials": False}
-    [run] = [s["run"] for s in job["steps"] if "run" in s]
-    assert run.startswith("python3 scripts/local_gate_status.py stamp-dependabot ")
-    assert '--sha "${{ github.event.workflow_run.head_sha }}"' in run
+    # main's scripts, never the pull request's, no credentials left behind, and the history
+    # the merge base needs
+    assert checkout["with"] == {"persist-credentials": False, "fetch-depth": 0}
+    assert "ref" not in checkout["with"]
+    [run] = [s["run"] for s in job["steps"] if "stamp-ungated" in s.get("run", "")]
+    assert run.startswith("uv run --no-project --with tomli python scripts/local_gate_status.py ")
+    assert "stamp-ungated " in run
+    assert '--sha "$HEAD_SHA"' in run, "the head's sha reaches the command through the environment"
+    [step] = [x for x in job["steps"] if "stamp-ungated" in x.get("run", "")]
+    assert step["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "HEAD_SHA": "${{ github.event.workflow_run.head_sha }}",
+    }
+    assert "env" not in job, "the token is the last step's alone"
     assert "|| true" not in run
 
 

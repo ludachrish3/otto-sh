@@ -262,7 +262,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | ty | `typecheck-python` | `typecheck` | `typecheck-python` |
 | the lock matches `pyproject.toml` (`uv lock --check`) | `lock-check`, the first line of `check-python` | — | `lint-python` |
 | every module under the test roots imports, nothing runs (`--doctest-modules` imports the helpers too) | `collect-check` | — | `lint-python` |
-| the vocabulary guard (`test_vocabulary_guard.py`: the old project words are refused in every tracked file) | `check-vocabulary`, and every hostless unit run | via `tests_hostless_unit` | `tests-primary`, `tests-canary` and `tests` |
+| the vocabulary guard (`test_vocabulary_guard.py`: the old project words are refused in every tracked file) | `check-vocabulary` (a working check), and every hostless unit run | via `tests_hostless_unit` | `tests-primary`, `tests-canary` and `tests` (the required `tests_hostless-3.10` decides a landing) |
 | Biome + knip | `lint-ts` | — | `check-ts` |
 | tsc | `typecheck-ts` | — | `check-ts` |
 | vendored-source hash | `check-ts` | — | `check-ts` |
@@ -300,8 +300,8 @@ job that enforces it on the pull request and again on the push to `main`.
 | Actions cache room: only `main` saves uv's cache, every `setup-uv` step restoring it elsewhere (pinned by `tests/unit/test_ci_uv_version.py`), and the caches a closed pull request's runs saved, or that no run has read for 7 days, are deleted daily (`scripts/prune_actions_caches.py`) | — | — | `actions-cache-prune.yml` (its own workflow) |
 | Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` trusts the coverage stamp (`make coverage` passed on the released tree under this venv, with these assets) or runs `make coverage` itself first |
 | the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | its three parts through `bed` (the lab bed on a runner, above) |
-| The landing's gate: the oracle's tip lanes that are not hosted, stamped per lane on the committed tree | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset and verified by CI's `gate-admission`; the pre-push hook refuses an unstamped tip on every branch push |
-| the `local-gate` commit status: the head's tree, its merge base and the digest of its stamped lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`) | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
+| The landing's gate: the oracle's tip lanes that are bed lanes and neither hosted nor suspended, stamped per lane on the committed tree; a tip with none needs no local gate | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset (posted by `make gate-tip`, or by `local-gate-stamp.yml` for a head that needs no local gate) and awaited by CI's `gate-admission`, which lets a plan that stamps no lane start CI at once; the pre-push hook refuses an unstamped tip on every branch push |
+| the `local-gate` commit status: the head's tree, its merge base and the digest of its stamped lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`), and for a head that needs no local gate by `local-gate-stamp.yml`, which runs `main`'s code once CI passed | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
 | the maintainer's approval: a commit status, green at once on the maintainer's own pull request; on anyone else's pending until the maintainer's latest review approves the head, and red only on the maintainer's "Request changes" (`scripts/owner_approval.py`) | — | — | the `owner-approval` status (posted by `owner-approval.yml`, a `workflow_run` workflow, each time `owner-approval-trigger.yml` completes on a pull request event or review) + the ruleset; the release's CI verdict does not read it |
 | chaos / stability lanes | `chaos`, `chaos-embedded`, `stability*`; `release-campaign` runs the stability tiers once inside `make release`, never the chaos lanes; `make gate-scope` names a single pass of a stability tier in the tip a link, tunnel or console change earns (hosted, so a pull request's `bed` check runs it), and for a stability test change ({ref}`the rule <gate-stability-lanes>`) | `chaos`, `chaos_embedded` | **not in `ci.yml`**, bar the single pass of each bed stability tier, a hosted lane — nightly runs the no-VM legs and, on GitHub's runners, the soaks, both chaos lanes and the console-release proof ([the nightly's bed lanes](../contributing.md#the-nightlys-bed-lanes)) |
 | `otto_kmodcov` proofs: the fixture rebuilt per compiler and kernel column, the conformance suite and four version controls on each plain guest's gcc and clang cells, one round trip of the library on each debug base guest, and the module-vs-kernel-method comparison on each `-gcov` twin, judged against the committed {ref}`compatibility matrix <kmodcov-matrix>` ([what it proves](../developing/kmodcov-provisioning.md#what-make-kmodcov-proves)). `KMODCOV_GUEST_CELLS` and `KMODCOV_METHOD_GUESTS` select a subset; which image runs which tests is under [Plain and debug images](subsystems/kmodcov-guests.md#plain-and-debug-images); one full run with every published guest took 6136 s (1 h 42 min) on 2026-12-21 | `kmodcov`; `release-kmodcov-matrix` inside `make release` | — | **not in CI** — dev VM and bed only |
@@ -355,24 +355,28 @@ The landing runs the other half. **The bed lanes that are neither hosted on
 GitHub nor suspended (the chaos lanes, below) run locally, and the `local-gate` status attests them.** `make gate-tip` runs the lanes the oracle
 names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
-`make check-vocabulary` for every diff, `make check-python` and `make
-collect-check` for a diff that touches Python,
-and the diff's bed lanes that are neither hosted nor suspended (today only
+the diff's bed lanes that are neither hosted nor suspended (today only
 `make docs-captures-check` and `make kmodcov` can be; the three parts of `make coverage-bed`, the bed
-half of `make coverage`'s selection, are hosted). It records each as a stamp under the
+half of `make coverage`'s selection, are hosted). The static lanes
+(`make check-vocabulary`, `make check-python`, `make collect-check`) are not tip lanes: the required
+checks `tests_hostless-3.10`, `lint-python` and `typecheck-python` run the same commands, and
+the targets stay for working checks. A tip that names no such bed lane needs no local gate at all;
+any change under `src/otto` names one (`make docs-captures-check`).
+It records each lane as a stamp under the
 clone's common git dir, keyed by the committed tree (`HEAD^{tree}`), and posts
 the `local-gate` commit status on the head, binding its tree, its merge base
 and a digest of its lanes. `check-breaking` is the one live goal, never
 stamped, because it depends on the pushed range: the pre-push hook runs it
 over the landing range, and CI's `lint-python` over the pull request's. See
 [the landing's gate is stamped](../contributing.md#the-landings-gate-is-stamped).
-The one exception is a Dependabot pull request: no local gate runs on it,
-and CI posts its `local-gate` status once CI passes (see
+A head that needs no local gate (a pull request that is Dependabot's alone, meaning Dependabot's
+and with nobody else's commit, or a plan that stamps no lane) gets the status from the `local-gate-stamp` workflow once CI passes (see
 {ref}`Dependency updates <dependency-updates>`).
 
 **CI admits the pull request on that status**: its first job,
-`gate-admission`, refuses a head whose `local-gate` status does not match,
-and `main`'s ruleset requires both (see
+`gate-admission`, lets CI start for every pull request Dependabot opened and for a head whose
+plan stamps no lane, and refuses any other head whose `local-gate` status does not match. It runs the head's own code, so it decides only whether
+CI starts: `main`'s ruleset requires the `local-gate` status and `gate-admission` (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)
 for the attestation's trust model and the behind-`main` gap).
 

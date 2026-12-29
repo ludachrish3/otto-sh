@@ -163,9 +163,8 @@ does not ship a bound below a version that was already out.
 
    On green the run certifies its head in the record (the commit, its tree
    and the version) and lands the branch like any branch: `make gate-tip`
-   (usually `make check-breaking` alone, since the re-dated matrices and the
-   bump stamp nothing; a matrix whose verdicts improved earns the static
-   lanes), `git push -u origin <branch>`, `make gate-status`, and `gh pr
+   (it runs no lane, since the re-dated matrices and the bump stamp none: it posts
+   `local-gate` and says that no local gate was needed), `git push -u origin <branch>`, `make gate-status`, and `gh pr
    create --title "chore(release): vX.Y.Z"` with the changelog section as its
    body. It records the pull request's URL (the record's `landed` state) and
    prints `opened <url>: rebase-merge it, then run: make release-tag`.
@@ -188,8 +187,8 @@ does not ship a bound below a version that was already out.
      and its `pyproject.toml` carries the record's version.
 
    It does not wait for `main`'s CI on the merged commit. That tree is the
-   one `make release` certified, `make gate-tip` gated and the release pull
-   request's CI passed before the merge, and the tree check above refuses
+   one `make release` certified and the release pull
+   request's CI and `local-gate` passed before the merge, and the tree check above refuses
    any other. Another run on `main` would test the same files again.
 
    The tag's name and message are `[tool.bumpversion]`'s `tag_name` and

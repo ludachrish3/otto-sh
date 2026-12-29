@@ -11,8 +11,7 @@ Closes #
 <!-- Describe how this was tested. -->
 
 ## Checklist
-- [ ] `make gate-tip` has stamped this head (docs/contributing.md, "Gating a branch before it lands")
-- [ ] `make gate-status` posted the `local-gate` status for this head
+- [ ] `make gate-tip` and `make gate-status` ran for this head, or the change reaches no bed lane that needs the lab VMs and GitHub posts `local-gate` once CI is green (docs/contributing.md, "Gating a branch before it lands")
 - [ ] Branch is rebased on the latest `main`
 - [ ] Commits follow the conventional commit format
 - [ ] Commit subject reads as its changelog entry — `CHANGELOG.md` is generated from it, never hand-edited

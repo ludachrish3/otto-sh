@@ -10,11 +10,16 @@ the landing range, after it finds every pushed branch's lanes stamped and refuse
 to main.
 
 The bed lease: the runner takes it itself, for its own pid, immediately before the first
-bed lane (a goal in ``gate_scope.BED_GOALS``) it has to run. A tip of static lanes only,
-or one whose bed lanes are all stamped already, never touches the bed. ``run`` is the
+bed lane (a goal in ``gate_scope.BED_GOALS``) it has to run. A tip with no stamped lane, or
+one whose bed lanes are all stamped already, never touches the bed. ``run`` is the
 lease's one owner: a walk that ends, green or red, releases it before anything is
 published; an interrupt whose lanes are gone reaps the bed, then releases; an interrupt
 whose lanes would not drain keeps it (the bed is not idle: ``make bed-reap`` once it is).
+
+A tip that stamps no lane (``Plan.needs_local_gate``) needs no gate: the hook demands no
+stamp, and GitHub posts ``local-gate`` itself once CI is green. A green run still posts the
+status (the author of a change to the lane tables may need it, when ``main``'s plan and the
+head's differ) and says in one last line that no local gate was needed.
 
 The status: a green run posts the ``local-gate`` commit status on HEAD, whose
 description (``local_gate_status.expected``) names the tree, the base and the stamped
@@ -99,7 +104,7 @@ from scripts.local_gate_status import (  # noqa: E402
     PostOutcome,
     admit_pr_run,
     expected,
-    head_status,
+    head_success,
     lane_slug,
     lane_time,
     post_lane_status,
@@ -1430,6 +1435,9 @@ def _walk(ctx: _Run) -> None:
         _say(ctx.opts, "the local lanes were not run: a lane of the plan is red")
 
 
+NO_GATE_NEEDED = "no local gate was needed: this tip stamps no lane, so GitHub's checks decide"
+
+
 def run(opts: Options) -> int:
     """Run the plan's lanes for HEAD, stamp each on green, publish; see the module docstring.
 
@@ -1496,14 +1504,16 @@ def run(opts: Options) -> int:
             _publish_failure(ctx)
         return 1
     _publish_success(opts, plan)
-    if reds or ctx.red > ctx.plan_red:
+    failed = bool(reds or ctx.red > ctx.plan_red)
+    if failed:
         _say(
             opts,
             "exit 1: a hosted lane is red here or a local lane did not stamp; "
             "local-gate does not depend on it",
         )
-        return 1
-    return 0
+    if not plan.needs_local_gate:
+        _say(opts, NO_GATE_NEEDED)
+    return int(failed)
 
 
 @dataclass(frozen=True)
@@ -1629,7 +1639,8 @@ def _publish_failure(ctx: _Run) -> None:
         _say(opts, f"local-gate not read: {exc}")
         return
     try:
-        posted = head_status(slug, ctx.plan.tip_sha, gh=opts.gh)
+        # any success, whoever posted it (GitHub's own stamp included): it is flipped too
+        posted = head_success(slug, ctx.plan.tip_sha, gh=opts.gh)
     except GateError as exc:
         _say(opts, f"local-gate not read: {exc}")
         return
@@ -1727,7 +1738,10 @@ def status_command(opts: Options) -> int:
         print(f"gate-status: local-gate not posted: {outcome.message}", file=sys.stderr)
         return 1
     print(f"gate-status: posted local-gate on {plan.tip_sha[:12]}", file=opts.out, flush=True)
-    return admit_pr_run(slug, plan.tip_sha, gh=opts.gh) or int(bool(reds))
+    code = admit_pr_run(slug, plan.tip_sha, gh=opts.gh) or int(bool(reds))
+    if not plan.needs_local_gate:
+        print(f"gate-status: {NO_GATE_NEEDED}", file=opts.out, flush=True)
+    return code
 
 
 def stamp_refusal(repo: Path, plan: gate_scope.Plan, *, ref: str, who: str) -> "list[str]":

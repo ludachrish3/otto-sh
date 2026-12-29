@@ -1237,7 +1237,7 @@ collect-check: ## (Quality) Import every test module without running anything â€
 	@$(SAY) "pytest: collect-only over the whole tree (imports, no execution)"
 	@uv run pytest --collect-only -q -p no:randomly --no-cov --doctest-modules
 
-check-vocabulary: ## (Quality) The vocabulary guard over every tracked file (the old project words are refused), uninstrumented and serial: exactly the test CI's hostless lane runs, seconds long. The landing's tip runs it for every diff (`make gate-tip`). No VMs.
+check-vocabulary: ## (Quality) The vocabulary guard over every tracked file (the old project words are refused), uninstrumented and serial: exactly the test CI's hostless lane runs, seconds long. A working check; CI's `tests_hostless-3.10` decides a landing. No VMs.
 	@$(SAY) "pytest: the vocabulary guard (no coverage, serial)"
 	@uv run pytest tests/unit/test_vocabulary_guard.py --no-cov -n 0 -q -p no:cacheprovider
 
@@ -2295,7 +2295,7 @@ lock-check: ## (Quality) The lock file matches pyproject.toml (uv lock --check);
 	@$(SAY) "uv lock --check"
 	@uv lock --check
 
-# Reaches PyPI (uv pip compile), so it is no static lane of the local gate:
+# Reaches PyPI (uv pip compile), so `check-python` does not run it:
 # CI's lint-python runs it once per pull request.
 check-jsonnet-markers: ## (Quality) Fail unless pyproject.toml's markers install the documented Jsonnet binding on each target platform and Python, and the documented musl gap fails naming its binding (scripts/check_jsonnet_markers.py; reaches PyPI)
 	@$(SAY) "Jsonnet binding markers: a binary-only uv pip compile per target and Python"
@@ -2394,7 +2394,7 @@ GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(COVERAGE_STAMP_
 # gate_tip.py splits it at `;`.
 LOCAL_LANE_ARGS = $(if $(filter command line,$(origin LOCAL_LANES)),$(if $(LOCAL_LANES),--local-lane $(call shell_word,$(LOCAL_LANES))))
 
-gate-tip: ## (Quality) The landing's gate: run the oracle's tip lanes over merge-base(base, HEAD)..HEAD, the base being origin's main, fetched, unless BASE= names one, and stamp the committed tree per lane on green, then post the local-gate status. The pre-push hook refuses an unstamped tip on every branch push, and any push to main; `make land` chains gate-tip, the push, the pull request and gate-status. Lanes already stamped for this tree are skipped. A hosted lane (`HOSTED_LANES`) is not required here: CI runs it and its `bed` check judges it. Refuses any other command-line variable. `LOCAL_LANES="<hosted lane key>;..."` also runs those hosted lanes here and posts their `bed-local/...` status. `uv run python scripts/gate_tip.py --force` re-runs, `--dry-run` only lists, `--timings [REV]` prints the stored lane timings of a rev's tree (the run ends with a table of the same shape).
+gate-tip: ## (Quality) The landing's gate: run the oracle's tip lanes (the bed lanes that are neither hosted nor suspended) over merge-base(base, HEAD)..HEAD, the base being origin's main, fetched, unless BASE= names one, and stamp the committed tree per lane on green, then post the local-gate status. A tip that stamps no lane needs no local gate: it runs no lane, posts the status all the same, says so in one last line and exits 0 (GitHub posts the status for such a head once CI is green). The pre-push hook refuses an unstamped tip on every branch push, and any push to main; `make land` chains gate-tip, the push, the pull request and gate-status. Lanes already stamped for this tree are skipped. A hosted lane (`HOSTED_LANES`) is not required here: CI runs it and its `bed` check judges it. Refuses any other command-line variable. `LOCAL_LANES="<hosted lane key>;..."` also runs those hosted lanes here and posts their `bed-local/...` status. `uv run python scripts/gate_tip.py --force` re-runs, `--dry-run` only lists, `--timings [REV]` prints the stored lane timings of a rev's tree (the run ends with a table of the same shape).
 	@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) --remote origin --base "$(if $(filter command line,$(origin BASE)),$(BASE),)" $(GATE_TIP_OVERRIDES) $(LOCAL_LANE_ARGS)
 
 gate-status: ## (Quality) Post the local-gate status for HEAD (every stamped lane green for its tree; no pull request needed), post the stamp store's bed-local/... evidence of the hosted lanes (`LOCAL_LANES=...` names more), and, when a pull request run exists, wait out or re-run its gate-admission job

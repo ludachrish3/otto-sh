@@ -502,8 +502,7 @@ no retry (`wget`, where apt retries).
 
 Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
-once the local gate of the head has posted its status (the same wait as `ci.yml`'s
-`gate-admission`), and it has no lane of its own there: every lane
+once `gate-admission` admits the head (the same steps as `ci.yml`'s job), and it has no lane of its own there: every lane
 it can run is [hosted](#hosted-lanes) or [a nightly one](#the-nightlys-bed-lanes).
 `ci.yml` also calls it for the hosted lanes a change needs: the required
 `bed` check judges them, and the local gate does not require them.
@@ -1064,6 +1063,10 @@ like a variable name is counted.
 
 ### Gating a branch before it lands
 
+A change under `src/otto` needs a local gate, because it reaches `make docs-captures-check`; a
+change that touches only tests, docs or CI usually does not (a test module in the bed half, or a
+bed script, can still reach a bed lane).
+
 `make gate-scope` tells you which gates a commit needs. It reads the diff and
 prints two command lists: one for **this commit** (`HEAD^1..HEAD`, the first
 parent, so a merge counts only what it brought in) and one for the **tip**
@@ -1092,35 +1095,43 @@ them, and only the issue-filing job waits for a failed run on `main`, as
 nightly's does: a failed pull request never files an issue. On a pull request
 each hostless lane also has [the changed-test repeat](#the-changed-test-repeat).
 **The
-local tip adds what CI cannot run, and the cheap static lanes beside it**:
-`make check-breaking` over the landing range; `make check-vocabulary` (the
-vocabulary guard, seconds long) for every diff; `make check-python` and `make
-collect-check` for any diff that touches Python; and the bed lanes the diff
-reaches that are neither [hosted](#hosted-lanes) nor suspended: `make coverage-bed` (the bed half of
+local tip adds only what CI cannot run**: `make check-breaking` over the landing range
+(the push runs it), and the bed lanes the diff reaches that are neither
+[hosted](#hosted-lanes) nor suspended: `make coverage-bed` (the bed half of
 `make coverage`'s selection) or its parts that are not, and the diff's own bed lanes ([the class table](#gate-class-table) below has every
 column). Today every bed lane is hosted or
 suspended but two: `make docs-captures-check` and `make kmodcov` still run here, for the diffs that
-reach them. The hostless matrix, `make docs` and `make check-ts` are not local
-tip lanes: CI runs them before anything lands, and `make nox-hostless` stays
-for running the matrix by hand. A tip that reaches no bed lane costs about
-60 s, most of it `make check-python` (36 s on the dev VM with a warm cache,
-about 70 s cold).
+reach them. The common trigger is plain: any change under `src/otto` reaches `make
+docs-captures-check`, so it needs a local gate.
+
+**When is a local gate needed?** Only when the diff reaches one of those lanes, and any change
+under `src/otto` does (`make docs-captures-check`). A tip that
+reaches none stamps nothing and needs no `make gate-tip` and no stamp: the pre-push hook lets
+the branch through, `gate-admission` lets CI start, and once CI is green GitHub posts the
+`local-gate` status itself (the `local-gate-stamp` workflow, below). The static lanes (`make check-vocabulary`, `make check-python`,
+`make collect-check`), the hostless matrix, `make docs` and `make check-ts` are not local tip
+lanes: CI runs each of them before anything lands (`tests_hostless-3.10`, `lint-python`,
+`typecheck-python`, `docs`, `check-ts`). They stay make targets. `make check-python` before a
+push is optional: it takes about a minute and finds what CI reports later. `make nox-hostless`
+stays for running the matrix by hand.
 
 The flow, from a branch whose commits are ready:
 
 1. `make gate-scope` prints what the tip will run for your diff (commit
    first: it refuses a dirty tree).
 2. `make gate-tip` runs the tip over `merge-base(main, HEAD)..HEAD`, `main`
-   being `origin`'s, fetched (`BASE=` names another): the static lanes for a
-   Python diff and the bed lanes it reaches ([the lease only while a bed
-   lane runs](#the-landings-gate-is-stamped)). Each green lane is
+   being `origin`'s, fetched (`BASE=` names another): the bed lanes it
+   reaches ([the lease only while a bed lane runs](#the-landings-gate-is-stamped)).
+   A tip with no such lane runs no lane, posts the `local-gate` status all the same, says in one
+   last line that no local gate was needed, and exits 0. Each green lane is
    [stamped](#the-landings-gate-is-stamped) for the committed tree. On green it
    posts the `local-gate` status on `HEAD` when the branch is already pushed;
    on a branch's first gate GitHub does not have the commit yet, so the run
    says `local-gate not posted: push the branch, then make gate-status` and
    still exits 0: the gate passed.
 3. `git push -u origin <branch>`. The pre-push hook (`.githooks/pre-push`)
-   checks every branch push: it refuses a tip whose lanes are not stamped,
+   checks every branch push: it refuses a tip whose lanes are not stamped (a tip that stamps
+   no lane needs none),
    runs `make check-breaking` over `merge-base..HEAD` for the checked-out
    branch, and refuses any push to `main`. Before its live check it refuses a
    dirty tracked tree or an untracked source, because that check reads the
@@ -1128,18 +1139,20 @@ The flow, from a branch whose commits are ready:
    On a stamped tree it takes about 20 s: the fetch of `main` and `make
    check-breaking` over the landing range (18 s for a 13-commit landing).
 4. `make gate-status` posts the `local-gate` status on `HEAD` after
-   re-checking that every stamped lane is green for its tree. When the pull
+   re-checking that every stamped lane is green for its tree; for a tip that stamps no lane it
+   posts it all the same and says in one last line that no local gate was needed. When the pull
    request's CI run already exists it waits for that run's `gate-admission`
    job and re-runs it if it failed, because a late status starts no run by
    itself. Posting twice is harmless: GitHub keeps the latest state.
 5. `gh pr create` (see [Pull requests](#pull-requests)), then wait for CI.
-   Its first job, `gate-admission`, verifies [the `local-gate`
-   status](#the-landings-gate-is-stamped) against the head, and every
+   Its first job, `gate-admission`, lets CI start at once for a head whose plan stamps no lane
+   and for every pull request Dependabot opened ([the stamp](#dependency-updates), not this
+   job, decides whether it is Dependabot's alone); for any other head it verifies [the `local-gate` status](#the-landings-gate-is-stamped) against the head. Every
    validation job waits for it. A missing or mismatched status fails it
-   with the remedy: `make gate-tip` on this head, then `make gate-status`.
-   A pull request Dependabot opened is admitted without the wait, and CI
-   posts its `local-gate` status when it passes; see
-   [Dependency updates](#dependency-updates).
+   with the remedy: `make gate-tip` on this head, then `make gate-status`. The job runs the
+   head's own code, so it decides only whether CI starts, never whether the head may merge: the
+   ruleset requires the `local-gate` status, and a head that needs no local gate gets it from
+   the [`local-gate-stamp` workflow](#dependency-updates), which runs `main`'s code.
    A branch forked before this flow landed does not carry the admission
    script at its head, so `gate-admission` fails with a Python error until
    the branch is rebased onto `main`.
@@ -1193,7 +1206,7 @@ owns the branch.
   re-run the bed. [The carry rule](#the-landings-gate-is-stamped) relaxes the
   rule without removing it: when every intervening landing was a tip plan
   without a bed lane, the bed stamp carries when the carry conditions hold,
-  so the bed does not re-run; the static lanes still do.
+  so the bed does not re-run.
 - **One lease per tip gate.** Bed fixes for the same lab hosts may be grouped
   into one batch, whose single tip gate takes one [bed lease](#bed-lease)
   across its lanes. Separate landings take separate leases. No lease is held
@@ -1223,11 +1236,11 @@ under their own `gh` login; for a pull request from a fork, the maintainer
 fetches the head, runs `make gate-tip` and `make gate-status` on it, and
 the status lands on the head's sha whoever posts it. CI's `gate-admission`
 runs the admission script from the pull request's own head, so a fork can
-edit that script; what it cannot do is post the status, which the ruleset
-requires on its own, so the edit buys a fork nothing but a CI run. One
-writer is not a local gate: the `dependabot-local-gate` workflow posts the
-status on a Dependabot-only head whose CI passed (see
-[Dependency updates](#dependency-updates)).
+edit that script to pass its own job. That buys it a CI run and nothing
+more: the ruleset still requires `local-gate`, which the fork cannot post, and the
+`owner-approval` status and the maintainer's press of **Rebase and merge** stand beside it.
+One writer is not a local gate: the `local-gate-stamp` workflow posts the status with `main`'s
+code on a head that needs none (see [Dependency updates](#dependency-updates)).
 
 The `owner-approval` status is posted in two steps. On every pull request
 event and review, `.github/workflows/owner-approval-trigger.yml` runs with no
@@ -1254,26 +1267,45 @@ request, [the release](release_process.md)'s included. The one escape is
 #### Dependency updates
 
 A Dependabot pull request lands on green CI and the maintainer's approval:
-nobody runs a local gate on it. `gate-admission` admits a pull request
-whose author is `dependabot[bot]` without waiting for the `local-gate`
-status, and CI runs every hostless lane on the bump. When that run passes,
-the `dependabot-local-gate` workflow posts the `local-gate` status on the
-head the ruleset requires (`scripts/local_gate_status.py
-stamp-dependabot`), and the pull request is ready for **Rebase and merge**
-once the maintainer approves its head. Until then `owner-approval` waits,
-pending, and it does not fail; each Dependabot rebase is a new head and
-waits for a new approval. The status says
-`dependabot: CI-only, no local gate`, never a gate's `v1` description. The
-cost is accepted: CI runs the [hosted lanes](#hosted-lanes) the bump selects, but no other bed
-lane is required before it merges; the next `make release` certifies the rest.
+nobody runs a local gate on it. The same holds for any pull request whose plan
+stamps no lane. The ruleset requires the `local-gate` status on both, and the
+`local-gate-stamp` workflow posts it. It runs on `workflow_run` of `ci.yml`, a
+pull request's run that succeeded, with `main`'s code: it checks out `main` with
+no kept credentials, fetches the head's commit as git objects (from
+`refs/pull/<n>/head`, which holds a fork's head too) and never runs or checks out
+the head's code. A head that moved since the run is left to its newer run. The
+oracle reads sources through git and parses them; it imports none.
+`scripts/local_gate_status.py stamp-ungated` decides, and stamps a SHA that heads an
+open pull request against `main` in two cases: the pull request is Dependabot's alone
+(Dependabot opened it, and it carries nobody else's commit), or `main`'s plan over
+`merge-base(base, head)..head` stamps no lane. A Dependabot pull request with somebody
+else's commits is decided by its plan like any other. It posts success with a
+description that says which of the two it was, never a `v1`
+description, and posts nothing when the head already carries a `local-gate` status of any
+state (a red gate stays red, a green one is there already). Any other head is gated with
+`make gate-tip`. When GitHub or git cannot answer, the job is red with a line that says so.
 
-The stamp is only for a branch that is Dependabot's alone: an open pull
-request that `dependabot[bot]` opened, with every commit on it authored by
-Dependabot. A branch someone pushed fixes onto (see below) is a landing
-like any other: `gh pr checkout <n>`, `make gate-tip`, then **Rebase and
-merge**. Dependabot rebases its pull request on a conflict, a newer
-release, or an `@dependabot rebase` comment. Each rebase is a new head, and
-CI stamps it again when it passes.
+`gate-admission` runs the head's own code, so it decides only whether CI starts: a plan that
+stamps no lane passes at once, and so does every pull request Dependabot opened, whoever else
+pushed to it (the stamp decides whether it is Dependabot's alone); otherwise it waits for the
+status as before. When a pull
+request changes the lane tables, `main`'s plan may want a lane where the head's plan wants
+none: CI starts, the workflow posts nothing, and the author's own `make gate-tip` posts the
+status.
+
+Until the maintainer approves the head, `owner-approval` waits, pending, and it does not fail;
+each Dependabot rebase is a new head and waits for a new approval. The cost is accepted: CI runs
+the [hosted lanes](#hosted-lanes) the bump selects, but no other bed lane is required before it
+merges; the next `make release` certifies the rest.
+
+A pull request is Dependabot's alone when `dependabot[bot]` opened it and every
+commit it carries over the merge base is authored by Dependabot
+(`not_dependabots_alone` decides; a commit list GitHub cut off does not count). A branch
+someone pushed fixes onto is a landing like any other: when its plan stamps a lane it is
+gated with `gh pr checkout <n>`, `make gate-tip` and `make gate-status`, then **Rebase and
+merge**. Dependabot rebases its pull request on a conflict, a newer release, or an
+`@dependabot rebase` comment; each rebase is a new head, judged again. A head whose CI
+finished before the workflow reached `main` gets no status until CI runs again on it.
 
 (dependency-bounds)=
 
@@ -1325,7 +1357,7 @@ stops rebasing a branch someone else has pushed to.
 
 Each changed path has a class; a diff takes the union of its paths' classes.
 Every range that changes a path, whatever its classes, also runs `make
-check-vocabulary` first among its stamped lanes, at the tip and per commit (see
+check-vocabulary` first among its per-commit lines (see
 [the always lane](#the-always-lane) below), and a tip that changes what the
 [hosted lanes](#hosted-lanes) run on also needs those; the table leaves both out:
 
@@ -1334,34 +1366,36 @@ check-vocabulary` first among its stamped lanes, at the tip and per commit (see
 | `none` | `docs/superpowers/specs/`, `todo/`, `AGENTS.md` | `make check-breaking` only | `make check-breaking` |
 | `docs` | `README.md`, `docs/` (not `conf.py`, `_ext/`, `examples/`) | `make docs` | `make check-breaking` (plus `make docs-captures-check` for a capture input) |
 | `web` | `web/src/` (not generated `*.gen.ts`) | `make check-ts`, `make test-ts` | `make check-breaking` |
-| `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, `make check-python`, `make collect-check`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
+| `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
 | `tests-structural` | a test module that removes or renames a test, adds a marked one, or changes a mark (its arguments too) | the leaf lines plus `make quick-guards` | as `tests-leaf` |
-| `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking` and the static lanes, `make coverage-bed`, the package's bed lane |
-| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking` and the static lanes, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`); a file under `scripts/bed/provision/`, or `hosts.json` or `hosts.py` (`PROVISION_PATHS`), also names `make coverage-bed`, `make conformance-bed` and the tunnel stability pass; a file of the guests (`GUEST_PATHS`: `scripts/bed/guests/`, `guest_scripts.py`, `provision/_lib.sh`, `zephyr_guests.py` and `.json`, `scripts/build_busybox_guest_images.py`, the reboot guest's seed renderer, and `tests/firmware/zephyr/`) names those two and the lanes that run on the guests: the Unix and embedded stability passes and the two chaos lanes |
+| `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking`, `make coverage-bed`, the package's bed lane |
+| `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking`, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`); a file under `scripts/bed/provision/`, or `hosts.json` or `hosts.py` (`PROVISION_PATHS`), also names `make coverage-bed`, `make conformance-bed` and the tunnel stability pass; a file of the guests (`GUEST_PATHS`: `scripts/bed/guests/`, `guest_scripts.py`, `provision/_lib.sh`, `zephyr_guests.py` and `.json`, `scripts/build_busybox_guest_images.py`, the reboot guest's seed renderer, and `tests/firmware/zephyr/`) names those two and the lanes that run on the guests: the Unix and embedded stability passes and the two chaos lanes |
 | `workflow` | every `.github/workflows/` file except `ci.yml`, each a row in `WORKFLOW_ROWS` (a new workflow needs one) | `make quick` over the test modules that read the workflows, `make quick-guards` for those in the `interpreter_agnostic` family | `make check-breaking` |
-| `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking` and the static lanes, `make coverage-bed` and the bed lanes |
+| `escalate` | a conftest, `tests/_fixtures/`, the registry, a package `__init__`, a build file (`Makefile`, `noxfile.py`, `pyproject.toml`, CI's `ci.yml`, which decides what a pull request runs), three or more packages | the full gate, the bed lanes, plus `make quick-guards` (a build file or a `workflow` path in the diff) | `make check-breaking`, `make coverage-bed` and the bed lanes |
 | `full` | any path with no row | the full gate | as `escalate` |
 
 (the-always-lane)=
 
 The always lane is `make check-vocabulary`: it runs
-`tests/unit/test_vocabulary_guard.py`, the same test CI's hostless unit lane
+`tests/unit/test_vocabulary_guard.py`, the same test CI's `tests_hostless-3.10` job
 runs, uninstrumented and serial, over every tracked file, so a docs-only diff
-runs it too (`ALWAYS_GOALS` in `scripts/gate_scope.py`). It takes seconds, so
-a banned word fails before the push rather than on every hostless CI job.
+runs it too (`ALWAYS_GOALS` in `scripts/gate_scope.py`). It is a working check of the
+commit column, never a tip lane, and it takes seconds, so a banned word fails before the push.
 
-The static lanes are `make check-python` and `make collect-check`: every
-diff that touches Python (a Python class above, or any `.py` path, a Python
-file under `docs/examples/` included) runs them after `make check-breaking`. `make check-python` is `make lock-check` (the lock
-matches `pyproject.toml`), `make lint-python` (ruff and the architecture
-gates of `make lint-arch`) and `make typecheck-python`, as recipe lines in that
+The static lanes are `make check-python` and `make collect-check`. They are working checks,
+never tip lanes (`STATIC_GOALS`): CI runs the same commands as required checks (`lint-python`,
+`typecheck-python`, `tests_hostless-3.10`), so a tip stamps neither. `make check-python` is
+`make lock-check` (the lock matches `pyproject.toml`), `make lint-python` (ruff and the
+architecture gates of `make lint-arch`) and `make typecheck-python`, as recipe lines in that
 order; `make collect-check` imports every module under the test roots without
 running one. `check-breaking` is the one live goal: it reads the landing
 range, so the hook runs it at the push and CI's `lint-python` runs it over the
-pull request's range. Every other tip lane is a function of the tree and is
-stamped. A tip whose diff touches `src/` or a docs capture input (the
+pull request's range. Every other tip lane is a bed lane, a function of the tree. One that is
+neither hosted nor suspended is stamped; a hosted or suspended one is named and not stamped,
+and `collect-check` is no lane of the tip. A tip whose diff touches `src/` or a docs capture input (the
 example captures and the two capture scripts) also runs `make
-docs-captures-check`, a bed lane.
+docs-captures-check`, a bed lane. A tip that names no lane to stamp
+(`Plan.needs_local_gate` is false) needs no local gate.
 
 **`BED_REACH`** (`bed_reach()` in `scripts/gate_scope.py`) decides whether
 the tip runs `make coverage-bed`, or [its parts](#the-parts-of-coverage-bed) that are not
@@ -1487,7 +1521,7 @@ A stamp is keyed by the committed tree, so a rebase or an amend that keeps the
 tree (a reworded message, commits squashed on the branch) keeps the stamps:
 `make gate-tip` on the new head finds every lane stamped and re-posts the
 `local-gate` status for the new sha in seconds. A rebase onto a `main` that
-moved changes the tree: the static lanes run again (about 50 s), and a
+moved changes the tree, and a
 **bed** lane's stamp is **carried** to the new tree when all four hold:
 
 1. `main` advanced from the base the stamp was written on.
@@ -1505,7 +1539,7 @@ moved changes the tree: the static lanes run again (about 50 s), and a
    cannot be computed counts as having one. A hosted or suspended bed lane
    still counts (see "Hosted lanes" below).
 
-Static lane stamps are never carried. Only the runner (`make gate-tip`)
+Only the runner (`make gate-tip`)
 carries: it writes the carried stamp, with the tree it came from recorded as
 `promoted_from`, and prints `already stamped (promoted from <tree>: the
 patch replays onto <new base>, main's delta <old base>..<new base> has no
@@ -1571,7 +1605,7 @@ refuses the collection, naming the test, in five cases:
   none of its bed tests carries the matching mark, or that writes a guest outside `GUESTS_LABS`,
   whatever its marks. The refusal names the string and its line.
   Only a run that collects whole files on purpose judges this case: `--collect-only` with no
-  node id and no `--lf` or `--ff`, as `make collect-check` does at every Python tip.
+  node id and no `--lf` or `--ff`, as `make collect-check` does in CI's `lint-python`.
 
 It does not read a guest that only a conftest's autouse fixture reaches, a guest or a module
 command that only a shared helper's constant holds, a wrong test in a file that already has the
@@ -1778,8 +1812,9 @@ worktrees can gate at once and you can gate a second landing before you push
 the first. A lock on `otto-gate-stamps/.lock` keeps two runs from
 interleaving their writes, and the pre-push check holds it shared while it
 reads, so it judges one state of the store and never sees a write half done.
-The always lane (`make check-vocabulary`), the static lanes (`make
-check-python`, `make collect-check`) and the bed lanes that are neither hosted nor suspended are stamped. It skips the one **live** lane, `make check-breaking`: it depends
+Only the bed lanes that are neither hosted nor suspended are stamped (the static lanes
+and the vocabulary guard are CI's, and make targets for working checks). A tip with no
+stamped lane runs nothing here. It skips the one **live** lane, `make check-breaking`: it depends
 on the pushed range and the push runs it (`.githooks/pre-push`), so a stamp
 for it would certify the wrong thing. `make coverage-bed` (or its parts that are not hosted)
 is the suite lane of every `BED_REACH` tip, a pass/fail lane that leaves no coverage stamp; `make
@@ -1945,16 +1980,25 @@ description, `v1 tree=<40 hex> base=<40 hex> lanes=<12 hex>`, is 113
 characters (GitHub caps a description at 140) and binds the committed tree
 that was gated, the merge base the tip was planned over, and a digest of the
 plan's stamped lane keys. CI's `gate-admission` checks out the pull
-request's head, plans the tip over `merge-base(base, head)..head` with the
-head's own oracle, and waits up to five minutes for a `local-gate` success
-whose tree, base and lane digest match; a missing or mismatched status
+request's head and plans the tip over `merge-base(base, head)..head` with the
+head's own oracle. It lets CI start at once when Dependabot opened the pull request or the plan stamps no lane (the
+head's code decides only whether CI starts; [the stamp workflow](#dependency-updates) decides
+whether a Dependabot pull request is Dependabot's alone, and GitHub posts `local-gate` for a
+head that needs none once CI is green);
+otherwise it waits up to five minutes for a `local-gate` success
+whose tree, base and lane digest match, and a missing or mismatched status
 fails it. A post is re-checked under the stamp store's
 exclusive lock, refused unless every stamped lane is green for the tree, so
-a status never outruns its evidence. A tip with no stamped lane (an empty range) earns its status too. `make gate-tip` exits 0 on a
+a status never outruns its evidence. A tip with no stamped lane posts its status all the same
+(the author of a change to the lane tables may need it) and says in one last line that no
+local gate was needed. `make gate-tip` exits 0 on a
 green gate whose post did not land (the gate passed, and the run says
 `local-gate not posted: <why>`); `make gate-status` exits 1, since posting was
 its job. A hosted lane that is red here (its own `bed-local` status, see "Local evidence") makes
-both commands exit non-zero without touching `local-gate`. When a lane goes red on a tree whose `HEAD` already carries a
+both commands exit non-zero, but a `local-gate` posted for the plan's own lanes stands beside it:
+`make gate-tip` and `make gate-status` post it first and then exit 1, and `make gate-tip`
+says `local-gate does not depend on it`. Only a red lane of the plan itself keeps it from being
+posted. When a lane goes red on a tree whose `HEAD` already carries a
 `local-gate` success, `make gate-tip` posts a failure over it, so the remote
 evidence follows the red marker. The failure path looks at `HEAD`'s sha
 only: a success posted on another sha of the same tree (a message amended
@@ -1982,7 +2026,7 @@ intermediate commits.
 
 No lane in a landing's gate writes a tracked file by design: the conformance bed and `kmodcov` verify against the committed matrices, and the release's matrix stages are the only writers (`make release-matrix`, `make release-kmodcov-matrix`). A lane can still leave tracked dirt by accident (`coverage-bed` reaches the dashboard's dist rule, whose `make web` regenerates the tracked `web/src/api/*.gen.ts`; types that drifted from the API leave them changed, as would a rewritten matrix). Such a lane is not stamped: the runner names the dirty paths and refuses to stamp it, so commit the regenerated files (or find what rewrote them) and gate again.
 
-A release's own commits add no lane beyond the always lane. `make release` re-dates the two
+A release's own commits add no lane. `make release` re-dates the two
 matrices and bumps the version in `pyproject.toml` and `uv.lock` after its
 test stages have passed on the tree before them, so those edits cannot change
 a test's outcome. The oracle recognises each one by its content, never by path
@@ -1995,11 +2039,10 @@ alone (`RELEASE_OWNED` in `scripts/gate_scope.py`):
 - A matrix may change only its `as_of` dates, each still a date.
 
 Such a change is classed `none` and adds no lane, so a release branch made of
-nothing else needs only `make check-breaking` and, for its `CHANGELOG.md`
-edit, the seconds-long `make check-vocabulary` that every changed path owes. Any other edit to these files, such as a
+nothing else needs only `make check-breaking`, and its `make gate-tip` runs no lane. Any other edit to these files, such as a
 dependency, a tool setting or a changed verdict, is classified as before: a
-matrix whose verdicts improved is a `tests-leaf` change, and the release's own
-`make gate-tip` runs its static lanes.
+matrix whose verdicts improved is a `tests-leaf` change, which stamps no lane either unless a changed
+module is in the bed half.
 
 The exemption covers only those files. The release starts from `main`'s tip
 exactly (`make release-preflight` refuses anything else), so no other commit
@@ -2010,7 +2053,7 @@ refuses and says which, as in:
 
 ```text
 gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamped on tree 7b0c91ae2d44 (range 9e1d4b7a0c33..3f9a1c2d4e5b):
-  make check-python: no stamp
+  make docs-captures-check: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
 git push --no-verify skips this check; the local-gate status then stays absent and gate-admission holds the pull request's CI.
 ```
@@ -2025,7 +2068,7 @@ range the push really carries, so a `main` that moved after your gate
 There are two ways out of a refusal: stamp the tip, or `git push --no-verify`.
 The second is honest about what it skips: `make gate-status` posts no
 `local-gate` status for an unstamped tip, so the pull request's
-`gate-admission` fails and holds its CI, and the pull
+`gate-admission` fails and holds its CI (when the plan stamps a lane), and the pull
 request cannot land without [the hotfix](#hotfix)'s bypass. (The
 test-isolation guard is not on that list: nightly's `unit-repeat` job runs it.)
 
@@ -2135,8 +2178,7 @@ git branch -d <your-branch>
 ### PR checklist
 
 - [ ] Commits follow the conventional commit format
-- [ ] `make gate-tip` has stamped the PR's head, and its CI is green on that sha
-- [ ] `make gate-status` posted the `local-gate` status for this head
+- [ ] `make gate-tip` and `make gate-status` ran for this head, or the diff reaches no bed lane that needs the lab VMs (GitHub then posts `local-gate` once CI is green); its CI is green on that sha
 - [ ] Branch is rebased on the latest `main`
 - [ ] Related issue linked (`Closes #N`)
 - [ ] Commit subject reads as the changelog entry it will become (see below)
@@ -2287,7 +2329,7 @@ targets that run bed lanes with `$(MAKE)` (`release`, `stability`, `all` and
 the release matrices) hold it across every lane they run. `gate-tip` holds it
 only while its bed lanes run: it takes the lease immediately before the first
 bed lane that will actually run and releases it after the last, so a landing's
-bed lanes are one hold and its static lanes need none. The census in `tests/unit/test_lane_invariants.py`
+bed lanes are one hold. The census in `tests/unit/test_lane_invariants.py`
 classifies every Makefile target as leased, holding, or hostless, and refuses
 one it does not know. A second run on the same cell fails fast:
 
@@ -4072,13 +4114,12 @@ is never a leg's verdict.
 `missing` in a dry run) and lane — then says what publishing did: `posted
 local-gate on <sha>`, `local-gate not posted: <why>`, or, when a red run
 flipped a success `HEAD` carried, `posted local-gate failure on <sha>`. On
-the dev VM (measured before the Unix lanes moved to GitHub) a tip that reaches no bed lane costs about 50 s, and one that
+the dev VM (measured before the Unix lanes moved to GitHub) a tip that reaches no bed lane costs nothing, and one that
 reaches the bed half about 19 minutes with `COVERAGE_WORKERS=3` (`make coverage-bed`
 takes 18 of them; run as parts, the unix part takes 14, the modules part 4 and the
 guests part 8). A change that also reaches `make conformance-bed` adds about 44
 minutes. The pre-push hook takes about 20 s on a stamped
-tree. A rebase onto a moved `main` costs the static lanes again (about 50 s)
-plus, for a tip with a bed lane, that lane's minutes, unless
+tree. A rebase onto a moved `main` costs, for a tip with a bed lane, that lane's minutes, unless
 [the carry rule](#the-landings-gate-is-stamped) holds and the bed lane is
 carried: seconds.
 
