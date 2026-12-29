@@ -382,6 +382,12 @@ override STABILITY_EMBEDDED_LABS := embedded
 override CHAOS_LABS := unix busybox chaos
 override CHAOS_EMBEDDED_LABS := embedded
 override CONSOLE_RELEASE_LABS := embedded
+# The lab the module suites run in. It is the one definition's (tests/_fixtures/module_hosts.py):
+# `modules` when the view names it (a runner's), `unix` otherwise (the local bed's test1 and test2).
+# The lane takes it as its `--needs-lab`, so a view that holds the lab the run will use is served
+# (none, which is the whole bed, always) and any other is refused before the lease. It is a
+# recursive variable on purpose: it is read where a recipe uses it, never when make reads this file.
+override MODULES_LAB = $(shell BED_LABS=$(call shell_word,$(BED_LABS)) uv run python -m tests._fixtures.module_hosts lab)
 bed_acquire = @$(BED_LEASE) acquire --whole-bed --pid $$PPID --purpose "$(1)"
 bed_acquire_view = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"
 bed_acquire_lab = @$(BED_LEASE) acquire $(if $(strip $(2)),$(foreach lab,$(2),--needs-lab $(lab)),$(error bed_acquire_lab: $(1) names no lab)) --pid $$PPID --purpose "$(1)"
@@ -1317,8 +1323,8 @@ coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection 
 # and reap, a parallel leg and, but for the modules part, its -n0 serial_timing twin.
 # The unix part touches only the unix lab's hosts, so it takes `bed_acquire_lab` and
 # BED_LABS=unix (or any view holding unix) serves it. The modules part loads kernel
-# modules on the unix hosts and is not split out to run on a narrower bed yet, so it takes
-# `bed_acquire`. No module
+# modules on the module hosts, which are test1 and test2 of the unix lab locally and the module
+# guests of the lab `modules` on a runner, so its lab is MODULES_LAB (above). No module
 # test is `serial_timing`, so the modules part runs one leg, which names no serial_timing
 # at all (a -n0 twin would select nothing and exit 5);
 # tests/unit/test_lane_invariants.py fails the day a module test carries the mark.
@@ -1332,8 +1338,8 @@ coverage-bed-unix: $(COVAPP_DIST) ## The unix part of `coverage-bed` (#1769): th
 	$(call bed_reap)
 	$(call bed_release)
 
-coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#1769): the bed-half tests marked `bed_modules`, which load a kernel module on a host. Uninstrumented, pass/fail. Requires lab VMs. JUnit XML in reports/junit/coverage-bed-modules/.
-	$(call bed_acquire,coverage-bed-modules)
+coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#1769): the bed-half tests marked `bed_modules`, which load a kernel module on a host. Uninstrumented, pass/fail. Locally it runs on test1 and test2 of the unix lab (lab VMs); on a runner (BED_LABS=modules) on the two module guests, as a report on pull requests. JUnit XML in reports/junit/coverage-bed-modules/.
+	$(call bed_acquire_lab,coverage-bed-modules,$(MODULES_LAB))
 	$(call bed_reap)
 	@$(SAY) "pytest: the modules part of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED_MODULES)" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed-modules) $(call bed_fail)

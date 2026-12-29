@@ -5,8 +5,9 @@
 # (`docker build --file scripts/bed/image/Dockerfile --target NAME .`) and published nowhere, so
 # they are always the images of that checkout:
 #
-#   base     what every host has: systemd, the tools, base.sh's packages, the login, the units and
-#            boot.sh. It serves no host by itself.
+#   base     what every host has: systemd, the tools, base.sh's packages, the login, the units,
+#            boot.sh and the start of systemd without CAP_SYS_MODULE, so that nothing it starts
+#            can load a kernel module. It serves no host by itself.
 #   host     base and every role's packages: test1 to test3 as they are.
 #   busybox  host and the BusyBox guest script's files and packages: test1 when it runs them.
 #   modules  busybox and the kernel-module guest script's files and packages (the Ubuntu guest's
@@ -61,7 +62,11 @@ RUN if getent passwd ubuntu >/dev/null; then userdel -r ubuntu; fi \
  && systemctl enable ssh otto-bed.service
 
 STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
+# systemd starts without CAP_SYS_MODULE, so the kernel refuses a module load by it and by everything
+# it starts (a login, a service, a nested container). Not systemd's own CapabilityBoundingSet=: that
+# one also takes the capability from the kernel's module loader (kernel.usermodehelper.bset), which
+# is the whole machine's, and no module a netem or an ifb device needs would load by itself again.
+CMD ["setpriv", "--bounding-set=-sys_module", "--inh-caps=-sys_module", "/sbin/init"]
 
 
 FROM base AS host

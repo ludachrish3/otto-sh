@@ -2648,6 +2648,7 @@ VIEW_SUITE_LANES = {
     "coverage-bed-unix": "unix",
     "conformance-bed-unix": "unix",
     "stability-tunnel": "unix",
+    "coverage-bed-modules": "$(MODULES_LAB)",
     "coverage-bed-guests": " ".join(needed_labs("GUESTS_LABS")),
     "conformance-bed-guests": " ".join(needed_labs("GUESTS_LABS")),
     "stability-unix": " ".join(needed_labs("STABILITY_UNIX_LABS")),
@@ -2658,7 +2659,8 @@ VIEW_SUITE_LANES = {
 }
 """The suites that accept a view, each with the labs it needs (space-separated, as the Makefile
 spells them). They touch only those labs' hosts, so they take ``bed_acquire_lab``, which refuses
-a view missing any one. Every other leased suite takes ``bed_acquire``, which refuses any view."""
+a view missing any one. Every other leased suite takes ``bed_acquire``, which refuses any view.
+``coverage-bed-modules`` names the lab the module hosts' definition decides (``MODULES_LAB``)."""
 
 
 def _with_labs_expanded(line: str) -> str:
@@ -2671,7 +2673,10 @@ def _with_labs_expanded(line: str) -> str:
     if variable is None:
         return line
     name = variable.group(1)
-    [value] = re.findall(rf"^override {name} := (.+)$", _MAKEFILE_TEXT, flags=re.MULTILINE)
+    found = re.findall(rf"^override {name} := (.+)$", _MAKEFILE_TEXT, flags=re.MULTILINE)
+    if not found:  # a lab that is computed (MODULES_LAB), not listed: the line stays as it is
+        return line
+    [value] = found
     return line.replace(f"$({name})", value)
 
 
@@ -3195,7 +3200,13 @@ def test_every_lab_a_lane_needs_is_declared_by_the_lab_file() -> None:
     spelled = set(re.findall(r"--needs-lab (?!\$\()(\S+)", _MAKEFILE_TEXT))
     assert spelled <= declared, sorted(spelled - declared)
     for target, labs in VIEW_SUITE_LANES.items():
+        if labs.startswith("$("):  # decided by the module hosts' definition: both are declared
+            continue
         assert set(labs.split()) <= declared, (target, labs)
+    from tests._fixtures.module_hosts import module_hosts
+
+    assert module_hosts({}).lab in declared
+    assert module_hosts({"BED_LABS": "modules"}).lab in declared
 
 
 def test_stability_embedded_needs_the_labs_of_the_hosts_its_tests_lease() -> None:
@@ -3952,3 +3963,52 @@ def test_a_leg_may_skip_paths_only_where_the_census_is_told() -> None:
     assert not _reaches(leg, "tests/unit/shim/sub/test_a.py")
     assert _reaches(leg, "tests/unit/shim_other/test_a.py")
     assert _reaches(leg, "tests/unit/host/test_a.py")
+
+
+def test_the_modules_lane_names_the_lab_the_definition_of_the_module_hosts_decides() -> None:
+    """The lane's lab is asked of ``tests/_fixtures/module_hosts.py`` with the run's view, where
+    the lane uses it, and no Makefile line spells the rule (`modules` for a view that names it)."""
+    [definition] = re.findall(r"^override MODULES_LAB = (.+)$", _MAKEFILE_TEXT, flags=re.MULTILINE)
+    assert definition == (
+        "$(shell BED_LABS=$(call shell_word,$(BED_LABS)) "
+        "uv run python -m tests._fixtures.module_hosts lab)"
+    )
+    assert _bed_lines("coverage-bed-modules")[0] == (
+        "$(call bed_acquire_lab,coverage-bed-modules,$(MODULES_LAB))"
+    )
+    # The whole selection takes the whole bed, as it always did.
+    assert _bed_lines("coverage-bed")[0] == "$(call bed_acquire,coverage-bed)"
+
+
+def _lab_the_definition_names(view: str) -> str:
+    env = {k: v for k, v in os.environ.items() if k not in ("BED_LABS", "BED_MODULE_HOSTS")}
+    return subprocess.run(
+        [sys.executable, "-m", "tests._fixtures.module_hosts", "lab"],
+        cwd=CHECKOUT_ROOT,
+        env={**env, "BED_LABS": view},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("view", "lab", "served"),
+    [
+        ("", "unix", True),
+        ("unix", "unix", True),
+        ("modules", "modules", True),
+        ("unix,modules", "modules", True),
+        ("embedded", "unix", False),
+        ("busybox,chaos", "unix", False),
+    ],
+)
+def test_the_modules_lane_is_served_by_a_view_holding_the_lab_it_runs_in_and_by_no_other(
+    view: str, lab: str, served: bool
+) -> None:
+    """The lab the Makefile asks for, the lane's `--needs-lab`, against the lease's own rule."""
+    from scripts import bed_lease
+
+    assert _lab_the_definition_names(view) == lab
+    holder = [name for name in view.split(",") if name] or None
+    assert bed_lease.view_holds(holder, [lab]) is served

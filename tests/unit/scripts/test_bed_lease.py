@@ -1101,6 +1101,25 @@ def test_a_lane_that_needs_a_lab_takes_a_view_that_holds_it(root, labs):
     assert _record(root)["labs"] == labs.split(",")
 
 
+@pytest.mark.parametrize("labs", ["modules", "unix,modules"])
+def test_the_modules_lane_takes_a_runners_view_with_the_lab_of_the_module_guests(root, labs):
+    """A requested-only lab is a lab like any other to the lease once the view names it."""
+    argv = ["--labs", labs, "acquire", "--needs-lab", "modules", "--pid", str(ME)]
+    assert _run(root, *argv) == 0
+    assert _record(root)["labs"] == labs.split(",")
+
+
+def test_the_modules_lane_refuses_a_view_that_holds_neither_of_its_labs(root, capsys):
+    """`unix` (the local bed's lab for it) and `modules` (a runner's) are what the Makefile asks
+    for; `embedded` holds neither, and the lease is never taken."""
+    argv = ["--labs", "embedded", "acquire", "--needs-lab", "unix", "--pid", str(ME)]
+    assert _run(root, *argv) == bed_lease.EXIT_USAGE
+    argv = ["--labs", "embedded", "acquire", "--needs-lab", "modules", "--pid", str(ME)]
+    assert _run(root, *argv) == bed_lease.EXIT_USAGE
+    assert "the view lacks modules" in capsys.readouterr().err
+    assert not (root / "tech1.json").exists()
+
+
 @pytest.mark.parametrize("labs", ["embedded", "busybox", "embedded,busybox"])
 def test_a_lane_that_needs_a_lab_refuses_a_view_without_it_and_takes_no_lease(root, capsys, labs):
     argv = ["--labs", labs, "acquire", "--needs-lab", "unix", "--pid", str(ME)]

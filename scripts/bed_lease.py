@@ -838,6 +838,7 @@ VIEW_COMMANDS = (
     "make coverage-bed-unix",
     "make conformance-bed-unix",
     "make stability-tunnel",
+    "make coverage-bed-modules",
     "make coverage-bed-guests",
     "make conformance-bed-guests",
     "make stability-unix",
@@ -848,8 +849,9 @@ VIEW_COMMANDS = (
 )
 """The commands that accept a view: they read or reap hosts, or run a suite that touches only
 the hosts of the labs it names (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`:
-the unix lab; the guests parts, the two stability soaks, the two chaos lanes and the
-console-release proof: several), so a bed whose view holds those labs serves it."""
+the unix lab; the modules part, whose lab is the module hosts' (`unix` locally, `modules` on a
+runner); the guests parts, the two stability soaks, the two chaos lanes and the console-release
+proof: several), so a bed whose view holds those labs serves it."""
 
 
 def refuse_view_the_lane_cannot_use(args: argparse.Namespace) -> None:

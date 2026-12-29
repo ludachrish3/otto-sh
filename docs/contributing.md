@@ -331,8 +331,29 @@ once every role is done (for a docker host that includes pulling its `images`), 
 journal says which role a stuck boot is in.
 `scripts/bed/runner_bed.py` builds it and brings the hosts up.
 
+**Nothing a host's systemd starts can load a kernel module.** The image starts systemd through
+`setpriv`, without `CAP_SYS_MODULE`. The kernel then refuses a module load or
+unload ("Operation not permitted") for every process that host's systemd started, and for what they
+start, root and `sudo` included: every ssh, telnet and console login, every service and every
+nested container, so a product, a raw command, a clean-up or a docs capture all meet it. The
+kernel judges the host that runs the command, so the module guests behind `test1` and `test2` are
+unaffected: they are where the modules load on a runner. The runner loads its own modules
+(`runner_bed.py`, before the containers start) outside the containers, and a module the kernel
+loads by itself (a netem qdisc, an `ifb` device, a nested Docker's) is not a load by a process, so it
+still works. Systemd's own `CapabilityBoundingSet=` would break that: systemd also writes it to
+the kernel's module loader (`kernel.usermodehelper.bset`), which all containers and the runner
+share. **A `docker exec`
+from the runner is outside it**: only the bed's own tooling does that, and a test reaches a bed
+host through otto, whose commands run inside. Only the runner image has the setting; the local
+bed's VMs are not provisioned with it (a unit test fails the day a provisioning script spells it)
+and still load modules on `test1` and `test2` until their guests exist. The lane
+`make coverage-bed-modules` holds it up on a runner: `test_module_loading_refused_e2e.py` tries a
+guest's own module on `test1` over ssh and expects the refusal, and loads the same file on
+`ubumod1`. It runs only where `module_hosts().guests` says the module hosts are the guests, and is
+skipped on the local bed.
+
 The Dockerfile has a `base` stage (systemd, the tools, `base.sh`'s packages, the login, the
-units and `boot.sh`) and four targets:
+units, `boot.sh` and the setting that keeps a module from loading, below) and four targets:
 
 - `host` is `base` and every role's packages, the image above: `test1` to `test3`.
 - `busybox` is `host` and the BusyBox guest script's files and packages: `test1` when it runs that
@@ -387,8 +408,8 @@ The guests part is three jobs. `firmware` builds the seven Zephyr firmware image
 checkout (about nine minutes cold) and keeps them as the artifact `firmware` of the run.
 `guest-files` keeps the files the guests download when they start (below) as the artifact
 `guest-files`. `guests-lane` runs the lanes that need the QEMU guests (`conformance-bed-guests`,
-`coverage-bed-guests`, `stability-unix`, `stability-embedded` and the guests lanes of [the
-nightly](#the-nightlys-bed-lanes)) in the containers of the labs each
+`coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded` and the
+guests lanes of [the nightly](#the-nightlys-bed-lanes)) in the containers of the labs each
 names, from those artifacts; it fetches and passes only the directories its lane's view needs, with
 `up --firmware` and `up --guest-files`, which check each directory against the checkout before any
 container starts. The Unix jobs do not wait for them.
@@ -480,8 +501,8 @@ no retry (`wget`, where apt retries).
 Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
 once the local gate of the head has posted its status (the same wait as `ci.yml`'s
-`gate-admission`), and it has no lane of its own there: every lane it can run is
-[hosted](#hosted-lanes) or [a nightly one](#the-nightlys-bed-lanes), so only `admission` runs.
+`gate-admission`), and it has one lane of its own there, `coverage-bed-modules`: every other lane
+it can run is [hosted](#hosted-lanes) or [a nightly one](#the-nightlys-bed-lanes).
 `ci.yml` also calls it for the hosted lanes a change needs: the required
 `bed` check judges them, and the local gate does not require them.
 
@@ -490,9 +511,17 @@ oracle's exact line, or a soak's own line, which is also the command), the labs 
 downloads its view needs, and the group of guests whose Zephyr versions it builds the coverage
 products for, if any. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
 job matrices of the run: a pull request gets every lane that is neither hosted nor
-a nightly one, a manual run gets the seven lanes that are not nightly ones (only when `lanes` is left
+a nightly one (today `coverage-bed-modules`, a report: no required check names it), a manual run gets the eight lanes that are not nightly ones (only when `lanes` is left
 out), a push gets none, and a call gets exactly the
 lanes it lists (or the nightly ones, for the word `nightly`).
+
+`coverage-bed-modules` runs on the view `modules` alone (`test1`, `test2` and the two module guests)
+and takes the guest files. Its record carries one more field, `kernel_release`, which only a lane
+that builds kernel modules has: the release the module guests run, from
+`scripts/render_chaos_guest_seed.py` (`module_kernel_release`). The job then installs
+`linux-headers-<that release>` (the archive's pair package comes with it), `gcc-13` and `kmod` through
+`scripts/ci_apt_install.sh`, so that the tests build their modules for the guests' kernel and not the
+runner's. The release is never written in the workflow.
 
 `coverage-bed-guests` also builds the coverage products (`tests/project3/product/build.sh`), which
 no other lane does. Its job alone makes what the build needs, with the one installer
@@ -512,7 +541,7 @@ Open Actions, pick `bed` and run it on a branch with `runs` set to a number
 from 1 to 10. `lanes` is optional: a JSON list of lane keys, which are the lanes' local commands, or the
 word `nightly` for the nightly's six. Without it every copy runs every lane but the nightly ones. Each
 copy runs its lanes on fresh runners (the firmware, guest-files and
-base-images jobs run once, whatever `runs` is), so ten copies of all seven lanes are 74 jobs with
+base-images jobs run once, whatever `runs` is), so ten copies of all eight lanes are 84 jobs with
 `admission`, `firmware`, `guest-files` and `base-images`. From a terminal:
 
 ```bash
@@ -1507,12 +1536,13 @@ selection in one go, because that is faster than the three parts one after anoth
 the lanes that have parts. Once one part of a lane is [hosted](#hosted-lanes) or
 suspended, the tip names all the parts of that lane in place of the whole, and the
 parts that are not held back run on the local bed. A lane suspended as a whole stays whole.
-Today the unix and guests parts are hosted, and `coverage-bed-modules` runs here.
+Today the unix and guests parts are hosted, and `coverage-bed-modules` runs here and, as a report that
+no check requires, on a runner for every pull request.
 
 | Part | Selects | Needs | Lease |
 |---|---|---|---|
 | `make coverage-bed-unix` | the bed half without `embedded`, `bed_guests` and `bed_modules` | `test1` to `test3` | takes a `BED_LABS` view that holds `unix` (`unix`, `unix,embedded`); refuses one without it ([the bed lease](#bed-lease)) |
-| `make coverage-bed-modules` | the items marked `bed_modules`: they load or unload a kernel module on a host | `test1` and `test2`; not split out to run on a narrower bed yet | the whole bed |
+| `make coverage-bed-modules` | the items marked `bed_modules`: they load or unload a kernel module on a host | locally `test1` and `test2` of the `unix` lab; on a runner (`BED_LABS=modules`) the two module guests | takes the lab the module hosts' definition names (`tests/_fixtures/module_hosts.py`): `unix` for no view or any view without `modules`, `modules` for a view that names it; refuses a view that does not hold that lab |
 | `make coverage-bed-guests` | the items marked `embedded` or `bed_guests`: they reach a guest outside the unix lab (the Zephyr boards, the BusyBox guests, `test4`, `ubu2404`) | `test1` to `test4`, the Zephyr boards, the BusyBox guests and `ubu2404` | takes a `BED_LABS` view that holds `unix`, `busybox`, `embedded` and `chaos`; refuses one missing any of them |
 
 The three are disjoint and add up to the bed half, counted per leg (the parallel
@@ -2281,7 +2311,7 @@ Only the commands that read or clean hosts, and the suites that touch only
 the hosts of the labs they name, accept a view: `make bed-reap`, `make vm-health`,
 `make qemu-restart`, `make console-logout`, `make lab-reachability`,
 `make coverage-bed-unix`, `make conformance-bed-unix`, `make stability-tunnel`,
-`make coverage-bed-guests`, `make conformance-bed-guests`, `make stability-unix`,
+`make coverage-bed-modules`, `make coverage-bed-guests`, `make conformance-bed-guests`, `make stability-unix`,
 `make stability-embedded`, `make chaos`, `make chaos-embedded` and `make console-release-bed`.
 They touch only the view's
 hosts, and the lease reserves only the view's resources. Each names the labs it
@@ -2290,6 +2320,7 @@ needs, and a view that holds every one serves it:
 | Lane | Needs |
 |---|---|
 | `coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel` | `unix` |
+| `coverage-bed-modules` | the lab of the module hosts: `unix` for no view, or a view without `modules` (the local bed's `test1` and `test2`); `modules` for a view that names it (a runner's guests) |
 | `coverage-bed-guests`, `conformance-bed-guests` | `unix`, `busybox`, `embedded`, `chaos` |
 | `stability-unix` | `unix`, `busybox` |
 | `stability-embedded`, `chaos-embedded`, `console-release-bed` | `embedded` |
@@ -2304,9 +2335,12 @@ Makefile spells each list once (`GUESTS_LABS`, `STABILITY_UNIX_LABS`,
 refuses a non-empty `BED_LABS` (exported or on the command line) before it takes
 the lease, and names the commands that accept one. The reason is that those suites need the whole
 bed: some go through `test4`, the VM in front of the embedded and chaos guests, so
-a view that left it out would run them against hosts the lease never reserved, and
-`make coverage-bed-modules` loads kernel modules on the unix hosts and is not
-split out to run on a narrower bed yet. A
+a view that left it out would run them against hosts the lease never reserved. The modules
+part asks the one definition of the module hosts for its lab (the Makefile's `MODULES_LAB`, which
+runs `python -m tests._fixtures.module_hosts lab` with the run's `BED_LABS` where the recipe uses
+it), and so takes a view that holds the lab it will really run in: none, `unix` or `unix,embedded`
+on the local bed; `modules` or `unix,modules` on a runner; `BED_LABS=embedded` is refused
+because it holds neither. A
 unit-only `make quick` takes no lease and is not refused. The refusal goes away
 target by target as the suites are split.
 

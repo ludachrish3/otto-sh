@@ -22,6 +22,7 @@ import yaml
 from scripts import gate_scope
 from scripts.bed import hosted
 from scripts.local_gate_status import run_jobs
+from scripts.render_chaos_guest_seed import module_kernel_release
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._gate_repos import _git, _repo, _write
@@ -447,6 +448,7 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
             guest_files=True,
             products="arm",
         ),
+        "make coverage-bed-modules": lane("modules", guest_files=True, headers=True),
         gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True),
         gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True),
     }
@@ -480,9 +482,13 @@ def test_the_table_hosts_exactly_the_seven_proven_lanes():
     assert all(key in hosted.RUNNER_LANES for key in gate_scope.HOSTED_LANES)
 
 
-def test_a_pull_requests_own_bed_run_has_no_lane_for_every_lane_is_hosted_or_starts_by_hand():
-    """bed.yml's own run: both matrices are empty and their jobs are skipped."""
-    assert hosted.lanes_for("pull_request") == {"unix": [], "guests": []}
+def test_a_pull_requests_own_bed_run_has_the_one_lane_no_ci_job_hosts_yet():
+    """bed.yml's own run: every other lane is hosted by a CI job or starts by hand, so the one
+    lane left is the modules part, a report while it is proven (``HOSTED_LANES`` leaves it out)."""
+    ran = hosted.lanes_for("pull_request")
+    assert ran["unix"] == []
+    assert _keys(ran["guests"]) == ["make coverage-bed-modules"]
+    assert "make coverage-bed-modules" not in gate_scope.HOSTED_LANES
 
 
 def test_every_hosted_lane_is_a_runner_lane_with_its_job_name():
@@ -538,6 +544,15 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "firmware": "true",
             "guest_files": "true",
             "products": "arm",
+        },
+        {
+            "lane": "coverage-bed-modules",
+            "command": "make coverage-bed-modules",
+            "labs": "modules",
+            "firmware": "false",
+            "guest_files": "true",
+            "products": "",
+            "kernel_release": module_kernel_release(),
         },
         {
             "lane": "stability-unix",

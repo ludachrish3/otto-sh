@@ -209,6 +209,39 @@ def test_ssh_makes_its_host_keys_before_its_own_check():
     ]
 
 
+def test_systemd_starts_without_the_right_to_load_a_module():
+    """One start for every target, test4 and test1 to test3 alike, as the base stage has it. The
+    capability is taken from systemd before it starts, not by its own ``CapabilityBoundingSet=``:
+    systemd writes that one to the kernel's module loader too, for the whole machine."""
+    text = (_IMAGE / "Dockerfile").read_text()
+    starts = re.findall(r"^(?:CMD|ENTRYPOINT) .*$", text, flags=re.MULTILINE)
+    assert starts == [
+        'CMD ["setpriv", "--bounding-set=-sys_module", "--inh-caps=-sys_module", "/sbin/init"]'
+    ]
+    assert text.index(starts[0]) < text.index("FROM base AS host"), "it is in the base stage"
+    assert not [
+        p.name
+        for p in _IMAGE.iterdir()
+        if "CapabilityBoundingSet=" in p.read_text() and p.name != "Dockerfile"
+    ]
+
+
+def test_no_script_a_local_bed_runs_sets_it():
+    """The local bed's hosts still load modules until their guests exist: the setting is the
+    runner image's alone. The provisioning scripts, the guest scripts and the Vagrantfile are what a
+    local VM is made from (the image runs the first two as well), so none of them may spell it."""
+    readers = [
+        *PROVISION.glob("*.sh"),
+        *(CHECKOUT_ROOT / "scripts" / "bed" / "guests").glob("*.sh"),
+        CHECKOUT_ROOT / "Vagrantfile",
+        _BOOT,
+    ]
+    assert len(readers) > 5, "premise: the files exist"
+    for path in readers:
+        text = path.read_text()
+        assert "sys_module" not in text.lower(), path
+
+
 # --- what each target holds ---------------------------------------------------------------
 
 LAB = lab_data_path("tech1")
