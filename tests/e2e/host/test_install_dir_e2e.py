@@ -25,12 +25,15 @@ cleanup`` never removes an ``install_dir`` (``/usr/local/bin`` is not otto's),
 so the test asserts that the directory survives cleanup and then removes it
 itself.
 
-Prerequisites: test1/test2 up with a kernel the dev VM has headers for, as the
-kmod coverage e2e. Pinned to one xdist group with the other kernel-module
+Prerequisites: the shell case needs test1 or test2 of the unix lab. The two module cases run
+on the module hosts of ``tests/_fixtures/module_hosts.py`` (test1 and test2 locally, a runner's
+module guests when the view names their lab, where nothing of them is leased: the xdist group
+below serialises them) with a kernel the build machine has headers for, as the kmod coverage
+e2e. The lane that runs the module cases alone needs the view ``modules``; the shell case runs
+in the unix lane. Pinned to one xdist group with the other kernel-module
 e2es: modules loaded on a bed host are shared state.
 """
 
-import re
 import shlex
 import subprocess
 from collections.abc import Iterator
@@ -39,16 +42,27 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures._host_pool import lease_unix_host
+from tests._fixtures.module_hosts import (
+    Sweep,
+    loaded_modules,
+    module_hosts,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e._otto_subprocess import SHARED_BED_CLEANUP, run_otto
+from tests.e2e.cov._kmod_assertions import (
+    answer_lines,
+    asking,
+    host_output_lines,
+    require_module_hosts_on_the_built_kernel,
+)
 from tests.e2e.cov._project5_build import BUILD, DEMO_SRC, KMODCOV, ensure_kmod_artifacts
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("coverage_e2e")]
 
 _LAB = "unix"
-_HOSTS = ("test1", "test2")
-"""The bed hosts project5's kernel modules are built for (see its settings.toml)."""
+_SHELL_HOSTS = ("test1", "test2")
+"""The unix hosts the shell case leases; the module cases take theirs from ``module_hosts``."""
 
 INSTALL_DIR = "/opt/otto-e2e-install"
 """Unique to this module; kept by ``otto run cleanup`` by design, removed here."""
@@ -105,29 +119,50 @@ def built_modules(tmp_path_factory) -> None:
 
 @pytest.fixture
 def host_id() -> Iterator[str]:
-    """Lease one of project5's kernel-module hosts for the test."""
-    with lease_unix_host(_HOSTS) as element:
+    """Lease one unix host for the shell case."""
+    with lease_unix_host(_SHELL_HOSTS) as element:
         yield element
 
 
+@pytest.fixture
+def module_host_id() -> Iterator[str]:
+    """The host a module case drives: leased on the local bed, the first guest on a runner.
+
+    A runner's guests are leased by nobody, as the other single guests of the bed are not
+    (``tests/e2e/chaos/conftest.py``): the module-wide xdist group runs one case at a time.
+    """
+    hosts = module_hosts()
+    if hosts.guests:
+        yield hosts.ids[0]
+    else:
+        with lease_unix_host(hosts.ids) as element:
+            yield element
+
+
+def _lab_of(host: str) -> str:
+    """The lab *host* is driven in: the module hosts' own, else the unix lab."""
+    hosts = module_hosts()
+    return hosts.lab if host in hosts.ids else _LAB
+
+
 def _otto(
-    project: Path, xdir: Path, *argv: str, timeout: int = 300
+    project: Path, xdir: Path, *argv: str, timeout: int = 300, lab: str = _LAB
 ) -> subprocess.CompletedProcess[str]:
-    """Run ``otto -R --lab unix <argv>`` against *project*; the result is the caller's to judge."""
+    """Run ``otto -R --lab <lab> <argv>`` against *project*; the result is the caller's to judge."""
     return run_otto(
         list(argv),
         xdir=xdir,
         roots=project,
-        lab=_LAB,
+        lab=lab,
         extra_argv_prefix=["-R"],
         timeout=timeout,
     )
 
 
-def _otto_ok(project: Path, xdir: Path, *argv: str) -> None:
-    result = _otto(project, xdir, *argv)
+def _otto_ok(project: Path, xdir: Path, *argv: str, lab: str = _LAB) -> None:
+    result = _otto(project, xdir, *argv, lab=lab)
     assert result.returncode == 0, (
-        f"otto --lab {_LAB} {' '.join(argv)} exited {result.returncode}\n"
+        f"otto --lab {lab} {' '.join(argv)} exited {result.returncode}\n"
         f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     )
 
@@ -136,21 +171,9 @@ def _on_host(
     project: Path, xdir: Path, host: str, command: str
 ) -> subprocess.CompletedProcess[str]:
     """Run *command* as root on *host* through ``otto host <id> exec --sudo``."""
-    return _otto(project, xdir, "host", host, "exec", command, "--sudo", timeout=120)
-
-
-_OUTPUT_LINE = re.compile(r"@\S+\s+>\s\|\s?(?P<text>.*)$")
-
-
-def _host_output(stdout: str) -> list[str]:
-    """The lines the *command* printed, from otto's console log of a ``host exec``.
-
-    The log prefixes each output line with ``INFO     @<host> > | `` (continuations with
-    spaces instead of ``INFO``) and pads it; the echo of the command itself is ``@<host>   |``
-    with no ``>``, so it never reads as output. Same shape ``tests/e2e/docker/_honesty.py``
-    reads for the daemon's rows.
-    """
-    return [m["text"].strip() for line in stdout.splitlines() if (m := _OUTPUT_LINE.search(line))]
+    return _otto(
+        project, xdir, "host", host, "exec", command, "--sudo", timeout=120, lab=_lab_of(host)
+    )
 
 
 def _exists(project: Path, xdir: Path, host: str, path: str) -> bool:
@@ -167,16 +190,22 @@ def _exists(project: Path, xdir: Path, host: str, path: str) -> bool:
     )
     # Exact lines, and sentinels the command text does not spell whole, so an echo of the
     # command can never read as an answer.
-    lines = _host_output(result.stdout)
+    lines = host_output_lines(result.stdout)
     assert ("PRESENT" in lines) != ("ABSENT" in lines), result.stdout
     return "PRESENT" in lines
 
 
+def _modules_text(project: Path, xdir: Path, host: str) -> str:
+    """``/proc/modules`` on *host*."""
+    result = _on_host(project, xdir, host, asking("cat /proc/modules", host))
+    assert result.returncode == 0, f"/proc/modules on {host}:\n{result.stdout}\n{result.stderr}"
+    # Only the lines `host` itself answered, with its end marker: anything else is no answer.
+    return "\n".join(answer_lines(result.stdout, host))
+
+
 def _loaded(project: Path, xdir: Path, host: str, module: str) -> bool:
     """Whether *module* is in ``/proc/modules`` on *host*."""
-    result = _on_host(project, xdir, host, "cat /proc/modules")
-    assert result.returncode == 0, f"/proc/modules on {host}:\n{result.stdout}\n{result.stderr}"
-    return any(line.split(" ", 1)[0] == module for line in _host_output(result.stdout))
+    return module in loaded_modules(_modules_text(project, xdir, host))
 
 
 def _kmod_entries(host: str, *, library_in_install_dir: bool) -> str:
@@ -209,22 +238,27 @@ def _scaffold(tmp_path: Path, extra: str, files: dict[str, str] | None = None) -
     )
 
 
-def _sweep(sweeper: Path, xdir: Path, host_id: str, commands: list[str]) -> list[str]:
+def _sweep(
+    sweeper: Path, xdir: Path, host_id: str, commands: list[str], modules: tuple[str, ...] = ()
+) -> list[str]:
     """Run every command through ``host exec --sudo``, whatever an earlier one did.
 
-    Returns what went wrong: a command that raised, and a failed ``rm`` (an absent module is
-    fine, so an ``rmmod`` that fails is not an error).
+    Returns what went wrong, as :class:`~tests._fixtures.module_hosts.Sweep` collects it: a
+    command that raised, a failed ``rm`` (an absent module is fine, so an ``rmmod`` that fails is
+    not an error), and, when *modules* are named, each one the host then still shows loaded.
     """
-    errors: list[str] = []
+    sweep = Sweep()
     for command in commands:
-        try:
+
+        def step(command: str = command) -> None:
             result = _on_host(sweeper, xdir, host_id, command)
-        except Exception as exc:  # noqa: BLE001 - the sweep must reach its last command
-            errors.append(f"{command!r} raised {exc!r}")
-            continue
-        if command.startswith("rm ") and result.returncode != 0:
-            errors.append(f"{command!r} exited {result.returncode}: {result.stderr}")
-    return errors
+            if command.startswith("rm ") and result.returncode != 0:
+                raise RuntimeError(f"exited {result.returncode}: {result.stderr}")
+
+        sweep.attempt(repr(command), step)
+    if modules:
+        sweep.expect_unloaded(host_id, modules, lambda: _modules_text(sweeper, xdir, host_id))
+    return sweep.errors
 
 
 def _sweeper(tmp_path: Path) -> tuple[Path, Path]:
@@ -263,17 +297,36 @@ def swept(tmp_path: Path, host_id: str) -> Iterator[tuple[Path, Path]]:
     _fail_on(host_id, _sweep(sweeper, xdir, host_id, [f"rm -rf {INSTALL_DIR} {STAGE_DIR}"]))
 
 
-@pytest.fixture
-def swept_modules(swept: tuple[Path, Path], host_id: str) -> Iterator[tuple[Path, Path]]:
-    """``swept`` for a test that loads kernel modules: they are unloaded before the files go.
+@pytest.fixture(scope="module")
+def module_kernel_checked(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Before the first load of this file's module cases: each module host runs the built kernel."""
+    sweeper, xdir = _sweeper(tmp_path_factory.mktemp("kernel_check"))
+    lab = module_hosts().lab
+    require_module_hosts_on_the_built_kernel(
+        lambda host_id, argv: _otto(sweeper, xdir, "host", host_id, *argv, timeout=120, lab=lab),
+        module_hosts(),
+    )
 
-    Its own teardown runs first (the modules, then ``/var/cov/<module>``), then ``swept``'s
-    (the install and stage directories), so a module is never loaded from a vanished file.
+
+@pytest.fixture
+def swept_modules(tmp_path: Path, module_host_id: str) -> Iterator[tuple[Path, Path]]:
+    """``swept`` for a test that loads kernel modules, on the module host.
+
+    Registered before the case's first change. Teardown removes the modules first, then
+    ``/var/cov/<module>``, then the install and stage directories, so a module is never loaded
+    from a vanished file; every removal is tried, and the host is then asked whether the modules
+    are gone: one still loaded, or a host that cannot be asked, fails the case.
     """
-    sweeper, xdir = swept
+    sweeper, xdir = _sweeper(tmp_path)
     yield sweeper, xdir
-    commands = [*(f"rmmod {module}" for module in (KMOD, LIBRARY)), f"rm -rf /var/cov/{KMOD}"]
-    _fail_on(host_id, _sweep(sweeper, xdir, host_id, commands))  # an absent module is fine
+    # This case answers for the two modules it loads; another suite's resident module is not its.
+    modules = (KMOD, LIBRARY)
+    commands = [
+        *(f"rmmod {module}" for module in modules),
+        f"rm -rf /var/cov/{KMOD}",
+        f"rm -rf {INSTALL_DIR} {STAGE_DIR}",
+    ]
+    _fail_on(module_host_id, _sweep(sweeper, xdir, module_host_id, commands, modules))
 
 
 def test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory(
@@ -312,7 +365,11 @@ def test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory
 
 @pytest.mark.bed_modules
 def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
-    built_modules: None, tmp_path: Path, host_id: str, swept_modules: tuple[Path, Path]
+    built_modules: None,
+    module_kernel_checked: None,
+    tmp_path: Path,
+    module_host_id: str,
+    swept_modules: tuple[Path, Path],
 ) -> None:
     """``insmod`` runs on the file in ``install_dir``; the ``.ko`` outlives load and uninstall.
 
@@ -320,60 +377,84 @@ def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
     ``install_dir`` so this test isolates the product's own.
     """
     sweeper, xdir = swept_modules
+    lab = module_hosts().lab
     project = _scaffold(
         tmp_path,
-        _kmod_entries(host_id, library_in_install_dir=False),
+        _kmod_entries(module_host_id, library_in_install_dir=False),
     )
     final = f"{INSTALL_DIR}/{KMOD}.ko"
     library_stage = f"{STAGE_DIR}/{LIBRARY}.ko"  # the library has no install_dir here
 
-    _otto_ok(project, xdir, "run", "install")
+    _otto_ok(project, xdir, "run", "install", lab=lab)
 
-    assert _loaded(sweeper, xdir, host_id, KMOD), f"{KMOD} not in /proc/modules after install"
-    assert _exists(sweeper, xdir, host_id, final), "the .ko was deleted after insmod"
+    assert _loaded(sweeper, xdir, module_host_id, KMOD), (
+        f"{KMOD} not in /proc/modules after install"
+    )
+    assert _exists(sweeper, xdir, module_host_id, final), "the .ko was deleted after insmod"
 
-    _otto_ok(project, xdir, "run", "uninstall")
+    _otto_ok(project, xdir, "run", "uninstall", lab=lab)
 
-    assert not _loaded(sweeper, xdir, host_id, KMOD), f"{KMOD} still loaded after uninstall"
-    assert _exists(sweeper, xdir, host_id, final), "uninstall removed the .ko: it only unloads"
+    assert not _loaded(sweeper, xdir, module_host_id, KMOD), f"{KMOD} still loaded after uninstall"
+    assert _exists(sweeper, xdir, module_host_id, final), (
+        "uninstall removed the .ko: it only unloads"
+    )
 
-    _otto_ok(project, xdir, *SHARED_BED_CLEANUP)
+    _otto_ok(project, xdir, *SHARED_BED_CLEANUP, lab=lab)
 
-    assert not _exists(sweeper, xdir, host_id, final), f"cleanup left {final}"
-    assert not _exists(sweeper, xdir, host_id, library_stage), f"cleanup left {library_stage}"
-    assert _exists(sweeper, xdir, host_id, INSTALL_DIR), "cleanup removed the install_dir directory"
+    assert not _exists(sweeper, xdir, module_host_id, final), f"cleanup left {final}"
+    assert not _exists(sweeper, xdir, module_host_id, library_stage), (
+        f"cleanup left {library_stage}"
+    )
+    assert _exists(sweeper, xdir, module_host_id, INSTALL_DIR), (
+        "cleanup removed the install_dir directory"
+    )
 
 
 @pytest.mark.bed_modules
 def test_module_coverage_stages_and_keeps_the_library(
-    built_modules: None, tmp_path: Path, host_id: str, swept_modules: tuple[Path, Path]
+    built_modules: None,
+    module_kernel_checked: None,
+    tmp_path: Path,
+    module_host_id: str,
+    swept_modules: tuple[Path, Path],
 ) -> None:
     """``coverage = "module"`` loads ``otto_kmodcov.ko`` from its install and does not delete it."""
     sweeper, xdir = swept_modules
+    lab = module_hosts().lab
     project = _scaffold(
         tmp_path,
-        _kmod_entries(host_id, library_in_install_dir=True),
+        _kmod_entries(module_host_id, library_in_install_dir=True),
     )
     demo_ko = f"{INSTALL_DIR}/{KMOD}.ko"
     library_ko = f"{INSTALL_DIR}/{LIBRARY}.ko"
 
-    _otto_ok(project, xdir, "run", "install")
+    _otto_ok(project, xdir, "run", "install", lab=lab)
 
-    assert _loaded(sweeper, xdir, host_id, LIBRARY), f"{LIBRARY} not loaded: the demo needs it"
-    assert _loaded(sweeper, xdir, host_id, KMOD), f"{KMOD} not in /proc/modules after install"
-    assert _exists(sweeper, xdir, host_id, library_ko), "the library's .ko was deleted after insmod"
-    assert _exists(sweeper, xdir, host_id, demo_ko), "the demo's .ko was deleted after insmod"
+    assert _loaded(sweeper, xdir, module_host_id, LIBRARY), (
+        f"{LIBRARY} not loaded: the demo needs it"
+    )
+    assert _loaded(sweeper, xdir, module_host_id, KMOD), (
+        f"{KMOD} not in /proc/modules after install"
+    )
+    assert _exists(sweeper, xdir, module_host_id, library_ko), (
+        "the library's .ko was deleted after insmod"
+    )
+    assert _exists(sweeper, xdir, module_host_id, demo_ko), (
+        "the demo's .ko was deleted after insmod"
+    )
 
-    _otto_ok(project, xdir, "run", "uninstall")
-    _otto_ok(project, xdir, "run", "uninstall-tools")
+    _otto_ok(project, xdir, "run", "uninstall", lab=lab)
+    _otto_ok(project, xdir, "run", "uninstall-tools", lab=lab)
 
-    assert not _loaded(sweeper, xdir, host_id, LIBRARY), (
+    assert not _loaded(sweeper, xdir, module_host_id, LIBRARY), (
         f"{LIBRARY} still loaded after uninstall-tools"
     )
-    assert _exists(sweeper, xdir, host_id, library_ko), "uninstall-tools removed the library's .ko"
-    assert _exists(sweeper, xdir, host_id, demo_ko), "uninstall removed the demo's .ko"
+    assert _exists(sweeper, xdir, module_host_id, library_ko), (
+        "uninstall-tools removed the library's .ko"
+    )
+    assert _exists(sweeper, xdir, module_host_id, demo_ko), "uninstall removed the demo's .ko"
 
-    _otto_ok(project, xdir, *SHARED_BED_CLEANUP)
+    _otto_ok(project, xdir, *SHARED_BED_CLEANUP, lab=lab)
 
     for ko in (library_ko, demo_ko):
-        assert not _exists(sweeper, xdir, host_id, ko), f"cleanup left {ko}"
+        assert not _exists(sweeper, xdir, module_host_id, ko), f"cleanup left {ko}"

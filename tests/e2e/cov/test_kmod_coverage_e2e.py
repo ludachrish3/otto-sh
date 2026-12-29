@@ -5,21 +5,24 @@
 
 and the same for ``TestKmodReload``: two loads of the demo in one session.
 
-Prerequisites: test1/test2 up (6.8.0-86-generic), the headers for that
-release on the dev VM, gcc and gcov on the dev VM. The modules are built by
+Prerequisites: the module hosts up (``tests/_fixtures/module_hosts.py`` says which: test1 and
+test2 on the local bed, the two module guests when the view names their lab), the headers for
+their kernel release on this machine, gcc and gcov. The modules are built by
 ``tests/project5/kmod/build.sh`` when missing. Pinned to one xdist worker: both
 hosts' modules and /var/cov/otto_kmod_demo are shared bed state.
 """
 
+import contextlib
 import shutil
 import subprocess
+from collections.abc import Iterator
 
 import pytest
 
 from otto import layout
 from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore
-from tests._fixtures.module_hosts import module_hosts
+from tests._fixtures.module_hosts import DEMO_MODULES, module_hosts
 from tests.e2e._otto_subprocess import PROJECT5, run_otto
 from tests.e2e.cov._kmod_assertions import (
     DEMO,
@@ -34,6 +37,9 @@ from tests.e2e.cov._kmod_assertions import (
     assert_store_has_the_three_demo_files,
     assert_three_gcda_per_host,
     capture_file,
+    leave_guests_clean,
+    require_module_hosts_on_the_built_kernel,
+    settle_through_otto,
 )
 from tests.e2e.cov._project5_build import (
     BUILD,
@@ -47,8 +53,6 @@ from tests.e2e.cov._project5_build import (
 
 RELOAD_CYCLES = 10
 """What tests/project5/tests/test_kmod_demo.py's RELOAD_CYCLES is: enqueues per load."""
-
-_LAB = "unix"
 
 # `bed_modules`: every test here builds, loads or unloads the demo modules (#1769).
 pytestmark = pytest.mark.bed_modules
@@ -81,20 +85,37 @@ def built_modules(tmp_path_factory):
 
 def _run_otto(argv, *, xdir, timeout):
     hosts = module_hosts()
+    lab = hosts.report_lab if argv[:2] == ["cov", "report"] else hosts.lab
     result = run_otto(
         argv,
         xdir=xdir,
         roots=PROJECT5,
-        lab=hosts.lab,
+        lab=lab,
         extra_env=hosts.child_env(),
         timeout=timeout,
     )
     if result.returncode != 0:
         raise AssertionError(
-            f"otto --lab {hosts.lab} {' '.join(argv)} exited {result.returncode}\n"
+            f"otto --lab {lab} {' '.join(argv)} exited {result.returncode}\n"
             f"{result.stdout}\n{result.stderr}"
         )
     return result
+
+
+@contextlib.contextmanager
+def _guests_cleaned_after(xdir) -> Iterator[None]:
+    """The run's counters are collected and read inside; the guests are cleaned on every path."""
+    try:
+        yield
+    finally:
+        _leave_guests_clean(xdir)
+
+
+def _leave_guests_clean(xdir) -> None:
+    """A guest keeps nothing of a run: called when the run's counters are collected and read."""
+    leave_guests_clean(
+        lambda host_id, argv: _run_on(host_id, argv, xdir=xdir, timeout=300), module_hosts()
+    )
 
 
 @pytest.fixture(scope="module")
@@ -103,12 +124,14 @@ def coverage_run(built_modules, tmp_path_factory):
     xdir = tmp / "xdir"
     xdir.mkdir()
     report_dir = tmp / "report"
-    _run_otto(["test", "--cov", "--cov-clean", "TestKmodDemo"], xdir=xdir, timeout=900)
-    (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
-    cov_dir = layout.cov_dir(log_dir)
-    _run_otto(["cov", "report", str(log_dir), "--dir", str(report_dir)], xdir=xdir, timeout=120)
-    store = CoverageStore.load(path=report_dir / "store.json")
-    return store, cov_dir, log_dir
+    # The guests are cleaned once the run has collected its counters, whatever happened.
+    with _guests_cleaned_after(xdir):
+        _run_otto(["test", "--cov", "--cov-clean", "TestKmodDemo"], xdir=xdir, timeout=900)
+        (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
+        cov_dir = layout.cov_dir(log_dir)
+        _run_otto(["cov", "report", str(log_dir), "--dir", str(report_dir)], xdir=xdir, timeout=120)
+        store = CoverageStore.load(path=report_dir / "store.json")
+        yield store, cov_dir, log_dir
 
 
 @pytest.fixture(scope="module")
@@ -118,10 +141,11 @@ def reload_run(built_modules, tmp_path_factory):
     xdir = tmp / "xdir"
     xdir.mkdir()
     report_dir = tmp / "report"
-    _run_otto(["test", "--cov", "--cov-clean", "TestKmodReload"], xdir=xdir, timeout=900)
-    (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
-    _run_otto(["cov", "report", str(log_dir), "--dir", str(report_dir)], xdir=xdir, timeout=120)
-    return CoverageStore.load(path=report_dir / "store.json"), layout.cov_dir(log_dir)
+    with _guests_cleaned_after(xdir):
+        _run_otto(["test", "--cov", "--cov-clean", "TestKmodReload"], xdir=xdir, timeout=900)
+        (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
+        _run_otto(["cov", "report", str(log_dir), "--dir", str(report_dir)], xdir=xdir, timeout=120)
+        yield CoverageStore.load(path=report_dir / "store.json"), layout.cov_dir(log_dir)
 
 
 @pytest.mark.integration
@@ -216,13 +240,50 @@ class TestKmodLineAndBranchHits:
         assert_mid_suite_dump_does_not_double_count(coverage_run[1])
 
 
-_PARAM_HOST = "test1"
+_PARAM_HOST = module_hosts().ids[0]
 _DEBUGFS = "/sys/kernel/debug"
 
 
+def _run_on(host_id: str, argv: list[str], *, xdir, timeout: int = 120):
+    """``otto host <host_id> <argv>`` in project5, in the module hosts' lab."""
+    return run_otto(
+        ["host", host_id, *argv],
+        xdir=xdir,
+        roots=PROJECT5,
+        lab=module_hosts().lab,
+        timeout=timeout,
+    )
+
+
 def _host(argv: list[str], *, xdir, timeout: int = 120):
-    argv = ["host", _PARAM_HOST, *argv]
-    return run_otto(argv, xdir=xdir, roots=PROJECT5, lab=_LAB, timeout=timeout)
+    return _run_on(_PARAM_HOST, argv, xdir=xdir, timeout=timeout)
+
+
+@pytest.fixture(scope="module")
+def host_kernel_checked(tmp_path_factory):
+    """Before the first load of this file's direct cases: each module host runs the built kernel.
+
+    ``otto test`` suites make the same check inside their own session
+    (tests/project5/tests/test_kmod_demo.py).
+    """
+    xdir = tmp_path_factory.mktemp("kernel_check")
+    require_module_hosts_on_the_built_kernel(
+        lambda host_id, argv: _run_on(host_id, argv, xdir=xdir), module_hosts()
+    )
+
+
+def _settle(steps, modules, *, xdir) -> None:
+    """Leave nothing of a direct case on its host: every step is tried, then it is asked.
+
+    *modules* is what the case loads, and no more: that is what it answers for.
+    """
+    settle_through_otto(
+        lambda host_id, argv: _run_on(host_id, argv, xdir=xdir, timeout=300),
+        _PARAM_HOST,
+        steps,
+        modules,
+        module_hosts(),
+    )
 
 
 def _host_ok(argv: list[str], *, xdir, timeout: int = 120) -> str:
@@ -233,20 +294,21 @@ def _host_ok(argv: list[str], *, xdir, timeout: int = 120) -> str:
 
 @pytest.mark.integration
 @pytest.mark.xdist_group("coverage_e2e")
-def test_the_demo_is_driven_through_its_parameter(built_modules, tmp_path):
+def test_the_demo_is_driven_through_its_parameter(built_modules, host_kernel_checked, tmp_path):
     """A kernel without debugfs still drives the demo: ``parameters/cmd`` takes ctl's commands.
 
-    On test1, with debugfs unmounted for the test: one ``enqueue 1`` through
+    On the first module host, with debugfs unmounted for the test: one ``enqueue 1`` through
     the parameter and a dump leave the enqueue line counted once.
     """
     xdir = tmp_path / "xdir"
     xdir.mkdir()
     sh = ["exec", "--sudo", "--"]
-    _host_ok(["uninstall"], xdir=xdir)
-    _host_ok(["uninstall-dev-tools"], xdir=xdir)
-    _host_ok(["remove-coverage-dirs"], xdir=xdir)
-    _host_ok([*sh, f"umount {_DEBUGFS}"], xdir=xdir)
+    # The clean-up is in place before the first change to the host.
     try:
+        _host_ok(["uninstall"], xdir=xdir)
+        _host_ok(["uninstall-dev-tools"], xdir=xdir)
+        _host_ok(["remove-coverage-dirs"], xdir=xdir)
+        _host_ok([*sh, f"umount {_DEBUGFS}"], xdir=xdir)
         assert _host([*sh, f"test -e {_DEBUGFS}/otto_kmod_demo"], xdir=xdir).returncode != 0
         _host_ok(["install"], xdir=xdir, timeout=300)
         param = "/sys/module/otto_kmod_demo/parameters/cmd"
@@ -268,10 +330,17 @@ def test_the_demo_is_driven_through_its_parameter(built_modules, tmp_path):
         counts = {int(p[1]): p[0].strip() for p in (row.split(":", 2) for row in rows)}
         assert counts[lineno] == "1", (lineno, counts[lineno])
     finally:
-        _host([*sh, f"mountpoint -q {_DEBUGFS} || mount -t debugfs none {_DEBUGFS}"], xdir=xdir)
-        _host(["uninstall"], xdir=xdir, timeout=300)
-        _host(["uninstall-dev-tools"], xdir=xdir)
-        _host(["remove-coverage-dirs"], xdir=xdir)
+        # Restoring debugfs is the sweep's first step, so its status counts.
+        _settle(
+            [
+                [*sh, f"mountpoint -q {_DEBUGFS} || mount -t debugfs none {_DEBUGFS}"],
+                ["uninstall"],
+                ["uninstall-dev-tools"],
+                ["remove-coverage-dirs"],
+            ],
+            DEMO_MODULES,
+            xdir=xdir,
+        )
 
 
 @pytest.mark.integration
@@ -298,14 +367,16 @@ def test_two_products_build(built_modules):
     ],
     ids=["demo-command", "demo-bare", "demo2-command", "demo2-bare"],
 )
-def test_a_cmd_on_the_insmod_line_is_refused_cleanly(built_modules, tmp_path, ko, command):
+def test_a_cmd_on_the_insmod_line_is_refused_cleanly(
+    built_modules, host_kernel_checked, tmp_path, ko, command
+):
     """A ``cmd`` on the insmod line runs before init: refused (-EBUSY; bare, -EINVAL), no oops."""
     xdir = tmp_path / "xdir"
     xdir.mkdir()
     sh = ["exec", "--sudo", "--"]
-    _host_ok(["uninstall"], xdir=xdir)
-    _host_ok(["install-dev-tools"], xdir=xdir)
     try:
+        _host_ok(["uninstall"], xdir=xdir)
+        _host_ok(["install-dev-tools"], xdir=xdir)
         _host_ok([*sh, "dmesg -C"], xdir=xdir)
         params = f"cov_dir=/var/cov/{ko.stem} {command}"
         loaded = _host(["load", str(ko), "--params", params], xdir=xdir)
@@ -316,6 +387,8 @@ def test_a_cmd_on_the_insmod_line_is_refused_cleanly(built_modules, tmp_path, ko
         for marker in ("Oops", "BUG:", "general protection", "Call Trace"):
             assert marker not in log, log
     finally:
-        _host(["unload", ko.stem], xdir=xdir)
-        _host(["uninstall-dev-tools"], xdir=xdir)
-        _host(["remove-coverage-dirs"], xdir=xdir)
+        _settle(
+            [["unload", ko.stem], ["uninstall-dev-tools"], ["remove-coverage-dirs"]],
+            (ko.stem, "otto_kmodcov"),
+            xdir=xdir,
+        )

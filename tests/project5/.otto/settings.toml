@@ -3,7 +3,11 @@ version = "1.0.0"
 # The shared tests/custom_hosts package registers the `sudo-su-shell` proxy
 # the bed lab's unix guests name for their mysql user; without it the lab
 # does not load.
-libs = ["pylib", "../custom_hosts"]
+#
+# The checkout root is a lib too, so the module suites import the one definition of the module
+# hosts (tests/_fixtures/module_hosts.py) as `tests._fixtures.module_hosts`, as the tests that
+# start `otto test` do. It is appended after every other path, so it shadows nothing.
+libs = ["pylib", "../custom_hosts", "../.."]
 tests = ["tests"]
 init = ["project5_instructions", "custom_hosts"]
 
@@ -33,7 +37,8 @@ paths = ["../_fixtures/lab_data/tech1"]
 # test2 in the labs they are members of). test1 and test2 are members of the `modules`
 # lab too, as the guests' hops, and no module may be loaded on them there, so the second
 # entry of each pair excludes that lab by `source_lab`. The three selections (the
-# products, the dev tool and [coverage] below) must agree, or otto refuses the host.
+# products, the dev tool and [coverage] below) must agree, or otto refuses the host. Once the
+# local bed has the module guests too, the second entries need test1 and test2 no longer.
 [[dev_tools]]
 name = "otto_kmodcov"
 kind = "kmodcov"
