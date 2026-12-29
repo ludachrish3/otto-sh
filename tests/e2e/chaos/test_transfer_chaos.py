@@ -39,6 +39,7 @@ directly with ``has_tunnel=True`` (RED pre-fix, GREEN post-fix).
 """
 
 import re
+import resource
 import time
 import uuid
 
@@ -61,16 +62,17 @@ pytestmark = [
 ]
 
 
-# 512 MiB: empirically calibrated against the live bed (2026-08-01) rather
-# than assumed — a 64 MiB payload (the original starting point) completed the
-# ENTIRE put/get, connection setup included, in well under a second (measured
-# ~300+ MB/s, an artifact of the fixed per-command overhead dominating such a
-# short transfer), so a SIGINT sent 0-1s after the "NC put"/"NC get" phase
-# marker would already be racing a finished process. Timed directly against
-# test1: put sustains ~62-75 MB/s (512 MiB -> ~6.5s wall time), get
-# ~75-125 MB/s (512 MiB -> ~2.2-4.5s) — comfortably longer than the 0-1s
-# injection window in both directions without making the test unduly slow.
-_PAYLOAD_SIZE = 512 * 1024 * 1024
+# The transfer must still run when the SIGINT arrives, 0-1 s after the "NC put"/"NC get" phase
+# marker: otherwise the signal meets a process that has finished its work and ends without the
+# banner. Measured, connection included: 512 MiB take ~6.5 s on the local bed (put, 62-75 MB/s) but
+# only 1.6-3.9 s on GitHub's runners, too close to the window; 4 GiB take 10.3-20.7 s there. The
+# sources are sparse files. The receiver's are not, so the signal is what keeps them small.
+_PAYLOAD_SIZE = 4 * 1024 * 1024 * 1024
+
+# What a GET may write on the machine that runs the tests, whatever becomes of the signal: that
+# machine can be short of disk. The kernel holds otto to it (RLIMIT_FSIZE), and a write past it
+# fails the test. A second's transfer at the fastest rate measured (~0.4 GB/s) stays below it.
+_LOCAL_WRITE_LIMIT = 1024 * 1024 * 1024
 
 _REMOTE_PUT_DIR = "/tmp/otto-chaos-put"
 _REMOTE_GET_SRC = "/tmp/otto-chaos-src"
@@ -206,12 +208,13 @@ def test_sigint_mid_get_no_orphan_listener(chaos_bed, chaos_rng, tmp_path):
     run_probe(
         chaos_bed.element,
         lambda h: h.exec(
-            f"head -c {_PAYLOAD_SIZE} /dev/zero > {_REMOTE_GET_SRC}",
+            f"rm -f {_REMOTE_GET_SRC}; truncate -s {_PAYLOAD_SIZE} {_REMOTE_GET_SRC}",
             timeout=60,
             log=LogMode.QUIET,
         ),
     )
     before = _nc_listeners(chaos_bed.element)
+    dest = tmp_path / "otto-chaos-src"
     p = None  # bound inside the try; finally must not assume it got there
     try:
         p = spawn_otto(
@@ -227,6 +230,7 @@ def test_sigint_mid_get_no_orphan_listener(chaos_bed, chaos_rng, tmp_path):
             xdir=tmp_path,
             target=chaos_bed.target,
         )
+        resource.prlimit(p.pid, resource.RLIMIT_FSIZE, (_LOCAL_WRITE_LIMIT, _LOCAL_WRITE_LIMIT))
         p.wait_for_log(r"NC get", timeout=120.0)
         # the ONE deliberate sleep: seeded injection offset
         time.sleep(offset_in(chaos_rng, 0.0, 1.0))
@@ -237,27 +241,34 @@ def test_sigint_mid_get_no_orphan_listener(chaos_bed, chaos_rng, tmp_path):
         p.assert_no_process_group()
         _assert_no_new_listener(chaos_bed.element, before, "GET")
         # Partial-file characterization: record what the local dest looks
-        # like. NOT asserted — the hard invariant is the no-orphan-listener
-        # check above.
-        dest = tmp_path / "otto-chaos-src"
+        # like. NOT asserted beyond the write limit — the hard invariant is the
+        # no-orphan-listener check above.
         got = dest.stat().st_size if dest.exists() else None
         print(  # noqa: T201 — characterization output is the point; captured on failure/verbose
             f"partial-file policy (nc get, interrupted): local dest size = {got} "
             f"(of {_PAYLOAD_SIZE})"
         )
+        # At the limit the transfer had failed by itself: nothing was interrupted.
+        assert (got or 0) < _LOCAL_WRITE_LIMIT, f"the GET reached its write limit: {got}"
     finally:
-        # Belt for the assert-failure path: `p.wait_for_log` above can raise
-        # before `p` is ever signaled/reaped, leaving the local subprocess
-        # running. SIGKILL it if it's still alive before doing anything else.
-        if p is not None and p.proc.poll() is None:
-            p.signal(9)
-        # Nested so a raising rm probe (post-G5 a dead probe raises) still
-        # reports loudly WITHOUT skipping the listener reap below it.
+        # Nested so a clean-up step that raises (post-G5 a dead probe does) still
+        # reports loudly WITHOUT skipping the ones below it.
         try:
-            run_probe(
-                chaos_bed.element,
-                lambda h: h.exec(f"rm -f {_REMOTE_GET_SRC} || true", timeout=30, log=LogMode.QUIET),
-            )
+            # Belt for the assert-failure path: `p.wait_for_log` above can raise
+            # before `p` is ever signaled/reaped, leaving the local subprocess
+            # running. SIGKILL it if it's still alive before doing anything else,
+            # and wait: the file's space is free only once its writer is gone.
+            try:
+                if p is not None and p.proc.poll() is None:
+                    p.signal(9)
+                    p.wait(timeout=15.0)
+            finally:
+                run_probe(
+                    chaos_bed.element,
+                    lambda h: h.exec(
+                        f"rm -f {_REMOTE_GET_SRC} || true", timeout=30, log=LogMode.QUIET
+                    ),
+                )
         finally:
             # Belt: an assertion failure above must not strand a remote `nc -l`
             # listener (the tunneled GET path, not exercised on this direct-SSH
@@ -265,7 +276,10 @@ def test_sigint_mid_get_no_orphan_listener(chaos_bed, chaos_rng, tmp_path):
             # to guard defensively). Kill by PID, diffed against `before` -- see
             # `_reap_new_nc_listeners`'s docstring for why a `pkill -f` on the
             # redirect-operand token can't do this.
-            _reap_new_nc_listeners(chaos_bed.element, before)
+            try:
+                _reap_new_nc_listeners(chaos_bed.element, before)
+            finally:
+                dest.unlink(missing_ok=True)  # pytest keeps its temp trees
 
 
 # The first chunk command's INFO echo (`Host._log_command`). Codec-specific by
