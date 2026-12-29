@@ -389,19 +389,27 @@ async def snapshot_host(host, *, link_state: bool = True) -> HygieneSnapshot:
     )
 
 
+CONTAINER_TIMER_NETDEV = "oldos0"
+"""The interface that a timer in a disposable container of a test names. No host has it."""
+
+
 def impair_timers_listed(scan_output: str, host_id: str) -> list[ImpairTimer]:
     """Every expire timer an :data:`IMPAIR_PS_COMMAND` output on *host_id* lists.
 
     The one test-side reading of "a timer is on the bed". A ``ps`` that could
     not list raises :class:`ProbeFailedError`: nothing is known about that
     host's timers, which is not the same as none.
+
+    A host's ``ps`` also lists the processes of its containers. A timer that a
+    test runs in one (:data:`CONTAINER_TIMER_NETDEV`) ends with the container, so
+    it is not counted: it is no leftover of the host, whoever looks meanwhile.
     """
     if ps_failed(scan_output):
         raise ProbeFailedError(
             f"bed probe failed on {host_id}: "
             f"{IMPAIR_PS_COMMAND!r} -> {PS_FAILED!r} (ps could not list processes)"
         )
-    return parse_impair_ps(scan_output)
+    return [t for t in parse_impair_ps(scan_output) if t.netdev != CONTAINER_TIMER_NETDEV]
 
 
 CHECK_ECHO_TAG = re.compile(rf"^{CHECK_PREFIX}:v\d+:")
