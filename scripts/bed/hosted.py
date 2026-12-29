@@ -82,6 +82,14 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
     gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True),
     "make chaos": RunnerLane("unix,busybox,chaos", guest_files=True, by_hand=True, nightly=True),
     "make chaos-embedded": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
+    "make captures-trial": RunnerLane(
+        "unix,busybox,embedded,chaos",
+        firmware=True,
+        guest_files=True,
+        products="arm",
+        by_hand=True,
+        name="captures-trial",
+    ),
     "make console-release-bed": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
 }
 """Lane key (the oracle's exact line, or a soak's own) to what ``bed.yml`` runs it on: the ONE
