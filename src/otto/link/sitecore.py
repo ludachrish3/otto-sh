@@ -29,6 +29,7 @@ checked, and taken away once every interface of the call has been changed.
 
 import contextlib
 import logging
+import re
 from collections.abc import Awaitable, Callable, Collection, Generator
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -39,6 +40,7 @@ from ..host.daemon import signal_groups_command
 from ..host.errors import UnsupportedOnUserlandError
 from .commands import (
     clear_script_in,
+    covers,
     selector_clear_script,
     site_plan,
     timer_argv,
@@ -62,6 +64,7 @@ from .params import (
     Selector,
     collides,
     equivalent,
+    selector_order,
 )
 from .placement import LinkInfo, parse_ip_link
 from .receive import (
@@ -81,11 +84,10 @@ from .receive import (
     hook_removal_command,
     ifb_name,
     interface_index,
-    is_foreign_root,
-    is_lone_root,
     is_own,
     loss,
     make_device,
+    not_made,
     owns_root,
     qdisc_command,
     read_links,
@@ -172,6 +174,16 @@ class SiteView:
     lost: str = ""
     """That all the netdev receives is lost, and why (:func:`~otto.link.receive.loss`)."""
 
+    @property
+    def root(self) -> RootKind:
+        """What is at the root of :attr:`device`; nothing when there is no such device."""
+        return RootKind.NONE if self.outputs is None else self.outputs.root
+
+    @property
+    def detached(self) -> bool:
+        """Whether there is a receiving side, and nothing is sent to otto's device."""
+        return self.side is not None and self.side.detached
+
 
 async def read_site(host: Any, impairer: LinkImpairer, site: Site) -> ScopedState:
     """Read *site*'s impairment shape on *host*: :func:`view_site`'s tree."""
@@ -216,8 +228,7 @@ async def view_site(
     lost = loss(host.id, site.netdev, side)
     if side.info is None or outputs is None:
         return SiteView(clean, None, side, lost=lost)
-    detached = not (side.feeds or side.clsact)
-    tree = clean if detached else outputs.state
+    tree = clean if side.detached else outputs.state
     # Whether the device has to stay is decided here and nowhere else.
     kept = foreign_part(impairer, side.device, outputs.qdisc)
     if side.clsact:
@@ -227,7 +238,7 @@ async def view_site(
     elif not kept and (
         tree.kind == "foreign"
         if ownership is Ownership.LINK
-        else _is_not_ottos_to_remove(outputs.root, detached=detached, begun=begun)
+        else _is_not_ottos_to_remove(outputs.root, detached=side.detached, begun=begun)
     ):
         kept = foreign_qdisc(side.device)
     if kept and lost:
@@ -277,10 +288,10 @@ async def read_tree(
     *complete* is for a caller who takes what is not in the answer for not
     there. An answer that does not say what is there is then a ``ValueError``
     (:func:`~otto.link.receive.ensure_qdiscs_readable`), or what ``MARK``
-    makes of one. Without it such an answer is a clean device. It needs the
-    plain listings, which only an impairer with ``supports_host_scan`` promises
-    to understand. Of another one's own commands otto sees no more than that
-    they failed.
+    makes of one. Without it such an answer is a clean device. Each command
+    that is one of the plain listings is judged so, whatever the impairer
+    supports. One that promises to understand them (``supports_host_scan``) is
+    read by them. Of others' own commands otto sees no more than that they failed.
 
     An empty root of otto's shape on a device of otto's own reads as clean with
     an empty guard: it impairs nothing and still has to go. On any other
@@ -324,36 +335,59 @@ async def _read_tree(
     """Read *device* for :func:`read_tree`, which says what the read has to show."""
     marked_only = ownership is Ownership.MARK
     by_mark = marked_only or way is Way.IN
-    whole_answer = complete and impairer.supports_host_scan
-    scoped = marked_only or whole_answer or impairer.supports_selectors or impairer.supports_guard
-    filters = ""
-    if by_mark or whole_answer:
-        qdisc = (await _exec(host, qdisc_command(device))).output
-        if " 1: root" in qdisc:
-            filters = (await _exec(host, filter_command(device, "1:"))).output
-        if complete:
-            ensure_qdiscs_readable(qdisc)
-            ensure_filters_readable(filters)
+    promised = complete and impairer.supports_host_scan
+    scoped = marked_only or promised or impairer.supports_selectors or impairer.supports_guard
+    listing, filter_listing = qdisc_command(device), filter_command(device, "1:")
+    if by_mark or promised:
+        qdisc_cmd, filter_cmd = listing, filter_listing
     elif scoped:
         qdisc_cmd, filter_cmd = impairer.scoped_read_commands(netdev=device)
-        qdisc = (await _exec(host, qdisc_cmd)).output
-        filters = (await _exec(host, filter_cmd)).output
     else:
-        qdisc = (await _exec(host, impairer.read_command(device))).output
+        qdisc_cmd, filter_cmd = impairer.read_command(device), ""
+    if complete:
+        qdisc_cmd = _that_can_fail(qdisc_cmd, listing)
+        filter_cmd = _that_can_fail(filter_cmd, filter_listing)
+    qdisc, filters = (await _exec(host, qdisc_cmd)).output, ""
+    if complete and qdisc_cmd == listing:
+        ensure_qdiscs_readable(qdisc)
+    # Where the plain listing shows no such root, asking for its filters can be an error.
+    if (by_mark or complete) and [qdisc_cmd, filter_cmd] == [listing, filter_listing]:
+        filter_cmd = filter_cmd if " 1: root" in qdisc else ""
+    if filter_cmd:
+        filters = (await _exec(host, filter_cmd)).output
+    if complete and filter_cmd == filter_listing:
+        ensure_filters_readable(filters)
     if scoped:
         state = impairer.parse_scoped(qdisc_output=qdisc, filter_output=filters)
     else:
         params = impairer.parse_read(qdisc)
         state = ScopedState.clean() if params is None else ScopedState.whole_link(params=params)
-    root = root_kind(impairer, qdisc=qdisc, filters=filters, state=state)
-    shared = (
-        marked_only and state.kind == "whole" and state.guard is None and not is_lone_root(qdisc)
-    )
-    if shared or (by_mark and (state.legacy or is_foreign_root(impairer, qdisc))):
+    root = root_kind(impairer, qdisc=qdisc, filters=filters, state=state, whole_only=not scoped)
+    if by_mark and _is_somebody_elses(root, state, ownership, way):
         state = ScopedState.foreign()
     elif way is Way.IN and state == ScopedState.clean() and owns_root(impairer, qdisc):
         state = ScopedState.clean(guard=Guard())
     return TreeOutputs(qdisc, filters, state, root)
+
+
+def _that_can_fail(command: str, listing: str) -> str:
+    """Return *listing* when *command* is that, made so that its failure does not show."""
+    return listing if re.sub(r"( 2>/dev/null| [|][|] true)+$", "", command) == listing else command
+
+
+def _is_somebody_elses(root: RootKind, state: ScopedState, ownership: Ownership, way: Way) -> bool:
+    """Whether a *root* that is judged by its mark is one that otto may never take away.
+
+    Under the kernel's own root there is nothing of otto's to take away.
+    """
+    return not _is_kernels(root, state) and not may_write(
+        root, Write.REMOVE, ownership, own_device=way is Way.IN, detached=False, begun=True
+    )
+
+
+def _is_kernels(root: RootKind, state: ScopedState) -> bool:
+    """Whether a device has no *root* but the kernel's own, whatever hangs under that."""
+    return root is RootKind.NONE or (root is RootKind.SHARED and state.kind == "clean")
 
 
 def ensure_not_foreign(host: Any, netdev: str, state: ScopedState) -> None:
@@ -371,6 +405,23 @@ def ensure_not_foreign(host: Any, netdev: str, state: ScopedState) -> None:
             f"{host.id}/{netdev} has a foreign qdisc otto did not create — "
             "refusing to modify it (clear it manually with tc if it is expendable)"
         )
+
+
+def _ensure_writable(change: "SiteChange", view: SiteView, write: Write) -> None:
+    """Refuse the first *write* of a change to a root that is not otto's to replace or delete.
+
+    For otto's own device :attr:`SiteView.kept` says it, whether it is used or not.
+    """
+    if view.side is None and not change.may(write, view):
+        ensure_not_foreign(change.host, change.site.netdev, ScopedState.foreign())
+
+
+def _has_root_of_ottos(state: ScopedState) -> bool:
+    """Whether *state* has something to clear: an impairment, or a guard that was left alone.
+
+    A timer that is discarded between its last leaf and its root delete leaves one.
+    """
+    return state.kind != "clean" or state.guard is not None
 
 
 def ensure_selector_capable(host: Any, impairer: LinkImpairer) -> None:
@@ -642,7 +693,7 @@ class SiteChange:
     """What was read, once every refusal has passed."""
 
     touched: bool = False
-    """A command that changes the tree may have been sent."""
+    """A command that changes the tree may have been sent, by otto or by a timer it started."""
 
     created: set[str] = field(default_factory=set)
     """What the host said this change made to get at what the interface receives. A device is in it
@@ -690,6 +741,9 @@ class SiteChange:
     """Every read of this change has to say all that is there. One that was cut off is a failed
     read then, and never a clean interface."""
 
+    unread: bool = field(default=False, kw_only=True)
+    """A read of the site failed, so otto does not know what is there."""
+
     cleared: bool = field(default=False, kw_only=True)
     """An impairment was cleared, and read back as gone."""
 
@@ -707,24 +761,32 @@ class SiteChange:
         return self.owner.repair_line(self.selector)
 
     @property
+    def repair_all(self) -> str:
+        """The command that also removes what is left without the impairment it was made for."""
+        return self.owner.repair_line(None)
+
+    @property
     def outcome(self) -> ClearOutcome:
         """What a clear has done so far and has verified, also when it failed after that."""
         return ClearOutcome(
             self.cleared or self.removed, self.discarded, self.kept, root_removed=self.root_removed
         )
 
-    async def view(self, *, seen: Callable[[TreeOutputs], None] | None = None) -> SiteView:
-        """Read the site as strictly as this change has to judge it.
+    async def view(
+        self, *, complete: bool = False, seen: Callable[[TreeOutputs], None] | None = None
+    ) -> SiteView:
+        """Read the site as strictly as this change has to judge it, or *complete* in any case.
 
         *seen* is :func:`view_site`'s.
         """
-        with self.reading():
+        complete = complete or self.complete
+        with self.reading(complete=complete):
             return await view_site(
                 self.host,
                 self.impairer,
                 self.site,
                 ownership=self.ownership,
-                complete=self.complete,
+                complete=complete,
                 begun=self.touched,
                 seen=seen,
             )
@@ -744,19 +806,43 @@ class SiteChange:
                 complete=self.complete,
             )
 
-    async def receive_side(self, links: dict[str, LinkInfo] | None = None) -> ReceiveSide:
-        """Read what leads to a receiving site's tree, and not the tree, as strictly as the rest."""
-        with self.reading():
+    async def receive_side(
+        self, links: dict[str, LinkInfo] | None = None, *, complete: bool = False
+    ) -> ReceiveSide:
+        """Read what leads to a receiving site's tree, and not the tree, as :meth:`view` does."""
+        complete = complete or self.complete
+        with self.reading(complete=complete):
             return await read_receive_side(
-                self.host, self.site.netdev, links=links, strict=self.complete
+                self.host, self.site.netdev, links=links, strict=complete
             )
 
-    def reading(self) -> contextlib.AbstractContextManager[None]:
-        """Return the context in which an answer that does not say what is there is a failed read.
+    @contextlib.contextmanager
+    def reading(self, *, complete: bool = False) -> Generator[None]:
+        """Run one read, and note when it failed.
 
-        Without :attr:`complete` it changes nothing.
+        With *complete* or :attr:`complete`, an answer that does not say what is
+        there is such a failure.
         """
-        return _judging(self.host, self.site.netdev, strict=self.complete)
+        try:
+            with _judging(self.host, self.site.netdev, strict=complete or self.complete):
+                yield
+        except Exception:
+            self.unread = True
+            raise
+
+    def may(self, write: Write, view: SiteView) -> bool:
+        """Whether this change may do *write* to the root that *view* found, by what it did so far.
+
+        Every command that puts a root there or deletes one asks this first.
+        """
+        return may_write(
+            view.root,
+            write,
+            self.ownership,
+            own_device=view.side is not None,
+            detached=view.detached,
+            begun=self.touched,
+        )
 
     def footprints(self, view: SiteView) -> dict[Clear | None, bool]:
         """Return :func:`footprints` of what the timers held so far clear on *view*.
@@ -850,6 +936,16 @@ async def _pause(change: SiteChange, *, everything: bool = False) -> None:
     wanted = site_timers(change.site, change.selector, everything=everything)
     await pause_timers(change.host, wanted, change.timers, on_held=change.note)
     change.note()
+
+
+async def _pause_and_read(change: SiteChange, *, everything: bool = False) -> SiteView:
+    """Pause the timers this change owns and settle them; return what the site holds then."""
+    await _pause(change, everything=everything)
+    view = await _settle(change)
+    if change.ownership is Ownership.MARK:
+        # Discarding a timer takes several commands, and the mark is all that shows whose it is.
+        view = await change.view()
+    return view
 
 
 async def _act_on(
@@ -981,7 +1077,7 @@ def _unfinished_clear(
             f"there next: {change.advice(theirs)}"
         )
     return (
-        f"{said}. Then run '{change.owner.repair_line(None)}', which removes their timers, "
+        f"{said}. Then run {_repair_lines(change, others)}, which ends their timers, "
         "and impair those again"
     )
 
@@ -1057,6 +1153,27 @@ async def _retire_device(change: SiteChange) -> None:
         change.leave(said)
 
 
+def _takes_root(change: SiteChange, view: SiteView) -> bool:
+    """Whether a take-down deletes the root on otto's own device.
+
+    For a link that is every root of the kind and handle that otto writes,
+    altered or not, when the device goes: the root goes with it anyway.
+    """
+    if view.outputs is None or view.root is RootKind.NONE:
+        return False
+    placed = change.ownership is Ownership.LINK and not view.kept
+    return change.may(Write.REMOVE, view) or (
+        placed and owns_root(change.impairer, view.outputs.qdisc)
+    )
+
+
+def _is_for_another(change: SiteChange, tree: ScopedState) -> bool:
+    """Whether *change* is the clear of one port, and *tree* impairs something else."""
+    if change.prior is not None or change.selector is None:
+        return False
+    return tree.kind == "whole" or any(port != change.selector for port in tree.selectors)
+
+
 def _has_what_is_asked(change: SiteChange, tree: ScopedState) -> bool:
     """Whether *tree* has the impairment that *change* is about: its port's, or any at all."""
     if change.selector is not None:
@@ -1064,7 +1181,7 @@ def _has_what_is_asked(change: SiteChange, tree: ScopedState) -> bool:
     return tree.kind in ("whole", "scoped")
 
 
-async def _take_down(change: SiteChange) -> None:
+async def _take_down(change: SiteChange, seen: SiteView | None = None) -> None:
     """Remove all otto made for what *change*'s interface receives, and see that it went.
 
     The one removal, for an ended impairment, a killed install and an undone
@@ -1075,16 +1192,21 @@ async def _take_down(change: SiteChange) -> None:
     drop what the interface receives. Every failure is in the error raised,
     also when the host stops answering on the way.
 
-    What :attr:`SiteView.kept` speaks of stays, and is recorded.
+    What :attr:`SiteView.kept` speaks of stays, and is recorded. So does all of
+    it when the repair of one port finds another impairment there.
+
+    Every read has to say all that is there, and one that does not ends the
+    take-down: a redirect that otto misses would lose its device, and with it
+    all that the interface receives. *seen* is such a view, if the caller has one.
     """
     host, impairer = change.host, change.impairer
     wrong: list[RuntimeError] = []
     view: SiteView | None = None
     try:
-        view = await change.view()
-        if view.side is None:
+        view = seen or await change.view(complete=True)
+        if view.side is None or _is_for_another(change, view.tree):
             return
-        if view.device is not None and view.outputs and owns_root(impairer, view.outputs.qdisc):
+        if view.device is not None and _takes_root(change, view):
             there = _has_what_is_asked(change, view.tree)
 
             def record(outputs: TreeOutputs, there: bool = there) -> None:
@@ -1096,7 +1218,7 @@ async def _take_down(change: SiteChange) -> None:
                 await run_checked(host, impairer.clear_command(view.device))
             except (LinkCommandFailedError, LinkHostUnreachableError) as e:
                 wrong.append(e)
-            view = await change.view(seen=record)
+            view = await change.view(complete=True, seen=record)
             if view.outputs and view.outputs.state != ScopedState.clean() and not wrong:
                 left = _describe_tree(view.outputs.state)
                 wrong.append(LinkCommandFailedError(f"{view.device} still has [{left}]"))
@@ -1110,9 +1232,10 @@ async def _take_down(change: SiteChange) -> None:
         said = "; ".join(dict.fromkeys(str(e) for e in wrong))
         raise (LinkHostUnreachableError if lost else LinkCommandFailedError)(said)
     if view is not None and view.kept:
+        impaired = view.outputs is not None and view.outputs.state.kind != "clean"
+        said = "may still be impaired" if impaired else "is not impaired any more"
         change.leave(
-            f"{change.where} is not impaired any more, but otto's device {view.device} was kept, "
-            f"because {view.kept}"
+            f"{change.where} {said}, but otto's device {view.device} was kept, because {view.kept}"
         )
 
 
@@ -1122,14 +1245,23 @@ async def _remove_path(change: SiteChange, side: ReceiveSide) -> None:
     *side* is the last thing that was read, so nobody's filter goes with the
     hook. An empty hook does not show who made it, so it goes only when this
     change made it. A redirect to a device that is gone may be somebody else's.
+
+    The read after the hook went says whether the device is still the one that
+    *side* has, by its address and its index. Another one of that name stays.
     """
     host, netdev, created = change.host, change.site.netdev, change.created
     if side.hook is HookKind.OURS or (side.hook is HookKind.EMPTY and HOOK in created):
         await run_checked(host, hook_removal_command(netdev))
         created.discard(HOOK)
-        hook = (await change.receive_side()).hook
-        if hook is not HookKind.NONE:
+        now = await change.receive_side(complete=True)
+        if now.hook is not HookKind.NONE:
             raise LinkCommandFailedError(f"the receive hook of {netdev} did not go away")
+        if side.info is not None and (now.info is None or now.info.index != side.info.index):
+            created.discard(side.device)
+            if now.info is not None or now.taken:
+                change.kept = f"{side.device} is another device now, which {NOT_CREATED}"
+                change.leave(f"{change.where} is not impaired any more, but {change.kept}")
+            return
     elif side.hook is HookKind.EMPTY:
         change.leave(
             f"{change.where} has an empty ingress hook, and otto cannot tell who made it: "
@@ -1138,7 +1270,7 @@ async def _remove_path(change: SiteChange, side: ReceiveSide) -> None:
     elif side.gone:
         change.leave(f"{change.where}: {loss(host.id, netdev, side)}")
     if side.info is not None:
-        await remove_device(host, side.device, complete=change.complete)
+        await remove_device(host, side.device, complete=True)
         created.discard(side.device)
         change.removed = True
 
@@ -1168,12 +1300,19 @@ async def _put_back(changes: list[SiteChange]) -> None:
     If a sibling selector's own timer fires between a change's read and its
     verify, the verify fails on the missing sibling and this restores a
     selector that has just expired. Nothing locks the tree across that window.
+
+    Every read from here on has to say all that is there. A rollback deletes and
+    replaces by what it read, so what a listing left out would be lost. After a
+    read that failed it changes nothing more, with one exception: the timers are
+    judged by a complete read of their own, because one that is left paused never
+    clears anything.
     """
     for change in reversed(changes):
+        change.complete, change.unread = True, False
         if change.sentinel is not None:
             await _undo_launch(change, change.sentinel)
         if change.prior is not None:
-            if change.touched or change.sentinel is not None:
+            if change.touched:
                 await _undo_change(change, change.prior)
         elif change.emptied:
             await _retire_device(change)
@@ -1197,29 +1336,212 @@ async def _undo_launch(change: SiteChange, sentinel: str) -> None:
 
 
 async def _undo_change(change: SiteChange, prior: SiteView) -> None:
-    """Restore *prior* and check it by reading it back.
+    """Restore *prior* and check it by reading it back, or say what is not as it was.
 
     It is restored behind the protection's guard, not only the one read before
     the change: a leg that became protected is never restored unguarded. The
     restore also keeps any guard the live tree holds. When nothing was
     redirected before, what this change made is removed.
+
+    A root that somebody put there meanwhile stays. When the restore failed,
+    :func:`_clean_up` decides about what is left.
     """
-    tree, wrong = prior.tree, None
+    failed = f"{change.where} was not put back as it was"
+    tree = prior.tree
     if change.protection is not None and tree.kind in ("whole", "scoped"):
         tree = replace(tree, guard=_target_guard(tree.guard, change.protection.guard))
     try:
-        if prior.side is not None and not prior.side.feeds:
-            await _take_down(change)
-        else:
-            tree = await _connect(change, tree, await change.view())
-            view = await change.view()
-            wrong = _shortfall(tree, view, served=True)
+        view = await change.view()
+        theirs = _is_another_calls(change, view)
+        if not theirs and prior.side is not None and not prior.side.feeds:
+            await _take_down(change, view)
+            return
     except Exception as e:  # noqa: BLE001 - as above
+        change.leave(_not_known(change, prior, failed, e))
+        return
+    if theirs:
+        change.leave(f"{failed}: {theirs}")
+        return
+    if not _may_restore(change, view, tree):
+        change.leave(f"{failed}: a qdisc {NOT_CREATED} is there now")
+        return
+    try:
+        built = await _connect(change, tree, view)
+        view = await change.view()
+        wrong = _shortfall(built, view, served=True)
+        if wrong is None and tree.kind == "clean" and not _is_gone(prior, view):
+            wrong = "its root qdisc is still there"
+    except Exception as e:  # noqa: BLE001 - as above
+        if change.unread:
+            change.leave(_not_known(change, prior, failed, e))
+            return
         wrong = str(e)
     if wrong is not None:
-        change.leave(
-            f"{change.where} was not put back as it was: {wrong}; '{change.repair}' clears it"
-        )
+        left = await _clean_up(change, prior, f"{failed}: {wrong}")
+        if left:
+            change.leave(left)
+
+
+def _may_restore(change: SiteChange, view: SiteView, tree: ScopedState) -> bool:
+    """Whether *tree* may take the place of what *view* found; a clean one also of nothing."""
+    if tree.kind == "clean":
+        return _is_gone(change.prior, view) or change.may(Write.REMOVE, view)
+    return change.may(Write.PUT, view)
+
+
+def _is_gone(prior: SiteView | None, view: SiteView) -> bool:
+    """Whether *view* has no root but the kernel's own, or the empty one that *prior* had.
+
+    That one is left as it is, whoever made it: it impairs nothing.
+    """
+    if view.outputs is None:
+        return True
+    before = prior is not None and view.root is prior.root is RootKind.EMPTY
+    return before or _is_kernels(view.root, view.outputs.state)
+
+
+def _not_known(change: SiteChange, prior: SiteView, said: str, e: Exception) -> str:
+    """Add to *said* that *e* left otto without a view of the interface, and what to do."""
+    said += f". otto does not know what is there now ({e}); look with '{change.owner.look_line}'"
+    if prior.side is not None and not prior.side.feeds:
+        return f"{said}, and if anything of this is left, {_bare_repair(change)}"
+    if change.selector in prior.tree.selectors or prior.tree.kind == "whole":
+        return said
+    return f"{said}, and run {_repair(change, change.selector)} if anything of this is left"
+
+
+def _repair(change: SiteChange, port: Selector | None) -> str:
+    """Name the command that clears *port*, or everything, and that it takes a link's other way."""
+    both = "" if change.owner.name is None else " (both directions)"
+    return f"'{change.owner.repair_line(port)}'{both}"
+
+
+def _repair_lines(change: SiteChange, ports: list[Selector]) -> str:
+    """Return for each of *ports* the command that clears it, or ends a timer that it left."""
+    return ", ".join(_repair(change, port) for port in ports)
+
+
+def _bare_repair(change: SiteChange) -> str:
+    """Name the command that also removes otto's redirect and device, and what goes with them."""
+    others = "" if change.selector is None else ", which clears every other port there too"
+    return f"run {_repair(change, None)}{others}"
+
+
+def _is_another_calls(change: SiteChange, view: SiteView) -> str:
+    """Say that otto's device in *view* is another call's, or return ``""``.
+
+    The host rejected this call's create of it, so it was there. Neither it nor
+    its tree nor the redirect to it may be touched.
+    """
+    if view.device is None or not_made(view.device) not in change.created:
+        return ""
+    return f"a device {view.device} that this call did not make is there now"
+
+
+def _is_as_before(change: SiteChange, prior: SiteView, view: SiteView) -> bool:
+    """Whether *view* has exactly what *prior* had, behind a guard that is good enough."""
+    guard = view.tree.guard
+    if _shortfall(replace(prior.tree, guard=guard), view, served=True) is not None:
+        return False
+    if prior.tree.kind == "clean":
+        return _is_gone(prior, view)
+    return _is_guarded(change, prior, guard)
+
+
+async def _clean_up(change: SiteChange, prior: SiteView, said: str) -> str:
+    """Remove what a failed restore left of otto's, and return what to say; empty for nothing.
+
+    What is exactly as it was stays, when its guard is as good as it has to be.
+    Everything else of otto's goes with the root, because nothing would clear
+    it: a timer and a repair line name what was there, and not what is left.
+    """
+    try:
+        view = await change.view()
+        theirs = _is_another_calls(change, view)
+        if theirs:
+            return f"{said}. In its place, {theirs}"
+        if _is_as_before(change, prior, view):
+            return ""
+        if not _is_ottos_to_remove(change, prior, view):
+            return said + _what_is_left(change, prior, view)
+        if view.side is None:
+            await _root_run(change.host, change.impairer.clear_command(change.site.netdev))
+        else:
+            await _take_down(change, view)
+        view = await change.view()
+    except Exception as e:  # noqa: BLE001 - as in _put_back, the caller raises its own error
+        return _not_known(change, prior, said, e)
+    if prior.tree.kind == "clean" and _is_gone(prior, view):
+        return ""
+    return said + _what_is_left(change, prior, view)
+
+
+def _what_is_left(change: SiteChange, prior: SiteView, view: SiteView) -> str:
+    """Say what *view* has of *prior* after a restore that failed, and what to do.
+
+    To clear a port is only advised for one that was not there before. A tree
+    that otto cannot read does not show which ports are gone.
+    """
+    state = ScopedState.clean() if view.outputs is None else view.outputs.state
+    device = view.device or change.site.netdev
+    shown = f"; '{qdisc_command(device)}' on {change.host.id} shows what is there"
+    if state.kind == "foreign":
+        ports = _names(list(prior.tree.selectors)) or "it"
+        return f". otto cannot read what is there now: {ports} may still be impaired{shown}"
+    if state.kind == "whole":
+        return f"; all traffic there is impaired now; {_bare_repair(change)}"
+    said = _what_went(change, prior, state)
+    new = [port for port in state.selectors if port not in prior.tree.selectors]
+    installed = view.side is not None and view.device is not None and state.kind == "clean"
+    if new:
+        said += f"; {_repair_lines(change, new)} clears {_names(new)}"
+    elif installed and not view.root is prior.root is RootKind.EMPTY:
+        said += f"; {_bare_repair(change)}"
+    return said or shown
+
+
+def _names(ports: list[Selector]) -> str:
+    return ", ".join(port.describe() for port in ports)
+
+
+def _what_went(change: SiteChange, prior: SiteView, state: ScopedState) -> str:
+    """Say what of *prior* is not in *state*; empty when all of it is.
+
+    The timers of a port this change was not asked about are not paused, and not
+    its own to discard.
+    """
+    if prior.tree.kind == "whole":
+        return ". Nothing is impaired there any more" if state.kind == "clean" else ""
+    ports = sorted(
+        (p for p in prior.tree.selectors if p not in state.selectors), key=selector_order
+    )
+    if not ports:
+        return ""
+    are = "is" if len(ports) == 1 else "are"
+    said = f". {_names(ports)} {are} not impaired {'as before' if state.selectors else 'any more'}"
+    others = [port for port in ports if port != change.selector]
+    if others:
+        said += f"; an expire timer of {_names(others)} may still run: "
+        said += f"{_repair_lines(change, others)} ends it"
+    return said
+
+
+def _is_ottos_to_remove(change: SiteChange, prior: SiteView, view: SiteView) -> bool:
+    """Whether what a failed restore left is otto's own, and was not there before."""
+    ottos = (RootKind.OURS, RootKind.PARTS, RootKind.EMPTY)
+    return view.root in ottos and not _is_gone(prior, view) and change.may(Write.REMOVE, view)
+
+
+def _is_guarded(change: SiteChange, prior: SiteView, guard: Guard | None) -> bool:
+    """Whether an impairment behind *guard* may stay: it keeps all it has to, or all it kept.
+
+    A guard that only failed to grow made nothing worse.
+    """
+    needed = None if change.protection is None else change.protection.guard
+    if needed is None:
+        return True
+    had = _live_guard(prior.tree)
+    return guard is not None and (covers(guard, needed) or (had is not None and covers(guard, had)))
 
 
 async def _give_back_timers(change: SiteChange) -> None:
@@ -1401,6 +1723,7 @@ async def _apply(
     current: ScopedState,
     target: ScopedState,
     refresh: Selector | None = None,
+    rebuild: bool = False,
 ) -> bool:
     """Take *device* from *current* to *target*: the guard first, checked, then the impairment.
 
@@ -1409,36 +1732,34 @@ async def _apply(
 
     Each guard phase command must succeed, and the guard read back must be
     the target's, before anything impaired is sent. When the guard phase
-    fails after changing the host, the whole tree is deleted and the failure
-    is raised: a tree with half a guard is not one otto can read or repair,
-    and an unimpaired interface is the safe outcome. The one exception is a
-    tree that already held a guard, which this phase only adds ports to: its
-    entries are whole, so it is left as it is.
+    fails, that is raised, and nothing is deleted: nothing is impaired there
+    that was not before, and the rollback reads what is there before it
+    removes any of it.
+
+    A *rebuild* stops when the delete that it begins with is rejected: over
+    what is left, it would add filters that are there already, and no repair
+    can read that tree. Any other change goes on, and is put back when the read
+    after it shows another tree than was asked for.
     """
     host, impairer = change.host, change.impairer
     plan = site_plan(impairer, device, current=current, target=target, refresh=refresh)
-    grows = _live_guard(current) is not None
-    changed = False
     for command in plan.guard_phase:
         result = await _root_run(host, command)
         if not result.is_ok:
-            if changed and not grows:
-                await _root_run(host, impairer.clear_command(device))
             raise LinkCommandFailedError(
                 f"guard failed on {host.id}/{device}: {command!r} did not succeed"
                 f"{': ' + result.msg if result.msg else ''}"
             )
-        changed = True
     if plan.guard_phase:
         read = (await change.read_tree(device)).state.guard
         if read != target.guard:
-            if not grows:
-                await _root_run(host, impairer.clear_command(device))
             raise LinkCommandFailedError(
                 f"guard failed on {host.id}/{device}: the guard read back is "
                 f"{_describe_guard(read)}, not {_describe_guard(target.guard)}"
             )
     succeeded = True
+    for command in plan.clear_first:
+        await (run_checked if rebuild else _root_run)(host, command)
     for command in plan.impair_phase:
         succeeded = (await _root_run(host, command)).is_ok and succeeded
     return succeeded
@@ -1458,16 +1779,18 @@ async def _connect(change: SiteChange, target: ScopedState, view: SiteView) -> S
             the interface since it was read.
         ValueError: the device has a qdisc of somebody else's.
     """
-    host, impairer, netdev = change.host, change.impairer, change.site.netdev
+    host, netdev = change.host, change.site.netdev
     current = view.outputs.state if view.outputs else ScopedState.clean()
-    if view.side is None:
-        return await rebuild_tree(change, netdev, target, current)
-    device = view.side.device
+    device = netdev if view.side is None else view.side.device
+    if not _may_restore(change, view, target):
+        ensure_not_foreign(host, device, ScopedState.foreign())
     if view.device is None:
         await make_device(host, device, change.created, complete=change.complete)
-    elif view.outputs is not None and is_foreign_root(impairer, view.outputs.qdisc):
-        ensure_not_foreign(host, device, ScopedState.foreign())
-    built = await rebuild_tree(change, device, target, current)
+    built = target
+    if target.kind != "clean" or not _is_gone(change.prior, view):
+        built = await rebuild_tree(change, device, target, current)
+    if view.side is None:
+        return built
     wrong = _difference(built, (await change.read_tree(device)).state)
     if wrong is not None:
         raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
@@ -1523,7 +1846,7 @@ async def _start_timer(
 
     from ..lifecycle import compensate
 
-    change.sentinel = sentinel
+    change.sentinel, change.touched = sentinel, True
     await compensate(launch_and_confirm(), what=f"expire timer launch on {host.id}")
 
 
@@ -1618,14 +1941,14 @@ async def impair_site(
     selector, protection, owner = change.selector, change.protection, change.owner
     if not checked:
         await ensure_site_allowed(change)
-    await _pause(change)
-    view = await _settle(change)
+    view = await _pause_and_read(change)
     state = view.tree
     if view.side is not None:
         ensure_usable(host.id, site.netdev, view.side, owner)
     ensure_not_foreign(host, view.device or site.netdev, state)
     if view.kept:
         raise ValueError(f"refusing to impair {change.where}: {view.kept}")
+    _ensure_writable(change, view, Write.PUT)
     if selector is None and state.kind == "scoped":
         raise ValueError(
             f"{owner.subject(site)} has port-scoped impairments — "
@@ -1650,6 +1973,8 @@ async def impair_site(
             view = await change.view()
         if target.state.kind != "clean":
             await _connect(change, target.state, view)
+    elif view.side is None and target.state.kind == "clean" and not _has_root_of_ottos(state):
+        pass  # There is nothing to clear, and an empty root can be anybody's.
     elif selector is None or target.state != state:
         change.touched = True
         await _apply(change, device, current=state, target=target.state, refresh=target.refresh)
@@ -1755,11 +2080,7 @@ async def clear_site(change: SiteChange) -> ClearOutcome:
 async def _clear(change: SiteChange) -> None:
     """Pause the timers, clear and verify; *change* says whether there was something to clear."""
     host, site, selector = change.host, change.site, change.selector
-    await _pause(change, everything=selector is None)
-    view = await _settle(change)
-    if change.ownership is Ownership.MARK:
-        # Discarding a timer takes several commands, and the mark is all that shows whose it is.
-        view = await change.view()
+    view = await _pause_and_read(change, everything=selector is None)
     state, device = view.tree, view.device or site.netdev
     ensure_not_foreign(host, device, state)
     if view.side is not None and view.side.gone:
@@ -1770,9 +2091,7 @@ async def _clear(change: SiteChange) -> None:
         change.emptied = True
         return
     if selector is None:
-        # A clean state that still holds a guard is a root a timer left behind
-        # when it was discarded between its last leaf and its root delete.
-        if state.kind == "clean" and state.guard is None:
+        if not _has_root_of_ottos(state):
             return
         target = ScopedState.clean()
     else:
@@ -1784,6 +2103,7 @@ async def _clear(change: SiteChange) -> None:
         if selector not in state.selectors:
             return
         target = _without_selector(state, selector)
+    _ensure_writable(change, view, Write.REMOVE)
     # Said first, so that a clear that is cut short is finished and not left half done.
     change.emptied = site.way is Way.IN and target.kind == "clean"
 
@@ -1827,5 +2147,5 @@ async def rebuild_tree(
         state = ScopedState.clean()
     if state.kind != "clean":
         state = replace(state, guard=_target_guard(_live_guard(current), state.guard))
-    await _apply(change, device, current=current, target=state)
+    await _apply(change, device, current=current, target=state, rebuild=True)
     return state

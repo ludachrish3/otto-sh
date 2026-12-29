@@ -394,14 +394,19 @@ class TestWhatAFailedClearDidCanBeRead:
 
     @pytest.mark.asyncio
     async def test_another_port_that_went_is_not_what_was_asked_for(self) -> None:
-        """The first listing was cut off, so the port looked as if it was not there."""
+        """The root was empty when it was judged, and has a port by the time it is taken down."""
         host = await _impaired(Way.IN)
-        host.tree(IFB).qdisc = ROOT_LINE + "qdisc netem 40: parent 1:4 limit 1000 delay 50ms\n"
-        host.tree(IFB).filters = imp.scoped_filter_commands(netdev=IFB, band=4, selector=SIBLING)
-        host.rx.foreign[DEV] = SECOND_FILTER
-        _cut_off(host, f"tc qdisc show dev {IFB}")
+        tree, listing = host.tree(IFB), f"tc qdisc show dev {IFB}"
+        tree.qdisc = ROOT_LINE
+
+        def another() -> None:
+            tree.qdisc += "qdisc netem 40: parent 1:4 limit 1000 delay 50ms\n"
+            tree.filters = imp.scoped_filter_commands(netdev=IFB, band=4, selector=SIBLING)
+
+        host.timers.when(listing, lambda: host.timers.when(listing, another))
         change = SiteChange(host, imp, Site("test1", DEV, Way.IN), OWNER, PORT)
         assert not (await clear_site(change)).cleared
+        assert "netem 40:" in host.tree(IFB).qdisc, "a port nobody asked about stays"
 
     @pytest.mark.asyncio
     async def test_a_root_that_stays_was_not_removed(self) -> None:

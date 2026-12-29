@@ -224,6 +224,34 @@ class TestGuardedInstall:
         assert plan.impair_phase == (ROOT, band(4, D200), *filt(4, S))
 
 
+one_leaf = ScopedState.whole_link(params=D200)
+
+
+class TestADeleteTheRestIsBuiltOn:
+    """Over what is left without it, the filters would be there twice."""
+
+    @pytest.mark.parametrize(
+        "current",
+        [None, ScopedState.foreign(), ScopedState.clean(guard=GUARD), one_leaf],
+        ids=["unknown", "foreign", "a guard alone", "whole"],
+    )
+    def test_the_plan_names_it(self, current: ScopedState | None):
+        plan = site_plan(imp, DEV, current=current, target=one)
+        assert plan.clear_first == (CLEAR,)
+        assert plan.impair_phase == (ROOT, band(4, D200), *filt(4, S))
+        assert cmds(current, one) == [CLEAR, *plan.impair_phase]
+
+    def test_there_is_none(self):
+        for current, target in (
+            (ScopedState.clean(), one),
+            (one, ScopedState.clean()),
+            (one, two),
+            (None, one_leaf),
+            (None, gwhole),
+        ):
+            assert site_plan(imp, DEV, current=current, target=target).clear_first == ()
+
+
 class TestGuardedChange:
     def test_change_replaces_only_the_leaf(self):
         target = ScopedState.whole_link(params=L5, guard=GUARD)

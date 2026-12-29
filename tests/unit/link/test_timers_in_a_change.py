@@ -597,7 +597,7 @@ class TestOneSelector:
         assert "the clear of port 5201/tcp on test1/eth1.100 did not finish" in warning
         assert "sudo tc qdisc del dev eth1.100 root" in warning
         assert "every other impairment on eth1.100 with it" in warning
-        assert f"({SIBLING.describe()}). Then run 'otto link repair edge'" in warning
+        assert "(53/udp). Then run 'otto link repair edge --port 53 --proto udp'" in warning
         assert "impair those again" in warning
 
     @pytest.mark.asyncio
@@ -1286,7 +1286,8 @@ class TestARestoreThatFails:
         assert bed.test1.timers.running() == [bed.pids["test1"]]
         [warning] = _warnings(caplog)
         assert "test1/eth1.100 was not put back as it was" in warning
-        assert "otto link repair edge" in warning
+        assert "all traffic there is impaired now" in warning
+        assert "run 'otto link repair edge' (both directions)" in warning
 
     @pytest.mark.asyncio
     async def test_a_tree_without_the_footprint_discards_it(self, caplog) -> None:

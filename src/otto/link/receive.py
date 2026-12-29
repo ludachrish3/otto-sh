@@ -226,6 +226,14 @@ class ReceiveSide:
     clsact: bool = False
     """The hook is a ``clsact``. The read of the filters shows none of its own."""
 
+    @property
+    def detached(self) -> bool:
+        """Whether the read proved that nothing is sent to :attr:`device`.
+
+        A ``clsact`` hook proves nothing, because its own filters are not shown.
+        """
+        return not (self.feeds or self.clsact)
+
 
 _FILTER = "filter protocol all pref 1 u32( chain 0)?"
 
@@ -363,6 +371,37 @@ def ensure_filters_readable(output: str) -> None:
     was interrupted.
     """
     _ensure_holds(output, "filter")
+
+
+_ACTION = r"action order \d+:"
+_WHOLE_ACTION = rf"{_ACTION} (?!mirred )\S+ \S|{_ACTION} mirred [(]\w+ \w+ to \S+ \S+[)] \S"
+_U32_END = rf" fh \S+ order .* (?:[*]?flowid \S+:\S|terminal flowid .*(?:{_ACTION}|police ))"
+"""How far the last filter of a hook has to go: to its class, or to what it does when it has none.
+An action has words of its own, and a redirect says where to."""
+
+
+def _ensure_hook_readable(qdiscs: str, filters: str) -> None:
+    """Refuse listings of a receive hook that do not prove where its filters send packets.
+
+    Otto takes its device away when nothing is redirected to it. So no line may
+    break off before what shows that, and there are no filters without a hook.
+
+    Raises:
+        ValueError: the two listings do not say it, or contradict each other.
+    """
+    for line in qdiscs.splitlines():
+        words = line.split()
+        if words[1:2] in (["ingress"], ["clsact"]) and not is_receive_hook(words):
+            raise ValueError(f"cannot read the line {line!r}")
+    text = " ".join(filters.split())
+    if not text:
+        return
+    if not hook_kinds(qdiscs):
+        raise ValueError("there are filters of a receive hook, and no hook")
+    last = " ".join(re.split(r"(?m)^filter ", filters)[-1].split())
+    ended = re.search(_U32_END if " u32" in last else r" (?:fh|handle) \S", last)
+    if not ended or len(re.findall(_ACTION, text)) != len(re.findall(_WHOLE_ACTION, text)):
+        raise ValueError("the listing ends before it says where a filter sends packets")
 
 
 _INTERRUPTED = "Dump was interrupted"
@@ -552,17 +591,31 @@ async def run_checked(host: Any, command: str) -> None:
     _checked(host, command, await root_run(host, command))
 
 
+def not_made(what: str) -> str:
+    """Return what says, among the things a call created, that the host rejected *what*.
+
+    One that is there after that is not this call's, whatever it looks like.
+    """
+    return f"no {what}"
+
+
 async def _create(host: Any, created: set[str], what: str, command: str) -> None:
     """Run the *command* that creates *what*, and add it to *created* once the host says so.
 
     An interrupt waits for the answer, because what is there does not always
-    show who made it.
+    show who made it. For the same reason *created* also holds that the host
+    rejected it (:func:`not_made`).
     """
     from ..lifecycle import compensate
 
     async def ask() -> None:
-        await run_checked(host, command)
+        try:
+            await run_checked(host, command)
+        except CommandRejectedError:
+            created.add(not_made(what))
+            raise
         created.add(what)
+        created.discard(not_made(what))
 
     await compensate(ask(), what=command)
 
@@ -620,7 +673,8 @@ async def read_receive_side(
     answer runs no other command before that.
 
     With *strict* an answer that does not say what is there is a ``ValueError``
-    (:func:`ensure_qdiscs_readable`, :func:`ensure_filters_readable`).
+    (:func:`ensure_qdiscs_readable`, :func:`ensure_filters_readable`), and so
+    is one that does not prove where the hook sends packets.
     """
     if links is None:
         links = await read_links(host, strict=strict)
@@ -630,6 +684,7 @@ async def read_receive_side(
     if strict:
         ensure_qdiscs_readable(qdiscs)
         ensure_filters_readable(filters)
+        _ensure_hook_readable(qdiscs, filters)
     return parse_receive_side(netdev, links, qdisc_output=qdiscs, filter_output=filters)
 
 
@@ -639,6 +694,9 @@ async def make_device(
     """Create *device*, bring it up, and return it as it reads back; leave nothing on a failure.
 
     With *complete*, every listing has to be one that was not cut off.
+
+    A create that the host did not confirm leaves this call with no device: one
+    of that name was there before and may be in use, or the caller finds it.
 
     Raises:
         LinkCommandFailedError: a command failed, or the device is not what
@@ -653,12 +711,13 @@ async def make_device(
         await run_checked(host, set_up)
         info = await _read_back(host, device, complete=complete)
     except BaseException as exc:
-        with contextlib.suppress(Exception):  # it is in a warning, and *exc* says what went wrong
-            await compensate(
-                discard_device(host, device, created, complete=complete),
-                what=f"the removal of {device} on {host.id}",
-                held=held_cancellation(exc),
-            )
+        if device in created:
+            with contextlib.suppress(Exception):  # it is in a warning, and *exc* says why
+                await compensate(
+                    discard_device(host, device, created, complete=complete),
+                    what=f"the removal of {device} on {host.id}",
+                    held=held_cancellation(exc),
+                )
         raise
     return info
 
@@ -677,14 +736,16 @@ async def discard_device(
     """Remove *device* when it is this call's, or otto's by its address, and forget it.
 
     It is this call's when *created* says that the host confirmed its create.
-    A create that was rejected or lost its answer shows nothing. One that may
-    still be there is named in a warning, because the error alone could be
-    lost behind an interrupt.
+    A create that lost its answer shows nothing, so the address decides. One
+    that was rejected made nothing. A device that may still be there is named in
+    a warning, because the error alone could be lost behind an interrupt.
 
     With *complete*, a listing that was cut off does not show that it is gone.
     """
     try:
         if device not in created:
+            if not_made(device) in created:
+                return
             links = await read_links(host, strict=complete)
             if not is_own(links.get(device)):
                 return

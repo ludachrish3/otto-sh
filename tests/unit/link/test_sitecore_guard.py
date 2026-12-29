@@ -19,7 +19,14 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
 from otto.link.protect import Leg, LegKind, ProtectedTraffic
 from otto.link.site import Site, SiteOwner
-from otto.link.sitecore import SiteChange, clear_site, impair_site, read_site, rebuild_tree
+from otto.link.sitecore import (
+    SiteChange,
+    clear_site,
+    impair_site,
+    impair_sites,
+    read_site,
+    rebuild_tree,
+)
 
 from ._tc_render import KernelHost
 from ._timer_host import install_clock, timer_line
@@ -370,8 +377,18 @@ class _Plain(LinkImpairer):
         return imp.parse_read(output)
 
 
+async def _impair_or_undo(
+    host: KernelHost, params: ImpairmentParams, selector: Selector | None = None
+) -> None:
+    change = SiteChange(host, imp, SITE, OWNER, selector, _protection())
+    await impair_sites([change], params, expire=None, launch=never, made="done")
+
+
 class TestGuardPhaseFailure:
-    """A guard that did not go in stops the impairment, and a root this call made goes."""
+    """A guard that did not go in stops the impairment, and what this call made goes.
+
+    Each drives the change and its rollback together, as an impair of a link does.
+    """
 
     @pytest.mark.parametrize("index", range(1 + len(_guards())))
     @pytest.mark.asyncio
@@ -379,7 +396,7 @@ class TestGuardPhaseFailure:
         phase = [imp.guarded_root_command(netdev=DEV, shape="whole"), *_guards()]
         host = _host(fail_on=phase[index])
         with pytest.raises(LinkCommandFailedError, match="guard failed"):
-            await _impair(host, D50, protection=_protection())
+            await _impair_or_undo(host, D50)
         assert not any("netem" in c for c in host.sudo_commands)
         assert host.sudo_commands[: index + 1] == phase[: index + 1]
         if index == 0:
@@ -390,20 +407,19 @@ class TestGuardPhaseFailure:
             assert host.qdisc == ""
 
     @pytest.mark.asyncio
-    async def test_a_failed_guard_on_a_live_scoped_tree_removes_the_tree(self) -> None:
-        """Half a guard reads as a foreign tree that repair refuses: the tree goes instead."""
+    async def test_a_failed_guard_on_a_live_scoped_tree_puts_the_tree_back(self) -> None:
+        """Half a guard reads as a foreign tree. What was there comes back behind a whole one."""
         host = _host()
         host.watch = []  # a plain scoped tree is unguarded by design
         await _impair(host, D50, protection=None, selector=Selector(port=5201, proto="tcp"))
         host.sudo_commands.clear()
         host.fail_on = _guards()[3]
         with pytest.raises(LinkCommandFailedError, match="guard failed"):
-            await _impair(
-                host, L5, protection=_protection(), selector=Selector(port=53, proto="udp")
-            )
-        assert host.sudo_commands[-1] == imp.clear_command(DEV)
-        assert not any("netem" in c for c in host.sudo_commands)
-        assert (await _state(host)).kind == "clean"
+            await _impair_or_undo(host, L5, Selector(port=53, proto="udp"))
+        assert not any("loss" in c for c in host.sudo_commands)
+        restored = await _state(host)
+        assert restored.guard == GUARD
+        assert restored.selectors == {Selector(port=5201, proto="tcp"): (4, D50)}
 
     @pytest.mark.asyncio
     async def test_a_guard_read_back_that_differs_clears_and_raises(self) -> None:
@@ -418,7 +434,7 @@ class TestGuardPhaseFailure:
 
         host.exec = drop_a_guard  # type: ignore[method-assign]
         with pytest.raises(LinkCommandFailedError, match="guard read back"):
-            await _impair(host, D50, protection=_protection())
+            await _impair_or_undo(host, D50)
         assert not any("netem" in c for c in host.sudo_commands)
         assert host.sudo_commands[-1] == imp.clear_command(DEV)
 

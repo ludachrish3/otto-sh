@@ -150,14 +150,34 @@ otto --lab unix link impair edge --loss 0
 
 Clearing the *last* remaining parameter this way removes the qdisc entirely
 (`tc qdisc del`) — the same end state as `otto link repair` for that one
-placement.
+placement. If nothing is impaired there, there is nothing to clear. For received
+traffic, otto still removes a device of its own that an interrupted `impair` left.
 
-Every mutation is **verified**: after applying, otto re-reads the placement
-and compares it against what was just merged in. A mismatch — or any
-placement failing mid-way across a multi-placement `impair` (e.g. the far
-endpoint is unreachable) — rolls every placement already touched in *this*
-call back to its prior state before raising. There is never a half-applied
-impairment left behind.
+## When an impair fails
+
+otto **verifies** every change: it reads the interface again and compares it with
+what you asked for. If that differs, or if another interface of the same `impair`
+fails, otto puts back every interface it changed in this call. Then it reports the
+error.
+
+otto also checks what it put back. If that did not work, a warning names the
+interface, says what otto found there, and says what to do:
+
+- **A port is not impaired any more.** The host refused to restore what was there, and
+  otto removed what was left of it. That can include ports you did not change in this call.
+  Impair them again if you still need them.
+- **Only a part of a port range is impaired.** The warning names that part and the command
+  that clears it.
+- **Somebody else's qdisc is there now.** It appeared while otto was working, and otto
+  leaves it alone. Remove it yourself if you do not need it.
+- **otto does not know what is there.** The host did not answer, or its answer was cut
+  off. otto removes nothing more then, so part of the impairment can be left. When the
+  host answers again, look with `otto link list`, and repair what is still impaired.
+- **A device of otto's is left.** Run `otto link repair <link>`. That also clears every
+  other impairment of the link.
+
+A repair acts on both directions of the link. If the other direction is still impaired as
+you want it, impair it again afterwards.
 
 (expire-auto-clearing)=
 

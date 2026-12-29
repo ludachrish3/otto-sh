@@ -6,6 +6,7 @@ otto may remove.
 """
 
 import asyncio
+import contextlib
 import os
 import re
 import stat
@@ -17,6 +18,7 @@ import pytest
 
 from otto.link.commands import selector_clear_script, whole_clear_script
 from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
+from otto.link.model import Way
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ScopedState, Selector
 from otto.link.placement import parse_ip_link
@@ -42,7 +44,8 @@ from otto.link.receive import (
     redirect_commands,
     removal_script,
 )
-from otto.link.site import SiteOwner
+from otto.link.site import Site, SiteOwner
+from otto.link.sitecore import SiteChange, clear_site
 from otto.result import CommandResult, Status
 from tests._fixtures.ip_link import LINK_LO, link_line
 
@@ -555,6 +558,121 @@ async def _trial(host: ReceiveHost) -> None:
 REMAINS = f"otto's device {TRIAL} may still be there: 'sudo ip link del dev {TRIAL}' removes it"
 
 
+def _cuts(text: str) -> list[str]:
+    """*text* cut off in the middle of each word, and after it."""
+    ends = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
+    return list(dict.fromkeys(text[:at] for a, b in ends for at in ((a + b + 1) // 2, b)))
+
+
+INSTALLED_CUTS = [
+    pytest.param(userland, which, said, id=f"{userland}-{which}-{len(said)}")
+    for userland in USERLANDS
+    for which in ("qdisc", "filters")
+    for said in _cuts(getattr(_captures(userland)["installed"], which))
+]
+
+
+@pytest.mark.parametrize(("userland", "which", "said"), INSTALLED_CUTS)
+@pytest.mark.asyncio
+async def test_the_device_goes_only_when_nothing_is_redirected_to_it(
+    userland: str, which: str, said: str
+) -> None:
+    """Without it, all that the interface receives is lost, and any listing can be cut off."""
+    host, captured = _host(), _captures(userland)["installed"]
+    host.rx.install(IFB, DEV)
+    read = host._read
+    shown = {
+        f"tc qdisc show dev {DEV}": captured.qdisc,
+        f"tc filter show dev {DEV} parent ffff:": captured.filters,
+    }
+    shown[list(shown)[which == "filters"]] = said
+
+    def reads(cmd: str) -> CommandResult:
+        if cmd not in shown or DEV not in host.rx.hooks:
+            return read(cmd)
+        return host._ok(cmd, shown[cmd].replace(captured.device, IFB))
+
+    host._read = reads  # type: ignore[method-assign]
+    change = SiteChange(host, imp, Site("test1", DEV, Way.IN), SiteOwner("edge", "edge", "b->a"))
+    with contextlib.suppress(LinkCommandFailedError):
+        await clear_site(change)
+    assert IFB in host.rx.ifbs or DEV not in host.rx.hooks
+
+
+@pytest.mark.parametrize("userland", USERLANDS)
+@pytest.mark.parametrize("to", ["tap0", "mirred0", "a(b)", "*"])
+@pytest.mark.asyncio
+async def test_a_complete_redirect_to_another_device_is_a_complete_answer(
+    userland: str, to: str
+) -> None:
+    host, captured = _host(), _captures(userland)["installed"]
+    host.rx.install(IFB, DEV)
+    read, hook = host._read, f"tc filter show dev {DEV} parent ffff:"
+    said = captured.filters.replace(captured.device, to)
+    host._read = lambda cmd: host._ok(cmd, said) if cmd == hook else read(cmd)  # type: ignore[method-assign]
+    side = await read_receive_side(host, DEV, strict=True)
+    assert (side.hook, side.detached) == (HookKind.FOREIGN, True)
+
+
+@pytest.mark.parametrize("userland", USERLANDS)
+@pytest.mark.parametrize("state", [case[0] for case in CASES])
+@pytest.mark.asyncio
+async def test_every_captured_state_is_a_complete_answer(userland: str, state: str) -> None:
+    host, captured = _host(), _captures(userland)[state]
+    shown = {
+        "ip -o link show": captured.links,
+        f"tc qdisc show dev {CAPTURED_DEV}": captured.qdisc,
+        f"tc filter show dev {CAPTURED_DEV} parent ffff:": captured.filters,
+    }
+    host._read = lambda cmd: host._ok(cmd, shown[cmd])  # type: ignore[method-assign]
+    assert await read_receive_side(host, CAPTURED_DEV, strict=True) == _parse(captured)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        (
+            "filter protocol ip pref 7 u32 chain 0 \n"
+            "filter protocol ip pref 7 u32 chain 0 fh 801: ht divisor 1 \n"
+            "filter protocol ip pref 7 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 "
+            "*flowid ffff:1 not_in_hw \n  match 00000050/0000ffff at 20\n"
+        ),
+        (
+            "filter protocol all pref 49152 matchall chain 0 \n"
+            "filter protocol all pref 49152 matchall chain 0 handle 0x1 \n  not_in_hw\n"
+            "\taction order 1:  police 0x1 rate 1Mbit burst 10Kb mtu 2Kb action drop overhead 0b \n"
+        ),
+        (
+            "filter protocol all pref 1 bpf chain 0 \n"
+            "filter protocol all pref 1 bpf chain 0 handle 0x1 x.o:[tc] direct-action id 5\n"
+        ),
+    ],
+    ids=["a class", "a policer", "a program"],
+)
+@pytest.mark.asyncio
+async def test_a_filter_of_somebody_elses_that_redirects_nothing_is_a_complete_answer(
+    said: str,
+) -> None:
+    host = _host()
+    host.rx.install(IFB, DEV)
+    read, hook = host._read, f"tc filter show dev {DEV} parent ffff:"
+    host._read = lambda cmd: host._ok(cmd, said) if cmd == hook else read(cmd)  # type: ignore[method-assign]
+    assert (await read_receive_side(host, DEV, strict=True)).detached
+
+
+@pytest.mark.parametrize("kind", ["ingress", "clsact"])
+@pytest.mark.asyncio
+async def test_a_hook_that_is_not_shown_to_its_end_is_no_answer(kind: str) -> None:
+    """Its filters say nothing then, and it would read as no hook at all."""
+    host = _host()
+    host.rx.add(IFB)
+    read, qdiscs = host._read, f"tc qdisc show dev {DEV}"
+    said = f"qdisc noqueue 0: root refcnt 2 \nqdisc {kind} ffff: parent ffff:ff"
+    host._read = lambda cmd: host._ok(cmd, said) if cmd == qdiscs else read(cmd)  # type: ignore[method-assign]
+    with pytest.raises(ValueError, match="cannot read the line"):
+        await read_receive_side(host, DEV, strict=True)
+
+
 class TestTheTrial:
     @pytest.mark.asyncio
     async def test_it_runs_what_an_install_runs_and_leaves_nothing(self) -> None:
@@ -638,6 +756,25 @@ class TestTheTrial:
         with pytest.raises(LinkHostUnreachableError if lost else ValueError):
             await _trial(host)
         assert host.sudo_commands == [create]
+        assert list(host.rx.ifbs) == [TRIAL]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("interrupted", [False, True], ids=["", "interrupted"])
+    async def test_a_trial_of_another_otto_stays_when_the_create_is_rejected(
+        self, interrupted: bool
+    ) -> None:
+        """It has otto's address too, and this call did not make it."""
+        host = _host()
+        task = asyncio.ensure_future(_trial(host))
+
+        def theirs() -> None:
+            host.rx.add(TRIAL)
+            if interrupted:
+                task.cancel()
+
+        host.timers.when(device_commands(TRIAL)[0], theirs)
+        with pytest.raises(asyncio.CancelledError if interrupted else ValueError):
+            await task
         assert list(host.rx.ifbs) == [TRIAL]
 
     @pytest.mark.parametrize(

@@ -848,7 +848,7 @@ class TestAnUndoBesideSomebodyElse:
         assert host.tree(IFB).qdisc == FOREIGN_TREE
         assert host.timers.alive() == []
         said = _warnings(caplog)
-        assert "was not put back as it was: test1/ottoifb2 has a foreign qdisc" in said
+        assert "was not put back as it was: a qdisc otto did not create is there now" in said
 
 
 class TestExpiry:
@@ -967,7 +967,7 @@ class TestTheTimerAfterARestoreThatFailed:
     @pytest.mark.asyncio
     async def test_the_same_device_with_other_values_keeps_it(self, selector, caplog) -> None:
         host = await _impaired(selector)
-        await self._undone(host, selector, "tc qdisc replace")
+        await self._undone(host, selector, "tc qdisc")
         assert _own(host, selector) == BOTH, "the premise: the restore did not take"
         assert host.timers.running() == [host.timers.newest()]
         assert "was not put back as it was" in _warnings(caplog)
@@ -1010,8 +1010,8 @@ class TestTheTimerAfterARestoreThatFailed:
 
     @SCOPES
     @pytest.mark.asyncio
-    async def test_a_device_set_down_since_is_not_put_back(self, selector, caplog) -> None:
-        """The redirect and the tree are as before, and still nothing arrives."""
+    async def test_a_device_set_down_since_goes(self, selector, caplog) -> None:
+        """The redirect and the tree are as before, and nothing arrives until they are gone."""
         host = await _impaired(selector)
         change = SiteChange(host, imp, SITE, OWNER, selector)
         await impair_site(change, L5, expire=None, launch=launch_timer)
@@ -1019,7 +1019,8 @@ class TestTheTimerAfterARestoreThatFailed:
         await undo_changes([change], RuntimeError("a later end failed"))
         said = _warnings(caplog)
         assert "was not put back as it was: everything it receives is lost" in said
-        assert host.timers.running() == [host.timers.newest()]
+        assert host.rx.clean
+        assert host.timers.alive() == []
 
 
 @SCOPES

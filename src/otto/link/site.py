@@ -115,6 +115,11 @@ class SiteOwner:
         """Return the option that impairs only what *host_id* sends."""
         return f"--from {host_id}"
 
+    @property
+    def look_line(self) -> str:
+        """The command that shows what is impaired."""
+        return "otto link list"
+
     def repair_line(self, selector: Selector | None) -> str:
         """Return the command that clears *selector* here, or all of it (:func:`repair_line`)."""
         return repair_line(self.name, selector)
