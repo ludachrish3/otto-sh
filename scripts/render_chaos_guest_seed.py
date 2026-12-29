@@ -8,9 +8,10 @@ Every render function below reads the guest it is given from there; ``CHAOS_GUES
 reboot guest's row, and the default of every render function. The cloud-config files are
 JSON under a ``#cloud-config`` header, which is valid YAML.
 
-Its mirrors are pinned by three guards: the test file
+Its mirrors are pinned by four guards: the test file
 ``tests/unit/scripts/test_render_chaos_guest_seed.py``,
-``tests/unit/host/test_chaos_guest_lab_entries.py`` and the lab data in
+``tests/unit/host/test_chaos_guest_lab_entries.py`` (the reboot guest's lab row),
+``tests/unit/host/test_module_guest_lab_entries.py`` (the module guests') and the lab data in
 ``tests/_fixtures/lab_data/tech1/lab.jsonnet``.
 
 Usage (exactly one mode per call). ``--guest ELEMENT`` picks the guest of ``--dest``,

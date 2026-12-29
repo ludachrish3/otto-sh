@@ -1545,6 +1545,25 @@ def test_unix_bed_hosts_follow_the_view_and_no_view_is_the_whole_file(whole_lab)
     assert bed_reap.unix_bed_hosts(whole_lab, LAB) == bed_reap.unix_bed_hosts(whole_lab, LAB, None)
 
 
+def test_the_module_guests_are_reaped_only_by_the_view_that_names_them():
+    from scripts.lab_health import _host_id, _load_hosts
+
+    guests = ["ubumod1-qemu", "ubumod2-qemu"]
+    every = {
+        _host_id(h): FakeHost(_host_id(h), hop=h.get("hop"))
+        for view in (None, ["modules"])
+        for h in _load_hosts(LAB, view)
+    }
+    whole_lab = FakeLab(every)
+    assert [h.id for h in bed_reap.unix_bed_hosts(whole_lab, LAB, ["modules"])] == [
+        "test1",
+        "test2",
+        *guests,
+    ]
+    for view in (None, ["unix"], ["chaos"]):
+        assert not set(guests) & {h.id for h in bed_reap.unix_bed_hosts(whole_lab, LAB, view)}
+
+
 def test_the_full_reap_hands_the_view_to_the_console_step(tmp_path, monkeypatch):
     seen = []
 

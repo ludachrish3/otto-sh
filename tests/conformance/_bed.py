@@ -125,7 +125,9 @@ BED_LABS: list[str] = ["unix", "busybox", "embedded"]
 # `kmodcov` holds the old-kernel guests behind test1
 # (docs/architecture/subsystems/kmodcov-guests.md): booted on demand by the
 # kmodcov suite, never by default, so no conformance cell may reach them.
-LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos", "kmodcov"})
+# `modules` holds the kernel-module guests behind test1 and test2, which only a runner has: its
+# hosts test1 and test2 are crossed through `unix`, its guests never.
+LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos", "kmodcov", "modules"})
 
 # The bed's sudo facts, per (element, login), from the guests' provisioning
 # (`sudo` in scripts/bed/hosts.json, applied by scripts/bed/provision/base.sh): `test` is a password

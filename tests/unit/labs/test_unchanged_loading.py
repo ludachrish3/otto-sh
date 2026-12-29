@@ -589,6 +589,8 @@ def test_every_configured_lab_loads_as_before(tmp_path):
     # generated into a copy and merged into the golden: again the input lab
     # file changed, not otto's loading, and nothing else in the golden moved.
     # The eleven plain guests were added to the golden the same way.
+    # The modules lab (test1, test2 and the two module guests) was added the same way; every
+    # other lab's entry is as it was.
     got = loading(tmp_path)
     _no_temporary_path(json.dumps(got), tmp_path)
     assert got == json.loads(LOADING_GOLDEN.read_text())

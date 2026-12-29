@@ -2935,6 +2935,292 @@
         "test1"
       ]
     },
+    "modules": {
+      "hosts": {
+        "local": {
+          "class": "LocalHost",
+          "id": "local",
+          "logins": [],
+          "source_lab": "modules"
+        },
+        "test1": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": true,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 0,
+            "rows": 24,
+            "server": "",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "test1",
+          "hop": null,
+          "id": "test1",
+          "interfaces": {
+            "bbeth-1350": {
+              "ip": "198.51.100.18",
+              "subnet": "198.51.100.16/30"
+            },
+            "eth2": {
+              "ip": "192.168.1.11",
+              "subnet": "192.168.1.0/24"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "10.10.200.11",
+          "lab_info": "modules",
+          "logins": [
+            "mysql",
+            "nocred",
+            "test",
+            "vagrant"
+          ],
+          "os_type": "unix",
+          "resources": [],
+          "source_lab": "modules"
+        },
+        "test2": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": true,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 4001,
+            "rows": 24,
+            "server": "test1",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "test2",
+          "hop": null,
+          "id": "test2",
+          "interfaces": {
+            "eth2": {
+              "ip": "192.168.1.12",
+              "subnet": "192.168.1.0/24"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "10.10.200.12",
+          "lab_info": "modules",
+          "logins": [
+            "mysql",
+            "nocred",
+            "test",
+            "vagrant"
+          ],
+          "os_type": "unix",
+          "resources": [
+            "test2-console"
+          ],
+          "source_lab": "modules"
+        },
+        "ubumod1-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": true,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 0,
+            "rows": 24,
+            "server": "",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "ubumod1",
+          "hop": "test1",
+          "id": "ubumod1-qemu",
+          "interfaces": {
+            "eth1": {
+              "ip": "203.0.113.9",
+              "subnet": "203.0.113.8/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.9",
+          "lab_info": "modules",
+          "logins": [
+            "test",
+            "vagrant"
+          ],
+          "os_type": "unix",
+          "resources": [],
+          "source_lab": "modules"
+        },
+        "ubumod2-qemu": {
+          "class": "UnixHost",
+          "console_options": {
+            "cols": 400,
+            "dial": "ssh",
+            "echo_negotiation_timeout": 3.0,
+            "encoding": false,
+            "escapes_iac": true,
+            "extra": {},
+            "login": true,
+            "login_prompt": null,
+            "login_timeout": 10.0,
+            "logout": true,
+            "password_prompt": null,
+            "port": 0,
+            "rows": 24,
+            "server": "",
+            "settle": 0.5,
+            "write_chunk_delay": 0.0,
+            "write_chunk_size": 0
+          },
+          "element": "ubumod2",
+          "hop": "test2",
+          "id": "ubumod2-qemu",
+          "interfaces": {
+            "eth1": {
+              "ip": "203.0.113.13",
+              "subnet": "203.0.113.12/30"
+            }
+          },
+          "inventory_backend": "",
+          "inventory_key": "",
+          "ip": "203.0.113.13",
+          "lab_info": "modules",
+          "logins": [
+            "test",
+            "vagrant"
+          ],
+          "os_type": "unix",
+          "resources": [],
+          "source_lab": "modules"
+        }
+      },
+      "links": {
+        "bb1350-qemu--test1": {
+          "a": {
+            "host": "test1",
+            "interface": "bbeth-1350",
+            "ip": "198.51.100.18",
+            "port": null
+          },
+          "b": {
+            "host": "bb1350-qemu",
+            "interface": "eth0",
+            "ip": "198.51.100.17",
+            "port": null
+          }
+        },
+        "local--test1": {
+          "a": {
+            "host": "local",
+            "interface": null,
+            "ip": "",
+            "port": null
+          },
+          "b": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          }
+        },
+        "local--test2": {
+          "a": {
+            "host": "local",
+            "interface": null,
+            "ip": "",
+            "port": null
+          },
+          "b": {
+            "host": "test2",
+            "interface": null,
+            "ip": "10.10.200.12",
+            "port": null
+          }
+        },
+        "test1--test2": {
+          "a": {
+            "host": "test1",
+            "interface": "eth2",
+            "ip": "192.168.1.11",
+            "port": null
+          },
+          "b": {
+            "host": "test2",
+            "interface": "eth2",
+            "ip": "192.168.1.12",
+            "port": null
+          }
+        },
+        "test1--ubumod1-qemu": {
+          "a": {
+            "host": "test1",
+            "interface": null,
+            "ip": "10.10.200.11",
+            "port": null
+          },
+          "b": {
+            "host": "ubumod1-qemu",
+            "interface": null,
+            "ip": "203.0.113.9",
+            "port": null
+          }
+        },
+        "test2--ubumod2-qemu": {
+          "a": {
+            "host": "test2",
+            "interface": null,
+            "ip": "10.10.200.12",
+            "port": null
+          },
+          "b": {
+            "host": "ubumod2-qemu",
+            "interface": null,
+            "ip": "203.0.113.13",
+            "port": null
+          }
+        }
+      },
+      "metadata": {
+        "modules": {
+          "description": "kernel-module guests behind test1 and test2, which only a runner has",
+          "requested_only": true
+        }
+      },
+      "resources": [
+        "test1",
+        "test2",
+        "ubumod1",
+        "ubumod2"
+      ]
+    },
     "unix": {
       "hosts": {
         "local": {

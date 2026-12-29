@@ -2263,6 +2263,9 @@ GitHub runner's, say). It names that **view** of the bed: the labs, from the
 lab file's `labs` table, that the run may use, comma-separated (`BED_LABS=unix`).
 An empty `BED_LABS` means the whole bed. `--labs` is the same setting on
 `scripts/bed_lease.py` and the other scripts (there, an empty value is refused).
+A lab whose `metadata` sets `requested_only: true` (`modules`, the guests only a runner has) is in
+a view that names it and in no other, so the whole bed never probes, reaps, reserves or counts
+its guests, and `BED_LABS=modules` does.
 
 Only the commands that read or clean hosts, and the suites that touch only
 the hosts of the labs they name, accept a view: `make bed-reap`, `make vm-health`,

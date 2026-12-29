@@ -748,3 +748,116 @@ def test_the_lab_file_s_unreserved_guests_are_the_kmodcov_ones() -> None:
     tokens = bed_parts.unreserved_guest_tokens()
     assert {"kg515-64", "kg2616-32"} <= tokens
     assert not {"test1", "test4", "bb1161", "ubu2404", "zephyr37_fat"} & tokens
+
+
+def test_the_module_guests_are_the_modules_part_s_and_no_guest_of_the_guests_part() -> None:
+    modules = bed_parts.module_guest_tokens()
+    assert {"ubumod1", "ubumod2", "ubumod1-qemu", "ubumod2-qemu", "203.0.113.9"} <= modules
+    assert not {"test1", "test2", "kg515-64", "ubu2404", "bb1161"} & modules
+    assert not modules & bed_parts.lab_guest_tokens(), "no guest mark would make them reachable"
+    assert not modules & bed_parts.unreserved_guest_tokens(), "they are not refused as unreserved"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "make modules",
+        "/proc/modules",
+        "/lib/modules/6.8.0",
+        "make -C /lib/modules/x/build modules",
+        "modules.dep",
+        "BED_LABS=modules_extra make vm-health",
+    ],
+)
+def test_the_modules_lab_is_not_read_in_the_words_that_only_look_like_it(text: str) -> None:
+    assert not bed_parts.module_guest_pattern().search(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["BED_LABS=modules make vm-health", "BED_LABS=modules", "unix,modules", "modules,unix"],
+)
+def test_the_modules_lab_is_read_where_a_lab_list_names_it(text: str) -> None:
+    assert bed_parts.module_guest_pattern().search(text)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return 'ubumod1'",
+        "return 'ubumod2-qemu'",
+        "return 'a,modules'",
+        "return 'BED_LABS=modules make vm-health'",
+        "return 'BED_LABS=unix,modules make vm-health'",
+    ],
+)
+def test_an_unmarked_item_naming_a_module_guest_is_refused(
+    pytester: pytest.Pytester, body: str
+) -> None:
+    source = f"""
+        import pytest
+        pytestmark = pytest.mark.integration
+
+        def test_x():
+            {body}
+        """
+    _lone(_problems(pytester, test_own=source), "test_own.py::test_x", "not `bed_modules`")
+
+
+def test_a_guest_marked_item_naming_a_module_guest_is_refused(pytester: pytest.Pytester) -> None:
+    problems = _problems(
+        pytester,
+        test_own="""
+        import pytest
+        pytestmark = [pytest.mark.integration, pytest.mark.bed_guests]
+
+        def test_x():
+            return "ubumod1"
+        """,
+    )
+    _lone(problems, "test_own.py::test_x", "'ubumod1'", "not `bed_modules`")
+
+
+def test_a_modules_item_naming_a_module_guest_and_the_lab_is_accepted(
+    pytester: pytest.Pytester,
+) -> None:
+    assert not _problems(
+        pytester,
+        test_loader="""
+        import pytest
+        pytestmark = [pytest.mark.integration, pytest.mark.bed_modules]
+
+        def test_x():
+            return ("ubumod1", "BED_LABS=modules")
+        """,
+    )
+
+
+def test_the_bare_word_modules_is_not_the_lab(pytester: pytest.Pytester) -> None:
+    """A kbuild target, `/proc/modules` and `/lib/modules` are not a view naming the lab."""
+    assert not _problems(
+        pytester,
+        test_prose="""
+        import pytest
+        pytestmark = pytest.mark.integration
+
+        def test_x():
+            return ["make", "modules", "cat /proc/modules", "/lib/modules/x", "kernel modules"]
+        """,
+    )
+
+
+def test_a_file_naming_a_module_guest_needs_one_of_its_tests_to_be_bed_modules(
+    pytester: pytest.Pytester,
+) -> None:
+    problems = _problems(
+        pytester,
+        test_file="""
+        import pytest
+        pytestmark = pytest.mark.integration
+        TABLE = {"guest": "ubumod2"}
+
+        def test_x(): pass
+        """,
+    )
+    _lone(problems, "test_file.py", "'ubumod2'", "`bed_modules`")

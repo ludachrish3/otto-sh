@@ -18,7 +18,9 @@ script sees exactly the document otto loads:
   :func:`load_cell_labs` does so after registering the cell's custom frames.
 - :func:`resolve_labs` is the one decision of which labs a run's bed has (its
   "view"); :func:`cell_hosts` and :func:`management_addresses` keep to the
-  hosts those labs hold.
+  hosts those labs hold. A lab whose ``metadata`` says ``requested_only`` is in
+  a view only when the view names it, so the whole bed, which names no lab,
+  never holds the hosts only that lab has (:data:`REQUESTED_ONLY`).
 
 Usage::
 
@@ -41,6 +43,16 @@ if TYPE_CHECKING:
 
 CUSTOM_HOSTS = Path(__file__).resolve().parent.parent / "tests" / "custom_hosts"
 """The shared frame package the cell's labs need (``zephyr-inline``); projects ``init`` it."""
+
+
+REQUESTED_ONLY = "requested_only"
+"""The lab ``metadata`` key that keeps a lab out of the whole bed.
+
+A lab that sets it to ``true`` is in a view that names it and in no other. The guests only a
+runner has (``modules``) are declared that way: the local bed has none, so a run that names no
+view neither probes, reaps, reserves nor counts them. The key is data in the lab file, so no
+script spells a lab's name to leave it out.
+"""
 
 
 def cell_render_inputs(path: Path) -> "RenderInputs | None":
@@ -100,11 +112,38 @@ def entry_host_id(host: dict[str, Any]) -> str:
     return make_host_id(host["element"], host.get("board"), host.get("slot"))
 
 
+def default_labs(path: Path) -> list[str]:
+    """Return the labs of the whole bed: every declared lab but the ones that are requested only.
+
+    A lab is requested only when its ``metadata`` sets :data:`REQUESTED_ONLY` to ``true``.
+    """
+    document = read_cell_document(path)
+    left_out = requested_only_labs(document)
+    return [name for name in document["labs"] if name not in left_out]
+
+
+def requested_only_labs(document: dict[str, Any]) -> set[str]:
+    """Return the names of the labs of *document* that are requested only.
+
+    THE one decision of which labs the whole bed leaves out, over a lab document (the cell's,
+    or one a test made). A lab is requested only when its ``metadata`` sets
+    :data:`REQUESTED_ONLY` to ``true``.
+    """
+    return {
+        name
+        for name, lab in document["labs"].items()
+        if isinstance(lab, dict)
+        and isinstance(lab.get("metadata"), dict)
+        and lab["metadata"].get(REQUESTED_ONLY) is True
+    }
+
+
 def resolve_labs(path: Path, names: "list[str] | None") -> list[str]:
     """Return the labs a run's bed has: *names* checked against the cell's ``labs`` table.
 
-    THE one decision of what a view is. ``None`` is every declared lab (no view
-    named); otherwise *names* in the order given, each once. A name the file
+    THE one decision of what a view is. ``None`` is the whole bed (no view named):
+    every declared lab but the requested-only ones (:func:`default_labs`); otherwise
+    *names* in the order given, each once, requested-only labs included. A name the file
     does not declare, or an empty list, is refused, never read as "everything"
     or "nothing": a script that holds, probes or reaps the wrong set of hosts
     is worse than one that stops.
@@ -117,7 +156,7 @@ def resolve_labs(path: Path, names: "list[str] | None") -> list[str]:
 
     declared = list(read_cell_document(path)["labs"])
     if names is None:
-        return declared
+        return default_labs(path)
     if not names:
         raise LabRepositoryError(
             f"no lab named for the view of {path}; declared labs: {', '.join(declared)}"
@@ -153,7 +192,8 @@ def cell_hosts(path: Path, labs: "list[str] | None" = None) -> list[dict[str, An
     ``element``/``element_id`` itself: they are stamped back on here, which is
     exactly what otto's own loader does before host validation.
 
-    ``None`` for *labs* is every entry of the file. Otherwise it is the view
+    ``None`` for *labs* is every entry of the file, but those only a requested-only lab holds
+    (:data:`REQUESTED_ONLY`). Otherwise it is the view
     (:func:`resolve_labs`): the entries whose host the loaded labs hold
     (:func:`load_cell_labs`), so a lab's membership is otto's own reading. A
     view that holds no host is refused: nothing to probe is not "healthy".
@@ -161,6 +201,9 @@ def cell_hosts(path: Path, labs: "list[str] | None" = None) -> list[dict[str, An
     from otto.host.builtin_hosts import is_builtin_host
 
     names = None if labs is None else resolve_labs(path, labs)
+    if names is None and requested_only_labs(read_cell_document(path)):
+        # the whole bed leaves a requested-only lab out: its hosts are the view's, not the file's
+        names = resolve_labs(path, None)
     wanted = None
     if names is not None:
         # the loader injects the built-in runner host into every lab: not a declaration

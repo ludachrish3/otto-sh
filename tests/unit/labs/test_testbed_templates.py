@@ -116,10 +116,18 @@ def test_tech1_inventory_twin_composes_the_same_labs(tmp_path):
 
 
 def test_reach_prints_addresses_only(capsys):
-    """``reach`` prints each host's management address, one per line, and nothing else."""
+    """``reach`` prints each host's management address, one per line, and nothing else.
+
+    The guests of a requested-only lab are not the whole bed's, so they are not printed.
+    """
     assert _lab_document.main(["reach", str(lab_data_path("tech1"))]) == 0
     out = capsys.readouterr().out
-    expected = [h["ip"] for e in tech1_document()["elements"] for h in e["hosts"]]
+    expected = [
+        h["ip"]
+        for e in tech1_document()["elements"]
+        for h in e["hosts"]
+        if e["labs"] != ["modules"]
+    ]
     assert out.splitlines() == expected
     assert "password" not in out
     assert "vagrant" not in out

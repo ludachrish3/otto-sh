@@ -101,6 +101,13 @@ def test_the_view_names_the_guests_no_script_starts(view):
     assert all(host.startswith("kg") for host in unserved)
 
 
+def test_the_whole_bed_holds_none_of_the_module_guests_and_their_view_holds_them():
+    """The local bed has no module guests: no view names them there, and the whole bed does not."""
+    whole = bed_view(LAB)
+    assert not {"ubumod1-qemu", "ubumod2-qemu"} & (whole.hosts | set(whole.unserved))
+    assert {"ubumod1-qemu", "ubumod2-qemu"} <= bed_view(LAB, ["modules"]).hosts
+
+
 def test_a_view_with_no_guest_reads_no_guest_lab(monkeypatch):
     """A guest lab that does not load must not stop a bed that has no guest."""
     asked = []

@@ -83,6 +83,7 @@ from contextlib import contextmanager
 from otto.context import OttoContext, reset_context, set_context
 from otto.host.factory import create_host_from_dict
 from otto.labs.loader import Lab
+from scripts._lab_document import requested_only_labs
 from tests._fixtures.labdata import element_for, flatten_lab_doc, host_data, lab_document
 
 # The name the venue's lab answers to. It reaches a reader in two places: the
@@ -119,16 +120,21 @@ def hop_targets(tech: str) -> "list[str]":
     ``tests/unit/test_conformance_bed.py`` asserts the OUTCOME -- both links
     present -- which is what a narrowed pass would break.
 
+    A guest that only a requested-only lab holds is left out: the bed this venue
+    runs on does not have it, so its hop is no hop of this venue.
+
     A hop naming an element the lab data does not declare raises here rather
     than at open time, where it would arrive as an otto ``KeyError`` about a
     lab this tree assembled.
     """
-    entries = flatten_lab_doc(lab_document(tech))
+    document = lab_document(tech)
+    requested = requested_only_labs(document)
+    entries = flatten_lab_doc(document, with_labs=True)
     declared = {entry["element"] for entry in entries}
     targets: "list[str]" = []
     for entry in entries:
         hop = entry.get("hop")
-        if hop is None or hop in targets:
+        if hop is None or hop in targets or (entry["labs"] and requested >= set(entry["labs"])):
             continue
         if hop not in declared:
             raise KeyError(

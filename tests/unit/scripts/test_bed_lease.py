@@ -915,10 +915,14 @@ def test_a_view_leases_only_its_labs_resources_and_the_record_keeps_it(root):
 
 
 def test_no_view_leases_every_declared_lab_as_it_always_did(root):
-    """The differential: no ``--labs`` reserves what the whole table requires, and no view."""
-    from scripts._lab_document import read_cell_document
+    """The differential: no ``--labs`` reserves what the whole table requires, and no view.
 
-    declared = list(read_cell_document(LAB)["labs"])
+    The whole table is every lab but the requested-only ones, which the local bed has no hosts
+    for: the pinned set below is what it reserved before they were declared.
+    """
+    from scripts._lab_document import resolve_labs
+
+    declared = resolve_labs(LAB, None)
     assert _run(root, "acquire", "--pid", str(ME)) == 0
     rec = _record(root)
     assert rec.get("labs") is None
@@ -941,6 +945,18 @@ def test_no_view_leases_every_declared_lab_as_it_always_did(root):
     cell = bed_lease.load_cell(LAB, root)
     assert cell.labs == declared
     assert getattr(cell, "view", None) is None
+
+
+def test_no_view_reserves_none_of_the_module_guests_and_their_view_reserves_them(root):
+    assert _run(root, "acquire", "--pid", str(ME)) == 0
+    assert not {"ubumod1", "ubumod2"} & set(_record(root)["resources"])
+    # A run that holds the whole bed does not hold them, so a nested view cannot reach them.
+    assert _run(root, "--labs", "modules", "acquire", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    assert _run(root, "release", "--pid", str(ME), "--force") == 0
+    assert _run(root, "--labs", "modules", "acquire", "--pid", str(ME)) == 0
+    rec = _record(root)
+    assert rec["labs"] == ["modules"]
+    assert {"test1", "test2", "ubumod1", "ubumod2"} <= set(rec["resources"])
 
 
 @pytest.mark.parametrize("labs", ["nope", "unix,nope", ""])

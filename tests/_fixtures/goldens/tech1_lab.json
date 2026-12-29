@@ -33,12 +33,19 @@
                 "kg515-32-plain", "kg617-64", "kg617-64-gcov", "kg617-64-plain"
             ],
             "metadata": {"description": "old-kernel kmodcov guests behind test1"}
+        },
+        "modules": {
+            "resources": ["test1", "test2", "ubumod1", "ubumod2"],
+            "metadata": {
+                "description": "kernel-module guests behind test1 and test2, which only a runner has",
+                "requested_only": true
+            }
         }
     },
     "elements": [
         {
             "name": "test1",
-            "labs": ["unix", "busybox", "kmodcov"],
+            "labs": ["unix", "busybox", "kmodcov", "modules"],
             "resources": ["test1-chassis"],
             "metadata": {"role": "hub"},
             "hosts": [
@@ -68,7 +75,7 @@
         },
         {
             "name": "test2",
-            "labs": ["unix"],
+            "labs": ["unix", "modules"],
             "hosts": [
                 {
                     "ip": "10.10.200.12",
@@ -1189,6 +1196,54 @@
                     "toolchain": {"gcov": "/home/vagrant/build/kmodcov-kernels/gcov-15-wrapper"},
                     "interfaces": {
                         "eth0": {"ip": "203.0.113.234", "subnet": "203.0.113.232/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "ubumod1",
+            "labs": ["modules"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.9",
+                    "os_type": "unix",
+                    "board": "qemu",
+                    "os_name": "ubuntu",
+                    "os_version": "24.04",
+                    "valid_terms": ["ssh"],
+                    "valid_transfers": ["scp", "sftp", "nc"],
+                    "is_virtual": true,
+                    "hop": "test1",
+                    "creds": [
+                        {"login": "vagrant", "password": "vagrant"},
+                        {"login": "test", "password": "Password1"}
+                    ],
+                    "interfaces": {
+                        "eth1": {"ip": "203.0.113.9", "subnet": "203.0.113.8/30"}
+                    }
+                }
+            ]
+        },
+        {
+            "name": "ubumod2",
+            "labs": ["modules"],
+            "hosts": [
+                {
+                    "ip": "203.0.113.13",
+                    "os_type": "unix",
+                    "board": "qemu",
+                    "os_name": "ubuntu",
+                    "os_version": "24.04",
+                    "valid_terms": ["ssh"],
+                    "valid_transfers": ["scp", "sftp", "nc"],
+                    "is_virtual": true,
+                    "hop": "test2",
+                    "creds": [
+                        {"login": "vagrant", "password": "vagrant"},
+                        {"login": "test", "password": "Password1"}
+                    ],
+                    "interfaces": {
+                        "eth1": {"ip": "203.0.113.13", "subnet": "203.0.113.12/30"}
                     }
                 }
             ]

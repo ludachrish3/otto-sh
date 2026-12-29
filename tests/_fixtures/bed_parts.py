@@ -24,7 +24,10 @@ the item:
   labs, so it does not reserve that host; its own tier (`kmodcov`) takes it out of the
   bed half, or the lab joins the list;
 - an item without `bed_modules` that loads or unloads a kernel module, or installs a `kmod`
-  product, in its own function or in a fixture or helper it uses from `tests/`.
+  product, in its own function or in a fixture or helper it uses from `tests/`;
+- an item without `bed_modules` that names a kernel-module guest (`ubumod1`, `ubumod2`) or the
+  `modules` lab in a list of labs (`BED_LABS=modules`): the guests only a runner has are the
+  modules part's hosts, so they are no guest of the guests part (`module_guest_tokens`).
 
 What a test names is read independently of the marks it is checked against. Read, for an item:
 
@@ -84,6 +87,10 @@ GUEST_MARKS = frozenset({"embedded", "bed_guests"})
 MODULES_MARK = "bed_modules"
 """The mark that puts a bed-half item in `coverage-bed-modules`."""
 
+MODULES_LAB = "modules"
+"""The lab of the kernel-module guests. Its guests belong to the modules part, not the guests part:
+a test that names one, or the lab, is judged by `bed_modules` (:func:`module_guest_tokens`)."""
+
 PART_MARKS: dict[str, frozenset[str]] = {
     "guests": GUEST_MARKS,
     "modules": frozenset({MODULES_MARK}),
@@ -110,6 +117,15 @@ _LOADS_A_MODULE = re.compile(
 """What loads or unloads a kernel module, or declares a `kmod` product that otto installs."""
 
 
+def in_modules_lab_only(host: dict[str, Any]) -> bool:
+    """Whether *host*, an entry of ``flat_hosts(tech, with_labs=True)``, is a module guest.
+
+    A host of the `modules` lab and of no lab the bed otherwise carries: test1 and test2 are in
+    that lab too, and are Unix VMs, so only the hosts that are in no other lab are guests.
+    """
+    return host.get("labs") == [MODULES_LAB]
+
+
 def in_unix_lab(host: dict[str, Any]) -> bool:
     """Whether *host*, an entry of ``flat_hosts(tech, with_labs=True)``, is in the `unix` lab.
 
@@ -134,33 +150,60 @@ def unix_lab_elements(tech: str = "tech1") -> frozenset[str]:
     )
 
 
+def _host_tokens(host: dict[str, Any]) -> set[str]:
+    """The names, address and host id of one flat lab entry; what a test writes to reach it."""
+    from otto.host.remote_host import make_host_id
+
+    tokens: set[str] = set()
+    for key in ("element", "name", "ip"):
+        value = host.get(key)
+        if isinstance(value, str) and value:
+            tokens.add(value)
+    element = host.get("element")
+    if isinstance(element, str) and element:
+        tokens.add(make_host_id(element, host.get("board"), host.get("slot")))
+    return tokens
+
+
+@functools.cache
+def module_guest_tokens(tech: str = "tech1") -> frozenset[str]:
+    """Return the names, addresses and host ids of every kernel-module guest *tech*'s lab file has.
+
+    They are in no lab the guests part reserves and are not Unix VMs of the unix part, so a test
+    that reaches one is in the modules part: marked `bed_modules`, which is the part whose bed
+    holds them (:func:`module_guest_evidence`).
+    """
+    from tests._fixtures.labdata import flat_hosts
+
+    tokens: set[str] = set()
+    for host in flat_hosts(tech, with_labs=True):
+        if in_modules_lab_only(host):
+            tokens |= _host_tokens(host)
+    return frozenset(tokens)
+
+
 @functools.cache
 def lab_guest_tokens(
     tech: str = "tech1", *, sharing_no_lab_with: frozenset[str] | None = None
 ) -> frozenset[str]:
     """Return the names, addresses and host ids of every host *tech*'s lab file keeps out of `unix`.
 
+    The module guests are left out: they have a part of their own (:func:`module_guest_tokens`).
+
     A host id is what the loader makes of the element, board and slot (`zephyr37-llext`), made
     by the function that makes it (`otto.host.remote_host.make_host_id`). With
     *sharing_no_lab_with*, only the hosts none of whose labs is among those: the guests a view
     holding exactly those labs does not carry (:func:`unreserved_guest_tokens`).
     """
-    from otto.host.remote_host import make_host_id
     from tests._fixtures.labdata import flat_hosts
 
     tokens: set[str] = set()
     for host in flat_hosts(tech, with_labs=True):
-        if in_unix_lab(host):
+        if in_unix_lab(host) or in_modules_lab_only(host):
             continue
         if sharing_no_lab_with is not None and sharing_no_lab_with & set(host.get("labs", [])):
             continue
-        for key in ("element", "name", "ip"):
-            value = host.get(key)
-            if isinstance(value, str) and value:
-                tokens.add(value)
-        element = host.get("element")
-        if isinstance(element, str) and element:
-            tokens.add(make_host_id(element, host.get("board"), host.get("slot")))
+        tokens |= _host_tokens(host)
     return frozenset(tokens)
 
 
@@ -326,31 +369,55 @@ def in_the_bed_half(item: Any) -> bool:
     return bool({"integration", "embedded"} & marks)
 
 
-def guest_evidence(
-    item: Any, tokens: frozenset[str], guest_groups: frozenset[str], root: Path = TESTS_ROOT
-) -> str | None:
-    """Return why *item* reaches a guest outside the unix lab, or None when nothing it names is."""
+def _item_evidence(
+    item: Any,
+    tokens: frozenset[str],
+    pattern: re.Pattern[str],
+    groups: frozenset[str],
+    root: Path,
+) -> tuple[str, str] | None:
+    """Return ``(kind, what)`` for the first thing in *item* that names one of *tokens*, or None.
+
+    THE one walk of an item's evidence, in order: the parametrize id, a parameter value, an
+    ``xdist_group`` of *groups*, then the strings of the function, its fixtures and its helpers
+    (a *pattern* match). The kinds are ``id``, ``value``, ``group`` and ``code``.
+    """
     named = param_id_parts(item.nodeid) & tokens
     if named:
-        return f"its parameter id names {', '.join(sorted(named))}"
+        return "id", ", ".join(sorted(named))
     callspec = getattr(item, "callspec", None)
     if callspec is not None:
         valued = set().union(*(tokens_named(v, tokens) for v in callspec.params.values()))
         if valued:
-            return f"a parameter value names {', '.join(sorted(valued))}"
-    groups = {
+            return "value", ", ".join(sorted(valued))
+    joined = {
         (mark.args[:1] or (mark.kwargs.get("name"),))[0]
         for mark in item.iter_markers(name="xdist_group")
     }
-    held = groups & guest_groups
+    held = joined & groups
     if held:
-        return f"it joins the guest xdist group {', '.join(sorted(held))}"
-    pattern = _token_pattern(tokens)
+        return "group", ", ".join(sorted(held))
     for code in _code_of(item, for_guests=True):
         found = _spelled(code, pattern, root)
         if found:
-            return f"its function, a fixture or a helper spells {found!r}"
+            return "code", found
     return None
+
+
+def guest_evidence(
+    item: Any, tokens: frozenset[str], guest_groups: frozenset[str], root: Path = TESTS_ROOT
+) -> str | None:
+    """Return why *item* reaches a guest outside the unix lab, or None when nothing it names is."""
+    found = _item_evidence(item, tokens, _token_pattern(tokens), guest_groups, root)
+    if found is None:
+        return None
+    kind, what = found
+    return {
+        "id": f"its parameter id names {what}",
+        "value": f"a parameter value names {what}",
+        "group": f"it joins the guest xdist group {what}",
+        "code": f"its function, a fixture or a helper spells {what!r}",
+    }[kind]
 
 
 def module_evidence(item: Any, root: Path = TESTS_ROOT) -> str | None:
@@ -360,6 +427,35 @@ def module_evidence(item: Any, root: Path = TESTS_ROOT) -> str | None:
         if found:
             return found
     return None
+
+
+_MODULES_LAB_NAMED = re.compile(
+    rf"(?<=[=,]){re.escape(MODULES_LAB)}(?![\w.\-])|(?<![\w.\- ]){re.escape(MODULES_LAB)}(?=,)"
+)
+"""The modules lab named in a list of labs (`BED_LABS=modules`, `unix,modules`, `modules,unix`).
+
+It follows `=` or `,` and may be followed by a space (`BED_LABS=modules make vm-health`). The bare
+word is not read: a test spells it as the kbuild target (`make modules`), in `/proc/modules` and
+in `/lib/modules`, in six bed files today, and none of them names the lab."""
+
+
+@functools.cache
+def module_guest_pattern(tech: str = "tech1") -> re.Pattern[str]:
+    """What a string writes when it names a module guest or the modules lab."""
+    tokens = module_guest_tokens(tech)
+    words = [_token_pattern(tokens).pattern] if tokens else []
+    return re.compile("|".join([*words, _MODULES_LAB_NAMED.pattern]))
+
+
+def module_guest_evidence(item: Any, root: Path = TESTS_ROOT) -> str | None:
+    """Return what in *item* names a module guest or the modules lab, or None.
+
+    Read as a guest is (:func:`guest_evidence`, through :func:`_item_evidence`): the parametrize
+    id, a parameter value, then the strings of the function and of the fixtures and helpers it
+    calls (a conftest's autouse fixture is left out).
+    """
+    found = _item_evidence(item, module_guest_tokens(), module_guest_pattern(), frozenset(), root)
+    return None if found is None else found[1]
 
 
 def file_evidence(path: Path, pattern: re.Pattern[str]) -> tuple[str, int] | None:
@@ -394,6 +490,7 @@ def _file_problems(
         for pattern, wanted, mark in (
             (guest_pattern, GUEST_MARKS, "either guest mark"),
             (_LOADS_A_MODULE, frozenset({MODULES_MARK}), "`bed_modules`"),
+            (module_guest_pattern(), frozenset({MODULES_MARK}), "`bed_modules`"),
         ):
             hit = None if wanted & marks else file_evidence(path, pattern)
             if hit:
@@ -461,7 +558,7 @@ def guard_items(
             if why:
                 found.append((item, f"{item.nodeid}: {why}, but it is marked neither guest mark"))
         if "modules" not in held:
-            loaded = module_evidence(item, root)
+            loaded = module_evidence(item, root) or module_guest_evidence(item, root)
             if loaded:
                 found.append(
                     (item, f"{item.nodeid}: it reaches {loaded!r}, but it is not `bed_modules`")

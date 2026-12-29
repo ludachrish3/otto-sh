@@ -14,8 +14,10 @@ import pytest
 from otto.labs.errors import LabRepositoryError
 from scripts import _lab_document
 from scripts._lab_document import (
+    REQUESTED_ONLY,
     add_labs_argument,
     cell_hosts,
+    default_labs,
     entry_host_id,
     management_addresses,
     read_cell_document,
@@ -39,8 +41,41 @@ def _members(lab: str) -> list[str]:
 # --- resolve_labs: the one decision of what a view is ------------------------------
 
 
-def test_no_view_is_every_declared_lab():
-    assert resolve_labs(LAB, None) == list(read_cell_document(LAB)["labs"])
+def test_no_view_is_every_declared_lab_but_the_requested_only_ones():
+    declared = list(read_cell_document(LAB)["labs"])
+    assert resolve_labs(LAB, None) == [lab for lab in declared if lab != "modules"]
+    assert default_labs(LAB) == resolve_labs(LAB, None)
+
+
+def test_a_requested_only_lab_is_in_the_view_that_names_it():
+    assert resolve_labs(LAB, ["modules"]) == ["modules"]
+    assert resolve_labs(LAB, ["unix", "modules"]) == ["unix", "modules"]
+
+
+def test_requested_only_is_data_of_the_lab_not_a_name_the_script_knows(monkeypatch):
+    """Any lab whose metadata says so is left out of the whole bed, and no other is."""
+    table = {
+        "a": {"resources": []},
+        "b": {"metadata": {REQUESTED_ONLY: True}},
+        "c": {"metadata": {"description": "no key"}},
+        "d": {"metadata": {REQUESTED_ONLY: False}},
+    }
+    monkeypatch.setattr(_lab_document, "read_cell_document", lambda path: {"labs": table})
+    assert resolve_labs(LAB, None) == ["a", "c", "d"]
+    assert resolve_labs(LAB, ["b"]) == ["b"]
+
+
+def test_requested_only_labs_is_the_one_rule_over_any_document():
+    document = {
+        "labs": {
+            "a": {"resources": []},
+            "b": {"metadata": {REQUESTED_ONLY: True}},
+            "c": {"metadata": {"description": "no key"}},
+            "d": {"metadata": {REQUESTED_ONLY: False}},
+            "e": {"metadata": {REQUESTED_ONLY: "yes"}},
+        }
+    }
+    assert _lab_document.requested_only_labs(document) == {"b"}
 
 
 def test_a_view_is_its_names_in_order_each_once():
@@ -66,17 +101,35 @@ def test_an_empty_view_is_refused_not_read_as_all_or_none():
 # --- cell_hosts and management_addresses -------------------------------------------
 
 
+def _only_in_requested_labs(host) -> bool:
+    """Whether *host*'s element is in no lab but ``modules``, the one requested-only lab."""
+    return host["labs"] == ["modules"]
+
+
 def test_no_view_is_the_whole_document_in_order():
-    """The differential: no view is every entry of the document, as the fixtures flatten it."""
-    expected = flat_hosts("tech1")
+    """The differential: no view is every entry of the document, as the fixtures flatten it,
+    but the guests only a requested-only lab holds (the local bed has none)."""
+    expected = [h for h in flat_hosts("tech1", with_labs=True) if not _only_in_requested_labs(h)]
+    assert len(expected) == len(flat_hosts("tech1")) - 2
 
     def key(h):
-        """Every key of the entry but the credentials, whose passwords each reader wraps itself."""
-        return {k: v for k, v in h.items() if k != "creds"}
+        """Every key of the entry but the credentials, whose passwords each reader wraps itself,
+        and the lab membership only the fixtures stamp on."""
+        return {k: v for k, v in h.items() if k not in ("creds", "labs")}
 
     assert [key(h) for h in cell_hosts(LAB)] == [key(h) for h in expected]
     assert cell_hosts(LAB, None) == cell_hosts(LAB)
     assert management_addresses(LAB) == [h["ip"] for h in expected if "ip" in h]
+
+
+def test_the_module_guests_are_in_the_view_that_names_them_and_in_no_other():
+    named = _ids(cell_hosts(LAB, ["modules"]))
+    assert named == ["test1", "test2", "ubumod1-qemu", "ubumod2-qemu"]
+    guests = [i for i in named if i.startswith("ubumod")]
+    for view in (None, ["unix"], ["busybox"], ["embedded"], ["chaos"], ["kmodcov"]):
+        assert not set(guests) & set(_ids(cell_hosts(LAB, view))), view
+        assert not set(management_addresses(LAB, view)) & {"203.0.113.9", "203.0.113.13"}, view
+    assert set(management_addresses(LAB, ["modules"])) >= {"203.0.113.9", "203.0.113.13"}
 
 
 def test_the_unix_view_holds_exactly_the_unix_vms():
@@ -86,7 +139,7 @@ def test_the_unix_view_holds_exactly_the_unix_vms():
     assert management_addresses(LAB, ["unix"]) == [h["ip"] for h in hosts]
 
 
-@pytest.mark.parametrize("lab", ["unix", "busybox", "embedded", "chaos", "kmodcov"])
+@pytest.mark.parametrize("lab", ["unix", "busybox", "embedded", "chaos", "kmodcov", "modules"])
 def test_a_view_holds_what_the_document_declares_for_that_lab_in_document_order(lab):
     assert _ids(cell_hosts(LAB, [lab])) == _members(lab)
 

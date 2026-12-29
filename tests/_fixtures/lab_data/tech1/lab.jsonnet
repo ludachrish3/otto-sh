@@ -144,7 +144,7 @@ local kmodcovElement(g) = {
 
 
 local test1 = ubuntuVm(1, unixBed(3) + {
-  labs: ['unix', 'busybox', 'kmodcov'],
+  labs: ['unix', 'busybox', 'kmodcov', 'modules'],
   resources: ['test1-chassis'],
   metadata: { role: 'hub' },
   host+: {
@@ -155,7 +155,7 @@ local test1 = ubuntuVm(1, unixBed(3) + {
 });
 
 local test2 = ubuntuVm(2, unixBed(3) + {
-  labs: ['unix'],
+  labs: ['unix', 'modules'],
   host+: {
     valid_terms: ['telnet', 'ssh', 'console'],
     valid_transfers: ['nc', 'scp', 'sftp', 'ftp'],
@@ -178,6 +178,36 @@ local test4 = ubuntuVm(4, {
     },
   },
 });
+
+// The kernel-module guests: one Ubuntu 24.04 QEMU guest behind test1 and one behind test2, where a
+// runner loads modules without touching test1 and test2. The local bed has none yet, so the lab
+// that holds them is `requested_only`: a run that names no view never holds, probes or reaps
+// them. Each sits on a /30 of its own (203.0.113.8/30 and .12/30), guest side first.
+// GUESTS in scripts/render_chaos_guest_seed.py is the source of truth for these literals
+// (tests/unit/host/test_module_guest_lab_entries.py holds the two equal).
+local moduleGuest(n) =
+  local subnet = 4 * (n + 1);
+  {
+    name: 'ubumod%d' % n,
+    labs: ['modules'],
+    hosts: [
+      {
+        ip: '203.0.113.%d' % (subnet + 1),
+        os_type: 'unix',
+        board: 'qemu',
+        os_name: 'ubuntu',
+        os_version: '24.04',
+        valid_terms: ['ssh'],
+        valid_transfers: ['scp', 'sftp', 'nc'],
+        is_virtual: true,
+        hop: 'test%d' % n,
+        creds: creds,
+        interfaces: {
+          eth1: { ip: '203.0.113.%d' % (subnet + 1), subnet: '203.0.113.%d/30' % subnet },
+        },
+      },
+    ],
+  };
 
 {
   labs: {
@@ -207,6 +237,13 @@ local test4 = ubuntuVm(4, {
     kmodcov: {
       resources: ['test1'] + [g.id for g in kmodcovGuests],
       metadata: { description: 'old-kernel kmodcov guests behind test1' },
+    },
+    modules: {
+      resources: ['test1', 'test2', 'ubumod1', 'ubumod2'],
+      metadata: {
+        description: 'kernel-module guests behind test1 and test2, which only a runner has',
+        requested_only: true,
+      },
     },
   },
   elements: [
@@ -588,7 +625,7 @@ local test4 = ubuntuVm(4, {
         },
       ],
     },
-  ] + [kmodcovElement(g) for g in kmodcovGuests],
+  ] + [kmodcovElement(g) for g in kmodcovGuests] + [moduleGuest(n) for n in [1, 2]],
   links: [
     {
       endpoints: [
