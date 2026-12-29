@@ -24,6 +24,7 @@ from tests._fixtures.bed_hygiene import (
     _DOCKER_PS_PROBE,
     _NC_LISTENER_PROBE,
     _NETDEV_PROBE,
+    CONTAINER_TIMER_NETDEV,
     HygieneSnapshot,
     ProbeFailedError,
     QdiscReads,
@@ -32,6 +33,7 @@ from tests._fixtures.bed_hygiene import (
     echo_pids,
     format_hygiene_report,
     format_residual_report,
+    impair_timers_listed,
     listener_pids,
     netcat_listeners,
     netdevs_listed,
@@ -828,6 +830,18 @@ async def test_a_timer_scan_that_cannot_list_processes_is_a_failed_probe_not_no_
     host = _ScriptedHost(canned_outputs={IMPAIR_PS_COMMAND: PS_FAILED})
     with pytest.raises(ProbeFailedError, match=r"otto-impair.*@ps-failed"):
         await snapshot_host(host)
+
+
+def test_a_timer_of_a_disposable_container_is_no_leftover_of_its_host():
+    """A host's ``ps`` lists the processes of its containers, and two tests can run at once."""
+    from otto.link.sentinel import timer_sentinel
+
+    lines = [
+        f"{pid} 00:01 {timer_sentinel('e2e', netdev, None)} -c sleep 600"
+        for pid, netdev in ((101, CONTAINER_TIMER_NETDEV), (102, "eth2"))
+    ]
+    found = impair_timers_listed("\n".join(lines), "test1")
+    assert [(t.pid, t.netdev) for t in found] == [(102, "eth2")]
 
 
 def test_an_echo_is_residual_dirt_and_a_new_one_is_a_leftover():

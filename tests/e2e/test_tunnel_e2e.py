@@ -94,7 +94,7 @@ from otto.tunnel.discovery import discover_observations
 from otto.tunnel.model import TunnelHop, make_tunnel_id
 from otto.utils import wait_for_async
 from tests._fixtures._host_pool import lease_unix_host
-from tests._fixtures.bed_hygiene import argv_pattern
+from tests._fixtures.bed_hygiene import CONTAINER_TIMER_NETDEV, argv_pattern
 from tests._fixtures.labdata import host_data
 from tests._fixtures.paths import TESTS_ROOT
 from tests._fixtures.tunnel_bed import (
@@ -560,11 +560,13 @@ async def test_an_expire_timer_is_paused_continued_and_discarded_in_oldos(
         container = hosts["oldos"]
 
         async def _start(clear: str, expire: int) -> list[HeldTimer]:
-            launched = await launch_clear_timer(container, "e2e", "oldos0", clear, expire)
+            launched = await launch_clear_timer(
+                container, "e2e", CONTAINER_TIMER_NETDEV, clear, expire
+            )
             assert launched.result.is_ok, launched
             pid = await confirm_timer(
                 container,
-                timer_sentinel("e2e", "oldos0", None),
+                timer_sentinel("e2e", CONTAINER_TIMER_NETDEV, None),
                 known=(),
                 seen=[],
                 cleared=_marked,
