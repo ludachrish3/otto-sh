@@ -2,10 +2,23 @@
 
 *Reference.*
 
-List every delay, packet loss or other impairment that otto has on one Unix
-host's network interfaces, with its parameters, whoever placed it. No link has
-to name the interface. To add or clear an impairment, see
-{doc}`../../link/index`.
+Make the network of one Unix host slow or lossy, make it normal again, and see
+what otto impairs there. You name the host and one of its network interfaces. You
+do not need a [link](../../link/index.md), which is how otto impairs the
+connection between two hosts of your lab.
+
+This adds 50 ms to everything `test1` sends and receives on one interface, for five
+minutes:
+
+```bash
+otto host test1 impair --delay 50 --expire 300
+```
+
+This clears it earlier:
+
+```bash
+otto host test1 repair
+```
 
 The host has to be marked `netem_capable` in `lab.json`:
 
@@ -13,8 +26,165 @@ The host has to be marked `netem_capable` in `lab.json`:
 { "ip": "10.10.200.11", "netem_capable": true }
 ```
 
-otto sends no command to a host without the flag, and the verb refuses it (exit
+otto sends no command to a host without the flag, and all three verbs refuse it (exit
 status 1). See {doc}`../../../configuration/lab/host-fields`.
+
+:::{warning}
+Only one otto may change an interface at a time. That holds for these verbs and for
+`otto link`. Two at once can undo each other's work.
+:::
+
+## Impair an interface
+
+```bash
+otto host test1 impair -i eth1 --loss 2 --direction in
+otto host test1 impair --rate 10mbit --port 5201 --proto tcp
+```
+
+| Option | Description |
+| ------ | ----------- |
+| `--interface`, `-i` | The interface to impair. Without it, see [Which interface otto takes](#which-interface-otto-takes). |
+| `--direction` | `out` impairs only what the interface sends, `in` only what it receives. Without it, both are impaired. |
+| `--delay`, `--jitter`, `--loss`, `--rate`, `--corrupt`, `--duplicate`, `--reorder` | What to do to the traffic. Give at least one. They mean the same as for [`otto link impair`](../../link/impair.md). |
+| `--port`, `--proto`, `--side` | Impair only the traffic of one port, or of a range `START:END`. See {doc}`../../link/port-scoped`. |
+| `--expire` | Clear the impairment by itself after this many seconds. See [auto-clearing](../../link/impair.md#--expire-auto-clearing). |
+
+With both directions, `--delay 50` adds 50 ms to each, so a round trip takes 100 ms
+longer.
+
+A second `impair` changes only the parameters you give, and a zero clears one:
+`--delay 0`. The report shows what is impaired after the call:
+
+```console
+$ otto host test1 impair --delay 50 --expire 60
+impaired test1/eth1  out: delay 50ms (timer seen)  in: delay 50ms (timer seen)
+$ otto host test1 impair --delay 0 --direction out
+impaired test1/eth1  out: cleared
+```
+
+`timer seen` means that otto saw the `--expire` timer run on the host. `expired already`
+means that the timer had come due before otto looked for it.
+
+The timer is not kept: a second `impair` without `--expire` removes the earlier timer, and
+what is impaired then stays until you clear it. With `--expire`, the time starts again
+from zero.
+
+With `--port`, the report is about that port only. Other ports of the interface can be
+impaired too, and `otto host test1 impairments` lists them all:
+
+```console
+$ otto host test1 impair --rate 10mbit --port 5201 --proto tcp
+impaired test1/eth1 5201/tcp  out: rate 10mbit  in: rate 10mbit
+```
+
+otto reads the interface again after each change. When the change fails, otto puts back
+what was there. If that does not work, a warning names the interface and the command to
+run (see [When an impair fails](../../link/impair.md#when-an-impair-fails)).
+
+When the change worked and an earlier timer could not be removed, the new impairment
+stays, and otto names the timer. The exit status is 1 when that timer may still clear the
+interface. When it is paused, it can clear nothing, and otto only warns.
+
+### Which interface otto takes
+
+Without `-i`, otto takes:
+
+1. the interface the host declares under
+   [`interfaces`](../../../configuration/lab/network-interfaces.md) in `lab.json`, when it
+   is the only one there
+2. the interface otto logs in through, when the host declares none
+
+A host that declares several needs `-i`:
+
+```text
+host 'test1' declares several interfaces: eth1, eth2; name one with -i
+```
+
+With `-i`, name an interface the host declares, or the one otto logs in through. otto
+refuses any other, because it cannot know who depends on it. To allow it, declare it in
+`lab.json`. For a host you build in Python, pass `interfaces`.
+
+### otto keeps its own login
+
+You can impair the interface that otto logs in through, also with `--loss 100`. otto
+then leaves its own login traffic unimpaired, and the report names what is exempt:
+
+```console
+$ otto host test1 impair --loss 100 --expire 300
+impaired test1/eth0  out: loss 100% (timer seen)  in: loss 100% (timer seen)
+  out exempt: TCP source port 22, ARP, DHCP (UDP 67, 68), ICMP destination-unreachable, IPv4 packets with options
+  in exempt: TCP destination port 22, ARP, DHCP (UDP 67, 68), ICMP destination-unreachable, IPv4 packets with options
+```
+
+Pass `--expire` there. If otto loses the host later, the timer clears the impairment
+without it. It cannot help when the session is lost before the timer starts (see
+[What the guard promises](../../link/safety.md#what-the-guard-promises)). The refusals in
+{doc}`../../link/safety` hold here too.
+
+## Clear impairments
+
+```bash
+otto host test1 repair                 # everything of otto's on the host
+otto host test1 repair -i eth1         # one interface
+otto host test1 repair -i eth1 --port 5201 --proto tcp
+```
+
+```text
+repaired test1: cleared test1/eth1, test1/eth1 (in), timers cancelled 2
+```
+
+| Option | Description |
+| ------ | ----------- |
+| `--interface`, `-i` | Clear only this interface. The lab does not have to declare it. |
+| `--direction` | `out` clears only what the interface sends, `in` only what it receives. |
+| `--port`, `--proto`, `--side` | Clear only the impairment of this port or range. Give them as you gave them to `impair`. |
+
+`repair` clears what carries [otto's mark](../../link/safety.md#how-otto-knows-a-tree-is-its-own),
+whoever placed it, and ends its `--expire` timers. That includes an impairment
+`otto link impair` placed, and what an interrupted `impair` left. Without options it
+also removes the devices of otto's that serve no interface.
+
+Somebody else's qdisc stays. When you name its interface with `-i`, otto refuses to
+clear it and exits with status 1. Without `-i`, otto passes over it without a word.
+
+A tree that has otto's mark and is not complete, for example after an interrupted
+`otto link repair`, stays too, with or without `-i`. otto says how to look at it and how to
+remove it, and the exit status is 1. otto removes such a tree itself only on a device of its
+own that nothing is redirected to, when the tree holds only parts otto recognizes, and in a
+repair without `--port`.
+
+When there is nothing to clear, the command says so:
+
+```text
+nothing of otto's was found on test1
+```
+
+### What the repair says
+
+One interface that fails does not stop the others. The report then begins with
+`partially repaired`, or `could not repair` when nothing was done. Each problem has a
+line, and the exit status is 1:
+
+```text
+partially repaired test1: cleared test1/eth2, timers cancelled 1
+  test1/eth1 has part of a tree with otto's mark, and otto cannot tell whether the rest is somebody else's, so it does not touch it. 'tc qdisc show dev eth1' and 'tc filter show dev eth1' show what is there. If all of it can go, run 'tc qdisc del dev eth1 root' as root, and then 'otto host test1 repair -i eth1 --direction out', which ends the expire timers
+```
+
+These lines are no failure, and the exit status stays 0:
+
+- `otto's device stays` names what keeps a device that nothing impairs any more. See
+  [When something stays](../../link/repair.md#when-something-stays).
+- `is gone` is about an interface that the host does not have any more. Its timers were
+  still there, and otto ended them:
+
+  ```text
+  repaired test1: cleared (nothing to clear), timers cancelled 1
+    test1/eth9 is gone; only its expire timers were left to end
+  ```
+
+When the repair of an interface cannot begin, for example because otto cannot read what is
+there, the timers of impairments that are still there go on as before, unless a warning
+says otherwise.
 
 ## List them
 
@@ -28,7 +198,8 @@ test1@eth2  out: port-scoped (1)
   out  5201/tcp  delay 200ms
 ```
 
-There is one row for each interface. `out` is what the host sends on it, and `in`
+This lists every impairment that otto has on the host, whoever placed it. There is one
+row for each interface. `out` is what the host sends on it, and `in`
 is what it receives. An impairment of one port has a row of its own beneath.
 
 | Option | Description |
@@ -117,7 +288,9 @@ test1@ottoifb77  leftover: a device of otto's that serves no interface
   the same one. The timers of otto 0.23 and earlier do not look first (see
   [What an expire timer clears](../../link/safety.md#what-an-expire-timer-clears)).
 
-`otto link repair --all` clears impairments and leftover devices on every
+`otto host <id> repair` clears the impairments and the leftovers of this host. A device or a
+tree with something of somebody else's stays, and otto says so.
+`otto link repair --all` does the same on every
 `netem_capable` host of the lab (see
 [Impairments somebody left behind](../../link/repair.md#impairments-somebody-left-behind)).
 
@@ -148,8 +321,29 @@ answer, the command fails with exit status 1.
 
 ## From Python
 
-`await host.impairments()` returns the same report, and `str()` of it is what the
-command prints. It works for a host you build in Python, with no lab:
+The three verbs are methods of the host. They take the options of the command line, as
+text or as numbers. They work for a host you build in Python, with no lab:
+
+```python
+await host.impair(delay=50, loss="2%", interface="eth1", expire=60)
+try:
+    ...  # what you want to see on a slow network
+finally:
+    await host.repair(interface="eth1")
+```
+
+The example is for an interface whose impairments can all go: `repair` clears every one on it,
+also those from before.
+
+Each returns a report, and `str()` of it is what the command prints. Without a lab, otto
+cannot know which other hosts it reaches through this one, so it keeps only its own login
+to this host unimpaired.
+
+| Method | Returns |
+| ------ | ------- |
+| `impair` | {class}`~otto.link.HostImpairReport` |
+| `repair` | {class}`~otto.link.HostRepairReport` |
+| `impairments` | {class}`~otto.link.HostImpairments` |
 
 ```python
 report = await host.impairments(interface="eth1")
@@ -159,8 +353,29 @@ for found in report.entries:
 assert not report.unread, report.unread
 ```
 
-Each entry is a {class}`~otto.link.HostImpairment`. The report is a
-{class}`~otto.link.HostImpairments`. On a host that is not marked
-`netem_capable`, or whose [custom impairer](../../../extend/network-api.md#custom-impairers-and-leftover-impairments)
-does not support being looked for, the call raises
-{class}`~otto.link.ImpairmentRefusedError`, which is a `ValueError`.
+Each entry is a {class}`~otto.link.HostImpairment`.
+
+What goes wrong is raised:
+
+- {class}`~otto.errors.InvalidOptionError`: a value that otto cannot read, such as a rate
+  without a unit.
+- {class}`~otto.link.ImpairmentRefusedError`: otto declines. The host is not marked
+  `netem_capable`, somebody else shapes the interface, or the host has a
+  [custom impairer](../../../extend/network-api.md#custom-impairers-and-leftover-impairments)
+  that does not support being looked for. It is a `ValueError`.
+- {class}`~otto.link.LinkCommandFailedError`: a command failed on the host, or the host
+  does not have the interface. It is a `RuntimeError`.
+- {class}`~otto.link.LinkHostUnreachableError`: the host did not answer. It is a
+  `RuntimeError`.
+- {class}`~otto.host.errors.UnsupportedOnUserlandError`: `expire` was given, and the host has
+  no `bash` to run the timer. It is a `RuntimeError`.
+- {class}`~otto.link.HostRepairError`: a repair did something, and something else failed.
+  Its `report` has both. It is a `RuntimeError`.
+
+Each of them is an {class}`~otto.errors.OttoError`.
+
+`impair` can raise `LinkCommandFailedError` in two cases. Usually otto has put back what was
+there, or a warning names what it could not put back. If the error says that the interface is
+impaired and only the clean-up of an older timer failed, the impairment stands, and `repair`
+removes it. After an `ImpairmentRefusedError`, a warning names it if the first direction could
+not be put back.

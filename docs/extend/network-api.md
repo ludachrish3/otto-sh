@@ -228,8 +228,8 @@ Set it to `True` only when all of these hold:
 
 Without it, otto looks for such trees only on a host that has a link end with no
 interface. `otto link list` then names what it finds with the command that
-clears it, and `repair --all` leaves it. `otto host <id> impairments` refuses such a
-host, because it has no link to go by.
+clears it, and `repair --all` leaves it. `otto host <id> impair`, `repair` and `impairments`
+refuse such a host, because they have no link to go by.
 
 An impairment of [received traffic](#custom-impairers-and-received-traffic) is on
 otto's own device, so `repair --all` finds and clears it without this member too.
@@ -317,9 +317,16 @@ goes through it. When `impairable` is
 — the string `list` prints — covering both the structural refusals and the
 live ones.
 
-For one host, without a lab, `await host.impairments()` returns a `HostImpairments`: a
-`HostImpairment` for each impairment of otto's on the host's interfaces, and what could
-not be read in `unread`. See {doc}`../cli/host/capabilities/impairments`.
+One interface of a host can be impaired without a link, and without a lab:
+
+```python
+await host.impair(delay="50ms", interface="eth1")
+report = await host.impairments()  # a HostImpairments, with a HostImpairment for each
+await host.repair(interface="eth1")
+```
+
+See [From Python](../cli/host/capabilities/impairments.md#from-python) for what they return
+and raise.
 
 `find_link`, `repair_all`, and the
 `ImpairReport`/`RepairReport`/`LinkState`/`Selector`/`DirectionState`/`ScopedState`

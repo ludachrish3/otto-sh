@@ -195,6 +195,7 @@ What counts as otto's there is in
 
 To see one host by itself, with the parameters of every impairment and the timers, use
 [`otto host <id> impairments`](../host/capabilities/impairments.md). It needs no link.
+`otto host <id> repair` clears what it lists.
 
 ## Listing: selector rows
 

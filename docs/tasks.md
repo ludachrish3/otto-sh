@@ -77,6 +77,7 @@ line links to the one place that answers it.
 - add a command of my own under `otto run` — {doc}`setup/running-instructions`
 - act on every host in a group from Python — [Acting on a group at once](setup/selecting-hosts.md#acting-on-a-group-at-once)
 - add delay or packet loss to a link — {doc}`cli/link/impair`
+- make one host's network slow, without a link — {doc}`cli/host/capabilities/impairments`
 - see what otto impairs on one host — {doc}`cli/host/capabilities/impairments`
 - forward a port to or through a host — {doc}`cli/tunnel/index`
 

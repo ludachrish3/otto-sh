@@ -19,6 +19,6 @@ capability is for, and each capability's page shows how to use it.
 | {doc}`Dev tools & toolchain tools <dev-tools>` | `install-tools`, `install-dev-tools`, `uninstall-dev-tools`, `install-toolchain-tools`, `remove-toolchain-tools` | `toolchain_tools_absent` |
 | {doc}`Remote file operations <files>` | `exists`, `ls`, `glob`, `mkdir`, `rm`, `cp`, `mv`, `read-file`, `write-file` | — |
 | {doc}`Kernel modules <modules>` | `lsmod`, `load`, `unload` | — |
-| {doc}`Network impairments <impairments>` | `impairments` | — |
+| {doc}`Network impairments <impairments>` | `impair`, `repair`, `impairments` | — |
 | {doc}`Userland capabilities <userland>` & {doc}`protocol survey <protocols>` | `probe` | — |
 | {doc}`Privilege elevation <privilege>` | — | `run(sudo=True)`, `as_user`, `switch_user`, `current_user` |
