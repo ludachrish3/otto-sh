@@ -391,23 +391,26 @@ def local_role(link: Link) -> LocalRole:
     return LocalRole.NONE
 
 
-def ensure_not_local_link(link: Link) -> None:
+def ensure_not_local_link(link: Link, *, advice: str = "") -> None:
     """Refuse any link with the local host as an endpoint OR its middlebox (spec §9).
 
     The local host's connectivity to the bed IS otto's management path, in
     EVERY mode — as an endpoint, or (``link.impair``) as the in-path middlebox
     that would service the impairment on otto's own machine.
+
+    The refusal ends with *advice*, for a caller that can say what to do
+    instead (:func:`~otto.link.manage.advice_on_own_machine`).
     """
-    role = local_role(link)
+    role, more = local_role(link), advice and f"; {advice}"
     if role is LocalRole.ENDPOINT:
         raise ValueError(
             f"link {link.id!r} has the local host as an endpoint — otto's own "
-            "path to the bed; refusing to impair it in any placement mode"
+            f"path to the bed; refusing to impair it in any placement mode{more}"
         )
     if role is LocalRole.MIDDLEBOX:
         raise ValueError(
             f"link {link.id!r} has the local host as its in-path middlebox (impair) — "
-            "otto's own path to the bed; refusing to impair it in any placement mode"
+            f"otto's own path to the bed; refusing to impair it in any placement mode{more}"
         )
 
 
