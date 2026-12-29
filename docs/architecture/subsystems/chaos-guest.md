@@ -121,8 +121,7 @@ whole unix leg, 30 scenarios, about 21 min.
 
 ## Provisioning
 
-The set-up is `scripts/bed/guests/chaos.sh`, which a container on a GitHub runner is meant to run
-too (the runner's bring-up does not run it yet). Its sequence of refusals, seed, reseed and restart
+The set-up is `scripts/bed/guests/chaos.sh`, which a container on a GitHub runner runs too. Its sequence of refusals, seed, reseed and restart
 is `scripts/bed/guests/_ubuntu.sh`, which the kernel-module guests' script
 (`scripts/bed/guests/ubuntu_modules.sh`) runs too, for guests that are not this one; what is left in
 `chaos.sh` is the reboot guest's own: the accelerator it is asked for, its wrapper, the journal cap

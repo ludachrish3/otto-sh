@@ -18,8 +18,8 @@
 # `gate_scope.HOSTED_LANES` names are required: ci.yml calls this workflow for those (`lanes`), and
 # its job `bed` judges them.
 #
-# It starts on a pull request to main (the lanes no CI job hosts: today the
-# kernel module lane alone), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
+# It starts on a pull request to main (the lanes no CI job hosts:
+# today none), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
 # lanes (or of those in a JSON list of lane keys), each copy on a bed of its own, and when ci.yml
 # calls it with such a list (nightly.yml does, with the word `nightly`), one copy of each. The six
 # nightly lanes start only by hand or by a caller, and a run by hand without a list leaves them out:
@@ -355,7 +355,8 @@ jobs:
 
   # The files the guests download while a bed comes up, kept in the Actions cache and handed to the
   # guests lanes as an artifact of this run (scripts/bed/guest_files.py): the BusyBox guests' kernel
-  # and dropbear, their pinned BusyBox binaries and the reboot guest's cloud image. The cache key is
+  # and dropbear, their pinned BusyBox binaries and the Ubuntu guests' cloud image, with the headers of its
+  # kernel, which the module lane installs. The cache key is
   # the hash of `guest_files names`: every file's name, pin and URLs and a hash of the guest
   # scripts' own download functions, so a changed pin, URL or recipe refills it, and no `restore-keys`,
   # so a changed name never meets older bytes. A kernel or libcrypt deb is the archive's current one
@@ -378,7 +379,7 @@ jobs:
     # The debs are this release's own, and the key does not name it: with another release, raise
     # LAYOUT in scripts/bed/guest_files.py.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       UV_PYTHON: "3.10"
     steps:
@@ -456,7 +457,7 @@ jobs:
     if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.guests != '[]' }}
     runs-on: ubuntu-24.04
     # The lane that builds the products has the preparation of the Zephyr workspaces besides.
-    timeout-minutes: ${{ matrix.record.products != '' && 150 || 120 }}
+    timeout-minutes: ${{ matrix.record.products != '' && 150 || 135 }}
     strategy:
       fail-fast: false
       matrix:
@@ -521,17 +522,6 @@ jobs:
           PRODUCT_GROUP: ${{ matrix.record.products }}
         run: bash scripts/bed/guests/zephyr_build.sh workspaces "$PRODUCT_GROUP"
 
-      # What the lane that builds kernel modules needs on the runner (the record's `kernel_release`,
-      # which only that lane has; `scripts/render_chaos_guest_seed.py` says it): the headers of
-      # the module guests' kernel (the archive's own pair package comes with them), the compiler
-      # and kmod. The modules are built here against those headers and loaded in the guests.
-      - name: The headers, the compiler and kmod for the module guests' kernel
-        if: matrix.record.kernel_release != ''
-        timeout-minutes: 15
-        env:
-          KERNEL_RELEASE: ${{ matrix.record.kernel_release }}
-        run: scripts/ci_apt_install.sh "linux-headers-$KERNEL_RELEASE" gcc-13 kmod
-
       - name: Fetch the base images
         uses: actions/download-artifact@v8
         with:
@@ -546,6 +536,20 @@ jobs:
         with:
           name: guest-files
           path: ${{ runner.temp }}/guest-files
+
+      # What the lane that builds kernel modules needs on the runner (the record's `kernel_release`,
+      # which only that lane has): the compiler, kmod and the headers of the module guests' kernel.
+      # The headers come from the guest files, where they are kept with the image they belong to, and
+      # not from the archive, which drops an old kernel's packages (#2435). The modules are built
+      # here against them and loaded in the guests.
+      - name: The headers, the compiler and kmod for the module guests' kernel
+        if: matrix.record.kernel_release != ''
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          paths=$(uv run python -m scripts.bed.guest_files headers --dir "$RUNNER_TEMP/guest-files")
+          mapfile -t headers <<<"$paths"
+          scripts/ci_apt_install.sh gcc-13 kmod "${headers[@]}"
 
       - name: Fetch the firmware
         if: matrix.record.firmware == 'true'

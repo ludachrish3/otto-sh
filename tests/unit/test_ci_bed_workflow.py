@@ -528,7 +528,8 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     )
     preparation = _guests_step("Make the Zephyr workspaces")["timeout-minutes"]
     others, with_products = _guests_timeouts()
-    assert bounded < others, "a lane with no products has the jobs's own 120 minutes"
+    headers = _guests_step("The headers, the compiler and kmod")["timeout-minutes"]
+    assert bounded + headers < others, "the module lane's packages are budgeted"
     assert bounded + preparation < with_products, "the products lane's preparation is budgeted"
     kept = _guests_step("Keep the results")
     assert "reports/conformance-part-observations" in kept["with"]["path"]
@@ -606,18 +607,28 @@ def test_the_composites_really_run_the_bed_setup_and_fail_on_a_changed_tree():
 
 
 def test_the_headers_are_installed_for_the_release_the_record_carries_and_only_for_that_lane():
+    """From the guest files, which keep them with the image (#2435), never from the archive."""
     from scripts.bed.hosted import _record
-    from scripts.render_chaos_guest_seed import module_kernel_release
+    from scripts.render_chaos_guest_seed import headers_pins, module_kernel_release
 
     step = _guests_step("The headers, the compiler and kmod")
     assert step["if"] == "matrix.record.kernel_release != ''"
-    assert step["env"] == {"KERNEL_RELEASE": "${{ matrix.record.kernel_release }}"}
-    assert step["run"].strip() == (
-        'scripts/ci_apt_install.sh "linux-headers-$KERNEL_RELEASE" gcc-13 kmod'
-    )
+    headers = "uv run python -m scripts.bed.guest_files headers"
+    assert step["run"].splitlines() == [
+        "set -euo pipefail",
+        f'paths=$({headers} --dir "$RUNNER_TEMP/guest-files")',
+        'mapfile -t headers <<<"$paths"',
+        'scripts/ci_apt_install.sh gcc-13 kmod "${headers[@]}"',
+    ], "a file that is not its pin ends the step before anything is installed"
+    release = module_kernel_release()
+    kept = [pin.filename for pin in headers_pins("amd64")]
+    assert [name.split("_")[0] for name in kept] == [
+        f"linux-headers-{release.removesuffix('-generic')}",
+        f"linux-headers-{release}",
+    ]
     names = [s.get("name") for s in GUESTS_STEPS]
+    assert names.index("Fetch the guest files") < names.index(step["name"])
     assert names.index(step["name"]) < names.index("Bring the bed up")
-    assert names.index(step["name"]) < names.index("Run the lane")
     assert _record("make coverage-bed-modules")["kernel_release"] == module_kernel_release()
     others = [key for key, lane in RUNNER_LANES.items() if not lane.headers]
     assert others

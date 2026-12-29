@@ -4,6 +4,9 @@
 #
 #   scripts/ci_apt_install.sh [--no-install-recommends] PACKAGE...
 #
+# A PACKAGE that is an absolute path is a package file the step already has; it is installed as it
+# is, in the same call, and only its dependencies come from the archive.
+#
 # A step that may already have the tool keeps its own `command -v X ||` in
 # front of the call; this script always installs what it is given.
 #
@@ -126,6 +129,7 @@ policy() {
 without_candidate() {
   local pkg candidate
   for pkg in "${packages[@]}"; do
+    [[ "$pkg" != /* ]] || continue
     candidate=$(awk '/Candidate:/ && !c {c = $2} END {print c}' <<<"$(policy "$pkg")")
     [[ -n "$candidate" && "$candidate" != "(none)" ]] || echo "$pkg"
   done
