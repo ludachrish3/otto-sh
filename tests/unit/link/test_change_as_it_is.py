@@ -755,9 +755,22 @@ class _Door:
 
     link_id, name, direction, finds_timers = "door", "door", "inwards", True
     whole, repairs = "whole-door", "the door"
+    names_way, both_ways, look_line = False, " (both leaves)", "otto door look"
 
     def subject(self, site: Site) -> str:
         return f"the door at {site.describe()}"
+
+    def place(self, site: Site) -> str:
+        return f"door inwards ({site.describe()})"
+
+    def on(self, site: Site) -> str:
+        return f" on the frame at {site.describe()}"
+
+    def unmarked(self, site: Site) -> str:
+        return f"nobody signed the door at {site.describe()}"
+
+    def in_part(self, device: str) -> str:
+        return f"half a door hangs on {device}"
 
     def sends_only_hint(self, host_id: str) -> str:
         return f"--outwards of {host_id}"

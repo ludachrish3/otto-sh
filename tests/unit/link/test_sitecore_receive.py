@@ -43,6 +43,7 @@ from otto.link.sitecore import (
 )
 from otto.result import CommandResult
 
+from ._link_shared import SendsOnly
 from ._receive_model import (
     BPF,
     LEGACY_FW,
@@ -236,24 +237,6 @@ def _protection(guard: Guard) -> ProtectedTraffic:
         management=None,
         way=Way.IN,
     )
-
-
-class SendsOnly(LinkImpairer):
-    """What a project's own impairer is until it says otherwise."""
-
-    host_families: ClassVar[frozenset[str]] = frozenset({"unix"})
-
-    def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
-        return f"shape {netdev} {params.describe()}"
-
-    def read_command(self, netdev: str) -> str:
-        return f"show {netdev}"
-
-    def clear_command(self, netdev: str) -> str:
-        return f"clear {netdev}"
-
-    def parse_read(self, output: str) -> ImpairmentParams | None:
-        return None
 
 
 class TestRefusals:

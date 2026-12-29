@@ -36,7 +36,7 @@ from otto.link.manage import (
 )
 from otto.link.model import Link, LinkEndpoint, Way
 from otto.link.netem import NetEmImpairer
-from otto.link.params import Guard, ImpairmentParams, Selector
+from otto.link.params import ImpairmentParams, Selector
 from otto.link.placement import FlowDirection
 from otto.link.receive import ALL_QDISCS_COMMAND, own_devices, read_links
 from otto.link.sandbox import NETNS_DIR, sweep_stale
@@ -48,6 +48,17 @@ from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
+from ._link_shared import (
+    D50,
+    FOREIGN,
+    HALF,
+    IP_LINKS,
+    MARKED,
+    NOT_OTTOS,
+    PORT,
+    UNMARKED,
+    _leave,
+)
 from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text
 from ._tc_render import ROOT_LINE
 from ._timer_host import install_clock, timer_line
@@ -60,14 +71,8 @@ from .test_sitecore_receive import SendsOnly, _answer
 A_TO_B, B_TO_A = FlowDirection.A_TO_B, FlowDirection.B_TO_A
 DEV = "eth1.100"
 IFB = "ottoifb2"
-D50 = ImpairmentParams(delay_ms=50.0)
 NOTHING = ImpairmentParams(delay_ms=0.0)
-PORT = Selector(port=5201, proto="tcp")
 runner = DispatchRunner()
-IP_LINKS = "ip -o link show"
-MARKED = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms\n"
-UNMARKED = MARKED.replace("6f74:", "8001:")
-FOREIGN = "qdisc htb 1: root refcnt 2 r2q 10 default 0 direct_packets_stat 0\n"
 imp = NetEmImpairer()
 
 
@@ -93,30 +98,6 @@ def _sending() -> tuple[DoubleLab, ReceiveHost]:
 
 
 SHAPES = ["whole", "scoped", "guarded", "guard alone"]
-
-
-def _leave(host: ReceiveHost, netdev: str, shape: str = "whole") -> None:
-    """Put a tree of otto's on what *netdev* sends, as an ``impair`` nobody undid left it."""
-    if netdev not in (*host.netdevs, *host.rx.ifbs):
-        host.netdevs.append(netdev)
-    guards = imp.guard_filter_commands(netdev=netdev, guard=Guard(source_ports=frozenset({22})))
-    commands = {
-        "whole": [imp.apply_command(netdev, params=D50)],
-        "scoped": [
-            imp.scoped_root_command(netdev=netdev),
-            imp.scoped_band_command(netdev=netdev, band=4, params=D50),
-            *imp.scoped_filter_commands(netdev=netdev, band=4, selector=PORT),
-        ],
-        "guarded": [
-            imp.guarded_root_command(netdev=netdev, shape="whole"),
-            *guards,
-            imp.guarded_leaf_command(netdev=netdev, params=D50),
-        ],
-        "guard alone": [imp.guarded_root_command(netdev=netdev, shape="whole"), *guards],
-    }[shape]
-    host.tree(netdev)
-    for command in commands:
-        assert host._tc(command), command
 
 
 def _put(host: ReceiveHost, netdev: str, qdisc: str) -> None:
@@ -691,18 +672,6 @@ class TestWhatNoLinkPlaces:
 TRIAL = "ottotry2"
 GONE = "ottoifb77"
 """A device of otto's whose interface no longer exists."""
-ELSEWHERE = ROOT_LINE.replace("bands 11", "bands 5")
-HALF = ROOT_LINE + LEAF_4
-"""A port's impairment without its filters, as a build that was killed leaves it."""
-NOT_OTTOS = {
-    "another root": FOREIGN,
-    "prio 1: with other bands": ELSEWHERE,
-    "a netem root without the mark": UNMARKED,
-    "a qdisc under otto's root": MARKED + "qdisc fq 8003: parent 6f74:1 limit 10000p\n",
-    "a qdisc under the kernel's root": (
-        "qdisc mq 0: root \nqdisc fq 8003: parent :1 limit 10000p\n"
-    ),
-}
 
 
 def _whole_lab(monkeypatch: pytest.MonkeyPatch, lab: DoubleLab) -> OttoContext:

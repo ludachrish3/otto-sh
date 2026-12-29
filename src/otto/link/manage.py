@@ -748,7 +748,9 @@ async def place_endpoints(
     )
 
 
-def _expire_refusal_context(sentinel: str | None = None) -> str:
+def _expire_refusal_context(
+    sentinel: str | None = None, *, instead: str = "repair the link"
+) -> str:
     """Build the ``attempted=`` text for the ``daemon-launch`` refusal — ONE home.
 
     Two callers ask :func:`~otto.host.daemon.refuse_if_launch_wrapper_needs_bash`
@@ -761,16 +763,20 @@ def _expire_refusal_context(sentinel: str | None = None) -> str:
     *sentinel* is omitted only by the in-path planner, which has no netdev to
     build one from (:func:`planned_placements` explains why) and so cannot
     name the tag without inventing it.
+
+    *instead* says what the user does in place of the timer.
     """
     tag = f" tagged {sentinel!r}" if sentinel is not None else ""
     return (
         f"an expire-timer daemon{tag}, which otto launches through "
-        f"`bash -c 'exec -a …'`. Impair without `--expire` and repair the link when "
+        f"`bash -c 'exec -a …'`. Impair without `--expire` and {instead} when "
         f"you are done — the impairment itself needs no bash, only the timer does"
     )
 
 
-async def _launch_daemon(host: Any, sentinel: str, argv: list[str]) -> "TimerLaunch":
+async def _launch_daemon(
+    host: Any, sentinel: str, argv: list[str], *, instead: str = "repair the link"
+) -> "TimerLaunch":
     """Launch one sentinel-tagged daemon on *host*, refusing what it cannot run.
 
     THE ONLY PLACE ``otto.link`` reaches
@@ -803,7 +809,9 @@ async def _launch_daemon(host: Any, sentinel: str, argv: list[str]) -> "TimerLau
     (``tests/unit/host/test_gap_registry.py::…::test_the_site_calls_the_guard_it_names``);
     only the message is shared, via :func:`_expire_refusal_context`.
     """
-    refuse_if_launch_wrapper_needs_bash(host, attempted=_expire_refusal_context(sentinel))
+    refuse_if_launch_wrapper_needs_bash(
+        host, attempted=_expire_refusal_context(sentinel, instead=instead)
+    )
     command = short_launch_command(sentinel, argv)
     return TimerLaunch(command, await _root_run(host, command))
 
@@ -832,7 +840,9 @@ async def launch_clear_timer(
     return await _launch_daemon(host, sentinel, timer_argv(clear_command, expire))
 
 
-async def launch_timer(host: Any, sentinel: str, argv: list[str]) -> TimerLaunch:
+async def launch_timer(
+    host: Any, sentinel: str, argv: list[str], *, instead: str = "repair the link"
+) -> TimerLaunch:
     """Launch an impairment's expire timer; raise when the host reports a failed launch.
 
     Without its timer the impairment would never clear, so the error takes
@@ -840,12 +850,14 @@ async def launch_timer(host: Any, sentinel: str, argv: list[str]) -> TimerLaunch
     runs, since the launch wrapper reports success once bash runs it:
     :func:`~otto.link.sitecore.impair_site` looks for the timer itself.
 
+    *instead* is what a refusal tells the user to do on a host that cannot run a timer.
+
     Raises:
         LinkCommandFailedError: the host rejected the launch.
         LinkHostUnreachableError: the launch was sent and its answer was
             lost, so the timer may have started.
     """
-    launch = await _launch_daemon(host, sentinel, argv)
+    launch = await _launch_daemon(host, sentinel, argv, instead=instead)
     if not launch.result.is_ok:
         result = launch.result
         said = result.msg or result.output or f"the launch exited with code {result.retcode}"

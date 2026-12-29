@@ -4,7 +4,6 @@ Every entry point is driven for real over a lab whose unflagged hosts fail the
 test on any command, so "sends nothing" is proven, not assumed.
 """
 
-from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
@@ -32,35 +31,9 @@ from otto.link.resolve import lab_placements
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
+from ._link_shared import SilentHost
 from ._receive_model import ReceiveHost
 from .test_manage_impair import TEST1_ADDR, TEST2_ADDR, TEST3_ADDR, FakeHost
-
-
-@dataclass
-class SilentHost:
-    """A host otto must never contact: every command fails the test."""
-
-    id: str
-    ip: str
-    netem_capable: bool = False
-    impairer: str = "netem"
-    has_bash: bool = True
-    source_lab: str = ""
-    contacted: list[str] = field(default_factory=list)
-
-    def _refuse(self, cmd: str) -> None:
-        self.contacted.append(cmd)
-        raise AssertionError(f"otto sent {cmd!r} to {self.id!r}, which is not netem_capable")
-
-    async def exec(self, cmd: str, *_: object, **__: object) -> object:
-        self._refuse(cmd)
-
-    async def run(self, cmd: str, *_: object, **__: object) -> object:
-        self._refuse(cmd)
-
-    async def close(self) -> None:
-        return None
-
 
 LINK = Link(
     a=LinkEndpoint(host="test1", interface="eth1.100", ip="10.10.201.11"),

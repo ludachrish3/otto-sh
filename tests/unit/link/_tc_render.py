@@ -16,7 +16,7 @@ from otto.link.netem import NetEmImpairer, netem_args
 from otto.link.params import ImpairmentParams, Selector
 from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.result import CommandResult, Results, Status
-from tests._fixtures.ip_link import LINK_LO
+from tests._fixtures.ip_link import LINK_LO, link_line
 
 from ._timer_host import TimerTable, read_in
 
@@ -272,8 +272,7 @@ class KernelHost:
             return self._ok(cmd, filter_show_text(self.filters))
         if cmd.startswith("ip -o link show"):
             dev = cmd.rsplit(maxsplit=1)[-1]
-            qlen = f" qlen {self.qlen}" if self.qlen else ""
-            return self._ok(cmd, f"3: {dev}: <UP> mtu 1500 qdisc prio state UP{qlen}\\    x\n")
+            return self._ok(cmd, link_line(3, dev, qdisc="prio", qlen=self.qlen))
         found = self.timers.answer(cmd)
         return self._ok(cmd) if found is None else found
 

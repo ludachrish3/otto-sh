@@ -87,7 +87,7 @@ class TestAPortThatIsNotThere:
         """Nobody asked to end what an interrupted impair left. A bare repair does."""
         host = _leftover(served=served)
         assert await clear_site(_change(host, Way.IN, PORT)) == ClearOutcome(
-            cleared=False, timers_cancelled=0
+            cleared=False, timers_cancelled=0, kept="a repair without --port removes it"
         )
         assert host.sudo_commands == []
         assert (await clear_site(_change(host, Way.IN, None))).cleared
