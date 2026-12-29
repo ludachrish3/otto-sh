@@ -16,6 +16,8 @@ import pytest
 
 from scripts.render_chaos_guest_seed import (
     CHAOS_GUEST,
+    IMAGES,
+    data_nic,
     render_meta_data,
     render_network_config,
     render_unit,
@@ -141,11 +143,11 @@ def test_the_script_restates_nothing_the_renderer_states():
         g.wrapper,
         g.nat.mac,
         g.mgmt.mac,
-        g.data.mac,
+        data_nic(g).mac,
         g.mgmt.guest_ip,
-        g.data.guest_ip,
+        data_nic(g).guest_ip,
         g.mgmt.tap,
-        g.data.tap,
+        data_nic(g).tap,
         "seed.iso",
         f"{g.element}.qcow2",
         "AAVMF",
@@ -936,7 +938,7 @@ def test_with_the_directory_the_whole_run_is_what_a_download_makes(tmp_path):
 def test_without_the_directory_the_image_is_downloaded_as_it_always_was(bed):
     run = bed.run_guest("install")
     assert run.returncode == 0, run.stderr
-    pin = next(pin for pin in CHAOS_GUEST.images if pin.arch == "amd64")
+    pin = next(pin for pin in IMAGES if pin.arch == "amd64")
     assert bed.calls_matching(run, "curl") == [f"curl -fL -o {bed.home}/{IMAGE}.part {pin.url}"]
 
 
@@ -989,7 +991,7 @@ def test_fetch_downloads_the_pinned_image_into_the_directory_it_is_given(bed, tm
     out = tmp_path / "out"
     run = bed.run_guest("fetch", str(out))
     assert run.returncode == 0, run.stderr
-    pin = next(pin for pin in CHAOS_GUEST.images if pin.arch == "amd64")
+    pin = next(pin for pin in IMAGES if pin.arch == "amd64")
     assert bed.calls_matching(run, "curl") == [f"curl -fL -o {out}/{IMAGE} {pin.url}"]
     assert (out / IMAGE).read_bytes() == IMAGE_BYTES
     assert not bed.home.exists() or not (bed.home / IMAGE).exists(), "fetch installs nothing"

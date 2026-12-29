@@ -1,0 +1,1 @@
+ubu2404	chaos-qemu-ubu2404.service	/home/vagrant/chaos-guest	/home/vagrant/run-chaos-qemu-ubu2404.sh	ubu2404.qcow2	seed.iso	4

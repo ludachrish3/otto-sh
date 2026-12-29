@@ -41,7 +41,7 @@ from otto.logger.mode import LogMode
 from otto.result import Result
 from otto.tunnel.discovery import DISCOVERY_PS_COMMAND, Observation, parse_process_discovery
 from otto.utils import wait_for
-from scripts.render_chaos_guest_seed import CHAOS_GUEST
+from scripts.render_chaos_guest_seed import CHAOS_GUEST, data_nic, hold_of
 from tests._fixtures._host_pool import DOCKER_HOST, UNIX_POOL, lease_unix_host
 from tests._fixtures.bed_hygiene import _PROBE_TIMEOUT, check_probe_result
 from tests._fixtures.labdata import (
@@ -350,11 +350,11 @@ CHAOS_LAB = CHAOS_GUEST.lab
 """The lab holding exactly the hop and the guest, so no sweep is aimed at
 ``embedded`` (which holds the hop but not the guest)."""
 
-CHAOS_GUEST_DATA_NETDEV = CHAOS_GUEST.data.netdev
+CHAOS_GUEST_DATA_NETDEV = data_nic(CHAOS_GUEST).netdev
 """The guest's data-plane netdev: the one end of the declared link. The
 management netdev is never impaired."""
 
-CHAOS_HOP_DATA_TAP = CHAOS_GUEST.data.tap
+CHAOS_HOP_DATA_TAP = data_nic(CHAOS_GUEST).tap
 """The hop's TAP device for the data plane: the declared link's other end."""
 
 CHAOS_PAIR = (CHAOS_GUEST_HOP, CHAOS_GUEST_ELEMENT)
@@ -677,7 +677,7 @@ def set_shutdown_hold(seconds: int | None) -> None:
     No sudo: the hold unit creates the directory 1777, so the login writes and
     removes its own hold file, and the bed reap can remove a leftover one.
     """
-    hold = CHAOS_GUEST.hold_file
+    hold = hold_of(CHAOS_GUEST).file
     if seconds is None:
         chaos_guest_probe_text(f"rm -f {hold}")
     else:

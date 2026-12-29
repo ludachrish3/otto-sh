@@ -8,6 +8,7 @@ import asyncio
 import pytest
 
 from otto.utils import WaitTimeoutError
+from scripts.render_chaos_guest_seed import hold_of
 from tests.e2e.chaos import _bed
 
 _PS_LINE = (
@@ -98,4 +99,4 @@ def test_set_shutdown_hold_needs_no_sudo(monkeypatch, seconds) -> None:
     _bed.set_shutdown_hold(seconds)
     assert len(seen) == 1
     assert "sudo" not in seen[0]
-    assert _bed.CHAOS_GUEST.hold_file in seen[0]
+    assert hold_of(_bed.CHAOS_GUEST).file in seen[0]

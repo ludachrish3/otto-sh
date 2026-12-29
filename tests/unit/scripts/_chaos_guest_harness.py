@@ -43,11 +43,9 @@ sha = hashlib.sha256((state / "image.bytes").read_bytes()).hexdigest()
 if os.environ.get("FAKE_IMAGE_SHA"):
     sha = os.environ["FAKE_IMAGE_SHA"]
 guest = renderer.CHAOS_GUEST
-images = tuple(dataclasses.replace(pin, sha256=sha) for pin in guest.images)
-renderer.CHAOS_GUEST = dataclasses.replace(
-    guest,
-    images=images,
-    instance_id=os.environ.get("FAKE_INSTANCE_ID", guest.instance_id),
+renderer.IMAGES = tuple(dataclasses.replace(pin, sha256=sha) for pin in renderer.IMAGES)
+renderer.GUESTS[guest.element] = dataclasses.replace(
+    guest, instance_id=os.environ.get("FAKE_INSTANCE_ID", guest.instance_id)
 )
 if os.environ.get("FAKE_RENDERER_FAILS") in sys.argv:
     sys.stdout.write("#!/usr/bin/env bash\\nexec half of a wrapper")

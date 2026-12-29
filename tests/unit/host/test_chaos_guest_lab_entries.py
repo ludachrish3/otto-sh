@@ -13,7 +13,7 @@ import pytest
 
 from otto.host.factory import create_host_from_dict
 from otto.host.unix_host import UnixHost
-from scripts.render_chaos_guest_seed import CHAOS_GUEST
+from scripts.render_chaos_guest_seed import CHAOS_GUEST, data_nic, guest_nics
 from tests._fixtures.labdata import (
     dangling_ends,
     element_of,
@@ -52,8 +52,8 @@ def test_the_bed_constants_mirror_the_guest_constant():
     assert CHAOS_GUEST.host_id == CHAOS_GUEST_HOST_ID
     assert CHAOS_GUEST.hop == CHAOS_GUEST_HOP
     assert CHAOS_GUEST.lab == CHAOS_LAB
-    assert CHAOS_GUEST.data.netdev == CHAOS_GUEST_DATA_NETDEV
-    assert CHAOS_GUEST.data.tap == CHAOS_HOP_DATA_TAP
+    assert data_nic(CHAOS_GUEST).netdev == CHAOS_GUEST_DATA_NETDEV
+    assert data_nic(CHAOS_GUEST).tap == CHAOS_HOP_DATA_TAP
 
 
 def test_the_guest_entry_builds_an_ssh_unix_host_behind_test4():
@@ -94,20 +94,19 @@ def test_the_declared_link_names_both_ends_the_provisioner_creates():
     guest = _record(CHAOS_GUEST.element)
     test4 = _record(CHAOS_GUEST.hop)
     assert guest["interfaces"] == {
-        nic.netdev: {"ip": nic.guest_ip, "subnet": nic.subnet}
-        for nic in (CHAOS_GUEST.mgmt, CHAOS_GUEST.data)
+        nic.netdev: {"ip": nic.guest_ip, "subnet": nic.subnet} for nic in guest_nics(CHAOS_GUEST)
     }
-    assert test4["interfaces"][CHAOS_GUEST.data.tap] == {
-        "ip": CHAOS_GUEST.data.host_ip,
-        "subnet": CHAOS_GUEST.data.subnet,
+    assert test4["interfaces"][data_nic(CHAOS_GUEST).tap] == {
+        "ip": data_nic(CHAOS_GUEST).host_ip,
+        "subnet": data_nic(CHAOS_GUEST).subnet,
     }
     matches = [
         link
         for link in doc["links"]
         if {(e["host"], e["interface"]) for e in link["endpoints"]}
         == {
-            (CHAOS_GUEST.hop, CHAOS_GUEST.data.tap),
-            (CHAOS_GUEST.host_id, CHAOS_GUEST.data.netdev),
+            (CHAOS_GUEST.hop, data_nic(CHAOS_GUEST).tap),
+            (CHAOS_GUEST.host_id, data_nic(CHAOS_GUEST).netdev),
         }
     ]
     assert len(matches) == 1
