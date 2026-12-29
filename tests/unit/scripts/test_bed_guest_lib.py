@@ -18,7 +18,7 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_guest_harness import GuestBed, GuestScriptBed, seed_directory
 from tests.unit.scripts._bed_guest_harness import restarts as _restarts
 from tests.unit.scripts._chaos_guest_harness import UNIT as CHAOS_UNIT
-from tests.unit.scripts._chaos_guest_harness import ChaosGuestBed
+from tests.unit.scripts._chaos_guest_harness import ChaosGuestBed, ModuleGuestBed
 from tests.unit.scripts._zephyr_guest_harness import GUESTS, ZephyrGuestBed
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -405,11 +405,19 @@ def _first_download_chaos(tmp_path: Path) -> GuestScriptBed:
     return bed
 
 
-@pytest.mark.parametrize("make", [_first_download_busybox, _first_download_chaos])
+def _first_download_modules(tmp_path: Path) -> GuestScriptBed:
+    bed = ModuleGuestBed(tmp_path)
+    bed.seed()
+    return bed
+
+
+@pytest.mark.parametrize(
+    "make", [_first_download_busybox, _first_download_chaos, _first_download_modules]
+)
 def test_a_directory_with_none_of_a_scripts_files_fails_its_install_and_downloads_nothing(
     tmp_path, make
 ):
-    """The same input to both scripts: with the directory present, a missing file is a failure
+    """The same input to every script: with the directory present, a missing file is a failure
     that names where it was looked for, and no download, package list or `apt-get download`
     is made in its place."""
     bed = make(tmp_path)
@@ -422,7 +430,9 @@ def test_a_directory_with_none_of_a_scripts_files_fails_its_install_and_download
     assert [c for c in run.calls if c.startswith("apt-get") and c.endswith(" update")] == []
 
 
-@pytest.mark.parametrize("make", [_first_download_busybox, _first_download_chaos])
+@pytest.mark.parametrize(
+    "make", [_first_download_busybox, _first_download_chaos, _first_download_modules]
+)
 def test_the_scripts_read_the_directorys_path_from_hosts_json_and_restate_it_nowhere(
     tmp_path, make
 ):
@@ -436,11 +446,20 @@ def test_the_scripts_read_the_directorys_path_from_hosts_json_and_restate_it_now
     run = bed.run_guest("install")
     assert run.returncode == 1
     assert str(elsewhere) in run.stderr
-    for script in ("_lib.sh", "_seed.sh", "busybox.sh", "chaos.sh"):
+    for script in (
+        "_lib.sh",
+        "_seed.sh",
+        "_ubuntu.sh",
+        "busybox.sh",
+        "chaos.sh",
+        "ubuntu_modules.sh",
+    ):
         assert where not in (CHECKOUT_ROOT / "scripts/bed/guests" / script).read_text()
 
 
-@pytest.mark.parametrize("make", [_first_download_busybox, _first_download_chaos])
+@pytest.mark.parametrize(
+    "make", [_first_download_busybox, _first_download_chaos, _first_download_modules]
+)
 def test_a_runner_container_that_does_not_find_the_directory_fails_and_downloads_nothing(
     tmp_path, make
 ):

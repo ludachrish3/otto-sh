@@ -3,8 +3,9 @@
 A guest script downloads some files while a bed comes up: the BusyBox guests' kernel and modules
 (debs), dropbear's tarball and libcrypt debs, and their pinned BusyBox binaries
 (``scripts/bed/guests/busybox.sh``, ``scripts/build_busybox_guest_images.py``); the reboot guest's
-pinned cloud image (``scripts/bed/guests/chaos.sh``). On a runner they come from one directory
-instead, mounted read-only into the containers that run those scripts by
+pinned cloud image (``scripts/bed/guests/chaos.sh``), which the kernel-module guests' script
+(``scripts/bed/guests/ubuntu_modules.sh``) boots too: there is one download of it. On a runner they
+come from one directory instead, mounted read-only into the containers that run those scripts by
 ``runner_bed up --guest-files DIR``, so that a bed downloads nothing from other people's servers
 while it comes up. The scripts take each file from it, held to its pin or to its sum in the
 directory's manifest, and a file that is not there is a failure that names it.
@@ -86,10 +87,15 @@ RECIPE = {
         "busybox_download_libcrypt_debs",
         "role_fetch",
     ),
-    "chaos.sh": ("chaos_download_image", "chaos_hold_image", "role_fetch"),
+    "chaos.sh": ("ubuntu_download_image", "ubuntu_hold_image", "role_fetch"),
 }
 """The functions of each guest script that decide how its files are made: the key hashes their
 text."""
+RECIPE_LIBRARIES = {"chaos.sh": ("_ubuntu.sh",)}
+"""The library files that hold some of a script's recipe functions, after the script's own."""
+READERS = ("ubuntu_modules",)
+"""The guest scripts (stems) that read files another script downloads, and download none: they have
+no ``fetch`` verb and no row of the recipe, and a host that runs one needs the directory."""
 GUESTS = ROOT / "scripts" / "bed" / "guests"
 
 
@@ -119,9 +125,14 @@ def shell_function(text: str, name: str) -> str:
     return found.group(0)
 
 
+def recipe_files(script: str) -> "tuple[str, ...]":
+    """Return the files, by name under the guests directory, that hold *script*'s recipe."""
+    return (script, *RECIPE_LIBRARIES.get(script, ()))
+
+
 def recipe_hash(script: str) -> str:
     """Return the sha256 of the text of the functions of *script* that download its files."""
-    text = (GUESTS / script).read_text(encoding="utf-8")
+    text = "\n".join((GUESTS / name).read_text(encoding="utf-8") for name in recipe_files(script))
     functions = "".join(shell_function(text, name) for name in RECIPE[script])
     return sha256(functions.encode()).hexdigest()
 
@@ -178,8 +189,11 @@ def render_manifest(sums: "Mapping[str, str]") -> str:
 
 
 def takes_files(scripts: "Sequence[str]") -> bool:
-    """Return whether any of the guest scripts *scripts* (stems) downloads files (is in RECIPE)."""
-    return any(f"{name}.sh" in RECIPE for name in scripts)
+    """Return whether any of the guest scripts *scripts* (stems) downloads files or reads them.
+
+    A script downloads them when it is in RECIPE; the READERS read what another one downloaded.
+    """
+    return any(f"{name}.sh" in RECIPE or name in READERS for name in scripts)
 
 
 def fill(shell: Shell, out: Path, *, architecture: "str | None" = None) -> None:

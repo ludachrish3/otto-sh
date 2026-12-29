@@ -179,10 +179,10 @@ reads first, and names the one that is missing.
 | `Vagrantfile`                                                       | The provisioning definition itself                                |
 | `scripts/bed/hosts.json`, `scripts/bed/hosts.py`                    | The per-host table the `Vagrantfile` and the scripts read         |
 | `scripts/bed/provision/*.sh`                                        | What a Unix bed host is, run by the `Vagrantfile` in the guest    |
-| `scripts/bed/guests/*.sh`                                           | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr` (`_lib.sh` is the library of the three that start guests, `_seed.sh` of the two that download files) |
+| `scripts/bed/guests/*.sh`                                           | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr`; the kernel-module guests on `test1` and `test2` of a runner (`_lib.sh` is the library of the four that start guests, `_seed.sh` of the three that take downloaded files, `_ubuntu.sh` of the two that start an Ubuntu guest) |
 | `scripts/build_busybox_guest_images.py`, `tests/_ambient_env.py`, `tests/_fixtures/busybox.py`, `tests/_fixtures/busybox_pins.json` | The BusyBox image builder and what it imports |
 | `scripts/bed/zephyr_guests.py`, `scripts/bed/zephyr_guests.json`    | The Zephyr guests' table (the `Vagrantfile` reads the JSON too) and its reader |
-| `scripts/render_chaos_guest_seed.py`                                | The reboot guest's seed, wrapper, unit and image pin              |
+| `scripts/render_chaos_guest_seed.py`                                | The Ubuntu guests' seed, unit and image pin, and the reboot guest's wrapper |
 | `tests/firmware/zephyr/common/otto-overlay.conf`                    | Shared Kconfig overlay of the four x86 builds (the ARM builds do not read it) |
 | `tests/firmware/zephyr/common/otto-overlay-v3_7.conf`               | Zephyr 3.7 supplement of the x86 builds (a required input: the table names it) |
 | `tests/firmware/zephyr/common/otto-overlay-v4_4.conf`               | Zephyr 4.4 supplement of the x86 build (a required input)         |
@@ -332,11 +332,15 @@ journal says which role a stuck boot is in.
 `scripts/bed/runner_bed.py` builds it and brings the hosts up.
 
 The Dockerfile has a `base` stage (systemd, the tools, `base.sh`'s packages, the login, the
-units and `boot.sh`) and three targets:
+units and `boot.sh`) and four targets:
 
 - `host` is `base` and every role's packages, the image above: `test1` to `test3`.
 - `busybox` is `host` and the BusyBox guest script's files and packages: `test1` when it runs that
   script.
+- `modules` is `busybox` and the kernel-module guest script's files and packages (`ubuntu_modules.sh`
+  and the launcher `qemu_guest.py` that its unit runs): `test1` and `test2` when the view names the
+  lab `modules`. BusyBox is beside it so that `test1` can run both. A view that does not name
+  `modules` builds and runs exactly the targets it always did.
 - `zephyr` is `base` and the Zephyr and reboot guest scripts' files and packages, with the SDK's
   `qemu-system-i386` (the image build runs `zephyr_build.sh qemu`, which holds the download to the
   checksum of `scripts/bed/zephyr_guests.json`): `test4`. That host has no role in `hosts.json` and
@@ -349,21 +353,27 @@ link, `make`, `tree`, `nc`, vi editing mode, the `vagrant` login's groups) is in
 container gets the same from the same lines.
 
 `up` and `diagnostics` read `BED_LABS` (default `unix`) and work on the hosts the view holds and the
-hosts its guests hop through: `busybox` is `test1`, `chaos` and `embedded` are `test4`. The run file
+hosts its guests hop through: `busybox` is `test1`, `modules` is `test1` and `test2`, `chaos` and
+`embedded` are `test4`. The run file
 mounted in each container holds the host's id and the guest scripts it runs, in order, from the lab
 file's own membership (`scripts/bed/guest_scripts.py`). `boot.sh` runs each one's `install` and then
 `start` after the host's roles, with `BED_KVM=1` for the reboot guest, which needs `/dev/kvm` on the
-runner and fails naming it when it is missing. A view with Zephyr guests takes `up --firmware DIR`,
+runner and fails naming it when it is missing, and the host's key in `BED_KEY`, by which a host finds
+its one module guest (the table in `scripts/render_chaos_guest_seed.py`; a module guest always runs
+on KVM and fails the same way). A view with Zephyr guests takes `up --firmware DIR`,
 the firmware job's directory: `zephyr_build.sh verify` checks it against this checkout's inputs
 before anything starts, and it is mounted read-only where `zephyr.sh` looks for it. A view with
-BusyBox or reboot guests takes `up --guest-files DIR` the same way (see [The bed on
+BusyBox, reboot or module guests takes `up --guest-files DIR` the same way (see [The bed on
 GitHub](#the-bed-on-github)): `up` refuses the view without it, and refuses it for a view with no
 such guest.
 
 `up` then waits for every guest, about 300 s at most: a login or shell prompt, finished cloud-init
-for the reboot guest, and an answer to `sysUpTime` from each declared SNMP agent. A guest that is
-not ready ends `up` naming it, with the last lines of each unit of its kind. `diagnostics` saves
-those journals for each host that runs guests, and the reboot guest's console.
+for an Ubuntu guest (read from the console file of this boot only: a module guest's unit start moves
+the old log to `console.log.N`, and the reboot guest's wrapper truncates its file), and an answer to `sysUpTime` from each declared SNMP agent. A guest that is not
+ready ends `up` naming it, with the last lines of each unit of its kind. An Ubuntu guest is watched
+until the last guest is ready, and one whose unit is `failed` or `inactive`, whose unit systemd has
+restarted, or whose console says `Kernel panic` ends `up` at once, with its console. `diagnostics`
+saves those journals for each host that runs guests, and every console file of each Ubuntu guest.
 
 ### The bed on GitHub
 

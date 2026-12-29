@@ -37,7 +37,10 @@ from tests.unit.scripts._chaos_guest_harness import (
 
 pytestmark = pytest.mark.interpreter_agnostic
 
-SCRIPT = CHECKOUT_ROOT / "scripts" / "bed" / "guests" / "chaos.sh"
+GUESTS_DIR = CHECKOUT_ROOT / "scripts" / "bed" / "guests"
+SCRIPT = GUESTS_DIR / "chaos.sh"
+LIBRARY = GUESTS_DIR / "_ubuntu.sh"
+GOLDEN = CHECKOUT_ROOT / "tests" / "unit" / "scripts" / "data" / "ubu2404_golden"
 STOP = f"systemctl stop {UNIT}"
 RESTART = f"systemctl restart {UNIT}"
 
@@ -134,7 +137,7 @@ def test_the_journal_is_capped_and_restarted_only_when_the_cap_changed(bed):
 
 
 def test_the_script_restates_nothing_the_renderer_states():
-    text = SCRIPT.read_text()
+    text = SCRIPT.read_text() + LIBRARY.read_text()
     g = CHAOS_GUEST
     for literal in (
         g.element,
@@ -1010,3 +1013,68 @@ def test_fetch_needs_a_directory(bed):
     run = bed.run_guest("fetch")
     assert run.returncode == 1
     assert "usage: chaos.sh fetch DIR" in run.stderr
+
+
+# --- a test4 that was provisioned before the module guests existed -----------------------
+
+
+def _golden(name: str) -> str:
+    return (GOLDEN / name).read_text()
+
+
+def _provisioned_before_the_module_guests(bed: ChaosGuestBed) -> str:
+    """Make *bed* what the old script left on an arm64 test4 that runs the guest on TCG.
+
+    The files are the goldens (what the renderer wrote before the module guests joined the table),
+    the record is their hash as `_lib.sh` took it, written here without the script's own
+    functions, and the unit is active. Returns that record's text.
+    """
+    home = bed.home
+    seed = home / "seed"
+    seed.mkdir(parents=True)
+    (home / "ubuntu-24.04-server-cloudimg-arm64.img").write_bytes(IMAGE_BYTES)
+    (home / "ubu2404.qcow2").write_text("the guest's disk\n")
+    (home / "seed.iso").write_text("the seed iso\n")
+    wrapper = bed.root / WRAPPER
+    wrapper.write_text(_golden("wrapper-arm64-tcg.sh"))
+    wrapper.chmod(0o755)
+    unit = bed.root / "etc/systemd/system" / UNIT
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(_golden("unit.service"))
+    for name in ("user-data", "meta-data", "network-config"):
+        (seed / name).write_text(_golden(name))
+    conf = bed.root / "etc/systemd/journald.conf.d/otto-chaos.conf"
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    conf.write_text("[Journal]\nSystemMaxUse=200M\n")
+    (bed.state / "enabled").mkdir()
+    (bed.state / "enabled" / UNIT).write_text("")
+    bed.set_active(UNIT, True)
+    parts = [wrapper, unit, seed / "user-data", seed / "meta-data", seed / "network-config"]
+    record = hashlib.sha256(b"".join(path.read_bytes() for path in parts)).hexdigest() + "\n"
+    bed.record.write_text(record)
+    return record
+
+
+def test_an_active_old_installation_sees_no_stop_restart_reseed_or_new_disk(tmp_path):
+    bed = ChaosGuestBed(tmp_path, arch="arm64")
+    bed.seed()
+    record = _provisioned_before_the_module_guests(bed)
+    before = bed.snapshot()
+    install, start = _converged(bed)
+    assert bed.record.read_text() == record, "the record's bytes are as they were"
+    assert _fingerprint(bed) == record.strip(), "the files hash as they did"
+    calls = [*install.calls, *start.calls]
+    # bed_put removes its own temporary file (the unit's name and a dot and six characters)
+    # when the text it was given is the text that is there: that is no change of the unit.
+    own_temp = re.compile(r"rm -f \S*\.service\.\w{6}")
+    assert [
+        c
+        for c in calls
+        if UNIT in c and not c.startswith("systemctl is-") and not own_temp.fullmatch(c)
+    ] == []
+    assert [c for c in calls if re.match(r"systemctl (stop|restart|start|daemon-reload)", c)] == [
+        "systemctl start systemd-journald"
+    ], "the journal is started as it always was; no guest and no reload"
+    assert [c for c in calls if c.startswith(("cloud-localds", "qemu-img", "curl"))] == []
+    assert [c for c in calls if c.startswith("rm ") and ("qcow2" in c or ".iso" in c)] == []
+    assert bed.snapshot() == before, "no file is written, replaced or touched"

@@ -88,6 +88,7 @@ def test_the_image_has_a_base_and_one_stage_for_each_target_the_runner_builds():
     assert names == ["base", *(target.name for target in runner_bed.TARGETS)]
     assert _chain("host") == ["base", "host"]
     assert _chain("busybox") == ["base", "host", "busybox"]
+    assert _chain("modules") == ["base", "host", "busybox", "modules"], "BusyBox is beside it"
     assert _chain("zephyr") == ["base", "zephyr"], "test4's target has no role's stage"
 
 
@@ -217,6 +218,8 @@ _VIEWS = {
     "chaos": ["chaos"],
     "embedded": ["embedded"],
     "full": ["unix", "busybox", "embedded", "chaos"],
+    "modules": ["modules"],
+    "busybox and modules": ["busybox", "modules"],
 }
 _GUESTS_DIR = CHECKOUT_ROOT / "scripts" / "bed" / "guests"
 
@@ -317,6 +320,48 @@ def test_every_file_a_targets_guest_scripts_read_is_copied_to_the_same_place(tar
     others = {s for t in runner_bed.TARGETS for s in t.scripts} - held
     for name in others:
         assert _APP + f"scripts/bed/guests/{name}.sh" not in copied, name
+
+
+def test_the_modules_target_holds_everything_the_module_guests_script_reads():
+    """The script, the library it shares with the reboot guest's script, the renderer that says
+    what the guest is and the launcher its unit runs, each where the script looks for it."""
+    scripts = [_GUESTS_DIR / f"{name}.sh" for name in ("busybox", "ubuntu_modules")]
+    copied = {dest for dest in _copies("modules").values() if dest.startswith(_APP)}
+    wanted = _refs(_GUESTS_DIR / "_lib.sh", _GUESTS_DIR / "_ubuntu.sh", *scripts)
+    wanted |= {f"scripts/bed/guests/{name}" for name in ("_lib.sh", "_seed.sh", "_ubuntu.sh")}
+    wanted |= {f"scripts/bed/guests/{script.name}" for script in scripts}
+    assert "scripts/bed/guests/qemu_guest.py" in wanted, "premise: the script names the launcher"
+    assert "scripts/render_chaos_guest_seed.py" in wanted, "premise: the library names the renderer"
+    for rel in sorted(wanted):
+        assert _APP + rel in copied, rel
+    assert _APP + "scripts/bed/guests/chaos.sh" not in copied
+    assert _APP + "scripts/bed/guests/zephyr.sh" not in copied
+
+
+def test_the_zephyr_target_holds_the_library_the_reboot_guests_script_sources():
+    copied = {dest for dest in _copies("zephyr").values() if dest.startswith(_APP)}
+    assert _APP + "scripts/bed/guests/_ubuntu.sh" in copied
+    assert _APP + "scripts/bed/guests/ubuntu_modules.sh" not in copied
+    assert _APP + "scripts/bed/guests/qemu_guest.py" not in copied
+
+
+def test_the_launcher_is_one_python_file_that_runs_under_the_images_bare_python3():
+    """The unit runs it with /usr/bin/python3: it imports the standard library and nothing of
+    otto, since the image has none."""
+    import ast
+
+    tree = ast.parse((_GUESTS_DIR / "qemu_guest.py").read_text())
+    modules = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {
+        node.module.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert not {"otto", "scripts", "tests", "yaml", "pydantic"} & modules
 
 
 def test_no_dockerfile_line_restates_the_sdk_version_its_url_or_a_checksum():
@@ -479,7 +524,7 @@ def _tree_with_stub_guests(tmp_path: Path) -> Path:
     for script in GUEST_SCRIPTS:
         (bed / "guests" / f"{script.name}.sh").write_text(
             f'#!/bin/bash\necho "guest {script.name} $1 '
-            'kvm=${BED_KVM:-} home=$HOME host=$(hostname)"\n'
+            'kvm=${BED_KVM:-} key=${BED_KEY:-} home=$HOME host=$(hostname)"\n'
         )
     return app
 
@@ -506,10 +551,10 @@ def test_the_boot_script_runs_test4_by_the_run_file_though_its_hostname_is_zephy
     # Each guest script is run by its verb alone, the container asks for KVM, and the script
     # sees the container's own hostname.
     assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
-        "guest zephyr install kvm=1 home=/root host=zephyr",
-        "guest zephyr start kvm=1 home=/root host=zephyr",
-        "guest chaos install kvm=1 home=/root host=zephyr",
-        "guest chaos start kvm=1 home=/root host=zephyr",
+        "guest zephyr install kvm=1 key=test4 home=/root host=zephyr",
+        "guest zephyr start kvm=1 key=test4 home=/root host=zephyr",
+        "guest chaos install kvm=1 key=test4 home=/root host=zephyr",
+        "guest chaos start kvm=1 key=test4 home=/root host=zephyr",
     ]
 
 
@@ -537,3 +582,20 @@ def test_a_missing_run_file_fails_before_any_role(tmp_path):
     assert done.returncode != 0
     assert "run file" in done.stderr
     assert "otto-bed:" not in done.stdout
+
+
+def test_the_boot_script_gives_the_guest_scripts_the_hosts_key_not_its_hostname(tmp_path):
+    """ubuntu_modules.sh finds its guest by BED_KEY, which is the run file's first word."""
+    app = _tree_with_stub_guests(tmp_path)
+    for key in ("test1", "test2"):
+        table = _TABLE["host"][key]
+        bed = Bed(tmp_path / key, data_ip=table["data_ip"], container=True)
+        (bed.stubs / "hostname").write_text("#!/bin/sh\necho somewhere-else\n")
+        (bed.stubs / "hostname").chmod(0o755)
+        done = _boot(bed, key, "ubuntu_modules", app=app)
+        assert done.returncode == 0, done.stderr
+        lines = [line for line in done.stdout.splitlines() if line.startswith("guest ")]
+        assert lines == [
+            f"guest ubuntu_modules install kvm=1 key={key} home=/root host=somewhere-else",
+            f"guest ubuntu_modules start kvm=1 key={key} home=/root host=somewhere-else",
+        ]

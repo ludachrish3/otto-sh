@@ -1,7 +1,8 @@
 """Which guest scripts a bed host runs for a view, from the lab file's own membership.
 
 A guest script (``scripts/bed/guests/<name>.sh``) starts the guests of one lab inside the host that
-hops them: the BusyBox guests inside ``test1``, the Zephyr and reboot guests inside ``test4``. A
+hops them: the BusyBox guests inside ``test1``, the Zephyr and reboot guests inside ``test4``, the
+kernel-module guests inside the host each is behind (``test1``, ``test2``). A
 view needs a script on a host when it holds a guest of the script's lab whose ``hop`` is that host.
 What a view holds, and what a lab holds, is read through :mod:`scripts._lab_document` alone, so
 the answer is otto's own reading of the lab file and no table here repeats it.
@@ -28,15 +29,22 @@ class GuestScript:
     lab: str
     """The lab whose members that hop through a host are this script's guests."""
 
+    cloud_init: bool = False
+    """Whether its guests are Ubuntu cloud images: they are ready when cloud-init has printed to the
+    console file their unit writes, and a failed unit or a kernel panic there is a failure at once.
+    The guests of the other scripts have a console that a login prompt answers on."""
+
 
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
     GuestScript("busybox", "busybox"),
     GuestScript("zephyr", "embedded"),
-    GuestScript("chaos", "chaos"),
+    GuestScript("ubuntu_modules", "modules", cloud_init=True),
+    GuestScript("chaos", "chaos", cloud_init=True),
 )
 """Every guest script, in the order a host runs them. A script is run as ``install`` then ``start``
 with no argument: a host argument would be read as a group by ``zephyr.sh``. ``chaos`` is last,
-so that the reboot guest starts after the Zephyr guests on ``test4``."""
+so that the reboot guest starts after the Zephyr guests on ``test4``. ``ubuntu_modules`` is before
+it: no host runs both."""
 
 
 @dataclass(frozen=True)
@@ -46,6 +54,11 @@ class ViewGuest:
     script: str
     hop: str
     entry: "dict[str, Any]"
+
+    @property
+    def cloud_init(self) -> bool:
+        """Whether the script that starts this guest starts cloud images (``GuestScript``)."""
+        return any(row.cloud_init for row in GUEST_SCRIPTS if row.name == self.script)
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,7 @@ from scripts.render_chaos_guest_seed import (
     IMAGE_KERNEL_RELEASE,
     IMAGES,
     ISO_NAME,
+    console_log,
     data_nic,
     facts_line,
     guest_named,
@@ -24,9 +25,11 @@ from scripts.render_chaos_guest_seed import (
     hold_script_text,
     hold_unit_text,
     image_pin,
+    machine_args,
     main,
     overlay_name,
     qemu_argv,
+    qemu_binary,
     reboot_target_override_text,
     render_meta_data,
     render_network_config,
@@ -283,9 +286,13 @@ def test_main_refuses_an_unknown_arch_and_two_modes(capsys):
         main(["--wrapper", "amd64", "--accel", "xen"])
     assert e.value.code == 2
     with pytest.raises(SystemExit) as e:
-        main(["--unit", "--accel", "kvm"])
+        main(["--unit", "--accel", "kvm"])  # the reboot guest's wrapper has its accelerator
     assert e.value.code == 2
-    assert "--wrapper" in capsys.readouterr().err
+    assert "--accel" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        main(["--facts", "--arch", "amd64"])
+    assert e.value.code == 2
+    assert "--arch goes with --unit" in capsys.readouterr().err
 
 
 def test_the_renderer_imports_under_bare_python3(tmp_path):
@@ -404,11 +411,16 @@ def test_the_facts_are_the_names_chaos_sh_reads_in_the_order_it_reads_them():
     )
 
 
-def test_chaos_sh_reads_its_facts_in_the_renderers_order():
-    """The script splits ``--facts`` into these names; a field added in the middle of one and not
-    the other would shift every name after it."""
-    text = (CHECKOUT_ROOT / "scripts" / "bed" / "guests" / "chaos.sh").read_text()
-    assert "read -r ELEMENT UNIT HOME_DIR WRAPPER OVERLAY ISO DISK_GB" in text
+def test_the_ubuntu_guests_scripts_read_their_facts_in_the_renderers_order():
+    """The library both scripts source splits ``--facts`` into these names; a field added in the
+    middle of one and not the other would shift every name after it."""
+    guests = CHECKOUT_ROOT / "scripts" / "bed" / "guests"
+    assert (
+        "read -r ELEMENT UNIT HOME_DIR WRAPPER OVERLAY ISO DISK_GB"
+        in (guests / "_ubuntu.sh").read_text()
+    )
+    for script in ("chaos.sh", "ubuntu_modules.sh"):
+        assert "read -r" not in (guests / script).read_text(), script
 
 
 def test_the_vagrantfile_runs_the_script_and_holds_none_of_the_guest():
@@ -558,9 +570,6 @@ def test_a_module_guest_has_one_tap_and_its_own_files(guest, capsys):
     nets = yaml.safe_load(render_network_config(guest))["ethernets"]
     assert set(nets) == {"eth0", "eth1"}
     assert nets["eth1"]["addresses"] == [f"{guest.mgmt.guest_ip}/30"]
-    unit = render_unit(guest)
-    assert unit.count("ExecStartPre=") == unit.count("ExecStopPost=") == 1
-    assert f"ExecStart={guest.wrapper}" in unit
     argv = qemu_argv("amd64", None, guest)
     assert argv[argv.index("-accel") + 1] == "kvm"
     assert [a for a in argv if a.startswith("tap,")] == [
@@ -568,10 +577,135 @@ def test_a_module_guest_has_one_tap_and_its_own_files(guest, capsys):
     ]
     assert f"file:{guest.home}/console.log" in argv
     assert f"if=virtio,format=qcow2,file={guest.home}/{overlay_name(guest)}" in argv
-    assert main(["--wrapper", "amd64", "--guest", guest.element]) == 0
-    assert capsys.readouterr().out == render_wrapper("amd64", None, guest)
     assert main(["--facts", "--guest", guest.element]) == 0
     assert capsys.readouterr().out.split("\t")[0] == guest.element
+
+
+# --- the guests the launcher runs ---------------------------------------------------------
+
+LAUNCHER_OPTIONS_OWNED = ("-accel", "-serial", "-monitor", "-enable-kvm", "-no-reboot")
+
+
+def _launcher_command(unit: str) -> "list[str]":
+    """The unit's ExecStart, split as systemd splits it (these arguments have no quotes)."""
+    [line] = [x for x in unit.splitlines() if x.startswith("ExecStart=")]
+    return shlex.split(line.removeprefix("ExecStart="))
+
+
+def test_only_the_module_guests_are_run_by_the_launcher():
+    assert [g.element for g in GUESTS.values() if g.launcher] == ["ubumod1", "ubumod2"]
+    assert not CHAOS_GUEST.launcher
+
+
+@pytest.mark.parametrize("arch", ARCHES)
+def test_the_reboot_guests_command_is_the_machine_with_the_owned_options_put_back(arch):
+    """One function chooses the machine; the reboot guest's command line and the launcher's
+    machine arguments are the same arguments, cut where -accel, -serial and -monitor go."""
+    machine = machine_args(arch, "tcg", CHAOS_GUEST)
+    full = qemu_argv(arch, "tcg", CHAOS_GUEST)
+    assert full[0] == qemu_binary(arch)
+    owned = {"-accel", "-serial", "-monitor"}
+    kept: "list[str]" = []
+    skip = False
+    for word in full[1:]:
+        if skip:
+            skip = False
+        elif word in owned:
+            skip = True
+        else:
+            kept.append(word)
+    assert kept == machine
+    for option in LAUNCHER_OPTIONS_OWNED:
+        assert option not in machine
+
+
+@pytest.mark.parametrize("guest", MODULE_GUESTS, ids=lambda g: g.element)
+@pytest.mark.parametrize("arch", ARCHES)
+def test_a_module_guests_unit_runs_the_launcher_with_the_machine_and_makes_no_tap(guest, arch):
+    unit = render_unit(guest, arch)
+    for lines in ("ExecStartPre=", "ExecStopPost=", "Restart="):
+        assert lines not in unit, (
+            "the launcher makes and removes the TAP, and the unit never restarts"
+        )
+    assert "\nUser=vagrant\n" in unit
+    command = _launcher_command(unit)
+    separator = command.index("--")
+    launcher, machine = command[:separator], command[separator + 1 :]
+    assert launcher[:4] == ["/usr/bin/python3", "-B", guest.wrapper, "run"]
+    options = dict(zip(launcher[4::2], launcher[5::2], strict=True))
+    assert options == {
+        "--name": guest.element,
+        "--tap": guest.mgmt.tap,
+        "--tap-address": guest.mgmt.host_ip,
+        "--tap-user": "vagrant",
+        "--accel": "kvm",
+        "--console-log": console_log(guest),
+        "--monitor": f"{guest.home}/monitor.sock",
+    }
+    assert machine == [qemu_binary(arch), *machine_args(arch, None, guest)]
+    for option in LAUNCHER_OPTIONS_OWNED:
+        assert option not in machine, "the launcher refuses these from its caller"
+    assert any(f"ifname={guest.mgmt.tap}," in word for word in machine), "the NIC names the TAP"
+
+
+@pytest.mark.parametrize("guest", MODULE_GUESTS, ids=lambda g: g.element)
+def test_a_module_guests_unit_has_nothing_systemd_would_read_as_its_own_syntax(guest):
+    line = next(x for x in render_unit(guest, "amd64").splitlines() if x.startswith("ExecStart="))
+    for special in "%$;\\\"'":
+        assert special not in line, special
+
+
+def test_the_accelerator_of_a_launcher_unit_is_the_one_asked_for_or_the_guests_own():
+    guest = MODULE_GUESTS[0]
+    own = _launcher_command(render_unit(guest, "amd64"))
+    asked = _launcher_command(render_unit(guest, "amd64", "tcg"))
+    assert own[own.index("--accel") + 1] == "kvm"
+    assert asked[asked.index("--accel") + 1] == "tcg"
+    assert "tcg,thread=multi" not in " ".join(asked), "the launcher adds the accelerator"
+    assert " -accel " not in " ".join(asked)
+
+
+def test_a_unit_takes_an_arch_exactly_when_the_launcher_runs_it():
+    with pytest.raises(ValueError, match=r"ubumod1.*needs an arch"):
+        render_unit(MODULE_GUESTS[0])
+    with pytest.raises(ValueError, match=r"ubu2404.*wrapper"):
+        render_unit(CHAOS_GUEST, "amd64")
+    with pytest.raises(ValueError, match=r"ubu2404.*wrapper"):
+        render_unit(CHAOS_GUEST, None, "kvm")
+    with pytest.raises(ValueError, match=r"ubumod1.*no wrapper"):
+        render_wrapper("amd64", None, MODULE_GUESTS[0])
+
+
+def test_the_launcher_unit_is_one_the_renderers_cli_prints(capsys):
+    for guest in MODULE_GUESTS:
+        for arch in ARCHES:
+            assert main(["--unit", "--guest", guest.element, "--arch", arch]) == 0
+            assert capsys.readouterr().out == render_unit(guest, arch)
+        assert main(["--unit", "--guest", guest.element, "--arch", "arm64", "--accel", "tcg"]) == 0
+        assert capsys.readouterr().out == render_unit(guest, "arm64", "tcg")
+    for argv in (
+        ["--unit", "--guest", "ubumod1"],
+        ["--wrapper", "amd64", "--guest", "ubumod1"],
+        ["--unit", "--guest", "ubu2404", "--arch", "amd64"],
+    ):
+        with pytest.raises(SystemExit) as e:
+            main(argv)
+        assert e.value.code == 2, argv
+        assert capsys.readouterr().err, argv
+
+
+def test_a_guests_own_accelerator_is_printed_for_the_script_that_must_know_it(capsys):
+    expected = {"ubu2404": "tcg", "ubumod1": "kvm", "ubumod2": "kvm"}
+    for element, accel in expected.items():
+        assert main(["--own-accel", "--guest", element]) == 0
+        assert capsys.readouterr().out == accel + "\n"
+    assert main(["--own-accel"]) == 0
+    assert capsys.readouterr().out == "tcg\n", "the reboot guest, as for every mode"
+
+
+def test_the_launchers_copy_is_the_program_the_unit_runs_and_is_in_the_guests_home():
+    for guest in MODULE_GUESTS:
+        assert guest.wrapper == f"{guest.home}/qemu_guest.py"
 
 
 def test_a_guest_is_found_from_its_hop_and_an_unknown_hop_is_refused_by_name(capsys):
@@ -584,6 +718,28 @@ def test_a_guest_is_found_from_its_hop_and_an_unknown_hop_is_refused_by_name(cap
     err = capsys.readouterr().err
     assert "test9" in err
     assert "test1" in err
+
+
+def test_the_launched_guests_are_found_by_hop_and_the_reboot_guest_is_not_one_of_them(capsys):
+    """The script that serves the module guests asks for launched guests only: on test4 it must
+    find none, not the reboot guest that another script serves."""
+    assert guest_on("test4") is CHAOS_GUEST
+    assert [guest_on(g.hop, True) for g in MODULE_GUESTS] == MODULE_GUESTS
+    with pytest.raises(SystemExit) as e:
+        guest_on("test4", True)
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "test4" in err
+    assert "test1, test2" in err
+    assert main(["--guest-on", "test2", "--launched"]) == 0
+    assert capsys.readouterr().out == "ubumod2\n"
+    with pytest.raises(SystemExit) as e:
+        main(["--guest-on", "test4", "--launched"])
+    assert e.value.code == 2
+    with pytest.raises(SystemExit) as e:
+        main(["--facts", "--launched"])
+    assert e.value.code == 2
+    assert "--launched goes with --guest-on" in capsys.readouterr().err
 
 
 def test_an_unknown_guest_is_refused_by_name_and_image_pins_take_no_guest(capsys):

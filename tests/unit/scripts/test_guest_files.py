@@ -164,9 +164,20 @@ def _scripts_copy(tmp_path: Path, monkeypatch) -> Path:
     copy = tmp_path / "guests"
     copy.mkdir()
     for script in guest_files.RECIPE:
-        (copy / script).write_text((guest_files.GUESTS / script).read_text())
+        for name in guest_files.recipe_files(script):
+            (copy / name).write_text((guest_files.GUESTS / name).read_text())
     monkeypatch.setattr(guest_files, "GUESTS", copy)
     return copy
+
+
+def _file_of(copy: Path, script: str, function: str) -> Path:
+    """The file of *script*'s recipe that holds *function*."""
+    [found] = [
+        copy / name
+        for name in guest_files.recipe_files(script)
+        if f"\n{function}() {{\n" in (copy / name).read_text()
+    ]
+    return found
 
 
 @pytest.mark.parametrize(
@@ -178,9 +189,9 @@ def test_a_changed_download_function_of_a_guest_script_is_a_changed_name(
 ):
     before = guest_files.names(ARCH)
     copy = _scripts_copy(tmp_path, monkeypatch)
-    text = (copy / script).read_text()
-    assert f"\n{function}() {{\n" in text
-    (copy / script).write_text(text.replace(f"\n{function}() {{\n", f"\n{function}() {{\n:\n", 1))
+    where = _file_of(copy, script, function)
+    text = where.read_text()
+    where.write_text(text.replace(f"\n{function}() {{\n", f"\n{function}() {{\n:\n", 1))
     assert guest_files.names(ARCH) != before
 
 
@@ -194,9 +205,9 @@ def test_a_function_that_is_not_a_download_function_is_not_a_changed_name(tmp_pa
 
 def test_a_download_function_a_script_lost_is_refused_by_name(tmp_path, monkeypatch):
     copy = _scripts_copy(tmp_path, monkeypatch)
-    text = (copy / "chaos.sh").read_text()
-    (copy / "chaos.sh").write_text(text.replace("chaos_download_image() {", "renamed() {"))
-    with pytest.raises(BedError, match="chaos_download_image"):
+    where = _file_of(copy, "chaos.sh", "ubuntu_download_image")
+    where.write_text(where.read_text().replace("ubuntu_download_image() {", "renamed() {"))
+    with pytest.raises(BedError, match="ubuntu_download_image"):
         guest_files.names(ARCH)
 
 
@@ -598,7 +609,11 @@ def test_the_recipe_is_the_download_functions_of_the_seeded_scripts_and_all_of_t
     for script in guest_files.RECIPE:
         assert (guest_files.GUESTS / script).is_file(), script
     for script, listed in guest_files.RECIPE.items():
-        functions = _functions((guest_files.GUESTS / script).read_text())
+        functions = _functions(
+            "\n".join(
+                (guest_files.GUESTS / name).read_text() for name in guest_files.recipe_files(script)
+            )
+        )
         assert set(listed) <= set(functions), script
         downloading = {
             name

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Render an Ubuntu guest's seed, QEMU wrapper and systemd unit.
 
-scripts/bed/guests/chaos.sh calls this on test4 under the bare system
-python3, so it is stdlib-only (no otto, pydantic or yaml imports). ``GUESTS`` is the ONE
-table of Ubuntu guests: the reboot guest and the kernel-module guests, each on its own hop.
+scripts/bed/guests/chaos.sh and ubuntu_modules.sh (which share scripts/bed/guests/_ubuntu.sh) call
+this on their host under the bare system python3, so it is stdlib-only (no otto, pydantic or yaml
+imports). ``GUESTS`` is the ONE table of Ubuntu guests: the reboot guest and the kernel-module
+guests, each on its own hop.
 Every render function below reads the guest it is given from there; ``CHAOS_GUEST`` is the
 reboot guest's row, and the default of every render function. The cloud-config files are
 JSON under a ``#cloud-config`` header, which is valid YAML.
@@ -21,9 +22,15 @@ pins are the same for every guest, so ``--image-pin`` takes no guest:
     python3 scripts/render_chaos_guest_seed.py --dest DIR [--guest ELEMENT]
     python3 scripts/render_chaos_guest_seed.py --image-pin ARCH
     python3 scripts/render_chaos_guest_seed.py --wrapper ARCH [--accel tcg|kvm] [--guest ELEMENT]
-    python3 scripts/render_chaos_guest_seed.py --unit [--guest ELEMENT]
+    python3 scripts/render_chaos_guest_seed.py --unit [--arch ARCH] [--accel tcg|kvm] [--guest E]
     python3 scripts/render_chaos_guest_seed.py --facts [--guest ELEMENT]
-    python3 scripts/render_chaos_guest_seed.py --guest-on HOP
+    python3 scripts/render_chaos_guest_seed.py --own-accel [--guest ELEMENT]
+    python3 scripts/render_chaos_guest_seed.py --guest-on HOP [--launched]
+
+A module guest has no wrapper: its unit runs the launcher (``scripts/bed/guests/qemu_guest.py``,
+which owns the accelerator, the serial console, the monitor, ``-no-reboot`` and the TAP) with the
+machine arguments of :func:`machine_args`, so ``--unit`` needs ``--arch`` for it. The reboot
+guest's unit runs its wrapper and takes no ``--arch``.
 """
 
 import argparse
@@ -90,7 +97,7 @@ class UbuntuGuest:
     lab: str
     unit: str
     home: str
-    wrapper: str
+    wrapper: str  # the file the unit runs: the wrapper script, or the launcher's installed copy
     nat: Nic
     mgmt: Nic
     data: Nic | None
@@ -103,6 +110,7 @@ class UbuntuGuest:
     cpus: int
     disk_gb: int
     packages: tuple[str, ...]
+    launcher: bool  # the unit runs the launcher itself; False: it runs a wrapper script
 
 
 _IMAGE_BASE_URL = "https://cloud-images.ubuntu.com/releases/noble"
@@ -148,7 +156,7 @@ def _module_guest(n: int) -> UbuntuGuest:
         lab="modules",
         unit=f"bed-guest-{element}.service",
         home=f"/home/vagrant/bed-guest-{element}",
-        wrapper=f"/home/vagrant/run-bed-guest-{element}.sh",
+        wrapper=f"/home/vagrant/bed-guest-{element}/qemu_guest.py",
         nat=Nic("eth0", f"52:54:00:c3:{n:02d}:00", None, None, None, None),
         mgmt=Nic(
             "eth1",
@@ -168,6 +176,7 @@ def _module_guest(n: int) -> UbuntuGuest:
         cpus=2,
         disk_gb=4,
         packages=(),
+        launcher=True,
     )
 
 
@@ -200,6 +209,7 @@ CHAOS_GUEST = UbuntuGuest(
     cpus=2,
     disk_gb=4,
     packages=("socat", "netcat-openbsd", "netcat-traditional", "ncat", "net-tools"),
+    launcher=False,
 )
 
 # Keyed by element. An element (ubumod1) is not a host id (ubumod1-qemu): the table holds
@@ -229,13 +239,21 @@ def guest_named(element: str) -> UbuntuGuest:
     return GUESTS[element]
 
 
-def guest_on(hop: str) -> UbuntuGuest:
-    """Return the guest that ``hop`` runs; exit 2 and name the known hops on an unknown one."""
-    for guest in GUESTS.values():
+def guest_on(hop: str, launched: bool = False) -> UbuntuGuest:
+    """Return the guest that ``hop`` runs; exit 2 and name the known hops on an unknown one.
+
+    With ``launched`` only the guests the launcher runs are looked at: the script that serves
+    those must never take the reboot guest, which another script serves, for its own.
+    """
+    found = [g for g in GUESTS.values() if g.launcher or not launched]
+    for guest in found:
         if guest.hop == hop:
             return guest
-    hops = ", ".join(g.hop for g in GUESTS.values())
-    print(f"no guest runs on hop {hop!r}; known hops: {hops}", file=sys.stderr)
+    kind = "launched guest" if launched else "guest"
+    print(
+        f"no {kind} runs on hop {hop!r}; known hops: {', '.join(g.hop for g in found)}",
+        file=sys.stderr,
+    )
     raise SystemExit(2)
 
 
@@ -387,6 +405,65 @@ def _accel_args(arch: str, accel: str) -> tuple[str, str, str]:
     return machine, cpu, "tcg,thread=multi"
 
 
+def monitor_socket(guest: UbuntuGuest = CHAOS_GUEST) -> str:
+    """Return the socket QEMU's human monitor listens on, on the guest's hop."""
+    return f"{guest.home}/monitor.sock"
+
+
+@dataclass(frozen=True)
+class _MachineParts:
+    """The machine's arguments in the order QEMU is given them, cut where the owned ones go."""
+
+    binary: str
+    cpu: list[str]  # -M and -cpu: before -accel
+    accelerator: str  # the value of -accel
+    sizing: list[str]  # -smp, -m, -display: before -serial and -monitor
+    devices: list[str]  # firmware, drives and NICs: after -monitor
+
+
+def _machine_parts(arch: str, accel: str | None, guest: UbuntuGuest) -> _MachineParts:
+    """Return the machine of ``guest`` on ``arch``; the one place its arguments are chosen."""
+    g = guest
+    machine, cpu, accelerator = _accel_args(arch, accel or g.accel)
+    devices: list[str] = []
+    if arch == "arm64":
+        devices += ["-drive", f"if=pflash,format=raw,readonly=on,file={_AAVMF_CODE}"]
+    devices += ["-drive", f"if=virtio,format=qcow2,file={g.home}/{overlay_name(g)}"]
+    devices += ["-drive", f"if=virtio,format=raw,readonly=on,file={g.home}/{ISO_NAME}"]
+    devices += ["-nic", f"user,model=virtio-net-pci,mac={g.nat.mac}"]
+    for nic in guest_nics(g):
+        devices += [
+            "-nic",
+            f"tap,model=virtio-net-pci,script=no,downscript=no,ifname={nic.tap},mac={nic.mac}",
+        ]
+    return _MachineParts(
+        binary=_MACHINES[arch][0],
+        cpu=["-M", machine, "-cpu", cpu],
+        accelerator=accelerator,
+        sizing=["-smp", str(g.cpus), "-m", str(g.memory_mb), "-display", "none"],
+        devices=devices,
+    )
+
+
+def qemu_binary(arch: str) -> str:
+    """Return the QEMU system emulator of ``arch``."""
+    return _MACHINES[arch][0]
+
+
+def machine_args(
+    arch: str, accel: str | None = None, guest: UbuntuGuest = CHAOS_GUEST
+) -> list[str]:
+    """Return the machine's QEMU arguments for ``arch``, without the ones a launcher owns.
+
+    Not in it: ``-accel``, ``-serial`` and ``-monitor``, which ``scripts/bed/guests/qemu_guest.py``
+    adds (and refuses from its caller), and the emulator's name (:func:`qemu_binary`). The
+    TAP-backed NICs are in it: the launcher makes the device they name. :func:`qemu_argv` is these
+    arguments with the owned ones put back, so the two cannot differ.
+    """
+    parts = _machine_parts(arch, accel, guest)
+    return [*parts.cpu, *parts.sizing, *parts.devices]
+
+
 def qemu_argv(arch: str, accel: str | None = None, guest: UbuntuGuest = CHAOS_GUEST) -> list[str]:
     """Build the QEMU command line for ``arch`` on ``accel`` (``tcg`` or ``kvm``).
 
@@ -394,31 +471,21 @@ def qemu_argv(arch: str, accel: str | None = None, guest: UbuntuGuest = CHAOS_GU
 
     The arch picks the binary and pflash; both pick the machine, cpu and accelerator arguments.
     """
-    g = guest
-    binary = _MACHINES[arch][0]
-    machine, cpu, accelerator = _accel_args(arch, accel or g.accel)
-    argv = [binary, "-M", machine, "-cpu", cpu, "-accel", accelerator]
-    argv += ["-smp", str(g.cpus), "-m", str(g.memory_mb), "-display", "none"]
-    argv += ["-serial", f"file:{console_log(g)}"]
-    argv += ["-monitor", f"unix:{g.home}/monitor.sock,server,nowait"]
-    if arch == "arm64":
-        argv += ["-drive", f"if=pflash,format=raw,readonly=on,file={_AAVMF_CODE}"]
-    argv += ["-drive", f"if=virtio,format=qcow2,file={g.home}/{overlay_name(g)}"]
-    argv += ["-drive", f"if=virtio,format=raw,readonly=on,file={g.home}/{ISO_NAME}"]
-    argv += ["-nic", f"user,model=virtio-net-pci,mac={g.nat.mac}"]
-    for nic in guest_nics(g):
-        argv += [
-            "-nic",
-            f"tap,model=virtio-net-pci,script=no,downscript=no,ifname={nic.tap},mac={nic.mac}",
-        ]
-    return argv
+    parts = _machine_parts(arch, accel, guest)
+    argv = [parts.binary, *parts.cpu, "-accel", parts.accelerator, *parts.sizing]
+    argv += ["-serial", f"file:{console_log(guest)}"]
+    argv += ["-monitor", f"unix:{monitor_socket(guest)},server,nowait"]
+    return argv + parts.devices
 
 
 def render_wrapper(arch: str, accel: str | None = None, guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Render the bash wrapper that execs the QEMU command for ``arch``.
 
     ``accel`` is ``tcg`` or ``kvm``; when it is not given the guest's own accelerator is used.
+    A guest whose unit runs the launcher has no wrapper.
     """
+    if guest.launcher:
+        raise ValueError(f"guest {guest.element} has no wrapper: its unit runs the launcher")
     if guest.hold is None:
         reset = (
             "# A kernel reset ends the machine like any other. Restart=always in the unit\n"
@@ -435,13 +502,10 @@ def render_wrapper(arch: str, accel: str | None = None, guest: UbuntuGuest = CHA
     return f"#!/usr/bin/env bash\n{reset}set -euo pipefail\nexec {shlex.join(argv)}\n"
 
 
-def render_unit(guest: UbuntuGuest = CHAOS_GUEST) -> str:
-    """Render the systemd unit that runs the wrapper and owns the TAPs."""
+def _unit_head(guest: UbuntuGuest, kind: str) -> list[str]:
     g = guest
-    taps = guest_nics(g)
-    kind = "chaos guest" if g.hold is not None else "bed guest"
     data = "" if g.data is None else f", data {g.data.guest_ip} via {g.data.tap}"
-    lines = [
+    return [
         "[Unit]",
         (
             f"Description=otto {kind} {g.element} under QEMU "
@@ -453,21 +517,87 @@ def render_unit(guest: UbuntuGuest = CHAOS_GUEST) -> str:
         "Type=simple",
         "User=vagrant",
     ]
+
+
+_UNIT_TAIL = ["", "[Install]", "WantedBy=multi-user.target", ""]
+
+
+def render_launcher_unit(guest: UbuntuGuest, arch: str, accel: str | None = None) -> str:
+    """Render the unit of a guest that the launcher runs, in the foreground, one boot per start.
+
+    The unit has no TAP lines and no wrapper: the launcher makes and removes the TAP, and owns the
+    accelerator, the serial console, the monitor and ``-no-reboot``. The machine arguments are
+    :func:`machine_args`.
+
+    The unit never restarts itself. A guest that ends (QEMU died, or the guest shut down) takes
+    the modules loaded in it along, and a restarted guest would answer ssh again as a healthy one
+    without them: it stays ended, so that its unit reads ``failed`` or ``inactive`` and a test
+    that was using it fails on a lost connection.
+    """
+    g = guest
+    if not g.launcher:
+        raise ValueError(f"guest {g.element} is not run by the launcher")
+    nic = g.mgmt
+    args = [
+        "/usr/bin/python3",
+        "-B",
+        g.wrapper,
+        "run",
+        "--name",
+        g.element,
+        "--tap",
+        str(nic.tap),
+        "--tap-address",
+        str(nic.host_ip),
+        "--tap-user",
+        "vagrant",
+        "--accel",
+        accel or g.accel,
+        "--console-log",
+        console_log(g),
+        "--monitor",
+        monitor_socket(g),
+        "--",
+        qemu_binary(arch),
+        *machine_args(arch, accel, g),
+    ]
+    lines = [*_unit_head(g, "bed guest"), f"ExecStart={shlex.join(args)}", *_UNIT_TAIL]
+    return "\n".join(lines)
+
+
+def render_unit(
+    guest: UbuntuGuest = CHAOS_GUEST, arch: str | None = None, accel: str | None = None
+) -> str:
+    """Render the guest's systemd unit.
+
+    A guest with a wrapper has its unit run the wrapper and make its TAPs, and takes neither
+    ``arch`` nor ``accel`` (the wrapper has them). A guest the launcher runs needs ``arch``
+    (:func:`render_launcher_unit`).
+    """
+    g = guest
+    if g.launcher:
+        if arch is None:
+            raise ValueError(f"guest {g.element} is run by the launcher: its unit needs an arch")
+        return render_launcher_unit(g, arch, accel)
+    if arch is not None or accel is not None:
+        raise ValueError(f"guest {g.element} has a wrapper: its unit takes no arch and no accel")
+    kind = "chaos guest" if g.hold is not None else "bed guest"
+    lines = _unit_head(g, kind)
     # These TAP lines are those of guest_tap_up and guest_tap_down in scripts/bed/guests/_lib.sh,
     # which Python cannot call; a test holds the two equal.
     lines.extend(
         f"ExecStartPre=+/bin/sh -c 'ip link del {nic.tap} 2>/dev/null; "
         f"ip tuntap add {nic.tap} mode tap user vagrant && ip link set {nic.tap} up "
         f"&& ip addr add {nic.host_ip}/30 dev {nic.tap}'"
-        for nic in taps
+        for nic in guest_nics(g)
     )
     lines.append(f"ExecStart={g.wrapper}")
     lines.extend(
         f"ExecStopPost=+/bin/sh -c 'ip link set {nic.tap} down 2>/dev/null; "
         f"ip tuntap del {nic.tap} mode tap 2>/dev/null; true'"
-        for nic in taps
+        for nic in guest_nics(g)
     )
-    lines += ["Restart=always", "RestartSec=2", "", "[Install]", "WantedBy=multi-user.target", ""]
+    lines += ["Restart=always", "RestartSec=2", *_UNIT_TAIL]
     return "\n".join(lines)
 
 
@@ -487,8 +617,21 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--unit", action="store_true", help="print the systemd unit")
     mode.add_argument("--facts", action="store_true", help="print the guest's names, tab separated")
     mode.add_argument("--guest-on", metavar="HOP", help="print the element of the guest on HOP")
+    mode.add_argument(
+        "--own-accel", action="store_true", help="print the accelerator the guest has by default"
+    )
     parser.add_argument(
-        "--accel", choices=ACCELS, help="the wrapper's accelerator, the guest's own when not given"
+        "--accel",
+        choices=ACCELS,
+        help="the accelerator of the wrapper or of the unit, the guest's own when not given",
+    )
+    parser.add_argument(
+        "--launched",
+        action="store_true",
+        help="with --guest-on: look at the guests the launcher runs only",
+    )
+    parser.add_argument(
+        "--arch", choices=ARCHES, help="the architecture of the unit of a guest the launcher runs"
     )
     parser.add_argument(
         "--guest",
@@ -496,12 +639,16 @@ def main(argv: list[str] | None = None) -> int:
         help=f"the guest to render, {CHAOS_GUEST.element} when not given",
     )
     args = parser.parse_args(argv)
-    if args.accel is not None and args.wrapper is None:
-        parser.error("--accel goes with --wrapper")
+    if args.accel is not None and args.wrapper is None and not args.unit:
+        parser.error("--accel goes with --wrapper or --unit")
+    if args.arch is not None and not args.unit:
+        parser.error("--arch goes with --unit")
+    if args.launched and args.guest_on is None:
+        parser.error("--launched goes with --guest-on")
     if args.guest is not None and (args.image_pin is not None or args.guest_on is not None):
-        parser.error("--guest goes with --dest, --wrapper, --unit or --facts")
+        parser.error("--guest goes with --dest, --wrapper, --unit, --facts or --own-accel")
     if args.guest_on is not None:
-        print(guest_on(args.guest_on).element)
+        print(guest_on(args.guest_on, args.launched).element)
         return 0
     guest = guest_named(args.guest or CHAOS_GUEST.element)
     if args.dest is not None:
@@ -514,11 +661,19 @@ def main(argv: list[str] | None = None) -> int:
         print(pin.url, pin.sha256, pin.filename)
     elif args.wrapper is not None:
         image_pin(args.wrapper)  # validates the arch, exit 2 on unknown
-        sys.stdout.write(render_wrapper(args.wrapper, args.accel, guest))
+        try:
+            sys.stdout.write(render_wrapper(args.wrapper, args.accel, guest))
+        except ValueError as exc:
+            parser.error(str(exc))
     elif args.facts:
         print(facts_line(guest))
+    elif args.own_accel:
+        print(guest.accel)
     else:
-        sys.stdout.write(render_unit(guest))
+        try:
+            sys.stdout.write(render_unit(guest, args.arch, args.accel))
+        except ValueError as exc:
+            parser.error(str(exc))
     return 0
 
 
