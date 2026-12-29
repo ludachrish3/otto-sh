@@ -18,6 +18,7 @@ from .receive import no_leaf_condition, own_tree_condition, removal_script
 __all__ = [
     "SitePlan",
     "clear_script_in",
+    "covers",
     "selector_clear_script",
     "selector_removal_commands",
     "single_command",
@@ -31,15 +32,18 @@ __all__ = [
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SitePlan:
-    """The commands taking one netdev to a target, in the two phases a guarded change runs in.
+    """The commands taking one netdev to a target, in the phases a change runs in.
 
     ``guard_phase`` puts the guard in place (a residual root's delete, the
-    root, the guard filters) and is empty for a target without a guard.
-    ``impair_phase`` is everything after it. A caller runs the guard phase,
-    checks it took, and only then sends the impairment.
+    root, the guard filters) and is empty for a target without a guard. Then
+    ``clear_first`` is the delete of an old root that a new scoped one without
+    a guard is built on, if there is one: over what is left without it, the
+    filters would be there twice. ``impair_phase`` is everything after it. A
+    caller runs the guard phase, checks it took, and only then sends the rest.
     """
 
     guard_phase: tuple[str, ...]
+    clear_first: tuple[str, ...]
     impair_phase: tuple[str, ...]
 
 
@@ -80,6 +84,34 @@ def _addition_commands(
     yield from impairer.scoped_filter_commands(netdev=netdev, band=band, selector=selector)
 
 
+def _ensure_scoped(impairer: LinkImpairer) -> None:
+    """Refuse a scoped state that *impairer* cannot build."""
+    if not impairer.supports_selectors:
+        raise ValueError(
+            f"{type(impairer).__name__} does not support port-scoped impairment, "
+            "so it cannot build a scoped state"
+        )
+
+
+def _clear_first(
+    impairer: LinkImpairer,
+    netdev: str,
+    *,
+    current: ScopedState | None,
+    target: ScopedState,
+    route: _GuardRoute | None,
+) -> Iterator[str]:
+    """Yield the delete that a new scoped root without a guard is built on, if one is needed."""
+    if target.kind != "scoped" or route is not None:
+        return
+    if current is not None and (
+        current.kind == "scoped" or (current.kind == "clean" and current.guard is None)
+    ):
+        return
+    _ensure_scoped(impairer)
+    yield impairer.clear_command(netdev)
+
+
 def _scoped_commands(
     impairer: LinkImpairer,
     netdev: str,
@@ -89,11 +121,7 @@ def _scoped_commands(
     refresh: Selector | None,
     root_sent: bool = False,
 ) -> Iterator[str]:
-    if not impairer.supports_selectors:
-        raise ValueError(
-            f"{type(impairer).__name__} does not support port-scoped impairment, "
-            "so it cannot build a scoped state"
-        )
+    _ensure_scoped(impairer)
     if current is not None and current.kind == "scoped":
         for selector, (band, _params) in target.selectors.items():
             kept = current.selectors.get(selector)
@@ -115,14 +143,12 @@ def _scoped_commands(
                 yield impairer.scoped_band_command(netdev=netdev, band=band, params=params)
         return
     if not root_sent:
-        if current is None or current.kind != "clean" or current.guard is not None:
-            yield impairer.clear_command(netdev)
         yield impairer.scoped_root_command(netdev=netdev)
     for selector, (band, params) in target.selectors.items():
         yield from _addition_commands(impairer, netdev, band=band, selector=selector, params=params)
 
 
-def _covers(wider: Guard, narrower: Guard) -> bool:
+def covers(wider: Guard, narrower: Guard) -> bool:
     """Whether *wider* keeps every port *narrower* keeps."""
     return wider.source_ports >= narrower.source_ports and (
         wider.destination_ports >= narrower.destination_ports
@@ -163,7 +189,7 @@ def _ensure_guard_grows(current: ScopedState, target: ScopedState) -> None:
         return
     if target.kind == "clean":
         return
-    if target.guard is None or not _covers(target.guard, current.guard):
+    if target.guard is None or not covers(target.guard, current.guard):
         raise ValueError(
             "a guard only grows on a live tree: the target guard must keep every port "
             "the tree's guard keeps"
@@ -254,7 +280,7 @@ def site_plan(
     target: ScopedState,
     refresh: Selector | None = None,
 ) -> SitePlan:
-    """Return the commands taking *netdev* from *current* to exactly *target*, in two phases.
+    """Return the commands taking *netdev* from *current* to exactly *target*, in their phases.
 
     The phases hold what :func:`site_commands` yields, in the same order.
     Only a target with a guard has a guard phase.
@@ -268,7 +294,8 @@ def site_plan(
             impairer, netdev, current=current, target=target, refresh=refresh, route=route
         )
     )
-    return SitePlan(guard_phase=guard, impair_phase=impair)
+    first = tuple(_clear_first(impairer, netdev, current=current, target=target, route=route))
+    return SitePlan(guard_phase=guard, clear_first=first, impair_phase=impair)
 
 
 def site_commands(
@@ -292,6 +319,7 @@ def site_commands(
     route = _route_for(impairer, current, target)
     if route is not None:
         yield from _guard_phase(impairer, netdev, route=route, target=target)
+    yield from _clear_first(impairer, netdev, current=current, target=target, route=route)
     yield from _impair_phase(
         impairer, netdev, current=current, target=target, refresh=refresh, route=route
     )

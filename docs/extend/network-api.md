@@ -158,7 +158,18 @@ command to build. An impairer that works on any network device sets these:
 | `own_roots` | `[]` | Each text that `tc qdisc show` prints for a root this impairer writes, and for no other, such as `qdisc netem 6f74: root`. |
 | `own_leaf` | `""` | With `supports_selectors`: the text that `tc qdisc show` prints for every impaired leaf under that root, such as `"parent 1:"`. |
 
-An `--expire` timer reads the last two on the host. It clears a device only
+One more member is optional: `owns_parts(*, qdisc_output, filter_output)`. otto
+asks it when the root is one of `own_roots` and `parse_scoped` returns
+`ScopedState.foreign()`. A change that stopped halfway leaves such a tree, and somebody
+else can have made one too. It gets the same two outputs as `parse_scoped` and returns:
+
+- `True` when your impairer could have written every qdisc and every filter in them.
+  otto may then remove the tree when it undoes a change that failed.
+- `False` when it could not have written one of them. otto leaves the tree alone.
+- `None`, the default, when it cannot tell. While otto undoes a change of its own,
+  the text in `own_roots` then decides.
+
+An `--expire` timer reads `own_roots` and `own_leaf` on the host. It clears a device only
 while it holds one of `own_roots`, and removes the device only when no impaired
 leaf is left.
 

@@ -1011,6 +1011,10 @@ def _planned_redirect_removal(placement: Placement) -> str:
     )
 
 
+_ONLY_IF_IMPAIRED = "(only if the netdev carries otto impairment)"
+"""Says of a planned clear that a real run sends it only where there is something to clear."""
+
+
 def _plan_one_placement(
     placement: Placement,
     impairer: LinkImpairer,
@@ -1050,7 +1054,8 @@ def _plan_one_placement(
         desc = as_if_clean.describe() or "clear this selector"
         lines = [f"{where}: {selector.describe()} {desc}"]
     elif as_if_clean.is_empty():
-        lines = [f"{where}: {single_command(impairer, device, ScopedState.clean())}"]
+        clear = single_command(impairer, device, ScopedState.clean())
+        lines = [f"{where}: {clear} {_ONLY_IF_IMPAIRED}"]
     else:
         whole = ScopedState.whole_link(params=as_if_clean)
         lines = [f"{where}: {single_command(impairer, device, whole)}"]
@@ -1204,7 +1209,7 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
             device = _planned_device(placement)
             would.append(
                 f"{where}: {single_command(impairer, device, ScopedState.clean())} "
-                f"(only if the netdev carries otto impairment)"
+                f"{_ONLY_IF_IMPAIRED}"
             )
             if received:
                 would.append(f"{where}: {_planned_redirect_removal(placement)}")

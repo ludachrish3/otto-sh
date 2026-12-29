@@ -63,11 +63,20 @@ class Write(enum.Enum):
     """Delete what is there."""
 
 
-def root_kind(impairer: LinkImpairer, *, qdisc: str, filters: str, state: ScopedState) -> RootKind:
+def root_kind(
+    impairer: LinkImpairer,
+    *,
+    qdisc: str,
+    filters: str,
+    state: ScopedState,
+    whole_only: bool = False,
+) -> RootKind:
     """Say what is at the root of a device, from a read that succeeded.
 
     *qdisc* and *filters* are what the host printed. *state* is what *impairer*
-    made of them, before anybody's ownership turned it into a foreign one.
+    made of them, before anybody's ownership turned it into a foreign one. With
+    *whole_only* that was by the read that knows whole impairments alone. It
+    also says "nothing" of a root that it does not know.
     """
     clean = state.kind == "clean" and state.guard is None
     if clean and not has_root(qdisc):
@@ -78,7 +87,7 @@ def root_kind(impairer: LinkImpairer, *, qdisc: str, filters: str, state: Scoped
         ottos = impairer.owns_parts(qdisc_output=qdisc, filter_output=filters)
         return RootKind.ALTERED if ottos is False else RootKind.PARTS
     if clean:
-        return RootKind.EMPTY
+        return RootKind.ALTERED if whole_only else RootKind.EMPTY
     alone = state.kind != "whole" or state.guard is not None or is_lone_root(qdisc)
     return RootKind.OURS if alone else RootKind.SHARED
 

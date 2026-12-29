@@ -1518,8 +1518,14 @@ class TestDryRunImpairPlansWithoutContact:
 
         assert report.plan is not None
         assert report.plan.would == [
-            "a->b on test1/eth1.100: tc qdisc del dev eth1.100 root",
-            "b->a on test2/eth1.200: tc qdisc del dev eth1.200 root",
+            (
+                "a->b on test1/eth1.100: tc qdisc del dev eth1.100 root"
+                " (only if the netdev carries otto impairment)"
+            ),
+            (
+                "b->a on test2/eth1.200: tc qdisc del dev eth1.200 root"
+                " (only if the netdev carries otto impairment)"
+            ),
         ]
 
     @pytest.mark.asyncio
@@ -1678,7 +1684,16 @@ class TestDryRunSurfacesTheExpireRefusalUpFront:
     @pytest.mark.parametrize(
         ("link", "selector", "would"),
         [
-            (LINK, None, ["a->b on test1/eth1.100: tc qdisc del dev eth1.100 root"]),
+            (
+                LINK,
+                None,
+                [
+                    (
+                        "a->b on test1/eth1.100: tc qdisc del dev eth1.100 root"
+                        " (only if the netdev carries otto impairment)"
+                    )
+                ],
+            ),
             (
                 LINK,
                 Selector(port=5201, proto="tcp"),
