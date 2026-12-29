@@ -979,8 +979,13 @@ def await_build(
     cooldown: the reader's own "would I accept these records now" (default:
     each record exists), so a record that
     exists but vouches for nothing (a test table another venv wrote) is
-    waited for until it is rebuilt. One of another installation never builds
-    them, so this returns at once. A lock with no owner record is never
+    waited for until it is rebuilt. A holder lets the lock go for an instant
+    before it looks at the requests once more (:func:`release_unless_requested`),
+    or for good, having died or handed nothing on: a free lock says nothing of
+    who builds the ids next, so this TAB takes it and starts the refresher
+    itself, unless the holder is back first, and then it waits on. One of
+    another installation never builds
+    them, so this returns at once. A lock found with no owner record is not
     waited on: after one more look (it may have been released between the
     two reads) the ids are requested and this returns; the stale-lock rule
     recovers a claimer that died. So does a TAB that may not spawn and finds
@@ -999,6 +1004,7 @@ def await_build(
     if spawn and generation is None and owner is None:
         generation = take(lock, time.time())  # released between the two reads: one more look
         owner = None if generation is not None else lock.owner()
+    held = spawn and owner is not None
     if generation is None:
         if _readiness is not None and _readiness.serves(owner):
             # This TAB started the refresher: what it did not hand it is requested,
@@ -1008,7 +1014,7 @@ def await_build(
             _wait_ready(_readiness, set(waiting), deadline_at)
             return False
         request(workspace_dir, store, build)
-        if spawn and owner is not None:
+        if held:
             # One more look: a holder that let the lock go before the request was
             # filed never saw it (release_unless_requested reads them after releasing).
             owner = lock.owner()
@@ -1016,21 +1022,50 @@ def await_build(
                 generation = take(lock, time.time())
                 owner = None if generation is not None else lock.owner()
     if generation is None:
-        if owner is None or owner.schema != store or not waiting:
+        if not waiting or (owner.schema != store if owner is not None else not held):
             return False
+        # Held a moment ago and now without an owner: its holder is taking it back.
         directory = schema_dir(workspace_dir)
         accepts = ready or (lambda ids: all(os.path.exists(record_path(directory, i)) for i in ids))
 
+        taken: list[str] = []
+
         def settled() -> bool:
-            # Built, or never built now: no refresher holds the lock (it let it go
-            # or died), or each id still wanted failed and is in its cooldown.
-            if accepts(waiting) or lock.owner() is None:
+            # Built, or each id still wanted failed and is in its cooldown, or the lock is
+            # free and this TAB took it (one that may not spawn has no one left to wait for).
+            if accepts(waiting) or not _due_now(workspace_dir, waiting, time.time()):
                 return True
-            return not _due_now(workspace_dir, waiting, time.time())
+            holder = lock.owner()
+            if holder is not None:
+                return holder.schema != store
+            if not spawn or accepts(waiting):  # asked again: built just before it was let go
+                return True
+            claimed = take(lock, time.time())
+            if claimed is not None:
+                taken.append(claimed)
+            return claimed is not None
 
         poll(settled, deadline_at - time.monotonic(), interval=POLL_INTERVAL_SECONDS)
+        if not taken:
+            return False
+        generation = taken[0]
+        try:
+            # What the last holder built meanwhile, or failed to, is not built again.
+            build = _due_now(workspace_dir, build, time.time())
+            still = _still_due(workspace_dir, build, time.time())
+            build = [i for i in build if i in still or (i in waiting and not accepts([i]))]
+        except BaseException:
+            lock.release(generation)
+            raise
+        waiting = [i for i in waiting if i in build]
+        if not waiting:
+            release_or_drain(lock, generation, workspace_dir, environ)
+            return False
+    try:
+        read_end, write_end = os.pipe()
+    except OSError:
+        lock.release(generation)
         return False
-    read_end, write_end = os.pipe()
     try:
         child_pid = start(workspace_dir, build, environ, generation, ready_fd=write_end)
     finally:
