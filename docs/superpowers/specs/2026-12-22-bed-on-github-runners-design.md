@@ -168,12 +168,26 @@ kept apart.
 
 - One definition holds their host ids, hops, architecture, exact kernel release and build tree. Builds, artifact reuse,
   assertions, cleanup and docs captures all read it. Today each assumes the machine's own kernel.
-- They are arm64 on the local bed and amd64 on a runner, with KVM where it is usable.
+- They are arm64 on the local bed and amd64 on a runner. On a runner they need KVM, and fail without it; the local step
+  decides how they run there.
 - These move to them: `test_kmod_coverage_e2e.py`, the module cases **and the shared `rmmod` cleanup** of
   `test_install_dir_e2e.py`, `test_kmodcov_toolchains_e2e.py`, and the kernel quickstart that `docs-captures-check` runs.
 - A guard then refuses any test, fixture or docs capture that loads or unloads a module on `test1`..`test4`.
+- On a runner the kernel refuses it too. The runner's image starts the systemd of every host
+  without `CAP_SYS_MODULE` (`setpriv`, in `scripts/bed/image/Dockerfile`), so a module
+  load or unload by anything that systemd started there (an ssh login, a service, a nested container, as root or with
+  `sudo`) fails with "Operation not permitted". The kernel judges the host that runs the command, so the guests behind
+  `test1` and `test2` still load their modules. The runner loads its own modules outside the containers, and a module
+  the kernel loads by itself (a netem qdisc, an `ifb` device, a nested Docker's) is not affected. Systemd's own
+  `CapabilityBoundingSet=` is not used: systemd writes it to the kernel's module loader too, for the whole runner
+  (measured: 14 of 14 runners could then create no `ifb` device, with 8 of 8 able to without it). A `docker exec` from the runner is
+  outside the setting: only the bed's own tooling does that, and a test reaches a host through otto. The modules lane
+  checks it: the same module is refused on `test1` over ssh and loads on `ubumod1`. The local bed does not have the
+  setting until its guests exist.
 
-Runners get them first. The local bed follows in the next step, so that work does not delay freeing it.
+Runners get them first. The local bed follows in the next step, so that work does not delay freeing it. That step also
+moves what no runner lane runs yet: `test_kmodcov_toolchains_e2e.py`, the kernel quickstart and the guard over tests,
+fixtures and docs captures. Until then the kernel's refusal on a runner is the only one.
 
 ### 6. Moving a lane
 
