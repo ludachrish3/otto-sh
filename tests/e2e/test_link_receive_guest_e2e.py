@@ -51,7 +51,6 @@ from otto.link.receive import (
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.link.site import Site
 from otto.link.sitecore import read_site
-from otto.link.timers import confirm_timer, discard_launched
 from otto.logger.mode import LogMode
 from tests._fixtures import guard_safety
 from tests._fixtures.bed_hygiene import impair_timers_listed
@@ -76,16 +75,6 @@ _GUEST = "ubu2404"
 _NETDEV = "eth1"
 _HOP_TAP = "ubeth-mgmt"
 _LINK_ID = "guest-management"
-_SAFETY_S = 2 * _TEST_BOUND_S
-"""When a safety timer clears the interface: only once no test can still impair it.
-
-One that came due during a slow test would find nothing to clear, and be gone
-when the test then impairs the interface.
-"""
-
-_PGREP_NONE = 1
-"""The exit status of ``pgrep`` when no process matches. A higher one is an error of its own."""
-
 _EXPIRE_S = 60
 _CMD_TIMEOUT = 30.0
 _FRESH_LOGIN_BOUND = 60.0
@@ -113,48 +102,6 @@ async def _hosts() -> AsyncIterator[tuple[Lab, Any, Any]]:
 
 async def _run(host: Any, cmd: str, *, sudo: bool = False) -> Any:
     return await exec_own(host, cmd, sudo=sudo, timeout=_CMD_TIMEOUT, log=LogMode.QUIET)
-
-
-async def _safety_runs(guest: Any, hook: str) -> bool:
-    """Whether the guest's safety timer for *hook* runs. No answer to that is a failure."""
-    found = await _run(guest, guard_safety.probe_command(_NETDEV, hook=hook))
-    assert found.retcode in (0, _PGREP_NONE), f"could not look for the {hook} timer: {found!r}"
-    return found.retcode == 0
-
-
-async def _arm_safety(guest: Any, hook: str, device: str | None, seen: list[int]) -> None:
-    """Start the guest's safety timer for *hook*, and see it asleep. *seen* gets its group.
-
-    A process with its tag is not enough: that is there before the timer is,
-    and stays a moment when it could not start.
-    """
-
-    async def never_early() -> bool:
-        return False  # nothing is impaired yet, so no timer can be done already
-
-    arm = guard_safety.arm_command(_NETDEV, _SAFETY_S, device=device)
-    launched = await _run(guest, arm, sudo=True)
-    assert launched.is_ok, f"arming the {hook} safety timer failed: {launched!r}"
-    tag = guard_safety.sentinel(_NETDEV, hook)
-    await confirm_timer(guest, tag, known=(), seen=seen, cleared=never_early)
-
-
-async def _cancel_safety(guest: Any, armed: dict[str, list[int]]) -> list[str]:
-    """Kill each safety timer in *armed* and see it gone. Return what went wrong, for all of them.
-
-    A launch may have worked although its answer was lost, so each is looked
-    for by its tag as well. One that is not there is no failure.
-    """
-    failures: list[str] = []
-    for hook, seen in armed.items():
-        try:
-            tag = guard_safety.sentinel(_NETDEV, hook)
-            await discard_launched(guest, tag, known=(), seen=seen)
-            if await _safety_runs(guest, hook):  # a launch that is still on its way has the tag too
-                failures.append(f"the {hook} safety timer: a process with its tag is still there")
-        except Exception as e:  # noqa: BLE001, PERF203 - the next one is cancelled all the same
-            failures.append(f"the {hook} safety timer: {e!r}")
-    return failures
 
 
 @contextlib.asynccontextmanager
@@ -188,15 +135,14 @@ async def _guest_link(*, sends: bool = False) -> AsyncIterator[tuple[Lab, Any, A
                 name=_LINK_ID,
             )
         )
+        await guard_safety.refuse_old(guest, _NETDEV, guard_safety.ROOT, guard_safety.INGRESS)
         side = await read_receive_side(guest, _NETDEV, strict=True)
         assert (side.hook, side.info) == (HookKind.NONE, None), "not clean to begin"
         await _assert_sends_unimpaired(guest)
         found = await guest.impairments()
         assert (found.entries, found.unread) == ((), ()), f"not clean to begin: {found}"
-        for hook in ("root", guard_safety.INGRESS):
-            assert not await _safety_runs(guest, hook), f"an old {hook} safety timer runs"
 
-        armed: dict[str, list[int]] = {}
+        armed: list[str] = []
         ready = False
         what = f"the clean-up of {guest.id}/{_NETDEV}"
 
@@ -207,20 +153,27 @@ async def _guest_link(*, sends: bool = False) -> AsyncIterator[tuple[Lab, Any, A
                 # themselves.
                 assert await read_receive_side(guest, _NETDEV, strict=True) == side
                 await _assert_sends_unimpaired(guest)
-            failures = await _cancel_safety(guest, armed)
-            listed = await _run(guest, IMPAIR_PS_COMMAND)
-            if not listed.is_ok:
-                failures.append(f"could not list the expire timers: {listed!r}")
-            elif left := impair_timers_listed(listed.output, guest.id):
-                failures.append(f"expire timers are left: {left}")
+            failures: list[str] = []
+            try:
+                await guard_safety.cancel(guest, _NETDEV, *armed)
+            except AssertionError as e:
+                failures.append(str(e))
+            try:
+                listed = await _run(guest, IMPAIR_PS_COMMAND)
+                assert listed.is_ok, repr(listed)
+                if left := impair_timers_listed(listed.output, guest.id):
+                    failures.append(f"expire timers are left: {left}")
+            except Exception as e:  # noqa: BLE001 - a cancel that failed is named all the same
+                failures.append(f"could not list the expire timers: {e!r}")
             assert not failures, "; ".join(failures)
 
         try:
-            for hook in ("root", guard_safety.INGRESS) if sends else (guard_safety.INGRESS,):
-                device = side.device if hook == guard_safety.INGRESS else None
-                seen = armed[hook] = []  # first: a launch without an answer may have worked
-                arm = _arm_safety(guest, hook, device, seen)
-                await compensate(arm, deadline=_TEST_BOUND_S, what=f"the {hook} safety timer")
+            # Each is noted first: a launch without an answer may have worked.
+            if sends:
+                armed.append(guard_safety.ROOT)
+                await guard_safety.arm(guest, _NETDEV, _TEST_BOUND_S)
+            armed.append(guard_safety.INGRESS)
+            await guard_safety.arm(guest, _NETDEV, _TEST_BOUND_S, device=side.device)
             ready = True
             yield lab, hop, guest
         except BaseException as exc:
