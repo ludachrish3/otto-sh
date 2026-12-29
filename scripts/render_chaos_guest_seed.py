@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""Render the chaos reboot guest's seed, QEMU wrapper and systemd unit.
+"""Render an Ubuntu guest's seed, QEMU wrapper and systemd unit.
 
 scripts/bed/guests/chaos.sh calls this on test4 under the bare system
-python3, so it is stdlib-only (no otto, pydantic or yaml imports). ``CHAOS_GUEST`` is the ONE
-place the guest's identity lives: every render function below reads it from there. The
-cloud-config files are JSON under a ``#cloud-config`` header, which is valid YAML.
+python3, so it is stdlib-only (no otto, pydantic or yaml imports). ``GUESTS`` is the ONE
+table of Ubuntu guests: the reboot guest and the kernel-module guests, each on its own hop.
+Every render function below reads the guest it is given from there; ``CHAOS_GUEST`` is the
+reboot guest's row, and the default of every render function. The cloud-config files are
+JSON under a ``#cloud-config`` header, which is valid YAML.
 
 Its mirrors are pinned by three guards: the test file
 ``tests/unit/scripts/test_render_chaos_guest_seed.py``,
 ``tests/unit/host/test_chaos_guest_lab_entries.py`` and the lab data in
 ``tests/_fixtures/lab_data/tech1/lab.jsonnet``.
 
-Usage (exactly one mode per call):
+Usage (exactly one mode per call). ``--guest ELEMENT`` picks the guest of ``--dest``,
+``--wrapper``, ``--unit`` and ``--facts``; without it they render the reboot guest. The image
+pins are the same for every guest, so ``--image-pin`` takes no guest:
 
-    python3 scripts/render_chaos_guest_seed.py --dest DIR
+    python3 scripts/render_chaos_guest_seed.py --dest DIR [--guest ELEMENT]
     python3 scripts/render_chaos_guest_seed.py --image-pin ARCH
-    python3 scripts/render_chaos_guest_seed.py --wrapper ARCH [--accel tcg|kvm]
-    python3 scripts/render_chaos_guest_seed.py --unit
-    python3 scripts/render_chaos_guest_seed.py --facts
+    python3 scripts/render_chaos_guest_seed.py --wrapper ARCH [--accel tcg|kvm] [--guest ELEMENT]
+    python3 scripts/render_chaos_guest_seed.py --unit [--guest ELEMENT]
+    python3 scripts/render_chaos_guest_seed.py --facts [--guest ELEMENT]
+    python3 scripts/render_chaos_guest_seed.py --guest-on HOP
 """
 
 import argparse
@@ -26,6 +31,7 @@ import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -61,8 +67,21 @@ class Nic:
 
 
 @dataclass(frozen=True)
-class ChaosGuest:
-    """The chaos guest's whole identity; every render function reads this."""
+class Hold:
+    """The reboot guest's shutdown hold and the force-reboot that backs it up.
+
+    A guest without one shuts down and resets as any machine does.
+    """
+
+    unit: str
+    file: str
+    timeout_stop_s: int
+    reboot_job_timeout_s: int
+
+
+@dataclass(frozen=True)
+class UbuntuGuest:
+    """One Ubuntu guest's whole identity; every render function reads one of these."""
 
     element: str
     host_id: str
@@ -73,14 +92,12 @@ class ChaosGuest:
     wrapper: str
     nat: Nic
     mgmt: Nic
-    data: Nic
+    data: Nic | None
     users: tuple[GuestUser, ...]
-    images: tuple[ImagePin, ...]
     instance_id: str  # bump by hand to force a re-seed
-    hold_unit: str
-    hold_file: str
-    hold_timeout_stop_s: int
-    reboot_job_timeout_s: int
+    hold: Hold | None
+    kernel_release: str  # what ``uname -r`` prints in the guest
+    accel: Literal["kvm", "tcg"]  # the accelerator when none is asked for
     memory_mb: int
     cpus: int
     disk_gb: int
@@ -91,6 +108,11 @@ _IMAGE_BASE_URL = "https://cloud-images.ubuntu.com/releases/noble"
 # Pinned 2026-11-10 from release-20261017/SHA256SUMS (same file at
 # test4:/home/vagrant/chaos-guest/SHA256SUMS).
 _RELEASE = "20261017"
+# The kernel the pinned image boots. It is the version of the linux-image package in the
+# image's own manifest, release-<release>/ubuntu-24.04-server-cloudimg-<arch>.manifest in the
+# same directory as the image. A new pin needs a new reading of that manifest, and a test
+# holds this value to the release above, so a pin that moves alone is noticed.
+IMAGE_KERNEL_RELEASE = "6.8.0-147-generic"
 
 
 def _pin(arch: str, sha256: str) -> ImagePin:
@@ -104,7 +126,51 @@ def _pin(arch: str, sha256: str) -> ImagePin:
     )
 
 
-CHAOS_GUEST = ChaosGuest(
+# One image for every guest: they differ in their seed, never in their disk.
+IMAGES = (
+    _pin("arm64", "50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e"),
+    _pin("amd64", "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"),
+)
+
+# The logins of test1 to test4, which every guest repeats.
+_USERS = (GuestUser("vagrant", "vagrant", True), GuestUser("test", "Password1", False))
+
+
+def _module_guest(n: int) -> UbuntuGuest:
+    """Return the kernel-module guest behind ``test<n>``: a /30 of its own, no data NIC, no hold."""
+    element = f"ubumod{n}"
+    subnet = 4 * (n + 1)  # 203.0.113.8/30 for n=1, .12/30 for n=2; the reboot guest has .0 and .4
+    return UbuntuGuest(
+        element=element,
+        host_id=f"{element}-qemu",
+        hop=f"test{n}",
+        lab="modules",
+        unit=f"bed-guest-{element}.service",
+        home=f"/home/vagrant/bed-guest-{element}",
+        wrapper=f"/home/vagrant/run-bed-guest-{element}.sh",
+        nat=Nic("eth0", f"52:54:00:c3:{n:02d}:00", None, None, None, None),
+        mgmt=Nic(
+            "eth1",
+            f"52:54:00:c3:{n:02d}:01",
+            f"ubmod{n}-mgmt",
+            f"203.0.113.{subnet + 1}",
+            f"203.0.113.{subnet + 2}",
+            f"203.0.113.{subnet}/30",
+        ),
+        data=None,
+        users=_USERS,
+        instance_id=f"{element}-bed-1",
+        hold=None,
+        kernel_release=IMAGE_KERNEL_RELEASE,
+        accel="kvm",
+        memory_mb=1024,
+        cpus=2,
+        disk_gb=4,
+        packages=(),
+    )
+
+
+CHAOS_GUEST = UbuntuGuest(
     element="ubu2404",
     host_id="ubu2404-qemu",
     hop="test4",
@@ -119,21 +185,27 @@ CHAOS_GUEST = ChaosGuest(
     data=Nic(
         "eth2", "52:54:00:c3:04:02", "ubeth-data", "203.0.113.5", "203.0.113.6", "203.0.113.4/30"
     ),
-    users=(GuestUser("vagrant", "vagrant", True), GuestUser("test", "Password1", False)),
-    images=(
-        _pin("arm64", "50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e"),
-        _pin("amd64", "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"),
-    ),
+    users=_USERS,
     instance_id="ubu2404-chaos-1",
-    hold_unit="chaos-shutdown-hold.service",
-    hold_file="/run/chaos/shutdown_hold",
-    hold_timeout_stop_s=600,
-    reboot_job_timeout_s=90,
+    hold=Hold(
+        unit="chaos-shutdown-hold.service",
+        file="/run/chaos/shutdown_hold",
+        timeout_stop_s=600,
+        reboot_job_timeout_s=90,
+    ),
+    kernel_release=IMAGE_KERNEL_RELEASE,
+    accel="tcg",
     memory_mb=1024,
     cpus=2,
     disk_gb=4,
     packages=("socat", "netcat-openbsd", "netcat-traditional", "ncat", "net-tools"),
 )
+
+# Keyed by element. An element (ubumod1) is not a host id (ubumod1-qemu): the table holds
+# elements, the tests and the lab view hold ids.
+GUESTS: dict[str, UbuntuGuest] = {
+    g.element: g for g in (CHAOS_GUEST, _module_guest(1), _module_guest(2))
+}
 
 ARCHES = ("arm64", "amd64")
 ACCELS = ("tcg", "kvm")
@@ -148,72 +220,108 @@ _MACHINES = {
 _AAVMF_CODE = "/usr/share/AAVMF/AAVMF_CODE.fd"
 
 
-def overlay_name() -> str:
+def guest_named(element: str) -> UbuntuGuest:
+    """Return the guest of ``element``; exit 2 and name the known elements on an unknown one."""
+    if element not in GUESTS:
+        print(f"unknown guest {element!r}; known guests: {', '.join(GUESTS)}", file=sys.stderr)
+        raise SystemExit(2)
+    return GUESTS[element]
+
+
+def guest_on(hop: str) -> UbuntuGuest:
+    """Return the guest that ``hop`` runs; exit 2 and name the known hops on an unknown one."""
+    for guest in GUESTS.values():
+        if guest.hop == hop:
+            return guest
+    hops = ", ".join(g.hop for g in GUESTS.values())
+    print(f"no guest runs on hop {hop!r}; known hops: {hops}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def data_nic(guest: UbuntuGuest = CHAOS_GUEST) -> Nic:
+    """Return the guest's data NIC; a guest without one has no data plane to name."""
+    if guest.data is None:
+        raise ValueError(f"guest {guest.element} has no data NIC")
+    return guest.data
+
+
+def guest_nics(guest: UbuntuGuest = CHAOS_GUEST) -> tuple[Nic, ...]:
+    """Return the guest's TAP-backed NICs: the management NIC, then the data NIC if it has one."""
+    return (guest.mgmt,) if guest.data is None else (guest.mgmt, guest.data)
+
+
+def overlay_name(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Return the file name of the guest's disk overlay under its home."""
-    return f"{CHAOS_GUEST.element}.qcow2"
+    return f"{guest.element}.qcow2"
 
 
-def facts_line() -> str:
+def facts_line(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Return what chaos.sh needs before it renders anything, tab separated on one line.
 
     The element, its unit, its home, its wrapper, the overlay's and the seed iso's file names
     and the overlay's size in GB: so the script restates none of them.
     """
-    g = CHAOS_GUEST
-    fields = (g.element, g.unit, g.home, g.wrapper, overlay_name(), ISO_NAME, str(g.disk_gb))
+    g = guest
+    fields = (g.element, g.unit, g.home, g.wrapper, overlay_name(g), ISO_NAME, str(g.disk_gb))
     return "\t".join(fields)
 
 
 def image_pin(arch: str) -> ImagePin:
     """Return the pinned cloud image for ``arch``; exit 2 on an unknown arch."""
-    for pin in CHAOS_GUEST.images:
+    for pin in IMAGES:
         if pin.arch == arch:
             return pin
     print(f"unknown arch {arch!r}; known arches: {', '.join(ARCHES)}", file=sys.stderr)
     raise SystemExit(2)
 
 
-def console_log() -> str:
+def console_log(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Return the file the guest's serial console is written to, on its hop."""
-    return f"{CHAOS_GUEST.home}/console.log"
+    return f"{guest.home}/console.log"
 
 
-def hold_unit_text() -> str:
+def hold_of(guest: UbuntuGuest) -> Hold:
+    """Return the guest's hold; a guest without one has no hold file to render."""
+    if guest.hold is None:
+        raise ValueError(f"guest {guest.element} has no shutdown hold")
+    return guest.hold
+
+
+def hold_unit_text(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Return the systemd unit that holds shutdown for the seconds in the hold file."""
-    g = CHAOS_GUEST
+    hold = hold_of(guest)
     return (
         "[Unit]\n"
-        f"Description=otto chaos: hold shutdown for the seconds in {g.hold_file}\n"
+        f"Description=otto chaos: hold shutdown for the seconds in {hold.file}\n"
         "After=systemd-user-sessions.service ssh.service ssh.socket\n"
         "\n"
         "[Service]\n"
         "Type=oneshot\n"
         "RemainAfterExit=yes\n"
-        f"ExecStart=/usr/bin/install -d -m 1777 {Path(g.hold_file).parent}\n"
+        f"ExecStart=/usr/bin/install -d -m 1777 {Path(hold.file).parent}\n"
         f"ExecStop={_HOLD_SCRIPT}\n"
-        f"TimeoutStopSec={g.hold_timeout_stop_s}\n"
+        f"TimeoutStopSec={hold.timeout_stop_s}\n"
         "\n"
         "[Install]\n"
         "WantedBy=multi-user.target\n"
     )
 
 
-def hold_script_text() -> str:
+def hold_script_text(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Return the ExecStop script that sleeps for the hold file's seconds."""
-    hold = CHAOS_GUEST.hold_file
+    hold = hold_of(guest).file
     return f'#!/bin/sh\nif [ -e {hold} ]; then\n  sleep "$(cat {hold})"\nfi\nexit 0\n'
 
 
-def reboot_target_override_text() -> str:
+def reboot_target_override_text(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Return the reboot.target drop-in that force-reboots after a job timeout."""
-    return (
-        f"[Unit]\nJobTimeoutSec={CHAOS_GUEST.reboot_job_timeout_s}\nJobTimeoutAction=reboot-force\n"
-    )
+    seconds = hold_of(guest).reboot_job_timeout_s
+    return f"[Unit]\nJobTimeoutSec={seconds}\nJobTimeoutAction=reboot-force\n"
 
 
-def render_user_data() -> str:
+def render_user_data(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Render cloud-init user-data (JSON under a #cloud-config header)."""
-    g = CHAOS_GUEST
+    g = guest
     users = []
     for u in g.users:
         entry: dict = {
@@ -225,33 +333,34 @@ def render_user_data() -> str:
         if u.sudo:
             entry["sudo"] = "ALL=(ALL) NOPASSWD:ALL"
         users.append(entry)
-    cfg = {
+    cfg: dict = {
         "hostname": g.element,
         "users": users,
         "ssh_pwauth": True,
         "packages": list(g.packages),
-        "write_files": [
-            {"path": f"{_UNIT_DIR}/{g.hold_unit}", "content": hold_unit_text()},
-            {"path": _HOLD_SCRIPT, "permissions": "0755", "content": hold_script_text()},
+    }
+    if g.hold is not None:
+        cfg["write_files"] = [
+            {"path": f"{_UNIT_DIR}/{g.hold.unit}", "content": hold_unit_text(g)},
+            {"path": _HOLD_SCRIPT, "permissions": "0755", "content": hold_script_text(g)},
             {
                 "path": f"{_UNIT_DIR}/reboot.target.d/otto.conf",
-                "content": reboot_target_override_text(),
+                "content": reboot_target_override_text(g),
             },
-        ],
-        "runcmd": ["systemctl daemon-reload", f"systemctl enable --now {g.hold_unit}"],
-    }
+        ]
+        cfg["runcmd"] = ["systemctl daemon-reload", f"systemctl enable --now {g.hold.unit}"]
     return "#cloud-config\n" + json.dumps(cfg, indent=2) + "\n"
 
 
-def render_meta_data() -> str:
+def render_meta_data(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Render cloud-init meta-data, pinning the instance id."""
-    g = CHAOS_GUEST
+    g = guest
     return f"instance-id: {g.instance_id}\nlocal-hostname: {g.element}\n"
 
 
-def render_network_config() -> str:
+def render_network_config(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Render the netplan v2 network-config (JSON)."""
-    g = CHAOS_GUEST
+    g = guest
     ethernets: dict = {
         g.nat.netdev: {
             "match": {"macaddress": g.nat.mac},
@@ -259,7 +368,7 @@ def render_network_config() -> str:
             "dhcp4": True,
         }
     }
-    for nic in (g.mgmt, g.data):
+    for nic in guest_nics(g):
         ethernets[nic.netdev] = {
             "match": {"macaddress": nic.mac},
             "set-name": nic.netdev,
@@ -277,24 +386,26 @@ def _accel_args(arch: str, accel: str) -> tuple[str, str, str]:
     return machine, cpu, "tcg,thread=multi"
 
 
-def qemu_argv(arch: str, accel: str = "tcg") -> list[str]:
+def qemu_argv(arch: str, accel: str | None = None, guest: UbuntuGuest = CHAOS_GUEST) -> list[str]:
     """Build the QEMU command line for ``arch`` on ``accel`` (``tcg`` or ``kvm``).
+
+    Without ``accel`` the guest's own accelerator is used.
 
     The arch picks the binary and pflash; both pick the machine, cpu and accelerator arguments.
     """
-    g = CHAOS_GUEST
+    g = guest
     binary = _MACHINES[arch][0]
-    machine, cpu, accelerator = _accel_args(arch, accel)
+    machine, cpu, accelerator = _accel_args(arch, accel or g.accel)
     argv = [binary, "-M", machine, "-cpu", cpu, "-accel", accelerator]
     argv += ["-smp", str(g.cpus), "-m", str(g.memory_mb), "-display", "none"]
-    argv += ["-serial", f"file:{console_log()}"]
+    argv += ["-serial", f"file:{console_log(g)}"]
     argv += ["-monitor", f"unix:{g.home}/monitor.sock,server,nowait"]
     if arch == "arm64":
         argv += ["-drive", f"if=pflash,format=raw,readonly=on,file={_AAVMF_CODE}"]
-    argv += ["-drive", f"if=virtio,format=qcow2,file={g.home}/{overlay_name()}"]
+    argv += ["-drive", f"if=virtio,format=qcow2,file={g.home}/{overlay_name(g)}"]
     argv += ["-drive", f"if=virtio,format=raw,readonly=on,file={g.home}/{ISO_NAME}"]
     argv += ["-nic", f"user,model=virtio-net-pci,mac={g.nat.mac}"]
-    for nic in (g.mgmt, g.data):
+    for nic in guest_nics(g):
         argv += [
             "-nic",
             f"tap,model=virtio-net-pci,script=no,downscript=no,ifname={nic.tap},mac={nic.mac}",
@@ -302,28 +413,38 @@ def qemu_argv(arch: str, accel: str = "tcg") -> list[str]:
     return argv
 
 
-def render_wrapper(arch: str, accel: str = "tcg") -> str:
-    """Render the bash wrapper that execs the QEMU command for ``arch`` on ``accel``."""
-    return (
-        "#!/usr/bin/env bash\n"
-        "# There is no -no-reboot: a kernel reset is the reboot under test, and QEMU\n"
-        "# resets the machine in place. The firmware has no variable store because\n"
-        "# there is nothing to lose: the removable-media path boots the overlay every\n"
-        "# time. Restart=always in the unit still covers a QEMU process that dies.\n"
-        "set -euo pipefail\n"
-        f"exec {shlex.join(qemu_argv(arch, accel))}\n"
-    )
+def render_wrapper(arch: str, accel: str | None = None, guest: UbuntuGuest = CHAOS_GUEST) -> str:
+    """Render the bash wrapper that execs the QEMU command for ``arch``.
+
+    ``accel`` is ``tcg`` or ``kvm``; when it is not given the guest's own accelerator is used.
+    """
+    if guest.hold is None:
+        reset = (
+            "# A kernel reset ends the machine like any other. Restart=always in the unit\n"
+            "# covers a QEMU process that dies.\n"
+        )
+    else:
+        reset = (
+            "# There is no -no-reboot: a kernel reset is the reboot under test, and QEMU\n"
+            "# resets the machine in place. The firmware has no variable store because\n"
+            "# there is nothing to lose: the removable-media path boots the overlay every\n"
+            "# time. Restart=always in the unit still covers a QEMU process that dies.\n"
+        )
+    argv = qemu_argv(arch, accel, guest)
+    return f"#!/usr/bin/env bash\n{reset}set -euo pipefail\nexec {shlex.join(argv)}\n"
 
 
-def render_unit() -> str:
+def render_unit(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Render the systemd unit that runs the wrapper and owns the TAPs."""
-    g = CHAOS_GUEST
-    taps = (g.mgmt, g.data)
+    g = guest
+    taps = guest_nics(g)
+    kind = "chaos guest" if g.hold is not None else "bed guest"
+    data = "" if g.data is None else f", data {g.data.guest_ip} via {g.data.tap}"
     lines = [
         "[Unit]",
         (
-            f"Description=otto chaos guest {g.element} under QEMU "
-            f"(ssh {g.mgmt.guest_ip} via {g.mgmt.tap}, data {g.data.guest_ip} via {g.data.tap})"
+            f"Description=otto {kind} {g.element} under QEMU "
+            f"(ssh {g.mgmt.guest_ip} via {g.mgmt.tap}{data})"
         ),
         "After=network.target",
         "",
@@ -357,34 +478,46 @@ def _write_atomic(path: Path, text: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Run exactly one render mode; argparse exits 2 on any other call."""
-    parser = argparse.ArgumentParser(description="Render the chaos guest's seed, wrapper, unit.")
+    parser = argparse.ArgumentParser(description="Render an Ubuntu guest's seed, wrapper, unit.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dest", type=Path, help="write user-data, meta-data, network-config here")
     mode.add_argument("--image-pin", metavar="ARCH", help="print '<url> <sha256> <filename>'")
     mode.add_argument("--wrapper", metavar="ARCH", help="print the QEMU wrapper script")
     mode.add_argument("--unit", action="store_true", help="print the systemd unit")
     mode.add_argument("--facts", action="store_true", help="print the guest's names, tab separated")
+    mode.add_argument("--guest-on", metavar="HOP", help="print the element of the guest on HOP")
     parser.add_argument(
-        "--accel", choices=ACCELS, help="the wrapper's accelerator, tcg when not given"
+        "--accel", choices=ACCELS, help="the wrapper's accelerator, the guest's own when not given"
+    )
+    parser.add_argument(
+        "--guest",
+        metavar="ELEMENT",
+        help=f"the guest to render, {CHAOS_GUEST.element} when not given",
     )
     args = parser.parse_args(argv)
     if args.accel is not None and args.wrapper is None:
         parser.error("--accel goes with --wrapper")
+    if args.guest is not None and (args.image_pin is not None or args.guest_on is not None):
+        parser.error("--guest goes with --dest, --wrapper, --unit or --facts")
+    if args.guest_on is not None:
+        print(guest_on(args.guest_on).element)
+        return 0
+    guest = guest_named(args.guest or CHAOS_GUEST.element)
     if args.dest is not None:
         args.dest.mkdir(parents=True, exist_ok=True)
-        _write_atomic(args.dest / "user-data", render_user_data())
-        _write_atomic(args.dest / "meta-data", render_meta_data())
-        _write_atomic(args.dest / "network-config", render_network_config())
+        _write_atomic(args.dest / "user-data", render_user_data(guest))
+        _write_atomic(args.dest / "meta-data", render_meta_data(guest))
+        _write_atomic(args.dest / "network-config", render_network_config(guest))
     elif args.image_pin is not None:
         pin = image_pin(args.image_pin)
         print(pin.url, pin.sha256, pin.filename)
     elif args.wrapper is not None:
         image_pin(args.wrapper)  # validates the arch, exit 2 on unknown
-        sys.stdout.write(render_wrapper(args.wrapper, args.accel or "tcg"))
+        sys.stdout.write(render_wrapper(args.wrapper, args.accel, guest))
     elif args.facts:
-        print(facts_line())
+        print(facts_line(guest))
     else:
-        sys.stdout.write(render_unit())
+        sys.stdout.write(render_unit(guest))
     return 0
 
 

@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "ethernets": {
+    "eth0": {
+      "match": {
+        "macaddress": "52:54:00:c3:04:00"
+      },
+      "set-name": "eth0",
+      "dhcp4": true
+    },
+    "eth1": {
+      "match": {
+        "macaddress": "52:54:00:c3:04:01"
+      },
+      "set-name": "eth1",
+      "addresses": [
+        "203.0.113.1/30"
+      ]
+    },
+    "eth2": {
+      "match": {
+        "macaddress": "52:54:00:c3:04:02"
+      },
+      "set-name": "eth2",
+      "addresses": [
+        "203.0.113.5/30"
+      ]
+    }
+  }
+}

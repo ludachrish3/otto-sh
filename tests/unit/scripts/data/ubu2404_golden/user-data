@@ -1,0 +1,46 @@
+#cloud-config
+{
+  "hostname": "ubu2404",
+  "users": [
+    {
+      "name": "vagrant",
+      "plain_text_passwd": "vagrant",
+      "lock_passwd": false,
+      "shell": "/bin/bash",
+      "sudo": "ALL=(ALL) NOPASSWD:ALL"
+    },
+    {
+      "name": "test",
+      "plain_text_passwd": "Password1",
+      "lock_passwd": false,
+      "shell": "/bin/bash"
+    }
+  ],
+  "ssh_pwauth": true,
+  "packages": [
+    "socat",
+    "netcat-openbsd",
+    "netcat-traditional",
+    "ncat",
+    "net-tools"
+  ],
+  "write_files": [
+    {
+      "path": "/etc/systemd/system/chaos-shutdown-hold.service",
+      "content": "[Unit]\nDescription=otto chaos: hold shutdown for the seconds in /run/chaos/shutdown_hold\nAfter=systemd-user-sessions.service ssh.service ssh.socket\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/usr/bin/install -d -m 1777 /run/chaos\nExecStop=/usr/local/sbin/chaos-shutdown-hold\nTimeoutStopSec=600\n\n[Install]\nWantedBy=multi-user.target\n"
+    },
+    {
+      "path": "/usr/local/sbin/chaos-shutdown-hold",
+      "permissions": "0755",
+      "content": "#!/bin/sh\nif [ -e /run/chaos/shutdown_hold ]; then\n  sleep \"$(cat /run/chaos/shutdown_hold)\"\nfi\nexit 0\n"
+    },
+    {
+      "path": "/etc/systemd/system/reboot.target.d/otto.conf",
+      "content": "[Unit]\nJobTimeoutSec=90\nJobTimeoutAction=reboot-force\n"
+    }
+  ],
+  "runcmd": [
+    "systemctl daemon-reload",
+    "systemctl enable --now chaos-shutdown-hold.service"
+  ]
+}

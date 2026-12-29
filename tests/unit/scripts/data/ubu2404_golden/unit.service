@@ -1,0 +1,17 @@
+[Unit]
+Description=otto chaos guest ubu2404 under QEMU (ssh 203.0.113.1 via ubeth-mgmt, data 203.0.113.5 via ubeth-data)
+After=network.target
+
+[Service]
+Type=simple
+User=vagrant
+ExecStartPre=+/bin/sh -c 'ip link del ubeth-mgmt 2>/dev/null; ip tuntap add ubeth-mgmt mode tap user vagrant && ip link set ubeth-mgmt up && ip addr add 203.0.113.2/30 dev ubeth-mgmt'
+ExecStartPre=+/bin/sh -c 'ip link del ubeth-data 2>/dev/null; ip tuntap add ubeth-data mode tap user vagrant && ip link set ubeth-data up && ip addr add 203.0.113.6/30 dev ubeth-data'
+ExecStart=/home/vagrant/run-chaos-qemu-ubu2404.sh
+ExecStopPost=+/bin/sh -c 'ip link set ubeth-mgmt down 2>/dev/null; ip tuntap del ubeth-mgmt mode tap 2>/dev/null; true'
+ExecStopPost=+/bin/sh -c 'ip link set ubeth-data down 2>/dev/null; ip tuntap del ubeth-data mode tap 2>/dev/null; true'
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

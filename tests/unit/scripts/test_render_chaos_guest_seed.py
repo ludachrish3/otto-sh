@@ -11,8 +11,16 @@ from scripts.render_chaos_guest_seed import (
     ACCELS,
     ARCHES,
     CHAOS_GUEST,
+    GUESTS,
+    IMAGE_KERNEL_RELEASE,
+    IMAGES,
     ISO_NAME,
+    data_nic,
     facts_line,
+    guest_named,
+    guest_nics,
+    guest_on,
+    hold_of,
     hold_script_text,
     hold_unit_text,
     image_pin,
@@ -45,7 +53,13 @@ def test_the_identity_matches_the_spec():
         "203.0.113.2",
         "203.0.113.0/30",
     )
-    assert (g.data.netdev, g.data.tap, g.data.guest_ip, g.data.host_ip, g.data.subnet) == (
+    assert (
+        data_nic(g).netdev,
+        data_nic(g).tap,
+        data_nic(g).guest_ip,
+        data_nic(g).host_ip,
+        data_nic(g).subnet,
+    ) == (
         "eth2",
         "ubeth-data",
         "203.0.113.5",
@@ -55,14 +69,20 @@ def test_the_identity_matches_the_spec():
     assert g.nat.netdev == "eth0"
     assert g.nat.tap is None
     assert g.nat.guest_ip is None
-    macs = (g.nat.mac, g.mgmt.mac, g.data.mac)
+    macs = (g.nat.mac, g.mgmt.mac, data_nic(g).mac)
     assert len(set(macs)) == 3
     assert all(m.startswith("52:54:00:") for m in macs)
     assert [(u.login, u.password, u.sudo) for u in g.users] == [
         ("vagrant", "vagrant", True),
         ("test", "Password1", False),
     ]
-    assert (g.memory_mb, g.cpus, g.disk_gb, g.hold_timeout_stop_s, g.reboot_job_timeout_s) == (
+    assert (
+        g.memory_mb,
+        g.cpus,
+        g.disk_gb,
+        hold_of(g).timeout_stop_s,
+        hold_of(g).reboot_job_timeout_s,
+    ) == (
         1024,
         2,
         4,
@@ -77,7 +97,7 @@ def test_the_identity_matches_the_spec():
 
 def test_the_slash_30s_live_in_test_net_3_and_collide_with_no_other_bed():
     # TEST-NET-1 (192.0.2.0/24) is the Zephyr bed, TEST-NET-2 (198.51.100.0/24) the BusyBox bed
-    for nic in (CHAOS_GUEST.mgmt, CHAOS_GUEST.data):
+    for nic in (n for g in GUESTS.values() for n in guest_nics(g)):
         assert nic.guest_ip.startswith("203.0.113.")
         assert nic.host_ip.startswith("203.0.113.")
         g, h = int(nic.guest_ip.rsplit(".", 1)[1]), int(nic.host_ip.rsplit(".", 1)[1])
@@ -152,7 +172,7 @@ def test_network_config_matches_each_nic_by_mac_and_names_it_with_no_gateway_on_
         "addresses": ["203.0.113.1/30"],
     }
     assert eths["eth2"] == {
-        "match": {"macaddress": g.data.mac},
+        "match": {"macaddress": data_nic(g).mac},
         "set-name": "eth2",
         "addresses": ["203.0.113.5/30"],
     }
@@ -164,7 +184,7 @@ def test_meta_data_pins_the_instance_id_so_cloud_init_runs_once():
 
 
 def test_image_pins_cover_both_arches_from_one_dated_release():
-    pins = {p.arch: p for p in CHAOS_GUEST.images}
+    pins = {p.arch: p for p in IMAGES}
     assert set(pins) == set(ARCHES) == {"arm64", "amd64"}
     for p in pins.values():
         assert len(p.sha256) == 64
@@ -181,7 +201,7 @@ def test_the_qemu_command_has_three_nics_in_order_no_no_reboot_and_no_variable_s
     nics = [a for i, a in enumerate(argv) if i and argv[i - 1] == "-nic"]
     assert [n.split(",")[0] for n in nics] == ["user", "tap", "tap"]
     assert f"ifname={g.mgmt.tap},mac={g.mgmt.mac}" in nics[1]
-    assert f"ifname={g.data.tap},mac={g.data.mac}" in nics[2]
+    assert f"ifname={data_nic(g).tap},mac={data_nic(g).mac}" in nics[2]
     assert f"mac={g.nat.mac}" in nics[0]
     assert "-no-reboot" not in argv
     assert argv[argv.index("-m") + 1] == str(g.memory_mb)
@@ -215,7 +235,7 @@ def test_the_unit_creates_and_tears_down_both_taps_and_always_restarts():
     g = CHAOS_GUEST
     pre = [ln for ln in unit.splitlines() if ln.startswith("ExecStartPre=")]
     post = [ln for ln in unit.splitlines() if ln.startswith("ExecStopPost=")]
-    for nic in (g.mgmt, g.data):
+    for nic in guest_nics(g):
         assert [
             ln
             for ln in pre
@@ -338,7 +358,7 @@ def test_the_units_tap_lines_are_those_of_the_guest_scripts_library():
         f". {CHECKOUT_ROOT}/scripts/bed/provision/_lib.sh;"
         f". {CHECKOUT_ROOT}/scripts/bed/guests/_lib.sh;"
         + "".join(
-            f"guest_tap_up {n.tap} {n.host_ip}; guest_tap_down {n.tap};" for n in (g.mgmt, g.data)
+            f"guest_tap_up {n.tap} {n.host_ip}; guest_tap_down {n.tap};" for n in guest_nics(g)
         )
     )
     done = subprocess.run(
@@ -412,4 +432,191 @@ def test_the_zephyr_define_calls_the_provisioner_last():
 def test_the_hygiene_oracle_lists_the_guests_hold_file_as_staging_dirt():
     from tests._fixtures import bed_hygiene
 
-    assert CHAOS_GUEST.hold_file in bed_hygiene._STAGING_PROBE
+    assert hold_of(CHAOS_GUEST).file in bed_hygiene._STAGING_PROBE
+
+
+# --- the table of guests ------------------------------------------------------------------
+
+GOLDEN = CHECKOUT_ROOT / "tests" / "unit" / "scripts" / "data" / "ubu2404_golden"
+"""Every file the script rendered for the reboot guest before the module guests joined the
+table, both architectures. A provisioned guest sees no change while these still match."""
+
+MODULE_GUESTS = [g for g in GUESTS.values() if g is not CHAOS_GUEST]
+
+
+def _golden(name: str) -> str:
+    return (GOLDEN / name).read_text()
+
+
+def test_the_reboot_guest_renders_what_it_always_rendered(tmp_path, capsys):
+    assert GUESTS["ubu2404"] is CHAOS_GUEST
+    assert main(["--dest", str(tmp_path)]) == 0
+    for name in ("user-data", "meta-data", "network-config"):
+        assert (tmp_path / name).read_text() == _golden(name), name
+    assert render_user_data() == _golden("user-data")
+    assert render_meta_data() == _golden("meta-data")
+    assert render_network_config() == _golden("network-config")
+    assert render_unit() == _golden("unit.service")
+    assert facts_line() + "\n" == _golden("facts.txt")
+    for arch in ARCHES:
+        assert image_pin(arch).url in _golden(f"image-pin-{arch}.txt")
+        assert main(["--image-pin", arch]) == 0
+        assert capsys.readouterr().out == _golden(f"image-pin-{arch}.txt")
+        for accel in ACCELS:
+            assert render_wrapper(arch, accel) == _golden(f"wrapper-{arch}-{accel}.sh")
+        assert render_wrapper(arch) == _golden(f"wrapper-{arch}-tcg.sh")
+
+
+@pytest.mark.parametrize("extra", [[], ["--guest", "ubu2404"]])
+def test_the_command_lines_chaos_sh_uses_print_the_goldens(capsys, extra):
+    for arch in ARCHES:
+        for accel in ACCELS:
+            assert main(["--wrapper", arch, "--accel", accel, *extra]) == 0
+            assert capsys.readouterr().out == _golden(f"wrapper-{arch}-{accel}.sh")
+        assert main(["--wrapper", arch, *extra]) == 0
+        assert capsys.readouterr().out == _golden(f"wrapper-{arch}-tcg.sh")
+    assert main(["--unit", *extra]) == 0
+    assert capsys.readouterr().out == _golden("unit.service")
+    assert main(["--facts", *extra]) == 0
+    assert capsys.readouterr().out == _golden("facts.txt")
+
+
+def test_the_table_is_keyed_by_element_and_holds_two_module_guests():
+    assert all(key == g.element for key, g in GUESTS.items())
+    assert [g.element for g in MODULE_GUESTS] == ["ubumod1", "ubumod2"]
+    assert [g.hop for g in MODULE_GUESTS] == ["test1", "test2"]
+    assert [g.host_id for g in GUESTS.values()] == [f"{g.element}-qemu" for g in GUESTS.values()]
+
+
+def test_the_module_guests_are_what_the_spec_says():
+    one, two = MODULE_GUESTS
+    assert (one.mgmt.subnet, one.mgmt.tap, one.mgmt.mac) == (
+        "203.0.113.8/30",
+        "ubmod1-mgmt",
+        "52:54:00:c3:01:01",
+    )
+    assert (two.mgmt.subnet, two.mgmt.tap, two.mgmt.mac) == (
+        "203.0.113.12/30",
+        "ubmod2-mgmt",
+        "52:54:00:c3:02:01",
+    )
+    for g in MODULE_GUESTS:
+        assert (g.memory_mb, g.cpus, g.accel) == (1024, 2, "kvm")
+        assert (g.data, g.hold) == (None, None)
+        assert g.users == CHAOS_GUEST.users
+    assert (CHAOS_GUEST.accel, CHAOS_GUEST.kernel_release) == ("tcg", IMAGE_KERNEL_RELEASE)
+
+
+def test_no_two_guests_share_an_identity():
+    guests = list(GUESTS.values())
+    columns = {
+        "mac": [n.mac for g in guests for n in (g.nat, g.mgmt, *([g.data] if g.data else []))],
+        "tap": [n.tap for g in guests for n in guest_nics(g)],
+        "address": [a for g in guests for n in guest_nics(g) for a in (n.guest_ip, n.host_ip)],
+        "subnet": [n.subnet for g in guests for n in guest_nics(g)],
+        "unit": [g.unit for g in guests],
+        "home": [g.home for g in guests],
+        "wrapper": [g.wrapper for g in guests],
+        "element": [g.element for g in guests],
+        "host id": [g.host_id for g in guests],
+        "hop": [g.hop for g in guests],
+        "instance id": [g.instance_id for g in guests],
+    }
+    for what, values in columns.items():
+        assert len(values) == len(set(values)), what
+
+
+def test_tap_names_fit_the_kernels_limit_of_15_characters():
+    for g in GUESTS.values():
+        for nic in guest_nics(g):
+            assert nic.tap is not None
+            assert len(nic.tap) <= 15, nic.tap
+
+
+@pytest.mark.parametrize("guest", MODULE_GUESTS, ids=lambda g: g.element)
+def test_a_module_guest_renders_no_hold_and_no_reboot_override(guest, tmp_path):
+    cfg = yaml.safe_load(render_user_data(guest))
+    assert "write_files" not in cfg
+    assert "runcmd" not in cfg
+    assert cfg["hostname"] == guest.element
+    assert "shutdown_hold" not in render_user_data(guest)
+    assert "JobTimeout" not in render_user_data(guest)
+    with pytest.raises(ValueError, match=guest.element):
+        hold_unit_text(guest)
+    with pytest.raises(ValueError, match=guest.element):
+        hold_script_text(guest)
+    with pytest.raises(ValueError, match=guest.element):
+        reboot_target_override_text(guest)
+    assert main(["--dest", str(tmp_path), "--guest", guest.element]) == 0
+    assert (tmp_path / "user-data").read_text() == render_user_data(guest)
+    assert (tmp_path / "meta-data").read_text() == render_meta_data(guest)
+    assert (tmp_path / "network-config").read_text() == render_network_config(guest)
+
+
+@pytest.mark.parametrize("guest", MODULE_GUESTS, ids=lambda g: g.element)
+def test_a_module_guest_has_one_tap_and_its_own_files(guest, capsys):
+    nets = yaml.safe_load(render_network_config(guest))["ethernets"]
+    assert set(nets) == {"eth0", "eth1"}
+    assert nets["eth1"]["addresses"] == [f"{guest.mgmt.guest_ip}/30"]
+    unit = render_unit(guest)
+    assert unit.count("ExecStartPre=") == unit.count("ExecStopPost=") == 1
+    assert f"ExecStart={guest.wrapper}" in unit
+    argv = qemu_argv("amd64", None, guest)
+    assert argv[argv.index("-accel") + 1] == "kvm"
+    assert [a for a in argv if a.startswith("tap,")] == [
+        f"tap,model=virtio-net-pci,script=no,downscript=no,ifname={guest.mgmt.tap},mac={guest.mgmt.mac}"
+    ]
+    assert f"file:{guest.home}/console.log" in argv
+    assert f"if=virtio,format=qcow2,file={guest.home}/{overlay_name(guest)}" in argv
+    assert main(["--wrapper", "amd64", "--guest", guest.element]) == 0
+    assert capsys.readouterr().out == render_wrapper("amd64", None, guest)
+    assert main(["--facts", "--guest", guest.element]) == 0
+    assert capsys.readouterr().out.split("\t")[0] == guest.element
+
+
+def test_a_guest_is_found_from_its_hop_and_an_unknown_hop_is_refused_by_name(capsys):
+    assert [guest_on(g.hop) for g in GUESTS.values()] == list(GUESTS.values())
+    assert main(["--guest-on", "test1"]) == 0
+    assert capsys.readouterr().out == "ubumod1\n"
+    with pytest.raises(SystemExit) as e:
+        guest_on("test9")
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "test9" in err
+    assert "test1" in err
+
+
+def test_an_unknown_guest_is_refused_by_name_and_image_pins_take_no_guest(capsys):
+    with pytest.raises(SystemExit) as e:
+        guest_named("ubumod9")
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "ubumod9" in err
+    assert "ubumod1" in err
+    for argv in (
+        ["--image-pin", "amd64", "--guest", "ubumod1"],
+        ["--guest-on", "test1", "--guest", "ubu2404"],
+    ):
+        with pytest.raises(SystemExit) as e:
+            main(argv)
+        assert e.value.code == 2
+        assert "--guest" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        main(["--facts", "--guest", "ubumod9"])
+    assert e.value.code == 2
+
+
+# The image and the kernel it boots, taken together. The kernel is the linux-image version in
+# the image's own manifest (release-<release>/ubuntu-24.04-server-cloudimg-<arch>.manifest,
+# next to the image). Moving the pin without reading that manifest again leaves the kernel
+# release of every guest wrong, so this pair is the one thing to change with a new pin.
+PINNED_RELEASE_AND_KERNEL = ("20261017", "6.8.0-147-generic")
+
+
+def test_the_kernel_release_belongs_to_the_pinned_image_release():
+    assert {pin.release for pin in IMAGES} == {PINNED_RELEASE_AND_KERNEL[0]}, (
+        "a new image pin: read the kernel release in the new image's manifest, set "
+        "IMAGE_KERNEL_RELEASE and this pair together"
+    )
+    assert PINNED_RELEASE_AND_KERNEL[1] == IMAGE_KERNEL_RELEASE
+    assert {g.kernel_release for g in GUESTS.values()} == {IMAGE_KERNEL_RELEASE}
