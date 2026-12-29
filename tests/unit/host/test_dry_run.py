@@ -1958,11 +1958,13 @@ class TestADryRunNeitherRebootsNorPowersOffAHost:
         host._probe_fresh = recording_fresh_probe
         host._probe_live = recording_probe
         host._confirm_recovered = AsyncMock(return_value=True)
+        host._uptime = AsyncMock(return_value=None)
 
         with active_context(dry_run=True):
             declined = await host.reboot(wait=True, timeout=5.0, down_timeout=4.0, poll_interval=0)
 
         assert dials == [], f"a dry run dialled a live host {len(dials)} time(s)"
+        host._uptime.assert_not_awaited()  # the question dials too
         assert declined.status is Status.NotRun
         # The bounds are the preview's product: an operator confirms the plan
         # they typed, not a generic "would wait".
@@ -1973,6 +1975,7 @@ class TestADryRunNeitherRebootsNorPowersOffAHost:
         # really probe. Without it, "no dial" passes against a broken wait.
         real = await host.reboot(wait=True, timeout=5.0, down_timeout=4.0, poll_interval=0)
         assert len(dials) == 2, f"the wait phases did not probe even WITHOUT --dry-run: {dials}"
+        host._uptime.assert_awaited_once()  # the recovery step asks
         assert real.is_ok is True
 
     @pytest.mark.asyncio

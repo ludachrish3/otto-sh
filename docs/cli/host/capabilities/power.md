@@ -84,6 +84,32 @@ line every one except a poll that failed at the jump, which it spares as any
 telnet line does (the console rules are in
 {doc}`../../../configuration/host-options`).
 
+A host that reports its uptime is also judged by it, so a host that restarts
+so fast that no poll sees it down still counts as rebooted. otto notes its own
+clock before it sends the reboot, soft or hard. A host whose uptime is shorter
+than the time since then has rebooted; a longer uptime means it has not, or not
+yet. Both are durations, so the host's date and time zone do not matter. The
+uptime is read from `/proc/uptime` on a unix host (BusyBox included, no root
+needed) and with `kernel uptime` on Zephyr. otto asks:
+
+- in the down phase, when a poll reaches the host after one that failed without
+  showing it down;
+- once more when the down phase runs out, in case the outage fell between two
+  polls;
+- when the host is reachable again. A connection that only dropped is no
+  reboot: if the uptime is still too long when `--timeout` ends, the reboot
+  fails with ``is reachable, but its uptime shows that it had not rebooted
+  <N>s after the reboot``.
+
+A question that fails is asked again at the next chance. A host that cannot
+report an uptime (a custom host, or a container, whose `/proc/uptime` may be
+that of its machine) goes by the polls alone. The host's clock must not run
+faster than real time: a Zephyr target under QEMU's instruction counting
+(`CONFIG_QEMU_ICOUNT`) skips its idle time, so build it with
+`CONFIG_QEMU_ICOUNT=n`, or its uptime looks too long and the reboot fails. The last question can overrun
+`--down-timeout` or `--timeout`, as the last poll can, each by up to a poll's
+bound and the closing of its connection.
+
 ## `reboot` options
 
 ```text

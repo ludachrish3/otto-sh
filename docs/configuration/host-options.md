@@ -573,6 +573,11 @@ session on it:
   console's own `login_timeout` before it gives up on the line, so it can
   tell a login prompt from a shell or a silent line.
 
+  A target that reports its uptime (a Zephyr shell: `kernel uptime`) is also
+  judged by it: when its uptime is shorter than the time since otto sent the
+  reboot, the reboot has taken, whatever the polls saw (the rule is in
+  {doc}`../cli/host/capabilities/power`).
+
   A poll that finds output but no `login:` (the "already logged in"
   failure) reads the device as not up: shutdown and boot messages look the
   same as a shell. A reboot that did not take (a soft reboot the device

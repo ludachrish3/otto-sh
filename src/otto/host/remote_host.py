@@ -53,7 +53,7 @@ from .connections import (
 )
 from .construction import LabEntry, RuntimeOnly
 from .errors import ConsoleError, HopCycleError, ReachFailure, UnknownHopError
-from .host import PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run, run_own
+from .host import _FRESH_CLOSE_S, PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run, run_own
 from .options import ConsoleOptions, SshOptions, TelnetOptions
 
 if TYPE_CHECKING:
@@ -74,11 +74,6 @@ if TYPE_CHECKING:
     from .transport import _SshHopTransport
 
 logger = logging.getLogger(__name__)
-
-_FRESH_CLOSE_S = 10.0
-"""Bound on closing a fresh probe's throwaway manager: SSH teardown awaits
-``wait_closed()`` without a bound of its own, so a stalled close would
-otherwise eat the down window."""
 
 
 class _NoLabError(RuntimeError):

@@ -23,9 +23,10 @@ inside :data:`PROBE_TIMEOUT_S`.
 
 import asyncio
 import contextlib
+import itertools
 import socket
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from types import TracebackType
 from unittest.mock import AsyncMock, MagicMock
 
@@ -33,17 +34,18 @@ import pytest
 from typing_extensions import Self
 
 import otto.host.connections as connections_mod
+import otto.host.host as host_mod
 import otto.host.telnet as telnet_mod
 from otto.host._asyncssh import asyncssh
 from otto.host.element import Element
 from otto.host.embedded_host import ZephyrHost
-from otto.host.host import PROBE_TIMEOUT_S, _ProbeAnswer
+from otto.host.host import PROBE_TIMEOUT_S, _ProbeAnswer, _RebootClock
 from otto.host.login_proxy import Cred
 from otto.host.options import SshOptions, TelnetOptions
 from otto.host.transport import _SshHopTransport
-from otto.host.unix_host import UnixHost
+from otto.host.unix_host import UnixHost, _uptime_from_proc
 from otto.logger.mode import LogMode
-from otto.result import Result
+from otto.result import CommandResult, Result
 from otto.utils import Status
 
 _BANNER = "SSH-2.0-OpenSSH_9.6p1"
@@ -334,10 +336,27 @@ async def test_the_down_wait_ends_on_a_connect_that_opened_no_transport(monkeypa
     assert dialer.dials == ["no-transport"]
 
 
-def _rebooting(monkeypatch: pytest.MonkeyPatch, host: UnixHost) -> None:
+_SHORT = 0.0
+"""An uptime shorter than any time since the reboot was sent, whatever the clock reads."""
+
+_LONG = 1e9
+"""An uptime longer than any time since the reboot was sent."""
+
+
+def _rebooting(
+    monkeypatch: pytest.MonkeyPatch, host: UnixHost, answers: "Iterable[object] | None" = None
+) -> AsyncMock:
+    """Make *host* reboot on paper; its uptime answers *answers* in turn, none: it cannot say.
+
+    An exception among them is a question that failed. The mock is returned,
+    to count the questions asked.
+    """
+    uptime = AsyncMock(return_value=None) if answers is None else AsyncMock(side_effect=answers)
+    monkeypatch.setattr(UnixHost, "_uptime", uptime)
     monkeypatch.setattr(host, "_soft_reboot", AsyncMock(return_value=Result(status=Status.Success)))
     monkeypatch.setattr(host, "_confirm_recovered", AsyncMock(return_value=True))
     monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: _BOUND)
+    return uptime
 
 
 @pytest.mark.asyncio
@@ -367,6 +386,607 @@ async def test_a_host_still_slow_at_the_down_timeout_never_went_down(monkeypatch
     assert result.msg == (
         "'box' never went down within 0.3s of the reboot — the reboot likely did not take"
     )
+
+
+_UNSURE = ["silent", "slow-handshake"]
+"""The probes that spare the host: one runs through the whole outage of a host back within it."""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unsure", _UNSURE)
+async def test_a_host_back_within_one_probe_rebooted_when_its_uptime_is_short(monkeypatch, unsure):
+    """The failure: one probe spans the whole outage and spares the host, the next one logs in."""
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, [_SHORT])
+    script = ["old-boot", unsure, "new-boot"]
+    dialer = _dialing(monkeypatch, script)
+    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    assert dialer.dials == [*script, "new-boot"]  # the last one: the up phase
+    uptime.assert_awaited_once()  # not after the first probe, which left no doubt
+    host._confirm_recovered.assert_awaited_once()  # ty: ignore[unresolved-attribute]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unsure", _UNSURE)
+async def test_a_long_uptime_goes_on_to_the_real_outage(monkeypatch, unsure):
+    """The old boot still answers (long), the outage comes after: the new boot ends the wait."""
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, [_LONG, _SHORT])
+    script = ["old-boot", unsure, "old-boot", "refused", "refused", "new-boot"]
+    dialer = _dialing(monkeypatch, script)
+    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    assert dialer.dials == script
+    assert uptime.await_count == 2  # after the unsure probe, and in the recovery step
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_never_reboots_is_asked_once_when_the_down_phase_runs_out(monkeypatch):
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, [_LONG])
+    _dialing(monkeypatch, ["old-boot"])
+    result = await host.reboot(wait=True, timeout=1.0, down_timeout=0.3, poll_interval=0)
+    assert result.status is Status.Failed
+    assert result.msg == (
+        "'box' never went down within 0.3s of the reboot — the reboot likely did not take"
+    )
+    uptime.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_outage_between_two_good_probes_is_found_when_the_down_phase_runs_out(monkeypatch):
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, [_SHORT])
+    dialer = _dialing(monkeypatch, ["old-boot"])
+    result = await host.reboot(wait=True, timeout=1.0, down_timeout=0.3, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    assert set(dialer.dials) == {"old-boot"}
+    uptime.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_that_drops_without_a_reboot_fails_in_the_recovery_step(monkeypatch):
+    """Down is seen (a refused connect), the host answers again, its uptime says: not rebooted."""
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, itertools.repeat(_LONG))
+    dialer = _dialing(monkeypatch, ["refused", "old-boot"])
+    result = await host.reboot(wait=True, timeout=0.3, down_timeout=0.3, poll_interval=0)
+    assert result.status is Status.Failed
+    assert result.msg == (
+        "'box' is reachable, but its uptime shows that it had not rebooted 0.3s after the "
+        "reboot — the reboot likely did not take"
+    )
+    assert dialer.dials[0] == "refused"
+    assert uptime.await_count >= 1
+    host._confirm_recovered.assert_not_awaited()  # ty: ignore[unresolved-attribute]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [(_SHORT, Status.Success), (_LONG, Status.Failed)],
+    ids=["short", "long"],
+)
+async def test_without_a_down_phase_the_recovery_step_still_decides(monkeypatch, answer, status):
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, itertools.repeat(answer))
+    _dialing(monkeypatch, ["old-boot"])
+    result = await host.reboot(wait=True, timeout=0.3, down_timeout=0, poll_interval=0)
+    assert result.status is status, result.msg
+    assert uptime.await_count >= 1
+    # A family's own recovery gate still has its say, once the reboot is proven.
+    confirmed = host._confirm_recovered.await_count  # ty: ignore[unresolved-attribute]
+    assert confirmed == (1 if status is Status.Success else 0)
+
+
+@pytest.mark.asyncio
+async def test_a_hard_reboot_is_judged_by_the_same_rule(monkeypatch):
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, [_SHORT])
+    cycle = AsyncMock(return_value=Result(status=Status.Success))
+    monkeypatch.setattr(host, "_require_power_control", lambda: MagicMock(cycle=cycle))
+    _dialing(monkeypatch, ["old-boot", "slow-handshake", "new-boot"])
+    result = await host.reboot(hard=True, wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    cycle.assert_awaited_once()
+    uptime.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_time_to_issue_the_reboot_counts_as_time_since_it_was_sent(monkeypatch):
+    """A reboot that itself takes 0.3 s: an uptime of 0.1 s is of a boot after it was sent."""
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, [0.1])
+
+    async def slow_issue() -> Result:
+        await asyncio.sleep(0.3)
+        return Result(status=Status.Success)
+
+    monkeypatch.setattr(host, "_soft_reboot", slow_issue)
+    _dialing(monkeypatch, ["old-boot", "slow-handshake", "new-boot"])
+    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    uptime.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_slow_question_is_no_answer_and_the_next_one_finds_the_new_boot(monkeypatch):
+    host = _unix_host()
+    _rebooting(monkeypatch, host)
+    calls: list[str] = []
+
+    async def question(self: UnixHost) -> float:
+        calls.append("asked")
+        if len(calls) == 1:
+            await asyncio.Event().wait()  # the bound cuts it
+        return _SHORT
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    script = ["old-boot", "slow-handshake", "new-boot"]
+    dialer = _dialing(monkeypatch, script)
+    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    assert calls == ["asked", "asked"]
+    assert dialer.dials == [*script, "new-boot", "new-boot"]  # after the cut question; up phase
+
+
+@pytest.mark.asyncio
+async def test_two_reboots_in_a_row_are_each_judged_by_their_own_time(monkeypatch):
+    """The second one is answered by the first one's boot, a minute old: not yet."""
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, [_SHORT, 60.0])
+    _dialing(monkeypatch, ["old-boot", "slow-handshake", "new-boot"])
+    first = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert first.status is Status.Success, first.msg
+    second = await host.reboot(wait=True, timeout=1.0, down_timeout=0.3, poll_interval=0)
+    assert second.status is Status.Failed
+    assert "never went down" in (second.msg or "")
+    assert uptime.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_cannot_say_is_asked_once_and_then_goes_by_its_probes(monkeypatch):
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host)
+    script = ["old-boot", "slow-handshake", "new-boot"]
+    _dialing(monkeypatch, script)
+    result = await host.reboot(wait=True, timeout=1.0, down_timeout=0.3, poll_interval=0)
+    assert result.status is Status.Failed  # today's rule: no probe ever showed it down
+    assert result.msg == (
+        "'box' never went down within 0.3s of the reboot — the reboot likely did not take"
+    )
+    uptime.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_cannot_say_recovers_by_the_plain_command(monkeypatch):
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host)
+    _dialing(monkeypatch, ["refused", "old-boot"])
+    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    uptime.assert_awaited_once()
+    host._confirm_recovered.assert_awaited_once()  # ty: ignore[unresolved-attribute]
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_cannot_say_is_not_asked_again_in_a_later_phase(monkeypatch):
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host)
+    script = ["slow-handshake", "old-boot", "refused", "new-boot"]
+    _dialing(monkeypatch, script)
+    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    uptime.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_uptime_once_read_is_not_unsaid_by_a_garbled_answer(monkeypatch):
+    """The connection dropped and nothing rebooted: long, then garbage, is not a reboot."""
+    host = _unix_host()
+    _rebooting(monkeypatch, host)
+    loop = asyncio.get_running_loop()
+    real_time, late = loop.time, [0.0]
+    monkeypatch.setattr(loop, "time", lambda: real_time() + late[0])
+    answers: list[float | None] = []
+
+    async def question(_self: object) -> float | None:
+        answers.append(None if answers else _LONG)
+        if len(answers) == 2:
+            late[0] = 1000.0  # the garbled answer is the last one before the deadline
+        return answers[-1]
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    _dialing(monkeypatch, ["refused", "old-boot"])
+    result = await host.reboot(wait=True, timeout=60.0, down_timeout=30.0, poll_interval=0)
+    assert result.status is Status.Failed, result.msg
+    assert answers == [_LONG, None]
+    host._confirm_recovered.assert_not_awaited()  # ty: ignore[unresolved-attribute]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [_SHORT, None], ids=["rebooted", "cannot-say"])
+async def test_the_down_phase_keeps_no_connection_it_asked_over(monkeypatch, answer):
+    """The next probe of a single-client console would cut its client off under a live session."""
+    host = _unix_host()
+    uptime = _rebooting(monkeypatch, host, itertools.repeat(answer))
+    drop = AsyncMock()
+    monkeypatch.setattr(host, "_drop_connections", drop)
+    _dialing(monkeypatch, ["slow-handshake", "new-boot"])
+    clock = _RebootClock(asyncio.get_running_loop().time() - 5.0)
+    went = await host._wait_until_down(0.3, interval=0, clock=clock)
+    assert went.rebooted is (answer is _SHORT)
+    uptime.assert_awaited_once()
+    drop.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_a_host_without_an_uptime_is_never_asked(monkeypatch):
+    """The default ``_uptime`` is not a question: nothing is asked and nothing is closed."""
+    host = _unix_host()
+    _rebooting(monkeypatch, host)
+    monkeypatch.setattr(UnixHost, "_uptime", host_mod.BaseHost._uptime)  # the family says nothing
+    drop = AsyncMock()
+    monkeypatch.setattr(host, "_drop_connections", drop)
+    _dialing(monkeypatch, ["old-boot", "slow-handshake", "new-boot"])
+    result = await host.reboot(wait=True, timeout=1.0, down_timeout=0.3, poll_interval=0)
+    assert result.msg == (
+        "'box' never went down within 0.3s of the reboot — the reboot likely did not take"
+    )
+    drop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["raises", "times-out", "error-result"])
+async def test_a_failed_question_is_no_answer_then_a_short_one_ends_the_wait(monkeypatch, failure):
+    """A question that failed is asked again at the next probe that reaches the host."""
+    host = _unix_host()
+    calls: list[str] = []
+
+    async def question(self) -> float | None:
+        calls.append(failure)
+        if len(calls) == 1:
+            if failure == "raises":
+                raise ConnectionResetError("dropped")
+            await self._uptime_output("cat /proc/uptime /proc/1/stat")
+        return _SHORT
+
+    async def exec_that_failed(_host: object, command: str, **_options: object) -> CommandResult:
+        if failure == "times-out":
+            return CommandResult(
+                status=Status.Error, output="t", command=command, retcode=-1, timed_out=True
+            )
+        return CommandResult(status=Status.Error, output="no", command=command, retcode=-1)
+
+    _rebooting(monkeypatch, host)
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    monkeypatch.setattr(host_mod, "exec_own", exec_that_failed)
+    script = ["old-boot", "slow-handshake", "new-boot"]
+    dialer = _dialing(monkeypatch, script)
+    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    assert result.status is Status.Success, result.msg
+    assert len(calls) == 2
+    assert dialer.dials == [*script, "new-boot", "new-boot"]  # after the failure; up phase
+
+
+def _stat(name: str = "init", started: int = 12) -> str:
+    """A ``/proc/1/stat`` line: the process name, then fields 3 to 22 (the start time last)."""
+    return f"1 ({name}) S 0 1 1 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 {started} 12345 67"
+
+
+_UPTIME_LINE = "350735.47 234388.90"
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        pytest.param(f"{_UPTIME_LINE}\n{_stat()}\n", 350735.47, id="systemd"),
+        pytest.param(f"123.45 456.78\n{_stat('init', 1)}\n", 123.45, id="busybox"),
+        pytest.param(f"7.00 1.00\r\n{_stat()}\r\n", 7.0, id="crlf"),
+        pytest.param(f"{_UPTIME_LINE}\n{_stat('a b) (c d', 12)}\n", 350735.47, id="odd-name"),
+        pytest.param(f"{_UPTIME_LINE}\n{_stat('a b) (c d', 99999)}\n", None, id="odd-container"),
+        pytest.param(f"{_UPTIME_LINE}\n{_stat('init', 3000)}\n", 350735.47, id="at-the-limit"),
+        pytest.param(f"{_UPTIME_LINE}\n{_stat('init', 3001)}\n", None, id="container"),
+        pytest.param(
+            f"{_UPTIME_LINE}\ncat: can't open '/proc/1/stat': Permission denied\n",
+            350735.47,
+            id="hidepid",
+        ),
+        pytest.param(f"{_UPTIME_LINE}\n", 350735.47, id="only-the-uptime"),
+        pytest.param(f"{_stat()}\n", None, id="only-the-stat-line"),
+        pytest.param("", None, id="empty"),
+        pytest.param("hello world\n", None, id="garbage"),
+        pytest.param("-5.00 3.00\n", None, id="negative"),
+        pytest.param("nan 1.00\n", None, id="nan"),
+        pytest.param("inf 1.00\n", None, id="inf"),
+        pytest.param("0 0\n", None, id="two-integers"),
+        pytest.param(f"{_UPTIME_LINE}\n1.00 1.00\n", None, id="two-answers"),
+        pytest.param("12.50\n", None, id="one-field"),
+        pytest.param("12.50 3.00 7\n", None, id="three-fields"),
+        pytest.param("12.50x 3.00\n", None, id="trailing-garbage"),
+    ],
+)
+def test_the_uptime_is_read_from_a_whole_proc_uptime_line_only(output, expected):
+    assert _uptime_from_proc(output) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("family", "answer", "uptime"),
+    [
+        pytest.param("ssh", f"{_UPTIME_LINE}\n{_stat()}\n", 350735.47, id="ssh"),
+        pytest.param("telnet", f"{_UPTIME_LINE}\n{_stat()}\n", 350735.47, id="telnet"),
+        pytest.param("zephyr", "Uptime: 42441320 ms\n", 42441.32, id="zephyr"),
+        pytest.param("zephyr", "Uptime: 0 ms\n", 0.0, id="zephyr-zero"),
+        pytest.param("zephyr", "uart:~$ kernel uptime\nUptime: 12 ms\n", 0.012, id="zephyr-echo"),
+        pytest.param("zephyr", "Uptime: soon\n", None, id="zephyr-garbage"),
+        pytest.param("zephyr", "Uptime: 1 ms\nUptime: 9 ms\n", None, id="zephyr-two-answers"),
+        pytest.param("zephyr", "", None, id="zephyr-empty"),
+    ],
+)
+async def test_each_family_reads_its_uptime_from_what_its_command_prints(
+    monkeypatch, family, answer, uptime
+):
+    host = (
+        ZephyrHost(ip="10.0.0.1", element=Element(name="box"), log=LogMode.QUIET)
+        if family == "zephyr"
+        else _unix_host(term=family)
+    )
+    asked: list[str] = []
+
+    async def output(_self: object, command: str) -> str:
+        asked.append(command)
+        return answer
+
+    monkeypatch.setattr(type(host), "_uptime_output", output)
+    assert await host._uptime() == uptime
+    assert asked == ["kernel uptime" if family == "zephyr" else "cat /proc/uptime /proc/1/stat"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("family", ["ssh", "telnet", "zephyr"])
+@pytest.mark.parametrize(("said", "status"), [("short", Status.Success), ("long", Status.Failed)])
+async def test_every_family_is_judged_by_the_one_rule(monkeypatch, family, said, status):
+    """The same wait, the same verdicts: only the command and its printout differ."""
+    host = (
+        ZephyrHost(ip="10.0.0.1", element=Element(name="box"), log=LogMode.QUIET)
+        if family == "zephyr"
+        else _unix_host(term=family)
+    )
+    printed = {
+        ("zephyr", "short"): "Uptime: 10 ms\n",
+        ("zephyr", "long"): "Uptime: 99999000 ms\n",
+    }
+    unix = {"short": "0.01 0.01\n", "long": "99999.00 0.01\n"}[said]
+    text = printed.get((family, said), unix)
+
+    async def output(_self: object, _command: str) -> str:
+        return text
+
+    probes = iter(
+        [
+            _ProbeAnswer(reached=True),
+            _ProbeAnswer(reached=False, may_be_up=True),
+            _ProbeAnswer(reached=True),
+        ]
+    )
+
+    async def probe(_self: object, _timeout: float) -> _ProbeAnswer:
+        return next(probes, _ProbeAnswer(reached=True))
+
+    async def slow_issue(_self: object) -> Result:
+        await asyncio.sleep(0.05)  # the uptime of a short answer is shorter than this
+        return Result(status=Status.Success)
+
+    monkeypatch.setattr(type(host), "_uptime_output", output)
+    monkeypatch.setattr(type(host), "_probe_down", probe)
+    monkeypatch.setattr(type(host), "_probe_up", probe)
+    monkeypatch.setattr(type(host), "_soft_reboot", slow_issue)
+    monkeypatch.setattr(type(host), "_confirm_recovered", AsyncMock(return_value=True))
+    result = await host.reboot(wait=True, timeout=0.3, down_timeout=0.3, poll_interval=0)
+    assert result.status is status, result.msg
+
+
+@pytest.mark.parametrize(
+    ("uptime", "verdict"),
+    [
+        pytest.param(0.0, "rebooted", id="just-booted"),
+        pytest.param(6.99, "rebooted", id="younger-than-the-reboot"),
+        pytest.param(7.0, "not yet", id="as-old-as-the-reboot"),
+        pytest.param(900.0, "not yet", id="old"),
+        pytest.param(None, "cannot say", id="none"),
+        pytest.param(-1.0, "cannot say", id="negative"),
+        pytest.param(float("nan"), "cannot say", id="nan"),
+        pytest.param(float("inf"), "cannot say", id="infinite"),
+    ],
+)
+def test_an_uptime_is_compared_with_the_time_since_the_reboot_was_sent(uptime, verdict):
+    """Sent at 100, answered at 107."""
+    assert _RebootClock(100.0).judge(uptime, 107.0) == verdict
+
+
+@pytest.mark.parametrize("nothing", [None, -1.0, float("nan")])
+def test_what_a_host_said_first_decides_whether_it_can_say(nothing):
+    can = _RebootClock(100.0)
+    assert can.judge(900.0, 106.0) == "not yet"
+    assert can.judge(nothing, 108.0) == "no answer"
+    cannot = _RebootClock(100.0)
+    assert cannot.judge(nothing, 106.0) == "cannot say"
+    assert cannot.can_say is False
+
+
+def _sent_a_while_ago() -> _RebootClock:
+    return _RebootClock(asyncio.get_running_loop().time() - 5.0)
+
+
+@pytest.mark.asyncio
+async def test_the_login_a_question_needs_does_not_hide_the_new_boot(monkeypatch):
+    """The login takes longer than the new boot came after the reboot was sent."""
+    host = _unix_host()
+    drop = AsyncMock()
+    monkeypatch.setattr(host, "_drop_connections", drop)
+    clock = _sent_a_while_ago()
+    loop = asyncio.get_running_loop()
+    booted = clock.sent + 0.05
+
+    async def question(_self: object) -> float:
+        await asyncio.sleep(0.1)
+        return loop.time() - booted
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    assert await host._ask_uptime(clock, 5.0) == "rebooted"
+    drop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_long_or_missing_answer_closes_then_rebuilds_and_a_short_one_keeps(monkeypatch):
+    host = _unix_host()
+    order: list[str] = []
+
+    async def close() -> None:
+        order.append("close")
+
+    monkeypatch.setattr(host, "_close", close)
+    monkeypatch.setattr(host, "rebuild_connections", lambda: order.append("rebuild"))
+    answers = iter([_LONG, ConnectionResetError("dropped"), _SHORT])
+
+    async def question(self) -> float:
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    clock = _sent_a_while_ago()
+    assert await host._ask_uptime(clock, 5.0) == "not yet"
+    assert await host._ask_uptime(clock, 5.0) == "no answer"
+    assert order == ["close", "rebuild", "close", "rebuild"]
+    assert await host._ask_uptime(clock, 5.0) == "rebooted"
+    assert order == ["close", "rebuild", "close", "rebuild"]  # a short answer keeps the connection
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("closing", ["raises", "hangs"])
+async def test_a_close_that_fails_or_hangs_still_rebuilds(monkeypatch, closing):
+    host = _unix_host()
+    rebuilt: list[str] = []
+
+    async def close() -> None:
+        if closing == "raises":
+            raise OSError("close failed")
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(host, "_close", close)
+    monkeypatch.setattr(host, "rebuild_connections", lambda: rebuilt.append("rebuild"))
+    monkeypatch.setattr(host_mod, "_FRESH_CLOSE_S", 0.05)
+    await host._drop_connections()
+    assert rebuilt == ["rebuild"]
+
+
+@pytest.mark.asyncio
+async def test_a_long_answer_leaves_nothing_of_the_old_boot_open(monkeypatch):
+    """The question's own ssh connection is closed and the host dials a new one next."""
+    host = _unix_host()
+    dialled: list[MagicMock] = []
+
+    async def dial(_host: str, **_kwargs: object) -> MagicMock:
+        conn = _ssh_conn(banner=True)
+        dialled.append(conn)
+        return conn
+
+    monkeypatch.setattr(connections_mod, "ssh_connect", dial)
+
+    async def question(self) -> float:
+        await self._connections.ssh()  # the question dials on the host's own connections
+        return _LONG
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    before = host._connections
+    clock = _sent_a_while_ago()
+    assert await host._ask_uptime(clock, 5.0) == "not yet"
+    assert len(dialled) == 1
+    dialled[0].close.assert_called()
+    assert before._ssh_conn is None
+    assert host._connections is not before
+    assert host._connections._ssh_conn is None
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_question_still_closes_and_rebuilds(monkeypatch):
+    host = _unix_host()
+    order: list[str] = []
+    started = asyncio.Event()
+
+    async def close() -> None:
+        order.append("close")
+
+    async def question(self) -> float:
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(host, "_close", close)
+    monkeypatch.setattr(host, "rebuild_connections", lambda: order.append("rebuild"))
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: 30.0)
+    clock = _sent_a_while_ago()
+    asking = asyncio.ensure_future(host._ask_uptime(clock, 5.0))
+    await started.wait()
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert order == ["close", "rebuild"]
+
+
+@pytest.mark.asyncio
+async def test_a_host_slow_to_log_in_while_it_boots_is_not_cut_at_a_probes_bound(monkeypatch):
+    """Cut there each time, it would start anew at every question and never answer."""
+    host = _unix_host()
+    monkeypatch.setattr(host, "_drop_connections", AsyncMock())
+    monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: 0.01)
+    calls: list[str] = []
+
+    async def question(_self: object) -> float:
+        calls.append("asked")
+        await asyncio.sleep(0.05)
+        return _SHORT
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    clock = _sent_a_while_ago()
+    deadline = asyncio.get_running_loop().time() + 30.0
+    assert await host._poll_uptime(clock, deadline, 0) == "rebooted"
+    assert calls == ["asked"]
+
+
+@pytest.mark.asyncio
+async def test_a_login_that_hangs_ends_with_the_time_that_is_left(monkeypatch):
+    host = _unix_host()
+    monkeypatch.setattr(host, "_drop_connections", AsyncMock())
+    monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: _BOUND)
+
+    async def question(_self: object) -> float:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    clock = _sent_a_while_ago()
+    deadline = asyncio.get_running_loop().time() + 0.1
+    assert await asyncio.wait_for(host._poll_uptime(clock, deadline, 0), 30.0) == "no answer"
+
+
+@pytest.mark.asyncio
+async def test_the_question_is_asked_within_its_bound_dial_included(monkeypatch):
+    host = _unix_host()
+    monkeypatch.setattr(host, "_drop_connections", AsyncMock())
+
+    async def question(self) -> float:
+        await asyncio.Event().wait()  # a dial that never ends
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(UnixHost, "_uptime", question)
+    clock = _sent_a_while_ago()
+    assert await host._ask_uptime(clock, _BOUND) == "no answer"
 
 
 @pytest.mark.asyncio
