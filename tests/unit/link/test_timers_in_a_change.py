@@ -734,13 +734,14 @@ class TestOneSelector:
         assert host.qdisc == "", "it is put back as it was"
 
     @pytest.mark.asyncio
-    async def test_a_repair_interrupted_half_way_says_what_is_left(self, caplog) -> None:
+    async def test_a_repair_that_failed_half_way_says_what_is_left(self, caplog) -> None:
         """Its waiting timer would stop at the first filter that is gone, so it goes."""
         bed = await _bed(PORT)
-        task = asyncio.ensure_future(bed.repair())
-        bed.test1.timers.when("tc filter del", lambda: task.cancel() and None, after=True)
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        bed.test1.timers.when(
+            "tc filter del", lambda: setattr(bed.test1, "broken", "tc "), after=True
+        )
+        with pytest.raises(LinkCommandFailedError, match="repair failed on test1"):
+            await bed.repair()
         assert bed.timers(bed.test1) == []
         assert not bed.test1.timers.signalled(bed.siblings["test1"])
         [warning] = [said for said in _warnings(caplog) if "test1" in said]
