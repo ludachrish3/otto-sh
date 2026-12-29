@@ -99,7 +99,7 @@ from .route import (
     route_target,
 )
 from .sentinel import timer_sentinel
-from .site import Site, SiteOwner, repair_line, site_of
+from .site import Owner, Site, SiteOwner, repair_line, site_of
 from .sitecore import (
     ClearOutcome,
     SiteChange,
@@ -107,15 +107,13 @@ from .sitecore import (
     clear_site,
     discard_unused,
     ensure_ingress_capable,
+    ensure_selector_capable,
     exempt_of,
     impair_sites,
     read_site,
     view_site,
     wants_timer,
     why_unused_stays,
-)
-from .sitecore import (
-    ensure_selector_capable as _ensure_selector_capable,
 )
 
 if TYPE_CHECKING:
@@ -748,19 +746,21 @@ async def place_endpoints(
     )
 
 
-def _expire_refusal_context(
-    sentinel: str | None = None, *, instead: str = "repair the link"
-) -> str:
+_REPAIR_THE_LINK = "repair the link"
+"""What a user does in place of a link's expire timer."""
+
+
+def _expire_refusal_context(sentinel: str | None, *, instead: str) -> str:
     """Build the ``attempted=`` text for the ``daemon-launch`` refusal — ONE home.
 
     Two callers ask :func:`~otto.host.daemon.refuse_if_launch_wrapper_needs_bash`
     the same question and must get the same sentence back:
     :func:`_launch_daemon`, at the moment of the real launch, and
-    :func:`_plan_impair`, which asks UP FRONT because a dry run has nothing to
+    :func:`ensure_can_launch`, which asks UP FRONT because a dry run has nothing to
     roll back and an operator asking "what would this do" is owed "it would be
     refused" before any of the rest.
 
-    *sentinel* is omitted only by the in-path planner, which has no netdev to
+    *sentinel* is ``None`` only for the in-path planner, which has no netdev to
     build one from (:func:`planned_placements` explains why) and so cannot
     name the tag without inventing it.
 
@@ -775,7 +775,7 @@ def _expire_refusal_context(
 
 
 async def _launch_daemon(
-    host: Any, sentinel: str, argv: list[str], *, instead: str = "repair the link"
+    host: Any, sentinel: str, argv: list[str], *, instead: str = _REPAIR_THE_LINK
 ) -> "TimerLaunch":
     """Launch one sentinel-tagged daemon on *host*, refusing what it cannot run.
 
@@ -800,7 +800,7 @@ async def _launch_daemon(
     link check`` waits, reads the tree and judges whether the timer cleared it.
 
     A ``--dry-run`` asks the same guard the same question from
-    :func:`_plan_impair`, before anything else, and never arrives here. That
+    :func:`ensure_can_launch`, before anything else, and never arrives here. That
     is a SECOND caller of the guard and not a second path to the gapped
     surface: it launches nothing. The call stays spelled out here rather than
     behind a shared wrapper because the ``daemon-launch`` record's
@@ -841,7 +841,7 @@ async def launch_clear_timer(
 
 
 async def launch_timer(
-    host: Any, sentinel: str, argv: list[str], *, instead: str = "repair the link"
+    host: Any, sentinel: str, argv: list[str], *, instead: str = _REPAIR_THE_LINK
 ) -> TimerLaunch:
     """Launch an impairment's expire timer; raise when the host reports a failed launch.
 
@@ -885,32 +885,46 @@ def _by_site(placements: list[Placement]) -> dict[Site, list[Placement]]:
 #  --dry-run planning: what lab data and the given arguments alone can say
 ####################
 
-_UNCHECKED_PROTECTION = (
-    "which traffic each placement must keep unimpaired. On an interface otto depends on "
-    "(its own session, or the path to a host behind this one) a real run builds a guarded "
-    "tree instead of the command shown: a prio root whose first band carries otto's login "
-    "port, ARP, DHCP, ICMP destination-unreachable and IPv4 packets with options unimpaired, "
-    "and the impairment on the band behind it. That, and the refusals it can bring (an IPv6 "
-    "session, an unknown port, a lower device of such an interface, an impairer without a "
-    "guard, a queue length of 0), are read off the host"
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PreviewWords:
+    """What a dry run calls the things it speaks of, for a link or for one host."""
+
+    place: str
+    """What is impaired."""
+
+    whole: str
+    """An impairment of all ports."""
+
+    again: str
+    """What is impaired a second time."""
+
+    hosts: str
+    """Where a change looks at the processes."""
+
+    counted: str
+    """Where a repair counts the timers."""
+
+    strange: str
+    """A root qdisc that is never touched."""
+
+
+LINK_WORDS = PreviewWords(
+    place="placement",
+    whole="whole-link",
+    again="a link",
+    hosts="each host",
+    counted="each placement host",
+    strange="a foreign qdisc otto did not create",
 )
-"""The headline of an impair plan: what a real run decides from the host alone.
-
-The command shown is the plain one, because the guard cannot be known without
-the host's session, addresses and routes.
-"""
-
-_UNCHECKED_FOREIGN = (
-    "the netdev's current SHAPE, which carries two more refusals — a foreign qdisc otto did "
-    "not create is never touched, and whole-link and port-scoped impairment never mix on one "
-    "netdev. Both are read off the device, so either could turn this call into a refusal"
-)
-
-_UNCHECKED_TIMERS_AND_VERIFY = (
-    "live expire timers (a real run scans `ps` on each host, pauses the ones that would clear "
-    "what this call changes, and discards them once every change is verified) and the "
-    "post-apply verify (a real run re-reads the netdev and fails loudly, putting everything "
-    "back and letting those timers run on, if the impairment did not take)"
+HOST_WORDS = PreviewWords(
+    place="interface",
+    whole="whole-interface",
+    again="an interface",
+    hosts="the host",
+    counted="the host",
+    strange="a qdisc without otto's mark",
 )
 
 _UNCHECKED_BAND = (
@@ -924,6 +938,244 @@ _UNCHECKED_COLLISION = (
     "must nest (one strictly narrower in protocol or side), and a real run refuses one that "
     "does not — which only the netdev's current selectors can show"
 )
+
+
+_UNCHECKED_RECEIVE = (
+    "whether the host can impair what it receives (the ifb device, the ingress qdisc and the "
+    "mirred action, and sudo for `ip link`), and whether the interface already has an ingress "
+    "hook. A real run tries the first on a device of its own and refuses a hook otto did not "
+    "create, both before it changes anything"
+)
+
+_UNCHECKED_NO_TIMER = (
+    "whether an expire timer is needed. This change starts none on a CLEAN netdev; where "
+    "something else stays applied, a real run starts one, and refuses on a host without bash"
+)
+
+
+def unchecked_of_impair(
+    words: PreviewWords, selector: Selector | None, *, received: bool
+) -> list[str]:
+    """Say what a real impair decides from the host alone; *received* when it impairs that too.
+
+    The command lines a dry run shows are the plain ones, because the guard
+    cannot be known without the host's session, addresses and routes.
+    """
+    protection = (
+        f"which traffic each {words.place} must keep unimpaired. On an interface otto depends on "
+        "(its own session, or the path to a host behind this one) a real run builds a guarded "
+        "tree instead of the command shown: a prio root whose first band carries otto's login "
+        "port, ARP, DHCP, ICMP destination-unreachable and IPv4 packets with options unimpaired, "
+        "and the impairment on the band behind it. That, and the refusals it can bring (an IPv6 "
+        "session, an unknown port, a lower device of such an interface, an impairer without a "
+        "guard, a queue length of 0), are read off the host"
+    )
+    shape = (
+        f"the netdev's current SHAPE, which carries two more refusals — {words.strange} is never "
+        f"touched, and {words.whole} and port-scoped impairment never mix on one "
+        "netdev. Both are read off the device, so either could turn this call into a refusal"
+    )
+    merge = (
+        "what is CURRENTLY applied to the netdev. A real run merges the given parameters over "
+        "it per-param, so any command line above is the one a CLEAN netdev would get and "
+        f"nothing else — re-impairing {words.again} that already carries an impairment produces a "
+        "different command"
+    )
+    return [
+        *([_UNCHECKED_BAND, _UNCHECKED_COLLISION] if selector is not None else []),
+        *([_UNCHECKED_RECEIVE] if received else []),
+        merge,
+        protection,
+        shape,
+        unchecked_timers_and_verify(words),
+    ]
+
+
+def unchecked_timers_and_verify(words: PreviewWords) -> str:
+    """Say what a real impair does about earlier timers, and at its end."""
+    return (
+        f"live expire timers (a real run scans `ps` on {words.hosts}, pauses the ones that would "
+        "clear what this call changes, and discards them once every change is verified) and the "
+        "post-apply verify (a real run re-reads the netdev and fails loudly, putting everything "
+        "back and letting those timers run on, if the impairment did not take)"
+    )
+
+
+def unchecked_of_repair(words: PreviewWords, selector: Selector | None) -> list[str]:
+    """Say what a real repair decides from the host alone."""
+    anything = (
+        f"whether any of these {words.place}s carries an impairment at all. A bare repair SKIPS a "
+        "netdev that is already clean, so the clears above are conditional and the count a real "
+        "run reports cannot be known here"
+    )
+    return [
+        *([_UNCHECKED_BAND] if selector is not None else []),
+        anything,
+        unchecked_timer_count(words),
+        _UNCHECKED_REPAIR_REFUSALS,
+    ]
+
+
+def unchecked_timer_count(words: PreviewWords) -> str:
+    """Say why a dry run counts no timers."""
+    return (
+        f"how many expire timers are live. The count comes from a `ps` scan on {words.counted}, "
+        "so a dry run reporting `timers cancelled 0` would be claiming a scan it never ran"
+    )
+
+
+_UNCHECKED_REPAIR_REFUSALS = (
+    "the refusals. A netdev that turns out to carry a foreign qdisc is REFUSED — this "
+    "repair would fail rather than run, and only a device read decides that"
+)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class PreviewedRequest:
+    """What an impair asks for, as far as a dry run knows without reading an interface."""
+
+    as_if_clean: ImpairmentParams
+    """The given parameters merged over an EMPTY base, which is what makes ``--delay 0`` plan a
+    ``tc qdisc del`` instead of a nonsense ``netem delay 0ms``: merging is where an explicit zero
+    becomes "clear this one param" (:meth:`~otto.link.params.ImpairmentParams.merged_over`)."""
+
+    expire: int | None
+    """When a timer clears it; ``None`` when none would be started."""
+
+    unchecked: tuple[str, ...]
+    """What of this only the interface can say."""
+
+
+def preview_request(params: ImpairmentParams, expire: int | None) -> PreviewedRequest:
+    """Return what *params* and *expire* ask of a clean interface.
+
+    Whether there is a timer at all is :func:`~otto.link.sitecore.wants_timer`'s
+    answer, as in a real run. A change that only clears starts none, so it needs
+    no bash.
+    """
+    as_if_clean = params.merged_over(base=ImpairmentParams())
+    if expire is None or wants_timer(as_if_clean, expire):
+        return PreviewedRequest(as_if_clean, expire, ())
+    return PreviewedRequest(as_if_clean, None, (_UNCHECKED_NO_TIMER,))
+
+
+def ensure_capable(
+    host: Any, impairer: LinkImpairer, selector: Selector | None, owners: Mapping[Site, Owner]
+) -> None:
+    """Run every refusal of an impair that *impairer*'s class decides, for the site of each owner.
+
+    A link through a middlebox has no site yet, and is asked for the selector alone.
+    """
+    if selector is not None:
+        ensure_selector_capable(host, impairer)
+    for site, owner in owners.items():
+        ensure_ingress_capable(host, impairer, site, owner)
+
+
+def ensure_can_launch(host: Any, sentinel: str | None, *, instead: str) -> None:
+    """Refuse a timer on a *host* that is known to have no bash, for a dry run.
+
+    A real run is refused at the launch, once the interface has shown that
+    there is something to time, and its change is rolled back. A dry run has no
+    mutation to roll back, so it asks the question first — which is also the
+    only order in which an operator previewing the command learns the answer.
+    """
+    attempted = _expire_refusal_context(sentinel, instead=instead)
+    refuse_if_launch_wrapper_needs_bash(host, attempted=attempted)
+
+
+def _planned_device(site: Site) -> str:
+    """Return the device *site*'s tree goes on, as a dry run names it."""
+    return IFB_DEVICE if site.way is Way.IN else site.netdev
+
+
+def _planned_redirect_removal(site: Site) -> str:
+    """Return what a dry run says of the redirect and the device a clear takes away."""
+    return (
+        f"remove the redirect from {site.netdev} and the ifb device "
+        "(only when nothing impaired is left there)"
+    )
+
+
+_ONLY_IF_IMPAIRED = "(only if the netdev carries otto impairment)"
+"""Says of a planned clear that a real run sends it only where there is something to clear."""
+
+
+def preview_impair(
+    site: Site,
+    label: str,
+    impairer: LinkImpairer,
+    asked: PreviewedRequest,
+    selector: Selector | None,
+) -> list[str]:
+    """Render the ``would`` lines for one *site*, called *label*, from the request alone.
+
+    A coupling failure is reported, not raised.
+    :meth:`~otto.link.params.ImpairmentParams.validate` documents itself as
+    evaluated AFTER the merge — ``--jitter`` may be joining a delay applied by
+    an earlier call — so a dry run must not turn "cannot be shown" into a
+    refusal a real run would not make. It also must not render the command
+    anyway: ``describe()`` drops a jitter with no delay, so the line would come
+    out as a truncated ``tc qdisc replace … netem`` that no run emits.
+    """
+    device, received = _planned_device(site), site.way is Way.IN
+    try:
+        asked.as_if_clean.validate()
+    except ValueError as e:
+        return [
+            (
+                f"{label}: no command line can be shown — {e}, and what is already "
+                f"applied is precisely what a dry run does not read"
+            )
+        ]
+    clears = asked.as_if_clean.is_empty()
+    if selector is not None:
+        desc = asked.as_if_clean.describe() or "clear this selector"
+        lines = [f"{label}: {selector.describe()} {desc}"]
+    elif clears:
+        clear = single_command(impairer, device, ScopedState.clean())
+        lines = [f"{label}: {clear} {_ONLY_IF_IMPAIRED}"]
+    else:
+        whole = ScopedState.whole_link(params=asked.as_if_clean)
+        lines = [f"{label}: {single_command(impairer, device, whole)}"]
+    if received and clears:
+        lines.append(f"{label}: {_planned_redirect_removal(site)}")
+    elif received:
+        lines = [
+            f"{label}: create an ifb device for {site.netdev}",
+            *lines,
+            f"{label}: redirect what {site.host_id} receives on {site.netdev} to it",
+        ]
+    if asked.expire is not None:
+        lines.append(f"{label}: launch an expire timer that clears it after {asked.expire}s")
+    return lines
+
+
+def preview_repair(
+    site: Site, label: str, impairer: LinkImpairer, selector: Selector | None
+) -> list[str]:
+    """Render the ``would`` lines for the repair of one *site*, called *label*.
+
+    Every clear is conditional in a way an impair's is not: a bare repair skips
+    an interface that is already clean, and a scoped repair skips a selector
+    that is not present. So these lines say "only if".
+    """
+    if selector is None:
+        clear = single_command(impairer, _planned_device(site), ScopedState.clean())
+        lines = [f"{label}: {clear} {_ONLY_IF_IMPAIRED}"]
+        timers = "cancel every live expire timer of this interface"
+    else:
+        lines = [
+            (
+                f"{label}: clear {selector.describe()} (only if that selector is present; "
+                f"clearing the last one deletes the scoped root)"
+            )
+        ]
+        timers = f"cancel {selector.describe()}'s own expire timer"
+    if site.way is Way.IN:
+        lines.append(f"{label}: {_planned_redirect_removal(site)}")
+    return [*lines, f"{label}: {timers}"]
 
 
 def _inpath_unresolved(link: Link) -> str:
@@ -1022,100 +1274,6 @@ IFB_DEVICE = "<ifb device>"
 """What a dry run shows for the device otto would create, whose name depends on the host."""
 
 
-def _planned_device(placement: Placement) -> str:
-    """Return the device a placement's tree goes on, as a dry run names it."""
-    return IFB_DEVICE if placement.way is Way.IN else placement.netdev
-
-
-def _planned_redirect_removal(placement: Placement) -> str:
-    """Return what a dry run says of the redirect and the device a clear takes away."""
-    return (
-        f"remove the redirect from {placement.netdev} and the ifb device "
-        "(only when nothing impaired is left there)"
-    )
-
-
-_ONLY_IF_IMPAIRED = "(only if the netdev carries otto impairment)"
-"""Says of a planned clear that a real run sends it only where there is something to clear."""
-
-
-def _plan_one_placement(
-    placement: Placement,
-    impairer: LinkImpairer,
-    as_if_clean: ImpairmentParams,
-    selector: Selector | None,
-    expire: int | None,
-) -> list[str]:
-    """Render the ``would`` lines for one placement, from the given params alone.
-
-    *as_if_clean* is the given params merged over an EMPTY base, which is what
-    makes ``--delay 0`` plan a ``tc qdisc del`` instead of a nonsense
-    ``netem delay 0ms``: merging is where an explicit zero becomes "clear this
-    one param" (:meth:`~otto.link.params.ImpairmentParams.merged_over`). An
-    empty base is the honest model of "as if the netdev were clean", which is
-    exactly the caveat :data:`_UNCHECKED_MERGE` carries.
-
-    A coupling failure is reported, not raised.
-    :meth:`~otto.link.params.ImpairmentParams.validate` documents itself as
-    evaluated AFTER the merge — ``--jitter`` may be joining a delay applied by
-    an earlier call — so a dry run must not turn "cannot be shown" into a
-    refusal a real run would not make. It also must not render the command
-    anyway: ``describe()`` drops a jitter with no delay, so the line would come
-    out as a truncated ``tc qdisc replace … netem`` that no run emits.
-    """
-    where = f"{placement.direction.value} on {site_of(placement).describe()}"
-    device, received = _planned_device(placement), placement.way is Way.IN
-    try:
-        as_if_clean.validate()
-    except ValueError as e:
-        return [
-            (
-                f"{where}: no command line can be shown — {e}, and what is already "
-                f"applied is precisely what a dry run does not read"
-            )
-        ]
-    if selector is not None:
-        desc = as_if_clean.describe() or "clear this selector"
-        lines = [f"{where}: {selector.describe()} {desc}"]
-    elif as_if_clean.is_empty():
-        clear = single_command(impairer, device, ScopedState.clean())
-        lines = [f"{where}: {clear} {_ONLY_IF_IMPAIRED}"]
-    else:
-        whole = ScopedState.whole_link(params=as_if_clean)
-        lines = [f"{where}: {single_command(impairer, device, whole)}"]
-    if received and as_if_clean.is_empty():
-        lines.append(f"{where}: {_planned_redirect_removal(placement)}")
-    elif received:
-        lines = [
-            f"{where}: create an ifb device for {placement.netdev}",
-            *lines,
-            f"{where}: redirect what {placement.host_id} receives on {placement.netdev} to it",
-        ]
-    if expire is not None:
-        lines.append(f"{where}: launch an expire timer that clears it after {expire}s")
-    return lines
-
-
-_UNCHECKED_RECEIVE = (
-    "whether the host can impair what it receives (the ifb device, the ingress qdisc and the "
-    "mirred action, and sudo for `ip link`), and whether the interface already has an ingress "
-    "hook. A real run tries the first on a device of its own and refuses a hook otto did not "
-    "create, both before it changes anything"
-)
-
-_UNCHECKED_NO_TIMER = (
-    "whether an expire timer is needed. This change starts none on a CLEAN netdev; where "
-    "something else stays applied, a real run starts one, and refuses on a host without bash"
-)
-
-_UNCHECKED_MERGE = (
-    "what is CURRENTLY applied to the netdev. A real run merges the given parameters over "
-    "it per-param, so any command line above is the one a CLEAN netdev would get and "
-    "nothing else — re-impairing a link that already carries an impairment produces a "
-    "different command"
-)
-
-
 def _plan_impair(
     lab: Any,
     link: Link,
@@ -1132,84 +1290,42 @@ def _plan_impair(
     ``daemon-launch`` refusal (it reads a DECLARED ``has_bash``), and every
     command-string builder. Each of those refusals is raised, not collected:
     they are the same refusals a real run makes, from the same data, so a dry
-    run that swallowed them would be less faithful, not safer.
-
-    Whether there is a timer at all is :func:`~otto.link.sitecore.wants_timer`'s
-    answer, as in a real run, asked for the given parameters over a clean
-    netdev. A change that only clears starts none, so it needs no bash.
-
-    The ``--expire`` refusal is the one that MOVES. In a real run it fires from
-    :func:`_launch_daemon`, after this placement's qdisc mutation has already
-    been applied and verified, and is then rolled back. A dry run has no
-    mutation to roll back, so it asks the question first — which is also the
-    only order in which an operator previewing the command learns the answer.
+    run that swallowed them would be less faithful, not safer. The ``--expire``
+    refusal is the one that MOVES (:func:`ensure_can_launch`).
     """
     would: list[str] = []
-    unchecked: list[str] = []
-    as_if_clean = params.merged_over(base=ImpairmentParams())
-    if expire is not None and not wants_timer(as_if_clean, expire):
-        expire = None
-        unchecked.append(_UNCHECKED_NO_TIMER)
+    asked = preview_request(params, expire)
+    unchecked = [*asked.unchecked]
     plan = planned_placements(lab, link, directions)
     if plan is None:
         middlebox = lab_host(lab, link.impair or "")
-        impairer = impairer_for(middlebox)
-        if selector is not None:
-            _ensure_selector_capable(middlebox, impairer)
-        if expire is not None:
-            refuse_if_launch_wrapper_needs_bash(middlebox, attempted=_expire_refusal_context())
+        ensure_capable(middlebox, impairer_for(middlebox), selector, {})
+        if asked.expire is not None:
+            ensure_can_launch(middlebox, None, instead=_REPAIR_THE_LINK)
         unchecked.append(_inpath_unresolved(link))
-        unchecked.append(_UNCHECKED_TIMERS_AND_VERIFY)
+        unchecked.append(unchecked_timers_and_verify(LINK_WORDS))
         return DryRunPlan(would, unchecked)
     unchecked.extend(unchecked_route(link, d, plan.ways[d]) for d in plan.unnamed)
     placements = route_placeholders(link, plan)
     for placement in placements:
         host = lab_host(lab, placement.host_id)
-        impairer = impairer_for(host)
-        if selector is not None:
-            _ensure_selector_capable(host, impairer)
-        ensure_ingress_capable(host, impairer, site_of(placement), _link_owner(link, placement))
-        if expire is not None:
-            sentinel = timer_sentinel(link.id, placement.netdev, selector, placement.way)
-            refuse_if_launch_wrapper_needs_bash(host, attempted=_expire_refusal_context(sentinel))
-        would.extend(_plan_one_placement(placement, impairer, as_if_clean, selector, expire))
-    if selector is not None:
-        unchecked.append(_UNCHECKED_BAND)
-        unchecked.append(_UNCHECKED_COLLISION)
-    if any(placement.way is Way.IN for placement in placements):
-        unchecked.append(_UNCHECKED_RECEIVE)
-    unchecked.append(_UNCHECKED_MERGE)
-    unchecked.append(_UNCHECKED_PROTECTION)
-    unchecked.append(_UNCHECKED_FOREIGN)
-    unchecked.append(_UNCHECKED_TIMERS_AND_VERIFY)
+        impairer, site = impairer_for(host), site_of(placement)
+        ensure_capable(host, impairer, selector, {site: _link_owner(link, placement)})
+        if asked.expire is not None:
+            sentinel = timer_sentinel(link.id, site.netdev, selector, site.way)
+            ensure_can_launch(host, sentinel, instead=_REPAIR_THE_LINK)
+        label = f"{placement.direction.value} on {site.describe()}"
+        would.extend(preview_impair(site, label, impairer, asked, selector))
+    received = any(placement.way is Way.IN for placement in placements)
+    unchecked.extend(unchecked_of_impair(LINK_WORDS, selector, received=received))
     return DryRunPlan(would, unchecked)
-
-
-_UNCHECKED_ANYTHING_TO_CLEAR = (
-    "whether any of these placements carries an impairment at all. A bare repair SKIPS a "
-    "netdev that is already clean, so the clears above are conditional and the count a real "
-    "run reports cannot be known here"
-)
-
-_UNCHECKED_TIMER_COUNT = (
-    "how many expire timers are live. The count comes from a `ps` scan on each placement "
-    "host, so a dry run reporting `timers cancelled 0` would be claiming a scan it never ran"
-)
-
-_UNCHECKED_REPAIR_REFUSALS = (
-    "the refusals. A netdev that turns out to carry a foreign qdisc is REFUSED — this "
-    "repair would fail rather than run, and only a device read decides that"
-)
 
 
 def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPlan:
     """Preview :func:`repair_link` without contacting anything.
 
-    Every clear is conditional in a way an impair's is not: a bare repair skips
-    a placement whose netdev is already clean, and a scoped repair skips a
-    selector that is not present. So these lines say "only if", and the count
-    the real command prints — ``cleared …, timers cancelled N`` — is exactly
-    what a dry run has no way to produce.
+    The count the real command prints — ``cleared …, timers cancelled N`` — is
+    exactly what a dry run has no way to produce.
     """
     would: list[str] = []
     unchecked: list[str] = []
@@ -1218,40 +1334,20 @@ def _plan_repair(lab: Any, link: Link, *, selector: Selector | None) -> DryRunPl
         middlebox = lab_host(lab, link.impair or "")
         impairer = impairer_for(middlebox)
         if selector is not None:
-            _ensure_selector_capable(middlebox, impairer)
+            ensure_selector_capable(middlebox, impairer)
         unchecked.append(_inpath_unresolved(link))
-        unchecked.append(_UNCHECKED_TIMER_COUNT)
+        unchecked.append(unchecked_timer_count(LINK_WORDS))
         return DryRunPlan(would, unchecked)
     unchecked.extend(f"{d.value}: {why}" for d, why in plan.refused.items())
     unchecked.extend(unchecked_route(link, d, plan.ways[d]) for d in plan.unnamed)
     for placement in route_placeholders(link, plan):
         host = lab_host(lab, placement.host_id)
         impairer = impairer_for(host)
-        received = placement.way is Way.IN
-        where = site_of(placement).describe()
-        if selector is None:
-            device = _planned_device(placement)
-            would.append(
-                f"{where}: {single_command(impairer, device, ScopedState.clean())} "
-                f"{_ONLY_IF_IMPAIRED}"
-            )
-            if received:
-                would.append(f"{where}: {_planned_redirect_removal(placement)}")
-            would.append(f"{where}: cancel every live expire timer of this interface")
-        else:
-            _ensure_selector_capable(host, impairer)
-            would.append(
-                f"{where}: clear {selector.describe()} (only if that selector is present; "
-                f"clearing the last one deletes the scoped root)"
-            )
-            if received:
-                would.append(f"{where}: {_planned_redirect_removal(placement)}")
-            would.append(f"{where}: cancel {selector.describe()}'s own expire timer")
-    if selector is not None:
-        unchecked.append(_UNCHECKED_BAND)
-    unchecked.append(_UNCHECKED_ANYTHING_TO_CLEAR)
-    unchecked.append(_UNCHECKED_TIMER_COUNT)
-    unchecked.append(_UNCHECKED_REPAIR_REFUSALS)
+        if selector is not None:
+            ensure_selector_capable(host, impairer)
+        site = site_of(placement)
+        would.extend(preview_repair(site, site.describe(), impairer, selector))
+    unchecked.extend(unchecked_of_repair(LINK_WORDS, selector))
     return DryRunPlan(would, unchecked)
 
 

@@ -11,7 +11,6 @@ import pytest
 from otto.host.remote_host import Dial
 from otto.link.impairer import register_impairer
 from otto.link.manage import (
-    _UNCHECKED_PROTECTION,
     LinkCommandFailedError,
     LinkNotMeasuredError,
     TimerLaunch,
@@ -1468,7 +1467,9 @@ class TestDryRunImpairPlansWithoutContact:
             )
 
         assert report.plan is not None
-        assert _UNCHECKED_PROTECTION in report.plan.unchecked, (
+        assert any(
+            "which traffic each placement must keep" in line for line in report.plan.unchecked
+        ), (
             f"a dry run of an impair on a protected interface said nothing about it: "
             f"{report.plan.unchecked}"
         )

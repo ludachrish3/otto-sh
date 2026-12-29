@@ -789,17 +789,12 @@ def print_dry_run_plan(header: str, would: list[str], unchecked: list[str]) -> N
     from rich.text import Text
 
     from ..console import print_literal
+    from ..result import dry_run_lines
 
-    print_literal(
-        Text.assemble(
-            ("dry run", "cyan"),
-            f" {header}: no device was contacted — nothing was read and nothing was changed",
-        )
-    )
-    for line in would:
-        print_literal(f"  would: {line}")
-    for line in unchecked:
-        print_literal(f"  not checked: {line}")
+    first, *rest = dry_run_lines(header, would, unchecked)
+    print_literal(Text.assemble(("dry run", "cyan"), first.removeprefix("dry run")))
+    for line in rest:
+        print_literal(line)
 
 
 def print_check_dry_run(header: str, lines: list[str]) -> None:
