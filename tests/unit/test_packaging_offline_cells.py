@@ -224,19 +224,28 @@ _RUNNER_PLATFORM = {
 
 
 def test_nightly_runs_every_cell_on_every_python_with_no_exclusion():
-    """The matrix's Pythons are PYTHON_VERSIONS, and no cell is excluded on any of them.
+    """Each platform's one job runs every Python of PYTHON_VERSIONS, and no cell is excluded.
+
+    One job for each platform, because a job for each Python waited for a runner of its own,
+    and GitHub cancelled the macOS ones that got none (#2427). The nox session runs every
+    Python when it is named without one, and the job installs exactly those.
 
     A cell renders a template under the installed binding, so it could not run where the
     markers install none: every cell's target must resolve to the binding on every
     supported Python. The day a Python or a platform loses it, the exclusion must be
     written, not forgotten.
     """
-    from noxfile import OFFLINE_CELLS
+    from noxfile import OFFLINE_CELLS, packaging_offline
 
-    matrix = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]["packaging-offline"][
-        "strategy"
-    ]["matrix"]
-    assert matrix["python"] == _python_versions()
+    assert packaging_offline.python == _python_versions()  # ty: ignore[unresolved-attribute]
+    job = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]["packaging-offline"]
+    matrix = job["strategy"]["matrix"]
+    assert set(matrix) == {"runner"}
+    runs = [str(step.get("run", "")) for step in job["steps"]]
+    (installed,) = [run for run in runs if run.startswith("uv python install ")]
+    assert installed.split()[3:] == _python_versions()
+    for step in _nightly_nox_steps():
+        assert str(step["run"]).endswith("nox -s packaging_offline"), step["run"]
     assert set(matrix["runner"]) == set(_RUNNER_PLATFORM)
     assert {c.sys_platform for c in OFFLINE_CELLS} | set(_staging_only_hosts()) == set(
         _RUNNER_PLATFORM.values()

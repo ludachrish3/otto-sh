@@ -356,7 +356,7 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
   own. The nightly `unit-floors` lane runs the unit suite at the same
   floors, and is triaged the same way.
 
-  The nightly `packaging-offline` jobs prove the
+  The nightly `packaging-offline` jobs, one for each platform, prove the
   {ref}`air-gapped install <air-gap-download>` on each platform its Step 1
   names and on every supported Python (nox session `packaging_offline`):
   Step 1's `uv pip compile` and `pip download` of the built wheel for that
@@ -366,7 +366,8 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
   {ref}`project inside the gap <air-gap-create-project>`: a project whose
   `environments` is the cell's platform and whose `requires-python` is that
   one Python runs `uv add otto-sh` offline from the same directory, and its
-  `.venv` gets the same check. A red cell whose download fails names the
+  `.venv` gets the same check. The job's log ends with one line for each
+  Python. A red cell whose download fails names the
   dependency that no longer ships a wheel for that platform and Python; a red
   `uv add` names the package the lock could not find; a red render names
   the binding. The platforms, their targets and tags are one table,

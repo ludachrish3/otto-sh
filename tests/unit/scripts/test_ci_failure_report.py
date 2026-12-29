@@ -91,6 +91,27 @@ def test_a_job_with_no_pytest_failure_reports_its_first_error_annotation():
     assert failing_lines(log) == ["docs/contributing.md:12: WARNING: undefined label"]
 
 
+_NOX_SUMMARY = _log(
+    "nox > Ran multiple sessions:",
+    "nox > * packaging_offline-3.10: success, took 16 seconds",
+    "nox > * packaging_offline-3.11: failed, took 2 seconds",
+    "nox > * packaging_offline-3.14: aborted",
+    "##[error]Process completed with exit code 1.",
+)
+
+
+def test_a_job_of_several_nox_sessions_reports_each_that_failed():
+    assert failing_lines(_NOX_SUMMARY) == [
+        "nox > * packaging_offline-3.11: failed, took 2 seconds",
+        "nox > * packaging_offline-3.14: aborted",
+    ]
+
+
+def test_a_failing_test_wins_over_the_nox_summary_after_it():
+    failed = "FAILED tests/unit/test_a.py::test_x - assert 1 == 2"
+    assert failing_lines(_log(failed) + _NOX_SUMMARY) == [failed]
+
+
 def test_a_log_with_nothing_recognisable_reports_nothing():
     assert failing_lines(_log("all good", "bye")) == []
     assert failing_lines("") == []

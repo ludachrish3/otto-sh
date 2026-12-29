@@ -1657,7 +1657,8 @@ def packaging_offline(session: nox.Session) -> None:
     cell and resolves the page's project for that target with ``uv lock``,
     offline from the wheel directory; it installs and renders nothing.
 
-    Nightly's `packaging-offline` jobs run it on every runner and Python. Like
+    Nightly's `packaging-offline` jobs run it for every Python, one job for each
+    platform. Like
     :func:`wheel_smoke`, it needs a built wheel (``make wheel-check``).
     """
     wheel = _built_wheel(session)

@@ -60,6 +60,8 @@ RULE_ANCHOR = "docs/contributing.md#when-main-goes-red"
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z ")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _PYTEST_FAILURE = re.compile(r"^(?:FAILED|ERROR) (\S+?\.py)(?:::|\s|$)")
+_NOX_FAILURE = re.compile(r"^nox > \* \S+: (?:failed|aborted)\b")
+"""One line of the summary nox ends a run of several sessions with."""
 _ANNOTATION = "##[error]"
 
 GhApi = Callable[..., str]
@@ -75,11 +77,14 @@ def failing_lines(log: str) -> "list[str]":
     """Return the failing lines of a job's log, first first; none when none is recognised.
 
     Every pytest summary line (``FAILED path::test - why``, ``ERROR path - why``),
-    each once. A job with none reports its first ``##[error]`` annotation alone,
-    which is what a lint, a build or a timeout leaves.
+    each once. A job with none reports each session nox's summary calls failed or
+    aborted, which names the Python in a job that runs them all. A job with neither
+    reports its first ``##[error]`` annotation alone, which is what a lint, a build
+    or a timeout leaves.
     """
     lines = _lines(log)
     failures = list(dict.fromkeys(line for line in lines if _PYTEST_FAILURE.match(line)))
+    failures = failures or [line for line in lines if _NOX_FAILURE.match(line)]
     if failures:
         return failures
     for line in lines:
