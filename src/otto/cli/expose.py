@@ -18,7 +18,7 @@ import typer
 from typing_extensions import override
 
 from ..config._typer import UsageError
-from ..errors import InvalidOptionError
+from ..errors import InvalidOptionError, OttoError
 from .invoke import GATE_ATTR, RENDER_POLICY_KEY, RenderPolicy, fail
 
 if TYPE_CHECKING:
@@ -101,9 +101,16 @@ def make_method_command(
         except Exception as e:
             from ..host.errors import is_unreachable_host_error
 
-            if not is_unreachable_host_error(e):
+            unfolded = isinstance(e, OttoError) and verb_prints_errors_unfolded(
+                type(host), attr_name
+            )
+            if not (unfolded or is_unreachable_host_error(e)):
                 raise
             from .main import record_one_line_failure
+
+            if unfolded:
+                record_one_line_failure(e, f"error: {e}")
+                fail(e, soft_wrap=True)
 
             # `str()` of a bare timeout is empty, so its type names it instead.
             line = f"host {host_label!r} {verb}: {str(e) or type(e).__name__}"
@@ -422,6 +429,18 @@ def verb_gate(cls: type, attr_name: str) -> bool:
         if gate is not None:
             return bool(gate)
     return True
+
+
+def verb_prints_errors_unfolded(cls: type, attr_name: str) -> bool:
+    """Return whether an error of *cls*'s verb *attr_name* is printed without folding it.
+
+    So it is when any definition of the verb says so, the ones it overrides
+    included (``otto.utils._prints_errors_unfolded``).
+    """
+    return any(
+        getattr(candidate, "__cli_unfolded_errors__", False)
+        for candidate in _verb_definitions(cls, attr_name)
+    )
 
 
 def _first_exposures() -> Iterable[tuple[type, str, str]]:

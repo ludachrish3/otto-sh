@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from .host_slot import HostForm as _HostForm
     from .host_slot import HostImpairment as HostImpairment
     from .host_slot import HostImpairments as HostImpairments
+    from .host_slot import HostImpairReport as HostImpairReport
     from .hostio import ImpairmentRefusedError as ImpairmentRefusedError
     from .hostio import LinkCommandFailedError as LinkCommandFailedError
     from .hostio import LinkHostUnreachableError as LinkHostUnreachableError
@@ -89,6 +90,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "HostAddressing": "otto.link.derive",
     "HostImpairment": "otto.link.host_slot",
     "HostImpairments": "otto.link.host_slot",
+    "HostImpairReport": "otto.link.host_slot",
     "IMPAIRERS": "otto.link.impairer",
     "build_impairer": "otto.link.impairer",
     "register_impairer": "otto.link.impairer",
@@ -170,6 +172,7 @@ __all__ = [
     "FlowDirection",
     "Guard",
     "HostAddressing",
+    "HostImpairReport",
     "HostImpairment",
     "HostImpairments",
     "ImpairReport",

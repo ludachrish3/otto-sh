@@ -11,13 +11,15 @@ command that builds a unix host loads it.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from typing_extensions import final, override
 
 if TYPE_CHECKING:
+    from .manage import DryRunPlan
     from .model import Way
+    from .options import ImpairRequest
     from .params import ImpairmentParams, Selector
 
 
@@ -35,7 +37,8 @@ class HostImpairment:
 
     params: "ImpairmentParams | None" = None
     """The impairment; ``None`` when there is none that otto recognizes as its own, or when
-    the host does not say what it is. :attr:`leftover` then says which."""
+    the host does not say what it is. :attr:`leftover` then says which. Empty, in the
+    report of an impair, when nothing is left of it."""
 
     selector: "Selector | None" = None
     """The traffic it is scoped to; ``None`` = all of it."""
@@ -47,6 +50,9 @@ class HostImpairment:
     timer_seen: bool = False
     """The host listed a process with the tag of an expire timer for this. That none was
     listed does not prove that there is none."""
+
+    expired: bool = False
+    """The timer that an impair started had already cleared this when otto looked for it."""
 
     leftover: str = ""
     """What of otto's is there that does not count as an impairment, in words. It can name one
@@ -93,7 +99,7 @@ class HostImpairments:
         lines = [
             line
             for netdev, entries in by_netdev.items()
-            for line in _interface_rows(self.host_id, netdev, entries)
+            for line in _interface_rows(f"{self.host_id}@{netdev}", entries)
         ]
         lines += self.unread
         if lines:
@@ -106,8 +112,55 @@ class HostImpairments:
         return str(self)
 
 
-def _interface_rows(host_id: str, netdev: str, entries: list[HostImpairment]) -> list[str]:
-    """Return *netdev*'s row, and beneath it its selectors, exemptions and warnings."""
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HostImpairReport:
+    """What an impair of one host's interface left there, as read back.
+
+    ``str()`` of this is what ``otto host <id> impair`` prints.
+    """
+
+    host_id: str
+    """The host that was impaired."""
+
+    applied: tuple[HostImpairment, ...] = ()
+    """One for each way across the interface, what it sends first. One whose parameters are empty
+    was cleared."""
+
+    plan: "DryRunPlan | None" = None
+    """What a dry run would have done; ``None`` for a real run."""
+
+    @override
+    def __str__(self) -> str:
+        if self.plan is not None:
+            return _plan_text(self.host_id, self.plan)
+        # A change of one port knows only that port, so the row is about it, and not about all
+        # that the interface sends or receives.
+        place = next((_with_port(entry.netdev, entry.selector) for entry in self.applied), "")
+        entries = [replace(entry, selector=None) for entry in self.applied]
+        first, *rest = _interface_rows(f"{self.host_id}/{place}", entries)
+        return "\n".join([f"impaired {first}", *rest])
+
+    def __otto_cli_report__(self) -> str:
+        """Return :func:`str` of this, the text the command line prints."""
+        return str(self)
+
+
+def _plan_text(host_id: str, plan: "DryRunPlan") -> str:
+    """Return a dry run's *plan* for *host_id* as text."""
+    # Imported here: every command that builds a unix host loads this module.
+    from ..result import dry_run_lines
+
+    return "\n".join(dry_run_lines(host_id, plan.would, plan.unchecked))
+
+
+def _with_port(place: str, selector: "Selector | None") -> str:
+    """Return *place* with the port that something there is about, if it is about one."""
+    return place if selector is None else f"{place} {selector.describe()}"
+
+
+def _interface_rows(place: str, entries: list[HostImpairment]) -> list[str]:
+    """Return the row of *place*, and beneath it its selectors, exemptions and warnings."""
     cells: list[str] = []
     beneath: list[str] = []
     for way in dict.fromkeys(entry.way for entry in entries):
@@ -116,8 +169,9 @@ def _interface_rows(host_id: str, netdev: str, entries: list[HostImpairment]) ->
             cells += [_found_text(entry) for entry in found]
             continue
         said = [_found_text(entry) for entry in found if entry.selector is None]
-        if scoped := len([entry for entry in found if entry.selector and entry.params]):
-            said.append(f"port-scoped ({scoped})")
+        of_ports = [entry.params for entry in found if entry.selector and entry.params is not None]
+        if of_ports:
+            said.append(f"port-scoped ({len(of_ports)})")
         cells.append(f"{way.value}: {'; '.join(said) or 'leftover'}")
         beneath += [
             f"  {way.value}  {entry.selector.describe()}  {_found_text(entry)}"
@@ -130,15 +184,16 @@ def _interface_rows(host_id: str, netdev: str, entries: list[HostImpairment]) ->
         warning = next((entry.warning for entry in found if entry.warning), "")
         if warning:
             beneath.append(f"  {way.value} warning: {warning}")
-    return [f"{host_id}@{netdev}  {'  '.join(cells)}", *beneath]
+    return [f"{place}  {'  '.join(cells)}", *beneath]
 
 
 def _found_text(entry: HostImpairment) -> str:
     """Say what *entry* is, without where it is."""
-    parts = [] if entry.params is None else [entry.params.describe()]
+    parts = [] if entry.params is None else [entry.params.describe() or "cleared"]
     if entry.leftover:
         parts.append(f"leftover: {entry.leftover}")
-    return "; ".join(parts) + (" (timer seen)" if entry.timer_seen else "")
+    timer = " (timer seen)" if entry.timer_seen else " (expired already)" if entry.expired else ""
+    return "; ".join(parts) + timer
 
 
 class HostForm(Protocol):
@@ -146,6 +201,17 @@ class HostForm(Protocol):
 
     async def impairments(self, host: Any, *, interface: str | None) -> HostImpairments:
         """Read what is on *host*, for :meth:`~otto.host.unix_host.UnixHost.impairments`."""
+        ...
+
+    async def impair(
+        self,
+        host: Any,
+        *,
+        request: "ImpairRequest",
+        interface: str | None,
+        direction: "Way | str | None",
+    ) -> HostImpairReport:
+        """Impair an interface of *host*, for :meth:`~otto.host.unix_host.UnixHost.impair`."""
         ...
 
 

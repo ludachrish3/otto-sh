@@ -35,12 +35,14 @@ from ..host.exit_status import ran_to_its_end
 from ..host.shell_quote import shell_operand
 from ..result import CommandResult
 from .hostio import (
+    NO_SUCH_COMMAND,
     ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
     exec_read,
     exec_result,
     root_run,
+    without_tc,
 )
 from .netem import dev_arg, is_receive_hook
 from .params import ImpairmentParams, LinkImpairer
@@ -88,11 +90,38 @@ def is_reserved_name(name: str) -> bool:
     ``if17`` is another: once that interface is gone, ``tc`` takes the name for
     the interface with index 17, which may be a running check's.
     """
+    return why_reserved(name) != ""
+
+
+def why_reserved(name: str) -> str:
+    """Return the refusal of the reserved *name* (:func:`is_reserved_name`), or ``""``."""
+    if name == LOOPBACK_NETDEV:
+        return f"{name!r} is the loopback interface, which otto does not impair"
+    if _OWN_NAME_RE.fullmatch(name) is not None:
+        return f"{name!r} is a name otto gives its own devices; name the interface it serves"
+    if is_check_veth(name):
+        return f"{name!r} is a name otto gives the interfaces of 'otto link check'"
+    if _BY_INDEX_RE.match(name) is not None:
+        return (
+            f"{name!r} is a name that tc can take for the number of another interface, "
+            "so otto does not use it"
+        )
+    return ""
+
+
+def why_not_listed_alone(name: str) -> str:
+    """Return why a listing of devices does not show whether *name* is there, or ``""``.
+
+    ``ip`` writes ``data@blue`` for an interface of that name, and also for
+    ``data`` on top of ``blue``. :func:`~otto.link.placement.parse_ip_link`
+    takes the second.
+    """
+    listed, at, lower = name.partition("@")
+    if not at:
+        return ""
     return (
-        name == LOOPBACK_NETDEV
-        or _OWN_NAME_RE.fullmatch(name) is not None
-        or is_check_veth(name)
-        or _BY_INDEX_RE.match(name) is not None
+        f"{name!r} reads in a listing like {listed!r} on top of {lower!r}, "
+        "so otto cannot tell which interface it is"
     )
 
 
@@ -648,7 +677,6 @@ _LACKING_RE = re.compile(
 )
 """What ``tc`` or ``ip`` prints for something the kernel does not know. A denial by ``sudo`` can
 hold such a word too, in a host's name for instance."""
-_NO_SUCH_COMMAND = 127
 
 
 class CommandRejectedError(LinkCommandFailedError):
@@ -662,13 +690,14 @@ class CommandRejectedError(LinkCommandFailedError):
         *,
         unsupported: bool = False,
         no_such_command: bool = False,
+        no_tc: str = "",
     ) -> None:
-        self.what = f"'{command}' did not succeed: {said}"
+        self.what = no_tc or f"'{command}' did not succeed: {said}"
         self.unsupported = unsupported
         """The host does not know what was asked, so asking again cannot help."""
         self.no_such_command = no_such_command
         """The account cannot run the command at all, by its exit status and not by its words."""
-        super().__init__(f"{host.id}: {self.what}")
+        super().__init__(no_tc or f"{host.id}: {self.what}")
 
 
 class ReceiveUnsupportedError(ImpairmentRefusedError):
@@ -689,9 +718,16 @@ def _checked(host: Any, command: str, result: CommandResult) -> CommandResult:
         raise LinkHostUnreachableError(
             f"host {host.id!r} did not say whether {command!r} worked: {said}"
         )
-    missing = result.retcode == _NO_SUCH_COMMAND
+    missing = result.retcode == NO_SUCH_COMMAND
     lacking = missing or _LACKING_RE.search(said) is not None
-    raise CommandRejectedError(host, command, said, unsupported=lacking, no_such_command=missing)
+    raise CommandRejectedError(
+        host,
+        command,
+        said,
+        unsupported=lacking,
+        no_such_command=missing,
+        no_tc=without_tc(host.id, result),
+    )
 
 
 async def run_checked(host: Any, command: str) -> None:

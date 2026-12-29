@@ -345,8 +345,9 @@ IMPORT_ONLY_DECLARED: dict[str, list[str]] = {
     # The impairment vocabulary, the impairer registry, the built-in netem
     # impairer, the impairment options and the slot a unix host's verbs call sit in
     # the foundation layer, below the host classes. Each loads its declared
-    # dependencies at import, and nothing else.
-    "otto.link.host_slot": [],
+    # dependencies at import, and nothing else. The slot's reports print a dry run
+    # through otto.result.
+    "otto.link.host_slot": ["otto.result"],
     "otto.link.impairer": [],
     "otto.link.netem": [],
     "otto.link.options": [],

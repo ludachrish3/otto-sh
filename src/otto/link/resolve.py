@@ -14,7 +14,7 @@ own reading.
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from .derive import addressing_of_host, declared_interface
+from .derive import SeveralInterfacesError, addressing_of_host, declared_interface
 from .model import Link, Way
 from .placement import (
     BOTH_DIRECTIONS,
@@ -123,8 +123,8 @@ def lab_endpoint_plan(
         host_id = placed_end(link, direction, ways[direction]).host
         try:
             interface = _declared_on(lab, host_id)
-        except _SeveralDeclaredError as several:
-            refused[direction] = str(several)
+        except SeveralInterfacesError as several:
+            refused[direction] = f"{several}; declare the link with the interface it uses"
             continue
         if interface is None:
             unnamed.append(direction)
@@ -133,10 +133,6 @@ def lab_endpoint_plan(
     order = list(FlowDirection)
     placements.sort(key=lambda p: order.index(p.direction))
     return EndpointPlan(placements=placements, unnamed=unnamed, refused=refused, ways=ways)
-
-
-class _SeveralDeclaredError(ValueError):
-    """An end naming no interface on a host that declares several."""
 
 
 def _declared_on(lab: Any, host_id: str) -> str | None:
@@ -149,12 +145,7 @@ def _declared_on(lab: Any, host_id: str) -> str | None:
         host = lab_host(lab, host_id)
     except ValueError:
         return None
-    try:
-        return declared_interface(host_id, addressing_of_host(host))
-    except ValueError as several:
-        raise _SeveralDeclaredError(
-            f"{several}; declare the link with the interface it uses"
-        ) from several
+    return declared_interface(host_id, addressing_of_host(host))
 
 
 def lab_placements(

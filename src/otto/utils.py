@@ -1134,6 +1134,16 @@ def cli_exposed(
     return deco(fn) if fn is not None else deco
 
 
+def _prints_errors_unfolded(verb: _CliVerb) -> _CliVerb:
+    """Have ``otto host`` print otto's own errors of *verb* without folding them.
+
+    They are otherwise folded at the width of the terminal. This is for verbs
+    of otto's whose refusals hold a command to copy. An override keeps it.
+    """
+    verb.__cli_unfolded_errors__ = True  # ty: ignore[missing-attribute]
+    return verb
+
+
 T = TypeVar("T")
 
 

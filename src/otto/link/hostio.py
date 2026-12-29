@@ -6,13 +6,17 @@ call passes ``timeout=IMPAIR_HOST_TIMEOUT`` and a down host is a loud,
 host-named :class:`LinkHostUnreachableError`, never a skip.
 """
 
+import re
 from collections.abc import Callable
 from contextvars import ContextVar
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..errors import OttoError
 from ..host.errors import exec_or_unreachable, root_run_or_unreachable
 from ..host.host import is_dry_run
+
+if TYPE_CHECKING:
+    from ..result import CommandResult
 
 IMPAIR_HOST_TIMEOUT = 30.0
 VERIFY_FAILED = "post-apply verify failed"
@@ -115,6 +119,30 @@ async def exec_result(host: Any, cmd: str) -> Any:
     )
 
 
+NO_SUCH_COMMAND = 127
+"""The exit status of a shell that did not find a command."""
+
+
+_NO_TC_RE = re.compile(r"^(.+: )?tc: (command )?not found\s*$", re.MULTILINE)
+"""How bash, dash, the shell of BusyBox and ``sudo`` say it."""
+
+
+def tc_not_found(host_id: str) -> str:
+    """Return what every verb says of a host on which there is no ``tc``."""
+    return f"tc not found on {host_id}"
+
+
+def without_tc(host_id: str, result: "CommandResult") -> str:
+    """Return :func:`tc_not_found` when *result* says so itself, or ``""``.
+
+    The exit status alone does not: something else in the command can be
+    missing, or a library that ``tc`` needs.
+    """
+    said = result.output or result.msg
+    missing = result.retcode == NO_SUCH_COMMAND and _NO_TC_RE.search(said)
+    return tc_not_found(host_id) if missing else ""
+
+
 async def exec_read(host: Any, cmd: str) -> Any:
     """Run a read-only *cmd* on *host*; timeout/transport errors are host-named.
 
@@ -148,6 +176,9 @@ async def exec_read(host: Any, cmd: str) -> Any:
     backstop, and a dry run never reaches it either.
     """
     result = await exec_result(host, cmd)
+    no_tc = without_tc(host.id, result)
+    if no_tc:
+        raise LinkCommandFailedError(no_tc)
     return result.raise_for_status(error=LinkCommandFailedError, host=host.id)
 
 
