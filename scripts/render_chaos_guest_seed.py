@@ -63,6 +63,15 @@ class ImagePin:
 
 
 @dataclass(frozen=True)
+class HeadersPin:
+    """One pinned package of the headers of the image's kernel, and where it can be had."""
+
+    filename: str
+    sha256: str
+    urls: "tuple[str, ...]"
+
+
+@dataclass(frozen=True)
 class Nic:
     """One guest NIC; the tap/IP fields are None for the user-mode NIC."""
 
@@ -140,6 +149,23 @@ IMAGES = (
     _pin("arm64", "50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e"),
     _pin("amd64", "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"),
 )
+
+# The headers packages of that kernel, which the module tests build against on a runner. The
+# archive drops an old kernel's packages one day; Launchpad keeps every package that was ever
+# published, so it is the second place to download them from. The generic package needs the other
+# one, which is the same file on every architecture. A test holds the names to the release
+# above. With a new image pin, take the version and the three sums from the archives' package
+# indexes (`Packages`: noble-updates for amd64, the same of ubuntu-ports for arm64).
+_HEADERS_VERSION = "6.8.0-147.147"
+_HEADERS_ARCHIVES = {
+    "arm64": "http://ports.ubuntu.com/ubuntu-ports",
+    "amd64": "http://archive.ubuntu.com/ubuntu",
+}
+_HEADERS_COMMON = "16c59831600aa76bbf2ce56000a7874a5c7b52f9507ae3deb0e633f1d71078bf"
+_HEADERS_GENERIC = {
+    "arm64": "23f2c1e76df3fec196a8cfe0c19a43230206fdd79b3be7f39b932bae259c7f40",
+    "amd64": "8acc8adee7f81b66adc95dfad5989c03a154bcc20dd91e52efd7f1e63db82109",
+}
 
 # The logins of test1 to test4, which every guest repeats.
 _USERS = (GuestUser("vagrant", "vagrant", True), GuestUser("test", "Password1", False))
@@ -314,6 +340,29 @@ def image_pin(arch: str) -> ImagePin:
             return pin
     print(f"unknown arch {arch!r}; known arches: {', '.join(ARCHES)}", file=sys.stderr)
     raise SystemExit(2)
+
+
+def headers_pins(arch: str) -> "tuple[HeadersPin, ...]":
+    """Return the two pinned headers packages of the image's kernel for ``arch``."""
+    generic = IMAGE_KERNEL_RELEASE
+    common = generic.removesuffix("-generic")
+    return tuple(
+        HeadersPin(
+            filename=filename,
+            sha256=sha256,
+            urls=(
+                f"{_HEADERS_ARCHIVES[arch]}/pool/main/l/linux/{filename}",
+                f"https://launchpad.net/ubuntu/+archive/primary/+files/{filename}",
+            ),
+        )
+        for filename, sha256 in (
+            (f"linux-headers-{common}_{_HEADERS_VERSION}_all.deb", _HEADERS_COMMON),
+            (
+                f"linux-headers-{generic}_{_HEADERS_VERSION}_{arch}.deb",
+                _HEADERS_GENERIC[arch],
+            ),
+        )
+    )
 
 
 def console_log(guest: UbuntuGuest = CHAOS_GUEST) -> str:

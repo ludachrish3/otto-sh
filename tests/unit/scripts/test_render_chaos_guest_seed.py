@@ -1,5 +1,6 @@
 """Unit guards for the chaos guest seed/wrapper/unit renderer."""
 
+import re
 import shlex
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from scripts.render_chaos_guest_seed import (
     guest_named,
     guest_nics,
     guest_on,
+    headers_pins,
     hold_of,
     hold_script_text,
     hold_unit_text,
@@ -776,3 +778,17 @@ def test_the_kernel_release_belongs_to_the_pinned_image_release():
     )
     assert PINNED_RELEASE_AND_KERNEL[1] == IMAGE_KERNEL_RELEASE
     assert {g.kernel_release for g in GUESTS.values()} == {IMAGE_KERNEL_RELEASE}
+
+
+@pytest.mark.parametrize("arch", ["amd64", "arm64"])
+def test_the_headers_are_the_two_packages_of_the_images_kernel(arch):
+    """A new image pin without new headers would leave these of the old kernel."""
+    abi = IMAGE_KERNEL_RELEASE.removesuffix("-generic")
+    common, generic = headers_pins(arch)
+    assert re.fullmatch(rf"linux-headers-{abi}_{abi}\.\d+_all\.deb", common.filename)
+    assert re.fullmatch(rf"linux-headers-{abi}-generic_{abi}\.\d+_{arch}\.deb", generic.filename)
+    assert common.sha256 != generic.sha256
+    for pin in (common, generic):
+        assert re.fullmatch(r"[0-9a-f]{64}", pin.sha256)
+        assert [url.rsplit("/", 1)[1] for url in pin.urls] == [pin.filename] * 2
+        assert pin.urls[1].startswith("https://launchpad.net/"), "which keeps old packages"

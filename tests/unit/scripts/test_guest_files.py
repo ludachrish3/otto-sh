@@ -29,6 +29,7 @@ from tests.unit.scripts._bed_guest_harness import CRYPT_DEBS, KERNEL_DEB, MODULE
 ARCH = "amd64"
 IMAGE = f"ubuntu-24.04-server-cloudimg-{ARCH}.img"
 DEBS = (KERNEL_DEB, MODULES_DEB, *CRYPT_DEBS)
+HEADERS = tuple(pin.filename for pin in chaos_seed.headers_pins(ARCH))
 
 
 def _sha(data: bytes) -> str:
@@ -55,6 +56,15 @@ def _pins_of_fake_files(monkeypatch):
         return dataclasses.replace(found, sha256=_sha(_bytes_of(found.filename)))
 
     monkeypatch.setattr(chaos_seed, "image_pin", pin)
+    real_headers = chaos_seed.headers_pins
+
+    def headers(arch: str):
+        return tuple(
+            dataclasses.replace(found, sha256=_sha(_bytes_of(found.filename)))
+            for found in real_headers(arch)
+        )
+
+    monkeypatch.setattr(chaos_seed, "headers_pins", headers)
 
 
 def _file_names() -> "list[str]":
@@ -62,6 +72,7 @@ def _file_names() -> "list[str]":
         *(release.filename for release in builder.artifact_releases()),
         TARBALL,
         IMAGE,
+        *HEADERS,
         *DEBS,
     ]
 
@@ -99,7 +110,7 @@ def test_the_names_say_what_decides_each_file_and_are_sorted():
     assert lines == sorted(lines)
     kinds = [line.split("\t")[0] for line in lines]
     assert kinds.count("busybox") == len(builder.artifact_releases()) == 5
-    assert {"dropbear", "chaos-image", "apt", "recipe", "layout"} <= set(kinds)
+    assert {"dropbear", "chaos-image", "headers", "apt", "recipe", "layout"} <= set(kinds)
     tarball_url, image_url = builder.DROPBEAR_PIN.url, chaos_seed.image_pin(ARCH).url
     assert f"dropbear\t{TARBALL}\tsha256:{_sha(_bytes_of(TARBALL))}\t{tarball_url}" in lines
     assert f"chaos-image\t{IMAGE}\tsha256:{_sha(_bytes_of(IMAGE))}\t{image_url}" in lines
@@ -113,6 +124,8 @@ def test_the_names_are_read_from_where_the_pins_live_and_restate_none_of_them():
     assert "cloud-images.ubuntu.com" not in text
     assert "busybox-1." not in text
     assert "20261017" not in text
+    assert "launchpad" not in text
+    assert "6.8.0" not in text
 
 
 def test_a_changed_pin_is_a_changed_name(monkeypatch):
@@ -224,12 +237,23 @@ def test_the_debs_the_busybox_script_leaves_are_the_patterns_this_module_lists()
 class Fill:
     """A shell that writes what each of the fill's commands would, and keeps them in order."""
 
-    def __init__(self, out: Path, *, fail_on: str = "", leaves: str = "") -> None:
+    def __init__(
+        self, out: Path, *, fail_on: str = "", leaves: str = "", gone: str = "", changed: str = ""
+    ) -> None:
         self.out = out
+        self.gone = gone
+        self.changed = changed
         self.leaves = leaves
         self.calls: "list[tuple[list[str], bool, float | None]]" = []
         self.fail_on = fail_on
         self.manifest_seen_early = False
+
+    def _curl(self, target: Path, url: str) -> None:
+        """Answer a download of a headers package as the archive or Launchpad would."""
+        if self.gone and self.gone in url:
+            raise BedError(f"{url}: 404")
+        other = self.changed and self.changed in url
+        target.write_bytes(b"another file" if other else _bytes_of(target.name))
 
     def run(
         self,
@@ -242,6 +266,8 @@ class Fill:
         command = list(argv)
         self.calls.append((command, privileged, timeout_s))
         self.manifest_seen_early |= (self.out / MANIFEST_FILE).exists()
+        if command[0] == "curl":
+            self._curl(Path(command[-2]), command[-1])
         if self.fail_on and self.fail_on in " ".join(command):
             raise BedError(f"{command} failed")
         text = " ".join(command)
@@ -256,6 +282,23 @@ class Fill:
             if self.leaves:
                 (self.out / self.leaves).write_bytes(b"a download left this")
         return subprocess.CompletedProcess(command, 0, "", "")
+
+
+def test_a_headers_download_is_tried_again_and_never_waits_long(tmp_path):
+    shell = Fill(tmp_path / "out")
+    guest_files.fill(shell, tmp_path / "out", architecture=ARCH)
+    calls = [call for call, _, _ in shell.calls if call[0] == "curl"]
+    assert len(calls) == len(HEADERS)
+    limits = [limit for call, _, limit in shell.calls if call[0] == "curl"]
+    assert limits == [guest_files.HEADERS_LIMIT_S] * len(HEADERS)
+    for call in calls:
+        assert call[call.index("--retry") + 1] == "2"
+        assert "--retry-all-errors" in call
+        assert call[call.index("--max-time") + 1] == "60"
+
+
+def _headers_calls(shell: Fill) -> "list[str]":
+    return [call[-1] for call, _, _ in shell.calls if call[0] == "curl"]
 
 
 def test_a_fill_downloads_with_the_scripts_own_verbs_and_writes_the_manifest_last(tmp_path):
@@ -280,7 +323,10 @@ def test_a_relative_directory_is_made_absolute_once_for_every_command(tmp_path, 
     shell = Fill(Path("rel"))
     guest_files.fill(shell, Path("rel"), architecture=ARCH)
     here = str((tmp_path / "rel").resolve())
-    assert [call[-1] for call, _, _ in shell.calls] == [here] * 4
+    assert [call[-1] for call, _, _ in shell.calls] == [
+        *[here] * 4,
+        *(pin.urls[0] for pin in chaos_seed.headers_pins(ARCH)),
+    ]
 
 
 def test_a_fill_leaves_the_names_it_was_made_for_and_a_sum_for_every_file(tmp_path):
@@ -323,6 +369,26 @@ def test_a_download_that_fails_stops_the_fill_and_leaves_no_manifest(tmp_path, f
     assert guest_files.problems(out, ARCH) == [
         f"{out / MANIFEST_FILE} is missing: the fill did not finish"
     ]
+
+
+@pytest.mark.parametrize("trouble", ["gone", "changed"])
+def test_a_headers_package_the_archive_no_longer_has_comes_from_launchpad(tmp_path, trouble):
+    out = tmp_path / "out"
+    shell = Fill(out, **{trouble: "archive.ubuntu.com"})
+    guest_files.fill(shell, out, architecture=ARCH)
+    pins = chaos_seed.headers_pins(ARCH)
+    assert _headers_calls(shell) == [url for pin in pins for url in pin.urls]
+    guest_files.verify(out, ARCH)
+
+
+@pytest.mark.parametrize("trouble", ["gone", "changed"])
+def test_a_headers_package_that_no_place_has_stops_the_fill_and_names_each_place(tmp_path, trouble):
+    out = tmp_path / "out"
+    with pytest.raises(BedError, match=f"{HEADERS[0]} cannot be downloaded") as refused:
+        guest_files.fill(Fill(out, **{trouble: "://"}), out, architecture=ARCH)
+    assert all(url in str(refused.value) for url in chaos_seed.headers_pins(ARCH)[0].urls)
+    assert not (out / HEADERS[0]).exists()
+    assert not (out / MANIFEST_FILE).exists()
 
 
 def test_a_fill_for_an_architecture_with_no_cloud_image_is_refused_before_it_downloads(tmp_path):
@@ -426,11 +492,31 @@ def test_a_manifest_line_that_is_not_a_sum_and_a_name_is_named(whole):
     _says(whole, "has a line that is not '<sha256>  <name>': not a line")
 
 
-@pytest.mark.parametrize("name", [IMAGE, TARBALL, "busybox-1.21.1-i686"])
+@pytest.mark.parametrize("name", [IMAGE, TARBALL, "busybox-1.21.1-i686", *HEADERS])
 def test_a_pinned_file_that_is_another_file_is_refused_even_when_the_manifest_agrees(whole, name):
     (whole / name).write_bytes(b"another file entirely")
     _write_manifest(whole)
     _says(whole, f"{name} is not the pinned file")
+
+
+def test_the_headers_are_given_to_the_installer_only_as_the_pinned_files(whole):
+    assert guest_files.headers(whole, ARCH) == [whole / name for name in HEADERS]
+    (whole / HEADERS[1]).write_bytes(b"another package")
+    with pytest.raises(BedError, match=f"{HEADERS[1]} is not the pinned file"):
+        guest_files.headers(whole, ARCH)
+    (whole / HEADERS[0]).unlink()
+    with pytest.raises(BedError, match=f"{HEADERS[0]} is missing"):
+        guest_files.headers(whole, ARCH)
+
+
+def test_the_headers_verb_prints_paths_or_nothing_and_a_red_exit(whole, monkeypatch, capsys):
+    monkeypatch.setattr(guest_files.base_images, "machine_architecture", lambda: ARCH)
+    asked = ["headers", "--dir", str(whole)]
+    assert guest_files.main(asked) == 0
+    assert capsys.readouterr().out.splitlines() == [str(whole / name) for name in HEADERS]
+    (whole / HEADERS[1]).write_bytes(b"another package")
+    assert guest_files.main(asked) == 1
+    assert capsys.readouterr().out == ""
 
 
 def test_names_of_another_checkout_are_refused(whole, monkeypatch):

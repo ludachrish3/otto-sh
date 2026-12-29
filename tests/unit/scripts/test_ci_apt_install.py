@@ -177,6 +177,17 @@ def test_installs_with_retries_on_every_apt_call(tmp_path: Path) -> None:
         assert "-o Acquire::http::Timeout=30" in call
 
 
+def test_a_package_file_is_installed_with_the_others_and_never_looked_up(tmp_path: Path) -> None:
+    """No index has a candidate for a file, and the archive is not asked for one."""
+    result = _run(
+        tmp_path, "gcc-13", "/tmp/x/headers_1_all.deb", unknown="/tmp/x/headers_1_all.deb"
+    )
+    assert result.returncode == 0, result.stderr
+    assert _apt_calls(tmp_path)[-1].endswith(
+        "install --no-download -y gcc-13 /tmp/x/headers_1_all.deb"
+    )
+
+
 def test_passes_no_install_recommends_through(tmp_path: Path) -> None:
     result = _run(tmp_path, "--no-install-recommends", "make", "jq")
     assert result.returncode == 0, result.stderr

@@ -463,13 +463,15 @@ is not run. A container of the runner's bed that does not find the directory fai
 downloads. A machine that is no such container (a VM of the local bed) downloads as before, the same
 files in the same order.
 
-`python -m scripts.bed.guest_files` has three verbs. `names` prints what decides each file: its
+`python -m scripts.bed.guest_files` has four verbs. `names` prints what decides each file: its
 name, its pin and the URLs it comes from, and a hash of the text of the guest scripts' download
 functions (not of this module's code: the content is pinned), sorted; the cache key `bed-guest-files-<runner OS>-<architecture>-<hash>` is the hash of that text, so
-a changed pin (in `tests/_fixtures/busybox_pins.json`, the dropbear pin or the cloud image pin) or a
+a changed pin (in `tests/_fixtures/busybox_pins.json`, the dropbear pin, or the pins of the cloud image and its kernel's headers) or a
 changed URL or recipe is a new key, and there is no fallback key. `fill --out DIR` downloads every file with
-the guest scripts' own `fetch` verbs and the BusyBox builder's `--fetch`, then writes the manifest
-last. `verify --dir DIR` checks that the names are this checkout's, that the manifest is
+the guest scripts' own `fetch` verbs and the BusyBox builder's `--fetch`, and the two headers packages
+itself (from Ubuntu's archive, or from Launchpad, which keeps a package the archive dropped), then
+writes the manifest last. `headers --dir DIR` prints the paths of those two once each is its pin, for
+the lane that installs them. `verify --dir DIR` checks that the names are this checkout's, that the manifest is
 what `fill` writes for the files it lists (sorted, once each, LF-ended) and lists exactly the files
 there with their sums, that every file is one the names ask for, that every pinned file is its pin, and that each deb is there once
 (the kernel's image and modules of one version). It runs after a restore and after a fill alike, and
@@ -518,9 +520,9 @@ lanes it lists (or the nightly ones, for the word `nightly`).
 `coverage-bed-modules` runs on the view `modules` alone (`test1`, `test2` and the two module guests)
 and takes the guest files. Its record carries one more field, `kernel_release`, which only a lane
 that builds kernel modules has: the release the module guests run, from
-`scripts/render_chaos_guest_seed.py` (`module_kernel_release`). The job then installs
-`linux-headers-<that release>` (the archive's pair package comes with it), `gcc-13` and `kmod` through
-`scripts/ci_apt_install.sh`, so that the tests build their modules for the guests' kernel and not the
+`scripts/render_chaos_guest_seed.py` (`module_kernel_release`). The job then installs `gcc-13` and
+`kmod` through `scripts/ci_apt_install.sh`, and the two headers packages of that release from the guest
+files, so that the tests build their modules for the guests' kernel and not the
 runner's. The release is never written in the workflow.
 
 `coverage-bed-guests` also builds the coverage products (`tests/project3/product/build.sh`), which
@@ -532,7 +534,7 @@ workspaces, virtual environments and SDKs of the group of the lane's record, und
 runner's `$HOME`). The job makes that directory and its `build` directory first. None of it is
 cached: all of it took under five minutes on the first run on a runner (2026-12-28), and an entry
 of several GB would crowd the 10 GB the Actions cache has in all. The step has a 30-minute limit and
-the job 150 minutes, against 120 for the other guests jobs (the Unix jobs have 100). A piece that is missing fails where it is
+the job 150 minutes, against 135 for the other guests jobs (the Unix jobs have 100). A piece that is missing fails where it is
 first needed, naming it, and never turns into a skipped test.
 
 ### Starting lanes by hand
