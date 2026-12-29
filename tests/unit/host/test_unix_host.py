@@ -4578,6 +4578,7 @@ async def test_reboot_wait_on_a_console_sees_the_device_go_down_and_come_back(
     monkeypatch.setattr(console_unix_host, "_probe_fresh", probe_fresh)
     monkeypatch.setattr(console_unix_host, "_probe_live", probe_live)
     monkeypatch.setattr(console_unix_host, "_confirm_recovered", AsyncMock(return_value=True))
+    monkeypatch.setattr(console_unix_host, "_uptime", AsyncMock(return_value=None))
 
     result = await console_unix_host.reboot(wait=True, timeout=5.0, poll_interval=0.01)
 

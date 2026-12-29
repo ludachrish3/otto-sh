@@ -537,7 +537,7 @@ async def test_reboot_wait_timeout_downgrades_to_failed(monkeypatch):
     ctrl = _FakeController(state=PowerState.ON)
     host = _local_with_controller(ctrl)
 
-    async def went_down(self, timeout, *, interval):
+    async def went_down(self, timeout, *, interval, clock=None):
         return _DownWait(down=True, line_dropped=True, first_shell_prompt=None)
 
     monkeypatch.setattr(type(host), "_wait_until_down", went_down)
@@ -557,7 +557,7 @@ async def test_reboot_wait_success_keeps_status(monkeypatch):
     ctrl = _FakeController(state=PowerState.ON)
     host = _local_with_controller(ctrl)
 
-    async def went_down(self, timeout, *, interval):
+    async def went_down(self, timeout, *, interval, clock=None):
         return _DownWait(down=True, line_dropped=True, first_shell_prompt=None)
 
     monkeypatch.setattr(type(host), "_wait_until_down", went_down)

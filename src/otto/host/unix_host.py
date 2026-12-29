@@ -43,6 +43,7 @@ here as ``UnixHost``.
 import asyncio
 import contextlib
 import logging
+import re
 import socket
 from contextvars import ContextVar
 from dataclasses import (
@@ -146,6 +147,59 @@ logger = logging.getLogger(__name__)
 
 _RECOVERY_PROBE_TIMEOUT = 10.0
 """Per-attempt bound for the post-reboot shell probe (`exec "true"`)."""
+
+_UPTIME_COMMAND = "cat /proc/uptime /proc/1/stat"
+"""What a unix host is asked for its uptime: no root, and BusyBox has both files."""
+
+_UPTIME_LINE = re.compile(r"\s*(\d+\.\d\d) \d+\.\d\d\s*")
+"""``/proc/uptime`` as every kernel writes it: two numbers with two decimals."""
+
+_INIT_STAT_HEAD = re.compile(r"\s*1 \(")
+_STAT_START_FIELD = 22
+"""The field of ``/proc/<pid>/stat`` that holds when the process started, in clock ticks."""
+
+_CONTAINER_INIT_TICKS = 3000
+"""Ticks after the machine's boot beyond which process 1 is a container's, not the machine's.
+
+One hundred ticks are a second. A container's ``/proc/uptime`` can be that of the
+machine around it, and its process 1 started with the container, long after.
+"""
+
+
+def _init_start_ticks(output: str) -> int | None:
+    """Return when process 1 started, in ticks after the boot, from its ``stat`` line, if shown.
+
+    The fields after the process name count from the LAST ``)``: the name may
+    hold spaces and parentheses.
+    """
+    for line in output.splitlines():
+        if _INIT_STAT_HEAD.match(line) is None:
+            continue
+        fields = line[line.rfind(")") + 1 :].split()
+        index = _STAT_START_FIELD - 3  # the first field after the name is the third
+        if len(fields) > index and re.fullmatch(r"[0-9]+", fields[index]):
+            return int(fields[index])
+    return None
+
+
+def _uptime_from_proc(output: str) -> float | None:
+    """Return the host's uptime in seconds from ``cat /proc/uptime /proc/1/stat``, else ``None``.
+
+    Exactly one line must be ``/proc/uptime``'s. A host whose process 1
+    started more than :data:`_CONTAINER_INIT_TICKS` ticks after the machine's
+    boot is taken for a container, and ``None`` too: its ``/proc/uptime`` may
+    be its machine's. Nothing is subtracted, because where the container has
+    its own uptime a subtraction would call an old boot new. An unreadable
+    ``/proc/1/stat`` changes nothing.
+    """
+    found = [m for line in output.splitlines() if (m := _UPTIME_LINE.fullmatch(line))]
+    if len(found) != 1:
+        return None
+    started = _init_start_ticks(output)
+    if started is not None and started > _CONTAINER_INIT_TICKS:
+        return None
+    return float(found[0].group(1))
+
 
 GNU_SHUTDOWN = "shutdown -h now"
 """The coreutils/systemd spelling, and still the default when nothing says otherwise.
@@ -1917,6 +1971,11 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         except Exception as e:  # noqa: BLE001 — expected issue-race disconnect; the down-wait disambiguates
             logger.debug(f"{self.name}: connection dropped while issuing reboot ({e})")
         return Result(status=Status.Success)
+
+    @override
+    async def _uptime(self) -> float | None:
+        """Return the uptime from ``/proc/uptime``; ``None`` for a container or odd output."""
+        return _uptime_from_proc(await self._uptime_output(_UPTIME_COMMAND))
 
     @override
     async def _confirm_recovered(self, deadline: float, poll_interval: float, /) -> bool:

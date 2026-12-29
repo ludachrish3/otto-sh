@@ -49,6 +49,7 @@ command sent meanwhile waits for the login to end.
 """
 
 import logging
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, NoReturn, cast
@@ -890,3 +891,10 @@ class ZephyrHost(EmbeddedHost):
         # `UnixHost._soft_reboot`.
         await run_own(self, "kernel reboot cold", timeout=10.0)
         return Result(status=Status.Success)
+
+    @override
+    async def _uptime(self) -> float | None:
+        """Return the uptime from ``kernel uptime`` (``Uptime: <int> ms`` on 2.7, 3.7 and 4.4)."""
+        output = await self._uptime_output("kernel uptime")
+        found = re.findall(r"^\s*Uptime: (\d+) ms\s*$", output, flags=re.MULTILINE)
+        return int(found[0]) / 1000 if len(found) == 1 else None

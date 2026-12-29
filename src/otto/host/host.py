@@ -3,6 +3,7 @@
 import asyncio
 import functools
 import inspect
+import math
 import re
 import shlex
 from abc import ABC, abstractmethod
@@ -20,6 +21,7 @@ from contextlib import (
     asynccontextmanager,
     contextmanager,
     nullcontext,
+    suppress,
 )
 from contextvars import ContextVar
 from dataclasses import (
@@ -56,7 +58,7 @@ from pydantic import SecretStr
 from typing_extensions import Never, Self, Unpack, final, override
 
 from .. import layout
-from ..cancel_safe import cancel_until_done
+from ..cancel_safe import cancel_until_done, result_within
 from ..logger.mode import ExecLogContext, LogMode, effective_mode
 from ..result import CommandNotRunError, CommandResult, NotRunResult, Result, Results
 from ..utils import (
@@ -369,6 +371,11 @@ A hard bound: :meth:`BaseHost.probe_bound` lifts it where the term needs longer
 to answer (a console waits out its ``login_timeout``).
 """
 
+_FRESH_CLOSE_S = 10.0
+"""Bound on closing what a reboot wait dialled, a fresh probe's throwaway manager or
+an uptime question's connections: SSH teardown awaits ``wait_closed()`` without
+a bound of its own, so a stalled close would otherwise eat the down window."""
+
 
 @dataclass(frozen=True)
 class _ProbeAnswer:
@@ -480,6 +487,51 @@ class _DownWait:
 
     only_at_jump: bool = False
     """Whether the down phase probed at all and every probe failed at the jump."""
+
+    rebooted: bool = False
+    """Whether the host's uptime showed the reboot (:meth:`BaseHost._uptime`).
+
+    Then the down phase is over, whatever its probes saw.
+    """
+
+
+_UptimeVerdict = Literal["rebooted", "not yet", "cannot say", "no answer"]
+"""What asking a host's uptime during a reboot wait came to.
+
+``rebooted``: the uptime is shorter than the time since the reboot was sent.
+``not yet``: it is not. ``cannot say``: this host gives no uptime to go by, so
+the probes decide. ``no answer``: nothing was learned; ask again.
+"""
+
+
+@dataclass
+class _RebootClock:
+    """When a reboot was sent, and whether the host has told its uptime since.
+
+    One per ``reboot``, for all its phases: a host that gave an uptime once can
+    say, so a later answer without one is no answer, never "cannot say". And a
+    host that cannot say is not asked again.
+    """
+
+    sent: float
+    """The loop-clock instant just before the reboot was issued."""
+
+    can_say: bool | None = None
+
+    def judge(self, uptime: float | None, answered: float) -> _UptimeVerdict:
+        """Compare *uptime*, whose answer arrived at the instant *answered*, with :attr:`sent`.
+
+        The instant of the answer and not of the question: a question can take
+        a whole login first. What is left between reading the uptime and its
+        arrival is the way back, so only an old boot younger than that when the
+        reboot was sent could pass for a new one.
+        """
+        if uptime is None or not math.isfinite(uptime) or uptime < 0:
+            if self.can_say is None:
+                self.can_say = False
+            return "no answer" if self.can_say else "cannot say"
+        self.can_say = True
+        return "rebooted" if uptime < answered - self.sent else "not yet"
 
 
 _MIN_UP_PROBES_ALONE = 2
@@ -1600,7 +1652,10 @@ class Host(Protocol):
         ``down_timeout=0`` to skip this phase for hosts whose reachability
         probe target survives the reboot), then come back UP and answer a
         recovery probe (within the remainder of *timeout*), polling every
-        *poll_interval* seconds. Each bound left ``None`` comes from the
+        *poll_interval* seconds. A host that reports its uptime (unix hosts,
+        Zephyr) has rebooted when its uptime is shorter than the time since
+        the reboot was sent, whether or not a probe saw it down; other hosts
+        go by the probes alone. Each bound left ``None`` comes from the
         host's ``reboot_options``. Returns a :class:`~otto.result.Result`.
         """
         ...
@@ -5311,6 +5366,24 @@ class BaseHost(ABC):
         overrun *timeout* by up to that bound; on "did not take" the
         logout runs after *timeout* too, within its own bounds.
 
+        **A host that reports its uptime is judged by it, not only by what the
+        probes saw (#2434).** otto notes its own monotonic clock before it
+        issues the reboot, hard or soft. A host whose uptime is shorter than
+        the time since then has rebooted, whether or not a probe saw it down; a
+        longer one means it has not, or not yet. Both are durations, so the
+        host's date and time zone do not matter. otto asks at the next probe
+        that reaches the host after one that failed without showing it down
+        (it may have run through a whole outage), once more when the down
+        phase runs out, and when the host is reachable again. A connection
+        that only dropped is then no proof: a host still on its old boot when
+        *timeout* ends fails the reboot. A family reads its uptime in
+        ``_uptime`` (``/proc/uptime`` on unix hosts, ``kernel uptime`` on
+        Zephyr); a host that cannot say (a custom one, a container, whose
+        ``/proc/uptime`` may be its machine's) goes by the probes alone. The
+        last word is ``_confirm_recovered``'s, as for every host. A question
+        may overrun its phase by :meth:`probe_bound` and the closing of its
+        connections.
+
         **Under a dry run this reports the plan and does nothing at all** —
         ``Status.NotRun``, ``is_ok`` False. THE HARD ARM IS WHY THE ARM IS AT
         THE TOP: it calls the power controller, which drives a PDU or a
@@ -5321,11 +5394,11 @@ class BaseHost(ABC):
         none: ``_soft_reboot`` discards the declined ``run("reboot")`` and
         answers Success, so ``rebuild_connections()`` below tore down every
         cached transport for a host that is still up; and both wait phases dial
-        for real (``is_reachable``'s fresh and live probes), burning the whole
-        down/up deadline against a live host. Returning early is the contract's
-        third honest behaviour — never run the logic — and it is the only one
-        available, because there is no measurement here to decline: the harms
-        are the ACTIONS.
+        for real (``is_reachable``'s fresh and live probes, and the uptime
+        question), burning the whole down/up deadline against a live host.
+        Returning early is the contract's third honest behaviour — never run
+        the logic — and it is the only one available, because there is no
+        measurement here to decline: the harms are the ACTIONS.
 
         **The arm is a SECOND guard, not the only one, and deliberately so.**
         This verb keeps the CLI's ``--dry-run`` seam default, so
@@ -5388,6 +5461,9 @@ class BaseHost(ABC):
                 f"{would}, {waiting}. Not done: {not_done}, host not probed, "
                 f"cached transports kept",
             )
+        # Before the reboot is issued, so the time it takes to issue counts: a host
+        # that rebooted has been up for less than the time since this instant.
+        sent = asyncio.get_running_loop().time()
         if hard:
             result = await self._require_power_control().cycle(cast("Host", self))
         else:
@@ -5407,42 +5483,59 @@ class BaseHost(ABC):
         if result.is_ok:
             self.rebuild_connections()
         if result.is_ok and wait:
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + opts.timeout
-            down_bound = min(opts.down_timeout, opts.timeout)
-            went: _DownWait | None = None
-            if opts.down_timeout > 0:
-                went = await self._wait_until_down(down_bound, interval=opts.poll_interval)
-                if not went.down:
-                    return Result(status=Status.Failed, msg=self._never_went_down(went, down_bound))
-            remaining = max(0.0, deadline - loop.time())
-            up = await self._wait_until_up(remaining, interval=opts.poll_interval)
-            if not up.reached:
-                seen = _shell_never_left(went, up)
-                if seen is not None:
-                    return Result(
-                        status=Status.Failed,
-                        msg=await self._log_out_line_left_at_shell(
-                            f"was still at a logged-in shell {opts.timeout}s after the reboot "
-                            f"(last seen: {seen})"
-                        ),
-                    )
-                return Result(
-                    status=Status.Failed,
-                    msg=(
-                        f"{self.name!r} did not become reachable within "
-                        f"{opts.timeout}s after reboot"
-                    ),
-                )
-            if not await self._confirm_recovered(deadline, opts.poll_interval):
-                return Result(
-                    status=Status.Failed,
-                    msg=(
-                        f"{self.name!r} accepts connections but its shell never answered "
-                        f"within {opts.timeout}s of the reboot — likely still booting"
-                    ),
-                )
+            return await self._wait_for_reboot(result, opts, _RebootClock(sent))
         return result
+
+    async def _wait_for_reboot(
+        self, result: Result, opts: RebootOptions, clock: _RebootClock
+    ) -> Result:
+        """Run :meth:`reboot`'s waits after the reboot was issued; *result* is what it answered."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + opts.timeout
+        down_bound = min(opts.down_timeout, opts.timeout)
+        went: _DownWait | None = None
+        if opts.down_timeout > 0:
+            went = await self._wait_until_down(down_bound, interval=opts.poll_interval, clock=clock)
+            if not went.down:
+                return Result(status=Status.Failed, msg=self._never_went_down(went, down_bound))
+        remaining = max(0.0, deadline - loop.time())
+        up = await self._wait_until_up(remaining, interval=opts.poll_interval)
+        if not up.reached:
+            seen = _shell_never_left(went, up)
+            if seen is not None:
+                return Result(
+                    status=Status.Failed,
+                    msg=await self._log_out_line_left_at_shell(
+                        f"was still at a logged-in shell {opts.timeout}s after the reboot "
+                        f"(last seen: {seen})"
+                    ),
+                )
+            return Result(
+                status=Status.Failed,
+                msg=(f"{self.name!r} did not become reachable within {opts.timeout}s after reboot"),
+            )
+        if went is None or not went.rebooted:
+            verdict = await self._poll_uptime(clock, deadline, opts.poll_interval)
+            if verdict == "not yet":
+                return Result(
+                    status=Status.Failed,
+                    msg=self._reboot_did_not_take(
+                        f"is reachable, but its uptime shows that it had not rebooted "
+                        f"{opts.timeout}s after the reboot"
+                    ),
+                )
+            if verdict == "no answer":
+                return Result(status=Status.Failed, msg=self._shell_never_answered(opts.timeout))
+        if not await self._confirm_recovered(deadline, opts.poll_interval):
+            return Result(status=Status.Failed, msg=self._shell_never_answered(opts.timeout))
+        return result
+
+    def _shell_never_answered(self, timeout: float) -> str:
+        """Word the failure of a reboot whose host came back without a working shell."""
+        return (
+            f"{self.name!r} accepts connections but its shell never answered "
+            f"within {timeout}s of the reboot — likely still booting"
+        )
 
     async def _log_out_line_left_at_shell(self, what: str) -> str:
         """Log out the console line a reboot that did not take left at a shell; word the failure.
@@ -5635,14 +5728,50 @@ class BaseHost(ABC):
         """
         return (await self._wait_until_down(timeout, interval=interval)).down
 
-    async def _wait_until_down(self, timeout: float, *, interval: float) -> _DownWait:
-        """:meth:`wait_until_down`, also saying what the probes saw of the line."""
+    async def _wait_until_down(
+        self, timeout: float, *, interval: float, clock: _RebootClock | None = None
+    ) -> _DownWait:
+        """:meth:`wait_until_down`, also saying what the probes saw of the line.
+
+        With *clock*, a reboot's, the host's uptime is asked where a probe
+        cannot tell (#2434). A probe that fails without
+        counting as down may have run through the whole outage of a host that
+        is back within its bound, so the next probe that reaches the host
+        asks (:meth:`_ask_uptime`). A wait that runs out asks once more, unless
+        its last probe asked: the outage may have fallen between two probes. A
+        host whose uptime shows the reboot ends the wait with
+        :attr:`_DownWait.rebooted`.
+        """
         answers: list[_ProbeAnswer] = []
+        doubt = False  # a probe failed without counting as down since the last clear answer
+        asked = False  # whether the last probe asked
+        rebooted = False
+
+        async def ask() -> bool:
+            nonlocal doubt, asked, rebooted
+            if clock is None or clock.can_say is False:
+                return False
+            asked = True
+            verdict = await self._ask_uptime(clock, self.probe_bound())
+            if verdict == "rebooted" or clock.can_say is False:
+                # Not kept for the next probe: it may be the old boot's (#435),
+                # and a probe of a single-client console cuts its client off.
+                await self._drop_connections()
+            doubt = verdict == "no answer"
+            rebooted = verdict == "rebooted"
+            return rebooted
 
         async def gone() -> bool:
+            nonlocal doubt, asked
+            asked = False
             answer = await self._probe_down(self.probe_bound())
             answers.append(answer)
-            return answer.went_down
+            if answer.went_down:
+                return True
+            if not answer.reached:
+                doubt = True
+                return False
+            return doubt and await ask()
 
         # probe_first kept for the same edge-of-budget reason as wait_until_up.
         try:
@@ -5654,14 +5783,118 @@ class BaseHost(ABC):
             )
             down = True
         except WaitTimeoutError:
-            down = False
+            down = not asked and await ask()
         prompts = [a.shell_prompt for a in answers if a.shell_prompt is not None]
         return _DownWait(
             down=down,
             line_dropped=any(a.line_dropped for a in answers),
             first_shell_prompt=prompts[0] if prompts else None,
             only_at_jump=bool(answers) and all(a.at_jump for a in answers),
+            rebooted=rebooted,
         )
+
+    async def _uptime(self) -> float | None:
+        """Return the seconds since this host booted; ``None`` where it cannot say (default).
+
+        How a family reads its uptime, as it already says how it reboots
+        (:meth:`_soft_reboot`): the question goes through :func:`exec_own` on
+        the host's own connections. Three outcomes stay apart. A number is
+        the uptime. ``None`` is a command that ran to its end and gave no
+        uptime to go by (a container's machine has its own). A question that
+        did not run to its end (a timeout, a dropped connection) *raises*:
+        that is no answer yet, and never ``None``. A host that returns
+        ``None`` once is not asked again in that wait.
+        """
+        return None
+
+    def _reports_uptime(self) -> bool:
+        """Whether this host's family reads an uptime: :meth:`_uptime` is not the default."""
+        return getattr(self._uptime, "__func__", None) is not BaseHost._uptime
+
+    async def _uptime_output(self, command: str) -> str:
+        """Run *command*, which prints the uptime, and return its output; raise if it did not end.
+
+        The one place a family's question is typed and judged: an error
+        result is not an exception, and its output is otto's text, so a
+        command that did not run to its end raises (no answer yet) instead of
+        being read.
+        """
+        from .exit_status import ran_to_its_end  # lazy: only a reboot wait asks
+
+        result = await exec_own(self, command, timeout=PROBE_TIMEOUT_S, log=LogMode.QUIET)
+        if not ran_to_its_end(result):
+            raise ConnectionError(f"{self.name}: {command!r} did not run to its end")
+        return result.output
+
+    async def _ask_uptime(self, clock: _RebootClock, bound: float) -> _UptimeVerdict:
+        """Ask the host's uptime within *bound* seconds, dial included, and judge it by *clock*.
+
+        After a long uptime, or none, the connections are closed (sessions
+        first, then transports and hops) and rebuilt: they are the old boot's
+        (#435), or dead.
+        """
+        if clock.can_say is False or not self._reports_uptime():
+            return "cannot say"
+        loop = asyncio.get_running_loop()
+
+        verdict: _UptimeVerdict = "no answer"
+        try:
+            uptime = await result_within(self._uptime(), bound)
+            verdict = clock.judge(uptime, loop.time())
+        except asyncio.CancelledError as exc:
+            from ..lifecycle import compensate, held_cancellation  # only an interrupt needs it
+
+            await compensate(
+                self._drop_connections(),
+                what=f"{self.name}: dropping the connections of an uptime question",
+                held=held_cancellation(exc),
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001 — a failed question is no answer yet, whatever failed
+            logger.debug("%s: the uptime was not read: %r", self.name, exc)
+        if verdict in ("not yet", "no answer"):
+            await self._drop_connections()
+        return verdict
+
+    async def _drop_connections(self) -> None:
+        """Close this host's sessions, then its transports and hops, bounded, and rebuild them.
+
+        Rebuilding alone leaves pooled telnet clients and shells behind. A
+        close that fails or runs out is logged; the rebuild always follows,
+        also when the caller is cancelled.
+        """
+        try:
+            await result_within(self._close(), _FRESH_CLOSE_S)
+        except Exception as exc:  # noqa: BLE001 — teardown after a question must never raise out
+            logger.debug("%s: closing after an uptime question did not finish: %r", self.name, exc)
+        finally:
+            self.rebuild_connections()
+
+    async def _poll_uptime(
+        self, clock: _RebootClock, deadline: float, poll_interval: float
+    ) -> _UptimeVerdict:
+        """Ask the uptime of a host that is reachable again until it settles, or *deadline*.
+
+        Returns the last verdict. A question may take all the time that is
+        left, not only a probe's bound: a host can be slow to log in while it
+        boots, and would start anew at every question.
+        """
+        loop = asyncio.get_running_loop()
+        last: _UptimeVerdict = "no answer"
+
+        async def settled() -> bool:
+            nonlocal last
+            last = await self._ask_uptime(clock, max(self.probe_bound(), deadline - loop.time()))
+            return last in ("rebooted", "cannot say")
+
+        with suppress(WaitTimeoutError):
+            await wait_for_async(
+                settled,
+                max(0.0, deadline - loop.time()),
+                interval=poll_interval,
+                on_timeout=f"{self.name!r} did not show a reboot by its uptime before the deadline",
+            )
+        return last
 
     async def _confirm_recovered(
         self,

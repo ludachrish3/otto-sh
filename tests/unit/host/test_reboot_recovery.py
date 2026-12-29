@@ -35,6 +35,13 @@ def _unix_host() -> UnixHost:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_uptime(monkeypatch):
+    """The hosts here cannot say their uptime: the probes alone decide, and nothing is asked."""
+    for family in (UnixHost, ZephyrHost):
+        monkeypatch.setattr(family, "_uptime", AsyncMock(return_value=None))
+
+
 def _ok(cmd: str = "true") -> CommandResult:
     return CommandResult(status=Status.Success, output="", command=cmd, retcode=0)
 
@@ -214,7 +221,7 @@ async def test_unix_recovery_fails_when_shell_never_answers(monkeypatch):
     h = _unix_host()
     monkeypatch.setattr(h, "_soft_reboot", AsyncMock(return_value=Result(status=Status.Success)))
 
-    async def immediately_down(self, timeout, *, interval):
+    async def immediately_down(self, timeout, *, interval, clock=None):
         return _DownWait(down=True, line_dropped=True, first_shell_prompt=None)
 
     async def immediately_up(self, timeout, *, interval):
