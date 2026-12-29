@@ -1,8 +1,8 @@
 """Link-level impair/repair/list orchestration — kernel qdisc state is the ONLY state.
 
-This module resolves a link to its placements, calls the per-interface core
-for each one, undoes the changes made when a later one fails, plans the dry
-run, builds the reports and reads a link's state; it calls
+This module resolves a link to its placements, hands the interfaces they land
+on to the core that changes them, plans the dry run, builds the reports and
+reads a link's state; it calls
 :mod:`otto.link.sitecore`, :mod:`otto.link.hostio`, :mod:`otto.link.commands`,
 :mod:`otto.link.site` and :mod:`otto.link.resolve` for the rest (the
 architecture page's network subsystem says what each one decides).
@@ -101,12 +101,9 @@ from .sitecore import (
     cancel_all_timers,  # noqa: F401 — re-bound for the bed reap and tests that import it from here
     clear_site,
     ensure_ingress_capable,
-    ensure_site_allowed,
     exempt_of,
-    impair_site,
+    impair_sites,
     read_site,
-    retire_changes,
-    undo_changes,
     view_site,
     wants_timer,
 )
@@ -1317,45 +1314,25 @@ async def impair_link(
         )
     resolved = await _resolve_placements(lab, link, directions)
 
-    # Every refusal that needs no tree is raised here, for every placement,
-    # before any timer is paused. Those that need the tree come from
-    # impair_site, once that interface's timers are paused: that interface is
-    # not changed then, the earlier ones are put back, and the timers run on.
-    for placement in resolved.placements:
-        host = lab_host(lab, placement.host_id)
-        owner = _link_owner(link, placement)
-        protection = resolved.protection[placement]
-        await ensure_site_allowed(
-            SiteChange(host, impairer_for(host), site_of(placement), owner, selector, protection)
-        )
-
-    applied: list[AppliedPlacement] = []
     changes: list[SiteChange] = []
-    try:
-        for site, placements in _by_site(resolved.placements).items():
-            host = lab_host(lab, site.host_id)
-            owner = _link_owner(link, placements[0])
-            protection = resolved.protection[placements[0]]
-            change = SiteChange(host, impairer_for(host), site, owner, selector, protection)
-            # Listed BEFORE its first command: a failure on THIS interface
-            # must undo what it had done too, not only the earlier ones'.
-            changes.append(change)
-            record = await impair_site(
-                change, params, expire=expire, launch=launch_timer, checked=True
-            )
-            applied.extend(
-                AppliedPlacement(
-                    placement, record.params, record.selector, exempt=list(record.exempt)
-                )
-                for placement in placements
-            )
-    except BaseException as exc:
-        # BaseException, not Exception: a Ctrl+C (CancelledError) mid-impair
-        # must trigger the same no-half-impairments restore.
-        await undo_changes(changes, exc)
-        raise
-    # Every change is verified, so nothing from here on is rolled back.
-    await retire_changes(changes, made=f"link {link.id} was impaired as asked")
+    grouped = _by_site(resolved.placements)
+    for site, placements in grouped.items():
+        host = lab_host(lab, site.host_id)
+        owner = _link_owner(link, placements[0])
+        protection = resolved.protection[placements[0]]
+        changes.append(SiteChange(host, impairer_for(host), site, owner, selector, protection))
+    records = await impair_sites(
+        changes,
+        params,
+        expire=expire,
+        launch=launch_timer,
+        made=f"link {link.id} was impaired as asked",
+    )
+    applied = [
+        AppliedPlacement(placement, record.params, record.selector, exempt=list(record.exempt))
+        for record, placements in zip(records, grouped.values(), strict=True)
+        for placement in placements
+    ]
     return ImpairReport(link.id, applied)
 
 

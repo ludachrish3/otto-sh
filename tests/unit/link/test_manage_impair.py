@@ -433,6 +433,19 @@ class TestRefusalsAndSafety:
         assert IMPAIR_PS_COMMAND not in test1.commands, "the refusal came after the timer scan"
 
     @pytest.mark.asyncio
+    async def test_two_guarded_directions_on_one_interface_are_checked_once(self) -> None:
+        """Both directions pass the middlebox by one interface, which has one queue length."""
+        link = Link(a=MGMT_LINK.a, b=MGMT_LINK.b, name="one-armed", impair="test3")
+        lab, test3 = _kernel_bed(link, "test3", TEST3_ADDR, ip="10.10.200.13")
+        report = await impair_link(lab, ident="one-armed", params=ImpairmentParams(delay_ms=50.0))
+        assert [applied.placement.direction for applied in report.applied] == [
+            FlowDirection.A_TO_B,
+            FlowDirection.B_TO_A,
+        ]
+        assert all(applied.exempt == SSH_GUARD.describe() for applied in report.applied)
+        assert test3.commands.count("ip -o link show dev eth1") == 1
+
+    @pytest.mark.asyncio
     async def test_rollback_restores_behind_this_calls_guard(self) -> None:
         """A prior impairment on an interface that is now protected is restored guarded.
 
