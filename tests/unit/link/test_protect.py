@@ -26,7 +26,9 @@ from otto.link.protect import (
     gather_host_facts,
     judge,
     management_address,
+    observe_host,
     protected_traffic,
+    protection_on,
 )
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Status
@@ -52,6 +54,11 @@ LINKS = (
     "9: br0: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    link/ether e\n"
     "10: eth5: <UP> mtu 1500 qdisc fq_codel state UP qlen 1000\\    link/ether f\n"
 )
+WHOLE_LINKS = "".join(
+    line.partition("\\")[0] + "\\    link/ether 02:00:00:00:00:01 brd ff:ff:ff:ff:ff:ff\n"
+    for line in LINKS.splitlines()
+)
+"""The same devices, each with the address that a complete listing has."""
 CLIENT = "10.0.0.9"
 SSH_SESSION = SessionEnds(server_address="10.0.0.2", server_port=22, client_address=CLIENT)
 LOCKOUT_FIX = 'give the host\'s "ip" as an IPv4 address'
@@ -547,6 +554,17 @@ class _Reads:
         raise AssertionError(f"unexpected read {cmd!r}")
 
 
+def _in_session(monkeypatch: pytest.MonkeyPatch, address: str) -> UnixHost:
+    """A host whose session arrives at *address*, without a connection."""
+    host = _unix("h1", address)
+
+    async def ends() -> SessionEnds:
+        return SessionEnds(server_address=address, server_port=22, client_address=None)
+
+    monkeypatch.setattr(host, "session_ends", ends)
+    return host
+
+
 class TestProtectedTraffic:
     @pytest.mark.asyncio
     async def test_reads_the_tables_routes_and_names_once_and_judges(
@@ -589,6 +607,116 @@ class TestProtectedTraffic:
         # g2's route could not be read, so it counts as using eth1; g1's leaves by eth1.
         assert [leg.peer for leg in found.legs] == ["g2", "g1"]
         assert found.guard == Guard(destination_ports=frozenset({22, 2222}))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("held", [None, ADDR], ids=["addresses read", "addresses held"])
+    @pytest.mark.parametrize("complete", [False, True])
+    async def test_the_observation_and_the_protection_send_what_one_call_sent(
+        self, held: str | None, complete: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The session is asked first, then the tables are read, then the routes."""
+        hop = _unix("hop", "10.0.0.2")
+        lab = _lab(hop, _unix("g1", "10.1.0.5", hop="hop"))
+        reads = _Reads(
+            {
+                "ip -o addr show": ADDR,
+                "ip -o link show": WHOLE_LINKS,
+                f"ip route get {CLIENT} from 10.0.0.2": f"{CLIENT} from 10.0.0.2 dev eth0\n",
+                "ip route get 10.1.0.5": "10.1.0.5 dev eth1 src 10.1.0.2\n",
+            }
+        )
+
+        async def ends() -> SessionEnds:
+            reads.sent.append("<session>")
+            return SSH_SESSION
+
+        monkeypatch.setattr(hop, "session_ends", ends)
+        monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
+
+        tables = ["<session>", *([] if held else ["ip -o addr show"]), "ip -o link show"]
+        routes = [f"ip route get {CLIENT} from 10.0.0.2", "ip route get 10.1.0.5"]
+        at_once = await protected_traffic(lab, hop, "eth1", addr_output=held)
+        assert reads.sent == [*tables, *routes]
+        reads.sent.clear()
+        seen = await observe_host(hop, addr_output=held, complete=complete)
+        assert reads.sent == tables
+        assert (seen.management, seen.facts.routes) == (_session(), {})
+        reads.sent.clear()
+        assert await protection_on(lab, hop, "eth1", seen) == at_once
+        assert reads.sent == routes
+
+    @pytest.mark.asyncio
+    async def test_a_cut_off_link_list_refuses_the_lower_interface(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The session's VLAN is what shows that the interface under it carries the session."""
+        h1 = _in_session(monkeypatch, "10.2.0.2")
+        cut = "".join(WHOLE_LINKS.splitlines(keepends=True)[:4]) + "5: eth2.100@eth2: <UP> mtu 15"
+        reads = _Reads({"ip -o addr show": ADDR, "ip -o link show": WHOLE_LINKS})
+        monkeypatch.setattr(protect, "exec_read", reads)
+        monkeypatch.setattr(route, "exec_read", reads)
+        whole = await protection_on(None, h1, "eth2", await observe_host(h1, complete=True))
+        assert whole.refusal is not None
+        reads.answers["ip -o link show"] = cut.rpartition("\n")[0] + "\nDump was interrupted\n"
+        unseen = await protected_traffic(None, h1, "eth2")
+        assert (unseen.refusal, unseen.guard) == (None, None), "what a cut-off list can hide"
+        for listing in (cut, reads.answers["ip -o link show"], ""):
+            reads.answers["ip -o link show"] = listing
+            with pytest.raises(LinkCommandFailedError, match="gave no usable answer"):
+                await observe_host(h1, complete=True)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "listing",
+        [
+            "",
+            "Dump was interrupted and may be inconsistent.\n",
+            ADDR + "Dump was interrupted and may be inconsistent.\n",
+            ADDR + "8: eth6",
+            ADDR + "8: eth6    inet 10.6.0.",
+            ADDR + "8: eth6    inet 10.6.0.2/2",
+            ADDR + "8: eth6    inet 10.6.0.2/24 brd 10.6.0.255 sco",
+            WHOLE_LINKS,
+            ADDR + "8: eth6: <UP",
+            ADDR + "8: eth6: <UP> mtu 1500 qdisc noqueue state UP qlen 1000\\    link/ether 02:0",
+        ],
+        ids=[
+            "nothing",
+            "interrupted at once",
+            "interrupted later",
+            "no address",
+            "part of an address",
+            "part of a prefix",
+            "part of a line",
+            "only devices",
+            "part of a device",
+            "part of a device's address",
+        ],
+    )
+    async def test_a_cut_off_address_list_is_a_failed_read(
+        self, listing: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An address that is not listed could be the one otto's session arrives at."""
+        h1 = _in_session(monkeypatch, "10.0.0.2")
+        monkeypatch.setattr(protect, "exec_read", _Reads({"ip -o link show": WHOLE_LINKS}))
+        with pytest.raises(LinkCommandFailedError, match="'ip -o addr show' gave no usable answer"):
+            await observe_host(h1, addr_output=listing, complete=True)
+
+    @pytest.mark.asyncio
+    async def test_a_complete_address_list_in_each_form(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An older ``ip`` prints a line for a device too, and a tunnel names its far end."""
+        h1 = _in_session(monkeypatch, "10.0.0.2")
+        monkeypatch.setattr(protect, "exec_read", _Reads({"ip -o link show": WHOLE_LINKS}))
+        listing = (
+            "1: lo: <LOOPBACK,UP> mtu 65536 qdisc noqueue \\    link/loopback 00:00:00:00:00:00\n"
+            "1: lo    inet 127.0.0.1/8 scope host lo\n"
+            "9: tun0    inet 10.9.0.1 peer 10.9.0.2/32 scope global tun0\\  x\n\n"
+        )
+        seen = await observe_host(h1, addr_output=listing, complete=True)
+        assert list(seen.facts.addresses4) == ["lo", "tun0"]
 
     @pytest.mark.asyncio
     async def test_a_name_with_an_ipv6_answer_has_an_unknown_family(

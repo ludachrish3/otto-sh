@@ -568,7 +568,7 @@ async def _create(host: Any, created: set[str], what: str, command: str) -> None
 
 
 @contextlib.contextmanager
-def _parsing(host: Any, command: str, *, strict: bool) -> Generator[None]:
+def parsing_answer(host: Any, command: str, *, strict: bool) -> Generator[None]:
     """With *strict*, make an answer to *command* that cannot be parsed a failure of *host*'s."""
     try:
         yield
@@ -585,7 +585,7 @@ async def read_links(host: Any, *, strict: bool = False) -> dict[str, LinkInfo]:
     answer, for a caller to whom a device that is not in it is not there.
     """
     result = _checked(host, LINK_SHOW_COMMAND, await exec_result(host, LINK_SHOW_COMMAND))
-    with _parsing(host, LINK_SHOW_COMMAND, strict=strict):
+    with parsing_answer(host, LINK_SHOW_COMMAND, strict=strict):
         return parse_ip_link(result.output, strict=strict)
 
 
@@ -600,7 +600,7 @@ async def read_all_qdiscs(host: Any, *, strict: bool = False) -> dict[str, str]:
         LinkHostUnreachableError: it did not answer to the end, so nothing is known.
     """
     result = _checked(host, ALL_QDISCS_COMMAND, await exec_result(host, ALL_QDISCS_COMMAND))
-    with _parsing(host, ALL_QDISCS_COMMAND, strict=strict):
+    with parsing_answer(host, ALL_QDISCS_COMMAND, strict=strict):
         return qdiscs_by_device(result.output, strict=strict)
 
 
@@ -758,7 +758,7 @@ async def _shown_filters(host: Any, device: str, *, complete: bool) -> str:
     command = filter_command(device)
     printed = (await exec_read(host, command)).output
     if complete:
-        with _parsing(host, command, strict=True):
+        with parsing_answer(host, command, strict=True):
             ensure_filters_readable(printed)
     return " ".join(printed.split())
 
