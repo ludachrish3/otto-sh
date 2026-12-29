@@ -32,6 +32,7 @@ def test_read_only_verbs_declare_no_dir() -> None:
         "is-uninstalled",
         "lsmod",
         "impairments",
+        "impair",
     ):
         assert flags[verb] is False, verb
 

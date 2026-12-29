@@ -855,6 +855,7 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/lab/__init__.py", "otto.lab_view:ScopedLab", FACADE_BINDING),
     # The otto.link facade's bindings into its foundation modules.
     ("otto/link/__init__.py", "otto.link.host_slot:HostImpairment", FACADE_BINDING),
+    ("otto/link/__init__.py", "otto.link.host_slot:HostImpairReport", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.host_slot:HostImpairments", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:IMPAIRERS", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.impairer:build_impairer", FACADE_BINDING),

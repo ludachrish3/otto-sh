@@ -13,13 +13,22 @@ import math
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from typing_extensions import final
 
 from ..errors import InvalidOptionError
 from ..utils import Opt
 from .params import ImpairmentParams, Selector, parse_percent, parse_rate, parse_time_ms
+
+if TYPE_CHECKING:
+    from .model import Way
+
+    _WayOrText = Way | str
+else:
+    # Every command that builds a unix host loads this module, so it does not load that one.
+    # The command line has only text to give.
+    _WayOrText = str
 
 _MIN_EXPIRE_S = 1
 
@@ -63,6 +72,20 @@ Side = Annotated[
     str | None, Opt(help="With --port: match only the dst or src port (default: either).")
 ]
 Interface = Annotated[str | None, Opt(short="-i", help="Only this interface of the host.")]
+ImpairInterface = Annotated[
+    str | None,
+    Opt(
+        short="-i",
+        help=(
+            "The interface to impair (default: the one the lab declares, or the one otto "
+            "logs in through)."
+        ),
+    ),
+]
+Direction = Annotated[
+    _WayOrText | None,
+    Opt(help="Only what the interface sends (out) or receives (in); default: both."),
+]
 
 
 @final

@@ -685,6 +685,14 @@ def site_timers(
     )
 
 
+def timer_tag(owner: Owner, site: Site, selector: Selector | None) -> str:
+    """Return the tag of the expire timer that *owner* starts for *selector*, or all, on *site*.
+
+    It names the owner, the interface and the selector, so a later change finds the timer.
+    """
+    return timer_sentinel(owner.link_id, site.netdev, selector, site.way, names_way=owner.names_way)
+
+
 async def cancel_all_timers(host: Any) -> int:
     """Discard every live otto expire timer on *host*, whatever its link or netdev; the count.
 
@@ -1954,19 +1962,11 @@ async def _start_timer(
 
     Returns the timer's process id, or 0 for one that is done.
 
-    The sentinel names the link, the netdev and the selector, so a later
-    change finds the timer. One shielded step: an interrupt waits until the
-    timer is accounted for, since a launch cut in half would leave a timer
-    nobody knows of.
+    One shielded step: an interrupt waits until the timer is accounted for,
+    since a launch cut in half would leave a timer nobody knows of.
     """
     host = change.host
-    sentinel = timer_sentinel(
-        change.owner.link_id,
-        change.site.netdev,
-        change.selector,
-        change.site.way,
-        names_way=change.owner.names_way,
-    )
+    sentinel = timer_tag(change.owner, change.site, change.selector)
 
     async def cleared() -> bool:
         try:

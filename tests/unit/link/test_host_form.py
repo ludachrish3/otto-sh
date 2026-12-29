@@ -15,7 +15,6 @@ from otto.cli.expose import HostGroup
 from otto.cli.host import host_app
 from otto.errors import OttoError
 from otto.host import loop_owner
-from otto.host.element import Element
 from otto.host.loop_owner import LOOP_ERRORS, HostLoopError, HostLoopForcedError
 from otto.host.unix_host import UnixHost
 from otto.link import host_form
@@ -42,6 +41,7 @@ from ._link_shared import _lost, _printing, _timer
 from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text
 from ._tc_render import ROOT_LINE
 from ._timer_host import install_clock
+from ._wired_host import Wired, cli, wired
 from .test_receive_links import (
     D50,
     DEV,
@@ -903,19 +903,6 @@ async def test_a_dry_run_reads_nothing() -> None:
     )
 
 
-class Wired(UnixHost):
-    """A real unix host whose commands a model answers."""
-
-    model: ReceiveHost
-    closed = False
-
-    async def exec(self, cmd: str, timeout: float | None = None, **_: object) -> CommandResult:  # type: ignore[override]
-        return await self.model.exec(cmd, timeout)
-
-    async def close(self) -> None:
-        self.closed = True
-
-
 class Loud(Wired):
     """A project's own host class, which adds to what the stock verb reports."""
 
@@ -927,44 +914,26 @@ class Loud(Wired):
         return report
 
 
-def _wired(model: ReceiveHost, cls: type[Wired] = Wired, **kw: Any) -> Wired:
-    host = cls(ip="10.0.0.1", element=Element(name="test1"), **{"netem_capable": True, **kw})
-    model.id = host.id
-    host.model = model
-    return host
-
-
 class TestAUnixHost:
     @pytest.mark.asyncio
     async def test_one_built_in_python_reaches_the_link_code(self) -> None:
         """No lab and no run: only the host."""
         model = _host()
         _leave(model, "eth1")
-        report = await _wired(model).impairments()
+        report = await wired(model).impairments()
         assert str(report) == "test1@eth1  out: delay 50ms"
 
     @pytest.mark.asyncio
     async def test_one_without_the_flag_says_what_to_pass(self) -> None:
         with pytest.raises(ImpairmentRefusedError, match="pass netem_capable=True"):
-            await _wired(_host(), netem_capable=False).impairments()
-
-    @staticmethod
-    def _cli(host: Wired, *args: str, exits: int = 0, dry_run: bool = False) -> str:
-        with (
-            active_context(dry_run=dry_run),
-            patch("otto.fleet.get_host", return_value=host),
-            patch("otto.cli.expose.host_class_for_id", return_value=type(host)),
-        ):
-            result = runner.invoke(host_app, ["test1", "impairments", *args])
-        assert result.exit_code == exits, result.output
-        return result.output
+            await wired(_host(), netem_capable=False).impairments()
 
     def test_the_command_prints_the_report(self) -> None:
         model = _host()
         _leave(model, "eth1", "guarded")
         _leave(model, "data[1]", "scoped")
-        host = _wired(model)
-        said = self._cli(host)
+        host = wired(model)
+        said = cli(host, "impairments")
         assert host.closed
         assert said.splitlines()[:3] == [
             "test1@data[1]  out: port-scoped (1)",
@@ -972,31 +941,33 @@ class TestAUnixHost:
             "test1@eth1  out: delay 50ms",
         ]
         assert "IPv4 packets with options" in said.splitlines()[3], "it is not folded"
-        assert self._cli(host, "-i", "eth1") == self._cli(host, "--interface", "eth1")
-        assert "data[1]" not in self._cli(host, "-i", "eth1")
+        assert cli(host, "impairments", "-i", "eth1") == cli(
+            host, "impairments", "--interface", "eth1"
+        )
+        assert "data[1]" not in cli(host, "impairments", "-i", "eth1")
 
     def test_a_report_with_a_failed_read_is_still_an_answer(self) -> None:
         model = _host(refused={IP_LINKS: 1})
-        assert "could not list otto's devices" in self._cli(_wired(model))
+        assert "could not list otto's devices" in cli(wired(model), "impairments")
 
     def test_the_command_of_a_dry_run_says_that_nothing_was_read(self) -> None:
         model = _host()
-        said = self._cli(_wired(model), dry_run=True)
+        said = cli(wired(model), "impairments", dry_run=True)
         assert said.startswith("dry run — no command was sent to test1")
         assert model.commands == []
 
     def test_a_class_of_a_project_adds_to_the_verb(self) -> None:
         model = _host()
         _leave(model, "eth1")
-        said = self._cli(_wired(model, Loud), "-i", "eth1")
+        said = cli(wired(model, Loud), "impairments", "-i", "eth1")
         assert said == "asked\ntest1@eth1  out: delay 50ms\n"
 
     def test_the_errors_reach_the_command_line_as_they_are(self) -> None:
         """The class is what decides how ``otto`` shows an error."""
         both = {ALL_QDISCS_COMMAND: 1, IP_LINKS: 1}
         for host, error in (
-            (_wired(_host(), netem_capable=False), ImpairmentRefusedError),
-            (_wired(_host(refused=both)), LinkCommandFailedError),
+            (wired(_host(), netem_capable=False), ImpairmentRefusedError),
+            (wired(_host(refused=both)), LinkCommandFailedError),
         ):
             with (
                 active_context(),
@@ -1007,7 +978,7 @@ class TestAUnixHost:
             assert host.closed
 
     def test_the_help_offers_one_interface(self) -> None:
-        flat = " ".join(self._cli(_wired(_host()), "--help").split())
+        flat = " ".join(cli(wired(_host()), "impairments", "--help").split())
         assert "List otto's impairments on this host's interfaces" in flat
         assert "--interface" in flat
         assert "-i" in flat.split()

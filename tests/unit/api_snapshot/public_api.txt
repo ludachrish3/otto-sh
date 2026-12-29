@@ -3701,6 +3701,7 @@ member	otto.host:UnixHost.hop	field
 member	otto.host:UnixHost.hop_host	method	sync	-
 member	otto.host:UnixHost.hw_version	field
 member	otto.host:UnixHost.id	field
+member	otto.host:UnixHost.impair	method	coroutine	KO:delay:N KO:jitter:N KO:loss:N KO:rate:N KO:corrupt:N KO:duplicate:N KO:reorder:N KO:expire:N KO:port:N KO:proto:N KO:side:N KO:interface:N KO:direction:N
 member	otto.host:UnixHost.impairer	field
 member	otto.host:UnixHost.impairments	method	coroutine	KO:interface:N
 member	otto.host:UnixHost.init_timeout	field
@@ -4954,12 +4955,22 @@ member	otto.link:HostAddressing.__hash__	method	sync	-
 member	otto.link:HostAddressing.interfaces	field
 member	otto.link:HostAddressing.ip	field
 abstract	otto.link:HostAddressing	@final @manifest:subclass=false
+name	otto.link:HostImpairReport	class
+mro	otto.link:HostImpairReport	-
+call	otto.link:HostImpairReport	sync	@manifest:construct=false
+member	otto.link:HostImpairReport.__eq__	method	sync	PK:other:-
+member	otto.link:HostImpairReport.__hash__	method	sync	-
+member	otto.link:HostImpairReport.applied	field
+member	otto.link:HostImpairReport.host_id	field
+member	otto.link:HostImpairReport.plan	field
+abstract	otto.link:HostImpairReport	@final @manifest:subclass=false
 name	otto.link:HostImpairment	class
 mro	otto.link:HostImpairment	-
 call	otto.link:HostImpairment	sync	@manifest:construct=false
 member	otto.link:HostImpairment.__eq__	method	sync	PK:other:-
 member	otto.link:HostImpairment.__hash__	method	sync	-
 member	otto.link:HostImpairment.exempt	field
+member	otto.link:HostImpairment.expired	field
 member	otto.link:HostImpairment.leftover	field
 member	otto.link:HostImpairment.netdev	field
 member	otto.link:HostImpairment.params	field

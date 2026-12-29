@@ -10,6 +10,7 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, Selector
 from otto.link.sentinel import timer_sentinel
 from otto.result import CommandResult
+from otto.utils import Status
 
 from ._receive_model import ReceiveHost
 from ._tc_render import ROOT_LINE
@@ -134,3 +135,16 @@ class SendsOnly(LinkImpairer):
 
     def parse_read(self, output: str) -> ImpairmentParams | None:
         return None
+
+
+def _without_tc(host: ReceiveHost) -> None:
+    """Have the shell of *host* find no ``tc``."""
+    real = host._read
+
+    def read(cmd: str) -> CommandResult:
+        if not cmd.startswith("tc "):
+            return real(cmd)
+        said = "bash: line 1: tc: command not found"
+        return CommandResult(status=Status.Failed, output=said, command=cmd, retcode=127)
+
+    host._read = read  # type: ignore[method-assign]

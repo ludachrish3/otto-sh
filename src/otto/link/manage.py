@@ -111,6 +111,7 @@ from .sitecore import (
     exempt_of,
     impair_sites,
     read_site,
+    timer_tag,
     view_site,
     wants_timer,
     why_unused_stays,
@@ -1312,8 +1313,8 @@ def _plan_impair(
         impairer, site = impairer_for(host), site_of(placement)
         ensure_capable(host, impairer, selector, {site: _link_owner(link, placement)})
         if asked.expire is not None:
-            sentinel = timer_sentinel(link.id, site.netdev, selector, site.way)
-            ensure_can_launch(host, sentinel, instead=_REPAIR_THE_LINK)
+            tag = timer_tag(_link_owner(link, placement), site, selector)
+            ensure_can_launch(host, tag, instead=_REPAIR_THE_LINK)
         label = f"{placement.direction.value} on {site.describe()}"
         would.extend(preview_impair(site, label, impairer, asked, selector))
     received = any(placement.way is Way.IN for placement in placements)

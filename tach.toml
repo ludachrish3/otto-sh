@@ -882,7 +882,8 @@ layer = "foundation"
 # How a unix host's impairment verbs reach otto.link, which is above otto.host: a
 # slot otto/link/__init__.py fills, and the report types. Way, ImpairmentParams and
 # Selector are named under TYPE_CHECKING only.
-depends_on = []
+# otto.result: a report prints its dry run through dry_run_lines. Function-local.
+depends_on = ["otto.result"]
 
 [[modules]]
 path = "otto.link.impairer"

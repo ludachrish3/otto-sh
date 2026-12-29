@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import final
 
+from ..errors import OttoError
 from ..host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
 from ..host.element import Element
 from ..host.factory import host_identity
@@ -52,6 +53,16 @@ class DeclaredLinkEntry:
 
     entry: object
     """The entry as the document holds it, before validation."""
+
+
+class SeveralInterfacesError(OttoError, ValueError):
+    """A host declares several interfaces, and nothing says which one is meant."""
+
+    def __init__(self, host_id: str, names: list[str]) -> None:
+        self.names = names
+        """What the host declares, in order."""
+        known = ", ".join(names)
+        super().__init__(f"host {host_id!r}: ambiguous interface, specify one of: {known}")
 
 
 # DEBT(no-tuple-return): resolved id plus its addressing.
@@ -172,8 +183,7 @@ def _resolve_endpoint(
             raise ValueError(f"host {host_id!r} has no interface {interface!r} (known: {known})")
         return LinkEndpoint(host=host_id, interface=interface, ip=addressing.interfaces[interface])
     if len(addressing.interfaces) > 1:
-        known = ", ".join(sorted(addressing.interfaces))
-        raise ValueError(f"host {host_id!r}: ambiguous interface, specify one of: {known}")
+        raise SeveralInterfacesError(host_id, sorted(addressing.interfaces))
     if len(addressing.interfaces) == 1:
         ((name, ip),) = addressing.interfaces.items()
         return LinkEndpoint(host=host_id, interface=name, ip=ip)
@@ -184,8 +194,10 @@ def declared_interface(host_id: str, addressing: HostAddressing) -> str | None:
     """Return the interface a link end naming none lands on, from the host's declarations alone.
 
     The rule a declared link's endpoint is resolved by: the one interface a
-    host declares, or ``None`` when it declares none. Several declared is
-    the same :class:`ValueError` a declared link raises at load.
+    host declares, or ``None`` when it declares none.
+
+    Raises:
+        SeveralInterfacesError: the host declares several, as for a declared link at load.
     """
     return _resolve_endpoint(host_id, None, {host_id: addressing}, tuple).interface
 

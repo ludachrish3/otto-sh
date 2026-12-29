@@ -65,7 +65,7 @@ from .check_live import (
     run_live,
 )
 from .commands import single_command, site_commands, whole_clear_script
-from .hostio import ON_CHANGE, LinkCommandFailedError, LinkHostUnreachableError
+from .hostio import ON_CHANGE, LinkCommandFailedError, LinkHostUnreachableError, tc_not_found
 from .judge import (
     judge_corrupt,
     judge_duplicate,
@@ -488,7 +488,7 @@ def _unready(fp: HostFingerprint, elevation: Elevation) -> str | None:
     if not fp.netns:
         return f"needs ip netns support on {fp.host_id}"
     if not fp.tools.get("tc"):
-        return f"tc not found on {fp.host_id}"
+        return tc_not_found(fp.host_id)
     return None
 
 

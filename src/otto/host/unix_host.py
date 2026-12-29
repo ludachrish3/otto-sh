@@ -61,8 +61,24 @@ from typing import (
 from pydantic import SecretStr
 from typing_extensions import override
 
-from ..link.host_slot import HostImpairments, host_form
-from ..link.options import Interface
+from ..link.host_slot import HostImpairments, HostImpairReport, host_form
+from ..link.options import (
+    Corrupt,
+    Delay,
+    Direction,
+    Duplicate,
+    Expire,
+    ImpairInterface,
+    ImpairPort,
+    Interface,
+    Jitter,
+    Loss,
+    Proto,
+    Rate,
+    Reorder,
+    Side,
+    impair_request,
+)
 from ..logger.mode import LogMode
 from ..models.base import Cred, cred_identity
 from ..result import CommandResult, Result
@@ -72,6 +88,7 @@ from ..utils import (
     Opt,
     Status,
     WaitTimeoutError,
+    _prints_errors_unfolded,
     cli_exposed,
     wait_for_async,
 )
@@ -1731,6 +1748,92 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
                 failed with an answer.
         """
         return await host_form().impairments(self, interface=interface)
+
+    @_prints_errors_unfolded
+    @cli_exposed(
+        output_dir=False,
+        dry_run_preview=True,
+        help_="Impair what one interface of this host sends, receives, or both.",
+    )
+    async def impair(  # noqa: PLR0913 — one parameter per option
+        self,
+        *,
+        delay: Delay = None,
+        jitter: Jitter = None,
+        loss: Loss = None,
+        rate: Rate = None,
+        corrupt: Corrupt = None,
+        duplicate: Duplicate = None,
+        reorder: Reorder = None,
+        expire: Expire = None,
+        port: ImpairPort = None,
+        proto: Proto = None,
+        side: Side = None,
+        interface: ImpairInterface = None,
+        direction: Direction = None,
+    ) -> HostImpairReport:
+        """Impair one interface of this host: what it sends, what it receives, or both.
+
+        The impairments given are laid over what otto has there already, and a
+        zero clears that one. Traffic otto needs to reach this host, and the hosts
+        behind it, is kept unimpaired. Every way is changed and read back, or
+        the interface is put back as it was, and a warning names what could not
+        be. A dry run sends no command and reports what it would do.
+
+        Without *interface* it is the one this host declares. When it declares
+        none, it is the one otto logs in through. Only one otto may change an
+        interface at a time.
+
+        Args:
+            delay: Delay in milliseconds, or text with a ``us``/``ms``/``s`` suffix.
+            jitter: Jitter, spelled as *delay*. It needs a delay.
+            loss: Packet loss in percent.
+            rate: Rate limit with a tc unit, such as ``"10mbit"``.
+            corrupt: Corruption in percent.
+            duplicate: Duplication in percent.
+            reorder: Reordering in percent. It needs a delay.
+            expire: Seconds after which the impairment clears itself.
+            port: One port or a ``START:END`` range to scope the impairment to.
+            proto: With *port*, ``"tcp"`` or ``"udp"``.
+            side: With *port*, ``"dst"`` or ``"src"``.
+            interface: The interface to impair.
+            direction: ``"out"`` for only what it sends, ``"in"`` for only what
+                it receives; both by default. It can be a
+                :class:`~otto.link.Way` too: it is the ``way`` of the report's
+                entries.
+
+        Raises:
+            ~otto.errors.InvalidOptionError: an option cannot be read, or no
+                impairment was given.
+            ~otto.link.ImpairmentRefusedError: otto declines, for instance
+                because this host is not marked ``netem_capable``, because
+                somebody else shapes the interface, or because its own session
+                could not be kept.
+            ~otto.link.LinkCommandFailedError: a command failed, or the
+                interface did not take the impairment. Or the message says that
+                the interface was impaired and only the clean-up of an older
+                timer failed. Then the impairment stands, and :meth:`repair`
+                removes it.
+            ~otto.link.LinkHostUnreachableError: this host did not answer.
+            ~otto.host.errors.UnsupportedOnUserlandError: *expire* was given,
+                and this host has no ``bash`` to run the timer.
+        """
+        request = impair_request(
+            delay=delay,
+            jitter=jitter,
+            loss=loss,
+            rate=rate,
+            corrupt=corrupt,
+            duplicate=duplicate,
+            reorder=reorder,
+            expire=expire,
+            port=port,
+            proto=proto,
+            side=side,
+        )
+        return await host_form().impair(
+            self, request=request, interface=interface, direction=direction
+        )
 
     ####################
     #  Kernel modules

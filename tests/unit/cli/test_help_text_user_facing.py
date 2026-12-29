@@ -93,6 +93,7 @@ _KNOWN_VERBS = {
         "unload",
         "forget-key",
         "impairments",
+        "impair",
     },
     "EmbeddedHost": {"exec", "shutdown", "load", "unload"},
     "ZephyrHost": {"exec", "load", "unload"},

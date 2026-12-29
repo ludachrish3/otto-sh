@@ -5,13 +5,16 @@ when a verb first runs. No lab is needed: otto's own marks say what is otto's,
 and the host's ``netem_capable`` field says whether otto may look.
 """
 
+import functools
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 from typing_extensions import final
 
-from ..errors import OttoError
+from ..errors import InvalidOptionError, OttoError
 from ..host.host import is_dry_run
+from ..host.remote_host import resolved_lab
+from .derive import SeveralInterfacesError, addressing_of_host, declared_interface
 from .host_reads import (
     SiteReading,
     is_failed_read,
@@ -20,19 +23,42 @@ from .host_reads import (
     read_sent,
     unproven_effect,
 )
-from .host_slot import HostImpairment, HostImpairments
+from .host_slot import HostImpairment, HostImpairments, HostImpairReport
 from .hostio import (
     ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
 )
-from .manage import first_failure, impairer_for
+from .manage import (
+    HOST_WORDS,
+    DryRunPlan,
+    ensure_can_launch,
+    ensure_capable,
+    first_failure,
+    impairer_for,
+    launch_timer,
+    preview_impair,
+    preview_request,
+    unchecked_of_impair,
+)
+from .options import ImpairRequest
 from .params import ImpairmentParams, LinkImpairer, Selector, selector_order
 from .placement import is_netem_capable, not_netem_capable
-from .receive import NOT_CREATED, HookKind, own_devices, read_links
+from .protect import HostObservation, ProtectedTraffic, observe_host, on_host, protection_on
+from .receive import (
+    NOT_CREATED,
+    HookKind,
+    interface_index,
+    own_devices,
+    read_links,
+    why_not_listed_alone,
+    why_reserved,
+)
+from .roots import Ownership
+from .route import LOOPBACK_NETDEV
 from .sentinel import ImpairTimer
-from .site import Site, Way
-from .sitecore import SiteView, exempt_of, site_timers
+from .site import HostOwner, Site, SiteRecord, Way, host_repair_line
+from .sitecore import SiteChange, SiteView, exempt_of, impair_sites, site_timers, timer_tag
 from .timers import scan_timers
 
 _SERVES_NONE = "a device of otto's that serves no interface"
@@ -293,3 +319,227 @@ def _position(entry: HostImpairment) -> list[Any]:
     """Return where *entry* is sorted: by interface, what it sends first, and by selector."""
     port = [] if entry.selector is None else selector_order(entry.selector)
     return [entry.way is None, entry.netdev, entry.way is Way.IN, port]
+
+
+####################
+#  What a verb's options say
+####################
+
+
+def _ways(direction: Way | str | None) -> tuple[Way, ...]:
+    """Return the ways across an interface that *direction* leaves, what it sends first."""
+    if direction is None:
+        return (Way.OUT, Way.IN)
+    try:
+        return (Way(direction),)
+    except ValueError:
+        ways = f"{Way.IN.value} or {Way.OUT.value}"
+        raise InvalidOptionError(f"--direction {str(direction)!r} must be {ways}") from None
+
+
+def _ensure_can_be_a_name(interface: str | None) -> None:
+    """Refuse an *interface* that the kernel gives to no interface."""
+    if interface is not None and (interface in ("", ".", "..") or "/" in interface):
+        raise InvalidOptionError(f"--interface {interface!r} cannot be the name of an interface")
+
+
+def _change(
+    host: Any,
+    impairer: LinkImpairer,
+    site: Site,
+    selector: Selector | None,
+    protection: ProtectedTraffic | None = None,
+) -> SiteChange:
+    """Return the change of one *site* that the host itself asks for.
+
+    otto's mark alone says what is otto's, and every read has to be whole,
+    because no link says what to expect there. *protection* is what the
+    interface sends; here it is turned to the way of *site*.
+    """
+    return SiteChange(
+        host,
+        impairer,
+        site,
+        HostOwner(site),
+        selector,
+        None if protection is None else protection.for_way(site.way),
+        ownership=Ownership.MARK,
+        complete=True,
+    )
+
+
+####################
+#  Impair
+####################
+
+MANAGEMENT_NETDEV = "<management netdev>"
+"""What stands for the interface otto logs in through before the host has named it."""
+
+
+async def impair(
+    host: Any, *, request: ImpairRequest, interface: str | None, direction: Way | str | None
+) -> HostImpairReport:
+    """Impair one interface of *host*, for :meth:`~otto.host.unix_host.UnixHost.impair`.
+
+    What the options, the lab and the impairer's class decide is refused before
+    the first command. Then one observation of the host says which interface it
+    is, whether it is there, and what it must keep unimpaired.
+
+    Raises:
+        InvalidOptionError: *interface* or *direction* cannot be meant.
+        ImpairmentRefusedError: otto declines.
+        LinkCommandFailedError: a command or a read failed, or did not take. The
+            interface is as it was, or the log says what is not.
+        UnfinishedCleanupError: the interface was impaired, and something old may be left.
+    """
+    ways = _ways(direction)
+    _ensure_can_be_a_name(interface)
+    impairer = _scannable_impairer(host)
+    named = _named_interface(host, interface)
+    if named is not None:
+        _ensure_impairable(named)
+    owners = {site: HostOwner(site) for site in _sites_before_asking(host, named, ways)}
+    ensure_capable(host, impairer, request.selector, owners)
+    if is_dry_run():
+        plan = _plan_impair(host, impairer, named, ways, request)
+        return HostImpairReport(host_id=host.id, plan=plan)
+    seen = await observe_host(host, complete=True)
+    netdev = _interface_on(host, named, seen)
+    _ensure_impairable(netdev)
+    interface_index(host, netdev, seen.facts.links)
+    protection = await protection_on(resolved_lab(host), host, netdev, seen)
+    records = await impair_sites(
+        [
+            _change(host, impairer, Site(host.id, netdev, way), request.selector, protection)
+            for way in ways
+        ],
+        request.params,
+        expire=request.expire,
+        launch=functools.partial(
+            launch_timer, instead=_instead_of_a_timer(host, netdev, ways, request.selector)
+        ),
+        made=f"{host.id}/{netdev} was impaired as asked",
+    )
+    return HostImpairReport(host_id=host.id, applied=tuple(map(_applied, records)))
+
+
+def _sites_before_asking(host: Any, named: str | None, ways: tuple[Way, ...]) -> list[Site]:
+    """Return what an impair of *named* is about, before *host* was asked which one it is."""
+    return [Site(host.id, named or MANAGEMENT_NETDEV, way) for way in ways]
+
+
+def _named_interface(host: Any, interface: str | None) -> str | None:
+    """Return the *interface* given, or the one *host* declares; ``None`` when nothing names one."""
+    if interface is not None:
+        return interface
+    try:
+        return declared_interface(host.id, addressing_of_host(host))
+    except SeveralInterfacesError as several:
+        raise ImpairmentRefusedError(
+            f"host {host.id!r} declares several interfaces: {', '.join(several.names)}; "
+            "name one with -i"
+        ) from several
+
+
+def _ensure_impairable(netdev: str) -> None:
+    """Refuse a name that otto cannot use for an interface it impairs."""
+    why = why_reserved(netdev) or why_not_listed_alone(netdev)
+    if why:
+        raise ImpairmentRefusedError(why)
+
+
+def _interface_on(host: Any, named: str | None, seen: HostObservation) -> str:
+    """Return the interface to impair: the one *named*, or the one otto logs in through.
+
+    One that the host does not declare is only taken when otto logs in through
+    it. Any other may be the one that a neighbour of the host depends on, and
+    nobody has said that it is there for tests.
+    """
+    declared = sorted(addressing_of_host(host).interfaces)
+    if named in declared:
+        return named
+    session = seen.management
+    arrives = [] if session is None else sorted(on_host(session.address, seen.facts))
+    if named in arrives:
+        return named
+    declare = 'declare it under "interfaces" on the host'
+    if named is None:
+        head = f"host {host.id!r} declares no interface and otto"
+        declare = 'declare "interfaces" on the host'
+    else:
+        head = f"host {host.id!r} does not declare {named!r}, and otto"
+    if session is None or not arrives:
+        which = "one" if named is None else "interface"
+        said = f"{head} cannot tell which {which} its session arrives on; {declare}"
+    elif named is not None:
+        known = ", ".join(declared) or "none"
+        said = (
+            f"{head} does not log in through it (declared: {known}; "
+            f"otto logs in through {', '.join(arrives)}); {declare}"
+        )
+    elif len(arrives) > 1:
+        said = (
+            f"{head}'s session address {session.address} is on several: {', '.join(arrives)}; "
+            "name one with -i"
+        )
+    elif arrives == [LOOPBACK_NETDEV]:
+        said = f"{head}'s session arrives on loopback; {declare}"
+    else:
+        return arrives[0]
+    raise ImpairmentRefusedError(said)
+
+
+def _instead_of_a_timer(
+    host: Any, netdev: str | None, ways: tuple[Way, ...], selector: Selector | None
+) -> str:
+    """Say what a user does in place of an expire timer on *netdev*; ``None`` = not known yet."""
+    way = ways[0] if len(ways) == 1 else None
+    command = f"repair it with '{host_repair_line(host.id, netdev or 'NAME', way, selector)}'"
+    if netdev is None:
+        command += ", where NAME is the interface that the impair reports,"
+    return command
+
+
+def _applied(record: SiteRecord) -> HostImpairment:
+    """Return what was read back on one site as an entry of the report."""
+    return HostImpairment(
+        netdev=record.netdev,
+        way=record.way,
+        params=record.params,
+        selector=record.selector,
+        exempt=record.exempt,
+        timer_seen=bool(record.timer),
+        expired=record.timer == 0,
+    )
+
+
+def _plan_impair(
+    host: Any,
+    impairer: LinkImpairer,
+    named: str | None,
+    ways: tuple[Way, ...],
+    request: ImpairRequest,
+) -> DryRunPlan:
+    """Preview :func:`impair` of *named* without a command to *host*."""
+    asked, selector = preview_request(request.params, request.expire), request.selector
+    would: list[str] = []
+    for site in _sites_before_asking(host, named, ways):
+        if asked.expire is not None:
+            tag = None if named is None else timer_tag(HostOwner(site), site, selector)
+            instead = _instead_of_a_timer(host, named, ways, selector)
+            ensure_can_launch(host, tag, instead=instead)
+        would += preview_impair(site, site.describe(), impairer, asked, selector)
+    unchecked = [*asked.unchecked]
+    if named is None:
+        unchecked.append(
+            f"{host.id}: interface not checked: it is the one otto's session arrives on"
+        )
+    else:
+        if named not in addressing_of_host(host).interfaces:
+            unchecked.append(
+                f"whether otto logs in through it: {host.id} does not declare {named!r}, and a "
+                "real run refuses it otherwise"
+            )
+        unchecked.append(f"whether {host.id} has an interface {named!r}")
+    unchecked += unchecked_of_impair(HOST_WORDS, selector, received=Way.IN in ways)
+    return DryRunPlan(would, unchecked)

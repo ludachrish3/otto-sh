@@ -193,8 +193,8 @@ def _family(address: str | None) -> Literal[4, 6] | None:
     return 6 if isinstance(parsed, IPv6Address) else 4
 
 
-def _on_host(address: str, facts: HostFacts) -> list[str]:
-    """Return the devices *address* sits on, IPv4 or IPv6."""
+def on_host(address: str, facts: HostFacts) -> list[str]:
+    """Return the devices *address* sits on, IPv4 or IPv6: none, one or several."""
     try:
         parsed = ip_address(address)
     except ValueError:
@@ -227,7 +227,7 @@ def management_address(
         IPv4Address(ip)
     except ValueError:
         return None
-    if not _on_host(ip, facts):
+    if not on_host(ip, facts):
         return None
     dial_port = getattr(host, "dial_port", None)
     port = dial_port() if dial_port is not None else None
@@ -435,7 +435,7 @@ def _carriers(leg: Leg, facts: HostFacts, management: ManagementAddress | None) 
     if leg.address is None:
         return _Carriers(devices=[], complete=False)
     if leg.kind in _LISTENERS:
-        devices = _on_host(leg.address, facts)
+        devices = on_host(leg.address, facts)
         if not devices:
             return _Carriers(devices=[], complete=False)
         client = management.client if management is not None else None
@@ -588,7 +588,7 @@ async def protection_on(
         lab,
         host,
         seen.management,
-        lab_ip_on_host=_family(lab_ip) == 4 and bool(_on_host(lab_ip, seen.facts)),  # noqa: PLR2004 — the IP version
+        lab_ip_on_host=_family(lab_ip) == 4 and bool(on_host(lab_ip, seen.facts)),  # noqa: PLR2004 — the IP version
     )
     facts = await gather_host_facts(host, legs, seen.management, known=seen.facts)
     return judge(getattr(host, "id", ""), netdev, legs, facts, seen.management)
