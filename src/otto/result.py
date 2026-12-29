@@ -773,3 +773,15 @@ class Results(Result, Sequence[CommandResult]):
         """0 when ok, else the first failing command's :attr:`exit_code`."""
         failure = self.first_failure
         return 0 if failure is None else failure.exit_code
+
+
+def dry_run_lines(header: str, would: Sequence[str], unchecked: Sequence[str]) -> list[str]:
+    """Return a dry run's preview of *header* as lines: what would happen, and what was not checked.
+
+    Both sections, always: the first alone reads as a promise that nobody checked.
+    """
+    return [
+        f"dry run {header}: no device was contacted — nothing was read and nothing was changed",
+        *(f"  would: {line}" for line in would),
+        *(f"  not checked: {line}" for line in unchecked),
+    ]
