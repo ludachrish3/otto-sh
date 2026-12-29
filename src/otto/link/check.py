@@ -378,7 +378,7 @@ async def _run_receive(ctx: _SandboxCtx) -> FeatureResult:
             ctx.said.append(result.output)
 
     async def clear() -> None:
-        await clear_site(host, impairer, site, owner, selector=None)
+        await clear_site(SiteChange(host, impairer, site, owner))
         side = await read_receive_side(host, ctx.dev)
         if side.info is not None or side.hook is not HookKind.NONE:
             raise LinkCommandFailedError(f"the clear of {ctx.dev} left something there: {side}")

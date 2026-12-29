@@ -85,6 +85,7 @@ from .receive import (
     remove_device,
 )
 from .resolve import has_no_flagged_host, lab_endpoint_plan
+from .roots import Ownership
 from .route import (
     LOOPBACK_NETDEV,
     EndResolution,
@@ -1323,12 +1324,10 @@ async def impair_link(
     # not changed then, the earlier ones are put back, and the timers run on.
     for placement in resolved.placements:
         host = lab_host(lab, placement.host_id)
+        owner = SiteOwner(link.id, link.name or link.id, placement.direction.value)
+        protection = resolved.protection[placement]
         await ensure_site_allowed(
-            host,
-            impairer_for(host),
-            site_of(placement),
-            selector,
-            resolved.protection[placement],
+            SiteChange(host, impairer_for(host), site_of(placement), owner, selector, protection)
         )
 
     applied: list[AppliedPlacement] = []
@@ -1444,7 +1443,7 @@ async def _repair_link(
             impairer = impairer_for(host)
             if tried is not None:
                 tried.add(site)
-            outcome = await clear_site(host, impairer, site, owner, selector=selector)
+            outcome = await clear_site(SiteChange(host, impairer, site, owner, selector))
         except Exception as e:  # noqa: BLE001 — each end is attempted; raised below
             failed.append(e)
             continue
@@ -1624,10 +1623,10 @@ async def _repair_unplaced(lab: Any, report: RepairAllReport, tried: set[Site]) 
     scan = await _marked_trees(lab, inventory, without=tried)
     for tree in scan.trees:
         host, site = lab_host(lab, tree.host_id), tree.site
-        clearing = clear_site(
-            host, impairer_for(host), site, _sweep_owner(site), selector=None, placed=False
+        change = SiteChange(
+            host, impairer_for(host), site, _sweep_owner(site), ownership=Ownership.MARK
         )
-        outcome = await _attempt(report, tree.where, clearing)
+        outcome = await _attempt(report, tree.where, clear_site(change))
         if outcome is not None and outcome.root_removed:
             report.interfaces.append(tree.where)
     report.failures.extend(f"{item.host_id}: {_not_read(item)}" for item in scan.unread)
@@ -1650,8 +1649,12 @@ async def _attempt(
 
 
 def _sweep_owner(site: Site) -> SiteOwner:
-    """Return the owner a sweep names for a *site* it clears without a link."""
-    return SiteOwner(site.describe(), None, "")
+    """Return the owner a sweep names for a *site* it clears without a link.
+
+    The next sweep finds what is received by otto's device, which goes last.
+    What is sent it finds by the impairment alone.
+    """
+    return SiteOwner(site.describe(), None, "", finds_timers=site.way is Way.IN)
 
 
 @final
@@ -1800,7 +1803,7 @@ async def remove_entry(host: Any, impairer: LinkImpairer, own: OwnDevice) -> Cle
         await remove_device(host, own.name)
         return ClearOutcome(cleared=True, timers_cancelled=0)
     site = Site(host.id, own.netdev, Way.IN)
-    return await clear_site(host, impairer, site, _sweep_owner(site), selector=None)
+    return await clear_site(SiteChange(host, impairer, site, _sweep_owner(site)))
 
 
 async def read_link_state(

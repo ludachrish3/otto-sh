@@ -300,6 +300,8 @@ Static links — `otto.link`:
   scoped `prio` tree
 - {mod}`otto.link.receive` — the `ifb` device and the redirect that let the same
   tree impair what an interface receives
+- {mod}`otto.link.roots` — what is at the root of an interface, and whether otto may
+  write to it
 - {mod}`otto.link.hostio` — how a read or a privileged command reaches a host,
   and the three errors a link's host work raises
 - {mod}`otto.link.commands` — the order of every `tc` command that changes an

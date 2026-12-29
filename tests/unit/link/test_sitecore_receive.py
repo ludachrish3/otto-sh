@@ -96,7 +96,7 @@ async def _impair(
 async def _clear(
     host: ReceiveHost, selector: Selector | None = None, *, site: Site = SITE
 ) -> ClearOutcome:
-    return await clear_site(host, imp, site, OWNER, selector=selector)
+    return await clear_site(SiteChange(host, imp, site, OWNER, selector))
 
 
 def _state(host: ReceiveHost, device: str = IFB) -> ScopedState:
@@ -283,7 +283,7 @@ class TestRefusals:
         host = await _impaired(expire=None)
         before = _everything(host)
         with pytest.raises(ValueError, match="test1/ottoifb2 has a foreign qdisc"):
-            await clear_site(host, SendsOnly(), SITE, OWNER, selector=None)
+            await clear_site(SiteChange(host, SendsOnly(), SITE, OWNER))
         assert _everything(host) == before
 
     @pytest.mark.asyncio
@@ -717,11 +717,6 @@ class TestTheReadOfAChange:
             assert (await change.view()).tree == ScopedState.foreign()
         host.tree(IFB).qdisc = ROOT_LINE
         assert (await change.view()).tree == ScopedState.clean(guard=Guard())
-
-    @pytest.mark.parametrize(("site", "selector"), [(SITE, None), (SENDS, PORT)])
-    def test_only_a_bare_clear_of_what_is_sent_may_be_unplaced(self, site, selector) -> None:
-        with pytest.raises(AssertionError, match="a bare clear of what an interface sends"):
-            SiteChange(_host(), imp, site, OWNER, selector, placed=False)
 
 
 class TestStoppedInTheMiddle:

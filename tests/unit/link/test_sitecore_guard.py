@@ -206,7 +206,7 @@ class TestScopedGuard:
     @pytest.mark.asyncio
     async def test_repairing_one_of_two_selectors_keeps_the_guard(self) -> None:
         host = await self._two()
-        outcome = await clear_site(host, imp, SITE, OWNER, selector=self.S)
+        outcome = await clear_site(SiteChange(host, imp, SITE, OWNER, self.S))
         assert outcome.cleared is True
         state = await _state(host)
         assert state == ScopedState.from_selectors(selectors={self.U: (5, L5)}, guard=GUARD)
@@ -226,7 +226,7 @@ class TestScopedGuard:
     async def test_the_last_selector_takes_the_guard_with_the_tree(self) -> None:
         host = _host()
         await _impair(host, D50, protection=_protection(), selector=self.S)
-        await clear_site(host, imp, SITE, OWNER, selector=self.S)
+        await clear_site(SiteChange(host, imp, SITE, OWNER, self.S))
         assert host.qdisc == ""
         assert host.filters == []
 
@@ -240,14 +240,14 @@ class TestScopedGuard:
             await host.run(command, sudo=True)
         assert await _state(host) == ScopedState.clean(guard=GUARD)
         host.sudo_commands.clear()
-        outcome = await clear_site(host, imp, SITE, OWNER, selector=None)
+        outcome = await clear_site(SiteChange(host, imp, SITE, OWNER))
         assert outcome.cleared is False, "no impairment was there, only its empty root"
         assert host.sudo_commands == [imp.clear_command(DEV)]
         state = await _state(host)
         assert state == ScopedState.clean()
         assert state.guard is None
         host.sudo_commands.clear()
-        await clear_site(host, imp, SITE, OWNER, selector=None)
+        await clear_site(SiteChange(host, imp, SITE, OWNER))
         assert host.sudo_commands == []
 
     @pytest.mark.asyncio
@@ -262,7 +262,7 @@ class TestScopedGuard:
         assert built <= check_live._apply_commands()
         assert len(host.commands) - built <= check_live._IMPAIR_COMMANDS
         host.commands.clear()
-        await clear_site(host, imp, SITE, OWNER, selector=RANGE_SELECTOR)
+        await clear_site(SiteChange(host, imp, SITE, OWNER, RANGE_SELECTOR))
         assert len(host.commands) <= check_live._REPAIR_COMMANDS
 
     @pytest.mark.asyncio
@@ -424,7 +424,8 @@ class TestGuardPhaseFailure:
 
 
 async def _restore(host, state: ScopedState) -> None:
-    await rebuild_tree(host, imp, SITE.netdev, state, await read_site(host, imp, SITE))
+    change = SiteChange(host, imp, SITE, OWNER)
+    await rebuild_tree(change, SITE.netdev, state, await read_site(host, imp, SITE))
 
 
 class TestRestore:

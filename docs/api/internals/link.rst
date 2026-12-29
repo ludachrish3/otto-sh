@@ -49,6 +49,10 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.roots
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.host_reads
    :ignore-module-all:
    :members:

@@ -5079,6 +5079,7 @@ member	otto.link:LinkImpairer.host_families	attribute
 member	otto.link:LinkImpairer.link_read_command	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.own_leaf	attribute
 member	otto.link:LinkImpairer.own_roots	attribute
+member	otto.link:LinkImpairer.owns_parts	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:LinkImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:LinkImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:LinkImpairer.read_command	method	sync	PK:netdev:-
@@ -5126,6 +5127,7 @@ member	otto.link:NetEmImpairer.host_families	attribute
 member	otto.link:NetEmImpairer.link_read_command	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.own_leaf	attribute
 member	otto.link:NetEmImpairer.own_roots	attribute
+member	otto.link:NetEmImpairer.owns_parts	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:NetEmImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:NetEmImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:NetEmImpairer.read_command	method	sync	PK:netdev:-
