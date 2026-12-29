@@ -65,6 +65,7 @@ from tests._fixtures.kmodcov_toolchain import (
     tree_inventory,
 )
 from tests._fixtures.labdata import tech1_document
+from tests._fixtures.module_hosts import ModuleHosts, module_hosts
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e._otto_subprocess import PROJECT5
@@ -86,7 +87,8 @@ BIND_BINARY = DOCKER / "build-bind" / "product"
 TARBALL = DOCKER / "otto-cov-demo.tar"
 KMOD_BUILD = PROJECT5 / "kmod" / "build.sh"
 STAMP = BUILD / "toolchain"
-"""Which compiler built the kernel-module half last: its ``Toolchain.name``.
+"""What built the kernel-module half last: ``<Toolchain.name> <kernel release> <architecture>``
+(:func:`kmod_stamp`). A stamp without the release and the architecture is an old one and stale.
 
 The library's ``.ko`` lands in one place (``build/lib``, where the fixture's
 ``settings.toml`` points) and the demo builds in place, so "built by which
@@ -205,8 +207,9 @@ def listed_products(stdout: str) -> dict[str, list[str]]:
     return products
 
 
-def running_kernel_kdir() -> Path:
-    return Path("/lib/modules") / os.uname().release / "build"
+def module_kdir() -> Path:
+    """The kernel tree the modules are built against: the module hosts' own (``module_hosts``)."""
+    return module_hosts().build_tree
 
 
 def kernel_config(kdir: Path) -> str:
@@ -242,7 +245,7 @@ def toolchain(name: str, kdir: Path | None = None) -> Toolchain:
     """
     if name == "default":
         return DEFAULT_TOOLCHAIN
-    kdir = kdir or running_kernel_kdir()
+    kdir = kdir or module_kdir()
     config = kernel_config(kdir)
     if name == "clang":
         _require("clang", "install clang and lld, or drop clang from OTTO_KMODCOV_TOOLCHAINS")
@@ -258,7 +261,7 @@ def toolchain(name: str, kdir: Path | None = None) -> Toolchain:
             name,
             env,
             compiler_version=compiler_version_string("clang"),
-            kernel_release=os.uname().release,
+            kernel_release=module_hosts().kernel_release,
         )
     _require(name, f"install it (apt install {name}) or drop it from OTTO_KMODCOV_TOOLCHAINS")
     gcov = name.replace("gcc", "gcov", 1)
@@ -280,7 +283,7 @@ def toolchain(name: str, kdir: Path | None = None) -> Toolchain:
         name,
         env,
         compiler_version=compiler_version_string(name),
-        kernel_release=os.uname().release,
+        kernel_release=module_hosts().kernel_release,
     )
 
 
@@ -338,7 +341,7 @@ def build_foreign_demo(tc: Toolchain, root: Path) -> Path:
     env["KMAKEFLAGS"] = f"{tc.env.get('KMAKEFLAGS', '')} KBUILD_MODPOST_WARN=1".strip()
     try:
         subprocess.run(
-            ["make", "-C", str(demo), f"KDIR={running_kernel_kdir()}", f"KMODCOV={BUILD / 'lib'}"],
+            ["make", "-C", str(demo), f"KDIR={module_kdir()}", f"KMODCOV={BUILD / 'lib'}"],
             env=env,
             check=True,
             capture_output=True,
@@ -472,11 +475,41 @@ def bind_overlay_project(root: Path) -> Path:
     return _overlay(root, "bind_overlay", products=_BIND_PRODUCT)
 
 
-def kmod_artifacts_are_stale(artifacts: list[Path], sources: list[Path], tc: Toolchain) -> bool:
-    """The file rule of :func:`_artifacts_are_stale`, plus: built by another compiler is stale."""
+def kmod_stamp(tc: Toolchain, hosts: ModuleHosts) -> str:
+    """What ``kmod/build.sh`` writes to :data:`STAMP` for a build by *tc* for *hosts*."""
+    return f"{tc.name} {hosts.kernel_release} {hosts.arch}"
+
+
+def module_vermagic_release(ko: Path) -> str:
+    """The kernel release *ko*'s vermagic names, read from its ``.modinfo`` section.
+
+    Read without root and without loading anything (and without ``modinfo``). ``""`` when *ko*
+    is no ELF file, has no ``.modinfo`` or no vermagic: such a file is not one to reuse.
+    """
+    try:
+        info = section_bytes(ko, ".modinfo")
+    except (OSError, AssertionError, ValueError, IndexError, struct.error):
+        return ""
+    for entry in info.split(b"\0"):
+        if entry.startswith(b"vermagic="):
+            return entry[len(b"vermagic=") :].decode(errors="replace").split(" ")[0]
+    return ""
+
+
+def kmod_artifacts_are_stale(
+    artifacts: list[Path], sources: list[Path], tc: Toolchain, hosts: ModuleHosts
+) -> bool:
+    """The file rule of :func:`_artifacts_are_stale`, plus: not built by *tc* for *hosts* is stale.
+
+    The stamp must name the compiler, kernel release and architecture (:func:`kmod_stamp`), and
+    every one of *artifacts* must carry the release in its own vermagic, so a swapped file is
+    refused although the stamp is right.
+    """
     if _artifacts_are_stale(artifacts, sources):
         return True
-    return (STAMP.read_text().strip() if STAMP.is_file() else "") != tc.name
+    if (STAMP.read_text().strip() if STAMP.is_file() else "") != kmod_stamp(tc, hosts):
+        return True
+    return any(module_vermagic_release(ko) != hosts.kernel_release for ko in artifacts)
 
 
 def _readelf(ko: Path, flag: str) -> str:
@@ -1314,7 +1347,8 @@ def ensure_kmod_artifacts(tmp_path_factory, tc: Toolchain = DEFAULT_TOOLCHAIN) -
     Runs ``tests/project5/kmod/build.sh`` — only the kernel half; the
     container-image half has its own script and its own ensure function —
     with *tc*'s environment, plus ``OTTO_KMODCOV_TOOLCHAIN=tc.name``, on top of
-    the process's; the script itself is the toolchain stamp's single writer.
+    the process's; the script itself is the stamp's single writer. The kernel release and
+    build tree come from the module hosts' definition (:func:`module_hosts`), not from this machine.
     It first clears any stranded unit counters (:func:`clear_unit_counters`).
     """
     clear_unit_counters()
@@ -1322,11 +1356,20 @@ def ensure_kmod_artifacts(tmp_path_factory, tc: Toolchain = DEFAULT_TOOLCHAIN) -
     lib_ko = BUILD / "lib" / "otto_kmodcov.ko"
     demo_ko = DEMO_SRC / "otto_kmod_demo.ko"
     demo2_ko = DEMO2_SRC / "otto_kmod_demo2.ko"
-    if kmod_artifacts_are_stale([lib_ko, demo_ko, demo2_ko], _demo_and_kmodcov_sources(), tc):
+    hosts = module_hosts()
+    if kmod_artifacts_are_stale(
+        [lib_ko, demo_ko, demo2_ko], _demo_and_kmodcov_sources(), tc, hosts
+    ):
         try:
             subprocess.run(
-                [str(KMOD_BUILD)],
-                env={**os.environ, **tc.env, "OTTO_KMODCOV_TOOLCHAIN": tc.name},
+                [str(KMOD_BUILD), hosts.kernel_release],
+                env={
+                    **os.environ,
+                    **tc.env,
+                    "KDIR": str(hosts.build_tree),
+                    "OTTO_KMODCOV_ARCH": hosts.arch,
+                    "OTTO_KMODCOV_TOOLCHAIN": tc.name,
+                },
                 check=True,
                 capture_output=True,
                 text=True,

@@ -174,10 +174,14 @@ def test_the_kernel_build_preprocesses_to_no_library_name():
 
 
 class _Host(SimpleNamespace):
-    """A host as products match it: its id, and the module verbs the kmod kind asks for."""
+    """A host as products match it: its id, its lab, and the module verbs the kmod kind asks for."""
 
-    def __init__(self, host_id: str) -> None:
-        super().__init__(id=host_id, **{verb: lambda *a, **k: None for verb in MODULE_VERBS})
+    def __init__(self, host_id: str, source_lab: str = "unix") -> None:
+        super().__init__(
+            id=host_id,
+            source_lab=source_lab,
+            **{verb: lambda *a, **k: None for verb in MODULE_VERBS},
+        )
 
 
 def _entries(project: Path) -> "list":

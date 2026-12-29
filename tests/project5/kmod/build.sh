@@ -59,9 +59,11 @@ for d in demo:otto_kmod_demo demo2:otto_kmod_demo2; do
 done
 echo "built: $REPO/build/lib/otto_kmodcov.ko $HERE/demo/otto_kmod_demo.ko $HERE/demo2/otto_kmod_demo2.ko (for $RELEASE)"
 
-# The single writer of the toolchain stamp the fixture's e2e helper
-# (tests/e2e/cov/_project5_build.py) reads to know which compiler built these
-# modules: a hand run leaves OTTO_KMODCOV_TOOLCHAIN unset, so it stamps
-# "manual" — a name no helper Toolchain ever carries, so the next
-# ensure_kmod_artifacts() call always rebuilds rather than trusting it.
-printf '%s\n' "${OTTO_KMODCOV_TOOLCHAIN:-manual}" > "$REPO/build/toolchain"
+# The single writer of the stamp the fixture's e2e helper
+# (tests/e2e/cov/_project5_build.py) reads to know what built these modules:
+# "<compiler> <kernel release> <architecture>". A hand run leaves
+# OTTO_KMODCOV_TOOLCHAIN unset, so it stamps "manual" — a name no helper
+# Toolchain ever carries, so the next ensure_kmod_artifacts() call always
+# rebuilds rather than trusting it. The architecture is the caller's
+# (OTTO_KMODCOV_ARCH, the module definition's) or else this machine's.
+printf '%s\n' "${OTTO_KMODCOV_TOOLCHAIN:-manual} $RELEASE ${OTTO_KMODCOV_ARCH:-$(uname -m)}" > "$REPO/build/toolchain"
