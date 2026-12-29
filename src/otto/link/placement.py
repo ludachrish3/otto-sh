@@ -83,6 +83,36 @@ def parse_ip_addr(output: str) -> dict[str, list[IPv4Interface]]:
     return table
 
 
+def ensure_addresses_readable(output: str) -> None:
+    """Refuse an ``ip -o addr show`` answer that does not say what is there.
+
+    For a caller that takes an address that is not in *output* for not there.
+    :func:`parse_ip_addr` passes over what it cannot read. An older ``ip`` also
+    prints a line for each device. That is no address, and has to be a whole
+    line of :func:`parse_ip_link`'s.
+
+    Raises:
+        ValueError: a line is neither, an address is not whole or its line ends
+            before its scope, or there is no address: every host has a loopback.
+    """
+    found = False
+    for line in output.split("\n"):
+        fields = _words(line)
+        if not fields:
+            continue
+        numbered = re.fullmatch(r"[0-9]+:", fields[0]) is not None
+        if numbered and len(fields) > 2 and fields[2].startswith("<"):  # noqa: PLR2004 — index, name, flags
+            parse_ip_link(line, strict=True)
+            continue
+        if not numbered or len(fields) < _MIN_ADDR_FIELDS or not _token_after(fields, "scope"):
+            raise ValueError(f"cannot read the line {line!r}")
+        if fields[2] in ("inet", "inet6"):
+            ip_interface(fields[3])
+            found = True
+    if not found:
+        raise ValueError("it lists no address")
+
+
 def parse_ip6_addr(output: str) -> dict[str, list[IPv6Interface]]:
     """Parse the ``inet6`` lines of ``ip -o addr show`` output into netdev -> interfaces.
 

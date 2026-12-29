@@ -32,11 +32,13 @@ from .placement import (
     ADDR_SHOW_COMMAND,
     LINK_SHOW_COMMAND,
     LinkInfo,
+    ensure_addresses_readable,
     parse_ip6_addr,
     parse_ip_addr,
     parse_ip_link,
     stacked_below,
 )
+from .receive import parsing_answer
 from .route import route_device
 
 if TYPE_CHECKING:
@@ -134,6 +136,17 @@ class HostFacts:
     leaves by, or ``None`` when the lookup failed."""
     resolved: dict[str, str | None] = field(default_factory=dict)
     """A hostname -> its first IPv4 answer on the host, or ``None``."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class HostObservation:
+    """What otto saw of a host's session, addresses and devices, whichever interface is asked."""
+
+    facts: HostFacts
+    """The addresses and the devices. No route is read yet."""
+    management: ManagementAddress | None
+    """Where otto's session arrives, or ``None`` when nothing tells."""
 
 
 @final
@@ -529,18 +542,19 @@ def _refusal(
     return None
 
 
-async def protected_traffic(
-    lab: Any | None, host: Any, netdev: str, *, addr_output: str | None = None
-) -> ProtectedTraffic:
-    """Return what *netdev* on *host* must keep unimpaired so otto keeps its hosts.
+async def observe_host(
+    host: Any, *, addr_output: str | None = None, complete: bool = False
+) -> HostObservation:
+    """Ask *host*'s term where otto's session arrives, and read its addresses and devices.
 
-    The one answer to that question. It asks the host's term where otto's
-    session arrives, reads the host's addresses (or takes *addr_output*, the
-    ``ip -o addr show`` text a caller already holds) and devices, lists the
-    legs otto depends on there (:func:`enumerate_legs`), reads the routes they
-    need, and judges *netdev* (:func:`judge`). Every read is unprivileged.
-    *lab* ``None`` is a host built outside a lab: only its own session is
-    protected.
+    *addr_output* is the ``ip -o addr show`` text a caller already holds. With
+    *complete* an answer that was cut off is a failed read. Without it, what is
+    not in the answer is not there, and an interface under the session's own
+    could pass for one that does not carry it.
+
+    Raises:
+        LinkCommandFailedError: a read failed, or was not *complete*.
+        LinkHostUnreachableError: the host did not answer.
     """
     session_ends = getattr(host, "session_ends", None)
     session = await session_ends() if session_ends is not None else None
@@ -550,18 +564,45 @@ async def protected_traffic(
         else (await exec_read(host, ADDR_SHOW_COMMAND)).output
     )
     link_output = (await exec_read(host, LINK_SHOW_COMMAND)).output
-    known = HostFacts(
-        addresses4=parse_ip_addr(addresses),
-        addresses6=parse_ip6_addr(addresses),
-        links=parse_ip_link(link_output),
-    )
-    management = management_address(host, known, session)
+    with parsing_answer(host, ADDR_SHOW_COMMAND, strict=complete):
+        if complete:
+            ensure_addresses_readable(addresses)
+        addresses4, addresses6 = parse_ip_addr(addresses), parse_ip6_addr(addresses)
+    with parsing_answer(host, LINK_SHOW_COMMAND, strict=complete):
+        links = parse_ip_link(link_output, strict=complete)
+    known = HostFacts(addresses4=addresses4, addresses6=addresses6, links=links)
+    return HostObservation(known, management_address(host, known, session))
+
+
+async def protection_on(
+    lab: Any | None, host: Any, netdev: str, seen: HostObservation
+) -> ProtectedTraffic:
+    """Return what *netdev* must keep unimpaired of what it sends, from what was *seen* of *host*.
+
+    It lists the legs otto depends on there (:func:`enumerate_legs`), reads the
+    routes they need, and judges *netdev* (:func:`judge`). For what *netdev*
+    receives, the caller turns the answer with :meth:`ProtectedTraffic.for_way`.
+    """
     lab_ip = getattr(host, "ip", "") or ""
     legs = enumerate_legs(
         lab,
         host,
-        management,
-        lab_ip_on_host=_family(lab_ip) == 4 and bool(_on_host(lab_ip, known)),  # noqa: PLR2004 — the IP version
+        seen.management,
+        lab_ip_on_host=_family(lab_ip) == 4 and bool(_on_host(lab_ip, seen.facts)),  # noqa: PLR2004 — the IP version
     )
-    facts = await gather_host_facts(host, legs, management, known=known)
-    return judge(getattr(host, "id", ""), netdev, legs, facts, management)
+    facts = await gather_host_facts(host, legs, seen.management, known=seen.facts)
+    return judge(getattr(host, "id", ""), netdev, legs, facts, seen.management)
+
+
+async def protected_traffic(
+    lab: Any | None, host: Any, netdev: str, *, addr_output: str | None = None
+) -> ProtectedTraffic:
+    """Return what *netdev* on *host* must keep unimpaired so otto keeps its hosts.
+
+    The one answer to that question: :func:`observe_host` reads the host, or takes
+    *addr_output* for its addresses, and :func:`protection_on` judges *netdev*.
+    Every read is unprivileged. *lab* ``None`` is a host built outside a lab:
+    only its own session is protected.
+    """
+    seen = await observe_host(host, addr_output=addr_output)
+    return await protection_on(lab, host, netdev, seen)
