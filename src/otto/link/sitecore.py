@@ -42,6 +42,7 @@ from .commands import (
     clear_script_in,
     earlier_selector_clear_script,
     earlier_whole_clear_script,
+    ensure_can_build,
     live_guard,
     selector_clear_script,
     site_plan,
@@ -115,7 +116,7 @@ from .rollback import (
 )
 from .roots import Ownership, RootKind, Write, is_kernels, may_write, root_kind
 from .sentinel import ImpairTimer, timer_sentinel
-from .site import Site, SiteOwner, SiteRecord
+from .site import Owner, Site, SiteRecord
 from .timers import (
     ForcedExitNotice,
     HeldTimer,
@@ -464,13 +465,13 @@ def _is_somebody_elses(root: RootKind, state: ScopedState, ownership: Ownership,
     )
 
 
-def ensure_not_foreign(host: Any, netdev: str, state: ScopedState) -> None:
-    """Refuse to change *netdev* when *state* is a tree that otto did not make."""
-    if state.kind == "foreign":
-        _refuse_foreign(host, netdev)
+def ensure_not_foreign(change: "SiteChange", view: SiteView) -> None:
+    """Refuse *change* when *view* found a tree that otto did not make."""
+    if view.tree.kind == "foreign":
+        _refuse_foreign(change, view)
 
 
-def _refuse_foreign(host: Any, netdev: str) -> NoReturn:
+def _refuse_foreign(change: "SiteChange", view: SiteView) -> NoReturn:
     """Refuse to mutate a root qdisc otto did not generate.
 
     An :class:`~otto.link.hostio.ImpairmentRefusedError`, a ``ValueError``: nothing
@@ -480,8 +481,18 @@ def _refuse_foreign(host: Any, netdev: str) -> NoReturn:
     single-link paths still refuse loudly: the CLI catches ``ValueError`` and
     ``RuntimeError`` alike.
     """
+    if view.side is None and view.root is RootKind.UNMARKED:
+        said = change.owner.unmarked(change.site)
+        if said:
+            raise ImpairmentRefusedError(said)
+    device = view.device or change.site.netdev
+    if view.root is RootKind.PARTS:
+        said = change.owner.in_part(device)
+        if said:
+            raise ImpairmentRefusedError(said)
+    where = f"{change.host.id}/{device}"
     raise ImpairmentRefusedError(
-        f"{host.id}/{netdev} has a foreign qdisc otto did not create — "
+        f"{where} has a foreign qdisc otto did not create — "
         "refusing to modify it (clear it manually with tc if it is expendable)"
     )
 
@@ -492,7 +503,7 @@ def _ensure_writable(change: "SiteChange", view: SiteView, write: Write) -> None
     For otto's own device :attr:`SiteView.kept` says it, whether it is used or not.
     """
     if view.side is None and not change.may(write, view):
-        _refuse_foreign(change.host, change.site.netdev)
+        _refuse_foreign(change, view)
 
 
 def _has_root_of_ottos(state: ScopedState) -> bool:
@@ -525,7 +536,7 @@ def ensure_guard_capable(host: Any, impairer: LinkImpairer, protection: "Protect
     )
 
 
-def ensure_ingress_capable(host: Any, impairer: LinkImpairer, site: Site, owner: SiteOwner) -> None:
+def ensure_ingress_capable(host: Any, impairer: LinkImpairer, site: Site, owner: Owner) -> None:
     """Refuse a receiving site when the host's impairer cannot be used on what is received.
 
     Decided from the impairer's class alone, so a dry run asks it too.
@@ -759,7 +770,7 @@ class SiteChange:
     host: Any
     impairer: LinkImpairer
     site: Site
-    owner: SiteOwner
+    owner: Owner
 
     selector: Selector | None = None
     """The one selector to change; ``None`` for the whole link, or for everything in a clear."""
@@ -857,7 +868,10 @@ class SiteChange:
     def outcome(self) -> ClearOutcome:
         """What a clear has done so far and has verified, also when it failed after that."""
         return ClearOutcome(
-            self.cleared or self.removed, self.discarded, self.kept, root_removed=self.root_removed
+            self.cleared or self.removed,
+            self.discarded,
+            self.kept,
+            root_removed=self.root_removed,
         )
 
     async def view(
@@ -1582,21 +1596,19 @@ def report_left(changes: list[SiteChange]) -> None:
         change.notice.say("")
 
 
-def _assign_band(owner: SiteOwner, site: Site, state: ScopedState) -> int:
+def _assign_band(owner: Owner, site: Site, state: ScopedState) -> int:
     """Lowest free selector band; a full tree is a loud cap error."""
     used = {band for band, _params in state.selectors.values()}
     for band in range(FIRST_SELECTOR_BAND, FIRST_SELECTOR_BAND + MAX_SELECTORS):
         if band not in used:
             return band
     raise ImpairmentRefusedError(
-        f"{owner.subject(site)} already has {MAX_SELECTORS} port-scoped impairments on "
-        f"{site.host_id}/{site.netdev} (limit {MAX_SELECTORS}) — repair one first"
+        f"{owner.subject(site)} already has {MAX_SELECTORS} port-scoped impairments"
+        f"{owner.on(site)} (limit {MAX_SELECTORS}) — repair one first"
     )
 
 
-def _ensure_no_collision(
-    owner: SiteOwner, site: Site, state: ScopedState, selector: Selector
-) -> None:
+def _ensure_no_collision(owner: Owner, site: Site, state: ScopedState, selector: Selector) -> None:
     """Refuse *selector* when it overlaps an existing one without strict nesting.
 
     Nothing failed, otto is declining, and no state has been touched.
@@ -1620,8 +1632,7 @@ def _ensure_no_collision(
         )
         raise ImpairmentRefusedError(
             f"{selector.describe()} collides with {existing.describe()} on "
-            f"{owner.name} {owner.direction} "
-            f"({site.describe()}): {reason}, overlapping ports {span}. "
+            f"{owner.place(site)}: {reason}, overlapping ports {span}. "
             f"Clear it first ({owner.repair_line(existing)}), {narrow}"
             "or choose a non-overlapping range."
         )
@@ -1762,7 +1773,7 @@ async def _connect(change: SiteChange, target: ScopedState, view: SiteView) -> S
     current = view.outputs.state if view.outputs else ScopedState.clean()
     device = netdev if view.side is None else view.side.device
     if not may_restore(change, view, target):
-        _refuse_foreign(host, device)
+        _refuse_foreign(change, view)
     if view.device is None:
         await make_device(host, device, change.created, complete=change.complete)
     built = target
@@ -1816,8 +1827,10 @@ async def _ensure_timer_clears(
 
 async def _start_timer(
     change: SiteChange, argv: list[str], *, launch: Launch, after: ScopedState
-) -> None:
+) -> int:
     """Launch the new timer *argv*, and see it running, or done and the tree reading as *after*.
+
+    Returns the timer's process id, or 0 for one that is done.
 
     The sentinel names the link, the netdev and the selector, so a later
     change finds the timer. One shielded step: an interrupt waits until the
@@ -1826,7 +1839,11 @@ async def _start_timer(
     """
     host = change.host
     sentinel = timer_sentinel(
-        change.owner.link_id, change.site.netdev, change.selector, change.site.way
+        change.owner.link_id,
+        change.site.netdev,
+        change.selector,
+        change.site.way,
+        names_way=change.owner.names_way,
     )
 
     async def cleared() -> bool:
@@ -1835,7 +1852,7 @@ async def _start_timer(
         except LinkCommandFailedError:
             return False
 
-    async def launch_and_confirm() -> None:
+    async def launch_and_confirm() -> int:
         change.unaccounted = True
         try:
             await launch(host, sentinel, argv)
@@ -1845,13 +1862,16 @@ async def _start_timer(
             change.unaccounted = False
             raise
         known = {t.group for t in change.timers}
-        await confirm_timer(host, sentinel, known=known, seen=change.launched, cleared=cleared)
+        pid = await confirm_timer(
+            host, sentinel, known=known, seen=change.launched, cleared=cleared
+        )
         change.unaccounted = False
+        return pid
 
     from ..lifecycle import compensate
 
     change.sentinel, change.touched = sentinel, True
-    await compensate(launch_and_confirm(), what=f"expire timer launch on {host.id}")
+    return await compensate(launch_and_confirm(), what=f"expire timer launch on {host.id}")
 
 
 @final
@@ -1957,7 +1977,7 @@ async def impair_site(
     state = view.tree
     if view.side is not None:
         ensure_usable(host.id, site.netdev, view.side, owner)
-    ensure_not_foreign(host, view.device or site.netdev, state)
+    ensure_not_foreign(change, view)
     if view.kept:
         raise ImpairmentRefusedError(f"refusing to impair {change.where}: {view.kept}")
     _ensure_writable(change, view, Write.PUT)
@@ -1990,6 +2010,7 @@ async def impair_site(
     elif view.side is None and target.state.kind == "clean" and not _has_root_of_ottos(state):
         pass  # There is nothing to clear, and an empty root can be anybody's.
     elif selector is None or target.state != state:
+        ensure_can_build(impairer, target.state)
         change.touched = True
         await _apply(change, device, current=state, target=target.state, refresh=target.refresh)
     read = await change.view()
@@ -1998,12 +2019,15 @@ async def impair_site(
         raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
     change.created.clear()
     change.emptied = read.side is not None and target.state.kind == "clean"
+    timer = None
     if expire is not None and wants_timer(target.params, expire):
         await _ensure_timer_clears(change, read, device, target.clear)
         argv = timer_argv(clear_script(impairer, site, device, target.clear), expire)
-        await _start_timer(change, argv, launch=launch, after=target.after)
+        timer = await _start_timer(change, argv, launch=launch, after=target.after)
     exempt = tuple(exempt_of(read.tree))
-    return SiteRecord(site.host_id, site.netdev, site.way, target.params, selector, exempt=exempt)
+    return SiteRecord(
+        site.host_id, site.netdev, site.way, target.params, selector, exempt=exempt, timer=timer
+    )
 
 
 async def impair_sites(
@@ -2096,16 +2120,18 @@ async def clear_site(change: SiteChange) -> ClearOutcome:
 
 async def _clear(change: SiteChange) -> None:
     """Pause the timers, clear and verify; *change* says whether there was something to clear."""
-    host, site, selector = change.host, change.site, change.selector
+    site, selector = change.site, change.selector
     view = await _pause_and_read(change, everything=selector is None)
     state, device = view.tree, view.device or site.netdev
-    ensure_not_foreign(host, device, state)
+    ensure_not_foreign(change, view)
     if view.side is not None and view.side.gone:
         # Like a foreign tree: nothing shows whose the redirect is, and the link is not in order.
         raise ImpairmentRefusedError(f"{change.where}: {view.lost}")
     if site.way is Way.IN and state.kind == "clean":
         # Nothing is impaired. What is left there goes as it does after a clear.
         change.emptied = selector is None or _is_left_by_a_port(change.impairer, view)
+        if not change.emptied and view.device is not None:
+            change.kept = view.kept or "a repair without --port removes it"
         return
     if selector is None:
         if not _has_root_of_ottos(state):
@@ -2121,6 +2147,7 @@ async def _clear(change: SiteChange) -> None:
             return
         target = _without_selector(state, selector)
     _ensure_writable(change, view, Write.REMOVE)
+    ensure_can_build(change.impairer, target)
     # Said first, so that a clear that is cut short is finished and not left half done.
     change.emptied = site.way is Way.IN and target.kind == "clean"
 

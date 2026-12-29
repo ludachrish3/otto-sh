@@ -7,11 +7,12 @@ Wire formats, percent-encoded segments, framing via :mod:`otto.host.daemon`:
   ``otto-impair:v2:<link-id>:<netdev>:<port>:<proto-or-empty>``
 - v3 (per-selector timers):
   ``otto-impair:v3:<link-id>:<netdev>:<port>:<end-or-empty>:<proto-or-empty>:<side-or-empty>``
-- v4 (timers of what an interface receives, whole or per selector):
+- v4 (timers of what an interface receives, and of both ways when a host is impaired by itself,
+  whole or per selector):
   ``otto-impair:v4:<way>:<link-id>:<netdev>:<port>:<end>:<proto>:<side>``, each of the last
   four empty when it is not given. An empty port is the whole interface.
 
-The first three are timers of what an interface sends.
+The first three are always timers of what an interface sends.
 
 v1 stays parseable forever so repair cancels timers launched by older otto.
 The timer process's argv IS the state — discoverable via ``ps``, unambiguously
@@ -38,7 +39,7 @@ Each writer names its own version; a test holds the three equal to
 ``IMPAIR_SENTINEL_WRITE_VERSIONS`` (``otto.link.params``), so none can emit
 an undeclared one."""
 IMPAIR_SENTINEL_VERSION_V4 = "v4"
-"""The version of :func:`encode_impair_sentinel_v4`, for what an interface receives."""
+"""The version of :func:`encode_impair_sentinel_v4`, which names the way."""
 
 IMPAIR_PS_COMMAND: str = ps_scan_command(IMPAIR_SENTINEL_PREFIX, mark_failure=True)
 """The per-host expire-timer scan. Built by
@@ -99,13 +100,20 @@ def encode_impair_sentinel_v4(
     return encode_token(IMPAIR_SENTINEL_PREFIX, IMPAIR_SENTINEL_VERSION_V4, (way.value, *payload))
 
 
-def timer_sentinel(link_id: str, netdev: str, selector: Selector | None, way: Way = Way.OUT) -> str:
+def timer_sentinel(
+    link_id: str,
+    netdev: str,
+    selector: Selector | None,
+    way: Way = Way.OUT,
+    *,
+    names_way: bool = False,
+) -> str:
     """Return the sentinel for an expire timer.
 
-    v4 for what *netdev* receives; for what it sends, v3 for one *selector*
-    and v1 for the whole link.
+    v4 for what *netdev* receives, and with *names_way* for what it sends too.
+    Without that, what it sends has v3 for one *selector* and v1 for the whole link.
     """
-    if way is Way.IN:
+    if names_way or way is Way.IN:
         return encode_impair_sentinel_v4(link_id, netdev, selector, way)
     if selector is None:
         return encode_impair_sentinel(link_id, netdev)

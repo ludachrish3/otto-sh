@@ -1328,7 +1328,7 @@ class TestExpireOnAHostWithoutBash:
         lab, test1, _, _ = _bed()
         test1.qdisc_texts = ["", DELAY_50_TEXT]
 
-        async def failing(host, sentinel, argv):
+        async def failing(host, sentinel, argv, *, instead):
             printed = "bash: not found"
             return TimerLaunch("", CommandResult(status=Status.Failed, output=printed, retcode=127))
 

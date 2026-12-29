@@ -46,7 +46,7 @@ from .netem import dev_arg, is_receive_hook
 from .params import ImpairmentParams, LinkImpairer
 from .placement import LINK_SHOW_COMMAND, LinkInfo, parse_ip_link
 from .route import LOOPBACK_NETDEV
-from .site import SiteOwner
+from .site import Owner
 
 logger = logging.getLogger(__name__)
 
@@ -904,7 +904,7 @@ async def remove_device(host: Any, device: str, *, complete: bool = False) -> No
 ####################
 
 
-def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: SiteOwner) -> None:
+def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: Owner) -> None:
     """Refuse a device or a hook that is not otto's, or may not be."""
     if side.taken:
         raise ImpairmentRefusedError(
@@ -977,7 +977,7 @@ async def ensure_receive_works(
     netdev: str,
     links: dict[str, LinkInfo],
     impairer: LinkImpairer,
-    owner: SiteOwner,
+    owner: Owner,
     *,
     complete: bool = False,
 ) -> None:

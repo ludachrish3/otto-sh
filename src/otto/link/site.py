@@ -2,13 +2,14 @@
 
 A :class:`Site` is the place an impairment lives (a host, a netdev and the
 direction of traffic it shapes); a :class:`SiteRecord` is what was verified
-there; a :class:`SiteOwner` is the link's own words for error text. None of
-them reads or changes a host: the functions in :mod:`otto.link.sitecore` do.
+there; an :class:`Owner` is who asked, in words for error text: a link
+(:class:`SiteOwner`) or the host itself (:class:`HostOwner`). None of them
+reads or changes a host: the functions in :mod:`otto.link.sitecore` do.
 """
 
 import shlex
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from typing_extensions import final
 
@@ -18,7 +19,18 @@ from .params import ImpairmentParams, Selector
 if TYPE_CHECKING:
     from .placement import Placement
 
-__all__ = ["Site", "SiteOwner", "SiteRecord", "Way", "repair_line", "site_of"]
+__all__ = [
+    "HostOwner",
+    "Owner",
+    "Site",
+    "SiteOwner",
+    "SiteRecord",
+    "Way",
+    "host_repair_line",
+    "repair_line",
+    "selector_args",
+    "site_of",
+]
 
 
 @final
@@ -47,10 +59,24 @@ class SiteRecord:
     selector: Selector | None = None
     exempt: tuple[str, ...] = ()
 
+    timer: int | None = None
+    """The process id of the expire timer that was started and seen; 0 for one that was already
+    done when otto looked. ``None`` when none was started."""
+
 
 def site_of(placement: "Placement") -> Site:
     """Return the site a link placement lands on."""
     return Site(placement.host_id, placement.netdev, placement.way)
+
+
+def selector_args(selector: Selector | None) -> list[str]:
+    """Return the options of a repair command that name *selector*, none for everything."""
+    if selector is None:
+        return []
+    args = ["--port", selector.port_text]
+    args += ["--proto", selector.proto] if selector.proto else []
+    args += ["--side", selector.side] if selector.side else []
+    return args
 
 
 def repair_line(link: str | None, selector: Selector | None) -> str:
@@ -64,24 +90,107 @@ def repair_line(link: str | None, selector: Selector | None) -> str:
     """
     if link is None:
         return "otto link repair --all"
-    flags: list[str] = []
-    if selector is not None:
-        flags += ["--port", selector.port_text]
-        flags += ["--proto", selector.proto] if selector.proto else []
-        flags += ["--side", selector.side] if selector.side else []
+    flags = selector_args(selector)
     name = shlex.quote(link)
     words = [*flags, "--", name] if link.startswith("-") else [name, *flags]
     return " ".join(["otto link repair", *words])
 
 
+def host_repair_line(
+    host_id: str, netdev: str, way: Way | None = None, selector: Selector | None = None
+) -> str:
+    """Build the exact ``otto host <id> repair`` line that clears *selector*, or all, on *netdev*.
+
+    *way* is written when one way is meant. An interface's name can be
+    anything, so it is quoted as one word for the shell, and one that starts
+    with a dash is written so that the command takes it for no option.
+    """
+    named = ["-i", shlex.quote(netdev)]
+    if netdev.startswith("-"):
+        named = [shlex.quote(f"--interface={netdev}")]
+    direction = [] if way is None else ["--direction", way.value]
+    words = ["otto host", shlex.quote(host_id), "repair", *named, *direction]
+    return " ".join([*words, *selector_args(selector)])
+
+
+class Owner(Protocol):
+    """Who asked for the change of a site, and every word of an error text that comes from it.
+
+    The functions that change a site know neither links nor a host's verbs, so
+    they ask here what a refusal is about and what the user can run.
+    """
+
+    @property
+    def link_id(self) -> str:
+        """The label in an expire timer's tag."""
+        ...
+
+    @property
+    def finds_timers(self) -> bool:
+        """Whether its repair finds an expire timer whose impairment is gone."""
+        ...
+
+    @property
+    def names_way(self) -> bool:
+        """Whether its timers have the way in their tag also for what an interface sends."""
+        ...
+
+    @property
+    def whole(self) -> str:
+        """What an impairment of all ports is called."""
+        ...
+
+    @property
+    def repairs(self) -> str:
+        """What a repair is of, after the word *repair*."""
+        ...
+
+    @property
+    def look_line(self) -> str:
+        """The command that shows what is impaired."""
+        ...
+
+    @property
+    def both_ways(self) -> str:
+        """What follows a repair command that clears both ways though it names none, or ``""``."""
+        ...
+
+    def subject(self, site: Site) -> str:
+        """Return what already has an impairment that is in the way on *site*."""
+        ...
+
+    def place(self, site: Site) -> str:
+        """Return where on *site* two selectors collide."""
+        ...
+
+    def on(self, site: Site) -> str:
+        """Return where the ports of a full tree are, when :meth:`subject` does not say it."""
+        ...
+
+    def sends_only_hint(self, host_id: str) -> str:
+        """Return the option that impairs only what *host_id* sends."""
+        ...
+
+    def unmarked(self, site: Site) -> str:
+        """Return the refusal of a netem root without otto's mark on what *site* sends.
+
+        Empty when it is the one of any qdisc that otto did not create.
+        """
+        ...
+
+    def in_part(self, device: str) -> str:
+        """Return the refusal of a tree on *device* that is otto's in part, or ``""`` as above."""
+        ...
+
+    def repair_line(self, selector: Selector | None) -> str:
+        """Return the command that clears *selector* here, or all of it."""
+        ...
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class SiteOwner:
-    """The link a site belongs to, and every word of an error text that comes from it.
-
-    The functions that change a site know nothing of links, so they ask here
-    what a refusal is about and what the user can run.
-    """
+    """A link as the :class:`Owner` of a site it places on, or the sweep of all links."""
 
     link_id: str
     """The timer sentinel's id, and the id error texts print."""
@@ -98,28 +207,136 @@ class SiteOwner:
     interface sends: it looks for impairments, and at the timers of those."""
 
     @property
+    def names_way(self) -> bool:
+        """``False``: the timers of what is sent keep the tag that every otto can read."""
+        return False
+
+    @property
     def whole(self) -> str:
-        """What an impairment of all ports is called."""
+        """``whole-link``."""
         return "whole-link"
 
     @property
     def repairs(self) -> str:
-        """What a repair is of, after the word *repair*."""
+        """The link."""
         return "the link"
-
-    def subject(self, site: Site) -> str:  # noqa: ARG002 — a link is one, wherever it places
-        """Return what already has an impairment that is in the way on *site*."""
-        return f"link {self.link_id}"
-
-    def sends_only_hint(self, host_id: str) -> str:
-        """Return the option that impairs only what *host_id* sends."""
-        return f"--from {host_id}"
 
     @property
     def look_line(self) -> str:
-        """The command that shows what is impaired."""
+        """The list of all links."""
         return "otto link list"
 
+    @property
+    def both_ways(self) -> str:
+        """The repair of a link clears both directions. A sweep clears everything anyway."""
+        return "" if self.name is None else " (both directions)"
+
+    def subject(self, site: Site) -> str:  # noqa: ARG002 — a link is one, wherever it places
+        """Return the link's id."""
+        return f"link {self.link_id}"
+
+    def place(self, site: Site) -> str:
+        """Return the link's name, the direction and the interface."""
+        return f"{self.name} {self.direction} ({site.describe()})"
+
+    def on(self, site: Site) -> str:
+        """Return the interface, which :meth:`subject` does not name."""
+        return f" on {site.host_id}/{site.netdev}"
+
+    def sends_only_hint(self, host_id: str) -> str:
+        """Return ``--from``, which takes the sending end."""
+        return f"--from {host_id}"
+
+    def unmarked(self, site: Site) -> str:  # noqa: ARG002 — the same wherever it places
+        """Return nothing: a link that places there takes such a root for otto's."""
+        return ""
+
+    def in_part(self, device: str) -> str:  # noqa: ARG002 — the same on every device
+        """Return nothing: a link says of it what it says of any qdisc that is not otto's."""
+        return ""
+
     def repair_line(self, selector: Selector | None) -> str:
-        """Return the command that clears *selector* here, or all of it (:func:`repair_line`)."""
+        """Return the repair of the link (:func:`repair_line`)."""
         return repair_line(self.name, selector)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class HostOwner:
+    """The host itself as the :class:`Owner` of one *site* of its own."""
+
+    site: Site
+
+    @property
+    def link_id(self) -> str:
+        """The host's id."""
+        return self.site.host_id
+
+    @property
+    def finds_timers(self) -> bool:
+        """``True``: the repair of an interface looks for its timers, whatever is impaired."""
+        return True
+
+    @property
+    def names_way(self) -> bool:
+        """``True``: each way across an interface is impaired by itself."""
+        return True
+
+    @property
+    def whole(self) -> str:
+        """``whole-interface``."""
+        return "whole-interface"
+
+    @property
+    def repairs(self) -> str:
+        """The interface, with the command that does it."""
+        return f"it with '{self.repair_line(None)}'"
+
+    @property
+    def look_line(self) -> str:
+        """The host's own list."""
+        return f"otto host {shlex.quote(self.site.host_id)} impairments"
+
+    @property
+    def both_ways(self) -> str:
+        """Return ``""``: :meth:`repair_line` names the one way it clears."""
+        return ""
+
+    def subject(self, site: Site) -> str:
+        """Return the interface."""
+        return site.describe()
+
+    def place(self, site: Site) -> str:
+        """Return the interface."""
+        return site.describe()
+
+    def on(self, site: Site) -> str:  # noqa: ARG002 — said by subject
+        """Return nothing: :meth:`subject` is the interface."""
+        return ""
+
+    def sends_only_hint(self, host_id: str) -> str:  # noqa: ARG002 — the command names it
+        """Return ``--direction out``."""
+        return f"--direction {Way.OUT.value}"
+
+    def unmarked(self, site: Site) -> str:
+        """Return the refusal, with what can clear such a root."""
+        return (
+            f"{site.describe()} has a netem qdisc without otto's mark, so otto does not touch it "
+            "from the host. An earlier release of otto may have placed it; if so, "
+            f"'otto link repair <link>' clears it when a link places on {site.netdev}"
+        )
+
+    def in_part(self, device: str) -> str:
+        """Return the refusal, with what shows such a tree and what removes it."""
+        on = f"dev {shlex.quote(device)}"
+        return (
+            f"{self.site.host_id}/{device} has part of a tree with otto's mark, and otto cannot "
+            "tell whether the rest is somebody else's, so it does not touch it. "
+            f"'tc qdisc show {on}' and 'tc filter show {on}' show what is there. "
+            f"If all of it can go, run 'tc qdisc del {on} root' as root, and then "
+            f"'{self.repair_line(None)}', which ends the expire timers"
+        )
+
+    def repair_line(self, selector: Selector | None) -> str:
+        """Return the repair of the one way across the interface (:func:`host_repair_line`)."""
+        return host_repair_line(self.site.host_id, self.site.netdev, self.site.way, selector)

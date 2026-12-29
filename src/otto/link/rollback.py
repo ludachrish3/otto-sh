@@ -37,8 +37,7 @@ def is_gone(prior: "SiteView | None", view: "SiteView") -> bool:
 
 def _repair(change: "SiteChange", port: Selector | None) -> str:
     """Name the command that clears *port*, or everything, and that it takes a link's other way."""
-    both = "" if change.owner.name is None else " (both directions)"
-    return f"'{change.owner.repair_line(port)}'{both}"
+    return f"'{change.owner.repair_line(port)}'{change.owner.both_ways}"
 
 
 def repair_lines(change: "SiteChange", ports: list[Selector]) -> str:

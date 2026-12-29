@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from typing_extensions import final
 
+from .hostio import ImpairmentRefusedError
 from .params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
 from .receive import own_device_condition, removal_script, root_condition
 
@@ -21,6 +22,7 @@ __all__ = [
     "covers",
     "earlier_selector_clear_script",
     "earlier_whole_clear_script",
+    "ensure_can_build",
     "live_guard",
     "selector_clear_script",
     "selector_removal_commands",
@@ -199,6 +201,15 @@ def _ensure_guard_grows(current: ScopedState, target: ScopedState) -> None:
         )
 
 
+def ensure_can_build(impairer: LinkImpairer, target: ScopedState) -> None:
+    """Refuse a *target* with a guard when *impairer* cannot build one."""
+    if target.guard is None or target.kind == "clean" or impairer.supports_guard:
+        return
+    raise ImpairmentRefusedError(
+        f"{type(impairer).__name__} cannot build a guard, so it cannot build a guarded state"
+    )
+
+
 def _route_for(
     impairer: LinkImpairer, current: ScopedState | None, target: ScopedState
 ) -> _GuardRoute | None:
@@ -209,10 +220,7 @@ def _route_for(
         if current is not None:
             _ensure_guard_grows(current, target)
         return None
-    if not impairer.supports_guard:
-        raise ValueError(
-            f"{type(impairer).__name__} cannot build a guard, so it cannot build a guarded state"
-        )
+    ensure_can_build(impairer, target)
     return _guard_route(current, target)
 
 

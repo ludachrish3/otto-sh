@@ -12,6 +12,7 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
 from otto.link.roots import Ownership, RootKind, Write, may_write, root_kind
 
+from ._link_shared import LEAF_4
 from ._tc_render import GUARDED_ROOT_LINE, ROOT_LINE, apply_tc, filter_show_text
 from .test_netem import _ALTERED, _altered
 from .test_sitecore_guard import _Plain
@@ -30,7 +31,6 @@ UNMARKED = MARKED.replace("6f74:", "8001:")
 FOREIGN = "qdisc tbf 8002: root refcnt 2 rate 1Mbit burst 10Kb lat 50ms\n"
 CHILD = "qdisc fq_codel 8002: parent 6f74:1 limit 10240p flows 1024 quantum 1514\n"
 HOOK = "qdisc ingress ffff: parent ffff:fff1 ---------------- \n"
-LEAF_4 = "qdisc netem 40: parent 1:4 limit 1000 delay 50ms\n"
 
 K, L, M = RootKind, Ownership.LINK, Ownership.MARK
 STATES = ("not begun", "begun")

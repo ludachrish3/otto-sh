@@ -2,9 +2,7 @@
 
 import asyncio
 import inspect
-import itertools
 import re
-from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from unittest.mock import patch
@@ -34,15 +32,16 @@ from otto.link.netem import NetEmImpairer
 from otto.link.options import Interface
 from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
 from otto.link.receive import ALL_QDISCS_COMMAND, read_all_qdiscs, read_links
-from otto.link.sentinel import IMPAIR_PS_COMMAND, timer_sentinel
+from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.result import CommandResult
 from otto.utils import cli_exposed
 from tests._fixtures.dispatch import DispatchRunner
 from tests.conftest import active_context
 
+from ._link_shared import _lost, _printing, _timer
 from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text
 from ._tc_render import ROOT_LINE
-from ._timer_host import install_clock, timer_line
+from ._timer_host import install_clock
 from .test_receive_links import (
     D50,
     DEV,
@@ -86,37 +85,6 @@ async def _linked(**impair: Any) -> ReceiveHost:
     lab, test1 = _bed()
     await impair_link(lab, ident="edge", **{"params": D50, **impair})
     return test1
-
-
-def _timer(host: ReceiveHost, netdev: str, way: Way, selector: Selector | None = None) -> None:
-    """Have *host* list a process with the tag of such a timer."""
-    line = timer_line(4242 + len(host.timers.procs), "gone", netdev, selector)
-    ours, tag = (timer_sentinel("gone", netdev, selector, w) for w in (Way.OUT, way))
-    host.timers.seed(line.replace(ours, tag))
-
-
-def _printing(
-    host: ReceiveHost, command: str, change: Callable[[str], str], *, nth: int | None = None
-) -> None:
-    """Have *host* answer *command*, or its *nth* one, with what *change* makes of the answer."""
-    real, asked = host._read, itertools.count(1)
-
-    def read(cmd: str) -> CommandResult:
-        result = real(cmd)
-        if cmd != command or nth not in (None, next(asked)):
-            return result
-        return host._ok(cmd, change(result.output))
-
-    host._read = read  # type: ignore[method-assign]
-
-
-def _lost(host: ReceiveHost, command: str, error: Exception) -> None:
-    """Have the connection of *host* end with *error* when *command* is sent."""
-
-    def end() -> None:
-        raise error
-
-    host.timers.when(command, end)
 
 
 class TestAnImpairment:
