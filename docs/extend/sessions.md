@@ -63,7 +63,7 @@ On a terminal a program may act as it does for a person: page its output,
 colour it, or print a banner. Ask such a program not to (`git --no-pager`,
 `--color=never`) or open the session with `terminal=False`. In a local
 named session with a terminal, a line longer than the terminal's line limit
-(4095 characters on Linux, 1023 on macOS) is refused before anything is
+(4095 characters) is refused before anything is
 typed: by the session's `run()` (an `expects` answer included) and
 `send()`, and by an app shell's `cmd()` and its launch line. Each line of a
 several-line text is judged on its own, and so is each `send()`: a line

@@ -158,7 +158,7 @@ def test_a_marker_that_serves_no_target_selects_nothing(tmp_path: Path) -> None:
             id="binding-missing",
         ),
         pytest.param(
-            {("aarch64-apple-darwin", "3.10"): _failure("gojsonnet")},
+            {("aarch64-manylinux2014", "3.10"): _failure("gojsonnet")},
             "expected gojsonnet, but no binary-only resolution",
             id="expected-binding-fails",
         ),
@@ -258,7 +258,6 @@ def test_the_published_pin_names_the_platforms_the_marker_serves() -> None:
     assert set(cjm.NO_BINDING_315) == {
         "x86_64-manylinux_2_28",
         "aarch64-manylinux_2_28",
-        "aarch64-apple-darwin",
     }
 
 
@@ -345,11 +344,11 @@ def test_main_published_exits_1_naming_the_drift(capsys: pytest.CaptureFixture[s
 def test_main_published_exits_1_when_only_one_platform_has_published(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    run = _OnePlatformPublishes("aarch64-apple-darwin")
+    run = _OnePlatformPublishes("aarch64-manylinux_2_28")
     assert cjm.main(["--published"], run=run) == 1
     out = capsys.readouterr().out
     assert out.count("PyPI now publishes") == 1
-    assert f"aarch64-apple-darwin on Python {NEXT}: PyPI now publishes" in out
+    assert f"aarch64-manylinux_2_28 on Python {NEXT}: PyPI now publishes" in out
     assert "as pinned" not in out
 
 
@@ -370,9 +369,9 @@ def test_main_published_exits_2_when_the_index_cannot_be_asked(
 def test_the_target_decides_every_marker_variable_not_the_machine_running_the_check(
     tmp_path: Path,
 ) -> None:
-    """A clause on ``platform_system`` is seen as the target's own, whatever hosts the check."""
-    pyproject = _pyproject_with(tmp_path, "gojsonnet>=0.22.0,<0.23; platform_system == 'Darwin'")
-    assert cjm.selects("aarch64-apple-darwin", "3.14", pyproject=pyproject)
+    """A clause on ``platform_machine`` is seen as the target's own, whatever hosts the check."""
+    pyproject = _pyproject_with(tmp_path, "gojsonnet>=0.22.0,<0.23; platform_machine == 'aarch64'")
+    assert cjm.selects("aarch64-manylinux_2_28", "3.14", pyproject=pyproject)
     assert not cjm.selects("x86_64-manylinux_2_28", "3.14", pyproject=pyproject)
     (tmp_path / "b").mkdir()
     pyproject = _pyproject_with(tmp_path / "b", "gojsonnet>=0.22.0,<0.23; os_name == 'nt'")

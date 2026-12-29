@@ -830,7 +830,7 @@ jobs:
       # and nothing in uv.lock moves when it does: the marker selects none
       # under 3.15. This step asks PyPI directly, markers aside, whether
       # gojsonnet has a wheel usable on otto's baseline targets (Linux x86_64
-      # and aarch64 with a current glibc, macOS arm64; not any cp315 wheel,
+      # and aarch64 with a current glibc; not any cp315 wheel,
       # a musl-only one would not show), and reds the night it does; a probe that cannot ask PyPI reds too,
       # never reads "none". It runs before the climb, so a leg the job timeout
       # cancels mid-climb has still asked, and the climb runs whatever it
@@ -1101,7 +1101,7 @@ jobs:
   # which a host matches by itself; the matrix only gives each platform a
   # runner. One job checks every Python on its platform, one after the other,
   # and nox names each that failed: a job for each Python waited for a runner
-  # of its own, and GitHub cancelled the macOS ones that got none.
+  # of its own, and GitHub cancelled the ones that got none.
   packaging-offline-wheel:
     name: packaging-offline-wheel (build the wheel every cell installs)
     runs-on: ubuntu-latest
@@ -1146,12 +1146,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux x86_64 (glibc), Linux aarch64 and macOS arm64 stage for
+        # Linux x86_64 (glibc) and Linux aarch64 stage for
         # themselves, install and render. Windows is a machine people download
         # the wheels on, not one otto runs on: it stages the Linux x86_64
         # target and resolves the page's project for it, installing and
         # rendering nothing (noxfile.py's STAGING_ONLY_HOSTS).
-        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
+        runner: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -1172,8 +1172,8 @@ jobs:
           path: dist/
 
       # nox runs from a tool environment, not the project's: the dev group
-      # need not install on every platform. Linux and macOS install the wheel
-      # offline, so their tool environment holds the built wheel (binary
+      # need not install on every platform. Linux installs the wheel
+      # offline, so its tool environment holds the built wheel (binary
       # wheels only): the noxfile imports otto once it has staged. Windows
       # only stages, for the Linux x86_64 target, and imports nothing of
       # otto, so its tool environment holds nox alone and otto's wheel is
@@ -1290,8 +1290,7 @@ jobs:
             echo "renders a Jsonnet lab at collection and no binding installs on 3.15"
             echo "(a \"Jsonnet templating is not available\" failure there is expected)."
             echo "Both legs are also red when PyPI starts publishing a gojsonnet cp315"
-            echo "wheel usable on Linux x86_64, Linux aarch64 (a current glibc) or macOS"
-            echo "arm64, or when the"
+            echo "wheel usable on Linux x86_64 or Linux aarch64 (a current glibc), or when the"
             echo "watcher cannot reach PyPI. The watcher's error annotation says what to"
             echo "do: drop the python_version clause from gojsonnet's line in"
             echo "pyproject.toml, raise both expected-rungs, and promote the Python"

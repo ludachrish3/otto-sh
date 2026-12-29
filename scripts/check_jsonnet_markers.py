@@ -16,7 +16,7 @@ without a wheel for that Python, which says nothing about the binding.
 ``--published`` asks a different question, markers aside: does gojsonnet
 publish a binary wheel that installs on any :data:`NO_BINDING_315` target on the
 canary Python? That is a wheel usable on otto's baseline targets (a current
-glibc on Linux, Apple-silicon macOS), not any cp315 wheel: one for musl alone
+glibc on Linux), not any cp315 wheel: one for musl alone
 would not show. The pin says no, so the day an upstream release changes it the
 nightly canary says so, and the marker can follow (:func:`published`).
 
@@ -55,12 +55,11 @@ BOUND = (
     "x86_64-manylinux_2_28",
     "x86_64-manylinux2014",
     "aarch64-manylinux2014",
-    "aarch64-apple-darwin",
 )
 #: The targets that get no binding on the next-Python canary (:func:`canary_python`,
 #: 3.15 today), which otto does not declare yet: gojsonnet publishes no cp315
-#: wheel, so its marker stops at 3.14. They are Linux x86_64, Linux aarch64 and
-#: macOS arm64, the platforms its marker serves on supported Pythons, each
+#: wheel, so its marker stops at 3.14. They are Linux x86_64 and Linux aarch64,
+#: the platforms its marker serves on supported Pythons, each
 #: keyed by a current glibc (2.28), so a wheel tagged for any glibc up to it counts.
 #: With the markers evaluated (:func:`canary_problems`) they select no binding; probed
 #: with the markers aside (:func:`published`) PyPI has no wheel for them. The
@@ -70,7 +69,6 @@ BOUND = (
 NO_BINDING_315 = (
     "x86_64-manylinux_2_28",
     "aarch64-manylinux_2_28",
-    "aarch64-apple-darwin",
 )
 #: The documented gap: the marker selects the binding where it has no wheel for
 #: the target, so a binary-only resolve fails naming it, for every supported
@@ -170,7 +168,7 @@ def resolve(
     """Return the binding *pyproject* installs on *target* under Python *minor*, or ``None``.
 
     *target* is a uv ``--python-platform`` value (``x86_64-manylinux_2_28``,
-    ``aarch64-apple-darwin``, ...). Only binary wheels count
+    ``aarch64-manylinux2014``, ...). Only binary wheels count
     (``--only-binary :all:``), as an air-gapped install has nothing to build
     with. Raises :class:`ResolveFailedError` when no binary-only resolution
     exists.
@@ -232,10 +230,6 @@ def marker_environment(target: str, minor: str) -> dict[str, str]:
     """Return the marker variables of a host that *target* names, running CPython *minor*."""
     major, minor_number = minor.split(".")
     machine = target.split("-", 1)[0]
-    if "apple-darwin" in target:
-        return target_environment(
-            (int(major), int(minor_number)), "arm64" if machine == "aarch64" else machine, "Darwin"
-        )
     return target_environment((int(major), int(minor_number)), machine)
 
 

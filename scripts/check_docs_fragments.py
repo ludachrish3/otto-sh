@@ -27,7 +27,7 @@ PAGES: dict[str, tuple[str, str]] = {
         "overview.md",
         (
             "OTTOPATH lists the project roots otto loads, separated by the OS path "
-            "separator (: on Linux and macOS, ; on Windows), like PATH."
+            "separator (: on Linux, ; on Windows), like PATH."
         ),
     ),
     "settings-fields.md": (

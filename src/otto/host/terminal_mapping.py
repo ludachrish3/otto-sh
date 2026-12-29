@@ -18,7 +18,7 @@ has an exact inverse.
   terminal expands tabs otto turns it off on the session it opened:
   the bash handshake runs :data:`TABS_OFF_IEXTEN_ON_COMMAND` (``stty tab0``, the
   spelling GNU coreutils and every BusyBox ``stty`` measured accept;
-  ``-tabs`` is the opposite setting on both). BSD and macOS ``stty`` spell
+  ``-tabs`` is the opposite setting on both). BSD ``stty`` spells
   the setting differently (``oxtabs``); that has not been measured on such
   a host, and the tolerant invocation plus the calibration cover it (a
   terminal still expanding tabs is measured and warned about).

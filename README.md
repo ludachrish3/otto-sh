@@ -24,8 +24,8 @@ data.
 
 ## Installation
 
-Otto requires **Python 3.10** or later. Install the latest release from PyPI into a
-virtual environment:
+Otto runs on Linux and requires **Python 3.10** or later. Install the latest release from
+PyPI into a virtual environment:
 
 ```bash
 python3 -m venv .venv

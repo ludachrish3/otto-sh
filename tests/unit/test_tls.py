@@ -175,8 +175,7 @@ def test_a_certificate_the_os_store_does_not_know_is_refused(tmp_path, monkeypat
 
 @pytest.mark.skipif(
     sys.platform != "linux",
-    reason="SSL_CERT_FILE is an OpenSSL override; truststore reads the platform store"
-    " on macOS/Windows",
+    reason="SSL_CERT_FILE is an OpenSSL override; truststore reads the platform store on Windows",
 )
 def test_a_certificate_the_os_store_trusts_is_accepted(tmp_path, monkeypatch):
     """The guard that the OS-store path is REAL: with certifi in play this fails."""

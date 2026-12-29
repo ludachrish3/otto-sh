@@ -128,7 +128,7 @@ def test_without_follow_umask_a_new_file_stays_private_whatever_the_umask(tmp_pa
 
 
 def test_the_umask_is_read_without_proc_too(tmp_path, monkeypatch):
-    """Where ``/proc`` is absent (macOS), the umask is read by setting and restoring it."""
+    """Where ``/proc`` is absent, the umask is read by setting and restoring it."""
     real_open = Path.open
 
     def no_proc(self, *args, **kwargs):

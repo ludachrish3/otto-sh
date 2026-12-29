@@ -79,7 +79,7 @@ prompting: settings, schemas, an example lab, tests and an init module. Then
 `export OTTOPATH=/home/me/acme` in the shell that runs otto.
 
 **`OTTOPATH`** lists the project roots otto loads, separated by the OS path
-separator (`:` on Linux and macOS, `;` on Windows), like `PATH`. To work on a
+separator (`:` on Linux, `;` on Windows), like `PATH`. To work on a
 project, add its project root to `OTTOPATH`. A root listed twice, under any
 spelling, is loaded once. `OTTOPATH` is the only place otto looks: the current
 directory is never searched, even when it is a project root. A command that

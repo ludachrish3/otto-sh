@@ -83,9 +83,6 @@ _STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 _DISCARD_READS = 16
 # One poll step while the stop waits for the session to empty.
 _POLL = 0.02
-# How long one ``ps`` call may take (macOS, which has no /proc) before its
-# answer counts as unreadable.
-_PS_TIMEOUT = 5.0
 
 
 class _Stop(Exception):  # noqa: N818 — a control-flow signal, not an error
@@ -158,38 +155,15 @@ def _reap(pid: int, within: float, *, each_poll: "Callable[[], None] | None" = N
 _PROC = Path("/proc")
 
 
-def _parse_ps(text: str) -> dict[int, bool]:
-    """Read ``ps -o pid= -o stat=`` output: each process id, and whether it shows as a zombie."""
-    return {
-        int(words[0]): words[1].startswith("Z")
-        for words in (line.split() for line in text.splitlines())
-        if len(words) == 2 and words[0].isdigit()  # noqa: PLR2004 — pid and state
-    }
+def _all_pids() -> list[int]:
+    """Every process id on this machine, from ``/proc``; none where it cannot be read.
 
-
-def _all_pids() -> dict[int, bool | None]:
-    """Every process id on this machine, and whether it shows as a zombie: ``/proc``, else ``ps``.
-
-    ``/proc`` does not say the state in its listing (``None``); :func:`_zombie`
-    reads it there.
+    The listing does not say each process's state; :func:`_zombie` reads it.
     """
-    if _PROC.is_dir():
-        return {int(entry.name): None for entry in _PROC.iterdir() if entry.name.isdigit()}
-    import subprocess  # macOS: no /proc
-
-    # Bounded, as parent_of's is: a listing that does not come lists nothing.
     try:
-        listed = subprocess.run(
-            # One -o per column: POSIX ps reads all after the first "=" as one header.
-            ["ps", "-A", "-o", "pid=", "-o", "stat="],  # noqa: S607 — ps from PATH, as any shell finds it
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_PS_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    return dict(_parse_ps(listed.stdout))
+        return [int(entry.name) for entry in _PROC.iterdir() if entry.name.isdigit()]
+    except OSError:
+        return []
 
 
 def _zombie(pid: int) -> bool:
@@ -203,30 +177,13 @@ def _zombie(pid: int) -> bool:
 
 
 def parent_of(pid: int) -> int | None:
-    """Return *pid*'s parent process id (``/proc``, else ``ps``); ``None`` if it cannot be read."""
-    if _PROC.is_dir():
-        try:
-            stat = (_PROC / str(pid) / "stat").read_text()
-        except OSError:
-            return None
-        fields = stat[stat.rfind(")") + 2 :].split()
-        return int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else None
-    import subprocess  # macOS: no /proc
-
-    # Bounded: the caller is otto's own teardown, which must not wait on a
-    # stalled ``ps``. An answer that does not come in time is "cannot be read".
+    """Return *pid*'s parent process id from ``/proc``; ``None`` if it cannot be read."""
     try:
-        listed = subprocess.run(  # noqa: S603 — a fixed argv but for a pid
-            ["ps", "-o", "ppid=", "-p", str(pid)],  # noqa: S607 — ps from PATH, as any shell finds it
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_PS_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        stat = (_PROC / str(pid) / "stat").read_text()
+    except OSError:
         return None
-    words = listed.stdout.split()
-    return int(words[0]) if len(words) == 1 and words[0].isdigit() else None
+    fields = stat[stat.rfind(")") + 2 :].split()
+    return int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else None
 
 
 def _members(sid: int) -> list[tuple[int, bool]]:
@@ -240,12 +197,12 @@ def _members(sid: int) -> list[tuple[int, bool]]:
     whole length and make every ``KILL`` sweep find something.
     """
     me, found = os.getpid(), []
-    for pid, zombie in _all_pids().items():
+    for pid in _all_pids():
         if pid == me:
             continue
         with contextlib.suppress(OSError):
             if os.getsid(pid) == sid:
-                found.append((pid, _zombie(pid) if zombie is None else zombie))
+                found.append((pid, _zombie(pid)))
     return found
 
 

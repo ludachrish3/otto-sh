@@ -42,7 +42,6 @@ new name is a new library whose discovery otto now holds to the linker cache.
 """
 
 DIRECT_LOADS = {
-    "darwin": {"libnettle.8.dylib", "libnettle.9.dylib"},
     "linux": {"libnettle.so.8", "libnettle.so.9"},
 }
 """What asyncssh loads by absolute path, per platform, before it asks ``find_library``.
@@ -138,8 +137,8 @@ def test_the_platform_lookup_is_put_back() -> None:
 def test_a_platform_without_the_cache_leg_keeps_its_own_lookup() -> None:
     """Where the stdlib has no linker-cache leg, asyncssh loads through ``find_library`` as is.
 
-    Only the glibc branch of ``ctypes.util`` defines the leg; macOS and the
-    BSDs resolve a library without starting a compiler, so there is nothing to
+    Only the glibc branch of ``ctypes.util`` defines the leg; a libc without it
+    resolves a library without starting a compiler, so there is nothing to
     hold back there.
     """
     script = (

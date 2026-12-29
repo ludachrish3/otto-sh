@@ -559,7 +559,7 @@ declined*: the dry run stopped before the call, at a step it needed first (an
 
 - A user the host does not have (the call fails after the attempt).
 - Other shell dialects than the default.
-- The local host off POSIX.
+- The local host off Linux.
 - A console host with no login.
 - One login with two passwords for two protocols.
 - A host reached through a hop (it changes the connection, not who the work is done as).

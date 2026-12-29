@@ -218,7 +218,6 @@ def test_the_powershell_loop_stages_the_same_pythons_as_the_bash_loop():
 _RUNNER_PLATFORM = {
     "ubuntu-latest": "linux",
     "ubuntu-24.04-arm": "linux",
-    "macos-15": "darwin",
     "windows-latest": "win32",
 }
 
@@ -227,7 +226,7 @@ def test_nightly_runs_every_cell_on_every_python_with_no_exclusion():
     """Each platform's one job runs every Python of PYTHON_VERSIONS, and no cell is excluded.
 
     One job for each platform, because a job for each Python waited for a runner of its own,
-    and GitHub cancelled the macOS ones that got none (#2427). The nox session runs every
+    and GitHub cancelled the ones that got no runner (#2427). The nox session runs every
     Python when it is named without one, and the job installs exactly those.
 
     A cell renders a template under the installed binding, so it could not run where the

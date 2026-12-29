@@ -1397,13 +1397,6 @@ OFFLINE_CELLS: "tuple[OfflineCell, ...]" = (
         target="aarch64-manylinux2014",
         platforms=("manylinux2014_aarch64",),
     ),
-    OfflineCell(
-        sys_platform="darwin",
-        machine="arm64",
-        musl=False,
-        target="aarch64-apple-darwin",
-        platforms=("macosx_11_0_arm64",),
-    ),
 )
 
 

@@ -46,14 +46,14 @@ dependencies = [
     "fastapi>=0.135.1,<0.163",
     # Jsonnet lab and inventory templates (`otto.templating`): the Go `gojsonnet`,
     # imported only inside `otto.templating.binding.load_binding`. It ships
-    # per-version manylinux2014 wheels for Linux x86_64 and aarch64 and for
-    # Apple-silicon macOS. Every other platform gets no binding: otto installs,
+    # per-version manylinux2014 wheels for Linux x86_64 and aarch64. Every
+    # other platform gets no binding: otto installs,
     # and a template fails with the one "no binding" error
     # (docs/dependencies.md, "Known gaps"). The `python_version` clause:
     # gojsonnet 0.22.0 publishes no cp315 wheel. Keeping the clause means otto
     # still installs on 3.15 instead of building from source, which needs Go.
     # Drop it once a wheel ships (#1210).
-    "gojsonnet>=0.22.0,<0.23; python_version < '3.15' and ((sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64'))",
+    "gojsonnet>=0.22.0,<0.23; python_version < '3.15' and sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # Requirement/marker/specifier evaluation for the dependency preflight
     # (`otto.env.preflight`). Already resolved transitively (pytest);
     # declared directly because we now import it directly.
