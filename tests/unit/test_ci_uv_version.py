@@ -124,6 +124,7 @@ def test_the_light_jobs_are_the_ones_known() -> None:
         "ci.yml:budget-scope",
         "ci.yml:gate-admission",
         "ci.yml:playwright-version",
+        "local-gate-stamp.yml:stamp",
         "nightly.yml:playwright-version",
     ]
 

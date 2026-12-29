@@ -73,8 +73,8 @@ concurrency:
 
 jobs:
   # ci.yml's gate-admission, step for step and with the same time limit (a test compares them
-  # all): the bed lanes wait for the local-gate status of the head, so that a pull request that is
-  # still being gated does not start them. A manual run has no pull request and no status to await,
+  # all): the bed lanes wait for the local-gate status of the head when its plan stamps a lane, so
+  # that a pull request that is still being gated does not start them. A manual run has no pull request and no status to await,
   # and a Dependabot pull request has none either (ci.yml's own rule, in AWAIT_LOCAL_GATE). Its
   # first step, which ci.yml lacks, turns `runs` into the list of copies; the steps after the
   # shared ones set up a checkout, uv and Python where the shared ones did not (every event), and

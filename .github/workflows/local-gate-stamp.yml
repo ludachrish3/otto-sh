@@ -1,0 +1,58 @@
+name: Local-gate stamp
+
+# `main`'s ruleset requires the `local-gate` status on every pull request. A head
+# that needs no local gate gets it here, from `main`'s code, once CI passed on it:
+# a pull request that is Dependabot's alone, or one whose plan over its merge base
+# stamps no lane (`gate_scope.Plan.needs_local_gate`) and that nobody gated with
+# `make gate-tip`. Nobody else posts it for such a head: `gate-admission` runs the
+# head's own code, so it only decides whether CI starts and never whether a head
+# may merge ("Gating a branch before it lands" in docs/contributing.md).
+#
+# It runs on `workflow_run`, not as a CI job: CI runs the head's code (a bump's new
+# third-party packages, a fork's edits), and that code must never hold a token that
+# can write a status. A `workflow_run` workflow runs from the default branch with
+# this file's permissions. It never runs or checks out the pull request's code: it
+# checks out main with no kept credentials, fetches the head's commit as git
+# objects only, and reads them through git (the oracle parses sources, it imports
+# none). It acts on a run of ci.yml only, not on any workflow that happens to be
+# named CI. A head whose CI finished before this file reached main gets no status
+# until CI runs again on it (a re-run, or a push). `stamp-ungated` decides.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+jobs:
+  stamp:
+    name: Stamp a head that needs no local gate
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/ci.yml'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The same uv, Python and `--with tomli` as ci.yml's gate-admission: the oracle
+      # imports tomli, and nothing else beyond the standard library. No uv cache (playwright-version's
+#   comment in ci.yml says why a near-empty cache must not save).
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
+      - name: Set up Python 3.10
+        run: uv python install 3.10
+      - name: Post local-gate on a head that needs no local gate, once its CI passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: uv run --no-project --with tomli python scripts/local_gate_status.py stamp-ungated --repo-slug "$GITHUB_REPOSITORY" --sha "$HEAD_SHA"

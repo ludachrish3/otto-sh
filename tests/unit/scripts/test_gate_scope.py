@@ -617,9 +617,6 @@ def test_special_trees_route_to_their_lanes_and_never_to_quick():
     # only the bed goals reach the tip; the busybox bed module reaches the bed half
     assert gs.commands(scope, tip=True, base="origin/main") == [
         "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
         "make coverage-bed",
         "make chaos",
         "make chaos-embedded",
@@ -1266,10 +1263,7 @@ def test_a_workflow_routes_to_the_guards_that_pin_it_not_the_full_gate(workflow)
         "make quick-guards",
     ]
     assert not set(gs.FULL_GATE) & set(commit)
-    assert gs.commands(scope, tip=True, base="origin/main") == [
-        "make check-breaking",
-        "make check-vocabulary",
-    ]
+    assert gs.commands(scope, tip=True, base="origin/main") == ["make check-breaking"]
 
 
 def test_a_workflow_beside_a_src_file_adds_its_readers_to_the_src_column():
@@ -1333,7 +1327,7 @@ def test_a_reader_row_with_no_readers_is_no_surviving_reader(monkeypatch, path, 
     assert scope.full_at_commit == [f"{path}: no surviving reader"]
 
 
-def test_a_workflow_beside_a_script_runs_its_readers_and_a_static_tip():
+def test_a_workflow_beside_a_script_runs_its_readers_and_names_no_tip_lane():
     workflow, script = ".github/workflows/nightly.yml", "scripts/gate_scope.py"
     scope = gs.classify(
         [gs.Change(workflow, "M"), gs.Change(script, "M")],
@@ -1348,12 +1342,7 @@ def test_a_workflow_beside_a_script_runs_its_readers_and_a_static_tip():
     assert _WORKFLOW_QUICK in commit, "the workflow's readers run though no test class does"
     assert "make quick-guards" in commit
     assert not set(gs.FULL_GATE) & set(commit)
-    assert gs.commands(scope, tip=True, base="origin/main") == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    assert gs.commands(scope, tip=True, base="origin/main") == ["make check-breaking"]
 
 
 def test_every_path_and_lane_the_tables_name_exists():
@@ -1502,11 +1491,10 @@ def test_commands_for_each_class():
     ]
     docs = _s([gs.DOCS], files=["docs/a.md"])
     assert gs.commands(docs, tip=False, base=base) == [cb, cv, "make docs"]
-    assert gs.commands(docs, tip=True, base=base) == [cb, cv], "the docs build is CI's"
+    assert gs.commands(docs, tip=True, base=base) == [cb], "the docs build is CI's"
     web = _s([gs.WEB], files=["web/src/App.tsx"])
     assert gs.commands(web, tip=False, base=base) == [cb, cv, "make check-ts", "make test-ts"]
-    assert gs.commands(web, tip=True, base=base) == [cb, cv], "TypeScript is CI's"
-    static = ["make check-python", "make collect-check"]
+    assert gs.commands(web, tip=True, base=base) == [cb], "TypeScript is CI's"
     leaf = _s([gs.TESTS_LEAF], quick=["tests/unit/cli"], files=["tests/unit/cli/test_a.py"])
     assert gs.commands(leaf, tip=False, base=base) == [
         cb,
@@ -1515,14 +1503,14 @@ def test_commands_for_each_class():
         "uv run ruff check tests/unit/cli/test_a.py",
         "make lint-arch",
     ]
-    assert gs.commands(leaf, tip=True, base=base) == [cb, cv, *static]
+    assert gs.commands(leaf, tip=True, base=base) == [cb], "the static lanes are CI's"
     bed_leaf = _s(
         [gs.TESTS_LEAF],
         quick=["tests/integration/cli"],
         files=["tests/integration/cli/test_a.py"],
         bed_modules=["tests/integration/cli/test_a.py"],
     )
-    assert gs.commands(bed_leaf, tip=True, base=base) == [cb, cv, *static, "make coverage-bed"]
+    assert gs.commands(bed_leaf, tip=True, base=base) == [cb, "make coverage-bed"]
     structural = _s(
         [gs.TESTS_STRUCTURAL], quick=["tests/unit/cli"], files=["tests/unit/cli/test_a.py"]
     )
@@ -1564,13 +1552,11 @@ def test_commands_for_each_class():
     ]
     assert gs.commands(src, tip=True, base=base) == [
         cb,
-        cv,
-        *static,
         "make coverage-bed",
         "make conformance-bed",
-    ], "a src-leaf tip: the static lanes, the bed half of coverage, its bed lane"
+    ], "a src-leaf tip: the bed half of coverage, its bed lane"
     whole = _s([gs.SRC_LEAF], quick=["tests/unit"], packages=["utils"], files=["src/otto/utils.py"])
-    assert gs.commands(whole, tip=True, base=base) == [cb, cv, *static, "make coverage-bed"], (
+    assert gs.commands(whole, tip=True, base=base) == [cb, "make coverage-bed"], (
         "a whole-unit-tree row is a src-leaf tip like any other"
     )
     scripts = _s([gs.SCRIPTS], files=["scripts/gate_tip.py"])
@@ -1581,11 +1567,11 @@ def test_commands_for_each_class():
         "uv run ty check --extra-search-path . scripts/gate_tip.py",
         "uv run ruff check scripts/gate_tip.py",
     ]
-    assert gs.commands(scripts, tip=True, base=base) == [cb, cv, *static], (
+    assert gs.commands(scripts, tip=True, base=base) == [cb], (
         "a script only hostless tests exercise takes no lease"
     )
     bed_script = _s([gs.SCRIPTS], files=["scripts/bed_lease.py"])
-    assert gs.commands(bed_script, tip=True, base=base) == [cb, cv, *static, "make coverage-bed"]
+    assert gs.commands(bed_script, tip=True, base=base) == [cb, "make coverage-bed"]
     esc = _s([gs.ESCALATE], files=["Makefile"], bed=["make stability-unix COUNT=1"])
     assert gs.commands(esc, tip=False, base=base) == [
         cb,
@@ -1596,8 +1582,6 @@ def test_commands_for_each_class():
     ]
     assert gs.commands(esc, tip=True, base=base) == [
         cb,
-        cv,
-        *static,
         "make coverage-bed",
         "make stability-unix COUNT=1",
     ]
@@ -1612,12 +1596,7 @@ def test_commands_for_each_class():
         for files in (paths, []):
             rider = _s([gs.ESCALATE], files=files, paths=paths)
             assert gs.commands(rider, tip=False, base=base) == [cb, cv, *gs.FULL_GATE], paths
-            assert gs.commands(rider, tip=True, base=base) == [
-                cb,
-                cv,
-                *static,
-                "make coverage-bed",
-            ], paths
+            assert gs.commands(rider, tip=True, base=base) == [cb, "make coverage-bed"], paths
     full = _s(
         [gs.DOCS, gs.FULL],
         files=["docs/a.md", "uv.lock"],
@@ -1640,14 +1619,14 @@ def test_commands_for_each_class():
         "make lint-arch",
         "make conformance",
     ]
-    assert gs.commands(special, tip=True, base=base) == [cb, cv, *static, "make conformance-bed"]
+    assert gs.commands(special, tip=True, base=base) == [cb, "make conformance-bed"]
     hostless_special = _s(
         [gs.TESTS_LEAF],
         files=["tests/busybox/test_x.py"],
         special=["make busybox"],
         special_tip=["make busybox"],
     )
-    assert gs.commands(hostless_special, tip=True, base=base) == [cb, cv, *static], (
+    assert gs.commands(hostless_special, tip=True, base=base) == [cb], (
         "a special row whose goal is not a bed goal stays at the commit"
     )
 
@@ -1672,9 +1651,6 @@ def test_a_full_column_keeps_the_special_lanes():
     ]
     assert gs.commands(both, tip=True, base=base) == [
         cb,
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
         "make coverage-bed",
         "make conformance-bed",
     ]
@@ -1689,13 +1665,7 @@ def test_the_union_composes_every_class_before_deduplication():
         files=["src/otto/cli/x.py", "web/src/App.tsx", "docs/a.md"],
     )
     at_tip = gs.commands(mixed, tip=True, base=base)
-    assert at_tip == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-        "make coverage-bed",
-    ], at_tip
+    assert at_tip == ["make check-breaking", "make coverage-bed"], at_tip
     at_commit = gs.commands(mixed, tip=False, base=base)
     assert at_commit == [
         "make check-breaking",
@@ -1719,9 +1689,6 @@ def test_the_union_composes_every_class_before_deduplication():
     ], "the full gate's own `make check-ts` is not run a second time"
     assert gs.commands(escalated, tip=True, base=base) == [
         "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
         "make coverage-bed",
     ]
 
@@ -1947,13 +1914,20 @@ def test_the_census_refuses_a_line_it_cannot_read():
 
 def test_the_full_gate_is_pinned_literally():
     """Written out, not derived: dropping a line from the production constant reddens this."""
-    assert gs.FULL_GATE == ["make check-python", "make check-ts", "make docs", "make coverage-bed"]
+    assert gs.FULL_GATE == [
+        "make check-python",
+        "make check-ts",
+        "make collect-check",
+        "make docs",
+        "make coverage-bed",
+    ]
     full = _s([gs.FULL], files=["uv.lock"], unknown=["uv.lock"], full_commit=["no row: uv.lock"])
     assert gs.commands(full, tip=False, base="origin/main") == [
         "make check-breaking",
         "make check-vocabulary",
         "make check-python",
         "make check-ts",
+        "make collect-check",
         "make docs",
         "make coverage-bed",
     ]
@@ -2032,7 +2006,7 @@ def test_every_row_item_the_tip_does_not_run_is_in_ci_s_hostless_selection(
 
 def test_no_tip_list_runs_the_hostless_matrix_locally():
     """The hostless sessions, docs and TypeScript are the pull request's CI (#795): every
-    tip line over the real tracked modules names only static, bed or live goals. (The commit
+    tip line over the real tracked modules names only bed or live goals. (The commit
     column is not checked here: `goals()` validates it against the same union plus the
     commit-only goals, so such a check could only fail by raising.)"""
     tip_goals = set(gs.STAMPED_GOALS + gs.LIVE_GOALS)
@@ -2342,12 +2316,7 @@ def test_a_measured_matrix_routes_its_readers_as_tests_leaf_changes():
         line.startswith('make quick PATHS="tests/unit/test_matrix_downgrades.py') for line in commit
     )
     tip = gs.commands(scope, tip=True, base="origin/main")
-    assert tip == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    assert tip == ["make check-breaking"]
 
 
 def test_a_measured_matrix_whose_readers_are_gone_is_a_full_gate():
@@ -2426,20 +2395,12 @@ def test_head_tree_and_tip_commands_read_the_given_revision(tmp_path):
     env = git_env(repo)
     assert "tests/unit/other/test_c.py" not in gs.head_tree(repo, env, tip)
     assert "tests/unit/other/test_c.py" in gs.head_tree(repo, env, "HEAD")
-    # a hostless tests-leaf tip: the live line ranged to the tip's sha, the static lanes
-    assert gs.tip_commands(repo, base, tip, env) == [
-        f"make check-breaking RANGE={base}..{tip}",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    # a hostless tests-leaf tip: the live line ranged to the tip's sha, and no lane
+    assert gs.tip_commands(repo, base, tip, env) == [f"make check-breaking RANGE={base}..{tip}"]
     # at HEAD, test_b.py is integration-marked: the bed half joins. Reading sources at the
     # tip is what keeps the tip off the bed
     assert gs.tip_commands(repo, base, "HEAD", env) == [
         f"make check-breaking RANGE={base}..HEAD",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
         "make coverage-bed",
     ]
 
@@ -2466,25 +2427,31 @@ def test_tip_commands_read_the_tree_at_the_given_revision(tmp_path):
     _git(repo, "commit", "-qm", "after the tip: the only reader goes")
     env = git_env(repo)
     # at the tip the reader exists: a hostless tests-leaf route over it
-    assert gs.tip_commands(repo, base, tip, env) == [
-        f"make check-breaking RANGE={base}..{tip}",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    assert gs.tip_commands(repo, base, tip, env) == [f"make check-breaking RANGE={base}..{tip}"]
     # at HEAD it is gone: the measured matrix has no surviving reader, a `full_at_commit`
     # reason, so the tip falls back to the bed half
     assert gs.tip_commands(repo, base, "HEAD", env) == [
         f"make check-breaking RANGE={base}..HEAD",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
         "make coverage-bed",
     ]
 
 
-def test_the_report_ends_with_the_gate_tip_remedy_only_when_something_lands():
-    scope = _scope([gs.Change("docs/a.md", "M")])
+def test_the_report_ends_with_the_gate_tip_remedy_only_when_a_lane_is_stamped():
+    docs = _scope([gs.Change("docs/a.md", "M")])
+    text = gs.render(
+        docs,
+        docs,
+        base="origin/main",
+        merge_base="abc",
+        commit_range="a..b",
+        tip_range="a..b",
+        count=1,
+    )
+    assert text.rstrip().endswith(
+        "no local gate is needed: the tip stamps no lane, so GitHub's checks decide"
+    )
+    assert "make gate-tip" not in text
+    scope = _scope([gs.Change("src/otto/host/unix.py", "M")])
     text = gs.render(
         scope,
         scope,
@@ -2494,7 +2461,9 @@ def test_the_report_ends_with_the_gate_tip_remedy_only_when_something_lands():
         tip_range="a..b",
         count=1,
     )
+    assert "make docs-captures-check" in text, "a lane that is stamped"
     assert text.rstrip().endswith("run them and stamp the tree: make gate-tip")
+    scope = docs
     text = gs.render(
         scope,
         None,
@@ -2662,9 +2631,8 @@ def test_a_whole_release_range_needs_only_live_lanes():
     }
     changes = [gs.Change(path, "M") for (rev, path) in files if rev == "head"]
     tip = gs.commands(_scope(changes, files), tip=True, base="origin/main")
-    # the CHANGELOG is a changed path: the release owes the seconds-long vocabulary guard
-    assert tip == ["make check-breaking", "make check-vocabulary"]
-    assert [line for line in tip if not gt.is_live(line)] == ["make check-vocabulary"]
+    assert tip == ["make check-breaking"]
+    assert [line for line in tip if not gt.is_live(line)] == []
 
 
 @pytest.mark.parametrize(
@@ -2731,7 +2699,7 @@ def test_a_docs_page_change_does_not_run_the_captures_drift_check():
     assert "make docs-captures-check" not in gs.commands(scope, tip=True, base="origin/main")
 
 
-# ── the slim tip: goal classes, the static and bed reach, one plan() for every consumer ──
+# ── the slim tip: goal classes, the bed reach, one plan() for every consumer ──
 
 
 def test_goal_classification_lives_in_the_oracle():
@@ -2753,7 +2721,10 @@ def test_goal_classification_lives_in_the_oracle():
         "chaos-embedded",
     ]
     assert gs.LIVE_GOALS == gs.RANGE_TARGETS == ["check-breaking"]
-    assert gs.STAMPED_GOALS == gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS
+    assert gs.STAMPED_GOALS == gs.BED_GOALS, "only a bed lane is stamped (#2439)"
+    for goal in gs.ALWAYS_GOALS + gs.STATIC_GOALS:  # working checks: classified, never stamped
+        assert gs.goals(f"make {goal}") == [goal]
+        assert goal not in gs.STAMPED_GOALS
     assert gs.goals("make check-breaking RANGE=a..b") == ["check-breaking"]
     assert gs.is_live("make check-breaking RANGE=a..b")
     assert gs.lane_key("make check-breaking RANGE=a..b") == "make check-breaking"
@@ -2768,10 +2739,10 @@ _BED_MARKED = "import pytest\npytestmark = pytest.mark.integration\ndef test_a()
 _HOSTLESS = "def test_a(): pass\n"
 
 
-def test_the_vocabulary_guard_is_an_always_goal_stamped_first():
+def test_the_vocabulary_guard_is_an_always_goal_of_the_commit_column_and_never_stamped():
     assert gs.ALWAYS_GOALS == ["check-vocabulary"]
-    assert gs.STAMPED_GOALS[: len(gs.ALWAYS_GOALS)] == gs.ALWAYS_GOALS
-    assert not set(gs.ALWAYS_GOALS) & set(gs.STATIC_GOALS + gs.BED_GOALS + gs.LIVE_GOALS)
+    assert not set(gs.ALWAYS_GOALS) & set(gs.STAMPED_GOALS + gs.LIVE_GOALS)
+    assert not set(gs.ALWAYS_GOALS) & set(gs.STATIC_GOALS + gs.BED_GOALS)
 
 
 @pytest.mark.parametrize(
@@ -2784,10 +2755,10 @@ def test_the_vocabulary_guard_is_an_always_goal_stamped_first():
         (".github/workflows/nightly.yml", {}),
     ],
 )
-def test_every_diff_runs_the_vocabulary_guard_first_at_the_tip_and_per_commit(path, sources):
+def test_every_diff_runs_the_vocabulary_guard_per_commit_and_never_at_the_tip(path, sources):
     s = _scope([gs.Change(path, "M")], sources)
     tip = gs.commands(s, **TIP)
-    assert tip[:2] == ["make check-breaking", "make check-vocabulary"], tip
+    assert "make check-vocabulary" not in tip, tip
     commit = gs.commands(s, tip=False, base="origin/main")
     assert commit[:2] == ["make check-breaking", "make check-vocabulary"], commit
 
@@ -2798,22 +2769,14 @@ def test_an_empty_range_runs_no_vocabulary_guard():
     assert gs.commands(s, tip=False, base="origin/main") == ["make check-breaking"]
 
 
-def test_a_docs_tip_is_the_live_line_and_the_vocabulary_guard():
-    assert gs.commands(_scope([gs.Change("docs/a.md", "M")]), **TIP) == [
-        "make check-breaking",
-        "make check-vocabulary",
-    ]
+def test_a_docs_tip_is_the_live_line_alone():
+    assert gs.commands(_scope([gs.Change("docs/a.md", "M")]), **TIP) == ["make check-breaking"]
 
 
-def test_a_hostless_test_change_earns_the_static_lanes_and_no_bed_lane():
+def test_a_hostless_test_change_earns_no_tip_lane_at_all():
     path = "tests/unit/cli/test_a.py"
     s = _scope([gs.Change(path, "M")], {("head", path): _HOSTLESS})
-    assert gs.commands(s, **TIP) == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    assert gs.commands(s, **TIP) == ["make check-breaking"]
     assert s.bed_modules == []
     assert not gs.bed_reach(s)
 
@@ -2822,12 +2785,7 @@ def test_a_script_change_takes_no_lease_unless_the_bed_half_runs_on_the_script()
     hostless = _scope([gs.Change("scripts/gate_scope.py", "M")])
     assert hostless.classes == [gs.SCRIPTS]
     assert not gs.bed_reach(hostless)
-    assert gs.commands(hostless, **TIP) == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    assert gs.commands(hostless, **TIP) == ["make check-breaking"]
     for status in ("M", "D"):
         bed = _scope([gs.Change("scripts/lab_health.py", status)])
         assert gs.bed_reach(bed), status
@@ -3131,13 +3089,7 @@ def test_the_bed_scripts_pin_follows_fixtures_conftests_and_marks(tmp_path):
 def test_a_bed_half_test_change_adds_coverage_bed(path, source):
     s = _scope([gs.Change(path, "M")], {("head", path): source})
     assert s.bed_modules == [path]
-    assert gs.commands(s, **TIP) == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-        "make coverage-bed",
-    ]
+    assert gs.commands(s, **TIP) == ["make check-breaking", "make coverage-bed"]
 
 
 def test_the_one_mixed_module_in_the_tree_is_in_the_bed_half():
@@ -3153,14 +3105,11 @@ def test_an_unreadable_mark_falls_back_to_the_bed_half():
     assert "make coverage-bed" in gs.commands(s, **TIP)
 
 
-def test_a_src_leaf_tip_is_static_plus_the_bed_half_plus_its_bed_lane():
+def test_a_src_leaf_tip_is_the_bed_half_plus_its_bed_lane():
     path = "src/otto/host/x.py"
     s = _scope([gs.Change(path, "M")], {("head", path): "x = 1\n"})
     assert gs.commands(s, **TIP) == [
         "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
         "make coverage-bed",
         "make conformance-bed",
         "make docs-captures-check",  # every src change can move a docs capture
@@ -3170,33 +3119,22 @@ def test_a_src_leaf_tip_is_static_plus_the_bed_half_plus_its_bed_lane():
 def test_an_escalating_tip_runs_no_quick_no_ty_and_no_docs():
     path = "src/otto/__init__.py"
     lines = gs.commands(_scope([gs.Change(path, "M")], {("head", path): ""}), **TIP)
-    assert lines[:5] == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-        "make coverage-bed",
-    ]
+    assert lines[:2] == ["make check-breaking", "make coverage-bed"]
     banned = ("make quick", "uv run", "make docs ", "make gate-fresh", "make coverage ")
     assert not any(line.startswith(banned) or line == "make docs" for line in lines)
 
 
-def test_a_python_file_classed_docs_still_earns_the_static_lanes():
+def test_a_python_file_classed_docs_names_no_static_lane_at_the_tip():
     path = "docs/examples/quickstart-x/run.py"
     s = _scope([gs.Change(path, "M")], {("head", path): "x=1\n"})
     assert gs.DOCS in s.classes
-    assert gs.static_reach(s)
-    assert gs.commands(s, **TIP)[:4] == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    tip = gs.commands(s, **TIP)
+    assert tip == ["make check-breaking", "make docs-captures-check"]
 
 
 def test_a_web_tip_is_the_live_line_and_the_commit_column_keeps_check_ts():
     s = _scope([gs.Change("web/src/a.ts", "M")], {("head", "web/src/a.ts"): ""})
-    assert gs.commands(s, **TIP) == ["make check-breaking", "make check-vocabulary"]
+    assert gs.commands(s, **TIP) == ["make check-breaking"]
     assert "make check-ts" in gs.commands(s, tip=False, base="origin/main")
 
 
@@ -3217,13 +3155,7 @@ def test_the_busybox_bed_row_has_no_full_tip_any_more():
     path = "tests/integration/busybox_bed/test_x.py"
     s = _scope([gs.Change(path, "M")], {("head", path): _HOSTLESS})
     assert not hasattr(s, "full_at_tip")
-    assert gs.commands(s, **TIP) == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-        "make coverage-bed",
-    ]
+    assert gs.commands(s, **TIP) == ["make check-breaking", "make coverage-bed"]
 
 
 def test_the_commit_full_column_is_static_lanes_then_the_bed_half():
@@ -3235,7 +3167,7 @@ def test_the_commit_full_column_is_static_lanes_then_the_bed_half():
     ]
 
 
-def test_an_improving_matrix_is_a_tests_leaf_change_that_earns_the_static_lanes():
+def test_an_improving_matrix_is_a_tests_leaf_change_that_names_no_tip_lane():
     # a re-dated matrix is release-owned (class none, the live line alone); a changed verdict
     # is an ordinary tests-leaf change whose readers are hostless unit tests
     path = "schemas/support_matrix.json"
@@ -3250,12 +3182,7 @@ def test_an_improving_matrix_is_a_tests_leaf_change_that_earns_the_static_lanes(
     )
     assert improved.classes == [gs.TESTS_LEAF]
     # the whole tip: no bed fallback for readers outside the bed half
-    assert gs.commands(improved, **TIP) == [
-        "make check-breaking",
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    assert gs.commands(improved, **TIP) == ["make check-breaking"]
 
 
 def test_plan_names_the_tip_in_the_live_line_and_the_stamped_keys(tmp_path):
@@ -3270,13 +3197,8 @@ def test_plan_names_the_tip_in_the_live_line_and_the_stamped_keys(tmp_path):
     )
     assert p.live == [f"make check-breaking RANGE={base}..{tip}"]
     # cli has no BED_LANES row; its src change can move a docs capture
-    assert p.stamped == [
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-        "make coverage-bed",
-        "make docs-captures-check",
-    ]
+    assert p.stamped == ["make coverage-bed", "make docs-captures-check"]
+    assert p.needs_local_gate
     assert _stamps_a_bed_lane(p)
 
 
@@ -3310,12 +3232,7 @@ def test_a_suspended_lane_leaves_the_plans_stamped_keys_for_its_suspended_list(
     tip = _git(repo, "rev-parse", "feature").strip()
     p = gs.plan(repo, base, tip, git_env(repo))
     assert p.suspended == ["make coverage-bed"]
-    assert p.stamped == [
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-        "make docs-captures-check",
-    ]
+    assert p.stamped == ["make docs-captures-check"]
     assert _stamps_a_bed_lane(p), "docs-captures-check still takes the lease"
     # the oracle's own list is unchanged: suspension is the plan's, not the scope's
     scope = _scope([gs.Change("tests/e2e/chaos/test_c.py", "M")])
@@ -3337,7 +3254,8 @@ def test_a_hosted_lane_leaves_the_stamped_keys_but_the_plan_still_reaches_the_be
     p = gs.plan(repo, base, tip, git_env(repo))
     assert p.hosted == bed_keys
     assert p.stamped == [key for key in before.stamped if key not in bed_keys]
-    assert p.stamped, "the static lanes are still stamped"
+    assert p.stamped == [], "a plan of hosted lanes alone stamps nothing"
+    assert not p.needs_local_gate
     assert not _stamps_a_bed_lane(p)
     assert p.reaches_bed is True
     assert p.suspended == []
@@ -3362,12 +3280,14 @@ def test_a_plan_with_no_bed_lane_does_not_reach_the_bed(tmp_path):
     assert p.reaches_bed is False
     assert not _stamps_a_bed_lane(p)
     assert p.hosted == []
+    assert p.stamped == [], "the static lanes are CI's, not the tip's"
+    assert not p.needs_local_gate
 
 
 def test_the_report_names_a_hosted_lane_with_its_job(monkeypatch):
     monkeypatch.setattr(gs, "HOSTED_LANES", {"make coverage-bed": "bed-job"})
     assert gs._rendered("make coverage-bed") == "  make coverage-bed  (hosted — CI job bed-job)"
-    assert gs._rendered("make check-python") == "  make check-python"
+    assert gs._rendered("make check-breaking") == "  make check-breaking"
 
 
 def test_the_rendered_report_names_a_hosted_lane_with_its_job(monkeypatch):
@@ -3384,7 +3304,7 @@ def test_the_rendered_report_names_a_hosted_lane_with_its_job(monkeypatch):
         count=1,
     )
     assert "\n  make coverage-bed  (hosted — CI job bed-job)\n" in report
-    assert "\n  make check-python\n" in report
+    assert "\n  make check-breaking\n" in report
 
 
 def test_a_lane_both_suspended_and_hosted_is_suspended_only(tmp_path, monkeypatch):
@@ -3873,7 +3793,8 @@ def test_a_provisioning_change_plans_the_hosted_lanes_for_github_and_the_rest_he
         gs.STABILITY_UNIX,
         gs.STABILITY_EMBEDDED,
     ]
-    assert p.stamped == ["make check-vocabulary", "make check-python", "make collect-check"]
+    assert p.stamped == []
+    assert not p.needs_local_gate
     assert p.reaches_bed is True
 
 

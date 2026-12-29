@@ -549,8 +549,8 @@ WORKFLOW_ROWS = {
     ".github/actions/bed-setup/action.yml": WORKFLOW_READERS,
     ".github/actions/bed-tree-clean/action.yml": WORKFLOW_READERS,
     ".github/workflows/bed.yml": WORKFLOW_READERS,
-    ".github/workflows/dependabot-local-gate.yml": WORKFLOW_READERS,
     ".github/workflows/kmodcov-guest-images.yml": WORKFLOW_READERS,
+    ".github/workflows/local-gate-stamp.yml": WORKFLOW_READERS,
     ".github/workflows/nightly.yml": WORKFLOW_READERS,
     ".github/workflows/owner-approval.yml": WORKFLOW_READERS,
     ".github/workflows/owner-approval-trigger.yml": WORKFLOW_READERS,
@@ -661,8 +661,7 @@ RELEASE_OWNED: "dict[str, Callable[[str, str], bool]]" = {
 ``release-kmodcov-matrix``) and bumps the version in ``pyproject.toml`` and
 ``uv.lock`` after its test stages have passed on the tree before them, so
 none of these edits can change a test's outcome. A change that passes its
-check is classed ``none``: it adds no lane and no stamp (the range's CHANGELOG
-edit still owes :data:`ALWAYS_GOALS`, as every changed path does), and the push gate
+check is classed ``none``: it adds no lane and no stamp, and the push gate
 does not ask the release to re-run coverage for its own commits (#660). Any
 other change to these files (a dependency, a tool setting, a verdict) is
 classified as before.
@@ -889,10 +888,11 @@ QUICK_EXCLUDED = frozenset(
     }
 )
 """The marks both `make quick` legs deselect (M_QUICK; pinned against the Makefile)."""
-STATIC_LANES = ["make check-python", "make check-ts", "make docs"]
+STATIC_LANES = ["make check-python", "make check-ts", "make collect-check", "make docs"]
 """The full commit column's lanes that run no test suite: lint and types (Python, then
-TypeScript), then docs. Together the first two are `make check`; they are spelled apart
-because the tip stamps `check-python` and runs no TypeScript lane (CI's `check-ts` job does)."""
+TypeScript), test collection, then docs. Together the first two are `make check`; they are
+spelled apart because no tip runs `check-python` (CI's `lint-python` and `typecheck-python`
+jobs do) and none runs a TypeScript lane (CI's `check-ts` job does)."""
 TEST_SUITE_LANES = ["make coverage-bed"]
 """The full commit column's lanes that run test suites; every static lane precedes them.
 
@@ -903,16 +903,16 @@ FULL_GATE = STATIC_LANES + TEST_SUITE_LANES
 """The full commit column, cheapest first: the static lanes (minutes) before the bed half,
 so that run by hand a lint, type or docs failure costs minutes, never the bed run's. An
 `escalate` or `full` commit, or one with a `full_at_commit` reason, runs it; the tip never
-does (`commands` composes the tip from `STATIC_GOALS`, `BED_GOALS` and the live line)."""
+does (`commands` composes the tip from the bed lanes and the live line)."""
 
-PYTHON_CLASSES = [TESTS_LEAF, TESTS_STRUCTURAL, SRC_LEAF, SCRIPTS, ESCALATE, FULL]
-"""The classes whose tip earns the static lanes (`static_reach`)."""
 ALWAYS_GOALS = ["check-vocabulary"]
-"""Tree-pure, hostless, stamped, seconds long: the tip runs them for EVERY landing whose
-range changes a path, whatever its classes (a docs-only diff included), because they scan
-every tracked file. They run first, cheapest first, and the commit column emits them too."""
+"""A working check, never a tip lane: the commit column runs it for EVERY range that changes a
+path, whatever its classes, because it scans every tracked file. It runs first, cheapest
+first. GitHub's `tests_hostless-3.10` job runs the same guard, which is what decides a landing."""
 STATIC_GOALS = ["check-python", "collect-check"]
-"""Tree-pure, hostless, stamped: the tip runs them for any Python-touching diff."""
+"""Working checks, never tip lanes: run by hand before a push (`make check-python` finds in a
+minute what CI's `lint-python` and `typecheck-python` jobs report later). The full commit
+column runs `check-python`. GitHub's required checks decide a landing."""
 BED_GOALS = [
     "coverage-bed",
     "coverage-bed-unix",
@@ -957,8 +957,8 @@ RANGE_TARGETS = ["check-breaking"]
 """The emitted targets that run a history check, whose RANGE defaults to origin/main..HEAD."""
 LIVE_GOALS = RANGE_TARGETS
 """History-dependent goals: run by the push itself over the pushed range, never stamped."""
-STAMPED_GOALS = ALWAYS_GOALS + STATIC_GOALS + BED_GOALS
-"""Every goal a tip can emit that the runner stamps by tree."""
+STAMPED_GOALS = BED_GOALS
+"""Every goal a tip can emit that the runner stamps by tree: the bed lanes."""
 SUSPENDED_LANES: "dict[str, str]" = {
     "make chaos": "the nightly runs it on GitHub (#2346)",
     "make chaos-embedded": "the nightly runs it on GitHub (#2346)",
@@ -1053,7 +1053,7 @@ def goals(line: str) -> "list[str]":
         found = [words[2]]
     else:
         raise UnknownGoalError(f"the oracle emitted a lane it does not classify: {line}")
-    known = STAMPED_GOALS + LIVE_GOALS + COMMIT_ONLY_GOALS
+    known = STAMPED_GOALS + LIVE_GOALS + ALWAYS_GOALS + STATIC_GOALS + COMMIT_ONLY_GOALS
     unknown = [g for g in found if g not in known]
     if not found or unknown:
         raise UnknownGoalError(f"the oracle emitted a lane it does not classify: {line}")
@@ -1728,7 +1728,7 @@ def full_gate(classes: "set[str]", full_at_commit: "list[str]") -> bool:
     """Decide whether the commit column is the full gate (:data:`FULL_GATE`).
 
     `escalate` and `full`, or any `full_at_commit` reason. The tip has no full gate: it is
-    composed from :func:`static_reach` and :func:`bed_reach` (`commands`).
+    composed from :func:`bed_reach` and the diff's bed lanes (`commands`).
     """
     return bool(classes & {ESCALATE, FULL}) or bool(full_at_commit)
 
@@ -1742,17 +1742,6 @@ def in_bed_half(path: str, source: "str | None") -> bool:
     """
     return _within(path, ["tests/integration"]) or bool(
         {"integration", "embedded"} & _all_marks(source)
-    )
-
-
-def static_reach(scope: Scope) -> bool:
-    """Report whether the tip earns the static lanes: a Python class or any `.py` path.
-
-    A Python file under `docs/examples/` is classed `docs` for its bed selection and still
-    gets the cheap static lanes.
-    """
-    return bool(set(scope.classes) & set(PYTHON_CLASSES)) or any(
-        p.endswith(".py") for p in scope.changed_paths
     )
 
 
@@ -1960,9 +1949,7 @@ def _commit_lines(scope: Scope) -> "list[str]":
 
 def _tip_lines(scope: Scope) -> "list[str]":
     """Return the tip's lines after the live one, before deduplication."""
-    out: "list[str]" = [f"make {goal}" for goal in ALWAYS_GOALS] if scope.changed_paths else []
-    if static_reach(scope):
-        out += [f"make {goal}" for goal in STATIC_GOALS]
+    out: "list[str]" = []
     if bed_reach(scope):
         out += TEST_SUITE_LANES
     out += scope.bed_lanes
@@ -1975,12 +1962,11 @@ def _tip_lines(scope: Scope) -> "list[str]":
 def commands(scope: Scope, *, tip: bool, base: str, tip_rev: str = "HEAD") -> "list[str]":
     """Return the exact lines to run, in order, deduplicated; `make check-breaking` first.
 
-    The tip: `make check-vocabulary` (:data:`ALWAYS_GOALS`) for any range that changes a
-    path, then `make check-python` and `make collect-check` when :func:`static_reach` holds,
-    `make coverage-bed` when :func:`bed_reach` holds, the diff's bed lanes, and the special
+    The tip: `make coverage-bed` when :func:`bed_reach` holds, the diff's bed lanes, and the special
     rows' tip lines whose every goal is a bed goal, and every hosted lane when the range
     changes what those run on (:data:`HOSTED_RUN_FILES`). Nothing else runs locally at the tip:
-    the hostless matrix, docs and TypeScript are the pull request's CI.
+    the static lanes, the hostless matrix, docs and TypeScript are the pull request's CI, and a
+    tip that names no bed lane needs no local gate.
 
     Per commit (a working check, never a landing gate) — every range that changes a path
     first runs :data:`ALWAYS_GOALS`; none: check-breaking only (+ the always goals); docs:
@@ -2064,6 +2050,17 @@ class Plan:
     # the lane keys the oracle named that HOSTED_LANES sends to a CI job, in run order
     hosted: "list[str]" = dataclasses.field(default_factory=list)
 
+    @property
+    def needs_local_gate(self) -> bool:
+        """Whether the tip stamps a lane: the ONE decision that a ``local-gate`` status exists.
+
+        A tip that stamps nothing needs no ``make gate-tip``: the push hook demands no stamp,
+        ``gate-admission`` lets CI start, and GitHub posts ``local-gate`` once CI is green
+        (``make gate-tip`` and ``make gate-status`` still post it, with a line saying none was
+        needed).
+        """
+        return bool(self.stamped)
+
 
 def scope_between(
     repo: Path, base_sha: str, tip_sha: str, env: "dict[str, str] | None" = None
@@ -2119,22 +2116,26 @@ def host_record_reach(scope: Scope) -> bool:
     return any(_match(path, HOST_RECORD_INPUTS) for path in scope.changed_paths)
 
 
+def split_lanes(cmds: "list[str]") -> "dict[str, list[str]]":
+    """Sort the lane keys of *cmds* (live lines left out): stamped, suspended or hosted.
+
+    The ONE place that decides which lines of a tip are stamped, for :func:`plan` and
+    :func:`render` alike.
+    """
+    out: "dict[str, list[str]]" = {"stamped": [], "suspended": [], "hosted": []}
+    for key in (lane_key(line) for line in cmds if not is_live(line)):
+        found = held_back(key)
+        out["stamped" if found is None else found[0]].append(key)
+    return out
+
+
 def plan(repo: Path, base_sha: str, tip_sha: str, env: "dict[str, str] | None" = None) -> Plan:
     """Return the tip for ``base_sha..tip_sha``, reading sources at *tip_sha*, never HEAD."""
     scope = scope_between(repo, base_sha, tip_sha, env)
     cmds = commands(scope, tip=True, base=base_sha, tip_rev=tip_sha)
     keys = [lane_key(line) for line in cmds if not is_live(line)]
-    stamped: "list[str]" = []
-    suspended: "list[str]" = []
-    hosted: "list[str]" = []
-    for key in keys:
-        found = held_back(key)
-        if found is None:
-            stamped.append(key)
-        elif found[0] == "suspended":
-            suspended.append(key)
-        else:
-            hosted.append(key)
+    lanes = split_lanes(cmds)
+    stamped, suspended, hosted = lanes["stamped"], lanes["suspended"], lanes["hosted"]
     return Plan(
         base_sha=base_sha,
         tip_sha=tip_sha,
@@ -2181,7 +2182,11 @@ def render(
         lines += [f"  ({label_reason}: {reason})" for reason in scope.full_at_commit]
         lines += [_rendered(cmd) for cmd in commands(scope, tip=tip, base=base)]
     if tip_scope is not None:
-        lines.append("run them and stamp the tree: make gate-tip")
+        lines.append(
+            "run them and stamp the tree: make gate-tip"
+            if split_lanes(commands(tip_scope, tip=True, base=base))["stamped"]
+            else "no local gate is needed: the tip stamps no lane, so GitHub's checks decide"
+        )
     return "\n".join(lines) + "\n"
 
 

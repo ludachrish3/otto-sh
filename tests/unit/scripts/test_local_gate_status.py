@@ -573,6 +573,25 @@ def test_head_status_raises_on_a_gh_failure_with_its_stderr():
         lgs.head_status("o/r", SHA, gh=gh)
 
 
+def test_a_success_that_attests_no_plan_is_a_success_but_not_a_head_status():
+    """GitHub's own stamp is no `v1` description: `await` and the carry logic keep asking
+    whether the description attests the plan; a red lane asks only whether a success is there."""
+    body = json.dumps(
+        {"statuses": [{"context": lgs.CONTEXT, "state": "success", "description": "x"}]}
+    )
+    gh = fg.scripted_gh([fg.GhReply([], stdout=body, repeat=True)])
+    assert lgs.head_success("o/r", SHA, gh=gh)["state"] == "success"
+    assert lgs.head_status("o/r", SHA, gh=gh) is None
+    for text in (lgs.NO_LANE_DESCRIPTION, lgs.DEPENDABOT_DESCRIPTION):
+        row = {"context": lgs.CONTEXT, "state": "success", "description": text}
+        gh = fg.scripted_gh([fg.GhReply([], stdout=json.dumps({"statuses": [row]}), repeat=True)])
+        assert lgs.head_success("o/r", SHA, gh=gh) == row
+        assert lgs.head_status("o/r", SHA, gh=gh) is None
+    red = json.dumps({"statuses": [{"context": lgs.CONTEXT, "state": "failure"}]})
+    gh = fg.scripted_gh([fg.GhReply([], stdout=red)])
+    assert lgs.head_success("o/r", SHA, gh=gh) is None
+
+
 @pytest.mark.parametrize("code", ["HTTP 404", "HTTP 422"])
 def test_head_status_is_none_when_the_sha_is_not_on_github_yet(code):
     gh = fg.scripted_gh([fg.GhReply([], status=1, stderr=f"gh: Not Found ({code})")])
@@ -712,23 +731,9 @@ def test_ci_refusal_is_empty_for_green_and_names_unread_pending_and_red():
     )
 
 
-# ---- stamp-dependabot (#1555): a Dependabot-only head gets local-gate from CI ----
+# ---- a head that needs no local gate: Dependabot's alone, or a plan that stamps nothing ----
 
 _BOT = lgs.DEPENDABOT
-
-
-def _pulls(*, user: str = _BOT, state: str = "open", head: str = SHA, number: int = 7) -> str:
-    return json.dumps(
-        [
-            {
-                "number": number,
-                "state": state,
-                "head": {"sha": head},
-                "base": {"sha": BASE},
-                "user": {"login": user},
-            }
-        ]
-    )
 
 
 def _commits(*authors: "str | None") -> str:
@@ -743,90 +748,414 @@ def _commits(*authors: "str | None") -> str:
     )
 
 
-def _stamp(*replies: fg.GhReply) -> "tuple[int, str, list[list[str]]]":
+def _why_not(author: str, *replies: fg.GhReply) -> "tuple[str, list[list[str]]]":
     gh = fg.scripted_gh(list(replies))
-    code, message = lgs.stamp_dependabot("o/r", SHA, gh=gh)
-    return code, message, gh.calls  # ty: ignore[unresolved-attribute]
+    return lgs.not_dependabots_alone("o/r", BASE, SHA, author, gh=gh), gh.calls  # ty: ignore[unresolved-attribute]
 
 
-def _post_calls(calls: "list[list[str]]") -> "list[list[str]]":
-    return [c for c in calls if "POST" in c]
-
-
-def _without_description(argv: "list[str]") -> "list[str]":
-    return [a for a in argv if not a.startswith("description=")]
-
-
-def test_a_dependabot_only_head_is_stamped_with_a_non_v1_description():
-    code, message, calls = _stamp(
-        fg.GhReply([f"commits/{SHA}/pulls"], stdout=_pulls()),
-        fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=_commits(_BOT, _BOT)),
-        fg.GhReply([f"statuses/{SHA}"], stdout="{}"),
+def test_a_pull_request_of_dependabot_with_only_its_commits_is_dependabots_alone():
+    why, calls = _why_not(
+        _BOT, fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=_commits(_BOT, _BOT))
     )
-    assert code == 0
-    assert message == f"stamped local-gate on #7's head {SHA[:12]}"
-    [post] = _post_calls(calls)
-    assert "context=local-gate" in post
-    assert "state=success" in post
-    assert f"description={lgs.DEPENDABOT_DESCRIPTION}" in post
-    # the stamp never reads as a local gate's attestation
-    assert lgs.parse_description(lgs.DEPENDABOT_DESCRIPTION) is None
+    assert why == ""
+    assert calls == [["api", f"repos/o/r/compare/{BASE}...{SHA}"]], "read only, nothing posted"
 
 
 @pytest.mark.parametrize(
-    ("pulls", "commits", "said"),
+    ("author", "commits", "said"),
     [
-        pytest.param(_pulls(user="someone"), None, "#7 is not Dependabot's", id="human-pr"),
+        pytest.param("someone", None, "is not Dependabot's (its author is someone)", id="human-pr"),
+        pytest.param("", None, "its author is unknown", id="no-author"),
         pytest.param(
-            _pulls(),
+            _BOT,
             _commits(_BOT, "someone"),
-            f"#7 carries commits that are not Dependabot's ({'1'.zfill(40)[:12]})",
+            f"carries commits that are not Dependabot's ({'1'.zfill(40)[:12]})",
             id="fix-pushed-onto-the-branch",
         ),
-        pytest.param(_pulls(), _commits(_BOT, None), "not Dependabot's", id="unlinked-author"),
-        pytest.param(_pulls(), _commits(), "carries no commits over its base", id="no-commits"),
-        pytest.param(_pulls(state="closed"), None, "heads no open pull request", id="closed"),
-        pytest.param(_pulls(head="d" * 40), None, "heads no open pull request", id="not-head"),
-        pytest.param("[]", None, "heads no open pull request", id="no-pr"),
+        pytest.param(_BOT, _commits(_BOT, None), "not Dependabot's", id="unlinked-author"),
+        pytest.param(_BOT, _commits(), "carries no commits over its base", id="no-commits"),
     ],
 )
-def test_anything_but_a_dependabot_only_head_is_left_for_the_local_gate(pulls, commits, said):
-    replies = [fg.GhReply([f"commits/{SHA}/pulls"], stdout=pulls)]
-    if commits is not None:
-        replies.append(fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=commits))
-    code, message, calls = _stamp(*replies)
+def test_anything_but_a_dependabot_only_pull_request_is_judged_like_any_other(
+    author, commits, said
+):
+    replies = [] if commits is None else [fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=commits)]
+    why, calls = _why_not(author, *replies)
+    assert said in why
+    assert (calls == []) == (commits is None), (
+        "a pull request of another author asks GitHub nothing"
+    )
+
+
+def test_gh_json_reads_one_document_or_several_arrays_and_nothing_else():
+    one = lgs._gh_json(lgs.GhResult(0, '{"a": 1}', ""))
+    assert one.data == {"value": {"a": 1}}
+    two = lgs._gh_json(lgs.GhResult(0, "[1, 2]\n[3]\n", ""))
+    assert two.data == {"value": [1, 2, 3]}
+    assert lgs._gh_json(lgs.GhResult(0, "", "")).data == {"value": []}
+    assert lgs._gh_json(lgs.GhResult(0, "[1] {}", "")).data is None
+    assert lgs._gh_json(lgs.GhResult(0, "[1", "")).data is None
+
+
+def test_a_gh_failure_is_never_read_as_dependabots_alone():
+    from scripts.gate_stamp_common import GateError
+
+    gh = fg.scripted_gh([fg.GhReply([f"compare/{BASE}"], status=1, stderr="HTTP 403: forbidden")])
+    with pytest.raises(GateError, match=r"cannot list the commits of a{12} over c{12}: HTTP 403"):
+        lgs.not_dependabots_alone("o/r", BASE, SHA, _BOT, gh=gh)
+
+
+def test_a_compare_answer_that_is_cut_off_is_not_dependabots_alone():
+    cut = json.loads(_commits(_BOT, _BOT))
+    cut["total_commits"] = 300
+    why, _ = _why_not(_BOT, fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=json.dumps(cut)))
+    assert why == "GitHub listed 2 of 300 commits"
+
+
+def _docs_landing(tmp_path) -> "tuple[TmpGitRepo, str, str]":
+    """A scratch repo whose tip changes one docs page: a plan that stamps no lane."""
+    repo = TmpGitRepo(tmp_path / "repo")
+    repo.write("docs/a.md", "a\n")
+    base = repo.commit("base")
+    repo.write("docs/a.md", "b\n")
+    return repo, base, repo.commit("tip")
+
+
+def test_the_cli_await_passes_a_plan_that_stamps_no_lane_without_asking_github(tmp_path):
+    """It decides only whether CI starts: GitHub posts local-gate once CI is green."""
+    repo, base, tip = _docs_landing(tmp_path)
+    assert not gs.plan(repo.root, base, tip, git_env(repo.root)).needs_local_gate
+    bin_dir = fg.install_fake_gh(tmp_path / "bin", [])
+    done = _await_by_path(repo, bin_dir, sha=tip, base=base)
+    assert done.returncode == 0, done.stderr
+    assert "stamps no lane; CI starts, and GitHub posts local-gate once CI is green" in done.stdout
+    assert fg.gh_calls(bin_dir) == []
+
+
+def test_the_cli_await_still_waits_for_a_plan_that_stamps_a_lane(tmp_path):
+    repo, base, tip = _landing(tmp_path)
+    reply = fg.GhReply(["commits/" + tip], stdout=json.dumps({"statuses": []}))
+    bin_dir = fg.install_fake_gh(tmp_path / "bin", [reply])
+    done = _await_by_path(repo, bin_dir, sha=tip, base=base)
+    assert done.returncode == 1
+    assert f"gate-admission: no local-gate success on {tip[:12]}" in done.stderr
+
+
+# ---- stamp-ungated: main's code posts local-gate for a head that needs no local gate ----
+
+
+def _pull(tmp_path, base_files, tip_files, *, author=_BOT, moved=False, base_ref="main"):
+    """A checkout of main (the base only) and a bare remote holding the pull request's head.
+
+    Returns (checkout, base sha, head sha, pulls answer). The head lives only at
+    ``refs/pull/7/head``, as a fork's does, so the stamp must fetch it.
+    """
+    work = TmpGitRepo(tmp_path / "work")
+    for rel, text in base_files.items():
+        work.write(rel, text)
+    base = work.commit("base")
+    bare = tmp_path / "remote.git"
+    env = git_env(tmp_path)
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, env=env)
+    work.git("push", "-q", str(bare), "HEAD:refs/heads/main")
+    for rel, text in tip_files.items():
+        work.write(rel, text)
+    head = work.commit("tip")
+    work.git("push", "-q", str(bare), f"{head}:refs/pull/7/head")
+    if moved:  # the pull request's head moves on after the run that was for `head`
+        work.write("docs/more.md", "more\n")
+        newer = work.commit("newer")
+        work.git("push", "-q", "-f", str(bare), f"{newer}:refs/pull/7/head")
+    checkout = tmp_path / "checkout"
+    subprocess.run(["git", "clone", "-q", str(bare), str(checkout)], check=True, env=env)
+    pulls = json.dumps(
+        [
+            {
+                "number": 7,
+                "state": "open",
+                "head": {"sha": head},
+                "base": {"sha": base, "ref": base_ref},
+                "user": {"login": author},
+            }
+        ]
+    )
+    return checkout, base, head, pulls
+
+
+def _ungated(checkout, head, *replies):
+    gh = fg.scripted_gh(list(replies))
+    code, message = lgs.stamp_ungated("o/r", head, repo=checkout, gh=gh)
+    return code, message, gh.calls  # ty: ignore[unresolved-attribute]
+
+
+def _no_status(head):
+    return fg.GhReply([f"commits/{head}/status"], stdout=json.dumps({"statuses": []}))
+
+
+def _posts(calls):
+    return [c for c in calls if "POST" in c]
+
+
+def test_a_head_whose_plan_stamps_no_lane_is_stamped_with_a_non_v1_description(tmp_path):
+    checkout, _base, head, pulls = _pull(
+        tmp_path, {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone"
+    )
+    code, message, calls = _ungated(
+        checkout,
+        head,
+        fg.GhReply(["pulls?state=open&base=main"], stdout=pulls),
+        _no_status(head),
+        fg.GhReply([f"statuses/{head}"], stdout="{}"),
+    )
+    assert code == 0, message
+    [post] = _posts(calls)
+    assert "context=local-gate" in post
+    assert "state=success" in post
+    assert f"description={lgs.NO_LANE_DESCRIPTION}" in post
+    assert lgs.parse_description(lgs.NO_LANE_DESCRIPTION) is None
+
+
+def test_a_head_whose_plan_stamps_a_lane_is_left_for_make_gate_tip(tmp_path):
+    checkout, _base, head, pulls = _pull(
+        tmp_path,
+        {"src/otto/cli/x.py": "x = 1\n"},
+        {"src/otto/cli/x.py": "x = 2\n"},
+        author="someone",
+    )
+    code, message, calls = _ungated(
+        checkout, head, fg.GhReply(["pulls?state=open&base=main"], stdout=pulls), _no_status(head)
+    )
+    assert code == 0
+    assert "needs a local gate: its plan stamps make docs-captures-check" in message
+    assert "make gate-tip" in message
+    assert _posts(calls) == []
+
+
+def test_a_dependabot_head_is_stamped_without_a_plan(tmp_path):
+    checkout, base, head, pulls = _pull(
+        tmp_path, {"src/otto/cli/x.py": "x = 1\n"}, {"src/otto/cli/x.py": "x = 2\n"}
+    )
+    code, message, calls = _ungated(
+        checkout,
+        head,
+        fg.GhReply(["pulls?state=open&base=main"], stdout=pulls),
+        _no_status(head),
+        fg.GhReply([f"compare/{base}...{head}"], stdout=_commits(_BOT)),
+        fg.GhReply([f"statuses/{head}"], stdout="{}"),
+    )
+    assert code == 0, message
+    [post] = _posts(calls)
+    assert f"description={lgs.DEPENDABOT_DESCRIPTION}" in post
+    assert lgs.parse_description(lgs.DEPENDABOT_DESCRIPTION) is None
+
+
+@pytest.mark.parametrize("state", ["success", "failure", "pending"])
+def test_a_head_that_carries_a_local_gate_status_of_any_state_gets_nothing(tmp_path, state):
+    """A red gate stays red, and a green one is there already."""
+    checkout, _base, head, pulls = _pull(
+        tmp_path, {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone"
+    )
+    status = json.dumps({"statuses": [{"context": lgs.CONTEXT, "state": state}]})
+    code, message, calls = _ungated(
+        checkout,
+        head,
+        fg.GhReply(["pulls?state=open&base=main"], stdout=pulls),
+        fg.GhReply([f"commits/{head}/status"], stdout=status),
+    )
+    assert code == 0
+    assert f"already carries local-gate ({state})" in message
+    assert _posts(calls) == []
+
+
+@pytest.mark.parametrize(
+    ("pulls", "said"),
+    [
+        pytest.param("[]", "heads no open pull request", id="no-pr"),
+        pytest.param(
+            json.dumps([{"number": 7, "state": "closed", "head": {"sha": SHA}}]),
+            "heads no open pull request",
+            id="closed",
+        ),
+        pytest.param(
+            json.dumps([{"number": 7, "state": "open", "head": {"sha": "d" * 40}}]),
+            "heads no open pull request",
+            id="not-head",
+        ),
+    ],
+)
+def test_a_sha_that_heads_no_open_pull_request_is_not_stamped(pulls, said):
+    gh = fg.scripted_gh([fg.GhReply(["pulls?state=open&base=main"], stdout=pulls)])
+    code, message = lgs.stamp_ungated("o/r", SHA, gh=gh)
     assert code == 0
     assert said in message
-    assert _post_calls(calls) == []
+    assert _posts(gh.calls) == []  # ty: ignore[unresolved-attribute]
 
 
-def test_a_gh_failure_is_exit_1_and_posts_nothing():
-    code, message, calls = _stamp(
-        fg.GhReply([f"commits/{SHA}/pulls"], status=1, stderr="HTTP 403: forbidden")
+def test_a_gh_or_git_failure_is_exit_1_and_posts_nothing(tmp_path):
+    code, message, calls = _ungated(
+        tmp_path,
+        SHA,
+        fg.GhReply(["pulls?state=open&base=main"], status=1, stderr="HTTP 403: forbidden"),
     )
     assert code == 1
     assert message == f"cannot list the pull requests of {SHA[:12]}: HTTP 403: forbidden"
-    assert _post_calls(calls) == []
-    code, message, _ = _stamp(
-        fg.GhReply([f"commits/{SHA}/pulls"], stdout=_pulls()),
-        fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=_commits(_BOT)),
-        fg.GhReply([f"statuses/{SHA}"], status=1, stderr="HTTP 403: no statuses:write"),
+    assert _posts(calls) == []
+    checkout, _base, head, pulls = _pull(
+        tmp_path / "x", {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone"
+    )
+    code, message, calls = _ungated(
+        checkout,
+        head,
+        fg.GhReply(["pulls?state=open&base=main"], stdout=pulls),
+        _no_status(head),
+        fg.GhReply([f"statuses/{head}"], status=1, stderr="HTTP 403: no statuses:write"),
     )
     assert code == 1
-    assert message == f"cannot post local-gate on {SHA[:12]}: HTTP 403: no statuses:write"
-
-
-def test_the_stamp_and_a_gate_post_share_the_one_status_writer():
-    """post_status and stamp_dependabot write the same endpoint and context; only the
-    description differs."""
-    gate = fg.scripted_gh([fg.GhReply(["statuses/"], stdout="{}")])
-    lgs.post_status("o/r", SHA, _desc(), state="success", gh=gate)
-    _, _, calls = _stamp(
-        fg.GhReply([f"commits/{SHA}/pulls"], stdout=_pulls()),
-        fg.GhReply([f"compare/{BASE}...{SHA}"], stdout=_commits(_BOT)),
-        fg.GhReply([f"statuses/{SHA}"], stdout="{}"),
+    assert message == f"cannot post local-gate on {head[:12]}: HTTP 403: no statuses:write"
+    checkout, _base, head, pulls = _pull(
+        tmp_path / "y", {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone"
     )
-    [stamp] = _post_calls(calls)
-    [gated] = gate.calls  # ty: ignore[unresolved-attribute]
-    assert _without_description(stamp) == _without_description(gated)
-    assert stamp != gated
+    subprocess.run(
+        ["git", "-C", str(checkout), "remote", "set-url", "origin", str(tmp_path / "nowhere")],
+        check=True,
+        env=git_env(tmp_path),
+    )
+    code, message, calls = _ungated(
+        checkout, head, fg.GhReply(["pulls?state=open&base=main"], stdout=pulls), _no_status(head)
+    )
+    assert code == 1
+    assert "cannot fetch refs/pull/7/head" in message
+    assert _posts(calls) == []
+
+
+def test_a_fork_s_head_is_found_in_the_open_pull_requests_and_stamped(tmp_path):
+    """`commits/<sha>/pulls` answers nothing for a head that lives in another project; the
+    listing of the open pull requests against main matches `head.sha` whatever its repo."""
+    checkout, _base, head, pulls = _pull(
+        tmp_path, {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone"
+    )
+    rows = json.loads(pulls)
+    rows[0]["head"]["repo"] = {"full_name": "fork/otto-sh"}
+    code, message, calls = _ungated(
+        checkout,
+        head,
+        fg.GhReply(["pulls?state=open&base=main"], stdout=json.dumps(rows)),
+        _no_status(head),
+        fg.GhReply([f"statuses/{head}"], stdout="{}"),
+    )
+    assert code == 0, message
+    assert calls[0][:2] == ["api", "--paginate"]
+    assert not any(f"commits/{head}/pulls" in " ".join(c) for c in calls)
+    [post] = _posts(calls)
+    assert f"description={lgs.NO_LANE_DESCRIPTION}" in post
+
+
+def test_the_open_pull_requests_are_read_over_two_pages(tmp_path):
+    """`gh api --paginate` of 2.45 prints one array per page, back to back."""
+    checkout, _base, head, pulls = _pull(
+        tmp_path, {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone"
+    )
+    first = [{"number": n, "state": "open", "head": {"sha": f"{n:040d}"}} for n in range(1, 4)]
+    code, message, calls = _ungated(
+        checkout,
+        head,
+        fg.GhReply(["pulls?state=open&base=main"], stdout=json.dumps(first) + pulls),
+        _no_status(head),
+        fg.GhReply([f"statuses/{head}"], stdout="{}"),
+    )
+    assert code == 0, message
+    assert len(_posts(calls)) == 1
+
+
+def test_a_pull_request_against_another_base_is_not_used(tmp_path):
+    checkout, _base, head, pulls = _pull(
+        tmp_path, {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone", base_ref="release"
+    )
+    code, message, calls = _ungated(
+        checkout, head, fg.GhReply(["pulls?state=open&base=main"], stdout=pulls), _no_status(head)
+    )
+    assert code == 0
+    assert "heads no open pull request against main" in message
+    assert _posts(calls) == []
+
+
+def test_a_head_that_moved_since_the_run_is_left_to_its_newer_run_with_exit_0(tmp_path):
+    checkout, _base, head, pulls = _pull(
+        tmp_path, {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone", moved=True
+    )
+    code, message, calls = _ungated(
+        checkout, head, fg.GhReply(["pulls?state=open&base=main"], stdout=pulls), _no_status(head)
+    )
+    assert code == 0
+    assert "its newer head has a run of its own" in message
+    assert _posts(calls) == []
+
+
+def test_a_gate_posted_while_the_plan_is_computed_is_kept(tmp_path, monkeypatch):
+    """The status is read right before the post, after the plan, never at the start."""
+    checkout, _base, head, pulls = _pull(
+        tmp_path, {"docs/a.md": "a\n"}, {"docs/a.md": "b\n"}, author="someone"
+    )
+    planned = []
+    real = lgs._stamped_lanes
+
+    def plan_then_a_peer_posts(*args):
+        found = real(*args)
+        planned.append(found)
+        return found
+
+    monkeypatch.setattr(lgs, "_stamped_lanes", plan_then_a_peer_posts)
+    reads = []
+
+    def gh(argv):
+        line = " ".join(argv)
+        if "/pulls" in line:
+            return lgs.GhResult(0, pulls, "")
+        if line.endswith("/status"):
+            reads.append(bool(planned))  # was the plan computed before this read?
+            rows = [{"context": lgs.CONTEXT, "state": "failure"}] if planned else []
+            return lgs.GhResult(0, json.dumps({"statuses": rows}), "")
+        return lgs.GhResult(0, "{}", "")
+
+    code, message = lgs.stamp_ungated("o/r", head, repo=checkout, gh=gh)
+    assert (code, planned) == (0, [[]])
+    assert reads == [True], "one read, after the plan"
+    assert "already carries local-gate (failure)" in message
+
+
+def test_a_table_changing_pull_request_starts_ci_but_gets_no_stamp_from_main(
+    tmp_path, monkeypatch, capsys
+):
+    """Main's plan wants a lane, the head's tables say none: the head's `await` lets CI start,
+    main's stamp posts nothing, and the author's own `make gate-tip` is what posts."""
+    checkout, base, head, pulls = _pull(
+        tmp_path / "pr",
+        {"src/otto/cli/x.py": "x = 1\n"},
+        {"src/otto/cli/x.py": "x = 2\n"},
+        author="someone",
+    )
+    code, message, calls = _ungated(
+        checkout, head, fg.GhReply(["pulls?state=open&base=main"], stdout=pulls), _no_status(head)
+    )
+    assert (code, _posts(calls)) == (0, [])
+    assert "needs a local gate" in message
+    # the head's tables hold back the one lane its own plan stamps
+    assert gs.plan(checkout, base, head).stamped == ["make docs-captures-check"]
+    monkeypatch.setattr(gs, "SUSPENDED_LANES", {"make docs-captures-check": "test: held back"})
+    args = lgs._parser().parse_args(
+        [
+            *["await", "--repo-slug", "o/r", "--repo", str(checkout)],
+            *["--sha", head, "--base", base, "--attempts", "1", "--interval", "0"],
+        ]
+    )
+    assert lgs._await_command(args) == 0
+    assert "CI starts, and GitHub posts local-gate once CI is green" in capsys.readouterr().out
+
+
+def test_the_stamp_ungated_command_and_the_workflow_replace_the_dependabot_ones():
+    assert not hasattr(lgs, "stamp_dependabot")
+    with pytest.raises(SystemExit):
+        lgs.main(["stamp-dependabot", "--repo-slug", "o/r", "--sha", SHA])
+    assert lgs._parser().parse_args(["stamp-ungated", "--repo-slug", "o/r", "--sha", SHA])
+    assert not (CHECKOUT_ROOT / ".github/workflows/dependabot-local-gate.yml").exists()
+    assert (CHECKOUT_ROOT / ".github/workflows/local-gate-stamp.yml").is_file()

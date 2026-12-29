@@ -1366,19 +1366,15 @@ class TestCensus:
     def test_every_tip_line_the_oracle_can_emit_has_exactly_one_kind(self):
         seen = _census()
         parts = {part.split()[1] for found in gs.LANE_PARTS.values() for part in found}
-        known = set(gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS + gs.LIVE_GOALS)
+        known = set(gs.BED_GOALS + gs.LIVE_GOALS)  # a tip names no static goal (#2439)
         assert parts <= known
         assert seen == known - parts, "a lane is named whole until a part of it is held back"
-        assert gt.STAMPED_GOALS == gs.ALWAYS_GOALS + gs.STATIC_GOALS + gs.BED_GOALS, (
-            "the runner reads the oracle's"
-        )
+        assert gt.STAMPED_GOALS == gs.STAMPED_GOALS == gs.BED_GOALS, "the runner reads the oracle's"
         assert not any("hostless" in g for g in gs.STAMPED_GOALS), "the PR's CI owns them (#795)"
 
     @pytest.mark.parametrize(
         "goal",
         [
-            "check-vocabulary",
-            "check-python",
             "conformance-bed",
             "kmodcov",
             "docs-captures-check",
@@ -1400,13 +1396,14 @@ class TestPushCheck:
     def test_the_hook_reads_each_exact_file_once_and_the_history_at_most_once(
         self, tmp_path, monkeypatch
     ):
-        repo, _bare_repo, remote_sha, tip = _published(tmp_path)
+        repo, _bare_repo, remote_sha, tip = _published_src(tmp_path)  # several stamped lanes
         _stamp_tip(repo, remote_sha, tip)
         lanes = [
             gt.lane_key(line)
             for line in gs.tip_commands(repo, remote_sha, tip, git_env(repo))
             if not gt.is_live(line)
         ]
+        assert len(lanes) >= 2, lanes
         root = gt.stamps_root(repo, gt.STORE)
         tree = tree_hash(repo, tip)
         reads: "list[Path]" = []
@@ -1545,17 +1542,15 @@ class TestTheOraclesLanes:
         assert plan.live, "the range owes live lines too"
         assert gt.missing_stamps(repo, plan) == []
 
-    def test_a_docs_only_tip_without_the_vocabulary_stamp_is_refused(self, tmp_path):
-        repo, _bare_repo, remote_sha, _base_tip = _published(tmp_path)
-        tip = _commit_file(repo, "docs/vocabulary-probe.md", "# probe\n", "docs only")
+    def test_a_docs_only_tip_stamps_nothing_and_the_push_check_asks_for_nothing(self, tmp_path):
+        repo, _bare_repo, remote_sha, tip = _published(tmp_path, bed=False)
         plan = gs.plan(repo, remote_sha, tip)
-        assert plan.stamped[0] == "make check-vocabulary"
-        _stamp_tip(repo, remote_sha, tip)
-        assert gt.missing_stamps(repo, plan) == []
+        assert plan.stamped == []
+        assert not plan.needs_local_gate
         root = gt.stamps_root(repo, gt.STORE)
-        gt.stamp_path(root, tree_hash(repo, tip), "make check-vocabulary").unlink()
-        missing = gt.missing_stamps(repo, gs.plan(repo, remote_sha, tip))
-        assert missing == [gt.Missing("make check-vocabulary", "no stamp")]
+        assert not root.exists() or not any(root.iterdir()), "the store is empty"
+        assert gt.missing_stamps(repo, plan) == []
+        assert gt.stamp_refusal(repo, plan, ref="refs/heads/x", who="gate-tip") == []
 
     def test_a_lane_the_oracle_started_requiring_is_no_stamp(self, tmp_path, monkeypatch):
         repo, _bare_repo, remote_sha, base_tip = _published(tmp_path)
@@ -1574,7 +1569,9 @@ class TestAnotherTreesStampThroughTheCheck:
     def test_one_that_differs_elsewhere_names_the_stamp_checkout_and_base(self, tmp_path):
         repo, _bare_repo, remote_sha, s_sha = _published(tmp_path)
         _stamp_tip(repo, remote_sha, s_sha)
-        t_sha = _commit_file(repo, "tests/unit/cli/test_b.py", "def test_b(): assert 1\n", "edit")
+        t_sha = _commit_file(
+            repo, "tests/integration/cli/test_b.py", "def test_b(): assert 1\n", "edit"
+        )
         missing = gt.missing_stamps(repo, gs.plan(repo, remote_sha, t_sha))
         assert [m.lane for m in missing] == _stamped_lanes(repo, remote_sha, t_sha)
         reason = (
@@ -1631,21 +1628,21 @@ class TestReleaseCommits:
         _git(repo, "commit", "-qam", "chore(release): bump version 1.0.0 -> 1.1.0")
         return _Released(repo, remote_sha, _git(repo, "rev-parse", "HEAD").strip())
 
-    def test_the_release_s_own_commits_need_only_the_vocabulary_stamp(self, tmp_path):
-        """The bump and the re-dates add no lane; the CHANGELOG is a changed path, and every
-        changed path owes the seconds-long vocabulary guard."""
+    def test_the_release_s_own_commits_need_no_stamp(self, tmp_path):
+        """The bump and the re-dates add no lane, and no static lane is stamped at a tip."""
         r = self._released(tmp_path)
         root = gt.stamps_root(r.repo, gt.STORE)
         assert not root.exists() or not any(root.iterdir()), "the store must start empty"
-        missing = gt.missing_stamps(r.repo, gs.plan(r.repo, r.remote_sha, r.tip))
-        assert missing == [gt.Missing("make check-vocabulary", "no stamp")]
+        plan = gs.plan(r.repo, r.remote_sha, r.tip)
+        assert plan.stamped == []
+        assert gt.missing_stamps(r.repo, plan) == []
 
     def test_a_bump_that_also_edits_another_pyproject_key_still_needs_the_full_gate(self, tmp_path):
         r = self._released(tmp_path, pyproject_extra="allow_dirty = true\n")
         plan = gs.plan(r.repo, r.remote_sha, r.tip)
         lanes = [m.lane for m in gt.missing_stamps(r.repo, plan)]
-        assert "make check-python" in lanes
         assert "make coverage-bed" in lanes
+        assert "make check-python" not in lanes
 
 
 # ── Lane timings: what a gate costs, recorded in the stamp and printed as a table ───────
@@ -2248,6 +2245,39 @@ class TestStatus:
         assert "state=success" in gh.calls[0]
         assert f"gate-tip: posted local-gate on {plan.tip_sha[:12]}" in out
 
+    def test_a_tip_that_stamps_no_lane_runs_nothing_posts_local_gate_and_says_so_last(
+        self, monkeypatch, tmp_path
+    ):
+        """The author of a change to the lane tables may need the status, so it is posted."""
+        repo = _repo(tmp_path)
+        runner = FakeRunner()
+        gh = fg.scripted_gh([fg.GhReply([], stdout="{}")])
+        status, out, opts = _go(monkeypatch, repo, ["make check-breaking"], runner, gh=gh)
+        plan = gt._plan(opts)
+        assert status == 0
+        assert runner.calls == []
+        assert gh.calls[0][:4] == ["api", "-X", "POST", f"repos/o/r/statuses/{plan.tip_sha}"]
+        assert "state=success" in gh.calls[0]
+        assert out.count("GitHub's checks decide") == 1
+        assert out.rstrip().endswith(gt.NO_GATE_NEEDED)
+
+    def test_a_tip_that_stamps_a_lane_does_not_say_no_gate_was_needed(self, monkeypatch, tmp_path):
+        repo = _repo(tmp_path)
+        status, out, _ = _go(monkeypatch, repo, STATIC, FakeRunner())
+        assert status == 0
+        assert gt.NO_GATE_NEEDED not in out
+
+    def test_gate_status_of_a_tip_that_stamps_no_lane_posts_and_says_so_last(
+        self, monkeypatch, tmp_path
+    ):
+        repo = _repo(tmp_path)
+        _oracle(monkeypatch, repo, ["make check-breaking"])
+        monkeypatch.setattr(gt, "admit_pr_run", lambda slug, sha, gh: 0)
+        opts = _options(repo, FakeRunner())
+        assert gt.status_command(opts) == 0
+        assert opts.gh.calls[0][:3] == ["api", "-X", "POST"]
+        assert opts.out.getvalue().rstrip().endswith(gt.NO_GATE_NEEDED)
+
     def test_a_failed_post_does_not_fail_a_green_gate(self, monkeypatch, tmp_path):
         repo = _repo(tmp_path)
         gh = fg.scripted_gh([fg.GhReply([], status=1, stderr="HTTP 422: No commit found for SHA")])
@@ -2283,6 +2313,25 @@ class TestStatus:
         status, _out, _ = _go(monkeypatch, repo, STATIC, runner, gh=gh)
         assert status == 1
         assert all(c[:3] != ["api", "-X", "POST"] for c in gh.calls)
+
+    @pytest.mark.parametrize("who", ["a gate", "GitHub's stamp"])
+    def test_a_red_lane_flips_a_success_whoever_posted_it(self, monkeypatch, tmp_path, who):
+        """A `v1` description attests the plan; GitHub's own stamp does not, yet it is a success
+        the ruleset counts, so a red lane must turn it to failure too."""
+        repo = _repo(tmp_path)
+        body = json.loads(_success_body(monkeypatch, repo, STATIC))
+        if who != "a gate":
+            body["statuses"][0]["description"] = lgs.NO_LANE_DESCRIPTION
+        gh = fg.scripted_gh(
+            [
+                fg.GhReply(["commits/"], stdout=json.dumps(body)),
+                fg.GhReply(["statuses/"], stdout="{}"),
+            ]
+        )
+        runner = FakeRunner(statuses={"make collect-check": 1})
+        status, _out, _ = _go(monkeypatch, repo, STATIC, runner, gh=gh)
+        assert status == 1
+        assert "state=failure" in gh.calls[-1]
 
     def test_publish_failure_says_when_the_status_cannot_be_read(self, monkeypatch, tmp_path):
         repo = _repo(tmp_path)
@@ -2872,18 +2921,36 @@ def test_a_suspended_and_a_hosted_lane_together_number_every_lane_once(monkeypat
     assert len({line.split("]")[0] for line in held}) == len(held) == 2
 
 
-def test_with_every_bed_lane_hosted_the_push_still_demands_the_static_lanes(monkeypatch, tmp_path):
+def test_with_every_bed_lane_hosted_the_push_demands_no_stamp(monkeypatch, tmp_path):
     repo, _bare_repo, base, tip = _published_src(tmp_path)
     bed = [key for key in gt.range_plan(repo, base, tip).stamped if gs.is_bed(key)]
     assert bed
     monkeypatch.setattr(gs, "HOSTED_LANES", dict.fromkeys(bed, "bed-job"))
     plan = gt.range_plan(repo, base, tip)
     assert not _stamps_a_bed_lane(plan)
-    assert [m.lane for m in gt.missing_stamps(repo, plan)] == [
-        "make check-vocabulary",
-        "make check-python",
-        "make collect-check",
-    ]
+    assert plan.stamped == []
+    assert not plan.needs_local_gate
+    assert gt.missing_stamps(repo, plan) == []
+
+
+def test_a_tip_that_stamps_no_lane_passes_the_hook_with_no_stamp_and_runs_the_live_line(
+    monkeypatch, tmp_path
+):
+    repo, _bare_repo, remote_sha, tip = _published(tmp_path, bed=False)
+    assert gs.plan(repo, remote_sha, tip).stamped == []
+    runner = FakeRunner()
+    assert gt.pre_push(gt.Options(repo=repo, runner=runner), _branch("refs/heads/x", tip)) == 0
+    assert [c[0] for c in runner.calls] == [f"make check-breaking RANGE={remote_sha}..{tip}"]
+
+
+def test_a_push_to_main_is_refused_when_the_tip_stamps_no_lane(monkeypatch, tmp_path):
+    repo, _bare_repo, _remote_sha, tip = _published(tmp_path, bed=False)
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    runner = FakeRunner()
+    assert gt.pre_push(gt.Options(repo=repo, runner=runner), _branch("refs/heads/main", tip)) == 1
+    assert gt.MAIN_REFUSAL in err.getvalue()
+    assert runner.calls == []
 
 
 def test_a_stamped_head_runs_the_plan_s_live_line_through_the_runner(monkeypatch, tmp_path):
