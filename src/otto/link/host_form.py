@@ -23,8 +23,15 @@ from .host_reads import (
     read_sent,
     unproven_effect,
 )
-from .host_slot import HostImpairment, HostImpairments, HostImpairReport
+from .host_slot import (
+    HostImpairment,
+    HostImpairments,
+    HostImpairReport,
+    HostRepairRecord,
+    HostRepairReport,
+)
 from .hostio import (
+    HostRepairError,
     ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
@@ -38,8 +45,10 @@ from .manage import (
     impairer_for,
     launch_timer,
     preview_impair,
+    preview_repair,
     preview_request,
     unchecked_of_impair,
+    unchecked_of_repair,
 )
 from .options import ImpairRequest
 from .params import ImpairmentParams, LinkImpairer, Selector, selector_order
@@ -48,18 +57,35 @@ from .protect import HostObservation, ProtectedTraffic, observe_host, on_host, p
 from .receive import (
     NOT_CREATED,
     HookKind,
+    OwnDevice,
     interface_index,
+    is_check_veth,
+    is_there,
+    not_there,
     own_devices,
     read_links,
     why_not_listed_alone,
     why_reserved,
 )
-from .roots import Ownership
+from .roots import Ownership, RootKind
 from .route import LOOPBACK_NETDEV
+from .sandbox import in_use_by_checks, why_spared
 from .sentinel import ImpairTimer
 from .site import HostOwner, Site, SiteRecord, Way, host_repair_line
-from .sitecore import SiteChange, SiteView, exempt_of, impair_sites, site_timers, timer_tag
-from .timers import scan_timers
+from .sitecore import (
+    Discarded,
+    SiteChange,
+    SiteView,
+    clear_site,
+    discard_found,
+    discard_unused,
+    ensure_selector_capable,
+    exempt_of,
+    impair_sites,
+    site_timers,
+    timer_tag,
+)
+from .timers import pids_text, scan_timers
 
 _SERVES_NONE = "a device of otto's that serves no interface"
 _GUARD_ALONE = "a guard with no impairment behind it"
@@ -70,10 +96,12 @@ _USE_UNKNOWN = "whose use could not be determined"
 _NOT_RECOGNIZED = "otto does not recognize as its own"
 _UNPRINTED = "an impairment with otto's mark, whose parameters could not be read: tc shows none"
 
-_UNLISTED = {
+_UNLISTED: dict[Way | None, str] = {
     Way.OUT: "could not say which interfaces send through a tree of otto's",
     Way.IN: "could not list otto's devices for what its interfaces receive",
+    None: "could not list its expire timers",
 }
+"""What a host could not do, by the way it was asked for, or ``None`` for the timers of both."""
 
 
 async def impairments(host: Any, *, interface: str | None) -> HostImpairments:
@@ -90,16 +118,15 @@ async def impairments(host: Any, *, interface: str | None) -> HostImpairments:
     impairer = _scannable_impairer(host)
     if is_dry_run():
         return HostImpairments(host_id=host.id, interface=interface, dry_run=True)
-    found = _Findings(host.id)
-    await _read_sites(host, impairer, found)
-    # Last, so that a timer that has cleared its impairment since is not reported alone.
-    try:
-        timers = await scan_timers(host, lambda _timer: True)
-    except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
-        why = found.reason(_failed_read(host, e))
-        found.unread.append(f"{host.id} could not list its expire timers: {why}")
+    look, found = await _look(host, impairer), _Findings(host.id)
+    found.unlisted.update(look.unlisted)
+    found.unread += [_not_listed(host, way, look.unlisted[way]) for way in look.unlisted]
+    for reading in look.readings:
+        found.add_reading(reading)
+    if look.untimed is None:
+        found.add_timers(look.timers)
     else:
-        found.add_timers(timers)
+        found.unread.append(_not_listed(host, None, look.untimed))
     entries = sorted(found.entries.values(), key=_position)
     return HostImpairments(
         host_id=host.id,
@@ -122,10 +149,27 @@ def _scannable_impairer(host: Any) -> LinkImpairer:
     return impairer
 
 
-async def _read_sites(host: Any, impairer: LinkImpairer, found: "_Findings") -> None:
-    """Add what the interfaces of *host* send and receive through to *found*.
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Look:
+    """What one look at a whole host found."""
 
-    One failed listing leaves the other's answer; two leave nothing to report.
+    readings: list[SiteReading]
+    """What each interface sends and receives through, where otto may have something."""
+
+    unlisted: dict[Way, Exception]
+    """The ways whose listing failed, so nothing is known of any interface, and why."""
+
+    timers: list[ImpairTimer]
+    untimed: Exception | None
+    """Why the timers could not be listed."""
+
+
+async def _look(host: Any, impairer: LinkImpairer) -> _Look:
+    """Read what otto has on *host*: its trees and devices, and then the expire timers.
+
+    One failed listing leaves the other's answer. Two leave nothing to say, and
+    are raised.
     """
     readings: list[SiteReading] = []
     failed: dict[Way, Exception] = {}
@@ -140,11 +184,25 @@ async def _read_sites(host: Any, impairer: LinkImpairer, found: "_Findings") -> 
         failed[Way.IN] = _failed_read(host, e)
     if len(failed) == len(Way):
         raise first_failure([failed[Way.OUT], failed[Way.IN]])
-    for way, why in failed.items():
-        found.unlisted.add(way)
-        found.unread.append(f"{host.id} {_UNLISTED[way]}: {found.reason(why)}")
-    for reading in readings:
-        found.add_reading(reading)
+    # Last, so that a timer that has cleared its impairment since is not taken for one without.
+    timers: list[ImpairTimer] = []
+    untimed: Exception | None = None
+    try:
+        timers = await scan_timers(host, lambda _timer: True)
+    except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
+        untimed = _failed_read(host, e)
+    return _Look(readings=readings, unlisted=failed, timers=timers, untimed=untimed)
+
+
+def _not_listed(host: Any, way: Way | None, why: Exception) -> str:
+    """Say what *host* could not list for *way*, or that it could not list its timers."""
+    return f"{host.id} {_UNLISTED[way]}: {_reason(host.id, why)}"
+
+
+def _reason(host_id: str, error: Exception, where: str = "") -> str:
+    """Return *error*'s text in one line, without the names the sentence starts with."""
+    text = _text(error).removeprefix(f"{host_id}: ")
+    return " ".join(text.removeprefix(f"{where} could not be read: ").split())
 
 
 def _failed_read(host: Any, error: Exception) -> Exception:
@@ -190,11 +248,6 @@ class _Findings:
     hidden: set[Site] = field(default_factory=set)
     """The sites whose own read did not say what is impaired there."""
 
-    def reason(self, error: Exception, where: str = "") -> str:
-        """Return *error*'s text in one line, without the names the sentence starts with."""
-        text = _text(error).removeprefix(f"{self.host_id}: ")
-        return " ".join(text.removeprefix(f"{where} could not be read: ").split())
-
     def add_reading(self, reading: SiteReading) -> None:
         """Add what one read gave."""
         site = reading.site
@@ -202,7 +255,9 @@ class _Findings:
             self.hidden.add(site)
             where = site.describe()
             read = where if reading.own is None else f"{self.host_id}/{reading.own.name}"
-            self.unread.append(f"{where} could not be read: {self.reason(reading.failure, read)}")
+            self.unread.append(
+                f"{where} could not be read: {_reason(self.host_id, reading.failure, read)}"
+            )
             if reading.own is not None:
                 left = f"otto's device {reading.own.name}, {_USE_UNKNOWN}"
                 self._add(HostImpairment(netdev=site.netdev, way=site.way, leftover=left))
@@ -318,7 +373,12 @@ def _received_leftover(view: SiteView) -> str:
 def _position(entry: HostImpairment) -> list[Any]:
     """Return where *entry* is sorted: by interface, what it sends first, and by selector."""
     port = [] if entry.selector is None else selector_order(entry.selector)
-    return [entry.way is None, entry.netdev, entry.way is Way.IN, port]
+    return [entry.way is None, *_site_position(entry.netdev, entry.way), port]
+
+
+def _site_position(netdev: str, way: Way | None) -> list[Any]:
+    """Return where a site is in every answer: by interface, and what it sends first."""
+    return [netdev, way is Way.IN]
 
 
 ####################
@@ -543,3 +603,355 @@ def _plan_impair(
         unchecked.append(f"whether {host.id} has an interface {named!r}")
     unchecked += unchecked_of_impair(HOST_WORDS, selector, received=Way.IN in ways)
     return DryRunPlan(would, unchecked)
+
+
+####################
+#  Repair
+####################
+
+
+async def repair(
+    host: Any, *, interface: str | None, direction: Way | str | None, selector: Selector | None
+) -> HostRepairReport:
+    """Clear what otto has on *host*, for :meth:`~otto.host.unix_host.UnixHost.repair`.
+
+    Every site is cleared by :func:`~otto.link.sitecore.clear_site`, judged by
+    otto's mark alone. One that fails does not stop the others.
+
+    Raises:
+        InvalidOptionError: *interface* or *direction* cannot be meant.
+        ImpairmentRefusedError: otto declines, and there was nothing else to do.
+        LinkCommandFailedError: a command or a read failed, and there was nothing else to do.
+        HostRepairError: something failed, and there is more to say than that.
+    """
+    ways = _ways(direction)
+    _ensure_can_be_a_name(interface)
+    impairer = _scannable_impairer(host)
+    if selector is not None:
+        ensure_selector_capable(host, impairer)
+    if interface is not None:
+        why = _why_not_repaired(interface, ways)
+        if why:
+            raise ImpairmentRefusedError(why)
+    if is_dry_run():
+        plan = _plan_repair(host, impairer, interface, ways, selector)
+        return HostRepairReport(host_id=host.id, plan=plan)
+    about = _about(host, interface, None if direction is None else ways[0], selector)
+    repairing = _Repairing(host, impairer, selector, about)
+    if interface is not None:
+        await repairing.interface(interface, ways)
+    else:
+        await repairing.whole_host(ways, narrowed=direction is not None or selector is not None)
+    return repairing.report()
+
+
+def _about(host: Any, interface: str | None, way: Way | None, selector: Selector | None) -> str:
+    """Say what of *host* a repair is about, by the options it was given."""
+    where = host.id if interface is None else f"{host.id}/{interface}"
+    port = "" if selector is None else f" for {selector.describe()}"
+    only = {None: "", Way.OUT: ", in what it sends", Way.IN: ", in what it receives"}[way]
+    return f"{where}{port}{only}"
+
+
+def _why_not_repaired(netdev: str, ways: tuple[Way, ...]) -> str:
+    """Return why *netdev* is not repaired by its name, or ``""``.
+
+    What it sends is asked for by the name alone. For what it receives, otto has
+    to find it in a listing.
+    """
+    unlisted = why_not_listed_alone(netdev) if Way.IN in ways else ""
+    if unlisted:
+        unlisted += "; '--direction out' repairs what it sends"
+    return why_reserved(netdev) or unlisted
+
+
+@final
+@dataclass(slots=True)
+class _Repairing:
+    """One repair, and what it has done so far."""
+
+    host: Any
+    impairer: LinkImpairer
+    selector: Selector | None
+    about: str
+    """What of the host this is about, in words."""
+
+    records: list[HostRepairRecord] = field(default_factory=list)
+    failures: list[Exception] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
+
+    def report(self) -> HostRepairReport:
+        """Return what was done, or raise when something of it failed.
+
+        A single error is raised as it came when there is nothing beside it to
+        tell, and so is one that every site had, as on a host without ``tc``.
+        """
+        report = HostRepairReport(
+            host_id=self.host.id,
+            about=self.about,
+            records=tuple(self.records),
+            unread=tuple(self.unread),
+        )
+        if not (self.failures or self.unread):
+            return report
+        beside = any(r.cleared or r.kept or r.gone or r.timers_cancelled for r in self.records)
+        if len({str(failure) for failure in self.failures}) == 1 and not (self.unread or beside):
+            raise self.failures[0]
+        raise HostRepairError(report)
+
+    async def interface(self, netdev: str, ways: tuple[Way, ...]) -> None:
+        """Repair *netdev*, which somebody named.
+
+        Whether it is there is asked first, because a clear pauses the timers before
+        it looks. When it is gone, only its timers are left to end.
+        """
+        if await is_there(self.host, netdev):
+            for way in ways:
+                await self._clear(Site(self.host.id, netdev, way))
+            return
+        timers = await scan_timers(self.host, lambda timer: timer.netdev == netdev)
+        gone = {
+            site: covered
+            for site in (Site(self.host.id, netdev, way) for way in ways)
+            if (covered := self._timers_of(site, timers))
+        }
+        if not gone:
+            raise not_there(self.host, netdev)
+        for site, covered in gone.items():
+            await self._end_timers(site, covered)
+
+    async def whole_host(self, ways: tuple[Way, ...], *, narrowed: bool) -> None:
+        """Repair every interface that otto has something on, or an expire timer for.
+
+        Which ones is settled before the first change. The devices that serve no
+        interface go last, and only when nothing was *narrowed*.
+        """
+        look = await _look(self.host, self.impairer)
+        self.unread += [
+            _not_listed(self.host, way, why) for way, why in look.unlisted.items() if way in ways
+        ]
+        if look.untimed is not None:
+            self.unread.append(_not_listed(self.host, None, look.untimed))
+        read = {reading.site: reading for reading in look.readings if not reading.serves_none}
+        timed = [
+            site
+            for site in (Site(self.host.id, timer.netdev, timer.way) for timer in look.timers)
+            if self._timers_of(site, look.timers)
+        ]
+        sites = [site for site in dict.fromkeys([*read, *timed]) if site.way in ways]
+        sites.sort(key=lambda site: _site_position(site.netdev, site.way))
+        unused = [reading.own for reading in look.readings if reading.serves_none and reading.own]
+        unused = [] if narrowed else unused
+        named = [*(site.netdev for site in sites), *(own.netdev for own in unused)]
+        in_use = await in_use_by_checks(self.host, named)
+        for site in sites:
+            timers = self._timers_of(site, look.timers)
+            await self._one_of_all(site, read.get(site), timers, look.unlisted, in_use)
+        for own in unused:
+            await self._discard_unused(own, in_use)
+
+    def _timers_of(self, site: Site, timers: list[ImpairTimer]) -> list[ImpairTimer]:
+        """Return those of *timers* that this repair ends on *site*."""
+        covers = site_timers(site, self.selector, everything=self.selector is None)
+        return [timer for timer in timers if covers(timer)]
+
+    async def _one_of_all(
+        self,
+        site: Site,
+        reading: SiteReading | None,
+        timers: list[ImpairTimer],
+        unlisted: dict[Way, Exception],
+        in_use: set[str] | RuntimeError,
+    ) -> None:
+        """Repair *site*, which the look at the whole host has named, by what that found.
+
+        Where otto cannot tell what the interface has, its *timers* are left as
+        they are: one that is ended leaves its impairment there for good.
+        """
+        spared = why_spared(site.netdev, in_use)
+        refused = "" if is_check_veth(site.netdev) else _why_not_repaired(site.netdev, (site.way,))
+        why = unlisted.get(site.way) if reading is None else reading.failure
+        if spared is not None:
+            self._left(site, spared.why, busy=spared.busy)
+        elif refused:
+            self._fail(site, ImpairmentRefusedError(refused))
+        elif why is not None:
+            self._fail(site, self._unread_error(site, reading, why))
+        elif reading is None:
+            await self._only_timed(site, timers)
+        elif timers or (reading.view is not None and self._has_something(site, reading.view)):
+            await self._clear(site)
+
+    def _unread_error(self, site: Site, reading: SiteReading | None, why: Exception) -> Exception:
+        """Return the error of a *site* that was not read, or whose way was not listed."""
+        if reading is None:
+            # Why is said once for the host, among what could not be listed.
+            return LinkCommandFailedError(
+                f"{site.describe()}: its expire timers were left as they are"
+            )
+        if isinstance(why, ValueError):  # a tree the impairer cannot make sense of
+            return LinkCommandFailedError(f"{site.describe()} could not be read: {why}")
+        return _failed_read(self.host, why)
+
+    def _has_something(self, site: Site, view: SiteView) -> bool:
+        """Whether *view* has something for this repair on *site*, beside a timer.
+
+        On what an interface sends that is a tree with otto's mark, or half of
+        one, which the clear refuses. Anything else there is not otto's. On what
+        it receives it is every device of otto's, impaired or not: one that an
+        interrupted removal left can lose everything the interface receives.
+        """
+        tree = view.tree
+        if self.selector is not None and (
+            tree.kind == "whole" or (tree.kind == "scoped" and self.selector not in tree.selectors)
+        ):
+            return False
+        return site.way is Way.IN or is_ottos_tree(tree) or view.root is RootKind.PARTS
+
+    async def _only_timed(self, site: Site, timers: list[ImpairTimer]) -> None:
+        """Repair *site*, which nothing but its *timers* names."""
+        try:
+            there = await is_there(self.host, site.netdev)
+        except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
+            self._fail(site, _failed_read(self.host, e))
+            return
+        if there:
+            await self._clear(site)
+        else:
+            await self._end_timers(site, timers)
+
+    async def _clear(self, site: Site) -> None:
+        """Clear *site*, and record what that did, also when it failed."""
+        change = _change(self.host, self.impairer, site, self.selector)
+        failure: Exception | None = None
+        try:
+            await clear_site(change)
+        except ImpairmentRefusedError as e:
+            failure = e
+        except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
+            failure = _failed_read(self.host, e)
+        done = change.outcome
+        self._record(
+            HostRepairRecord(
+                netdev=site.netdev,
+                way=site.way,
+                selector=self.selector,
+                cleared=done.cleared or done.root_removed,
+                timers_cancelled=done.timers_cancelled,
+                kept=done.kept,
+            ),
+            failure,
+        )
+
+    async def _end_timers(self, site: Site, timers: list[ImpairTimer]) -> None:
+        """End the *timers* of *site*, whose interface is gone, or repair it when it is back."""
+        done, failure, gone = Discarded(), None, True
+
+        async def still_gone() -> bool:
+            return not await is_there(self.host, site.netdev)
+
+        try:
+            gone = await discard_found(self.host, timers, done, still=still_gone)
+        except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
+            failure = _failed_read(self.host, e)
+        if not gone:
+            await self._clear(site)
+            return
+        if done.unconfirmed:
+            left = LinkCommandFailedError(
+                f"expire timer(s) {pids_text(done.unconfirmed)} may still run"
+            )
+            left.__cause__ = failure
+            failure = left
+        self._record(
+            HostRepairRecord(
+                netdev=site.netdev,
+                way=site.way,
+                selector=self.selector,
+                timers_cancelled=len(done.gone),
+                gone=True,
+            ),
+            failure,
+        )
+
+    async def _discard_unused(self, own: OwnDevice, in_use: set[str] | RuntimeError) -> None:
+        """Remove *own*, which serves no interface, unless something keeps it."""
+        spared = why_spared(own.netdev, in_use)
+        record = HostRepairRecord(netdev=own.name, way=None)
+        if spared is not None:
+            self._left(own, spared.why, busy=spared.busy)
+            return
+        failure: Exception | None = None
+        try:
+            kept = await discard_unused(self.host, self.impairer, own)
+            record = replace(record, kept=kept, cleared=not kept)
+        except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
+            failure = _failed_read(self.host, e)
+        self._record(record, failure)
+
+    def _left(self, what: Site | OwnDevice, why: str, *, busy: bool) -> None:
+        """Record that *what* was left alone, which is a failure unless a link check is *busy*."""
+        record = (
+            HostRepairRecord(netdev=what.netdev, way=what.way, selector=self.selector)
+            if isinstance(what, Site)
+            else HostRepairRecord(netdev=what.name, way=None)
+        )
+        if busy:
+            self._record(replace(record, kept=why), None)
+        else:
+            self._record(record, LinkCommandFailedError(why))
+
+    def _fail(self, site: Site, error: Exception) -> None:
+        """Record that nothing was done on *site*, because of *error*."""
+        record = HostRepairRecord(netdev=site.netdev, way=site.way, selector=self.selector)
+        self._record(record, error)
+
+    def _record(self, record: HostRepairRecord, failure: Exception | None) -> None:
+        """Add *record*, with its *failure* if there is one."""
+        if failure is not None:
+            self.failures.append(failure)
+            record = replace(record, failure=_reason(self.host.id, failure))
+        self.records.append(record)
+
+
+_REFUSALS_OF_ALL = (
+    "the refusals. An interface with nothing of otto's on it is passed over. One that has "
+    "something of otto's and also a qdisc without otto's mark can be REFUSED. The others are still "
+    "repaired then, and the repair ends with an error"
+)
+_CARRIED = {Way.OUT: "what the interface sends", Way.IN: "what the interface receives"}
+
+
+def _plan_repair(
+    host: Any,
+    impairer: LinkImpairer,
+    interface: str | None,
+    ways: tuple[Way, ...],
+    selector: Selector | None,
+) -> DryRunPlan:
+    """Preview :func:`repair` without a command to *host*."""
+    refusals = _REFUSALS_OF_ALL if interface is None else None
+    unchecked = unchecked_of_repair(HOST_WORDS, selector, refusals=refusals)
+    if interface is not None:
+        sites = [Site(host.id, interface, way) for way in ways]
+        would = [
+            line
+            for site in sites
+            for line in preview_repair(
+                site, site.describe(), impairer, selector, timers_of=f"of {_CARRIED[site.way]}"
+            )
+        ]
+        return DryRunPlan(would, [f"whether {host.id} has an interface {interface!r}", *unchecked])
+    which = "" if len(ways) > 1 else f", only of {_CARRIED[ways[0]]}"
+    port = "" if selector is None else f", only for {selector.describe()}"
+    would = [
+        (
+            f"{host.id}: clear every interface with otto's mark, "
+            f"and end every expire timer{which}{port}"
+        )
+    ]
+    if not (which or port):
+        would.append(f"{host.id}: remove every device of otto's that serves no interface")
+    return DryRunPlan(
+        would, [f"which interfaces of {host.id} have otto's mark or a timer", *unchecked]
+    )

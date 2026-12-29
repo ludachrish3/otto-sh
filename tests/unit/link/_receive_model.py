@@ -32,6 +32,8 @@ from ._tc_render import (
 )
 
 HOOK_LINE = "qdisc ingress ffff: parent ffff:fff1 ---------------- \n"
+_PRESENCE_RE = re.compile(r"if \[ -e (?P<entry>.*?) \] ")
+"""How otto's question whether an interface is there begins."""
 _ADDRESS_RE = re.compile(r"cat /sys/class/net/(?P<dev>\S+)/address")
 
 
@@ -294,6 +296,11 @@ class ReceiveHost(LabKernelHost):
         if cmd == "ip -o link show":
             lines = "".join(link_line(n, dev) for n, dev in enumerate(self.netdevs, start=2))
             return self._ok(cmd, LINK_LO + lines + self.rx.link_lines())
+        looked_for = _PRESENCE_RE.match(cmd)
+        if looked_for is not None:
+            name = shlex.split(looked_for["entry"])[0].rpartition("/")[2]
+            there = name == "lo" or self._has(name)
+            return self._ok(cmd, "there\n" if there else "gone\n")
         address = _ADDRESS_RE.fullmatch(cmd)
         if address is not None:
             ifb = self.rx.ifbs.get(address["dev"])
@@ -313,10 +320,10 @@ class ReceiveHost(LabKernelHost):
             return CommandResult(
                 status=Status.Failed, output="Cannot find device", command=cmd, retcode=1
             )
-        if cmd.startswith("tc filter show") and "ffff:" in words:
-            return self._ok(cmd, self.rx.filters(dev))
-        if cmd.startswith("tc filter show") and self._has_own_tree(dev):
-            return self._ok(cmd, filter_show_text(self.tree(dev).filters))
+        on_hook = "ffff:" in words
+        if cmd.startswith("tc filter show") and (on_hook or self._has_own_tree(dev)):
+            text = self.rx.filters(dev) if on_hook else filter_show_text(self.tree(dev).filters)
+            return self._ok(cmd, text)
         if cmd.startswith("tc qdisc show"):
             return self._ok(cmd, self._qdiscs(dev))
         return super()._read(cmd)

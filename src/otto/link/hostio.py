@@ -17,6 +17,7 @@ from ..host.host import is_dry_run
 
 if TYPE_CHECKING:
     from ..result import CommandResult
+    from .host_slot import HostRepairReport
 
 IMPAIR_HOST_TIMEOUT = 30.0
 VERIFY_FAILED = "post-apply verify failed"
@@ -54,6 +55,20 @@ class LinkCommandFailedError(OttoError, RuntimeError):
     ``impair_link`` should be able to mean "link work failed" without also
     catching every unrelated host command a future implementation runs.
     """
+
+
+class HostRepairError(OttoError, RuntimeError):
+    """The repair of a host's interfaces tried all there was to do, and not everything worked.
+
+    The text is the report's, which also names what was cleared. When one
+    failure is all there is to tell, that error is raised itself, and not this
+    one. To catch a repair that failed in any way, catch the base they have in
+    common, :class:`~otto.errors.OttoError`.
+    """
+
+    def __init__(self, report: "HostRepairReport") -> None:
+        self.report = report
+        super().__init__(str(report))
 
 
 class LinkNotMeasuredError(OttoError, RuntimeError):

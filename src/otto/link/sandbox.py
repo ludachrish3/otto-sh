@@ -21,10 +21,12 @@ error.
 import contextlib
 import functools
 import secrets
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from dataclasses import dataclass
 from ipaddress import ip_network
 from typing import Any
+
+from typing_extensions import final
 
 from ..check.errors import CheckHostUnreachableError
 from ..check.fingerprint import check_exec, check_root_run
@@ -34,7 +36,7 @@ from ..result import CommandResult
 from .hostio import LinkCommandFailedError, LinkHostUnreachableError, exec_read
 from .params import LinkImpairer
 from .placement import route_dev
-from .receive import CHECK_VETH_PREFIX, OwnDevice, own_devices, read_links
+from .receive import CHECK_VETH_PREFIX, OwnDevice, is_check_veth, own_devices, read_links
 from .route import route_get_command
 from .sitecore import discard_unused
 
@@ -264,6 +266,44 @@ async def checked_interfaces(host: Any) -> set[str]:
     """Return the interfaces on *host* of the link checks that may be running there."""
     listing = (await exec_read(host, SWEEP_LIST_COMMAND)).output
     return {sandbox_from_name(name).veth for name in _still_in_use(parse_stale(listing))}
+
+
+async def in_use_by_checks(host: Any, netdevs: Iterable[str | None]) -> set[str] | RuntimeError:
+    """Return which interfaces link checks may be using on *host*, or why it could not say.
+
+    The host is asked only when one of *netdevs* has the name of a check's interface.
+    """
+    if not any(map(is_check_veth, netdevs)):
+        return set()
+    try:
+        return await checked_interfaces(host)
+    except RuntimeError as e:
+        return e
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Spared:
+    """Why an interface is left alone, because a link check may be using it."""
+
+    why: str
+    busy: bool
+    """Whether a check that may be running has it, or the host could not say."""
+
+
+def why_spared(netdev: str | None, in_use: set[str] | RuntimeError) -> Spared | None:
+    """Return why nobody may touch *netdev*, or what serves it, now; ``None`` when it is no check's.
+
+    *in_use* has the interfaces of the checks that may be running
+    (:func:`in_use_by_checks`), or why the host could not name them.
+    """
+    if not is_check_veth(netdev):
+        return None
+    if isinstance(in_use, RuntimeError):
+        return Spared(f"otto could not read it: {in_use}", busy=False)
+    if netdev not in in_use:
+        return None
+    return Spared("an 'otto link check' that may still be running uses it", busy=True)
 
 
 async def _sweep_devices(host: Any, configured: Callable[[], LinkImpairer]) -> list[str]:

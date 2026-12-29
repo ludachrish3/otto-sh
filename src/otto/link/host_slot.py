@@ -146,6 +146,111 @@ class HostImpairReport:
         return str(self)
 
 
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HostRepairRecord:
+    """What a repair did on one way across an interface, or with one device of otto's."""
+
+    netdev: str
+    """The interface, or otto's own device when that serves none."""
+
+    way: "Way | None"
+    """Whether it is what the interface sends or receives; ``None`` for a device of otto's that
+    serves no interface."""
+
+    selector: "Selector | None" = None
+    """The one port, or range, that was to be repaired; ``None`` = everything."""
+
+    cleared: bool = False
+    """Something of otto's was removed, and seen gone."""
+
+    timers_cancelled: int = 0
+    """How many expire timers were seen gone after otto ended them."""
+
+    gone: bool = False
+    """The host does not have the interface any more. Only its expire timers were there."""
+
+    kept: str = ""
+    """Why something of otto's stays there, though that is no failure; else empty."""
+
+    failure: str = ""
+    """What went wrong; else empty. It can stand beside :attr:`cleared`."""
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HostRepairReport:
+    """What a repair of one host's interfaces cleared, and what it left.
+
+    ``str()`` of this is what ``otto host <id> repair`` prints.
+    """
+
+    host_id: str
+    """The host that was repaired."""
+
+    about: str = ""
+    """What of the host the repair was about, in words; empty = the whole host."""
+
+    records: tuple[HostRepairRecord, ...] = ()
+    """One for each way across each interface that was looked at, in that order, and after them
+    one for each device of otto's that serves no interface."""
+
+    unread: tuple[str, ...] = ()
+    """One sentence for each listing that failed though the repair needed it. When there is one,
+    something of otto's may be there that no record names."""
+
+    plan: "DryRunPlan | None" = None
+    """What a dry run would have done; ``None`` for a real run."""
+
+    @override
+    def __str__(self) -> str:
+        if self.plan is not None:
+            return _plan_text(self.host_id, self.plan)
+        cleared = [_place_text(self.host_id, record) for record in self.records if record.cleared]
+        failed = bool(self.unread) or any(record.failure for record in self.records)
+        ended = sum(record.timers_cancelled for record in self.records)
+        rows = [row for record in self.records for row in _record_rows(self.host_id, record)]
+        rows += [f"  {line}" for line in self.unread]
+        if not (cleared or ended or rows):
+            return f"nothing of otto's was found on {self.about or self.host_id}"
+        head = "repaired"
+        if failed:
+            head = "partially repaired" if cleared or ended else "could not repair"
+        what = ", ".join(cleared) or ("nothing" if failed else "(nothing to clear)")
+        first = f"{head} {self.host_id}: cleared {what}, timers cancelled {ended}"
+        # Both ways across an interface that is gone say so with the same line.
+        return "\n".join([first, *dict.fromkeys(rows)])
+
+    def __otto_cli_report__(self) -> str:
+        """Return :func:`str` of this, the text the command line prints."""
+        return str(self)
+
+
+def _place_text(host_id: str, record: HostRepairRecord) -> str:
+    """Return the place *record* is about, as messages name it, and its port."""
+    where = f"{host_id}/{record.netdev}{'' if record.way is None else record.way.mark}"
+    return _with_port(where, record.selector)
+
+
+def _record_rows(host_id: str, record: HostRepairRecord) -> list[str]:
+    """Return what there is to say of *record* beside that it was cleared."""
+    where, rows = _place_text(host_id, record), []
+    if record.gone:
+        rows.append(f"{host_id}/{record.netdev} is gone; only its expire timers were left to end")
+    if record.kept:
+        what = (
+            "otto's tree stays"
+            if record.way is not None and not record.way.mark
+            else ("otto's device stays")
+        )
+        rows.append(f"{where}: {what}: {record.kept}")
+    if record.failure:
+        # Most errors begin with the place themselves.
+        named = record.failure.startswith(f"{host_id}/{record.netdev}")
+        rows.append(record.failure if named else f"{where}: {record.failure}")
+    return [f"  {row}" for row in rows]
+
+
 def _plan_text(host_id: str, plan: "DryRunPlan") -> str:
     """Return a dry run's *plan* for *host_id* as text."""
     # Imported here: every command that builds a unix host loads this module.
@@ -212,6 +317,17 @@ class HostForm(Protocol):
         direction: "Way | str | None",
     ) -> HostImpairReport:
         """Impair an interface of *host*, for :meth:`~otto.host.unix_host.UnixHost.impair`."""
+        ...
+
+    async def repair(
+        self,
+        host: Any,
+        *,
+        interface: str | None,
+        direction: "Way | str | None",
+        selector: "Selector | None",
+    ) -> HostRepairReport:
+        """Clear what otto has on *host*, for :meth:`~otto.host.unix_host.UnixHost.repair`."""
         ...
 
 
