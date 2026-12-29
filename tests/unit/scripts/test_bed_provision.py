@@ -122,16 +122,22 @@ def test_each_role_takes_install_or_start_and_nothing_runs_before_it_is_asked(pa
 
 
 def test_only_the_firmware_build_is_a_guest_script_that_is_not_a_role():
-    assert {path.name for path in _GUEST_ROLES} == {"busybox.sh", "chaos.sh", "zephyr.sh"}, (
-        "the roles, named"
-    )
+    assert {path.name for path in _GUEST_ROLES} == {
+        "busybox.sh",
+        "chaos.sh",
+        "ubuntu_modules.sh",
+        "zephyr.sh",
+    }, "the roles, named"
     assert {path.name for path in _GUEST_SCRIPTS} == {
         "busybox.sh",
         "chaos.sh",
+        "ubuntu_modules.sh",
         "zephyr.sh",
         "zephyr_build.sh",
     }
-    assert {path.name for path in _GUEST_LIBS} == {"_lib.sh", "_seed.sh"}, "libraries, not scripts"
+    assert {path.name for path in _GUEST_LIBS} == {"_lib.sh", "_seed.sh", "_ubuntu.sh"}, (
+        "libraries, not scripts"
+    )
     assert {"zephyr_build.sh"} == _NOT_A_ROLE
     text = (_BED / "guests" / "zephyr_build.sh").read_text()
     assert "role_install" not in text

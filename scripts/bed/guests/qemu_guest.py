@@ -4,7 +4,8 @@
 Standard library only, no otto import, so a bare system ``python3`` runs it. It has two users:
 
 * a systemd unit on a bed host runs ``qemu_guest.py run ...`` in the foreground, one boot per
-  start (the unit's ``Restart=`` starts the next);
+  start (the unit says whether another boot follows: a module guest's does not, see
+  ``render_launcher_unit`` in ``scripts/render_chaos_guest_seed.py``);
 * a Python caller (a test fixture) builds a :class:`GuestProcess` and boots it several times.
 
 The caller owns the machine: its arguments are passed unchanged, and no CPU model, ACPI choice

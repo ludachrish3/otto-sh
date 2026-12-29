@@ -1,4 +1,4 @@
-"""Run scripts/bed/guests/chaos.sh in a scratch root, with the system commands stubbed.
+"""Run the Ubuntu guest scripts (chaos.sh, ubuntu_modules.sh) in a scratch root, commands stubbed.
 
 ``GuestScriptBed`` (see ``_bed_guest_harness``) gives the scratch root, the stubs that change a
 machine, the real script and libraries, and the ways to cut a run off. This adds what the reboot
@@ -11,15 +11,23 @@ cut-off points, so that a test can read what was done before a file was moved in
 
 Every command that makes the guest's disk state logs itself and can be the one a run is cut off
 at (``kill_on`` names the command, as the script's own name for it).
+
+``ModuleGuestBed`` is the same machine running the kernel-module guests' script on one hop: the
+script, the library both scripts share and the launcher it installs are copied from the real
+checkout, and the run has the ``BED_KEY`` that the bed's boot script gives it.
 """
 
 import re
+import shlex
 from pathlib import Path
 
+from scripts.render_chaos_guest_seed import guest_on
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_guest_harness import GuestScriptBed, exec_command
 
 REAL_RENDERER = CHECKOUT_ROOT / "scripts" / "render_chaos_guest_seed.py"
+UBUNTU_LIBRARY = "scripts/bed/guests/_ubuntu.sh"
+LAUNCHER = "scripts/bed/guests/qemu_guest.py"
 HOME = "home/vagrant/chaos-guest"
 UNIT = "chaos-qemu-ubu2404.service"
 WRAPPER = "home/vagrant/run-chaos-qemu-ubu2404.sh"
@@ -183,7 +191,10 @@ class ChaosGuestBed(GuestScriptBed):
     """A bare test4 with the reboot guest script's checkout, on an amd64 host by default."""
 
     def __init__(self, root: Path, *, arch: str = "amd64") -> None:
-        super().__init__(root, "chaos.sh", stubs=_STUBS)
+        self._init_bed(root, "chaos.sh", arch=arch, files=(UBUNTU_LIBRARY,))
+
+    def _init_bed(self, root: Path, script: str, *, arch: str, files: "tuple[str, ...]") -> None:
+        super().__init__(root, script, stubs=_STUBS, files=files)
         scripts = self.checkout / "scripts"
         scripts.mkdir(parents=True, exist_ok=True)
         (scripts / "render_chaos_guest_seed.py").write_text(
@@ -250,3 +261,44 @@ class ChaosGuestBed(GuestScriptBed):
 
     def calls_of(self, run, command: str) -> "list[str]":
         return [c for c in run.calls if re.match(rf"{re.escape(command)}( |$)", c)]
+
+
+class ModuleGuestBed(ChaosGuestBed):
+    """A bare bed host whose key is *hop*, with ubuntu_modules.sh's checkout, on amd64 by default.
+
+    The device is open to the ``vagrant`` login: a module guest always runs on KVM. Every run has
+    ``BED_KEY`` of the hop, which a test overrides with ``BED_KEY=...`` (``""`` unsets it).
+    """
+
+    def __init__(self, root: Path, *, hop: str = "test1", arch: str = "amd64") -> None:
+        self.hop = hop
+        self._init_bed(root, "ubuntu_modules.sh", arch=arch, files=(UBUNTU_LIBRARY, LAUNCHER))
+        self.guest = guest_on(hop, True)
+        self.kvm("open")
+
+    @property
+    def home(self) -> Path:
+        return self.root / self.guest.home.lstrip("/")
+
+    @property
+    def unit(self) -> str:
+        return self.guest.unit
+
+    @property
+    def program(self) -> Path:
+        """The launcher's installed copy: the file the unit runs."""
+        return self.root / self.guest.wrapper.lstrip("/")
+
+    @property
+    def record(self) -> Path:
+        return self.home / f"started-{self.guest.element}"
+
+    def run_guest(self, verb: str, *args: str, **kwargs):  # type: ignore[override]
+        kwargs.setdefault("BED_KEY", self.hop)
+        return super().run_guest(verb, *args, **kwargs)
+
+    def exec_argv(self) -> "list[str]":
+        """The unit's ExecStart, as systemd reads it."""
+        text = (self.root / "etc/systemd/system" / self.unit).read_text()
+        [line] = [x for x in text.splitlines() if x.startswith("ExecStart=")]
+        return shlex.split(line.removeprefix("ExecStart="))

@@ -1761,3 +1761,9 @@ def test_the_console_step_is_given_the_paths_as_the_reap_was_given_them(tmp_path
     [(argv, env)] = seen
     assert f"LAB_FILE={lab_file}" in argv, "the cell stays named `tech1`, not `real-name`"
     assert env[bed_lease.ROOT_ENV] == str(tmp_path / "lease")
+
+
+def test_the_default_view_does_not_read_a_module_guest_unit_and_the_modules_view_does(cell):
+    unit = "test1/bed-guest-ubumod1.service"
+    assert bed_reap._view_reads(cell, None)(unit) is False
+    assert bed_reap._view_reads(cell, ["modules"])(unit) is True

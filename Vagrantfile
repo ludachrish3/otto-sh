@@ -1136,7 +1136,8 @@ EOF
     def provision_chaos_guest(vm)
         provision_bed_script(
             vm, "chaos", nil, "chaos-guest", dir: "guests",
-            reads: ["scripts/bed/guests/_seed.sh", "scripts/render_chaos_guest_seed.py"]
+            reads: ["scripts/bed/guests/_seed.sh", "scripts/bed/guests/_ubuntu.sh",
+                    "scripts/render_chaos_guest_seed.py"]
         )
     end
 

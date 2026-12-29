@@ -13,7 +13,7 @@
 # The image (a target of the Dockerfile here, chosen by what the host runs) carries the packages
 # of the host's roles and guest scripts: the build ran `<script> packages`. So `install` fetches
 # no package. It writes the host's files, enables its units and takes what a guest boots from (the
-# BusyBox kernel, the reboot guest's image) from the guest-files directory, which must be mounted
+# BusyBox kernel, the Ubuntu guests' image) from the guest-files directory, which must be mounted
 # (a download is never tried here); then `start` brings them up: base first,
 # then the roles of hosts.json in its order, and last the guest scripts of the line, as the
 # Vagrantfile runs them on a VM.
@@ -41,6 +41,10 @@ done
 # for it, and chaos.sh joins the device's group or fails naming /dev/kvm. The other scripts
 # ignore it.
 export BED_KVM=1
+# The host's key in hosts.json: the guest scripts that serve one guest per host find theirs by it
+# (ubuntu_modules.sh asks the renderer which guest runs on this hop). The hostname is no key:
+# test4's is `zephyr`.
+export BED_KEY=$key
 # systemd gives a system service no HOME, which a login on a VM always has.
 export HOME=${HOME:-/root}
 for script in $guests; do

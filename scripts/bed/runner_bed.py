@@ -10,8 +10,8 @@ of the bed this run has, and work on the hosts the view holds and the hosts its 
 ``scripts._lab_document``; a view that holds guests no guest script starts is refused, naming
 them). ``down`` removes every host of hosts.json, whatever the view.
 A view that holds guests brings them up too: the BusyBox guests inside ``test1``, the Zephyr and
-reboot guests inside ``test4``, each started by its guest script of ``scripts/bed/guests/`` when
-the container boots.
+reboot guests inside ``test4``, the kernel-module guests inside ``test1`` and ``test2``, each
+started by its guest script of ``scripts/bed/guests/`` when the container boots.
 
 Run it under uv, from the checkout, because it imports otto (``otto.utils.wait_for``) and the
 bed's own scripts: ``uv run python -m scripts.bed.runner_bed <command>``, with the commands
@@ -20,26 +20,28 @@ person) runs is in docs/contributing.md, "The bed on GitHub".
 
 ``up [--firmware DIR] [--images DIR] [--guest-files DIR]`` builds the image targets the view needs
 from the checkout, each once (``target_of`` chooses a host's from its roles and guest scripts:
-``host`` for test1 to test3, ``busybox`` for test1 with its guests, ``zephyr`` for test4, which has
-no role), loads the kernel modules, makes the networks, starts the containers (each from its own
+``host`` for test1 to test3, ``busybox`` for test1 with its guests, ``modules`` for a host with a
+kernel-module guest (BusyBox beside it, so test1 can run both), ``zephyr`` for test4, which has no
+role), loads the kernel modules, makes the networks, starts the containers (each from its own
 target's image, with a one-line run file mounted: its host id and its guest scripts), checks
 that every interface (eth0 to eth2) has its name and an address in its network, waits for every
 host's roles to finish (``otto-bed.service`` is ``active``; a role includes the docker host's image
 pulls and the guest scripts' installs; ``failed`` ends the wait at once, with that host's journal),
-waits for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP answer) and
-runs ``scripts/lab_health.py``. A view with Zephyr guests needs ``--firmware DIR``: the firmware
-job's output, checked by ``zephyr_build.sh verify`` before anything starts and mounted read-only
-where ``zephyr.sh`` looks for it. ``--images DIR`` is the base-images job's output
-(``scripts/bed/base_images.py``): before anything is built it is verified and served by a plain
-registry on the runner, which the runner's Docker and each container's Docker have as their
-mirror, so Docker Hub is asked only for a name the directory lacks. A view with guests that
-download files when they start (the BusyBox kernel and dropbear, the reboot guest's cloud image)
-needs ``--guest-files DIR``, the guest-files job's output (``scripts/bed/guest_files.py``): it is
-verified before anything starts and mounted read-only where those guest scripts look for it,
-and they take every such file from it and download nothing. ``setup`` returns
-``preflight``'s status, so there is no separate preflight step. ``diagnostics`` never opens a
-console: the console server is single-client, and a read would take the test's place, and every
-command it runs has a time limit.
+waits for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP answer; an
+Ubuntu guest whose unit fails or restarts, or whose console says ``Kernel panic``, ends the wait at
+once, with that console) and runs ``scripts/lab_health.py``. A view with Zephyr guests needs
+``--firmware DIR``: the firmware job's output, checked by ``zephyr_build.sh verify`` before anything
+starts and mounted read-only where ``zephyr.sh`` looks for it. ``--images DIR`` is the base-images
+job's output (``scripts/bed/base_images.py``): before anything is built it is verified and served
+by a plain registry on the runner, which the runner's Docker and each container's Docker have as
+their mirror, so Docker Hub is asked only for a name the directory lacks. A view with guests that
+download files when they start (the BusyBox kernel and dropbear, the cloud image of the reboot
+guest and of the kernel-module guests) needs ``--guest-files DIR``, the guest-files job's output
+(``scripts/bed/guest_files.py``): it is verified before anything starts and mounted read-only where
+those guest scripts look for it, and they take every such file from it and download nothing.
+``setup`` returns ``preflight``'s status, so there is no separate preflight step. ``diagnostics``
+never opens a console: the console server is single-client, and a read would take the test's place,
+and every command it runs has a time limit.
 
 ``run [--log FILE] -- COMMAND...`` runs a lane in a PID namespace of its own, copies its output to
 the screen and to FILE, and returns the command's own exit status (a signal is 128 plus its
@@ -84,7 +86,8 @@ from scripts.lab_health import (
     console_target,
     guest_unit_globs,
 )
-from scripts.render_chaos_guest_seed import console_log
+from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
+from scripts.render_chaos_guest_seed import UbuntuGuest, console_log
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -118,10 +121,12 @@ class Target:
 TARGETS = (
     Target("host", True, frozenset()),
     Target("busybox", True, frozenset({"busybox"})),
+    Target("modules", True, frozenset({"busybox", "ubuntu_modules"})),
     Target("zephyr", False, frozenset({"zephyr", "chaos"})),
 )
 """Every image target a host's container can be made from, in the order the first that serves a
-host is chosen. ``base`` (what every host has) is the Dockerfile's own and serves none."""
+host is chosen. ``base`` (what every host has) is the Dockerfile's own and serves none. ``modules``
+comes after ``busybox``, so a view that names no module guest chooses what it always did."""
 
 
 def target_of(key: str, row: "dict[str, Any]", scripts: "Sequence[str]") -> Target:
@@ -680,22 +685,62 @@ def _snmp_answers(entry: "dict[str, Any]") -> bool:
     return verdict.state == "supported"
 
 
-def guest_ready(shell: Shell, table: "dict[str, Any]", guest: ViewGuest) -> bool:
+def _ubuntu_guest(guest: ViewGuest) -> UbuntuGuest:
+    """Return the table's row for a cloud-image *guest*: its unit, its home, its console.
+
+    Raises:
+        BedError: The lab entry's element is no row of the table of Ubuntu guests.
+    """
+    element = str(guest.entry.get("element"))
+    if element not in UBUNTU_GUESTS:
+        raise BedError(
+            f"{_guest_name(guest)} is started by {guest.script}.sh and is no row of GUESTS in "
+            f"scripts/render_chaos_guest_seed.py: the bed cannot tell where its console is"
+        )
+    return UBUNTU_GUESTS[element]
+
+
+def guest_ready(
+    shell: Shell,
+    table: "dict[str, Any]",
+    guest: ViewGuest,
+    errors: "list[str] | None" = None,
+) -> bool:
     """Say whether *guest* is ready: THE one decision of a guest's readiness.
 
-    The reboot guest is ready when cloud-init has printed that it finished (its console is the
-    file the unit writes in its hop); every other guest, when the health check's own console
-    probe, dialled where the health check dials it, finds a login prompt or a shell that answers
-    with its uptime and, where the lab declares an SNMP agent, the agent answers. Nothing here is
-    a test's retry: it is asked again until the wait's time is out.
+    An Ubuntu guest (``GuestScript.cloud_init``) is ready when cloud-init has printed that it
+    finished to the console file of this boot, which is the one its unit writes in its hop; a
+    log of an earlier boot is another file and is never read. Every other guest, when the health
+    check's own console probe, dialled where the health check dials it, finds a login prompt or a
+    shell that answers with its uptime and, where the lab declares an SNMP agent, the agent
+    answers. Nothing here is a test's retry: it is asked again until the wait's time is out.
+
+    A guest is ready only when its state was read: the unit is ``active`` and the console file
+    was read. A probe that failed to run (the state or the file could not be read) is no answer:
+    the guest is not ready and the reason is appended to *errors*, for the time-out message. A
+    console that has no such line is no error.
     """
-    if guest.script == "chaos":
+    if guest.cloud_init:
+        ubuntu = _ubuntu_guest(guest)
         hop = table["host"][guest.hop]["name"]
+        state, error = _unit_state(shell, hop, ubuntu)
+        if error:
+            if errors is not None:
+                errors.append(error)
+            return False
+        if state.get("ActiveState") != "active":
+            return False
         done = shell.run(
-            ["docker", "exec", hop, "grep", "-q", CLOUD_INIT_DONE, console_log()],
+            ["docker", "exec", hop, "grep", "-q", CLOUD_INIT_DONE, console_log(ubuntu)],
             check=False,
             timeout_s=GUEST_PROBE_TIMEOUT_S,
         )
+        if done.returncode > 1:  # grep: 1 is "no match", 2 is "could not read"
+            if errors is not None:
+                errors.append(
+                    f"{console_log(ubuntu)} could not be read in {hop} (status {done.returncode})"
+                )
+            return False
         return done.returncode == 0
     server, address, port = console_target(guest.entry)
     probe = shell.run(
@@ -719,6 +764,82 @@ def guest_ready(shell: Shell, table: "dict[str, Any]", guest: ViewGuest) -> bool
     return "snmp" not in guest.entry or _snmp_answers(guest.entry)
 
 
+def guest_failure(
+    shell: Shell,
+    table: "dict[str, Any]",
+    guest: ViewGuest,
+    errors: "list[str] | None" = None,
+) -> str:
+    """Return why the Ubuntu *guest* has failed, or an empty string when nothing says it has.
+
+    It has failed when its unit is ``failed`` or ``inactive``, when systemd has restarted the unit
+    (a guest that ends is started again by a ``Restart=`` unit, and answers as a healthy one
+    though what it held is gone; a restart since the start the bed made is a crash), or when the
+    console of this boot says ``Kernel panic``. A command that cannot be answered says nothing:
+    the wait goes on, its reason is appended to *errors*, and its own time limit ends it.
+    Only the guests of a ``cloud_init`` script have such a unit and console; any other gives an
+    empty string.
+    """
+    if not guest.cloud_init:
+        return ""
+    ubuntu = _ubuntu_guest(guest)
+    hop = table["host"][guest.hop]["name"]
+    state, error = _unit_state(shell, hop, ubuntu)
+    if error:
+        if errors is not None:
+            errors.append(error)
+        return ""
+    if state.get("ActiveState") in ("failed", "inactive"):
+        return f"{ubuntu.unit} is {state['ActiveState']}"
+    restarts = state.get("NRestarts", "0")
+    if restarts.isdigit() and int(restarts) > 0:
+        return f"{ubuntu.unit} was restarted by systemd {restarts} time(s)"
+    looked = shell.run(
+        ["docker", "exec", hop, "grep", "-m", "1", "Kernel panic", console_log(ubuntu)],
+        check=False,
+        timeout_s=GUEST_PROBE_TIMEOUT_S,
+    )
+    if looked.returncode > 1 and errors is not None:  # 1 is "no match", 2 is "could not read"
+        errors.append(
+            f"{console_log(ubuntu)} could not be read in {hop} (status {looked.returncode})"
+        )
+    panic = looked.stdout.strip()
+    return f"its console says: {panic}" if panic else ""
+
+
+def _unit_state(shell: Shell, hop: str, ubuntu: UbuntuGuest) -> "tuple[dict[str, str], str]":
+    """Read the guest unit's ``ActiveState`` and ``NRestarts`` in *hop*.
+
+    Returns the state and an empty string, or an empty state and why it could not be read.
+    """
+    shown = shell.run(
+        [
+            "docker",
+            "exec",
+            hop,
+            "systemctl",
+            "show",
+            "-p",
+            "ActiveState",
+            "-p",
+            "NRestarts",
+            ubuntu.unit,
+        ],
+        check=False,
+        timeout_s=GUEST_PROBE_TIMEOUT_S,
+    )
+    state: "dict[str, str]" = {}
+    for line in shown.stdout.splitlines():
+        name, _, value = line.partition("=")
+        state[name] = value
+    if shown.returncode != 0 or "ActiveState" not in state:
+        return (
+            {},
+            f"the state of {ubuntu.unit} could not be read in {hop} (status {shown.returncode})",
+        )
+    return state, ""
+
+
 _UNIT_TAILS = (
     'n=$1; shift; for unit in $(systemctl list-units --all --plain --no-legend "$@" | '
     'cut -d" " -f1); do echo "== $unit"; journalctl --no-pager -o cat -n "$n" -u "$unit"; done'
@@ -735,16 +856,49 @@ def _journal_command(container: str, globs: "Sequence[str]", lines: int) -> "lis
     return ["docker", "exec", container, "sh", "-c", _UNIT_TAILS, "sh", str(lines), *globs]
 
 
-def _guests_journal(shell: Shell, table: "dict[str, Any]", script: str, hop: str) -> str:
+_CONSOLE_TAILS = (
+    'n=$1; log=$2; for f in "$log".* "$log"; do [ -f "$f" ] || continue; '
+    'echo "== $f"; tail -n "$n" "$f"; done'
+)
+"""Prints the last lines of each console file of one guest: the current one and the ones of its
+earlier boots (``console.log.1``, ``console.log.2``)."""
+
+
+def _console_command(container: str, guest: UbuntuGuest, lines: int) -> "list[str]":
+    """Return the command that prints the end of every console file of *guest* in *container*.
+
+    The one spelling of it, for a failed guest, a guest not ready and the diagnostics: the
+    boot that matters may be an earlier one, and each is a file of its own.
+    """
+    return [
+        "docker",
+        "exec",
+        container,
+        "sh",
+        "-c",
+        _CONSOLE_TAILS,
+        "sh",
+        str(lines),
+        console_log(guest),
+    ]
+
+
+def _guests_journal(
+    shell: Shell, table: "dict[str, Any]", script: str, hop: str, guests: "Sequence[ViewGuest]"
+) -> str:
     """Return the last lines of each unit that runs *script*'s guests in the host *hop*.
 
-    For the reboot guest, its console too: cloud-init speaks there and not in the unit's journal.
+    For a cloud-image guest of *guests*, its console too: cloud-init speaks there and not in the
+    unit's journal.
     """
     lab = next(row.lab for row in guest_view.GUEST_SCRIPTS if row.name == script)
     container = table["host"][hop]["name"]
     commands = [_journal_command(container, GUEST_UNIT_GLOBS_BY_LAB[lab], 25)]
-    if script == "chaos":
-        commands.append(["docker", "exec", container, "tail", "-n", "25", console_log()])
+    commands += [
+        _console_command(container, _ubuntu_guest(guest), 25)
+        for guest in guests
+        if guest.cloud_init
+    ]
     return "\n".join(
         shell.run(command, check=False, timeout_s=DIAGNOSTIC_TIMEOUT_S).stdout
         for command in commands
@@ -761,24 +915,71 @@ def wait_for_guests(
 ) -> None:
     """Wait until every guest is ready (:func:`guest_ready`).
 
-    The time is looked at between rounds. Each question of a round has its own limit, so the wait
-    ends at most one round late.
+    Until the last is ready, every guest is watched, those that were ready already too
+    (:func:`guest_failure`): a guest whose unit ends or restarts, or whose console says
+    ``Kernel panic``, ends the wait at once with its console, and is not waited for. The time is
+    looked at between rounds. Each question of a round has its own limit, so the wait ends at
+    most one round late.
 
     Raises:
-        BedError: The time ran out, naming each guest that was not ready and its hop, with the
-            last lines of the units that run its kind of guest there.
+        BedError: A guest has failed, naming it and why, with its console and the last lines of the
+            units that run its kind of guest there; or the time ran out, naming each guest that
+            was not ready and its hop, with the same.
     """
     pending = list(guests)
+    errors: "list[str]" = []
+
+    def tails(group: "Sequence[ViewGuest]") -> str:
+        kinds = dict.fromkeys((guest.script, guest.hop) for guest in group)
+        return "\n".join(
+            _guests_journal(
+                shell,
+                table,
+                script,
+                hop,
+                [guest for guest in group if (guest.script, guest.hop) == (script, hop)],
+            )
+            for script, hop in kinds
+        )
+
+    unsure: "list[ViewGuest]" = []
+
+    def probed(guest: ViewGuest, mine: "list[str]") -> None:
+        errors.extend(f"{_guest_name(guest)} (in {guest.hop}): {line}" for line in mine)
 
     def done() -> bool:
-        pending[:] = [guest for guest in pending if not guest_ready(shell, table, guest)]
-        return not pending
+        errors.clear()
+        unsure.clear()
+        still: "list[ViewGuest]" = []
+        for guest in pending:
+            mine: "list[str]" = []
+            if not guest_ready(shell, table, guest, mine):
+                still.append(guest)
+            probed(guest, mine)
+        pending[:] = still
+        # After the probes, not before: a guest that ended while they ran must not pass as ready.
+        # The sweep must also be conclusive for EVERY guest: one whose state or console could not
+        # be read says nothing, so the wait goes on.
+        for guest in guests:
+            mine = []
+            why = guest_failure(shell, table, guest, mine)
+            if why:
+                raise BedError(
+                    f"{_guest_name(guest)} (in {guest.hop}) failed: {why}\n{tails([guest])}"
+                )
+            if mine:
+                unsure.append(guest)
+                probed(guest, mine)
+        return not pending and not unsure
 
     def message() -> str:
-        late = ", ".join(f"{_guest_name(guest)} (in {guest.hop})" for guest in pending)
-        kinds = dict.fromkeys((guest.script, guest.hop) for guest in pending)
-        said = "\n".join(_guests_journal(shell, table, script, hop) for script, hop in kinds)
-        return f"{timeout_s:g} s passed and these guests were not ready: {late}\n{said}"
+        late_guests = [guest for guest in guests if guest in pending or guest in unsure]
+        late = ", ".join(f"{_guest_name(guest)} (in {guest.hop})" for guest in late_guests)
+        why = "".join(f"\nprobe error: {line}" for line in errors)
+        return (
+            f"{timeout_s:g} s passed and these guests were not ready: {late}{why}\n"
+            f"{tails(late_guests)}"
+        )
 
     try:
         wait_for(done, timeout_s, interval=poll_s, on_timeout=message)
@@ -942,8 +1143,8 @@ def diagnostics(shell: Shell, out: Path) -> None:
 
     The runner's own come first, since a wedged host costs time. Per host: the boot journal, every
     process with what it waits for, failed units, the container's own log, addresses, peak memory
-    and disk, for a host that runs guests the last lines of its guest units' journal, and for the
-    reboot guest's host the end of the file its console is written to.
+    and disk, for a host that runs guests the last lines of its guest units' journal, and for each
+    Ubuntu guest the end of every file its console is written to (one a boot).
     Nothing here opens a host's console or logs in over its serial line.
     """
     _save(shell, out / "runner" / "ip-addr.txt", ["ip", "addr"])
@@ -984,12 +1185,14 @@ def diagnostics(shell: Shell, out: Path) -> None:
                 where / "guest-units.txt",
                 _journal_command(name, guest_unit_globs(labs), 500),
             )
-        if "chaos" in view.scripts().get(key, ()):
-            _save(
-                shell,
-                where / "reboot-guest-console.txt",
-                inside("tail", "-n", "500", console_log()),
-            )
+        for guest in view.guests:
+            if guest.hop == key and guest.cloud_init:
+                ubuntu = _ubuntu_guest(guest)
+                _save(
+                    shell,
+                    where / f"guest-console-{ubuntu.element}.txt",
+                    _console_command(name, ubuntu, 500),
+                )
 
 
 @dataclass(frozen=True)

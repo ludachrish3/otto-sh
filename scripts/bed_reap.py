@@ -378,13 +378,12 @@ def _restart_lines(found: "list[tuple[dict, int, bool]]") -> list[str]:
 
 
 def _view_reads(cell: Cell, labs: "list[str] | None") -> Callable[[str], bool]:
-    """Return whether the view *labs* reads a unit key (``hop/unit``): every one, with no view.
+    """Return whether the view *labs* reads a unit key (``hop/unit``).
 
-    A unit the view does not read keeps its count on the record: the run that
-    holds the wider view compares against it at its own next look.
+    No view is the default labs, as :func:`guest_unit_selection` reads them. A unit the view
+    does not read keeps its count on the record: the run that holds the wider view compares
+    against it at its own next look.
     """
-    if labs is None:
-        return lambda _key: True
     hop_ids, globs = guest_unit_selection(cell.lab_file, labs)
     hops = set(hop_ids)
 

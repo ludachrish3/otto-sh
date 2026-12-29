@@ -21,6 +21,7 @@ from otto.host.survey import snmp_check
 from otto.snmp import SnmpGet
 from scripts.bed import guest_files, hosts, runner_bed
 from scripts.bed.runner_bed import BedError, Need
+from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
 from tests._fixtures import bed_images
 from tests._fixtures.labdata import flat_hosts
 from tests._fixtures.lane_labs import needed_labs
@@ -744,6 +745,12 @@ def test_the_targets_are_the_dockerfiles_stages_after_base():
             "unix,busybox,embedded,chaos",
             {"test1": "busybox", "test2": "host", "test3": "host", "test4": "zephyr"},
         ),
+        ("modules", {"test1": "modules", "test2": "modules"}),
+        ("busybox,modules", {"test1": "modules", "test2": "modules"}),
+        (
+            "unix,busybox,embedded,chaos,modules",
+            {"test1": "modules", "test2": "modules", "test3": "host", "test4": "zephyr"},
+        ),
     ],
 )
 def test_each_host_is_made_from_the_target_its_roles_and_guest_scripts_fit(view, expected):
@@ -774,6 +781,32 @@ def test_a_combination_no_target_serves_is_refused_naming_the_host():
         runner_bed.target_of("test4", table["test4"], ["busybox"])
     with pytest.raises(BedError, match="test2"):
         runner_bed.target_of("test2", table["test2"], ["chaos"])
+
+
+@pytest.mark.parametrize(
+    "view", ["unix", "busybox", "chaos", "embedded", "unix,busybox,embedded,chaos"]
+)
+def test_a_view_that_does_not_name_the_modules_chooses_no_module_target(view):
+    """The module guests change no host of a bed that does not name them: the targets it builds
+    and runs from are the ones it had before they existed."""
+    bed = runner_bed.bed_view(runner_bed.view_labs({"BED_LABS": view}))
+    chosen = runner_bed.hosts_of(TABLE, bed.hosts)
+    found = {
+        runner_bed.target_of(key, row, bed.scripts().get(key, [])).name
+        for key, row in chosen.items()
+    }
+    assert "modules" not in found
+    assert not [s for names in bed.scripts().values() for s in names if s == "ubuntu_modules"]
+
+
+def test_the_module_target_serves_busybox_beside_the_module_guest_and_nothing_of_test4():
+    modules = next(t for t in runner_bed.TARGETS if t.name == "modules")
+    assert (modules.roles, modules.scripts) == (True, {"busybox", "ubuntu_modules"})
+    row = TABLE["host"]["test1"]
+    assert runner_bed.target_of("test1", row, ["busybox", "ubuntu_modules"]) is modules
+    assert runner_bed.target_of("test1", row, ["busybox"]).name == "busybox"
+    with pytest.raises(BedError, match="test4"):
+        runner_bed.target_of("test4", TABLE["host"]["test4"], ["ubuntu_modules"])
 
 
 def test_the_choice_reads_roles_and_scripts_and_no_host_name():
@@ -1086,7 +1119,236 @@ def test_a_reboot_guest_that_has_not_finished_cloud_init_ends_up_naming_it(monke
     with pytest.raises(BedError, match=r"ubu2404 \(in test4\)[\s\S]*chaos: qemu died"):
         runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
     assert any(c[-1] == "chaos-qemu-*.service" for c in rec.calls)
-    assert any("tail" in c and c[-1].endswith("console.log") for c in rec.calls)
+    assert any(runner_bed._CONSOLE_TAILS in c and c[-1].endswith("console.log") for c in rec.calls)
+
+
+# --- the module guests: one in test1 and one in test2 --------------------------------------
+
+MODULE_GUESTS = [g for g in UBUNTU_GUESTS.values() if g.launcher]
+MODULE_HOMES = {g.hop: g.home for g in MODULE_GUESTS}
+
+
+def test_modules_alone_brings_up_test1_and_test2_each_with_its_own_guest(monkeypatch, tmp_path):
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
+    assert [_named(c) for c in _runs(rec)] == ["test1", "test2"]
+    builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
+    assert [c[c.index("--target") + 1] for c in builds] == ["modules"]
+    assert [c[-1] for c in _runs(rec)] == ["otto-bed:runner-modules"] * 2
+    assert (tmp_path / "run" / "test1").read_text() == "test1 ubuntu_modules\n"
+    assert (tmp_path / "run" / "test2").read_text() == "test2 ubuntu_modules\n"
+    where = f"{runner_bed.guest_files_mount()}:ro"
+    assert all(any(m.endswith(where) for m in _the_mounts(c)) for c in _runs(rec))
+    asked = [c for c in rec.calls if c[3:6] == ["grep", "-q", runner_bed.CLOUD_INIT_DONE]]
+    assert {(c[2], c[-1]) for c in asked} == {
+        ("test1", "/home/vagrant/bed-guest-ubumod1/console.log"),
+        ("test2", "/home/vagrant/bed-guest-ubumod2/console.log"),
+    }, "each hop is asked for its own guest's console"
+    assert rec.lines()[-1].endswith("scripts/lab_health.py --labs modules")
+
+
+def test_busybox_and_modules_give_test1_both_guest_scripts_in_the_order_of_the_table(
+    monkeypatch, tmp_path
+):
+    _view(monkeypatch, "busybox,modules")
+    rec = _happy(["test1", "test2"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
+    assert (tmp_path / "run" / "test1").read_text() == "test1 busybox ubuntu_modules\n"
+    assert (tmp_path / "run" / "test2").read_text() == "test2 ubuntu_modules\n"
+    builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
+    assert [c[c.index("--target") + 1] for c in builds] == ["modules"]
+
+
+def test_a_view_of_the_modules_needs_the_guest_files(monkeypatch):
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    with pytest.raises(BedError, match="--guest-files"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert rec.calls == [] or all(c[0] == "bash" for c in rec.calls), "nothing started"
+
+
+def _guest_state(rec: Recorder, element: str, text: str) -> None:
+    """Make ``systemctl show`` of guest *element*'s unit answer *text* (lines split by ``;``)."""
+    unit = UBUNTU_GUESTS[element].unit
+    rec.rules.insert(
+        0,
+        (
+            lambda c: "ActiveState" in c and c[-1] == unit,
+            _done(text.replace(";", "\n") + "\n"),
+        ),
+    )
+
+
+def test_a_guest_whose_unit_failed_ends_the_wait_at_once_with_its_console(monkeypatch):
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    _guest_state(rec, "ubumod2", "ActiveState=failed")
+    rec.rules.insert(0, (lambda c: runner_bed._CONSOLE_TAILS in c, _done("== console.log\nboom\n")))
+    with pytest.raises(BedError) as raised:
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+    text = str(raised.value)
+    assert "ubumod2 (in test2) failed: bed-guest-ubumod2.service is failed" in text
+    assert "boom" in text, "its console is printed"
+    assert "ubumod1" not in text
+    assert "passed" not in text, "not a time-out"
+    assert not [line for line in rec.lines() if "lab_health" in line]
+
+
+@pytest.mark.parametrize("state", ["inactive", "failed"])
+def test_a_unit_that_is_inactive_is_as_failed_as_one_that_failed(monkeypatch, state):
+    _view(monkeypatch, "chaos")
+    rec = _happy(["zephyr"])
+    _guest_state(rec, "ubu2404", f"ActiveState={state}")
+    with pytest.raises(BedError, match=rf"ubu2404 \(in test4\) failed: .* is {state}"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+
+
+def test_a_unit_systemd_restarted_is_a_failure_though_the_guest_looks_ready(monkeypatch):
+    """A restarted guest has a new console and finishes cloud-init again, and answers as a healthy
+    one though what it held is gone: the restart count is what shows it."""
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    _guest_state(rec, "ubumod1", "ActiveState=active;NRestarts=1")
+    with pytest.raises(BedError, match=r"ubumod1 \(in test1\) failed: .* restarted by systemd 1 "):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+
+
+def test_a_kernel_panic_on_the_console_is_a_failure_at_once(monkeypatch):
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    panic = "Kernel panic - not syncing: Fatal exception"
+    rec.rules.insert(
+        0,
+        (
+            lambda c: c[3:6] == ["grep", "-m", "1"] and c[2] == "test1",
+            _done(panic + "\n"),
+        ),
+    )
+    with pytest.raises(
+        BedError, match=r"ubumod1 \(in test1\) failed: its console says: Kernel panic"
+    ):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+
+
+def test_every_guest_is_watched_until_the_last_is_ready_those_that_were_ready_included(monkeypatch):
+    """ubumod1 finishes cloud-init in the first round; ubumod2 is late; ubumod1 then panics."""
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    rounds = {"test1": 0}
+
+    def panics_second_round(command: "list[str]") -> bool:
+        if command[3:6] != ["grep", "-m", "1"] or command[2] != "test1":
+            return False
+        rounds["test1"] += 1
+        return rounds["test1"] >= 2
+
+    rec.rules.insert(0, (panics_second_round, _done("Kernel panic - not syncing\n")))
+    rec.rules.insert(
+        0, (lambda c: c[2:4] == ["test2", "grep"] and "-q" in c, _done("", 1))
+    )  # ubumod2 never finishes
+    with pytest.raises(BedError, match=r"ubumod1 \(in test1\) failed: its console says: Kernel"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+    ready_asks = [c for c in rec.calls if c[2:4] == ["test1", "grep"] and "-q" in c]
+    assert len(ready_asks) == 1, "ubumod1 was ready in the first round and was asked no more"
+
+
+def test_once_every_guest_is_ready_the_wait_ends_and_asks_no_more(monkeypatch):
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+    shows = [c for c in rec.calls if "NRestarts" in c]
+    # One round: each guest is asked for its readiness and then swept for failure.
+    assert sorted(c[2] for c in shows) == ["test1", "test1", "test2", "test2"]
+    # The order matters: the sweep for failure comes after the LAST cloud-init probe.
+    asked = [c for c in rec.calls if c[3:5] == ["grep", "-q"]]
+    swept = [c for c in rec.calls if c[3:6] == ["grep", "-m", "1"]]
+    assert len(asked) == len(swept) == 2
+    assert max(rec.calls.index(c) for c in asked) < min(rec.calls.index(c) for c in swept)
+
+
+@dataclass
+class ConsoleRecorder(Recorder):
+    """A recorder whose ``grep`` in the host ``test1`` is the real one, run on the files of
+    *files*, which stand for the guest's home (*home*) there."""
+
+    home: str = ""
+    files: "Path | None" = None
+
+    def run(self, argv: Sequence[str], **kwargs):  # type: ignore[override]
+        command = list(argv)
+        if self.files is None or command[2:4] != ["test1", "grep"]:
+            return super().run(argv, **kwargs)
+        self.calls.append(command)
+        self.limits.append(kwargs.get("timeout_s"))
+        mapped = [
+            str(self.files / Path(a).name) if a.startswith(self.home) else a for a in command[4:]
+        ]
+        done = subprocess.run(["grep", *mapped], capture_output=True, text=True, check=False)
+        return _done(done.stdout, done.returncode)
+
+
+def test_a_finished_boot_and_a_panic_in_the_old_log_are_neither_ready_nor_failed(
+    monkeypatch, tmp_path
+):
+    """The launcher moves the log of the boot that ended to console.log.1 and starts a new one: the
+    bed reads this boot's file only, so the old lines count for nothing."""
+    _view(monkeypatch, "modules")
+    guest = UBUNTU_GUESTS["ubumod1"]
+    here = tmp_path / "console"
+    here.mkdir()
+    (here / "console.log.1").write_text(
+        "Cloud-init v. 24.1 finished at Tue, 29 Dec 2026 10:00:00 +0000\n"
+        "Kernel panic - not syncing\n"
+    )
+    (here / "console.log").write_text("[    0.000000] Linux version 6.8.0-147-generic\n")
+    rec = ConsoleRecorder(rules=_happy(["test1", "test2"]).rules, home=guest.home, files=here)
+    with pytest.raises(
+        BedError, match=r"these guests were not ready: ubumod1 \(in test1\)"
+    ) as raised:
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
+    assert " failed: " not in str(raised.value)
+    seen = {c[-1] for c in rec.calls if c[2:4] == ["test1", "grep"]}
+    assert seen == {f"{guest.home}/console.log"}, "the file of an earlier boot is never read"
+    (here / "console.log").write_text("Cloud-init v. 24.1 finished at Tue, 29 Dec 2026\n")
+    runner_bed.wait_for_guests(
+        rec, TABLE, runner_bed.bed_view(["modules"]).guests, timeout_s=5, poll_s=0.01
+    )
+
+
+def test_a_cloud_image_guest_that_is_no_row_of_the_table_is_refused_by_name(monkeypatch):
+    entry = {"element": "ubuntu99", "ip": "203.0.113.99"}
+    guest = runner_bed.ViewGuest("ubuntu_modules", "test1", entry)
+    with pytest.raises(BedError, match=r"ubuntu99.*no row of GUESTS"):
+        runner_bed.guest_ready(Recorder(), TABLE, guest)
+
+
+def test_diagnostics_saves_every_console_file_of_each_cloud_image_guest(monkeypatch, tmp_path):
+    _view(monkeypatch, "modules")
+    rec = Recorder()
+    runner_bed.diagnostics(rec, tmp_path)
+    for guest in MODULE_GUESTS:
+        saved = (tmp_path / guest.hop / f"guest-console-{guest.element}.txt").read_text()
+        assert f"{guest.home}/console.log" in saved
+        assert runner_bed._CONSOLE_TAILS in saved
+    # The reboot guest's host is the Zephyr container, and it is not in this view.
+    assert not list((tmp_path / "zephyr").glob("guest-console-*"))
+
+
+def test_the_console_command_reads_the_rotated_files_and_the_current_one_by_one_spelling():
+    guest = UBUNTU_GUESTS["ubumod1"]
+    assert runner_bed._console_command("test1", guest, 7) == [
+        "docker",
+        "exec",
+        "test1",
+        "sh",
+        "-c",
+        runner_bed._CONSOLE_TAILS,
+        "sh",
+        "7",
+        f"{guest.home}/console.log",
+    ]
+    assert '"$log".* "$log"' in runner_bed._CONSOLE_TAILS
 
 
 def test_diagnostics_adds_the_guest_units_journal_of_the_hosts_that_run_guests(
@@ -1102,8 +1364,8 @@ def test_diagnostics_adds_the_guest_units_journal_of_the_hosts_that_run_guests(
     text = (tmp_path / "zephyr" / "guest-units.txt").read_text()
     assert "busybox-qemu-*.service chaos-qemu-*.service" in text
     assert "docker exec zephyr sh -c" in text
-    assert "console.log" in (tmp_path / "zephyr" / "reboot-guest-console.txt").read_text()
-    assert not (tmp_path / "test1" / "reboot-guest-console.txt").exists()
+    assert "console.log" in (tmp_path / "zephyr" / "guest-console-ubu2404.txt").read_text()
+    assert not list((tmp_path / "test1").glob("guest-console-*"))
 
 
 def test_the_guest_units_tails_are_taken_a_unit_at_a_time(tmp_path):
@@ -1289,3 +1551,111 @@ def test_the_health_row_and_the_bring_up_dial_a_console_at_the_same_place(monkey
     dialled.append(("bed", probe[2], probe[-2], probe[-1]))
     assert dialled[0][2:] == dialled[1][2:] == ("198.51.100.77", "2323")
     assert dialled[0][1] == dialled[1][1] == "test1"
+
+
+def test_a_guest_that_dies_during_the_last_probe_is_a_failure_not_a_pass(monkeypatch):
+    """Both guests answer ready, and the unit of one is failed when the sweep after the probes
+    looks: the wait must not return."""
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    unit = UBUNTU_GUESTS["ubumod2"].unit
+    looks = {"n": 0}
+
+    def alive_for_the_probe_only(command: "list[str]") -> bool:
+        if "ActiveState" not in command or command[-1] != unit:
+            return False
+        looks["n"] += 1
+        return looks["n"] > 1  # the readiness probe sees it active, the sweep sees it dead
+
+    rec.rules.insert(0, (alive_for_the_probe_only, _done("ActiveState=failed\n")))
+    with pytest.raises(BedError, match=r"ubumod2 \(in test2\) failed: .* is failed"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+
+
+def test_a_guest_whose_state_cannot_be_read_is_not_ready_and_the_time_out_says_why(monkeypatch):
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    unit = UBUNTU_GUESTS["ubumod1"].unit
+    rec.rules.insert(
+        0, (lambda c: "ActiveState" in c and c[-1] == unit, _done("", 1))
+    )  # systemctl show fails for the guest: cloud-init has finished, and still it is no answer
+    with pytest.raises(BedError) as raised:
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
+    text = str(raised.value)
+    assert "not ready: ubumod1 (in test1)" in text
+    assert "ubumod2 (in test2)" not in text.split("not ready:")[1].splitlines()[0]
+    assert (
+        "probe error: ubumod1 (in test1): the state of bed-guest-ubumod1.service "
+        "could not be read in test1"
+    ) in text
+
+
+def _sweep_of_a_ready_guest_fails(rec: Recorder, fails_from: int, answers_from: "int | None"):
+    """Make the unit of ubumod1 unreadable for its looks number *fails_from* up to (not
+    including) *answers_from*. Look 1 is the readiness probe, look 2 the sweep of round 1."""
+    unit = UBUNTU_GUESTS["ubumod1"].unit
+    looks = {"n": 0}
+
+    def unreadable(command: "list[str]") -> bool:
+        if "ActiveState" not in command or command[-1] != unit:
+            return False
+        looks["n"] += 1
+        return looks["n"] >= fails_from and (answers_from is None or looks["n"] < answers_from)
+
+    rec.rules.insert(0, (unreadable, _done("", 1)))
+    return looks
+
+
+def test_a_last_sweep_that_could_not_read_a_ready_guest_keeps_waiting_until_it_answers(
+    monkeypatch,
+):
+    """Both guests are ready in round 1, and the sweep cannot read ubumod1's state: that is no
+    clean sweep, so the wait goes on, and ends after the round whose sweep answered."""
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    looks = _sweep_of_a_ready_guest_fails(rec, fails_from=2, answers_from=3)
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
+    assert looks["n"] == 3, "readiness, the failed sweep, the sweep that answered"
+
+
+def test_the_time_out_names_a_ready_guest_whose_sweep_never_answered_with_its_error(monkeypatch):
+    _view(monkeypatch, "modules")
+    rec = _happy(["test1", "test2"])
+    _sweep_of_a_ready_guest_fails(rec, fails_from=2, answers_from=None)
+    with pytest.raises(BedError) as raised:
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
+    text = str(raised.value)
+    assert "not ready: ubumod1 (in test1)" in text.split("\n", maxsplit=1)[0]
+    assert "ubumod2" not in text.split("\n", maxsplit=1)[0]
+    assert "probe error: ubumod1 (in test1): the state of bed-guest-ubumod1.service" in text
+
+
+def test_a_console_that_cannot_be_read_is_an_error_and_one_without_the_line_is_none(monkeypatch):
+    _view(monkeypatch, "modules")
+    guest = next(g for g in runner_bed.bed_view(["modules"]).guests if g.hop == "test1")
+    rec = _happy(["test1", "test2"])
+    rec.rules.insert(0, (lambda c: c[3:5] == ["grep", "-q"], _done("", 2)))
+    errors: "list[str]" = []
+    assert runner_bed.guest_ready(rec, TABLE, guest, errors) is False
+    assert len(errors) == 1
+    assert "could not be read in test1 (status 2)" in errors[0]
+    rec.rules.insert(0, (lambda c: c[3:5] == ["grep", "-q"], _done("", 1)))
+    errors.clear()
+    assert runner_bed.guest_ready(rec, TABLE, guest, errors) is False
+    assert errors == [], "grep's no match is not an error"
+
+
+def test_the_console_tails_command_reads_the_rotated_files_and_the_current_one(tmp_path):
+    log = tmp_path / "console.log"
+    log.write_text("now 1\nnow 2\n")
+    (tmp_path / "console.log.1").write_text("first 1\nfirst 2\n")
+    (tmp_path / "console.log.2").write_text("second 1\nsecond 2\n")
+    out = subprocess.run(
+        ["sh", "-c", runner_bed._CONSOLE_TAILS, "sh", "1", str(log)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert f"== {log}.1\nfirst 2\n" in out
+    assert f"== {log}.2\nsecond 2\n" in out
+    assert out.rstrip().endswith(f"== {log}\nnow 2")

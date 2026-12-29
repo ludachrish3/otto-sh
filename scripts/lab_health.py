@@ -76,6 +76,9 @@ from otto.utils import WaitTimeoutError, wait_for  # noqa: E402
 from scripts._lab_document import (  # noqa: E402
     add_labs_argument,
     entry_host_id,
+    read_cell_document,
+    requested_only_labs,
+    resolve_labs,
 )
 from scripts._lab_document import cell_hosts as _load_hosts  # noqa: E402 — the one host walk
 from tests._fixtures.kmodcov_guests import GUESTS as _ON_DEMAND_GUESTS  # noqa: E402
@@ -908,6 +911,7 @@ GUEST_UNIT_GLOBS_BY_LAB: dict[str, tuple[str, ...]] = {
     "embedded": ("zephyr-qemu-*.service", "zephyr-snmp-relay-*.service"),
     "busybox": ("busybox-qemu-*.service",),
     "chaos": ("chaos-qemu-*.service",),
+    "modules": ("bed-guest-*.service",),
 }
 """The systemd units behind each lab's guests, as globs a hop expands against its loaded units.
 A lab not named here (``unix``, ``kmodcov``) has no guest unit."""
@@ -1011,9 +1015,26 @@ def _guest_unit_selection(hosts: list[dict], labs: list[str] | None) -> GuestUni
     return _hops_with_units(hosts, globs), globs
 
 
+def _unit_labs(lab_file: Path, labs: list[str] | None) -> list[str] | None:
+    """Return the labs whose unit globs the view *labs* reads: the view, or the default labs.
+
+    The hosts are loaded with the view as it was given (:func:`_load_hosts` knows the default
+    itself). Only the globs need the names, and only a file with a requested-only lab has a
+    default narrower than every glob: any other file keeps ``None``, as it always was.
+    """
+    if labs is not None or not requested_only_labs(read_cell_document(lab_file)):
+        return labs
+    return resolve_labs(lab_file, None)
+
+
 def guest_unit_selection(lab_file: Path, labs: list[str] | None = None) -> GuestUnitSelection:
-    """:func:`_guest_unit_selection` over the hosts of the view *labs* (``None``: the file)."""
-    return _guest_unit_selection(_load_hosts(lab_file, labs), labs)
+    """:func:`_guest_unit_selection` over the hosts of the view *labs*.
+
+    No view is the whole bed's default labs (:func:`scripts._lab_document.resolve_labs`), not
+    every lab of the file: the guests of a requested-only lab are not in it, so their units are
+    neither probed nor restarted.
+    """
+    return _guest_unit_selection(_load_hosts(lab_file, labs), _unit_labs(lab_file, labs))
 
 
 def guest_unit_restarts(
@@ -1035,7 +1056,8 @@ def guest_unit_restarts(
     asks no hop.
     """
     hosts = _load_hosts(lab_file, labs)
-    return _read_guest_units(hosts, _hop_index(hosts), _guest_unit_selection(hosts, labs))
+    selection = _guest_unit_selection(hosts, _unit_labs(lab_file, labs))
+    return _read_guest_units(hosts, _hop_index(hosts), selection)
 
 
 def _read_guest_units(
@@ -1225,11 +1247,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         hosts = _load_hosts(args.hosts, args.labs)
+        unit_labs = _unit_labs(args.hosts, args.labs)
     except LabRepositoryError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     hops = _hop_index(hosts)
-    selection = _guest_unit_selection(hosts, args.labs)
+    selection = _guest_unit_selection(hosts, unit_labs)
 
     if args.restart_qemu:
         print("Restarting Zephyr + BusyBox QEMU instances…")

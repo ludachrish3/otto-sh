@@ -1639,7 +1639,8 @@ def test_after_a_restart_a_hopped_unix_row_is_polled_until_up(monkeypatch):
     assert lab_health.main(["--restart-qemu"]) == 0
     assert polled == ["ubu2404"] * 3
     [(_hops, globs)] = restarted_with
-    assert globs == lab_health.GUEST_UNIT_GLOBS, "no view: every glob, as before"
+    assert globs == _default_globs(), "no view: the default labs' globs"
+    assert "bed-guest-*.service" not in globs
 
 
 # -- reset_logged_in_consoles ------------------------------------------------
@@ -1813,7 +1814,7 @@ def test_guest_unit_restarts_asks_each_guest_hop_once_for_the_restart_globs(monk
 
     assert [ip for ip, _ in calls] == ["10.10.200.11", "10.10.200.14"], "guest hops only, once"
     for _, cmd in calls:
-        for glob in lab_health.GUEST_UNIT_GLOBS:
+        for glob in _default_globs():
             assert shlex.quote(glob) in cmd
     assert unread == [("gone", "not in lab")]
     assert units == [
@@ -2086,6 +2087,34 @@ def test_the_module_guests_are_probed_only_by_the_view_that_names_them():
         }
 
 
+def _default_globs() -> "tuple[str, ...]":
+    """The globs of the labs a run with no view has: none of a requested-only lab's."""
+    from scripts._lab_document import resolve_labs
+
+    return lab_health.guest_unit_globs(resolve_labs(DEFAULT_HOSTS, None))
+
+
+def test_the_default_view_neither_reads_nor_restarts_a_module_guest_unit(monkeypatch):
+    """`modules` is requested only: with no view named, an installed module guest on test1 is
+    no part of the look, the restart or the reap's choice of recorded counts."""
+    from scripts._lab_document import resolve_labs
+
+    assert "modules" not in resolve_labs(DEFAULT_HOSTS, None)
+    _hops, globs = lab_health.guest_unit_selection(DEFAULT_HOSTS)
+    assert "bed-guest-*.service" not in globs
+    assert "bed-guest-*.service" in lab_health.guest_unit_selection(DEFAULT_HOSTS, ["modules"])[1]
+    asked = []
+
+    def probe(hop, script, *args):
+        asked.append(args[1:])
+        return 0, "", ""
+
+    monkeypatch.setattr(lab_health, "_run_probe_on_hop", probe)
+    lab_health.guest_unit_restarts(DEFAULT_HOSTS)
+    assert asked
+    assert all("bed-guest-*.service" not in globs for globs in asked)
+
+
 def test_a_view_with_no_guest_reads_no_guest_unit_and_asks_no_hop(monkeypatch):
     _fail_if_dialled(monkeypatch)
     assert lab_health.guest_unit_selection(DEFAULT_HOSTS, ["unix"]) == ([], ())
@@ -2095,7 +2124,8 @@ def test_a_view_with_no_guest_reads_no_guest_unit_and_asks_no_hop(monkeypatch):
 def test_the_guest_selection_is_the_whole_beds_when_no_view_is_named():
     hops, globs = lab_health.guest_unit_selection(DEFAULT_HOSTS)
     assert hops == lab_health._guest_hop_ids(_load_hosts(DEFAULT_HOSTS))
-    assert globs == lab_health.GUEST_UNIT_GLOBS
+    assert globs == _default_globs()
+    assert "bed-guest-*.service" not in globs, "a requested-only lab's unit is not the default's"
     assert lab_health.guest_unit_selection(DEFAULT_HOSTS, ["embedded"]) == (
         ["test4"],
         lab_health.guest_unit_globs(["embedded"]),
@@ -2200,6 +2230,22 @@ def test_each_lab_reads_only_its_own_guest_units():
     }
 
 
+def test_the_module_guests_units_are_the_modules_labs_and_no_other_labs():
+    from fnmatch import fnmatchcase
+
+    from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
+
+    [glob] = lab_health.guest_unit_globs(["modules"])
+    for guest in UBUNTU_GUESTS.values():
+        owner = [
+            lab
+            for lab, globs in lab_health.GUEST_UNIT_GLOBS_BY_LAB.items()
+            if any(fnmatchcase(guest.unit, g) for g in globs)
+        ]
+        assert owner == [guest.lab], (guest.element, owner)
+    assert set(lab_health.guest_unit_globs(["chaos", "modules"])) == {"chaos-qemu-*.service", glob}
+
+
 @pytest.mark.parametrize(
     ("lab", "globs"),
     [
@@ -2229,7 +2275,8 @@ def test_the_unit_read_without_a_view_asks_every_guest_hop_every_glob(monkeypatc
     monkeypatch.setattr(lab_health, "_run_probe_on_hop", probe)
     lab_health.guest_unit_restarts(DEFAULT_HOSTS)
     hops = lab_health._guest_hop_ids(_load_hosts(DEFAULT_HOSTS))
-    assert asked == [(hop, lab_health.GUEST_UNIT_GLOBS) for hop in hops]
+    assert asked == [(hop, _default_globs()) for hop in hops]
+    assert all("bed-guest-*.service" not in globs for _hop, globs in asked)
     assert "test4" in hops
 
 
@@ -2303,8 +2350,9 @@ def test_main_restarts_and_reports_every_unit_pattern_with_no_view(monkeypatch, 
     assert restarts
     assert probes
     for sent in (*restarts, *probes):
-        for glob in lab_health.GUEST_UNIT_GLOBS:
+        for glob in _default_globs():
             assert shlex.quote(glob) in sent
+        assert "bed-guest-*.service" not in sent
 
 
 def test_main_polls_the_chaos_guest_only_for_a_view_that_holds_it(monkeypatch, capsys):
@@ -2327,3 +2375,22 @@ def test_a_lab_file_that_cannot_be_read_is_a_message_and_status_2_with_or_withou
     assert first.out == ""
     assert lab_health.main(["--hosts", str(broken), "--labs", "unix"]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def test_a_file_that_leaves_no_lab_out_reads_every_glob_and_is_loaded_as_given(
+    monkeypatch, tmp_path
+):
+    """No requested-only lab, or no labs table at all: the view is as on main (every glob), and
+    the hosts are loaded with the labs argument that was given, not with resolved names."""
+    lab = tmp_path / "lab.json"
+    lab.write_text('{"elements": []}')
+    seen = []
+
+    def load(path, labs=None):
+        seen.append(labs)
+        return []
+
+    monkeypatch.setattr(lab_health, "_load_hosts", load)
+    assert lab_health.guest_unit_selection(lab) == ([], lab_health.GUEST_UNIT_GLOBS)
+    assert lab_health.guest_unit_restarts(lab) == ([], [])
+    assert seen == [None, None]

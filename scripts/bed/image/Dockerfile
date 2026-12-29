@@ -9,6 +9,10 @@
 #            boot.sh. It serves no host by itself.
 #   host     base and every role's packages: test1 to test3 as they are.
 #   busybox  host and the BusyBox guest script's files and packages: test1 when it runs them.
+#   modules  busybox and the kernel-module guest script's files and packages (the Ubuntu guest's
+#            QEMU, its seed tools and the launcher): test1 and test2 when a view names a module
+#            guest. BusyBox is beside it so that test1 can run both. No view that names none
+#            builds it.
 #   zephyr   base and the Zephyr and reboot guest scripts' files and packages, and the SDK's qemu:
 #            test4, which has no role, so none of a role's packages (the bed reap reads a host
 #            with the docker command as a docker host).
@@ -86,12 +90,28 @@ RUN set -e; \
     : > /etc/machine-id
 
 
+FROM busybox AS modules
+
+# The kernel-module guest script, the library it shares with the reboot guest's script, the
+# renderer that says what the guest is, and the launcher that runs it. The image is not in the
+# image: it comes from the guest-files directory when the container boots.
+COPY scripts/bed/guests/_ubuntu.sh scripts/bed/guests/ubuntu_modules.sh scripts/bed/guests/qemu_guest.py \
+     /opt/otto-bed/scripts/bed/guests/
+COPY scripts/render_chaos_guest_seed.py /opt/otto-bed/scripts/
+
+# `policy-rc.d` is already gone (host removed it): this script's packages start no service.
+RUN set -e; \
+    bash /opt/otto-bed/scripts/bed/guests/ubuntu_modules.sh packages; \
+    : > /etc/machine-id
+
+
 FROM base AS zephyr
 
 # The Zephyr and reboot guest scripts and what they read from the checkout: the reboot guest's
 # renderer, the Zephyr table, the recipe and the firmware recipe's inputs, which `zephyr.sh
 # install` has `zephyr_build.sh verify` hash again.
-COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_seed.sh scripts/bed/guests/zephyr.sh scripts/bed/guests/zephyr_build.sh \
+COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_seed.sh scripts/bed/guests/_ubuntu.sh \
+     scripts/bed/guests/zephyr.sh scripts/bed/guests/zephyr_build.sh \
      scripts/bed/guests/chaos.sh /opt/otto-bed/scripts/bed/guests/
 COPY scripts/bed/zephyr_guests.py scripts/bed/zephyr_guests.json /opt/otto-bed/scripts/bed/
 COPY scripts/render_chaos_guest_seed.py /opt/otto-bed/scripts/

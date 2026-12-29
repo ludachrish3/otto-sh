@@ -8,7 +8,7 @@ import pytest
 
 from otto.labs.errors import LabRepositoryError
 from scripts.bed import guest_scripts as module
-from scripts.bed.guest_files import RECIPE, takes_files
+from scripts.bed.guest_files import READERS, RECIPE, takes_files
 from scripts.bed.guest_scripts import GUEST_SCRIPTS, GuestScript, bed_view
 from tests._fixtures.labdata import flat_hosts, lab_data_path
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -161,6 +161,51 @@ def test_the_scripts_that_download_files_are_the_busybox_and_reboot_guests():
     assert takes_files(["zephyr", "chaos"])
     assert not takes_files(["zephyr"])
     assert not takes_files([])
+
+
+def test_the_module_guests_script_reads_the_image_the_reboot_guests_script_downloads():
+    """One download serves both: the module script is a reader, with no row and no `fetch`."""
+    assert READERS == ("ubuntu_modules",)
+    assert "ubuntu_modules.sh" not in RECIPE
+    assert takes_files(["ubuntu_modules"])
+    assert takes_files(["busybox", "ubuntu_modules"])
+    assert set(READERS) <= {script.name for script in GUEST_SCRIPTS}
+
+
+def test_a_script_starts_cloud_images_exactly_when_it_runs_a_cloud_image_guest():
+    assert {script.name for script in GUEST_SCRIPTS if script.cloud_init} == {
+        "ubuntu_modules",
+        "chaos",
+    }
+    guests = bed_view(LAB, ["busybox", "chaos", "modules"]).guests
+    assert {(g.script, g.cloud_init) for g in guests} == {
+        ("busybox", False),
+        ("chaos", True),
+        ("ubuntu_modules", True),
+    }
+
+
+def test_the_module_guests_script_runs_before_the_reboot_guests_and_after_busybox():
+    names = [script.name for script in GUEST_SCRIPTS]
+    assert names.index("busybox") < names.index("ubuntu_modules") < names.index("chaos")
+
+
+@pytest.mark.parametrize(
+    ("view", "expected"),
+    [
+        (["modules"], {"test1": ["ubuntu_modules"], "test2": ["ubuntu_modules"]}),
+        (
+            ["busybox", "modules"],
+            {"test1": ["busybox", "ubuntu_modules"], "test2": ["ubuntu_modules"]},
+        ),
+        (["unix", "modules"], {"test1": ["ubuntu_modules"], "test2": ["ubuntu_modules"]}),
+    ],
+)
+def test_a_view_that_names_the_modules_runs_one_module_script_in_each_host_it_hops_through(
+    view, expected
+):
+    assert bed_view(LAB, view).scripts() == expected
+    assert bed_view(LAB, view).unserved == ()
 
 
 def test_a_script_has_a_fetch_verb_exactly_when_the_recipe_says_it_downloads_files():
