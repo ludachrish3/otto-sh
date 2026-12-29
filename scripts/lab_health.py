@@ -142,6 +142,9 @@ line = data.decode("ascii", "replace").splitlines()[0] if data else ""
 print("OK", line) if line.startswith("SSH-") else print("NOBANNER")
 """
 
+# What `kernel uptime` answers on every Zephyr guest.
+UPTIME_PATTERN = r"Uptime:\s*(\d+)\s*ms"
+
 # Runs on the hop VM (which has python3) to probe a guest telnet console: open
 # the port, nudge the shell, and read what comes back. Prints one of
 # "OK <ms>" (an uptime, in milliseconds — from a Zephyr "Uptime: N ms" line, or
@@ -185,7 +188,8 @@ print("OK", line) if line.startswith("SSH-") else print("NOBANNER")
 # The credential-less call is untouched, byte for byte. The Zephyr consoles
 # reach this same script and have no login to offer; typing a username at that
 # shell is the regression this arrangement exists to prevent.
-CONSOLE_PROBE = r"""
+CONSOLE_PROBE = (
+    r"""
 import re, socket, sys, time
 ip = sys.argv[1]
 port = int(sys.argv[2])
@@ -311,7 +315,9 @@ finally:
 if not data:
     print("NOOUT")
 else:
-    m = re.search(rb"Uptime:\s*(\d+)\s*ms", data)
+    m = re.search(rb'"""
+    + UPTIME_PATTERN
+    + r"""', data)
     if m:
         print("OK", m.group(1).decode())
     elif b"login:" in data:
@@ -319,6 +325,7 @@ else:
     else:
         print("OK", "?")
 """
+)
 
 # Budget, in seconds, the console-state probe waits for a prompt after each
 # thing it sends — otto's `console_options.login_timeout` default, so the row

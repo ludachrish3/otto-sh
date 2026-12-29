@@ -35,7 +35,10 @@ The arms:
 A cycle fails on any open, setup or close error, and the arm stops at the
 first failed cycle: a clean journal from an arm that never set up its release
 is not a pass. After the last cycle the arm opens the console once more, so
-the last release gets a verdict too.
+the last release gets a verdict too. With that console open it runs a command
+that must fail and waits until the journal shows that error: then the journal
+shows everything the cycles caused. A line that is older than the arm's first
+open belongs to what ran before (:mod:`tests._fixtures.guest_log`).
 
 The host factory and the journal are injected, so the same logic runs on the
 bed (``tests/integration/host/test_console_release_bed.py``) and against fakes
@@ -52,6 +55,13 @@ from typing import Any, Protocol
 
 from otto.logger.mode import LogMode
 from otto.utils import strip_escape_sequences
+from tests._fixtures.guest_log import (
+    HEALTH_CMD,
+    lines_since,
+    read_to_control,
+    read_uptime,
+    run_control,
+)
 
 ARMS = ("A", "B", "C", "D", "E")
 
@@ -67,10 +77,6 @@ FAULT_PATTERNS: dict[str, str] = {
     "fatal": r"Telnet fatal error|failed to restart server|FATAL|ASSERT",
 }
 ASSERTED_FAULTS = ("failed_to_send", "socket_error", "backend_init")
-
-# A built-in that exits 0 on every Zephyr LTS (see
-# tests/integration/host/test_embedded_host_integration.py).
-HEALTH_CMD = "kernel uptime"
 
 # Arm E's command. shell_module's `demo hexdump` prints `argc = N`, then an
 # `argv[i]` line and a 16-byte hexdump line per argument: 60 seven-byte
@@ -100,8 +106,9 @@ class ArmConfig:
     # Pause between cycles, so a slot that frees a moment after its close is
     # not read as a wedge. Arm C measures the immediate re-open itself.
     settle: float = 2.0
-    # Let journald catch up with the guest's stdout before the journal is read.
-    journal_flush: float = 1.5
+    # Ends the wait for the control's error, which the journal normally shows
+    # about a second after the command.
+    log_timeout: float = 30.0
     # Last-resort bound on one cycle; otto's own deadlines normally end a
     # failing cycle well before it (a failed open costs about 35 s).
     cycle_guard: float = 90.0
@@ -119,11 +126,11 @@ class JournalEntry:
 class Journal(Protocol):
     """The guest's journal on its hop, read from a mark."""
 
-    def mark(self) -> str:
+    async def mark(self) -> str:
         """Return a position just before the arm (a journal cursor)."""
         ...
 
-    def since(self, position: str) -> list[JournalEntry]:
+    async def since(self, position: str) -> list[JournalEntry]:
         """Every entry for the guest's unit after *position*."""
         ...
 
@@ -155,20 +162,23 @@ def parse_journal_json(out: str) -> list[JournalEntry]:
     return entries
 
 
-def count_faults(entries: list[JournalEntry], unit: str) -> tuple[dict[str, int], list[str]]:
-    """Count each fault signature on *unit* only, and return the matching lines."""
+def texts_of(entries: list[JournalEntry], unit: str) -> list[str]:
+    """Return what *unit* itself printed."""
+    return [entry.text for entry in entries if entry.unit == unit]
+
+
+def count_faults(texts: list[str]) -> tuple[dict[str, int], list[str]]:
+    """Count each fault signature in *texts*, and return the matching lines."""
     counts = dict.fromkeys(FAULT_PATTERNS, 0)
     lines: list[str] = []
-    for entry in entries:
-        if entry.unit != unit:
-            continue
+    for text in texts:
         hit = False
         for key, pattern in FAULT_PATTERNS.items():
-            if re.search(pattern, entry.text):
+            if re.search(pattern, text):
                 counts[key] += 1
                 hit = True
         if hit:
-            lines.append(entry.text[:300])
+            lines.append(text[:300])
     return counts, lines
 
 
@@ -176,6 +186,8 @@ def count_faults(entries: list[JournalEntry], unit: str) -> tuple[dict[str, int]
 class CycleRecord:
     cycle: int
     error: str | None = None
+    # The guest's uptime when the cycle first opened the console.
+    uptime: int | None = None
     void_reason: str | None = None
     close_s: float | None = None
     # The command was still running at the cancel (arms D and E). Arm D means a
@@ -239,15 +251,17 @@ def _err(exc: BaseException) -> str:
 HostFactory = Callable[[], Any]
 
 
-async def _open(host: Any, cfg: ArmConfig) -> str | None:
-    """Open the default session by running the health command; the error, or None."""
+async def _open(host: Any, cfg: ArmConfig, rec: CycleRecord) -> str | None:
+    """Open the default session by running the health command; the error, or None.
+
+    The command's answer is the uptime, and *rec* keeps the first one.
+    """
     try:
-        res = (await host.run(HEALTH_CMD, timeout=cfg.cmd_timeout, log=LogMode.QUIET)).only
+        uptime = await read_uptime(host, cfg.cmd_timeout)
     except Exception as exc:  # noqa: BLE001 — every failure is the cycle's verdict
         return _err(exc)
-    if not res.status.is_ok:
-        value = str(res.output)[:200]
-        return f"{HEALTH_CMD!r} returned {res.status} (retcode {res.retcode}): {value!r}"
+    if rec.uptime is None:
+        rec.uptime = uptime
     return None
 
 
@@ -283,7 +297,7 @@ async def flood_cycle(arm: str, build_host: HostFactory, i: int, cfg: ArmConfig)
     rec = CycleRecord(cycle=i)
     host = build_host()
     try:
-        opened = await _open(host, cfg)
+        opened = await _open(host, cfg, rec)
         if opened is not None:
             rec.error = f"open: {opened}"
         else:
@@ -314,7 +328,7 @@ async def short_run_cycle(build_host: HostFactory, i: int, cfg: ArmConfig) -> Cy
     host = build_host()
     task: asyncio.Task[Any] | None = None
     try:
-        opened = await _open(host, cfg)
+        opened = await _open(host, cfg, rec)
         if opened is not None:
             rec.error = f"open: {opened}"
         else:
@@ -342,7 +356,7 @@ async def reopen_cycle(build_host: HostFactory, i: int, cfg: ArmConfig) -> Cycle
     rec = CycleRecord(cycle=i)
     host = build_host()
     try:
-        opened = await _open(host, cfg)
+        opened = await _open(host, cfg, rec)
         if opened is not None:
             rec.error = f"open: {opened}"
     finally:
@@ -351,7 +365,7 @@ async def reopen_cycle(build_host: HostFactory, i: int, cfg: ArmConfig) -> Cycle
         return rec
     again = build_host()
     try:
-        reopened = await _open(again, cfg)
+        reopened = await _open(again, cfg, rec)
         if reopened is not None:
             rec.error = f"immediate re-open: {reopened}"
     finally:
@@ -386,7 +400,7 @@ async def cancel_cycle(build_host: HostFactory, i: int, cfg: ArmConfig) -> Cycle
             sink(line, mode)
 
         mgr._log_output = tap
-        opened = await _open(host, cfg)
+        opened = await _open(host, cfg, rec)
         if opened is not None:
             rec.error = f"open: {opened}"
             return rec
@@ -456,7 +470,11 @@ async def run_arm(
     """Run *arm*'s cycles against one guest, then judge its journal slice."""
     cycle = _cycle_for(arm, build_host, cfg)
     outcome = ArmOutcome(guest=guest, arm=arm, planned=cfg.cycles)
-    position = journal.mark()
+    position = await journal.mark()
+
+    async def read() -> list[str]:
+        return texts_of(await journal.since(position), unit)
+
     # A fixed run of work cycles paced by the settle sleep, stopping early on
     # a failed cycle, not a poll of a state (the rule's note names the shape).
     # ast-grep-ignore: no-handrolled-deadline-poll
@@ -471,14 +489,34 @@ async def run_arm(
         if arm == "E" and i + 1 >= E_ALL_VOID_STOP and not outcome.judged:
             break
         await asyncio.sleep(cfg.settle)
-    if not any(c.error for c in outcome.cycles):
-        host = build_host()
+    if any(c.error for c in outcome.cycles):
+        # The arm has failed and the guest may answer nothing more. What the
+        # journal shows by now is for the report.
+        lines = await read()
+    else:
         final = CycleRecord(cycle=cfg.cycles)
-        try:
-            final.error = await _open(host, cfg)
-        finally:
-            await _close(host, final)
+        lines = await _read_after_reopen(build_host(), read, final, cfg)
         outcome.final_error = final.error
-    await asyncio.sleep(cfg.journal_flush)
-    outcome.faults, outcome.fault_lines = count_faults(journal.since(position), unit)
+    start = outcome.cycles[0].uptime
+    if start is not None:
+        # No release of this arm came before its first open.
+        lines = lines_since(lines, start)
+    outcome.faults, outcome.fault_lines = count_faults(lines)
     return outcome
+
+
+async def _read_after_reopen(
+    host: Any, read: Callable[[], Awaitable[list[str]]], rec: CycleRecord, cfg: ArmConfig
+) -> list[str]:
+    """Open the console after the last cycle, and return the log up to the control's error."""
+    try:
+        rec.error = await _open(host, cfg, rec)
+        if rec.error is None:
+            reading = await read_to_control(read, await run_control(host), cfg.log_timeout)
+            rec.error = reading.error
+            return reading.lines
+    except Exception as exc:  # noqa: BLE001 — a log without its end fails the arm
+        rec.error = _err(exc)
+    finally:
+        await _close(host, rec)
+    return await read()

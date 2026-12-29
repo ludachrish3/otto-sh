@@ -14,10 +14,12 @@ from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
 
+import asyncssh
 import pytest
 
 from otto.logger.mode import LogMode
 from otto.utils import Status
+from tests._fixtures import guest_log
 from tests._fixtures.console_release_arms import (
     ASSERTED_FAULTS,
     CANCEL_CMD,
@@ -28,6 +30,7 @@ from tests._fixtures.console_release_arms import (
     count_faults,
     parse_journal_json,
     run_arm,
+    texts_of,
 )
 
 UNIT = "zephyr-qemu-v3_7_fat_ram.service"
@@ -36,7 +39,7 @@ OTHER_UNIT = "zephyr-qemu-v4_4_lfs.service"
 FAST = ArmConfig(
     cycles=3,
     settle=0.0,
-    journal_flush=0.0,
+    log_timeout=5.0,
     short_close_after=0.01,
     first_output_timeout=1.0,
     cycle_guard=10.0,
@@ -49,6 +52,20 @@ _FAULT_LINES = {
 }
 
 
+# The guest's uptime when a test begins.
+BEGIN_MS = 600_000
+
+
+def _stamped(uptime: int, text: str) -> str:
+    seconds, millis = divmod(uptime, 1000)
+    return f"[00:{seconds // 60:02}:{seconds % 60:02}.{millis:03},000] {text}"
+
+
+@pytest.fixture(autouse=True)
+def _ask_again_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(guest_log, "_POLL_INTERVAL", 0.01)
+
+
 def _ok(value: str = "") -> Any:
     return SimpleNamespace(only=SimpleNamespace(status=Status.Success, retcode=0, output=value))
 
@@ -58,6 +75,7 @@ class FakeGuest:
     """How the fake console behaves, and what the arms did to it."""
 
     open_fails_on: set[int] = field(default_factory=set)  # build indexes whose open fails
+    no_uptime_on: set[int] = field(default_factory=set)  # build indexes that answer nonsense
     expect_raises: bool = False
     close_raises: bool = False
     close_delay: float = 0.0
@@ -71,6 +89,10 @@ class FakeGuest:
     closed: int = 0
     sent: list[str] = field(default_factory=list)
     sink_lines: list[str] = field(default_factory=list)
+    clock_ms: int = BEGIN_MS
+    # What the guest logged of the removal of a file that does not exist.
+    log: list[str] = field(default_factory=list)
+    logs_errors: bool = True
 
     def build(self) -> "FakeHost":
         host = FakeHost(self, self.built)
@@ -88,6 +110,7 @@ class FakeHost:
         self.guest = guest
         self.index = index
         self._session_mgr = FakeManager(guest)
+        self.filesystem = SimpleNamespace(mount="/RAM:")
 
     def _emit(self, line: str, log: LogMode) -> None:
         # The real manager hands run_cmd a sink built from its _log_output at
@@ -106,9 +129,11 @@ class FakeHost:
         if cmd == HEALTH_CMD:
             if self.index in g.open_fails_on:
                 raise ConnectionError("telnet shell never became ready")
+            g.clock_ms += 1
+            uptime = "garbled" if self.index in g.no_uptime_on else f"Uptime: {g.clock_ms} ms"
             if not g.sink_dead:
-                self._emit("12345", log)
-            return _ok("12345")
+                self._emit(uptime, log)
+            return _ok(uptime)
         if cmd == CANCEL_CMD:
             if g.cancel_output == "silent":
                 await asyncio.sleep(30)
@@ -126,6 +151,12 @@ class FakeHost:
         if g.short_run == "slow":
             await asyncio.sleep(30)
         return _ok("Available commands:")
+
+    async def rm(self, _path: str) -> Any:
+        if self.guest.logs_errors:
+            error = "<err> fs: failed to unlink path (-2)"
+            self.guest.log.append(_stamped(self.guest.clock_ms, error))
+        return SimpleNamespace(status=Status.Failed, msg="")
 
     async def send(self, text: str) -> None:
         self.guest.sent.append(text)
@@ -146,23 +177,31 @@ class FakeHost:
 
 @dataclass
 class FakeJournal:
+    guest: FakeGuest
     entries: list[JournalEntry] = field(default_factory=list)
+    # The entries that only the second read shows, with the control's error.
+    late: list[JournalEntry] = field(default_factory=list)
+    # What every read after the first raises.
+    lost: Exception | None = None
     marks: int = 0
     read_from: list[str] = field(default_factory=list)
 
-    def mark(self) -> str:
+    async def mark(self) -> str:
         self.marks += 1
         return f"cursor-{self.marks}"
 
-    def since(self, position: str) -> list[JournalEntry]:
+    async def since(self, position: str) -> list[JournalEntry]:
         self.read_from.append(position)
-        return list(self.entries)
+        if self.late and len(self.read_from) == 1:
+            return list(self.entries)
+        if self.lost is not None and len(self.read_from) > 1:
+            raise self.lost
+        logged = [JournalEntry(UNIT, line) for line in self.guest.log]
+        return [*self.entries, *self.late, *logged]
 
 
-async def _run(
-    arm: str, guest: FakeGuest, journal: FakeJournal | None = None, cfg: ArmConfig = FAST
-):
-    journal = journal if journal is not None else FakeJournal()
+async def _run(arm: str, guest: FakeGuest, cfg: ArmConfig = FAST, **journal_shows: Any):
+    journal = FakeJournal(guest, **journal_shows)
     outcome = await run_arm(
         arm, guest="zephyr-3.7-fat", unit=UNIT, build_host=guest.build, journal=journal, cfg=cfg
     )
@@ -196,19 +235,74 @@ async def test_flood_arms_type_the_flood_ahead(arm: str) -> None:
 @pytest.mark.parametrize("fault", ASSERTED_FAULTS)
 @pytest.mark.asyncio
 async def test_a_failed_release_signature_on_the_guests_unit_fails_the_arm(fault: str) -> None:
-    journal = FakeJournal(entries=[JournalEntry(UNIT, _FAULT_LINES[fault])])
-    outcome, _ = await _run("A", FakeGuest(), journal)
+    entries = [JournalEntry(UNIT, _FAULT_LINES[fault])]
+    outcome, _ = await _run("A", FakeGuest(), entries=entries)
     assert outcome.faults[fault] == 1
     assert any(fault in p for p in outcome.failures())
     assert _FAULT_LINES[fault][:30] in outcome.report()
 
 
+@pytest.mark.parametrize("fault", ASSERTED_FAULTS)
+@pytest.mark.asyncio
+async def test_a_late_line_of_the_arm_before_is_not_this_arms(fault: str) -> None:
+    """It arrives in this arm's journal, and its stamp is older than the first open."""
+    old = JournalEntry(UNIT, _stamped(BEGIN_MS - 900, _FAULT_LINES[fault]))
+    outcome, _ = await _run("B", FakeGuest(), entries=[old])
+    assert outcome.failures() == []
+    assert outcome.faults[fault] == 0
+
+
+@pytest.mark.parametrize("fault", ASSERTED_FAULTS)
+@pytest.mark.asyncio
+async def test_a_fault_of_the_last_release_is_waited_for(fault: str) -> None:
+    last = JournalEntry(UNIT, _stamped(BEGIN_MS + FAST.cycles, _FAULT_LINES[fault]))
+    outcome, journal = await _run("A", FakeGuest(), late=[last])
+    assert outcome.failures() == [f"1 journal line(s) matching {fault} on the guest's unit"]
+    assert len(journal.read_from) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_restart_of_the_guest_is_seen_though_its_clock_begins_again() -> None:
+    start = "Booting from ROM.." + _stamped(20, _FAULT_LINES["backend_init"])
+    outcome, _ = await _run("A", FakeGuest(), entries=[JournalEntry(UNIT, start)])
+    assert "the guest started again meanwhile" in outcome.failures()[0]
+    assert outcome.faults["backend_init"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_journal_that_never_shows_the_guests_errors_fails_the_arm() -> None:
+    guest = FakeGuest(logs_errors=False)
+    outcome, _ = await _run("A", guest, cfg=replace(FAST, log_timeout=0.1))
+    (failure,) = outcome.failures()
+    assert "the journal showed no 'failed to unlink path (-2)'" in failure
+    assert guest.closed == guest.built
+
+
+@pytest.mark.asyncio
+async def test_a_journal_that_is_lost_is_not_read_again() -> None:
+    """The report has the last complete reading and why there is no later one."""
+    guest = FakeGuest(logs_errors=False)
+    fault = _stamped(BEGIN_MS + 1, _FAULT_LINES["failed_to_send"])
+    lost = asyncssh.ConnectionLost("gone")
+    outcome, journal = await _run("A", guest, entries=[JournalEntry(UNIT, fault)], lost=lost)
+    assert outcome.fault_lines == [fault]
+    assert "ConnectionLost: gone" in outcome.failures()[0]
+    assert len(journal.read_from) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_first_answer_without_an_uptime_fails_the_setup() -> None:
+    """Without it, nothing says which lines are the arm's, though the re-open has one."""
+    guest = FakeGuest(no_uptime_on={0})
+    outcome, _ = await _run("C", guest)
+    assert "and no uptime" in outcome.failures()[0]
+    assert len(outcome.cycles) == 1
+
+
 @pytest.mark.asyncio
 async def test_another_units_faults_are_not_this_guests_verdict() -> None:
-    journal = FakeJournal(
-        entries=[JournalEntry(OTHER_UNIT, line) for line in _FAULT_LINES.values()]
-    )
-    outcome, _ = await _run("A", FakeGuest(), journal)
+    entries = [JournalEntry(OTHER_UNIT, line) for line in _FAULT_LINES.values()]
+    outcome, _ = await _run("A", FakeGuest(), entries=entries)
     assert outcome.failures() == []
 
 
@@ -341,8 +435,8 @@ async def test_arm_e_with_no_output_before_the_cancel_is_void() -> None:
 
 @pytest.mark.asyncio
 async def test_arm_e_judges_the_journal_even_when_every_cycle_is_void() -> None:
-    journal = FakeJournal(entries=[JournalEntry(UNIT, _FAULT_LINES["failed_to_send"])])
-    outcome, _ = await _run("E", FakeGuest(cancel_output="burst"), journal)
+    entries = [JournalEntry(UNIT, _FAULT_LINES["failed_to_send"])]
+    outcome, _ = await _run("E", FakeGuest(cancel_output="burst"), entries=entries)
     assert outcome.all_void
     assert outcome.failures() == ["1 journal line(s) matching failed_to_send on the guest's unit"]
 
@@ -391,7 +485,7 @@ def test_parse_journal_json_strips_ansi_decodes_byte_messages_and_skips_junk() -
         "<err> shell_telnet: Failed to send -128",
         "Telnet socket 7 error (104)�",
     ]
-    counts, lines = count_faults(entries, UNIT)
+    counts, lines = count_faults(texts_of(entries, UNIT))
     assert counts["failed_to_send"] == 1
     assert counts["socket_error"] == 1
     assert len(lines) == 2
