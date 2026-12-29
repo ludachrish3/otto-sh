@@ -21,6 +21,7 @@ __all__ = [
     "covers",
     "earlier_selector_clear_script",
     "earlier_whole_clear_script",
+    "live_guard",
     "selector_clear_script",
     "selector_removal_commands",
     "single_command",
@@ -443,3 +444,8 @@ def earlier_selector_clear_script(
     if condition is None:
         condition = '[ -z "$(' + impairer.scoped_read_commands(netdev=netdev)[1] + ')" ]'
     return f"{removal} && if {condition}; then {impairer.clear_command(netdev)}; fi"
+
+
+def live_guard(state: ScopedState) -> Guard | None:
+    """Return the guard of a tree that carries an impairment, else ``None``."""
+    return state.guard if state.kind in ("whole", "scoped") else None

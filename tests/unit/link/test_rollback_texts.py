@@ -9,9 +9,10 @@ from otto.link.model import Way
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
 from otto.link.receive import HookKind, ReceiveSide
+from otto.link.rollback import not_known, what_is_left
 from otto.link.roots import RootKind
 from otto.link.site import Site, SiteOwner
-from otto.link.sitecore import SiteChange, SiteView, TreeOutputs, _not_known, _what_is_left
+from otto.link.sitecore import SiteChange, SiteView, TreeOutputs
 
 from ._timer_host import TimerHost
 
@@ -78,7 +79,7 @@ def test_every_root_has_its_text(root: RootKind) -> None:
                 RootKind.SHARED: WHOLE,
             }.get(root, FOREIGN)
             prior = _view(RootKind.NONE, CLEAN, way)
-            said.append(_what_is_left(_change(way, asked, prior), prior, _view(root, state, way)))
+            said.append(what_is_left(_change(way, asked, prior), prior, _view(root, state, way)))
     assert tuple(said) == texts[root]
 
 
@@ -131,7 +132,7 @@ def test_what_was_there_before_is_never_advised_away(
     prior = _view(kinds.get(before.kind, RootKind.OURS), before, Way.OUT)
     root = RootKind.OURS if now.guard else kinds.get(now.kind, RootKind.OURS)
     change = _change(Way.OUT, asked, prior)
-    assert _what_is_left(change, prior, _view(root, now, Way.OUT)) == text
+    assert what_is_left(change, prior, _view(root, now, Way.OUT)) == text
 
 
 def test_a_state_that_is_not_known() -> None:
@@ -140,7 +141,7 @@ def test_a_state_that_is_not_known() -> None:
     def said(way: Way, before: ScopedState, *, feeds: bool = True) -> str:
         root = RootKind.NONE if before.kind == "clean" else RootKind.OURS
         prior = _view(root, before, way, feeds=feeds)
-        text = _not_known(_change(way, PORT, prior), prior, "it failed", ValueError("no"))
+        text = not_known(_change(way, PORT, prior), prior, "it failed", ValueError("no"))
         start = "it failed. otto does not know what is there now (no); look with 'otto link list'"
         assert text.startswith(start)
         return text.removeprefix(start)
