@@ -23,7 +23,14 @@ from tests._fixtures.generated_project import generate_project
 from tests._fixtures.recorded_tab import record_warm_tab, settle
 from tests._fixtures.shim_project import make_shim_project
 from tests._fixtures.subcache_records import rewrite_record, warm_subcaches
-from tests._fixtures.warm_tab import ENTRY, cli_env, run_otto, shim_answer, tab_env
+from tests._fixtures.warm_tab import (
+    BUILD_TIMEOUT_SECONDS,
+    ENTRY,
+    cli_env,
+    run_otto,
+    shim_answer,
+    tab_env,
+)
 
 TABLE = "<the project's table>"
 """Stands for the one project's ``tests-<key>`` id in :data:`OPENED`."""
@@ -467,11 +474,19 @@ def test_a_cold_tab_spawns_exactly_one_refresher(tmp_path, monkeypatch, words, o
     assert len(spawned) == 1, spawned
 
 
-_SLOW_INIT_SECONDS = 6.0
-"""Longer than the fixed records' first-build deadline: the bootstrap outlasts it."""
+_HELD_INIT = """
+import pathlib, time
+pathlib.Path({reached!r}).touch()
+_give_up_at = time.monotonic() + {backstop}
+while not pathlib.Path({gate!r}).exists() and time.monotonic() < _give_up_at:
+    time.sleep(0.01)
+"""
+"""Holds the bootstrap until the test makes the gate file, and says when it got there.
+
+*backstop* only ends a failed test."""
 
 
-def test_a_cold_test_name_tab_waits_for_its_roots_on_the_table_deadline(tmp_path):
+def test_a_cold_test_name_tab_waits_for_its_roots_on_the_table_deadline(tmp_path, monkeypatch):
     """A cold ``otto test <TAB>`` answers its test names however slow the init modules are.
 
     The roots it reads tables of come from the ``projects`` record, which the
@@ -480,23 +495,77 @@ def test_a_cold_test_name_tab_waits_for_its_roots_on_the_table_deadline(tmp_path
     ``projects`` on that deadline answered nothing and never asked for its
     table. The walk reaching a test site (the decision the table prefetch
     makes) puts the whole wait on the table deadline. ``otto <TAB>``, which
-    reaches no test site, still answers from ``builtin`` within its own.
+    reaches no test site, waits on the fixed one and answers from ``builtin``
+    with the bootstrap still running.
+
+    The deadline each TAB hands its wait is read, never sat out, so the
+    machine's speed decides nothing: the menu's ends once ``builtin`` is built,
+    and the test names' lasts as long as the build needs.
     """
     project = generate_project(tmp_path, files=3, dirs=1)
     (project / "tests" / "test_slow_init.py").write_text("def test_after_slow_init():\n    pass\n")
+    reached, gate = tmp_path / "init-reached", tmp_path / "init-may-finish"
     init = project / "pylib" / "genproject_instructions.py"
-    init.write_text(init.read_text() + f"\nimport time\ntime.sleep({_SLOW_INIT_SECONDS})\n")
+    held = _HELD_INIT.format(reached=str(reached), gate=str(gate), backstop=BUILD_TIMEOUT_SECONDS)
+    init.write_text(f"{init.read_text()}\n{held}")
     env = cli_env(project, tmp_path / "home")
     del env[subcache.BUILD_TIMEOUT_ENV_VAR]  # the user's deadlines, not a test's
-    assert _SLOW_INIT_SECONDS > subcache.FIRST_BUILD_DEADLINE_SECONDS
-    assert _SLOW_INIT_SECONDS * 2 < subcache.TABLE_FIRST_BUILD_DEADLINE_SECONDS
+    assert subcache.TABLE_FIRST_BUILD_DEADLINE_SECONDS > subcache.FIRST_BUILD_DEADLINE_SECONDS
+    real = sc._await_build
+    left: list[float] = []  # what each wait of the menu was given
+    deadlines: list[float] = []
 
-    started = time.monotonic()
-    menu = _bash_tab(env, "otto ")
-    assert "test" in menu
-    assert time.monotonic() - started < _SLOW_INIT_SECONDS, "the menu waited out the bootstrap"
-    assert "test_after_slow_init" in _bash_tab(env, "otto test ")
-    settle(env)
+    def until_builtin_is_built(workspace, ids, environ, deadline_at, *, wait_for, **wait):
+        deadlines.append(deadline_at)
+        left.append(deadline_at - time.monotonic())
+        return real(
+            workspace,
+            ids,
+            environ,
+            time.monotonic() + BUILD_TIMEOUT_SECONDS,
+            wait_for=[i for i in wait_for if i == "builtin"],
+            **wait,
+        )
+
+    def until_all_is_built(workspace, ids, environ, deadline_at, *, ready, **wait):
+        deadlines.append(deadline_at)
+
+        def ready_once_held(needed):
+            # Asked again and again, only after this TAB has requested its records.
+            if reached.exists():
+                gate.touch()
+            return ready(needed)
+
+        return real(
+            workspace,
+            ids,
+            environ,
+            time.monotonic() + BUILD_TIMEOUT_SECONDS,
+            ready=ready_once_held,
+            **wait,
+        )
+
+    try:
+        monkeypatch.setattr(sc, "_await_build", until_builtin_is_built)
+        began = time.monotonic()
+        menu = shim_answer(env, "otto ")
+        assert "test" in (menu.items or []), menu.reason
+        assert not _record_file(env, "projects").exists(), "the bootstrap was not held"
+        assert left, "the menu waited for nothing"
+        assert min(deadlines) >= began + subcache.FIRST_BUILD_DEADLINE_SECONDS
+        assert max(left) <= subcache.FIRST_BUILD_DEADLINE_SECONDS
+
+        subcache_refresh._set_readiness(None)  # the next TAB is a process of its own
+        deadlines.clear()
+        monkeypatch.setattr(sc, "_await_build", until_all_is_built)
+        began = time.monotonic()
+        names = shim_answer(env, "otto test ")
+        assert "test_after_slow_init" in (names.items or []), names.reason
+        assert gate.exists(), "the test names did not wait for the held bootstrap"
+        assert min(deadlines) >= began + subcache.TABLE_FIRST_BUILD_DEADLINE_SECONDS
+    finally:
+        gate.touch()
+        settle(env)
 
 
 def _project_with_a_test_importing_its_lib(tmp_path) -> "tuple[Path, dict[str, str]]":
