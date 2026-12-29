@@ -474,34 +474,92 @@ def foreign_qdisc(device: str) -> str:
 ####################
 
 
-def _shell_read(command: str, *, refused: Collection[str] = (), wanted: Collection[str]) -> str:
+def _shell_read(
+    command: str, *, refused: Collection[str] = (), wanted: Collection[str] | None = None
+) -> str:
     """Return a shell list that is true when *command* succeeds and its output is as asked.
 
-    The output must hold none of the texts *refused*, and one of *wanted*. An
-    empty text stands for no output at all.
+    The output, with what the command says of its errors, must hold none of the
+    texts *refused*, and one of *wanted* if that is given. An empty text stands
+    for no output at all. A listing that says it was cut off is never as asked.
+    The output is in ``q`` after it.
+
+    A timer's script is quoted twice or more on the line that launches it, and
+    each single quote grows to many there. Text of otto's own has double ones.
     """
 
     def alternatives(texts: Collection[str]) -> str:
         return "|".join(f"*{shlex.quote(text)}*" if text else "''" for text in texts)
 
-    no = f"{alternatives(refused)}) false;; " if refused else ""
-    return f'q=$({command}) && case "$q" in {no}{alternatives(wanted)}) ;; *) false;; esac'
+    asked = "" if wanted is None else f" {alternatives(wanted)}) ;; *) false;;"
+    no = "|".join([f'*"{_INTERRUPTED}"*', *filter(None, [alternatives(refused)])])
+    return f'q=$({command} 2>&1) && case "$q" in {no}) false;;{asked} esac'
 
 
-def own_tree_condition(impairer: LinkImpairer, device: str) -> str:
-    """Return a shell test that is true while *device* is otto's and holds otto's root."""
-    return (
-        f"q=$(cat /sys/class/net/{shell_operand(device)}/address) && "
-        f'[ "$q" = {IFB_ADDRESS} ] && '
-        f"{_shell_read(qdisc_command(device), wanted=impairer.own_roots)}"
-    )
+def _line_test(options: str, pattern: str) -> str:
+    """Return a shell test of ``q``, on one line with each run of white space made one space."""
+    return f'printf %s "$q" | tr -s "[:space:]" " " | grep -{options} {shlex.quote(pattern)}'
 
 
-def no_leaf_condition(impairer: LinkImpairer, device: str) -> str:
-    """Return a shell test that is true when *device* holds otto's root and nothing impaired."""
-    return _shell_read(
-        qdisc_command(device), refused=[impairer.own_leaf], wanted=impairer.own_roots
-    )
+def _on_one_line(output: str) -> str:
+    """Return *output* as :func:`_line_test` sees it: a blank at its end stays, a newline goes."""
+    return re.sub(r"[ \t\n\r\f\v]+", " ", output.rstrip("\n"))
+
+
+_ERE_SPECIAL = re.compile(r"([\\.\[\]{}()*+?^$|])")
+
+
+def roots_pattern(impairer: LinkImpairer, *, port: bool | None) -> str | None:
+    """Return the pattern of the roots that the clear of a port or of a whole link ends.
+
+    With ``None`` for *port* it is any root of *impairer*'s. An impairer without
+    a pattern for what is asked has :attr:`~otto.link.params.LinkImpairer.own_roots`.
+    ``None`` is one that cannot tell such a root at all.
+    """
+    if port is None:
+        either = [roots_pattern(impairer, port=one) for one in (False, True)]
+        said = [pattern for pattern in either if pattern is not None]
+        return "|".join(dict.fromkeys(said)) if len(said) == len(either) else None
+    pattern = impairer.root_pattern(port=port)
+    if pattern is not None:
+        return pattern
+    texts = [" ".join(root.split()) for root in impairer.own_roots]
+    return "|".join(_ERE_SPECIAL.sub(r"\\\1", text) for text in texts) or None
+
+
+def clears_root(impairer: LinkImpairer, qdisc_output: str, *, port: bool) -> bool:
+    """Whether a timer's clear of a port, or of a whole link, takes the root in *qdisc_output*.
+
+    That is what ``tc qdisc show`` printed. An impairer that cannot tell such a
+    root has a script that takes any.
+    """
+    pattern = roots_pattern(impairer, port=port)
+    return pattern is None or has_root_like(pattern, qdisc_output)
+
+
+def has_root_like(pattern: str, qdisc_output: str) -> bool:
+    """Whether *pattern* finds in *qdisc_output* what it finds in a timer's script."""
+    return re.search(pattern, _on_one_line(qdisc_output)) is not None
+
+
+def root_condition(
+    impairer: LinkImpairer, device: str, *, port: bool | None, refused: Collection[str] = ()
+) -> str | None:
+    """Return a shell test that is true while *device* has the root that a clear is for.
+
+    That is the root of a port impairment or of a whole one, as *port* says,
+    and with ``None`` any of otto's. The tree must hold none of the texts
+    *refused*. ``None`` when *impairer* cannot tell such a root.
+    """
+    pattern = roots_pattern(impairer, port=port)
+    if pattern is None:
+        return None
+    return f"{_shell_read(qdisc_command(device), refused=refused)} && {_line_test('Eq', pattern)}"
+
+
+def own_device_condition(device: str) -> str:
+    """Return a shell test that is true while the ``ifb`` device *device* is otto's."""
+    return f'q=$(cat /sys/class/net/{shell_operand(device)}/address) && [ "$q" = {IFB_ADDRESS} ]'
 
 
 def removal_script(netdev: str, device: str) -> str:
@@ -518,11 +576,8 @@ def removal_script(netdev: str, device: str) -> str:
                 wanted=["", _NO_TREE],
             ),
             _shell_read(qdisc_command(netdev), wanted=["qdisc ingress ffff: parent ffff:fff1"]),
-            f"q=$({filter_command(netdev)})",
-            (
-                "printf '%s' \"$q\" | tr -s '[:space:]' ' ' | "
-                f"grep -Eqx {shlex.quote(redirect_pattern(device) + ' ?')}"
-            ),
+            _shell_read(filter_command(netdev)),
+            _line_test("Eqx", redirect_pattern(device) + " ?"),
             hook_removal_command(netdev),
             device_removal_command(device),
         ]

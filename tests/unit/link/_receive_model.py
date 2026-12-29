@@ -7,10 +7,8 @@ about them, in the shape the captures under ``data/receive`` have.
 and a receiving side, and whose expire timers run their clears on both.
 """
 
-import os
 import re
 import shlex
-import subprocess
 from dataclasses import dataclass, field
 
 from otto.link.receive import (
@@ -35,7 +33,6 @@ from ._tc_render import (
 
 HOOK_LINE = "qdisc ingress ffff: parent ffff:fff1 ---------------- \n"
 _ADDRESS_RE = re.compile(r"cat /sys/class/net/(?P<dev>\S+)/address")
-_READ_STEP_RE = re.compile(r"q=\$\((?P<command>.+)\)")
 
 
 def trial_commands(device: str) -> list[str]:
@@ -233,12 +230,8 @@ class ReceiveHost(LabKernelHost):
     hook_kind: dict[str, str] = field(default_factory=dict)
     """netdev -> the kind of the hook on it, where that is not ``ingress``."""
 
-    shown: dict[int, str] = field(default_factory=dict)
-    """What the ``q`` of each timer's shell holds, by the timer's group."""
-
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.timers.clear = self._step
         self.timers.leafless = self._leafless
         self.rx.others = self.netdevs
 
@@ -348,18 +341,4 @@ class ReceiveHost(LabKernelHost):
         return result
 
     def _step(self, step: str) -> bool:
-        """Run one command of an expire timer's clear script; true when the script goes on."""
-        if any(text in step for text in self.failing):
-            return False
-        if step.startswith(("tc ", "ip link")):
-            return self._tc(step)
-        read = _READ_STEP_RE.fullmatch(step)
-        if read is not None:
-            result = self._read(read["command"])
-            # ast-grep-ignore: no-stripped-command-value -- the shell's own $(...) drops the newline
-            self.shown[self.timers.clearing] = result.output.rstrip("\n")
-            return result.is_ok
-        # What is left only looks at `q`, so a real shell judges it.
-        env = {**os.environ, "q": self.shown.get(self.timers.clearing, "")}
-        ran = subprocess.run(["sh", "-c", step], env=env, check=False)
-        return ran.returncode == 0
+        return not any(text in step for text in self.failing) and super()._step(step)

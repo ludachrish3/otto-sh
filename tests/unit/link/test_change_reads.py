@@ -449,7 +449,7 @@ class TestWhatAFailedClearDidCanBeRead:
             shell.args += "x"  # nobody can read what it clears
             table.when("kill -KILL", lambda: setattr(table, "lost", group_listing()), after=True)
         else:
-            table.when("kill -STOP", lambda: table.fire(group, hold_at=0))
+            table.when("kill -STOP", lambda: table.fire(group, hold_at="tc qdisc del"))
             table.when("kill -CONT", lambda: setattr(table, "lost", group_listing()), after=True)
         change = _marked(host, Way.OUT)
         with pytest.raises((LinkCommandFailedError, LinkHostUnreachableError)):

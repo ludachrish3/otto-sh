@@ -112,10 +112,10 @@ test1@ottoifb77  leftover: a device of otto's that serves no interface
 
 - A timer without a matching impairment does not mean that the interface is
   clean. The impairment may be there without otto's mark, or be half cleared.
-  When the timer comes due, it runs the clear it was started for, and ends. From
-  what the interface receives, it removes only what is otto's. From what it sends,
-  the timer of an impairment without a port deletes the root qdisc that is there
-  then, also somebody else's.
+  When the timer comes due, it looks for a root qdisc of the kind it was started for. If
+  there is none, it changes nothing, and ends. It does not check that the impairment is
+  the same one. The timers of otto 0.23 and earlier do not look first (see
+  [What an expire timer clears](../../link/safety.md#what-an-expire-timer-clears)).
 
 `otto link repair --all` clears impairments and leftover devices on every
 `netem_capable` host of the lab (see

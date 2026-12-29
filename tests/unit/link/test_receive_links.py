@@ -5,6 +5,7 @@ The other end is a :class:`SilentHost`, which fails the test on any command, so
 """
 
 import asyncio
+import functools
 import re
 import shlex
 from dataclasses import replace
@@ -1013,7 +1014,8 @@ class TestTheSweepOfWhatIsSent:
         _leave(test1, "eth2", "scoped")
         _leave(test1, "eth3")
         test1.timers.seed(timer_line(4242, "gone", "eth2", PORT))
-        test1.timers.when(IMPAIR_PS_COMMAND, lambda: test1.timers.fire(4242, hold_at=1))
+        half = functools.partial(test1.timers.fire, 4242, hold_at="tc filter del", nth=2)
+        test1.timers.when(IMPAIR_PS_COMMAND, half)
 
         def odd(_self: NetEmImpairer, **_outputs: object) -> object:
             raise ValueError("cannot read 'odd'")

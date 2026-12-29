@@ -134,6 +134,14 @@ def may_write(
 
     Where there is no root there is nothing to remove, and the answer to
     ``REMOVE`` is no.
+
+    Four places decide something beside this table. For a link, whether otto's
+    device stays is for :func:`~otto.link.sitecore.view_site` to say, by the
+    hook and by foreign parts on the device. A take-down deletes every
+    root of otto's kind and handle when the device goes as well, since the root
+    goes with it. The clean-up of a rollback removes less: a root that shows no
+    mark, or that was as empty before, stays. And an expire timer has only its
+    script to go by, which looks for a root of the kind it was started for.
     """
     match kind:
         case RootKind.NONE:

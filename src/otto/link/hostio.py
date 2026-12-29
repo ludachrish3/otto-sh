@@ -153,7 +153,7 @@ async def root_run(host: Any, cmd: str) -> Any:
     split around it (see :func:`otto.check.fingerprint.one_command`, which
     the check's own compound probes go through). Every command here is one
     -- the impairer's ``tc`` lines, ``kill_command``, and
-    ``launch_command``'s single ``bash -c`` word -- so a sudoers rule naming
+    a launched daemon's single ``bash -c`` word -- so a sudoers rule naming
     ``tc`` keeps matching. The elevate-unless-root decision and the error
     mapping are :func:`~otto.host.errors.root_run_or_unreachable`'s, the
     core :func:`otto.check.fingerprint.check_root_run` shares.

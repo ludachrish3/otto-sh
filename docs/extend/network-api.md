@@ -128,7 +128,7 @@ default:
 | `guard_filter_commands(*, netdev, guard)` | raises `NotImplementedError` | The commands that send the traffic of `guard` (an `otto.link.Guard`) to the unimpaired band, ahead of every selector. |
 | `guarded_leaf_command(*, netdev, params)` | raises `NotImplementedError` | The command that applies `params` as the impaired leaf of a guarded whole tree. It must be idempotent. |
 | `link_read_command(*, netdev)` | raises `NotImplementedError` | The command that reads the device's link line. otto refuses a guarded tree on a transmit queue length of 0. |
-| `scoped_empty_condition(*, netdev)` | returns `None` | A shell test that is true when a scoped root carries no impairment leaf. `None` keeps the plain test, which checks for filters. An impairer whose guard filters stay on the root returns a test that reads its leaves. |
+| `scoped_empty_condition(*, netdev)` | returns `None` | A shell test that is true when a scoped root carries no impairment leaf. `None` says that the impairer has no such test. What the timer of a port does then is [below](#custom-impairers-and-the-expire-timer). An impairer whose guard filters stay on the root returns a test that reads its leaves. |
 
 otto reads an interface back with `scoped_read_commands` and `parse_scoped`
 whenever the impairer sets `supports_selectors` or `supports_guard`, and
@@ -158,10 +158,21 @@ command to build. An impairer that works on any network device sets these:
 | `own_roots` | `[]` | Each text that `tc qdisc show` prints for a root this impairer writes, and for no other, such as `qdisc netem 6f74: root`. |
 | `own_leaf` | `""` | With `supports_selectors`: the text that `tc qdisc show` prints for every impaired leaf under that root, such as `"parent 1:"`. |
 
-One more member is optional: `owns_parts(*, qdisc_output, filter_output)`. otto
-asks it when the root is one of `own_roots` and `parse_scoped` returns
-`ScopedState.foreign()`. A change that stopped halfway leaves such a tree, and somebody
-else can have made one too. It gets the same two outputs as `parse_scoped` and returns:
+Without `supports_ingress`, a direction the host receives is refused, and
+`otto link list` shows `not supported by the host's impairer` for it:
+
+```text
+refusing to impair what 'test1' receives on 'eth1.100': the host's impairer 'my_impairer' can only impair what it sends; impair only that with --from test1
+```
+
+## Custom impairers and a half-built tree
+
+A change that stopped halfway leaves a tree that `parse_scoped` cannot read, and
+somebody else can have made one too. This is so for what a host sends and for what
+it receives. One optional member tells otto whose it is:
+`owns_parts(*, qdisc_output, filter_output)`. otto asks it when the root is one of
+[`own_roots`](#custom-impairers-and-received-traffic) and `parse_scoped` returned
+`ScopedState.foreign()`. It gets the same two outputs as `parse_scoped` and returns:
 
 - `True` when your impairer could have written every qdisc and every filter in them.
   otto may then remove the tree when it undoes a change that failed.
@@ -169,16 +180,26 @@ else can have made one too. It gets the same two outputs as `parse_scoped` and r
 - `None`, the default, when it cannot tell. While otto undoes a change of its own,
   the text in `own_roots` then decides.
 
-An `--expire` timer reads `own_roots` and `own_leaf` on the host. It clears a device only
-while it holds one of `own_roots`, and removes the device only when no impaired
-leaf is left.
+## Custom impairers and the expire timer
 
-Without `supports_ingress`, a direction the host receives is refused, and
-`otto link list` shows `not supported by the host's impairer` for it:
+An [`--expire`](../cli/link/impair.md#--expire-auto-clearing) timer runs on the host
+without otto. Before it deletes anything, it reads `tc qdisc show dev <netdev>` and
+looks for a root qdisc of your impairer's. Tell it what to look for:
 
-```text
-refusing to impair what 'test1' receives on 'eth1.100': the host's impairer 'my_impairer' can only impair what it sends; impair only that with --from test1
-```
+| Member | Default | What it says |
+| ------ | ------- | ------------ |
+| `own_roots` | `[]` | See [received traffic](#custom-impairers-and-received-traffic). The timer goes on when it finds one of these texts. |
+| `root_pattern(*, port)` | returns `None` | A pattern for the root of a whole impairment, or with `port=True` for the root of port impairments. With it, the timer of one kind leaves the other kind alone. `None` means that `own_roots` is used for that kind. |
+| `own_leaf` | `""` | See [received traffic](#custom-impairers-and-received-traffic). The timer of a port deletes the root only when this text is gone. Without it, the test of `scoped_empty_condition` decides, and without that one too, the empty root stays. |
+
+The timer puts the whole output on one line and makes each run of white space one
+space, so the line can end in a space. Then it runs `grep -E` with your pattern. otto reads the same pattern with Python's
+`re`, so use only what both read alike: `[a-z0-9 ]*` works, and `\d` does not.
+
+If your impairer has no `own_roots`, and no `root_pattern` for a kind, the timer of that kind cannot look.
+It deletes the root qdisc that is there when it comes due, also somebody else's. The
+timer of a port does that when `scoped_empty_condition` is true, or without that test when
+no filter is left.
 
 ## Custom impairers and leftover impairments
 

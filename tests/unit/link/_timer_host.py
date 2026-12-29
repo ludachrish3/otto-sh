@@ -32,6 +32,9 @@ from otto.result import CommandResult, Results, Status
 
 _KILL_RE = re.compile(r"kill -(?P<signal>STOP|CONT|KILL) --(?P<groups>(?: -\d+)+)$")
 _IF_RE = re.compile(r"if (?P<condition>.*); then (?P<then>.*); fi$")
+_LOOKS = ("q=", "case ", "printf ", "[ ")
+"""How the steps of a clear begin that only read, or judge what was read."""
+_READ_STEP_RE = re.compile(r"q=\$\((?P<command>.+?)(?: 2>&1)?\)")
 _CHILD = 100_000
 """Added to a seeded timer's pid for its child's."""
 _PS_PID = 77
@@ -113,6 +116,18 @@ def timer_line(
     return f"{pid:>7} 05:00 {timer_sentinel(link_id, netdev, selector)} {dash_c} {body}\n"
 
 
+def read_in(step: str) -> str | None:
+    """Return the command whose output *step* of a clear keeps in ``q``, if it is such a one."""
+    found = _READ_STEP_RE.fullmatch(step)
+    return None if found is None else found["command"]
+
+
+def stops(script: str) -> list[tuple[str, int]]:
+    """Return every place in *script* where a timer can be held, for :meth:`TimerTable.fire`."""
+    steps = clear_steps(script)
+    return [(step, steps[:at].count(step) + 1) for at, step in enumerate(steps)]
+
+
 def clear_steps(script: str) -> list[str]:
     """Return the commands of a clear *script*, an ``if`` as its test and then its body."""
     steps: list[str] = []
@@ -136,7 +151,8 @@ class TimerTable:
     """The timers of one host, and what is to go wrong with them."""
 
     clear: Callable[[str], bool] = lambda _command: True
-    """Runs one command of a clear on the host's tree; false when the kernel rejects it."""
+    """Runs one step of a clear on the host; false when the clear ends there, because the kernel
+    rejects the command or a look at the tree shows another one."""
 
     clearing: int = 0
     """The group whose clear is running a command: each timer is a shell of its own."""
@@ -146,7 +162,7 @@ class TimerTable:
 
     procs: list[Proc] = field(default_factory=list)
     cleared: list[str] = field(default_factory=list)
-    """Every command the timers' clears ran."""
+    """Every command the timers' clears ran that changes something."""
 
     signals: list[str] = field(default_factory=list)
     """Every ``kill`` line sent."""
@@ -201,11 +217,12 @@ class TimerTable:
         """Return the group of the timer launched last."""
         return self._next_pid - 2
 
-    def fire(self, group: int, *, hold_at: int | None = None) -> None:
+    def fire(self, group: int, *, hold_at: str | None = None, nth: int = 1) -> None:
         """Let the timer *group* come due: it clears now, or once continued when it is stopped.
 
-        With *hold_at* it stands before that command of its clear until it is
-        continued: a timer otto finds in the middle of its clear.
+        With *hold_at* it stands before the *nth* command of its clear that
+        contains this text until it is continued: a timer otto finds in the
+        middle of its clear. A clear that ends before it is not held.
         """
         timer = self._timers.get(group)
         if timer is None:
@@ -213,7 +230,9 @@ class TimerTable:
         if self.stopped(group):
             timer.due = True
             return
-        self._run(timer, hold_at=hold_at)
+        there = [at for at, step in enumerate(timer.steps) if hold_at and hold_at in step]
+        assert hold_at is None or len(there) >= nth, f"no {hold_at!r} in {timer.steps}"
+        self._run(timer, hold_at=None if hold_at is None else there[nth - 1])
 
     def alive(self) -> list[int]:
         """Return the groups that still have a process."""
@@ -305,7 +324,9 @@ class TimerTable:
 
     def _launch(self, command: str) -> None:
         """Start the timer a launch line describes, as ``exec -a`` leaves it."""
-        words = shlex.split(shlex.split(command)[2])
+        words = shlex.split(command)
+        if "_" not in words:
+            words = shlex.split(words[2])
         at = words.index("_")
         sentinel, _bash, dash_c, script = words[at + 1 : at + 5]
         pid, self._next_pid = self._next_pid, self._next_pid + 2
@@ -373,14 +394,16 @@ class TimerTable:
             command = timer.steps[timer.step]
             if timer.step == hold_at:
                 timer.hold = True
-                self._child(timer.group, command.removeprefix("if ! ").partition(" | ")[0])
+                doing = read_in(command) or command.removeprefix("if ! ").partition(" | ")[0]
+                self._child(timer.group, doing)
                 return
             timer.step += 1
             if command.startswith("if "):
                 if not self.leafless(command):
                     break
                 continue
-            self.cleared.append(command)
+            if not command.startswith(_LOOKS):
+                self.cleared.append(command)
             self.clearing = timer.group
             if not self.clear(command):
                 break

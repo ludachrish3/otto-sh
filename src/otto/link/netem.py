@@ -263,6 +263,15 @@ def _prio_root_shape(tokens: list[str]) -> Literal["scoped", "guarded_whole"] | 
     return None
 
 
+def _prio_root_pattern(bands: int, priomap: str) -> str:
+    """Return the pattern of what :func:`_prio_root_shape` knows as this shape, on one line.
+
+    What stands before the bands has no colon in it, so the pattern does not
+    reach from the root into the next qdisc.
+    """
+    return f"qdisc prio 1: root [a-z0-9 ]*bands {bands} priomap {priomap}( |$)"
+
+
 def is_receive_hook(tokens: list[str]) -> bool:
     """Whether a qdisc line is the interface's hook for received packets (``ingress``/``clsact``).
 
@@ -898,6 +907,14 @@ class NetEmImpairer(LinkImpairer):
             f"tc qdisc replace {dev_arg(netdev)} root handle {WHOLE_ROOT_HANDLE} "
             f"netem {netem_args(params)}"
         )
+
+    @override
+    def root_pattern(self, *, port: bool) -> str:
+        """Return the scoped root's, or for a whole impairment that of the two it can have."""
+        if port:
+            return _prio_root_pattern(_SCOPED_BANDS, _KERNEL_DEFAULT_PRIOMAP)
+        guarded = _prio_root_pattern(GUARDED_WHOLE_BANDS, _GUARDED_WHOLE_PRIOMAP)
+        return f"qdisc netem {WHOLE_ROOT_HANDLE} root|{guarded}"
 
     @override
     def read_command(self, netdev: str) -> str:

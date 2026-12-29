@@ -476,7 +476,7 @@ record, and the other cannot be reached at all.
 
 - `otto.link.manage._launch_daemon` — **WIRED** by
   {func}`~otto.host.daemon.refuse_if_launch_wrapper_needs_bash`: the only path in
-  `otto.link` that reaches `launch_command`, shared by both expire-timer
+  `otto.link` that launches a daemon, shared by both expire-timer
   flavours, so the refusal cannot be bypassed by adding a third launch.
 - `otto.tunnel.manage.add_tunnel` — **PROTECTED** by
   `otto.tunnel.manage.validate_path`, which rejects a `has_bash=False`
@@ -485,7 +485,7 @@ record, and the other cannot be reached at all.
   reaches no device and launches nothing) alike. Not a hole: a guard here could
   never fire.
 
-`otto.host.daemon.launch_command` wraps every daemon in a `setsid bash -c` that
+`otto.host.daemon` wraps every daemon it launches in a `setsid bash -c` that
 re-`exec`s it under a findable `argv[0]`, and a stock BusyBox userland has no
 bash. The wrapper body is not portable to ash either, so this is not a
 `bash`→`sh` substitution: it needs a different `argv[0]` mechanism.

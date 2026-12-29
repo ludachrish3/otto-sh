@@ -1,4 +1,4 @@
-"""Impair what a guest receives on the interface otto logs in through, and keep the guest.
+"""Impair a guest on the interface otto logs in through, and keep the guest.
 
 The guest is ``ubu2404``, an Ubuntu 24.04 QEMU guest behind ``test4``. The
 test links the two over the guest's management network, with the guest as the
@@ -6,6 +6,9 @@ only marked end, and loses everything the guest receives there. otto's own
 login traffic is exempt, so the open session, a new login and the repair still
 work while a ping from ``test4`` is lost. A second test puts a small delay on
 what the guest sends and receives there, and has the guest list both by itself.
+A third one uses the guest's data interface, which otto does not log in through:
+an expire timer comes due there after somebody else put a qdisc in the place of
+the impairment, and has to leave that one alone.
 
 The guest is one end of a point to point network, so nothing but ``test4`` is
 cut off from it. The file is in the guest's xdist group, so no other test of
@@ -25,6 +28,7 @@ from typing import Any
 
 import pytest
 
+from otto.host.daemon import short_launch_command
 from otto.host.factory import create_host_from_dict
 from otto.host.host import exec_own
 from otto.labs.loader import Lab
@@ -38,8 +42,10 @@ from otto.link import (
     Selector,
     Way,
     impair_link,
+    manage,
     repair_link,
 )
+from otto.link.params import FIRST_SELECTOR_BAND
 from otto.link.receive import (
     HookKind,
     ensure_qdiscs_readable,
@@ -48,10 +54,12 @@ from otto.link.receive import (
     qdisc_command,
     read_receive_side,
 )
-from otto.link.sentinel import IMPAIR_PS_COMMAND
+from otto.link.sentinel import IMPAIR_PS_COMMAND, parse_impair_ps
 from otto.link.site import Site
-from otto.link.sitecore import read_site
+from otto.link.sitecore import WHOLE_CLEAR, clear_of, read_site
+from otto.link.timers import HeldTimer, identify_timers
 from otto.logger.mode import LogMode
+from otto.utils import wait_for_async
 from tests._fixtures import guard_safety
 from tests._fixtures.bed_hygiene import impair_timers_listed
 from tests._fixtures.labdata import element_for, host_data
@@ -74,8 +82,17 @@ _HOP = "test4"
 _GUEST = "ubu2404"
 _NETDEV = "eth1"
 _HOP_TAP = "ubeth-mgmt"
+_DATA_NETDEV = "eth2"
+_DATA_TAP = "ubeth-data"
+_DATA_LINK_ID = "guest-data"
+_SOMEBODYS = "tbf rate 1mbit burst 10kb latency 50ms"
+"""The qdisc somebody else puts there."""
+_SOMEBODYS_ROOT = "qdisc tbf 8002: root"
+"""How ``tc qdisc show`` begins with it."""
 _LINK_ID = "guest-management"
 _EXPIRE_S = 60
+_SHORT_EXPIRE_S = 30
+"""Long enough to replace the impairment before the timer comes due. The test checks that."""
 _CMD_TIMEOUT = 30.0
 _FRESH_LOGIN_BOUND = 60.0
 """A new login through the hop and one ``sudo tc`` must finish inside this on the emulated guest."""
@@ -192,20 +209,72 @@ async def _guest_link(*, sends: bool = False) -> AsyncIterator[tuple[Lab, Any, A
         await compensate(clean_up(), deadline=_TEST_BOUND_S, what=what)
 
 
-async def _assert_sends_unimpaired(guest: Any) -> None:
+async def _assert_sends_unimpaired(guest: Any, netdev: str = _NETDEV) -> None:
     """What the guest sends on the interface passes nothing that otto would delete.
 
     That is any netem, whoever's it is, and any root of a kind and handle that
     otto writes: an empty ``prio 1:`` reads as clean, and the safety timer
     deletes it all the same.
     """
-    shown = await _run(guest, qdisc_command(_NETDEV))
-    assert shown.is_ok, f"could not read what {_NETDEV} sends through: {shown!r}"
+    shown = await _run(guest, qdisc_command(netdev))
+    assert shown.is_ok, f"could not read what {netdev} sends through: {shown!r}"
     ensure_qdiscs_readable(shown.output)
     assert "netem" not in shown.output, shown.output
     assert not owns_root(NetEmImpairer(), shown.output), shown.output
-    tree = await read_site(guest, NetEmImpairer(), Site(guest.id, _NETDEV))
-    assert tree == ScopedState.clean(), f"{_NETDEV} is not clean: {tree}"
+    tree = await read_site(guest, NetEmImpairer(), Site(guest.id, netdev))
+    assert tree == ScopedState.clean(), f"{netdev} is not clean: {tree}"
+
+
+async def _expire_timers(guest: Any) -> list[Any]:
+    """The expire timers of otto's that *guest* lists. No answer to that is a failure."""
+    listed = await _run(guest, IMPAIR_PS_COMMAND)
+    assert listed.is_ok, repr(listed)
+    return impair_timers_listed(listed.output, guest.id)
+
+
+@contextlib.asynccontextmanager
+async def _data_link() -> AsyncIterator[tuple[Lab, Any]]:
+    """The guest with a link over its data interface, and a safety timer for what it sends there.
+
+    On exit the test's own qdisc goes by its handle, the link is repaired, and
+    the safety timer is cancelled once the interface was seen clean. Otherwise
+    that timer stays, and ends by itself.
+    """
+    async with _hosts() as (lab, hop, guest):
+        hop.netem_capable = False
+        lab.links.append(
+            Link(
+                a=LinkEndpoint(host=guest.id, interface=_DATA_NETDEV),
+                b=LinkEndpoint(host=hop.id, interface=_DATA_TAP),
+                name=_DATA_LINK_ID,
+            )
+        )
+        await guard_safety.refuse_old(guest, _DATA_NETDEV, guard_safety.ROOT)
+        await _assert_sends_unimpaired(guest, _DATA_NETDEV)
+        assert await _expire_timers(guest) == [], "not clean to begin"
+        armed = False
+
+        async def clean_up() -> None:
+            if armed:
+                shown = await _run(guest, qdisc_command(_DATA_NETDEV))
+                if _SOMEBODYS_ROOT in shown.output:
+                    await _run(guest, f"tc qdisc del dev {_DATA_NETDEV} root", sudo=True)
+                await repair_link(lab, ident=_DATA_LINK_ID)
+                await _assert_sends_unimpaired(guest, _DATA_NETDEV)
+                assert await _expire_timers(guest) == []
+            await guard_safety.cancel(guest, _DATA_NETDEV, guard_safety.ROOT)
+
+        what = f"the clean-up of {guest.id}/{_DATA_NETDEV}"
+        try:
+            await guard_safety.arm(guest, _DATA_NETDEV, _TEST_BOUND_S)
+            armed = True
+            yield lab, guest
+        except BaseException as exc:
+            await compensate(
+                clean_up(), deadline=_TEST_BOUND_S, what=what, held=held_cancellation(exc)
+            )
+            raise
+        await compensate(clean_up(), deadline=_TEST_BOUND_S, what=what)
 
 
 async def _fresh_login() -> None:
@@ -284,3 +353,130 @@ async def test_a_guest_lists_what_a_link_impairs_on_it() -> None:
         await repair_link(lab, ident=_LINK_ID)
         after = await guest.impairments()
         assert (after.entries, after.unread) == ((), ())
+
+
+_ONE_OR_ALL = pytest.mark.parametrize(
+    "port", [None, Selector(port=5201, proto="tcp")], ids=["whole", "one port"]
+)
+
+_WAYS = {
+    "systemd-run": ("timeout 5 systemd-run", "XDG_RUNTIME_DIR=/run/user/0 timeout 5 systemd-run"),
+    "setsid": ("command -v systemd-run", "command -v no-systemd-run"),
+}
+"""What to replace in a launch line, so that only this way of launching can work.
+
+``sudo`` leaves root without the variable that leads to its user manager.
+"""
+
+
+@contextlib.asynccontextmanager
+async def _roots_user_manager(guest: Any) -> AsyncIterator[None]:
+    """Root's user manager runs on *guest*, and is stopped again unless it ran before."""
+    unit = "user@0.service"
+    before = await _run(guest, f"systemctl is-active {unit}")
+    assert before.output in ("active", "inactive", "failed"), f"state of {unit}: {before!r}"
+    ran = before.output == "active"
+
+    async def clean_up() -> None:
+        if not ran:
+            stopped = await _run(guest, f"systemctl stop {unit}", sudo=True)
+            assert stopped.is_ok, repr(stopped)
+
+    what = f"the stop of {unit} on {guest.id}"
+    try:
+        started = await _run(guest, f"systemctl start {unit}", sudo=True)
+        assert started.is_ok, repr(started)
+        yield
+    except BaseException as exc:
+        await compensate(clean_up(), deadline=_TEST_BOUND_S, what=what, held=held_cancellation(exc))
+        raise
+    await compensate(clean_up(), deadline=_TEST_BOUND_S, what=what)
+
+
+@pytest.mark.asyncio
+@_ONE_OR_ALL
+@pytest.mark.parametrize("way", list(_WAYS))
+async def test_an_expire_timer_clears_its_own_impairment(
+    way: str, port: Selector | None, monkeypatch
+) -> None:
+    """The timer that runs has the script otto knows it by, and it clears what it is for.
+
+    The safety timer comes due long after this test has ended.
+    """
+    old, new = _WAYS[way]
+
+    def launch_line(sentinel: str, argv: list[str]) -> str:
+        line = short_launch_command(sentinel, argv)
+        assert line.count(old) == 1, line
+        return line.replace(old, new)
+
+    monkeypatch.setattr(manage, "short_launch_command", launch_line)
+    async with contextlib.AsyncExitStack() as stack:
+        lab, guest = await stack.enter_async_context(_data_link())
+        if way == "systemd-run":
+            await stack.enter_async_context(_roots_user_manager(guest))
+        await impair_link(
+            lab,
+            ident=_DATA_LINK_ID,
+            params=ImpairmentParams(delay_ms=50.0),
+            selector=port,
+            from_host=guest.id,
+            expire=_SHORT_EXPIRE_S,
+        )
+        listed = await _run(guest, IMPAIR_PS_COMMAND)
+        held: list[HeldTimer] = []
+        await identify_timers(guest, parse_impair_ps(listed.output), held)
+        (timer,) = held
+        site = Site(guest.id, _DATA_NETDEV)
+        wanted = WHOLE_CLEAR if port is None else (FIRST_SELECTOR_BAND, port)
+        assert clear_of(NetEmImpairer(), site, timer, _DATA_NETDEV) == wanted, timer.args
+        group = await _run(guest, f"cat /proc/{timer.group}/cgroup")
+        assert ("user@0.service" in group.output) == (way == "systemd-run"), group.output
+
+        async def is_done() -> bool:
+            return await _expire_timers(guest) == []
+
+        await wait_for_async(
+            is_done,
+            2 * _SHORT_EXPIRE_S,
+            interval=1.0,
+            on_timeout=f"the expire timer on {guest.id} did not end",
+        )
+        await _assert_sends_unimpaired(guest, _DATA_NETDEV)
+
+
+@pytest.mark.asyncio
+@_ONE_OR_ALL
+async def test_an_expire_timer_leaves_what_somebody_put_there_since(port: Selector | None) -> None:
+    """The timer comes due over a root qdisc that is not otto's any more, and leaves it alone."""
+    async with _data_link() as (lab, guest):
+        await impair_link(
+            lab,
+            ident=_DATA_LINK_ID,
+            params=ImpairmentParams(delay_ms=50.0),
+            selector=port,
+            from_host=guest.id,
+            expire=_SHORT_EXPIRE_S,
+        )
+        replaced = await _run(
+            guest,
+            f"tc qdisc del dev {_DATA_NETDEV} root; "
+            f"tc qdisc add dev {_DATA_NETDEV} root handle 8002: {_SOMEBODYS}",
+            sudo=True,
+        )
+        assert replaced.is_ok, repr(replaced)
+        assert len(await _expire_timers(guest)) == 1, (
+            "the premise: the timer was not due before the qdisc was replaced"
+        )
+
+        async def is_done() -> bool:
+            return await _expire_timers(guest) == []
+
+        await wait_for_async(
+            is_done,
+            2 * _SHORT_EXPIRE_S,
+            interval=1.0,
+            on_timeout=f"the expire timer on {guest.id} did not end",
+        )
+        shown = await _run(guest, qdisc_command(_DATA_NETDEV))
+        assert _SOMEBODYS_ROOT in shown.output, shown.output

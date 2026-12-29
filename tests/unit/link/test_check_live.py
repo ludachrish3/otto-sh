@@ -841,7 +841,11 @@ class TestEveryCommandSurvivesElevation:
                 continue
             assert words[0] in ("sh", "bash"), cmd
             assert words[1:2] == ["-c"], cmd
-            assert len(words) == 3, f"not one shell word: {cmd!r}"
+            # The launch of a timer has its script's arguments after the script.
+            assert words[3:4] in ([], ["_"]), f"not one simple command: {cmd!r}"
+            parts = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+            parts.whitespace_split = True
+            assert not [part for part in parts if set(part) <= set("();<>|&")], cmd
 
 
 UNPLACED = "'test2' declares no interface and 'ip route get 10.10.201.11' gave no device there"

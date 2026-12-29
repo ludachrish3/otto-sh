@@ -188,8 +188,10 @@ without `--expire` stays until `otto link repair` clears it, which matters
 for long-running tests. Given, `--expire <seconds>` launches a detached,
 sentinel-tagged timer process on each impaired placement's host (`sleep N`
 then clear the qdisc, and the redirect of received traffic with it) that
-survives otto exiting. A change that leaves nothing
-applied starts no timer. otto then checks that the timer is running, or that
+survives otto exiting. The timer clears only an impairment of the kind it was
+started for (see
+[What an expire timer clears](safety.md#what-an-expire-timer-clears)). A change that
+leaves nothing applied starts no timer. otto then checks that the timer is running, or that
 it is already done and has cleared the impairment. If neither is true, the
 command fails and otto restores the link to how it was before, as far as the
 host still accepts the commands. If otto cannot tell whether the timer started,

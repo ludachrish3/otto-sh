@@ -1,16 +1,14 @@
-"""The expire timers launch exactly today's command lines."""
+"""The expire timers launch exactly these command lines."""
+
+import shlex
 
 import pytest
 
-from otto.host.daemon import launch_command
-from otto.link import manage
-from otto.link.commands import selector_clear_script, timer_argv
-from otto.link.manage import TimerLaunch, impair_link
+from otto.link.manage import impair_link
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, ScopedState, Selector
 from otto.link.site import Site, SiteOwner
 from otto.link.sitecore import SiteChange, rebuild_tree
-from otto.result import CommandResult, Status
 
 from .test_manage_impair import (
     DELAY_50_TEXT,
@@ -20,33 +18,49 @@ from .test_manage_impair import (
     _bed,
 )
 
+READ = (
+    'q=$(tc qdisc show dev eth1.100 2>&1) && case "$q" in *"Dump was interrupted"*) false;; esac'
+    ' && printf %s "$q" | tr -s "[:space:]" " " | '
+)
+WHOLE_SCRIPT = (
+    READ + "grep -Eq 'qdisc netem 6f74: root"
+    "|qdisc prio 1: root [a-z0-9 ]*bands 3 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1( |$)'"
+    " && tc qdisc del dev eth1.100 root"
+)
+PORT_ROOT = (
+    "grep -Eq 'qdisc prio 1: root [a-z0-9 ]*bands 11 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1( |$)'"
+)
+PORT_SCRIPT = (
+    READ + PORT_ROOT + " && tc filter del dev eth1.100 parent 1: pref 240 protocol ip u32"
+    " && tc filter del dev eth1.100 parent 1: pref 1240 protocol ip u32"
+    " && tc qdisc del dev eth1.100 parent 1:4 handle 40: && "
+    + READ.replace('interrupted"*)', "interrupted\"*|*'parent 1:'*)")
+    + PORT_ROOT
+    + " && tc qdisc del dev eth1.100 root"
+)
 
-@pytest.fixture
-def recorded(monkeypatch) -> list[list[str]]:
-    seen: list[list[str]] = []
 
-    async def record(host, sentinel, argv):
-        seen.append(list(argv))
-        # The host starts it, as an accepted launch does: impair looks for it.
-        host.timers.answer(launch_command(sentinel, argv))
-        return TimerLaunch("", CommandResult(status=Status.Success))
+def _launched(host: FakeHost) -> list[list[str]]:
+    """Return the program and its arguments of each launch line that *host* was sent, its tag off.
 
-    monkeypatch.setattr(manage, "_launch_daemon", record)
-    return seen
+    The line hands them over as the parameters of its wrapper, once.
+    """
+    lines = [shlex.split(line) for line in host.sudo_commands if "exec -a" in line]
+    return [words[words.index("_") + 2 :] for words in lines]
 
 
 @pytest.mark.asyncio
-async def test_a_whole_expire_launches_exactly_one_sleep_and_the_root_delete(recorded) -> None:
+async def test_a_whole_expire_looks_before_it_deletes_the_root() -> None:
     lab, test1, _, _ = _bed()
     test1.qdisc_texts = ["", DELAY_50_TEXT]
     await impair_link(
         lab, ident="edge", params=ImpairmentParams(delay_ms=50.0), from_host="test1", expire=30
     )
-    assert recorded == [["bash", "-c", "sleep 30 && tc qdisc del dev eth1.100 root"]]
+    assert _launched(test1) == [["bash", "-c", f"sleep 30 && {WHOLE_SCRIPT}"]]
 
 
 @pytest.mark.asyncio
-async def test_a_selector_expire_launches_todays_script(recorded) -> None:
+async def test_a_selector_expire_looks_before_each_end_of_its_clear() -> None:
     lab, test1, _, _ = _bed()
     test1.qdisc_texts = ["", QDISC_SCOPED_ONE]
     test1.filter_texts = ["", FILTER_SCOPED_ONE]
@@ -59,8 +73,7 @@ async def test_a_selector_expire_launches_todays_script(recorded) -> None:
         selector=selector,
         expire=30,
     )
-    script = selector_clear_script(NetEmImpairer(), "eth1.100", band=4, selector=selector)
-    assert recorded == [timer_argv(script, 30)]
+    assert _launched(test1) == [["bash", "-c", f"sleep 30 && {PORT_SCRIPT}"]]
 
 
 @pytest.mark.asyncio

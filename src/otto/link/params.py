@@ -663,6 +663,21 @@ class LinkImpairer(ABC):
         """
         return None
 
+    def root_pattern(self, *, port: bool) -> str | None:  # noqa: ARG002 — the override's parameter; this default reads none
+        """Return the pattern of the root of this impairer's port trees, or of its whole ones.
+
+        An expire timer reads the interface's ``tc qdisc show`` when it comes
+        due, and clears it only while the root has the pattern. *port* says
+        which kind of impairment the timer is for. The text is on one line
+        then, with each run of white space made one space, and can end in one.
+        The pattern is an extended regular expression that has to mean the same to ``grep -E`` and
+        to :mod:`re`.
+
+        ``None`` (the default) takes every one of :attr:`own_roots`. With no
+        text there either, a timer for that kind deletes whatever root is there.
+        """
+        return None
+
     def guarded_root_command(self, *, netdev: str, shape: Literal["whole", "scoped"]) -> str:
         """Command creating the classful root of a guarded *shape* tree on *netdev*."""
         raise NotImplementedError
@@ -682,8 +697,9 @@ class LinkImpairer(ABC):
     def scoped_empty_condition(self, *, netdev: str) -> str | None:  # noqa: ARG002 — the override's parameter; this default reads none
         """Return a shell test true when the scoped root carries no impairment leaf.
 
-        ``None`` (the default) keeps the plain test: the root goes when no
-        filter is left. An impairer whose guards keep filters on the root
-        returns a test that reads its leaves instead.
+        An expire timer of a port asks it before it deletes the root, unless
+        :attr:`own_leaf` tells it the same. With ``None`` (the default) the
+        empty root stays. A timer that cannot tell the root either
+        (:meth:`root_pattern`) then deletes it when no filter is left.
         """
         return None

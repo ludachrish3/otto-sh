@@ -35,7 +35,7 @@ LOOK = "; look with 'otto link list'"
 
 
 def _view(root: RootKind, state: ScopedState, way: Way, *, feeds: bool = True) -> SiteView:
-    outputs = TreeOutputs("", "", state, root)
+    outputs = TreeOutputs("", "", state, root, plain=True)
     if way is Way.OUT:
         return SiteView(state, DEV, None, outputs)
     side = ReceiveSide(hook=HookKind.OURS if feeds else HookKind.NONE, device=IFB, feeds=feeds)
