@@ -48,8 +48,7 @@ green gate. Spec: `docs/superpowers/specs/2026-07-03-monitor-metrics-phase3-desi
   subtrees** — the manager side + descriptors shipped; the contract table is in
   `docs/guide/monitor.md` (marked firmware-facing). Charts light up when the agent
   serves the OIDs; until then, old firmware degrades gracefully (warn-once per OID).
-- **Zephyr bed redeploy still pending** (fs-shell mount-leak fix); `make
-  qemu-restart` remains the recovery for a wedged embedded bed.
+- `make qemu-restart` remains the recovery for a wedged embedded bed.
 
 ## Deferred by design (already recorded in the spec's Future Work — not new)
 
