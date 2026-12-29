@@ -503,7 +503,7 @@ no retry (`wget`, where apt retries).
 Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,
 once the local gate of the head has posted its status (the same wait as `ci.yml`'s
-`gate-admission`), and it has one lane of its own there, `coverage-bed-modules`: every other lane
+`gate-admission`), and it has no lane of its own there: every lane
 it can run is [hosted](#hosted-lanes) or [a nightly one](#the-nightlys-bed-lanes).
 `ci.yml` also calls it for the hosted lanes a change needs: the required
 `bed` check judges them, and the local gate does not require them.
@@ -513,7 +513,7 @@ oracle's exact line, or a soak's own line, which is also the command), the labs 
 downloads its view needs, and the group of guests whose Zephyr versions it builds the coverage
 products for, if any. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
 job matrices of the run: a pull request gets every lane that is neither hosted nor
-a nightly one (today `coverage-bed-modules`, a report: no required check names it), a manual run gets the eight lanes that are not nightly ones (only when `lanes` is left
+a nightly one (today none), a manual run gets the eight lanes that are not nightly ones (only when `lanes` is left
 out), a push gets none, and a call gets exactly the
 lanes it lists (or the nightly ones, for the word `nightly`).
 
@@ -1098,7 +1098,9 @@ vocabulary guard, seconds long) for every diff; `make check-python` and `make
 collect-check` for any diff that touches Python; and the bed lanes the diff
 reaches that are neither [hosted](#hosted-lanes) nor suspended: `make coverage-bed` (the bed half of
 `make coverage`'s selection) or its parts that are not, and the diff's own bed lanes ([the class table](#gate-class-table) below has every
-column). The hostless matrix, `make docs` and `make check-ts` are not local
+column). Today every bed lane is hosted or
+suspended but two: `make docs-captures-check` and `make kmodcov` still run here, for the diffs that
+reach them. The hostless matrix, `make docs` and `make check-ts` are not local
 tip lanes: CI runs them before anything lands, and `make nox-hostless` stays
 for running the matrix by hand. A tip that reaches no bed lane costs about
 60 s, most of it `make check-python` (36 s on the dev VM with a warm cache,
@@ -1538,8 +1540,7 @@ selection in one go, because that is faster than the three parts one after anoth
 the lanes that have parts. Once one part of a lane is [hosted](#hosted-lanes) or
 suspended, the tip names all the parts of that lane in place of the whole, and the
 parts that are not held back run on the local bed. A lane suspended as a whole stays whole.
-Today the unix and guests parts are hosted, and `coverage-bed-modules` runs here and, as a report that
-no check requires, on a runner for every pull request.
+Today all three parts are hosted.
 
 | Part | Selects | Needs | Lease |
 |---|---|---|---|
@@ -1814,7 +1815,7 @@ counts. A carried stamp asks that, so a change that reaches the bed is never
 carried across, whoever runs its lanes.
 
 Today the table names `coverage-bed-unix`, `conformance-bed-unix`, `conformance-bed-guests`,
-`coverage-bed-guests`, `stability-unix`, `stability-embedded` and `stability-tunnel`. A lane joins it after 30 green runs in a row on fresh runners, a break on
+`coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded` and `stability-tunnel`. A lane joins it after 30 green runs in a row on fresh runners, a break on
 purpose that turns it red, and a run whose every test has the outcome a local run of the same
 tree has. "By case" below says when one leaves.
 
@@ -2009,7 +2010,7 @@ refuses and says which, as in:
 
 ```text
 gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamped on tree 7b0c91ae2d44 (range 9e1d4b7a0c33..3f9a1c2d4e5b):
-  make coverage-bed-modules: no stamp
+  make check-python: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
 git push --no-verify skips this check; the local-gate status then stays absent and gate-admission holds the pull request's CI.
 ```
@@ -3981,7 +3982,7 @@ uv run python scripts/junit_durations.py --top 40 reports/junit/coverage-python/
 
 The suite's time splits by venue, and the split is what [the landing's
 tip](#gating-a-branch-before-it-lands) is built on: the pull request's CI runs
-the hostless half and the hosted parts of the bed half, and the tip runs `make coverage-bed-modules`. Of
+the hostless half and the bed half, whose three parts are all hosted. Of
 `make coverage`'s 5,721 test-seconds on
 2026-11-01 (22,887 tests), `tests/unit` held 3,542 and everything outside it
 about 2,180, nearly all of it the bed half (the `tests/integration` tree and

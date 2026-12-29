@@ -296,10 +296,10 @@ job that enforces it on the pull request and again on the push to `main`.
 | browser e2e | `dashboard` (Chromium; `dashboard-all` for all three) | `dashboard` (all three, serially) | `dashboard` (one parallel job per engine) |
 | docs | `docs` | `docs` | `docs` |
 | vendored-UI upstream drift | — | — | `untitledui-drift.yml` (its own workflow) |
-| the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`, `conformance-bed-guests`, `coverage-bed-guests`, `stability-unix`, `stability-embedded`): the lanes `gate_scope.HOSTED_LANES` names are required through the `bed` check: `ci.yml`'s `bed-scope`, `bed-lanes` and `bed` run them through `bed.yml` and judge, and the local gate no longer requires them | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub" and "Hosted lanes") |
+| the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`, `conformance-bed-guests`, `coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded`): the lanes `gate_scope.HOSTED_LANES` names are required through the `bed` check: `ci.yml`'s `bed-scope`, `bed-lanes` and `bed` run them through `bed.yml` and judge, and the local gate no longer requires them | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub" and "Hosted lanes") |
 | Actions cache room: only `main` saves uv's cache, every `setup-uv` step restoring it elsewhere (pinned by `tests/unit/test_ci_uv_version.py`), and the caches a closed pull request's runs saved, or that no run has read for 7 days, are deleted daily (`scripts/prune_actions_caches.py`) | — | — | `actions-cache-prune.yml` (its own workflow) |
 | Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` trusts the coverage stamp (`make coverage` passed on the released tree under this venv, with these assets) or runs `make coverage` itself first |
-| the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | its unix and guests parts through `bed` (the lab bed on a runner, above); the modules part is **not in CI**: it is every `BED_REACH` tip's stamped lane |
+| the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | its three parts through `bed` (the lab bed on a runner, above) |
 | The landing's gate: the oracle's tip lanes that are not hosted, stamped per lane on the committed tree | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset and verified by CI's `gate-admission`; the pre-push hook refuses an unstamped tip on every branch push |
 | the `local-gate` commit status: the head's tree, its merge base and the digest of its stamped lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`) | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
 | the maintainer's approval: a commit status, green at once on the maintainer's own pull request; on anyone else's pending until the maintainer's latest review approves the head, and red only on the maintainer's "Request changes" (`scripts/owner_approval.py`) | — | — | the `owner-approval` status (posted by `owner-approval.yml`, a `workflow_run` workflow, each time `owner-approval-trigger.yml` completes on a pull request event or review) + the ruleset; the release's CI verdict does not read it |
@@ -357,8 +357,9 @@ names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
 `make check-vocabulary` for every diff, `make check-python` and `make
 collect-check` for a diff that touches Python,
-`make coverage-bed` (the bed half of `make coverage`'s selection, or its parts that are
-not hosted) for every `BED_REACH` tip, and the diff's bed lanes. It records each as a stamp under the
+and the diff's bed lanes that are neither hosted nor suspended (today only
+`make docs-captures-check` and `make kmodcov` can be; the three parts of `make coverage-bed`, the bed
+half of `make coverage`'s selection, are hosted). It records each as a stamp under the
 clone's common git dir, keyed by the committed tree (`HEAD^{tree}`), and posts
 the `local-gate` commit status on the head, binding its tree, its merge base
 and a digest of its lanes. `check-breaking` is the one live goal, never

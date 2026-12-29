@@ -1306,7 +1306,7 @@ BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1
 # sits below the dist variables on purpose: Make expands a rule's
 # prerequisites when it reads the rule, so a variable defined later is empty
 # there (tests/unit/test_lane_invariants.py pins the order for every rule).
-coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no coverage stamp: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`; the unix and guests parts are hosted (GitHub's `bed` check runs them), and the tip runs `coverage-bed-modules` here. Requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
+coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no coverage stamp: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`; all three are hosted (GitHub's `bed` check runs them). A local run requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
 	$(call bed_acquire,coverage-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: the bed half of the coverage selection (-n $(COVERAGE_WORKERS), no coverage)"
@@ -1337,7 +1337,7 @@ coverage-bed-unix: $(COVAPP_DIST) ## The unix part of `coverage-bed` (#1769): th
 	$(call bed_reap)
 	$(call bed_release)
 
-coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#1769): the bed-half tests marked `bed_modules`, which load a kernel module on a host. Uninstrumented, pass/fail. Locally it runs on test1 and test2 of the unix lab (lab VMs); on a runner (BED_LABS=modules) on the two module guests, as a report on pull requests. JUnit XML in reports/junit/coverage-bed-modules/.
+coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#1769): the bed-half tests marked `bed_modules`, which load a kernel module on a host. Uninstrumented, pass/fail. Hosted: GitHub's `bed` check runs it on the two module guests (BED_LABS=modules); a local run takes test1 and test2 of the unix lab (lab VMs). JUnit XML in reports/junit/coverage-bed-modules/.
 	$(call bed_acquire_lab,coverage-bed-modules,$(MODULES_LAB))
 	$(call bed_reap)
 	@$(SAY) "pytest: the modules part of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"

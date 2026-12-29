@@ -897,8 +897,8 @@ TEST_SUITE_LANES = ["make coverage-bed"]
 """The full commit column's lanes that run test suites; every static lane precedes them.
 
 The hostless half (`tests_hostless-3.10` … `3.14`) is not here: it is the pull request's
-CI, which runs before the landing (#795). The local gate owns what CI cannot run: the bed
-half of the coverage selection and the diff's bed lanes."""
+CI, which runs before the landing (#795). At the tip, CI runs the hosted parts of the bed half
+too (:data:`HOSTED_LANES`)."""
 FULL_GATE = STATIC_LANES + TEST_SUITE_LANES
 """The full commit column, cheapest first: the static lanes (minutes) before the bed half,
 so that run by hand a lint, type or docs failure costs minutes, never the bed run's. An
@@ -976,6 +976,7 @@ HOSTED_LANES: "dict[str, str]" = {
     STABILITY_TUNNEL: "stability-tunnel",
     "make conformance-bed-guests": "conformance-bed-guests",
     "make coverage-bed-guests": "coverage-bed-guests",
+    "make coverage-bed-modules": "coverage-bed-modules",
     STABILITY_UNIX: "stability-unix",
     STABILITY_EMBEDDED: "stability-embedded",
 }
