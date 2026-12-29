@@ -32,15 +32,18 @@ from otto.link.site import Site, SiteOwner, repair_line
 from otto.link.sitecore import (
     ClearOutcome,
     SiteChange,
+    TimerFate,
     UnfinishedCleanupError,
     clear_of,
     clear_site,
     footprints,
     impair_site,
     read_tree,
+    timer_fate,
 )
 from otto.link.timers import HeldTimer, pause_timers
 from otto.result import CommandResult
+from otto.utils import Status
 
 from ._tc_render import ROOT_LINE, KernelHost, LabKernelHost, apply_tc, filter_show_text
 from ._timer_host import catch_force_exit_hooks, clear_steps, install_clock, stops, timer_line
@@ -1458,6 +1461,206 @@ class TestARestoreThatFails:
         [warning] = [said for said in _warnings(caplog) if "test1:" in said]
         assert f"expire timer(s) {bed.pids['test1']} on test1 may be left behind" in warning
         assert "run 'otto link repair edge'" in warning
+
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_clear_that_began_leaves_it_paused_too(self, selector, caplog) -> None:
+        """What is there then may not be what the timer was started for."""
+        bed = await _bed(selector)
+        host = bed.test1
+        first = "tc qdisc del" if selector is None else "tc filter del"
+        read = host._read
+
+        def unread(command: str) -> CommandResult:
+            if not command.startswith("tc "):
+                return read(command)
+            return CommandResult(status=Status.Failed, output="", command=command, retcode=1)
+
+        host.timers.when(first, lambda: setattr(host, "_read", unread), after=True)
+        with pytest.raises(LinkCommandFailedError):
+            await repair_link(bed.lab, ident="edge", selector=selector)
+        assert host.timers.stopped(bed.pids["test1"])
+        [warning] = [said for said in _warnings(caplog) if "test1:" in said]
+        assert "may be left behind" in warning
+        assert "run 'otto link repair edge" in warning
+
+
+def _lose_reads(host: LabKernelHost, listing: str = "tc ", *, said: str | None = None) -> None:
+    """Make every read of *host* that begins with *listing* fail, as its shell would tell it.
+
+    With *said* it does not fail, but prints just that.
+    """
+    read = host._read
+
+    def fails(command: str) -> CommandResult:
+        if not command.startswith(listing):
+            return read(command)
+        if command.endswith("2>/dev/null || true"):
+            return host._ok(command)
+        if said is not None:
+            return host._ok(command, said)
+        return CommandResult(status=Status.Failed, output="", command=command, retcode=1)
+
+    host._read = fails  # type: ignore[method-assign]
+
+
+FINISH, RUN_ON, DISCARD, STAY = TimerFate
+FATES = {
+    # is the tree read, what of the timer's impairment is there, has the timer begun to clear it:
+    # what may it do when nothing changed and it was fit; it changed; it was unfit; both
+    (True, True, False): (RUN_ON,) * 4,
+    (True, True, True): (FINISH,) * 4,
+    (True, False, False): (DISCARD,) * 4,
+    (True, False, True): (FINISH,) * 4,
+    (True, None, False): (DISCARD,) * 4,
+    (True, None, True): (DISCARD,) * 4,
+    (False, None, False): (RUN_ON, STAY, DISCARD, DISCARD),
+    (False, None, True): (RUN_ON, STAY, DISCARD, DISCARD),
+}
+
+
+@pytest.mark.parametrize("untouchable", [False, True])
+@pytest.mark.parametrize(("read", "footprint", "clearing"), FATES)
+@pytest.mark.parametrize("case", range(4), ids=["as before", "changed", "unfit", "both"])
+def test_what_decides_about_a_timer(
+    case: int, read: bool, footprint: bool | None, clearing: bool, untouchable: bool
+) -> None:
+    """Every combination. One that nobody may touch stays, whatever else is known."""
+    fate = timer_fate(
+        untouchable=untouchable,
+        unfit=case in (2, 3),
+        changed=case in (1, 3),
+        clearing=clearing,
+        footprint=footprint,
+        read=read,
+    )
+    assert fate is (STAY if untouchable else FATES[read, footprint, clearing][case])
+
+
+class TestATreeThatCannotBeRead:
+    """What becomes of the timer then, by what the change knows and has done."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("said", "why"),
+        [
+            (None, "failed"),
+            ("Dump was interrupted and may be inconsistent.\n", "gave no usable answer"),
+            ("filter protocol ip pref 240 u32 chain 0\n", "gave no usable answer"),
+        ],
+        ids=["failed", "interrupted", "cut off"],
+    )
+    @pytest.mark.parametrize("verb", ["impair", "repair"])
+    async def test_filters_that_cannot_be_read_are_not_taken_for_none(
+        self, verb: str, said: str | None, why: str, caplog
+    ) -> None:
+        """Without them the timer's impairment would look half cleared, and the timer be ended."""
+        bed = await _bed(PORT)
+        bed.test1.timers.when(
+            "kill -STOP", lambda: _lose_reads(bed.test1, "tc filter show", said=said)
+        )
+        with pytest.raises(
+            LinkCommandFailedError, match=rf"tc filter show \S+ \S+ parent 1:' {why}"
+        ):
+            await bed.verb(verb)()
+        bed.assert_as_before(bed.test1)
+        assert not [line for line in bed.test1.timers.signals if "KILL" in line]
+        assert _warnings(caplog) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("verb", ["impair", "repair"])
+    async def test_a_part_of_a_range_is_not_taken_for_another_one(self, verb: str, caplog) -> None:
+        """A range has several filters. The first alone reads as a whole tree of a smaller range.
+
+        ``tc`` says on its standard error that there is more, and succeeds.
+        """
+        bed = await _bed(Selector(port=5200, end=5210, proto="tcp", side="dst"))
+        host, read = bed.test1, bed.test1._read
+        own = [line for line in host.filters if "flowid 1:5" in line]
+        assert len(own) == 3, own
+        shown = [line for line in host.filters if line not in own[1:]]
+
+        def interrupted(command: str) -> CommandResult:
+            if not command.startswith("tc filter show"):
+                return read(command)
+            hidden = command.endswith("2>/dev/null || true")
+            error = "" if hidden else "Dump was interrupted and may be inconsistent.\n"
+            return host._ok(command, filter_show_text(shown) + error)
+
+        host.timers.when("kill -STOP", lambda: setattr(host, "_read", interrupted))
+        with pytest.raises(LinkCommandFailedError, match="the listing was interrupted"):
+            await bed.verb(verb)()
+        bed.assert_as_before(host)
+        assert not [line for line in host.timers.signals if "KILL" in line]
+        assert _warnings(caplog) == []
+
+    @pytest.mark.asyncio
+    async def test_one_judged_before_another_ends_is_judged_for_good(self, caplog) -> None:
+        """The second one's script is not known. The first one clears, and then no read works."""
+        bed = await _bed(PORT)
+        host, table = bed.test1, bed.test1.timers
+        first, second = bed.siblings["test1"], bed.pids["test1"]
+        [shell] = [proc for proc in table.procs if proc.pid == second]
+        shell.args += "x"
+        table.fire(first, hold_at="tc filter del")
+        table.when("kill -CONT", lambda: _lose_reads(host), after=True)
+        with pytest.raises(LinkCommandFailedError):
+            await repair_link(bed.lab, ident="edge")
+        assert f"kill -CONT -- -{first}" in table.signals
+        assert f"kill -CONT -- -{second}" not in table.signals
+        assert table.alive() == []
+        [warning] = [said for said in _warnings(caplog) if "test1:" in said]
+        assert f"expire timer(s) {second} on test1 were removed" in warning
+
+    @pytest.mark.asyncio
+    async def test_no_root_of_that_handle_and_no_filters_is_no_failure(self) -> None:
+        """An old ``tc`` fails when it is asked for the filters of a root that is not there."""
+        bed = await _bed(None)
+        for host in bed.hosts:
+            _lose_reads(host, "tc filter show")
+        await bed.impair()
+        await bed.repair()
+        assert [host.qdisc for host in bed.hosts] == ["", ""]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("answer", ["refused", "lost"])
+    async def test_a_new_timer_that_did_not_start_changed_nothing(self, answer: str) -> None:
+        """The port has what is asked already. A launch without an answer may have worked."""
+        bed = await _bed(PORT)
+        table = bed.test1.timers
+        if answer == "refused":
+            bed.test1.fail_on = "exec -a"
+        else:
+            table.lost = "exec -a"
+        table.when("exec -a", lambda: _lose_reads(bed.test1), after=True)
+        with pytest.raises((LinkCommandFailedError, LinkHostUnreachableError)):
+            await bed.impair(D50, expire=60)
+        assert bed.timers(bed.test1) == [bed.pids["test1"]]
+        assert table.stopped(bed.pids["test1"]) == (answer == "lost")
+
+    @SCOPES
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("deaf", [False, True], ids=["killed later", "never killed"])
+    async def test_one_that_was_to_go_never_runs_again(self, selector, deaf: bool, caplog) -> None:
+        """Nobody can say what its script clears, and its first kill was rejected."""
+        bed = await _bed(selector)
+        group, table = bed.pids["test1"], bed.test1.timers
+        [shell] = [proc for proc in table.procs if proc.pid == group]
+        shell.args += "x"
+        table.refused = {"KILL"}
+
+        def second() -> None:
+            _lose_reads(bed.test1)
+            table.refused = {"KILL"} if deaf else set()
+
+        table.when("kill -KILL", second, after=True)
+        with pytest.raises(LinkCommandFailedError):
+            await bed.repair()
+        assert not [line for line in table.signals if "CONT" in line and f"-{group}" in line]
+        said = " ".join(_warnings(caplog))
+        assert (group in table.alive()) == deaf
+        assert (f"expire timer(s) {group} on test1 may be left behind" in said) == deaf
+        assert (f"expire timer(s) {group} on test1 were removed" in said) != deaf
 
 
 class TestFootprints:
