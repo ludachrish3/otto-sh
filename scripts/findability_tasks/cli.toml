@@ -62,6 +62,12 @@ answers = ["cli/host/capabilities/impairments"]
 source = "a task for #596: a host lists its own impairments"
 
 [[task]]
+id = "impair-one-host"
+ask = "I want to make the network of one lab machine slow for ten minutes, for everything it sends and receives. I don't want to describe a connection to another machine for that. What do I run?"
+answers = ["cli/host/capabilities/impairments"]
+source = "a task for #596: a host is impaired without a link"
+
+[[task]]
 id = "device-stays-after-repair"
 ask = "I removed a delay between two lab hosts with otto. It says that its device ottoifb2 stays on one of them, because the network interface has a hook otto did not create. Does the delay still slow anything down, and how do I get rid of the device?"
 answers = ["cli/link/repair"]

@@ -127,6 +127,14 @@ itself and judged by its mark alone, and a clear judges it once more right befor
 it deletes. Where a link places, a netem root without the mark still counts as
 otto's; here it never does.
 
+**A host can be impaired by itself.** `otto host <id> impair` and `repair`
+({mod}`otto.link.host_form`) go through the functions that change a site for a link.
+What a link knows and a host does not is an owner ({class}`~otto.link.site.Owner`): the
+words of a refusal, the command that repairs, the tag of a timer. The owner decides
+nothing. Two things differ, and are said when the change is made: only the mark says what
+is otto's, because no link says what to expect there, and an answer of the host that was
+cut off never counts as clean. A parity test drives both forms with the same input.
+
 **A host can be asked by itself.** Because the marks are enough,
 {meth}`UnixHost.impairments() <otto.host.unix_host.UnixHost.impairments>` needs no lab and no
 link. The command `otto host <id> impairments` uses the lab only to find the host.
@@ -320,7 +328,7 @@ Static links — `otto.link`:
   resolving a link to placements, and the reports
 - {mod}`otto.link.host_reads` — what one host has of otto's on its interfaces, read
   without asking the lab: one reader for each way
-- {mod}`otto.link.host_form` — what `otto host <id> impairments` does
+- {mod}`otto.link.host_form` — what `otto host <id> impair`, `repair` and `impairments` do
 - {mod}`otto.link.host_slot` — how a host's own verb reaches the link code above it,
   and the reports it returns
 - {mod}`otto.link.sentinel` — tags the detached `--expire` timer processes

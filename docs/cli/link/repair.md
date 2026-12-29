@@ -63,7 +63,9 @@ whole lab, but it can
 [project's scope](../../configuration/lab/project-scope.md), so the sweep can clear
 more than it lists. For one host,
 [`otto host <id> impairments`](../host/capabilities/impairments.md) also shows their
-parameters. What neither listing finds is in
+parameters, and
+[`otto host <id> repair`](../host/capabilities/impairments.md#clear-impairments) clears
+only that host. What neither listing finds is in
 [Impairments no link places](list.md#impairments-no-link-places), and the sweep
 leaves it without a word.
 

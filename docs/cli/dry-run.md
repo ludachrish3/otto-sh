@@ -436,3 +436,10 @@ the same code. `otto docker image ls` (and its alias `images`), `image rm` and
 `image prune` preview the exact docker command on each host they would run on,
 and ask no daemon; see {doc}`docker/image/rm`. `otto docker ps` keeps the seam
 default.
+
+## `otto link` and `otto host <id> impair` preview what they would change
+
+`impair` and `repair` print the `tc` commands and timers for each interface, whether you
+name a link or a host. They also say what only the host can answer, such as what is
+impaired there now. See
+[Previewing: `--dry-run`](link/index.md#previewing---dry-run).

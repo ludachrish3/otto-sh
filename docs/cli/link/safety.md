@@ -2,8 +2,9 @@
 
 *Reference.*
 
-How `otto link impair` keeps otto connected to its hosts, and when it
-refuses. To apply an impairment, see {doc}`impair`.
+How `otto link impair` and `otto host <id> impair` keep otto connected to its hosts, and
+when they refuse. To apply an impairment, see {doc}`impair`, or
+{doc}`../host/capabilities/impairments` for one host without a link.
 
 ## An interface otto depends on is impaired behind a guard
 
@@ -91,10 +92,17 @@ promise that the host stays usable whatever it depends on:
 
 For all three cases, pass `--expire`. The impairment then clears itself
 after the time you give, also when otto cannot reach the host any more (see
-{ref}`auto-clearing <expire-auto-clearing>`). There is one limit. A later
-`impair` or `repair` pauses that timer while it changes the interface. If the
-connection is lost at that moment, the timer can stay paused, and then
-nothing clears the impairment until you run `otto link repair <link>`.
+{ref}`auto-clearing <expire-auto-clearing>`). There are two limits:
+
+- A later `impair` or `repair` pauses that timer while it changes the
+  interface. If the connection is lost at that moment, the timer can stay
+  paused, and then nothing clears the impairment until you run
+  `otto link repair <link>`.
+- otto starts the timer after the impairment is in place. Over telnet, or a
+  custom term, otto may not notice that a host with several interfaces answers
+  it through another one than the one with its address. If you impair that one,
+  the session can end before the timer starts, and nothing clears the
+  impairment.
 
 ### The guard only grows
 
@@ -120,8 +128,14 @@ On the link, from lab data alone (a dry run makes these too):
   `tc` on its own machine.
 
   ```text
-  link 'uplink' has the local host as an endpoint — otto's own path to the bed; refusing to impair it in any placement mode
+  link 'uplink' has the local host as an endpoint — otto's own path to the bed; refusing to impair it in any placement mode; to impair one interface of 'test2' alone, use for example 'otto host test2 impair --delay 50'
   ```
+
+  The end of the line is an example of how to impair one interface of the
+  other end by itself (see {doc}`../host/capabilities/impairments`). It is
+  there when that end is a Unix host marked `netem_capable`, and otto knows
+  nothing else that speaks against it. For a host that declares several
+  interfaces, for example, the link has to name one of them.
 
 - The loaded lab does not contain every endpoint. The guard reads the
   loaded lab to find the hosts that depend on an interface, so a

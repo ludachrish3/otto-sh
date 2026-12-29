@@ -80,8 +80,10 @@ otto link check <link> [--live] [--feature <name>[,<name>...]] [--from <host>]
 | `--report` | `check` | Also write the full result as JSON to this path |
 | `--verbose`, `-v` | `check` | Also print every probe's raw output |
 
-To list the impairments on one host, whichever link they belong to, use
-[`otto host <id> impairments`](../host/capabilities/impairments.md).
+To impair one interface of a host without a link, use `otto host <id> impair`.
+`otto host <id> impairments` lists the impairments on one host, whichever link they belong
+to, and `otto host <id> repair` clears them. See
+{doc}`../host/capabilities/impairments`.
 
 ## Which hosts otto impairs
 
