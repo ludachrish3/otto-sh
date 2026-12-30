@@ -321,9 +321,9 @@ cannot be rebuilt. Always name the VM: `vagrant destroy -f test3`.
 ### The host image for a runner
 
 On a GitHub-hosted runner `test1`, `test2` and `test3` are containers of one image,
-`scripts/bed/image/Dockerfile`, which every job builds from its own checkout (about a
-minute), so it is the image of the code under test. (`main` also publishes ready-made copies;
-see [Ready-made images](#ready-made-images).) The
+`scripts/bed/image/Dockerfile`. A job fetches the one that `main` published for exactly this
+checkout's inputs, and builds it from the checkout (a minute or two) when there is none
+([Ready-made images](#ready-made-images)). Either way it is the image of the code under test. The
 build runs `scripts/bed/provision/*.sh packages`, which installs each role's packages;
 at boot `otto-bed.service` runs the host's own `install` and `start`, for the row of
 `scripts/bed/hosts.json` that the one-line run file `/etc/otto-bed/run` names (`test4`'s
@@ -499,8 +499,9 @@ does. By case:
 - Red in `up` naming a file: the directory the lane downloaded is not this checkout's, or a guest
   script wants a file the fill did not make; compare `names` with the script's download functions.
 
-What still reaches the network while a bed comes up on a runner: the apt downloads of the image
-build (`docker build` in `up`, before any guest starts); Docker Hub for a
+What still reaches the network while a bed comes up on a runner: the bed's package for the
+ready-made images, or the apt downloads of an image that is built in the lane (`docker build` in
+`up`, before any guest starts); Docker Hub for a
 name the base-images mirror lacks; and the reboot guest's first boot, where cloud-init installs
 `packages` of `scripts/render_chaos_guest_seed.py` from the Ubuntu archive through the guest's NAT
 NIC. A change that bakes those packages into the guest's image, or serves them from the runner,
@@ -538,16 +539,16 @@ Zephyr guests.
 
 `coverage-bed-guests` also builds the coverage products (`tests/project3/product/build.sh`), and
 `docs-captures-check` the embedded quickstart's; no other lane builds for Zephyr. Their jobs alone
-make what the build needs, with the one installer
-(`scripts/bed/guests/zephyr_build.sh`, the script the `firmware` job runs): the job's checkout takes
-the embedded-gcov submodule for these lanes only, and `zephyr_build.sh workspaces <group>` makes the
-workspaces, virtual environments and SDKs of the group of the lane's record, under `install_root` of
-`scripts/bed/zephyr_guests.json`, where the tests and the lab file's toolchains look (not under the
-runner's `$HOME`). The job makes that directory and its `build` directory first. None of it is
-cached: all of it took under five minutes on the first run on a runner (2026-12-28), and an entry
-of several GB would crowd the 10 GB the Actions cache has in all. The step has a 30-minute limit and
-the job 150 minutes, against 135 for the other guests jobs (the Unix jobs have 100). A piece that is missing fails where it is
-first needed, naming it, and never turns into a skipped test.
+have what the build needs: the job's checkout takes the embedded-gcov submodule for these lanes
+only, and `ready_images.py workspaces <group>` puts the workspaces, virtual environments and SDKs of
+the group of the lane's record under `install_root` of `scripts/bed/zephyr_guests.json`, where the
+tests and the lab file's toolchains look (not under the runner's `$HOME`). It fetches the ready-made
+ones ([Ready-made images](#ready-made-images)), and otherwise makes them with the one installer,
+`zephyr_build.sh workspaces <group>` of `scripts/bed/guests`, the script the `firmware` job runs.
+None of it is in the Actions cache: an entry of several GB would crowd the 10 GB that cache has in
+all. The step has a 40-minute limit and the job 180 minutes, against 143 for the other guests jobs
+(the Unix jobs have 108). A piece that is missing fails where it is first needed, naming it, and
+never turns into a skipped test.
 
 (ready-made-images)=
 
@@ -576,6 +577,21 @@ registrations, and nothing else of the home they were made in. The archive lists
 `.otto-ready-parts.txt` (each workspace's commits, each environment's packages), and the log of
 an image job prints the image's packages. A red caused by a new key is explained by comparing two
 such lists. GitHub removes old logs, but `dpkg-query -W` run in the image gives its list again.
+
+**What a lane does with them.** A lane asks for each part it needs by the key of its own checkout:
+the images in `runner_bed.py up --ready`, the workspaces in a step before it. It takes a part only
+when `main` signed it for that key, fetches it by its digest, and makes it itself in every other
+case. A failure to reach or read the package never turns a lane red. A part that is signed and bad
+does, in every lane that takes it: "Withdrawing a bad part" below is the way out. The step's summary has a line for each part:
+`fetched`, or `made here:` and the reason. The fetches of a lane have eight minutes in all (three for
+the images, five for the workspaces), so a slow registry never takes the time that making the parts
+needs. A pull request that changes an input of a part makes that part in each of its lanes, until
+`main` publishes the new one after the merge. A run whose token cannot read the package makes every
+part.
+
+When the reason is `the package has no <tag>`, the step's log shows the inputs that the key was made
+from. For a pull request that changes none of them, compare that list with the one in the log of
+the part's job in the last `bed-images` run: a line that differs is why. The local bed uses none of this, and neither does `up` without `--ready`.
 
 **A red `bed-images` run.** The run is red on `main`, where it is seen. It holds up no pull
 request. The job is named after the part. By case:
