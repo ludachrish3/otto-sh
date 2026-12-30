@@ -1242,6 +1242,7 @@ _WORKFLOW_QUICK = (
     "tests/unit/host/test_kmodcov_guest_assets.py "
     "tests/unit/scripts/test_build_kmodcov_guest_cli.py "
     "tests/unit/scripts/test_canary_collection_failure.py "
+    "tests/unit/scripts/test_ready_images.py "
     "tests/unit/test_declared_harness_bounds.py "
     'tests/unit/test_jsonnet_markers.py"'
 )
