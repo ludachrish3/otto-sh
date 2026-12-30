@@ -9,19 +9,24 @@ decides the content: for an image the Dockerfile, its ignore file and the files 
 cannot be computed is an :class:`InputsError`, never a key that leaves an input out.
 """
 
+import enum
 import hashlib
+import json
 import os
 import re
 import shlex
 import shutil
 import stat
 import subprocess
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from scripts.bed import hosted, zephyr_guests
 from scripts.bed.base_images import FROM_LINE, machine_architecture
-from scripts.bed.runner_bed import BED_DOCKERFILE, ROOT, TARGETS, BedError
+from scripts.bed.registry import Layer, Package, RegistryError
+from scripts.bed.runner_bed import BED_DOCKERFILE, ROOT, TARGETS, TIMED_OUT, BedError, Shell
 
 PACKAGE = "ludachrish3/otto-sh-bed"
 """The package, ``owner/name`` below ``ghcr.io``."""
@@ -38,6 +43,15 @@ REVISIONS: "dict[str, int]" = {
 """One number for each part, in its key. Only ever raised, a revert of a raise too: a part that
 was found bad is left behind by raising its number, and a lowered number would ask for the key of
 the bad one again."""
+KEY_NAME = "sh.otto.bed.key"
+"""The label of an image and the annotation of the workspaces' manifest that name the whole tag:
+what ``main`` signs, so that a signature of one part is of no use for another."""
+REPOSITORY = "ludachrish3/otto-sh"
+SIGNER = f"{REPOSITORY}/.github/workflows/bed-images.yml"
+"""The workflow file whose run makes the signature, as ``gh attestation verify`` names it."""
+SOURCE_REF = "refs/heads/main"
+VERIFY_LIMIT_S = 60
+"""How long one ``gh`` command may run, and how long the registry may take for the manifest."""
 WORKSPACES = "workspaces-"
 _IMAGE_HEADER = "bed-image-inputs 1"
 _WORKSPACES_HEADER = "bed-workspaces-inputs 1"
@@ -392,3 +406,113 @@ def part_tag(part: str, root: Path = ROOT) -> str:
     else:
         text = image_inputs(part, root)
     return f"{part}-{hashlib.sha256(text.encode()).hexdigest()[:_KEY_LENGTH]}"
+
+
+# -- trust -----------------------------------------------------------------------------------
+
+
+class Trust(enum.Enum):
+    """What is known of a part's signature."""
+
+    SIGNED = "signed"
+    """``main`` signed this digest, and the signed content names the tag that was asked for."""
+    UNSIGNED = "unsigned"
+    """GitHub has no signature for the digest, or the verified content names another tag."""
+    UNKNOWN = "unknown"
+    """Anything else: a service that did not answer, a signature of another workflow or branch."""
+
+
+def _no_attestation(done: "subprocess.CompletedProcess[str]") -> bool:
+    """Return whether the answer of ``gh api`` for a digest says that it has none."""
+    if done.returncode != 0:
+        if "HTTP 404" in done.stderr:
+            return True
+        try:
+            return str(json.loads(done.stdout).get("status")) == "404"
+        except (ValueError, AttributeError):
+            return False
+    try:
+        document = json.loads(done.stdout)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and document.get("attestations") == []
+
+
+def _key_of(package: Package, manifest: bytes, tag: str, deadline: float) -> "str | None":
+    """Return the tag the signed content *manifest* names, or ``None`` when it names none.
+
+    A workspaces part names it in its manifest; an image in the label of its config blob, which
+    is read held to its digest.
+
+    Raises:
+        RegistryError: the content cannot be read as it should be.
+    """
+    try:
+        document = json.loads(manifest)
+        if tag.startswith(WORKSPACES):
+            return document.get("annotations", {}).get(KEY_NAME)
+        config = document["config"]
+        layer = Layer(config["digest"], config["size"])
+    except (ValueError, AttributeError, KeyError, TypeError) as exc:
+        raise RegistryError("the manifest is not shaped as a part of this package is") from exc
+    chunks: "list[bytes]" = []
+    package.read_blob(layer, chunks.append, deadline)
+    try:
+        labels = json.loads(b"".join(chunks))["config"]["Labels"] or {}
+        return labels.get(KEY_NAME)
+    except (ValueError, AttributeError, KeyError, TypeError):
+        return None
+
+
+def trust(shell: Shell, package: Package, digest: str, tag: str) -> "tuple[Trust, str]":
+    """Return whether ``main`` signed *digest* for *tag*, and the reason in a line.
+
+    The one check, for the lanes and for publishing. The manifest the digest names is held to the
+    digest and handed to ``gh attestation verify``, which asks for this project, the workflow file
+    :data:`SIGNER`, the source ``refs/heads/main`` and a runner of GitHub's own; then the key the
+    content carries is compared with *tag*. ``gh`` gets the token in its environment alone.
+    """
+    deadline = time.monotonic() + VERIFY_LIMIT_S
+    try:
+        manifest = package.manifest(digest, deadline)
+    except RegistryError as exc:
+        return Trust.UNKNOWN, f"the manifest cannot be read: {exc}"
+    env = {"GH_TOKEN": package.token} if package.token else None
+    with tempfile.TemporaryDirectory(prefix="bed-trust-") as directory:
+        path = Path(directory) / "manifest.json"
+        path.write_bytes(manifest)
+        verify = [
+            "gh", "attestation", "verify", str(path),
+            "--repo", REPOSITORY,
+            "--signer-workflow", SIGNER,
+            "--source-ref", SOURCE_REF,
+            "--deny-self-hosted-runners",
+        ]  # fmt: skip
+        try:
+            done = shell.run(verify, check=False, timeout_s=VERIFY_LIMIT_S, env=env)
+            if done.returncode != 0:
+                if done.returncode == TIMED_OUT:
+                    return Trust.UNKNOWN, f"gh did not answer within {VERIFY_LIMIT_S} s"
+                listed = shell.run(
+                    ["gh", "api", f"repos/{REPOSITORY}/attestations/{digest}"],
+                    check=False,
+                    timeout_s=VERIFY_LIMIT_S,
+                    env=env,
+                )
+                if _no_attestation(listed):
+                    return Trust.UNSIGNED, f"GitHub has no signature for {digest}"
+                return (
+                    Trust.UNKNOWN,
+                    f"gh refused {digest} and the list of its signatures does not say none",
+                )
+        except (BedError, OSError) as exc:
+            return Trust.UNKNOWN, f"gh cannot be run: {type(exc).__name__}"
+    try:
+        named = _key_of(package, manifest, tag, deadline)
+    except RegistryError as exc:
+        return Trust.UNKNOWN, f"the signed content cannot be read: {exc}"
+    if named is None:
+        return Trust.UNSIGNED, f"the signed content of {digest} names no {KEY_NAME}"
+    if named != tag:
+        return Trust.UNSIGNED, f"{digest} was signed for {named}, not for {tag}"
+    return Trust.SIGNED, f"{digest} is signed by {SIGNER} on {SOURCE_REF} for {tag}"
