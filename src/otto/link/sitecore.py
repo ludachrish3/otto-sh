@@ -29,6 +29,7 @@ checked, and taken away once every interface of the call has been changed.
 
 import contextlib
 import enum
+import functools
 import logging
 import math
 import re
@@ -62,6 +63,7 @@ from .hostio import (
 from .hostio import exec_read as _exec
 from .hostio import root_run as _root_run
 from .model import Way
+from .netem import unmodelled
 from .params import (
     FIRST_SELECTOR_BAND,
     MAX_SELECTORS,
@@ -856,6 +858,22 @@ class ClearOutcome:
     else deleted first, may make :attr:`cleared` true and never this."""
 
 
+class Purpose(enum.Enum):
+    """What a change is for, beside what it changes."""
+
+    CHANGE = "change"
+    """Itself. An impair passes over what is there that otto cannot write again."""
+
+    ENTER = "enter"
+    """A block that puts back later what was there. So an earlier timer that otto could not start
+    again refuses it, and a read with something that otto cannot write again verifies nothing."""
+
+    LEAVE = "leave"
+    """The end of such a block. What it found is over, so when it fails nothing is impaired again.
+    What it is about is cleared, unless it has already what was asked and needs no timer. It reads
+    as strictly as :attr:`ENTER`."""
+
+
 @final
 @dataclass(slots=True)
 class SiteChange:
@@ -957,6 +975,9 @@ class SiteChange:
     unfinished: str = ""
     """The one of :attr:`leftovers` that is also an error, though the change is in place."""
 
+    beside: list[str] = field(default_factory=list, kw_only=True)
+    """What :attr:`leftovers` says of the receiving side, so what stayed beside the impairment."""
+
     notice: ForcedExitNotice = field(default_factory=ForcedExitNotice)
     """What :func:`report_left` would say now, in case otto is forced to exit before it does."""
 
@@ -980,8 +1001,15 @@ class SiteChange:
     """Called by an impair with what is on the site once its timers are settled, before anything is
     refused or changed. When it raises, nothing was changed, and the timers run on."""
 
+    purpose: Purpose = field(default=Purpose.CHANGE, kw_only=True)
+    """What this change is for."""
+
     protect: "Callable[[], Awaitable[ProtectedTraffic]] | None" = field(default=None, kw_only=True)
     """Judges :attr:`protection` anew. A rollback asks it before it impairs anything again."""
+
+    settled: Part | None = field(default=None, kw_only=True)
+    """What a rollback left of what this change is about, as read back; ``None`` when it could not
+    do what it was to do."""
 
     until: float | None = field(default=None, kw_only=True)
     """When the new timer is to clear the site, on :data:`otto.host.daemon.clock`, in place of a
@@ -1026,6 +1054,15 @@ class SiteChange:
             complete=self.complete,
             protect=self.protect,
         )
+
+    @property
+    def to_undo(self) -> bool:
+        """Whether the site is not to stay as it is when this change fails.
+
+        One that leaves a block has that to do once it has found the block's
+        impairment there, whether or not it sent a command by then.
+        """
+        return self.touched or (self.purpose is Purpose.LEAVE and self.prior is not None)
 
     @property
     def wanted_guard(self) -> Guard | None:
@@ -1158,6 +1195,11 @@ class SiteChange:
         self.leftovers.append(sentence)
         self.note()
 
+    def leave_beside(self, sentence: str) -> None:
+        """Record what stays of the hook and the device, whoever it is that needs it."""
+        self.beside.append(sentence)
+        self.leave(sentence)
+
 
 def clear_of(impairer: LinkImpairer, site: Site, timer: HeldTimer, device: str) -> Clear | None:
     """Return what *timer* clears on *site*, or ``None`` when otto cannot say.
@@ -1210,6 +1252,40 @@ def footprints(
     return there
 
 
+def _why_no_launch(host: Any) -> str:
+    """Say why no timer can be started on *host*, or return ``""``. The launch asks the same."""
+    try:
+        daemon.refuse_if_launch_wrapper_needs_bash(host, attempted="an expire timer")
+    except UnsupportedOnUserlandError as e:
+        return str(e)
+    return ""
+
+
+def _ensure_can_come_back(change: SiteChange, device: str, found: list[HeldTimer]) -> None:
+    """Refuse *change*, whose tree is on *device*, over a timer otto could not start again.
+
+    That takes its end and what it clears, and that it was running: one that
+    was found paused may be another otto's, and nobody can say whether it may go
+    on. One that has begun to clear says of itself when it ended.
+    """
+    for timer in found:
+        if timer.found_stopped:
+            why = "it is paused, and otto cannot tell whether it may go on"
+        elif timer.ends_at is None:
+            why = "otto cannot read when it ends"
+        elif clear_of(change.impairer, change.site, timer, device) is None:
+            why = "otto does not know what it clears"
+        else:
+            why = _why_no_launch(change.host)
+        if not why:
+            continue
+        raise ImpairmentRefusedError(
+            f"the impairment on {change.where} could not be put back as it is, because of the "
+            f"expire timer {timer.group} on {change.where}: {why}. If it was about to end, try "
+            f"again; else first run {repair_and_scope(change, change.selector)}"
+        )
+
+
 async def _pause(change: SiteChange, *, everything: bool = False) -> None:
     """Pause the timers this change owns, with the forced exit's text ready before the signal."""
     covers, site = site_timers(change.site, change.selector, everything=everything), change.site
@@ -1221,7 +1297,15 @@ async def _pause(change: SiteChange, *, everything: bool = False) -> None:
             unknown.append(timer)
         return covers(timer)
 
-    await pause_timers(change.host, wanted, change.timers, on_held=change.note)
+    ready: Callable[[list[HeldTimer]], None] | None = None
+    if change.purpose is Purpose.ENTER:
+        device = site.netdev
+        if site.way is Way.IN:
+            with change.reading():
+                links = await read_links(change.host, strict=change.complete)
+                device = serving_device(change.host, site.netdev, links)
+        ready = functools.partial(_ensure_can_come_back, change, device)
+    await pause_timers(change.host, wanted, change.timers, on_held=change.note, ready=ready)
     for timer in unknown:
         change.leave(
             f"an expire timer (pid {timer.pid}) of an earlier otto was left alone and may still "
@@ -1525,7 +1609,7 @@ async def _retire_device(change: SiteChange) -> None:
             f"{bare_repair(change)}"
         )
         change.unfinished = "; ".join(filter(None, [change.unfinished, said]))
-        change.leave(said)
+        change.leave_beside(said)
     change.device_settled = True
 
 
@@ -1617,7 +1701,7 @@ async def _take_down(change: SiteChange, seen: SiteView | None = None) -> None:
     if view is not None and view.kept:
         impaired = view.outputs is not None and view.outputs.state.kind != "clean"
         said = "may still be impaired" if impaired else "is not impaired any more"
-        change.leave(
+        change.leave_beside(
             f"{change.where} {said}, but otto's device {view.device} was kept, because {view.kept}"
         )
 
@@ -1643,15 +1727,15 @@ async def _remove_path(change: SiteChange, side: ReceiveSide) -> None:
             created.discard(side.device)
             if now.info is not None or now.taken:
                 change.kept = f"{side.device} is another device now, which {NOT_CREATED}"
-                change.leave(f"{change.where} is not impaired any more, but {change.kept}")
+                change.leave_beside(f"{change.where} is not impaired any more, but {change.kept}")
             return
     elif side.hook is HookKind.EMPTY:
-        change.leave(
+        change.leave_beside(
             f"{change.where} has an empty ingress hook, and otto cannot tell who made it: "
             f"'sudo {hook_removal_command(netdev)}' on {host.id} removes it"
         )
     elif side.gone:
-        change.leave(f"{change.where}: {loss(host.id, netdev, side)}")
+        change.leave_beside(f"{change.where}: {loss(host.id, netdev, side)}")
     if side.info is not None:
         await remove_device(host, side.device, complete=True)
         created.discard(side.device)
@@ -1688,18 +1772,22 @@ async def _put_back(changes: list[SiteChange]) -> None:
     """
     for change in changes:
         # One that a deadline keeps from its turn is told too.
-        change.undoing = change.touched or change.clearing
+        change.undoing = change.to_undo or change.clearing
         change.note()
     for change in reversed(changes):
         change.complete, change.unread = True, False
         if change.sentinel is not None:
             await _undo_launch(change, change.sentinel)
         if change.prior is not None:
-            if change.touched:
+            if change.to_undo:
                 await _undo_change(change, change.prior)
         elif change.emptied:
             await _retire_device(change)
         change.undoing = False
+        settled = change.settled is not None and change.settled.params is not None
+        if settled and change.purpose is Purpose.LEAVE:
+            # They were to clear what was there before.
+            await _retire_timers(change)
         await _give_back_timers(change)
 
 
@@ -1740,8 +1828,9 @@ async def _undo_change(change: SiteChange, prior: SiteView) -> None:
     """Restore *prior* and check it by reading it back, or say what is not as it was.
 
     Only what *change* is about is restored, and only over what its own commands
-    can have made (:func:`~otto.link.rollback.in_the_way`). otto's login can
-    have come to the interface since, so nothing is impaired again, and no device that impairs is
+    can have made (:func:`~otto.link.rollback.in_the_way`). A *change* that leaves
+    a block restores nothing. otto's login can have come to the
+    interface since, so nothing is impaired again, and no device that impairs is
     connected again, before the host was asked what to keep now
     (:func:`_judge_again`). When that refuses, or cannot be told, what this change
     made goes, and what was there before does not come back. The restore keeps any
@@ -1759,14 +1848,14 @@ async def _undo_change(change: SiteChange, prior: SiteView) -> None:
             change.leave(f"{failed}: {unsure}")
             return
         found = find(change, view)
-        back = part_of(prior.tree, change.selector)
+        back = _aim(change, prior, view, found)
         theirs = _is_another_calls(change, view) or in_the_way(change, prior, view, found, back)
         if theirs:
             if not _is_as_before(change, prior, view, back):
                 change.leave(f"{failed}: {theirs}")
             return
         served = view.side is None or view.side.feeds
-        stays = served and back.reads_as(found.part)
+        stays = served and back.reads_as(found.part) and change.purpose is not Purpose.LEAVE
         if back.params is not None and not stays:
             unsafe = await _judge_again(change)
             if unsafe:
@@ -1776,6 +1865,7 @@ async def _undo_change(change: SiteChange, prior: SiteView) -> None:
         kept = prior.side is None or (prior.tree.kind == "clean" and prior.side.feeds)
         if not kept and back.params is None and not found.rest.selectors:
             await _take_down(change, view)
+            change.settled = NOTHING
             if unsafe:
                 change.leave(failed)
             return
@@ -1794,8 +1884,18 @@ async def _undo_change(change: SiteChange, prior: SiteView) -> None:
         if left:
             change.leave(left)
         return
+    change.settled = back
     if unsafe:
         change.leave(failed)
+
+
+def _aim(change: SiteChange, prior: SiteView, view: SiteView, found: Found) -> Part:
+    """Return what a rollback of *change* is to leave of what it is about."""
+    if change.purpose is not Purpose.LEAVE:
+        return part_of(prior.tree, change.selector)
+    asked = change.until is None and change.asked
+    stands = asked and asked.reads_as(found.part) and not strange_in(change, view)
+    return found.part if stands else NOTHING
 
 
 async def _make(
@@ -1817,7 +1917,7 @@ async def _make(
     tree = with_part(change, found.rest, back, guard)
     built = await _connect(change, tree, view, afresh=found.unfinished)
     view = await change.view()
-    wrong = _shortfall(built, view, served=True)
+    wrong = _missing_from(change, built, view, served=True)
     if wrong is None and tree.kind == "clean" and not is_gone(prior, view):
         wrong = "its root qdisc is still there"
     return wrong
@@ -1912,6 +2012,7 @@ async def _clean_up(change: SiteChange, prior: SiteView, back: Part, said: str) 
         if theirs and view.tree.kind != "foreign":
             return f"{said}. In its place, {theirs}"
         if _is_as_before(change, prior, view, back):
+            change.settled = back
             return ""
         ottos = view.root in (RootKind.OURS, RootKind.PARTS, RootKind.UNSURE, RootKind.EMPTY)
         ottos = ottos and not theirs and change.may(Write.REMOVE, view)
@@ -1924,9 +2025,10 @@ async def _clean_up(change: SiteChange, prior: SiteView, back: Part, said: str) 
         view = await change.view()
     except Exception as e:  # noqa: BLE001 - as in _put_back, the caller raises its own error
         return not_known(change, prior, said, e)
-    nothing = find(change, view).part == NOTHING
-    if nothing and prior.tree.kind == "clean" and is_gone(prior, view):
-        return ""
+    if find(change, view).part == NOTHING:
+        change.settled = NOTHING
+        if prior.tree.kind == "clean" and is_gone(prior, view):
+            return ""
     return said + what_is_left(change, prior, view)
 
 
@@ -2093,6 +2195,33 @@ def _difference(target: ScopedState, observed: ScopedState) -> str | None:
             f"observed {_describe_guard(observed.guard)}"
         )
     return None
+
+
+def strange_in(change: SiteChange, view: SiteView, *, everywhere: bool = False) -> str:
+    """Return what *view* has where *change* works that otto cannot write again, or ``""``.
+
+    *everywhere* takes in the ports that *change* is not about. Of a read that is
+    no plain ``tc`` listing, only the impairer knows.
+    """
+    outputs = view.outputs
+    if outputs is None or not outputs.plain:
+        return ""
+    if everywhere or change.selector is None:
+        return unmodelled(outputs.qdisc)
+    band, _params = outputs.state.selectors.get(change.selector, (None, None))
+    return "" if band is None else unmodelled(outputs.qdisc, band=band)
+
+
+def _missing_from(
+    change: SiteChange, target: ScopedState, view: SiteView, *, served: bool
+) -> str | None:
+    """Return :func:`_shortfall`, and for a block also what otto cannot read of its own part.
+
+    An impairment that was read in part can still be the one that had to go.
+    """
+    wrong = _shortfall(target, view, served=served)
+    strange = "" if change.purpose is Purpose.CHANGE else strange_in(change, view)
+    return f"otto cannot read {strange!r} in what is there" if strange and not wrong else wrong
 
 
 def _shortfall(target: ScopedState, view: SiteView, *, served: bool) -> str | None:
@@ -2466,7 +2595,7 @@ async def impair_site(
         change.touched = True
         await _apply(change, device, current=state, target=target.state, refresh=target.refresh)
     read = await change.view()
-    wrong = _shortfall(target.state, read, served=target.state.kind != "clean")
+    wrong = _missing_from(change, target.state, read, served=target.state.kind != "clean")
     if wrong is not None:
         raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
     change.verified = read

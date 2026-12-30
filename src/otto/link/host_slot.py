@@ -11,6 +11,7 @@ command that builds a unix host loads it.
 """
 
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -317,6 +318,17 @@ class HostForm(Protocol):
         direction: "Way | str | None",
     ) -> HostImpairReport:
         """Impair an interface of *host*, for :meth:`~otto.host.unix_host.UnixHost.impair`."""
+        ...
+
+    def impaired(
+        self,
+        host: Any,
+        *,
+        request: "ImpairRequest",
+        interface: str | None,
+        direction: "Way | str | None",
+    ) -> AbstractAsyncContextManager[HostImpairReport]:
+        """Impair one for a block, for :meth:`~otto.host.unix_host.UnixHost.impaired`."""
         ...
 
     async def repair(

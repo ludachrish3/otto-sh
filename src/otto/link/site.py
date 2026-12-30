@@ -113,8 +113,31 @@ def repair_line(link: str | None, selector: Selector | None) -> str:
 
 def host_impair_example(host_id: str, netdev: str | None) -> str:
     """Build an ``otto host <id> impair`` line that runs as it is, naming *netdev* if given."""
+    return _host_impair(host_id, netdev, ["--delay 50"])
+
+
+def _host_impair(host_id: str, netdev: str | None, words: list[str]) -> str:
     named = [] if netdev is None else _interface_args(netdev)
-    return " ".join(["otto host", shlex.quote(host_id), "impair", *named, "--delay 50"])
+    return " ".join(["otto host", shlex.quote(host_id), "impair", *named, *words])
+
+
+def host_impair_line(
+    site: Site, params: ImpairmentParams, selector: Selector | None, expire: int | None
+) -> str:
+    """Build the ``otto host <id> impair`` line that sets *params* on *site*.
+
+    It has *expire* seconds, when it is to have an expire timer.
+    """
+    from .options import OPTION_OF, spell_number  # only an error text needs it
+
+    amounts = {option: getattr(params, name) for name, option in OPTION_OF.items()}
+    amounts["--expire"] = expire
+    words = ["--direction", site.way.value]
+    for option, amount in amounts.items():
+        if amount is not None:
+            whole = isinstance(amount, float) and amount.is_integer()
+            words += [option, spell_number(int(amount) if whole else amount)]
+    return _host_impair(site.host_id, site.netdev, [*words, *selector_args(selector)])
 
 
 def _interface_args(netdev: str) -> list[str]:

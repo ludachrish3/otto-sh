@@ -22,6 +22,7 @@ from otto.link.roots import Ownership
 from otto.link.site import Site, SiteOwner, SiteRecord, Way
 from otto.link.sitecore import (
     ClearOutcome,
+    Purpose,
     SiteChange,
     SiteView,
     UnfinishedCleanupError,
@@ -243,6 +244,7 @@ DONE: dict[str, Any] = {
     "states": [object()],
     "guarding": object(),
     "asked": object(),
+    "settled": object(),
     "undoing": True,
     "device_settled": True,
     "removed": True,
@@ -255,11 +257,13 @@ DONE: dict[str, Any] = {
     "unfit": {1},
     "leftovers": ["x"],
     "unfinished": "x",
+    "beside": ["x"],
     "notice": object(),
     "unread": True,
     "cleared": True,
     "root_removed": True,
     "on_read": print,
+    "purpose": Purpose.LEAVE,
     "until": 1.0,
     "guard": object(),
     "launched_at": 1.0,
@@ -397,6 +401,29 @@ WAYS_TO_SPOIL = [
 
 @SCOPES
 @pytest.mark.asyncio
+@pytest.mark.parametrize("how", WAYS_TO_SPOIL)
+async def test_a_timer_that_cannot_come_back(
+    selector: Selector | None, how: str, clock: VirtualClock
+) -> None:
+    host = await _timed(selector)
+    _spoil(host, how)
+
+    def there() -> tuple[Any, ...]:
+        return host.qdisc, list(host.filters), [(p.pid, p.stat) for p in host.timers.procs]
+
+    before = there()
+    with pytest.raises(ImpairmentRefusedError) as refused:
+        await _on(host, selector, L5, purpose=Purpose.ENTER)
+    said = str(refused.value)
+    assert f"expire timer {host.timers.newest()} on test1/eth1.100" in said
+    assert "try again" in said
+    assert "otto link repair edge" in said
+    assert host.timers.signals == []
+    assert there() == before
+
+
+@SCOPES
+@pytest.mark.asyncio
 @pytest.mark.parametrize("how", [how for how in WAYS_TO_SPOIL if how != "script, clearing"])
 async def test_an_impair_goes_on_over_such_a_timer(
     selector: Selector | None, how: str, clock: VirtualClock
@@ -418,6 +445,18 @@ async def test_a_repair_ends_a_timer_whose_end_no_float_holds(
     outcome = await clear_site(SiteChange(host, NetEmImpairer(), SITE, OWNER, selector))
     assert (outcome.cleared, outcome.timers_cancelled) == (True, 1)
     assert host.timers.alive() == []
+
+
+@SCOPES
+@pytest.mark.asyncio
+async def test_one_that_is_clearing_and_can_be_read_passes(
+    selector: Selector | None, clock: VirtualClock
+) -> None:
+    host = await _timed(selector)
+    host.timers.fire(host.timers.newest(), hold_at="tc qdisc del")
+    change = await _on(host, selector, L5, purpose=Purpose.ENTER)
+    assert change.verified is not None
+    assert _params(change.verified.tree, selector) == L5
 
 
 @SCOPES

@@ -4,18 +4,21 @@ What is there in the end is what the two leave one after the other.
 """
 
 import asyncio
+import dataclasses
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 
+from otto import invocation
 from otto.link.manage import repair_all
 from otto.link.model import Way
 from otto.link.site import Site
 from otto.link.turns import turns_on
 
 from ._impaired_host import AT_PORT, AT_SIBLING, FORMS, WAYS, Host, Options
+from ._link_shared import _warnings
 from ._timer_host import install_clock
 from .test_link_host_parity import ALTNAME
 
@@ -250,3 +253,111 @@ def test_a_loop_that_was_stopped_in_a_change_blocks_no_later_one() -> None:
         asyncio.run(cut_off())
     asyncio.run(bed.impair(loss=5))
     assert None not in bed.both()
+
+
+####################
+#  Blocks
+####################
+
+
+@pytest.mark.asyncio
+@FORMS
+@pytest.mark.parametrize("way", ["out", "in", None])
+@pytest.mark.parametrize("before", [{}, {"delay": 30, "expire": 600, **AT_PORT}], ids=str)
+async def test_two_blocks_for_two_ports(before: Options, way: str | None, form: str) -> None:
+    """Both are there together, whichever ends first, and both go."""
+    bed = Host()
+    if before:
+        await bed.impair(form, way, **before)
+    clean = bed.there()[:3]
+    yielding(bed)
+    ways = [way] if way else ["out", "in"]
+    entered = [asyncio.Event(), asyncio.Event()]
+
+    async def one(mine: int, options: Options) -> None:
+        async with bed.block_of(form, options, way):
+            entered[mine].set()
+            await entered[1 - mine].wait()
+            assert [len(bed.tree(w).selectors) for w in ways] == [2] * len(ways)
+
+    first, second = PAIRS["two ports"]
+    assert await _ended(one(0, first), one(1, second)) == ["made", "made"]
+    assert bed.there()[:3] == clean
+    assert len(bed.timers.running()) == (len(ways) if before else 0)
+    bed.assert_none_is_paused()
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(60)
+@FORMS
+@pytest.mark.parametrize("task", [False, True], ids=["the same task", "a task of its own"])
+@pytest.mark.parametrize("verb", ["impair", "repair", "block"])
+async def test_a_change_in_the_body_does_not_wait_for_the_block(
+    verb: str, task: bool, form: str
+) -> None:
+    bed = yielding(Host())
+
+    async def change() -> None:
+        if verb == "block":
+            async with bed.block_of(form, {"delay": 7, **AT_SIBLING}, None):
+                assert len(bed.tree("in").selectors) == 2
+        else:
+            call = bed._host_call if form == "host" else bed._link_call
+            await call(verb, AT_SIBLING | ({"delay": 7} if verb == "impair" else {}), None)
+
+    async with bed.block_of(form, {"loss": 5, **AT_PORT}, None):
+        await (asyncio.ensure_future(change()) if task else change())
+    left = [len(bed.tree(way).selectors) for way in ("out", "in")]
+    assert left == ([1, 1] if verb == "impair" else [0, 0])
+
+
+@pytest.mark.asyncio
+@FORMS
+async def test_the_end_of_a_block_waits_and_the_deadline_counts_that(
+    form: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    bed = yielding(Host())
+    entered = asyncio.Event()
+
+    async def block() -> None:
+        async with bed.block_of(form, {"loss": 5, "expire": 60}, "out"):
+            entered.set()
+            await asyncio.Event().wait()
+
+    running = asyncio.ensure_future(block())
+    await entered.wait()
+    async with _held_by_another_task(Way.OUT):
+        before = bed.there()
+        policy = dataclasses.replace(invocation.current_policy(), teardown_deadline=0.0)
+        monkeypatch.setattr(invocation, "current_policy", lambda: policy)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    assert bed.there() == before, "its timer clears it"
+    [said] = [w for w in _warnings(caplog) if "before its turn" in w]
+    assert "test1/eth1 was not put back, because otto was stopped before its turn" in said
+    await bed.host.repair()
+    assert bed.both() == [None, None]
+
+
+@pytest.mark.asyncio
+@FORMS
+async def test_a_cancellation_while_the_entry_waits(form: str) -> None:
+    bed = yielding(Host())
+    await bed.impair(delay=50, expire=60)
+    before = bed.there()
+
+    async def block() -> None:
+        async with bed.block_of(form, {"loss": 5}, None):
+            raise AssertionError("it was entered")
+
+    async with _held_by_another_task(Way.IN):
+        waiting = asyncio.ensure_future(block())
+        await until_stuck(waiting)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+    assert bed.there() == before
+    async with bed.block_of(form, {"loss": 5}, None):
+        assert None not in bed.both()
+    assert bed.there()[:3] == before[:3]

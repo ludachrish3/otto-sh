@@ -381,6 +381,13 @@ a redeclared pin is a pin, exactly as if every caller had passed it, and a
 list written without `ftp` is then refused. The same holds for `term` and
 `impairer`.
 
+### Overriding `impair`
+
+`host.impaired(…)`, the block form of `host.impair(…)`, does not call `impair`. A class that
+overrides `impair` to do something more, such as telling a dashboard, has to override
+`impaired` as well. A class that overrides neither has both, with its own impairer and
+interfaces.
+
 ### Migrating a subclass written before the bases became dataclasses
 
 Three things moved when the bases became dataclasses:

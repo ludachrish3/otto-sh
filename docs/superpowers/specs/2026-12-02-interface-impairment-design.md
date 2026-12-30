@@ -696,29 +696,55 @@ including one no link names; hosts are read concurrently.
 A block's **footprint** on a site is the whole site for a whole impairment,
 or its one selector for a port-scoped one.
 
-- **Entry:** for each site, read the time left on the footprint's timer if
-  any and cancel it, read the footprint's state, then impair. Time left is
-  counted from the moment it is read. Entry is refused where `impair` is
-  refused (foreign state, whole over scoped), and when a timer's remaining
-  time cannot be read. If entry fails after a timer was cancelled, on this
-  site or another, the cancelled timers are relaunched with their time left,
-  under the compensation the impair rollback uses.
+- **Entry** is an impair. Its steps pause the footprint's timers, read when
+  they end and what is there, and discard them once every site is changed. If
+  a site fails, all are rolled back, and the timers run on. Entry is
+  refused where `impair` is refused (foreign state, whole over scoped), and,
+  before any timer of that site is signalled, when one could not be started
+  again: its end or its clear cannot be read, it was found paused, or the host
+  cannot launch one. It is refused too when an impairment there has something that
+  otto cannot write again, or a qdisc of somebody else's under it. On a
+  second site that can come after the first one was changed, which is rolled
+  back then. An earlier timer that
+  cannot be shown to be gone after its discard fails the entry: the sites are
+  put back, and the error says what is there after that.
 - **Exit**, also when the body raises or is cancelled (shielded, as the
-  rollback is): cancel the block's own timer if it passed `expire=`. Then:
+  rollback is), is an impair of the same footprint for each site by itself:
   - the footprint is what the block applied, or it is clear and the block's
-    own `expire=` has run out: put back exactly what was read at entry
-    (clean, or the earlier impairment), and relaunch an earlier timer with
-    its time left less the time since it was read. If that time has run
-    out, restore the footprint as that timer would have left it: cleared,
-    which for a port-scoped footprint clears only that selector;
-  - anything else: something other than the block changed the footprint.
-    The block changes nothing and raises a conflict error naming the site.
+    own `expire=` has run out since its launch: put back exactly what was
+    read at entry (clean, or the earlier impairment), and launch a new timer
+    until about the moment the earlier one was to end. If that moment has
+    passed, leave the footprint as that timer would have: cleared, which for a
+    port-scoped footprint clears only that selector. What otto has to keep
+    unimpaired is asked again first, because its session may have moved. The
+    same holds for every rollback that impairs something again. A failed exit
+    aims at a footprint without the block's impairment, and never at the state
+    before the exit. So when no guard would do, when the host does not say what
+    to keep unimpaired, or when a command or the launch of the timer fails, the
+    footprint is left clear: the block's impairment goes, the earlier one and
+    its timer do not come back, and the error says so, with the host's command
+    that sets it again. When the tree itself cannot be read, nothing is known
+    and nothing is changed;
+  - anything else, also a footprint that somebody cleared: something other
+    than the block changed it. The block changes nothing and raises an error
+    naming the site. The block's own timer, if it is still there, runs on while
+    there is something for it to clear, and it can then clear what somebody else
+    set.
 - The conflict check is best-effort: it compares state, so a second writer
   that leaves the same parameters, or writes after the check, is not seen.
   One writer per footprint at a time is the documented rule; port-scoped
   blocks on different selectors compose.
+- A change undoes only what is its own. For each site it keeps the states that
+  its own commands can have produced: what it read at the start, and what each
+  command it sent leaves. A destructive step goes ahead only when the last read
+  is one of these for its footprint, and touches nothing else. Otherwise it
+  stops, and says what is there. In the same way it ends only the timer that it
+  started: one it saw running, by its process group, and a launch that was never
+  confirmed only when script and start show that it is the one.
 - The body's exception wins; a restore failure is reported, and raised when
-  the body did not raise. Blocks nest. A killed process leaves the
+  the body did not raise. A cancellation during the exit supersedes both.
+  Blocks nest. An inner one with the same footprint ends the outer one's timer
+  and starts it again at its end. A killed process leaves the
   impairment in place: pass `expire=` as the safety net.
 
 **Timers.**

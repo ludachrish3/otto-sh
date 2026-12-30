@@ -79,6 +79,7 @@ line links to the one place that answers it.
 - add delay or packet loss to a link — {doc}`cli/link/impair`
 - make one host's network slow, without a link — {doc}`cli/host/capabilities/impairments`
 - see what otto impairs on one host — {doc}`cli/host/capabilities/impairments`
+- slow a network down only while a test runs — [Run a test under a bad network](setup/test-recipes.md#run-a-test-under-a-bad-network)
 - forward a port to or through a host — {doc}`cli/tunnel/index`
 
 ## Write and run tests

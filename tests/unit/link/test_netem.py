@@ -2,6 +2,7 @@
 against canned modern and centos:7-era iproute2 output."""
 
 import re
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -17,6 +18,7 @@ from otto.link.netem import (
     netem_args,
     parse_qdisc_show,
     port_prefixes,
+    unmodelled,
 )
 from otto.link.params import (
     FIRST_SELECTOR_BAND,
@@ -1534,6 +1536,74 @@ def test_a_capability_less_impairer_has_no_guard() -> None:
     )
 
 
+NETEM = "qdisc netem 6f74: root refcnt 2 limit 1000 "
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "",
+        "qdisc noqueue 0: root refcnt 2 \n",
+        f"{NETEM}delay 50ms\n",
+        f"{NETEM}delay 50.0ms  5.0ms loss 5% duplicate 1% reorder 25% corrupt 1% gap 1\n",
+        f"{NETEM}delay 2us rate 1Mbit seed 15872439106281837126\n",
+        "qdisc netem 8001: dev eth1 root refcnt 2 limit 1000 delay 50ms\n",
+        "qdisc tbf 8002: root refcnt 2 rate 1M\n",
+    ],
+)
+def test_a_listing_with_every_value(shown: str) -> None:
+    """Otto can write the same again. A seed is what a newer kernel prints of every netem."""
+    assert unmodelled(shown) == ""
+
+
+@pytest.mark.parametrize(
+    ("rest", "named"),
+    [
+        ("delay", "delay"),
+        ("delay 50", "delay 50"),
+        ("delay 50m", "delay 50m"),
+        ("delay 50ms 5", "5"),
+        ("delay 50ms 5m", "5m"),
+        ("delay 50ms loss", "loss"),
+        ("delay 50ms los", "los"),
+        ("loss 5", "loss 5"),
+        ("loss gemodel p 1% r 10%", "loss gemodel"),
+        ("loss state p13 1%", "loss state"),
+        ("duplicate", "duplicate"),
+        ("reorder 2", "reorder 2"),
+        ("corrupt loss 5%", "corrupt loss"),
+        ("rate", "rate"),
+        ("rate 1", "rate 1"),
+        ("rate 1M", "rate 1M"),
+        ("delay 50ms 2ms 25%", "25%"),
+        ("loss 5% 25%", "25%"),
+        ("delay 50ms reorder 25% 50%", "50%"),
+        ("delay 50ms reorder 25% gap 5", "gap 5"),
+        ("delay 50ms slot 2ms 4ms", "slot 2ms"),
+        ("loss 5% ecn", "ecn"),
+        ("rate 800bit packetoverhead 4", "packetoverhead 4"),
+        ("[Unknown qdisc, optlen=68]", "[Unknown"),
+    ],
+)
+def test_what_a_listing_has_that_otto_cannot_write(rest: str, named: str) -> None:
+    assert unmodelled(f"{NETEM}{rest}\n") == named
+    leaf = f"qdisc netem 40: parent 1:4 limit 1000 {rest}\n"
+    tree = f"qdisc prio 1: root refcnt 2 bands 11\n{leaf}"
+    assert unmodelled(tree) == unmodelled(tree, band=4) == named
+    assert unmodelled(tree, band=5) == ""
+
+
+def test_another_limit_is_not_ottos() -> None:
+    assert unmodelled("qdisc netem 6f74: root refcnt 2 limit 50 loss 5%\n") == "limit 50"
+
+
+@pytest.mark.parametrize("userland", ["iproute2-6.1.0", "iproute2-ss170501"])
+def test_what_real_userlands_print_has_every_value(userland: str) -> None:
+    shown = (Path(__file__).parent / "data" / "host_scan" / f"{userland}.txt").read_text()
+    assert "netem" in shown
+    assert unmodelled(shown) == ""
+
+
 @pytest.mark.parametrize(
     ("printed", "read"),
     [
@@ -1547,3 +1617,4 @@ def test_a_capability_less_impairer_has_no_guard() -> None:
 def test_the_numbers_that_tc_prints(printed: str, read: ImpairmentParams) -> None:
     line = f"qdisc netem 6f74: root refcnt 2 limit 1000 {printed}\n"
     assert parse_qdisc_show(line) == read
+    assert unmodelled(line) == ""

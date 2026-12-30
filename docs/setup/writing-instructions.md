@@ -253,5 +253,8 @@ registered one is refused when the command is built.
   [Declaring lab state](test-reference.md#declaring-lab-state-the-ensure-marker).
 - **Calling an instruction by name from Python.** See
   [Calling an instruction by name](../extend/python-library.md#calling-an-instruction-by-name).
+- **A slow or lossy network.** An instruction can impair a host's interface while a part of it
+  runs, with
+  [`host.impaired`](../cli/host/capabilities/impairments.md#impair-for-the-length-of-a-block).
 - **Log modes.** How `log=` keeps a command's I/O off the console or out of
   the logs is in [Log modes](../cli/host/exec.md#log-modes).

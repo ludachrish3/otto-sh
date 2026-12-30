@@ -8,6 +8,8 @@ and the host's ``netem_capable`` field says whether otto may look.
 import functools
 import itertools
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
@@ -502,6 +504,31 @@ async def impair(
         made=planned.made,
     )
     return planned.report(records)
+
+
+@asynccontextmanager
+async def impaired(
+    host: Any, *, request: ImpairRequest, interface: str | None, direction: Way | str | None
+) -> AsyncGenerator[HostImpairReport, None]:
+    """Impair one interface of *host* while the body runs, for ``UnixHost.impaired``.
+
+    It chooses what to change as :func:`impair` does, and raises what that
+    raises. ``impaired_sites`` in ``otto.link.block`` does the rest.
+    """
+    from .block import impaired_sites  # which only a block needs
+
+    planned = await _planned(host, request, interface, direction)
+    if isinstance(planned, HostImpairReport):
+        yield planned
+        return
+    async with impaired_sites(
+        planned.changes,
+        request.params,
+        expire=request.expire,
+        launch=planned.launch,
+        made=planned.made,
+    ) as records:
+        yield planned.report(records)
 
 
 @final

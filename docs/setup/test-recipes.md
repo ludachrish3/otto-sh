@@ -3,7 +3,7 @@
 *How-to guide.*
 
 Patterns for common test needs: parametrizing, checking a group of hosts,
-non-fatal assertions, timeouts and retries, monitoring, artifacts and Docker.
+non-fatal assertions, a bad network, timeouts and retries, monitoring, artifacts and Docker.
 To write your first test, see {doc}`writing-tests`.
 
 {doc}`selecting-hosts` covers choosing the hosts. Recipes that take a `dut` use the session-scoped fixture from
@@ -89,6 +89,26 @@ outside of a test:
 >>> len(collector.failures)
 0
 ```
+
+## Run a test under a bad network
+
+Impair an interface of the host inside the test. When the block ends, otto puts back what the
+interface had before, also when the test fails:
+
+```python
+async def test_download_survives_loss(dut) -> None:
+    async with dut.impaired(loss="2%", interface="eth1", expire=300):
+        result = await dut.run("./download-and-check", timeout=120)
+    result.raise_for_status()
+```
+
+`expire` is for the case that otto cannot do that: it is killed inside the block, or the test is
+cancelled and putting back takes longer than 10 seconds. Then the host clears the impairment
+itself, 300 seconds after the block began. The host has to be marked `netem_capable` in `lab.json`. What else can be
+impaired, and what happens to an impairment that was there before, is in
+[Impair for the length of a block](../cli/host/capabilities/impairments.md#impair-for-the-length-of-a-block).
+To impair a link by its name, in both directions unless you choose one, use
+[`impaired_link`](../extend/network-api.md#the-link-python-api).
 
 ## Timeout and retry markers
 

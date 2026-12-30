@@ -25,6 +25,7 @@ from .params import (
     Selector,
     Unfinished,
     collides,
+    parse_rate,
 )
 
 _NUMBER = r"(?P<num>\d+(?:\.\d+)?(?:e[+-]?\d+)?)"
@@ -195,6 +196,14 @@ def _parse_percent_token(token: str) -> float | None:
     return float(m.group("num")) if m else None
 
 
+def _is_rate(token: str) -> bool:
+    try:
+        parse_rate(text=token)
+    except ValueError:
+        return False
+    return True
+
+
 def parse_qdisc_show(output: str) -> ImpairmentParams | None:
     """Parse ``tc qdisc show dev X`` output; ``None`` = no root netem qdisc."""
     for line in output.splitlines():
@@ -205,34 +214,89 @@ def parse_qdisc_show(output: str) -> ImpairmentParams | None:
             and tokens[1] == "netem"
             and "root" in tokens
         ):
-            return _parse_netem_tokens(tokens)
+            return _parse_netem_tokens(tokens).params
     return None
 
 
-def _parse_netem_tokens(tokens: list[str]) -> ImpairmentParams:
+@dataclass(frozen=True, slots=True)
+class _Netem:
+    """What one netem line of ``tc qdisc show`` says."""
+
+    params: ImpairmentParams
+    """What otto knows of it."""
+
+    strange: str
+    """The first words that otto cannot write again; empty when it can write all of the line."""
+
+
+_PLACE_WORDS = frozenset({"parent", "dev", "refcnt", "seed"})
+"""Words that are followed by one value and are no part of the impairment.
+
+A kernel from 6.6 on prints the ``seed`` of every netem, asked for or not.
+"""
+
+_ALWAYS = (["limit", "1000"], ["gap", "1"])
+"""What ``tc`` prints of an impairment that otto wrote, though otto did not name it.
+
+The queue limit is always there, and the ``gap`` beside a reorder.
+"""
+
+
+def _parse_netem_tokens(tokens: list[str]) -> _Netem:
+    """Read the words of a netem line. This is the one place that knows its grammar.
+
+    A parameter without a value that otto reads is not in :attr:`_Netem.params`,
+    and the words after it are read on.
+    """
     kw: dict[str, float | str | None] = {}
-    i = 0
+    strange: list[str] = []
+    i = 3  # qdisc netem <handle>
     while i < len(tokens):
-        word = tokens[i]
-        if word == "delay" and i + 1 < len(tokens):
-            kw["delay_ms"] = _parse_time(tokens[i + 1])
-            if i + 2 < len(tokens):
-                jitter = _parse_time(tokens[i + 2])
-                if jitter is not None:
-                    kw["jitter_ms"] = jitter
-                    i += 1
-            i += 2
+        word, value = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else ""
+        known, used = True, 2
+        if word == "delay" and value:
+            kw["delay_ms"] = _parse_time(value)
+            known = kw["delay_ms"] is not None
+            jitter = _parse_time(tokens[i + 2]) if i + 2 < len(tokens) else None
+            if jitter is not None:
+                kw["jitter_ms"], used = jitter, 3
+        elif word in _PERCENT_KEYWORDS and value:
+            percent = kw[_PERCENT_KEYWORDS[word]] = _parse_percent_token(value)
+            known = percent is not None
+        elif word == "rate" and value:
+            kw["rate"] = value.lower()
+            known = _is_rate(value)
+        elif not (word in _PLACE_WORDS and value) and [word, value] not in _ALWAYS:
+            known, used = word == "root", 1
+            if not known and not word[:1].isdigit() and value[:1].isdigit():
+                word = f"{word} {value}"
+            value = ""
+        if not known:
+            strange.append(f"{word} {value}".rstrip())
+        i += used
+    params = ImpairmentParams(**{k: v for k, v in kw.items() if v is not None})  # ty: ignore[invalid-argument-type]
+    return _Netem(params, strange[0] if strange else "")
+
+
+def unmodelled(output: str, *, band: int | None = None) -> str:
+    """Return what ``tc qdisc show`` *output* has of a netem that otto cannot write again.
+
+    That is an option otto does not know, or a parameter without its value.
+    :func:`parse_qdisc_show` passes over it, so whoever is to put back what
+    was read has to know. With *band* only the netem in that band counts.
+    Empty when otto can write everything again.
+    """
+    place = [] if band is None else ["parent", f"1:{band:x}"]
+    for line in output.splitlines():
+        tokens = line.split()
+        if tokens[:2] != ["qdisc", "netem"]:
             continue
-        if word in _PERCENT_KEYWORDS and i + 1 < len(tokens):
-            kw[_PERCENT_KEYWORDS[word]] = _parse_percent_token(tokens[i + 1])
-            i += 2
+        if place and place != tokens[3:5]:
             continue
-        if word == "rate" and i + 1 < len(tokens):
-            kw["rate"] = tokens[i + 1].lower()
-            i += 2
-            continue
-        i += 1
-    return ImpairmentParams(**{k: v for k, v in kw.items() if v is not None})  # ty: ignore[invalid-argument-type]
+        strange = _parse_netem_tokens(tokens).strange
+        if strange:
+            return strange
+    return ""
 
 
 WHOLE_ROOT_HANDLE = "6f74:"
@@ -326,7 +390,7 @@ def _parse_band_leaves(output: str, bands: range) -> dict[int, ImpairmentParams]
         handle = tokens[2]
         if tokens[1] != "netem" or band not in bands or handle != f"{band:x}0:":
             return None
-        leaves[band] = _parse_netem_tokens(tokens)
+        leaves[band] = _parse_netem_tokens(tokens).params
     return leaves
 
 

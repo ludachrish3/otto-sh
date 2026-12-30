@@ -1,8 +1,10 @@
 """``host.impair()``: which interface it is, what is kept unimpaired there, and what it reports."""
 
+import contextlib
 import inspect
 import re
 import shlex
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -549,6 +551,40 @@ def test_a_class_of_a_project_overrides_it() -> None:
     model.rx.hooks["eth1"] = []
     said = cli(logged_in(model, Loud), "impair", "--delay", "50", "--direction", "in", exits=1)
     assert len(said.splitlines()) == 1, "the override keeps the mark"
+
+
+def test_a_block_has_the_options_of_the_verb_and_is_no_command() -> None:
+    impair, impaired = (inspect.signature(f) for f in (UnixHost.impair, UnixHost.impaired))
+    assert impaired.parameters == impair.parameters
+    assert "impaired" not in cli(logged_in(_model()), "--help").split()
+
+
+@pytest.mark.asyncio
+async def test_a_class_that_overrides_one_of_the_two_leaves_the_other() -> None:
+    """A block is no call of ``impair``, so a class that wraps the one wraps the other too."""
+    called: list[str] = []
+
+    class WrapsImpair(Wired):
+        async def impair(self, **options: Any) -> HostImpairReport:  # type: ignore[override]
+            called.append("impair")
+            return await super().impair(**options)
+
+    class WrapsBlocks(Wired):
+        @contextlib.asynccontextmanager
+        async def impaired(self, **options: Any) -> AsyncGenerator[HostImpairReport, None]:  # type: ignore[override]
+            called.append("impaired")
+            async with super().impaired(**options) as report:
+                yield report
+
+    for cls, block, verb in ((WrapsImpair, [], ["impair"]), (WrapsBlocks, ["impaired"], [])):
+        host = logged_in(_model(), cls)
+        async with host.impaired(delay=50) as report:
+            assert report.applied[0].params == D50
+        assert called == block
+        called.clear()
+        await host.impair(delay=50)
+        assert called == verb
+        called.clear()
 
 
 def test_a_refusal_with_a_command_is_one_line(monkeypatch: pytest.MonkeyPatch) -> None:

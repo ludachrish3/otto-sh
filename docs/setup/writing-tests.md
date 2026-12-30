@@ -207,6 +207,8 @@ async def test_routers_answer() -> None:
 A bare `assert` stops at the first failing host; to check every host and list
 each failure, see the
 [check-every-host recipe](test-recipes.md#check-every-host-in-a-group).
+To slow down a host's network while a test runs, see
+[Run a test under a bad network](test-recipes.md#run-a-test-under-a-bad-network).
 {doc}`selecting-hosts` covers narrowing and grouping the {term}`fleet`.
 {doc}`host-scopes` covers how widely one connection is shared.
 

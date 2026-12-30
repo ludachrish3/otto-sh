@@ -1837,6 +1837,92 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             self, request=request, interface=interface, direction=direction
         )
 
+    @contextlib.asynccontextmanager
+    async def impaired(  # noqa: PLR0913 — one parameter per option
+        self,
+        *,
+        delay: Delay = None,
+        jitter: Jitter = None,
+        loss: Loss = None,
+        rate: Rate = None,
+        corrupt: Corrupt = None,
+        duplicate: Duplicate = None,
+        reorder: Reorder = None,
+        expire: Expire = None,
+        port: ImpairPort = None,
+        proto: Proto = None,
+        side: Side = None,
+        interface: ImpairInterface = None,
+        direction: Direction = None,
+    ) -> "AsyncGenerator[HostImpairReport, None]":
+        """Impair one interface while the body of an ``async with`` runs, then put back what it had.
+
+        It takes what :meth:`impair` takes, impairs what that would, and yields its
+        report. When the body ends, also by an exception or a cancellation, the
+        interface gets back what it had before, as ``tc`` showed it. That is
+        nothing, or an earlier impairment. An expire timer that was to clear that
+        one is started again, to end at about the same time. If that time came
+        inside the body, the earlier impairment does not come back. A dry run
+        yields the plan, and the body runs with nothing impaired.
+
+        With *port* that is about the one port or range. Blocks nest. One
+        inside another for the same port ends the outer one's timer while it
+        runs, so it needs an *expire* of its own. Blocks for different ports can
+        end in any order. Only one otto may change an interface at a time.
+        Tasks of one program wait for each other, but not for the body of a block.
+
+        If otto is killed inside the block, only *expire* clears the impairment,
+        and it clears an earlier one with it.
+
+        This does not call :meth:`impair`. A class that overrides that one to do
+        something more overrides both.
+
+        Args:
+            delay: As :meth:`impair` takes it, like everything else here.
+            jitter: Jitter. It needs a delay.
+            loss: Packet loss in percent.
+            rate: Rate limit with a tc unit.
+            corrupt: Corruption in percent.
+            duplicate: Duplication in percent.
+            reorder: Reordering in percent. It needs a delay.
+            expire: Seconds after which the impairment clears itself, also inside the
+                block. Then the block still puts back what was there.
+            port: One port or a ``START:END`` range to scope the impairment to.
+            proto: With *port*, ``"tcp"`` or ``"udp"``.
+            side: With *port*, ``"dst"`` or ``"src"``.
+            interface: The interface to impair.
+            direction: ``"out"`` or ``"in"``; both by default.
+
+        Raises:
+            ~otto.link.ImpairmentRefusedError: otto declines, as :meth:`impair`
+                does, or because it could not put back what is there: an expire
+                timer, or an option that otto cannot write. Like every other error
+                of :meth:`impair`, it is raised before the body runs.
+            ~otto.link.ImpairmentRestoreError: the body returned, and not
+                everything is as it was: somebody else changed the
+                impairment inside the block, or it could not be put back. A body
+                that raised keeps its exception, and a warning says so. A
+                cancellation that comes while the impairment is put back takes the
+                place of either.
+        """
+        request = impair_request(
+            delay=delay,
+            jitter=jitter,
+            loss=loss,
+            rate=rate,
+            corrupt=corrupt,
+            duplicate=duplicate,
+            reorder=reorder,
+            expire=expire,
+            port=port,
+            proto=proto,
+            side=side,
+        )
+        async with host_form().impaired(
+            self, request=request, interface=interface, direction=direction
+        ) as report:
+            yield report
+
     @_prints_errors_unfolded
     @cli_exposed(
         output_dir=False,
