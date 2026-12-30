@@ -159,13 +159,15 @@ def image_tag(target: Target) -> str:
     return f"{IMAGE_REPOSITORY}:runner-{target.name}"
 
 
-def build_command(target: Target, firmware: "Path | None" = None) -> "list[str]":
+def build_command(
+    target: Target, firmware: "Path | None" = None, labels: "Mapping[str, str] | None" = None
+) -> "list[str]":
     """Return the one command that makes the image of *target*, from the checkout.
 
     A job with no ready-made image (``scripts/bed/ready_images.py``) builds it from its own
     checkout, about a minute on a runner for ``host``. A target built from the firmware job's
     directory (*firmware*) is given it as the build context ``firmware``, which the Dockerfile
-    reads the SDK's qemu from.
+    reads the SDK's qemu from. Each of *labels* is a ``--label`` of the image.
 
     Raises:
         BedError: *target* needs the firmware directory and none is given, or one is given that
@@ -177,6 +179,9 @@ def build_command(target: Target, firmware: "Path | None" = None) -> "list[str]"
             f"{'from' if target.firmware else 'without'} the firmware directory"
         )
     context = ["--build-context", f"firmware={firmware}"] if firmware is not None else []
+    label = [
+        word for name, value in (labels or {}).items() for word in ("--label", f"{name}={value}")
+    ]
     return [
         "docker",
         "build",
@@ -185,6 +190,7 @@ def build_command(target: Target, firmware: "Path | None" = None) -> "list[str]"
         "--target",
         target.name,
         *context,
+        *label,
         "--tag",
         image_tag(target),
         ".",
@@ -273,9 +279,18 @@ class Shell(Protocol):
         ...
 
     def stream(
-        self, argv: Sequence[str], *, privileged: bool = False, log: "Path | None" = None
+        self,
+        argv: Sequence[str],
+        *,
+        privileged: bool = False,
+        log: "Path | None" = None,
+        environment: "Mapping[str, str] | None" = None,
     ) -> int:
-        """Run *argv* showing its output as it comes (also into *log*); return its exit status."""
+        """Run *argv* showing its output as it comes (also into *log*); return its exit status.
+
+        *environment*, when given, is the whole environment of the command, and nothing is
+        inherited: the one way to take a variable away.
+        """
         ...
 
 
@@ -365,7 +380,12 @@ class RealShell:
         return done
 
     def stream(
-        self, argv: Sequence[str], *, privileged: bool = False, log: "Path | None" = None
+        self,
+        argv: Sequence[str],
+        *,
+        privileged: bool = False,
+        log: "Path | None" = None,
+        environment: "Mapping[str, str] | None" = None,
     ) -> int:
         """Run *argv* showing its output as it comes; see :class:`Shell`.
 
@@ -374,12 +394,18 @@ class RealShell:
         """
         full = [*(self._sudo if privileged else ()), *argv]
         if log is None:
-            return _status(subprocess.run(full, cwd=ROOT, check=False).returncode)  # noqa: S603
+            return _status(
+                subprocess.run(full, cwd=ROOT, check=False, env=environment).returncode  # noqa: S603
+            )
         log.parent.mkdir(parents=True, exist_ok=True)
         with (
             log.open("wb") as kept,
             subprocess.Popen(  # noqa: S603 -- argv built here, no shell
-                full, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                full,
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=environment,
             ) as child,
         ):
             piped = cast("BufferedReader", child.stdout)

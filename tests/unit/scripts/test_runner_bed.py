@@ -98,7 +98,12 @@ class Recorder:
     exit_status: int = 0
 
     def stream(
-        self, argv: Sequence[str], *, privileged: bool = False, log: "Path | None" = None
+        self,
+        argv: Sequence[str],
+        *,
+        privileged: bool = False,
+        log: "Path | None" = None,
+        environment: "Mapping[str, str] | None" = None,
     ) -> int:
         self.run(argv, privileged=privileged)
         self.logs.append(log)
@@ -611,6 +616,21 @@ def test_extra_variables_are_added_to_the_inherited_ones_and_only_for_that_comma
     assert shell.run(["sh", "-c", script]).stdout == " kept\n"
 
 
+def test_a_streamed_command_runs_in_the_environment_it_is_given_and_no_other(tmp_path, monkeypatch):
+    """The one way to take a variable away from a command: give it the whole environment."""
+    monkeypatch.setenv("BED_INHERITED", "kept")
+    shell = runner_bed.RealShell(sudo=())
+    script = 'echo "[$BED_GIVEN][$BED_INHERITED]"'
+    given = {"BED_GIVEN": "yes", "PATH": os.environ["PATH"]}
+    log = tmp_path / "out.txt"
+    assert shell.stream(["sh", "-c", script], environment=given, log=log) == 0
+    assert log.read_text() == "[yes][]\n"
+    assert shell.stream(["sh", "-c", script], environment=given) == 0
+    log.unlink()
+    assert shell.stream(["sh", "-c", script], log=log) == 0
+    assert log.read_text() == "[][kept]\n"
+
+
 def test_output_that_is_not_utf8_is_decoded_not_raised():
     shell = runner_bed.RealShell(sudo=())
     done = shell.run(["sh", "-c", "printf '\\377\\376 ok'"])
@@ -759,6 +779,16 @@ def test_only_the_zephyr_image_is_built_from_the_firmware_directory_and_has_its_
         runner_bed.build_command(zephyr)
     with pytest.raises(BedError, match="chaos image is built without the firmware directory"):
         runner_bed.build_command(chaos, tmp_path)
+
+
+def test_a_label_of_the_image_is_one_option_of_the_build_and_none_is_none(tmp_path):
+    host = runner_bed.TARGETS[0]
+    plain = runner_bed.build_command(host)
+    assert "--label" not in plain
+    labeled = runner_bed.build_command(host, labels={"sh.otto.bed.key": "host-abc", "b": "c d"})
+    pairs = [labeled[i + 1] for i, word in enumerate(labeled) if word == "--label"]
+    assert pairs == ["sh.otto.bed.key=host-abc", "b=c d"]
+    assert [w for w in labeled if w not in ("--label", *pairs)] == plain
 
 
 @pytest.mark.parametrize(

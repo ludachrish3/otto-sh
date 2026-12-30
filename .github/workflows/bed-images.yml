@@ -1,0 +1,94 @@
+name: Bed images
+
+# Publishes the bed's ready-made parts to the private package ghcr.io/ludachrish3/otto-sh-bed and
+# signs each one (scripts/bed/ready_images.py `publish`). One job for each part, each on a runner
+# of its own, from the checkout of `main`: never from a run's artifact or cache. A part whose key
+# has a tag that `main` signed is left alone, so a run with no new key makes nothing.
+#
+# Only a run of this project on refs/heads/main may publish, whatever started it: the job and the
+# signing step say so, and the command refuses on its own, before it pushes anything, unless the
+# package exists and is private. A red run here is seen on `main` and holds up no pull request.
+# No lane takes a part from the package yet.
+#
+# 04:30 UTC is clear of actions-cache-prune's 05:30 and nightly.yml's 06:00. Runs never overlap. Of
+# several that wait, GitHub keeps the newest, which has the newest keys.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: bed-images
+  cancel-in-progress: false
+
+env:
+  NO_COLOR: "1"
+  TERM: dumb
+
+jobs:
+  publish:
+    name: ${{ matrix.part }}
+    if: ${{ github.repository == 'ludachrish3/otto-sh' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [host, busybox, modules, chaos, zephyr, workspaces-arm]
+    env:
+      UV_PYTHON: "3.10"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
+
+      - name: Set up Python 3.10
+        run: uv python install 3.10
+
+      # A step of its own, without the token and without what asks for a signing identity or
+      # changes the steps after it (CREDENTIALS of ready_images.py): a package's build script may
+      # run here. The step below is `uv run --no-sync` and installs nothing.
+      - name: Install the dependencies
+        run: >-
+          env
+          -u ACTIONS_ID_TOKEN_REQUEST_TOKEN
+          -u ACTIONS_ID_TOKEN_REQUEST_URL
+          -u ACTIONS_RUNTIME_TOKEN
+          -u GITHUB_ENV
+          -u GITHUB_PATH
+          -u GITHUB_STATE
+          -u GITHUB_OUTPUT
+          uv sync
+
+      # The command takes the credentials out of its environment before it runs anything else, so
+      # that no build and no script it starts is handed them.
+      - name: Make the part and push it, unless main signed it already
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PART: ${{ matrix.part }}
+        run: uv run --no-sync python -m scripts.bed.ready_images publish "$PART"
+
+      # The digest is the one this run's own upload was given, never one looked up by the tag.
+      - name: Sign the digest
+        if: ${{ github.repository == 'ludachrish3/otto-sh' && github.ref == 'refs/heads/main' && steps.publish.outputs.digest != '' }}
+        uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/ludachrish3/otto-sh-bed
+          subject-digest: ${{ steps.publish.outputs.digest }}
