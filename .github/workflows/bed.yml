@@ -1,5 +1,5 @@
-# The lab bed on a GitHub runner: test1, test2 and test3 are containers of one image built from
-# the checkout (scripts/bed/image/, scripts/bed/runner_bed.py), and the Unix lanes run against
+# The lab bed on a GitHub runner: test1, test2 and test3 are containers of one image, made from
+# the checkout or for its exact inputs (scripts/bed/image/, scripts/bed/runner_bed.py), and the Unix lanes run against
 # them, each in its own job with its own bed. The job `guests-lane` runs the lanes that need the
 # QEMU guests, in the containers of the labs its record names, from the Zephyr firmware that the job
 # `firmware` builds and the files the guests would download (their kernel, dropbear, libcrypt,
@@ -157,7 +157,10 @@ jobs:
     needs: [admission, base-images]
     if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.unix != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 108
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -189,9 +192,14 @@ jobs:
           path: ${{ runner.temp }}/images
 
       # `up` checks the directory against this checkout's names before it changes the runner's
-      # Docker, and serves it as the mirror before anything is built.
+      # Docker, and serves it as the mirror before anything is built. With `--ready` it asks the
+      # bed's private package for each image first (what `main` published and signed for this
+      # checkout's key) and builds the image here when that gives none; the token reads the package
+      # and goes to the one child that talks to it.
       - name: Bring the bed up
-        run: uv run python -m scripts.bed.runner_bed up --images "$RUNNER_TEMP/images"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-sync python -m scripts.bed.runner_bed up --images "$RUNNER_TEMP/images" --ready
 
       # `reports/` is ignored by .gitignore, so the lane's output and these files leave the tree
       # clean. `run` copies the output to the screen and reports/bed/lane.txt and returns the lane's
@@ -305,7 +313,7 @@ jobs:
   # host tools (its qemu), downloaded here once and held to the checksum of the table, and each
   # lane's image build installs the qemu from this directory, so no lane downloads the qemu. The
   # build below still installs a full SDK, whose own `setup.sh -h` downloads host tools again, as
-  # does the step of the guests lanes that makes Zephyr workspaces: those downloads stay.
+  # does the step of the guests lanes when it makes the Zephyr workspaces: those downloads stay.
   # A run with no guests lane skips it, bar a push to `main`, which builds it for the cache.
   firmware:
     name: firmware
@@ -522,7 +530,7 @@ jobs:
         env:
           PRODUCT_GROUP: ${{ matrix.record.products }}
           GH_TOKEN: ${{ github.token }}
-        run: uv run python -m scripts.bed.ready_images workspaces "$PRODUCT_GROUP"
+        run: uv run --no-sync python -m scripts.bed.ready_images workspaces "$PRODUCT_GROUP"
 
       - name: Fetch the base images
         uses: actions/download-artifact@v8
@@ -562,17 +570,21 @@ jobs:
 
       # `up` checks the firmware against this checkout's inputs (zephyr_build.sh verify), the base
       # images against its names and the guest files against theirs before any container starts,
-      # and a file that fails is named. The guests download nothing while they start.
+      # and a file that fails is named. The guests download nothing while they start. `--ready` asks
+      # the bed's private package for each image first, as the Unix job's step does, and the
+      # token is this step's alone.
       # Its time limit, the lane's and the diagnostics' together are below the job's, so the
       # diagnostics always run.
       - name: Bring the bed up
-        timeout-minutes: 30
+        timeout-minutes: 33
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          options=(--images "$RUNNER_TEMP/images")
+          options=(--images "$RUNNER_TEMP/images" --ready)
           if [ "$NEEDS_FIRMWARE" = true ]; then options+=(--firmware "$RUNNER_TEMP/firmware"); fi
           if [ "$NEEDS_GUEST_FILES" = true ]; then options+=(--guest-files "$RUNNER_TEMP/guest-files"); fi
-          uv run python -m scripts.bed.runner_bed up "${options[@]}"
+          uv run --no-sync python -m scripts.bed.runner_bed up "${options[@]}"
 
       - name: Run the lane
         timeout-minutes: 75

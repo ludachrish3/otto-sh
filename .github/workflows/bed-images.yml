@@ -8,7 +8,7 @@ name: Bed images
 # Only a run of this project on refs/heads/main may publish, whatever started it: the job and the
 # signing step say so, and the command refuses on its own, before it pushes anything, unless the
 # package exists and is private. A red run here is seen on `main` and holds up no pull request.
-# No lane takes a part from the package yet.
+# The lanes of bed.yml fetch what is published here.
 #
 # 04:30 UTC is clear of actions-cache-prune's 05:30 and nightly.yml's 06:00. Runs never overlap. Of
 # several that wait, GitHub keeps the newest, which has the newest keys.

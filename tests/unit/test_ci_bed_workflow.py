@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.bed import ready_images
 from scripts.bed.hosted import RUNNER_LANES
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -139,14 +140,14 @@ READ_PACKAGES = {"contents": "read", "packages": "read"}
 def test_it_holds_read_permissions_and_only_the_first_job_reads_statuses():
     assert BED["permissions"] == {"contents": "read"}
     assert BED["jobs"]["admission"]["permissions"] == {"statuses": "read", "contents": "read"}
-    assert "permissions" not in LANE_JOB
     granted = {
         name: job["permissions"] for name, job in BED["jobs"].items() if "permissions" in job
     }
     assert granted == {
         "admission": BED["jobs"]["admission"]["permissions"],
+        "lane": READ_PACKAGES,
         "guests-lane": READ_PACKAGES,
-    }, "no other job asks for more"
+    }, "only the jobs that run a lane read the package, and no other job asks for more"
     text = (_WORKFLOWS / "bed.yml").read_text()
     for forbidden in ("packages: write", "secrets.", "docker login", "docker push"):
         assert forbidden not in "\n".join(
@@ -523,19 +524,21 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     assert env["NEEDS_GUEST_FILES"] == "${{ matrix.record.guest_files }}"
     assert _commands(up["run"]) == [
         "set -euo pipefail",
-        'options=(--images "$RUNNER_TEMP/images")',
+        'options=(--images "$RUNNER_TEMP/images" --ready)',
         'if [ "$NEEDS_FIRMWARE" = true ]; then options+=(--firmware "$RUNNER_TEMP/firmware"); fi',
         (
             'if [ "$NEEDS_GUEST_FILES" = true ]; then'
             ' options+=(--guest-files "$RUNNER_TEMP/guest-files"); fi'
         ),
-        'uv run python -m scripts.bed.runner_bed up "${options[@]}"',
+        'uv run --no-sync python -m scripts.bed.runner_bed up "${options[@]}"',
     ]
     assert names.index(fetch["name"]) < names.index(up["name"]) < names.index(lane["name"])
     assert names.index("The firmware job must have succeeded") == 0
     assert lane["run"].strip() == LANE_RUNS
     assert "if" not in lane
     assert "continue-on-error" not in lane
+    assert up["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert up["timeout-minutes"] == 33
     bounded = (
         _guests_step("Bring the bed up")["timeout-minutes"]
         + lane["timeout-minutes"]
@@ -746,9 +749,14 @@ def test_the_restore_step_has_its_id_and_the_upload_has_no_condition():
 
 
 def test_the_unix_lane_brings_the_bed_up_with_the_images_and_nothing_else():
-    assert _step("Bring the bed up")["run"] == (
-        'uv run python -m scripts.bed.runner_bed up --images "$RUNNER_TEMP/images"'
+    up = _step("Bring the bed up")
+    assert up["run"] == (
+        "uv run --no-sync python -m scripts.bed.runner_bed up"
+        ' --images "$RUNNER_TEMP/images" --ready'
     )
+    assert up["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert "GH_TOKEN" not in str(LANE_JOB["env"]), "the token is the step's, never the lane's"
+    assert LANE_JOB["timeout-minutes"] == 108
 
 
 def test_the_image_key_step_has_its_id_and_no_image_download_or_bring_up_has_a_condition():
@@ -1151,12 +1159,13 @@ def test_the_workspaces_are_fetched_or_made_by_the_script_for_the_group_of_the_l
         "PRODUCT_GROUP": "${{ matrix.record.products }}",
         "GH_TOKEN": "${{ github.token }}",
     }
-    assert step["run"] == 'uv run python -m scripts.bed.ready_images workspaces "$PRODUCT_GROUP"'
+    command = 'python -m scripts.bed.ready_images workspaces "$PRODUCT_GROUP"'
+    assert step["run"] == f"uv run --no-sync {command}", "the token is there: nothing is installed"
     assert step["timeout-minutes"] == 40
     assert "/home/" not in step["run"], "the table's install root, never a path here"
     assert "make" not in step["name"].lower().split()
-    others = [s for s in GUESTS_STEPS if s is not step]
-    assert "GH_TOKEN" not in str(others), "the token is this step's alone"
+    holding = [s["name"] for s in GUESTS_STEPS if "GH_TOKEN" in s.get("env", {})]
+    assert holding == [step["name"], "Bring the bed up"], "the token is these steps' alone"
     assert "GH_TOKEN" not in str(GUESTS_JOB["env"]), "and never the lane's"
     for name in ("The home of the Zephyr workspaces", "The packages the Zephyr builds need"):
         assert name not in [s.get("name") for s in GUESTS_STEPS], "the script does both"
@@ -1172,5 +1181,8 @@ def test_the_guests_jobs_limit_covers_the_longest_lane_and_leaves_ten_minutes():
     }
     products = _product_steps()[0]["timeout-minutes"]
     headers = _guests_step("The headers, the compiler and kmod")["timeout-minutes"]
-    assert sum(fixed.values()) + products + 10 <= with_products
-    assert sum(fixed.values()) + headers + 10 <= others
+    assert fixed["Bring the bed up"] * 60 == 30 * 60 + ready_images.IMAGES_LIMIT_S
+    assert products * 60 >= 30 * 60 + ready_images.WORKSPACES_LIMIT_S
+    for key, lane in RUNNER_LANES.items():
+        steps = sum(fixed.values()) + products * bool(lane.products) + headers * lane.headers
+        assert steps + 10 <= (with_products if lane.products else others), key
