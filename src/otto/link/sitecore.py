@@ -41,6 +41,7 @@ from typing_extensions import final
 from ..host import daemon
 from ..host.errors import UnsupportedOnUserlandError
 from .commands import (
+    TimerScript,
     clear_script_in,
     earlier_selector_clear_script,
     earlier_whole_clear_script,
@@ -142,8 +143,9 @@ from .timers import (
     HeldTimer,
     confirm_timer,
     continue_timers,
-    discard_launched,
+    discard_groups,
     discard_timers,
+    find_launch,
     finish_timers,
     hold_timers,
     identify_timers,
@@ -985,6 +987,9 @@ class SiteChange:
     guard: Guard | None = field(default=None, kw_only=True)
     """What the tree has to keep unimpaired besides what :attr:`protection` asks for."""
 
+    script: TimerScript | None = field(default=None, kw_only=True)
+    """What the new timer was started to do."""
+
     launched_at: float | None = field(default=None, kw_only=True)
     """When the launch of the new timer was sent, on the same clock."""
 
@@ -1696,12 +1701,29 @@ async def _put_back(changes: list[SiteChange]) -> None:
 
 
 async def _undo_launch(change: SiteChange, sentinel: str) -> None:
-    """Discard the new timer, or record that one may be left."""
+    """Discard the new timer, or record that one may be left.
+
+    One that was confirmed is known by its group. One that was not is looked
+    for, and another otto's can look the same: what does not show that it is
+    this launch is left alone, and said.
+    """
     why = "its launch was never seen to end"
     try:
-        known = {t.group for t in change.timers}
-        await discard_launched(change.host, sentinel, known=known, seen=change.launched)
-        if change.launched or not change.unaccounted:
+        ours, others = change.launched, list[int]()
+        if change.unaccounted and change.script is not None and change.launched_at is not None:
+            found = await find_launch(
+                change.host,
+                sentinel,
+                known={t.group for t in change.timers},
+                script=change.script,
+                since=change.launched_at,
+            )
+            ours = [group for group, this in found.items() if this]
+            others = [group for group, this in found.items() if not this]
+        await discard_groups(change.host, ours)
+        if others:
+            why = f"timer(s) {pids_text(others)} may be it, or another otto's, and were left alone"
+        elif ours or not change.unaccounted:
             return
     except Exception as e:  # noqa: BLE001 - the undo goes on; the caller raises its own error
         why = str(e)
@@ -2266,6 +2288,7 @@ async def _start_timer(
         change.unaccounted = True
         seconds = _sleep_until(change.until) if change.until is not None else expire or 0
         argv = timer_argv(clear, seconds)
+        change.script = TimerScript(seconds, clear)
         change.launched_at = daemon.clock()
         try:
             await launch(host, sentinel, argv)
@@ -2276,9 +2299,14 @@ async def _start_timer(
             raise
         known = {t.group for t in change.timers}
         pid = await confirm_timer(
-            host, sentinel, known=known, seen=change.launched, cleared=cleared
+            host,
+            sentinel,
+            known=known,
+            seen=change.launched,
+            cleared=cleared,
+            script=change.script,
         )
-        change.unaccounted = False
+        change.unaccounted, change.launched = False, [pid] if pid else []
         return pid
 
     from ..lifecycle import compensate

@@ -315,3 +315,29 @@ async def test_a_rollback_keeps_what_took_the_place_of_a_verified_change(
     assert bed.own(second, selector) == D50
     [said] = _warnings(caplog)
     assert "somebody else" in said
+
+
+@pytest.mark.asyncio
+@SITES
+@SCOPES
+async def test_a_rollback_ends_only_the_timer_that_it_started(
+    port: bool, form: str, first: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another otto took the first site over, with a timer of the same tag."""
+    bed, second = _two_ways(first)
+    at, selector = (AT_PORT, PORT) if port else ({}, None)
+    theirs: list[int] = []
+
+    async def take_over() -> None:
+        theirs.extend(await bed.impair(form, first, loss=5, expire=600, **at))
+        bed.model.fail_nth = bed.model.changes + 1
+
+    kind = "root" if not port else "parent"
+    bed.timers.meanwhile(f"tc qdisc replace dev {bed.device(second)} {kind}", take_over)
+    failed = await _raised(bed.impair(form, delay=50, expire=600, **at))
+    assert isinstance(failed, RuntimeError)
+    assert len(theirs) == 1
+    assert bed.timers.running() == theirs
+    assert bed.own(first, selector) == ImpairmentParams(delay_ms=50.0, loss_pct=5.0)
+    [said] = _warnings(caplog)
+    assert "somebody else has changed the impairment since" in said

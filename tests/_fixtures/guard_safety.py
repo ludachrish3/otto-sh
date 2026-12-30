@@ -47,7 +47,7 @@ from otto.link.receive import (
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.link.site import Site
 from otto.link.sitecore import read_site
-from otto.link.timers import confirm_timer, discard_launched
+from otto.link.timers import confirm_timer, discard_groups, timer_groups
 from otto.logger.mode import LogMode
 from tests._fixtures.bed_hygiene import argv_pattern, impair_timers_listed
 
@@ -183,7 +183,10 @@ async def cancel(host: Any, netdev: str, *hooks: str) -> None:
     failures: list[str] = []
     for hook in hooks:
         try:
-            await discard_launched(host, _sentinel(netdev, hook), known=(), seen=[])
+            tag = _needle(netdev, hook)
+            groups = await timer_groups(host)
+            tagged = [g for g, ms in groups.items() if any(m.args.startswith(tag) for m in ms)]
+            await discard_groups(host, tagged)
             assert not await _is_there(host, netdev, hook), "a process with its tag is still there"
         except Exception as e:  # noqa: BLE001, PERF203 - the next one is cancelled all the same
             failures.append(f"the {hook} safety timer of {host.id}/{netdev}: {e!r}")
