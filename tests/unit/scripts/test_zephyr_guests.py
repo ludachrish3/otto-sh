@@ -471,6 +471,14 @@ def test_an_sdk_checksum_is_read_by_sdk_host_and_kind():
     assert "linux-riscv" in bad.stderr
 
 
+def test_the_qemu_sdk_of_a_group_is_its_pin_and_no_line_for_a_group_without_one():
+    x86, arm, unknown = (_cli("qemu-sdk", group) for group in ("x86", "arm", "riscv"))
+    assert (x86.returncode, x86.stdout) == (0, "0.16.8\n")
+    assert (arm.returncode, arm.stdout) == (0, "")
+    assert unknown.returncode == 2
+    assert "riscv" in unknown.stderr
+
+
 def test_an_unknown_command_or_group_exits_two_with_the_usage():
     assert _cli("nope").returncode == 2
     result = _cli("guests", "mips")

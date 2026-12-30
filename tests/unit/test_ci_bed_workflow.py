@@ -458,7 +458,14 @@ def test_the_artifact_step_runs_on_a_hit_and_a_miss_and_holds_what_the_lane_need
     assert upload["uses"] == "actions/upload-artifact@v7"
     assert upload["with"]["if-no-files-found"] == "error"
     paths = upload["with"]["path"].split()
-    assert paths == ["firmware/*.manifest", "firmware/*.sha256", "firmware/*.elf"]
+    assert paths == [
+        "firmware/*.manifest",
+        "firmware/*.sha256",
+        "firmware/*.elf",
+        "firmware/hosttools-*.tar.xz",
+    ]
+    # That the list holds every file a build leaves, and so everything `verify` asks for, is
+    # tested with a real build: test_zephyr_build.py, "the_firmware_artifact".
     assert upload["with"]["name"] == "firmware"
 
 

@@ -37,8 +37,9 @@ The file's fields. ``install_root``: where the guests live on the host that runs
 ``tag`` (never a branch: a branch tip moves on and the guest then fails the exact-output contract)
 and the ``sdk``. ``sdks``: per SDK release and host architecture, the sha256 of the minimal tarball
 a build downloads and, for the SDK whose qemu the x86 guests run, of the hosttools tarball, which
-``zephyr_build.sh qemu`` (the image build of a runner) downloads and holds to it; on the VM the
-SDK's own ``setup.sh -h`` fetches it unchecked.
+``zephyr_build.sh build`` downloads once, into the firmware directory, and holds to it (``verify``
+holds the directory to it too, and ``qemu`` installs from it); on the VM the SDK's own
+``setup.sh -h`` fetches it unchecked.
 ``groups``: per group (``x86``, ``arm``) the ``toolchain`` its builds need, the out-of-tree
 ``modules`` they register and, for x86, the ``qemu_sdk`` whose qemu runs the guests. ``guests``: per
 guest the lab ``element``, the systemd ``unit`` id, ``group``, ``version``, ``board``, ``sample``
@@ -481,6 +482,13 @@ def _cmd_board(table: "dict[str, Any]", args: "list[str]") -> "list[str]":
     return boards
 
 
+def _cmd_qemu_sdk(table: "dict[str, Any]", args: "list[str]") -> "list[str]":
+    """Answer the SDK whose qemu runs the group's guests; no line for a group that has none."""
+    _known_groups(table, args)
+    sdk = table["groups"][args[0]].get("qemu_sdk")
+    return [] if sdk is None else [sdk]
+
+
 def _cmd_inputs(table: "dict[str, Any]", args: "list[str]") -> "list[str]":
     _known_groups(table, args)
     return manifest(table, args).splitlines()
@@ -496,13 +504,15 @@ _COMMANDS = {
     "board": (_cmd_board, 2),
     "get": (_cmd_get, 1),
     "sdk-sum": (_cmd_sdk_sum, 3),
+    "qemu-sdk": (_cmd_qemu_sdk, 1),
     "inputs": (_cmd_inputs, None),
 }
 """Each command and the number of arguments it takes (``None``: any number of group names)."""
 
 _USAGE = (
     "usage: zephyr_guests.py guests|units|inputs [GROUP...] | groups | versions | overlays UNIT | "
-    "patches VERSION | board GROUP VERSION | get PATH | sdk-sum SDK HOST KIND"
+    "patches VERSION | board GROUP VERSION | get PATH | sdk-sum SDK HOST KIND | "
+    "qemu-sdk GROUP"
 )
 
 

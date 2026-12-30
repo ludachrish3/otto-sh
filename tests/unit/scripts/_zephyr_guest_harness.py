@@ -6,7 +6,7 @@ script reads and calls: the real table, reader, build script (``verify`` is the 
 complete firmware directory) and ``tests/firmware/zephyr`` in a scratch checkout; ``ip`` with
 devices that exist or not; the qemu of the pinned SDK and the distribution's qemu-system-arm, as
 files whose bytes a test can change; and firmware written the way the build writes it, with its
-manifest and checksums.
+manifest and checksums, and for the qemu SDK the host tools tarball with its pin.
 
 The firmware's elf files are the bytes ``"firmware of <unit> <salt>"``, so a test changes one
 guest's firmware by giving it another salt.
@@ -130,9 +130,12 @@ class ZephyrGuestBed(GuestScriptBed):
     def build_firmware(self, directory: "Path | None" = None, **salts: str) -> None:
         """Write both groups' firmware the way ``zephyr_build.sh build`` leaves it: an elf for
         each guest (``salts`` maps a unit to the salt of its bytes), each group's checksums and
-        its manifest, the manifest of this checkout read from the reader."""
+        its manifest, the manifest of this checkout read from the reader, and for a group with a
+        qemu SDK the host tools tarball, which the checkout's table is made to pin (``verify``
+        holds the directory to the pin)."""
         out = directory or self.firmware
         out.mkdir(parents=True, exist_ok=True)
+        self._pin_hosttools(out)
         reader = self.checkout / "scripts/bed/zephyr_guests.py"
         for group in TABLE["groups"]:
             lines = []
@@ -149,6 +152,20 @@ class ZephyrGuestBed(GuestScriptBed):
             ).stdout
             (out / f"{group}.sha256").write_text("".join(lines))
             (out / f"{group}.manifest").write_text(manifest)
+
+    def _pin_hosttools(self, out: Path) -> None:
+        """Leave the host tools of the qemu SDK in *out*, and make the table pin their bytes."""
+        arch = f"linux-{self.machine}"
+        table_file = self.checkout / "scripts/bed/zephyr_guests.json"
+        table = json.loads(table_file.read_text(encoding="utf-8"))
+        for group in table["groups"].values():
+            sdk = group.get("qemu_sdk")
+            if sdk is None:
+                continue
+            data = f"the host tools of Zephyr SDK {sdk}\n".encode()
+            (out / f"hosttools-{sdk}_{arch}.tar.xz").write_bytes(data)
+            table["sdks"][sdk][arch]["hosttools"] = hashlib.sha256(data).hexdigest()
+        table_file.write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
 
     # --- devices -------------------------------------------------------------------------------
 

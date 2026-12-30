@@ -89,7 +89,8 @@ def test_the_image_has_a_base_and_one_stage_for_each_target_the_runner_builds():
     assert _chain("host") == ["base", "host"]
     assert _chain("busybox") == ["base", "host", "busybox"]
     assert _chain("modules") == ["base", "host", "busybox", "modules"], "BusyBox is beside it"
-    assert _chain("zephyr") == ["base", "zephyr"], "test4's target has no role's stage"
+    assert _chain("chaos") == ["base", "chaos"], "test4's target has no role's stage"
+    assert _chain("zephyr") == ["base", "chaos", "zephyr"], "the one with the qemu adds to it"
 
 
 def test_the_image_has_the_vagrant_login_with_passwordless_sudo_and_the_enabled_units():
@@ -119,7 +120,7 @@ def test_every_role_installs_its_packages_and_no_layer_keeps_an_ssh_host_key():
                 assert "rm -f /etc/ssh/ssh_host_*" in step, (target.name, step)
 
 
-@pytest.mark.parametrize("target", ["host", "zephyr"])
+@pytest.mark.parametrize("target", ["host", "chaos", "zephyr"])
 def test_policy_rc_d_stays_while_a_target_installs_its_packages_and_goes_at_its_end(target):
     runs = [step for step in _steps(target) if step.startswith("RUN ")]
     removals = [i for i, step in enumerate(runs) if "rm -f" in step and "policy-rc.d" in step]
@@ -127,9 +128,8 @@ def test_policy_rc_d_stays_while_a_target_installs_its_packages_and_goes_at_its_
     assert len(removals) == 1
     assert max(installs) <= removals[0], "no package installs after it is gone"
     step = runs[removals[0]]
-    for work in (" packages", "zephyr_build.sh qemu"):
-        if work in step:
-            assert step.rindex(work) < step.index("policy-rc.d"), work
+    if " packages" in step:
+        assert step.rindex(" packages") < step.index("policy-rc.d")
 
 
 def test_the_image_leaves_ip_forwarding_to_docker():
@@ -285,6 +285,9 @@ def _packaged(target: str) -> "tuple[set[str], set[str]]":
     return provision, guests
 
 
+_PACKAGED_UNUSED = {"chaos": {"zephyr"}}
+
+
 @pytest.mark.parametrize("target", [t.name for t in runner_bed.TARGETS])
 def test_a_targets_packages_are_those_of_its_hosts_roles_and_guest_scripts(target):
     served = _hosts_by_target()[target]
@@ -293,7 +296,11 @@ def test_a_targets_packages_are_those_of_its_hosts_roles_and_guest_scripts(targe
     roles = {"base"} | {role for key, _ in served for role in _TABLE["host"][key]["roles"]}
     scripts = {name for _, mine in served for name in mine}
     own = {s for t in runner_bed.TARGETS if t.name == target for s in t.scripts}
-    assert guests == scripts, "the guest scripts' packages are exactly those its hosts run"
+    # The chaos image is the zephyr image without its qemu: it has the Zephyr script's files and
+    # packages too, and no host of it runs that script.
+    assert guests == scripts | _PACKAGED_UNUSED.get(target, set()), (
+        "the guest scripts' packages are exactly those its hosts run"
+    )
     assert scripts <= own
     if runner_bed.TARGETS[[t.name for t in runner_bed.TARGETS].index(target)].roles:
         assert roles <= provision, "every role of its hosts has its packages"
@@ -301,8 +308,9 @@ def test_a_targets_packages_are_those_of_its_hosts_roles_and_guest_scripts(targe
         assert provision == {"base"}, "a host with no role has base.sh's packages and no more"
 
 
-def test_the_target_of_test4_holds_no_roles_package_at_all():
-    text = " ".join(step for step in _steps("zephyr") if step.startswith("RUN "))
+@pytest.mark.parametrize("target", ["chaos", "zephyr"])
+def test_the_target_of_test4_holds_no_roles_package_at_all(target):
+    text = " ".join(step for step in _steps(target) if step.startswith("RUN "))
     for role in (r for r in _ROLES if r != "base"):
         assert f"/provision/{role}.sh" not in text
     assert "[!_]*.sh" not in text
@@ -409,14 +417,25 @@ def test_no_dockerfile_line_restates_the_sdk_version_its_url_or_a_checksum():
 _BASE_DIGEST = re.search(r"sha256:([0-9a-f]{64})", _DOCKERFILE.read_text()).group(1)
 
 
-def test_the_zephyr_target_gets_the_sdk_qemu_from_the_recipes_own_verb_after_the_packages():
-    [step] = [step for step in _stage("zephyr") if step.startswith("RUN ") and "packages" in step]
-    assert "guests/zephyr_build.sh qemu" in step
-    assert step.rindex(" packages") < step.index("zephyr_build.sh qemu")
-    installed = re.search(r"apt-get install ([^;]*);", step)
+def test_the_zephyr_target_installs_the_sdk_qemu_from_the_firmware_context_and_downloads_nothing():
+    """The host tools come from the firmware job's directory, a build context that is mounted for
+    the one command that reads it: no layer keeps the tarball, and no `wget` is in the image."""
+    [step] = [step for step in _stage("zephyr") if step.startswith("RUN ")]
+    assert "--mount=type=bind,from=firmware,target=/mnt/firmware" in step
+    assert "guests/zephyr_build.sh qemu /mnt/firmware" in step
+    assert not [s for s in _stage("zephyr") if s.startswith("COPY ") and "firmware" in s]
+    assert "wget" not in _DOCKERFILE.read_text()
+    assert not (_IMAGE / "sdk_qemu.sh").exists(), "the install has one home: zephyr_build.sh"
+
+
+def test_the_chaos_target_has_no_sdk_qemu_and_needs_no_firmware_context():
+    text = " ".join(_stage("chaos"))
+    assert "zephyr_build.sh qemu" not in text
+    assert "from=firmware" not in text
+    packages = [s for s in _stage("chaos") if s.startswith("RUN ") and "packages" in s]
+    installed = re.search(r"apt-get install ([^;]*);", packages[0])
     assert installed is not None
-    assert {"file", "wget", "xz-utils"} <= set(installed.group(1).split())
-    assert not (_IMAGE / "sdk_qemu.sh").exists(), "the download has one home: zephyr_build.sh"
+    assert {"file", "xz-utils"} <= set(installed.group(1).split())
 
 
 # --- the packages part of each role -------------------------------------------------
