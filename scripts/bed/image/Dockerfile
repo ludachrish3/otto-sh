@@ -1,9 +1,10 @@
 # The images of the lab bed's hosts on a runner: systemd containers that are whichever host the
 # run file mounted at /etc/otto-bed/run names (scripts/bed/runner_bed.py). Each host's container
 # is made from the target that fits it, and `target_of` there chooses it from the host's roles in
-# hosts.json and its guest scripts. They are built from the checkout by every job that needs them
-# (`docker build --file scripts/bed/image/Dockerfile --target NAME .`) and published nowhere, so
-# they are always the images of that checkout:
+# hosts.json and its guest scripts. Every job that needs them builds them from the checkout
+# (`docker build --file scripts/bed/image/Dockerfile --target NAME .`) unless a ready-made one
+# is there: `main` publishes them, each under a key that is a hash of this file and of what it
+# copies (scripts/bed/ready_images.py), so a ready-made image is always that of the checkout:
 #
 #   base     what every host has: systemd, the tools, base.sh's packages, the login, the units,
 #            boot.sh and the start of systemd without CAP_SYS_MODULE, so that nothing it starts

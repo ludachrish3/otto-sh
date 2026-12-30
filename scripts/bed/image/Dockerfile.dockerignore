@@ -1,0 +1,4 @@
+# What a COPY of scripts/bed/image/Dockerfile never takes from the checkout: the compiled
+# caches of a machine that ran the scripts. A key over the files the build copies does not
+# hold them (scripts/bed/ready_images.py reads this file).
+**/__pycache__
