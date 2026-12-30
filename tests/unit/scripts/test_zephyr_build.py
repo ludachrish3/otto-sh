@@ -609,6 +609,62 @@ def test_wget_is_told_to_try_once(bed):
     assert all(c.startswith("wget --tries=1 ") for c in downloads)
 
 
+def test_hosttools_leaves_the_pinned_file_only(bed, tmp_path):
+    target = tmp_path / "firmware"
+    run = bed.run_script("hosttools", "x86", str(target))
+    assert run.returncode == 0, run.stderr
+    assert [path.name for path in target.iterdir()] == [HOSTTOOLS]
+    assert len(_downloads_of_hosttools(run)) == 1
+    assert not [c for c in run.calls if c.startswith(("west", "setup.sh", "git"))]
+    assert not list(bed.out.glob("*")), "the default firmware directory is not touched"
+    # a second run finds the file whole and downloads nothing
+    again = bed.run_script("hosttools", "x86", str(target))
+    assert again.returncode == 0, again.stderr
+    assert _downloads_of_hosttools(again) == []
+    assert [path.name for path in target.iterdir()] == [HOSTTOOLS]
+
+
+def test_hosttools_of_a_group_with_no_qemu_sdk_leaves_an_empty_directory(bed, tmp_path):
+    target = tmp_path / "firmware"
+    run = bed.run_script("hosttools", "arm", str(target))
+    assert run.returncode == 0, run.stderr
+    assert list(target.iterdir()) == []
+    assert _downloads_of_hosttools(run) == []
+
+
+def test_hosttools_refuses_a_wrong_sum_and_leaves_nothing(bed, tmp_path):
+    bed.edit_table(lambda t: t["sdks"]["0.16.8"][HOST].update(hosttools="0" * 64))
+    target = tmp_path / "firmware"
+    run = bed.run_script("hosttools", "x86", str(target))
+    assert run.returncode == 1
+    assert "wrong checksum" in run.stderr
+    assert list(target.iterdir()) == [], "the scratch directory goes in every case"
+
+
+def test_hosttools_works_without_a_home(bed, tmp_path):
+    target = tmp_path / "firmware"
+    run = bed.run_script("hosttools", "x86", str(target), unset=("HOME",))
+    assert run.returncode == 0, run.stderr
+    assert [path.name for path in target.iterdir()] == [HOSTTOOLS]
+
+
+@pytest.mark.parametrize("group", ["-x86", "--out", "--adopt"])
+def test_hosttools_refuses_a_group_that_looks_like_an_option(bed, tmp_path, group):
+    run = bed.run_script("hosttools", group, str(tmp_path / "firmware"))
+    assert run.returncode == 2
+    assert "usage" in run.stderr
+    assert not (tmp_path / "firmware").exists()
+    assert not _downloads_of_hosttools(run)
+
+
+def test_hosttools_takes_a_group_and_a_directory_and_nothing_else(bed, tmp_path):
+    for args in (["x86"], ["x86", str(tmp_path / "a"), "b"], ["nothing", str(tmp_path / "a")]):
+        run = bed.run_script("hosttools", *args)
+        assert run.returncode != 0, args
+        assert not _downloads_of_hosttools(run), args
+    assert not (tmp_path / "a").exists()
+
+
 def test_a_hosttools_download_that_is_not_the_pinned_one_is_refused_and_kept_nowhere(bed):
     bed.edit_table(lambda t: t["sdks"]["0.16.8"][HOST].update(hosttools="0" * 64))
     run = bed.run_script("build", "x86")

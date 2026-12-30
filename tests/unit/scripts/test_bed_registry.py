@@ -204,6 +204,46 @@ def test_an_upload_location_on_another_host_is_refused(fake, tmp_path):
         registry.Package._location = original
 
 
+@pytest.mark.parametrize(
+    ("url", "same"),
+    [
+        ("https://ghcr.io/v2/x", True),
+        ("https://GHCR.io:443/v2/x", True),
+        ("http://ghcr.io/v2/x", False),
+        ("https://ghcr.io:8443/v2/x", False),
+        ("https://ghcr.io.evil.example/v2/x", False),
+        ("https://other.example/v2/x", False),
+        ("https://ghcr.io:0/v2/x", False),
+        ("https://ghcr.io:port/v2/x", False),
+        ("https://ghcr.io:70000/v2/x", False),
+    ],
+)
+def test_a_url_is_on_the_registry_by_scheme_host_and_port(url, same):
+    package = Package(NAME, address="https://ghcr.io")
+    assert package._same_host(url) is same
+    if not same:
+        with pytest.raises(RegistryError, match="host"):
+            package._location("https://ghcr.io/v2/x/", url)
+
+
+def test_the_upload_query_goes_back_as_it_came_with_the_digest_added(fake, tmp_path):
+    fake.location_query = "_state=a%20b%2Bc&x=1"
+    path = tmp_path / "f"
+    path.write_bytes(b"x")
+    _package(fake).push_file("t", path, {})
+    [put] = [s for s in fake.seen if s.method == "PUT" and "/upload/" in s.path][:1]
+    assert put.target.split("?", 1)[1].startswith("_state=a%20b%2Bc&x=1&digest=sha256:")
+
+
+def test_a_blob_digest_that_the_registry_contradicts_is_an_error(fake, tmp_path):
+    fake.blob_digest_header = "sha256:" + "f" * 64
+    path = tmp_path / "f"
+    path.write_bytes(b"x")
+    with pytest.raises(RegistryError, match="named"):
+        _package(fake).push_file("t", path, {})
+    assert "t" not in fake.manifests, "the tag is not written"
+
+
 def test_an_upload_that_is_not_accepted_with_a_location_is_an_error(fake, tmp_path):
     path = tmp_path / "f"
     path.write_bytes(b"x")

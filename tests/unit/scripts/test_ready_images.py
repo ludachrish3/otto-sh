@@ -5,12 +5,14 @@ holds it to stay: a key that misses an input serves a stale part, and one that h
 the part holds makes parts for nothing.
 """
 
+import base64
 import json
 import os
 import platform
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ from scripts.bed import ready_images, runner_bed
 from scripts.bed.ready_images import InputsError, Trust
 from scripts.bed.registry import Package
 from scripts.bed.runner_bed import BedError
+from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._registry_harness import NAME, FakeRegistry, digest_of
 
@@ -39,7 +42,9 @@ LINK = "scripts/bed/provision/zz-link"
 
 
 def _git(root: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(root), *args], check=True, capture_output=True, env=git_env(root.parent)
+    )
 
 
 @pytest.fixture
@@ -59,6 +64,7 @@ def checkout(tmp_path: Path) -> Path:
             "--",
             *COPIED,
         ],
+        env=git_env(tmp_path),
         check=True,
         capture_output=True,
         text=True,
@@ -234,6 +240,21 @@ FORMS = [
 ]
 
 
+@pytest.mark.parametrize("base", ["ubuntu:$TAG", "$BASE", "ubuntu:${TAG}"])
+def test_a_from_with_a_variable_is_an_error(checkout, base):
+    text = f"FROM {base} AS base\nFROM base AS host\n"
+    (checkout / DOCKERFILE).write_text(text, encoding="utf-8")
+    with pytest.raises(InputsError, match="variable"):
+        ready_images.image_inputs("host", checkout)
+
+
+@pytest.mark.parametrize("rule", ["!keep.txt", "build/[ab]*", "a\\*b"])
+def test_an_ignore_rule_the_reader_does_not_know_is_an_error(checkout, rule):
+    _append(IGNORE, f"{rule}\n")(checkout)
+    with pytest.raises(InputsError, match="ignore rule"):
+        ready_images.image_inputs("host", checkout)
+
+
 def test_the_mini_dockerfile_of_the_next_test_is_read(checkout):
     (checkout / DOCKERFILE).write_text(
         MINI.format(line="COPY scripts/bed/hosts.json /x"), encoding="utf-8"
@@ -317,13 +338,28 @@ def test_a_workspaces_key_changes_with_the_python_version_and_the_layout(
     assert ready_images.part_tag("workspaces-arm", checkout) != before
 
 
+def test_a_workspaces_key_changes_with_the_path_of_the_python_it_found(
+    checkout, python3, tmp_path, monkeypatch
+):
+    """A virtual environment links to its interpreter: the same version elsewhere is no match."""
+    before = ready_images.part_tag("workspaces-arm", checkout)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "python3").write_text("#!/bin/sh\necho 'Python 3.12.3'\n", encoding="utf-8")
+    (other / "python3").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{other}{os.pathsep}{os.environ['PATH']}")
+    assert ready_images.part_tag("workspaces-arm", checkout) != before
+
+
 def test_a_workspaces_key_changes_with_the_machine_type_and_the_revision(
     checkout, python3, monkeypatch
 ):
     before = ready_images.part_tag("workspaces-arm", checkout)
-    monkeypatch.setitem(ready_images.REVISIONS, "workspaces-arm", 2)
+    present = ready_images.REVISIONS["workspaces-arm"]
+    monkeypatch.setitem(ready_images.REVISIONS, "workspaces-arm", present + 1)
     assert ready_images.part_tag("workspaces-arm", checkout) != before
-    monkeypatch.setitem(ready_images.REVISIONS, "workspaces-arm", 1)
+    monkeypatch.setitem(ready_images.REVISIONS, "workspaces-arm", present)
+    assert ready_images.part_tag("workspaces-arm", checkout) == before
     _machine(monkeypatch)
     assert ready_images.part_tag("workspaces-arm", checkout) != before
 
@@ -595,6 +631,31 @@ UNSIGNED_AND_UNKNOWN = [
         Trust.UNKNOWN,
     ),
     ("status 124", (124, "", "timed out"), EMPTY_LIST, Trust.UNKNOWN),
+    (
+        "status 1 and a 404 in stderr alone",
+        REFUSED,
+        (1, "", "gh: Not Found (HTTP 404)\n"),
+        Trust.UNKNOWN,
+    ),
+    (
+        "status 1 and a 404 with another message",
+        REFUSED,
+        (1, '{"message":"Resource not accessible","status":"404"}', "gh: HTTP 404"),
+        Trust.UNKNOWN,
+    ),
+    (
+        "status 1 and another status in a Not Found body",
+        REFUSED,
+        (1, '{"message":"Not Found","status":"403"}', "gh: HTTP 403"),
+        Trust.UNKNOWN,
+    ),
+    (
+        "a 404 body after a timeout",
+        REFUSED,
+        (124, NOT_FOUND[1], NOT_FOUND[2]),
+        Trust.UNKNOWN,
+    ),
+    ("status 1 and a body that is a list", REFUSED, (1, "[]", ""), Trust.UNKNOWN),
     ("gh missing", FileNotFoundError("gh"), EMPTY_LIST, Trust.UNKNOWN),
 ]
 
@@ -676,3 +737,794 @@ def test_an_image_config_that_is_not_what_the_manifest_names_is_unknown(fake):
     fake.blobs[config] = b'{"config":{"Labels":{"sh.otto.bed.key":"host-other"}}}'
     verdict, _ = _trust(GhShell(), fake, digest, IMAGE_TAG)
     assert verdict is Trust.UNKNOWN
+
+
+# --- publishing ----------------------------------------------------------------------------
+
+OWNER, PACKAGE_NAME = NAME.split("/")
+METADATA = f"/users/{OWNER}/packages/container/{PACKAGE_NAME}"
+RECIPE = "scripts/bed/guests/zephyr_build.sh"
+PUBLIC = {
+    "GITHUB_REPOSITORY": "ludachrish3/otto-sh",
+    "GITHUB_REF": "refs/heads/main",
+}
+ANSWER_ONE_TAG = "host-0123456789abcdef0123456789abcdef"
+
+
+def _single(extra: "dict | None" = None) -> bytes:
+    """A manifest of one single-platform image (or what *extra* makes of it)."""
+    document = {
+        "schemaVersion": 2,
+        "config": {"digest": "sha256:" + "0" * 64, "size": 2},
+        "layers": [{"digest": "sha256:" + "1" * 64, "size": 1}],
+        **(extra or {}),
+    }
+    return json.dumps(document, sort_keys=True).encode()
+
+
+@pytest.fixture
+def private(fake, monkeypatch):
+    """A private package of one tag, whose metadata says so; return the environment of a run."""
+    fake.private = True
+    fake.manifests[ANSWER_ONE_TAG] = _single()
+    fake.pages = [[ANSWER_ONE_TAG]]
+    fake.answers[("GET", METADATA)] = (200, b'{"visibility":"private"}')
+    monkeypatch.setattr(ready_images, "PACKAGE", NAME)
+    return {**PUBLIC, "GITHUB_API_URL": fake.address, "GITHUB_ACTOR": "actor"}
+
+
+def test_a_private_package_whose_tag_the_token_reads_and_no_login_does_not_is_ready(fake, private):
+    assert ready_images.refusal(private, _package(fake)) == ""
+    anonymous = [s for s in fake.seen if s.headers.get("authorization") is None]
+    assert any("/manifests/" in s.path for s in fake.seen)
+    assert all(not s.path.startswith("/v2/") or s.method == "GET" for s in fake.seen)
+    assert anonymous, "a read without a login was made"
+
+
+@pytest.mark.parametrize(
+    "environ",
+    [
+        {**PUBLIC, "GITHUB_REF": "refs/heads/feature"},
+        {**PUBLIC, "GITHUB_REF": "refs/tags/v1.0"},
+        {**PUBLIC, "GITHUB_REF": "refs/pull/7/merge"},
+        {**PUBLIC, "GITHUB_REPOSITORY": "someone/otto-sh"},
+        {**PUBLIC, "GITHUB_REPOSITORY": "ludachrish3/otto-sh-fork"},
+        {"GITHUB_REF": "refs/heads/main"},
+        {"GITHUB_REPOSITORY": "ludachrish3/otto-sh"},
+        {},
+    ],
+    ids=["branch", "tag", "pull", "other owner", "other name", "no project", "no ref", "nothing"],
+)
+def test_only_main_of_this_project_publishes(fake, private, environ):
+    assert ready_images.refusal({**environ, "GITHUB_API_URL": fake.address}, _package(fake))
+    assert fake.seen == [], "the project and the ref are judged before anything is asked"
+
+
+def test_a_run_with_no_token_does_not_publish(fake, private):
+    assert "token" in ready_images.refusal(private, Package(NAME, "actor", "", fake.address))
+
+
+def _metadata(status: int, body: bytes):
+    return lambda fake: fake.answers.update({("GET", METADATA): (status, body)})
+
+
+def _make_public(fake) -> None:
+    fake.private = False
+
+
+def _no_tag(fake) -> None:
+    fake.pages = []
+
+
+def _tag_not_served(fake) -> None:
+    fake.manifests.pop(ANSWER_ONE_TAG)
+
+
+def _anonymous(status: int):
+    def change(fake) -> None:
+        fake.anonymous_status = status
+
+    return change
+
+
+def _token_is_limited(fake) -> None:
+    fake.answers[("GET", f"/v2/{NAME}/manifests/")] = (429, b"")
+
+
+REFUSED_PACKAGES = [
+    ("metadata 404", _metadata(404, b'{"message":"Not Found"}')),
+    ("metadata 403", _metadata(403, b"{}")),
+    ("metadata public", _metadata(200, b'{"visibility":"public"}')),
+    ("metadata internal", _metadata(200, b'{"visibility":"internal"}')),
+    ("metadata no visibility", _metadata(200, b"{}")),
+    ("metadata not json", _metadata(200, b"<html>")),
+    ("metadata not an object", _metadata(200, b"[]")),
+    ("no tag at all", _no_tag),
+    ("tag not served to the token", _tag_not_served),
+    ("token limited to 429", _token_is_limited),
+    ("read without a login answered 200", _make_public),
+    ("read without a login answered 404", _anonymous(404)),
+    ("read without a login answered 429", _anonymous(429)),
+    ("read without a login answered 500", _anonymous(500)),
+    ("read without a login not answered", _anonymous(0)),
+]
+
+
+@pytest.mark.parametrize(
+    "change", [case[1] for case in REFUSED_PACKAGES], ids=[case[0] for case in REFUSED_PACKAGES]
+)
+def test_a_missing_or_public_package_gets_no_push(fake, private, change, capsys):
+    change(fake)
+    shell = PublishShell(fake, Path("/nonexistent"))
+    assert ready_images.refusal(private, _package(fake))
+    status = _main(fake, ["publish", "host"], shell=shell, environ={**private, "GH_TOKEN": TOKEN})
+    assert status == 1
+    assert shell.calls == []
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1
+    assert "not publishing host" in lines[0]
+    assert TOKEN not in lines[0]
+
+
+@pytest.mark.parametrize("step", ["token", "read"])
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refusal_without_a_login_of_401_or_403_is_what_private_means(fake, private, status, step):
+    fake.anonymous_status, fake.refuses_at = status, step
+    assert ready_images.refusal(private, _package(fake)) == ""
+
+
+def test_an_address_that_does_not_answer_is_a_refusal(private):
+    from tests.unit.scripts._registry_harness import closed_address
+
+    assert ready_images.refusal(private, Package(NAME, "actor", TOKEN, closed_address()))
+
+
+@dataclass
+class Call:
+    argv: "list[str]"
+    kind: str
+    privileged: bool
+    env: "dict[str, str] | None"
+    environment: "dict[str, str] | None"
+    writes: int
+    """How many writes to the registry had been made when the command started."""
+
+
+class PublishShell:
+    """A shell that records every command and answers what a runner would.
+
+    ``tar`` runs for real, on the files a stand-in for the recipe made; ``gh`` answers as set;
+    the rest answers with what the command prints.
+    """
+
+    def __init__(self, fake, home: Path, *, pushed: str = "", verify=(0, "", ""), api=EMPTY_LIST):
+        self.fake, self.home, self.pushed = fake, home, pushed
+        self.verify, self.api = verify, api
+        self.calls: "list[Call]" = []
+        self.failing: "set[str]" = set()
+        self.after: "dict[str, object]" = {}
+        """Callbacks by the first word of a command, run after it: a moment that passes."""
+        self.docker_config: "dict[str, object]" = {}
+
+    def _record(self, argv, kind, privileged, env, environment) -> "list[str]":
+        command = list(argv)
+        writes = len([s for s in self.fake.seen if s.method in ("PUT", "POST")])
+        self.calls.append(Call(command, kind, privileged, env, environment, writes))
+        return command
+
+    def run(self, argv, *, check=True, privileged=False, timeout_s=None, env=None):
+        command = self._record(argv, "run", privileged, None if env is None else dict(env), None)
+        text = ""
+        if command[:2] == ["gh", "attestation"]:
+            answer = self.verify
+        elif command[:2] == ["gh", "api"]:
+            answer = self.api
+        elif command[0] == "tar":
+            if "tar" in self.after:
+                self.after["tar"]()  # type: ignore[operator]
+            return subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=True,
+                env={**os.environ, **(env or {})},
+            )
+        else:
+            answer = (0, self._says(command), "")
+        if isinstance(answer, BaseException):
+            raise answer
+        return subprocess.CompletedProcess(command, answer[0], text or answer[1], answer[2])
+
+    def _says(self, command: "list[str]") -> str:
+        if command[:2] == ["docker", "run"]:
+            return "bash\t5.2.21-2\nlibc6\t2.39-0\n"
+        if "--config" in command and command[-2:-1] != []:
+            config = Path(command[command.index("--config") + 1]) / "config.json"
+            self.docker_config = {
+                "text": config.read_text(encoding="utf-8"),
+                "mode": config.stat().st_mode & 0o777,
+            }
+            return f"{command[-1].rsplit(':', 1)[1]}: digest: {self.pushed} size: 1234\n"
+        if command[:2] == ["bash", "-c"]:
+            return f"zephyr {Path(command[4]).name}-sha\nhal_x 0123abc\n"
+        if command[0].endswith("/bin/pip"):
+            return f"pkg=={Path(command[0]).parents[1].name}\n"
+        return ""
+
+    def stream(self, argv, *, privileged=False, log=None, environment=None):
+        command = self._record(
+            argv, "stream", privileged, None, None if environment is None else dict(environment)
+        )
+        if command[:3] == ["bash", RECIPE, "workspaces"]:
+            self._make_home()
+        if command[:2] == ["docker", "build"] and "build" in self.after:
+            self.after["build"]()  # type: ignore[operator]
+        return 1 if command[2] in self.failing else 0
+
+    def _make_home(self) -> None:
+        table = json.loads((self.checkout / TABLE).read_text(encoding="utf-8"))
+        for name in ready_images.archive_names(table, "arm"):
+            if name != ready_images.PARTS_FILE:
+                (self.home / name).mkdir(parents=True)
+                (self.home / name / "file").write_text(name, encoding="utf-8")
+        for name in (".gitconfig", ".config/pip/pip.conf", ".zephyr-build.lock", "notes.txt"):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text("not for the archive", encoding="utf-8")
+
+    def commands(self) -> "list[list[str]]":
+        return [call.argv for call in self.calls]
+
+
+@pytest.fixture
+def publishing(checkout, python3, fake, private, tmp_path):
+    """A checkout whose install root is a scratch directory, and a shell that plays the runner."""
+    home = tmp_path / "home"
+    home.mkdir()
+    _edit_table(checkout, lambda t: t.update(install_root=str(home)))
+    shell = PublishShell(fake, home)
+    shell.checkout = checkout
+    shell.environ = private
+    return shell
+
+
+def _publish(shell, fake, part, checkout):
+    return ready_images.publish(shell, _package(fake), part, checkout, environ=shell.environ)
+
+
+def _main(fake, *args, **kwargs):
+    return ready_images.main(*args, address=fake.address, **kwargs)
+
+
+def _pushes(shell, fake, checkout, part: str) -> str:
+    """Make the next ``docker push`` of *part* give the digest of an image labelled for it."""
+    shell.pushed = _image(fake, {ready_images.KEY_NAME: ready_images.part_tag(part, checkout)})
+    return shell.pushed
+
+
+def _sign_as_main(fake, tag: str) -> str:
+    """Serve *tag* as a workspaces manifest that names it; return the digest."""
+    digest = _workspaces(fake, tag)
+    fake.manifests[tag] = fake.manifests[digest]
+    return digest
+
+
+def test_a_published_part_is_not_made_again(publishing, fake, checkout):
+    tag = ready_images.part_tag("workspaces-arm", checkout)
+    _sign_as_main(fake, tag)
+    assert _publish(publishing, fake, "workspaces-arm", checkout) == ""
+    assert [c[1] for c in publishing.commands()] == ["attestation"]
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+    host = ready_images.part_tag("host", checkout)
+    fake.manifests[host] = fake.manifests[_image(fake, {ready_images.KEY_NAME: host})]
+    assert _publish(publishing, fake, "host", checkout) == ""
+    assert not [c for c in publishing.commands() if c[0] in ("docker", "tar")]
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+
+
+@pytest.mark.parametrize(
+    "unsigned",
+    [(1, "", "no")],
+    ids=["gh refused and the list says none"],
+)
+def test_an_unsigned_part_is_made_again_under_its_tag(publishing, fake, checkout, unsigned):
+    tag = ready_images.part_tag("workspaces-arm", checkout)
+    before = _sign_as_main(fake, tag)
+    publishing.verify, publishing.api = unsigned, NOT_FOUND
+    after = _publish(publishing, fake, "workspaces-arm", checkout)
+    assert after
+    assert after != before
+    assert after == digest_of(fake.manifests[tag])
+    assert any(c[0] == "tar" for c in publishing.commands())
+
+
+def test_a_part_signed_for_another_tag_is_made_again(publishing, fake, checkout):
+    tag = ready_images.part_tag("workspaces-arm", checkout)
+    digest = _workspaces(fake, tag, key=TAG)
+    fake.manifests[tag] = fake.manifests[digest]
+    assert _publish(publishing, fake, "workspaces-arm", checkout)
+    assert json.loads(fake.manifests[tag])["annotations"] == {ready_images.KEY_NAME: tag}
+
+
+@pytest.mark.parametrize(
+    "verify",
+    [(124, "", "timed out"), FileNotFoundError("gh")],
+    ids=["gh timed out", "gh missing"],
+)
+def test_a_part_whose_signature_cannot_be_checked_is_left_and_red(
+    publishing, fake, checkout, verify, capsys, private
+):
+    tag = ready_images.part_tag("workspaces-arm", checkout)
+    _sign_as_main(fake, tag)
+    publishing.verify = verify
+    with pytest.raises(BedError, match="left as it is"):
+        _publish(publishing, fake, "workspaces-arm", checkout)
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+    assert not [c for c in publishing.commands() if c[0] in ("tar", "docker")]
+    status = _main(
+        fake,
+        ["publish", "workspaces-arm"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 1
+    err = capsys.readouterr().err.strip().splitlines()
+    assert len(err) == 1
+    assert "workspaces-arm" in err[0]
+
+
+def test_the_digest_to_sign_is_the_uploads_own_for_an_archive(
+    publishing, fake, checkout, private, tmp_path
+):
+    output = tmp_path / "github_output"
+    status = _main(
+        fake,
+        ["publish", "workspaces-arm"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN, "GITHUB_OUTPUT": str(output)},
+        root=checkout,
+    )
+    assert status == 0
+    tag = ready_images.part_tag("workspaces-arm", checkout)
+    served = fake.manifests[tag]
+    assert output.read_text(encoding="utf-8") == f"digest={digest_of(served)}\n"
+    manifest_puts = [
+        i for i, s in enumerate(fake.seen) if "/manifests/" in s.path and s.method == "PUT"
+    ]
+    after = fake.seen[manifest_puts[0] + 1 :]
+    assert not [s for s in after if "/manifests/" in s.path], "no lookup of the tag after the push"
+    assert fake.seen[manifest_puts[0]].body == served
+
+
+def test_the_digest_to_sign_is_the_uploads_own_for_an_image(
+    publishing, fake, checkout, private, tmp_path
+):
+    digest = _pushes(publishing, fake, checkout, "host")
+    output = tmp_path / "github_output"
+    status = _main(
+        fake,
+        ["publish", "host"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN, "GITHUB_OUTPUT": str(output)},
+        root=checkout,
+    )
+    assert status == 0
+    assert output.read_text(encoding="utf-8") == f"digest={digest}\n"
+    tag = ready_images.part_tag("host", checkout)
+    asked = [
+        s.path for s in fake.seen if "/manifests/" in s.path and not s.path.endswith(ANSWER_ONE_TAG)
+    ]
+    assert asked[0].endswith(f"/manifests/{tag}"), "before the push, the tag was looked up once"
+    assert [p for p in asked if p.endswith(f"/manifests/{tag}")] == asked[:1]
+
+
+def test_a_part_that_was_there_writes_no_output(publishing, fake, checkout, private, tmp_path):
+    _sign_as_main(fake, ready_images.part_tag("workspaces-arm", checkout))
+    output = tmp_path / "github_output"
+    assert (
+        _main(
+            fake,
+            ["publish", "workspaces-arm"],
+            shell=publishing,
+            environ={**private, "GH_TOKEN": TOKEN, "GITHUB_OUTPUT": str(output)},
+            root=checkout,
+        )
+        == 0
+    )
+    assert not output.exists()
+
+
+def test_the_whole_order_of_a_run_for_the_workspaces(publishing, fake, checkout, private):
+    status = _main(
+        fake,
+        ["publish", "workspaces-arm"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 0
+    commands = publishing.commands()
+    install = json.loads((checkout / TABLE).read_text(encoding="utf-8"))["install_root"]
+    assert commands[0] == ["bash", RECIPE, "packages"]
+    assert publishing.calls[0].privileged
+    assert commands[1] == [
+        "install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), install,
+    ]  # fmt: skip
+    assert publishing.calls[1].privileged
+    assert commands[2] == ["bash", RECIPE, "workspaces", "arm"]
+    assert not publishing.calls[2].privileged
+    kinds = [c[0] for c in commands]
+    assert kinds.index("tar") > 2
+    assert kinds[-1] == "tar"
+    tar = publishing.calls[-1]
+    assert tar.writes == 0, "the archive is whole before the first byte is pushed"
+    assert tar.env == {"ZSTD_CLEVEL": "3", "ZSTD_NBTHREADS": "0"}
+    assert "--zstd" in tar.argv
+    assert [s.method for s in fake.seen if s.method in ("PUT", "POST")][-1] == "PUT"
+
+
+def test_the_recipe_runs_in_the_recipes_environment_and_nothing_else_does(
+    publishing, fake, checkout, private, monkeypatch
+):
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/venv")
+    ready_images.make_workspaces(publishing, "arm", checkout)
+    streamed = [c for c in publishing.calls if c.kind == "stream"]
+    assert [c.argv[2] for c in streamed] == ["packages", "workspaces"]
+    assert streamed[0].environment is None
+    assert streamed[1].environment == ready_images.recipe_environment()
+    assert "GH_TOKEN" not in streamed[1].environment
+    assert "VIRTUAL_ENV" not in streamed[1].environment
+
+
+def test_a_failed_step_ends_the_run_with_one_line_and_pushes_nothing(
+    publishing, fake, checkout, private, capsys
+):
+    publishing.failing = {"workspaces"}
+    status = _main(
+        fake,
+        ["publish", "workspaces-arm"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 1
+    err = capsys.readouterr().err.strip().splitlines()
+    assert len(err) == 1
+    assert "workspaces arm" in err[0]
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+    assert not [c for c in publishing.commands() if c[0] == "tar"]
+
+
+def test_the_archive_holds_the_listed_names_only(publishing, fake, checkout, tmp_path):
+    _publish(publishing, fake, "workspaces-arm", checkout)
+    tag = ready_images.part_tag("workspaces-arm", checkout)
+    layer = json.loads(fake.manifests[tag])["layers"][0]["digest"]
+    archive = tmp_path / "pushed.tar.zst"
+    archive.write_bytes(fake.blobs[layer])
+    listed = subprocess.run(
+        ["tar", "--zstd", "-tf", str(archive)], capture_output=True, text=True, check=True
+    ).stdout.split()
+    top = {name.split("/")[0] for name in listed}
+    table = json.loads((checkout / TABLE).read_text(encoding="utf-8"))
+    assert top == set(ready_images.archive_names(table, "arm"))
+    assert top.isdisjoint({".gitconfig", ".config", ".zephyr-build.lock", "notes.txt"})
+    assert (publishing.home / ".gitconfig").exists(), "the home had them"
+
+
+def test_the_list_of_parts_names_commits_and_packages(publishing, fake, checkout):
+    _publish(publishing, fake, "workspaces-arm", checkout)
+    table = json.loads((checkout / TABLE).read_text(encoding="utf-8"))
+    versions = ready_images.zephyr_guests.versions_of(table, ["arm"])
+    assert len(versions) >= 2
+    text = (publishing.home / ready_images.PARTS_FILE).read_text(encoding="utf-8")
+    for version in versions:
+        assert f"# west projects of zephyrproject-{version}" in text
+        assert f"zephyr zephyrproject-{version}-sha" in text
+        assert f"# pip freeze of zephyr-venv-{version}" in text
+        assert f"pkg==zephyr-venv-{version}" in text
+    asked = [c for c in publishing.commands() if c[:2] == ["bash", "-c"]]
+    assert [Path(c[5]).parents[1].name for c in asked] == [f"zephyr-venv-{v}" for v in versions]
+    assert all(c[-1] == "{name} {sha}" for c in asked)
+    assert any(c[0].endswith("/bin/pip") and c[1] == "freeze" for c in publishing.commands())
+
+
+def test_the_names_of_the_archive_are_the_versions_sdks_and_the_two_files():
+    table = json.loads((CHECKOUT_ROOT / TABLE).read_text(encoding="utf-8"))
+    versions = ready_images.zephyr_guests.versions_of(table, ["arm"])
+    sdks = sorted({table["versions"][v]["sdk"] for v in versions})
+    assert ready_images.archive_names(table, "arm") == [
+        *(f"zephyrproject-{v}" for v in versions),
+        *(f"zephyr-venv-{v}" for v in versions),
+        *(f"zephyr-sdk-{s}" for s in sdks),
+        ".cmake",
+        ".otto-ready-parts.txt",
+    ]
+
+
+def test_a_name_that_is_missing_is_an_error_and_so_is_a_group_that_is_not_there(tmp_path):
+    table = json.loads((CHECKOUT_ROOT / TABLE).read_text(encoding="utf-8"))
+    with pytest.raises(InputsError, match=r"zephyr-venv-"):
+        ready_images.archive_names(table, "arm", tmp_path)
+    with pytest.raises(InputsError):
+        ready_images.archive_names(table, "nothing")
+
+
+IMAGE_PARTS = [target.name for target in runner_bed.TARGETS]
+
+
+@pytest.mark.parametrize("part", IMAGE_PARTS)
+def test_an_image_is_made_labelled_and_pushed_with_its_own_login(
+    publishing, fake, checkout, part, capsys
+):
+    digest = _pushes(publishing, fake, checkout, part)
+    assert _publish(publishing, fake, part, checkout) == digest
+    tag = ready_images.part_tag(part, checkout)
+    target = next(t for t in runner_bed.TARGETS if t.name == part)
+    commands = publishing.commands()
+    [build] = [c for c in commands if c[:2] == ["docker", "build"]]
+    assert build[build.index("--label") + 1] == f"sh.otto.bed.key={tag}"
+    assert ("--build-context" in build) == target.firmware
+    local = runner_bed.image_tag(target)
+    assert ["docker", "run", "--rm", local, "dpkg-query", "-W"] in commands
+    printed = capsys.readouterr().out
+    assert "libc6\t2.39-0" in printed, "the run prints the packages of the image"
+    [push] = [c for c in commands if "push" in c]
+    remote = f"127.0.0.1:{fake.server.server_address[1]}/{NAME}:{tag}"
+    assert push[:2] == ["docker", "--config"]
+    assert push[3:] == ["push", remote]
+    assert ["docker", "tag", local, remote] in commands
+    assert not [c for c in commands if "login" in c]
+    assert not any(TOKEN in word for c in commands for word in c)
+    assert publishing.docker_config["mode"] == 0o600
+    [(_, entry)] = json.loads(str(publishing.docker_config["text"]))["auths"].items()
+    assert base64.b64decode(entry["auth"]).decode() == f"actor:{TOKEN}"
+
+
+def test_a_login_is_in_the_temporary_configuration_and_nowhere_else(
+    publishing, fake, checkout, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "homedir"))
+    _pushes(publishing, fake, checkout, "host")
+    _publish(publishing, fake, "host", checkout)
+    login = json.loads(str(publishing.docker_config["text"]))["auths"]
+    [(host, entry)] = login.items()
+    assert host == f"127.0.0.1:{fake.server.server_address[1]}"
+    assert base64.b64decode(entry["auth"]).decode() == f"actor:{TOKEN}"
+    assert not (tmp_path / "homedir").exists()
+
+
+def test_the_zephyr_image_is_built_from_the_host_tools_of_this_run(publishing, fake, checkout):
+    _pushes(publishing, fake, checkout, "zephyr")
+    _publish(publishing, fake, "zephyr", checkout)
+    commands = publishing.commands()
+    [tools] = [c for c in commands if c[:3] == ["bash", RECIPE, "hosttools"]]
+    assert tools[3] == "x86"
+    [build] = [c for c in commands if c[:2] == ["docker", "build"]]
+    assert build[build.index("--build-context") + 1] == f"firmware={tools[4]}"
+    assert commands.index(tools) < commands.index(build)
+
+
+@pytest.mark.parametrize("part", [p for p in IMAGE_PARTS if p != "zephyr"])
+def test_the_other_images_have_no_firmware(publishing, fake, checkout, part):
+    _pushes(publishing, fake, checkout, part)
+    _publish(publishing, fake, part, checkout)
+    assert not [c for c in publishing.commands() if "hosttools" in c]
+    [build] = [c for c in publishing.commands() if c[:2] == ["docker", "build"]]
+    assert "--build-context" not in build
+
+
+def test_an_image_is_pushed_without_attestations(publishing, fake, checkout):
+    _pushes(publishing, fake, checkout, "host")
+    _publish(publishing, fake, "host", checkout)
+    [build] = [c for c in publishing.calls if c.argv[:2] == ["docker", "build"]]
+    assert build.environment is not None
+    assert build.environment["BUILDX_NO_DEFAULT_ATTESTATIONS"] == "1"
+
+
+LABELLED = "a config that carries the right label"
+
+
+@pytest.mark.parametrize(
+    "served",
+    [
+        {"manifests": [{"digest": "sha256:" + "2" * 64}]},
+        {"config": None},
+        {"config": LABELLED, "layers": [], "manifests": []},
+        {"config": LABELLED},
+        {"config": LABELLED, "layers": None},
+    ],
+    ids=["an index", "no config", "an index with a config", "no layers", "layers not a list"],
+)
+def test_a_push_that_made_an_index_is_refused_and_signed_by_nobody(
+    publishing, fake, checkout, served, private, capsys
+):
+    if served.get("config") is LABELLED:
+        tag = ready_images.part_tag("host", checkout)
+        blob = json.dumps({"config": {"Labels": {ready_images.KEY_NAME: tag}}}).encode()
+        fake.blobs[digest_of(blob)] = blob
+        served = {**served, "config": {"digest": digest_of(blob), "size": len(blob)}}
+    pushed = json.dumps({"schemaVersion": 2, **served}).encode()
+    fake.manifests[digest_of(pushed)] = pushed
+    publishing.pushed = digest_of(pushed)
+    status = _main(
+        fake,
+        ["publish", "host"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 1
+    assert "not shaped" in capsys.readouterr().err
+
+
+def test_a_push_that_says_no_digest_is_an_error(publishing, fake, checkout):
+    publishing.pushed = "not a digest"
+    with pytest.raises(BedError, match="digest"):
+        _publish(publishing, fake, "host", checkout)
+
+
+def test_the_token_leaves_the_environment_at_the_start_and_no_command_gets_it(
+    publishing, fake, checkout, private
+):
+    environ = {**private, "GH_TOKEN": TOKEN}
+    _main(fake, ["publish", "workspaces-arm"], shell=publishing, environ=environ, root=checkout)
+    assert "GH_TOKEN" not in environ
+    for call in publishing.calls:
+        assert TOKEN not in str(call.env) + str(call.environment) + str(call.argv)
+
+
+def test_an_unknown_part_is_one_line_and_status_1(fake, private, capsys):
+    status = _main(fake, ["publish", "nothing"], environ=dict(private))
+    assert status == 1
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+
+def _goes_public(fake):
+    def change() -> None:
+        fake.private = False
+
+    return change
+
+
+def test_the_privacy_is_asked_again_after_the_build_and_nothing_is_pushed_if_it_is_gone(
+    publishing, fake, checkout, private, capsys
+):
+    _pushes(publishing, fake, checkout, "host")
+    publishing.after["build"] = _goes_public(fake)
+    status = _main(
+        fake,
+        ["publish", "host"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 1
+    assert not [c for c in publishing.commands() if "push" in c]
+    err = capsys.readouterr().err.strip().splitlines()
+    assert len(err) == 1
+    assert "not pushing host-" in err[0]
+
+
+def test_the_privacy_is_asked_again_after_the_archive_and_nothing_is_uploaded_if_it_is_gone(
+    publishing, fake, checkout, private, capsys
+):
+    publishing.after["tar"] = _goes_public(fake)
+    status = _main(
+        fake,
+        ["publish", "workspaces-arm"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 1
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+    assert "not pushing workspaces-arm-" in capsys.readouterr().err
+
+
+def test_the_check_before_the_push_is_the_check_of_the_start(
+    publishing, fake, checkout, private, monkeypatch
+):
+    asked: "list[str]" = []
+    original = ready_images.refusal
+
+    def spy(environ, package):
+        asked.append("asked")
+        return original(environ, package)
+
+    monkeypatch.setattr(ready_images, "refusal", spy)
+    _pushes(publishing, fake, checkout, "host")
+    assert (
+        _main(
+            fake,
+            ["publish", "host"],
+            shell=publishing,
+            environ={**private, "GH_TOKEN": TOKEN},
+            root=checkout,
+        )
+        == 0
+    )
+    assert asked == ["asked", "asked"]
+
+
+def test_an_image_pushed_for_another_tag_is_refused_before_its_digest_is_written(
+    publishing, fake, checkout, private, tmp_path, capsys
+):
+    other = ready_images.part_tag("host", checkout).replace("host", "chaos")
+    publishing.pushed = _image(fake, {ready_images.KEY_NAME: other})
+    output = tmp_path / "out"
+    status = _main(
+        fake,
+        ["publish", "host"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN, "GITHUB_OUTPUT": str(output)},
+        root=checkout,
+    )
+    assert status == 1
+    assert not output.exists()
+    assert "names" in capsys.readouterr().err
+
+
+def test_a_push_with_no_label_is_refused_before_its_digest_is_written(
+    publishing, fake, checkout, private, tmp_path
+):
+    publishing.pushed = _image(fake, {})
+    output = tmp_path / "out"
+    assert (
+        _main(
+            fake,
+            ["publish", "host"],
+            shell=publishing,
+            environ={**private, "GH_TOKEN": TOKEN, "GITHUB_OUTPUT": str(output)},
+            root=checkout,
+        )
+        == 1
+    )
+    assert not output.exists()
+
+
+OF_THE_JOB = {
+    "GH_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "ACTIONS_RUNTIME_TOKEN",
+    "GITHUB_ENV",
+    "GITHUB_PATH",
+    "GITHUB_STATE",
+    "GITHUB_OUTPUT",
+}
+"""What no build may see, written out: a list read from the code would shrink with it."""
+
+
+def test_a_child_of_the_publishing_run_has_none_of_the_jobs_credentials(
+    publishing, fake, checkout, private, monkeypatch, tmp_path
+):
+    """A real child process, started through RealShell, reads its own environment."""
+    for name in OF_THE_JOB:
+        monkeypatch.setenv(name, f"secret-{name}")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    for name, value in private.items():
+        monkeypatch.setenv(name, value)
+    seen: "list[str]" = []
+
+    def made(shell, package, part, root, *, environ):
+        done = runner_bed.RealShell(sudo=()).run(["env"])
+        seen.append(done.stdout)
+        assert package.token == "secret-GH_TOKEN"
+        return "sha256:" + "a" * 64
+
+    monkeypatch.setattr(ready_images, "publish", made)
+    monkeypatch.setattr(ready_images, "refusal", lambda environ, package: "")
+    assert ready_images.main(["publish", "host"]) == 0
+    [child] = seen
+    names = {line.split("=", 1)[0] for line in child.splitlines()}
+    assert names.isdisjoint(OF_THE_JOB)
+    assert "GITHUB_REPOSITORY" in names, "the rest of the environment is left alone"
+    assert (tmp_path / "out").read_text(encoding="utf-8") == "digest=sha256:" + "a" * 64 + "\n"
+
+
+def test_the_recipes_environment_has_none_of_them_either(monkeypatch):
+    for name in OF_THE_JOB:
+        monkeypatch.setenv(name, "x")
+    assert set(ready_images.recipe_environment()).isdisjoint(OF_THE_JOB)

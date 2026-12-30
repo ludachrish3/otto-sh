@@ -254,6 +254,20 @@ def guests_of(table: "dict[str, Any]", groups: "list[str] | None" = None) -> "li
     return [guest for guest in table["guests"] if not groups or guest["group"] in groups]
 
 
+def versions_of(table: "dict[str, Any]", groups: "list[str] | None" = None) -> "list[str]":
+    """Return the Zephyr versions of the guests of *groups* (all when ``None`` or empty), sorted.
+
+    The one place that says which workspaces a set of groups needs, for the recipe's key and for
+    what a ready-made archive holds.
+    """
+    return sorted({guest["version"] for guest in guests_of(table, groups)})
+
+
+def sdks_of(table: "dict[str, Any]", versions: "list[str]") -> "list[str]":
+    """Return the SDK releases the Zephyr *versions* are built with, sorted, once each."""
+    return sorted({table["versions"][version]["sdk"] for version in versions})
+
+
 @dataclass(frozen=True)
 class Overlay:
     """One overlay file of a guest."""
@@ -337,8 +351,8 @@ def _workspace_parts(
     """
     selected = guests_of(table, groups)
     names = sorted({guest["group"] for guest in selected})
-    versions = sorted({guest["version"] for guest in selected})
-    sdks = sorted({table["versions"][version]["sdk"] for version in versions})
+    versions = versions_of(table, groups)
+    sdks = sdks_of(table, versions)
     patches: "dict[str, str]" = {}
     for version in versions:
         for path in patch_files(version, root):

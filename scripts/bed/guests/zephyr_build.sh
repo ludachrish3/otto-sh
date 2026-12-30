@@ -22,6 +22,13 @@
 # it), so that no lane downloads the qemu. Not everything is covered: `build` and `workspaces` still
 # install a full SDK, and the `setup.sh -h` of that install downloads its host tools again by
 # itself, unchecked.
+#   hosttools GROUP DIR   only the `hosttools` tarball of the group's qemu SDK, in DIR (made if it is
+#                         not there), downloaded as `build` does it (the same function) and held to
+#                         the table's checksum; a DIR that holds it whole downloads nothing. DIR
+#                         holds that file and nothing else afterwards, a refusal included. Nothing
+#                         else of a build is touched, and no home is needed. A group with no qemu SDK
+#                         leaves DIR empty. For the image build of a runner that has no firmware
+#                         job's directory (`scripts/bed/ready_images.py`).
 #   inputs [GROUP...]     the manifest of everything the groups' firmware is built from.
 #   workspaces GROUP...   what `build` sets up and nothing it builds: for each Zephyr version the
 #                         groups use, the venv, the workspace (reset, updated, patched) and the SDK
@@ -127,7 +134,7 @@ zephyr_table() {
 }
 
 zephyr_usage() {
-    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...] | workspaces GROUP... | qemu DIR" >&2
+    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...] | workspaces GROUP... | hosttools GROUP DIR | qemu DIR" >&2
     exit 2
 }
 
@@ -823,9 +830,24 @@ zephyr_verify() {
 zephyr_install_root() {
     local root
     root=$(zephyr_table get install_root) || exit $?
-    [ -d "$root" ] && [ -w "$root" ] ||
+    if [ ! -d "$root" ] || [ ! -w "$root" ]; then
         bed_fail "$root (the table's install_root) is not a directory this user can write: make it first"
+    fi
     echo "$root"
+}
+
+# zephyr_hosttools_verb GROUP DIR: the `hosttools` verb (see the header). `zephyr_hosttools` works in
+# OUT and WORK as `build` sets them: here WORK is a scratch directory of OUT, removed in every case.
+zephyr_hosttools_verb() {
+    [ "$#" -eq 2 ] || zephyr_usage
+    case $1 in -*) zephyr_usage ;; esac
+    # DIR is always given, so the home is never asked for; a bare runner step may not have one.
+    : "${HOME:=/nonexistent}"
+    zephyr_args "$1" --out "$2"
+    mkdir -p "$OUT"
+    WORK=$(mktemp -d "$OUT/$WORK_NAME.XXXXXX")
+    trap 'rm -rf "${WORK:?}"' EXIT
+    zephyr_hosttools "${GROUP_ARGS[0]}"
 }
 
 # zephyr_workspaces GROUP...: the `workspaces` verb (see the header): `build` without the builds, in
@@ -866,6 +888,10 @@ inputs)
 workspaces)
     shift
     zephyr_workspaces "$@"
+    ;;
+hosttools)
+    shift
+    zephyr_hosttools_verb "$@"
     ;;
 qemu)
     [ "$#" -eq 2 ] || zephyr_usage

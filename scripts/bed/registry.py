@@ -48,6 +48,14 @@ class RegistryError(RuntimeError):
     """A request the registry did not answer as this module needs; the text says why."""
 
 
+class StatusError(RegistryError):
+    """An answer with a *status* the request does not accept."""
+
+    def __init__(self, what: str, status: int) -> None:
+        super().__init__(f"{what}: the registry answered {status}")
+        self.status = status
+
+
 @dataclass(frozen=True)
 class Layer:
     """One layer of a manifest."""
@@ -143,7 +151,7 @@ class Package:
             raise RegistryError(f"{what}: {type(exc).__name__}: {exc}") from exc
         try:
             if status not in accept:
-                raise RegistryError(f"{what}: the registry answered {status}")
+                raise StatusError(what, status)
             yield status, answer
         except (OSError, http.client.HTTPException, ValueError) as exc:
             raise RegistryError(f"{what}: {type(exc).__name__}: {exc}") from exc
@@ -156,7 +164,7 @@ class Package:
             raise RegistryError(f"{what} is longer than {_MANIFEST_LIMIT} bytes")
         return bytes(body)
 
-    def _login(self, scope: str, deadline: "float | None") -> str:
+    def _bearer_for(self, scope: str, deadline: "float | None") -> str:
         """Return a bearer token for *scope* (``pull`` or ``pull,push``)."""
         host = urllib.parse.urlsplit(self.address).hostname or ""
         query = urllib.parse.urlencode(
@@ -180,14 +188,30 @@ class Package:
         return f"{self.address}/v2/{self.name}/{'/'.join(path)}"
 
     def _same_host(self, url: str) -> bool:
-        return urllib.parse.urlsplit(url).netloc == urllib.parse.urlsplit(self.address).netloc
+        """Return whether *url* is on the registry's origin.
+
+        The same scheme, host name and port (the scheme's default when none is written): a link
+        that downgrades to ``http`` is another host.
+        """
+
+        def origin(text: str) -> "tuple[str, str, int | None]":
+            parts = urllib.parse.urlsplit(text)
+            scheme, port = parts.scheme.lower(), parts.port
+            if port is None:
+                port = {"http": 80, "https": 443}.get(scheme)
+            return scheme, (parts.hostname or "").lower(), port
+
+        try:
+            return origin(url) == origin(self.address)
+        except ValueError:  # a port that is no port
+            return False
 
     # -- reads ------------------------------------------------------------------------------
 
     def _get_manifest(
         self, reference: str, deadline: float, *, absent_ok: bool
     ) -> "tuple[bytes, str] | None":
-        bearer = self._login("pull", deadline)
+        bearer = self._bearer_for("pull", deadline)
         what = f"the manifest {reference}"
         accept = (200, _NOT_FOUND) if absent_ok else (200,)
         with self._call(
@@ -225,6 +249,44 @@ class Package:
             raise RegistryError(f"the manifest of {tag} is not an image manifest")
         return got[1]
 
+    def manifest_status(self, reference: str, deadline: float) -> int:
+        """Return the status the registry answers to a read of the manifest *reference* names.
+
+        Any status is an answer, the token service's too: for a private package it is the one that
+        turns a request without a login away. An address that does not answer is a
+        :class:`RegistryError`. Nothing of the body is read.
+        """
+        try:
+            bearer = self._bearer_for("pull", deadline)
+        except StatusError as exc:
+            return exc.status
+        with self._call(
+            "GET",
+            self._url("manifests", reference),
+            deadline=deadline,
+            accept=tuple(range(100, 600)),
+            what=f"the manifest {reference}",
+            bearer=bearer,
+            headers={"Accept": _ACCEPT},
+        ) as (status, _):
+            return status
+
+    def get(self, url: str, deadline: float) -> "tuple[int, bytes]":
+        """Return the status and the body of a GET of *url* (a JSON API) with the token as bearer.
+
+        Any status is an answer; the body is read up to the limit of a manifest.
+        """
+        with self._call(
+            "GET",
+            url,
+            deadline=deadline,
+            accept=tuple(range(100, 600)),
+            what=url,
+            bearer=self.token,
+            headers={"Accept": "application/vnd.github+json"},
+        ) as (status, answer):
+            return status, self._read(answer, url)
+
     def manifest(self, digest: str, deadline: float) -> bytes:
         """Return the manifest *digest* names, held to the digest."""
         _check_digest(digest)
@@ -254,7 +316,7 @@ class Package:
         caller keeps them only when this returns.
         """
         _check_digest(layer.digest)
-        bearer = self._login("pull", deadline)
+        bearer = self._bearer_for("pull", deadline)
         what = f"the blob {layer.digest}"
         hasher = hashlib.sha256()
         count = 0
@@ -283,7 +345,7 @@ class Package:
 
     def tags(self) -> "list[str]":
         """Return every tag of the package, reading each page the ``Link`` header names."""
-        bearer = self._login("pull", None)
+        bearer = self._bearer_for("pull", None)
         url: "str | None" = self._url("tags", "list") + "?n=100"
         found: "list[str]" = []
         seen: "set[str]" = set()
@@ -333,8 +395,10 @@ class Package:
             location = answer.headers.get("Location", "")
         target = self._location(start, location)
         parts = urllib.parse.urlsplit(target)
-        query = [*urllib.parse.parse_qsl(parts.query, keep_blank_values=True), ("digest", digest)]
-        target = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+        # The query came from the registry and goes back as it came: decoding and encoding it
+        # again could change a state token. Only the digest is added, and it holds no byte to quote.
+        query = f"{parts.query}&digest={digest}" if parts.query else f"digest={digest}"
+        target = urllib.parse.urlunsplit(parts._replace(query=query))
         with self._call(
             "PUT",
             target,
@@ -345,8 +409,10 @@ class Package:
             headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)},
             data=body,
             socket_timeout=UPLOAD_TIMEOUT_S,
-        ):
-            pass
+        ) as (_, answer):
+            said = answer.headers.get("Docker-Content-Digest")
+        if said is not None and said != digest:
+            raise RegistryError(f"{what}: the registry named {said} for the blob {digest}")
 
     def push_file(self, tag: str, path: Path, annotations: "Mapping[str, str]") -> str:
         """Push *path* as the one layer of an artifact and name it *tag*; return its digest.
@@ -364,7 +430,7 @@ class Package:
         except OSError as exc:
             raise RegistryError(f"cannot read {path}: {exc.strerror or exc}") from exc
         layer = Layer("sha256:" + hasher.hexdigest(), size)
-        bearer = self._login("pull,push", None)
+        bearer = self._bearer_for("pull,push", None)
         try:
             with path.open("rb") as handle:
                 self._upload(bearer, layer.digest, size, handle, f"the upload of {path.name}")

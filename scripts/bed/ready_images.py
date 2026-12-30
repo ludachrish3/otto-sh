@@ -9,6 +9,9 @@ decides the content: for an image the Dockerfile, its ignore file and the files 
 cannot be computed is an :class:`InputsError`, never a key that leaves an input out.
 """
 
+import argparse
+import base64
+import dataclasses
 import enum
 import hashlib
 import json
@@ -18,15 +21,29 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
+import urllib.parse
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from scripts.bed import hosted, zephyr_guests
 from scripts.bed.base_images import FROM_LINE, machine_architecture
 from scripts.bed.registry import Layer, Package, RegistryError
-from scripts.bed.runner_bed import BED_DOCKERFILE, ROOT, TARGETS, TIMED_OUT, BedError, Shell
+from scripts.bed.runner_bed import (
+    BED_DOCKERFILE,
+    ROOT,
+    TARGETS,
+    TIMED_OUT,
+    BedError,
+    RealShell,
+    Shell,
+    build_command,
+    image_tag,
+)
 
 PACKAGE = "ludachrish3/otto-sh-bed"
 """The package, ``owner/name`` below ``ghcr.io``."""
@@ -89,15 +106,32 @@ def parts() -> "list[str]":
     return [target.name for target in TARGETS] + [f"{WORKSPACES}{group}" for group in groups]
 
 
+CREDENTIALS = (
+    "GH_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "ACTIONS_RUNTIME_TOKEN",
+    "GITHUB_ENV",
+    "GITHUB_PATH",
+    "GITHUB_STATE",
+    "GITHUB_OUTPUT",
+)
+"""What a job's environment holds that no build and no recipe is handed: the token, what asks for
+a signing identity or a cache, and the files that carry a step's variables, path and outputs to the
+steps after it (a script that wrote to them would change what the next steps run). This is no wall:
+a hostile process of the same user can still read them from ``/proc`` of the processes above it."""
+
+
 def recipe_environment() -> "dict[str, str]":
     """Return the environment the workspaces' recipe runs in, and the key asks Python in.
 
     ``uv run`` puts its own Python first on ``PATH``, and ``zephyr_build.sh`` calls ``python3``:
     without the virtual environment and its ``bin`` the key and the recipe have one interpreter.
-    ``GH_TOKEN`` is not for a recipe.
+    A job's credentials (:data:`CREDENTIALS`) are not for a recipe.
     """
     environment = dict(os.environ)
-    environment.pop("GH_TOKEN", None)
+    for name in CREDENTIALS:
+        environment.pop(name, None)
     venv = environment.pop("VIRTUAL_ENV", None)
     if venv:
         skip = os.path.normpath(Path(venv) / "bin")
@@ -139,6 +173,8 @@ def _stages(text: str) -> "dict[str, _Stage]":
             found = FROM_LINE.match(logical)
             if not found:
                 raise InputsError(f"cannot read the stage in the Dockerfile line: {logical}")
+            if "$" in logical:
+                raise InputsError(f"the reader does not know a variable in: {logical}")
             current = _Stage(found.group(1).lower())
             stages[(found.group(2) or str(len(stages))).lower()] = current
         elif current is None:
@@ -197,15 +233,21 @@ def _copy_sources(rest: str) -> "list[str]":
     return sources
 
 
-def _ignore_rules(text: str) -> "list[tuple[re.Pattern[str], bool]]":
-    """Return the rules of a ``.dockerignore``: a pattern for a path, and a re-include flag."""
-    rules: "list[tuple[re.Pattern[str], bool]]" = []
+def _ignore_rules(text: str) -> "list[re.Pattern[str]]":
+    """Return the rules of a ``.dockerignore``, one pattern for a path each.
+
+    Raises:
+        InputsError: a rule uses ``!`` (a re-include), a character class or an escape, which the
+            reader does not know and would get wrong in silence.
+    """
+    rules: "list[re.Pattern[str]]" = []
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        negated = line.startswith("!")
-        line = line.removeprefix("!").strip().strip("/")
+        if line.startswith("!") or "[" in line or "\\" in line:
+            raise InputsError(f"the reader does not know the form of the ignore rule: {line}")
+        line = line.strip("/")
         out, index = "", 0
         while index < len(line):
             if line.startswith("**/", index):
@@ -218,19 +260,15 @@ def _ignore_rules(text: str) -> "list[tuple[re.Pattern[str], bool]]":
                 out, index = out + "[^/]", index + 1
             else:
                 out, index = out + re.escape(line[index]), index + 1
-        rules.append((re.compile(out), negated))
+        rules.append(re.compile(out))
     return rules
 
 
-def _ignored(rules: "list[tuple[re.Pattern[str], bool]]", relative: str) -> bool:
+def _ignored(rules: "list[re.Pattern[str]]", relative: str) -> bool:
     """Return whether the context leaves *relative* out: a rule names it or a directory above it."""
     parts_ = relative.split("/")
     prefixes = ["/".join(parts_[: n + 1]) for n in range(len(parts_))]
-    excluded = False
-    for pattern, negated in rules:
-        if any(pattern.fullmatch(prefix) for prefix in prefixes):
-            excluded = not negated
-    return excluded
+    return any(pattern.fullmatch(prefix) for pattern in rules for prefix in prefixes)
 
 
 def _tracked(root: Path, source: str) -> "list[str]":
@@ -267,7 +305,7 @@ def _entry(root: Path, name: str) -> str:
 
 
 def _untracked(
-    root: Path, source: str, tracked: "set[str]", rules: "list[tuple[re.Pattern[str], bool]]"
+    root: Path, source: str, tracked: "set[str]", rules: "list[re.Pattern[str]]"
 ) -> "list[str]":
     """Return what Docker would copy from the directory *source* that git does not track."""
     top = root / source
@@ -294,9 +332,7 @@ def _untracked(
     return sorted(found)
 
 
-def _sources_lines(
-    root: Path, source: str, rules: "list[tuple[re.Pattern[str], bool]]"
-) -> "list[str]":
+def _sources_lines(root: Path, source: str, rules: "list[re.Pattern[str]]") -> "list[str]":
     source = source.rstrip("/")
     tracked = _tracked(root, source)
     if not tracked:
@@ -358,7 +394,8 @@ def image_inputs(target: str, root: Path = ROOT) -> str:
 # -- workspaces ------------------------------------------------------------------------------
 
 
-def _python_version() -> str:
+def _python() -> str:
+    """Return the path and the ``major.minor`` of the ``python3`` the recipe will call."""
     environment = recipe_environment()
     found = shutil.which("python3", path=environment.get("PATH", ""))
     if found is None:
@@ -379,7 +416,21 @@ def _python_version() -> str:
         raise InputsError(
             f"python3 --version answered {done.stdout.strip() or done.stderr.strip()!r}"
         )
-    return match.group(1)
+    return f"{found} {match.group(1)}"
+
+
+def _read_table(root: Path) -> "dict[str, Any]":
+    """Return the Zephyr table of the checkout *root*, checked.
+
+    Raises:
+        InputsError: the table cannot be read.
+    """
+    try:
+        return zephyr_guests.read_table(
+            root / zephyr_guests.GUESTS_FILE.relative_to(zephyr_guests.ROOT)
+        )
+    except (zephyr_guests.InputError, zephyr_guests.TableError) as exc:
+        raise InputsError(str(exc)) from exc
 
 
 def workspaces_inputs(group: str, root: Path = ROOT) -> str:
@@ -388,13 +439,12 @@ def workspaces_inputs(group: str, root: Path = ROOT) -> str:
     Raises:
         InputsError: the group or a file the build reads is missing, or python3 does not answer.
     """
-    path = root / zephyr_guests.GUESTS_FILE.relative_to(zephyr_guests.ROOT)
+    table = _read_table(root)
+    if group not in table["groups"]:
+        raise InputsError(f"the table has no group {group}")
     try:
-        table = zephyr_guests.read_table(path)
-        if group not in table["groups"]:
-            raise InputsError(f"the table has no group {group}")
         recipe = zephyr_guests.workspace_lines(table, [group], root)
-    except (zephyr_guests.InputError, zephyr_guests.TableError) as exc:
+    except zephyr_guests.InputError as exc:
         raise InputsError(str(exc)) from exc
     part = f"{WORKSPACES}{group}"
     lines = [
@@ -403,7 +453,7 @@ def workspaces_inputs(group: str, root: Path = ROOT) -> str:
         f"revision {_revision(part)}",
         f"layout {LAYOUT}",
         f"install_root {table['install_root']}",
-        f"python {_python_version()}",
+        f"python {_python()}",
         *recipe,
     ]
     return "\n".join([_WORKSPACES_HEADER, *sorted(set(lines))]) + "\n"
@@ -439,19 +489,31 @@ class Trust(enum.Enum):
 
 
 def _no_attestation(done: "subprocess.CompletedProcess[str]") -> bool:
-    """Return whether the answer of ``gh api`` for a digest says that it has none."""
-    if done.returncode != 0:
-        if "HTTP 404" in done.stderr:
-            return True
-        try:
-            return str(json.loads(done.stdout).get("status")) == "404"
-        except (ValueError, AttributeError):
-            return False
+    """Return whether the answer of ``gh api`` for a digest says that it has none.
+
+    Only two answers say so: status 0 with a JSON object whose ``attestations`` is an empty list,
+    and a failed status (not a timeout) whose stdout is the JSON body GitHub sends for a missing
+    resource, ``status`` ``"404"`` and ``message`` ``"Not Found"``. Text in stderr alone is not
+    enough, and anything else is "cannot tell". A wrong "none" costs little: ``main`` makes the
+    part again from its own checkout and the lanes make it themselves meanwhile.
+    """
     try:
         document = json.loads(done.stdout)
     except ValueError:
         return False
-    return isinstance(document, dict) and document.get("attestations") == []
+    if not isinstance(document, dict):
+        return False
+    if done.returncode == 0:
+        return document.get("attestations") == []
+    if done.returncode == TIMED_OUT:
+        return False
+    return document.get("status") == "404" and document.get("message") == "Not Found"
+
+
+def _check_shape(document: "dict[str, Any]") -> None:
+    """Refuse an index, and a manifest with no list of layers."""
+    if "manifests" in document or not isinstance(document["layers"], list):
+        raise RegistryError("the manifest is not shaped as a part of this package is")
 
 
 def _key_of(package: Package, manifest: bytes, tag: str, deadline: float) -> "str | None":
@@ -465,6 +527,7 @@ def _key_of(package: Package, manifest: bytes, tag: str, deadline: float) -> "st
     """
     try:
         document = json.loads(manifest)
+        _check_shape(document)
         if tag.startswith(WORKSPACES):
             return document.get("annotations", {}).get(KEY_NAME)
         config = document["config"]
@@ -532,3 +595,351 @@ def trust(shell: Shell, package: Package, digest: str, tag: str) -> "tuple[Trust
     if named != tag:
         return Trust.UNSIGNED, f"{digest} was signed for {named}, not for {tag}"
     return Trust.SIGNED, f"{digest} is signed by {SIGNER} on {SOURCE_REF} for {tag}"
+
+
+# -- the workspaces of a group ---------------------------------------------------------------
+
+RECIPE = "scripts/bed/guests/zephyr_build.sh"
+"""The recipe, relative to the checkout: what makes the workspaces and the SDK's host tools."""
+PARTS_FILE = ".otto-ready-parts.txt"
+"""What the archive lists of its content: the commits of each workspace, the packages of each
+virtual environment, so that a red after a new key is explained by comparing two of them."""
+_ARCHIVE_TAIL = (".cmake", PARTS_FILE)
+
+
+def archive_names(table: "dict[str, Any]", group: str, home: "Path | None" = None) -> "list[str]":
+    """Return the names, relative to the install root, that the archive of *group* holds.
+
+    The workspaces and the virtual environments of the group's versions, the SDKs they use, the
+    CMake registrations and the list of parts: nothing else of a home goes in (git credentials,
+    pip's configuration, the build's lock).
+
+    Raises:
+        InputsError: *group* is not in the table, or *home* is given and lacks a name.
+    """
+    if group not in table["groups"]:
+        raise InputsError(f"the table has no group {group}")
+    versions = zephyr_guests.versions_of(table, [group])
+    sdks = zephyr_guests.sdks_of(table, versions)
+    names = [
+        *(f"zephyrproject-{version}" for version in versions),
+        *(f"zephyr-venv-{version}" for version in versions),
+        *(f"zephyr-sdk-{sdk}" for sdk in sdks),
+        *_ARCHIVE_TAIL,
+    ]
+    if home is not None:
+        missing = [name for name in names if not (home / name).exists()]
+        if missing:
+            raise InputsError(f"{home} lacks {', '.join(missing)}: the workspaces are not whole")
+    return names
+
+
+def _stream_ok(
+    shell: Shell,
+    argv: "Sequence[str]",
+    *,
+    privileged: bool = False,
+    environment: "Mapping[str, str] | None" = None,
+) -> None:
+    """Run *argv* with its output shown as it comes; a status but 0 is a :class:`BedError`."""
+    status = shell.stream(argv, privileged=privileged, environment=environment)
+    if status != 0:
+        raise BedError(f"`{' '.join(argv)}` failed ({status})")
+
+
+def make_workspaces(shell: Shell, group: str, root: Path = ROOT) -> None:
+    """Make the workspaces, virtual environments and SDKs of *group* under the install root.
+
+    The packages, then the install root (a fresh runner has none), then the recipe's own verb
+    in :func:`recipe_environment`: that environment is the whole one the command gets, since a
+    shell adds variables and cannot take one away.
+
+    Raises:
+        BedError: a command fails.
+        InputsError: the table cannot be read.
+    """
+    install = _read_table(root)["install_root"]
+    _stream_ok(shell, ["bash", RECIPE, "packages"], privileged=True)
+    shell.run(
+        ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), install], privileged=True
+    )
+    _stream_ok(shell, ["bash", RECIPE, "workspaces", group], environment=recipe_environment())
+
+
+# -- publishing ------------------------------------------------------------------------------
+
+GITHUB_API = "https://api.github.com"
+_ARCHIVE_ENV = {"ZSTD_CLEVEL": "3", "ZSTD_NBTHREADS": "0"}
+"""A level of 3 and every core: the archive is 3 GB of files that are mostly text and binaries."""
+_WEST_ENV = {"WEST_CONFIG_GLOBAL": "/dev/null", "WEST_CONFIG_SYSTEM": "/dev/null"}
+_NO_ATTESTATIONS = {"BUILDX_NO_DEFAULT_ATTESTATIONS": "1"}
+"""Docker's builder adds a provenance and an SBOM to an image it builds, which makes the pushed
+image an index of three manifests and puts untagged versions beside the tag in the package's
+page. One image is one single-platform manifest, which :func:`trust` reads the config of."""
+_PUSHED = re.compile(r"digest: (sha256:[0-9a-f]{64}) size: \d+")
+_PRIVATE_AS_ANSWERED = (401, 403)
+
+
+def refusal(environ: "Mapping[str, str]", package: Package) -> str:
+    """Return why this run may not publish, or an empty string when it may.
+
+    The project and the ref come first; then the package. GitHub's metadata of it must say
+    ``private`` (a push by a workflow to a name that does not exist makes a public package, and
+    that cannot be undone), the manifest of one tag that exists must be readable with the token,
+    and the same one must be refused without a login with 401 or 403. Any other answer, a 429
+    too, is a refusal: nothing is pushed on a doubt.
+    """
+    if environ.get("GITHUB_REPOSITORY") != REPOSITORY:
+        return f"this is not a run of {REPOSITORY}"
+    if environ.get("GITHUB_REF") != SOURCE_REF:
+        return f"this is not a run of {SOURCE_REF}"
+    if not package.token:
+        return "there is no token"
+    deadline = time.monotonic() + VERIFY_LIMIT_S
+    try:
+        return _package_refusal(environ.get("GITHUB_API_URL") or GITHUB_API, package, deadline)
+    except RegistryError as exc:
+        return f"the package cannot be checked: {exc}"
+
+
+def _package_refusal(api: str, package: Package, deadline: float) -> str:
+    owner, _, name = package.name.partition("/")
+    url = f"{api.rstrip('/')}/users/{owner}/packages/container/{urllib.parse.quote(name)}"
+    status, body = package.get(url, deadline)
+    if status != 200:  # noqa: PLR2004 -- HTTP OK
+        return f"GitHub answered {status} to the metadata of {package.name}: it may not exist"
+    try:
+        visibility = json.loads(body).get("visibility")
+    except (ValueError, AttributeError):
+        return f"GitHub's metadata of {package.name} is not JSON"
+    if visibility != "private":
+        return f"GitHub says {package.name} is {visibility!r}, not 'private'"
+    tags = package.tags()
+    if not tags:
+        return f"{package.name} has no tag to read: the set-up by hand comes first"
+    with_token = package.manifest_status(tags[0], deadline)
+    if with_token != 200:  # noqa: PLR2004 -- HTTP OK
+        return f"the token reads {tags[0]} with the answer {with_token}, not 200"
+    without = dataclasses.replace(package, user="", token="").manifest_status(tags[0], deadline)
+    if without not in _PRIVATE_AS_ANSWERED:
+        return f"{tags[0]} is read without a login with the answer {without}: not 401 or 403"
+    return ""
+
+
+def _listing(shell: Shell, table: "dict[str, Any]", group: str, home: Path) -> str:
+    """Return the text of :data:`PARTS_FILE`: each workspace's commits, each venv's packages."""
+    lines: "list[str]" = []
+    for version in zephyr_guests.versions_of(table, [group]):
+        workspace, venv = home / f"zephyrproject-{version}", home / f"zephyr-venv-{version}"
+        projects = shell.run(
+            ["bash", "-c", 'cd "$1" && exec "$2" list -f "$3"', "bash", str(workspace),
+             str(venv / "bin" / "west"), "{name} {sha}"],
+            env=_WEST_ENV,
+        )  # fmt: skip
+        packages = shell.run([str(venv / "bin" / "pip"), "freeze"])
+        lines += [
+            f"# west projects of {workspace.name}",
+            *projects.stdout.splitlines(),
+            f"# pip freeze of {venv.name}",
+            *packages.stdout.splitlines(),
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _qemu_group(table: "dict[str, Any]") -> str:
+    """Return the group whose SDK's host tools the ``zephyr`` image holds the qemu of."""
+    found = [name for name, row in table["groups"].items() if "qemu_sdk" in row]
+    if len(found) != 1:
+        raise InputsError(f"the table gives a qemu SDK to {len(found)} groups, not one")
+    return found[0]
+
+
+def _guard(environ: "Mapping[str, str]", package: Package, tag: str) -> None:
+    """Refuse to push *tag* unless :func:`refusal` still says it may.
+
+    The check of the start, once more after the build, since the build takes minutes and what it
+    checks can change. A moment remains between this check and the push.
+    """
+    reason = refusal(environ, package)
+    if reason:
+        raise BedError(f"not pushing {tag}: {reason}")
+
+
+def _publish_workspaces(
+    shell: Shell,
+    package: Package,
+    group: str,
+    tag: str,
+    root: Path,
+    scratch: Path,
+    environ: "Mapping[str, str]",
+) -> str:
+    table = _read_table(root)
+    make_workspaces(shell, group, root)
+    home = Path(table["install_root"])
+    listing = _listing(shell, table, group, home)
+    (home / PARTS_FILE).write_text(listing, encoding="utf-8")
+    print(f"=== what {tag} holds ===\n{listing}", flush=True)
+    names = archive_names(table, group, home)
+    archive = scratch / f"{tag}.tar.zst"
+    shell.run(["tar", "--zstd", "-cf", str(archive), "-C", str(home), *names], env=_ARCHIVE_ENV)
+    _guard(environ, package, tag)
+    return package.push_file(tag, archive, {KEY_NAME: tag})
+
+
+def _docker_config(package: Package, scratch: Path) -> Path:
+    """Write the login of *package* into a Docker configuration directory of its own.
+
+    The token is in that file, which only this user reads and which goes with *scratch*: never
+    in an argument list and never in ``~/.docker/config.json``.
+    """
+    directory = scratch / "docker"
+    directory.mkdir(mode=0o700)
+    host = urllib.parse.urlsplit(package.address).netloc
+    pair = base64.b64encode(f"{package.user or 'token'}:{package.token}".encode()).decode()
+    descriptor = os.open(directory / "config.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump({"auths": {host: {"auth": pair}}}, handle)
+    return directory
+
+
+def _made_for(package: Package, digest: str, tag: str) -> None:
+    """Refuse *digest*, the one a push gave, unless its content names the whole *tag*.
+
+    The manifest is read by the digest (never the tag) and read as :func:`trust` reads it: an index
+    or any other shape is an error, and an image whose label is not *tag* is refused.
+
+    Raises:
+        BedError: the content names another tag, or none.
+        RegistryError: the content is not shaped as a part of this package is.
+    """
+    deadline = time.monotonic() + VERIFY_LIMIT_S
+    named = _key_of(package, package.manifest(digest, deadline), tag, deadline)
+    if named != tag:
+        raise BedError(f"{digest} was pushed for {tag} and names {named!r}")
+
+
+def _publish_image(
+    shell: Shell,
+    package: Package,
+    part: str,
+    tag: str,
+    root: Path,
+    scratch: Path,
+    environ: "Mapping[str, str]",
+) -> str:
+    target = next(t for t in TARGETS if t.name == part)
+    firmware = None
+    if target.firmware:
+        firmware = scratch / "firmware"
+        group = _qemu_group(_read_table(root))
+        _stream_ok(shell, ["bash", RECIPE, "hosttools", group, str(firmware)])
+    _stream_ok(
+        shell,
+        build_command(target, firmware, {KEY_NAME: tag}),
+        environment={**os.environ, **_NO_ATTESTATIONS},
+    )
+    local = image_tag(target)
+    packages = shell.run(["docker", "run", "--rm", local, "dpkg-query", "-W"]).stdout
+    print(f"=== the packages of {tag} ===\n{packages}", flush=True)
+    remote = f"{urllib.parse.urlsplit(package.address).netloc}/{package.name}:{tag}"
+    shell.run(["docker", "tag", local, remote])
+    _guard(environ, package, tag)
+    config = _docker_config(package, scratch)
+    pushed = shell.run(["docker", "--config", str(config), "push", remote]).stdout
+    print(pushed, flush=True)
+    found = _PUSHED.findall(pushed)
+    if not found:
+        raise BedError(f"docker push of {tag} did not say the digest it made")
+    _made_for(package, found[-1], tag)
+    return found[-1]
+
+
+def publish(
+    shell: Shell,
+    package: Package,
+    part: str,
+    root: Path = ROOT,
+    *,
+    environ: "Mapping[str, str]",
+) -> str:
+    """Make and push *part* unless the package holds it, signed by ``main``; return the digest.
+
+    The digest is the one of this run's own upload (the manifest's hash for an archive, the line
+    of ``docker push`` for an image), never one looked up by the tag, which is what the run signs.
+    An empty string means the part was there and is signed. A part with no signature at all, or
+    signed for another tag, is made again under its tag; one whose signature cannot be checked
+    is left as it is and is an error. *environ* is what :func:`refusal` reads, asked again right
+    before the upload.
+
+    Raises:
+        InputsError: the key cannot be computed.
+        BedError: a command fails, or a signature cannot be checked.
+        RegistryError: the registry does not answer as it should.
+    """
+    tag = part_tag(part, root)
+    present = package.digest_of(tag, time.monotonic() + VERIFY_LIMIT_S)
+    if present is not None:
+        verdict, reason = trust(shell, package, present, tag)
+        if verdict is Trust.SIGNED:
+            print(f"{tag}: published already; {reason}", flush=True)
+            return ""
+        if verdict is Trust.UNKNOWN:
+            raise BedError(f"{tag} is left as it is: {reason}")
+        print(f"{tag}: {reason}; making it again", flush=True)
+    with tempfile.TemporaryDirectory(prefix="bed-publish-") as directory:
+        scratch = Path(directory)
+        if part.startswith(WORKSPACES):
+            return _publish_workspaces(
+                shell, package, part.removeprefix(WORKSPACES), tag, root, scratch, environ
+            )
+        return _publish_image(shell, package, part, tag, root, scratch, environ)
+
+
+def main(
+    argv: "Sequence[str] | None" = None,
+    *,
+    shell: "Shell | None" = None,
+    environ: "MutableMapping[str, str] | None" = None,
+    root: Path = ROOT,
+    address: str = "",
+) -> int:
+    """Run ``publish PART``; return 0, or 1 with one line on stderr for a refusal or a failure.
+
+    Every one of :data:`CREDENTIALS` is taken out of the environment first (the token is kept in
+    the package, the output file's name to write the digest with), so no build and no script it
+    starts is handed any. *address* is the registry's, when it is not :class:`Package`'s own. A
+    digest that was made is written to that output file, for the step that signs it.
+    """
+    parser = argparse.ArgumentParser(prog="ready_images", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("publish").add_argument("part")
+    args = parser.parse_args(argv)
+    env = os.environ if environ is None else environ
+    held = {name: env.pop(name, "") for name in CREDENTIALS}
+    package = Package(PACKAGE, env.get("GITHUB_ACTOR", ""), held["GH_TOKEN"])
+    if address:
+        package = dataclasses.replace(package, address=address)
+    try:
+        if args.part not in parts():
+            raise InputsError(f"{args.part} is no part of the bed's package")
+        reason = refusal(env, package)
+        if reason:
+            print(f"ready_images: not publishing {args.part}: {reason}", file=sys.stderr)
+            return 1
+        digest = publish(shell or RealShell(), package, args.part, root, environ=env)
+    except (BedError, RegistryError, OSError) as exc:
+        print(f"ready_images: {args.part}: {exc}", file=sys.stderr)
+        return 1
+    if digest and held["GITHUB_OUTPUT"]:
+        with Path(held["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+            handle.write(f"digest={digest}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    # Run as a script this module is `__main__`, and a BedError raised by the modules it imports
+    # is not `__main__.BedError`: `main` is the imported one (as in runner_bed).
+    from scripts.bed.ready_images import main as _main
+
+    sys.exit(_main())

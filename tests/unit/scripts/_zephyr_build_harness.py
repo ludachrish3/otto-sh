@@ -415,6 +415,7 @@ class ZephyrBed(Bed):
         uid: int = 0,
         kill_after_tar: bool = False,
         cwd: "Path | None" = None,
+        unset: "tuple[str, ...]" = (),
         **env: str,
     ) -> Result:
         """Run ``zephyr_build.sh ARGS``; ``kill_when`` cuts the run off at the ``west build`` line
@@ -433,6 +434,8 @@ class ZephyrBed(Bed):
             "LC_ALL": "C",
             **env,
         }
+        for name in unset:
+            run_env.pop(name, None)
         wrapper = f'echo $$ > "{self.state}/pid"; exec bash "$0" "$@"'
         result = subprocess.run(
             ["bash", "-c", wrapper, str(self.script_path()), *args],

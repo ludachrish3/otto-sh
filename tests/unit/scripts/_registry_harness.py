@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, urlsplit
 
 NAME = "owner/bed"
 BEARER = "bearer-from-the-token-service"
+ANONYMOUS = "bearer-of-no-login"
+"""What the token service gives a request that sends no login."""
 
 
 def digest_of(body: bytes) -> str:
@@ -37,6 +39,8 @@ class Seen:
     query: "dict[str, list[str]]"
     headers: "dict[str, str]"
     body: bytes = b""
+    target: str = ""
+    """The request line's path and query as they came."""
 
 
 @dataclass
@@ -49,6 +53,18 @@ class FakeRegistry:
     answers: "dict[tuple[str, str], tuple[int, bytes]]" = field(default_factory=dict)
     """(method, path prefix) to the status and body that replace the normal answer."""
     seen: "list[Seen]" = field(default_factory=list)
+    private: bool = False
+    """Whether a read needs a login (a private package). As at the real registry, the token service
+    itself turns a request without one away, with ``anonymous_status``."""
+    anonymous_status: int = 401
+    """What a private package answers a request without a login; 0 is a connection that is closed
+    with no answer."""
+    refuses_at: str = "token"
+    """Which step turns it away: ``token``, or ``read`` when the token service gives a bearer."""
+    location_query: str = "_state=kept"
+    """The query of the upload Location the registry hands out, as it writes it."""
+    blob_digest_header: str = ""
+    """The ``Docker-Content-Digest`` the registry answers a blob PUT with, when it is set."""
     server: "http.server.ThreadingHTTPServer | None" = None
 
     @property
@@ -56,7 +72,19 @@ class FakeRegistry:
         assert self.server is not None
         return f"http://127.0.0.1:{self.server.server_address[1]}"
 
-    def start(self) -> None:
+    def refuses(self, method: str, path: str, authorization: "str | None") -> bool:
+        """Whether a private package turns this request away: no login, or not its bearer."""
+        if not self.private:
+            return False
+        if path == "/token":
+            return self.refuses_at == "token" and not authorization
+        return (
+            method == "GET"
+            and path.startswith(f"/v2/{NAME}/")
+            and authorization != f"Bearer {BEARER}"
+        )
+
+    def start(self) -> None:  # noqa: C901 -- one branch for each route of the handler
         registry = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -82,14 +110,21 @@ class FakeRegistry:
                         parse_qs(parts.query),
                         {key.lower(): value for key, value in self.headers.items()},
                         body,
+                        self.path,
                     )
                 )
                 for (method, prefix), (status, text) in registry.answers.items():
                     if method == self.command and parts.path.startswith(prefix):
                         return self._answer(status, text)
                 prefix = f"/v2/{NAME}/"
+                if registry.refuses(self.command, parts.path, self.headers.get("Authorization")):
+                    if registry.anonymous_status == 0:
+                        self.close_connection = True
+                        return None
+                    return self._answer(registry.anonymous_status)
                 if parts.path == "/token":
-                    return self._answer(200, json.dumps({"token": BEARER}).encode())
+                    token = BEARER if self.headers.get("Authorization") else ANONYMOUS
+                    return self._answer(200, json.dumps({"token": token}).encode())
                 if self.command == "GET" and parts.path.startswith(prefix + "manifests/"):
                     reference = parts.path[len(prefix + "manifests/") :]
                     text = registry.manifests.get(reference)
@@ -104,12 +139,16 @@ class FakeRegistry:
                 if self.command == "GET" and parts.path.startswith("/store/"):
                     return self._answer(200, registry.blobs[parts.path[len("/store/") :]])
                 if self.command == "POST" and parts.path == prefix + "blobs/uploads/":
-                    return self._answer(202, Location=f"/upload/{len(registry.seen)}?_state=kept")
+                    return self._answer(
+                        202, Location=f"/upload/{len(registry.seen)}?{registry.location_query}"
+                    )
                 if self.command == "PUT" and parts.path.startswith("/upload/"):
                     digest = parse_qs(parts.query)["digest"][0]
                     if digest_of(body) != digest:
                         return self._answer(400)
                     registry.blobs[digest] = body
+                    if registry.blob_digest_header:
+                        return self._answer(201, Docker_Content_Digest=registry.blob_digest_header)
                     return self._answer(201)
                 if self.command == "PUT" and parts.path.startswith(prefix + "manifests/"):
                     reference = parts.path[len(prefix + "manifests/") :]
