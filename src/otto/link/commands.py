@@ -50,6 +50,8 @@ class SitePlan:
     guard_phase: tuple[str, ...]
     clear_first: tuple[str, ...]
     impair_phase: tuple[str, ...]
+    new_root: bool
+    """The commands take away what is there and build a root of their own."""
 
 
 @final
@@ -327,7 +329,9 @@ def site_plan(
         )
     )
     first = tuple(_clear_first(impairer, netdev, current=current, target=target, route=route))
-    return SitePlan(guard_phase=guard, clear_first=first, impair_phase=impair)
+    live = current is not None and current.kind == "scoped"
+    fresh = target.kind == "scoped" and not live if route is None else route.clear or route.root
+    return SitePlan(guard_phase=guard, clear_first=first, impair_phase=impair, new_root=fresh)
 
 
 def site_commands(

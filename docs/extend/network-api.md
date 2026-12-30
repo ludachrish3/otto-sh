@@ -173,20 +173,32 @@ refusing to impair what 'test1' receives on 'eth1.100': the host's impairer 'my_
 
 ## Custom impairers and a half-built tree
 
-A change that stopped halfway leaves a tree that `parse_scoped` cannot read, and
+A change that stopped halfway can leave a tree that `parse_scoped` cannot read, and
 somebody else can have made one too. This is so for what a host sends and for what
-it receives. One optional member tells otto whose it is:
+it receives. An optional member tells otto whose it is:
 `owns_parts(*, qdisc_output, filter_output)`. otto asks it when the root is one of
 [`own_roots`](#custom-impairers-and-received-traffic) and `parse_scoped` returned
 `ScopedState.foreign()`. It gets the same two outputs as `parse_scoped` and returns:
 
 - `True` when your impairer could have written every qdisc and every filter in them.
-  otto may then remove the tree when it undoes a change that failed.
+  otto may then remove the tree, for example from a device of its own that nothing uses.
 - `False` when it could not have written one of them. otto leaves the tree alone.
-- `None`, the default, when it cannot tell. While otto undoes a change of its own,
-  the text in `own_roots` then decides. A device of otto's that no link places, or that
+- `None`, the default, when it cannot tell. A device of otto's that no link places, or that
   [serves no interface](../cli/link/safety.md#a-device-that-serves-no-interface), stays
   while such a tree is on it.
+
+When otto undoes a change of its own that failed, that is not enough. It removes only what the
+commands of that change can have left. A second optional member reads that:
+`parse_unfinished(*, qdisc_output, filter_output, band, selector, guard)` returns an
+`otto.link.Unfinished`. It holds the tree without the impairment of that change (`rest`), the
+parameters of its leaf (`params`), whether some of its filters are missing (`half`), and how many
+commands of the guard took effect (`guards`). `None`, the default, says that the tree cannot be
+explained like this. otto then leaves it as it is, and a warning says so.
+
+A port range can take several filters, and the first ones alone are a smaller range, which
+`parse_scoped` reads without an error. When `parse_unfinished` returns `None` and otto finds another
+port in the band that it was about to use, it leaves that too, and the warning names the port. So a
+change that was cut off can leave an impairment behind, for you to repair.
 
 ## Custom impairers and the expire timer
 

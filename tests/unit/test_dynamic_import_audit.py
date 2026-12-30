@@ -871,6 +871,7 @@ STRING_EDGES: list[tuple[str, str, str]] = [
     ("otto/link/__init__.py", "otto.link.params:LinkImpairer", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.params:ScopedState", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.params:Selector", FACADE_BINDING),
+    ("otto/link/__init__.py", "otto.link.params:Unfinished", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.params:canonical_key", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.params:equivalent", FACADE_BINDING),
     ("otto/link/__init__.py", "otto.link.params:parse_percent", FACADE_BINDING),

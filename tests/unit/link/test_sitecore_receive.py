@@ -7,6 +7,7 @@ Its expire timers run their real scripts on the same model.
 
 import asyncio
 import contextlib
+import dataclasses
 import itertools
 import logging
 import re
@@ -14,11 +15,18 @@ from typing import Any, ClassVar
 
 import pytest
 
+from otto import invocation
 from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
 from otto.link.manage import launch_timer
 from otto.link.model import Way
 from otto.link.netem import NetEmImpairer
-from otto.link.params import Guard, ImpairmentParams, LinkImpairer, ScopedState, Selector
+from otto.link.params import (
+    Guard,
+    ImpairmentParams,
+    LinkImpairer,
+    ScopedState,
+    Selector,
+)
 from otto.link.protect import ProtectedTraffic
 from otto.link.receive import (
     OwnDevice,
@@ -1301,3 +1309,204 @@ class TestBothWaysOfOneInterface:
         await _clear(host, site=SENDS)
         assert host.rx.hooks == {DEV: ["*"]}
         assert not [c for c in host.commands if c.startswith("ip ") or "ffff:" in c]
+
+
+class TestImpairedAgainMeanwhile:
+    """Otto read the tree as empty, and somebody impairs the interface before its device goes."""
+
+    @pytest.mark.parametrize("cleared_by", ["impair", "repair"])
+    @pytest.mark.parametrize(
+        ("selector", "again"),
+        [(None, None), (None, PORT), (PORT, SIBLING), (PORT, PORT), (PORT, None)],
+        ids=["whole", "whole, then a port", "a port, then another", "the same port", "then whole"],
+    )
+    @pytest.mark.asyncio
+    async def test_the_new_impairment_keeps_its_device(
+        self, selector: Selector | None, again: Selector | None, cleared_by: str
+    ) -> None:
+        host = await _impaired(selector)
+
+        async def another_otto() -> None:
+            assert _state(host).kind == "clean", "the premise"
+            await _impair(host, L5, again, expire=900)
+
+        host.timers.meanwhile("kill -KILL", another_otto)
+        if cleared_by == "impair":
+            await _impair(host, NOTHING, selector)
+        else:
+            assert (await _clear(host, selector)).cleared
+        assert host.timers.others == []
+        assert _own(host, again) == L5
+        assert host.rx.hooks == {DEV: [IFB]}
+        assert host.timers.running() == [host.timers.newest()]
+
+    @pytest.mark.parametrize("cleared_by", ["impair", "repair"])
+    @pytest.mark.parametrize("built", ["root", "root and leaf"])
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_one_that_is_half_built_keeps_it_too(
+        self, selector: Selector | None, built: str, cleared_by: str
+    ) -> None:
+        """The other otto has not come to the filters yet, so the tree does not read as a port's."""
+        host = await _impaired(selector)
+
+        async def another_otto() -> None:
+            host.tree(IFB).qdisc = ROOT_LINE + (LEAF_4 if built != "root" else "")
+            host.tree(IFB).filters[:] = []
+
+        host.timers.meanwhile("kill -KILL", another_otto)
+        if cleared_by == "impair":
+            await _impair(host, NOTHING, selector)
+        else:
+            assert (await _clear(host, selector)).cleared
+        assert host.timers.others == []
+        assert host.tree(IFB).qdisc.startswith(ROOT_LINE)
+        assert host.rx.hooks == {DEV: [IFB]}
+
+
+BOTH_WAYS = pytest.mark.parametrize("site", [SENDS, SITE], ids=["out", "in"])
+
+
+def _tree_on(host: ReceiveHost, site: Site) -> ScopedState:
+    """The tree of *site*, as otto reads it."""
+    if site.way is Way.IN:
+        return _state(host)
+    return imp.parse_scoped(qdisc_output=host.qdisc, filter_output=filter_show_text(host.filters))
+
+
+def _ports_on(host: ReceiveHost, site: Site) -> dict[Selector, ImpairmentParams]:
+    return {port: params for port, (_band, params) in _tree_on(host, site).selectors.items()}
+
+
+class TestARollbackLeavesWhatOthersMade:
+    """A later site failed, and by then the interface has something of somebody else's."""
+
+    @staticmethod
+    async def _changed(
+        host: ReceiveHost, site: Site, selector: Selector | None = PORT
+    ) -> SiteChange:
+        change = SiteChange(host, imp, site, OWNER, selector)
+        await impair_site(change, LOST, expire=None, launch=launch_timer)
+        return change
+
+    @BOTH_WAYS
+    @pytest.mark.parametrize("before", [None, D50], ids=["nothing before", "a delay before"])
+    @pytest.mark.asyncio
+    async def test_another_port(self, before: ImpairmentParams | None, site: Site) -> None:
+        host = _host()
+        if before is not None:
+            await _impair(host, before, PORT, site=site, expire=600)
+        change = await self._changed(host, site)
+        await _impair(host, L5, SIBLING, site=site, expire=900)
+        theirs = host.timers.newest()
+        await undo_changes([change], RuntimeError("a later end failed"))
+        own = {} if before is None else {PORT: before}
+        assert _ports_on(host, site) == {**own, SIBLING: L5}
+        assert theirs in host.timers.running()
+        assert host.rx.hooks == ({DEV: [IFB]} if site is SITE else {})
+
+    @BOTH_WAYS
+    @pytest.mark.parametrize("then", [L5, None], ids=["changed", "cleared"])
+    @pytest.mark.asyncio
+    async def test_another_port_that_was_there_before(
+        self, then: ImpairmentParams | None, site: Site
+    ) -> None:
+        host = _host()
+        await _impair(host, D50, SIBLING, site=site)
+        change = await self._changed(host, site)
+        if then is None:
+            await _clear(host, SIBLING, site=site)
+        else:
+            await _impair(host, ImpairmentParams(delay_ms=0.0, loss_pct=5.0), SIBLING, site=site)
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _ports_on(host, site) == ({} if then is None else {SIBLING: then})
+
+    @BOTH_WAYS
+    @pytest.mark.parametrize("built", [True, False], ids=["built", "without its filters yet"])
+    @pytest.mark.asyncio
+    async def test_a_port_where_all_was_impaired(self, built: bool, site: Site, caplog) -> None:
+        host = _host()
+        change = await self._changed(host, site, None)
+        await _clear(host, site=site)
+        await _impair(host, L5, SIBLING, site=site)
+        there = host.tree(IFB) if site is SITE else host
+        if not built:
+            there.filters.clear()
+        qdisc = there.qdisc
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert (host.tree(IFB) if site is SITE else host).qdisc == qdisc
+        assert f"{site.describe()} was not put back as it was" in _warnings(caplog)
+
+    @BOTH_WAYS
+    @SCOPES
+    @pytest.mark.parametrize("before", [None, D50], ids=["nothing before", "a delay before"])
+    @pytest.mark.asyncio
+    async def test_what_took_the_place_of_its_own(
+        self, before: ImpairmentParams | None, selector, site: Site, caplog
+    ) -> None:
+        """Somebody impaired the same again, once this change was verified."""
+        host = _host()
+        if before is not None:
+            await _impair(host, before, selector, site=site)
+        change = await self._changed(host, site, selector)
+        await _impair(host, L5, selector, site=site)
+        theirs = _tree_on(host, site)
+        await undo_changes([change], RuntimeError("a later end failed"))
+        assert _tree_on(host, site) == theirs
+        assert f"{site.describe()} was not put back as it was" in _warnings(caplog)
+
+    @BOTH_WAYS
+    @SCOPES
+    @pytest.mark.asyncio
+    async def test_a_qdisc_under_ottos(self, selector, site: Site, caplog) -> None:
+        host = _host()
+        change = await self._changed(host, site, selector)
+        child = "qdisc tbf 8002: parent {} rate 1Mbit burst 10Kb lat 50ms\n".format(
+            "40:1" if selector else "6f74:1"
+        )
+        if site is SITE:
+            host.tree(IFB).qdisc += child
+        else:
+            host.qdisc += child
+        await undo_changes([change], RuntimeError("a later end failed"))
+        there = host.tree(IFB).qdisc if site is SITE else host.qdisc
+        assert child in there
+        assert "a qdisc otto did not create" in _warnings(caplog)
+
+
+class TestARollbackThatIsCutShort:
+    @BOTH_WAYS
+    @SCOPES
+    @pytest.mark.parametrize("at", ["the read", "the write"])
+    @pytest.mark.asyncio
+    async def test_the_interface_and_what_clears_it_are_named(
+        self, at: str, selector, site: Site, caplog, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The impair is cancelled, and the rollback hangs until its deadline."""
+        host = _host()
+        device = IFB if site is SITE else DEV
+        policy = dataclasses.replace(invocation.current_policy(), teardown_deadline=0.0)
+
+        async def hangs() -> None:
+            await asyncio.Event().wait()
+
+        async def cancelled() -> None:
+            monkeypatch.setattr(invocation, "current_policy", lambda: policy)
+            does = "show" if at == "the read" else "del"
+            text = f"tc qdisc {does} dev {device}"
+            host.timers.meanwhile(text, hangs)
+            task.cancel()
+            await asyncio.sleep(0)
+
+        verified = f"tc qdisc show dev {device}"
+        host.timers.when(
+            "netem loss 100%", lambda: host.timers.meanwhile(verified, cancelled), after=True
+        )
+        task = asyncio.ensure_future(_impair(host, LOST, selector, site=site))
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert _tree_on(host, site).kind != "clean", "the premise"
+        said = _warnings(caplog)
+        assert f"putting {site.describe()} back was cut short" in said
+        port = " --port 5201 --proto tcp" if selector else ""
+        assert f"'otto link repair edge{port}' (both directions)" in said

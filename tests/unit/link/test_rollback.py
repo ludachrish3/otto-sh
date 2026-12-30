@@ -6,6 +6,7 @@ Every case drives the change and its rollback together, as an impair does.
 import asyncio
 import logging
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -13,7 +14,14 @@ from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
 from otto.link.manage import launch_timer
 from otto.link.model import Way
 from otto.link.netem import NetEmImpairer
-from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
+from otto.link.params import (
+    Guard,
+    ImpairmentParams,
+    LinkImpairer,
+    ScopedState,
+    Selector,
+    Unfinished,
+)
 from otto.link.protect import ProtectedTraffic
 from otto.link.receive import device_commands, make_device
 from otto.link.roots import Ownership
@@ -202,13 +210,15 @@ class TestARootPutThereDuringTheChange:
         assert host.qdisc == ""
 
     @pytest.mark.asyncio
-    async def test_a_netem_without_the_mark_is_still_a_links(self) -> None:
-        """An earlier otto made such a root, and a link that places there owns it."""
+    async def test_a_netem_that_came_meanwhile_stays(self, caplog) -> None:
+        """A link takes such a root for otto's. That does not make it this change's."""
         host = KernelHost(fail_on="tc qdisc replace")
         host.timers.when("tc qdisc replace", lambda: setattr(host, "qdisc", UNMARKED))
         with pytest.raises(LinkCommandFailedError):
             await _impair(host)
-        assert host.qdisc == ""
+        assert host.qdisc == UNMARKED
+        [warning] = _warnings(caplog)
+        assert "somebody else has changed the impairment since" in warning
 
     @pytest.mark.asyncio
     async def test_an_empty_root_from_before_survives_a_failed_first_write(self, caplog) -> None:
@@ -266,8 +276,10 @@ class TestTheCleanUp:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("lost", [False, True], ids=["never had it", "lost it"])
-    async def test_a_restore_without_its_guard_is_removed(self, lost: bool, caplog) -> None:
-        """Otto's login goes out by that interface. Not impaired is better than not guarded."""
+    async def test_a_guard_that_failed_leaves_the_other_port_as_it_was(
+        self, lost: bool, caplog
+    ) -> None:
+        """This change is not about that port. It made nothing worse, and says that it failed."""
         host = KernelHost()
         await _impair(host, selector=PORT, guard=SSH if lost else None, expire=600)
         host.sudo_commands.clear()
@@ -282,12 +294,12 @@ class TestTheCleanUp:
             host.broken = "sport 22"
         with pytest.raises(LinkCommandFailedError):
             await _impair(host, selector=DNS, guard=SSH)
-        assert host.qdisc == ""
+        assert _state(host).selectors == {PORT: (4, D50)}
+        assert DELETE not in host.sudo_commands
         [warning] = _warnings(caplog)
         assert "guard failed" in warning
-        assert "5201/tcp is not impaired any more" in warning
-        assert "may still run" in warning
-        assert "'otto link repair edge --port 5201 --proto tcp'" in warning
+        assert "not impaired any more" not in warning
+        assert "may still run" not in warning
 
     @pytest.mark.asyncio
     async def test_a_restore_stops_when_the_delete_before_it_is_rejected(self, caplog) -> None:
@@ -299,7 +311,7 @@ class TestTheCleanUp:
         def reject() -> None:
             host.fail_on = DELETE
 
-        await _interrupted(host, "netem", _impair(host, D50, PORT), then=reject)
+        await _interrupted(host, "protocol arp", _impair(host, D50, DNS, guard=SSH), then=reject)
         assert host.qdisc == ""
         assert host.sudo_commands[1:] == [DELETE, DELETE], "nothing was built in between"
         [warning] = _warnings(caplog)
@@ -372,32 +384,50 @@ class TestTheCleanUp:
         assert host.qdisc == ""
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("last", [5202, 5206], ids=["reads as narrower", "cannot be read"])
-    async def test_a_range_that_came_back_in_part_takes_the_root_along(
-        self, last: int, caplog
-    ) -> None:
-        """No timer and no repair line would name what is left. Every port that went is named."""
+    async def test_a_range_that_came_back_narrower_goes_alone(self, caplog) -> None:
+        """No timer and no repair line would name that part. The other port is not touched."""
         host = KernelHost()
-        ports = Selector(port=5200, end=last, proto="tcp", side="dst")
+        ports = Selector(port=5200, end=5202, proto="tcp", side="dst")
         await _impair(host, D20, DNS, expire=600)
         await _impair(host, D50, ports)
-        await _rebuilt(host, ports, rejected="dport 5202" if last == 5202 else "dport 5204")
-        assert host.qdisc == ""
-        assert host.sudo_commands[-1] == DELETE
+        await _rebuilt(host, ports, rejected="dport 5202")
+        assert _state(host).selectors == {DNS: (4, D20)}
+        assert DELETE not in host.sudo_commands
         [warning] = _warnings(caplog)
-        assert f"53/udp, 5200:{last}/tcp dst are not impaired any more" in warning
-        assert "an expire timer of 53/udp may still run" in warning
-        assert "'otto link repair edge --port 53 --proto udp' (both directions) ends it" in warning
+        assert "5200:5202/tcp dst is not impaired as before" in warning
+        assert "may still run" not in warning
 
     @pytest.mark.asyncio
-    async def test_parts_the_impairer_cannot_judge_go_after_a_failed_restore(self) -> None:
-        """This change left them, so nobody has to say whose they are."""
-        host, impairer = KernelHost(), _CannotSay()
+    async def test_a_range_that_stopped_at_its_second_filter_goes_alone(self, caplog) -> None:
+        """Nothing is sent after a filter that was rejected."""
+        host = KernelHost()
+        ports = Selector(port=5200, end=5206, proto="tcp", side="dst")
+        await _impair(host, D20, DNS, expire=600)
+        await _impair(host, D50, ports)
+        await _rebuilt(host, ports, rejected="dport 5204")
+        assert _state(host).selectors == {DNS: (4, D20)}
+        assert DELETE not in host.sudo_commands
+        assert not any("dport 5206" in command for command in host.sudo_commands[-3:])
+        [warning] = _warnings(caplog)
+        assert "5200:5206/tcp dst is not impaired as before" in warning
+        assert "may still run" not in warning
+
+    @pytest.mark.asyncio
+    async def test_a_half_that_the_impairer_cannot_explain_stays(self, caplog) -> None:
+        """Nobody can say that this change left it, so it is said and not removed."""
+
+        class Silent(_CannotSay):
+            def parse_unfinished(self, **outputs: Any) -> Unfinished | None:
+                return LinkImpairer.parse_unfinished(self, **outputs)
+
+        host, impairer = KernelHost(), Silent()
         ports = Selector(port=5200, end=5206, proto="tcp", side="dst")
         await _impair(host, D50, ports, impairer=impairer)
-        await _rebuilt(host, ports, rejected="dport 5204", impairer=impairer)
-        assert host.qdisc == ""
-        assert host.sudo_commands[-1] == DELETE
+        await _rebuilt(host, ports, rejected="flowid", impairer=impairer)
+        assert "netem 40:" in host.qdisc
+        assert "netem" in host.sudo_commands[-2]
+        [warning] = _warnings(caplog)
+        assert f"'tc qdisc show dev {DEV}' on test1 shows what is there" in warning
 
     @pytest.mark.asyncio
     async def test_a_part_of_a_range_that_stays_is_named(self, caplog) -> None:
@@ -544,7 +574,8 @@ class TestTheCleanUp:
         assert _warnings(caplog) == []
 
     @pytest.mark.asyncio
-    async def test_a_restore_after_an_expiry_builds_over_the_default_root(self) -> None:
+    async def test_an_impairment_that_somebody_cleared_does_not_come_back(self, caplog) -> None:
+        """Its own timer is paused, so this change cannot have had it go."""
         host = KernelHost()
         await _impair(host, D20)
 
@@ -555,7 +586,9 @@ class TestTheCleanUp:
         host.timers.when("delay 50ms", gone)
         with pytest.raises(LinkCommandFailedError):
             await _impair(host, D50)
-        assert _state(host) == ScopedState.whole_link(params=D20)
+        assert host.qdisc == ""
+        [warning] = _warnings(caplog)
+        assert "somebody else has changed the impairment since" in warning
 
 
 ####################
@@ -651,11 +684,6 @@ class TestWhatAnInterfaceReceives:
         if before is not None:
             # The restore does not take, and what is left is not what was there.
             host.broken = "netem delay 20ms"
-            host.timers.when(
-                "netem delay 20ms",
-                lambda: setattr(host.tree(IFB), "qdisc", ROOT_LINE),
-                after=True,
-            )
         host.timers.when(delete, lambda: _cut_the_hook_off(host), after=True)
         await undo_changes([change], RuntimeError("the second site failed"))
         assert host.rx.hooks == {DEV: [IFB]}
@@ -709,7 +737,7 @@ class TestWhatAnInterfaceReceives:
                 await impair_sites([change], D50, expire=None, launch=launch_timer, made="done")
         else:
             await _received(host, params=before)
-            change = await _received(host)
+            change = await _received(host, params=NOTHING)
             host.rx.ifbs.clear()
             host.rx.hooks.clear()
             host.timers.when(create, install)
@@ -732,7 +760,7 @@ class TestWhatAnInterfaceReceives:
         assert host.tree(IFB).qdisc == PRIO
         assert host.rx.hooks == {DEV: [IFB], IFB: []}
         [warning] = _warnings(caplog)
-        assert "has an ingress hook of its own" in warning
+        assert "a qdisc otto did not create is there now" in warning
         assert "is not impaired any more" not in warning
 
     @pytest.mark.asyncio

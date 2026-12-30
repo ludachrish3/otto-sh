@@ -23,6 +23,7 @@ from .params import (
     LinkImpairer,
     ScopedState,
     Selector,
+    Unfinished,
     collides,
 )
 
@@ -777,6 +778,73 @@ def clear_progress(
     return progress
 
 
+def parse_unfinished_outputs(
+    qdisc_output: str,
+    filter_output: str,
+    *,
+    band: int | None,
+    selector: Selector | None,
+    guard: Guard | None,
+) -> Unfinished | None:
+    """Return what :meth:`~otto.link.params.LinkImpairer.parse_unfinished` asks for."""
+    root, blocks = _root_tokens(qdisc_output), _parse_filter_blocks(filter_output)
+    shape = None if root is None else _prio_root_shape(root)
+    if shape is None or blocks is None:
+        return None
+    guarding = [b for b in blocks if b.pref <= GUARD_PREF_DESTINATION]
+    steering = [b for b in blocks if b.pref > GUARD_PREF_DESTINATION]
+    whole_guard, guards = _decode_guard(guarding) if guarding else None, None
+    if whole_guard is None and guard is not None and _begins(guard, guarding):
+        guards = len(guarding)
+    elif whole_guard is None and guarding:
+        return None
+    if shape == "guarded_whole":
+        leaves = _guarded_whole_leaf(qdisc_output)
+        if selector is not None or steering or leaves is None:
+            return None
+        params = leaves.get(GUARDED_WHOLE_LEAF_BAND)
+        return Unfinished(rest=ScopedState.clean(guard=whole_guard), params=params, guards=guards)
+    leaves = _selector_leaves(qdisc_output)
+    own = [b for b in steering if b.band == band]
+    if leaves is None or (own and band not in leaves):
+        return None
+    params = None if band is None else leaves.pop(band, None)
+    half = False
+    if params is not None and selector is not None and band is not None:
+        here = [(b.protocol, b.pref, _decode_entry(b.pref, b.band, b.matches)) for b in own]
+        entries = _entries_of(selector, band)
+        half = sorted(here, key=repr) != sorted(entries, key=repr)
+        begun = len(set(here)) == len(here) and set(here) == set(entries[: len(here)])
+        if half and not begun and not _is_half_cleared(selector, band, own):
+            return None
+    others = _selectors_from_blocks([b for b in steering if b.band != band], leaves)
+    if others is None:
+        return None
+    rest = (
+        ScopedState.from_selectors(selectors=others, guard=whole_guard)
+        if others
+        else ScopedState.clean(guard=whole_guard)
+    )
+    return Unfinished(rest=rest, params=params, half=half, guards=guards)
+
+
+def _begins(guard: Guard, blocks: list[_FilterBlock]) -> bool:
+    """Whether *blocks* are what the first commands of *guard* put there."""
+    read = sorted((b.pref, b.protocol, tuple(sorted(b.matches))) for b in blocks)
+    return (
+        all(b.band == GUARD_BAND for b in blocks) and read == _guard_read_back(guard)[: len(read)]
+    )
+
+
+def _entries_of(selector: Selector, band: int) -> list[tuple[str, int, _FilterEntry]]:
+    """Return the entries of *selector* in *band*, in the order of their commands."""
+    return [
+        ("ip", _filter_pref(selector, band, slot), _FilterEntry(slot, selector.tier, prefix))
+        for slot in _selector_slots(selector)
+        for prefix in port_prefixes(selector.port, selector.last)
+    ]
+
+
 def _is_half_cleared(selector: Selector, band: int, blocks: list[_FilterBlock]) -> bool:
     """Whether *blocks* are what *selector*'s own clear leaves on *band* before the leaf goes.
 
@@ -787,17 +855,10 @@ def _is_half_cleared(selector: Selector, band: int, blocks: list[_FilterBlock]) 
     are in another tier.
     """
     here = [(b.protocol, b.pref, _decode_entry(b.pref, b.band, b.matches)) for b in blocks]
-    slots = _selector_slots(selector)
-    prefixes = port_prefixes(selector.port, selector.last)
-    for done in range(1, len(slots) + 1):
-        left = {
-            ("ip", _filter_pref(selector, band, slot), _FilterEntry(slot, selector.tier, prefix))
-            for slot in slots[done:]
-            for prefix in prefixes
-        }
-        if len(here) == len(left) and set(here) == left:
-            return True
-    return False
+    entries = _entries_of(selector, band)
+    slot = len(port_prefixes(selector.port, selector.last))
+    lefts = (entries[done:] for done in range(slot, len(entries) + 1, slot))
+    return any(len(here) == len(left) and set(here) == set(left) for left in lefts)
 
 
 def has_only_own_parts(qdisc_output: str, filter_output: str) -> bool:
@@ -1024,6 +1085,21 @@ class NetEmImpairer(LinkImpairer):
     ) -> dict[tuple[int, Selector], bool]:
         """Read both outputs via :func:`clear_progress`."""
         return clear_progress(qdisc_output, filter_output, clears)
+
+    @override
+    def parse_unfinished(
+        self,
+        *,
+        qdisc_output: str,
+        filter_output: str,
+        band: int | None,
+        selector: Selector | None,
+        guard: Guard | None,
+    ) -> Unfinished | None:
+        """Read both outputs via :func:`parse_unfinished_outputs`."""
+        return parse_unfinished_outputs(
+            qdisc_output, filter_output, band=band, selector=selector, guard=guard
+        )
 
     @override
     def owns_parts(self, *, qdisc_output: str, filter_output: str) -> bool | None:

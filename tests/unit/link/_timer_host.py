@@ -17,7 +17,7 @@ exits 1 when one of several groups is gone, although it signalled the rest.
 import asyncio
 import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 import pytest
@@ -194,6 +194,7 @@ class TimerTable:
 
     before: list[_Hook] = field(default_factory=list)
     after: list[_Hook] = field(default_factory=list)
+    others: list[tuple[str, Callable[[], Awaitable[object]]]] = field(default_factory=list)
     before_nth: dict[int, Callable[[], None]] = field(default_factory=dict)
     after_nth: dict[int, Callable[[], None]] = field(default_factory=dict)
 
@@ -212,6 +213,13 @@ class TimerTable:
     def when(self, text: str, action: Callable[[], None], *, after: bool = False) -> None:
         """Run *action* once, before (or *after*) the next host command containing *text*."""
         (self.after if after else self.before).append(_Hook(text, action))
+
+    def meanwhile(self, text: str, work: Callable[[], Awaitable[object]]) -> None:
+        """Do *work* once, as another otto would, before the next command containing *text*.
+
+        That command waits until it is done, or for good when it never is.
+        """
+        self.others.append((text, work))
 
     def newest(self) -> int:
         """Return the group of the timer launched last."""
@@ -260,6 +268,9 @@ class TimerTable:
         """
         self.count += 1
         nth = self.count
+        for other in [one for one in self.others if one[0] in command]:
+            self.others.remove(other)
+            await other[1]()
         self._hooks(self.before, command)
         self.before_nth.pop(nth, lambda: None)()
         await asyncio.sleep(0)

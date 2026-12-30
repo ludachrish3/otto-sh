@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from .params import LinkImpairer as LinkImpairer
     from .params import ScopedState as ScopedState
     from .params import Selector as Selector
+    from .params import Unfinished as Unfinished
     from .params import canonical_key as canonical_key
     from .params import equivalent as equivalent
     from .params import parse_percent as parse_percent
@@ -131,6 +132,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "LinkImpairer": "otto.link.params",
     "ScopedState": "otto.link.params",
     "Selector": "otto.link.params",
+    "Unfinished": "otto.link.params",
     "canonical_key": "otto.link.params",
     "equivalent": "otto.link.params",
     "parse_percent": "otto.link.params",
@@ -203,6 +205,7 @@ __all__ = [
     "RepairReport",
     "ScopedState",
     "Selector",
+    "Unfinished",
     "Way",
     "build_impairer",
     "canonical_key",

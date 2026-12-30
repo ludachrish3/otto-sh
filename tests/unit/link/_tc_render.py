@@ -11,9 +11,10 @@ import re
 import shlex
 import subprocess
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from otto.link.netem import NetEmImpairer, netem_args
-from otto.link.params import ImpairmentParams, Selector
+from otto.link.params import ImpairmentParams, ScopedState, Selector
 from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.ip_link import LINK_LO, link_line, links_with
@@ -71,6 +72,18 @@ def render_scoped_tree(mapping: dict[Selector, tuple[int, ImpairmentParams]]) ->
         for cmd in imp.scoped_filter_commands(netdev="eth1.100", band=band, selector=selector)
     ]
     return ScopedTree(qdisc, filter_show_text(cmds))
+
+
+class _Tree(Protocol):
+    qdisc: str
+    filters: list[str]
+
+
+def tree_state(tree: _Tree) -> ScopedState:
+    """What otto reads of a model tree, or of the one that a model host has at its root."""
+    return NetEmImpairer().parse_scoped(
+        qdisc_output=tree.qdisc, filter_output=filter_show_text(tree.filters)
+    )
 
 
 def filter_show_text(add_commands: list[str], *, modern: bool = False) -> str:
