@@ -17,7 +17,19 @@ from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, LinkImpairer, Selector, Unfinished
 from otto.link.receive import device_commands, redirect_commands
 
-from ._impaired_host import AT_PORT, D7, D50, FORMS, L5, PORT, SCOPES, SIBLING, WAYS, Host
+from ._impaired_host import (
+    AT_PORT,
+    AT_SIBLING,
+    D7,
+    D50,
+    FORMS,
+    L5,
+    PORT,
+    SCOPES,
+    SIBLING,
+    WAYS,
+    Host,
+)
 from ._link_shared import _warnings
 from ._receive_model import SECOND_FILTER
 from ._timer_host import VirtualClock, install_clock
@@ -341,3 +353,53 @@ async def test_a_rollback_ends_only_the_timer_that_it_started(
     assert bed.own(first, selector) == ImpairmentParams(delay_ms=50.0, loss_pct=5.0)
     [said] = _warnings(caplog)
     assert "somebody else has changed the impairment since" in said
+
+
+@pytest.mark.asyncio
+@FORMS
+@WAYS
+@pytest.mark.parametrize("rejected", [False, True], ids=["alone", "and the next is rejected"])
+@pytest.mark.parametrize(
+    ("first", "asked"),
+    [
+        (None, {"delay": 50}),
+        (50, {"loss": 5}),
+        (50, {"loss": 5, "expire": 600}),
+        (50, {"delay": 0}),
+    ],
+    ids=["new", "changed", "with a timer", "cleared"],
+)
+async def test_a_port_that_expired_during_a_change_of_another_stays_gone(
+    first: int | None, asked: dict[str, Any], rejected: bool, way: str, form: str
+) -> None:
+    """Its timer has done its work and is no more, so nothing would clear it a second time."""
+
+    async def one(nth: int | None) -> int:
+        bed = Host()
+        [timer] = await bed.impair(form, way, delay=7, expire=600, **AT_SIBLING)
+        if first is not None:
+            await bed.impair(form, way, delay=first, **AT_PORT)
+
+        def expire() -> None:
+            bed.timers.fire(timer)
+            assert bed.own(way, SIBLING) is None, nth
+            if rejected:
+                bed.model.fail_nth = bed.model.changes + 1
+
+        before = bed.timers.count
+        if nth is not None:
+            bed.timers.after_nth[before + nth] = expire
+        failed = await _raised(bed.impair(form, way, **asked, **AT_PORT))
+        commands = bed.timers.count - before
+        if nth is None:
+            assert failed is None
+            assert bed.own(way, SIBLING) == D7
+        else:
+            assert bed.own(way, SIBLING) is None, nth
+            assert timer not in bed.timers.alive(), nth
+        return commands
+
+    commands = await one(None)
+    assert commands > 6
+    for nth in range(1, commands + 1):
+        await one(nth)
