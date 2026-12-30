@@ -163,8 +163,9 @@ SAID = {
 }
 WITHOUT_MARK = (
     "test1/eth1.100 has a netem qdisc without otto's mark, so otto does not touch it from the "
-    "host. An earlier release of otto may have placed it; if so, 'otto link repair <link>' clears "
-    "it when a link places on eth1.100"
+    "host. An earlier release of otto may have placed it. If so, 'otto link repair <link>' clears "
+    "it when a link places on eth1.100. That also removes every qdisc under it, whoever made it: "
+    "'tc qdisc show dev eth1.100' on test1 shows them"
 )
 
 

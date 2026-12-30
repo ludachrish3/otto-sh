@@ -1103,7 +1103,8 @@ def test_what_the_log_advises_when_the_host_stays_lost(
 ) -> None:
     """A repair would also end what was there before a replacement, so only a look is advised.
 
-    A timer that may be left paused has its own sentence, with what ends it.
+    A timer that may be left paused has its own sentence, with what ends it. Both forms
+    name the interface itself, because the route of a link can have moved.
     """
     said: list[str] = []
     for form in ("link", "host"):
@@ -1121,10 +1122,9 @@ def test_what_the_log_advises_when_the_host_stays_lost(
     clears = "otto host test1 repair -i eth1 --direction out"
     assert "look with 'otto host test1 impairments'" in unknown
     assert (f"run '{clears}'" in unknown) == (not before)
-    assert timers.endswith(f"run '{clears}'") == bool(before)
-    ours = link.replace("otto link list", "otto host test1 impairments")
-    ours = ours.replace("otto link repair edge", clears).replace(" (both directions)", "")
-    assert host == ours
+    every = f"run '{clears}', which clears every port there"
+    assert timers.endswith(every) == bool(before)
+    assert host == link
 
 
 UNREAD = {
@@ -1256,10 +1256,7 @@ def test_a_timer_that_was_to_go_does_not_run_again(
 def test_timers_that_cannot_be_listed_again_are_named_with_a_way_out(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    for form, command in (
-        ("link", "otto link repair edge"),
-        ("host", "otto host test1 repair -i eth1 --direction out"),
-    ):
+    for form in ("link", "host"):
         bed = Bed()
         assert bed.do(form, DELAY, way="out").error is None
         [timer] = bed.model.timers.running()
@@ -1273,7 +1270,7 @@ def test_timers_that_cannot_be_listed_again_are_named_with_a_way_out(
             assert bed.do(form, ("repair", {})).error is not None
         said = " ".join(r.getMessage() for r in caplog.records)
         assert f"expire timer(s) {timer} on test1 may be left behind" in said
-        assert f"run '{command}'" in said
+        assert "run 'otto host test1 repair -i eth1 --direction out'" in said
 
 
 ####################

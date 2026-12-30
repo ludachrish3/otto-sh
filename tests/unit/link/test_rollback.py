@@ -4,7 +4,6 @@ Every case drives the change and its rollback together, as an impair does.
 """
 
 import asyncio
-import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -36,8 +35,9 @@ from otto.link.sitecore import (
 )
 from otto.result import CommandResult, Status
 
+from ._link_shared import _warnings
 from ._receive_model import Ifb, ReceiveHost
-from ._tc_render import GUARDED_ROOT_LINE, ROOT_LINE, KernelHost, filter_show_text
+from ._tc_render import GUARDED_ROOT_LINE, ROOT_LINE, KernelHost, tree_state
 from ._timer_host import install_clock
 from .test_roots import _CannotSay
 
@@ -101,11 +101,7 @@ class _OwnFilterRead(NetEmImpairer):
 
 
 def _state(host: KernelHost) -> ScopedState:
-    return imp.parse_scoped(qdisc_output=host.qdisc, filter_output=filter_show_text(host.filters))
-
-
-def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    return tree_state(host)
 
 
 async def _interrupted(host: KernelHost, text: str, work, *, then: Callable[[], None]) -> None:
@@ -823,7 +819,7 @@ class TestWhatAnInterfaceReceives:
         [warning] = _warnings(caplog)
         assert "'otto link list'" in warning
         port = "otto link repair edge --port 5201 --proto tcp"
-        assert f"run '{port}' (both directions) if anything of this is left" in warning
+        assert f"if anything of this is left, run '{port}' (both directions)" in warning
         assert "'otto link repair edge'" not in warning
 
     @pytest.mark.asyncio
