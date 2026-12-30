@@ -1,0 +1,213 @@
+"""The bed's package client (``scripts/bed/registry.py``) against a registry on 127.0.0.1."""
+
+import json
+import time
+
+import pytest
+
+from scripts.bed import registry
+from scripts.bed.registry import Layer, Package, RegistryError
+from tests.unit.scripts._registry_harness import (
+    BEARER,
+    NAME,
+    FakeRegistry,
+    closed_address,
+    digest_of,
+)
+
+TOKEN = "s3cret-pat-value"
+
+
+@pytest.fixture
+def fake():
+    server = FakeRegistry()
+    server.start()
+    yield server
+    server.stop()
+
+
+def _package(fake, token=TOKEN):
+    return Package(NAME, "actor", token, fake.address)
+
+
+def _soon() -> float:
+    return time.monotonic() + 20
+
+
+def _image_manifest(layers):
+    return json.dumps(
+        {"schemaVersion": 2, "config": {"digest": "sha256:" + "0" * 64}, "layers": layers}
+    ).encode()
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+def test_a_tag_that_is_not_there_is_none_and_nothing_else_is(fake, status):
+    package = _package(fake)
+    assert package.digest_of("host-1", _soon()) is None
+    fake.answers[("GET", f"/v2/{NAME}/manifests/")] = (status, b"no")
+    with pytest.raises(RegistryError, match=str(status)):
+        package.digest_of("host-1", _soon())
+
+
+def test_a_refused_connection_is_a_registry_error_with_its_cause():
+    package = Package(NAME, "a", TOKEN, closed_address())
+    with pytest.raises(RegistryError, match=r"(?i)refused"):
+        package.digest_of("host-1", _soon())
+
+
+@pytest.mark.parametrize("body", [b"<html>nope</html>", b"[]"])
+def test_an_answer_of_another_shape_is_a_registry_error(fake, body):
+    fake.manifests["host-1"] = body
+    with pytest.raises(RegistryError):
+        _package(fake).digest_of("host-1", _soon())
+
+
+def test_a_manifest_of_two_layers_is_not_a_workspaces_part(fake):
+    text = _image_manifest(
+        [{"digest": "sha256:" + "1" * 64, "size": 1}, {"digest": "sha256:" + "2" * 64, "size": 1}]
+    )
+    fake.manifests[digest_of(text)] = text
+    with pytest.raises(RegistryError, match="layer"):
+        _package(fake).only_layer(digest_of(text), _soon())
+
+
+def test_the_one_layer_of_a_manifest_is_returned(fake):
+    text = _image_manifest([{"digest": "sha256:" + "1" * 64, "size": 7}])
+    fake.manifests[digest_of(text)] = text
+    assert _package(fake).only_layer(digest_of(text), _soon()) == Layer("sha256:" + "1" * 64, 7)
+
+
+def test_digest_of_is_the_hash_of_the_bytes_served(fake):
+    text = _image_manifest([])
+    fake.manifests["host-1"] = text
+    assert _package(fake).digest_of("host-1", _soon()) == digest_of(text)
+
+
+def test_a_manifest_that_does_not_hash_to_its_digest_is_refused(fake):
+    wanted = digest_of(b"what was asked for")
+    fake.manifests[wanted] = _image_manifest([])
+    with pytest.raises(RegistryError, match="hash"):
+        _package(fake).manifest(wanted, _soon())
+    with pytest.raises(RegistryError, match="sha256"):
+        _package(fake).manifest("sha512:abc", _soon())
+
+
+def test_the_login_does_not_follow_a_redirect(fake):
+    body = b"layer bytes"
+    fake.blobs[digest_of(body)] = body
+    got = []
+    _package(fake).read_blob(Layer(digest_of(body), len(body)), got.append, _soon())
+    assert b"".join(got) == body
+    first = next(s for s in fake.seen if s.path.startswith(f"/v2/{NAME}/blobs/"))
+    second = next(s for s in fake.seen if s.path.startswith("/store/"))
+    assert first.headers["authorization"] == f"Bearer {BEARER}"
+    assert "authorization" not in second.headers
+    login = next(s for s in fake.seen if s.path == "/token")
+    assert login.headers["authorization"].startswith("Basic ")
+
+
+def test_without_a_token_the_token_service_is_asked_without_a_login(fake):
+    _package(fake, token="").digest_of("host-1", _soon())
+    login = next(s for s in fake.seen if s.path == "/token")
+    assert "authorization" not in login.headers
+    assert login.query["scope"] == [f"repository:{NAME}:pull"]
+
+
+@pytest.mark.parametrize(
+    "served",
+    [b"layer bytez", b"layer", b"layer bytes and more"],
+    ids=["changed byte", "short", "long"],
+)
+def test_a_blob_is_checked_while_it_is_read(fake, served):
+    body = b"layer bytes"
+    fake.blobs[digest_of(body)] = served
+    with pytest.raises(RegistryError):
+        _package(fake).read_blob(Layer(digest_of(body), len(body)), lambda chunk: None, _soon())
+
+
+def test_a_long_blob_stops_before_the_end_is_read(fake):
+    body = b"x" * 10
+    fake.blobs[digest_of(body)] = b"x" * (3 << 20)
+    got = []
+    with pytest.raises(RegistryError, match="longer"):
+        _package(fake).read_blob(Layer(digest_of(body), 10), got.append, _soon())
+    assert sum(map(len, got)) < (3 << 20)
+
+
+def test_the_tag_is_written_last(fake, tmp_path):
+    path = tmp_path / "w.tar.zst"
+    path.write_bytes(b"archive" * 1000)
+    digest = _package(fake).push_file("workspaces-arm-abc", path, {"sh.otto.bed.key": "k"})
+    writes = [(s.method, s.path) for s in fake.seen if s.method == "PUT"]
+    kinds = ["manifest" if "/manifests/" in p else "blob" for _, p in writes]
+    assert kinds == ["blob", "blob", "manifest"]
+    assert writes[-1][1].endswith("/manifests/workspaces-arm-abc")
+    blob_digest = digest_of(b"archive" * 1000)
+    assert fake.blobs[blob_digest] == b"archive" * 1000
+    stored = json.loads(fake.manifests["workspaces-arm-abc"])
+    assert stored["annotations"] == {"sh.otto.bed.key": "k"}
+    assert stored["layers"] == [
+        {
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+zstd",
+            "digest": blob_digest,
+            "size": 7000,
+        }
+    ]
+    assert stored["artifactType"] == "application/vnd.otto.bed.workspaces"
+    assert digest == digest_of(fake.manifests["workspaces-arm-abc"])
+    upload = next(s for s in fake.seen if s.method == "PUT" and "/upload/" in s.path)
+    assert upload.query["_state"] == ["kept"]
+    assert upload.headers["content-length"] == "7000"
+    token = next(s for s in fake.seen if s.path == "/token")
+    assert token.query["scope"] == [f"repository:{NAME}:pull,push"]
+
+
+def test_an_upload_location_on_another_host_is_refused(fake, tmp_path):
+    path = tmp_path / "f"
+    path.write_bytes(b"x")
+    fake.answers[("POST", f"/v2/{NAME}/blobs/uploads/")] = (202, b"")
+    original = registry.Package._location
+
+    def elsewhere(self, base, location):
+        return original(self, base, "http://evil.example/upload/1")
+
+    registry.Package._location = elsewhere
+    try:
+        with pytest.raises(RegistryError, match="host"):
+            _package(fake).push_file("t", path, {})
+    finally:
+        registry.Package._location = original
+
+
+def test_an_upload_that_is_not_accepted_with_a_location_is_an_error(fake, tmp_path):
+    path = tmp_path / "f"
+    path.write_bytes(b"x")
+    fake.answers[("POST", f"/v2/{NAME}/blobs/uploads/")] = (202, b"")
+    with pytest.raises(RegistryError, match="Location"):
+        _package(fake).push_file("t", path, {})
+
+
+def test_tags_reads_every_page(fake):
+    fake.pages = [["a", "b"], ["c"]]
+    assert _package(fake).tags() == ["a", "b", "c"]
+    assert sum(1 for s in fake.seen if s.path.endswith("/tags/list")) == 2
+
+
+def test_the_token_is_in_no_error_text(fake, tmp_path):
+    package = _package(fake)
+    texts = []
+    for status in (401, 403, 429, 500):
+        fake.answers[("GET", f"/v2/{NAME}/manifests/")] = (status, TOKEN.encode())
+        with pytest.raises(RegistryError) as caught:
+            package.digest_of("t", _soon())
+        texts.append(str(caught.value))
+    fake.answers.clear()
+    fake.answers[("GET", "/token")] = (401, TOKEN.encode())
+    with pytest.raises(RegistryError) as caught:
+        package.digest_of("t", _soon())
+    texts.append(str(caught.value))
+    with pytest.raises(RegistryError) as caught:
+        Package(NAME, "a", TOKEN, closed_address()).digest_of("t", _soon())
+    texts.append(str(caught.value))
+    assert texts
+    assert not any(TOKEN in text or "Basic" in text for text in texts)
