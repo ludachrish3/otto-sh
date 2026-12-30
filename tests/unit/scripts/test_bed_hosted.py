@@ -455,7 +455,6 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
             guest_files=True,
             products="arm",
             headers=True,
-            by_hand=True,
         ),
         gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True),
         gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True),
@@ -477,7 +476,7 @@ def test_no_lane_that_starts_by_hand_is_hosted():
     assert not by_hand & set(gate_scope.HOSTED_LANES)
 
 
-def test_the_table_hosts_exactly_the_eight_proven_lanes():
+def test_the_table_hosts_exactly_the_nine_proven_lanes():
     assert gate_scope.HOSTED_LANES == {
         "make coverage-bed-unix": "coverage-bed-unix",
         "make conformance-bed-unix": "conformance-bed-unix",
@@ -487,6 +486,7 @@ def test_the_table_hosts_exactly_the_eight_proven_lanes():
         "make coverage-bed-modules": "coverage-bed-modules",
         gate_scope.STABILITY_UNIX: "stability-unix",
         gate_scope.STABILITY_EMBEDDED: "stability-embedded",
+        gate_scope.CAPTURES_LANE: "docs-captures-check",
     }
     assert all(key in hosted.RUNNER_LANES for key in gate_scope.HOSTED_LANES)
 

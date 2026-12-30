@@ -2569,7 +2569,7 @@ docs-captures: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Refresh EVERY docs exa
 	$(call bed_reap)
 	$(call bed_release)
 
-docs-captures-check: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Diff EVERY docs example capture against the bed -- a tip lane for src and example changes
+docs-captures-check: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Diff EVERY docs example capture against the bed. Hosted: GitHub runs it for src and example changes (`bed` check)
 	$(call bed_acquire_lab,docs-captures-check,$(CAPTURES_LABS))
 	$(call bed_reap)
 	@$(SAY) "docs example captures: full drift check (bed)"

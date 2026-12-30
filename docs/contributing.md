@@ -408,8 +408,8 @@ The guests part is three jobs. `firmware` builds the seven Zephyr firmware image
 checkout (about nine minutes cold) and keeps them as the artifact `firmware` of the run.
 `guest-files` keeps the files the guests download when they start (below) as the artifact
 `guest-files`. `guests-lane` runs the lanes that need the QEMU guests (`conformance-bed-guests`,
-`coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded` and the
-guests lanes of [the nightly](#the-nightlys-bed-lanes)) in the containers of the labs each
+`coverage-bed-guests`, `coverage-bed-modules`, `docs-captures-check`, `stability-unix`,
+`stability-embedded` and the guests lanes of [the nightly](#the-nightlys-bed-lanes)) in the containers of the labs each
 names, from those artifacts; it fetches and passes only the directories its lane's view needs, with
 `up --firmware` and `up --guest-files`, which check each directory against the checkout before any
 container starts. The Unix jobs do not wait for them.
@@ -512,7 +512,7 @@ oracle's exact line, or a soak's own line, which is also the command), the labs 
 downloads its view needs, and the group of guests whose Zephyr versions it builds the coverage
 products for, if any. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
 job matrices of the run: a pull request gets every lane that is neither hosted nor
-a nightly one (today none), a manual run gets the eight lanes that are not nightly ones (only when `lanes` is left
+a nightly one (today none), a manual run gets the nine lanes that are not nightly ones (only when `lanes` is left
 out), a push gets none, and a call gets exactly the
 lanes it lists (or the nightly ones, for the word `nightly`).
 
@@ -522,12 +522,15 @@ that builds kernel modules has: the release the module guests run, from
 `scripts/render_chaos_guest_seed.py` (`module_kernel_release`). The job then installs `gcc-13` and
 `kmod` through `scripts/ci_apt_install.sh`, and the two headers packages of that release from the guest
 files, so that the tests build their modules for the guests' kernel and not the
-runner's. The release is never written in the workflow.
+runner's. The release is never written in the workflow. `docs-captures-check` has the field too: it
+loads the kernel quickstart's module on the first of those guests, in one bed with the BusyBox and
+Zephyr guests.
 
-`coverage-bed-guests` also builds the coverage products (`tests/project3/product/build.sh`), which
-no other lane does. Its job alone makes what the build needs, with the one installer
+`coverage-bed-guests` also builds the coverage products (`tests/project3/product/build.sh`), and
+`docs-captures-check` the embedded quickstart's; no other lane builds for Zephyr. Their jobs alone
+make what the build needs, with the one installer
 (`scripts/bed/guests/zephyr_build.sh`, the script the `firmware` job runs): the job's checkout takes
-the embedded-gcov submodule for this lane only, and `zephyr_build.sh workspaces <group>` makes the
+the embedded-gcov submodule for these lanes only, and `zephyr_build.sh workspaces <group>` makes the
 workspaces, virtual environments and SDKs of the group of the lane's record, under `install_root` of
 `scripts/bed/zephyr_guests.json`, where the tests and the lab file's toolchains look (not under the
 runner's `$HOME`). The job makes that directory and its `build` directory first. None of it is
@@ -542,7 +545,7 @@ Open Actions, pick `bed` and run it on a branch with `runs` set to a number
 from 1 to 10. `lanes` is optional: a JSON list of lane keys, which are the lanes' local commands, or the
 word `nightly` for the nightly's six. Without it every copy runs every lane but the nightly ones. Each
 copy runs its lanes on fresh runners (the firmware, guest-files and
-base-images jobs run once, whatever `runs` is), so ten copies of all eight lanes are 84 jobs with
+base-images jobs run once, whatever `runs` is), so ten copies of all nine lanes are 94 jobs with
 `admission`, `firmware`, `guest-files` and `base-images`. From a terminal:
 
 ```bash
@@ -1063,9 +1066,8 @@ like a variable name is counted.
 
 ### Gating a branch before it lands
 
-A change under `src/otto` needs a local gate, because it reaches `make docs-captures-check`; a
-change that touches only tests, docs or CI usually does not (a test module in the bed half, or a
-bed script, can still reach a bed lane).
+Most changes need no local gate: GitHub runs their lanes. The one that does is a change to a test
+marked `kmodcov`, because it reaches `make kmodcov`, which only the lab VMs run.
 
 `make gate-scope` tells you which gates a commit needs. It reads the diff and
 prints two command lists: one for **this commit** (`HEAD^1..HEAD`, the first
@@ -1100,13 +1102,11 @@ local tip adds only what CI cannot run**: `make check-breaking` over the landing
 [hosted](#hosted-lanes) nor suspended: `make coverage-bed` (the bed half of
 `make coverage`'s selection) or its parts that are not, and the diff's own bed lanes ([the class table](#gate-class-table) below has every
 column). Today every bed lane is hosted or
-suspended but two: `make docs-captures-check` and `make kmodcov` still run here, for the diffs that
-reach them. The common trigger is plain: any change under `src/otto` reaches `make
-docs-captures-check`, so it needs a local gate.
+suspended but one: `make kmodcov` still runs here, for a diff that changes a test marked
+`kmodcov`.
 
-**When is a local gate needed?** Only when the diff reaches one of those lanes, and any change
-under `src/otto` does (`make docs-captures-check`). A tip that
-reaches none stamps nothing and needs no `make gate-tip` and no stamp: the pre-push hook lets
+**When is a local gate needed?** Only when the diff reaches that lane. A tip that
+does not stamps nothing and needs no `make gate-tip` and no stamp: the pre-push hook lets
 the branch through, `gate-admission` lets CI start, and once CI is green GitHub posts the
 `local-gate` status itself (the `local-gate-stamp` workflow, below). The static lanes (`make check-vocabulary`, `make check-python`,
 `make collect-check`), the hostless matrix, `make docs` and `make check-ts` are not local tip
@@ -1392,9 +1392,10 @@ running one. `check-breaking` is the one live goal: it reads the landing
 range, so the hook runs it at the push and CI's `lint-python` runs it over the
 pull request's range. Every other tip lane is a bed lane, a function of the tree. One that is
 neither hosted nor suspended is stamped; a hosted or suspended one is named and not stamped,
-and `collect-check` is no lane of the tip. A tip whose diff touches `src/` or a docs capture input (the
-example captures and the two capture scripts) also runs `make
-docs-captures-check`, a bed lane. A tip that names no lane to stamp
+and `collect-check` is no lane of the tip. A tip whose diff touches `src/` or a docs capture input
+(`CAPTURE_INPUTS`: the examples, the capture scripts and what they import, the Zephyr firmware, the
+locked dependencies) also reaches `make
+docs-captures-check`, a bed lane that is hosted. A tip that names no lane to stamp
 (`Plan.needs_local_gate` is false) needs no local gate.
 
 **`BED_REACH`** (`bed_reach()` in `scripts/gate_scope.py`) decides whether
@@ -1415,7 +1416,7 @@ hostless unit-test change therefore does not select `make coverage-bed`.
 Neither does a change to any other script: what it can break, the pull
 request's CI can see. That includes `scripts/gate_tip.py`, the runner around
 the lanes, and the scripts that build the web bundle. A script with a row of
-its own (the two capture scripts above) still selects that row's bed lane. A
+its own (the capture scripts above) still selects that row's bed lane. A
 bed test module's tip
 runs the whole bed half, not a `make quick` over the module: coarser and
 longer, the price of one lane.
@@ -1850,7 +1851,8 @@ counts. A carried stamp asks that, so a change that reaches the bed is never
 carried across, whoever runs its lanes.
 
 Today the table names `coverage-bed-unix`, `conformance-bed-unix`, `conformance-bed-guests`,
-`coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded` and `stability-tunnel`. A lane joins it after 30 green runs in a row on fresh runners, a break on
+`coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded`, `stability-tunnel`
+and `docs-captures-check`. A lane joins it after 30 green runs in a row on fresh runners, a break on
 purpose that turns it red, and a run whose every test has the outcome a local run of the same
 tree has. "By case" below says when one leaves.
 
@@ -2053,7 +2055,7 @@ refuses and says which, as in:
 
 ```text
 gate-tip: refusing refs/heads/ssh-retry (3f9a1c2d4e5b) — its gate is not stamped on tree 7b0c91ae2d44 (range 9e1d4b7a0c33..3f9a1c2d4e5b):
-  make docs-captures-check: no stamp
+  make kmodcov: no stamp
 run: make gate-tip   (on commit 3f9a1c2d4e5b), then push again.
 git push --no-verify skips this check; the local-gate status then stays absent and gate-admission holds the pull request's CI.
 ```
@@ -3475,8 +3477,12 @@ files under `docs/examples/captures/`, produced by
 every example project. Labless captures
 (`labless = true`) are diffed in the docs gate (`nox -s docs`,
 `make docs-lint`); bed captures are
-diffed by `make docs-captures-check` and refreshed by `make docs-captures`,
-both of which need the lab VMs. To refresh one: `uv run --no-sync python
+diffed by `make docs-captures-check`, which GitHub runs for every change that can move them, and
+refreshed by `make docs-captures`. By hand, both need the lab VMs. What differs only from bed to
+bed (a build date, a home directory, a forwarded port) is redacted, so both beds print one artifact.
+The kernel quickstart loads its module where the module tests do: on a module guest on GitHub, on
+`test1` on the lab VMs. When the check is red on a line that your change cannot have moved (a package
+update on one bed, for example), add a redaction rule for it in a pull request of its own. To refresh one: `uv run --no-sync python
 scripts/refresh_docs_captures.py --only <id>`; a capture in an ordered set
 (the manifest's `[ordered]` table) refreshes only with its whole set, so
 name every id in it. Never edit an artifact by hand
