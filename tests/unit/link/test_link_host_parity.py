@@ -23,6 +23,7 @@ from otto.cli.host import host_app
 from otto.cli.link import link_app
 from otto.host.connections import SessionEnds
 from otto.host.unix_host import UnixHost
+from otto.link.hostio import LinkCommandFailedError
 from otto.link.impairer import register_impairer
 from otto.link.manage import HOST_WORDS, impair_link, repair_link
 from otto.link.model import Link, LinkEndpoint
@@ -32,7 +33,15 @@ from otto.link.sentinel import parse_impair_timer
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
-from ._link_shared import FOREIGN, UNMARKED, SendsOnly, SilentHost, _leave
+from ._link_shared import (
+    FOREIGN,
+    UNMARKED,
+    SendsOnly,
+    SilentHost,
+    _leave,
+    _printing,
+    _warnings,
+)
 from ._receive_model import SECOND_FILTER, ReceiveHost
 from ._timer_host import install_clock
 from ._wired_host import CLIENT, SERVER, Wired, addresses, cli, logged_in, runner
@@ -549,6 +558,59 @@ def test_a_root_without_the_mark_is_a_links_only(verb: str) -> None:
         said = bed.do(form, (verb, options))
         assert ("without otto's mark" in said.text) == form.startswith("host"), form
         assert bool(said.error or said.status) == form.startswith("host")
+
+
+KEPT = {
+    "rate": ({"rate": "10mbit"}, {"rate": 0}, "rate 0"),
+    "corrupt": ({"corrupt": 1}, {"corrupt": 0}, "corrupt 0%"),
+    "reorder": ({"reorder": 25}, {"reorder": 0}, "reorder 0%"),
+}
+"""What the kernel keeps of a netem when a later command does not name it."""
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+@pytest.mark.parametrize("guarded", [True, False])
+@pytest.mark.parametrize("port", [{}, {"port": 5201, "proto": "tcp"}], ids=["whole", "port"])
+@pytest.mark.parametrize("kept", KEPT)
+def test_a_parameter_that_the_kernel_keeps_is_cleared(
+    kept: str, port: dict[str, Any], guarded: bool, way: str, form: str
+) -> None:
+    given, cleared, words = KEPT[kept]
+    bed = Bed(guarded=guarded)
+    for options in ({"delay": 50, **given}, {"delay": 20}):
+        assert bed.do(form, ("impair", {**options, **port}), way=way).error is None
+    assert not any(words in command for command in bed.model.sudo_commands), "it is only kept"
+    said = bed.do(form, ("impair", {**cleared, **port}), way=way)
+    assert said.error is None, said.text
+    [line] = _netems(bed, "eth1" if way == "out" else IFB)
+    assert line.endswith(" limit 1000 delay 20ms")
+    assert sum(words in command for command in bed.model.sudo_commands) == 1
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+@pytest.mark.parametrize("port", [{}, {"port": 5201, "proto": "tcp"}], ids=["whole", "port"])
+@pytest.mark.parametrize("kept", KEPT)
+def test_a_rollback_clears_what_the_kernel_keeps(
+    kept: str, port: dict[str, Any], way: str, form: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    given, _cleared, _words = KEPT[kept]
+    bed, dev = Bed(), "eth1" if way == "out" else IFB
+    assert bed.do(form, ("impair", {"delay": 50, **port}), way=way).error is None
+
+    def garbled() -> None:
+        _printing(bed.model, f"tc qdisc show dev {dev}", lambda _said: "", nth=1)
+
+    bed.model.timers.when(f"tc qdisc replace dev {dev}", garbled, after=True)
+    assert bed.do(form, ("impair", {**given, **port}), way=way).error is LinkCommandFailedError
+    [line] = _netems(bed, dev)
+    assert line.endswith(" limit 1000 delay 50ms")
+    assert _warnings(caplog) == []
+
+
+def _netems(bed: Bed, dev: str) -> list[str]:
+    return [line for line in bed.model.tree(dev).qdisc.splitlines() if " netem " in line]
 
 
 ####################

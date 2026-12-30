@@ -117,6 +117,58 @@ def device_of(command: str) -> str:
     return words[words.index("dev") + 1] if "dev" in words else ""
 
 
+_KEPT_BY_THE_KERNEL = ("reorder", "corrupt", "rate")
+"""What a netem keeps when a ``replace`` with its handle leaves it out. The rest is reset."""
+
+_NETEM_ORDER = ("delay", "loss", "duplicate", "reorder", "corrupt", "rate")
+_UNIT_US = {"us": 1, "ms": 1000, "s": 1_000_000}
+
+
+def _printed_time(text: str) -> str:
+    """How iproute2 6.1 prints the time it was given as *text*: three digits, or whole us.
+
+    netem keeps it in steps of 64 ns, rounded down.
+    """
+    number = re.fullmatch(r"([0-9.e+-]+?)(us|ms|s)", text)
+    assert number is not None, text
+    us = int(float(number[1]) * _UNIT_US[number[2]])  # iproute2 6.1 takes whole ones only
+    us = us * 1000 // 64 * 64 // 1000
+    if us >= 1_000_000:
+        return f"{us / 1_000_000:.3g}s"
+    return f"{us / 1000:.3g}ms" if us >= 1000 else f"{us}us"
+
+
+def _netem_words(args: str) -> dict[str, str]:
+    """Return the parameters in *args*, as a command or a listing has them, by their names."""
+    found: dict[str, str] = {}
+    words, i = args.split(), 0
+    while i < len(words):
+        word, i = words[i], i + 1
+        if word not in _NETEM_ORDER:
+            continue
+        values = [words[i]]
+        if word == "delay" and re.match(r"[0-9.]+", "".join(words[i + 1 : i + 2])):
+            values.append(words[i + 1])
+        i += len(values)
+        found[word] = " ".join(values)
+    return found
+
+
+def netem_shown(args: str, live: str = "") -> str:
+    """What ``tc qdisc show`` prints of a netem after a ``replace`` with *args*.
+
+    *live* is the line of the netem that has the same handle, if there is one.
+    Measured on Linux 6.8 with iproute2 6.1.0: the kernel changes that one in place.
+    """
+    asked, had = _netem_words(args), _netem_words(live)
+    now = {**{word: had[word] for word in _KEPT_BY_THE_KERNEL if word in had}, **asked}
+    if "delay" in asked:
+        now["delay"] = " ".join(map(_printed_time, asked["delay"].split()))
+    now = {word: value for word, value in now.items() if value not in ("0", "0%", "0us", "0bit")}
+    shown = [f"{word} {now[word]}" for word in _NETEM_ORDER if word in now]
+    return " ".join(["limit 1000", *shown])
+
+
 class TcRejectedError(Exception):
     """The kernel refuses the command, as it refuses to delete what is not there."""
 
@@ -153,7 +205,8 @@ def apply_tc(qdisc: str, filters: list[str], command: str) -> str:
         kind = words[words.index("handle") + 2]
         if kind == "netem":
             args = " ".join(words[words.index("netem") + 1 :])
-            new_root = f"qdisc netem {handle} root refcnt 2 limit 1000 {args}"
+            live = root if root is not None and root.split()[1:3] == ["netem", handle] else ""
+            new_root = f"qdisc netem {handle} root refcnt 2 {netem_shown(args, live)}"
         else:
             bands = words[words.index("bands") + 1]
             priomap = " ".join(words[words.index("priomap") + 1 :])
@@ -175,10 +228,9 @@ def apply_tc(qdisc: str, filters: list[str], command: str) -> str:
         handle = words[words.index("handle") + 1]
         args = " ".join(words[words.index("netem") + 1 :])
         kept = [line for line in lines if f"parent {parent} " not in line]
-        return "".join(
-            f"{line}\n"
-            for line in [*kept, f"qdisc netem {handle} parent {parent} limit 1000 {args}"]
-        )
+        place = f"qdisc netem {handle} parent {parent} "
+        live = next((line for line in lines if line.startswith(place)), "")
+        return "".join(f"{line}\n" for line in [*kept, place + netem_shown(args, live)])
     if command.startswith("tc filter add"):
         filters.append(command)
         return qdisc

@@ -5118,6 +5118,7 @@ member	otto.link:LinkImpairer.guard_filter_commands	method	sync	KO:netdev:- KO:g
 member	otto.link:LinkImpairer.guarded_leaf_command	method	sync	KO:netdev:- KO:params:-
 member	otto.link:LinkImpairer.guarded_root_command	method	sync	KO:netdev:- KO:shape:-
 member	otto.link:LinkImpairer.host_families	attribute
+member	otto.link:LinkImpairer.kept_params	attribute
 member	otto.link:LinkImpairer.link_read_command	method	sync	KO:netdev:-
 member	otto.link:LinkImpairer.own_leaf	attribute
 member	otto.link:LinkImpairer.own_roots	attribute
@@ -5167,6 +5168,7 @@ member	otto.link:NetEmImpairer.guard_filter_commands	method	sync	KO:netdev:- KO:
 member	otto.link:NetEmImpairer.guarded_leaf_command	method	sync	KO:netdev:- KO:params:-
 member	otto.link:NetEmImpairer.guarded_root_command	method	sync	KO:netdev:- KO:shape:-
 member	otto.link:NetEmImpairer.host_families	attribute
+member	otto.link:NetEmImpairer.kept_params	attribute
 member	otto.link:NetEmImpairer.link_read_command	method	sync	KO:netdev:-
 member	otto.link:NetEmImpairer.own_leaf	attribute
 member	otto.link:NetEmImpairer.own_roots	attribute

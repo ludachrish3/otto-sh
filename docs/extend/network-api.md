@@ -85,6 +85,12 @@ Which impairer a placement host actually uses is resolved the same way as
   mode the link's two endpoints may legitimately resolve to different
   impairers.
 
+Each command has to leave exactly its `params` on the interface. A kernel can keep a
+parameter of the qdisc that is there when the command does not name it, as Linux does
+for a rate, corruption and reordering of `netem`. Put the names of those fields of
+`ImpairmentParams` in `kept_params`. Your builder then gets such a field as an
+explicit zero (`0.0`, or `"0"` for the rate) when the impairment that is there has it and
+the new one does not. The default is empty.
 
 ## Custom impairers and `--port`
 

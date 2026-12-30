@@ -8,7 +8,7 @@ the commands instead of ordering the impairer's builders itself, and
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from typing_extensions import final
 
@@ -74,6 +74,24 @@ def selector_removal_commands(
     return list(
         impairer.scoped_clear_selector_commands(netdev=netdev, band=band, selector=selector)
     )
+
+
+def _over(
+    impairer: LinkImpairer, params: ImpairmentParams, live: ImpairmentParams | None
+) -> ImpairmentParams:
+    """Return *params* as a builder needs them to replace *live*, which may be ``None``.
+
+    What the kernel would keep of *live* is an explicit zero in them. It is named
+    only where it is, so a ``tc`` that does not know an option is not asked for it.
+    """
+    if live is None:
+        return params
+    dropped = {
+        name: "0" if name == "rate" else 0.0
+        for name in impairer.kept_params
+        if getattr(params, name) is None and getattr(live, name) is not None
+    }
+    return replace(params, **dropped)
 
 
 def _addition_commands(
@@ -145,7 +163,8 @@ def _scoped_commands(
                     impairer, netdev, band=band, selector=selector, params=params
                 )
             elif kept[1] != params or selector == refresh:
-                yield impairer.scoped_band_command(netdev=netdev, band=band, params=params)
+                over = _over(impairer, params, kept[1])
+                yield impairer.scoped_band_command(netdev=netdev, band=band, params=over)
         return
     if not root_sent:
         yield impairer.scoped_root_command(netdev=netdev)
@@ -261,10 +280,12 @@ def _impair_phase(
     elif target.kind == "whole":
         if target.whole is None:
             raise ValueError("a whole-link state needs its parameters")
+        same_root = current is not None and (current.guard is None) == (target.guard is None)
+        params = _over(impairer, target.whole, current.whole if current and same_root else None)
         if target.guard is None:
-            yield impairer.apply_command(netdev, params=target.whole)
+            yield impairer.apply_command(netdev, params=params)
         else:
-            yield impairer.guarded_leaf_command(netdev=netdev, params=target.whole)
+            yield impairer.guarded_leaf_command(netdev=netdev, params=params)
     elif route is None:
         yield from _scoped_commands(
             impairer, netdev, current=current, target=target, refresh=refresh
