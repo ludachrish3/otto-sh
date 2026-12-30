@@ -7,7 +7,8 @@ login traffic is exempt, so the open session, a new login and the repair still
 work while a ping from ``test4`` is lost. A second test puts a small delay on
 what the guest sends and receives there, and has the guest list both by itself.
 Others do it without a link: the guest finds that interface by itself, impairs
-both ways, and is repaired by itself or by its own timers.
+both ways, and is repaired by itself or by its own timers. Blocks impair it only
+while they run, over a delay that has to be there again after them.
 A last group uses the guest's data interface, which otto does not log in through:
 an expire timer comes due there after somebody else put a qdisc in the place of
 the impairment, and has to leave that one alone.
@@ -29,6 +30,7 @@ from typing import Any
 
 import pytest
 
+from otto.host import daemon
 from otto.host.daemon import short_launch_command
 from otto.host.factory import create_host_from_dict
 from otto.host.host import exec_own
@@ -43,19 +45,20 @@ from otto.link import (
     Selector,
     Way,
     impair_link,
+    impaired_link,
     manage,
     repair_link,
 )
+from otto.link.commands import timer_script_in
 from otto.link.params import FIRST_SELECTOR_BAND
 from otto.link.receive import (
     filter_command,
     qdisc_command,
     read_receive_side,
 )
-from otto.link.sentinel import IMPAIR_PS_COMMAND, parse_impair_ps
 from otto.link.site import Site
-from otto.link.sitecore import WHOLE_CLEAR, clear_of
-from otto.link.timers import HeldTimer, identify_timers
+from otto.link.sitecore import WHOLE_CLEAR, clear_of, read_site
+from otto.link.timers import HeldTimer, find_timers
 from otto.logger.mode import LogMode
 from otto.utils import wait_for_async
 from tests._fixtures import guard_safety
@@ -87,6 +90,8 @@ _SOMEBODYS_ROOT = "qdisc tbf 8002: root"
 """How ``tc qdisc show`` begins with it."""
 _LINK_ID = "guest-management"
 _EXPIRE_S = 60
+_EARLIER_S = 200
+"""The expire of what a block has to put back, shorter than that of the block."""
 _SHORT_EXPIRE_S = 30
 """Long enough to replace the impairment before the timer comes due. The test checks that."""
 _CMD_TIMEOUT = 30.0
@@ -294,16 +299,170 @@ async def test_a_guest_heals_by_its_own_timers() -> None:
         await guard_safety.assert_loses_all_but_logins(guest, _NETDEV, _LOGIN_PORT)
         assert not await _is_answered(hop, guest)
 
-        async def is_healed() -> bool:
-            return await guard_safety.expire_timers(guest) == []
-
-        await wait_for_async(
-            is_healed,
-            2 * _EXPIRE_S,
-            interval=1.0,
-            on_timeout=f"the expire timers on {guest.id} did not end",
-        )
+        await _until_no_timer(guest, 2 * _EXPIRE_S)
         await _assert_as_before(hop, guest)
+
+
+async def _held_timers(guest: Any) -> list[HeldTimer]:
+    """The expire timers on *guest*, with the command line of each. None of them is touched."""
+    held: list[HeldTimer] = []
+    await find_timers(guest, lambda _timer: True, held)
+    return held
+
+
+async def _until_no_timer(guest: Any, bound_s: float) -> None:
+    async def is_done() -> bool:
+        return await guard_safety.expire_timers(guest) == []
+
+    await wait_for_async(
+        is_done,
+        bound_s,
+        interval=1.0,
+        on_timeout=f"the expire timers on {guest.id} did not end",
+    )
+
+
+async def _until_seconds_left(guest: Any, seconds: float) -> None:
+    """Wait until every expire timer on *guest* has at most *seconds* to go."""
+
+    async def is_there() -> bool:
+        ends = [timer.ends_at for timer in await _held_timers(guest)]
+        assert ends, "the timers are gone"
+        return all(end is not None and end - daemon.clock() <= seconds for end in ends)
+
+    await wait_for_async(
+        is_there,
+        _EXPIRE_S,
+        interval=1.0,
+        on_timeout=f"the expire timers on {guest.id} do not get older",
+    )
+
+
+def _sleep_of(timer: HeldTimer) -> float:
+    script = timer_script_in(timer.args)
+    assert script is not None, timer.args
+    return script.sleep
+
+
+async def _assert_delayed(guest: Any, delay_ms: float) -> None:
+    """Both ways across the guest's interface have this delay and nothing else."""
+    found = await guest.impairments(interface=_NETDEV)
+    assert found.unread == ()
+    delay = ImpairmentParams(delay_ms=delay_ms)
+    assert [(e.way, e.selector, e.params) for e in found.entries] == [
+        (Way.OUT, None, delay),
+        (Way.IN, None, delay),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_block_on_a_guest_restores_what_was_there() -> None:
+    """All is lost inside the block, and after it the delay is back, with a timer for each way.
+
+    Each of those keeps the end of the earlier one. The block is left when its own
+    timers are ten seconds old, so a sleep that was started afresh is longer.
+    """
+    async with _guest_alone() as (hop, guest):
+        await guest.impair(delay=20, expire=_EARLIER_S)
+        before = await _held_timers(guest)
+        assert [_sleep_of(timer) for timer in before] == [_EARLIER_S] * 2
+
+        async with guest.impaired(loss=100, expire=_TEST_BOUND_S):
+            inside = await _held_timers(guest)
+            assert len(inside) == 2, inside
+            await guard_safety.assert_loses_all_but_logins(guest, _NETDEV, _LOGIN_PORT)
+            assert not await _is_answered(hop, guest)
+            await _until_seconds_left(guest, _TEST_BOUND_S - 10)
+
+        await _assert_delayed(guest, 20.0)
+        assert await _is_answered(hop, guest), "the guest does not answer after the block"
+        after = await _held_timers(guest)
+        assert {timer.timer.way for timer in after} == {Way.OUT, Way.IN}
+        assert len(after) == 2, after
+        assert not {t.group for t in after} & {t.group for t in [*before, *inside]}, after
+        assert not any(timer.found_stopped for timer in after), after
+        device = (await read_receive_side(guest, _NETDEV)).device
+        for timer in after:
+            site = Site(guest.id, _NETDEV, timer.timer.way)
+            tree_on = _NETDEV if site.way is Way.OUT else device
+            assert clear_of(NetEmImpairer(), site, timer, tree_on) == WHOLE_CLEAR, timer
+        assert all(0 < _sleep_of(timer) <= _EARLIER_S - 5 for timer in after), after
+
+
+@pytest.mark.asyncio
+async def test_a_block_whose_own_timer_ended() -> None:
+    """The guest heals inside the block, and the block still puts the earlier delay back."""
+    async with _guest_alone() as (hop, guest):
+        await guest.impair(delay=20)
+        assert await guard_safety.expire_timers(guest) == []
+
+        async with guest.impaired(loss=100, expire=_EXPIRE_S) as report:
+            assert [entry.timer_seen for entry in report.applied] == [True, True]
+            await _until_no_timer(guest, 2 * _EXPIRE_S)
+            await _assert_as_before(hop, guest)
+
+        await _assert_delayed(guest, 20.0)
+        assert await guard_safety.expire_timers(guest) == []
+
+
+@pytest.mark.asyncio
+async def test_two_ports_of_a_link_in_blocks() -> None:
+    """The first block is left first. The second one's port has a delay that the kernel rounds.
+
+    Three more blocks for that port put its delay back three times from what
+    ``tc`` printed. Each time it can read as a microsecond less, and never as more.
+    """
+    first, second = (Selector(port=port, proto="tcp") for port in (5201, 5202))
+    delay, loss = ImpairmentParams(delay_ms=0.3), ImpairmentParams(loss_pct=5.0)
+    async with _data_link() as (lab, guest):
+
+        def block(selector: Selector, params: ImpairmentParams) -> Any:
+            return impaired_link(
+                lab,
+                ident=_DATA_LINK_ID,
+                params=params,
+                selector=selector,
+                from_host=guest.id,
+                expire=_TEST_BOUND_S,
+            )
+
+        async def entry_of_the_second() -> Any:
+            tree = await read_site(guest, NetEmImpairer(), Site(guest.id, _DATA_NETDEV))
+            return tree.selectors[second]
+
+        async def its_filters() -> list[str]:
+            """The keys of the second port's filters, on either side of a packet."""
+            shown = (await _run(guest, filter_command(_DATA_NETDEV, "1:"))).output
+            keys = guard_safety.sport_key(second.port), guard_safety.dport_key(second.port)
+            return [line.strip() for line in shown.splitlines() if line.strip() in keys]
+
+        async def micros() -> int:
+            _band, params = await entry_of_the_second()
+            assert params.delay_ms is not None, params
+            return round(params.delay_ms * 1000)
+
+        # The stack leaves the first block also when something fails before its turn.
+        async with contextlib.AsyncExitStack() as outer:
+            await outer.enter_async_context(block(first, loss))
+            async with block(second, delay):
+                entry, filters = await entry_of_the_second(), await its_filters()
+                assert len(filters) == 2, filters
+                await outer.aclose()
+                assert await entry_of_the_second() == entry
+                assert await its_filters() == filters
+
+                read = [await micros()]
+                for _ in range(3):
+                    async with block(second, loss):
+                        _band, inside = await entry_of_the_second()
+                        assert inside.loss_pct == loss.loss_pct, inside
+                    _band, after = await entry_of_the_second()
+                    assert after.loss_pct is None, after
+                    read.append(await micros())
+                assert read == sorted(read, reverse=True), read
+                assert read[0] - read[-1] <= 7, read
+        await guard_safety.assert_sends_unimpaired(guest, _DATA_NETDEV)
+        assert await guard_safety.expire_timers(guest) == []
 
 
 @pytest.mark.asyncio
@@ -457,6 +616,23 @@ async def test_what_the_kernel_keeps_is_cleared(port: Selector | None) -> None:
         await _assert_as_before(hop, guest)
 
 
+@pytest.mark.asyncio
+@_ONE_OR_ALL
+async def test_a_block_that_adds_a_rate_gives_back_the_delay(port: Selector | None) -> None:
+    """After it nothing of the block is left, and the delay is what it was."""
+    async with _guest_alone() as (hop, guest):
+        at, delay = _at(port), ImpairmentParams(delay_ms=20.0)
+        await guest.impair(delay=20, **at)
+        async with guest.impaired(rate="10mbit", expire=_TEST_BOUND_S, **at):
+            for params in await _both_ways(guest, port):
+                assert params.rate is not None
+                assert params.delay_ms == delay.delay_ms
+        assert await _both_ways(guest, port) == [delay, delay]
+        assert await guard_safety.expire_timers(guest) == []
+        await guest.repair()
+        await _assert_as_before(hop, guest)
+
+
 _WAYS = {
     "systemd-run": ("timeout 5 systemd-run", "XDG_RUNTIME_DIR=/run/user/0 timeout 5 systemd-run"),
     "setsid": ("command -v systemd-run", "command -v no-systemd-run"),
@@ -521,25 +697,14 @@ async def test_an_expire_timer_clears_its_own_impairment(
             from_host=guest.id,
             expire=_SHORT_EXPIRE_S,
         )
-        listed = await _run(guest, IMPAIR_PS_COMMAND)
-        held: list[HeldTimer] = []
-        await identify_timers(guest, parse_impair_ps(listed.output), held)
-        (timer,) = held
+        (timer,) = await _held_timers(guest)
         site = Site(guest.id, _DATA_NETDEV)
         wanted = WHOLE_CLEAR if port is None else (FIRST_SELECTOR_BAND, port)
         assert clear_of(NetEmImpairer(), site, timer, _DATA_NETDEV) == wanted, timer.args
         group = await _run(guest, f"cat /proc/{timer.group}/cgroup")
         assert ("user@0.service" in group.output) == (way == "systemd-run"), group.output
 
-        async def is_done() -> bool:
-            return await guard_safety.expire_timers(guest) == []
-
-        await wait_for_async(
-            is_done,
-            2 * _SHORT_EXPIRE_S,
-            interval=1.0,
-            on_timeout=f"the expire timer on {guest.id} did not end",
-        )
+        await _until_no_timer(guest, 2 * _SHORT_EXPIRE_S)
         await guard_safety.assert_sends_unimpaired(guest, _DATA_NETDEV)
 
 
@@ -567,14 +732,6 @@ async def test_an_expire_timer_leaves_what_somebody_put_there_since(port: Select
             "the premise: the timer was not due before the qdisc was replaced"
         )
 
-        async def is_done() -> bool:
-            return await guard_safety.expire_timers(guest) == []
-
-        await wait_for_async(
-            is_done,
-            2 * _SHORT_EXPIRE_S,
-            interval=1.0,
-            on_timeout=f"the expire timer on {guest.id} did not end",
-        )
+        await _until_no_timer(guest, 2 * _SHORT_EXPIRE_S)
         shown = await _run(guest, qdisc_command(_DATA_NETDEV))
         assert _SOMEBODYS_ROOT in shown.output, shown.output
