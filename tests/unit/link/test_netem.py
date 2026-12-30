@@ -1532,3 +1532,18 @@ def test_a_capability_less_impairer_has_no_guard() -> None:
     assert NetEmImpairer().scoped_empty_condition(netdev=_GDEV) == (
         '! tc qdisc show dev eth1 | grep -q "parent 1:"'
     )
+
+
+@pytest.mark.parametrize(
+    ("printed", "read"),
+    [
+        ("delay 1e+03ms", ImpairmentParams(delay_ms=1000.0)),
+        ("delay 1.23s  1e+03ms", ImpairmentParams(delay_ms=1230.0, jitter_ms=1000.0)),
+        ("delay 500ns", ImpairmentParams(delay_ms=0.0005)),
+        ("loss 9.98843e-06%", ImpairmentParams(loss_pct=9.98843e-06)),
+        ("corrupt 0.000100001%", ImpairmentParams(corrupt_pct=0.000100001)),
+    ],
+)
+def test_the_numbers_that_tc_prints(printed: str, read: ImpairmentParams) -> None:
+    line = f"qdisc netem 6f74: root refcnt 2 limit 1000 {printed}\n"
+    assert parse_qdisc_show(line) == read

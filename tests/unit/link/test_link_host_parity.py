@@ -642,6 +642,23 @@ def _on(bed: Bed, dev: str) -> tuple[str, list[str]]:
 
 
 @pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+@pytest.mark.parametrize("port", [{}, {"port": 5201, "proto": "tcp"}], ids=["whole", "port"])
+@pytest.mark.parametrize(
+    ("delay", "printed"),
+    [("999.9ms", "1e+03ms"), ("1234ms", "1.23s"), ("123.456ms", "123ms"), ("100.5ms", "100ms")],
+)
+def test_a_time_that_tc_prints_with_three_digits_is_the_one_that_was_asked(
+    delay: str, printed: str, port: dict[str, Any], way: str, form: str
+) -> None:
+    bed, dev = Bed(), "eth1" if way == "out" else IFB
+    said = bed.do(form, ("impair", {"delay": delay, **port}), way=way)
+    assert said.error is None, said.text
+    [line] = _netems(bed, dev)
+    assert line.endswith(f" delay {printed}")
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
 @pytest.mark.parametrize("way", ["out", "in", None])
 def test_the_lab_may_name_an_interface_by_its_altname(form: str, way: str | None) -> None:
     """It is impaired and repaired like by its own name."""
