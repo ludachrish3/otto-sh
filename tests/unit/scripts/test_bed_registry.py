@@ -162,6 +162,31 @@ def test_the_tag_is_written_last(fake, tmp_path):
     assert token.query["scope"] == [f"repository:{NAME}:pull,push"]
 
 
+def test_a_write_waits_longer_on_its_socket_than_a_read(fake, tmp_path, monkeypatch):
+    """The answer to the PUT of a big blob, and to the manifest's, comes after the registry has
+    committed it: every request of a push waits for UPLOAD_TIMEOUT_S, every read for 30 s."""
+    waits: "list[tuple[str, float]]" = []
+    real = registry.urllib.request.urlopen
+
+    def spy(request, timeout=None):
+        waits.append((request.get_method(), timeout))
+        return real(request, timeout=timeout)
+
+    monkeypatch.setattr(registry.urllib.request, "urlopen", spy)
+    path = tmp_path / "w"
+    path.write_bytes(b"archive")
+    package = _package(fake)
+    package.push_file("workspaces-arm-abc", path, {})
+    written = [wait for method, wait in waits if method in ("POST", "PUT")]
+    assert len(written) == 5  # two blobs (start, put each) and the manifest
+    assert set(written) == {registry.UPLOAD_TIMEOUT_S}
+    assert registry.UPLOAD_TIMEOUT_S == 600.0
+    waits.clear()
+    package.digest_of("workspaces-arm-abc", _soon())
+    assert waits
+    assert max(wait for _, wait in waits) <= registry.SOCKET_TIMEOUT_S
+
+
 def test_an_upload_location_on_another_host_is_refused(fake, tmp_path):
     path = tmp_path / "f"
     path.write_bytes(b"x")

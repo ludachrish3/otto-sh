@@ -26,7 +26,10 @@ from pathlib import Path
 from typing import Any
 
 SOCKET_TIMEOUT_S = 30.0
-"""The longest one request may wait on its socket."""
+"""The longest one request that reads may wait on its socket."""
+UPLOAD_TIMEOUT_S = 600.0
+"""The longest one request that writes may wait on its socket: the registry commits a blob of
+3 GB before it gives the final answer to the PUT of it, and again before the manifest's."""
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 ARTIFACT_TYPE = "application/vnd.otto.bed.workspaces"
 EMPTY_TYPE = "application/vnd.oci.empty.v1+json"
@@ -63,13 +66,13 @@ def _digest_of(body: bytes) -> str:
     return "sha256:" + hashlib.sha256(body).hexdigest()
 
 
-def _timeout(deadline: "float | None") -> float:
+def _timeout(deadline: "float | None", limit: float = SOCKET_TIMEOUT_S) -> float:
     if deadline is None:
-        return SOCKET_TIMEOUT_S
+        return limit
     left = deadline - time.monotonic()
     if left <= 0:
         raise RegistryError("the time for the registry ran out")
-    return min(SOCKET_TIMEOUT_S, left)
+    return min(limit, left)
 
 
 def _parsed(body: bytes, what: str) -> "dict[str, Any]":
@@ -109,6 +112,7 @@ class Package:
         basic: bool = False,
         headers: "Mapping[str, str] | None" = None,
         data: Any = None,
+        socket_timeout: float = SOCKET_TIMEOUT_S,
     ) -> "Generator[tuple[int, Any]]":
         """Yield the status and the open answer of a request whose status is in *accept*.
 
@@ -127,7 +131,7 @@ class Package:
             )
         try:
             try:
-                answer = urllib.request.urlopen(request, timeout=_timeout(deadline))  # noqa: S310
+                answer = urllib.request.urlopen(request, timeout=_timeout(deadline, socket_timeout))  # noqa: S310
                 status = answer.status
             except urllib.error.HTTPError as exc:
                 answer, status = exc, exc.code
@@ -317,7 +321,14 @@ class Package:
     def _upload(self, bearer: str, digest: str, size: int, body: Any, what: str) -> None:
         start = self._url("blobs", "uploads") + "/"
         with self._call(
-            "POST", start, deadline=None, accept=(202,), what=what, bearer=bearer, data=b""
+            "POST",
+            start,
+            deadline=None,
+            accept=(202,),
+            what=what,
+            bearer=bearer,
+            data=b"",
+            socket_timeout=UPLOAD_TIMEOUT_S,
         ) as (_, answer):
             location = answer.headers.get("Location", "")
         target = self._location(start, location)
@@ -333,6 +344,7 @@ class Package:
             bearer=bearer,
             headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)},
             data=body,
+            socket_timeout=UPLOAD_TIMEOUT_S,
         ):
             pass
 
@@ -381,6 +393,7 @@ class Package:
             bearer=bearer,
             headers={"Content-Type": MANIFEST_TYPE},
             data=body,
+            socket_timeout=UPLOAD_TIMEOUT_S,
         ) as (_, answer):
             said = answer.headers.get("Docker-Content-Digest")
         digest = _digest_of(body)

@@ -388,6 +388,48 @@ def test_the_parts_are_the_targets_and_the_products_groups():
     assert ready_images.PACKAGE == "ludachrish3/otto-sh-bed"
 
 
+def test_every_part_has_a_revision_and_no_revision_is_for_a_part_that_is_not_there():
+    assert set(ready_images.REVISIONS) == set(ready_images.parts())
+
+
+def _broken_table(root: Path) -> None:
+    (root / TABLE).write_text("{not json", encoding="utf-8")
+
+
+def _unbalanced_run(root: Path) -> None:
+    text = (root / DOCKERFILE).read_text(encoding="utf-8")
+    (root / DOCKERFILE).write_text(text + "\nRUN echo 'never closed\n", encoding="utf-8")
+
+
+def _not_utf8_name(root: Path) -> None:
+    (root / "scripts/bed/provision" / os.fsdecode(b"zz-\xff.sh")).write_text("x\n")
+    _git(root, "add", "-A")
+
+
+def _no_revision(root: Path) -> None:
+    del ready_images.REVISIONS["host"]
+
+
+UNCOMPUTABLE = [
+    ("a table that is not JSON", "workspaces-arm", _broken_table),
+    ("a RUN line that shlex cannot split", "zephyr", _unbalanced_run),
+    ("a tracked name that is not UTF-8", "host", _not_utf8_name),
+    ("a part with no revision", "host", _no_revision),
+]
+
+
+@pytest.mark.parametrize(
+    ("what", "part", "break_it"), UNCOMPUTABLE, ids=[case[0] for case in UNCOMPUTABLE]
+)
+def test_a_key_that_cannot_be_computed_is_an_inputs_error_and_nothing_else(
+    checkout, python3, monkeypatch, what, part, break_it
+):
+    monkeypatch.setattr(ready_images, "REVISIONS", dict(ready_images.REVISIONS))
+    break_it(checkout)
+    with pytest.raises(InputsError):
+        ready_images.part_tag(part, checkout)
+
+
 def test_a_workspaces_group_that_the_table_does_not_know_is_an_error(checkout, python3):
     with pytest.raises(InputsError):
         ready_images.workspaces_inputs("nothing", checkout)
@@ -502,9 +544,7 @@ def test_the_signer_is_named_in_full(fake):
         "--repo",
         "ludachrish3/otto-sh",
         "--signer-workflow",
-        # written in two pieces: this module names a file and reads none, and the census of the
-        # modules that read the workflow files goes by the word
-        "ludachrish3/otto-sh/.github/work" + "flows/bed-images.yml",
+        "ludachrish3/otto-sh/.github/workflows/bed-images.yml",
         "--source-ref",
         "refs/heads/main",
         "--deny-self-hosted-runners",
@@ -614,6 +654,20 @@ def test_content_without_a_key_is_not_trusted_an_image(fake, labels):
 
 def test_content_without_a_key_is_not_trusted_workspaces(fake):
     assert _trust(GhShell(), fake, _workspaces(fake, key=""))[0] is Trust.UNSIGNED
+
+
+def test_gh_taking_its_whole_limit_leaves_the_read_of_the_config_its_own_time(fake, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(ready_images.time, "monotonic", lambda: clock[0])
+
+    class Slow(GhShell):
+        def run(self, argv, **kwargs):
+            clock[0] += ready_images.VERIFY_LIMIT_S
+            return super().run(argv, **kwargs)
+
+    digest = _image(fake, {ready_images.KEY_NAME: IMAGE_TAG})
+    verdict, reason = _trust(Slow(), fake, digest, IMAGE_TAG)
+    assert verdict is Trust.SIGNED, reason
 
 
 def test_an_image_config_that_is_not_what_the_manifest_names_is_unknown(fake):

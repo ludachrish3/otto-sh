@@ -51,7 +51,8 @@ SIGNER = f"{REPOSITORY}/.github/workflows/bed-images.yml"
 """The workflow file whose run makes the signature, as ``gh attestation verify`` names it."""
 SOURCE_REF = "refs/heads/main"
 VERIFY_LIMIT_S = 60
-"""How long one ``gh`` command may run, and how long the registry may take for the manifest."""
+"""How long one ``gh`` command may run, and how long the registry may take for the manifest, and
+again for the config blob: a ``gh`` that takes its whole limit leaves the read its own."""
 WORKSPACES = "workspaces-"
 _IMAGE_HEADER = "bed-image-inputs 1"
 _WORKSPACES_HEADER = "bed-workspaces-inputs 1"
@@ -73,6 +74,13 @@ _KEY_LENGTH = 32
 
 class InputsError(BedError):
     """A key that cannot be computed: the message names the input or the form."""
+
+
+def _revision(part: str) -> int:
+    try:
+        return REVISIONS[part]
+    except KeyError:
+        raise InputsError(f"{part} has no number in REVISIONS") from None
 
 
 def parts() -> "list[str]":
@@ -158,7 +166,11 @@ def _chain(stages: "dict[str, _Stage]", target: str) -> "list[_Stage]":
 def _check_run(rest: str) -> None:
     if _HEREDOC.search(rest):
         raise InputsError(f"the reader does not know a heredoc in: RUN {rest[:60]}")
-    for word in shlex.split(rest, posix=True):
+    try:
+        words = shlex.split(rest, posix=True)
+    except ValueError as exc:
+        raise InputsError(f"the reader cannot split RUN {rest[:60]}: {exc}") from exc
+    for word in words:
         if not word.startswith("--"):
             break
         fields = dict(part.partition("=")[::2] for part in word.removeprefix("--mount=").split(","))
@@ -233,7 +245,11 @@ def _tracked(root: Path, source: str) -> "list[str]":
         raise InputsError(f"cannot ask git for {source}: {exc}") from exc
     if done.returncode != 0:
         raise InputsError(f"git ls-files {source} failed: {done.stderr.decode(errors='replace')}")
-    return [name for name in done.stdout.decode().split("\0") if name]
+    try:
+        listed = done.stdout.decode()
+    except UnicodeDecodeError as exc:
+        raise InputsError(f"git ls-files {source} lists a name that is not UTF-8") from exc
+    return [name for name in listed.split("\0") if name]
 
 
 def _entry(root: Path, name: str) -> str:
@@ -323,7 +339,7 @@ def image_inputs(target: str, root: Path = ROOT) -> str:
     lines = {
         f"part {target}",
         f"machine {machine_architecture()}",
-        f"revision {REVISIONS[target]}",
+        f"revision {_revision(target)}",
         f"dockerfile {hashlib.sha256(dockerfile.encode()).hexdigest()}",
         f"dockerignore {kept}",
     }
@@ -378,13 +394,13 @@ def workspaces_inputs(group: str, root: Path = ROOT) -> str:
         if group not in table["groups"]:
             raise InputsError(f"the table has no group {group}")
         recipe = zephyr_guests.workspace_lines(table, [group], root)
-    except zephyr_guests.InputError as exc:
+    except (zephyr_guests.InputError, zephyr_guests.TableError) as exc:
         raise InputsError(str(exc)) from exc
     part = f"{WORKSPACES}{group}"
     lines = [
         f"part {part}",
         f"machine {machine_architecture()}",
-        f"revision {REVISIONS[part]}",
+        f"revision {_revision(part)}",
         f"layout {LAYOUT}",
         f"install_root {table['install_root']}",
         f"python {_python_version()}",
@@ -508,7 +524,7 @@ def trust(shell: Shell, package: Package, digest: str, tag: str) -> "tuple[Trust
         except (BedError, OSError) as exc:
             return Trust.UNKNOWN, f"gh cannot be run: {type(exc).__name__}"
     try:
-        named = _key_of(package, manifest, tag, deadline)
+        named = _key_of(package, manifest, tag, time.monotonic() + VERIFY_LIMIT_S)
     except RegistryError as exc:
         return Trust.UNKNOWN, f"the signed content cannot be read: {exc}"
     if named is None:

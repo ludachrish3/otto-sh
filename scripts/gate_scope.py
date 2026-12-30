@@ -538,6 +538,7 @@ WORKFLOW_READERS = [
     "tests/unit/scripts/test_ci_failure_report.py",
     "tests/unit/scripts/test_owner_approval.py",
     "tests/unit/scripts/test_prune_actions_caches.py",
+    "tests/unit/scripts/test_ready_images.py",
     "tests/unit/scripts/test_zephyr_build.py",
     "tests/unit/test_changed_repeat_lanes.py",
     "tests/unit/test_ci_bed_workflow.py",
