@@ -372,14 +372,14 @@ def test_start_refuses_a_missing_input_naming_it_before_any_restart_or_record(be
     assert {path.name: path.read_text() for path in bed.bed.glob("started-*")} == before
 
 
-def test_the_image_is_built_as_vagrant_into_the_beds_cache_and_the_readers_write_no_bytecode(bed):
+def test_the_image_is_built_as_vagrant_into_the_beds_cache_and_no_call_writes_bytecode(bed):
     install = bed.run_guest("install")
     assert install.returncode == 0, install.stderr
     builder = f"{bed.checkout}/scripts/build_busybox_guest_images.py"
     (built,) = [c for c in install.calls if c.startswith("sudo ")]
-    assert built.startswith(f"sudo -u vagrant env OTTO_BUSYBOX_CACHE={bed.bed}/cache python3 ")
+    assert built.startswith(f"sudo -u vagrant env OTTO_BUSYBOX_CACHE={bed.bed}/cache python3 -B ")
     assert f" {builder} --dest {bed.bed} " in built
-    # run as root, these two import the checkout's modules: they must not leave bytecode in it
+    # all three import the checkout's modules: they must not leave bytecode in it
     for flag in ("--table", "--dropbear-pin"):
         assert f"python3 -B {builder} {flag}" in install.calls
 

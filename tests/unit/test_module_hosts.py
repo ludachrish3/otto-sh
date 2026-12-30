@@ -125,6 +125,9 @@ def test_the_pattern_matches_exactly_the_ids():
     assert [i for i in (*GUEST_IDS, "test1", "test3") if hosts.pattern.fullmatch(i)] == [*GUEST_IDS]
 
 
+_CHILD = (sys.executable, "-I", "-B", "-c")
+"""``-I`` ignores the variable that keeps bytecode out of the checkout; ``-B`` writes none."""
+
 _CHILD_SCRIPT = """
 import sys
 sys.path.insert(0, {root!r})
@@ -138,7 +141,7 @@ def _child(extra_env: "dict[str, str]") -> "list[str]":
     """Start a real child with the environment ``otto test`` is started with; what it chose."""
     env = otto_subprocess_env(roots=None, extra_env=extra_env)
     out = subprocess.run(
-        [sys.executable, "-I", "-c", _CHILD_SCRIPT.format(root=str(CHECKOUT_ROOT))],
+        [*_CHILD, _CHILD_SCRIPT.format(root=str(CHECKOUT_ROOT))],
         env=env,
         capture_output=True,
         text=True,
@@ -642,7 +645,7 @@ def test_the_project_names_the_checkout_root_so_a_child_can_import_the_definitio
 
     libs = tomli.loads((PROJECT5 / ".otto" / "settings.toml").read_text())["libs"]
     # A plain python child cannot import the package by itself ...
-    bare = [sys.executable, "-I", "-c", "import tests"]
+    bare = [*_CHILD, "import tests"]
     env = otto_subprocess_env(roots=None)
     assert subprocess.run(bare, check=False, env=env, cwd="/", capture_output=True).returncode != 0
     # ... and can once the settings' libs, resolved against the project, are on its path.
@@ -654,7 +657,7 @@ def test_the_project_names_the_checkout_root_so_a_child_can_import_the_definitio
         "print(module_hosts().lab)"
     )
     done = subprocess.run(
-        [sys.executable, "-I", "-c", script],
+        [*_CHILD, script],
         check=False,
         env=env,
         cwd="/",

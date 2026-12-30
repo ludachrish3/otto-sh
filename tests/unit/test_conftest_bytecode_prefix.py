@@ -14,10 +14,10 @@ waited for — a guard whose red depends on how the runner happens to be
 configured is not a guard.
 
 The session guard those two lines exist for — ``pytest_sessionfinish``, which
-fails the run when a ``__pycache__`` directory appears under ``src/otto``
+fails the run when a ``__pycache__`` directory appears in the checkout's code
 during it — is pinned here too, and for the same reason: its red depends on a
 test process losing the prefix, which is exactly what the rest of this branch
-makes impossible. So the escape is injected (a patched ``_SRC_OTTO`` tree, an
+makes impossible. So the escape is injected (a patched ``_CODE_DIRS`` tree, an
 empty snapshot, a directory created between them) rather than waited for, with
 the pre-snapshotted control beside it.
 """
@@ -100,12 +100,12 @@ def test_a_pycache_dir_created_during_the_session_fails_it(monkeypatch, tmp_path
 
     The escape this guard exists to catch is a subprocess spawned with an env
     that dropped ``PYTHONPYCACHEPREFIX``. Injected here instead: the directory
-    appears under a patched ``_SRC_OTTO`` after an empty snapshot, which is the
+    appears under a patched ``_CODE_DIRS`` after an empty snapshot, which is the
     same state the walk sees.
     """
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     src_otto = _src_otto_tree(tmp_path)
-    monkeypatch.setattr(root_conftest, "_SRC_OTTO", src_otto)
+    monkeypatch.setattr(root_conftest, "_CODE_DIRS", (src_otto,))
     monkeypatch.setattr(root_conftest, "_PYCACHE_AT_SESSION_START", frozenset())
     escaped = src_otto / "examples" / "__pycache__"
     escaped.mkdir()
@@ -124,6 +124,13 @@ def test_a_pycache_dir_created_during_the_session_fails_it(monkeypatch, tmp_path
     )
 
 
+def test_the_guard_watches_every_directory_that_tests_import_from():
+    watched = {
+        str(path.relative_to(root_conftest.CHECKOUT_ROOT)) for path in root_conftest._CODE_DIRS
+    }
+    assert watched == {"src/otto", "tests", "scripts"}
+
+
 def test_a_pycache_dir_present_before_the_session_does_not_fail_it(monkeypatch, tmp_path):
     """The control: a directory already in the snapshot leaves exit status alone.
 
@@ -135,7 +142,7 @@ def test_a_pycache_dir_present_before_the_session_does_not_fail_it(monkeypatch, 
     src_otto = _src_otto_tree(tmp_path)
     pre_existing = src_otto / "examples" / "__pycache__"
     pre_existing.mkdir()
-    monkeypatch.setattr(root_conftest, "_SRC_OTTO", src_otto)
+    monkeypatch.setattr(root_conftest, "_CODE_DIRS", (src_otto,))
     monkeypatch.setattr(root_conftest, "_PYCACHE_AT_SESSION_START", frozenset({pre_existing}))
 
     reporter = _RecordingReporter()
