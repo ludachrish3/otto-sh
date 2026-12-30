@@ -21,11 +21,11 @@ from tests._fixtures.guest_log import (
 )
 
 REFUSED = "[00:06:00.350,000] <err> shell_telnet: Telnet client already connected."
-UNLINK = "<err> fs: failed to unlink path (-2)"
+NO_MOUNT = "<err> fs: mount point not found!!"
 # The test begins at 361 s, and its control runs at 363.121 s.
 START, CONTROL = 361_000, 363_121
-OF_THE_PUT = f"[00:06:03.120,000] {UNLINK}"
-OF_THE_CONTROL = f"[00:06:03.121,000] {UNLINK}"
+OF_THE_PUT = f"[00:06:03.120,000] {NO_MOUNT}"
+OF_THE_CONTROL = f"[00:06:03.121,000] {NO_MOUNT}"
 NO_STAMP = "<err> os: no stamp"
 WRAP = 1 << 32
 
@@ -36,8 +36,8 @@ WRAP = 1 << 32
         ([[], [OF_THE_CONTROL]], [None, []]),
         ([[OF_THE_PUT], [OF_THE_PUT, OF_THE_CONTROL]], [None, [OF_THE_PUT]]),
         (
-            [[f"{UNLINK}"], [f"{UNLINK}", OF_THE_CONTROL]],
-            [None, [f"{UNLINK}"]],
+            [[f"{NO_MOUNT}"], [f"{NO_MOUNT}", OF_THE_CONTROL]],
+            [None, [f"{NO_MOUNT}"]],
         ),
         ([[NO_STAMP], [NO_STAMP, OF_THE_CONTROL]], [None, [NO_STAMP]]),
         ([[REFUSED], [REFUSED, OF_THE_CONTROL]], [None, []]),
@@ -48,7 +48,7 @@ WRAP = 1 << 32
         ([[OF_THE_CONTROL, OF_THE_CONTROL]], [[OF_THE_CONTROL]]),
         ([[OF_THE_CONTROL, NO_STAMP]], [[NO_STAMP]]),
         (
-            [["[00:06:04.000,000] <err> os: other"], ["[00:06:04.000,000] <inf> " + UNLINK[6:]]],
+            [["[00:06:04.000,000] <err> os: other"], ["[00:06:04.000,000] <inf> " + NO_MOUNT[6:]]],
             [None, None],
         ),
     ],
@@ -84,7 +84,7 @@ def test_a_line_that_says_no_time_counts() -> None:
 
 
 def test_hours_count_beyond_a_day() -> None:
-    line = f"[35:47:21.320,000] {UNLINK}"
+    line = f"[35:47:21.320,000] {NO_MOUNT}"
     assert find_control([line], 128_841_320) == 0
     assert find_control([line], 128_841_321) is None
 
@@ -92,9 +92,9 @@ def test_hours_count_beyond_a_day() -> None:
 @pytest.mark.parametrize("uptime", [WRAP - 1000, 3 * WRAP - 1000], ids=["first", "third"])
 def test_the_stamps_begin_again_after_49_days(uptime: int) -> None:
     """The stamps have 32 bits. An uptime can have more, and it can wrap as they do."""
-    before = f"[1193:02:46.200,000] {UNLINK}"
-    during = f"[1193:02:46.300,000] {UNLINK}"
-    after = f"[00:00:00.500,000] {UNLINK}"
+    before = f"[1193:02:46.200,000] {NO_MOUNT}"
+    during = f"[1193:02:46.300,000] {NO_MOUNT}"
+    after = f"[00:00:00.500,000] {NO_MOUNT}"
     assert lines_since([before, during, after], uptime) == [during, after]
     assert find_control([before, during, after], uptime + 1200) == 2
     assert find_control([before, during, after], 200) == 2
@@ -130,7 +130,11 @@ async def test_an_answer_without_an_uptime_is_an_error(answer: str) -> None:
 
 def test_a_restart_is_no_verdict() -> None:
     """The error before it has a later stamp than the control, and is not the control's."""
-    lines = [f"[00:06:00.000,000] {UNLINK}", "Booting from ROM..", f"[00:00:02.000,000] {UNLINK}"]
+    lines = [
+        f"[00:06:00.000,000] {NO_MOUNT}",
+        "Booting from ROM..",
+        f"[00:00:02.000,000] {NO_MOUNT}",
+    ]
     with pytest.raises(GuestRestartedError, match="started again"):
         errors_beside_control(lines, 1_000, 3_000)
 
@@ -176,7 +180,32 @@ async def test_the_control_waits_until_the_guests_clock_has_moved_on() -> None:
     guest = _Guest([363_120, 363_120, 363_121])
     assert await run_control(guest) == 363_121
     (removed,) = guest.removed
-    assert removed.startswith("at 363121: /RAM:/missing_")
+    assert removed.startswith("at 363121: /")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("quick")
+@pytest.mark.parametrize("mount", ["/RAM:", "/lfs"])
+@pytest.mark.parametrize("mounted", [True, False])
+async def test_the_control_fails_alike_whether_the_file_system_is_mounted_or_not(
+    mount: str, mounted: bool
+) -> None:
+    """A guest that has just started has its FAT disk unmounted until something needs it."""
+    guest = _Guest([1, 2])
+    guest.filesystem = SimpleNamespace(mount=mount)
+    await run_control(guest)
+    (removed,) = guest.removed
+    logged = _error_of_a_missing_file(removed.removeprefix("at 2: "), [mount] if mounted else [])
+    assert find_control([f"[00:00:00.002,000] <err> {logged}"], 2) == 0
+
+
+def _error_of_a_missing_file(path: str, mounts: list[str]) -> str:
+    """Return what Zephyr's ``fs_unlink`` logs for *path*, which does not exist."""
+    if not path.startswith("/") or path == "/":
+        return "fs: invalid file name!!"
+    if any(path == mount or path.startswith(f"{mount}/") for mount in mounts):
+        return "fs: failed to unlink path (-2)"
+    return "fs: mount point not found!!"
 
 
 @pytest.mark.asyncio
@@ -240,6 +269,6 @@ async def test_a_read_that_fails_leaves_the_last_complete_reading(failure: Excep
 async def test_there_is_no_control_on_a_host_without_a_mount() -> None:
     guest = _Guest([1, 2])
     guest.filesystem = SimpleNamespace(mount=None)
-    with pytest.raises(ValueError, match="no mount"):
+    with pytest.raises(ValueError, match="no file system"):
         await run_control(guest)
     assert guest.removed == []
