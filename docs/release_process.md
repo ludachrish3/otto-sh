@@ -146,7 +146,7 @@ does not ship a bound below a version that was already out.
 
    It needs the dev VM with the lab VMs and the Zephyr guests up and
    **exclusive use of the bed** (the campaign holds it), and the campaign
-   adds about 9 minutes (the chaos lanes are not in it: the nightly runs
+   adds about 25 minutes (the chaos lanes are not in it: the nightly runs
    them). A red lane before the bump stops the release before any version
    commit (the two matrix stages may already have committed a refreshed
    matrix on the branch; that commit is correct, but `release-preflight`

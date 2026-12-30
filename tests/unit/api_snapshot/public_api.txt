@@ -922,6 +922,7 @@ call	otto.host.command_frame:BashFrame	sync	-
 member	otto.host.command_frame:BashFrame.END_CODE_GROUP	attribute
 member	otto.host.command_frame:BashFrame.END_FLAG_GROUP	attribute
 member	otto.host.command_frame:BashFrame.clean_output	method	sync	PK:text:-
+member	otto.host.command_frame:BashFrame.command_over	method	sync	KO:m:-
 member	otto.host.command_frame:BashFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:BashFrame.errexit_restore	method	sync	-
 member	otto.host.command_frame:BashFrame.exact_output	attribute
@@ -958,6 +959,7 @@ member	otto.host.command_frame:BashFrame.save_terminal	method	sync	PK:m:-
 member	otto.host.command_frame:BashFrame.script_parsing	method	sync	-
 member	otto.host.command_frame:BashFrame.single_client_console	attribute
 member	otto.host.command_frame:BashFrame.streams_output_live	attribute
+member	otto.host.command_frame:BashFrame.tells_command_over	attribute
 member	otto.host.command_frame:BashFrame.terminal_restore	method	sync	PK:restore:-
 member	otto.host.command_frame:BashFrame.type_name	attribute
 member	otto.host.command_frame:BashFrame.typed	method	sync	KO:cmd:-
@@ -968,6 +970,7 @@ name	otto.host.command_frame:CommandFrame	class
 mro	otto.host.command_frame:CommandFrame	-
 call	otto.host.command_frame:CommandFrame	sync	-
 member	otto.host.command_frame:CommandFrame.clean_output	method	sync	PK:text:-
+member	otto.host.command_frame:CommandFrame.command_over	method	sync	KO:m:-
 member	otto.host.command_frame:CommandFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:CommandFrame.exact_output	attribute
 member	otto.host.command_frame:CommandFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -1003,6 +1006,7 @@ member	otto.host.command_frame:CommandFrame.save_terminal	method	sync	PK:m:-
 member	otto.host.command_frame:CommandFrame.script_parsing	method	sync	-
 member	otto.host.command_frame:CommandFrame.single_client_console	attribute
 member	otto.host.command_frame:CommandFrame.streams_output_live	attribute
+member	otto.host.command_frame:CommandFrame.tells_command_over	attribute
 member	otto.host.command_frame:CommandFrame.typed	method	sync	KO:cmd:-
 member	otto.host.command_frame:CommandFrame.types_begin_first	attribute
 member	otto.host.command_frame:CommandFrame.work_shell	method	sync	KO:prefix:-
@@ -1030,6 +1034,7 @@ name	otto.host.command_frame:RawFrame	class
 mro	otto.host.command_frame:RawFrame	{otto.host.command_frame:CommandFrame,otto.host:CommandFrame}
 call	otto.host.command_frame:RawFrame	sync	-
 member	otto.host.command_frame:RawFrame.clean_output	method	sync	PK:text:-
+member	otto.host.command_frame:RawFrame.command_over	method	sync	KO:m:-
 member	otto.host.command_frame:RawFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:RawFrame.exact_output	attribute
 member	otto.host.command_frame:RawFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -1065,6 +1070,7 @@ member	otto.host.command_frame:RawFrame.save_terminal	method	sync	PK:m:-
 member	otto.host.command_frame:RawFrame.script_parsing	method	sync	-
 member	otto.host.command_frame:RawFrame.single_client_console	attribute
 member	otto.host.command_frame:RawFrame.streams_output_live	attribute
+member	otto.host.command_frame:RawFrame.tells_command_over	attribute
 member	otto.host.command_frame:RawFrame.type_name	attribute
 member	otto.host.command_frame:RawFrame.typed	method	sync	KO:cmd:-
 member	otto.host.command_frame:RawFrame.types_begin_first	attribute
@@ -1099,6 +1105,7 @@ name	otto.host.command_frame:ZephyrFrame	class
 mro	otto.host.command_frame:ZephyrFrame	{otto.host.command_frame:CommandFrame,otto.host:CommandFrame}
 call	otto.host.command_frame:ZephyrFrame	sync	-
 member	otto.host.command_frame:ZephyrFrame.clean_output	method	sync	PK:text:-
+member	otto.host.command_frame:ZephyrFrame.command_over	method	sync	KO:m:-
 member	otto.host.command_frame:ZephyrFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:ZephyrFrame.exact_output	attribute
 member	otto.host.command_frame:ZephyrFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -1132,11 +1139,13 @@ member	otto.host.command_frame:ZephyrFrame.restore_interactive	method	sync	-
 member	otto.host.command_frame:ZephyrFrame.restore_line	method	sync	PK:restore:- PK:m:-
 member	otto.host.command_frame:ZephyrFrame.restore_terminal	method	sync	PK:saved:-
 member	otto.host.command_frame:ZephyrFrame.restored_pattern	method	sync	PK:m:-
+member	otto.host.command_frame:ZephyrFrame.retcode_line	attribute
 member	otto.host.command_frame:ZephyrFrame.save_terminal	method	sync	PK:m:-
 member	otto.host.command_frame:ZephyrFrame.script_parsing	method	sync	-
 member	otto.host.command_frame:ZephyrFrame.shell_lines_after_begin	attribute
 member	otto.host.command_frame:ZephyrFrame.single_client_console	attribute
 member	otto.host.command_frame:ZephyrFrame.streams_output_live	attribute
+member	otto.host.command_frame:ZephyrFrame.tells_command_over	attribute
 member	otto.host.command_frame:ZephyrFrame.type_name	attribute
 member	otto.host.command_frame:ZephyrFrame.typed	method	sync	KO:cmd:-
 member	otto.host.command_frame:ZephyrFrame.types_begin_first	attribute
@@ -1890,6 +1899,7 @@ call	otto.host:BashFrame	sync	-
 member	otto.host:BashFrame.END_CODE_GROUP	attribute
 member	otto.host:BashFrame.END_FLAG_GROUP	attribute
 member	otto.host:BashFrame.clean_output	method	sync	PK:text:-
+member	otto.host:BashFrame.command_over	method	sync	KO:m:-
 member	otto.host:BashFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:BashFrame.errexit_restore	method	sync	-
 member	otto.host:BashFrame.exact_output	attribute
@@ -1926,6 +1936,7 @@ member	otto.host:BashFrame.save_terminal	method	sync	PK:m:-
 member	otto.host:BashFrame.script_parsing	method	sync	-
 member	otto.host:BashFrame.single_client_console	attribute
 member	otto.host:BashFrame.streams_output_live	attribute
+member	otto.host:BashFrame.tells_command_over	attribute
 member	otto.host:BashFrame.terminal_restore	method	sync	PK:restore:-
 member	otto.host:BashFrame.type_name	attribute
 member	otto.host:BashFrame.typed	method	sync	KO:cmd:-
@@ -1936,6 +1947,7 @@ name	otto.host:CommandFrame	class
 mro	otto.host:CommandFrame	-
 call	otto.host:CommandFrame	sync	-
 member	otto.host:CommandFrame.clean_output	method	sync	PK:text:-
+member	otto.host:CommandFrame.command_over	method	sync	KO:m:-
 member	otto.host:CommandFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:CommandFrame.exact_output	attribute
 member	otto.host:CommandFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -1971,6 +1983,7 @@ member	otto.host:CommandFrame.save_terminal	method	sync	PK:m:-
 member	otto.host:CommandFrame.script_parsing	method	sync	-
 member	otto.host:CommandFrame.single_client_console	attribute
 member	otto.host:CommandFrame.streams_output_live	attribute
+member	otto.host:CommandFrame.tells_command_over	attribute
 member	otto.host:CommandFrame.typed	method	sync	KO:cmd:-
 member	otto.host:CommandFrame.types_begin_first	attribute
 member	otto.host:CommandFrame.work_shell	method	sync	KO:prefix:-
@@ -3189,6 +3202,7 @@ name	otto.host:RawFrame	class
 mro	otto.host:RawFrame	{otto.host.command_frame:CommandFrame,otto.host:CommandFrame}
 call	otto.host:RawFrame	sync	-
 member	otto.host:RawFrame.clean_output	method	sync	PK:text:-
+member	otto.host:RawFrame.command_over	method	sync	KO:m:-
 member	otto.host:RawFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:RawFrame.exact_output	attribute
 member	otto.host:RawFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -3224,6 +3238,7 @@ member	otto.host:RawFrame.save_terminal	method	sync	PK:m:-
 member	otto.host:RawFrame.script_parsing	method	sync	-
 member	otto.host:RawFrame.single_client_console	attribute
 member	otto.host:RawFrame.streams_output_live	attribute
+member	otto.host:RawFrame.tells_command_over	attribute
 member	otto.host:RawFrame.type_name	attribute
 member	otto.host:RawFrame.typed	method	sync	KO:cmd:-
 member	otto.host:RawFrame.types_begin_first	attribute
@@ -3969,6 +3984,7 @@ name	otto.host:ZephyrFrame	class
 mro	otto.host:ZephyrFrame	{otto.host.command_frame:CommandFrame,otto.host:CommandFrame}
 call	otto.host:ZephyrFrame	sync	-
 member	otto.host:ZephyrFrame.clean_output	method	sync	PK:text:-
+member	otto.host:ZephyrFrame.command_over	method	sync	KO:m:-
 member	otto.host:ZephyrFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:ZephyrFrame.exact_output	attribute
 member	otto.host:ZephyrFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -4002,11 +4018,13 @@ member	otto.host:ZephyrFrame.restore_interactive	method	sync	-
 member	otto.host:ZephyrFrame.restore_line	method	sync	PK:restore:- PK:m:-
 member	otto.host:ZephyrFrame.restore_terminal	method	sync	PK:saved:-
 member	otto.host:ZephyrFrame.restored_pattern	method	sync	PK:m:-
+member	otto.host:ZephyrFrame.retcode_line	attribute
 member	otto.host:ZephyrFrame.save_terminal	method	sync	PK:m:-
 member	otto.host:ZephyrFrame.script_parsing	method	sync	-
 member	otto.host:ZephyrFrame.shell_lines_after_begin	attribute
 member	otto.host:ZephyrFrame.single_client_console	attribute
 member	otto.host:ZephyrFrame.streams_output_live	attribute
+member	otto.host:ZephyrFrame.tells_command_over	attribute
 member	otto.host:ZephyrFrame.type_name	attribute
 member	otto.host:ZephyrFrame.typed	method	sync	KO:cmd:-
 member	otto.host:ZephyrFrame.types_begin_first	attribute

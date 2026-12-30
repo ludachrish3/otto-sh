@@ -407,6 +407,7 @@ own lanes exercise."""
 BED_SCRIPTS = frozenset(
     {
         "scripts/_lab_document.py",
+        "scripts/bed/zephyr_guests.py",
         "scripts/bed_lease.py",
         "scripts/bed_reap.py",
         "scripts/build_busybox_guest_images.py",
@@ -463,11 +464,11 @@ by them: the management address, the firmware recipe) are also in :data:`PROVISI
 a path selects both rows' lanes. The Vagrantfile is in neither row: no lane reads it.
 
 A prefix and files, so a deleted or renamed one still selects :data:`GUEST_LANES`. Like
-:data:`PROVISION_PATHS` it is shell and data that a hostless test reads and no bed test imports (the
-renderer and the image builder are also in :data:`BED_SCRIPTS`, which adds only `make coverage-bed`,
-a lane this row names too). A path of `tests/firmware/zephyr/` has no class of its own: it is
-`full`, whose tip names `make coverage-bed` and nothing more, so this row is what gives it the
-other lanes."""
+:data:`PROVISION_PATHS` it is shell and data that a hostless test reads and no bed test imports
+(the renderer, the image builder and the Zephyr guest table's reader are also in
+:data:`BED_SCRIPTS`, which adds only `make coverage-bed`, a lane this row names too). A path of
+`tests/firmware/zephyr/` has no class of its own: it is `full`, whose tip names `make coverage-bed`
+and nothing more, so this row is what gives it the other lanes."""
 GUEST_LANES = [
     "make coverage-bed",
     "make conformance-bed",

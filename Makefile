@@ -274,7 +274,7 @@ M_QUICK := not stability and not busybox and not conformance and not kmodcov and
 #
 # `not release_proof` rides beside it, everywhere: a `release_proof` module is a bed
 # proof that only its own lease-taking target runs, and `make release-campaign`
-# invokes that target. One today: `make console-release-bed` (#386), whose ~17
+# invokes that target. One today: `make console-release-bed` (#386), whose about 16
 # minutes must never ride coverage-bed or a tip. Pinned by
 # tests/unit/test_tier_marker_invariants.py (the release_proof guards).
 
@@ -556,7 +556,7 @@ changelog: ## (Build & Release) Regenerate the WHOLE of CHANGELOG.md from conven
 # tests/unit/test_tier_marker_invariants.py (G13) and exercised for real by
 # tests/unit/test_make_release_lanes.py; the release census in
 # tests/unit/test_lane_invariants.py proves no collected test is left out.
-release-campaign: ## (Build & Release) Run every lane the default gates exclude, once each: stability (all tiers, COUNT=1), the console-release bed proof, dashboard-soak, hermetic conformance over EVERY cell, the BusyBox artifact tier, then the host-record lane on every Python — not the chaos lanes (the nightly runs them; see docs/architecture/quality-gates.md). Invoked by `make release`; dev VM only (lab VMs + Zephyr guests). Measured at COUNT=1 on the dev VM: stability ~7 min, dashboard-soak ~1 min, conformance ~30 s, busybox ~15 s (measured 2026-10-14); console-release-bed ~17 min (estimated from the bed diagnostic's per-cycle times, not yet measured as a lane) — the whole campaign ≈ 26 min.
+release-campaign: ## (Build & Release) Run every lane the default gates exclude, once each: stability (all tiers, COUNT=1), the console-release bed proof, dashboard-soak, hermetic conformance over EVERY cell, the BusyBox artifact tier, then the host-record lane on every Python — not the chaos lanes (the nightly runs them; see docs/architecture/quality-gates.md). Invoked by `make release`; dev VM only (lab VMs + Zephyr guests). Measured at COUNT=1 on the dev VM: stability ~7 min, dashboard-soak ~1 min, conformance ~30 s, busybox ~15 s (measured 2026-10-14); console-release-bed about 16 min — the whole campaign ≈ 25 min.
 	$(call bed_acquire,release-campaign)
 	@$(SAY) "release campaign: every excluded lane, once (stability, console-release-bed, soak, conformance=all, busybox, host-record; chaos runs in the nightly)"
 	@$(MAKE) stability COUNT=1 $(call bed_fail)
@@ -2015,8 +2015,8 @@ stability-embedded: ## Cross-OS stability contract against real telnet/SSH targe
 # `release_proof` marker keeps it out of every other lane (see `not release_proof`
 # above). `-p no:randomly` keeps each guest's arms in file order. Each guest's
 # arms run serially on one worker (the per-device xdist group); the guests run
-# in parallel. About 17 minutes, estimated from the diagnostic's cycle times.
-console-release-bed: ## Run the #386 console-release bed proof (`release_proof`-marked; excluded from every default lane; what it runs: tests/integration/host/test_console_release_bed.py). Takes the bed lease. ~17 min (estimated). Invoked by `make release-campaign`. JUnit XML lands in reports/junit/console-release-bed/.
+# in parallel. The guests that also take the arms under packet loss take longest.
+console-release-bed: ## Run the #386 console-release bed proof (`release_proof`-marked; excluded from every default lane; what it runs: tests/integration/host/test_console_release_bed.py). Takes the bed lease. About 16 min. Invoked by `make release-campaign`. JUnit XML lands in reports/junit/console-release-bed/.
 	$(call bed_acquire_lab,console-release-bed,$(CONSOLE_RELEASE_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: #386 console-release bed proof"
@@ -2025,6 +2025,7 @@ console-release-bed: ## Run the #386 console-release bed proof (`release_proof`-
 	    -m "release_proof and embedded" \
 	    -p no:randomly \
 	    -p no:cacheprovider \
+	    -rP \
 	    --no-cov \
 	    $(call junitxml,console-release-bed) $(call bed_fail)
 	$(call bed_reap)

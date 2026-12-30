@@ -1071,6 +1071,38 @@ class CommandFrame(ABC):
             start += len(line_ending)
         return command_value(buffer[start:], line_ending=line_ending)
 
+    tells_command_over: ClassVar[bool] = False
+    """Whether :meth:`command_over` tells when a command typed by :meth:`frame` is over.
+
+    A subclass that overrides a method that decides what is typed (``frame``,
+    ``frame_exec``, ``own_body``, ``quoted_body``, ``identity_guard``, ``typed``) or
+    ``end_pattern`` under an inherited ``True`` counts as ``False`` until it states
+    ``True`` itself: its lines may type more after END, whose answer the inherited
+    test knows nothing of."""
+
+    def command_over(self, *, m: SessionMarkers) -> Callable[[str], bool | None] | None:  # noqa: ARG002 — the default cannot tell
+        """Return a test that tells when one framed command is over, its prompt included.
+
+        otto closes a line that serves one client only once the device has
+        finished. It asks for a new test for each command it types on such a
+        line, where :attr:`tells_command_over` holds, and calls it with each piece of the
+        reply as it arrives: the text as the device sent it, only what is new,
+        and nothing else typed meanwhile. The test keeps what it needs.
+
+        It answers ``True`` when the shell has sent all it sends for these lines:
+        the END record, the rest of its line and the prompt, and nothing
+        after. otto then closes at once, and takes any later text for something
+        unaccounted for without asking. ``False`` while part of that is
+        missing: otto reads on for it. ``None`` when the reply holds something
+        it cannot account for: otto then waits for the host's
+        ``release_quiet`` seconds of silence, and asks no more.
+
+        ``None`` in place of a test is the default and always safe. A test
+        learns the prompt from the reply itself and never names its text,
+        since a wrong ``True`` closes the line under a device that still sends.
+        """
+        return None
+
     # --- liveness confirmation (concrete default; dialects may strengthen) ---
 
     def recover_pattern(self, m: SessionMarkers) -> re.Pattern[str]:
@@ -1922,6 +1954,51 @@ _ZEPHYR_TAIL_PIECES = 3
 """The pieces :meth:`ZephyrFrame.parse_output` cuts before END: ``retval``'s line,
 the prompt that runs END, and END's own piece."""
 
+_ZEPHYR_RETVAL = r"\s*-?\d+\s*"
+"""What ``retval`` prints: a signed integer, alone on its line."""
+
+_ZEPHYR_REJECTION = ": command not found"
+"""What the shell prints behind a token it does not know, on 2.7, 3.7 and 4.4."""
+
+_ZEPHYR_TAIL_KEPT = 4096
+"""How many characters of a running command's output :class:`_ZephyrCommandEnd` keeps.
+
+Room for the last lines before END: a prompt and an exit code."""
+
+
+@dataclass(frozen=True)
+class _ZephyrTail:
+    """The end of a finished Zephyr reply before its END token, taken apart by position."""
+
+    region: str
+    """Everything before the exit code's line: the output, then a prompt where one ran it."""
+    retcode: str
+    """The line with the command's exit code."""
+    prompt: str
+    """The prompt that ran END, in full."""
+
+
+def _zephyr_tail(before_end: list[str]) -> _ZephyrTail | None:
+    r"""Take apart *before_end*, the ``\r\n`` pieces up to END; ``None`` when they are too few.
+
+    The one place that knows the order of a reply's last pieces
+    (:data:`_ZEPHYR_TAIL_PIECES`).
+    """
+    if len(before_end) < _ZEPHYR_TAIL_PIECES:
+        return None
+    *output, retcode, prompt, _end = before_end
+    return _ZephyrTail(region="\r\n".join(output), retcode=retcode, prompt=prompt)
+
+
+def _after_lines(text: str, start: int, count: int) -> int:
+    r"""Return where *text* goes on after *count* ``\r\n`` from *start*; -1 when there are fewer."""
+    for _ in range(count):
+        end = text.find("\r\n", start)
+        if end == -1:
+            return -1
+        start = end + 2
+    return start
+
 
 class ZephyrFrame(CommandFrame):
     r"""Stock Zephyr RTOS shell dialect (3.7 / 4.4 LTS).
@@ -2005,6 +2082,12 @@ class ZephyrFrame(CommandFrame):
     reports each exit code inline (the getting-started 2.7 frame) has three.
     :meth:`parse_output` and :meth:`parse_partial_output` both read it."""
 
+    retcode_line: ClassVar[str] = _ZEPHYR_RETVAL
+    """A pattern for the whole line that reports an exit code, by default ``retval``'s integer.
+
+    :meth:`command_over` checks the command's line with it and, on a dialect that
+    reports each exit code inline, the one that follows BEGIN's rejection."""
+
     @property
     @override
     def live_skip_lines(self) -> int:
@@ -2054,9 +2137,8 @@ class ZephyrFrame(CommandFrame):
         Returns ``-1`` if no integer is found.
         """
         for line in reversed(self.region_before_end(buffer, m=m)):
-            stripped = line.strip()
-            if re.fullmatch(r"-?\d+", stripped):
-                return int(stripped)
+            if re.fullmatch(_ZEPHYR_RETVAL, line):
+                return int(line)
         return -1
 
     @override
@@ -2073,13 +2155,11 @@ class ZephyrFrame(CommandFrame):
         prompt, never hard-coded, and removed from where the output stops. What
         remains after BEGIN goes to :meth:`output_value`.
         """
-        lines = self.region_before_end(buffer, m=m)
-        if len(lines) < _ZEPHYR_TAIL_PIECES:
+        tail = _zephyr_tail(self.region_before_end(buffer, m=m))
+        if tail is None:
             return ""
-        prompt = lines[-2]
-        # The last pieces are retval's line, the prompt that runs END and
-        # END's own piece; the prompt before retval ends what remains.
-        region = "\r\n".join(lines[:-_ZEPHYR_TAIL_PIECES]).removesuffix(prompt)
+        # The prompt that ran retval ends what remains.
+        region = tail.region.removesuffix(tail.prompt)
         return self.output_value(region, m=m, lines_after_begin=self.shell_lines_after_begin)
 
     @override
@@ -2119,13 +2199,17 @@ class ZephyrFrame(CommandFrame):
         begin = region.rfind(m.begin)
         start = 0
         if begin != -1:
-            start = begin
-            for _ in range(lines_after_begin):
-                end = region.find("\r\n", start)
-                if end == -1:
-                    return ""
-                start = end + 2
+            start = _after_lines(region, begin, lines_after_begin)
+            if start == -1:
+                return ""
         return self.output_of(region[start:])
+
+    tells_command_over = True
+
+    @override
+    def command_over(self, *, m: SessionMarkers) -> Callable[[str], bool | None] | None:
+        """Tell from the answer to BEGIN, which the shell repeats for END."""
+        return _ZephyrCommandEnd(self, m)
 
     def region_before_end(self, buffer: str, *, m: SessionMarkers) -> list[str]:
         r"""Return the buffer up to (not including) the END token, split into lines.
@@ -2141,6 +2225,82 @@ class ZephyrFrame(CommandFrame):
         end_idx = buffer.find(m.end_prefix)
         region = buffer if end_idx == -1 else buffer[:end_idx]
         return region.split("\r\n")
+
+
+@final
+class _ZephyrCommandEnd:
+    r"""Tells when one framed command on a Zephyr shell is over, given its reply piece by piece.
+
+    The shell rejects both tokens in the same way, so what follows END is what
+    followed BEGIN in the same reply. That answer is taken out of the text
+    once, so nothing of it is read as the end of the command too.
+
+    Of the rest only the end is kept, so a piece costs work in proportion to
+    its own length, however much came before it.
+    """
+
+    def __init__(self, frame: ZephyrFrame, m: SessionMarkers) -> None:
+        self._frame = frame
+        self._m = m
+        self._kept = ""
+        self._answer: str | None = None
+        """What followed BEGIN: its rejection, any exit code line, and the prompt."""
+        self._expected: str | None = None
+        """What has to follow END, from its arrival on."""
+
+    def __call__(self, text: str) -> bool | None:
+        self._kept += text
+        if self._expected is None:
+            if self._answer is None:
+                self._take_answer()
+            before, end, after = self._kept.partition(self._m.end_prefix)
+            if not end:
+                return self._running()
+            if self._answer is None or not self._ran_end(self._answer, before):
+                return None
+            self._expected, self._kept = self._answer, after
+        if self._kept == self._expected:
+            return True
+        return False if self._expected.startswith(self._kept) else None
+
+    def _take_answer(self) -> None:
+        """Move BEGIN's answer out of the text once all of it has arrived."""
+        begin = self._kept.find(self._m.begin)
+        if begin == -1:
+            return
+        start = begin + len(self._m.begin)
+        stop = _after_lines(self._kept, start, self._frame.shell_lines_after_begin)
+        if stop != -1:
+            self._answer = self._kept[start:stop].removesuffix("\r\n")
+            self._kept = self._kept[stop:]
+
+    def _ran_end(self, answer: str, before_end: str) -> bool:
+        """Whether *answer* and *before_end*, all that came after it, are laid out as they should.
+
+        The last prompt has to be, in full, the one in *answer*; the shell's
+        own colouring apart, which an error closes in front of it. It is not
+        so when a log message landed in either.
+        """
+        frame = self._frame
+        tail = _zephyr_tail(frame.region_before_end(before_end, m=self._m))
+        if tail is None:
+            return False
+        *head, prompt = answer.split("\r\n")
+        rejection, *codes = head or [""]
+        learned = strip_zephyr_levels(tail.prompt)
+        return (
+            rejection == _ZEPHYR_REJECTION
+            and learned != ""
+            and strip_zephyr_levels(prompt) == learned
+            and all(re.fullmatch(frame.retcode_line, line) for line in (*codes, tail.retcode))
+        )
+
+    def _running(self) -> bool | None:
+        """Drop the output nobody needs any more; ``None`` if BEGIN's answer never ends."""
+        if self._answer is None and self._m.begin in self._kept:
+            return False if len(self._kept) <= _ZEPHYR_TAIL_KEPT else None
+        self._kept = self._kept[-_ZEPHYR_TAIL_KEPT:]
+        return False
 
 
 class ZephyrSerialFrame(ZephyrFrame):
@@ -2408,13 +2568,13 @@ def _check_exec_frame(type_name: str, cls: "type[CommandFrame]") -> None:
 
 
 def _check_typing_promises(type_name: str, cls: "type[CommandFrame]") -> None:
-    """Refuse a ``reads_frame_before_running`` or ``types_begin_first`` that is not a bool.
+    """Refuse a promise about the typed lines that is not a bool.
 
     Whether a True value applies to the class is not decided here:
-    ``_launch_is_bracketed`` and ``_types_begin_first`` answer that, and an
-    inherited True that does not apply is never an error.
+    ``_launch_is_bracketed``, ``_types_begin_first`` and ``follow_command``
+    answer that, and an inherited True that does not apply is never an error.
     """
-    for name in ("reads_frame_before_running", "types_begin_first"):
+    for name in ("reads_frame_before_running", "types_begin_first", "tells_command_over"):
         value = getattr(cls, name)
         if not isinstance(value, bool):
             raise TypeError(
@@ -2458,6 +2618,37 @@ def _promise_covers(cls: "type[CommandFrame]", promise: str, *, method: str) -> 
         return False
     mro = cls.__mro__
     return mro.index(_defining_class(cls, method)) >= mro.index(_defining_class(cls, promise))
+
+
+_COMMAND_LINES = (
+    "frame",
+    "frame_exec",
+    "own_body",
+    "quoted_body",
+    "identity_guard",
+    "typed",
+    "end_pattern",
+)
+"""The methods of a frame that decide what a framed command types, and where its reply ends.
+
+All that ``otto.host.session.render_payload`` asks, and :meth:`CommandFrame.end_pattern`."""
+
+
+def follow_command(
+    frame: "CommandFrame", *, m: SessionMarkers
+) -> Callable[[str], bool | None] | None:
+    """Return what tells when the command being typed on *frame* is over, ``None`` if nothing can.
+
+    :meth:`CommandFrame.command_over`, where ``tells_command_over`` applies: an
+    override of one of ``_COMMAND_LINES`` ahead of the class that states it may type
+    more after END, or end elsewhere. Restating True opts in.
+    """
+    cls = type(frame)
+    if not all(
+        _promise_covers(cls, "tells_command_over", method=method) for method in _COMMAND_LINES
+    ):
+        return None
+    return frame.command_over(m=m)
 
 
 def _validate_frame_entry(

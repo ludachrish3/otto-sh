@@ -27,12 +27,19 @@ release-campaign`` invokes that target. Each guest's arms run serially on one
 worker (its per-device xdist group), and the guests run in parallel::
 
     make console-release-bed
+
+The last test repeats arms A, D and F while the network between the hop and the
+guest loses packets. otto itself impairs the hop's device for the guest, in both
+directions, for as long as the arm runs.
 """
+
+from collections.abc import Awaitable, Callable
 
 import pytest
 
 from otto.host.factory import create_host_from_dict
 from tests._fixtures.console_release_arms import ArmConfig, run_arm
+from tests._fixtures.lossy_guest_line import lossy_network
 from tests.conftest import (
     _ZEPHYR_BACKEND_NE as _BACKEND_NE,
 )
@@ -42,9 +49,27 @@ from tests.conftest import (
     host_data,
 )
 from tests.integration.host._hop_journal import GUESTS as _GUESTS
-from tests.integration.host._hop_journal import open_journal
+from tests.integration.host._hop_journal import TELNET_GUESTS, open_journal
 
-pytestmark = [pytest.mark.embedded, pytest.mark.release_proof, pytest.mark.timeout(1200)]
+_TEST_BOUND_S = 1200
+
+pytestmark = [
+    pytest.mark.embedded,
+    pytest.mark.release_proof,
+    pytest.mark.timeout(_TEST_BOUND_S),
+]
+
+_LOSS_PERCENT = 3
+_LOSSY_GUESTS = pytest.mark.parametrize(
+    "backend",
+    [
+        pytest.param(b, id=embedded_param_id(b))
+        for b in TELNET_GUESTS
+        # Zephyr 4.4 stops answering on a network that loses packets (#2476), so
+        # an arm there would judge that fault and not the release.
+        if b != "zephyr_44_lfs"
+    ],
+)
 
 
 def _host_factory(backend: str):
@@ -55,17 +80,26 @@ def _host_factory(backend: str):
 
 
 @_GUESTS
-@pytest.mark.parametrize("arm", ["A", "B", "C", "D"])
+@pytest.mark.parametrize("arm", ["A", "B", "C", "D", "F"])
 @pytest.mark.asyncio
 async def test_release_leaves_the_console_clean(backend: str, arm: str) -> None:
-    """Arms A to D, 30 cycles each: no failed send, no socket error, no backend re-init.
+    """Arms A to D and F, 30 cycles each: no failed send, no socket error, no backend re-init.
 
     A: output in flight, then the ordinary close. B: the same, and the close
     must last at least the host's ``release_quiet`` (the drain the diagnostic
     called explicitly now runs inside ``close()``). C: an idle close, then an
     immediate re-open. D: a short command to completion, then an immediate
-    close.
+    close. F: the same with no pause at all, and the end of the command must
+    have ended every close, but for those the guest logged a line into: at most
+    one in five, and the report names them. No close may abort the connection.
     """
+    await _assert_clean(backend, arm)
+
+
+async def _assert_clean(
+    backend: str, arm: str, *, lacking: Callable[[], Awaitable[str | None]] | None = None
+) -> None:
+    """Run *arm* on *backend* and require a clean outcome; print what its cycles showed."""
     async with open_journal(backend) as journal:
         outcome = await run_arm(
             arm,
@@ -74,7 +108,9 @@ async def test_release_leaves_the_console_clean(backend: str, arm: str) -> None:
             build_host=_host_factory(backend),
             journal=journal,
             cfg=ArmConfig(),
+            lacking=lacking,
         )
+    print(outcome.report())  # noqa: T201 — a pass has cycles left out to name too
     assert not outcome.failures(), outcome.report()
 
 
@@ -101,3 +137,20 @@ async def test_cancel_mid_output_leaves_the_console_clean(backend: str) -> None:
     assert not outcome.failures(), outcome.report()
     if outcome.all_void:
         pytest.xfail("guest emits output in one burst")
+
+
+@_LOSSY_GUESTS
+@pytest.mark.parametrize("arm", ["A", "D", "F"])
+@pytest.mark.asyncio
+async def test_release_under_packet_loss_leaves_the_console_clean(backend: str, arm: str) -> None:
+    """Arms A, D and F while 3% of the packets are lost, towards the guest and away from it.
+
+    A lost packet makes the guest pause for 200 to 300 ms in the middle of what
+    it sends. A release that takes that pause for the end closes the line under
+    the guest, which then logs a failed send. The arm runs more cycles until
+    both ways have lost a packet, and fails when they never do.
+    """
+    async with lossy_network(
+        _BACKEND_NE[backend], percent=_LOSS_PERCENT, expire=_TEST_BOUND_S
+    ) as lacking:
+        await _assert_clean(backend, arm, lacking=lacking)

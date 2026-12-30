@@ -1090,6 +1090,8 @@ async def run_telnet_login(
     """
     reader = client.reader
     writer = client.writer
+    # What is typed from here on goes past the client.
+    client.forget_command()
     ended = False
 
     async def write_remote(data: bytes | SecretBytes) -> None:

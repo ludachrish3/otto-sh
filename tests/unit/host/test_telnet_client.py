@@ -296,7 +296,13 @@ class TestTakeThenRelease:
                 reader,
                 writer,
                 transport,
-                {"single_client": True, "quiet": 0.5, "reads_idle": gate, "sock": None},
+                {
+                    "single_client": True,
+                    "quiet": 0.5,
+                    "command_over": None,
+                    "reads_idle": gate,
+                    "sock": None,
+                },
             )
         ]
 

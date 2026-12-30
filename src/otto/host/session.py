@@ -13,6 +13,7 @@ Key features:
 """
 
 import asyncio
+import codecs
 import dataclasses
 import enum
 import functools
@@ -34,7 +35,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar, cast, overload
 
 from pydantic import SecretBytes, SecretStr
 from typing_extensions import Never, Self, override
@@ -56,6 +57,7 @@ from .command_frame import (
     _types_begin_first,
     begin_line_ending,
     command_value,
+    follow_command,
     frame_or_default,
     handshake_prefix,
     history_prefix,
@@ -237,6 +239,32 @@ _LOG_PREVIEW_BUFFER = 1024  # buffer length above which run_cmd shows head+tail 
 
 _R = TypeVar("_R")
 """What a step run by ``ShellSession._run_bounded`` returns."""
+_P = ParamSpec("_P")
+
+
+def _loses_reply(
+    read: "Callable[Concatenate[ShellSession, _P], Coroutine[Any, Any, _R]]",
+) -> "Callable[Concatenate[ShellSession, _P], Coroutine[Any, Any, _R]]":
+    """Have a read that ends without its reply's end say so (``ShellSession._lose_reply``).
+
+    Whatever ended it: a timeout, a cancellation, a refused credential, a
+    callback that raised. Only a stream that a release took from the read is no
+    loss: the release reads the rest of the reply itself. Whether anything was
+    typed that a reply can come to is the transport's to know.
+    """
+
+    @functools.wraps(read)
+    async def reading(session: "ShellSession", /, *args: _P.args, **kwargs: _P.kwargs) -> _R:
+        try:
+            return await read(session, *args, **kwargs)
+        except ReadGateClosed:
+            raise
+        except BaseException:
+            session._lose_reply()  # noqa: SLF001 — this module's own session
+            raise
+
+    return reading
+
 
 # Timeout for session recovery after Ctrl+C
 _RECOVERY_TIMEOUT = 5.0
@@ -1595,6 +1623,16 @@ class ShellSession(ABC, _ReadHookGuard):
         # clears it first, so that reader never trusts a value a former read
         # left.
         self._line_started = False
+        # The framed command the next write types, for a transport whose
+        # release waits for a command's end (_begin_exchange): set by
+        # _read_reply before the write, taken by the write.
+        self._typing: _Exchange | None = None
+        # Whether that write is the command's last.
+        self._types_the_end = False
+        # Whether a reply may still be on its way that no read waited out: a
+        # later command's read could take it for its own, so no command tells
+        # a release anything until a recovery is confirmed.
+        self._reply_lost = False
         # The OS user this shell is currently running as. Seeded by
         # SessionManager from the host's login user; mutated only by the
         # elevation flow (switch_user/as_user). '' on loginless shells.
@@ -1845,6 +1883,19 @@ class ShellSession(ABC, _ReadHookGuard):
         transport up before its handshake. Callers never do.
         """
         ...
+
+    def _begin_exchange(self, payload: str, end: "ReplyEnd") -> "_Exchange | None":  # noqa: ARG002 — the default follows nothing
+        """Return what follows the framed command *payload* is about to type, or ``None``.
+
+        *end* says how its reply is read. A hook for a transport whose close
+        waits for the end of the command (:class:`TelnetSession`). The default
+        follows nothing.
+        """
+        return None
+
+    def _lose_reply(self) -> None:
+        """Note that a reply was given up before its end was read (:func:`_loses_reply`)."""
+        self._reply_lost = True
 
     @abstractmethod
     async def write_transport(self, *, data: str | SecretStr) -> None:
@@ -4053,13 +4104,41 @@ class ShellSession(ABC, _ReadHookGuard):
         """
         if end.echo is not None and any(isinstance(e, CredentialExpect) for e in expects or ()):
             raise TypeError("a read that drops an echo cannot answer a credential")
-        live = self._frame.streams_output_live
         # Built before the write, so a caller pattern it refuses
         # (scoped_source) sends nothing.
         combined = self._build_combined_pattern(expects, end)
+        return await self._type_and_read(
+            payload,
+            end,
+            combined,
+            expects=expects,
+            read=read,
+            line_log=line_log,
+            redact=redact,
+            write_progress=write_progress,
+            typed=typed,
+        )
+
+    @_loses_reply
+    async def _type_and_read(
+        self,
+        payload: str,
+        end: "ReplyEnd",
+        combined: re.Pattern[str],
+        *,
+        expects: list[Expect | CredentialExpect] | None,
+        read: "ExecOutput",
+        line_log: "OutputLog",
+        redact: bool,
+        write_progress: Callable[[int, int], None] | None,
+        typed: Callable[[], None] | None,
+    ) -> "Reply":
+        """Do what :meth:`_read_reply` says, its arguments checked and *combined* built."""
+        live = self._frame.streams_output_live
 
         async def type_payload(text: str, *, last: bool) -> None:
             self._write_progress = write_progress if last else None
+            self._typing, self._types_the_end = exchange, last
             # An empty payload writes nothing: the read takes what already arrived.
             try:
                 if text:
@@ -4069,9 +4148,11 @@ class ShellSession(ABC, _ReadHookGuard):
                     await self.write_transport(data=text)
             finally:
                 self._write_progress = None
+                self._typing = None
             if last and typed is not None:
                 typed()
 
+        exchange = self._begin_exchange(payload, end)
         first = self._typed_first(payload) if end.gated else payload
         # What is still to type once the BEGIN line is answered.
         rest = payload[len(first) :]
@@ -4540,6 +4621,7 @@ class ShellSession(ABC, _ReadHookGuard):
             logger.debug(f"{self._log_tag}: recover_session {liveness.value}; session marked dead")
             self._alive = False
             return
+        self._reply_lost = False
         # What the probe read is recovery traffic (the echoed ^C, the prompt,
         # the probe's reply): consumed so it cannot reach the next command,
         # and never a command's output. A timed-out command's value was taken
@@ -4876,6 +4958,8 @@ async def write_paced(
     chunk_size: int,
     chunk_delay: float,
     progress: Callable[[int, int], None] | None = None,
+    written: Callable[[], None] | None = None,
+    check: Callable[[], None] | None = None,
 ) -> None:
     """Write *data* as the term's ``write_chunk_size`` and ``write_chunk_delay`` say.
 
@@ -4884,25 +4968,82 @@ async def write_paced(
     paced write of a telnet or console stream: a session's
     (:class:`TelnetSession`) and what otto types itself in an interactive
     login. *progress* is given the bytes written so far and the total after each write.
+    *written* is called once, with the last write and before anything else can
+    run: ahead of its *progress* and of the pause after it. *check* runs right
+    before each write, and stops the rest by raising. It is given nothing of
+    *data*, and *write* is the transport's own: a function of otto's in between
+    would hold a password as plain bytes in its frame.
 
     A secret is one short line: never cut, unwrapped only inside the write, and
     not reported to *progress*.
     """
     if isinstance(data, SecretBytes):
+        if check is not None:
+            check()
         write(reveal_bytes(data))
+        if written is not None:
+            written()
         return
     total = len(data)
     if not chunk_size or total <= chunk_size:
+        if check is not None:
+            check()
         write(data)
+        if written is not None:
+            written()
         if progress is not None:
             progress(total, total)
         return
     for i in range(0, total, chunk_size):
+        if check is not None:
+            check()
         write(data[i : i + chunk_size])
+        if written is not None and i + chunk_size >= total:
+            written()
         if progress is not None:
             progress(min(i + chunk_size, total), total)
         if chunk_delay:
             await asyncio.sleep(chunk_delay)
+
+
+@final
+class _Exchange:
+    """One framed command a session typed, and what its reply says of its end.
+
+    A :class:`~otto.host.telnet.CommandExchange`. It follows the reply from
+    the command's first line on: what the session's reads return
+    (:meth:`hear`), and then what a release reads (:meth:`over`). It counts
+    for a release from the command's last write on, and until anything ends
+    it (:meth:`end`): another write, or a read of the reply that was given up.
+    """
+
+    def __init__(self, session: "TelnetSession", follow: Callable[[str], bool | None]) -> None:
+        self._session = session
+        self._follow = follow
+        self._decoder: codecs.IncrementalDecoder | None = None
+        self._over: bool | None = False
+
+    def hear(self, text: str) -> None:
+        """Take *text*, the next piece of the reply."""
+        if self._over is not None and text:
+            # Text after the end is nothing the command accounts for.
+            self._over = None if self._over else self._follow(text)
+
+    def over(self, data: bytes) -> bool | None:
+        """Say whether the command is over, *data* and what a stopped read held included."""
+        if self._over is None:
+            return None
+        if self._decoder is None:
+            self._decoder = output_decoder()
+            self.hear(self._session._with_held(self._decoder, data))  # noqa: SLF001 — this module's own session
+        else:
+            self.hear(self._decoder.decode(data))
+        # A character begun after the prompt is output nobody accounted for.
+        return None if self._over and held_bytes(self._decoder) else self._over
+
+    def end(self) -> None:
+        """Say nothing from now on."""
+        self._over = None
 
 
 @final
@@ -4963,6 +5104,11 @@ class TelnetSession(ShellSession):
         # be inside a multi-byte character; the held decoder keeps that
         # character's bytes until read_transport_until reads the rest.
         self._decoder = output_decoder()
+        # The framed command whose reply the reads now return, if it is followed.
+        self._exchange: _Exchange | None = None
+        # Whether the read in progress has a reply to lose: some of its payload
+        # was written, or it types nothing.
+        self._write_begun = False
         # What a read has taken from the stream and not yet returned: bytes
         # taken past the reader's limit before the match, and the decoded
         # match while the rest of a split character is read. Held here, not
@@ -5001,19 +5147,76 @@ class TelnetSession(ShellSession):
         pass
 
     @override
+    def _begin_exchange(self, payload: str, end: "ReplyEnd") -> _Exchange | None:
+        """Follow a command on a line that serves one client, if its frame can tell its end."""
+        # A read without a payload takes the reply of what was typed before.
+        self._write_begun = not payload
+        if not payload or not end.is_the_frames:
+            return None
+        if self._reply_lost or not self._holder.serves_one_client:
+            return None
+        follow = follow_command(self._frame, m=self._markers)
+        return None if follow is None else _Exchange(self, follow)
+
+    @override
+    def _lose_reply(self) -> None:
+        if self._write_begun:
+            super()._lose_reply()
+            self._follow_only(None)
+
+    def _follow_only(self, exchange: _Exchange | None) -> None:
+        """Follow *exchange* from now on; what was followed before, if another, has ended."""
+        if self._exchange is not None and self._exchange is not exchange:
+            self._exchange.end()
+        self._exchange = exchange
+
+    def _heard_text(self, text: str) -> str:
+        """Return *text*, just read from the stream, once the command followed has it too."""
+        if self._exchange is not None:
+            self._exchange.hear(text)
+        return text
+
+    def _with_held(self, decoder: codecs.IncrementalDecoder, data: bytes) -> str:
+        """Decode what a cancelled read held and then *data*, which followed it, consuming nothing.
+
+        The pieces in their order: the read's held text, the bytes the
+        session's decoder holds of a split character, the bytes taken past
+        the reader's limit, then *data*. *decoder* is the caller's own, so the
+        session's is left as it was.
+        """
+        pending = held_bytes(self._decoder) + bytes(self._taken) + data
+        return self._unreturned + decoder.decode(pending)
+
+    @override
     async def write_transport(self, *, data: str | SecretStr) -> None:
+        exchange, self._typing = self._typing, None
+        ends = self._types_the_end
+
+        def written() -> None:
+            if exchange is not None and ends:
+                self._holder.await_command(exchange)
+
         # Line ends are TELNET_EOL (CR alone); see its docstring for why.
         wire = (
             SecretBytes(reveal(data, TELNET_EOL).encode())
             if isinstance(data, SecretStr)
             else telnet_line_ends(data).encode()
         )
+        # A line refused up to here never reaches the device, so it changes
+        # nothing about the command a release may be waiting for.
+        self._read_gate.check_open()
+        self._write_begun = True
+        self._holder.forget_command()
+        self._follow_only(exchange)
         await write_paced(
             self._writer.write,
             wire,
             chunk_size=self._write_chunk_size,
             chunk_delay=self._write_chunk_delay,
             progress=self._write_progress,
+            written=written,
+            # A release may take the stream in the pause between two chunks.
+            check=self._read_gate.check_open,
         )
 
     @override
@@ -5047,6 +5250,7 @@ class TelnetSession(ShellSession):
             # so the text holds the whole match.
             rest = await finish_character(self._decoder, reader.readuntil_pattern)
             text, self._unreturned = self._unreturned + rest, ""
+            self._heard_text(text)
         if match is None:
             return reconstructed_match(pattern, text)
         return ReadMatch(data=text, start=len(before), names=match_names(match))
@@ -5073,7 +5277,7 @@ class TelnetSession(ShellSession):
         if self._reader.exception() is not None:
             taken = bytes(self._taken)
             self._taken.clear()
-            return held + self._decoder.decode(taken)
+            return self._heard_text(held + self._decoder.decode(taken))
         try:
             with self._read_gate.reading():
                 size = len(self._reader._buffer)  # noqa: SLF001 — telnetlib3 exposes no buffered length; pinned by test_telnet_long_line.py
@@ -5082,21 +5286,16 @@ class TelnetSession(ShellSession):
             buffered = b""
         taken = bytes(self._taken) + buffered
         self._taken.clear()
-        return held + self._decoder.decode(taken)
+        return self._heard_text(held + self._decoder.decode(taken))
 
     @override
     async def _arrived_unread(self) -> str:
         """Return what the cancelled read held, then what telnetlib3 buffered, consuming nothing.
 
-        The same pieces as :meth:`_take_unread`, in its order: the read's
-        held text, the bytes the session's decoder holds of a split
-        character, the bytes taken past the reader's limit, then a copy of
-        the reader's buffer. They are decoded with a decoder of their own,
-        so the session's decoder and the buffer are left as they were.
+        The same pieces as :meth:`_take_unread`, in its order
+        (:meth:`_with_held`), then a copy of the reader's buffer.
         """
-        pending = held_bytes(self._decoder) + bytes(self._taken)
-        pending += bytes(self._reader._buffer)  # noqa: SLF001 — telnetlib3 exposes no buffered bytes; _buffer is pinned by test_telnet_long_line.py
-        return self._unreturned + output_decoder().decode(pending)
+        return self._with_held(output_decoder(), bytes(self._reader._buffer))  # noqa: SLF001 — telnetlib3 exposes no buffered bytes; _buffer is pinned by test_telnet_long_line.py
 
     @override
     def _connection_lost_errors(self) -> list[type[BaseException]]:
@@ -7047,6 +7246,11 @@ class ReplyEnd:
     """Output begins at the frame's BEGIN line; else at the write."""
     echo: str | None = None
     """A first line equal to this is the terminal's echo."""
+
+    @property
+    def is_the_frames(self) -> bool:
+        """Whether only the frame's own lines bound the reply, so the frame can tell its end."""
+        return self.gated and self.record and self.prompt is None
 
 
 @dataclass
