@@ -92,6 +92,7 @@ from .option_specs import (
     TelnetOptionsSpec,
     UserlandOptionsSpec,
 )
+from .options import DEFAULT_RELEASE_QUIET, validate_release_quiet
 from .os_profile import constructing_with
 from .power import POWER_CONTROLLERS, PowerConstructionError, PowerEnv
 from .remote_host import RemoteHost, make_host_id
@@ -587,6 +588,13 @@ class HostSpec(OttoModel):
     runs the telnet server, the port, the dial mode and the prompt
     patterns. See :class:`~otto.host.option_specs.ConsoleOptionsSpec`."""
 
+    release_quiet: float = Field(
+        default=DEFAULT_RELEASE_QUIET, json_schema_extra={"exclusiveMinimum": 0}
+    )
+    """Seconds a line that serves one client must be silent before otto closes
+    it, where otto cannot see that the device has finished. See
+    ``RemoteHost.release_quiet``."""
+
     snmp: Annotated[SnmpOptionsSpec | None, Convert(_value_only(_to_snmp))] = None
     toolchain: Annotated[ToolchainSpec, Convert(_value_only(_to_runtime))] = ToolchainSpec()
     command_frame: Annotated[str | None, Convert(_value_only(_to_command_frame))] = None
@@ -611,6 +619,15 @@ class HostSpec(OttoModel):
     ] = None
     """The host's power controller, as a registered controller name or a table naming it in
     ``type`` beside the keys its config model parses. Parsed when the host is validated."""
+
+    @field_validator("release_quiet", mode="before")
+    @classmethod
+    def _check_release_quiet(cls, value: object) -> float:
+        """Run the field's one rule before coercion; its ``TypeError`` becomes pydantic's error."""
+        try:
+            return validate_release_quiet(value)
+        except TypeError as e:
+            raise ValueError(str(e)) from None
 
     @model_validator(mode="before")
     @classmethod

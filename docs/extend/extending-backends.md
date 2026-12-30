@@ -390,6 +390,9 @@ register_term_backend("my_term", MyTerm, host_families=frozenset({"unix"}), auth
 
 `TermContext` does not carry `user`; a backend that needs the session
 identity asks the manager it builds for `login_target_for(protocol=ctx.term)`.
+A backend with its own `create` passes every field of `ctx` on that its manager
+takes. A manager built without `release_quiet=ctx.release_quiet` uses otto's
+default, whatever the host says ({ref}`how long the line must be silent <release-quiet>`).
 
 ### Reporting the session's ends
 

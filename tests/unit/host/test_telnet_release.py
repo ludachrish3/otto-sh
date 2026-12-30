@@ -25,8 +25,8 @@ from telnetlib3.stream_reader import TelnetReader
 from telnetlib3.stream_writer import TelnetWriter
 
 from otto.host import telnet
+from otto.host.options import DEFAULT_RELEASE_QUIET
 from otto.host.telnet import (
-    CONSOLE_QUIESCE_QUIET_WINDOW,
     ReadGate,
     ReadGateClosed,
     _abort_and_unregister_soon,
@@ -255,9 +255,9 @@ async def test_quiet_window_or_eof_is_what_permits_graceful_path(
     assert writer.closes == 1
     assert transport not in _live_console_transports
     if ending == "quiet":
-        assert elapsed >= CONSOLE_QUIESCE_QUIET_WINDOW
+        assert elapsed >= DEFAULT_RELEASE_QUIET
     else:
-        assert elapsed < CONSOLE_QUIESCE_QUIET_WINDOW
+        assert elapsed < DEFAULT_RELEASE_QUIET
 
 
 @pytest.mark.asyncio
@@ -268,7 +268,7 @@ async def test_blocked_writes_abort_at_deadline_real_writer(
     loop = asyncio.get_running_loop()
     transport = stalled_transport(release_after_turns=1)
     reader, writer = stalled_stream(transport)
-    deadline = loop.time() + 0.5
+    deadline = loop.time() + DEFAULT_RELEASE_QUIET + 0.3  # room to go quiet, then to flush
     # Each close, abort and flush poll of the transport, when it came, and whether it
     # was still registered.
     log: list[tuple[str, float, bool]] = []
@@ -305,7 +305,9 @@ async def test_release_never_observed_stays_registered(
     reader, writer = stalled_stream(transport)
     start = loop.time()
 
-    await release_telnet_stream(reader, writer, transport, single_client=True, deadline=start + 0.3)
+    await release_telnet_stream(
+        reader, writer, transport, single_client=True, quiet=0.1, deadline=start + 0.3
+    )
 
     assert loop.time() - start >= 0.3 + telnet._ABORT_GRACE
     assert transport.aborts == 1
@@ -326,7 +328,7 @@ async def test_cancel_during_gate_wait_drain_and_flush_aborts_then_reraises(
             transport = stalled_transport(release_after_turns=1)
             reader, writer = stalled_stream(transport)
             sock: Any = transport.sock
-            settle = CONSOLE_QUIESCE_QUIET_WINDOW + 0.1  # drained, now flushing
+            settle = DEFAULT_RELEASE_QUIET + 0.1  # drained, now flushing
         else:
             s = await stack.enter_async_context(real_stream())
             reader, writer, transport, sock = s.reader, s.writer, s.transport, s.sock
@@ -772,7 +774,11 @@ async def test_cancel_during_negotiation_releases_with_the_socket_captured_at_co
     async with SilentTelnetPeer(BANNER) as peer:
         opener = asyncio.create_task(
             telnet.open_telnet_connection(
-                "127.0.0.1", port=peer.port, single_client=True, **NEVER_NEGOTIATES
+                "127.0.0.1",
+                port=peer.port,
+                single_client=True,
+                release_quiet=0.2,
+                **NEVER_NEGOTIATES,
             )
         )
         transport = await registered_transport(opener)
@@ -1011,16 +1017,21 @@ async def test_opener_lifecycle(
         _fake_open_connection(transport, establishing=case not in NEGOTIATION_CASES),
     )
     in_grace = asyncio.Event()
+    # How often the transport had been aborted at each wait for its release.
+    aborts_at_wait: list[int] = []
     real_await = telnet._await_local_release
 
     async def entering_grace(*args: Any, **kwargs: Any) -> bool:
+        aborts_at_wait.append(transport.aborts)
         in_grace.set()
         return await real_await(*args, **kwargs)
 
     monkeypatch.setattr(telnet, "_await_local_release", entering_grace)
 
     opener = asyncio.create_task(
-        telnet.open_telnet_connection("h", port=23, client_factory=factory, single_client=True)
+        telnet.open_telnet_connection(
+            "h", port=23, client_factory=factory, single_client=True, release_quiet=0.1
+        )
     )
     assert await registered_transport(opener) is transport
     opener.cancel()
@@ -1048,5 +1059,6 @@ async def test_opener_lifecycle(
         assert transport.sock.fileno() == -1
         assert transport not in _live_console_transports
     if case == "negotiation_drain_then_flush_deadline":
-        # It drained to quiet and waited out the budget before the abort.
+        # It drained to quiet, closed, and waited for the flush until the budget ran out.
         assert loop.time() - cancelled_at >= 0.4
+        assert aborts_at_wait == [0, 1]

@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
+from otto.host import telnet
 from otto.host.console import ConsoleClient, ConsoleState, _shown, classify_tail, strip_ansi
 from otto.host.errors import ConsoleError
 from otto.host.options import ConsoleOptions
@@ -1146,7 +1147,7 @@ class TestTakeThenRelease:
     async def test_idle_timeout_skips_logout_and_drain(self, monkeypatch):
         from otto.host import console as console_mod
 
-        monkeypatch.setattr(console_mod, "CONSOLE_QUIESCE_BUDGET", 0.3)
+        monkeypatch.setattr(telnet, "CONSOLE_QUIESCE_BUDGET", 0.3)
         c = _logged_in_client([(b"\x04", b"\r\nlogout\r\n\r\ntest2 login: ")])
         transport = FakeTransport()
         _attach(c, transport)
@@ -1229,7 +1230,6 @@ class TestTakeThenRelease:
         guest's banner) before it closes it, with no abort, and unregisters it.
         """
         from otto.host import console as console_mod
-        from otto.host import telnet
         from otto.host.connections import ConnectionManager, ConsoleEndpoint, TermContext
         from otto.host.telnet import CONSOLE_QUIESCE_BUDGET
         from tests._fixtures.loopback_servers import closed_port
@@ -1383,11 +1383,9 @@ class TestTakeThenRelease:
     )
     @pytest.mark.parametrize("path", ["idle_timeout", "cancel_in_idle", "cancel_in_logout"])
     async def test_console_abort_paths(self, monkeypatch, stalled_transport, path, case):
-        from otto.host import console as console_mod
-        from otto.host import telnet
 
         loop = asyncio.get_running_loop()
-        monkeypatch.setattr(console_mod, "CONSOLE_QUIESCE_BUDGET", 0.3)
+        monkeypatch.setattr(telnet, "CONSOLE_QUIESCE_BUDGET", 0.3)
         if case == "cancel_repeated_in_grace":
             # A grace that waited through the second cancel would see the
             # release land at 0.3 s and unregister; the widened grace leaves
@@ -1539,7 +1537,7 @@ class TestTakeThenRelease:
         assert not reader.replies, "the shell's output and the login prompt were consumed"
         assert not [r for r in caplog.records if "logout failed" in r.getMessage()]
         assert len(spent) == 1
-        assert spent[0] <= _console_logout_allowance(c.options)
+        assert spent[0] <= _console_logout_allowance(c.options, owed=True)
 
     async def test_read_chunk_rejected_after_gate_closed(self):
         c = _client([(b"", b"data")])
@@ -1586,9 +1584,7 @@ class TestTakeThenRelease:
         assert not c.logged_in
 
     async def test_chatty_console_close_bounded_by_budget(self, monkeypatch):
-        from otto.host import console as console_mod
-
-        monkeypatch.setattr(console_mod, "CONSOLE_QUIESCE_BUDGET", 0.5)
+        monkeypatch.setattr(telnet, "CONSOLE_QUIESCE_BUDGET", 0.5)
 
         console_gone = asyncio.Event()
 

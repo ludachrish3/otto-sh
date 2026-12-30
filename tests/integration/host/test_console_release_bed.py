@@ -54,12 +54,6 @@ def _host_factory(backend: str):
     return lambda: create_host_from_dict(data, element=element)
 
 
-def _min_drain_close() -> float:
-    from otto.host.telnet import CONSOLE_QUIESCE_QUIET_WINDOW
-
-    return CONSOLE_QUIESCE_QUIET_WINDOW
-
-
 @_GUESTS
 @pytest.mark.parametrize("arm", ["A", "B", "C", "D"])
 @pytest.mark.asyncio
@@ -67,12 +61,11 @@ async def test_release_leaves_the_console_clean(backend: str, arm: str) -> None:
     """Arms A to D, 30 cycles each: no failed send, no socket error, no backend re-init.
 
     A: output in flight, then the ordinary close. B: the same, and the close
-    must last at least the drain's quiet window (the drain the diagnostic
+    must last at least the host's ``release_quiet`` (the drain the diagnostic
     called explicitly now runs inside ``close()``). C: an idle close, then an
     immediate re-open. D: a short command to completion, then an immediate
     close.
     """
-    cfg = ArmConfig(min_drain_close=_min_drain_close() if arm == "B" else 0.0)
     async with open_journal(backend) as journal:
         outcome = await run_arm(
             arm,
@@ -80,7 +73,7 @@ async def test_release_leaves_the_console_clean(backend: str, arm: str) -> None:
             unit=journal.unit,
             build_host=_host_factory(backend),
             journal=journal,
-            cfg=cfg,
+            cfg=ArmConfig(),
         )
     assert not outcome.failures(), outcome.report()
 

@@ -163,9 +163,9 @@ async def test_non_console_telnet_does_not_drain(monkeypatch) -> None:
     calls: list[str] = []
     real = telnet_mod._drain_to_quiet
 
-    async def spy(reader, deadline):
+    async def spy(*args, **kwargs):
         calls.append("drain")
-        return await real(reader, deadline)
+        return await real(*args, **kwargs)
 
     monkeypatch.setattr(telnet_mod, "_drain_to_quiet", spy)
     async with _GuestLikePeer(burst=0.3) as peer:

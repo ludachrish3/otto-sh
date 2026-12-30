@@ -462,7 +462,7 @@ def test_a_fresh_probe_through_a_hop_closes_hop_and_target_every_poll(monkeypatc
 
 
 def test_a_stalled_close_does_not_defeat_the_down_window(monkeypatch):
-    import otto.host.remote_host as remote_host_mod
+    import otto.host.host as host_mod
 
     host = _unix_host()
     real_build = type(host)._build_connections
@@ -477,7 +477,7 @@ def test_a_stalled_close_does_not_defeat_the_down_window(monkeypatch):
         return m
 
     monkeypatch.setattr(type(host), "_build_connections", stalled_build)
-    monkeypatch.setattr(remote_host_mod, "_FRESH_CLOSE_S", 0.01)
+    monkeypatch.setattr(host_mod, "_FRESH_CLOSE_S", 0.01)
     monkeypatch.setattr(
         connections_mod, "ssh_connect", AsyncMock(side_effect=ConnectionRefusedError)
     )
@@ -521,6 +521,7 @@ def test_a_console_term_releases_the_line_before_a_fresh_dial(monkeypatch):
         m.console = AsyncMock()
         m.close = AsyncMock()
         m.connect_allowance = MagicMock(return_value=0.0)
+        m.close_allowance = MagicMock(return_value=0.0)
         m._may_be_up = m._failed_at_jump = False  # a console never spares a failed probe
         return m
 
@@ -650,6 +651,7 @@ def _scripted_line(
         m.console = types.MethodType(console, m)
         m.close = AsyncMock()
         m.connect_allowance = MagicMock(return_value=0.0)
+        m.close_allowance = MagicMock(return_value=0.0)
         m._may_be_up = m._failed_at_jump = False  # a console never spares a failed probe
         return m
 

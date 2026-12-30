@@ -1341,6 +1341,26 @@ def _validate_timeout(timeout: float, name: str = "timeout") -> float:
     return float(timeout)
 
 
+DEFAULT_RELEASE_QUIET: float = 0.5
+"""The ``release_quiet`` of a remote host whose class, profile and entry set none, in seconds."""
+
+
+def validate_release_quiet(value: object) -> float:
+    """Return *value* as a host's ``release_quiet``: a finite number of seconds above 0.
+
+    The one rule for the field. The lab spec runs it on an entry's value, and
+    every remote host on the value it was built with.
+
+    Raises:
+        TypeError: *value* is not a number.
+        ValueError: *value* is not finite, or not above 0.
+    """
+    seconds = _validate_timeout(refuse_non_number(value, "release_quiet"), "release_quiet")
+    if math.isinf(seconds) or seconds == 0:
+        raise ValueError(f"release_quiet must be a finite number above 0, got {value!r}")
+    return seconds
+
+
 @final
 @dataclass(slots=True, kw_only=True)
 class RebootOptions:

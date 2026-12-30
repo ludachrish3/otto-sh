@@ -112,6 +112,27 @@ With this profile in place, a host entry only needs to name the profile:
 }
 ```
 
+A profile suits any value that belongs to the device rather than to one host.
+Say one kind of board pauses for up to a second in the middle of its output, so
+otto must wait longer for silence before it closes the board's console
+({ref}`how long the line must be silent <release-quiet>`). Set that once, for every host that names the profile:
+
+```toml
+[os_profiles.slow-board]
+base          = "zephyr"
+release_quiet = 1.2
+```
+
+A host that differs says so in its own entry, which wins over the profile:
+
+```json
+{
+    "ip": "192.0.2.7",
+    "os_type": "slow-board",
+    "release_quiet": 2.5
+}
+```
+
 Settings parsing checks a table's shape: a `base` string and default
 values. What it means is checked after every project's `init` modules have run,
 so `base` may name a host class one of them registers. An unknown `base` or

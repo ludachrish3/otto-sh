@@ -633,7 +633,7 @@ async def test_cancelled_during_the_close(term, keyboard, monkeypatch):
     reached = asyncio.Event()
     async with _rigged(term, keyboard) as rig:
         with monkeypatch.context() as patched:
-            patched.setattr(telnet_mod, "_drain_to_quiet", lambda *_a: _never(reached))
+            patched.setattr(telnet_mod, "_drain_to_quiet", lambda *_a, **_k: _never(reached))
             login = asyncio.create_task(rig.host.login())
             await rig.at_shell()
             rig.press(b"\x1d")

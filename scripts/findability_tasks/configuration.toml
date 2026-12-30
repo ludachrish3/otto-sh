@@ -84,3 +84,9 @@ id = "recheck-pins-after-upgrade"
 ask = "We flashed a new image onto a device whose capabilities are already pinned in the lab file. How do I check the pinned values are still right?"
 answers = ["configuration/lab/probing-hosts", "cli/host/capabilities/userland"]
 source = "#2276: probe measures declared values, so probing again checks a pinned host"
+
+[[task]]
+id = "device-pauses-before-disconnect"
+ask = "One of our devices is reached over a serial console and sometimes stops for a second in the middle of its output. otto disconnects before the rest has arrived. How do I make it wait longer, for this device or for all devices of that kind?"
+answers = ["configuration/host-options", "configuration/os-profiles", "configuration/lab/host-fields"]
+source = "#2475: release_quiet, how long a one-client line must be silent before otto closes it"

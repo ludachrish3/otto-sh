@@ -738,6 +738,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
         return cred_for(self.creds, self._connections.login_target, self.term)
 
     def __post_init__(self) -> None:
+        RemoteHost.__post_init__(self)
 
         self.id = self._generate_id()
         if not self.name:
@@ -852,6 +853,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
             # the lab on the first console dial, never at construction.
             console_endpoint=self.console_endpoint if self.term == "console" else None,
             host_id=self.id,
+            release_quiet=self.release_quiet,
         )
         return build_term_backend(name=self.term, ctx=term_ctx)
 

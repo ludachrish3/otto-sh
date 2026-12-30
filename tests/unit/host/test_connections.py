@@ -826,9 +826,9 @@ class TestReleaseAllowance:
         drains: list[str] = []
         real = telnet_mod._drain_to_quiet
 
-        async def spy(reader, deadline):
+        async def spy(*args, **kwargs):
             drains.append("drain")
-            return await real(reader, deadline)
+            return await real(*args, **kwargs)
 
         monkeypatch.setattr(telnet_mod, "_drain_to_quiet", spy)
         events: list[str] = []

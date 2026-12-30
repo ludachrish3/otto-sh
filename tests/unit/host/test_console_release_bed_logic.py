@@ -79,6 +79,7 @@ class FakeGuest:
     expect_raises: bool = False
     close_raises: bool = False
     close_delay: float = 0.0
+    release_quiet: float = 0.0
     short_run: str = "complete"  # complete | slow | error | failed
     cancel_output: str = "burst"  # burst | slow | silent
     # The health command's output no longer reaches the manager's sink, as
@@ -109,6 +110,7 @@ class FakeHost:
     def __init__(self, guest: FakeGuest, index: int) -> None:
         self.guest = guest
         self.index = index
+        self.release_quiet = guest.release_quiet
         self._session_mgr = FakeManager(guest)
         self.filesystem = SimpleNamespace(mount="/RAM:")
 
@@ -337,14 +339,14 @@ async def test_a_close_error_fails_the_cycle(arm: str) -> None:
 
 @pytest.mark.asyncio
 async def test_arm_b_fails_a_close_that_cannot_have_drained() -> None:
-    outcome, _ = await _run("B", FakeGuest(), cfg=replace(FAST, min_drain_close=5.0))
+    outcome, _ = await _run("B", FakeGuest(release_quiet=5.0))
     assert "without draining" in outcome.failures()[0]
 
 
 @pytest.mark.asyncio
 async def test_arm_b_passes_a_close_that_lasted_the_quiet_window() -> None:
-    guest = FakeGuest(close_delay=0.02)
-    outcome, _ = await _run("B", guest, cfg=replace(FAST, min_drain_close=0.01))
+    guest = FakeGuest(close_delay=0.02, release_quiet=0.01)
+    outcome, _ = await _run("B", guest)
     assert outcome.failures() == []
 
 
