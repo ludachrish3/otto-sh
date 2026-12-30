@@ -573,6 +573,14 @@ class LinkImpairer(ABC):
     """For :attr:`supports_ingress` with :attr:`supports_selectors`: the text that ``tc qdisc
     show`` prints for every impaired leaf under this impairer's root."""
 
+    kept_params: ClassVar[frozenset[str]] = frozenset[str]()
+    """The fields of :class:`ImpairmentParams` that a live qdisc keeps when a command has none.
+
+    A builder's command has to leave exactly its *params* on the interface. Where a kernel keeps
+    a parameter that is not in the command, name its field here. When the impairment that is
+    there has it and the new one does not, the builder gets it as an explicit zero
+    (``0.0``, or ``"0"`` for the rate)."""
+
     @abstractmethod
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:
         """Shell command applying *params* to *netdev* (idempotent replace)."""

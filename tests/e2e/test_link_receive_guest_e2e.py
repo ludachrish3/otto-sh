@@ -423,6 +423,40 @@ _ONE_OR_ALL = pytest.mark.parametrize(
     "port", [None, Selector(port=5201, proto="tcp")], ids=["whole", "one port"]
 )
 
+
+async def _both_ways(guest: Any, port: Selector | None) -> list[ImpairmentParams]:
+    """What *port*, or the whole interface, has: of what is sent, then of what is received."""
+    found = await guest.impairments(interface=_NETDEV)
+    assert found.unread == ()
+    assert [(e.way, e.selector) for e in found.entries] == [(Way.OUT, port), (Way.IN, port)]
+    params = [entry.params for entry in found.entries]
+    assert all(params), found
+    return params
+
+
+def _at(port: Selector | None) -> dict[str, Any]:
+    return {} if port is None else {"port": port.port, "proto": port.proto}
+
+
+@pytest.mark.asyncio
+@_ONE_OR_ALL
+async def test_what_the_kernel_keeps_is_cleared(port: Selector | None) -> None:
+    """A rate, a corruption and a reordering go with a 0, one at a time, and the delay stays.
+
+    The kernel keeps each of them over a ``tc qdisc replace`` that does not name it.
+    """
+    async with _guest_alone() as (hop, guest):
+        at, delay = _at(port), ImpairmentParams(delay_ms=20.0)
+        for name, value in (("rate", "10mbit"), ("corrupt", 1), ("reorder", 5)):
+            await guest.impair(delay=20, **{name: value}, **at)
+            for params in await _both_ways(guest, port):
+                assert params != delay, f"the premise: {name} is not there"
+            await guest.impair(**{name: 0}, **at)
+            assert await _both_ways(guest, port) == [delay, delay], name
+        await guest.repair()
+        await _assert_as_before(hop, guest)
+
+
 _WAYS = {
     "systemd-run": ("timeout 5 systemd-run", "XDG_RUNTIME_DIR=/run/user/0 timeout 5 systemd-run"),
     "setsid": ("command -v systemd-run", "command -v no-systemd-run"),

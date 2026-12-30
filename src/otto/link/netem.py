@@ -163,7 +163,12 @@ def port_prefixes(lo: int, hi: int) -> list[PortPrefix]:
 
 
 def netem_args(params: ImpairmentParams) -> str:
-    """Render *params* as netem qdisc arguments with explicit units."""
+    """Render *params* as netem qdisc arguments with explicit units.
+
+    One that is zero is written out. ``tc qdisc replace`` changes a qdisc with the
+    same handle in place, and Linux then keeps what the command leaves out of
+    :attr:`NetEmImpairer.kept_params`. The rest it resets.
+    """
     return params.describe()
 
 
@@ -899,6 +904,7 @@ class NetEmImpairer(LinkImpairer):
     supports_host_scan: ClassVar[bool] = True
     own_roots: ClassVar[list[str]] = [f"qdisc netem {WHOLE_ROOT_HANDLE} root", "qdisc prio 1: root"]
     own_leaf: ClassVar[str] = "parent 1:"
+    kept_params: ClassVar[frozenset[str]] = frozenset({"corrupt_pct", "reorder_pct", "rate"})
 
     @override
     def apply_command(self, netdev: str, *, params: ImpairmentParams) -> str:

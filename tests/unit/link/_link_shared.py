@@ -1,9 +1,12 @@
 """What several test modules of the link code share: qdiscs, and what puts them on a host."""
 
 import itertools
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import ClassVar
+
+import pytest
 
 from otto.link.model import Way
 from otto.link.netem import NetEmImpairer
@@ -148,3 +151,8 @@ def _without_tc(host: ReceiveHost) -> None:
         return CommandResult(status=Status.Failed, output=said, command=cmd, retcode=127)
 
     host._read = read  # type: ignore[method-assign]
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the text of every warning and error that was logged."""
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
