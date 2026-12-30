@@ -2656,11 +2656,14 @@ VIEW_SUITE_LANES = {
     "chaos": " ".join(needed_labs("CHAOS_LABS")),
     "chaos-embedded": " ".join(needed_labs("CHAOS_EMBEDDED_LABS")),
     "console-release-bed": " ".join(needed_labs("CONSOLE_RELEASE_LABS")),
+    "docs-captures": "$(CAPTURES_LABS)",
+    "docs-captures-check": "$(CAPTURES_LABS)",
 }
 """The suites that accept a view, each with the labs it needs (space-separated, as the Makefile
 spells them). They touch only those labs' hosts, so they take ``bed_acquire_lab``, which refuses
 a view missing any one. Every other leased suite takes ``bed_acquire``, which refuses any view.
-``coverage-bed-modules`` names the lab the module hosts' definition decides (``MODULES_LAB``)."""
+``coverage-bed-modules`` names the lab the module hosts' definition decides (``MODULES_LAB``), and
+the docs captures' labs (``CAPTURES_LABS``) hold that one too."""
 
 
 def _with_labs_expanded(line: str) -> str:

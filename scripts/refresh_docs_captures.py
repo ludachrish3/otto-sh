@@ -137,6 +137,7 @@ from otto.host.privilege import SUDO_PROMPT_SHAPE
 
 if TYPE_CHECKING:
     from otto.coverage.store.model import CoverageStore, FileRecord, LineRecord
+    from scripts.captures_module_guest import ModuleGuest
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -150,6 +151,14 @@ DEFAULT_CAPTURES = EXAMPLES / "captures"
 SCRATCH_DIR = Path("/tmp/otto-gs")  # noqa: S108 -- a fixed, documented scratch path; the artifact layout depends on its length
 # Beside the scratch directory, never inside it: every run deletes that.
 SCRATCH_LOCK = Path("/tmp/otto-gs.lock")  # noqa: S108 -- pairs with SCRATCH_DIR, machine-wide on purpose
+
+_PYTHON_BUILD_DATE = re.compile(
+    r"(Python 3\.\d+\.\d+ \(main, )[A-Z][a-z]{2} [ \d]\d \d{4}, \d{2}:\d{2}:\d{2}\)"
+)
+"""The banner of a host's Python: a package update rebuilds it, and each bed has its own."""
+
+_LOOPBACK_PEER = re.compile(r"<Peer (?:127\.0\.0\.1|::1) \d+>")
+"""The near end of a forwarded port: the port is ephemeral, and ``localhost`` is either address."""
 
 _TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
 # The log path column ends a log line with ``file.py:<line>``; the number moves
@@ -284,6 +293,10 @@ class RunContext:
     tmp: Path
     _project_dirs: dict[str, Path] = dataclasses.field(init=False, default_factory=dict, repr=False)
     overlays: dict[str, str] = dataclasses.field(default_factory=dict)
+    module_projects: list[str] = dataclasses.field(default_factory=list)
+    """The projects whose one host loads kernel modules (the manifest's ``[kernel_modules]``)."""
+    module_guest: "ModuleGuest | None" = None
+    """Where they load them when the bed has a guest for it; None: on their overlay's host."""
 
     def project_dir(self, cap: Capture) -> Path:
         """Return the scratch-dir copy of ``cap.project``, copying it there on first use.
@@ -334,6 +347,9 @@ class RunContext:
         for project, overlay in self.overlays.items():
             source, dest = _overlay_paths(project, overlay, self.examples_root, self.tmp)
             shutil.copytree(source, dest, ignore=ignore, dirs_exist_ok=True)
+        if self.module_guest is not None:
+            for project in self.module_projects:
+                self.module_guest.point_lab(self.tmp / project / "lab_data" / "lab.json")
 
     def default_rules(self) -> list[tuple[str, Replacement]]:
         """Redaction rules every capture gets before its own manifest rules run."""
@@ -351,6 +367,8 @@ class RunContext:
             # Each elevated command's sudo prompt is fresh, so a logged
             # command line would differ on every refresh.
             (SUDO_PROMPT_SHAPE.pattern, "otto-sudo-<nonce>:"),
+            (_PYTHON_BUILD_DATE.pattern, r"\1<build date>)"),
+            (_LOOPBACK_PEER.pattern, "<Peer 127.0.0.1 <port>>"),
         ]
 
     def substitutions(self, cap: Capture) -> dict[str, str]:
@@ -394,7 +412,9 @@ class RunContext:
             )
         (self.tmp / "home").mkdir(parents=True, exist_ok=True)
         (self.tmp / "xdir").mkdir(parents=True, exist_ok=True)
-        return {**without_otto_env(os.environ), **pinned, **cap.env}
+        guest = self.module_guest
+        build = guest.env() if guest is not None and cap.project in self.module_projects else {}
+        return {**without_otto_env(os.environ), **build, **pinned, **cap.env}
 
 
 def _store_assertions(
@@ -524,6 +544,22 @@ def _ordered(doc: dict[str, Any], path: Path, caps: list[Capture]) -> list[str]:
 
 
 @contextlib.contextmanager
+def _module_guest(needed: bool) -> "Iterator[ModuleGuest | None]":
+    """Open the way to the bed's module guest for the block when *needed*; None without one."""
+    if not needed:
+        yield None
+        return
+    # Imported here, not at module load, as the lease below: only a bed run pays for it.
+    from scripts.captures_module_guest import ModuleGuestError, module_guest
+
+    try:
+        with module_guest() as guest:
+            yield guest
+    except ModuleGuestError as exc:
+        raise CaptureError(str(exc)) from exc
+
+
+@contextlib.contextmanager
 def _docker_host_lease() -> Iterator[None]:
     """Take the docker host lease: the lock the docker e2e holds on the docker host.
 
@@ -548,6 +584,27 @@ _LEASE_TAKERS: dict[str, Callable[[], AbstractContextManager[None]]] = {
 
 LEASES = tuple(_LEASE_TAKERS)
 """The bed leases a ``[leases]`` table may name; ``held_leases`` takes each."""
+
+
+def _module_projects(doc: dict[str, Any], path: Path, caps: list[Capture]) -> list[str]:
+    """Parse ``[kernel_modules]``: the projects whose one host loads kernel modules.
+
+    Each project must be one some capture runs, so a typo fails at load.
+    """
+    raw = doc.get("kernel_modules", {})
+    shape = f"manifest {path}: [kernel_modules] projects is a list of project names"
+    if not isinstance(raw, dict) or set(raw) - {"projects"}:
+        raise CaptureError(shape)
+    names = raw.get("projects", [])
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise CaptureError(shape)
+    projects = {cap.project for cap in caps if cap.project}
+    for name in names:
+        if name not in projects:
+            raise CaptureError(
+                f"manifest {path}: [kernel_modules]: no capture runs project {name!r}"
+            )
+    return list(names)
 
 
 def _leases(doc: dict[str, Any], path: Path, caps: list[Capture]) -> dict[str, list[str]]:
@@ -601,6 +658,8 @@ class Manifest:
     """Each bed lease, mapped to the projects whose captures run under it."""
     snippets: dict[str, str] = dataclasses.field(default_factory=dict)
     """Each ``[snippets]`` text by name, already expanded in ``captures``."""
+    module_projects: list[str] = dataclasses.field(default_factory=list)
+    """The projects whose one host loads kernel modules."""
 
 
 def read_manifest(path: Path) -> Manifest:
@@ -614,6 +673,7 @@ def read_manifest(path: Path) -> Manifest:
         ordered=_ordered(doc, path, caps),
         leases=_leases(doc, path, caps),
         snippets=snippets,
+        module_projects=_module_projects(doc, path, caps),
     )
 
 
@@ -1334,7 +1394,13 @@ def main(argv: list[str] | None = None) -> int:
         for cap in caps:
             print(f"{cap.id:32} {'labless' if cap.labless else 'bed':8} {render_command(cap.argv)}")
         return 0
-    with _sigterm_interrupts(), scratch_lock(), held_leases(leased(caps, manifest.leases)):
+    loads_modules = any(cap.project in manifest.module_projects for cap in caps)
+    with (
+        _sigterm_interrupts(),
+        scratch_lock(),
+        held_leases(leased(caps, manifest.leases)),
+        _module_guest(loads_modules) as guest,
+    ):
         shutil.rmtree(SCRATCH_DIR, ignore_errors=True)
         SCRATCH_DIR.mkdir(parents=True)
         try:
@@ -1343,6 +1409,8 @@ def main(argv: list[str] | None = None) -> int:
                 captures_dir=args.captures_dir,
                 tmp=SCRATCH_DIR,
                 overlays=manifest.overlays,
+                module_projects=manifest.module_projects,
+                module_guest=guest,
             )
             if args.check:
                 return check(caps, ctx)

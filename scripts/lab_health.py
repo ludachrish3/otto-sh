@@ -501,6 +501,13 @@ def _run_ssh(
         return 124, "", f"ssh timed out after {timeout:.0f}s"
 
 
+def forward_command(hop: dict, forward: str) -> list[str]:
+    """Return the ssh command that holds the local *forward* (``-L``'s value) through *hop*."""
+    user, password = _ssh_user_pass(hop["creds"])
+    options = [*_SSH_OPTS, "-o", "ExitOnForwardFailure=yes", "-N", "-L", forward]
+    return ["sshpass", "-p", password, "ssh", *options, f"{user}@{hop['ip']}"]
+
+
 def _host_id(host: dict) -> str:
     """Compose otto's host id from *host*'s element/board/slot fields.
 

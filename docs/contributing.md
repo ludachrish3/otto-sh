@@ -2357,7 +2357,8 @@ the hosts of the labs they name, accept a view: `make bed-reap`, `make vm-health
 `make qemu-restart`, `make console-logout`, `make lab-reachability`,
 `make coverage-bed-unix`, `make conformance-bed-unix`, `make stability-tunnel`,
 `make coverage-bed-modules`, `make coverage-bed-guests`, `make conformance-bed-guests`, `make stability-unix`,
-`make stability-embedded`, `make chaos`, `make chaos-embedded` and `make console-release-bed`.
+`make stability-embedded`, `make chaos`, `make chaos-embedded`, `make console-release-bed`,
+`make docs-captures` and `make docs-captures-check`.
 They touch only the view's
 hosts, and the lease reserves only the view's resources. Each names the labs it
 needs, and a view that holds every one serves it:
@@ -2370,6 +2371,7 @@ needs, and a view that holds every one serves it:
 | `stability-unix` | `unix`, `busybox` |
 | `stability-embedded`, `chaos-embedded`, `console-release-bed` | `embedded` |
 | `chaos` | `unix`, `busybox`, `chaos` |
+| `docs-captures`, `docs-captures-check` | `unix`, `busybox`, `embedded` and the lab of the module hosts, as `coverage-bed-modules` |
 
 A view that lacks any one (`BED_LABS=embedded` for `make conformance-bed-unix`, or
 `BED_LABS=unix,busybox` for `make conformance-bed-guests`) is refused before any lease,

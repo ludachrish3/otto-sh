@@ -22,8 +22,8 @@ The track page tells a reader to set `ZEPHYR_WORKSPACE`,
 `ZEPHYR_SDK_INSTALL_DIR` and `EMBEDDED_GCOV_DIR` and run `ext/build.sh`. The
 capture runner does the same through the bed overlay's
 `docs/examples/bed/quickstart-embedded/ext/bed-build.sh`, which fills the first
-two in from the dev VM's Zephyr 3.7 workspace and SDK and takes the patched
-embedded-gcov checkout as its argument. It passes the otto under test as
+two in from the bed's Zephyr 3.7 workspace and SDK and takes the patched
+embedded-gcov checkout and otto's own checkout as its arguments. It passes the otto under test as
 `OTTO`, so the build's `cov embedded-gcov finish` step is that otto's.
 
 ## An uninitialized embedded-gcov submodule
