@@ -191,14 +191,16 @@ sys.pycache_prefix = _PYCACHE_PREFIX
 # the two below) under the colour block if it ever does.
 from tests._fixtures.paths import CHECKOUT_ROOT
 
-_SRC_OTTO = CHECKOUT_ROOT / "src" / "otto"
+_CODE_DIRS = (CHECKOUT_ROOT / "src" / "otto", CHECKOUT_ROOT / "tests", CHECKOUT_ROOT / "scripts")
+"""Where tests import from, so where a new ``__pycache__`` moves a package directory's mtime."""
 
 
-def _src_otto_pycache_dirs() -> "frozenset[Path]":
-    """Every ``__pycache__`` directory currently under ``src/otto``."""
+def _checkout_pycache_dirs() -> "frozenset[Path]":
+    """Every ``__pycache__`` directory currently in the checkout's directories of code."""
     return frozenset(
         Path(dirpath) / name
-        for dirpath, dirnames, _ in os.walk(_SRC_OTTO)
+        for root in _CODE_DIRS
+        for dirpath, dirnames, _ in os.walk(root)
         for name in dirnames
         if name == "__pycache__"
     )
@@ -213,7 +215,7 @@ def _src_otto_pycache_dirs() -> "frozenset[Path]":
 # controller only (a worker re-walking the tree buys nothing) and at import
 # time, which is the earliest moment available.
 _PYCACHE_AT_SESSION_START = (
-    frozenset() if os.environ.get("PYTEST_XDIST_WORKER") else _src_otto_pycache_dirs()
+    frozenset() if os.environ.get("PYTEST_XDIST_WORKER") else _checkout_pycache_dirs()
 )
 
 # Disable colored CLI output before typer/click/rich are imported anywhere.
@@ -746,7 +748,7 @@ def _reap_after_teardown(item) -> None:  # type: ignore[no-untyped-def]
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):  # type: ignore[no-untyped-def]
-    """Fail the session on leftover registrations, duplicate tables, or bytecode in ``src/otto``.
+    """Fail the session on leftover registrations, duplicate tables, or bytecode in the checkout.
 
     Registrations first (:func:`_fail_on_registrations_left`), in every
     process, since each xdist worker has its own registries: what the
@@ -761,14 +763,15 @@ def pytest_sessionfinish(session, exitstatus):  # type: ignore[no-untyped-def]
     ``(defined_in, kind)``.
 
     The rest of this docstring is about the bytecode check: a NEW
-    ``__pycache__`` under ``src/otto``.
+    ``__pycache__`` in a directory of code (``_CODE_DIRS``).
 
     The invariant the ``PYTHONPYCACHEPREFIX`` block at the top of this module
     buys: a test process that writes bytecode into the editable source tree
     bumps a package directory's mtime, and CPython's ``FileFinder`` then
     re-lists that directory in every OTHER process importing from it — which
     is how one worker's first import moved the import-budget child's audited
-    counters by one (#321, #343, #360, #361).
+    counters by one (#321, #343, #360, #361). In any package directory that a
+    test process has loaded, it also makes the completion cache rebuild (#2468).
 
     Controller-only under xdist: workers have finished and been collected by
     the time the controller's ``pytest_sessionfinish`` runs, so one walk here
@@ -801,28 +804,29 @@ def pytest_sessionfinish(session, exitstatus):  # type: ignore[no-untyped-def]
     _fail_on_duplicate_tables(session, exitstatus)
     if os.environ.get("PYTEST_XDIST_WORKER"):
         return
-    created = sorted(_src_otto_pycache_dirs() - _PYCACHE_AT_SESSION_START)
+    created = sorted(_checkout_pycache_dirs() - _PYCACHE_AT_SESSION_START)
     if not created:
         return
     reporter = session.config.pluginmanager.getplugin("terminalreporter")
     lines = [
         (
-            f"{len(created)} __pycache__ director(ies) were created under "
-            f"src/otto during this session:"
+            f"{len(created)} __pycache__ director(ies) were created in "
+            f"the checkout during this session:"
         ),
         *(f"  {path}" for path in created),
         (
-            "A test process wrote bytecode into the editable source tree. That "
+            "A test process wrote bytecode into the checkout. That "
             "bumps the package directory's mtime, so CPython's FileFinder "
-            "re-lists it in every other process importing from src/otto and the "
+            "re-lists it in every other process importing from it, the "
             "import-budget child's audited I/O counters move by one "
-            "(#321/#343/#360/#361). tests/conftest.py exports "
-            "PYTHONPYCACHEPREFIX for the whole session; the process that wrote "
-            "these was spawned with an env that dropped it."
+            "(#321/#343/#360/#361) and the completion cache rebuilds (#2468). "
+            "tests/conftest.py exports PYTHONPYCACHEPREFIX for the whole "
+            "session; the process that wrote these was spawned with an env that "
+            "dropped it, or with -I and without -B."
         ),
     ]
     if reporter is not None:
-        reporter.write_sep("=", "bytecode escaped into src/otto", red=True)
+        reporter.write_sep("=", "bytecode escaped into the checkout", red=True)
         for line in lines:
             reporter.write_line(line)
     else:  # pragma: no cover - only without the terminal reporter (e.g. -p no:terminal)

@@ -397,7 +397,7 @@ role_install() {
     fi
     # The images are built (or refreshed) from the pinned artifacts, as vagrant, which owns the cache.
     sudo -u vagrant env OTTO_BUSYBOX_CACHE="$BED/cache" \
-        python3 "$BUILDER" --dest "$BED" --kernel-module "$BED/e1000.ko" \
+        python3 -B "$BUILDER" --dest "$BED" --kernel-module "$BED/e1000.ko" \
         --dropbear "$BED/dropbear" --dropbear-host-key "$BED/dropbear_rsa_host_key" \
         ${GUEST_SEED:+--seed "$GUEST_SEED"}
     local row
