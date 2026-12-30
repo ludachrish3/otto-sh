@@ -47,10 +47,12 @@ from .hostio import (
 from .netem import dev_arg, is_receive_hook
 from .params import ImpairmentParams, LinkImpairer
 from .placement import (
+    INTERRUPTED,
     LINK_SHOW_COMMAND,
     MAX_NAME,
     LinkInfo,
     device_named,
+    ensure_not_interrupted,
     may_be_a_number,
     parse_ip_link,
 )
@@ -480,30 +482,12 @@ def _without_entry(output: str) -> dict[str, str]:
     return open_ones
 
 
-_INTERRUPTED = "Dump was interrupted"
-"""What ``tc`` and ``ip`` say when what they list changed under them, so a record may be missing."""
-
-
-_ALIAS_RE = re.compile(r"\\ +alias .*")
-"""What ``ip -o link show`` prints last of a device, and what a person wrote."""
-
-
-def _ensure_not_interrupted(output: str) -> None:
-    """Refuse a listing in which ``tc`` or ``ip`` says that it was, with a ``ValueError``.
-
-    They say it on their standard error, which can come in the middle of a line
-    of the output.
-    """
-    if _INTERRUPTED in _ALIAS_RE.sub("", output):
-        raise ValueError("the listing was interrupted, so it may lack something")
-
-
 def _ensure_holds(output: str, word: str) -> None:
     """Raise unless *output* is blank or has a line that starts with *word*, as a record does.
 
     Also raise when the listing says that it may lack some.
     """
-    _ensure_not_interrupted(output)
+    ensure_not_interrupted(output)
     lines = [line.rstrip() for line in io.StringIO(output) if line.strip()]
     if lines and not any(line.startswith(word) for line in lines):
         raise ValueError(f"cannot read the line {lines[0]!r}")
@@ -584,7 +568,7 @@ def _shell_read(
         return "|".join(f"*{shlex.quote(text)}*" if text else "''" for text in texts)
 
     asked = "" if wanted is None else f" {alternatives(wanted)}) ;; *) false;;"
-    no = "|".join([f'*"{_INTERRUPTED}"*', *filter(None, [alternatives(refused)])])
+    no = "|".join([f'*"{INTERRUPTED}"*', *filter(None, [alternatives(refused)])])
     return f'q=$({command} 2>&1) && case "$q" in {no}) false;;{asked} esac'
 
 
@@ -793,7 +777,7 @@ async def read_listing(host: Any, command: str) -> str:
     """
     output = (await exec_read(host, command)).output
     with parsing_answer(host, command, strict=True):
-        _ensure_not_interrupted(output)
+        ensure_not_interrupted(output)
     return output
 
 
@@ -805,8 +789,9 @@ async def read_links(host: Any, *, strict: bool = False) -> dict[str, LinkInfo]:
     that was interrupted never is (:func:`read_listing`).
     """
     result = _checked(host, LINK_SHOW_COMMAND, await exec_result(host, LINK_SHOW_COMMAND))
-    with parsing_answer(host, LINK_SHOW_COMMAND, strict=True):
-        _ensure_not_interrupted(result.output)
+    if not strict:  # with it, the parser says so
+        with parsing_answer(host, LINK_SHOW_COMMAND, strict=True):
+            ensure_not_interrupted(result.output)
     with parsing_answer(host, LINK_SHOW_COMMAND, strict=strict):
         return parse_ip_link(result.output, strict=strict)
 

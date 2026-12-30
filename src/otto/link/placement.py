@@ -63,6 +63,20 @@ class Placement:
         return f"{self.host_id}/{self._typed or self.netdev}{resolved}{self.way.mark}"
 
 
+INTERRUPTED = "Dump was interrupted"
+"""What ``tc`` and ``ip`` say when what they list changed under them, so a record may be missing."""
+
+
+def ensure_not_interrupted(output: str) -> None:
+    """Refuse a listing in which ``tc`` or ``ip`` says that it was, with a ``ValueError``.
+
+    They say it on their standard error, which can come in the middle of a line
+    of the output, also of an alias that a person wrote.
+    """
+    if INTERRUPTED in output:
+        raise ValueError("the listing was interrupted, so it may lack something")
+
+
 def _words(text: str) -> list[str]:
     """Return the words of what ``ip`` printed, for every parser of it here.
 
@@ -96,7 +110,9 @@ def ensure_addresses_readable(output: str) -> None:
     Raises:
         ValueError: a line is neither, an address is not whole or its line ends
             before its scope, or there is no address: every host has a loopback.
+            Or ``ip`` says that it was interrupted.
     """
+    ensure_not_interrupted(output)
     found = False
     for line in output.split("\n"):
         fields = _words(line)
@@ -207,10 +223,13 @@ def parse_ip_link(output: str, *, strict: bool = False) -> dict[str, LinkInfo]:
     so is one without its whole address, which says whose the device is. So
     is an answer without any device: every host has a loopback. And so are two
     devices of one name: a name may hold an ``@``, which reads as the device below.
+    And so is an answer in which ``ip`` says that it was interrupted.
 
     Raises:
         ValueError: a number in a line is none, or *strict* found one of these.
     """
+    if strict:
+        ensure_not_interrupted(output)
     links: dict[str, LinkInfo] = {}
     # A name may hold a backslash, and characters at which ``splitlines`` cuts, but no blank.
     # One blank comes after a name, and four after the backslash that joins two lines.
@@ -267,14 +286,9 @@ def _token_after(fields: list[str], key: str) -> str | None:
     return fields[fields.index(key) + 1] if key in fields[:-1] else None
 
 
-def stacked_below(netdev: str, upper: str, links: dict[str, LinkInfo]) -> bool:
-    """Whether *netdev* lies beneath *upper*, so traffic on *upper* also crosses it.
-
-    True when *netdev* is, directly or through other devices, the lower device
-    of *upper* (the parent of a VLAN), or is enslaved to *upper* or to a device
-    beneath it (a bond slave, a bridge port). A device is not beneath itself.
-    """
-    below: set[str] = set()
+def _beneath(upper: str, links: dict[str, LinkInfo]) -> list[str]:
+    """Return the devices that carry what *upper* does, as far as *links* names them."""
+    below: list[str] = []
     pending = [upper]
     while pending:
         current = pending.pop()
@@ -283,9 +297,35 @@ def stacked_below(netdev: str, upper: str, links: dict[str, LinkInfo]) -> bool:
         under += [name for name, dev in links.items() if dev.master == current]
         for name in under:
             if name not in below and name != upper:
-                below.add(name)
+                below.append(name)
                 pending.append(name)
-    return netdev in below
+    return below
+
+
+def stacked_below(netdev: str, upper: str, links: dict[str, LinkInfo]) -> bool:
+    """Whether *netdev* lies beneath *upper*, so traffic on *upper* also crosses it.
+
+    True when *netdev* is, directly or through other devices, the lower device
+    of *upper* (the parent of a VLAN), or is enslaved to *upper* or to a device
+    beneath it (a bond slave, a bridge port). A device is not beneath itself.
+    """
+    return netdev in _beneath(upper, links)
+
+
+_ELSEWHERE_RE = re.compile(r"if\d+")
+"""What stands for a lower device that is in another network namespace."""
+
+
+def missing_from(names: list[str], links: dict[str, LinkInfo]) -> str | None:
+    """Return the first of *names*, or of the devices beneath them, that *links* lacks.
+
+    With one missing, :func:`stacked_below` can say no for a device that is beneath it.
+    A lower device in another network namespace is not one: no list here has it.
+    """
+    lost = [name for name in names if name not in links]
+    beneath = [device for name in names for device in _beneath(name, links)]
+    lost += [d for d in beneath if d not in links and not _ELSEWHERE_RE.fullmatch(d)]
+    return next(iter(lost), None)
 
 
 def route_dev(output: str) -> str | None:
