@@ -1113,9 +1113,8 @@ def test_the_scan_skips_a_fifo_and_lists_only_regular_files(tmp_path, scan_token
     (root / "srv").mkdir()
     os.mkfifo(root / "srv" / "pipe")
     (root / "opt" / "link").symlink_to(app)
-    started = time.monotonic()
-    done = _run(shell, _scan_script(str(root), limit=5), path, scan_token, timeout=20)
-    assert time.monotonic() - started < 4, done.stdout
+    # A scan that blocks on the pipe is killed at its limit, and reports a status that is not 0.
+    done = _run(shell, _scan_script(str(root), limit=15), path, scan_token, timeout=30)
     assert [ln for ln in done.stdout.split("\n") if ln.startswith("/")] == [str(app)]
     assert _rcs(done.stdout) == [0, 0], done.stdout
 
@@ -1339,12 +1338,20 @@ async def _snapshot(host, tmp_path, *, source="exited", image="sha256:feed", cac
     )
 
 
-def _stall():
-    """An answer that never comes and ignores its timeout: a stalled connection or channel."""
+def _stall(cut_off: "list[str] | None" = None):
+    """An answer that never comes and ignores its timeout: a stalled connection or channel.
+
+    A command whose wait was cancelled is added to *cut_off*.
+    """
     import asyncio
 
     async def answer(cmd, timeout):
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if cut_off is not None:
+                cut_off.append(cmd)
+            raise
 
     return answer
 
@@ -1688,7 +1695,7 @@ async def test_the_cleanup_steps_share_one_budget(tmp_path, token, monkeypatch, 
     from otto import lifecycle
     from otto.coverage import objects
 
-    monkeypatch.setattr(objects, "SCAN_TEARDOWN_BUDGET", 0.3)
+    # Only the cap is short here: every step has to get its turn, on a slow machine too.
     monkeypatch.setattr(objects, "_TEARDOWN_STEP_CAP", 0.1)
     entered = []
     real = lifecycle.compensate
@@ -1708,14 +1715,13 @@ async def test_the_cleanup_steps_share_one_budget(tmp_path, token, monkeypatch, 
         await cache._scan_container(_RefImg(), host, "img-c")
         assert host.issued(_RM) == [_RM_CMD]
     granted = _cleanup_timeouts(host)
-    assert granted, host.calls
-    assert all(g <= objects._TEARDOWN_STEP_CAP + 1e-9 for g in granted), granted
-    assert sum(granted) <= objects.SCAN_TEARDOWN_BUDGET + 1e-9, granted
+    assert granted == [0.1] * (3 if path == "snapshot" else 1), host.calls
     assert len(entered) == 1, entered
 
     if path == "exec":
         return
-    # Spent before the rmi: the first two steps each hold until their timeout.
+    # Spent before the rmi: each step that runs holds until its timeout.
+    monkeypatch.setattr(objects, "SCAN_TEARDOWN_BUDGET", 0.3)
     monkeypatch.setattr(objects, "_TEARDOWN_STEP_CAP", 0.2)
     host = _DockerHost(
         _TWO,
@@ -1739,15 +1745,22 @@ async def test_a_stalled_connection_or_channel_is_cut_off_by_wait_for(
 
     from otto.coverage import objects
 
-    monkeypatch.setattr(objects, "SCAN_TEARDOWN_BUDGET", 0.3)
+    limits: list[float] = []
+    real = asyncio.wait_for
+
+    async def recording(awaitable, timeout):
+        limits.append(timeout)
+        return await real(awaitable, timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", recording)
     monkeypatch.setattr(objects, "_TEARDOWN_STEP_CAP", 0.1)
-    host = _DockerHost(_TWO, answers={_RM: _stall()})
+    cut_off: list[str] = []
+    host = _DockerHost(_TWO, answers={_RM: _stall(cut_off)})
     res = objects._ScanResources(_TOKEN, staging=True, container=True, snapshot=True)
-    loop = asyncio.get_running_loop()
-    began = loop.time()
     with caplog.at_level("WARNING"):
         await ObjectListCache(tmp_path)._scan_cleanup(_RefImg(), host, res)
-    assert loop.time() - began <= objects.SCAN_TEARDOWN_BUDGET + 0.1
+    assert cut_off == [_RM_CMD]
+    assert limits == [0.1] * 3
     failed = [r.getMessage() for r in caplog.records if "teardown failed" in r.getMessage()]
     assert len(failed) == 1, failed
     assert "otto-objlist." in failed[0], failed
