@@ -425,6 +425,7 @@ def _recorder_bed(link: Link):
     register_impairer("symmetry-recorder", _Recorder, overwrite=True)
     lab, test1, *_ = _manage_bed(link=link)
     test1.impairer = "symmetry-recorder"
+    test1.addr_text += "5: eth2    inet 10.10.210.11/24 scope global eth2\\  x\n"
     reads = ["", "APPLIED"]
 
     def _result(cmd: str) -> CommandResult:

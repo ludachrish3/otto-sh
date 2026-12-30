@@ -27,7 +27,7 @@ from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.link.sentinel import IMPAIR_PS_COMMAND
 from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
-from tests._fixtures.ip_link import LINK_LO
+from tests._fixtures.ip_link import LINK_LO, links_with
 from tests.conftest import active_context
 
 from ._tc_render import LabKernelHost, filter_show_text, render_scoped_tree
@@ -92,7 +92,8 @@ class FakeHost:
         if cmd == "ip -o addr show":
             return CommandResult(status=Status.Success, output=self.addr_text, command=cmd)
         if cmd == "ip -o link show":
-            return CommandResult(status=Status.Success, output=LINK_LO, command=cmd)
+            links = links_with(LINK_LO, addresses=self.addr_text)
+            return CommandResult(status=Status.Success, output=links, command=cmd)
         if cmd.startswith("tc filter show"):
             text = self.filter_texts.pop(0) if len(self.filter_texts) > 1 else self.filter_texts[0]
             return CommandResult(status=Status.Success, output=text, command=cmd)
@@ -524,7 +525,7 @@ class TestRefusalsAndSafety:
         lab, test1, _, _ = _bed()
         test1.qdisc_texts = [
             "qdisc netem 8001: root refcnt 2 limit 1000 delay 20ms\n",  # prior state
-            "",  # post-apply verify: nothing there -> mismatch
+            "qdisc netem 8001: root refcnt 2 limit 1000 delay 20ms\n",  # it did not take
         ]
         with pytest.raises(RuntimeError, match="post-apply verify failed"):
             await impair_link(
@@ -954,40 +955,23 @@ class TestScopedImpair:
             )
 
     @pytest.mark.asyncio
-    async def test_scoped_verify_mismatch_restores_full_prior_mapping(self) -> None:
-        # prior: one selector; apply second; verify re-read shows nothing -> rollback
-        # must rebuild the COMPLETE prior scoped mapping (root + band + filters).
+    async def test_scoped_verify_mismatch_restores_its_own_prior_mapping(self) -> None:
+        # prior: one selector; it is impaired again, and another one is there at the
+        # verify -> the rollback writes its own leaf as it was, and nothing else.
         lab, test1, _, _ = _bed()
-        test1.qdisc_texts = [QDISC_SCOPED_ONE, ""]
-        test1.filter_texts = [FILTER_SCOPED_ONE, ""]
+        asked = QDISC_SCOPED_TWO.replace("delay 200ms", "delay 200ms loss 5%")
+        test1.qdisc_texts = [QDISC_SCOPED_ONE, asked, asked, QDISC_SCOPED_TWO]
+        test1.filter_texts = [FILTER_SCOPED_ONE, FILTER_SCOPED_TWO]
         with pytest.raises(RuntimeError, match="post-apply verify failed"):
             await impair_link(
                 lab,
                 ident="edge",
                 params=ImpairmentParams(loss_pct=5.0),
                 from_host="test1",
-                selector=Selector(port=53, proto="udp"),
+                selector=Selector(port=5201, proto="tcp"),
             )
-        restore = test1.sudo_commands[-4:]
-        assert restore == [
-            (
-                "tc qdisc replace dev eth1.100 root handle 1: prio bands 11 "
-                "priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1"
-            ),
-            "tc qdisc replace dev eth1.100 parent 1:4 handle 40: netem delay 200ms",
-            (
-                "tc filter add dev eth1.100 parent 1: pref 240 protocol ip u32 "
-                "match ip protocol 6 0xff match ip dport 5201 0xffff flowid 1:4"
-            ),
-            (
-                "tc filter add dev eth1.100 parent 1: pref 1240 protocol ip u32 "
-                "match ip protocol 6 0xff match ip sport 5201 0xffff flowid 1:4"
-            ),
-        ]
-        # The rollback read the site first. That read shows nothing (the
-        # failed apply left no tree), so the rebuild starts from clean: no
-        # root delete precedes it.
-        assert "tc qdisc del dev eth1.100 root" not in test1.sudo_commands
+        leaf = "tc qdisc replace dev eth1.100 parent 1:4 handle 40: netem delay 200ms"
+        assert test1.sudo_commands == [f"{leaf} loss 5%", leaf]
 
 
 def _make_plain_recorder():
@@ -1086,8 +1070,10 @@ class TestScopedTimers:
         test1.timers.seed(
             timer_line(4243, LINK.id, "eth1.100", Selector(port=53, proto="udp"), band=5)
         )
-        test1.qdisc_texts = [QDISC_SCOPED_TWO, ""]  # prior: both selectors; verify: nothing there
-        test1.filter_texts = [FILTER_SCOPED_TWO, ""]
+        # prior: both selectors; verify: 5201/tcp is as asked, and the sibling is gone
+        asked = QDISC_SCOPED_ONE.replace("delay 200ms", "delay 200ms loss 2%")
+        test1.qdisc_texts = [QDISC_SCOPED_TWO, asked, asked, QDISC_SCOPED_ONE]
+        test1.filter_texts = [FILTER_SCOPED_TWO, FILTER_SCOPED_ONE]
         with pytest.raises(RuntimeError, match="post-apply verify failed"):
             await impair_link(
                 lab,
@@ -1096,17 +1082,14 @@ class TestScopedTimers:
                 from_host="test1",
                 selector=Selector(port=5201, proto="tcp"),
             )
-        # rollback ran: it read the site (clean, as the verify saw) and
-        # rebuilt the full two-selector mapping from there, no delete first
+        # rollback ran: it read the site and wrote its own port alone
         assert "tc qdisc del dev eth1.100 root" not in test1.sudo_commands
         assert (
             "tc qdisc replace dev eth1.100 parent 1:4 handle 40: netem delay 200ms"
             in test1.sudo_commands
         )
-        assert (
-            "tc qdisc replace dev eth1.100 parent 1:5 handle 50: netem loss 5%"
-            in test1.sudo_commands
-        )
+        # Somebody else ended the sibling meanwhile, so it is not brought back
+        assert not any("netem loss 5%" in c for c in test1.sudo_commands)
         # the sibling's OWN v2 timer (53/udp, pid 4243) survived: rollback was
         # scoped to THIS run's selector (5201/tcp), not "everything"
         assert not any("4243" in c for c in test1.sudo_commands)
@@ -2082,7 +2065,7 @@ def _route_bed(
     *,
     guard: Guard | None = None,
     addr_text: str = DATA_ADDR,
-    link_text: str = "",
+    link_text: str = LINK_LO,
 ) -> tuple[FakeLab, LabKernelHost]:
     """The usual bed with test1 a kernel-model host answering ``ip route get`` from *routes*."""
     lab, *_ = _bed(link=link)

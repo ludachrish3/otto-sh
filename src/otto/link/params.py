@@ -17,7 +17,7 @@ a loop. Standard library only.
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Collection
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import Any, ClassVar, Literal
 
 from typing_extensions import final
@@ -388,7 +388,7 @@ def equivalent(*, a: ImpairmentParams, b: ImpairmentParams) -> bool:
     The delay/jitter (TIME) slots of the canonical key compare with a small
     tolerance instead of exact equality; every other slot (percent, rate)
     still compares exactly. WHY: netem quantizes delay/jitter to 64ns
-    kernel (psched) ticks and tc's display is microsecond-truncated, so a
+    kernel (psched) ticks and many a tc shows whole microseconds only, so a
     value like ``700us`` can read back as ``699us`` on real hardware — a
     genuine kernel-tick artifact, observed live 2026-07-10, not a spelling
     reformat (:func:`canonical_key` already handles those). The tolerance
@@ -397,17 +397,47 @@ def equivalent(*, a: ImpairmentParams, b: ImpairmentParams) -> bool:
     tc's ``%g`` display rounding at second scale (see the second-scale
     cases in ``TestTickQuantizationTolerance``).
 
-    This cannot mask a real mismatch: an impairment that genuinely failed
-    to apply (or applied as a different value) reads back as ``None``
-    (field missing), the PRIOR value (merge never took), or a different
-    field entirely — never a same-field sub-percent delta on the value
-    that WAS actually applied. ``None`` is only equivalent to ``None``.
+    It is for *one* change: what was asked for, against what tc shows of it
+    right after. One that failed to apply reads back as ``None`` (field
+    missing) or the PRIOR value (merge never took). Only a change of less than
+    the tolerance can pass for one that took. ``None`` is only equivalent to
+    ``None``. Two readings are compared by :func:`is_the_same_but_for_rounding`,
+    because somebody can have made a change that small between them.
     """
     ka = canonical_key(params=a)
     kb = canonical_key(params=b)
     delay_a, jitter_a, *rest_a = ka
     delay_b, jitter_b, *rest_b = kb
     return _time_close(delay_a, delay_b) and _time_close(jitter_a, jitter_b) and rest_a == rest_b
+
+
+_MAX_DRIFT_NS = 7000
+"""How far below its first reading a time can end up when it is restored from its reading, again
+and again. netem keeps steps of 64 ns and ``tc`` prints whole microseconds of a short time, both
+rounded down, so each time can lose one, and none is lost at a multiple of 8 us, which is a whole
+number of steps."""
+
+
+def is_the_same_but_for_rounding(*, before: ImpairmentParams, now: ImpairmentParams) -> bool:
+    """Whether *now* is still *before*, when ``tc`` printed both of them.
+
+    Both have to be the numbers that ``tc`` printed, only a delay or a jitter may be
+    up to 7 us shorter, and never longer: that is what restoring it from its reading does
+    to it. Any other difference is a change that somebody made. What was asked for is
+    compared with what ``tc`` prints of it by :func:`equivalent`.
+    """
+    return (
+        _can_drift_to(before.delay_ms, now.delay_ms)
+        and _can_drift_to(before.jitter_ms, now.jitter_ms)
+        and replace(now, delay_ms=before.delay_ms, jitter_ms=before.jitter_ms) == before
+    )
+
+
+def _can_drift_to(before: float | None, now: float | None) -> bool:
+    """Whether a time of *before* ms is *now* still, or became that by rounding alone."""
+    if before is None or now is None:
+        return before is now
+    return 0 <= round(before * 1e6) - round(now * 1e6) <= _MAX_DRIFT_NS
 
 
 # The impairer contract: what an impairer builds and parses back.
@@ -518,6 +548,24 @@ class ScopedState:
     def foreign(cls) -> "ScopedState":
         """Report a root qdisc otto did not generate — never mutated, only reported."""
         return cls("foreign")
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Unfinished:
+    """A tree that a change of one impairment left between two of its commands."""
+
+    rest: ScopedState
+    """The tree without that impairment."""
+
+    params: ImpairmentParams | None = None
+    """What the leaf of that impairment has; ``None`` when there is no leaf."""
+
+    half: bool = False
+    """Some of its filters are missing."""
+
+    guards: int | None = None
+    """How many commands of the guard took effect, when it is not all there."""
 
 
 class LinkImpairer(ABC):
@@ -649,6 +697,31 @@ class LinkImpairer(ABC):
         way. otto then discards the timers it paused.
         """
         return {}
+
+    def parse_unfinished(
+        self,
+        *,
+        qdisc_output: str,  # noqa: ARG002 — the override's parameter; this default reads none
+        filter_output: str,  # noqa: ARG002 — as above
+        band: int | None,  # noqa: ARG002 — as above
+        selector: Selector | None,  # noqa: ARG002 — as above
+        guard: Guard | None,  # noqa: ARG002 — as above
+    ) -> "Unfinished | None":
+        """Read a tree on which one change may have stopped between two of its commands.
+
+        otto asks this when it undoes a change that did not end. *selector* is
+        the port the change is about, in *band*. Both are ``None`` for a whole
+        impairment. *guard* is the guard whose commands it had begun to send, if
+        any. A port is half built with the first of its
+        :meth:`scoped_filter_commands`, or with none, and half cleared after the
+        first of its :meth:`scoped_clear_selector_commands`.
+
+        ``None`` (the default) means that the tree cannot be explained this way.
+        otto then takes it for somebody else's, changes nothing, and says so.
+        It also names another port that it finds in *band* then, because that can
+        be the first filters of a range.
+        """
+        return None
 
     def owns_parts(
         self,

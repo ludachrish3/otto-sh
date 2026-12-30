@@ -713,7 +713,7 @@ class TestOneSelector:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("expire", [None, 60])
     async def test_a_selector_read_back_on_another_band_does_not_verify(
-        self, expire: int | None
+        self, expire: int | None, caplog
     ) -> None:
         """A timer's clear names the band it was to be on, and would delete another one."""
         bed = await _alone()
@@ -734,7 +734,8 @@ class TestOneSelector:
         with pytest.raises(LinkCommandFailedError, match="verify failed on test1"):
             await bed.impair(D50, expire=expire, from_host="test1")
         assert not any("exec -a" in command for command in host.commands)
-        assert host.qdisc == "", "it is put back as it was"
+        assert "netem 50:" in host.qdisc, "this change did not put it there"
+        assert "somebody else has changed the impairment since" in "\n".join(_warnings(caplog))
 
     @pytest.mark.asyncio
     async def test_a_repair_that_failed_half_way_says_what_is_left(self, caplog) -> None:

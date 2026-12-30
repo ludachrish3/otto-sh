@@ -521,6 +521,12 @@ def test_the_same_refusals(case: Refused) -> None:
     assert left == dict.fromkeys(FORMS, left["link"])
 
 
+def _log_in_here(bed: Bed) -> None:
+    """Have otto's session arrive on ``eth1``."""
+    bed.model.addr_text = addresses(eth0="192.168.1.5", eth1=SERVER)
+    bed.model.routes = {CLIENT: "eth1"}
+
+
 def _log_in_elsewhere(bed: Bed) -> None:
     """Have otto's session arrive on ``eth0``, so that nobody asks for a guard on ``eth1`` now."""
     bed.model.addr_text = addresses(eth0=SERVER, eth1="10.0.1.1")

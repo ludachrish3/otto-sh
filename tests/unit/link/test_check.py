@@ -884,7 +884,7 @@ class TestSections:
         # test2's session arrives on the very device the link's b->a leaves by.
         lab, _, test2, _ = bed()
         test2.addr = "3: eth1.200    inet 10.10.200.12/24 brd 10.10.200.255 scope global x\n"
-        test2.links = link_line(3, "eth1") + link_line(4, "eth1.200@eth1")
+        test2.links = "".join(map(link_line, (2, 3, 4), ("eth0", "eth1", "eth1.200@eth1")))
         report = await check_link(lab=lab, ident="edge", features=["read-back"])
         test1_host, test2_host = report.hosts
         assert test1_host.management == "10.10.200.11:22 (from the session)"
@@ -915,7 +915,7 @@ class TestSections:
     async def test_check_reports_a_refused_interface(self) -> None:
         lab, _, test2, _ = bed()
         test2.addr = "3: eth1.200    inet 10.10.200.12/24 brd 10.10.200.255 scope global x\n"
-        test2.links = link_line(3, "eth1") + link_line(4, "eth1.200@eth1")
+        test2.links = "".join(map(link_line, (2, 3, 4), ("eth0", "eth1", "eth1.200@eth1")))
         broken = Link(a=EDGE.a, b=dataclasses.replace(EDGE.b, interface="eth1"), name="lower")
         lab.links.append(broken)
         report = await check_link(lab=lab, ident="lower", features=["read-back"], from_host="test2")

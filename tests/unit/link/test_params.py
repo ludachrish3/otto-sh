@@ -1,5 +1,6 @@
 """ImpairmentParams: unit parsing (spec §3.1), merge (spec §3.3), coupling rules."""
 
+import dataclasses
 import re
 
 import pytest
@@ -10,6 +11,7 @@ from otto.link.params import (
     canonical_key,
     collides,
     equivalent,
+    is_the_same_but_for_rounding,
     overlaps,
     parse_percent,
     parse_rate,
@@ -363,3 +365,47 @@ def test_helpers_match_a_brute_force_cell_oracle() -> None:
             expected_collision = a != b and overlap and not nested
             assert collides(a, b) is expected_collision, (a.describe(), b.describe())
             assert scope_contains(a, b) is (_scope_set(b) <= _scope_set(a))
+
+
+ALL = ImpairmentParams(
+    delay_ms=50.0,
+    jitter_ms=5.0,
+    loss_pct=1.0,
+    corrupt_pct=2.0,
+    duplicate_pct=3.0,
+    reorder_pct=4.0,
+    rate="10mbit",
+)
+
+
+def _read_back(micros: int) -> int:
+    """What ``tc`` prints of a time: the kernel keeps steps of 64 ns, and both round down."""
+    return micros * 1000 // 64 * 64 // 1000
+
+
+@pytest.mark.parametrize("field", ["delay_ms", "jitter_ms"])
+def test_drift_stops(field: str) -> None:
+    """Restoring what was read, again and again, stays within what counts as rounding."""
+
+    def at(micros: int) -> ImpairmentParams:
+        return dataclasses.replace(ALL, **{field: micros / 1000})
+
+    for asked in range(8, 2001):
+        verified = now = _read_back(asked)
+        while _read_back(now) != now:
+            now = _read_back(now)
+            assert is_the_same_but_for_rounding(before=at(verified), now=at(now)), (asked, now)
+        assert verified - now <= 7
+    assert is_the_same_but_for_rounding(before=at(299), now=at(292))
+    for other in (291, 300):
+        assert not is_the_same_but_for_rounding(before=at(299), now=at(other)), other
+    without = dataclasses.replace(ALL, **{field: None})
+    assert not is_the_same_but_for_rounding(before=at(5), now=without)
+    assert not is_the_same_but_for_rounding(before=without, now=at(5))
+
+
+@pytest.mark.parametrize("field", ["loss_pct", "corrupt_pct", "duplicate_pct", "reorder_pct"])
+def test_nothing_else_drifts(field: str) -> None:
+    less = dataclasses.replace(ALL, **{field: getattr(ALL, field) - 0.002})
+    assert not is_the_same_but_for_rounding(before=ALL, now=less)
+    assert not is_the_same_but_for_rounding(before=ALL, now=dataclasses.replace(ALL, rate="9mbit"))

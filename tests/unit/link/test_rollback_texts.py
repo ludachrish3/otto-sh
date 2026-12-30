@@ -87,8 +87,6 @@ def test_every_root_has_its_text(root: RootKind) -> None:
 GUARD = Guard(source_ports=frozenset({22}))
 BOTH = ScopedState.from_selectors(selectors={PORT: (4, D50), DNS: (5, D20)})
 JUST_DNS = ScopedState.from_selectors(selectors={DNS: (5, D20)})
-RANGE = Selector(port=5201, end=5203, proto="tcp")
-JUST_RANGE = ScopedState.from_selectors(selectors={RANGE: (4, D20)})
 
 
 @pytest.mark.parametrize(
@@ -110,12 +108,6 @@ JUST_RANGE = ScopedState.from_selectors(selectors={RANGE: (4, D20)})
             ),
         ),
         (PORT, JUST_DNS, BOTH, THIS),
-        (
-            RANGE,
-            JUST_RANGE,
-            ONE,
-            ". 5201:5203/tcp is not impaired as before" + THIS,
-        ),
         (None, CLEAN, ScopedState.clean(guard=GUARD), SHOWN),
         (
             PORT,

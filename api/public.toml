@@ -3334,6 +3334,9 @@ subclass = false
 [symbols."otto.link:Selector"]
 subclass = false
 
+[symbols."otto.link:Unfinished"]
+subclass = false
+
 [symbols."otto.link:impair_link"]
 positional = ["lab"]
 

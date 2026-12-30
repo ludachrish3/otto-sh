@@ -93,8 +93,7 @@ def root_kind(
         return RootKind.PARTS if ottos else RootKind.ALTERED
     if clean:
         return RootKind.ALTERED if whole_only else RootKind.EMPTY
-    alone = state.kind != "whole" or state.guard is not None or is_lone_root(qdisc)
-    return RootKind.OURS if alone else RootKind.SHARED
+    return RootKind.SHARED if is_shared(impairer, qdisc=qdisc, state=state) else RootKind.OURS
 
 
 def _without_the_mark(impairer: LinkImpairer, state: ScopedState, *, clean: bool) -> RootKind:
@@ -106,6 +105,16 @@ def _without_the_mark(impairer: LinkImpairer, state: ScopedState, *, clean: bool
     if not impairer.own_roots:
         return RootKind.UNSURE if state.kind == "foreign" else RootKind.UNMARKED
     return RootKind.FOREIGN if clean or state.kind == "foreign" else RootKind.UNMARKED
+
+
+def is_shared(impairer: LinkImpairer, *, qdisc: str, state: ScopedState) -> bool:
+    """Whether a whole impairment has a qdisc under it that otto did not hang there.
+
+    Deleting or replacing the root takes that along. A guarded one, and a tree of
+    ports, reads as somebody else's then.
+    """
+    lone = state.kind != "whole" or state.guard is not None or is_lone_root(qdisc)
+    return bool(impairer.own_roots) and not lone
 
 
 def _has_child_of_somebody(qdisc: str) -> bool:

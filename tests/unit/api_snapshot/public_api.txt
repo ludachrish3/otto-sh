@@ -5125,6 +5125,7 @@ member	otto.link:LinkImpairer.own_roots	attribute
 member	otto.link:LinkImpairer.owns_parts	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:LinkImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:LinkImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
+member	otto.link:LinkImpairer.parse_unfinished	method	sync	KO:qdisc_output:- KO:filter_output:- KO:band:- KO:selector:- KO:guard:-
 member	otto.link:LinkImpairer.read_command	method	sync	PK:netdev:-
 member	otto.link:LinkImpairer.root_pattern	method	sync	KO:port:-
 member	otto.link:LinkImpairer.scoped_band_command	method	sync	KO:netdev:- KO:band:- KO:params:-
@@ -5175,6 +5176,7 @@ member	otto.link:NetEmImpairer.own_roots	attribute
 member	otto.link:NetEmImpairer.owns_parts	method	sync	KO:qdisc_output:- KO:filter_output:-
 member	otto.link:NetEmImpairer.parse_read	method	sync	PK:output:-
 member	otto.link:NetEmImpairer.parse_scoped	method	sync	KO:qdisc_output:- KO:filter_output:-
+member	otto.link:NetEmImpairer.parse_unfinished	method	sync	KO:qdisc_output:- KO:filter_output:- KO:band:- KO:selector:- KO:guard:-
 member	otto.link:NetEmImpairer.read_command	method	sync	PK:netdev:-
 member	otto.link:NetEmImpairer.root_pattern	method	sync	KO:port:-
 member	otto.link:NetEmImpairer.scoped_band_command	method	sync	KO:netdev:- KO:band:- KO:params:-
@@ -5267,6 +5269,16 @@ member	otto.link:Selector.side	field
 member	otto.link:Selector.sides	property:g--
 member	otto.link:Selector.tier	property:g--
 abstract	otto.link:Selector	@final @manifest:subclass=false
+name	otto.link:Unfinished	class
+mro	otto.link:Unfinished	-
+call	otto.link:Unfinished	sync	KO:rest:- KO:params:N KO:half:B:false KO:guards:N
+member	otto.link:Unfinished.__eq__	method	sync	PK:other:-
+member	otto.link:Unfinished.__hash__	method	sync	-
+member	otto.link:Unfinished.guards	field
+member	otto.link:Unfinished.half	field
+member	otto.link:Unfinished.params	field
+member	otto.link:Unfinished.rest	field
+abstract	otto.link:Unfinished	@final @manifest:subclass=false
 name	otto.link:Way	enum
 mro	otto.link:Way	-
 member	otto.link:Way.mark	property:g--
