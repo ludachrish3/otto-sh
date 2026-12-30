@@ -21,7 +21,7 @@ from ._impaired_host import AT_PORT, D7, D50, FORMS, L5, PORT, SCOPES, SIBLING, 
 from ._link_shared import _warnings
 from ._receive_model import SECOND_FILTER
 from ._timer_host import VirtualClock, install_clock
-from .test_link_host_parity import IFB, _log_in_here, _with
+from .test_link_host_parity import IFB, _log_in_above, _log_in_here, _with
 
 imp = NetEmImpairer()
 THEIRS = Selector(port=81, proto="tcp")
@@ -167,6 +167,28 @@ async def test_what_a_custom_impairer_cannot_explain_is_told(
             assert f"{part[0].describe()} is impaired there now" in said
             assert "otto host test1 repair -i eth1" in said
     assert smaller == 1
+
+
+@pytest.mark.asyncio
+@FORMS
+async def test_to_connect_a_device_again_is_to_impair(
+    form: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Somebody took the redirect away, and the login came where no guard would do."""
+    bed = Host()
+    await bed.impair(form, "in", loss=100)
+
+    def gone() -> None:
+        bed.model.rx.hooks.clear()
+        _log_in_above(bed, listed=True)
+        bed.model.fail_nth = bed.model.changes + 1
+
+    bed.timers.when(f"tc qdisc replace dev {bed.device('in')}", gone)
+    failed = await _raised(bed.impair(form, "in", delay=5))
+    assert isinstance(failed, RuntimeError)
+    assert bed.model.rx.clean
+    [said] = _warnings(caplog)
+    assert "so it is left without the impairment it had" in said
 
 
 @pytest.mark.asyncio

@@ -36,6 +36,7 @@ from .hostio import (
     ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
+    text_of,
 )
 from .manage import (
     HOST_WORDS,
@@ -62,7 +63,14 @@ from .placement import (
     not_netem_capable,
     taken_for,
 )
-from .protect import HostObservation, ProtectedTraffic, observe_host, on_host, protection_on
+from .protect import (
+    HostObservation,
+    ProtectedTraffic,
+    observe_host,
+    on_host,
+    protected_now,
+    protection_on,
+)
 from .receive import (
     NOT_CREATED,
     HookKind,
@@ -230,7 +238,7 @@ def _not_listed(host: Any, way: Way | None, why: Exception) -> str:
 
 def _reason(host_id: str, error: Exception, where: str = "") -> str:
     """Return *error*'s text in one line, without the names the sentence starts with."""
-    text = _text(error).removeprefix(f"{host_id}: ")
+    text = text_of(error).removeprefix(f"{host_id}: ")
     return " ".join(text.removeprefix(f"{where} could not be read: ").split())
 
 
@@ -244,14 +252,9 @@ def _failed_read(host: Any, error: Exception) -> Exception:
     if isinstance(error, OttoError):
         return error
     failed = LinkCommandFailedError if isinstance(error, RuntimeError) else LinkHostUnreachableError
-    named = failed(f"{host.id}: {_text(error)}")
+    named = failed(f"{host.id}: {text_of(error)}")
     named.__cause__ = error
     return named
-
-
-def _text(error: Exception) -> str:
-    """Return *error*'s text, or its type when it has none, as a bare timeout has."""
-    return str(error) or type(error).__name__
 
 
 class _Key(NamedTuple):
@@ -454,6 +457,11 @@ def _change(
         None if protection is None else protection.for_way(site.way),
         ownership=Ownership.MARK,
         complete=True,
+        protect=(
+            None
+            if protection is None
+            else functools.partial(protected_now, resolved_lab(host), host, site)
+        ),
     )
 
 

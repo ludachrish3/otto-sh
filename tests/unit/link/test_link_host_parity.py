@@ -39,6 +39,7 @@ from otto.link.options import impair_request, repair_selector
 from otto.link.params import ImpairmentParams
 from otto.link.sentinel import parse_impair_timer
 from tests._fixtures.fleet import DoubleLab
+from tests._fixtures.ip_link import link_line
 from tests.conftest import active_context
 
 from ._link_shared import (
@@ -527,6 +528,15 @@ def _log_in_here(bed: Bed) -> None:
     bed.model.routes = {CLIENT: "eth1"}
 
 
+def _log_in_above(bed: Bed, *, listed: bool = False) -> None:
+    """Move otto's session to a VLAN on ``eth1``; with *listed* the host says what that is on."""
+    bed.model.addr_text = addresses(eth0="192.168.1.5", **{"eth1.7": SERVER})
+    bed.model.routes = {CLIENT: "eth1.7"}
+    if listed:
+        alone, above = link_line(50, "eth1.7"), link_line(50, "eth1.7@eth1")
+        _printing(bed.model, IP_LINKS, lambda shown: shown.replace(alone, above))
+
+
 def _log_in_elsewhere(bed: Bed) -> None:
     """Have otto's session arrive on ``eth0``, so that nobody asks for a guard on ``eth1`` now."""
     bed.model.addr_text = addresses(eth0=SERVER, eth1="10.0.1.1")
@@ -692,6 +702,17 @@ def test_the_login_is_kept_on_an_interface_named_by_its_altname(form: str, way: 
         trees.append(_on(bed, "eth1" if way == "out" else IFB))
     assert trees[0] == trees[1]
     assert any(" 22 0xffff" in line for line in trees[1][1]), "port 22 is kept unimpaired"
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+def test_the_login_above_an_interface_named_by_its_altname_refuses(form: str, way: str) -> None:
+    bed = Bed(altname=ALTNAME)
+    _log_in_above(bed, listed=True)
+    said = bed.do(form, ("impair", {"loss": 100}), way=way)
+    assert said.error is ImpairmentRefusedError
+    assert "lower device of 'eth1.7'" in said.text
+    assert bed.model.sudo_commands == []
 
 
 @pytest.mark.parametrize("form", ["host", "link"])
@@ -954,6 +975,38 @@ _WORDS_OF_A_PLAN = [
     ("the refusals. .*", HOST_WORDS.refusals),
     ("a foreign qdisc( otto did not create)?", "a qdisc without otto's mark"),
 ]
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+@pytest.mark.parametrize("guard", [True, False], ids=["a guard", "no guard would do"])
+def test_a_rollback_asks_again_what_to_keep(
+    guard: bool, way: str, form: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The login came to ``eth1`` after the change had begun, and what is put back loses all."""
+    bed = Bed()
+    assert bed.do(form, ("impair", {"loss": 100}), way=way).error is None
+    dev = "eth1" if way == "out" else IFB
+
+    def moved() -> None:
+        if guard:
+            _log_in_here(bed)
+        else:
+            _log_in_above(bed, listed=True)
+        _printing(bed.model, f"tc qdisc show dev {dev}", lambda _said: "", nth=1)
+
+    bed.model.timers.when(f"tc qdisc replace dev {dev}", moved, after=True)
+    failed = bed.do(form, ("impair", {"loss": 0, "delay": 50}), way=way)
+    assert failed.error is LinkCommandFailedError, failed.text
+    tree = bed.model.tree(dev)
+    if guard:
+        assert "loss 100%" in tree.qdisc
+        assert any(" 22 0xffff" in line for line in tree.filters), "port 22 is kept unimpaired"
+        assert _warnings(caplog) == []
+    else:
+        assert "netem" not in tree.qdisc
+        [said] = _warnings(caplog)
+        assert "so it is left without the impairment it had" in said
 
 
 @pytest.mark.parametrize(("step", "fields"), PREVIEWED.values(), ids=PREVIEWED)

@@ -226,6 +226,7 @@ CONFIGURED: dict[str, Any] = {
     "protection": object(),
     "ownership": Ownership.MARK,
     "complete": True,
+    "protect": object(),
 }
 """What was asked of a change."""
 

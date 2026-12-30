@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from ipaddress import IPv4Interface, IPv6Interface
 
     from ..host.connections import SessionEnds
+    from .site import Site
 
 
 class LegKind(enum.Enum):
@@ -616,14 +617,29 @@ async def protection_on(
 
 
 async def protected_traffic(
-    lab: Any | None, host: Any, netdev: str, *, addr_output: str | None = None
+    lab: Any | None,
+    host: Any,
+    netdev: str,
+    *,
+    addr_output: str | None = None,
+    complete: bool = False,
 ) -> ProtectedTraffic:
     """Return what *netdev* on *host* must keep unimpaired so otto keeps its hosts.
 
     The one answer to that question: :func:`observe_host` reads the host, or takes
     *addr_output* for its addresses, and :func:`protection_on` judges *netdev*.
     Every read is unprivileged. *lab* ``None`` is a host built outside a lab:
-    only its own session is protected.
+    only its own session is protected. *complete* is :func:`observe_host`'s.
     """
-    seen = await observe_host(host, addr_output=addr_output)
+    seen = await observe_host(host, addr_output=addr_output, complete=complete)
     return await protection_on(lab, host, netdev, seen)
+
+
+async def protected_now(lab: Any | None, host: Any, site: "Site") -> ProtectedTraffic:
+    """Return what *site* of *host* must keep unimpaired by now, from a read that was not cut off.
+
+    It is for whoever impairs an interface again that was judged earlier: otto's
+    login can have come to it since.
+    """
+    sent = await protected_traffic(lab, host, site.netdev, complete=True)
+    return sent.for_way(site.way)

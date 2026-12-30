@@ -198,8 +198,9 @@ impairment of the kind it was started for (see
 leaves nothing applied starts no timer. otto then checks that the timer is running, or that
 it is already done and has cleared the impairment. If neither is true, the
 command fails and otto restores the link to how it was before. It cannot when the
-host does not accept the commands, or when somebody else has changed the impairment
-since. A warning says so then. If otto cannot tell whether the timer started,
+host does not accept the commands, when somebody else has changed the impairment since,
+or when otto's own login has come to the interface and cannot be kept unimpaired. A
+warning says so then. If otto cannot tell whether the timer started,
 a warning says so and names the `otto link repair` command that removes it.
 
 While `impair` or `repair` changes an impairment, that impairment's own timer is
