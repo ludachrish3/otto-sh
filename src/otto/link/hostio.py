@@ -76,6 +76,24 @@ def text_of(e: BaseException) -> str:
     return str(e) or type(e).__name__
 
 
+class ImpairmentRestoreError(OttoError, RuntimeError):
+    """A block that impairs an interface has ended, and not everything is as it was before it.
+
+    The text has one clause for each interface and way that is not: why, and what is
+    there now if that is known, or else a command that shows it. It names one that
+    clears it where otto has one. Somebody else may have changed the impairment inside the
+    block, or putting it back failed, or it was put back and something old is still
+    there. Or the earlier impairment could not be set safely: then the interface has
+    neither that nor the one of the block. When an error is behind it, that is its
+    ``__cause__``; of several, the first one in the order in which the interfaces were
+    put back. A device of otto's that had to stay has none.
+
+    It is raised only when the body of the block returned. When the body raised
+    or was cancelled, or a cancellation came while the interface was put back, a
+    warning has the same text.
+    """
+
+
 class LinkNotMeasuredError(OttoError, RuntimeError):
     """A device read was attempted under ``--dry-run``, where none may happen.
 

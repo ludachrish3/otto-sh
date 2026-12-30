@@ -8,7 +8,13 @@ import pytest
 
 from otto.link import host_slot
 
-CORE = ["otto.link.manage", "otto.link.sitecore", "otto.link.host_reads", "otto.link.host_form"]
+CORE = [
+    "otto.link.manage",
+    "otto.link.sitecore",
+    "otto.link.host_reads",
+    "otto.link.host_form",
+    "otto.link.block",
+]
 
 
 def test_a_unix_host_alone_finds_the_slot_filled_and_loads_no_link_core() -> None:

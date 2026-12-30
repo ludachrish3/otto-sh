@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from .host_slot import HostRepairReport as HostRepairReport
     from .hostio import HostRepairError as HostRepairError
     from .hostio import ImpairmentRefusedError as ImpairmentRefusedError
+    from .hostio import ImpairmentRestoreError as ImpairmentRestoreError
     from .hostio import LinkCommandFailedError as LinkCommandFailedError
     from .hostio import LinkHostUnreachableError as LinkHostUnreachableError
     from .hostio import LinkNotMeasuredError as LinkNotMeasuredError
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
     from .manage import RepairReport as RepairReport
     from .manage import find_link as find_link
     from .manage import impair_link as impair_link
+    from .manage import impaired_link as impaired_link
     from .manage import read_link_states as read_link_states
     from .manage import repair_all as repair_all
     from .manage import repair_link as repair_link
@@ -106,6 +108,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "DryRunPlan": "otto.link.manage",
     "ImpairReport": "otto.link.manage",
     "ImpairmentRefusedError": "otto.link.hostio",
+    "ImpairmentRestoreError": "otto.link.hostio",
     "LinkCommandFailedError": "otto.link.hostio",
     "LinkHostUnreachableError": "otto.link.hostio",
     "LinkNotMeasuredError": "otto.link.hostio",
@@ -114,6 +117,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "RepairReport": "otto.link.manage",
     "find_link": "otto.link.manage",
     "impair_link": "otto.link.manage",
+    "impaired_link": "otto.link.manage",
     "read_link_states": "otto.link.manage",
     "repair_all": "otto.link.manage",
     "repair_link": "otto.link.manage",
@@ -190,6 +194,7 @@ __all__ = [
     "ImpairRequest",
     "ImpairmentParams",
     "ImpairmentRefusedError",
+    "ImpairmentRestoreError",
     "Link",
     "LinkCheckReport",
     "LinkCommandFailedError",
@@ -214,6 +219,7 @@ __all__ = [
     "find_link",
     "impair_link",
     "impair_request",
+    "impaired_link",
     "impairment_refusal",
     "is_netem_capable",
     "make_link_id",

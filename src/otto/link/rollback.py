@@ -14,6 +14,8 @@ from typing_extensions import final
 
 from ..host.daemon import signal_groups_command
 from .commands import covers, live_guard
+from .derive import addressing_of_host
+from .model import Way
 from .params import (
     Guard,
     ImpairmentParams,
@@ -25,9 +27,10 @@ from .params import (
     is_the_same_but_for_rounding,
     selector_order,
 )
-from .receive import NOT_CREATED, qdisc_command
+from .placement import device_named
+from .receive import NOT_CREATED, is_lone_root, qdisc_command
 from .roots import RootKind, Write, is_kernels, is_shared
-from .site import host_look_line, host_repair_line
+from .site import host_impair_line, host_look_line, host_repair_line
 
 if TYPE_CHECKING:
     from .sitecore import SiteChange, SiteView, TreeOutputs
@@ -284,6 +287,23 @@ def repair_command(change: "SiteChange", port: Selector | None) -> str:
     return f"'{change.owner.repair_line(port)}'{change.owner.both_ways}"
 
 
+def impair_again(change: "SiteChange", params: ImpairmentParams, expire: int | None) -> str:
+    """Return the command that sets *params* again where *change* is about, or ``""``.
+
+    It is the host's own (:func:`repair_command`), and it refuses what otto's
+    login needs. The impair of a link would take the other way too. Of the
+    interfaces it does not declare, the host impairs only the one that otto logs in
+    through. This does not know which that is, so it names no command for any of them.
+    """
+    site = change.site
+    declared = {
+        device_named(name, site.links or {}) for name in addressing_of_host(change.host).interfaces
+    }
+    if not _has_host_form(change) or site.netdev not in declared:
+        return ""
+    return f"'{host_impair_line(change.site, params, change.selector, expire)}'"
+
+
 def repair_and_scope(change: "SiteChange", port: Selector | None) -> str:
     """Name the command that clears *port*, and say when it clears every port."""
     return repair_command(change, port) + ("" if port else f", which clears {_cleared_with(port)}")
@@ -335,6 +355,32 @@ def clears_unmarked(change: "SiteChange") -> str:
         f"it when a link places on {netdev}. That also removes every qdisc under it, whoever "
         f"made it: '{qdisc_command(netdev)}' on {change.host.id} shows them"
     )
+
+
+def what_clears(change: "SiteChange", view: "SiteView") -> str:
+    """Say what clears the impairment that *view* has where *change* is about; empty for none.
+
+    The repair of a port refuses a whole impairment, and the one of all ports
+    ends each of them. No repair clears what otto did not create, and the one of the
+    host refuses a root without otto's mark.
+    """
+    tree, device = view.tree, view.device or change.site.netdev
+    unmarked = view.root is RootKind.UNMARKED
+    alone = view.outputs is not None and is_lone_root(view.outputs.qdisc)
+    # No otto placed one without its mark on its own device, or hung something under it.
+    nobodys = unmarked and (change.site.way is Way.IN or not alone)
+    if nobodys or shared_root(change, view) or (tree.kind == "foreign" and not unmarked):
+        shown = f"'{qdisc_command(device)}' on {change.host.id} shows it"
+        return f"otto did not create what is there, so it does not clear it: {shown}"
+    if unmarked and _has_host_form(change):
+        return f"it has no mark of otto's. {clears_unmarked(change)}"
+    if tree.kind == "whole":
+        return f"{repair_command(change, None)} clears {'all of ' if change.selector else ''}it"
+    if tree.kind == "scoped" and change.selector is None:
+        return repair_clears(change, None)
+    if change.selector in tree.selectors:
+        return repair_clears(change, change.selector)
+    return ""
 
 
 def not_known(change: "SiteChange", prior: "SiteView", said: str, e: Exception) -> str:

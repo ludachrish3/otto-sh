@@ -171,8 +171,9 @@ interface, says what otto found there, and says what to do:
   Impair them again if you still need them.
 - **Only a part of a port range is impaired.** The warning names that part and the command
   that clears it.
-- **Somebody else's qdisc is there now.** It appeared while otto was working, and otto
-  leaves it alone. Remove it yourself if you do not need it.
+- **Somebody else changed it.** Something is there that no command of this call can have
+  left, such as a qdisc or an impairment of another otto. otto leaves it alone, and what was
+  there before does not come back. Remove it yourself if you do not need it.
 - **otto does not know what is there.** The host did not answer, or its answer was cut
   off. otto removes nothing more then, so part of the impairment can be left. When the
   host answers again, look with `otto link list`, and repair what is still impaired.
@@ -188,7 +189,8 @@ you want it, impair it again afterwards.
 
 `--expire` is opt-in; **the default is indefinite** — an impairment applied
 without `--expire` stays until `otto link repair` clears it, which matters
-for long-running tests. Given, `--expire <seconds>` launches a detached,
+for long-running tests. A test can also impair a link only while it runs, with
+[`impaired_link`](../../extend/network-api.md#the-link-python-api). Given, `--expire <seconds>` launches a detached,
 sentinel-tagged timer process on each impaired placement's host (`sleep N`
 then clear the qdisc) that survives otto exiting. For received traffic it also removes
 the redirect and otto's device, unless
@@ -201,7 +203,8 @@ command fails and otto restores the link to how it was before. It cannot when th
 host does not accept the commands, when somebody else has changed the impairment since,
 or when otto's own login has come to the interface and cannot be kept unimpaired. A
 warning says so then. If otto cannot tell whether the timer started,
-a warning says so and names the `otto link repair` command that removes it.
+a warning says so and names the command that removes it: the `otto host <id> repair` of the
+interface, or `otto link repair` where the host has no such command.
 
 While `impair` or `repair` changes an impairment, that impairment's own timer is
 paused, so it cannot clear the interface halfway through the change:

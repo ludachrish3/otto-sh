@@ -322,27 +322,32 @@ answer, the command fails with exit status 1.
 
 ## From Python
 
-The three verbs are methods of the host. They take the options of the command line, as
+To impair an interface only while some code runs, use `impaired`:
+
+```python
+async with host.impaired(loss="2%", interface="eth1", expire=300):
+    ...  # what you want to see on a bad network
+```
+
+When the block ends, the interface is as it was before it. See
+[Impair for the length of a block](#impair-for-the-length-of-a-block).
+
+The three verbs are methods of the host too. All four take the options of the command line, as
 text or as numbers. They work for a host you build in Python, with no lab:
 
 ```python
 await host.impair(delay=50, loss="2%", interface="eth1", expire=60)
-try:
-    ...  # what you want to see on a slow network
-finally:
-    await host.repair(interface="eth1")
+await host.repair(interface="eth1")
 ```
 
-The example is for an interface whose impairments can all go: `repair` clears every one on it,
-also those from before.
-
-Each returns a report, and `str()` of it is what the command prints. Without a lab, otto
+Each verb returns a report, and `impaired` gives the block the report of its impair.
+`str()` of a report is what the command prints. Without a lab, otto
 cannot know which other hosts it reaches through this one, so it keeps only its own login
 to this host unimpaired.
 
 | Method | Returns |
 | ------ | ------- |
-| `impair` | {class}`~otto.link.HostImpairReport` |
+| `impair`, `impaired` | {class}`~otto.link.HostImpairReport` |
 | `repair` | {class}`~otto.link.HostRepairReport` |
 | `impairments` | {class}`~otto.link.HostImpairments` |
 
@@ -372,6 +377,8 @@ What goes wrong is raised:
   no `bash` to run the timer. It is a `RuntimeError`.
 - {class}`~otto.link.HostRepairError`: a repair did something, and something else failed.
   Its `report` has both. It is a `RuntimeError`.
+- {class}`~otto.link.ImpairmentRestoreError`: a block of `impaired` ended, and not everything
+  is as it was before it. It is a `RuntimeError`.
 
 Each of them is an {class}`~otto.errors.OttoError`.
 
@@ -380,3 +387,99 @@ there, or a warning names what it could not put back. If the error says that the
 impaired and only the clean-up of an older timer failed, the impairment stands, and `repair`
 removes it. After an `ImpairmentRefusedError`, a warning names it if the first direction could
 not be put back.
+
+### Impair for the length of a block
+
+`impaired` takes the options of `impair`, and the block runs once the impairment is
+in place. It ends with the block, also when the block raises or is
+cancelled:
+
+```python
+async with host.impaired(delay="50ms", interface="eth1", expire=300) as report:
+    print(report)
+    ...  # eth1 is slow here
+```
+
+**What was there before comes back.** That is the impairment that the interface had, or nothing.
+Its values are those that `tc` printed, and `tc` prints three digits of a time from a millisecond
+up: an earlier delay of `123456us` comes back as `123ms`, and one of `999.9ms` as `1000ms`. If an
+expire timer was to clear the earlier impairment, otto starts a new one
+that does so at about the same time. If the host does not start it, the earlier impairment does not
+come back. Nor does it when that time came inside the block.
+With `port`, all of this is about that one port or range.
+
+**Give `expire` a little longer than the block needs.** If otto is killed inside the block, nobody
+is left to put the interface back, and only the timer clears it. It clears an earlier impairment
+as well. When the time runs out before the block ends, the rest of the block runs without the
+impairment, and the end of the block still puts back what was there before, as above.
+
+When the block is cancelled, for example by Ctrl-C, otto has 10 seconds to put the interface back
+([`OTTO_TEARDOWN_DEADLINE`](../../environment-variables.md) changes that). Then it stops,
+and a warning names what may still be impaired. `expire` clears that too.
+
+**Blocks nest.** An inner block adds to the outer one as a second `impair` would, and takes away
+only that. For the same port, or the whole interface, the inner block also takes the place of the
+timer of the outer one, and starts that again at its end. So give the inner block an `expire` too:
+without one, nothing clears the impairment when otto is killed inside it. Blocks for different ports
+can end in any order. Two blocks for the same port, or for the whole interface, have to be nested.
+
+**Only one otto may change an interface at a time**, because nothing locks it. Tasks of one program
+are no problem: a change waits for the one before it, but never for the body of a block. At the
+end of a block, otto reads what is there and then deletes or replaces it, and a change that somebody makes
+between the two is lost.
+
+A block is refused where `impair` is. It is also refused when otto could not put back what is
+there:
+
+- An expire timer could not be started again, for example because another otto has paused it.
+- `tc` shows an option of the impairment that otto cannot write, such as a loss model or a slot.
+- Somebody else put a qdisc under the impairment.
+
+The message names the timer or the option. `tc` does not show a delay distribution such as `normal`,
+so otto cannot tell that one was set, and puts the delay back without it.
+
+At the end of the block, otto looks before it puts anything back. It raises
+{class}`~otto.link.ImpairmentRestoreError` when:
+
+- it finds that somebody else changed or cleared the impairment inside the block. An `impair` or a
+  `repair` of your own in the body counts as well. otto leaves what is there as it is.
+- the earlier impairment could not be put back safely. Inside the block, otto's login may have
+  moved to the interface in a way that otto cannot keep unimpaired, or a command failed. The
+  impairment of the block is removed all the same, and nothing takes its place. No expire timer
+  is started for it.
+- otto could not remove the impairment of the block or could not read what is there. That
+  impairment can still be there then, or none at all.
+- it was put back, and an old timer or a device of otto's is still there.
+
+otto compares what `tc` shows with what it showed when the block began. It does not see a change to
+the same values or to one that `tc` prints the same, such as from `123ms` to `123.4ms`, or a time that
+was made a few microseconds shorter. When somebody else clears the impairment after the block's
+`expire` has passed, that looks like the timer.
+
+With `port`, "nothing" is about that port or range: the impairments of other ports stay.
+So if you had impaired a port for both protocols, and the block was for TCP on it, that earlier
+impairment takes effect on TCP again, even if otto's login has moved to that port inside the block.
+
+The message names each interface and direction that is not as it was, and why. If otto knows what is
+there now, it says so. If not, it names a command that shows it. Where a repair of otto's should
+clear it, the message names that command too, and says when it clears every port. The repair can
+fail for the same reason as the block did, for example when the host does not answer. For what otto
+did not create it names only a `tc` command that shows it.
+When the earlier impairment was kept away, the message has the `otto host <id> impair` command that
+sets it again, if the host declares the interface. That command is refused as long as otto cannot
+keep its login on that interface unimpaired.
+
+If your own code raised inside the block, you get that exception, and otto logs the message as a
+warning. If otto is interrupted while it puts the interface back, you get the interruption.
+
+:::{note}
+After somebody else changed the impairment, the timer of the block can still be there. An `impair`
+or a `repair` of otto's has ended it, but a change with `tc` has not. When the timer comes due it can
+clear what somebody else set. If the message names a repair, run it: it ends the timer too. Then
+impair again. If it does not, wait until the `expire` of the block has passed before you set
+anything there.
+:::
+
+If you write a class of your own over `UnixHost`, see
+[Overriding `impair`](../../../extend/custom-host-classes.md#overriding-impair). For
+a link, use [`impaired_link`](../../../extend/network-api.md#the-link-python-api).

@@ -88,6 +88,18 @@ Direction = Annotated[
 ]
 
 
+OPTION_OF = {
+    "delay_ms": "--delay",
+    "jitter_ms": "--jitter",
+    "loss_pct": "--loss",
+    "rate": "--rate",
+    "corrupt_pct": "--corrupt",
+    "duplicate_pct": "--duplicate",
+    "reorder_pct": "--reorder",
+}
+"""The option of ``impair`` for each parameter of an impairment."""
+
+
 @final
 @dataclass(frozen=True, kw_only=True, slots=True)
 class ImpairRequest:
@@ -142,13 +154,13 @@ def impair_request(  # noqa: PLR0913 — one parameter per option
     with _refusals_named():
         # Evaluated top to bottom, which decides which of two wrong values is named.
         params = ImpairmentParams(
-            delay_ms=_time_ms(delay, "--delay"),
-            jitter_ms=_time_ms(jitter, "--jitter"),
-            loss_pct=_percent(loss, "--loss"),
-            corrupt_pct=_percent(corrupt, "--corrupt"),
-            duplicate_pct=_percent(duplicate, "--duplicate"),
-            reorder_pct=_percent(reorder, "--reorder"),
-            rate=None if rate is None else parse_rate(text=_text(rate)),
+            delay_ms=_time_ms(delay, OPTION_OF["delay_ms"]),
+            jitter_ms=_time_ms(jitter, OPTION_OF["jitter_ms"]),
+            loss_pct=_percent(loss, OPTION_OF["loss_pct"]),
+            corrupt_pct=_percent(corrupt, OPTION_OF["corrupt_pct"]),
+            duplicate_pct=_percent(duplicate, OPTION_OF["duplicate_pct"]),
+            reorder_pct=_percent(reorder, OPTION_OF["reorder_pct"]),
+            rate=None if rate is None else parse_rate(text=spell_number(rate)),
         )
     if params.is_empty():
         raise InvalidOptionError(
@@ -189,7 +201,7 @@ def _selector(*, port: str | int | None, proto: str | None, side: str | None) ->
                 raise InvalidOptionError(f"{flag} needs --port.")
         return None
     with _refusals_named():
-        return Selector.parse(port_text=_text(port), proto=proto, side=side)
+        return Selector.parse(port_text=spell_number(port), proto=proto, side=side)
 
 
 @contextmanager
@@ -204,7 +216,7 @@ def _refusals_named() -> Generator[None]:
 def _time_ms(value: str | float | None, option: str) -> float | None:
     if value is None:
         return None
-    ms = parse_time_ms(text=_text(value), option=option)
+    ms = parse_time_ms(text=spell_number(value), option=option)
     if math.isinf(ms * 1000):
         # The applied state is compared in microseconds, which must fit a float too.
         raise ValueError(f"{option} is too large a number")
@@ -212,10 +224,10 @@ def _time_ms(value: str | float | None, option: str) -> float | None:
 
 
 def _percent(value: str | float | None, option: str) -> float | None:
-    return None if value is None else parse_percent(text=_text(value), option=option)
+    return None if value is None else parse_percent(text=spell_number(value), option=option)
 
 
-def _text(value: str | float) -> str:
+def spell_number(value: str | float) -> str:
     """Spell *value* as the text the parsers read, so that they alone judge it.
 
     A number is written out in plain digits, since the parsers take no

@@ -24,7 +24,8 @@ prints or knows about exit codes/colors.
 """
 
 import functools
-from collections.abc import Awaitable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from typing import TYPE_CHECKING, Any
@@ -659,6 +660,7 @@ async def _resolve_placements(
     *,
     clearing: bool = False,
     protect: bool = True,
+    complete: bool = False,
     lookups: Lookups | None = None,
 ) -> ResolvedPlacements:
     """Endpoint or in-path placements for *link*, and what each must keep unimpaired (spec §9).
@@ -692,7 +694,8 @@ async def _resolve_placements(
     ``ensure_not_local_link`` still applies (otto does not run ``tc`` on its
     own machine), and the impairer's foreign-qdisc refusal still applies at
     the read. *protect* ``False`` is a read: it asks nothing either.
-    *lookups* holds the route answers already read in this operation.
+    *lookups* holds the route answers already read in this operation. *complete*
+    is :func:`~otto.link.protect.observe_host`'s, for what is protected.
     """
     outputs: dict[str, str] = {}
     plan = lab_endpoint_plan(lab, link, directions, clearing=clearing)
@@ -718,7 +721,11 @@ async def _resolve_placements(
             if placement.host_id not in outputs:
                 outputs[placement.host_id] = (await _exec(host, _ADDR_SHOW_COMMAND)).output
             judged[key] = await protected_traffic(
-                lab, host, placement.netdev, addr_output=outputs[placement.host_id]
+                lab,
+                host,
+                placement.netdev,
+                addr_output=outputs[placement.host_id],
+                complete=complete,
             )
         here = _by_own_name(host, placement, judged[key].links)
         named.append(here)
@@ -1554,6 +1561,72 @@ async def impair_link(
     return planned.report(records)
 
 
+@asynccontextmanager
+async def impaired_link(
+    lab: "LabView",
+    *,
+    ident: str,
+    params: ImpairmentParams,
+    from_host: str | None = None,
+    expire: int | None = None,
+    selector: Selector | None = None,
+) -> AsyncGenerator[ImpairReport, None]:
+    """Impair link *ident* while the body of an ``async with`` runs, then put back what was there.
+
+    It takes what :func:`impair_link` takes and yields its report. When the body
+    ends, also by an exception or a cancellation, every interface gets back what
+    it had before, as ``tc`` showed it: nothing, or an earlier impairment, to which
+    a timer that was to clear it is started again for about the same time. If that
+    time came inside the body, the earlier impairment does not come back. A dry
+    run yields the plan, and the body runs with nothing impaired.
+
+    With *selector* that is about the one port. Blocks nest. One inside another
+    for the same port ends the outer one's timer while it runs, so it needs an
+    *expire* of its own. Blocks for different ports can end in any order. Only one
+    otto may change an interface at a time. Tasks of one program wait for each
+    other, but not for the body of a block.
+
+    If otto is killed inside the block, only *expire* clears the impairment, and
+    it clears an earlier one with it.
+
+    Raises:
+        ImpairmentRefusedError: otto declines, as :func:`impair_link` does, or
+            because it could not put back what is there: an expire timer, or an
+            option that otto cannot write. An interface that was changed before
+            that was put back, or a warning says that it was not.
+        LinkCommandFailedError: as :func:`impair_link`, before the body runs, and
+            when something earlier could not be removed. The interfaces were
+            put back then, or the error or a warning says which was not.
+        ImpairmentRestoreError: the body returned, and not everything is as it
+            was. A body that raised keeps its exception, and a warning says so.
+            A cancellation that comes while they are put back takes the place of
+            either.
+    """
+    from .block import impaired_sites  # which only a block needs
+
+    planned = await _planned_impair(
+        lab,
+        ident=ident,
+        params=params,
+        from_host=from_host,
+        expire=expire,
+        selector=selector,
+        complete=True,
+    )
+    if isinstance(planned, ImpairReport):
+        yield planned
+        return
+
+    async with impaired_sites(
+        planned.changes,
+        params,
+        expire=expire,
+        launch=launch_timer,
+        made=planned.made,
+    ) as records:
+        yield planned.report(records)
+
+
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _PlannedLink:
@@ -1588,10 +1661,13 @@ async def _planned_impair(
     from_host: str | None,
     expire: int | None,
     selector: Selector | None,
+    complete: bool = False,
 ) -> ImpairReport | _PlannedLink:
     """Choose what an impair of link *ident* changes, and refuse what can be refused by then.
 
-    In a dry run it is the report, and no host was sent a command.
+    In a dry run it is the report, and no host was sent a command. With
+    *complete* every read that is about what is not there has to say all that
+    is, here and in the changes.
     """
     link = find_link(lab=lab, ident=ident)
     _ensure_endpoints_are_loaded(lab, link)
@@ -1603,7 +1679,7 @@ async def _planned_impair(
             link.id,
             plan=_plan_impair(lab, link, directions, params, expire=expire, selector=selector),
         )
-    resolved = await _resolve_placements(lab, link, directions)
+    resolved = await _resolve_placements(lab, link, directions, complete=complete)
 
     changes: list[SiteChange] = []
     grouped = _by_site(resolved)
@@ -1620,6 +1696,7 @@ async def _planned_impair(
                 owner,
                 selector,
                 protection,
+                complete=complete,
                 protect=functools.partial(protected_now, lab, host, site),
             )
         )

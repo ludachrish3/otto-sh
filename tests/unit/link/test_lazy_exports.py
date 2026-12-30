@@ -9,6 +9,7 @@ surface-level guard; this file proves otto.link's own resolution paths.
 """
 
 import json
+import pickle
 import subprocess
 import sys
 
@@ -52,6 +53,7 @@ def test_manage_names_all_resolve():
         "RepairReport",
         "find_link",
         "impair_link",
+        "impaired_link",
         "read_link_states",
         "repair_all",
         "repair_link",
@@ -63,6 +65,21 @@ def test_the_refusal_resolves():
     import otto.link as link_mod
 
     assert link_mod.ImpairmentRefusedError is hostio.ImpairmentRefusedError
+
+
+def test_the_error_of_a_block_resolves_and_survives_pickling():
+    import otto.link as link_mod
+
+    assert link_mod.ImpairmentRestoreError is hostio.ImpairmentRestoreError
+    copy = pickle.loads(pickle.dumps(link_mod.ImpairmentRestoreError("eth1 is not as it was")))  # noqa: S301 — its own dump
+    assert type(copy) is hostio.ImpairmentRestoreError
+    assert str(copy) == "eth1 is not as it was"
+
+
+def test_only_a_block_loads_its_module():
+    """Neither the verbs of ``otto link`` nor those of a host pay for it."""
+    for used in ("import otto.link; otto.link.impaired_link", "import otto.link.host_form"):
+        assert _loaded(used, ["otto.link.manage", "otto.link.block"]) == [True, False]
 
 
 def test_the_registry_and_the_builtin_impairer_resolve():

@@ -288,7 +288,26 @@ request = impair_request(delay="50ms", loss="2%", expire=60)
 await impair_link(lab, ident="edge", params=request.params, expire=request.expire)
 ```
 
-`selector` is the same optional keyword on both mutators — pass a `Selector`
+To impair a link only while some code runs, use `impaired_link`. It takes what `impair_link`
+takes, and gives the block its report:
+
+```python
+from otto.link import ImpairmentParams, impaired_link
+
+params = ImpairmentParams(loss_pct=2.0)
+async with impaired_link(lab, ident="edge", params=params, expire=300):
+    ...  # the link loses packets here
+```
+
+At the end of the block, otto puts back what each interface of the link had before. If it cannot, or
+if somebody else changed the impairment, the block raises
+{class}`~otto.link.ImpairmentRestoreError`. If the body raised or was cancelled, that is what you
+get, and otto logs the message of the restore error as a warning. A cancellation that comes while otto
+puts things back takes the place of an exception of the body. What comes back, and what that
+means for timers and nested blocks, is the same as for one host: see
+[Impair for the length of a block](../cli/host/capabilities/impairments.md#impair-for-the-length-of-a-block).
+
+`selector` is the same optional keyword on all three — pass a `Selector`
 to route through the port-scoped path instead of the whole-interface one;
 omitted (the default), the whole interface is impaired or repaired. `end`
 and `side` extend a selector to a port range and/or one port side (`dst` or

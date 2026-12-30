@@ -13,6 +13,7 @@ import re
 import shlex
 from collections import Counter
 from collections.abc import Callable, Coroutine
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar
 
@@ -23,11 +24,12 @@ from otto.cli.host import host_app
 from otto.cli.link import link_app
 from otto.host.connections import SessionEnds
 from otto.host.unix_host import UnixHost
-from otto.link.hostio import ImpairmentRefusedError, LinkCommandFailedError
+from otto.link.hostio import ImpairmentRefusedError, ImpairmentRestoreError, LinkCommandFailedError
 from otto.link.impairer import register_impairer
 from otto.link.manage import (
     HOST_WORDS,
     impair_link,
+    impaired_link,
     read_link_states,
     repair_all,
     repair_link,
@@ -135,9 +137,13 @@ class Bed:
         if form.endswith("command"):
             return self._command(form, verb, options, way, dry_run)
         call = self._link_call if form == "link" else self._host_call
+        return self._run(call(verb, options, way), dry_run=dry_run)
+
+    def _run(self, work: Coroutine[Any, Any, object], *, dry_run: bool) -> Said:
+        """Do *work* with the lab, and return what it returned or raised."""
         with active_context(self.lab, dry_run=dry_run):
             try:
-                report = asyncio.run(self._cancellable(call(verb, options, way)))
+                report = asyncio.run(self._cancellable(work))
             except (Exception, asyncio.CancelledError) as e:  # noqa: BLE001 - it is compared
                 return Said(str(e), type(e))
         return Said(str(report))
@@ -155,15 +161,33 @@ class Bed:
     async def _link_call(self, verb: str, options: dict[str, Any], way: str | None) -> object:
         if verb == "repair":
             return await repair_link(self.lab, ident="edge", selector=repair_selector(**options))
-        asked = impair_request(**options)
-        return await impair_link(
-            self.lab,
-            ident="edge",
-            params=asked.params,
-            expire=asked.expire,
-            selector=asked.selector,
-            from_host=SENDER[way],
-        )
+        return await impair_link(self.lab, **_asked_of_the_link(options, way))
+
+    def block_of(
+        self, form: str, options: dict[str, Any], way: str | None
+    ) -> AbstractAsyncContextManager[Any]:
+        """Return the block of *form* that impairs ``eth1``."""
+        if form == "host":
+            return self.host.impaired(interface=self.named, direction=way, **options)
+        return impaired_link(self.lab, **_asked_of_the_link(options, way))
+
+    def in_block(
+        self,
+        form: str,
+        options: dict[str, Any],
+        *,
+        way: str | None = None,
+        dry_run: bool = False,
+        body: Callable[[], object] = lambda: None,
+    ) -> Said:
+        """Have *form*, through Python, impair ``eth1`` while *body* runs."""
+
+        async def work() -> object:
+            async with self.block_of(form, options, way) as report:
+                body()
+            return report
+
+        return self._run(work(), dry_run=dry_run)
 
     async def _host_call(self, verb: str, options: dict[str, Any], way: str | None) -> object:
         named = {"interface": self.named, "direction": way, **options}
@@ -213,6 +237,18 @@ class Bed:
             found["in" if IFB in said or "ingress" in said else "out"].append(said)
         found["signals"].sort()
         return found
+
+
+def _asked_of_the_link(options: dict[str, Any], way: str | None) -> dict[str, Any]:
+    """Return what a call on the link takes for *options* on one *way* across ``eth1``."""
+    asked = impair_request(**options)
+    return {
+        "ident": "edge",
+        "params": asked.params,
+        "expire": asked.expire,
+        "selector": asked.selector,
+        "from_host": SENDER[way],
+    }
 
 
 SENDER = {None: None, "out": "test1", "in": "test2"}
@@ -522,6 +558,12 @@ def test_the_same_refusals(case: Refused) -> None:
     assert left == dict.fromkeys(FORMS, left["link"])
 
 
+def _log_in_elsewhere(bed: Bed) -> None:
+    """Have otto's session arrive on ``eth0``, so that nobody asks for a guard on ``eth1`` now."""
+    bed.model.addr_text = addresses(eth0=SERVER, eth1="10.0.1.1")
+    bed.model.routes = {CLIENT: "eth0"}
+
+
 def _log_in_here(bed: Bed) -> None:
     """Have otto's session arrive on ``eth1``."""
     bed.model.addr_text = addresses(eth0="192.168.1.5", eth1=SERVER)
@@ -535,12 +577,6 @@ def _log_in_above(bed: Bed, *, listed: bool = False) -> None:
     if listed:
         alone, above = link_line(50, "eth1.7"), link_line(50, "eth1.7@eth1")
         _printing(bed.model, IP_LINKS, lambda shown: shown.replace(alone, above))
-
-
-def _log_in_elsewhere(bed: Bed) -> None:
-    """Have otto's session arrive on ``eth0``, so that nobody asks for a guard on ``eth1`` now."""
-    bed.model.addr_text = addresses(eth0=SERVER, eth1="10.0.1.1")
-    bed.model.routes = {CLIENT: "eth0"}
 
 
 def _fail_reads_after(bed: Bed, good: int) -> None:
@@ -646,17 +682,6 @@ def test_a_rollback_clears_what_the_kernel_keeps(
     assert _warnings(caplog) == []
 
 
-def _netems(bed: Bed, dev: str) -> list[str]:
-    return [line for line in bed.model.tree(dev).qdisc.splitlines() if " netem " in line]
-
-
-ALTNAME = "enp0s9"
-
-
-def _on(bed: Bed, dev: str) -> tuple[str, list[str]]:
-    return bed.model.tree(dev).qdisc, bed.model.tree(dev).filters
-
-
 @pytest.mark.parametrize("form", ["host", "link"])
 @pytest.mark.parametrize("way", ["out", "in"])
 @pytest.mark.parametrize("port", [{}, {"port": 5201, "proto": "tcp"}], ids=["whole", "port"])
@@ -672,6 +697,24 @@ def test_a_time_that_tc_prints_with_three_digits_is_the_one_that_was_asked(
     assert said.error is None, said.text
     [line] = _netems(bed, dev)
     assert line.endswith(f" delay {printed}")
+
+    def body() -> None:
+        assert " loss 5%" in _netems(bed, dev)[0]
+
+    assert bed.in_block(form, {"loss": 5, **port}, way=way, body=body).error is None
+    [line] = _netems(bed, dev)
+    assert line.endswith(f" delay {printed.replace('1e+03ms', '1s')}")
+
+
+def _netems(bed: Bed, dev: str) -> list[str]:
+    return [line for line in bed.model.tree(dev).qdisc.splitlines() if " netem " in line]
+
+
+ALTNAME = "enp0s9"
+
+
+def _on(bed: Bed, dev: str) -> tuple[str, list[str]]:
+    return bed.model.tree(dev).qdisc, bed.model.tree(dev).filters
 
 
 @pytest.mark.parametrize("form", ["host", "link"])
@@ -800,14 +843,26 @@ NAMES = pytest.mark.parametrize("name", ["eth1", ALTNAME, LONG, "if3", "if3.100"
 
 @pytest.mark.parametrize("form", ["host", "link"])
 @pytest.mark.parametrize("way", ["out", "in"])
-@pytest.mark.parametrize("verb", ["impair", "repair"])
+@pytest.mark.parametrize("verb", ["impair", "repair", "block"])
 @NAMES
 def test_a_timer_is_of_the_interface_it_acts_on(name: str, verb: str, way: str, form: str) -> None:
     """An earlier otto wrote the name that the lab had for the interface into it."""
     bed = _older_named(name)
     timers = bed.model.timers
-    assert bed.do(form, ("impair", {"delay": 50, "expire": 600}), way=way).error is None
+    assert bed.do(form, ("impair", {"loss": 100, "expire": 600}), way=way).error is None
     _renamed(bed, "eth1", name)
+    [older] = timers.running()
+    ends = timers.ends_at(older)
+    if verb == "block":
+        during: list[Any] = []
+        block = bed.in_block(form, {"loss": 0}, way=way, body=lambda: during.extend(timers.alive()))
+        assert (block.error, during) == (None, [])
+        [new] = timers.running()
+        [shell] = [proc.args for proc in timers.procs if proc.pid == new]
+        assert timers.ends_at(new) == ends
+        assert re.search(r"\beth1\b", shell)
+        assert name == "eth1" or name not in shell
+        return
     step = ("impair", {"loss": 5}) if verb == "impair" else ("repair", {})
     on = way if verb == "impair" or form == "host" else None
     assert bed.do(form, step, way=on).error is None
@@ -942,6 +997,38 @@ def _shown_all(bed: Bed) -> None:
     bed.returned(look())
 
 
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+@pytest.mark.parametrize("guard", [True, False], ids=["a guard", "no guard would do"])
+def test_a_rollback_asks_again_what_to_keep(
+    guard: bool, way: str, form: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The login came to ``eth1`` after the change had begun, and what is put back loses all."""
+    bed = Bed()
+    assert bed.do(form, ("impair", {"loss": 100}), way=way).error is None
+    dev = "eth1" if way == "out" else IFB
+
+    def moved() -> None:
+        if guard:
+            _log_in_here(bed)
+        else:
+            _log_in_above(bed, listed=True)
+        _printing(bed.model, f"tc qdisc show dev {dev}", lambda _said: "", nth=1)
+
+    bed.model.timers.when(f"tc qdisc replace dev {dev}", moved, after=True)
+    failed = bed.do(form, ("impair", {"loss": 0, "delay": 50}), way=way)
+    assert failed.error is LinkCommandFailedError, failed.text
+    tree = bed.model.tree(dev)
+    if guard:
+        assert "loss 100%" in tree.qdisc
+        assert any(" 22 0xffff" in line for line in tree.filters), "port 22 is kept unimpaired"
+        assert _warnings(caplog) == []
+    else:
+        assert "netem" not in tree.qdisc
+        [said] = _warnings(caplog)
+        assert "so it is left without the impairment it had" in said
+
+
 ####################
 #  Dry runs
 ####################
@@ -975,38 +1062,6 @@ _WORDS_OF_A_PLAN = [
     ("the refusals. .*", HOST_WORDS.refusals),
     ("a foreign qdisc( otto did not create)?", "a qdisc without otto's mark"),
 ]
-
-
-@pytest.mark.parametrize("form", ["host", "link"])
-@pytest.mark.parametrize("way", ["out", "in"])
-@pytest.mark.parametrize("guard", [True, False], ids=["a guard", "no guard would do"])
-def test_a_rollback_asks_again_what_to_keep(
-    guard: bool, way: str, form: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The login came to ``eth1`` after the change had begun, and what is put back loses all."""
-    bed = Bed()
-    assert bed.do(form, ("impair", {"loss": 100}), way=way).error is None
-    dev = "eth1" if way == "out" else IFB
-
-    def moved() -> None:
-        if guard:
-            _log_in_here(bed)
-        else:
-            _log_in_above(bed, listed=True)
-        _printing(bed.model, f"tc qdisc show dev {dev}", lambda _said: "", nth=1)
-
-    bed.model.timers.when(f"tc qdisc replace dev {dev}", moved, after=True)
-    failed = bed.do(form, ("impair", {"loss": 0, "delay": 50}), way=way)
-    assert failed.error is LinkCommandFailedError, failed.text
-    tree = bed.model.tree(dev)
-    if guard:
-        assert "loss 100%" in tree.qdisc
-        assert any(" 22 0xffff" in line for line in tree.filters), "port 22 is kept unimpaired"
-        assert _warnings(caplog) == []
-    else:
-        assert "netem" not in tree.qdisc
-        [said] = _warnings(caplog)
-        assert "so it is left without the impairment it had" in said
 
 
 @pytest.mark.parametrize(("step", "fields"), PREVIEWED.values(), ids=PREVIEWED)
@@ -1361,3 +1416,89 @@ class TestEachFormTakesOverTheOthers:
         assert bed.model.rx.clean
         assert bed.model.tree("eth1").qdisc == ""
         assert bed.model.timers.alive() == []
+
+
+####################
+#  Blocks
+####################
+
+BLOCKS = ["link", "host"]
+EARLIER: dict[str, list[Step]] = {
+    "over nothing": [],
+    "over a delay": [("impair", {"delay": 50})],
+    "over a delay that ends": [DELAY],
+    "beside a port": [("impair", {"delay": 7, "port": 81, "expire": 600})],
+}
+INSIDE: dict[str, dict[str, Any]] = {
+    "loss": {"loss": 5},
+    "loss that ends": {"loss": 5, "expire": 30},
+    "zero": {"delay": 0},
+    "a port": {"loss": 5, "port": 80, "expire": 30},
+}
+
+
+@pytest.mark.parametrize(("way", "bed"), PLACED.values(), ids=PLACED)
+@pytest.mark.parametrize("before", EARLIER.values(), ids=EARLIER)
+@pytest.mark.parametrize("options", INSIDE.values(), ids=INSIDE)
+def test_a_block_sends_the_same_commands(
+    options: dict[str, Any], before: list[Step], way: str | None, bed: dict[str, Any]
+) -> None:
+    seen: dict[str, Any] = {}
+    for form in BLOCKS:
+        there = Bed(**bed)
+        for step in before:
+            assert there.do(form, step, way=way).error is None
+        was = _left(there)
+        inside: list[Any] = []
+        said = there.in_block(
+            form, options, way=way, body=lambda there=there, to=inside: to.append(_left(there))
+        )
+        seen[form] = (there.changes(), inside, _left(there), said.error)
+        assert _left(there) == was or said.error, form
+    assert seen["host"] == seen["link"]
+
+
+BLOCK_FAILS: dict[str, Callable[[Bed], None]] = {
+    **FAILURES,
+    "somebody else": lambda bed: bed.model._tc(f"tc qdisc del dev {IFB} root"),
+    "a timer that stays": lambda bed: bed.model.timers.deaf.update(
+        KILL={bed.model.timers.newest()}
+    ),
+}
+
+
+@pytest.mark.parametrize("fail", BLOCK_FAILS.values(), ids=BLOCK_FAILS)
+@pytest.mark.parametrize("at", ["entry", "exit"])
+def test_a_block_fails_alike(
+    at: str, fail: Callable[[Bed], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    ended: list[Any] = []
+    for form in BLOCKS:
+        bed, ran = Bed(), []
+        assert bed.do(form, DELAY).error is None
+        if at == "entry":
+            fail(bed)
+
+        def body(bed: Bed = bed, ran: list[bool] = ran) -> None:
+            ran.append(True)
+            if at == "exit":
+                fail(bed)
+
+        said = bed.in_block(form, {"loss": 5, "expire": 90}, body=body)
+        ended.append((said.error, ran, _left(bed)))
+        # An answer that is lost is no failure when the read after it shows that all is there.
+        if at == "exit" and fail is not _lose_an_answer:
+            assert said.error in (ImpairmentRestoreError, asyncio.CancelledError), said.text
+    assert ended[0] == ended[1]
+
+
+@pytest.mark.parametrize("options", INSIDE.values(), ids=INSIDE)
+def test_both_forms_preview_a_block_alike(options: dict[str, Any]) -> None:
+    """The plan is that of an impair, and no command is sent before, in or after the body."""
+    for form in BLOCKS:
+        bed, ran = Bed(), []
+        said = bed.in_block(form, options, dry_run=True, body=lambda ran=ran: ran.append(True))
+        assert said == bed.do(form, ("impair", options), dry_run=True)
+        assert "would" in said.text
+        assert ran == [True]
+        assert bed.model.commands == []

@@ -402,3 +402,9 @@ id = "device-shell-by-hand"
 ask = "I want to type a few commands by hand in the shell of our Zephyr board, through otto, and get out again without upsetting the board. How?"
 answers = ["cli/host/login"]
 source = "#1836: login opens the shell of an embedded host"
+
+[[task]]
+id = "impair-during-a-test"
+ask = "My test needs a slow network only while it runs, and the lab as it was afterwards. How do I write that?"
+answers = ["cli/host/capabilities/impairments", "setup/test-recipes"]
+source = "#596: host.impaired and impaired_link impair for the length of a block"

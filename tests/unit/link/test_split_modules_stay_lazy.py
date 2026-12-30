@@ -15,6 +15,7 @@ _SPLIT = [
     "otto.link.host_form",
     "otto.link.receive",
     "otto.link.roots",
+    "otto.link.block",
 ]
 
 

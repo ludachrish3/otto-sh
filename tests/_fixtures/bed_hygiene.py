@@ -27,6 +27,7 @@ from otto.link.receive import (
     HookKind,
     ReceiveSide,
     filter_command,
+    ifb_name,
     is_reserved_name,
     own_devices,
     parse_receive_side,
@@ -331,7 +332,7 @@ async def read_receive_sides(host, netdevs: "list[str] | None" = None) -> Receiv
         if dev in names or dev not in links:
             continue
         side = parse_receive_side(
-            dev,
+            ifb_name(links[dev].index),
             links,
             qdisc_output=await _out(qdisc_command(dev)),
             filter_output=await _out(filter_command(dev)),
