@@ -162,9 +162,10 @@ def image_tag(target: Target) -> str:
 def build_command(target: Target, firmware: "Path | None" = None) -> "list[str]":
     """Return the one command that makes the image of *target*, from the checkout.
 
-    Nothing publishes the image: every job builds the images of its own checkout, about a minute
-    on a runner for ``host``. A target built from the firmware job's directory (*firmware*) is
-    given it as the build context ``firmware``, which the Dockerfile reads the SDK's qemu from.
+    A job with no ready-made image (``scripts/bed/ready_images.py``) builds it from its own
+    checkout, about a minute on a runner for ``host``. A target built from the firmware job's
+    directory (*firmware*) is given it as the build context ``firmware``, which the Dockerfile
+    reads the SDK's qemu from.
 
     Raises:
         BedError: *target* needs the firmware directory and none is given, or one is given that
@@ -262,10 +263,12 @@ class Shell(Protocol):
         check: bool = True,
         privileged: bool = False,
         timeout_s: "float | None" = None,
+        env: "Mapping[str, str] | None" = None,
     ) -> "subprocess.CompletedProcess[str]":
         """Run *argv* in the checkout; raise :class:`BedError` on failure when *check*.
 
-        A command still running after *timeout_s* is killed and answers status 124.
+        A command still running after *timeout_s* is killed and answers status 124. *env* is
+        variables for this command on top of the inherited ones.
         """
         ...
 
@@ -329,6 +332,7 @@ class RealShell:
         check: bool = True,
         privileged: bool = False,
         timeout_s: "float | None" = None,
+        env: "Mapping[str, str] | None" = None,
     ) -> "subprocess.CompletedProcess[str]":
         """Run *argv*; see :class:`Shell`. Output that is not UTF-8 is decoded with replacement."""
         full = [*(self._sudo if privileged else ()), *argv]
@@ -342,6 +346,7 @@ class RealShell:
                 errors="replace",
                 check=False,
                 timeout=timeout_s,
+                env={**os.environ, **env} if env else None,
             )
         except subprocess.TimeoutExpired as exc:
             done = subprocess.CompletedProcess(

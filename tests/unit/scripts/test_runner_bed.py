@@ -11,7 +11,7 @@ import signal
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,6 +70,7 @@ class Recorder:
     calls: "list[list[str]]" = field(default_factory=list)
     privileged: "list[list[str]]" = field(default_factory=list)
     limits: "list[float | None]" = field(default_factory=list)
+    environments: "list[Mapping[str, str] | None]" = field(default_factory=list)
     logs: "list[Path | None]" = field(default_factory=list)
 
     def run(
@@ -79,10 +80,12 @@ class Recorder:
         check: bool = True,
         privileged: bool = False,
         timeout_s: "float | None" = None,
+        env: "Mapping[str, str] | None" = None,
     ) -> "subprocess.CompletedProcess[str]":
         command = list(argv)
         self.calls.append(command)
         self.limits.append(timeout_s)
+        self.environments.append(env)
         if privileged:
             self.privileged.append(command)
         for matches, answer in self.rules:
@@ -598,6 +601,14 @@ def test_a_failed_command_carries_its_stdout_and_its_stderr():
     assert "the-error" in str(raised.value)
     assert raised.value.stdout == "the-table-row\n"
     assert raised.value.stderr == "the-error\n"
+
+
+def test_extra_variables_are_added_to_the_inherited_ones_and_only_for_that_command(monkeypatch):
+    monkeypatch.setenv("BED_INHERITED", "kept")
+    shell = runner_bed.RealShell(sudo=())
+    script = 'echo "$BED_EXTRA $BED_INHERITED"'
+    assert shell.run(["sh", "-c", script], env={"BED_EXTRA": "given"}).stdout == "given kept\n"
+    assert shell.run(["sh", "-c", script]).stdout == " kept\n"
 
 
 def test_output_that_is_not_utf8_is_decoded_not_raised():

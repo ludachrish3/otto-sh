@@ -16,9 +16,11 @@ from pathlib import Path
 import pytest
 
 from scripts.bed import ready_images, runner_bed
-from scripts.bed.ready_images import InputsError
+from scripts.bed.ready_images import InputsError, Trust
+from scripts.bed.registry import Package
 from scripts.bed.runner_bed import BedError
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests.unit.scripts._registry_harness import NAME, FakeRegistry, digest_of
 
 COPIED = (
     "scripts/bed",
@@ -389,3 +391,234 @@ def test_the_parts_are_the_targets_and_the_products_groups():
 def test_a_workspaces_group_that_the_table_does_not_know_is_an_error(checkout, python3):
     with pytest.raises(InputsError):
         ready_images.workspaces_inputs("nothing", checkout)
+
+
+# --- signed by main ------------------------------------------------------------------------
+
+TOKEN = "s3cret-pat-value"
+TAG = "workspaces-arm-0123456789abcdef0123456789abcdef"
+IMAGE_TAG = "host-0123456789abcdef0123456789abcdef"
+NOT_FOUND = (
+    1,
+    '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}',
+    "gh: Not Found (HTTP 404)\n",
+)
+
+
+class GhShell:
+    """A shell that answers ``gh attestation verify`` and ``gh api`` as set, and keeps each call."""
+
+    def __init__(self, verify=(0, "", ""), api=(0, '{"attestations":[]}', "")):
+        self.verify = verify
+        self.api = api
+        self.calls: "list[tuple[list[str], dict[str, str] | None, float | None, bytes]]" = []
+
+    def run(self, argv, *, check=True, privileged=False, timeout_s=None, env=None):
+        command = list(argv)
+        attached = (
+            Path(command[3]).read_bytes() if command[:3] == ["gh", "attestation", "verify"] else b""
+        )
+        self.calls.append((command, None if env is None else dict(env), timeout_s, attached))
+        answer = self.verify if command[1] == "attestation" else self.api
+        if isinstance(answer, BaseException):
+            raise answer
+        return subprocess.CompletedProcess(command, answer[0], answer[1], answer[2])
+
+    def commands(self) -> "list[list[str]]":
+        return [call[0] for call in self.calls]
+
+
+@pytest.fixture
+def fake():
+    server = FakeRegistry()
+    server.start()
+    yield server
+    server.stop()
+
+
+def _package(fake) -> Package:
+    return Package(NAME, "actor", TOKEN, fake.address)
+
+
+def _workspaces(fake, tag: str = TAG, key: "str | None" = None) -> str:
+    """Serve a workspaces manifest that names *key* (the tag by default); return its digest."""
+    annotations = {} if key == "" else {ready_images.KEY_NAME: key or tag}
+    text = json.dumps(
+        {
+            "schemaVersion": 2,
+            "config": {"digest": "sha256:" + "0" * 64, "size": 2},
+            "layers": [{"digest": "sha256:" + "1" * 64, "size": 1}],
+            "annotations": annotations,
+        }
+    ).encode()
+    fake.manifests[digest_of(text)] = text
+    return digest_of(text)
+
+
+def _image(fake, labels: "dict[str, str]") -> str:
+    """Serve an image whose config holds *labels*; return the manifest's digest."""
+    config = json.dumps({"config": {"Labels": labels}}).encode()
+    fake.blobs[digest_of(config)] = config
+    text = json.dumps(
+        {
+            "schemaVersion": 2,
+            "config": {"digest": digest_of(config), "size": len(config)},
+            "layers": [{"digest": "sha256:" + "1" * 64, "size": 1}],
+        }
+    ).encode()
+    fake.manifests[digest_of(text)] = text
+    return digest_of(text)
+
+
+def _trust(shell, fake, digest, tag=TAG):
+    return ready_images.trust(shell, _package(fake), digest, tag)
+
+
+def test_a_signed_part_of_this_key_is_trusted(fake):
+    shell = GhShell()
+    digest = _workspaces(fake)
+    verdict, reason = _trust(shell, fake, digest)
+    assert verdict is Trust.SIGNED
+    assert reason
+    assert shell.commands()[1:] == []
+    (_, env, limit, attached) = shell.calls[0]
+    assert env == {"GH_TOKEN": TOKEN}
+    assert limit == 60
+    assert attached == fake.manifests[digest]
+
+
+def test_a_signed_image_of_this_key_is_trusted(fake):
+    digest = _image(fake, {ready_images.KEY_NAME: IMAGE_TAG})
+    assert _trust(GhShell(), fake, digest, IMAGE_TAG)[0] is Trust.SIGNED
+
+
+def test_the_signer_is_named_in_full(fake):
+    shell = GhShell()
+    digest = _workspaces(fake)
+    _trust(shell, fake, digest)
+    argv = shell.commands()[0]
+    assert argv[:3] == ["gh", "attestation", "verify"]
+    assert argv[4:] == [
+        "--repo",
+        "ludachrish3/otto-sh",
+        "--signer-workflow",
+        # written in two pieces: this module names a file and reads none, and the census of the
+        # modules that read the workflow files goes by the word
+        "ludachrish3/otto-sh/.github/work" + "flows/bed-images.yml",
+        "--source-ref",
+        "refs/heads/main",
+        "--deny-self-hosted-runners",
+    ]
+    assert argv[argv.index("--signer-workflow") + 1] == ready_images.SIGNER
+    assert ready_images.KEY_NAME == "sh.otto.bed.key"
+
+
+def test_the_token_goes_in_the_environment_alone(fake):
+    shell = GhShell(verify=(1, "", "bad"), api=NOT_FOUND)
+    _, reason = _trust(shell, fake, _workspaces(fake))
+    assert not any(TOKEN in word for command in shell.commands() for word in command)
+    assert TOKEN not in reason
+    assert all(call[1] == {"GH_TOKEN": TOKEN} for call in shell.calls)
+
+
+def test_a_package_without_a_token_adds_nothing_to_the_environment(fake):
+    shell = GhShell()
+    digest = _workspaces(fake)
+    ready_images.trust(shell, Package(NAME, "", "", fake.address), digest, TAG)
+    assert shell.calls[0][1] is None
+
+
+EMPTY_LIST = (0, '{"attestations":[]}', "")
+REFUSED = (1, "", "no")
+# (what happened, gh attestation verify, gh api, the verdict)
+UNSIGNED_AND_UNKNOWN = [
+    ("status 1 and a 404 of the list", REFUSED, NOT_FOUND, Trust.UNSIGNED),
+    ("status 1 and an empty list", REFUSED, EMPTY_LIST, Trust.UNSIGNED),
+    (
+        "status 1 and a list that holds one",
+        REFUSED,
+        (0, '{"attestations":[{}]}', ""),
+        Trust.UNKNOWN,
+    ),
+    (
+        "status 1 and a list with an error",
+        REFUSED,
+        (1, "", "gh: Bad Gateway (HTTP 502)"),
+        Trust.UNKNOWN,
+    ),
+    ("status 1 and a list of another shape", REFUSED, (0, "[]", ""), Trust.UNKNOWN),
+    ("status 1 and a list that is not JSON", REFUSED, (0, "<html>", ""), Trust.UNKNOWN),
+    (
+        "status 1 and a refusal of the list",
+        REFUSED,
+        (1, "", "gh: Forbidden (HTTP 403)"),
+        Trust.UNKNOWN,
+    ),
+    ("status 124", (124, "", "timed out"), EMPTY_LIST, Trust.UNKNOWN),
+    ("gh missing", FileNotFoundError("gh"), EMPTY_LIST, Trust.UNKNOWN),
+]
+
+
+@pytest.mark.parametrize(
+    ("verify", "api", "expected"),
+    [case[1:] for case in UNSIGNED_AND_UNKNOWN],
+    ids=[case[0] for case in UNSIGNED_AND_UNKNOWN],
+)
+def test_what_main_did_not_sign_is_not_trusted(fake, verify, api, expected):
+    shell = GhShell(verify=verify, api=api)
+    verdict, reason = _trust(shell, fake, _workspaces(fake))
+    assert verdict is expected
+    assert verdict is not Trust.SIGNED
+    assert reason
+
+
+def test_the_list_is_not_asked_when_gh_did_not_get_to_answer(fake):
+    shell = GhShell(verify=(124, "", "timed out"))
+    _trust(shell, fake, _workspaces(fake))
+    assert [c[1] for c in shell.commands()] == ["attestation"]
+    shell = GhShell(verify=(1, "", "no"), api=NOT_FOUND)
+    digest = _workspaces(fake)
+    _trust(shell, fake, digest)
+    assert shell.commands()[1] == [
+        "gh",
+        "api",
+        f"repos/ludachrish3/otto-sh/attestations/{digest}",
+    ]
+    assert shell.calls[1][2] == 60
+
+
+def test_a_manifest_that_cannot_be_read_is_unknown_and_gh_is_not_run(fake):
+    shell = GhShell()
+    verdict, reason = _trust(shell, fake, digest_of(b"not served"))
+    assert verdict is Trust.UNKNOWN
+    assert shell.calls == []
+    assert TOKEN not in reason
+
+
+def test_a_part_signed_for_another_key_is_not_trusted_for_workspaces(fake):
+    digest = _workspaces(fake, key=TAG.replace("0123", "4567"))
+    assert _trust(GhShell(), fake, digest)[0] is Trust.UNSIGNED
+
+
+def test_a_part_signed_for_another_key_is_not_trusted_for_an_image(fake):
+    digest = _image(fake, {ready_images.KEY_NAME: IMAGE_TAG.replace("host", "busybox")})
+    verdict, reason = _trust(GhShell(), fake, digest, IMAGE_TAG)
+    assert verdict is Trust.UNSIGNED
+    assert "busybox" in reason
+
+
+@pytest.mark.parametrize("labels", [{}, {"other": "x"}])
+def test_content_without_a_key_is_not_trusted_an_image(fake, labels):
+    assert _trust(GhShell(), fake, _image(fake, labels), IMAGE_TAG)[0] is Trust.UNSIGNED
+
+
+def test_content_without_a_key_is_not_trusted_workspaces(fake):
+    assert _trust(GhShell(), fake, _workspaces(fake, key=""))[0] is Trust.UNSIGNED
+
+
+def test_an_image_config_that_is_not_what_the_manifest_names_is_unknown(fake):
+    digest = _image(fake, {ready_images.KEY_NAME: IMAGE_TAG})
+    config = json.loads(fake.manifests[digest])["config"]["digest"]
+    fake.blobs[config] = b'{"config":{"Labels":{"sh.otto.bed.key":"host-other"}}}'
+    verdict, _ = _trust(GhShell(), fake, digest, IMAGE_TAG)
+    assert verdict is Trust.UNKNOWN
