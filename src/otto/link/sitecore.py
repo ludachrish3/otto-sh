@@ -56,6 +56,7 @@ from .hostio import (
     ImpairmentRefusedError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
+    text_of,
 )
 from .hostio import exec_read as _exec
 from .hostio import root_run as _root_run
@@ -869,6 +870,7 @@ class SiteChange:
     """The one selector to change; ``None`` for the whole link, or for everything in a clear."""
 
     protection: "ProtectedTraffic | None" = None
+    """What the site has to keep unimpaired, as it was judged last."""
 
     timers: list[HeldTimer] = field(default_factory=list)
     """The timers paused for this change and not yet let go."""
@@ -973,6 +975,9 @@ class SiteChange:
     """Called by an impair with what is on the site once its timers are settled, before anything is
     refused or changed. When it raises, nothing was changed, and the timers run on."""
 
+    protect: "Callable[[], Awaitable[ProtectedTraffic]] | None" = field(default=None, kw_only=True)
+    """Judges :attr:`protection` anew. A rollback asks it before it impairs anything again."""
+
     until: float | None = field(default=None, kw_only=True)
     """When the new timer is to clear the site, on :data:`otto.host.daemon.clock`, in place of a
     number of seconds from its launch."""
@@ -1011,6 +1016,7 @@ class SiteChange:
             self.protection,
             ownership=self.ownership,
             complete=self.complete,
+            protect=self.protect,
         )
 
     @property
@@ -1709,15 +1715,18 @@ async def _undo_change(change: SiteChange, prior: SiteView) -> None:
     """Restore *prior* and check it by reading it back, or say what is not as it was.
 
     Only what *change* is about is restored, and only over what its own commands
-    can have made (:func:`~otto.link.rollback.in_the_way`). It is restored behind
-    the protection's guard, not only the one read before the change: a leg that
-    became protected is never restored unguarded. The restore also keeps any guard
-    the live tree holds. When nothing was redirected before, what this change made
-    is removed.
+    can have made (:func:`~otto.link.rollback.in_the_way`). otto's login can
+    have come to the interface since, so nothing is impaired again, and no device that impairs is
+    connected again, before the host was asked what to keep now
+    (:func:`_judge_again`). When that refuses, or cannot be told, what this change
+    made goes, and what was there before does not come back. The restore keeps any
+    guard the live tree holds. When nothing was redirected before, what this change
+    made is removed.
 
     When the restore failed, :func:`_clean_up` decides about what is left.
     """
     failed = f"{change.where} was not put back as it was"
+    unsafe = ""
     try:
         view = await change.view()
         unsure = unexplained(change, prior, view)
@@ -1731,10 +1740,19 @@ async def _undo_change(change: SiteChange, prior: SiteView) -> None:
             if not _is_as_before(change, prior, view, back):
                 change.leave(f"{failed}: {theirs}")
             return
+        served = view.side is None or view.side.feeds
+        stays = served and back.reads_as(found.part)
+        if back.params is not None and not stays:
+            unsafe = await _judge_again(change)
+            if unsafe:
+                back = NOTHING
+                failed = f"{failed}: {unsafe}; so it is left without the impairment it had"
         # A redirect to a device that impaired nothing was somebody's before.
         kept = prior.side is None or (prior.tree.kind == "clean" and prior.side.feeds)
         if not kept and back.params is None and not found.rest.selectors:
             await _take_down(change, view)
+            if unsafe:
+                change.leave(failed)
             return
     except Exception as e:  # noqa: BLE001 - as above
         change.leave(not_known(change, prior, failed, e))
@@ -1751,6 +1769,8 @@ async def _undo_change(change: SiteChange, prior: SiteView) -> None:
         if left:
             change.leave(left)
         return
+    if unsafe:
+        change.leave(failed)
 
 
 async def _make(
@@ -1801,6 +1821,31 @@ async def _remove_own(change: SiteChange, view: SiteView, found: Found) -> None:
         )
     for command in commands:
         await _root_run(host, command)
+
+
+async def protect_again(change: SiteChange) -> None:
+    """Ask the host what to keep unimpaired now, and run what refuses *change* over that.
+
+    Raises:
+        ImpairmentRefusedError: nothing may be impaired there, or the host did not say
+            what to keep, so nobody knows that it is safe.
+    """
+    if change.protect is None:
+        return
+    try:
+        change.protection = await change.protect()
+        await ensure_protection(change)
+    except Exception as e:
+        raise ImpairmentRefusedError(text_of(e)) from e
+
+
+async def _judge_again(change: SiteChange) -> str:
+    """Run :func:`protect_again`, and say why nothing may be impaired, or ``""``."""
+    try:
+        await protect_again(change)
+    except ImpairmentRefusedError as e:
+        return text_of(e)
+    return ""
 
 
 def _is_another_calls(change: SiteChange, view: SiteView) -> str:

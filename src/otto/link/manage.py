@@ -23,6 +23,7 @@ so it reads and places a link exactly the way ``impair`` does. Nothing here
 prints or knows about exit codes/colors.
 """
 
+import functools
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
@@ -83,7 +84,7 @@ from .placement import (
     seen_from_placed,
     sending_ways,
 )
-from .protect import ProtectedTraffic, protected_traffic
+from .protect import ProtectedTraffic, protected_now, protected_traffic
 from .receive import (
     CommandRejectedError,
     HookKind,
@@ -1522,14 +1523,17 @@ async def impair_link(
     No half-impairments: if any placement fails mid-way (mutation doesn't
     verify, host unreachable, a rejected timer launch, etc.), every
     placement touched in this call — INCLUDING the one that just failed — is
-    put back to its PRIOR state before the error propagates, as far as its
-    host still accepts the commands, and its expire timer runs on with its
-    original end time. What could not be put back is logged as a warning.
+    put back to its PRIOR state before the error propagates, and its expire
+    timer runs on with its original end time. A placement is not put back when
+    its host does not accept the commands, when somebody else has changed it
+    since, or when otto's own login came to it and cannot be kept unimpaired.
+    What was not put back is logged as a warning.
 
     The one error raised with the change IN PLACE is
     :class:`~otto.link.sitecore.UnfinishedCleanupError`: every placement is
     impaired and verified, and an earlier expire timer that may still clear
-    one of them could not be discarded.
+    one of them could not be discarded, or a redirect or a device of otto's
+    that is not needed any more could not be removed.
 
     Under ``--dry-run`` nothing below the short-circuit runs: the report comes
     back with :attr:`~ImpairReport.applied` empty and
@@ -1606,7 +1610,18 @@ async def _planned_impair(
         host = lab_host(lab, site.host_id)
         owner = _link_owner(link, placements[0])
         protection = resolved.protection[placements[0]]
-        changes.append(SiteChange(host, impairer_for(host), site, owner, selector, protection))
+        impairer = impairer_for(host)
+        changes.append(
+            SiteChange(
+                host,
+                impairer,
+                site,
+                owner,
+                selector,
+                protection,
+                protect=functools.partial(protected_now, lab, host, site),
+            )
+        )
     return _PlannedLink(link_id=link.id, placements=list(grouped.values()), changes=changes)
 
 

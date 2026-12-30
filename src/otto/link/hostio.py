@@ -71,6 +71,11 @@ class HostRepairError(OttoError, RuntimeError):
         super().__init__(str(report))
 
 
+def text_of(e: BaseException) -> str:
+    """Return the text of *e*, or its kind when it has none."""
+    return str(e) or type(e).__name__
+
+
 class LinkNotMeasuredError(OttoError, RuntimeError):
     """A device read was attempted under ``--dry-run``, where none may happen.
 
