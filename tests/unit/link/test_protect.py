@@ -1,6 +1,7 @@
 """Which traffic an interface must keep unimpaired: legs, the management address, the judge."""
 
 import dataclasses
+from ipaddress import IPv4Interface
 from typing import Any
 
 import pytest
@@ -32,6 +33,7 @@ from otto.link.protect import (
 )
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Status
+from tests._fixtures.ip_link import links_with
 
 ADDR = (
     "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n"
@@ -289,7 +291,8 @@ class TestLegs:
 
         monkeypatch.setattr(server, "session_ends", ends)
         addr = ADDR + "8: eth6    inet 192.168.1.12/24 scope global eth6\\  x\n"
-        reads = _Reads({"ip -o link show": LINKS, "ip route get": f"{CLIENT} dev eth0\n"})
+        links = links_with(LINKS, addresses=addr)
+        reads = _Reads({"ip -o link show": links, "ip route get": f"{CLIENT} dev eth0\n"})
         monkeypatch.setattr(protect, "exec_read", reads)
         monkeypatch.setattr(route, "exec_read", reads)
         found = await protected_traffic(lab, server, "eth0", addr_output=addr)
@@ -387,6 +390,39 @@ class TestJudge:
         links = parse_ip_link(LINKS + extra)
         facts = dataclasses.replace(_facts({_REPLY: "eth0"}), links=links)
         found = judge("h1", "eth0.5", [_session_leg()], facts, _session())
+        assert (found.guard, found.refusal, found.legs) == (None, None, [])
+
+    @pytest.mark.parametrize(
+        ("session", "netdev", "hidden", "gap"),
+        [
+            ("eth2.100", "eth2", ("eth2.100",), "eth2.100"),
+            ("eth2.100", "eth1", ("eth2.100",), "eth2.100"),
+            ("eth2.100.5", "eth2", ("eth2.100",), "eth2.100"),
+            ("bond0", "eth3", ("eth3",), "eth3"),
+        ],
+        ids=["the vlan above", "a device beside it", "the middle of a stack", "itself"],
+    )
+    def test_a_link_list_that_lacks_a_carrier_refuses(
+        self, session: str, netdev: str, hidden: tuple[str, ...], gap: str
+    ) -> None:
+        """What is not in the list cannot be shown to have nothing to do with the interface."""
+        extra = "11: eth2.100.5@eth2.100: <UP> mtu 1500 qdisc noqueue qlen 1000\\    link/ether c\n"
+        links = {n: i for n, i in parse_ip_link(LINKS + extra).items() if n not in hidden}
+        address = {"eth2.100": "10.2.0.2", "eth2.100.5": "10.5.0.2", "bond0": "10.3.0.2"}[session]
+        facts = _facts({f"{CLIENT} from {address}": session})
+        four = facts.addresses4 | {"eth2.100.5": [IPv4Interface("10.5.0.2/24")]}
+        facts = dataclasses.replace(facts, links=links, addresses4=four)
+        leg = _session_leg(address=address)
+        found = judge("h1", netdev, [leg], facts, _session(address=address))
+        assert found.guard is None
+        assert found.refusal is not None
+        assert f"the list of its devices lacks {gap!r}" in found.refusal
+
+    def test_the_other_end_of_a_pair_is_not_missing(self) -> None:
+        """``eth0@if9`` in a container: the kernel names a device that is not on this host."""
+        links = parse_ip_link(LINKS.replace("2: eth0:", "2: eth0@if9:"))
+        facts = dataclasses.replace(_facts({_REPLY: "eth0"}), links=links)
+        found = judge("h1", "eth1", [_session_leg()], facts, _session())
         assert (found.guard, found.refusal, found.legs) == (None, None, [])
 
     def test_a_failed_reply_lookup_still_refuses_the_lower_device(self) -> None:
@@ -660,8 +696,10 @@ class TestProtectedTraffic:
         assert whole.refusal is not None
         reads.answers["ip -o link show"] = cut.rpartition("\n")[0] + "\nDump was interrupted\n"
         unseen = await protected_traffic(None, h1, "eth2")
-        assert (unseen.refusal, unseen.guard) == (None, None), "what a cut-off list can hide"
-        for listing in (cut, reads.answers["ip -o link show"], ""):
+        assert "the list of its devices lacks 'eth2.100'" in (unseen.refusal or "")
+        without = "".join(line for line in WHOLE_LINKS.splitlines(True) if "eth2.100" not in line)
+        behind_a_whole_line = without.rstrip("\n") + "Dump was interrupted\n"
+        for listing in (cut, reads.answers["ip -o link show"], "", behind_a_whole_line):
             reads.answers["ip -o link show"] = listing
             with pytest.raises(LinkCommandFailedError, match="gave no usable answer"):
                 await observe_host(h1, complete=True)
@@ -673,6 +711,7 @@ class TestProtectedTraffic:
             "",
             "Dump was interrupted and may be inconsistent.\n",
             ADDR + "Dump was interrupted and may be inconsistent.\n",
+            ADDR.rstrip("\n") + "Dump was interrupted and may be inconsistent.\n",
             ADDR + "8: eth6",
             ADDR + "8: eth6    inet 10.6.0.",
             ADDR + "8: eth6    inet 10.6.0.2/2",
@@ -685,6 +724,7 @@ class TestProtectedTraffic:
             "nothing",
             "interrupted at once",
             "interrupted later",
+            "interrupted behind a whole line",
             "no address",
             "part of an address",
             "part of a prefix",

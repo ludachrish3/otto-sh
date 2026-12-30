@@ -34,6 +34,7 @@ from .placement import (
     LinkInfo,
     device_named,
     ensure_addresses_readable,
+    missing_from,
     parse_ip6_addr,
     parse_ip_addr,
     parse_ip_link,
@@ -478,7 +479,8 @@ def judge(
     another device not stacked with *netdev*. A lookup that failed counts as
     using it. A protected leg that is IPv6, whose family, port or session
     address otto cannot tell, or that a device stacked above *netdev* carries,
-    refuses the interface. The first refusal in leg order wins.
+    refuses the interface. So does one whose device is not in the host's list of
+    them: nothing shows then what is beneath it. The first refusal in leg order wins.
     *netdev* may be another name of the device (:func:`~otto.link.placement.device_named`).
     """
     device = device_named(netdev, facts.links)
@@ -490,10 +492,11 @@ def judge(
         # A device above the leg's own (a VLAN on it) does not carry the leg:
         # only the leg's device and the devices beneath it do.
         uses = device in known
-        if carriers.complete and upper is None and not uses:
+        missing = missing_from([*known, device], facts.links) if known else None
+        if carriers.complete and upper is None and missing is None and not uses:
             continue
         protected.append(leg)
-        refusal = _refusal(host_id, netdev, leg, facts, upper)
+        refusal = _refusal(host_id, netdev, leg, facts, upper=upper, missing=missing)
         if refusal is not None:
             return ProtectedTraffic(
                 host_id=host_id,
@@ -526,7 +529,13 @@ def judge(
 
 
 def _refusal(
-    host_id: str, netdev: str, leg: Leg, facts: HostFacts, upper: str | None
+    host_id: str,
+    netdev: str,
+    leg: Leg,
+    facts: HostFacts,
+    *,
+    upper: str | None,
+    missing: str | None,
 ) -> str | None:
     """Return why protected *leg* refuses *netdev*, or ``None`` when a guard can keep it."""
     head = f"refusing to impair {netdev!r} on {host_id!r}"
@@ -545,6 +554,11 @@ def _refusal(
         return (
             f"{head}: it is a lower device of {upper!r}, which carries {leg.describe()}; "
             "a guard cannot be trusted beneath it"
+        )
+    if missing is not None:
+        return (
+            f"{head}: the list of its devices lacks {missing!r}, so otto cannot tell "
+            f"whether {netdev!r} carries {leg.describe()}"
         )
     return None
 

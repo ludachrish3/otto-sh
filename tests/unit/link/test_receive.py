@@ -984,35 +984,25 @@ INTERRUPTED = "Dump was interrupted and may be inconsistent.\n"
 @pytest.mark.asyncio
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize(
-    ("added", "good"),
+    "added",
     [
-        (
-            (
-                "9: eth9: <UP> mtu 1500 qlen 1000\\    link/ether 52:54:00:12:34:56 brd ff:ff\\    "
-                "alias Dump was interrupted during maintenance\n"
-            ),
-            True,
-        ),
-        (INTERRUPTED, False),
-        ("Dump was interrupted\n", False),
-        (
-            "9: eth9: <UP> mtu 1500 ql"
-            + INTERRUPTED
-            + "en 1000\\    link/ether 52:54:00:12:34:56\n",
-            False,
-        ),
+        "9: eth9: <UP> mtu 1500 qlen 1000\\    link/ether 52:54:00:12:34:56 brd ff:ff\\    "
+        "alias uplink" + INTERRUPTED,
+        INTERRUPTED,
+        "Dump was interrupted\n",
+        "9: eth9: <UP> mtu 1500 ql" + INTERRUPTED + "en 1000\\    link/ether 52:54:00:12:34:56\n",
     ],
-    ids=["an alias", "after a record", "in short", "inside a record"],
+    ids=["inside an alias", "after a record", "in short", "inside a record"],
 )
 async def test_what_says_that_a_listing_of_the_devices_was_interrupted(
-    added: str, good: bool, strict: bool
+    added: str, strict: bool
 ) -> None:
-    """Its standard error is not buffered as its output is, so it can come amid a record."""
+    """Its standard error is not buffered as its output is, so it can come amid a record.
+
+    An alias that a person wrote like that refuses too. That is the safe mistake.
+    """
     host = ReceiveHost(id="test1")
     read = host._read
     host._read = lambda command: host._ok(command, read(command).output + added)  # type: ignore[method-assign]
-    if good:
-        assert "eth9" in await read_links(host, strict=strict)
-        return
     with pytest.raises(LinkCommandFailedError, match="the listing was interrupted"):
         await read_links(host, strict=strict)

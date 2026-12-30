@@ -671,6 +671,17 @@ def test_the_login_is_kept_on_an_interface_named_by_its_altname(form: str, way: 
     assert any(" 22 0xffff" in line for line in trees[1][1]), "port 22 is kept unimpaired"
 
 
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+def test_a_name_that_no_interface_has_is_refused(form: str, way: str) -> None:
+    bed = Bed(altname=ALTNAME)
+    bed.model.altnames.clear()
+    said = bed.do(form, ("impair", {"loss": 100}), way=way)
+    assert said.error in (ImpairmentRefusedError, LinkCommandFailedError)
+    assert ALTNAME in said.text
+    assert bed.model.sudo_commands == []
+
+
 def test_the_host_takes_an_altname_of_the_interface_otto_logs_in_through() -> None:
     bed = Bed(guarded=True, altname=ALTNAME, fields={"interfaces": {}})
     assert bed.do("host", ("impair", {"delay": 50}), way="out").error is None
