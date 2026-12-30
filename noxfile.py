@@ -75,7 +75,7 @@ nox.options.default_venv_backend = "uv"
 # that the strict config (select=ALL minus the deny-list) is green.
 # `tests_hostless_unit` stays the default and runs the whole unit tier in one
 # session; `tests_hostless_unit_heavy` and `tests_hostless_unit_rest` are the
-# same selection in two parts, which only ci.yml runs on the primary Python.
+# same selection in two parts, which only CI runs on the primary Python.
 # Listing them here would run the primary's unit tests twice.
 nox.options.sessions = [
     "lint",
@@ -669,7 +669,7 @@ def tests_hostless_unit_heavy(session: nox.Session) -> None:
     """Run the heaviest directories of ``tests/unit`` (HOSTLESS_HEAVY_DIRS), instrumented.
 
     The first of two parts of ``tests_hostless_unit``'s primary selection, run
-    by ``.github/workflows/ci.yml`` beside ``tests_hostless_unit_rest``. A
+    by ``ci.yml`` and ``nightly.yml`` beside ``tests_hostless_unit_rest``. A
     parallel leg and its ``-n0`` serial twin over the same directories. Its
     coverage data is one of the files ``make coverage-hostless-fold`` combines;
     the floor is judged on the fold, never on this part.
@@ -690,7 +690,7 @@ def tests_hostless_unit_rest(session: nox.Session) -> None:
     """Run the rest of ``tests/unit`` (all but HOSTLESS_HEAVY_DIRS), instrumented.
 
     The second of two parts of ``tests_hostless_unit``'s primary selection, run
-    by ``.github/workflows/ci.yml`` beside ``tests_hostless_unit_heavy``. A
+    by ``ci.yml`` and ``nightly.yml`` beside ``tests_hostless_unit_heavy``. A
     parallel leg and its ``-n0`` serial twin, both ignoring the heavy
     directories. The floor is judged on the fold of the primary's four
     sessions' data (both parts, e2e and guards).
