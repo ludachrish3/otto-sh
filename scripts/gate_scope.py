@@ -153,11 +153,27 @@ CAPTURE_INPUTS = (
     "docs/examples/captures/*",
     "docs/examples/bed/*",
     "scripts/refresh_docs_captures.py",
+    "scripts/captures_module_guest.py",
     "scripts/check_docs_examples.py",
+    "scripts/docs_display_env.py",
+    "scripts/_lab_document.py",
+    "scripts/lab_health.py",
+    "scripts/render_chaos_guest_seed.py",
+    "tests/_fixtures/_host_pool.py",
+    "tests/_fixtures/lease_env.py",
+    "tests/_fixtures/module_hosts.py",
+    "tests/_fixtures/lab_data/tech1/*",
+    "tests/firmware/zephyr/*",
+    "tests/project3/third_party/embedded-gcov",
+    "pyproject.toml",
+    "uv.lock",
 )
 """Besides src/otto, what the docs example captures read: a change to any of these can move
-what otto prints on the bed, so the tip runs their drift check. The runner imports the
-examples checker's copy rule, so that script is an input too."""
+what otto prints on the bed, so the tip runs their drift check. They are the examples and their
+manifest; the capture runner with the scripts and fixtures it imports (the copy rule, the display
+width, the docker host lease, the way to the module guest); the firmware whose answers are
+recorded; the embedded-gcov commit the embedded quickstart builds with; and the locked
+dependencies, which draw the tables and wrap the lines."""
 CAPTURES_LANE = "make docs-captures-check"
 WEB_EXCLUDED = ("web/src/api/*.gen.ts",)
 MAX_SRC_PACKAGES = 2
@@ -979,6 +995,7 @@ HOSTED_LANES: "dict[str, str]" = {
     "make coverage-bed-modules": "coverage-bed-modules",
     STABILITY_UNIX: "stability-unix",
     STABILITY_EMBEDDED: "stability-embedded",
+    CAPTURES_LANE: "docs-captures-check",
 }
 """Lane keys a CI job runs on a GitHub-hosted runner, each with that job's name.
 

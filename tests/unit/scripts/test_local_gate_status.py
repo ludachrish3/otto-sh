@@ -478,10 +478,18 @@ def test_required_contexts_is_the_committed_list():
 
 
 def _landing(tmp_path) -> "tuple[TmpGitRepo, str, str]":
-    """A scratch repo with a base commit and a tip that changes one src module."""
+    """A scratch repo with a base commit and a tip that needs a local gate.
+
+    It changes a src module, whose lanes GitHub runs, and a test marked `kmodcov`, the one change
+    whose lane only the lab VMs run.
+    """
     repo = TmpGitRepo(tmp_path / "repo")
+    path = "tests/e2e/cov/test_x.py"
+    source = "import pytest\npytestmark = pytest.mark.kmodcov\ndef test_a(): assert {}\n"
+    repo.write(path, source.format(1))
     repo.write("src/otto/cli/x.py", "x = 1\n")
     base = repo.commit("base")
+    repo.write(path, source.format(2))
     repo.write("src/otto/cli/x.py", "x = 2\n")
     return repo, base, repo.commit("tip")
 
@@ -915,7 +923,8 @@ def test_a_head_whose_plan_stamps_no_lane_is_stamped_with_a_non_v1_description(t
     assert lgs.parse_description(lgs.NO_LANE_DESCRIPTION) is None
 
 
-def test_a_head_whose_plan_stamps_a_lane_is_left_for_make_gate_tip(tmp_path):
+def test_a_head_whose_plan_stamps_a_lane_is_left_for_make_gate_tip(tmp_path, monkeypatch):
+    monkeypatch.delitem(gs.HOSTED_LANES, gs.CAPTURES_LANE)  # a lane this plan stamps
     checkout, _base, head, pulls = _pull(
         tmp_path,
         {"src/otto/cli/x.py": "x = 1\n"},
@@ -1128,6 +1137,7 @@ def test_a_table_changing_pull_request_starts_ci_but_gets_no_stamp_from_main(
 ):
     """Main's plan wants a lane, the head's tables say none: the head's `await` lets CI start,
     main's stamp posts nothing, and the author's own `make gate-tip` is what posts."""
+    monkeypatch.delitem(gs.HOSTED_LANES, gs.CAPTURES_LANE)  # a lane this plan stamps
     checkout, base, head, pulls = _pull(
         tmp_path / "pr",
         {"src/otto/cli/x.py": "x = 1\n"},

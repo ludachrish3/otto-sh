@@ -2684,7 +2684,20 @@ def test_the_shared_captures_manifest_and_artifacts_are_docs_rows(path):
         "docs/examples/getting-started/libs/x.py",
         "docs/examples/getting-started-inventory/.otto/settings.toml",
         "scripts/refresh_docs_captures.py",
+        "scripts/captures_module_guest.py",
         "scripts/check_docs_examples.py",
+        "scripts/docs_display_env.py",
+        "scripts/_lab_document.py",
+        "scripts/lab_health.py",
+        "scripts/render_chaos_guest_seed.py",
+        "tests/_fixtures/_host_pool.py",
+        "tests/_fixtures/lease_env.py",
+        "tests/_fixtures/module_hosts.py",
+        "tests/_fixtures/lab_data/tech1/lab.jsonnet",
+        "tests/firmware/zephyr/common/otto-overlay.conf",
+        "tests/project3/third_party/embedded-gcov",
+        "pyproject.toml",
+        "uv.lock",
     ],
 )
 def test_a_change_the_docs_captures_read_runs_their_drift_check_at_the_tip(path):
@@ -2789,7 +2802,10 @@ def test_a_script_change_takes_no_lease_unless_the_bed_half_runs_on_the_script()
     for status in ("M", "D"):
         bed = _scope([gs.Change("scripts/lab_health.py", status)])
         assert gs.bed_reach(bed), status
-        assert gs.commands(bed, **TIP)[-1] == "make coverage-bed", status
+        assert gs.commands(bed, **TIP)[1:] == [
+            "make coverage-bed",
+            gs.CAPTURES_LANE,  # the way to the module guest is in the script too
+        ], status
     mixed = _scope([gs.Change("scripts/gate_scope.py", "M"), gs.Change("scripts/bed_reap.py", "M")])
     assert gs.bed_reach(mixed)
 
@@ -3185,7 +3201,8 @@ def test_an_improving_matrix_is_a_tests_leaf_change_that_names_no_tip_lane():
     assert gs.commands(improved, **TIP) == ["make check-breaking"]
 
 
-def test_plan_names_the_tip_in_the_live_line_and_the_stamped_keys(tmp_path):
+def test_plan_names_the_tip_in_the_live_line_and_the_stamped_keys(tmp_path, monkeypatch):
+    monkeypatch.setattr(gs, "HOSTED_LANES", {})
     repo = _repo(tmp_path)
     base = _git(repo, "rev-parse", "main").strip()
     tip = _git(repo, "rev-parse", "feature").strip()
@@ -3792,6 +3809,7 @@ def test_a_provisioning_change_plans_the_hosted_lanes_for_github_and_the_rest_he
         gs.STABILITY_TUNNEL,
         gs.STABILITY_UNIX,
         gs.STABILITY_EMBEDDED,
+        gs.CAPTURES_LANE,
     ]
     assert p.stamped == []
     assert not p.needs_local_gate

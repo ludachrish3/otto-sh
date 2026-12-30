@@ -84,7 +84,6 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
         guest_files=True,
         products="arm",
         headers=True,
-        by_hand=True,
     ),
     gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True),
     gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True),

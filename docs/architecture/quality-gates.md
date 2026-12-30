@@ -296,7 +296,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | browser e2e | `dashboard` (Chromium; `dashboard-all` for all three) | `dashboard` (all three, serially) | `dashboard` (one parallel job per engine) |
 | docs | `docs` | `docs` | `docs` |
 | vendored-UI upstream drift | — | — | `untitledui-drift.yml` (its own workflow) |
-| the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`, `conformance-bed-guests`, `coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded`): the lanes `gate_scope.HOSTED_LANES` names are required through the `bed` check: `ci.yml`'s `bed-scope`, `bed-lanes` and `bed` run them through `bed.yml` and judge, and the local gate no longer requires them | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub" and "Hosted lanes") |
+| the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`, `conformance-bed-guests`, `coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded`, `docs-captures-check`): the lanes `gate_scope.HOSTED_LANES` names are required through the `bed` check: `ci.yml`'s `bed-scope`, `bed-lanes` and `bed` run them through `bed.yml` and judge, and the local gate no longer requires them | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub" and "Hosted lanes") |
 | Actions cache room: only `main` saves uv's cache, every `setup-uv` step restoring it elsewhere (pinned by `tests/unit/test_ci_uv_version.py`), and the caches a closed pull request's runs saved, or that no run has read for 7 days, are deleted daily (`scripts/prune_actions_caches.py`) | — | — | `actions-cache-prune.yml` (its own workflow) |
 | Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` trusts the coverage stamp (`make coverage` passed on the released tree under this venv, with these assets) or runs `make coverage` itself first |
 | the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | its three parts through `bed` (the lab bed on a runner, above) |
@@ -356,12 +356,12 @@ GitHub nor suspended (the chaos lanes, below) run locally, and the `local-gate` 
 names for the tip (see
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)):
 the diff's bed lanes that are neither hosted nor suspended (today only
-`make docs-captures-check` and `make kmodcov` can be; the three parts of `make coverage-bed`, the bed
-half of `make coverage`'s selection, are hosted). The static lanes
+`make kmodcov` can be, for a changed test marked `kmodcov`; `make docs-captures-check` and the three
+parts of `make coverage-bed`, the bed half of `make coverage`'s selection, are hosted). The static lanes
 (`make check-vocabulary`, `make check-python`, `make collect-check`) are not tip lanes: the required
 checks `tests_hostless-3.10`, `lint-python` and `typecheck-python` run the same commands, and
 the targets stay for working checks. A tip that names no such bed lane needs no local gate at all;
-any change under `src/otto` names one (`make docs-captures-check`).
+a change under `src/otto` alone names none.
 It records each lane as a stamp under the
 clone's common git dir, keyed by the committed tree (`HEAD^{tree}`), and posts
 the `local-gate` commit status on the head, binding its tree, its merge base
