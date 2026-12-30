@@ -25,6 +25,7 @@ import aioftp
 import asyncssh
 import pytest
 from pydantic import SecretBytes, SecretStr
+from telnetlib3.stream_reader import TelnetReader
 
 import otto
 from otto.host import interact
@@ -33,8 +34,9 @@ from otto.host.connections import ConnectionManager, TelnetTarget
 from otto.host.console import ConsoleClient
 from otto.host.element import Element
 from otto.host.login_proxy import LoginProxyError, run_proxy
-from otto.host.options import ConsoleOptions
-from otto.host.session import LocalSession, _SessionProxyIO
+from otto.host.options import ConsoleOptions, TelnetOptions
+from otto.host.session import LocalSession, TelnetSession, _SessionProxyIO
+from otto.host.telnet import TelnetClient
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.models.base import Cred
@@ -296,7 +298,7 @@ async def _console_login(monkeypatch: pytest.MonkeyPatch, received: _Received) -
     await mgr.console()
 
 
-def _proxy_io(session: LocalSession) -> _SessionProxyIO:
+def _proxy_io(session: "LocalSession | TelnetSession") -> _SessionProxyIO:
     return proxy_io(session, lambda *_: None, lambda *_: None)
 
 
@@ -323,6 +325,37 @@ async def _sudo_answer(monkeypatch: pytest.MonkeyPatch, received: _Received) -> 
     # sudo prompts after BEGIN: the answer is armed only once the command began.
     session._process.stdout.feed_data(f"{session._markers.begin}\n{prompt}".encode())  # type: ignore[union-attr]
     await session.run_cmd(cmd=elevated.command, expects=elevated.expects, timeout=5)
+
+
+async def _telnet_session(received: _Received, output: bytes, *, console: bool) -> TelnetSession:
+    """A ready telnet session, or a console's, whose stream has *output* waiting."""
+    reader = TelnetReader(limit=65536)
+    reader.feed_data(output)
+    writer = _TelnetWriter(received)
+    if console:
+        opts = ConsoleOptions(server="srv", port=4001)
+        client: Any = ConsoleClient("srv", 4001, user="admin", password="", options=opts)
+    else:
+        client = TelnetClient("10.0.0.1", "admin", "", options=TelnetOptions())
+    client.reader, client.writer = reader, writer
+    session = TelnetSession(
+        reader, writer, **{"console_client" if console else "client": client}, write_chunk_size=4
+    )
+    session._initialized = session._alive = True
+    return session
+
+
+async def _telnet_session_write(monkeypatch: pytest.MonkeyPatch, received: _Received) -> None:
+    """The gate of the stream is asked for a password's write too."""
+    session = await _telnet_session(received, b"Password: ", console=False)
+    hop = Cred(login="root", password=PLANTED, proxy="su")
+    await run_proxy(_proxy_io(session), hop, via=Cred(login="admin"), host_id="h1")
+
+
+async def _console_session_write(monkeypatch: pytest.MonkeyPatch, received: _Received) -> None:
+    session = await _telnet_session(received, b"Password: ", console=True)
+    hop = Cred(login="root", password=PLANTED, proxy="su")
+    await run_proxy(_proxy_io(session), hop, via=Cred(login="admin"), host_id="h1")
 
 
 async def _interact_write(monkeypatch: pytest.MonkeyPatch, received: _Received) -> None:
@@ -361,6 +394,8 @@ DRIVERS = {
     "console_login": _console_login,
     "su_proxy": _su_proxy,
     "sudo_answer": _sudo_answer,
+    "telnet_session_write": _telnet_session_write,
+    "console_session_write": _console_session_write,
     "interact_write": _interact_write,
 }
 

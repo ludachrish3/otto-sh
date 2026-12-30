@@ -53,6 +53,10 @@ class ZephyrInlineRetcodeFrame(ZephyrFrame):
     type_name = "zephyr-inline"
     shell_lines_after_begin = 3  # the BEGIN rejection, its retCode line, the prompt
     live_hold_lines = 2  # the command's retCode line and the prompt after it
+    retcode_line = rf".*{_RETCODE_RE.pattern}\s*"
+    # frame() below still ends in the END line alone, so what ZephyrFrame knows
+    # of a command's end holds here too.
+    tells_command_over = True
     # What answers the readiness probe after its marker: the rest of the rejection
     # line, then that line's own retCode line.
     ready_rest = r"[^\r\n]*\r*\n[^\r\n]*retCode[^\r\n]*\r*\n"

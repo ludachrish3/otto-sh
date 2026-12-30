@@ -688,7 +688,7 @@ hosts and guests and the JUnit files, as far as the lane got, and run the lane a
 | `make stability-embedded COUNT=5` | `embedded` | firmware | 9 minutes |
 | `make chaos` | `unix`, `busybox`, `chaos` | guest files | 14 minutes |
 | `make chaos-embedded` | `embedded` | firmware | 4 minutes |
-| `make console-release-bed` | `embedded` | firmware | 12 minutes |
+| `make console-release-bed` | `embedded` | firmware | 19 minutes |
 
 Each lane's labs are the Makefile's list for it (`CHAOS_LABS`, `CHAOS_EMBEDDED_LABS`,
 `CONSOLE_RELEASE_LABS`, and the stability lists), which a view that lacks one refuses before any

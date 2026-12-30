@@ -21,8 +21,10 @@ from dataclasses import (
     dataclass,
     field,
 )
+from enum import Enum
 from typing import (
     Any,
+    Protocol,
 )
 from weakref import WeakSet
 
@@ -451,9 +453,9 @@ registered, for the emergency sweep."""
 
 
 class ReadGateClosed(OttoError, ConnectionError):  # noqa: N818 — interface-fixed name: a closed gate, not an "error" the caller made
-    """A read of a stream whose release has begun: the connection is gone.
+    """A read or write of a stream whose release has begun: the connection is gone.
 
-    A :class:`ConnectionError`, so a reader handles it as a dropped line.
+    A :class:`ConnectionError`, so a caller handles it as a dropped line.
     """
 
 
@@ -645,6 +647,43 @@ async def _abort_and_observe(writer: Any, transport: Any, sock: Any) -> None:
         _unregister_console_transport(transport)
 
 
+CommandOver = Callable[[bytes], "bool | None"]
+"""What a release asks whether the last framed command is over.
+
+It is given each chunk the release reads, ``b""`` first. ``True``: the device
+has nothing more to say. ``False``: part of the reply is still to come.
+``None``: it cannot tell, and it is not asked again."""
+
+
+class CommandExchange(Protocol):
+    """One framed command typed on a stream, and what is known of its reply.
+
+    The session that typed the command makes it. Whoever else types on the
+    stream ends it, and a release that took the stream before then sees that.
+    """
+
+    def over(self, data: bytes) -> bool | None:
+        """Say whether the command is over once *data* arrived too (a :data:`CommandOver`)."""
+        ...
+
+    def end(self) -> None:
+        """Say nothing about the command from now on: the line may bring something else."""
+        ...
+
+
+class DrainEnd(Enum):
+    """Why ``_drain_to_quiet`` stopped reading."""
+
+    EVENT = "event"
+    """The last framed command was over, prompt included."""
+    SILENCE = "silence"
+    """The line was silent for the host's ``release_quiet``."""
+    EOF = "eof"
+    """The device hung up."""
+    DEADLINE = "deadline"
+    """The time ran out first, so nothing is known about the line."""
+
+
 async def _read_within(reader: Any, timeout: float) -> bytes | None:
     """One 4 KiB ``reader.read``, or None if nothing arrives within *timeout*.
 
@@ -655,23 +694,42 @@ async def _read_within(reader: Any, timeout: float) -> bytes | None:
     return None if read is None else read.result()
 
 
-async def _drain_to_quiet(reader: Any, deadline: float, *, quiet: float) -> bool:
-    """Read and discard until the line is quiet or at EOF; False if the deadline comes first.
+async def _drain_to_quiet(
+    reader: Any, deadline: float, *, quiet: float, command_over: CommandOver | None = None
+) -> DrainEnd:
+    """Read and discard until the device has finished or *deadline*; return which ended it.
 
-    Only a read that times out after *quiet* full seconds, or EOF, means
-    quiet. A read cut short by the deadline proves nothing about the line.
+    With *command_over*, that is the moment it says so and the reader holds
+    nothing more. While it says the command is not over, a pause means
+    nothing: only the deadline ends the wait. Once it cannot tell, or without
+    it, the device has finished when the line was silent for *quiet* full
+    seconds. A read cut short by the deadline proves nothing about the line.
+    EOF always ends the drain. At the deadline nothing counts any more,
+    whatever was read or recognised by then.
     """
     loop = asyncio.get_running_loop()
+    over = None if command_over is None else command_over(b"")
+    ended: DrainEnd | None = None
     while True:
+        # telnetlib3 has no public buffered length; ``_buffer`` is pinned by
+        # tests/unit/host/test_telnet_long_line.py.
+        if over and not getattr(reader, "_buffer", b""):
+            ended = DrainEnd.EVENT
         remaining = deadline - loop.time()
         if remaining <= 0:
-            return False
-        window = min(quiet, remaining)
+            return DrainEnd.DEADLINE
+        if ended is not None:
+            return ended
+        window = min(quiet, remaining) if over is None else remaining
         data = await _read_within(reader, window)
         if data is None:
-            return window >= quiet
-        if not data:
-            return True
+            if over is not None or window < quiet:
+                return DrainEnd.DEADLINE
+            ended = DrainEnd.SILENCE
+        elif not data:
+            ended = DrainEnd.EOF
+        elif command_over is not None and over is not None:
+            over = command_over(data)
 
 
 async def _release_gracefully(
@@ -682,6 +740,7 @@ async def _release_gracefully(
     *,
     single_client: bool,
     quiet: float,
+    command_over: CommandOver | None,
     reads_idle: "ReadGate | None",
     deadline: float,
 ) -> bool:
@@ -689,9 +748,11 @@ async def _release_gracefully(
     if single_client and reads_idle is not None and not await reads_idle.wait_idle(deadline):
         logger.debug("a read of the console did not finish before its release; aborting")
         return False
-    if single_client and not await _drain_to_quiet(reader, deadline, quiet=quiet):
-        logger.debug("the console did not go quiet before its release deadline; aborting")
-        return False
+    if single_client:
+        ended = await _drain_to_quiet(reader, deadline, quiet=quiet, command_over=command_over)
+        if ended is DrainEnd.DEADLINE:
+            logger.debug("the console did not go quiet before its release deadline; aborting")
+            return False
     writer.close()
     if not await _await_local_release(transport, sock, deadline):
         logger.debug("the telnet stream did not flush before its release deadline; aborting")
@@ -706,6 +767,7 @@ async def release_telnet_stream(
     *,
     single_client: bool,
     quiet: float = DEFAULT_RELEASE_QUIET,
+    command_over: CommandOver | None = None,
     reads_idle: "ReadGate | None" = None,
     deadline: float | None = None,
     sock: Any = None,
@@ -715,10 +777,11 @@ async def release_telnet_stream(
     A single-client console (Zephyr ``shell_telnet``, ser2net) can wedge when
     its client goes away while it still has output queued. So for one, the
     release first waits for otto's in-flight reads (*reads_idle*), then reads
-    and discards until the line has been silent for *quiet* seconds (the host's
-    ``release_quiet``) or reaches EOF. Every stream is then
-    closed, and the release waits until otto's socket is flushed and closed.
-    Only then is the transport dropped from the emergency registry.
+    and discards until *command_over* says the last command is over, or,
+    where that cannot tell, until the line has been silent for *quiet* seconds
+    (the host's ``release_quiet``), or until EOF. Every stream is
+    then closed, and the release waits until otto's socket is flushed and
+    closed. Only then is the transport dropped from the emergency registry.
 
     *deadline* is absolute, on the running loop's clock, and defaults to now
     plus :func:`release_budget`. A deadline that runs out, any error
@@ -745,6 +808,7 @@ async def release_telnet_stream(
             sock,
             single_client=single_client,
             quiet=quiet,
+            command_over=command_over,
             reads_idle=reads_idle,
             deadline=deadline,
         )
@@ -800,6 +864,7 @@ class _TakenStream:
 
     *sock* is captured at the take, so the release observes the socket the
     stream had then. *gate* is the stream's own read gate, already closed.
+    *exchange* is the last framed command on it, None when there is none to ask.
     """
 
     reader: Any
@@ -807,6 +872,7 @@ class _TakenStream:
     transport: Any
     sock: Any
     gate: ReadGate
+    exchange: CommandExchange | None
 
 
 def _set_event() -> asyncio.Event:
@@ -853,6 +919,14 @@ class _StreamHolder:
     it once the release ends, however it ends, so a second closer waits on
     it and returns only once the stream is gone."""
 
+    _exchange: CommandExchange | None = field(init=False, repr=False, default=None)
+    """The last framed command, which tells a release when it is over; None when nothing can.
+
+    The session sets it as it types the end of a command (:meth:`await_command`).
+    It holds only while otto writes nothing more and the session alone reads:
+    every other write or read of the stream ends it (:meth:`forget_command`),
+    also for a release that has already taken the stream."""
+
     _sends_window_size: bool = field(init=False, repr=False, default=True)
     """Whether otto tells the far end the local terminal's size, and follows its resizes.
 
@@ -869,17 +943,33 @@ class _StreamHolder:
     def _send_naws(self, cols: int, rows: int) -> None:
         """Transmit a NAWS subnegotiation with the given terminal size (:func:`send_naws`).
 
-        Nothing is sent where :attr:`_sends_window_size` is off, or before the
-        client opens. An interactive login forwards the local ``SIGWINCH``
-        through this.
+        Nothing is sent where :attr:`_sends_window_size` is off, before the
+        client opens, or once a close has taken the stream. An interactive
+        login forwards the local ``SIGWINCH`` through this.
         """
-        if self._sends_window_size:
+        if self._sends_window_size and self.writer is not None:
+            self.forget_command()
             send_naws(self.writer, cols, rows, label=self._label)
 
     @property
     def read_gate(self) -> ReadGate:
         """The installed stream's read gate, which a session reading the stream borrows."""
         return self._read_gate
+
+    @property
+    def serves_one_client(self) -> bool:
+        """Whether the stream holds a device's only client slot (:func:`single_client`)."""
+        raise NotImplementedError
+
+    def await_command(self, exchange: CommandExchange) -> None:
+        """Have a release wait for the end of the command just typed, as *exchange* tells it."""
+        self._exchange = exchange
+
+    def forget_command(self) -> None:
+        """Have a release wait for silence: the line may still say something unforeseen."""
+        if self._exchange is not None:
+            self._exchange.end()
+        self._exchange = None
 
     async def _await_prior_release(self) -> None:
         """Wait for the release of a stream this client let go of, if one is still running.
@@ -901,6 +991,7 @@ class _StreamHolder:
         """
         self.reader, self.writer = reader, writer
         self._read_gate = ReadGate()
+        self.forget_command()
         self._released.clear()
 
     def _held_writer(self) -> Any:
@@ -934,7 +1025,9 @@ class _StreamHolder:
         gate = self._read_gate
         gate.close()
         transport = getattr(writer, "transport", None)
-        return _TakenStream(reader, writer, transport, _transport_socket(transport), gate)
+        return _TakenStream(
+            reader, writer, transport, _transport_socket(transport), gate, self._exchange
+        )
 
     def _release_ended(self, gate: ReadGate) -> bool:
         """Mark the release of the stream that owned *gate* as ended; True if it did.
@@ -1033,6 +1126,11 @@ class TelnetClient(_StreamHolder):
     def __post_init__(self) -> None:
         self.password = as_secret(self.password)
 
+    @property
+    @override
+    def serves_one_client(self) -> bool:
+        return single_client("telnet", self.options)
+
     def _answer_heard(self) -> None:
         """Record that the far end answered (the opener's ``on_answer``)."""
         self.answered = True
@@ -1065,7 +1163,7 @@ class TelnetClient(_StreamHolder):
         open_kwargs["port"] = port  # override for tunneled case
         reader, writer = await open_telnet_connection(
             self.host,
-            single_client=single_client("telnet", self.options),
+            single_client=self.serves_one_client,
             release_quiet=self.release_quiet,
             on_answer=self._answer_heard,
             window_size=self._sends_window_size,
@@ -1188,8 +1286,9 @@ class TelnetClient(_StreamHolder):
             taken.reader,
             taken.writer,
             taken.transport,
-            single_client=single_client("telnet", self.options),
+            single_client=self.serves_one_client,
             quiet=self.release_quiet,
+            command_over=None if taken.exchange is None else taken.exchange.over,
             reads_idle=taken.gate,
             sock=taken.sock,
         )

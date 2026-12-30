@@ -259,6 +259,11 @@ class ConsoleClient(_StreamHolder):
         return console_owes_logout(self.options, logged_in=self._logged_in)
 
     @property
+    @override
+    def serves_one_client(self) -> bool:
+        return single_client("console")
+
+    @property
     def alive(self) -> bool:
         """Whether the underlying transport is still usable (mirrors ``TelnetClient.alive``)."""
         if self.writer is None or self.reader is None:
@@ -290,7 +295,10 @@ class ConsoleClient(_StreamHolder):
         that runs during its release. By default the client's own writer,
         which fails as a lost connection once a close has taken the stream.
         """
-        (self._held_writer() if writer is None else writer).write(reveal_bytes(data))
+        if writer is None:
+            writer = self._held_writer()
+        self.forget_command()
+        writer.write(reveal_bytes(data))
 
     @property
     @override
@@ -306,6 +314,7 @@ class ConsoleClient(_StreamHolder):
         a lost connection, rather than racing the release's own reads.
         """
         with self._read_gate.reading():
+            self.forget_command()
             return await self._read_chunk_core(self.reader, timeout)
 
     async def _read_chunk_core(self, reader: Any, timeout: float) -> bytes | None:
@@ -674,7 +683,7 @@ class ConsoleClient(_StreamHolder):
         try:
             reader, writer = await open_telnet_connection(
                 self.host,
-                single_client=single_client("console"),
+                single_client=self.serves_one_client,
                 release_quiet=self.release_quiet,
                 window_size=self._sends_window_size,
                 **open_kwargs,
@@ -734,13 +743,12 @@ class ConsoleClient(_StreamHolder):
             taken.sock,
             taken.gate,
         )
-        owes_logout = self.owes_logout
         loop = asyncio.get_running_loop()
         idle_deadline = loop.time() + release_budget(self.release_quiet)
         logout_elapsed = 0.0
         try:
             idle = await gate.wait_idle(idle_deadline)
-            if idle and owes_logout:
+            if idle and self.owes_logout:
                 started = loop.time()
                 await self.logout(reader, writer)
                 logout_elapsed = loop.time() - started
@@ -762,8 +770,9 @@ class ConsoleClient(_StreamHolder):
             reader,
             writer,
             transport,
-            single_client=single_client("console"),
+            single_client=self.serves_one_client,
             quiet=self.release_quiet,
+            command_over=None if taken.exchange is None else taken.exchange.over,
             reads_idle=gate,
             deadline=idle_deadline + logout_elapsed,
             sock=sock,

@@ -390,10 +390,18 @@ such a line while the device still has output queued for otto can wedge the
 console, so that it refuses every later connection
 ([#386](https://github.com/ludachrish3/otto-sh/issues/386)). So when otto
 closes a session on one, it first reads and discards what the device is
-still printing, and closes the line only once it has gone quiet. A close
-takes a fraction of a second longer for that, and at most 2 s when the device keeps
-printing, after which otto closes the line anyway. Leave room for it in any
-timeout you put around closing a host or a session.
+still printing, and closes the line only once the device has finished:
+
+- After a `run()` on a Zephyr shell, that is when the prompt behind the command
+  has arrived. otto then closes at once. While the prompt is missing it keeps
+  waiting, also when the device pauses.
+- Otherwise it is when the line has been silent for a while
+  ({ref}`how long the line must be silent <release-quiet>`): on a Unix console, after a raw `send()`, or when the
+  device printed something of its own after the prompt.
+
+Either wait ends after 2 s when the device does not finish, and otto closes the
+line anyway. Leave room for it in any timeout you put around closing a host or
+a session.
 
 A close that runs out of time or is cancelled, and the emergency teardown
 after a test times out, do not wait for the line: they abort the connection

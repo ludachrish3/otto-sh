@@ -12,18 +12,23 @@ import pytest
 from otto.host.binary_loader import LlextHexLoader
 from otto.host.command_frame import (
     BashFrame,
+    CommandFrame,
     SessionMarkers,
     ZephyrFrame,
     ZephyrSerialFrame,
     command_value,
+    follow_command,
     strip_zephyr_levels,
 )
 from otto.testing import OutputCase, assert_command_frame_conforms
 from tests._fixtures.paths import ensure_custom_hosts_on_path
 from tests._fixtures.shell_transcripts import (
+    ERROR_OFF,
+    ERROR_ON,
     EXEC_RESTORED,
     ZEPHYR_EXTRA_COMMANDS,
     ZEPHYR_MODELS,
+    ZEPHYR_PROMPT,
     bash_recorded,
     recording_markers,
     recordings,
@@ -38,6 +43,14 @@ ensure_custom_hosts_on_path()
 from custom_hosts.zephyr_inline import ZephyrInlineRetcodeFrame
 
 M = SessionMarkers.for_session(session_id="5e55a1e0")
+
+
+def over(frame: CommandFrame, text: str, *, m: SessionMarkers) -> bool | None:
+    """Return what *frame*'s test says of a command whose whole reply so far is *text*."""
+    follow = follow_command(frame, m=m)
+    assert follow is not None
+    return follow(text)
+
 
 _ZEPHYR_FRAMES = {
     "zephyr": ZephyrFrame,
@@ -193,3 +206,132 @@ def test_the_absent_extension_line_after_other_output_reports_not_loaded():
     assert loader.reports_not_loaded(strip_zephyr_levels(coloured), "otto_nope")
     assert not loader.reports_not_loaded(f"ok\n{recorded}", "otto_no")
     assert not loader.reports_not_loaded(f"ok\n{recorded}_two", "otto_nope")
+
+
+_FRAMED = [
+    (stem, i)
+    for stem, data in sorted(recordings().items())
+    if data["frame"] != "bash"
+    for i in range(len(data["commands"]) - 1)
+]
+
+
+@pytest.mark.parametrize(("stem", "i"), _FRAMED)
+def test_a_recorded_command_is_over_at_its_prompt_and_not_before(stem, i):
+    """The next recording starts with what the shell still sent for this command's END line.
+
+    So a recorded buffer and the head of the next one are what a release
+    reads: over at its last byte, not over at any byte before, and not
+    certain once anything else follows.
+    """
+    data = recordings()[stem]
+    m = recording_markers(data)
+    frame = _ZEPHYR_FRAMES[data["frame"]]()
+    buffer, following = (data["commands"][n]["buffer"] for n in (i, i + 1))
+    rest = following[: following.index("\r\n" + ERROR_ON + m.begin)]
+    whole = buffer + rest
+    assert over(frame, whole, m=m) is True
+    piecewise = follow_command(frame, m=m)
+    assert piecewise is not None
+    assert [piecewise(byte) for byte in whole] == [False] * (len(whole) - 1) + [True]
+    for more in ("\r\n", " ", "\r\n[00:01] <inf> net: up\r\n" + rest):
+        assert over(frame, whole + more, m=m) is None
+
+
+def test_the_bash_frame_cannot_tell_when_its_command_is_over():
+    """Its recorded buffers show the prompt joined to the continuation prompt, never alone."""
+    assert follow_command(BashFrame(), m=M) is None
+
+
+REPLY = zephyr_transcript(OutputCase(id="x", command="x", writes=b"a\n"), M)
+"""A finished reply up to its END token."""
+ANSWER = ": command not found\r\n" + ERROR_OFF + ZEPHYR_PROMPT
+"""What the shell still sends for END."""
+
+
+def test_a_finished_reply_is_over_at_its_prompt():
+    assert over(ZephyrFrame(), REPLY + ANSWER, m=M) is True
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param(": command not found", "", id="no-rejection"),
+        pytest.param(": command not found", ": see below", id="another-text"),
+        pytest.param("\r\n0\r\n", "\r\nnone\r\n", id="no-exit-code"),
+        pytest.param("\r\n0\r\n", "\r\n0\r\nmore ", id="a-longer-prompt-ran-END"),
+        pytest.param(" not found\r\n", " not found\r\nmore ", id="a-longer-prompt-after-BEGIN"),
+        pytest.param(
+            ": command not found\r\n",
+            ": command not found\r\n[00:01] <inf> net: up\r\n",
+            id="a-log-message",
+        ),
+    ],
+)
+def test_a_reply_laid_out_otherwise_proves_nothing(old, new):
+    """What follows END repeats what followed BEGIN, and it is not what the shell answers."""
+    assert old in REPLY
+    begin, rest = REPLY.split(M.begin, 1)
+    changed = begin + M.begin + rest.replace(old, new, 1)
+    after = changed.split(M.begin, 1)[1].split("\r\n")
+    repeated = "\r\n".join(after[: ZephyrFrame.shell_lines_after_begin])
+    assert over(ZephyrFrame(), changed + repeated, m=M) is None
+
+
+def test_markers_and_prompts_alone_prove_nothing():
+    assert over(ZephyrFrame(), f"{M.begin}\r\nP\r\n{M.end_prefix}\r\nP", m=M) is None
+
+
+def test_a_long_reply_is_followed_without_being_kept():
+    """Each piece costs its own length, so a flood does not use up the time of a release."""
+    head, tail = REPLY.split("a\r\n", 1)
+    follow = follow_command(ZephyrFrame(), m=M)
+    assert follow is not None
+    assert follow(head) is False
+    for _ in range(500):
+        assert follow("x" * 4000 + "\r\n") is False
+        assert len(follow._kept) < 6000
+    assert follow("y" * 100_000) is False
+    assert len(follow._kept) < 6000
+    assert follow("\r\n" + tail) is False
+    assert follow(ANSWER) is True
+
+
+def test_output_that_repeats_the_begin_line_is_not_kept_either():
+    head, tail = REPLY.split("a\r\n", 1)
+    follow = follow_command(ZephyrFrame(), m=M)
+    assert follow is not None
+    assert follow(head) is False
+    for _ in range(500):
+        assert follow(f"{M.begin}: command not found\r\n" + "x" * 90 + "\r\n") is False
+        assert len(follow._kept) < 6000
+    assert follow(tail) is False
+    assert follow(ANSWER) is True
+
+
+@pytest.mark.parametrize("name", ["zephyr", "zephyr-inline"])
+def test_the_answer_to_begin_is_not_the_end_of_the_command_as_well(name):
+    """The command's own exit code and prompt are missing."""
+    code = "" if name == "zephyr" else "retCode = -8\r\n"
+    answer = f": command not found\r\n{code}P"
+    text = f"{M.begin}{answer}\r\n{M.end_prefix}{answer}"
+    assert over(_ZEPHYR_FRAMES[name](), text, m=M) is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "frame",
+        "frame_exec",
+        "typed",
+        "identity_guard",
+        "own_body",
+        "quoted_body",
+        "end_pattern",
+    ],
+)
+def test_a_subclass_with_other_lines_cannot_tell_until_it_says_so(name):
+    changed = type("Changed", (ZephyrFrame,), {name: getattr(ZephyrFrame, name)})
+    assert follow_command(changed(), m=M) is None
+    stated = type("Stated", (changed,), {"tells_command_over": True})
+    assert follow_command(stated(), m=M) is not None

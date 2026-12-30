@@ -26,12 +26,25 @@ The arms:
   with only the trailing prompt in flight. That is the end of every ordinary
   bed test, and it is the shape that wedged a 3.7 guest before the drain.
   A ``help`` still running at the close is cancelled; the report counts those
-  cycles, so drift in what D measures stays visible.
+  cycles, so drift in what D measures stays visible. When none
+  returned a success, the arm fails for too little exposure.
 - **E** cancels a running command after its first output line reaches otto,
   then closes. A cycle whose command had already finished at the cancel is
   void: it measured D, not E. On the stock ``shell_module`` sample every
   command's output arrives in one burst, so every cycle is void there, and
   the caller reports that rather than a pass.
+- **F** runs a short command (``help``) to completion and closes at once, with
+  no pause between: the answer to otto's last line and its prompt may still be
+  on their way. Every close has to end because they have arrived, not after a
+  silence.
+
+A guest may log a line into the console right after F's prompt. The close then
+waits for silence, as it should, so that cycle says nothing about the event: it
+is left out, and the report has the line. Four of five cycles have to show it.
+
+Every close is watched (:class:`ReleaseWatch`): what ended its drain, and
+whether it aborted the connection. A close that aborts, that drains nothing, or
+whose drain ends otherwise than its arm allows fails its cycle.
 
 A cycle fails on any open, setup or close error, and the arm stops at the
 first failed cycle: a clean journal from an arm that never set up its release
@@ -47,13 +60,17 @@ bed (``tests/integration/host/test_console_release_bed.py``) and against fakes
 """
 
 import asyncio
+import contextlib
 import json
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from otto.host import telnet
+from otto.host.telnet import DrainEnd
 from otto.logger.mode import LogMode
 from otto.utils import strip_escape_sequences
 from tests._fixtures.guest_log import (
@@ -64,7 +81,7 @@ from tests._fixtures.guest_log import (
     run_control,
 )
 
-ARMS = ("A", "B", "C", "D", "E")
+ARMS = ("A", "B", "C", "D", "E", "F")
 
 # Journal signatures counted on the guest's own unit, matched on the
 # ANSI-stripped message. The first three are the failed-release signatures the
@@ -97,6 +114,8 @@ class ArmConfig:
     """The arms' timings. The defaults are the bed diagnostic's."""
 
     cycles: int = 30
+    # How far an arm goes on past ``cycles`` while its caller says it lacks something.
+    most_cycles: int = 60
     flood_text: str = "help\n" * 3
     first_output_re: str = r"Please press|Available commands"
     first_output_timeout: float = 10.0
@@ -181,17 +200,120 @@ def count_faults(texts: list[str]) -> tuple[dict[str, int], list[str]]:
 
 
 @dataclass
+class ReleaseWatch:
+    """What the releases of a telnet-framed stream did while :func:`watched_releases` ran."""
+
+    drains: list[DrainEnd] = field(default_factory=list)
+    aborts: int = 0
+    heard: bytearray = field(default_factory=bytearray)
+    """What the drains read."""
+
+
+class _HeardReader:
+    """A drain's reader, which keeps in *heard* what is read from it."""
+
+    def __init__(self, reader: Any, heard: bytearray) -> None:
+        self._reader = reader
+        self._heard = heard
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._reader, name)
+
+    async def read(self, n: int) -> bytes:
+        data = await self._reader.read(n)
+        self._heard += data
+        return data
+
+
+# A log line as the guest's shell prints it, from its time stamp on.
+_LOG_LINE = re.compile(r"\[\d+:\d\d:\d\d\.\d{3},\d{3}\] <(?:err|wrn|inf|dbg)> .*")
+# What the shell answers END with, ahead of the prompt.
+_END_ANSWER = r": command not found\n(?:retCode = -?\d+\n)?"
+# That, the prompt, and then log lines with the same prompt after them, once or more.
+_LOGGED_AFTER_THE_END = re.compile(
+    rf"{_END_ANSWER}(?P<prompt>[^\n]+?)(?:(?:{_LOG_LINE.pattern}\n)+(?P=prompt))+"
+)
+
+
+def logged_after_the_end(heard: bytes) -> str | None:
+    """Return the log lines in *heard*, what a guest sent from its END record on.
+
+    ``None`` unless all of it is the answer to END, the prompt, whole log lines
+    and the same prompt after them, in this order: then the close waited for
+    silence for another reason.
+    """
+    text = strip_escape_sequences(heard.decode(errors="replace")).replace("\r\n", "\n")
+    if _LOGGED_AFTER_THE_END.fullmatch(text) is None:
+        return None
+    return " / ".join(_LOG_LINE.findall(text))
+
+
+@contextlib.contextmanager
+def watched_releases() -> Iterator[ReleaseWatch]:
+    """Record the end of every drain, and every abort, while the body runs.
+
+    A close raises for neither, by design, so the two steps of the release are
+    watched where otto takes them.
+    """
+    watch = ReleaseWatch()
+    drain, abort = telnet._drain_to_quiet, telnet.abort_telnet_stream
+
+    async def watched_drain(reader: Any, *args: Any, **kwargs: Any) -> DrainEnd:
+        ended = await drain(_HeardReader(reader, watch.heard), *args, **kwargs)
+        watch.drains.append(ended)
+        return ended
+
+    def watched_abort(*args: Any) -> None:
+        watch.aborts += 1
+        abort(*args)
+
+    telnet._drain_to_quiet, telnet.abort_telnet_stream = watched_drain, watched_abort
+    try:
+        yield watch
+    finally:
+        telnet._drain_to_quiet, telnet.abort_telnet_stream = drain, abort
+
+
+FINISHED = frozenset({DrainEnd.EVENT, DrainEnd.SILENCE})
+"""The drain's ends that say the guest had finished; only EOF and the deadline do not."""
+
+
+EVENT_SHARE = 0.8
+"""The part of arm F's cycles that has to show the end of the command."""
+
+
+def netem_dropped(statistics: str, handle: str) -> int:
+    """Return how many packets the root netem *handle* dropped, by ``tc -s qdisc show``.
+
+    Raises:
+        ValueError: *statistics* do not show that netem, so nothing was measured.
+    """
+    for qdisc in re.split(r"^(?=qdisc )", statistics, flags=re.MULTILINE):
+        dropped = re.search(r"\(dropped (\d+),", qdisc)
+        if qdisc.startswith(f"qdisc netem {handle} root ") and dropped is not None:
+            return int(dropped[1])
+    raise ValueError(f"no netem {handle} at the root in: {statistics!r}")
+
+
+@dataclass
 class CycleRecord:
     cycle: int
     error: str | None = None
     # The guest's uptime when the cycle first opened the console.
     uptime: int | None = None
     void_reason: str | None = None
+    # What the guest logged into the console after the prompt (arm F), so that
+    # the end of the command could not end the drain.
+    left_out: str | None = None
     close_s: float | None = None
     # The command was still running at the cancel (arms D and E). Arm D means a
     # command that runs to completion before the close; a count drifting up
     # says the guest got slower and D is measuring a cancel instead.
     cancelled_mid_run: bool = False
+    # The command returned a success before the close (arm D).
+    completed: bool = False
+    # What ended the drain of each close of the cycle.
+    drains: list[DrainEnd] = field(default_factory=list)
 
 
 @dataclass
@@ -201,6 +323,8 @@ class ArmOutcome:
     planned: int
     cycles: list[CycleRecord] = field(default_factory=list)
     final_error: str | None = None
+    # What the arm still lacked after its last cycle, so that it judged too little.
+    lacked: str | None = None
     faults: dict[str, int] = field(default_factory=dict)
     fault_lines: list[str] = field(default_factory=list)
 
@@ -219,20 +343,39 @@ class ArmOutcome:
         problems = [f"cycle {c.cycle + 1}: {c.error}" for c in self.cycles if c.error]
         if self.final_error:
             problems.append(f"re-open after the last cycle: {self.final_error}")
+        if self.lacked:
+            problems.append(f"{self.lacked}, in {len(self.cycles)} cycles")
+        counted = sum(c.left_out is None for c in self.cycles)
+        if counted < EVENT_SHARE * len(self.cycles) and not any(c.error for c in self.cycles):
+            problems.append(
+                f"only {counted} of {len(self.cycles)} cycles count: the guest logged into the "
+                f"others, and at least {EVENT_SHARE:.0%} have to show the end of their command"
+            )
         problems.extend(
             f"{self.faults[key]} journal line(s) matching {key} on the guest's unit"
             for key in ASSERTED_FAULTS
             if self.faults.get(key)
         )
+        if self.arm == "D" and not problems and not any(c.completed for c in self.cycles):
+            problems.append(
+                f"too little exposure: none of {len(self.cycles)} commands completed "
+                "before its close"
+            )
         return problems
 
     def report(self) -> str:
-        """A failure message: what failed, the fault counts and the guest's lines."""
+        """What the cycles showed: the failures, the left out cycles, the fault counts and lines."""
         lines = [
             (
                 f"{self.guest} arm {self.arm}: {len(self.cycles)}/{self.planned} cycles, "
                 f"{len(self.cycles) - len(self.judged)} void, "
                 f"{sum(c.cancelled_mid_run for c in self.cycles)} cancelled mid-run"
+            ),
+            f"  drains ended on: {dict(Counter(e.value for c in self.cycles for e in c.drains))}",
+            *(
+                f"  cycle {c.cycle + 1} left out, the guest logged: {c.left_out}"
+                for c in self.cycles
+                if c.left_out
             ),
             *(f"  - {p}" for p in self.failures()),
             f"  journal counts on the guest's unit: {self.faults}",
@@ -263,14 +406,36 @@ async def _open(host: Any, cfg: ArmConfig, rec: CycleRecord) -> str | None:
     return None
 
 
-async def _close(host: Any, rec: CycleRecord) -> None:
-    """Close *host*, timing it; a close error fails the cycle unless an earlier one did."""
+async def _close(
+    host: Any, rec: CycleRecord, *, ends: "frozenset[DrainEnd]" = FINISHED
+) -> ReleaseWatch:
+    """Close *host*, timing it, and require one of *ends* of its drain, with no abort.
+
+    A close that fails so fails the cycle, unless something earlier did.
+    """
     t0 = time.monotonic()
-    try:
-        await host.close()
-    except Exception as exc:  # noqa: BLE001 — a close error fails the cycle
-        rec.error = rec.error or f"close: {_err(exc)}"
+    with watched_releases() as watch:
+        try:
+            await host.close()
+        except Exception as exc:  # noqa: BLE001 — a close error fails the cycle
+            rec.error = rec.error or f"close: {_err(exc)}"
     rec.close_s = time.monotonic() - t0
+    rec.drains += watch.drains
+    rec.error = rec.error or _misreleased(watch, ends)
+    return watch
+
+
+def _misreleased(watch: ReleaseWatch, ends: "frozenset[DrainEnd]") -> str | None:
+    """Why the release *watch* saw is not the one the arm needs, or ``None``."""
+    ended = ", ".join(end.value for end in watch.drains)
+    if watch.aborts:
+        return f"close aborted the connection (its drain ended on: {ended or 'nothing'})"
+    if not watch.drains:
+        return "close released the console without draining it"
+    if not ends.issuperset(watch.drains):
+        wanted = " or ".join(sorted(end.value for end in ends))
+        return f"the drain of the close ended on: {ended}, and not on: {wanted}"
+    return None
 
 
 async def _finish(task: "asyncio.Task[Any]") -> None:
@@ -306,7 +471,8 @@ async def flood_cycle(arm: str, build_host: HostFactory, i: int, cfg: ArmConfig)
     except Exception as exc:  # noqa: BLE001 — a setup error fails the cycle
         rec.error = rec.error or f"setup (output in flight): {_err(exc)}"
     finally:
-        await _close(host, rec)
+        # B typed the flood itself, so no framed command's end can end its drain.
+        await _close(host, rec, ends=frozenset({DrainEnd.SILENCE}) if arm == "B" else FINISHED)
     if (
         arm == "B"
         and rec.error is None
@@ -343,9 +509,35 @@ async def short_run_cycle(build_host: HostFactory, i: int, cfg: ArmConfig) -> Cy
                     rec.error = f"setup ({cfg.short_cmd!r}): {_err(exc)}"
                 elif not task.result().only.status.is_ok:
                     rec.error = f"setup: {cfg.short_cmd!r} returned {task.result().only.status}"
+                else:
+                    rec.completed = True
     finally:
         await _stop(task)
         await _close(host, rec)
+    return rec
+
+
+async def completed_run_cycle(build_host: HostFactory, i: int, cfg: ArmConfig) -> CycleRecord:
+    """Arm F: a command run to completion, then the close with nothing between."""
+    rec = CycleRecord(cycle=i)
+    host = build_host()
+    try:
+        opened = await _open(host, cfg, rec)
+        if opened is not None:
+            rec.error = f"open: {opened}"
+        else:
+            ran = await host.run(cfg.short_cmd, timeout=cfg.cmd_timeout, log=LogMode.QUIET)
+            if not ran.only.status.is_ok:
+                rec.error = f"setup: {cfg.short_cmd!r} returned {ran.only.status}"
+    except Exception as exc:  # noqa: BLE001 — a setup error fails the cycle
+        rec.error = rec.error or f"setup ({cfg.short_cmd!r}): {_err(exc)}"
+    finally:
+        watch = await _close(host, rec)
+        if rec.error is None:
+            missed = _misreleased(watch, frozenset({DrainEnd.EVENT}))
+            if missed is not None:
+                rec.left_out = logged_after_the_end(bytes(watch.heard))
+                rec.error = None if rec.left_out else missed
     return rec
 
 
@@ -453,6 +645,8 @@ def _cycle_for(
         return lambda i: short_run_cycle(build_host, i, cfg)
     if arm == "E":
         return lambda i: cancel_cycle(build_host, i, cfg)
+    if arm == "F":
+        return lambda i: completed_run_cycle(build_host, i, cfg)
     raise ValueError(f"unknown arm {arm!r}; choose from {ARMS}")
 
 
@@ -464,8 +658,14 @@ async def run_arm(
     build_host: HostFactory,
     journal: Journal,
     cfg: ArmConfig,
+    lacking: Callable[[], Awaitable[str | None]] | None = None,
 ) -> ArmOutcome:
-    """Run *arm*'s cycles against one guest, then judge its journal slice."""
+    """Run *arm*'s cycles against one guest, then judge its journal slice.
+
+    *lacking* says what the cycles so far still lack to judge anything, or
+    ``None``. While it says something the arm goes on past ``cfg.cycles``, up
+    to ``cfg.most_cycles``; what is lacking then fails the arm in its own words.
+    """
     cycle = _cycle_for(arm, build_host, cfg)
     outcome = ArmOutcome(guest=guest, arm=arm, planned=cfg.cycles)
     position = await journal.mark()
@@ -476,7 +676,9 @@ async def run_arm(
     # A fixed run of work cycles paced by the settle sleep, stopping early on
     # a failed cycle, not a poll of a state (the rule's note names the shape).
     # ast-grep-ignore: no-handrolled-deadline-poll
-    for i in range(cfg.cycles):
+    for i in range(cfg.cycles if lacking is None else cfg.most_cycles):
+        if lacking is not None and i >= cfg.cycles and await lacking() is None:
+            break
         try:
             rec = await asyncio.wait_for(cycle(i), cfg.cycle_guard)
         except asyncio.TimeoutError:
@@ -492,7 +694,8 @@ async def run_arm(
         # journal shows by now is for the report.
         lines = await read()
     else:
-        final = CycleRecord(cycle=cfg.cycles)
+        outcome.lacked = None if lacking is None else await lacking()
+        final = CycleRecord(cycle=len(outcome.cycles))
         lines = await _read_after_reopen(build_host(), read, final, cfg)
         outcome.final_error = final.error
     start = outcome.cycles[0].uptime

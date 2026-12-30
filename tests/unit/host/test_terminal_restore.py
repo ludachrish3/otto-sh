@@ -154,6 +154,7 @@ def _console_client(
         owes_logout=owes_logout,
         read_gate=ReadGate(),
         close=close,
+        forget_command=lambda: None,
         options=ConsoleOptions(),
         work_shell_refused=lambda *, started, restricted=False: ConsoleError(
             f"work shell refused {started=}"
@@ -283,7 +284,8 @@ def _session_on(
             client=stream_client(reader, writer),
             command_frame=command_frame,
         )
-        session._holder = SimpleNamespace(close=AsyncMock())  # the release is not under test
+        # The release is not under test.
+        session._holder = SimpleNamespace(close=AsyncMock(), forget_command=lambda: None)
     return session, events
 
 

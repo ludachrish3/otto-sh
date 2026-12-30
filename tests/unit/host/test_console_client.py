@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import re
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1108,6 +1109,30 @@ def _spy_logout(monkeypatch, c: ConsoleClient, calls: list) -> None:
         await real(reader, writer)
 
     monkeypatch.setattr(c, "logout", spy)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_registry")
+class TestWhatWasRefusedChangesNothing:
+    """An operation on a stream that a close has taken types and reads nothing."""
+
+    @pytest.mark.parametrize("operation", ["write", "read", "window size"])
+    async def test_the_command_a_release_waits_for_is_kept(self, operation):
+        c = _client([])
+        ended: list[str] = []
+        exchange = SimpleNamespace(over=lambda _data: False, end=lambda: ended.append("end"))
+        c.await_command(exchange)
+        c._read_gate.close()
+        c.reader = c.writer = None
+        if operation == "write":
+            with pytest.raises(ReadGateClosed):
+                c._write(b"x")
+        elif operation == "read":
+            with pytest.raises(ReadGateClosed):
+                await c._read_chunk(0.1)
+        else:
+            c._send_naws(80, 24)
+        assert ended == []
 
 
 @pytest.mark.asyncio
