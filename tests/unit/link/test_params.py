@@ -11,12 +11,14 @@ from otto.link.params import (
     canonical_key,
     collides,
     equivalent,
+    exactly,
     is_the_same_but_for_rounding,
     overlaps,
     parse_percent,
     parse_rate,
     parse_time_ms,
     scope_contains,
+    was_printed,
 )
 
 
@@ -376,6 +378,19 @@ ALL = ImpairmentParams(
     reorder_pct=4.0,
     rate="10mbit",
 )
+NONE = ImpairmentParams()
+
+
+@pytest.mark.parametrize("wanted", [NONE, ALL, ImpairmentParams(loss_pct=7.0)])
+@pytest.mark.parametrize("base", [NONE, ALL, ImpairmentParams(delay_ms=9.0, rate="1gbit")])
+def test_exactly(wanted: ImpairmentParams, base: ImpairmentParams) -> None:
+    """Whatever is there, merging it leaves what was wanted and nothing else."""
+    assert exactly(wanted).merged_over(base=base) == wanted
+
+
+def test_what_tc_printed_no_parameters_of() -> None:
+    assert was_printed(ALL)
+    assert not was_printed(NONE)
 
 
 def _read_back(micros: int) -> int:

@@ -30,6 +30,7 @@ checked, and taken away once every interface of the call has been changed.
 import contextlib
 import enum
 import logging
+import math
 import re
 from collections.abc import Awaitable, Callable, Collection, Generator, Mapping
 from dataclasses import dataclass, field, replace
@@ -37,6 +38,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from typing_extensions import final
 
+from ..host import daemon
 from ..host.errors import UnsupportedOnUserlandError
 from .commands import (
     clear_script_in,
@@ -160,12 +162,15 @@ Launch = Callable[[Any, str, list[str]], Awaitable[Any]]
 """Starts one sentinel-tagged daemon: called as ``launch(host, sentinel, argv)``."""
 
 
-def wants_timer(merged: ImpairmentParams, expire: int | None) -> bool:
+def wants_timer(
+    merged: ImpairmentParams, expire: int | None, *, until: float | None = None
+) -> bool:
     """Whether a change that leaves *merged* applied starts an expire timer.
 
-    A change that leaves nothing applied has nothing for a timer to clear.
+    One is asked for by the seconds it waits, or by the moment *until* which it
+    does. A change that leaves nothing applied has nothing for a timer to clear.
     """
-    return expire is not None and not merged.is_empty()
+    return (expire is not None or until is not None) and not merged.is_empty()
 
 
 @final
@@ -593,6 +598,13 @@ def ensure_queue_length(host: Any, netdev: str, qlen: int, *, guarded: bool) -> 
         )
 
 
+def ensure_device_queue(change: "SiteChange", side: ReceiveSide) -> None:
+    """Refuse otto's device on *side*, if there is one, when its transmit queue length is 0."""
+    if side.info is not None:
+        guarded = change.wanted_guard is not None
+        ensure_queue_length(change.host, side.device, side.info.qlen, guarded=guarded)
+
+
 def _ensure_selector_spares_the_guard(
     host: Any, selector: Selector, protection: "ProtectedTraffic"
 ) -> None:
@@ -613,23 +625,20 @@ def _ensure_selector_spares_the_guard(
             )
 
 
-async def _ensure_protection(change: "SiteChange") -> None:
+async def ensure_protection(change: "SiteChange") -> None:
     """Run every refusal *change*'s protection brings, before anything on the host changes.
 
     The queue length is asked here for the device a site of what is sent has
     its tree on. A receiving site's device is looked at with its hook.
     """
     host, impairer, site, protection = change.host, change.impairer, change.site, change.protection
-    if protection is None:
-        return
-    if protection.refusal is not None:
-        raise ImpairmentRefusedError(protection.refusal)
-    if protection.guard is None:
-        return
-    ensure_guard_capable(host, impairer, protection)
-    if change.selector is not None:
-        _ensure_selector_spares_the_guard(host, change.selector, protection)
-    if site.way is Way.IN:
+    if protection is not None:
+        if protection.refusal is not None:
+            raise ImpairmentRefusedError(protection.refusal)
+        ensure_guard_capable(host, impairer, protection)
+        if change.selector is not None:
+            _ensure_selector_spares_the_guard(host, change.selector, protection)
+    if change.wanted_guard is None or site.way is Way.IN:
         return
     output = (await _exec(host, impairer.link_read_command(netdev=site.netdev))).output
     with change.reading():
@@ -648,19 +657,17 @@ async def ensure_site_allowed(change: "SiteChange") -> None:
     A caller changing several sites runs this for all of them first, so a
     refusal on one never comes after another was changed.
     """
-    host, impairer, site, protection = change.host, change.impairer, change.site, change.protection
+    host, impairer, site = change.host, change.impairer, change.site
     if change.selector is not None:
         ensure_selector_capable(host, impairer)
     ensure_ingress_capable(host, impairer, site, change.owner)
-    await _ensure_protection(change)
+    await ensure_protection(change)
     if site.way is Way.IN:
         # Strict: a line that cannot be read may hide the device of an earlier trial.
         links = await read_links(host, strict=True)
         side = await change.receive_side(links)
         ensure_usable(host.id, site.netdev, side, change.owner)
-        if side.info is not None:
-            guarded = protection is not None and protection.guard is not None
-            ensure_queue_length(host, side.device, side.info.qlen, guarded=guarded)
+        ensure_device_queue(change, side)
         if side.hook is not HookKind.OURS:
             await ensure_receive_works(
                 host, site.netdev, links, impairer, change.owner, complete=change.complete
@@ -961,6 +968,55 @@ class SiteChange:
 
     root_removed: bool = field(default=False, kw_only=True)
     """This change's own delete took the root away, as read back after it."""
+
+    on_read: "Callable[[SiteChange, SiteView], None] | None" = field(default=None, kw_only=True)
+    """Called by an impair with what is on the site once its timers are settled, before anything is
+    refused or changed. When it raises, nothing was changed, and the timers run on."""
+
+    until: float | None = field(default=None, kw_only=True)
+    """When the new timer is to clear the site, on :data:`otto.host.daemon.clock`, in place of a
+    number of seconds from its launch."""
+
+    guard: Guard | None = field(default=None, kw_only=True)
+    """What the tree has to keep unimpaired besides what :attr:`protection` asks for."""
+
+    launched_at: float | None = field(default=None, kw_only=True)
+    """When the launch of the new timer was sent, on the same clock."""
+
+    verified: SiteView | None = field(default=None, kw_only=True)
+    """What was read back after the change, and found to be what was asked."""
+
+    survivors: dict[int, bool] = field(default_factory=dict, kw_only=True)
+    """The groups of the earlier timers that did not go once the change was made. ``True`` is for
+    one that was seen paused, ``False`` for one that may still be running."""
+
+    timer_error: Exception | None = field(default=None, kw_only=True)
+    """Why the discard of the timers that are in :attr:`survivors` failed."""
+
+    device_settled: bool = field(default=False, kw_only=True)
+    """The redirect and the device of an :attr:`emptied` site went, or it is known why not."""
+
+    def again(self) -> "SiteChange":
+        """Return a change of the same site for the same owner, of which nothing is done yet.
+
+        This is the one list of what a change is asked to be. The rest is what
+        it did, or how it was to be done this once.
+        """
+        return SiteChange(
+            self.host,
+            self.impairer,
+            self.site,
+            self.owner,
+            self.selector,
+            self.protection,
+            ownership=self.ownership,
+            complete=self.complete,
+        )
+
+    @property
+    def wanted_guard(self) -> Guard | None:
+        """The guard this change asks for, whatever the live tree holds."""
+        return _target_guard(self.guard, None if self.protection is None else self.protection.guard)
 
     @property
     def where(self) -> str:
@@ -1421,13 +1477,15 @@ async def _retire_timers(change: SiteChange) -> None:
     host, timers = change.host, change.timers
     try:
         await _discard(change, timers)
-    except Exception:  # noqa: BLE001 - the change stands, whatever went wrong here
+    except Exception as e:  # noqa: BLE001 - the change stands, whatever went wrong here
+        change.timer_error = e
         try:
             running = await review_timers(host, timers)
         except Exception:  # noqa: BLE001 - nothing is known, so any of them may run
             running = [t.group for t in timers]
         _count_discarded(change)
         paused = [t.group for t in timers if t.group not in running]
+        change.survivors.update({t.group: t.group in paused for t in timers})
         timers.clear()
         if paused:
             change.leftovers.append(
@@ -1454,6 +1512,7 @@ async def _retire_device(change: SiteChange) -> None:
         )
         change.unfinished = "; ".join(filter(None, [change.unfinished, said]))
         change.leave(said)
+    change.device_settled = True
 
 
 def _takes_root(change: SiteChange, view: SiteView) -> bool:
@@ -2122,12 +2181,27 @@ async def _ensure_timer_clears(
         )
 
 
-async def _start_timer(
-    change: SiteChange, argv: list[str], *, launch: Launch, there: ScopedState, after: ScopedState
-) -> int:
-    """Launch the new timer *argv*, and see it running, or done and the tree reading as *after*.
+def _sleep_until(moment: float) -> int:
+    """Return how long a timer that is launched now sleeps to end at *moment*, a second at least."""
+    return max(1, math.ceil(moment - daemon.clock()))
 
-    Returns the timer's process id, or 0 for one that is done.
+
+async def _start_timer(
+    change: SiteChange,
+    clear: str,
+    expire: int | None,
+    *,
+    launch: Launch,
+    there: ScopedState,
+    after: ScopedState,
+) -> int:
+    """Launch the timer that runs *clear* over *there*.
+
+    See it running, or done and the tree as *after*.
+
+    It sleeps *expire* seconds, or until :attr:`SiteChange.until`, counted when
+    everything else is done. Returns the timer's process id, or 0 for one that
+    is done.
 
     One shielded step: an interrupt waits until the timer is accounted for,
     since a launch cut in half would leave a timer nobody knows of.
@@ -2145,6 +2219,9 @@ async def _start_timer(
 
     async def launch_and_confirm() -> int:
         change.unaccounted = True
+        seconds = _sleep_until(change.until) if change.until is not None else expire or 0
+        argv = timer_argv(clear, seconds)
+        change.launched_at = daemon.clock()
         try:
             await launch(host, sentinel, argv)
         except (LinkCommandFailedError, UnsupportedOnUserlandError):
@@ -2252,10 +2329,10 @@ async def impair_site(
     :func:`retire_changes` once every site has been changed. The paused timers
     are still paused when this returns.
 
-    With a protection, the change is built behind a guard: the one the live
-    tree holds, grown by the one it asks for. A refused request changes
-    nothing, and leaves a running timer running. *checked* means the caller
-    already ran :func:`ensure_site_allowed` for this site.
+    The change is built behind the guard the live tree holds, grown by the one
+    it asks for (:attr:`SiteChange.wanted_guard`), if there is any. A refused
+    request changes nothing, and leaves a running timer running. *checked*
+    means the caller already ran :func:`ensure_site_allowed` for this site.
 
     A receiving site that nothing is redirected from gets a device with the
     tree on it, and the redirect (``_connect``), after a device that a
@@ -2264,10 +2341,12 @@ async def impair_site(
     :func:`retire_changes`.
     """
     host, impairer, site = change.host, change.impairer, change.site
-    selector, protection, owner = change.selector, change.protection, change.owner
+    selector, owner = change.selector, change.owner
     if not checked:
         await ensure_site_allowed(change)
     view = await _pause_and_read(change)
+    if change.on_read is not None:
+        change.on_read(change, view)
     state = view.tree
     if view.side is not None:
         ensure_usable(host.id, site.netdev, view.side, owner)
@@ -2287,7 +2366,7 @@ async def impair_site(
     if selector is not None:
         _ensure_no_collision(owner, site, state, selector)
     change.prior, change.states = view, [find(change, view).part]
-    guard = _target_guard(live_guard(state), None if protection is None else protection.guard)
+    guard = _target_guard(live_guard(state), change.wanted_guard)
     target = (
         _whole_target(params, state, guard)
         if selector is None
@@ -2314,6 +2393,7 @@ async def impair_site(
     wrong = _shortfall(target.state, read, served=target.state.kind != "clean")
     if wrong is not None:
         raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
+    change.verified = read
     change.created.clear()
     change.emptied = read.side is not None and target.state.kind == "clean"
     # A device that is not in use yet can have the impairment that somebody else is about to
@@ -2321,11 +2401,11 @@ async def impair_site(
     there = find(change, read).part
     change.states = [there if there.impairs == change.asked.impairs else NOTHING]
     timer = None
-    if expire is not None and wants_timer(target.params, expire):
+    if wants_timer(target.params, expire, until=change.until):
         await _ensure_timer_clears(change, read, device, target.clear)
-        argv = timer_argv(clear_script(impairer, site, device, target.clear), expire)
+        clear = clear_script(impairer, site, device, target.clear)
         timer = await _start_timer(
-            change, argv, launch=launch, there=target.state, after=target.after
+            change, clear, expire, launch=launch, there=target.state, after=target.after
         )
     exempt = tuple(exempt_of(read.tree))
     return SiteRecord(
@@ -2343,13 +2423,9 @@ async def impair_sites(
 ) -> list[SiteRecord]:
     """Impair every site of *changes* with *params*, or leave each as it was; what was verified.
 
-    Every refusal that needs no tree is raised first, for every site, before
-    any timer is paused. Those that need the tree come from
-    :func:`impair_site`, once that site's timers are paused. That site is not
-    changed then, the earlier ones are put back, and the timers run on.
-
-    Once all are verified, nothing is rolled back any more. *made* says in the
-    error of :func:`retire_changes` that they are.
+    :func:`allow_changes`, then :func:`make_changes`. Once all are verified,
+    nothing is rolled back any more. *made* says in the error of
+    :func:`retire_changes` that they are.
 
     Raises:
         ImpairmentRefusedError: otto declines to change one of the sites.
@@ -2357,10 +2433,32 @@ async def impair_sites(
         UnfinishedCleanupError: every site was impaired, and a timer or a
             device that had to go may still be there.
     """
+    await allow_changes(changes)
+    records = await make_changes(changes, params, expire=expire, launch=launch)
+    await retire_changes(changes, made=made)
+    return records
+
+
+async def allow_changes(changes: list[SiteChange]) -> None:
+    """Raise every refusal of *changes* that needs no tree, before any timer is paused."""
     if len({change.site for change in changes}) != len(changes):
         raise AssertionError("one interface is changed once, for whoever asks for it")
     for change in changes:
         await ensure_site_allowed(change)
+
+
+async def make_changes(
+    changes: list[SiteChange], params: ImpairmentParams, *, expire: int | None, launch: Launch
+) -> list[SiteRecord]:
+    """Impair every site of *changes*, which are allowed; when one fails, put all of them back.
+
+    A refusal that needs the tree comes from :func:`impair_site`, once that
+    site's timers are paused. That site is not changed then, the earlier ones
+    are put back, and the timers run on.
+
+    When this returns, the timers it paused are still paused, for
+    :func:`retire_changes`.
+    """
     begun: list[SiteChange] = []
     records: list[SiteRecord] = []
     try:
@@ -2375,7 +2473,6 @@ async def impair_sites(
         # An interrupt must leave nothing half impaired either.
         await undo_changes(begun, exc)
         raise
-    await retire_changes(changes, made=made)
     return records
 
 

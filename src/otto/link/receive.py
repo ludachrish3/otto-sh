@@ -327,10 +327,12 @@ def hook_kind(qdisc_output: str, filter_output: str, target: str | None) -> Hook
 
 
 def parse_receive_side(
-    netdev: str, links: dict[str, LinkInfo], *, qdisc_output: str, filter_output: str
+    device: str, links: dict[str, LinkInfo], *, qdisc_output: str, filter_output: str
 ) -> ReceiveSide:
-    """Read what *netdev* has on its receiving side: its qdiscs, its hook's filters, *links*."""
-    device = ifb_name(links[device_named(netdev, links)].index)
+    """Read what an interface has on its receiving side: its qdiscs, its hook's filters, *links*.
+
+    *device* is the name of otto's device for it, there or not.
+    """
     info = links.get(device)
     taken = info is not None and not is_own(info)
     if taken:
@@ -948,12 +950,12 @@ async def read_receive_side(
     """
     if links is None:
         links = await read_links(host, strict=strict)
-    interface_index(host, netdev, links)
+    device = serving_device(host, netdev, links)
     qdiscs = await read_listing(host, qdisc_command(netdev))
     if strict:
         ensure_qdiscs_readable(qdiscs)
     filters = await _hook_filters(host, netdev, strict=strict)
-    return parse_receive_side(netdev, links, qdisc_output=qdiscs, filter_output=filters)
+    return parse_receive_side(device, links, qdisc_output=qdiscs, filter_output=filters)
 
 
 async def has_own_hook(host: Any, own: OwnDevice, qdisc_output: str) -> bool:

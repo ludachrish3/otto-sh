@@ -9,7 +9,6 @@ import asyncio
 import contextlib
 import dataclasses
 import itertools
-import logging
 import re
 from typing import Any, ClassVar
 
@@ -51,7 +50,7 @@ from otto.link.sitecore import (
 )
 from otto.result import CommandResult
 
-from ._link_shared import SendsOnly
+from ._link_shared import SendsOnly, _warnings
 from ._receive_model import (
     BPF,
     LEGACY_FW,
@@ -63,7 +62,7 @@ from ._receive_model import (
     redirect_text,
     trial_commands,
 )
-from ._tc_render import ROOT_LINE, filter_show_text
+from ._tc_render import ROOT_LINE, filter_show_text, tree_state
 from ._timer_host import install_clock
 from .test_roots import LEAF_4, _CannotSay
 
@@ -131,8 +130,7 @@ async def _clear(
 
 
 def _state(host: ReceiveHost, device: str = IFB) -> ScopedState:
-    tree = host.tree(device)
-    return imp.parse_scoped(qdisc_output=tree.qdisc, filter_output=filter_show_text(tree.filters))
+    return tree_state(host.tree(device))
 
 
 def _own(host: ReceiveHost, selector: Selector | None) -> ImpairmentParams | None:
@@ -148,10 +146,6 @@ def _everything(host: ReceiveHost) -> object:
     ifbs = {name: (ifb.address, ifb.up) for name, ifb in host.rx.ifbs.items()}
     trees = {name: (t.qdisc, sorted(t.filters)) for name, t in host.trees.items() if t.qdisc}
     return ifbs, {k: list(v) for k, v in host.rx.hooks.items()}, trees, host.timers.running()
-
-
-def _warnings(caplog: pytest.LogCaptureFixture) -> str:
-    return "\n".join(r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
 
 
 async def _impaired(selector: Selector | None = None, *, expire: int | None = 600) -> ReceiveHost:
@@ -420,7 +414,9 @@ class TestAFailedChange:
             await _impair(host)
         assert host.rx.hooks == {DEV: []}
         assert host.rx.ifbs == {}
-        assert "has an empty ingress hook, and otto cannot tell who made it" in _warnings(caplog)
+        assert "has an empty ingress hook, and otto cannot tell who made it" in "\n".join(
+            _warnings(caplog)
+        )
 
     @pytest.mark.asyncio
     async def test_an_empty_hook_that_replaced_ottos_before_the_check_stays(self, caplog) -> None:
@@ -434,7 +430,9 @@ class TestAFailedChange:
             await _impair(host)
         assert host.rx.hooks == {DEV: []}
         assert host.rx.ifbs == {}
-        assert "has an empty ingress hook, and otto cannot tell who made it" in _warnings(caplog)
+        assert "has an empty ingress hook, and otto cannot tell who made it" in "\n".join(
+            _warnings(caplog)
+        )
 
     @pytest.mark.asyncio
     async def test_a_leg_that_became_protected_is_exempt_in_what_is_put_back(self) -> None:
@@ -465,7 +463,7 @@ class TestAnInstallThatWasKilled:
                     assert (await _clear(host)).cleared, n
                     assert host.rx.ifbs == {}, n
                     assert host.rx.hooks == ({DEV: []} if hook else {}), n
-                    assert ("has an empty ingress hook" in _warnings(caplog)) == hook
+                    assert ("has an empty ingress hook" in "\n".join(_warnings(caplog))) == hook
                 elif hook:
                     with pytest.raises(ValueError, match="It is empty"):
                         await _impair(host, selector=selector)
@@ -522,7 +520,7 @@ class TestClear:
         assert outcome.kept == "its ingress hook holds something otto did not create"
         assert _state(host) == ScopedState.clean()
         assert host.rx.hooks == {DEV: [IFB]}
-        said = _warnings(caplog)
+        said = "\n".join(_warnings(caplog))
         assert "test1/eth1.100 (in) is not impaired any more" in said
         assert "otto's device ottoifb2 was kept" in said
 
@@ -561,7 +559,9 @@ class TestClear:
         outcome = await _clear(host, selector)
         assert _state(host) == ScopedState.clean()
         assert "everything it receives is lost" in outcome.kept
-        assert "'sudo ip link set dev ottoifb2 up' on test1 ends that" in _warnings(caplog)
+        assert "'sudo ip link set dev ottoifb2 up' on test1 ends that" in "\n".join(
+            _warnings(caplog)
+        )
 
     @SCOPES
     @pytest.mark.asyncio
@@ -619,7 +619,7 @@ class TestWhatSomebodyElseHasAPartIn:
         outcome = await _clear(host, selector)
         assert outcome.cleared
         assert "eth1.100 has a clsact hook otto did not create" in outcome.kept
-        assert "eth1.100 has a clsact hook otto did not create" in _warnings(caplog)
+        assert "eth1.100 has a clsact hook otto did not create" in "\n".join(_warnings(caplog))
         assert _state(host) == ScopedState.clean()
         assert list(host.rx.ifbs) == [IFB]
         assert host.rx.hooks == {DEV: []}
@@ -637,7 +637,7 @@ class TestWhatSomebodyElseHasAPartIn:
         outcome = await _clear(host, selector)
         assert (outcome.cleared, outcome.kept) == (True, why)
         assert f"is not impaired any more, but otto's device ottoifb2 was kept, because {why}" in (
-            _warnings(caplog)
+            "\n".join(_warnings(caplog))
         )
         for _ in range(2):
             assert _state(host) == ScopedState.clean()
@@ -655,7 +655,7 @@ class TestWhatSomebodyElseHasAPartIn:
         await undo_changes([change], RuntimeError("a later end failed"))
         assert _state(host) == ScopedState.clean()
         assert host.rx.ifbs[IFB].up
-        assert "which may send packets to it" in _warnings(caplog)
+        assert "which may send packets to it" in "\n".join(_warnings(caplog))
 
     @pytest.mark.parametrize("kind", ["ingress", "clsact"])
     @SCOPES
@@ -984,7 +984,7 @@ class TestAnUndoBesideSomebodyElse:
         assert _state(host) == ScopedState.clean()
         assert list(host.rx.ifbs) == [IFB]
         assert host.timers.alive() == []
-        assert "otto's device ottoifb2 was kept" in _warnings(caplog)
+        assert "otto's device ottoifb2 was kept" in "\n".join(_warnings(caplog))
 
     @pytest.mark.asyncio
     async def test_a_filter_added_while_the_tree_is_cleared_stays(self) -> None:
@@ -1042,7 +1042,7 @@ class TestAnUndoBesideSomebodyElse:
         host.rx.foreign[DEV] = MIRROR
         await undo_changes([change], RuntimeError("a later end failed"))
         said = "was not put back as it was: what it receives does not go through otto's device"
-        assert said in _warnings(caplog)
+        assert said in "\n".join(_warnings(caplog))
 
     @pytest.mark.asyncio
     async def test_a_lost_answer_does_not_stop_the_taking_down(self, caplog) -> None:
@@ -1051,7 +1051,7 @@ class TestAnUndoBesideSomebodyElse:
         host.timers.lost = imp.clear_command(IFB)
         await undo_changes([change], RuntimeError("a later end failed"))
         assert host.rx.clean
-        assert "did not say whether" in _warnings(caplog)
+        assert "did not say whether" in "\n".join(_warnings(caplog))
 
     @pytest.mark.asyncio
     async def test_a_tree_somebody_put_there_since_is_not_replaced(self, caplog) -> None:
@@ -1062,7 +1062,7 @@ class TestAnUndoBesideSomebodyElse:
         await undo_changes([change], RuntimeError("a later end failed"))
         assert host.tree(IFB).qdisc == FOREIGN_TREE
         assert host.timers.alive() == []
-        said = _warnings(caplog)
+        said = "\n".join(_warnings(caplog))
         assert "was not put back as it was: a qdisc otto did not create is there now" in said
 
 
@@ -1145,7 +1145,7 @@ class TestExpiry:
         await undo_changes([change], RuntimeError("a later end failed"))
         assert _everything(host) == before
         assert host.timers.running() == [earlier]
-        assert _warnings(caplog) == ""
+        assert "\n".join(_warnings(caplog)) == ""
         host.timers.fire(earlier)
         assert host.rx.clean
 
@@ -1182,7 +1182,7 @@ class TestTheTimerAfterARestoreThatFailed:
         await self._undone(host, selector, "tc qdisc")
         assert _own(host, selector) == BOTH, "the premise: the restore did not take"
         assert host.timers.running() == [host.timers.newest()]
-        assert "was not put back as it was" in _warnings(caplog)
+        assert "was not put back as it was" in "\n".join(_warnings(caplog))
         host.timers.fire(host.timers.newest())
         assert host.rx.clean
 
@@ -1200,7 +1200,7 @@ class TestTheTimerAfterARestoreThatFailed:
         await undo_changes([change], RuntimeError("a later end failed"))
         assert host.rx.clean
         assert host.timers.alive() == []
-        assert "was not put back as it was" in _warnings(caplog)
+        assert "was not put back as it was" in "\n".join(_warnings(caplog))
 
     @pytest.mark.asyncio
     async def test_a_device_made_again_whose_address_the_host_changed_goes(self, caplog) -> None:
@@ -1218,7 +1218,7 @@ class TestTheTimerAfterARestoreThatFailed:
         await undo_changes([change], RuntimeError("a later end failed"))
         assert host.rx.clean
         assert change.created == set()
-        assert "is not there as otto made it" in _warnings(caplog)
+        assert "is not there as otto made it" in "\n".join(_warnings(caplog))
 
     @SCOPES
     @pytest.mark.asyncio
@@ -1229,7 +1229,7 @@ class TestTheTimerAfterARestoreThatFailed:
         await impair_site(change, L5, expire=None, launch=launch_timer)
         host.rx.ifbs[IFB].up = False
         await undo_changes([change], RuntimeError("a later end failed"))
-        said = _warnings(caplog)
+        said = "\n".join(_warnings(caplog))
         assert "was not put back as it was: everything it receives is lost" in said
         assert host.rx.clean
         assert host.timers.alive() == []
@@ -1255,7 +1255,7 @@ class TestATimerThatEndedWithoutClearing:
             await _impair(host, ImpairmentParams(jitter_ms=5.0), selector, site=site)
         assert host.timers.alive() == []
         assert (await view_site(host, imp, site)).tree.kind != "clean", "the premise"
-        said = _warnings(caplog)
+        said = "\n".join(_warnings(caplog))
         assert f"on {site.describe()} has no expire timer any more" in said
         line = "otto link repair edge" + ("" if selector is None else " --port 5201 --proto tcp")
         assert f"until you run '{line}'" in said
@@ -1271,14 +1271,14 @@ class TestATimerThatEndedWithoutClearing:
             await task
         assert host.timers.alive() == []
         assert (await view_site(host, imp, site)).tree.kind != "clean", "the premise"
-        assert f"on {site.describe()} has no expire timer any more" in _warnings(caplog)
+        assert f"on {site.describe()} has no expire timer any more" in "\n".join(_warnings(caplog))
 
     @pytest.mark.asyncio
     async def test_a_repair_clears_it_and_has_nothing_to_say(self, site, selector, caplog) -> None:
         host = await self._held(site, selector)
         assert (await _clear(host, selector, site=site)).cleared
         assert (await view_site(host, imp, site)).tree.kind == "clean"
-        assert _warnings(caplog) == ""
+        assert "\n".join(_warnings(caplog)) == ""
 
 
 class TestBothWaysOfOneInterface:
@@ -1369,9 +1369,7 @@ BOTH_WAYS = pytest.mark.parametrize("site", [SENDS, SITE], ids=["out", "in"])
 
 def _tree_on(host: ReceiveHost, site: Site) -> ScopedState:
     """The tree of *site*, as otto reads it."""
-    if site.way is Way.IN:
-        return _state(host)
-    return imp.parse_scoped(qdisc_output=host.qdisc, filter_output=filter_show_text(host.filters))
+    return _state(host) if site.way is Way.IN else tree_state(host)
 
 
 def _ports_on(host: ReceiveHost, site: Site) -> dict[Selector, ImpairmentParams]:
@@ -1435,7 +1433,7 @@ class TestARollbackLeavesWhatOthersMade:
         qdisc = there.qdisc
         await undo_changes([change], RuntimeError("a later end failed"))
         assert (host.tree(IFB) if site is SITE else host).qdisc == qdisc
-        assert f"{site.describe()} was not put back as it was" in _warnings(caplog)
+        assert f"{site.describe()} was not put back as it was" in "\n".join(_warnings(caplog))
 
     @BOTH_WAYS
     @SCOPES
@@ -1453,7 +1451,7 @@ class TestARollbackLeavesWhatOthersMade:
         theirs = _tree_on(host, site)
         await undo_changes([change], RuntimeError("a later end failed"))
         assert _tree_on(host, site) == theirs
-        assert f"{site.describe()} was not put back as it was" in _warnings(caplog)
+        assert f"{site.describe()} was not put back as it was" in "\n".join(_warnings(caplog))
 
     @BOTH_WAYS
     @SCOPES
@@ -1471,7 +1469,7 @@ class TestARollbackLeavesWhatOthersMade:
         await undo_changes([change], RuntimeError("a later end failed"))
         there = host.tree(IFB).qdisc if site is SITE else host.qdisc
         assert child in there
-        assert "a qdisc otto did not create" in _warnings(caplog)
+        assert "a qdisc otto did not create" in "\n".join(_warnings(caplog))
 
 
 class TestARollbackThatIsCutShort:
@@ -1506,7 +1504,7 @@ class TestARollbackThatIsCutShort:
         with pytest.raises(asyncio.CancelledError):
             await task
         assert _tree_on(host, site).kind != "clean", "the premise"
-        said = _warnings(caplog)
+        said = "\n".join(_warnings(caplog))
         assert f"putting {site.describe()} back was cut short" in said
         port = " --port 5201 --proto tcp" if selector else ""
         assert f"'otto link repair edge{port}' (both directions)" in said

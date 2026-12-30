@@ -19,7 +19,7 @@ The timer process's argv IS the state — discoverable via ``ps``, unambiguously
 otto's, owner-agnostic.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from ..host.daemon import dec, enc, encode_token, parse_ps_output, ps_scan_command, split_token
@@ -60,6 +60,9 @@ class ImpairTimer:
     """``None`` = a timer of the whole interface; set = a per-selector timer."""
     way: Way = Way.OUT
     """Whether it clears what the interface sends (v1 to v3) or receives (v4)."""
+    age_seconds: int | None = field(default=None, compare=False)
+    """How long it had run when it was listed; ``None`` when that could not be read. It does not
+    say which timer it is, so two readings of one timer are equal."""
 
 
 def encode_impair_sentinel(link_id: str, netdev: str) -> str:
@@ -198,8 +201,9 @@ def parse_impair_sentinel(token: str) -> tuple[str, str, Selector | None] | None
 
 def parse_impair_ps(output: str) -> list[ImpairTimer]:
     """Reconstruct live timers from :data:`IMPAIR_PS_COMMAND` output, whatever their version."""
-    found = (
-        parse_impair_timer(proc.pid, proc.token)
-        for proc in parse_ps_output(output, IMPAIR_SENTINEL_PREFIX)
-    )
-    return [timer for timer in found if timer is not None]
+    found: list[ImpairTimer] = []
+    for proc in parse_ps_output(output, IMPAIR_SENTINEL_PREFIX):
+        timer = parse_impair_timer(proc.pid, proc.token)
+        if timer is not None:
+            found.append(replace(timer, age_seconds=proc.age_seconds if proc.age_known else None))
+    return found

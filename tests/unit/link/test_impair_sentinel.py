@@ -143,3 +143,14 @@ class TestV4:
             "otto-impair:v4:in:lnk:eth1:x:::",
         ):
             assert parse_impair_timer(7, token) is None, token
+
+
+def test_a_scan_keeps_the_age() -> None:
+    """How long a timer has run is no part of which timer it is."""
+    token = encode_impair_sentinel("lnk", "eth1")
+    young, old, unreadable = parse_impair_ps(
+        "".join(f"  42 {age} {token} -c sleep 30 && true\n" for age in ("00:07", "01:02:03", "?"))
+    )
+    assert [t.age_seconds for t in (young, old, unreadable)] == [7, 3723, None]
+    assert young == old == unreadable == ImpairTimer(42, "lnk", "eth1", None)
+    assert len({young, old, unreadable}) == 1

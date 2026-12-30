@@ -440,6 +440,29 @@ def _can_drift_to(before: float | None, now: float | None) -> bool:
     return 0 <= round(before * 1e6) - round(now * 1e6) <= _MAX_DRIFT_NS
 
 
+def exactly(params: ImpairmentParams) -> ImpairmentParams:
+    """Return *params* with a zero in place of each one that is not set.
+
+    An explicit zero clears (:meth:`ImpairmentParams.merged_over`), so merged
+    over any impairment this leaves *params* and nothing else. Of empty *params*
+    it leaves nothing.
+    """
+    zeros = {f.name: "0" if f.name == "rate" else 0.0 for f in fields(params)}
+    given = {f.name: getattr(params, f.name) for f in fields(params)}
+    return ImpairmentParams(
+        **{name: zeros[name] if value is None else value for name, value in given.items()}  # ty: ignore[invalid-argument-type]
+    )
+
+
+def was_printed(params: ImpairmentParams) -> bool:
+    """Whether ``tc`` printed the parameters of an impairment that was read as *params*.
+
+    otto never applies an impairment without parameters. A ``tc`` that does not
+    know netem prints the qdisc, and in place of its parameters that it has some.
+    """
+    return not params.is_empty()
+
+
 # The impairer contract: what an impairer builds and parses back.
 
 FIRST_SELECTOR_BAND = 4
