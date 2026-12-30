@@ -16,6 +16,7 @@ The bounds here turn a hang into an error. Nothing waits for a fixed time.
 """
 
 import contextlib
+import math
 import os
 import re
 from collections.abc import Awaitable, Callable, Collection, Iterable
@@ -33,6 +34,7 @@ from ..host.daemon import (
     signal_groups_command,
 )
 from ..host.exit_status import ran_to_its_end
+from .commands import as_seconds, timer_script_in
 from .hostio import (
     LinkCommandFailedError,
     LinkHostUnreachableError,
@@ -97,6 +99,11 @@ class HeldTimer:
 
     clearing: bool = False
     """It is past its ``sleep``, so it has started its clear."""
+
+    ends_at: float | None = None
+    """When its ``sleep`` ends or ended, on :data:`otto.host.daemon.clock`; ``None`` when its age or
+    the length of its sleep cannot be read. The age of its shell stands for that of the ``sleep``,
+    and ``ps`` prints whole seconds, so it is about right and no better."""
 
 
 @final
@@ -283,6 +290,7 @@ async def pause_timers(
     into: list[HeldTimer],
     *,
     on_held: Callable[[], None] | None = None,
+    ready: Callable[[list[HeldTimer]], None] | None = None,
 ) -> None:
     """Pause every timer on *host* that *wanted* accepts, and list each one in *into*.
 
@@ -290,6 +298,9 @@ async def pause_timers(
     the first signal is sent, and leaves it only when it is seen gone. So
     *into* is right at every moment, for a caller that is cancelled or whose
     host stops answering half-way. *on_held* runs between the two.
+
+    *ready* gets the timers that were found before any of that. When it raises,
+    nothing was signalled and *into* has none of them.
 
     A timer found already paused is listed as :attr:`HeldTimer.found_stopped`.
     One that is past its sleep is listed as :attr:`HeldTimer.clearing` and
@@ -304,9 +315,12 @@ async def pause_timers(
     """
     found: list[HeldTimer] = []
     timers = await scan_timers(host, wanted)
-    awake = await identify_timers(host, timers, found) if timers else []
+    scanned = daemon.clock()
+    awake = await identify_timers(host, timers, found, scanned=scanned) if timers else []
     if not found:
         return
+    if ready is not None:
+        ready(found)
     into.extend(found)
     if on_held is not None:
         on_held()
@@ -327,7 +341,11 @@ async def hold_timers(host: Any, timers: list[HeldTimer]) -> None:
 
 
 async def identify_timers(
-    host: Any, timers: list[ImpairTimer], found: list[HeldTimer]
+    host: Any,
+    timers: list[ImpairTimer],
+    found: list[HeldTimer],
+    *,
+    scanned: float | None = None,
 ) -> list[int]:
     """List in *found* the process group each scanned timer leads; return those not all stopped.
 
@@ -335,7 +353,11 @@ async def identify_timers(
     One whose shell ended before the command it started is waited for. A
     process that only mentions a timer's tag never settles, and is the error
     this raises: its group is not otto's to signal.
+
+    *scanned* is when the scan showed their ages. Without it none of them says
+    when it ends.
     """
+    ages = {timer.pid: timer.age_seconds for timer in timers}
     by_group: dict[int, HeldTimer] = {}
     unsettled: list[int] = []
     awake: list[int] = []
@@ -356,7 +378,11 @@ async def identify_timers(
                 unsettled.append(timer.pid)
                 continue
             by_group[group] = HeldTimer(
-                replace(timer, pid=group), group, leader.args, found_stopped=leader.stopped
+                replace(timer, pid=group, age_seconds=ages.get(group)),
+                group,
+                leader.args,
+                found_stopped=leader.stopped,
+                ends_at=_end_of(leader.args, ages.get(group), scanned),
             )
         awake[:] = _awake(groups, by_group)
         return not unsettled
@@ -370,6 +396,15 @@ async def identify_timers(
     )
     found.extend(by_group.values())
     return awake
+
+
+def _end_of(args: str, age: int | None, scanned: float | None) -> float | None:
+    """Return when the timer with the command line *args*, *age* seconds old at *scanned*, ends."""
+    script = timer_script_in(args)
+    if script is None or age is None or scanned is None:
+        return None
+    ends = scanned - as_seconds(age) + script.sleep
+    return ends if math.isfinite(ends) else None
 
 
 async def _stop(host: Any, timers: list[HeldTimer], running: list[int]) -> None:

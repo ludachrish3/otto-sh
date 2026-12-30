@@ -53,7 +53,7 @@ from .manage import (
 )
 from .model import Link, LinkEndpoint
 from .options import ImpairRequest
-from .params import ImpairmentParams, LinkImpairer, Selector, selector_order
+from .params import ImpairmentParams, LinkImpairer, Selector, selector_order, was_printed
 from .placement import (
     LinkInfo,
     device_named,
@@ -92,6 +92,7 @@ from .site import (
 )
 from .sitecore import (
     Discarded,
+    Launch,
     SiteChange,
     SiteView,
     clear_site,
@@ -368,14 +369,10 @@ def _entries_of(site: Site, view: SiteView) -> list[HostImpairment]:
 
 
 def _with_params(entry: HostImpairment, params: ImpairmentParams) -> HostImpairment:
-    """Return *entry* as the impairment *params*, or as a leftover when ``tc`` printed none.
-
-    otto never applies an impairment without parameters. A ``tc`` that does not
-    know netem prints the qdisc, and in place of its parameters that it has some.
-    """
-    if params.is_empty():
-        return replace(entry, leftover=_UNPRINTED)
-    return replace(entry, params=params)
+    """Return *entry* as the impairment *params*, or as a leftover when ``tc`` printed none."""
+    if was_printed(params):
+        return replace(entry, params=params)
+    return replace(entry, leftover=_UNPRINTED)
 
 
 def _warning(view: SiteView) -> str:
@@ -484,6 +481,43 @@ async def impair(
             interface is as it was, or the log says what is not.
         UnfinishedCleanupError: the interface was impaired, and something old may be left.
     """
+    planned = await _planned(host, request, interface, direction)
+    if isinstance(planned, HostImpairReport):
+        return planned
+    records = await impair_sites(
+        planned.changes,
+        request.params,
+        expire=request.expire,
+        launch=planned.launch,
+        made=planned.made,
+    )
+    return planned.report(records)
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Planned:
+    """What an impair of one interface is about to do, with nothing changed yet."""
+
+    host_id: str
+    changes: list[SiteChange]
+    launch: Launch
+
+    made: str
+    """What an error says when the change was made and something old is left."""
+
+    def report(self, records: list[SiteRecord]) -> HostImpairReport:
+        """Return the report of *records*, one for each of :attr:`changes`."""
+        return HostImpairReport(host_id=self.host_id, applied=tuple(map(_applied, records)))
+
+
+async def _planned(
+    host: Any, request: ImpairRequest, interface: str | None, direction: Way | str | None
+) -> HostImpairReport | _Planned:
+    """Choose what an impair of *host* changes, and refuse what can be refused by then.
+
+    In a dry run it is the report, and *host* was sent no command.
+    """
     ways = _ways(direction)
     asked = _before_asking(host, interface, ways, request.selector)
     impairer, named = asked.impairer, asked.named
@@ -499,16 +533,14 @@ async def impair(
     _ensure_impairable(netdev)
     interface_index(host, netdev, links)
     protection = await protection_on(resolved_lab(host), host, netdev, seen)
-    records = await impair_sites(
-        [_change(host, impairer, site, request.selector, protection) for site in sites],
-        request.params,
-        expire=request.expire,
+    return _Planned(
+        host_id=host.id,
+        changes=[_change(host, impairer, site, request.selector, protection) for site in sites],
         launch=functools.partial(
             launch_timer, instead=_instead_of_a_timer(host, netdev, ways, request.selector)
         ),
         made=f"{host.id}/{netdev} was impaired as asked",
     )
-    return HostImpairReport(host_id=host.id, applied=tuple(map(_applied, records)))
 
 
 @final

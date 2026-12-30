@@ -6,6 +6,7 @@ the commands instead of ordering the impairer's builders itself, and
 :func:`timer_argv` is the one place a timer's command line is assembled.
 """
 
+import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -18,6 +19,7 @@ from .receive import own_device_condition, removal_script, root_condition
 
 __all__ = [
     "SitePlan",
+    "TimerScript",
     "clear_script_in",
     "covers",
     "earlier_selector_clear_script",
@@ -30,6 +32,7 @@ __all__ = [
     "site_commands",
     "site_plan",
     "timer_argv",
+    "timer_script_in",
     "whole_clear_script",
 ]
 
@@ -377,18 +380,44 @@ def timer_argv(clear_script: str, expire: int) -> list[str]:
     return ["bash", "-c", f"sleep {int(expire)} && {clear_script}"]
 
 
-_TIMER_ARGS_RE = re.compile(r"\S+ -c sleep \d+ && (?P<clear>.+)")
+def as_seconds(number: int | str) -> float:
+    """Return *number*, of any size, as seconds; infinite when it is too large for a float."""
+    try:
+        return float(number)
+    except OverflowError:  # an int; a text of that size is infinite by itself
+        return math.inf
 
 
-def clear_script_in(args: str) -> str | None:
-    """Return the clear script of a running timer's command line *args*; ``None`` if it has none.
+_TIMER_ARGS_RE = re.compile(r"\S+ -c sleep (?P<sleep>\d+) && (?P<clear>.+)")
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TimerScript:
+    """What a timer was started to do."""
+
+    sleep: float
+    """How many seconds it waits first; infinite for a number that is too large for a float."""
+
+    clear: str
+    """The script it runs then."""
+
+
+def timer_script_in(args: str) -> TimerScript | None:
+    """Return what the running timer with the command line *args* does; ``None`` for no timer.
 
     The inverse of :func:`timer_argv`, on the line ``ps`` prints: the timer's
     tag in place of ``bash``, then ``-c`` and the script. The script comes
     back whole, for an exact comparison with the one otto writes.
     """
     found = _TIMER_ARGS_RE.fullmatch(args.strip())
-    return None if found is None else found["clear"]
+    return None if found is None else TimerScript(as_seconds(found["sleep"]), found["clear"])
+
+
+def clear_script_in(args: str) -> str | None:
+    """Return the clear script alone of :func:`timer_script_in`."""
+    script = timer_script_in(args)
+    return None if script is None else script.clear
 
 
 def whole_clear_script(

@@ -12,7 +12,6 @@ each interface. It has to come out of every test untouched and unsignalled.
 
 import asyncio
 import itertools
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -45,7 +44,8 @@ from otto.link.timers import HeldTimer, pause_timers
 from otto.result import CommandResult
 from otto.utils import Status
 
-from ._tc_render import ROOT_LINE, KernelHost, LabKernelHost, apply_tc, filter_show_text
+from ._link_shared import _warnings
+from ._tc_render import ROOT_LINE, KernelHost, LabKernelHost, apply_tc, filter_show_text, tree_state
 from ._timer_host import catch_force_exit_hooks, clear_steps, install_clock, stops, timer_line
 from .test_manage_impair import INPATH, LINK, TEST1_ADDR, TEST2_ADDR, FakeLab
 
@@ -77,11 +77,7 @@ def _host(host_id: str, ip: str, addr_text: str) -> LabKernelHost:
 
 
 def _state(host: LabKernelHost) -> ScopedState:
-    return imp.parse_scoped(qdisc_output=host.qdisc, filter_output=filter_show_text(host.filters))
-
-
-def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    return tree_state(host)
 
 
 @dataclass

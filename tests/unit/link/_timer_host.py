@@ -11,7 +11,9 @@ What it keeps from a real host: a timer leads its own process group, whose one
 other member is its ``sleep`` and then the command of its clear that is
 running; a stopped timer that comes due fires when it is continued; a killed
 one never fires; a clear stops at the first command that fails; and ``kill``
-exits 1 when one of several groups is gone, although it signalled the rest.
+exits 1 when one of several groups is gone, although it signalled the rest. The
+scan prints how old each process is by :data:`otto.host.daemon.clock`. Time that
+passes fires nothing: a timer comes due when a test says so.
 """
 
 import asyncio
@@ -23,7 +25,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from otto.host import daemon
-from otto.host.daemon import PS_FAILED, group_listing
+from otto.host.daemon import PS_FAILED, etime_seconds, group_listing
 from otto.link.commands import selector_clear_script, timer_argv, whole_clear_script
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Selector
@@ -35,6 +37,9 @@ _IF_RE = re.compile(r"if (?P<condition>.*); then (?P<then>.*); fi$")
 _LOOKS = ("q=", "case ", "printf ", "[ ")
 """How the steps of a clear begin that only read, or judge what was read."""
 _READ_STEP_RE = re.compile(r"q=\$\((?P<command>.+?)(?: 2>&1)?\)")
+_LONGEST = 10**9
+"""The oldest that a seeded timer can be; an older one only prints its age."""
+
 _CHILD = 100_000
 """Added to a seeded timer's pid for its child's."""
 _PS_PID = 77
@@ -48,6 +53,10 @@ class VirtualClock:
     now: float = 0.0
     sleeps: list[float] = field(default_factory=list)
 
+    def __call__(self) -> float:
+        """Return the time, as ``otto.host.daemon.clock`` does."""
+        return self.now
+
 
 def install_clock(monkeypatch: pytest.MonkeyPatch) -> VirtualClock:
     """Put every timer wait and kill settle on a :class:`VirtualClock`."""
@@ -58,7 +67,7 @@ def install_clock(monkeypatch: pytest.MonkeyPatch) -> VirtualClock:
         clock.sleeps.append(seconds)
 
     monkeypatch.setattr(daemon, "sleep", no_wait)
-    monkeypatch.setattr(daemon, "clock", lambda: clock.now)
+    monkeypatch.setattr(daemon, "clock", clock)
     return clock
 
 
@@ -82,6 +91,16 @@ class Proc:
     group: int
     args: str
     stat: str = "S"
+    started: float = field(default_factory=lambda: daemon.clock())  # noqa: PLW0108 — the clock installed by then
+    """When it began, on the clock of :mod:`otto.host.daemon`."""
+
+    age: str = ""
+    """What the scan prints for its age in place of the real one."""
+
+    def etime(self) -> str:
+        """Return its age as ``ps`` prints it, in whole seconds."""
+        hours, rest = divmod(int(daemon.clock() - self.started), 3600)
+        return self.age or f"{hours:02}:{rest // 60:02}:{rest % 60:02}"
 
 
 @dataclass
@@ -207,8 +226,13 @@ class TimerTable:
     def seed(self, ps_text: str) -> None:
         """Start the timers a scan's text lists: ``pid age tag -c sleep n && script`` lines."""
         for line in ps_text.splitlines():
-            pid, _age, args = line.split(maxsplit=2)
+            pid, age, args = line.split(maxsplit=2)
             self._start(int(pid), int(pid) + _CHILD, args)
+            for proc in (p for p in self.procs if p.group == int(pid)):
+                seconds = etime_seconds(age)
+                counted = seconds is not None and seconds <= _LONGEST
+                proc.age = "" if counted else age
+                proc.started = daemon.clock() - (seconds if counted else 0)
 
     def when(self, text: str, action: Callable[[], None], *, after: bool = False) -> None:
         """Run *action* once, before (or *after*) the next host command containing *text*."""
@@ -241,6 +265,26 @@ class TimerTable:
         there = [at for at, step in enumerate(timer.steps) if hold_at and hold_at in step]
         assert hold_at is None or len(there) >= nth, f"no {hold_at!r} in {timer.steps}"
         self._run(timer, hold_at=None if hold_at is None else there[nth - 1])
+
+    def comes_due(self, group: int) -> None:
+        """Move the clock to the end of the timer *group*'s sleep, and let it come due.
+
+        A test that needs an expiry then asserts what is left of the tree.
+        """
+        clock = daemon.clock
+        assert isinstance(clock, VirtualClock), "the test did not install the clock"
+        clock.now = max(clock.now, self.ends_at(group))
+        self.fire(group)
+
+    def sleep_of(self, group: int) -> int:
+        """Return how many seconds the timer *group* sleeps."""
+        [sleep] = [p for p in self.procs if p.group == group and p.pid != group]
+        return int(sleep.args.removeprefix("sleep "))
+
+    def ends_at(self, group: int) -> float:
+        """Return when the timer *group* comes due."""
+        [shell] = [p for p in self.procs if p.pid == group]
+        return shell.started + self.sleep_of(group)
 
     def alive(self) -> list[int]:
         """Return the groups that still have a process."""
@@ -315,7 +359,9 @@ class TimerTable:
 
     def _scan(self) -> str:
         return "".join(
-            f"{p.pid:>7}    05:00 {p.args}\n" for p in self.procs if " otto-impair:" in f" {p.args}"
+            f"{p.pid:>7} {p.etime():>8} {p.args}\n"
+            for p in self.procs
+            if " otto-impair:" in f" {p.args}"
         )
 
     def _groups(self) -> str:

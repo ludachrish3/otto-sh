@@ -102,7 +102,7 @@ from .route import (
     route_target,
 )
 from .sentinel import timer_sentinel
-from .site import Owner, Site, SiteOwner, repair_line, site_of
+from .site import Owner, Site, SiteOwner, SiteRecord, repair_line, site_of
 from .sitecore import (
     ClearOutcome,
     SiteChange,
@@ -1538,6 +1538,56 @@ async def impair_link(
     otherwise raise — because the preview needs this call's whole intent and a
     command string does not carry it.
     """
+    planned = await _planned_impair(
+        lab, ident=ident, params=params, from_host=from_host, expire=expire, selector=selector
+    )
+    if isinstance(planned, ImpairReport):
+        return planned
+    records = await impair_sites(
+        planned.changes, params, expire=expire, launch=launch_timer, made=planned.made
+    )
+    return planned.report(records)
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _PlannedLink:
+    """What an impair of one link is about to do, with nothing changed yet."""
+
+    link_id: str
+    placements: list[list[Placement]]
+    """What lands on the site of each of :attr:`changes`, in their order."""
+
+    changes: list[SiteChange]
+
+    @property
+    def made(self) -> str:
+        """What an error says when the change was made and something old is left."""
+        return f"link {self.link_id} was impaired as asked"
+
+    def report(self, records: list[SiteRecord]) -> ImpairReport:
+        """Return the report of *records*, one for each of :attr:`changes`, by placement."""
+        applied = [
+            AppliedPlacement(placement, record.params, record.selector, exempt=list(record.exempt))
+            for record, placements in zip(records, self.placements, strict=True)
+            for placement in placements
+        ]
+        return ImpairReport(self.link_id, applied)
+
+
+async def _planned_impair(
+    lab: "LabView",
+    *,
+    ident: str,
+    params: ImpairmentParams,
+    from_host: str | None,
+    expire: int | None,
+    selector: Selector | None,
+) -> ImpairReport | _PlannedLink:
+    """Choose what an impair of link *ident* changes, and refuse what can be refused by then.
+
+    In a dry run it is the report, and no host was sent a command.
+    """
     link = find_link(lab=lab, ident=ident)
     _ensure_endpoints_are_loaded(lab, link)
     directions = resolve_directions(link, from_host)
@@ -1557,19 +1607,7 @@ async def impair_link(
         owner = _link_owner(link, placements[0])
         protection = resolved.protection[placements[0]]
         changes.append(SiteChange(host, impairer_for(host), site, owner, selector, protection))
-    records = await impair_sites(
-        changes,
-        params,
-        expire=expire,
-        launch=launch_timer,
-        made=f"link {link.id} was impaired as asked",
-    )
-    applied = [
-        AppliedPlacement(placement, record.params, record.selector, exempt=list(record.exempt))
-        for record, placements in zip(records, grouped.values(), strict=True)
-        for placement in placements
-    ]
-    return ImpairReport(link.id, applied)
+    return _PlannedLink(link_id=link.id, placements=list(grouped.values()), changes=changes)
 
 
 async def repair_link(

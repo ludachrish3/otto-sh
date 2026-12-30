@@ -177,6 +177,80 @@ class TestPause:
         assert held.group == 4242
 
     @pytest.mark.asyncio
+    async def test_a_held_timer_says_when_it_ends(self, clock: VirtualClock) -> None:
+        clock.now = 100.0
+        host = _host(f"4242 00:20 {WHOLE} -c sleep 60 && true\n")
+        [held] = await _pause(host)
+        assert held.ends_at == 140.0
+
+    @pytest.mark.asyncio
+    async def test_when_it_ends_is_counted_from_the_scan(self, clock: VirtualClock) -> None:
+        """The age is as old as the scan, however long otto takes to identify the timer."""
+        clock.now = 100.0
+        host = _host(f"4242 00:20 {WHOLE} -c sleep 60 && true\n")
+        host.timers.when(group_listing(), lambda: setattr(clock, "now", 109.0))
+        [held] = await _pause(host)
+        assert held.ends_at == 140.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("child_first", [False, True], ids=["shell first", "child first"])
+    async def test_when_it_ends_is_by_the_age_of_its_shell(
+        self, clock: VirtualClock, child_first: bool
+    ) -> None:
+        """A child that has not begun its own command yet is in the scan as well."""
+        clock.now = 100.0
+        host = _host(f"4242 00:20 {WHOLE} -c sleep 60 && true\n")
+        [leader, child] = host.timers.procs
+        child.args, child.started = leader.args, clock.now
+        if child_first:
+            host.timers.procs.reverse()
+        [held] = await _pause(host)
+        assert (held.group, held.timer.pid, held.ends_at) == (4242, 4242, 140.0)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "line",
+        [
+            f"4242 ? {WHOLE} -c sleep 60 && true\n",
+            f"4242 00:20 {WHOLE} -c sleep 1m && true\n",
+            f"4242 {'9' * 310} {WHOLE} -c sleep 60 && true\n",
+            f"4242 {'9' * 5000} {WHOLE} -c sleep 60 && true\n",
+            f"4242 {'9' * 310} {WHOLE} -c sleep {'9' * 310} && true\n",
+            f"4242 00:20 {WHOLE} -c sleep {'9' * 310} && true\n",
+            f"4242 00:20 {WHOLE} -c sleep {'9' * 5000} && true\n",
+        ],
+        ids=[
+            "age",
+            "sleep",
+            "an age over all floats",
+            "an age over all digits",
+            "both over all floats",
+            "a sleep over all floats",
+            "a sleep over all digits",
+        ],
+    )
+    async def test_an_end_that_cannot_be_read_is_none(self, line: str) -> None:
+        [held] = await _pause(_host(line))
+        assert held.ends_at is None
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_before_the_first_signal(self) -> None:
+        host = _host(WHOLE_LINE, PORT_LINE)
+        shown: list[int] = []
+        held: list[HeldTimer] = []
+
+        def refuse(found: list[HeldTimer]) -> None:
+            shown.extend(timer.group for timer in found)
+            assert held == [], "the caller holds none of them yet"
+            raise ValueError("not these")
+
+        with pytest.raises(ValueError, match="not these"):
+            await pause_timers(host, _any, held, ready=refuse)
+        assert shown == [4242, 5252]
+        assert held == []
+        assert host.timers.signals == []
+
+    @pytest.mark.asyncio
     async def test_a_process_that_only_mentions_the_tag_is_an_error_and_gets_no_signal(
         self,
     ) -> None:

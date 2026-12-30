@@ -13,6 +13,7 @@ import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,6 +45,7 @@ from otto.link.receive import (
     read_receive_side,
     redirect_commands,
     removal_script,
+    serving_device,
 )
 from otto.link.site import Site, SiteOwner
 from otto.link.sitecore import SiteChange, clear_site
@@ -245,9 +247,10 @@ CASES = [
 
 
 def _parse(state: Captured, netdev: str = CAPTURED_DEV) -> ReceiveSide:
+    links = parse_ip_link(state.links)
     return parse_receive_side(
-        netdev,
-        parse_ip_link(state.links),
+        serving_device(SimpleNamespace(id="test1"), netdev, links),
+        links,
         qdisc_output=state.qdisc,
         filter_output=state.filters,
     )

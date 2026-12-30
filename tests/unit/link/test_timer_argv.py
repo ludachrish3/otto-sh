@@ -4,6 +4,7 @@ import shlex
 
 import pytest
 
+from otto.link.commands import TimerScript, clear_script_in, timer_argv, timer_script_in
 from otto.link.manage import impair_link
 from otto.link.netem import NetEmImpairer
 from otto.link.params import ImpairmentParams, ScopedState, Selector
@@ -83,3 +84,17 @@ async def test_restoring_a_foreign_state_is_one_root_delete() -> None:
     change = SiteChange(host, NetEmImpairer(), site, owner)
     await rebuild_tree(change, "eth1.100", ScopedState.foreign(), ScopedState.clean())
     assert host.sudo_commands == ["tc qdisc del dev eth1.100 root"]
+
+
+@pytest.mark.parametrize("clear", [WHOLE_SCRIPT, PORT_SCRIPT], ids=["whole", "port"])
+def test_the_script_is_read_back(clear: str) -> None:
+    _bash, *rest = timer_argv(clear, 45)
+    line = " ".join(["otto-impair:v1:edge:eth1.100", *rest])
+    assert timer_script_in(line) == TimerScript(sleep=45, clear=clear)
+    assert clear_script_in(line) == clear
+
+
+@pytest.mark.parametrize("line", ["", "sleep 45", "x -c sleep 45", "x -c sleep soon && true"])
+def test_a_line_that_is_no_timer_has_no_script(line: str) -> None:
+    assert timer_script_in(line) is None
+    assert clear_script_in(line) is None

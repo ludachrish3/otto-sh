@@ -4,8 +4,6 @@ A change that asks for complete answers takes one that was cut off for a failed
 read, wherever in the change it comes. What a link asks is as it was.
 """
 
-import logging
-
 import pytest
 
 from otto.host.daemon import group_listing
@@ -29,6 +27,7 @@ from otto.link.sitecore import (
 )
 from otto.result import CommandResult
 
+from ._link_shared import _warnings
 from ._receive_model import SECOND_FILTER, ReceiveHost
 from ._tc_render import GUARDED_ROOT_LINE, ROOT_LINE
 from ._timer_host import install_clock
@@ -96,10 +95,6 @@ async def _guard_alone() -> ReceiveHost:
         netdev=IFB, guard=Guard(destination_ports=frozenset({22}))
     )
     return host
-
-
-def _warnings(caplog: pytest.LogCaptureFixture) -> str:
-    return "\n".join(r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
 
 
 SAID = "(gave no usable answer|could not be read)"
@@ -199,8 +194,8 @@ class TestACompleteRead:
         _cut_off(host, "tc qdisc show")
         await undo_changes([change], failed.value)
         assert host.sudo_commands == [], "nothing is written over what is not known"
-        assert "was not put back as it was" in _warnings(caplog)
-        assert "gave no usable answer" in _warnings(caplog)
+        assert "was not put back as it was" in "\n".join(_warnings(caplog))
+        assert "gave no usable answer" in "\n".join(_warnings(caplog))
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
