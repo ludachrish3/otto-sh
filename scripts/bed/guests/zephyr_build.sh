@@ -14,6 +14,14 @@
 #   verify [GROUP...] [--out DIR]
 #                         whether DIR holds a complete build of each group, of this checkout's
 #                         inputs: the one definition of "complete" that an installer asks.
+#
+# The directory of `build` also holds, for a group that has a `qemu_sdk` in the table (x86), the
+# `hosttools` tarball of that SDK, downloaded once by `build` and held to the table's checksum;
+# `verify` holds it to that checksum too and refuses a directory without it. The image of a runner
+# installs the SDK's qemu from this file (`qemu DIR`; the lab VM has the file too and does not read
+# it), so that no lane downloads the qemu. Not everything is covered: `build` and `workspaces` still
+# install a full SDK, and the `setup.sh -h` of that install downloads its host tools again by
+# itself, unchecked.
 #   inputs [GROUP...]     the manifest of everything the groups' firmware is built from.
 #   workspaces GROUP...   what `build` sets up and nothing it builds: for each Zephyr version the
 #                         groups use, the venv, the workspace (reset, updated, patched) and the SDK
@@ -23,14 +31,16 @@
 #                         directory first, writable by the user). A group is named, never all of
 #                         them, and no option is taken. Held to the same ownership rules as
 #                         `build`, without --adopt.
-#   qemu                  install only the qemu the x86 guests run: the `hosttools` tarball of the SDK
-#                         that `groups.x86.qemu_sdk` pins, held to the table's checksum and unpacked
-#                         (and relocated by the installer it carries) at the install root's SDK path,
-#                         where zephyr.sh looks for the qemu. The install root is the table's, not
-#                         $HOME. It installs into a directory that does not exist, and refuses
-#                         any that does, empty or not, naming it: a whole SDK, a person's directory
-#                         or what a failed installer left. `build` without --adopt refuses a
-#                         directory that holds only the qemu by its ordinary preflight, as not its own.
+#   qemu DIR              install only the qemu the x86 guests run, from the `hosttools` tarball that
+#                         `build` left in DIR (the firmware directory) for the SDK that
+#                         `groups.x86.qemu_sdk` pins. It downloads nothing: the tarball is held to
+#                         the table's checksum before it is unpacked (and relocated by the installer
+#                         it carries) at the install root's SDK path, where zephyr.sh looks for the
+#                         qemu. The install root is the table's, not $HOME. It installs into a
+#                         directory that does not exist, and refuses any that does, empty or not,
+#                         naming it: a whole SDK, a person's directory or what a failed installer
+#                         left. `build` without --adopt refuses a directory that holds only the qemu
+#                         by its ordinary preflight, as not its own.
 #
 # The guests, versions, SDKs and every list of files are in scripts/bed/zephyr_guests.json and are
 # read through scripts/bed/zephyr_guests.py; this script restates none of them.
@@ -117,7 +127,7 @@ zephyr_table() {
 }
 
 zephyr_usage() {
-    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...] | workspaces GROUP... | qemu" >&2
+    echo "usage: $(basename "$0") packages | build [GROUP...] [--out DIR] [--adopt] | verify [GROUP...] [--out DIR] | inputs [GROUP...] | workspaces GROUP... | qemu DIR" >&2
     exit 2
 }
 
@@ -287,22 +297,80 @@ zephyr_west() {
     env -i ${keep[@]+"${keep[@]}"} WEST_CONFIG_GLOBAL=/dev/null WEST_CONFIG_SYSTEM=/dev/null west "$@"
 }
 
-# zephyr_sdk_download SDK KIND TARBALL PART: download TARBALL of the SDK to PART and hold it to the
-# table's KIND (minimal, hosttools) checksum for this host; a download that fails or does not match
-# is removed and refused. The one download-and-check of every SDK tarball.
-zephyr_sdk_download() {
-    local sdk=$1 kind=$2 tarball=$3 part=$4 want got
-    want=$(zephyr_table sdk-sum "$sdk" "$(zephyr_sdk_host)" "$kind")
-    if ! wget -q -O "$part" "$SDK_URL/v$sdk/$tarball"; then
-        rm -f "${part:?}"
-        bed_fail "the Zephyr SDK $sdk cannot be downloaded"
+# zephyr_sdk_check SDK KIND FILE: whether FILE is the table's KIND (minimal, hosttools) tarball of the
+# SDK for this host, by checksum. Says what is wrong and returns 1 when it is not; removes nothing.
+# The one check of every SDK tarball: a download, a firmware directory and the qemu install ask it.
+# It runs in conditions, where `set -e` is off, so each step's status is looked at here; a pin that
+# is empty or is not a sha256 is refused, never compared.
+zephyr_sdk_check() {
+    local sdk=$1 kind=$2 file=$3 host want got
+    host=$(zephyr_sdk_host) || return 1
+    want=$(zephyr_table sdk-sum "$sdk" "$host" "$kind") || return 1
+    if ! [[ $want =~ ^[0-9a-f]{64}$ ]]; then
+        echo "$(basename "$0"): the table's $kind checksum for Zephyr SDK $sdk on $host is '$want', not a sha256" >&2
+        return 1
     fi
-    got=$(sha256sum "$part")
+    got=$(sha256sum "$file") || return 1
     got=${got%% *}
     if [ "$got" != "$want" ]; then
-        rm -f "${part:?}"
-        bed_fail "the Zephyr SDK $sdk download has the wrong checksum: $got, the table pins $want"
+        echo "$(basename "$0"): the Zephyr SDK $sdk $kind tarball $file has the wrong checksum: $got, the table pins $want" >&2
+        return 1
     fi
+}
+
+# zephyr_sdk_download SDK KIND TARBALL PART: download TARBALL of the SDK to PART and hold it to the
+# table's KIND checksum; a download that fails or does not match is removed and refused, once:
+# wget is told not to try again, and nothing here does. A refusal says how the last request ended
+# (the status line when the server answered, wget's own line when no answer came) and the URL,
+# never wget's progress. The one download of every SDK tarball.
+zephyr_sdk_download() {
+    local sdk=$1 kind=$2 tarball=$3 part=$4 url said status last
+    url=$SDK_URL/v$sdk/$tarball
+    if ! said=$(wget --tries=1 --no-verbose --server-response -O "$part" "$url" 2>&1); then
+        rm -f "${part:?}"
+        last=$(tail -n 1 <<<"$said")
+        status=$last
+        # An answer of the server is its last status line; a request that got none (a refused
+        # connection after a redirect) is told by wget's last line, never by the redirect before it.
+        if [[ $last == *"ERROR "[0-9]* ]]; then
+            status=$(grep -o 'HTTP/[0-9.]* [0-9][0-9]*.*' <<<"$said" | tail -n 1 || true)
+            [ -n "$status" ] || status=$last
+        fi
+        bed_fail "the Zephyr SDK $sdk cannot be downloaded: $url answered: ${status:-nothing}"
+    fi
+    zephyr_sdk_check "$sdk" "$kind" "$part" || {
+        rm -f "${part:?}"
+        exit 1
+    }
+}
+
+# zephyr_qemu_sdk GROUP: the SDK whose qemu the group's guests run, empty for a group with none.
+zephyr_qemu_sdk() {
+    zephyr_table qemu-sdk "$1"
+}
+
+# zephyr_hosttools_file DIR SDK: where DIR holds the hosttools tarball of SDK for this host: the one
+# place that names it, for `build`, `verify` and `qemu`.
+zephyr_hosttools_file() {
+    local host
+    host=$(zephyr_sdk_host) || return 1
+    echo "$1/hosttools-$2_$host.tar.xz"
+}
+
+# zephyr_hosttools GROUP: leave the hosttools tarball of the group's qemu SDK in OUT, if the group
+# has one, unless OUT holds it already, whole. Downloaded in the scratch directory and moved in.
+zephyr_hosttools() {
+    local sdk file
+    sdk=$(zephyr_qemu_sdk "$1")
+    [ -n "$sdk" ] || return 0
+    file=$(zephyr_hosttools_file "$OUT" "$sdk") || exit 1
+    if [ -f "$file" ] && zephyr_sdk_check "$sdk" hosttools "$file" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "${file:?}"
+    echo "=== downloading the host tools of Zephyr SDK $sdk ==="
+    zephyr_sdk_download "$sdk" hosttools "hosttools_$(zephyr_sdk_host).tar.xz" "$WORK/hosttools.part"
+    mv "$WORK/hosttools.part" "$file"
 }
 
 # zephyr_sdk_unpack SDK TOOLCHAIN: download the minimal tarball, hold it to the table's checksum, and
@@ -326,24 +394,24 @@ zephyr_sdk_unpack() {
     rmdir "$scratch"
 }
 
-# zephyr_qemu: the `qemu` verb (see the header). The tarball relocates itself with the installer it
-# carries, which names the final directory, so it is unpacked in place.
+# zephyr_qemu DIR: the `qemu` verb (see the header). The tarball relocates itself with the installer
+# it carries, which names the final directory, so it is unpacked in place.
 zephyr_qemu() {
-    local sdk root dir qemu tarball part installer
+    local sdk root dir qemu tarball installer
     zephyr_guest_lib
-    sdk=$(zephyr_table get groups.x86.qemu_sdk) || exit $?
+    sdk=$(zephyr_qemu_sdk x86) || exit $?
+    [ -n "$sdk" ] || bed_fail "the table names no qemu SDK for the x86 guests"
     root=$(zephyr_table get install_root) || exit $?
     dir=$root/zephyr-sdk-$sdk
     qemu=$(guest_sdk_qemu "$root" "$sdk")
     [ ! -e "$dir" ] || bed_fail "$dir exists: the qemu verb installs into a directory that does not, and leaves this one as it is"
-    tarball=hosttools_$(zephyr_sdk_host).tar.xz
-    part=$root/$tarball.part
+    tarball=$(zephyr_hosttools_file "$1" "$sdk") || exit 1
+    [ -f "$tarball" ] || bed_fail "$tarball is missing: the firmware job's directory holds the host tools of Zephyr SDK $sdk"
+    zephyr_sdk_check "$sdk" hosttools "$tarball" || exit 1
     mkdir -p "$root"
     echo "=== installing the qemu of Zephyr SDK $sdk ==="
-    zephyr_sdk_download "$sdk" hosttools "$tarball" "$part"
     mkdir "$dir"
-    tar xf "$part" -C "$dir"
-    rm -f "${part:?}"
+    tar xf "$tarball" -C "$dir"
     for installer in "$dir"/*hosttools*standalone*.sh; do
         [ -e "$installer" ] || continue
         bash "$installer" -y -d "$dir"
@@ -688,6 +756,10 @@ zephyr_build() {
         zephyr_table inputs "$group" >"$work/$group.manifest"
         rm -f "${OUT:?}/$group.manifest" "${OUT:?}/$group.sha256"
     done
+    # Before the long part: a refused download ends the run before the first build.
+    for group in "${GROUP_ARGS[@]}"; do
+        zephyr_hosttools "$group"
+    done
     zephyr_each_version "$versions" "$rows"
     for group in "${GROUP_ARGS[@]}"; do
         local units=()
@@ -710,7 +782,7 @@ zephyr_build() {
 # zephyr_verify: DIR holds, for each group, a manifest that is this checkout's, an elf for every
 # guest of the group, and the checksum each elf was recorded with.
 zephyr_verify() {
-    local group want have unit recorded actual listed rows unit_list
+    local group want have unit recorded actual listed rows unit_list sdk file
     zephyr_args "$@"
     [ "$ADOPT" -eq 0 ] || zephyr_usage
     rows=$(zephyr_table guests "${GROUP_ARGS[@]}")
@@ -736,6 +808,12 @@ zephyr_verify() {
         done <<<"$unit_list"
         [ "$(wc -l <"$OUT/$group.sha256")" -eq "$listed" ] ||
             bed_fail "$OUT/$group.sha256 lists more than the $group guests"
+        sdk=$(zephyr_qemu_sdk "$group")
+        if [ -n "$sdk" ]; then
+            file=$(zephyr_hosttools_file "$OUT" "$sdk") || exit 1
+            [ -f "$file" ] || bed_fail "$file is missing: the $group build holds the host tools of Zephyr SDK $sdk"
+            zephyr_sdk_check "$sdk" hosttools "$file" || exit 1
+        fi
     done
 }
 
@@ -790,8 +868,8 @@ workspaces)
     zephyr_workspaces "$@"
     ;;
 qemu)
-    [ "$#" -eq 1 ] || zephyr_usage
-    zephyr_qemu
+    [ "$#" -eq 2 ] || zephyr_usage
+    zephyr_qemu "$2"
     ;;
 *) zephyr_usage ;;
 esac

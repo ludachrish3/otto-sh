@@ -353,7 +353,7 @@ guest's own module on `test1` over ssh and expects the refusal, and loads the sa
 skipped on the local bed.
 
 The Dockerfile has a `base` stage (systemd, the tools, `base.sh`'s packages, the login, the
-units, `boot.sh` and the setting that keeps a module from loading, below) and four targets:
+units, `boot.sh` and the setting that keeps a module from loading, below) and five targets:
 
 - `host` is `base` and every role's packages, the image above: `test1` to `test3`.
 - `busybox` is `host` and the BusyBox guest script's files and packages: `test1` when it runs that
@@ -362,10 +362,16 @@ units, `boot.sh` and the setting that keeps a module from loading, below) and fo
   and the launcher `qemu_guest.py` that its unit runs): `test1` and `test2` when the view names the
   lab `modules`. BusyBox is beside it so that `test1` can run both. A view that does not name
   `modules` builds and runs exactly the targets it always did.
-- `zephyr` is `base` and the Zephyr and reboot guest scripts' files and packages, with the SDK's
-  `qemu-system-i386` (the image build runs `zephyr_build.sh qemu`, which holds the download to the
-  checksum of `scripts/bed/zephyr_guests.json`): `test4`. That host has no role in `hosts.json` and
-  so none of a role's packages: the bed reap reads a host with the docker command as a docker host.
+- `chaos` is `base` and the Zephyr and reboot guest scripts' files and packages, without the SDK's
+  QEMU: `test4` in a view that has no Zephyr guest (`make chaos`), which has no firmware directory.
+  That host has no role in `hosts.json` and so none of a role's packages: the bed reap reads a host
+  with the docker command as a docker host.
+- `zephyr` is `chaos` and the SDK's `qemu-system-i386`: `test4` when it runs the Zephyr guests. The
+  firmware job's directory (`--firmware`) holds the SDK's host tools, which `zephyr_build.sh build`
+  downloaded once and holds to the checksum of `scripts/bed/zephyr_guests.json`; `up` gives that
+  directory to `docker build` as the build context `firmware`, and the image build runs
+  `zephyr_build.sh qemu` on it, checking the checksum again. No lane downloads the QEMU, and the
+  tarball is not in a layer. The two images have two tags, `runner-chaos` and `runner-zephyr`.
 
 `target_of` in `runner_bed.py` chooses a host's target from its roles and its guest scripts, by no
 name, and refuses a combination no target serves; `up` builds each target its view needs once.
@@ -493,12 +499,15 @@ does. By case:
   script wants a file the fill did not make; compare `names` with the script's download functions.
 
 What still reaches the network while a bed comes up on a runner: the apt downloads of the image
-build and its Zephyr SDK tarball (`docker build` in `up`, before any guest starts); Docker Hub for a
+build (`docker build` in `up`, before any guest starts); Docker Hub for a
 name the base-images mirror lacks; and the reboot guest's first boot, where cloud-init installs
 `packages` of `scripts/render_chaos_guest_seed.py` from the Ubuntu archive through the guest's NAT
 NIC. A change that bakes those packages into the guest's image, or serves them from the runner,
-takes the last one away. The Zephyr SDK tarball of the image build is the one download of these with
-no retry (`wget`, where apt retries).
+takes the last one away. The QEMU of the Zephyr SDK is no longer one of them: the firmware job
+downloads it once, and the image builds read it from the firmware directory. One Zephyr SDK
+download is still made by the SDK itself: the `setup.sh -h` of a full SDK install (the firmware
+build and `workspaces`) fetches host tools on its own. A refused download of the SDK's tarballs
+that the recipe makes is not retried and says what the server answered.
 
 Run on its own, it reports and does not block. Nothing requires it, and it is a workflow of its
 own, so a red run holds no merge and no Dependabot bump. It starts on every pull request to `main`,

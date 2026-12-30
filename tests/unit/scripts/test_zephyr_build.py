@@ -6,6 +6,7 @@ build runs is the Vagrantfile's old provisioners, written out below from the tab
 from the script.
 """
 
+import fnmatch
 import hashlib
 import re
 import shutil
@@ -15,8 +16,10 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests._fixtures.gitrepo import git_env
+from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._zephyr_build_harness import FIRMWARE, ZephyrBed
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -30,6 +33,9 @@ X86_BUILT = ["v2_7_fat_ram", "v3_7_fat_ram", "v3_7_lfs", "v4_4_lfs"]
 """The same, in the order a build takes them: version by version."""
 ARM = ["cov", "cov44", "no_fs_arm"]
 SCRIPT_REL = "scripts/bed/guests/zephyr_build.sh"
+HOSTTOOLS = f"hosttools-0.16.8_{HOST}.tar.xz"
+"""What the firmware directory calls the qemu SDK's host tools (the URL's own name is
+``hosttools_<host>.tar.xz``)."""
 
 
 def _append(path: Path) -> None:
@@ -143,7 +149,7 @@ def test_a_clean_x86_build_makes_each_version_a_workspace_and_a_guest_per_row(be
 def test_the_x86_build_leaves_each_elf_the_group_checksums_and_the_group_manifest(bed):
     _built(bed, "x86")
     assert sorted(p.name for p in bed.out.iterdir()) == sorted(
-        [*(f"{u}.elf" for u in X86), "x86.manifest", "x86.sha256"]
+        [*(f"{u}.elf" for u in X86), HOSTTOOLS, "x86.manifest", "x86.sha256"]
     )
     sums = (bed.out / "x86.sha256").read_text().splitlines()
     assert sums == [
@@ -171,6 +177,7 @@ def test_no_group_builds_both_and_each_version_is_set_up_once(bed):
     assert sorted(p.name for p in bed.out.iterdir()) == sorted(
         [
             *(f"{u}.elf" for u in X86 + ARM),
+            HOSTTOOLS,
             "arm.manifest",
             "arm.sha256",
             "x86.manifest",
@@ -208,9 +215,10 @@ def test_an_output_directory_is_taken_from_out(bed, tmp_path):
 
 def test_a_toolchain_is_what_the_group_needs_and_an_sdk_is_downloaded_once_and_checked(bed):
     run = _built(bed, "x86")
-    urls = [c for c in run.calls if c.startswith("wget")]
+    urls = [c for c in run.calls if c.startswith("wget") and "minimal" in c]
     assert urls == [
-        f"wget -q -O {bed.home}/zephyr-sdk-{sdk}_{HOST}_minimal.tar.xz.part "
+        f"wget --tries=1 --no-verbose --server-response "
+        f"-O {bed.home}/zephyr-sdk-{sdk}_{HOST}_minimal.tar.xz.part "
         f"{SDK_URL}/v{sdk}/zephyr-sdk-{sdk}_{HOST}_minimal.tar.xz"
         for sdk in ("0.16.8", "1.0.1")
     ]
@@ -250,10 +258,13 @@ def test_a_download_that_is_not_the_pinned_one_is_refused_and_extracts_nothing(b
     assert not (bed.out / "x86.manifest").exists()
 
 
-def test_an_sdk_download_that_fails_leaves_no_sdk_directory(bed):
+def test_an_sdk_download_that_fails_leaves_no_sdk_directory_and_says_what_the_server_answered(bed):
     (bed.state / "sdk" / f"zephyr-sdk-0.16.8_{HOST}_minimal.tar.xz").unlink()
     run = bed.run_script("build", "x86")
     assert run.returncode != 0
+    assert "HTTP/1.1 404" in run.stderr
+    assert f"{SDK_URL}/v0.16.8/zephyr-sdk-0.16.8_{HOST}_minimal.tar.xz" in run.stderr
+    assert "ERROR 404" not in run.stderr, "the server's answer, not wget's own lines"
     assert not (bed.home / "zephyr-sdk-0.16.8").exists()
     assert not list(bed.home.glob("*.part"))
 
@@ -462,6 +473,170 @@ def test_the_manifest_is_the_one_read_before_the_build_began(bed):
     assert "other inputs" in verdict.stderr
 
 
+# --- the host tools of the qemu SDK: downloaded once, into the firmware directory ---------------
+
+
+def _downloads_of_hosttools(run) -> "list[str]":
+    return [c for c in run.calls if c.startswith("wget") and "hosttools" in c]
+
+
+def test_an_x86_build_leaves_the_hosttools_of_the_qemu_sdk_in_the_firmware_directory(bed):
+    run = _built(bed, "x86")
+    [download] = _downloads_of_hosttools(run)
+    assert download.endswith(f"{SDK_URL}/v0.16.8/hosttools_{HOST}.tar.xz")
+    assert (bed.out / HOSTTOOLS).read_bytes() == (
+        bed.state / "sdk" / f"hosttools_{HOST}.tar.xz"
+    ).read_bytes()
+    assert not list(bed.out.glob("*.part"))
+    assert not list(bed.home.glob("*.part"))
+    assert not [c for c in run.calls if c.startswith("setup.sh") and "hosttools" in c]
+
+
+def test_an_arm_build_downloads_no_hosttools_and_leaves_none(bed):
+    run = _built(bed, "arm")
+    assert _downloads_of_hosttools(run) == []
+    assert not list(bed.out.glob("hosttools*"))
+    assert bed.run_script("verify", "arm").returncode == 0
+
+
+def test_a_second_build_keeps_the_hosttools_it_holds_and_downloads_nothing(bed):
+    _built(bed, "x86")
+    before = (bed.out / HOSTTOOLS).stat().st_mtime_ns
+    run = _built(bed, "x86")
+    assert _downloads_of_hosttools(run) == []
+    assert (bed.out / HOSTTOOLS).stat().st_mtime_ns == before
+
+
+def test_a_build_downloads_again_the_hosttools_that_are_not_the_pinned_ones(bed):
+    _built(bed, "x86")
+    (bed.out / HOSTTOOLS).write_bytes(b"cut off")
+    run = _built(bed, "x86")
+    assert len(_downloads_of_hosttools(run)) == 1
+    assert bed.run_script("verify", "x86").returncode == 0
+
+
+def test_a_refused_hosttools_download_ends_the_build_before_any_other_work_and_says_why(bed):
+    (bed.state / "refuse").write_text("403\n")
+    run = bed.run_script("build", "x86")
+    assert run.returncode == 1
+    assert "HTTP/1.1 403" in run.stderr
+    assert f"{SDK_URL}/v0.16.8/hosttools_{HOST}.tar.xz" in run.stderr
+    assert "ERROR" not in run.stderr, "wget's own lines are not echoed"
+    assert len(_downloads_of_hosttools(run)) == 1, "a refusal is not retried"
+    assert not [c for c in run.calls if c.startswith(("west", "setup.sh"))]
+    assert not list(bed.out.glob("hosttools*"))
+    assert bed.run_script("verify", "x86").returncode == 1
+
+
+def _reader_answers_the_hosttools_pin_from_the_environment(bed: ZephyrBed) -> None:
+    """Make the checkout's reader answer ``sdk-sum ... hosttools`` with ``$STUB_PIN``, whatever the
+    table holds: the reader refuses a malformed pin in the table itself, before any shell sees it,
+    so the shell's own check of the answer is reached only this way."""
+    reader = bed.checkout / "scripts/bed/zephyr_guests.py"
+    text = reader.read_text(encoding="utf-8")
+    line = '        return [table["sdks"][sdk][arch][kind]]'
+    assert line in text, "premise: the lookup is this line"
+    reader.write_text(
+        text.replace(
+            line,
+            '        return [__import__("os").environ["STUB_PIN"]] if kind == "hosttools" else '
+            '[table["sdks"][sdk][arch][kind]]',
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize(
+    "pin", ["", "not-a-checksum", "A" * 64, "1" * 63], ids=["empty", "word", "upper", "short"]
+)
+def test_a_pin_that_is_not_a_sha256_is_refused_by_the_build_the_verify_and_the_qemu_verb(bed, pin):
+    _reader_answers_the_hosttools_pin_from_the_environment(bed)
+    good = bed.table["sdks"]["0.16.8"][HOST]["hosttools"]
+    built = bed.run_script("build", "x86", STUB_PIN=good)
+    assert built.returncode == 0, built.stderr
+    assert bed.run_script("verify", "x86", STUB_PIN=good).returncode == 0
+    # The verify first: a build that is refused has withdrawn the manifest.
+    for args in (("verify", "x86"), ("build", "x86")):
+        run = bed.run_script(*args, STUB_PIN=pin)
+        assert run.returncode == 1, args
+        assert "not a sha256" in run.stderr, args
+    redone = bed.run_script("build", "x86", STUB_PIN=pin)
+    assert redone.returncode == 1
+    assert "not a sha256" in redone.stderr
+    assert not list(bed.out.glob("hosttools*")), "what was downloaded is removed"
+    sdk = _qemu_at_home(bed)
+    shutil.rmtree(sdk, ignore_errors=True)
+    only = bed.run_script("qemu", str(_firmware_with_hosttools(bed)), STUB_PIN=pin)
+    assert only.returncode == 1
+    assert "not a sha256" in only.stderr
+    assert not sdk.exists()
+    assert not [c for c in only.calls if c.startswith("wget")]
+
+
+def test_a_host_of_another_architecture_is_refused_by_the_verify_and_the_qemu_verb(bed):
+    _qemu_at_home(bed)
+    qemu = bed.run_script("qemu", str(_firmware_with_hosttools(bed)), STUB_MACHINE="riscv64")
+    assert qemu.returncode == 1
+    assert "riscv64" in qemu.stderr
+    _built(bed, "x86")
+    verify = bed.run_script("verify", "x86", STUB_MACHINE="riscv64")
+    assert verify.returncode == 1
+    assert "riscv64" in verify.stderr
+
+
+def test_a_host_of_another_architecture_gets_no_download_of_a_name_with_no_host_in_it(bed):
+    run = bed.run_script("build", "x86", STUB_MACHINE="riscv64")
+    assert run.returncode == 1
+    assert "riscv64" in run.stderr
+    assert [c for c in run.calls if c.startswith("wget")] == [], "nothing is asked of the network"
+    assert not list(bed.out.glob("hosttools*"))
+
+
+def test_a_redirect_and_then_a_refused_connection_is_reported_as_the_refusal_not_the_redirect(bed):
+    (bed.state / "refuse").write_text("redirect-then-no-connection\n")
+    run = bed.run_script("build", "x86")
+    assert run.returncode == 1
+    assert "Connection refused" in run.stderr
+    assert "302" not in run.stderr
+    assert f"{SDK_URL}/v0.16.8/hosttools_{HOST}.tar.xz" in run.stderr
+
+
+def test_wget_is_told_to_try_once(bed):
+    run = bed.run_script("build", "x86")
+    assert run.returncode == 0, run.stderr
+    downloads = [c for c in run.calls if c.startswith("wget")]
+    assert downloads
+    assert all(c.startswith("wget --tries=1 ") for c in downloads)
+
+
+def test_a_hosttools_download_that_is_not_the_pinned_one_is_refused_and_kept_nowhere(bed):
+    bed.edit_table(lambda t: t["sdks"]["0.16.8"][HOST].update(hosttools="0" * 64))
+    run = bed.run_script("build", "x86")
+    assert run.returncode == 1
+    assert "wrong checksum" in run.stderr
+    assert not list(bed.out.glob("hosttools*"))
+    assert not list(bed.out.rglob("*.part"))
+
+
+def test_the_firmware_artifact_holds_every_file_a_build_leaves_and_verify_asks_for(bed):
+    """The firmware job hands the lanes the files its upload step lists, and each lane runs
+    ``verify`` on them: a kind of file the build leaves and the list lacks fails every lane."""
+    workflow = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())
+    [upload] = [
+        s for s in workflow["jobs"]["firmware"]["steps"] if "Hand the firmware" in s.get("name", "")
+    ]
+    globs = upload["with"]["path"].split()
+    _built(bed)
+    left = sorted(p.name for p in bed.out.iterdir())
+    for name in left:
+        assert any(fnmatch.fnmatch(f"firmware/{name}", g) for g in globs), name
+    handed = bed.root / "handed"
+    handed.mkdir()
+    for name in left:
+        shutil.copy(bed.out / name, handed / name)
+    assert bed.run_script("verify", "--out", str(handed)).returncode == 0
+
+
 # --- verify: what a complete group is ---------------------------------------------------------
 
 
@@ -515,6 +690,53 @@ def test_verify_refuses_a_missing_manifest_or_checksum_file(bed):
     run = bed.run_script("verify", "x86")
     assert run.returncode == 1
     assert "x86.manifest" in run.stderr
+
+
+def test_verify_refuses_a_missing_hosttools_tarball_naming_it(bed):
+    _built(bed, "x86")
+    (bed.out / HOSTTOOLS).unlink()
+    run = bed.run_script("verify", "x86")
+    assert run.returncode == 1
+    assert HOSTTOOLS in run.stderr
+
+
+def test_verify_refuses_a_hosttools_tarball_that_is_not_the_pinned_one_naming_it(bed):
+    _built(bed, "x86")
+    (bed.out / HOSTTOOLS).write_bytes(b"another tarball")
+    run = bed.run_script("verify", "x86")
+    assert run.returncode == 1
+    assert HOSTTOOLS in run.stderr
+    assert "wrong checksum" in run.stderr
+
+
+def test_a_changed_hosttools_pin_or_qemu_sdk_is_other_inputs_so_a_new_cache_key(bed):
+    """The firmware job's cache key is the hash of ``inputs``: what decides the tarball is in it."""
+    # A second SDK that can be the qemu SDK needs its pins first: they are the baseline's.
+    for arch in ("linux-x86_64", "linux-aarch64"):
+        bed.edit_table(lambda t, arch=arch: t["sdks"]["1.0.1"][arch].update(hosttools="2" * 64))
+    _built(bed, "x86")
+    assert bed.run_script("verify", "x86").returncode == 0, "the baseline is a complete build"
+    before = bed.run_script("inputs", "x86")
+    assert before.returncode == 0, before.stderr
+    held = bed.table["sdks"]["0.16.8"][HOST]["hosttools"]
+
+    bed.edit_table(lambda t: t["sdks"]["0.16.8"][HOST].update(hosttools="1" * 64))
+    pin = bed.run_script("inputs", "x86")
+    assert pin.returncode == 0, pin.stderr
+    assert pin.stdout != before.stdout, "the pin alone changed"
+    run = bed.run_script("verify", "x86")
+    assert run.returncode == 1
+    assert "other inputs" in run.stderr
+
+    bed.edit_table(lambda t: t["sdks"]["0.16.8"][HOST].update(hosttools=held))
+    again = bed.run_script("inputs", "x86")
+    assert again.returncode == 0, again.stderr
+    assert again.stdout == before.stdout, "put back, it is the baseline again"
+
+    bed.edit_table(lambda t: t["groups"]["x86"].update(qemu_sdk="1.0.1"))
+    sdk = bed.run_script("inputs", "x86")
+    assert sdk.returncode == 0, sdk.stderr
+    assert sdk.stdout != before.stdout, "the qemu SDK alone changed"
 
 
 @pytest.mark.parametrize(
@@ -944,7 +1166,7 @@ def test_an_sdk_with_no_mark_of_a_set_up_is_never_taken_for_half_made(bed):
     assert _snapshot(*bed.home.glob("zephyr-sdk-*")) == before
 
 
-# --- the qemu verb: only the qemu of the x86 guests' SDK -----------------------------------------
+# --- the qemu verb: only the qemu of the x86 guests' SDK, from the firmware directory -----------
 
 QEMU = "sysroots/x86_64-pokysdk-linux/usr/bin/qemu-system-i386"
 
@@ -955,37 +1177,66 @@ def _qemu_at_home(bed: ZephyrBed) -> Path:
     return bed.home / f"zephyr-sdk-{bed.table['groups']['x86']['qemu_sdk']}"
 
 
-def test_the_qemu_verb_downloads_the_hosttools_checks_them_and_runs_their_installer(bed):
+def _firmware_with_hosttools(bed: ZephyrBed) -> Path:
+    """A directory that holds the host tools as the firmware job leaves them."""
+    where = bed.root / "firmware-job"
+    where.mkdir()
+    shutil.copy(bed.state / "sdk" / f"hosttools_{HOST}.tar.xz", where / HOSTTOOLS)
+    return where
+
+
+def test_the_qemu_verb_installs_from_the_given_directory_and_downloads_nothing(bed):
     sdk = _qemu_at_home(bed)
-    run = bed.run_script("qemu")
+    run = bed.run_script("qemu", str(_firmware_with_hosttools(bed)))
     assert run.returncode == 0, run.stderr
     assert (sdk / QEMU).is_file()
     assert (sdk / QEMU).stat().st_mode & 0o111
-    downloads = [c for c in run.calls if c.startswith("wget")]
-    assert len(downloads) == 1
-    assert downloads[0].endswith(f"{SDK_URL}/v0.16.8/hosttools_{HOST}.tar.xz")
+    assert not [c for c in run.calls if c.startswith("wget")]
     assert f"hosttools-installer -y -d {sdk}" in run.calls
     assert not [c for c in run.calls if c.startswith("setup.sh")]
     assert not list(bed.home.glob("*.part"))
 
 
+def test_the_qemu_verb_installs_from_what_a_build_left(bed):
+    sdk = _qemu_at_home(bed)
+    _built(bed, "x86")
+    shutil.rmtree(sdk)
+    run = bed.run_script("qemu", str(bed.out))
+    assert run.returncode == 0, run.stderr
+    assert (sdk / QEMU).is_file()
+    assert not [c for c in run.calls if c.startswith("wget")]
+
+
 def test_the_qemu_verb_fails_when_the_installer_of_the_tarball_fails(bed):
     sdk = _qemu_at_home(bed)
-    run = bed.run_script("qemu", STUB_INSTALLER_FAIL="1")
+    where = str(_firmware_with_hosttools(bed))
+    run = bed.run_script("qemu", where, STUB_INSTALLER_FAIL="1")
     assert run.returncode != 0
-    again = bed.run_script("qemu")
+    again = bed.run_script("qemu", where)
     assert again.returncode != 0, "what the failed installer left is refused, not taken for done"
     assert str(sdk) in again.stderr
 
 
-def test_the_qemu_verb_refuses_a_download_that_is_not_the_pinned_one(bed):
+def test_the_qemu_verb_refuses_a_tarball_that_is_not_the_pinned_one_before_unpacking(bed):
     sdk = _qemu_at_home(bed)
-    bed.edit_table(lambda t: t["sdks"]["0.16.8"]["linux-x86_64"].__setitem__("hosttools", "0" * 64))
-    run = bed.run_script("qemu")
+    where = _firmware_with_hosttools(bed)
+    (where / HOSTTOOLS).write_bytes(b"another tarball")
+    run = bed.run_script("qemu", str(where))
     assert run.returncode != 0
     assert "wrong checksum" in run.stderr
     assert not sdk.exists()
-    assert not list(bed.home.glob("*.part"))
+    assert (where / HOSTTOOLS).read_bytes() == b"another tarball", "a given file is never removed"
+
+
+def test_the_qemu_verb_refuses_a_directory_without_the_tarball_naming_the_file(bed):
+    sdk = _qemu_at_home(bed)
+    empty = bed.root / "empty"
+    empty.mkdir()
+    run = bed.run_script("qemu", str(empty))
+    assert run.returncode != 0
+    assert HOSTTOOLS in run.stderr
+    assert not sdk.exists()
+    assert not [c for c in run.calls if c.startswith("wget")]
 
 
 def test_the_qemu_verb_refuses_every_existing_directory_naming_it_and_leaves_it(bed):
@@ -993,7 +1244,7 @@ def test_the_qemu_verb_refuses_every_existing_directory_naming_it_and_leaves_it(
     _built(bed, "x86")
     assert (sdk / QEMU).is_file(), "the oracle: a whole SDK has its qemu"
     before = _snapshot(sdk)
-    run = bed.run_script("qemu")
+    run = bed.run_script("qemu", str(bed.out))
     assert run.returncode != 0
     assert str(sdk) in run.stderr
     assert not [c for c in run.calls if c.startswith("wget")]
@@ -1002,7 +1253,7 @@ def test_the_qemu_verb_refuses_every_existing_directory_naming_it_and_leaves_it(
 
 def test_build_refuses_a_directory_that_holds_only_the_qemu_before_it_touches_anything(bed):
     sdk = _qemu_at_home(bed)
-    assert bed.run_script("qemu").returncode == 0
+    assert bed.run_script("qemu", str(_firmware_with_hosttools(bed))).returncode == 0
     before = _snapshot(bed.home)
     run = bed.run_script("build", "x86")
     assert run.returncode != 0
@@ -1012,8 +1263,9 @@ def test_build_refuses_a_directory_that_holds_only_the_qemu_before_it_touches_an
     assert _snapshot(bed.home) == before, "no workspace, venv, manifest or output was made"
 
 
-def test_the_qemu_verb_takes_no_argument(bed):
-    run = bed.run_script("qemu", "x86")
+@pytest.mark.parametrize("args", [(), ("a", "b")], ids=["no directory", "two"])
+def test_the_qemu_verb_takes_one_directory(bed, args):
+    run = bed.run_script("qemu", *args)
     assert run.returncode == 2
     assert "usage" in run.stderr
     assert run.calls == []

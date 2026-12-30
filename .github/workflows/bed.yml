@@ -299,7 +299,11 @@ jobs:
   # recipe line of the build, and no `restore-keys`, so a changed input never meets older bytes.
   # What comes out of the cache is verified like what a build makes, and a directory that does not
   # verify fails here, naming the file: it is never rebuilt in silence. Only a build that verified
-  # saves the cache. A clean build takes about nine minutes.
+  # saves the cache. A clean build takes about nine minutes. The directory also holds the SDK's
+  # host tools (its qemu), downloaded here once and held to the checksum of the table, and each
+  # lane's image build installs the qemu from this directory, so no lane downloads the qemu. The
+  # build below still installs a full SDK, whose own `setup.sh -h` downloads host tools again, as
+  # does the step of the guests lanes that makes Zephyr workspaces: those downloads stay.
   # A run with no guests lane skips it, bar a push to `main`, which builds it for the cache.
   firmware:
     name: firmware
@@ -343,6 +347,7 @@ jobs:
             firmware/*.manifest
             firmware/*.sha256
             firmware/*.elf
+            firmware/hosttools-*.tar.xz
           if-no-files-found: error
           overwrite: true
 

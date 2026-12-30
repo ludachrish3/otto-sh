@@ -21,9 +21,11 @@ person) runs is in docs/contributing.md, "The bed on GitHub".
 ``up [--firmware DIR] [--images DIR] [--guest-files DIR]`` builds the image targets the view needs
 from the checkout, each once (``target_of`` chooses a host's from its roles and guest scripts:
 ``host`` for test1 to test3, ``busybox`` for test1 with its guests, ``modules`` for a host with a
-kernel-module guest (BusyBox beside it, so test1 can run both), ``zephyr`` for test4, which has no
-role), loads the kernel modules, makes the networks, starts the containers (each from its own
-target's image, with a one-line run file mounted: its host id and its guest scripts), checks
+kernel-module guest (BusyBox beside it, so test1 can run both), ``zephyr`` for test4 when it runs
+the Zephyr guests and ``chaos`` when it does not: both have no role, and only ``zephyr`` holds the
+SDK's qemu, which its build reads from ``--firmware DIR``, never from the network), loads the
+kernel modules, makes the networks, starts the containers (each from its own target's image, with a
+one-line run file mounted: its host id and its guest scripts), checks
 that every interface (eth0 to eth2) has its name and an address in its network, waits for every
 host's roles to finish (``otto-bed.service`` is ``active``; a role includes the docker host's image
 pulls and the guest scripts' installs; ``failed`` ends the wait at once, with that host's journal),
@@ -31,8 +33,9 @@ waits for every guest to answer (a login or shell prompt, a finished cloud-init,
 Ubuntu guest whose unit fails or restarts, or whose console says ``Kernel panic``, ends the wait at
 once, with that console) and runs ``scripts/lab_health.py``. A view with Zephyr guests needs
 ``--firmware DIR``: the firmware job's output, checked by ``zephyr_build.sh verify`` before anything
-starts and mounted read-only where ``zephyr.sh`` looks for it. ``--images DIR`` is the base-images
-job's output (``scripts/bed/base_images.py``): before anything is built it is verified and served
+starts, given to the image build and mounted read-only where ``zephyr.sh`` looks for it.
+``--images DIR`` is the base-images job's output (``scripts/bed/base_images.py``): before anything
+is built it is verified and served
 by a plain registry on the runner, which the runner's Docker and each container's Docker have as
 their mirror, so Docker Hub is asked only for a name the directory lacks. A view with guests that
 download files when they start (the BusyBox kernel and dropbear, the cloud image of the reboot
@@ -116,17 +119,22 @@ class Target:
     reads a host that has the docker command as a docker host)."""
     scripts: "frozenset[str]"
     """The guest scripts whose files and packages it holds; a host runs these or fewer."""
+    firmware: bool = False
+    """Whether its image is built from the firmware job's directory (the SDK's qemu is in it)."""
 
 
 TARGETS = (
     Target("host", True, frozenset()),
     Target("busybox", True, frozenset({"busybox"})),
     Target("modules", True, frozenset({"busybox", "ubuntu_modules"})),
-    Target("zephyr", False, frozenset({"zephyr", "chaos"})),
+    Target("chaos", False, frozenset({"chaos"})),
+    Target("zephyr", False, frozenset({"zephyr", "chaos"}), firmware=True),
 )
 """Every image target a host's container can be made from, in the order the first that serves a
 host is chosen. ``base`` (what every host has) is the Dockerfile's own and serves none. ``modules``
-comes after ``busybox``, so a view that names no module guest chooses what it always did."""
+comes after ``busybox``, so a view that names no module guest chooses what it always did. ``chaos``
+comes before ``zephyr``, so test4 without a Zephyr guest gets the image with no Zephyr qemu in it,
+and the two images have two tags."""
 
 
 def target_of(key: str, row: "dict[str, Any]", scripts: "Sequence[str]") -> Target:
@@ -151,12 +159,23 @@ def image_tag(target: Target) -> str:
     return f"{IMAGE_REPOSITORY}:runner-{target.name}"
 
 
-def build_command(target: Target) -> "list[str]":
+def build_command(target: Target, firmware: "Path | None" = None) -> "list[str]":
     """Return the one command that makes the image of *target*, from the checkout.
 
     Nothing publishes the image: every job builds the images of its own checkout, about a minute
-    on a runner for ``host``.
+    on a runner for ``host``. A target built from the firmware job's directory (*firmware*) is
+    given it as the build context ``firmware``, which the Dockerfile reads the SDK's qemu from.
+
+    Raises:
+        BedError: *target* needs the firmware directory and none is given, or one is given that
+            it does not use.
     """
+    if target.firmware != (firmware is not None):
+        raise BedError(
+            f"the {target.name} image is built "
+            f"{'from' if target.firmware else 'without'} the firmware directory"
+        )
+    context = ["--build-context", f"firmware={firmware}"] if firmware is not None else []
     return [
         "docker",
         "build",
@@ -164,6 +183,7 @@ def build_command(target: Target) -> "list[str]":
         BED_DOCKERFILE,
         "--target",
         target.name,
+        *context,
         "--tag",
         image_tag(target),
         ".",
@@ -1066,7 +1086,7 @@ def up(
         daemon_json = base_images.serve(shell, images, RUN_DIR, poll_s=poll_s)
     for target in TARGETS:
         if target in targets.values():
-            shell.run(build_command(target))
+            shell.run(build_command(target, mounted if target.firmware else None))
     for module in MODULES:
         shell.run(["modprobe", module], privileged=True)
     for command in network_commands(table):

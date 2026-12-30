@@ -12,6 +12,8 @@ is stood in for:
   and describe are what the recipe relies on);
 - ``wget``: copies the fixture SDK tarball named by the URL (a real ``.tar.xz`` whose ``setup.sh``
   logs its arguments and makes the toolchain directory, flat for 0.16 and under ``gnu/`` for 1.0);
+  when it cannot, it answers as ``wget --server-response`` does, ``404`` or the code in the state's
+  ``refuse`` file;
 - ``west``: logs, makes ``.west``, fails ``update`` a set number of times, and writes an ``elf``
   whose bytes are the build arguments, the SDK, and the marker files of the tree it was run in;
 - ``python3 -m venv`` and ``pip``: a directory with an ``activate``, and a log line;
@@ -62,12 +64,24 @@ echo "wget $*" >> "$STUB_STATE/log"
 while [ "$#" -gt 0 ]; do
     case "$1" in
     -O) out=$2; shift 2 ;;
-    -q) shift ;;
+    --no-verbose | --server-response | --tries=1) shift ;;
+    -*) echo "wget: unexpected option $1" >&2; exit 2 ;;
     *) url=$1; shift ;;
     esac
 done
 fixture="$STUB_STATE/sdk/$(basename "$url")"
-[ -f "$fixture" ] || { echo "wget: 404 $url" >&2; exit 8; }
+# What wget prints with --server-response: the answer's status line, then its own error line.
+if [ -f "$STUB_STATE/refuse" ] || [ ! -f "$fixture" ]; then
+    code=$(cat "$STUB_STATE/refuse" 2>/dev/null || echo 404)
+    if [ "$code" = redirect-then-no-connection ]; then
+        echo "  HTTP/1.1 302 Found" >&2
+        echo "Connecting to cdn.example... failed: Connection refused." >&2
+        exit 4
+    fi
+    echo "  HTTP/1.1 $code Refused" >&2
+    echo "$(date +%T) ERROR $code: Refused." >&2
+    exit 8
+fi
 cp "$fixture" "$out"
 """,
     "git": """

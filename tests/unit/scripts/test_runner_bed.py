@@ -734,12 +734,28 @@ def test_the_targets_are_the_dockerfiles_stages_after_base():
     assert command[4:8] == ["--target", "busybox", "--tag", "otto-bed:runner-busybox"]
 
 
+def test_only_the_zephyr_image_is_built_from_the_firmware_directory_and_has_its_own_tag(tmp_path):
+    chaos, zephyr = (
+        next(t for t in runner_bed.TARGETS if t.name == n) for n in ("chaos", "zephyr")
+    )
+    assert (chaos.firmware, zephyr.firmware) == (False, True)
+    assert runner_bed.image_tag(chaos) != runner_bed.image_tag(zephyr)
+    command = runner_bed.build_command(zephyr, tmp_path)
+    assert command[command.index("--build-context") + 1] == f"firmware={tmp_path}"
+    assert command[command.index("--target") + 1] == "zephyr"
+    assert "--build-context" not in runner_bed.build_command(chaos)
+    with pytest.raises(BedError, match="zephyr image is built from the firmware directory"):
+        runner_bed.build_command(zephyr)
+    with pytest.raises(BedError, match="chaos image is built without the firmware directory"):
+        runner_bed.build_command(chaos, tmp_path)
+
+
 @pytest.mark.parametrize(
     ("view", "expected"),
     [
         ("unix", {"test1": "host", "test2": "host", "test3": "host"}),
         ("busybox", {"test1": "busybox"}),
-        ("chaos", {"test4": "zephyr"}),
+        ("chaos", {"test4": "chaos"}),
         ("embedded", {"test4": "zephyr"}),
         (
             "unix,busybox,embedded,chaos",
@@ -811,7 +827,8 @@ def test_the_module_target_serves_busybox_beside_the_module_guest_and_nothing_of
 
 def test_the_choice_reads_roles_and_scripts_and_no_host_name():
     row = {"roles": [], "name": "test1"}
-    assert runner_bed.target_of("test1", row, ["chaos"]).name == "zephyr"
+    assert runner_bed.target_of("test1", row, ["chaos"]).name == "chaos"
+    assert runner_bed.target_of("test1", row, ["zephyr", "chaos"]).name == "zephyr"
     row = {"roles": ["docker"], "name": "zephyr"}
     assert runner_bed.target_of("zephyr", row, []).name == "host"
 
@@ -830,6 +847,11 @@ def test_the_full_view_builds_each_target_once_and_starts_each_host_from_its_own
     )
     builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
     assert [c[c.index("--target") + 1] for c in builds] == ["host", "busybox", "zephyr"]
+    [zephyr_build] = [c for c in builds if c[c.index("--target") + 1] == "zephyr"]
+    assert zephyr_build[zephyr_build.index("--build-context") + 1] == (
+        f"firmware={(tmp_path / 'firmware').resolve()}"
+    )
+    assert [c for c in builds if "--build-context" in c] == [zephyr_build]
     assert [_named(c) for c in _runs(rec)] == ["test1", "test2", "test3", "zephyr"]
     assert [c[-1] for c in _runs(rec)] == [
         "otto-bed:runner-busybox",
@@ -880,6 +902,10 @@ def test_chaos_alone_brings_up_test4_by_its_machine_name_and_asks_cloud_init(mon
     )
     assert (tmp_path / "run" / "test4").read_text() == "test4 chaos\n"
     assert not [c for c in run if "firmware" in c], "no Zephyr guest, no firmware"
+    assert run[-1] == "otto-bed:runner-chaos", "the image with no Zephyr qemu has a tag of its own"
+    [build] = [c for c in rec.calls if c[:2] == ["docker", "build"]]
+    assert build[build.index("--target") + 1] == "chaos"
+    assert "--build-context" not in build
     [grep] = [c for c in rec.calls if c[:5] == ["docker", "exec", "zephyr", "grep", "-q"]]
     assert grep[-1] == "/home/vagrant/chaos-guest/console.log"
     assert "finished at" in grep[-2]

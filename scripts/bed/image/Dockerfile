@@ -14,9 +14,14 @@
 #            QEMU, its seed tools and the launcher): test1 and test2 when a view names a module
 #            guest. BusyBox is beside it so that test1 can run both. No view that names none
 #            builds it.
-#   zephyr   base and the Zephyr and reboot guest scripts' files and packages, and the SDK's qemu:
-#            test4, which has no role, so none of a role's packages (the bed reap reads a host
-#            with the docker command as a docker host).
+#   chaos    base and the Zephyr and reboot guest scripts' files and packages, without the
+#            SDK's qemu: test4 in a view that has no Zephyr guest, so no firmware directory.
+#            It has no role, so none of a role's packages (the bed reap reads a host with the
+#            docker command as a docker host).
+#   zephyr   chaos and the SDK's qemu, installed from the firmware job's directory (the build
+#            context `firmware`, which `docker build` is given): test4 when it runs the Zephyr
+#            guests. The tarball is only mounted while it is read, so no layer keeps it, and
+#            nothing is downloaded.
 #
 # The base is named by its multi-platform index digest (amd64 and arm64: the runner builds
 # one, the local bed the other), so the same text gives the same base on both.
@@ -110,7 +115,7 @@ RUN set -e; \
     : > /etc/machine-id
 
 
-FROM base AS zephyr
+FROM base AS chaos
 
 # The Zephyr and reboot guest scripts and what they read from the checkout: the reboot guest's
 # renderer, the Zephyr table, the recipe and the firmware recipe's inputs, which `zephyr.sh
@@ -122,15 +127,24 @@ COPY scripts/bed/zephyr_guests.py scripts/bed/zephyr_guests.json /opt/otto-bed/s
 COPY scripts/render_chaos_guest_seed.py /opt/otto-bed/scripts/
 COPY tests/firmware/zephyr/ /opt/otto-bed/tests/firmware/zephyr/
 
-# Each guest script's packages, then the SDK's qemu by the recipe's own verb: it needs `wget` and
-# `xz-utils` (its tarball), `file` (the tarball's relocation step calls it) and the two libraries
-# that zephyr.sh's packages bring. The SDK's version, URL and checksum are the recipe's and the
-# table's: nothing here restates them. No role's package is installed here.
+# Each guest script's packages, and `xz-utils` and `file` for the qemu that the next stage unpacks
+# (the tarball's relocation step calls `file`): they are installed here, while `policy-rc.d` is
+# still in place. No role's package is installed here.
 RUN set -e; \
     apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends file wget xz-utils; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends file xz-utils; \
     bash /opt/otto-bed/scripts/bed/guests/zephyr.sh packages; \
     bash /opt/otto-bed/scripts/bed/guests/chaos.sh packages; \
-    bash /opt/otto-bed/scripts/bed/guests/zephyr_build.sh qemu; \
     rm -f /usr/sbin/policy-rc.d; \
+    : > /etc/machine-id
+
+
+FROM chaos AS zephyr
+
+# The SDK's qemu, by the recipe's own verb, from the host tools that `zephyr_build.sh build` left in
+# the firmware directory (a build context of `docker build`, named `firmware`). The SDK's version
+# and checksum are the table's: the verb holds the file to its pin, and nothing here restates them.
+RUN --mount=type=bind,from=firmware,target=/mnt/firmware \
+    set -e; \
+    bash /opt/otto-bed/scripts/bed/guests/zephyr_build.sh qemu /mnt/firmware; \
     : > /etc/machine-id
