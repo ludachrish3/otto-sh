@@ -537,3 +537,16 @@ def test_a_table_that_cannot_be_read_stops_it(checkout):
     result = inputs(checkout)
     assert result.returncode != 0
     assert "zephyr_guests.json" in result.stderr
+
+
+def test_the_workspace_lines_are_the_manifests_own_lines_of_those_kinds(checkout):
+    table = zephyr_guests.read_table(checkout / "scripts/bed/zephyr_guests.json")
+    lines = zephyr_guests.workspace_lines(table, ["arm"], checkout)
+    whole = zephyr_guests.manifest(table, ["arm"], checkout).splitlines()
+    kept = [line for line in lines if not line.startswith("toolchain ")]
+    assert kept
+    assert all(line in whole for line in kept)
+    assert {line.split()[0] for line in lines} == {"recipe", "toolchain", "version", "sdk", "patch"}
+    assert [
+        line for line in whole if line.split()[0] in ("recipe", "version", "sdk", "patch")
+    ] == kept

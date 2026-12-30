@@ -93,7 +93,7 @@ MANIFEST_ACCEPT = (
 )
 """What a pull asks of a registry, so a check sees what a pull would."""
 
-_FROM = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$", re.IGNORECASE)
+FROM_LINE = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$", re.IGNORECASE)
 _ARG = re.compile(r"^ARG\s+(\w+)=(\S*)\s*$", re.IGNORECASE)
 _VARIABLE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 
@@ -125,7 +125,7 @@ def dockerfile_bases(text: str) -> "list[str]":
         if arg and not stages and not bases:
             defaults[arg.group(1)] = arg.group(2)
             continue
-        found = _FROM.match(line.strip())
+        found = FROM_LINE.match(line.strip())
         if not found:
             if line.strip().upper().startswith("FROM"):
                 raise BedError(f"cannot read the base in the Dockerfile line: {line.strip()}")

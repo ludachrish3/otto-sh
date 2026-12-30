@@ -326,6 +326,50 @@ def _canon(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def _workspace_parts(
+    table: "dict[str, Any]", groups: "list[str] | None", root: Path
+) -> "dict[str, list[str]]":
+    """Return the lines of *groups*' workspaces by kind: what ``zephyr_build.sh workspaces`` reads.
+
+    The recipe files, the groups' toolchains, the versions and SDKs the groups use, and the
+    patches of those versions. The guests, their overlays and the modules are not here: they
+    decide a firmware, not a workspace.
+    """
+    selected = guests_of(table, groups)
+    names = sorted({guest["group"] for guest in selected})
+    versions = sorted({guest["version"] for guest in selected})
+    sdks = sorted({table["versions"][version]["sdk"] for version in versions})
+    patches: "dict[str, str]" = {}
+    for version in versions:
+        for path in patch_files(version, root):
+            patches[path.relative_to(root).as_posix()] = _digest(path, root)
+    return {
+        "recipe": [f"recipe {rel} {_digest(root / rel, root)}" for rel in sorted(RECIPE)],
+        "toolchain": [f"toolchain {name} {table['groups'][name]['toolchain']}" for name in names],
+        "version": [
+            f"version {version} {_canon(table['versions'][version])}" for version in versions
+        ],
+        "sdk": [f"sdk {sdk} {_canon(table['sdks'][sdk])}" for sdk in sdks],
+        "patch": [f"patch {rel} {digest}" for rel, digest in sorted(patches.items())],
+    }
+
+
+def workspace_lines(table: "dict[str, Any]", groups: "list[str] | None", root: Path) -> "list[str]":
+    """Return the manifest lines that decide the workspaces of *groups*, in a fixed order.
+
+    The same lines as :func:`manifest` holds for the recipe, the versions, the SDKs and the
+    patches (so one decision is made in one place), and a ``toolchain`` line for each group in
+    the place of its whole row.
+
+    Raises:
+        InputError: a file the build reads is missing or unreadable.
+    """
+    parts = _workspace_parts(table, groups, root)
+    return [
+        line for kind in ("recipe", "toolchain", "version", "sdk", "patch") for line in parts[kind]
+    ]
+
+
 def manifest(table: "dict[str, Any]", groups: "list[str] | None" = None, root: Path = ROOT) -> str:
     """Return the manifest of everything the firmware of *groups* is built from.
 
@@ -338,9 +382,8 @@ def manifest(table: "dict[str, Any]", groups: "list[str] | None" = None, root: P
     """
     selected = guests_of(table, groups)
     names = sorted({guest["group"] for guest in selected})
-    versions = sorted({guest["version"] for guest in selected})
-    sdks = sorted({table["versions"][version]["sdk"] for version in versions})
-    hashed: "dict[str, dict[str, str]]" = {"overlay": {}, "module": {}, "patch": {}}
+    parts = _workspace_parts(table, groups, root)
+    hashed: "dict[str, dict[str, str]]" = {"overlay": {}, "module": {}}
     for guest in selected:
         for overlay in overlay_files(guest, root):
             hashed["overlay"][overlay.path.relative_to(root).as_posix()] = _digest(
@@ -350,17 +393,15 @@ def manifest(table: "dict[str, Any]", groups: "list[str] | None" = None, root: P
         for module in table["groups"][name]["modules"]:
             for path in module_files(module, root):
                 hashed["module"][path.relative_to(root).as_posix()] = _digest(path, root)
-    for version in versions:
-        for path in patch_files(version, root):
-            hashed["patch"][path.relative_to(root).as_posix()] = _digest(path, root)
     lines = ["zephyr-firmware-inputs 1"]
-    lines += [f"recipe {rel} {_digest(root / rel, root)}" for rel in sorted(RECIPE)]
+    lines += parts["recipe"]
     lines += [f"group {name} {_canon(table['groups'][name])}" for name in names]
-    lines += [f"version {version} {_canon(table['versions'][version])}" for version in versions]
-    lines += [f"sdk {sdk} {_canon(table['sdks'][sdk])}" for sdk in sdks]
+    lines += parts["version"]
+    lines += parts["sdk"]
     lines += [f"guest {guest['unit']} {_canon(guest)}" for guest in sorted(selected, key=_unit)]
-    for kind in ("overlay", "module", "patch"):
+    for kind in ("overlay", "module"):
         lines += [f"{kind} {rel} {digest}" for rel, digest in sorted(hashed[kind].items())]
+    lines += parts["patch"]
     return "\n".join(lines) + "\n"
 
 
