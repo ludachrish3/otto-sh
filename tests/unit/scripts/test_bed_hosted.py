@@ -449,6 +449,14 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
             products="arm",
         ),
         "make coverage-bed-modules": lane("modules", guest_files=True, headers=True),
+        gate_scope.CAPTURES_LANE: lane(
+            "unix,busybox,embedded,modules",
+            firmware=True,
+            guest_files=True,
+            products="arm",
+            headers=True,
+            by_hand=True,
+        ),
         gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True),
         gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True),
     }
@@ -554,6 +562,15 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "firmware": "false",
             "guest_files": "true",
             "products": "",
+            "kernel_release": module_kernel_release(),
+        },
+        {
+            "lane": "docs-captures-check",
+            "command": "make docs-captures-check",
+            "labs": "unix,busybox,embedded,modules",
+            "firmware": "true",
+            "guest_files": "true",
+            "products": "arm",
             "kernel_release": module_kernel_release(),
         },
         {

@@ -78,6 +78,14 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
         "unix,busybox,embedded,chaos", firmware=True, guest_files=True, products="arm"
     ),
     "make coverage-bed-modules": RunnerLane("modules", guest_files=True, headers=True),
+    gate_scope.CAPTURES_LANE: RunnerLane(
+        "unix,busybox,embedded,modules",
+        firmware=True,
+        guest_files=True,
+        products="arm",
+        headers=True,
+        by_hand=True,
+    ),
     gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True),
     gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True),
     "make chaos": RunnerLane("unix,busybox,chaos", guest_files=True, by_hand=True, nightly=True),

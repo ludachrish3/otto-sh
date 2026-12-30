@@ -68,6 +68,23 @@ def test_redaction_applies_defaults_then_manifest_rules(tmp_path):
     assert out == "wrote /tmp/otto-gs/x at <timestamp> took <elapsed>"
 
 
+@pytest.mark.parametrize(
+    ("one", "other", "shown"),
+    [
+        (
+            "Python 3.12.3 (main, Aug 14 2025, 17:47:21) [GCC 13.3.0] on linux",
+            "Python 3.12.3 (main, Dec  5 2026, 08:28:39) [GCC 13.3.0] on linux",
+            "Python 3.12.3 (main, <build date>) [GCC 13.3.0] on linux",
+        ),
+        ("<Peer 127.0.0.1 40123>", "<Peer ::1 49599>", "<Peer 127.0.0.1 <port>>"),
+        ("<Peer 10.10.200.11 23>", "<Peer 10.10.200.11 23>", "<Peer 10.10.200.11 23>"),
+    ],
+)
+def test_what_differs_from_bed_to_bed_reads_the_same_in_every_capture(tmp_path, one, other, shown):
+    rules = _ctx(tmp_path).default_rules()
+    assert [rdc.redact(one, rules), rdc.redact(other, rules)] == [shown, shown]
+
+
 def test_refresh_writes_the_command_line_then_output(tmp_path):
     ctx = _ctx(tmp_path)
     m = _manifest(
@@ -1882,9 +1899,28 @@ def test_committed_captures_keep_no_artifact_size():
     assert leaks == []
 
 
-def test_probe_capture_drops_the_dhcpv6_listener_an_ipv4_only_lab_lacks():
-    line = "other listeners: 68/udp systemd-network, 546/udp systemd-network"
-    assert (
-        rdc.redact(line, _real_capture("probe-test1").redact)
-        == "other listeners: 68/udp systemd-network"
-    )
+@pytest.mark.parametrize(
+    ("listeners", "kept"),
+    [
+        ("68/udp systemd-network", False),
+        ("68/udp systemd-network, 546/udp systemd-network", False),
+        ("48272/udp qemu-system-x86, 43842/udp qemu-system-x86", False),
+        ("68/udp systemd-network, 8080/tcp surprise", True),
+        ("9999/udp systemd-network", True),
+        ("8080/udp qemu-system-x86", True),
+        ("8080/tcp surprise", True),
+    ],
+)
+def test_the_probe_capture_masks_only_the_listeners_of_what_runs_the_host(listeners, kept):
+    line = f"other listeners: {listeners}\n"
+    shown = rdc.redact(line, _real_capture("probe-test1").redact)
+    assert shown == (line if kept else "other listeners: <udp ports of what runs the host>\n")
+
+
+@pytest.mark.parametrize("count", [0, 14, 15, 16])
+def test_the_debug_capture_masks_the_order_of_the_host_key_algorithms_not_their_number(count):
+    names = ",\n         ".join(f"'alg-{n}'" for n in range(count))
+    line = f"'server_host_key_algs': [{names}], 'password'"
+    shown = rdc.redact(line, _real_capture("zephyr37-debug-run").redact)
+    masked = "'server_host_key_algs': [<15 algorithms>], 'password'"
+    assert shown == (masked if count == 15 else line)

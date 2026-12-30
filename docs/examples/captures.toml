@@ -50,6 +50,11 @@
 #   overlay carries the bed's lab data, so the captures still reach the bed.
 #   The key is a project some capture runs; the dir stays under docs/examples.
 #
+# [kernel_modules] -> projects = ["<project>", ...]: each project's one host
+#   loads kernel modules. On a bed that loads them on a guest (a runner:
+#   tests/_fixtures/module_hosts.py decides), the project's scratch lab leads to
+#   that guest and its captures get KDIR, the tree of the guest's kernel.
+#
 # [leases] -> docker_host = ["<project>", ...]: a run selecting any capture of
 #   these projects holds the docker host lease for its whole length, teardown
 #   included -- the lock the docker e2e tests take, so the two never share the
@@ -81,6 +86,9 @@ quickstart-kmod = "bed/quickstart-kmod"
 quickstart-embedded = "bed/quickstart-embedded"
 quickstart-docker = "bed/quickstart-docker"
 
+[kernel_modules]
+projects = ["quickstart-kmod"]
+
 [ordered]
 sets = ["quickstart-shell", "quickstart-kmod", "quickstart-embedded", "quickstart-docker", "agent-skills"]
 
@@ -110,8 +118,13 @@ labless = false
 project = "getting-started"
 timeout = 300
 argv = ["{otto}", "--lab", "unix", "host", "test1", "probe"]
-# The DHCPv6 client listener only exists where the lab network serves IPv6.
-redact = [[", 546/udp systemd-network", ""]]
+# What else listens on test1 depends on what runs it: the VM has DHCP clients
+# and a few more services on its loopback, the container of a runner the guest
+# the module captures load on. A listener of any other program is still drift.
+redact = [
+    ["(?m)^\\d+ loopback-only listeners", "<n> loopback-only listeners"],
+    ["(?m)^other listeners: (?:(?:, )?(?:(?:68|546)/udp systemd-network|(?:3[2-9]|[45]\\d|60)\\d{3}/udp qemu-system-\\w+))+$", "other listeners: <udp ports of what runs the host>"],
+]
 
 [[capture]]
 id = "inventory-lookup-test1"
@@ -137,7 +150,8 @@ argv = ["{otto}", "--log-level", "DEBUG", "--lab", "embedded", "host", "zephyr37
 # forwarding port, the tunnel-connect duration, the telnetlib3
 # negotiation-complete duration, and the uptime response's own byte length --
 # plus the per-run scratch output directory, which otto names from a non-ISO
-# YYYYMMDD_HHMMSS_mmm timestamp. The repository's commit is not among them: the
+# YYYYMMDD_HHMMSS_mmm timestamp. The host key algorithms come in an order that
+# starts with the key known for the host, so only their number is kept. The repository's commit is not among them: the
 # capture runs against a scratch copy, so otto's git read fails and no hash
 # is ever printed. The telnet client's own "Connected to <Peer ...>" line is
 # INFO, not DEBUG-only, so it appears in every Zephyr capture, ephemeral port
@@ -149,7 +163,9 @@ redact = [
     ["TelnetSession@[0-9a-f]+", "TelnetSession@<session>"],
     ["__OTTO_[0-9a-f]+_", "__OTTO_<session>_"],
     ["localhost:\\d+", "localhost:<port>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
+    ["/home/[^/]+/\\.ssh/", "/home/user/.ssh/"],
+    ["'server_host_key_algs': \\[(?:'[^']+',?\\s*){15}\\]", "'server_host_key_algs': [<15 algorithms>]"],
+    ["Ubuntu-3ubuntu13\\.\\d+", "Ubuntu-3ubuntu13.<n>"],
     ["in \\d+\\.\\d+s", "in <duration>s"],
     ["after \\d+\\.\\d+s", "after <duration>s"],
     ["\\d{8}_\\d{6}_\\d{3}_exec", "<run>_exec"],
@@ -161,10 +177,6 @@ labless = false
 project = "getting-started"
 timeout = 300
 argv = ["{otto}", "--lab", "busybox", "host", "bb1350-qemu", "probe"]
-# The protocol survey's login tier opens a telnet session through the test1
-# hop to reach the guest, and that hop's local forwarded port is ephemeral --
-# same nondeterminism the zephyr27-run rule below masks.
-redact = [["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"]]
 
 [[capture]]
 id = "as-root-test1"
@@ -198,7 +210,6 @@ argv = ["{otto}", "--lab", "embedded", "host", "zephyr27-fat", "exec", "kernel u
 redact = [
     ["Uptime: \\d+ ms", "Uptime: <n> ms"],
     ["\\d{8}_\\d{6}_\\d{3}_exec", "<run>_exec"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
 ]
 
 [[capture]]
@@ -253,7 +264,6 @@ argv = ["{otto}", "--lab", "embedded", "host", "zephyr37-lfs", "exec", "kernel v
 redact = [
     ["__OTTO_[0-9a-f]+_", "__OTTO_<session>_"],
     ["\\d{8}_\\d{6}_\\d{3}_exec", "<run>_exec"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["\\x1b\\[[0-9;]*m", ""],
 ]
 
@@ -503,12 +513,13 @@ argv = ["{otto}", "--lab", "example_lab", "run", "cleanup"]
 # One ordered set, listed under [ordered]. In a fresh copy of the example it
 # runs init, then copies the sentinels, commits, builds the library, the
 # module and the unit tests, checks the builds left the tree clean, installs
-# on dut (test1), takes the manual tier, unloads the module so the e2e run's
+# on dut, takes the manual tier, unloads the module so the e2e run's
 # ensure loads it after the pre-run clean, takes the e2e tier, puts the lab
 # back with --ensure, runs the unit tests, reports, monitors, and cleans the
-# host. The module builds on this machine against its own kernel headers;
-# test1 runs the same release, so the vermagic matches and insmod accepts it
-# (a mismatch fails the install).
+# host. On the lab VMs the module builds against this machine's own kernel
+# headers and test1 runs the same release; on a runner [kernel_modules] makes
+# dut a guest and KDIR the headers of its kernel. Either way the vermagic
+# matches and insmod accepts it (a mismatch fails the install).
 
 # The reader's first step (D1): vendor the library and write the consumer
 # starter. The settings already declare the kmodcov entry, so nothing is
@@ -966,7 +977,7 @@ id = "qs-embedded-build-ext"
 project = "quickstart-embedded"
 record = false
 timeout = 900
-argv = ["env", "OTTO={otto}", "bash", "{project}/ext/bed-build.sh", "{tmp}/embedded-gcov"]
+argv = ["env", "OTTO={otto}", "bash", "{project}/ext/bed-build.sh", "{tmp}/embedded-gcov", "{checkout}"]
 
 [[capture]]
 id = "qs-embedded-cmake-configure"
@@ -1001,7 +1012,6 @@ project = "quickstart-embedded"
 argv = ["{otto}", "--lab", "example_lab", "-n", "run", "install"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
 ]
 
@@ -1012,7 +1022,6 @@ timeout = 900
 argv = ["{otto}", "--lab", "example_lab", "run", "install"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
 ]
 
@@ -1039,7 +1048,6 @@ timeout = 600
 argv = ["{otto}", "--lab", "example_lab", "host", "dut", "exec", "llext call_fn mathops op_clamp_in"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
 ]
 
@@ -1050,7 +1058,6 @@ timeout = 900
 argv = ["{otto}", "--lab", "example_lab", "cov", "get", "--tier", "manual", "--ticket", "QS-1", "--tester-name", "docs", "--tester-email", "docs@example.invalid"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
     ["otto-fetch-[0-9a-f]{12}", "otto-fetch-<id>"],
     ["otto-fetch-<id>\\.(?!XXXXXX)[A-Za-z0-9]{6}", "otto-fetch-<id>.<tmp>"],
@@ -1076,7 +1083,6 @@ timeout = 600
 argv = ["{otto}", "--lab", "example_lab", "run", "uninstall"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
 ]
 
@@ -1087,7 +1093,6 @@ timeout = 1800
 argv = ["{otto}", "--lab", "example_lab", "test", "--cov", "--cov-dir", "{xdir}/quickstart-embedded/e2e", "--no-random", "TestMathops"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
     ["otto-fetch-[0-9a-f]{12}", "otto-fetch-<id>"],
     ["otto-fetch-<id>\\.(?!XXXXXX)[A-Za-z0-9]{6}", "otto-fetch-<id>.<tmp>"],
@@ -1108,7 +1113,6 @@ timeout = 900
 argv = ["{otto}", "--lab", "example_lab", "cov", "report", "{xdir}/quickstart-embedded/e2e", "--dir", "{xdir}/quickstart-embedded/report"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
     ["dropped \\d+ others", "dropped <n> others"],
 ]
@@ -1218,7 +1222,6 @@ timeout = 600
 argv = ["{otto}", "--lab", "example_lab", "run", "embedded-call", "--embedded-fn", "op_div_zero"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
 ]
 
@@ -1229,7 +1232,6 @@ timeout = 600
 argv = ["{otto}", "--lab", "example_lab", "run", "embedded-check", "--embedded-json", "--embedded-timeout", "60"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
 ]
 
@@ -1240,7 +1242,6 @@ timeout = 600
 argv = ["{otto}", "--lab", "example_lab", "test", "--no-cov", "--no-random", "--embedded-rounds", "2", "TestOptionKinds"]
 redact = [
     ["\\d{8}_\\d{6}_\\d{3}", "<run>"],
-    ["<Peer 127\\.0\\.0\\.1 \\d+>", "<Peer 127.0.0.1 <port>>"],
     ["(?m)(?:^INFO +@dut > \\| [0-9a-f]{8}: [0-9a-f ]+\\n)+", "INFO     @dut > | <gcda hexdump>\n"],
     ["=+ (\\d+ passed[^=\\n]*?) in [\\d.]+s =+", "=== \\1 in <t>s ==="],
 ]

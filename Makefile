@@ -388,6 +388,9 @@ override CONSOLE_RELEASE_LABS := embedded
 # (none, which is the whole bed, always) and any other is refused before the lease. It is a
 # recursive variable on purpose: it is read where a recipe uses it, never when make reads this file.
 override MODULES_LAB = $(shell BED_LABS=$(call shell_word,$(BED_LABS)) uv run python -m tests._fixtures.module_hosts lab)
+# The labs the docs captures reach: the getting-started hosts, the quickstarts' hosts and the hosts
+# that load the kernel quickstart's module.
+override CAPTURES_LABS = $(sort unix busybox embedded $(MODULES_LAB))
 bed_acquire = @$(BED_LEASE) acquire --whole-bed --pid $$PPID --purpose "$(1)"
 bed_acquire_view = @$(BED_LEASE) acquire --pid $$PPID --purpose "$(1)"
 bed_acquire_lab = @$(BED_LEASE) acquire $(if $(strip $(2)),$(foreach lab,$(2),--needs-lab $(lab)),$(error bed_acquire_lab: $(1) names no lab)) --pid $$PPID --purpose "$(1)"
@@ -2558,16 +2561,16 @@ agent-skills: ## (Docs) Regenerate src/otto/.agents/skills from scripts/agent_sk
 	@$(SAY) "agent skills: regenerate from scripts/agent_skills"
 	@uv run python scripts/gen_agent_skills.py
 
-docs-captures: ## (Docs) Refresh EVERY docs example capture, bed included (needs the lab VMs)
-	$(call bed_acquire,docs-captures)
+docs-captures: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Refresh EVERY docs example capture, bed included (needs the lab VMs)
+	$(call bed_acquire_lab,docs-captures,$(CAPTURES_LABS))
 	$(call bed_reap)
 	@$(SAY) "docs example captures: full refresh (bed)"
 	@uv run python scripts/refresh_docs_captures.py $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
-docs-captures-check: ## (Docs) Diff EVERY docs example capture against the bed -- a tip lane for src and example changes
-	$(call bed_acquire,docs-captures-check)
+docs-captures-check: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Diff EVERY docs example capture against the bed -- a tip lane for src and example changes
+	$(call bed_acquire_lab,docs-captures-check,$(CAPTURES_LABS))
 	$(call bed_reap)
 	@$(SAY) "docs example captures: full drift check (bed)"
 	@uv run python scripts/refresh_docs_captures.py --check $(call bed_fail)

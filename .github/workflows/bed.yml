@@ -489,7 +489,7 @@ jobs:
           echo "the guest-files job's result is '${{ needs.guest-files.result }}': the guests have no files to start from" >&2
           exit 1
 
-      # The embedded-gcov submodule, for the lane that builds the coverage products and no other.
+      # The embedded-gcov submodule, for a lane that builds for Zephyr (the record's `products`) and no other.
       - uses: actions/checkout@v7.0.1
         with:
           submodules: ${{ matrix.record.products != '' }}
@@ -499,7 +499,7 @@ jobs:
         with:
           python: "3.10"
 
-      # What only the lane that builds the coverage products needs (the record's `products`, the
+      # What only a lane that builds for Zephyr needs (the record's `products`, the
       # group of guests whose Zephyr versions it builds them for): the Zephyr workspaces, venvs and
       # SDKs where the tests and the lab file look for them (the table's `install_root`, which a
       # runner makes first), made fresh each run by the one installer, the verb `workspaces` of
@@ -537,8 +537,8 @@ jobs:
           name: guest-files
           path: ${{ runner.temp }}/guest-files
 
-      # What the lane that builds kernel modules needs on the runner (the record's `kernel_release`,
-      # which only that lane has): the compiler, kmod and the headers of the module guests' kernel.
+      # What a lane that builds kernel modules needs on the runner (the record's `kernel_release`,
+      # which only such a lane has): the compiler, kmod and the headers of the module guests' kernel.
       # The headers come from the guest files, where they are kept with the image they belong to, and
       # not from the archive, which drops an old kernel's packages (#2435). The modules are built
       # here against them and loaded in the guests.
