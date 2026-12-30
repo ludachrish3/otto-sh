@@ -1939,8 +1939,9 @@ class _LineTurn:
     Every session has one (``ShellSession._turn``), and the host's default
     sessions share the host's (``BaseHost._line_lock``, handed to them by
     their session manager), which is also the turn of a host whose commands
-    share one line (``BaseHost._line_turn``). Callers wait their turn in the
-    order they asked for it.
+    share one line (``BaseHost._line_turn``). ``otto.link.turns`` has one for
+    each interface that is being impaired or repaired. Callers wait their turn
+    in the order they asked for it.
 
     Re-entrant within the holder's context, while the holder holds it: a
     call back into the host from the holder (``run(user=...)``'s own ``run``,
@@ -1961,7 +1962,7 @@ class _LineTurn:
     spawns tasks inside its turn awaits them one at a time, before it leaves.
     """
 
-    __slots__ = ("_lock", "_loop")
+    __slots__ = ("__weakref__", "_lock", "_loop")
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()

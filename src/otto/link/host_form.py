@@ -6,6 +6,7 @@ and the host's ``netem_capable`` field says whether otto may look.
 """
 
 import functools
+import itertools
 import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
@@ -113,6 +114,7 @@ from .sitecore import (
     timer_tag,
 )
 from .timers import pids_text, scan_timers
+from .turns import turns_on
 
 logger = logging.getLogger(__name__)
 
@@ -848,8 +850,9 @@ class _Repairing:
         if refused:
             raise ImpairmentRefusedError(refused)
         if await is_there(self.host, sites[0].netdev, unlisted=self.unlisted):
-            for site in sites:
-                await self._clear(site)
+            async with turns_on(*sites):
+                for site in sites:
+                    await self._clear(site)
             return
         timers = await scan_timers(self.host, sites[0].is_of)
         gone = {site: covered for site in sites if (covered := self._timers_of(site, timers))}
@@ -883,9 +886,12 @@ class _Repairing:
         unused = [] if narrowed else unused
         named = [*(site.netdev for site in sites), *(own.netdev for own in unused)]
         in_use = await in_use_by_checks(self.host, named)
-        for site in sites:
-            timers = self._timers_of(site, look.timers)
-            await self._one_of_all(site, read.get(site), timers, look.unlisted, in_use)
+        for _netdev, both in itertools.groupby(sites, lambda site: site.netdev):
+            of_one = list(both)
+            async with turns_on(*of_one):
+                for site in of_one:
+                    timers = self._timers_of(site, look.timers)
+                    await self._one_of_all(site, read.get(site), timers, look.unlisted, in_use)
         for own in unused:
             await self._discard_unused(own, in_use)
 
