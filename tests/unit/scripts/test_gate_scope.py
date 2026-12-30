@@ -2876,7 +2876,7 @@ def test_a_guest_set_up_change_selects_the_lanes_that_run_on_the_guests(path):
     "path",
     [
         "tests/firmware/zephyr/common/otto-overlay.conf",
-        "tests/firmware/zephyr/patches/v3_7-e1000-rx-ring.patch",
+        "tests/firmware/zephyr/patches/v3_7-socket-service-stale-revents.patch",
         "tests/firmware/zephyr/snmp_agent/zephyr/module.yml",
         "tests/firmware/zephyr/ext_svc/src/gone.c",
     ],

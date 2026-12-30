@@ -108,7 +108,7 @@ def test_the_manifest_of_this_checkout_lists_the_recipe_the_rows_and_every_input
     assert f"{FIRMWARE}/common/otto-overlay.conf" in _paths(text, "overlay")
     assert f"{FIRMWARE}/snmp_agent/src/snmp_agent.c" in _paths(text, "module")
     assert f"{FIRMWARE}/ext_svc/src/ext_svc.c" in _paths(text, "module")
-    assert f"{FIRMWARE}/patches/v3_7-e1000-rx-ring.patch" in _paths(text, "patch")
+    assert f"{FIRMWARE}/patches/v3_7-socket-service-stale-revents.patch" in _paths(text, "patch")
 
 
 def test_the_manifest_does_not_depend_on_where_the_checkout_is_or_how_it_was_written(tmp_path):
@@ -438,7 +438,7 @@ def test_an_arm_only_input_changes_the_arm_part_and_not_the_x86_part(checkout, e
 @pytest.mark.parametrize(
     "edit",
     [
-        _append(f"{FIRMWARE}/patches/v3_7-e1000-rx-ring.patch"),
+        _append(f"{FIRMWARE}/patches/v3_7-socket-service-stale-revents.patch"),
         _append(SCRIPT),
         lambda r: edit_table(r, lambda t: t["versions"]["v3_7"].update(tag="v3.7.3")),
     ],
