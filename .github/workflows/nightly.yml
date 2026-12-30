@@ -1198,6 +1198,7 @@ jobs:
   bed-lanes:
     permissions:
       contents: read
+      packages: read
       statuses: read
     uses: ./.github/workflows/bed.yml
     with:

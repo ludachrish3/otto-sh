@@ -230,7 +230,7 @@ def test_nightly_calls_the_bed_workflow_for_the_nightly_lanes_and_nothing_waits_
     called = NIGHTLY["jobs"]["bed-lanes"]
     assert called["uses"] == "./.github/workflows/bed.yml"
     assert called["with"] == {"lanes": "nightly"}
-    assert called["permissions"] == {"contents": "read", "statuses": "read"}
+    assert called["permissions"] == {"contents": "read", "packages": "read", "statuses": "read"}
     assert "needs" not in called
     for name, job in NIGHTLY["jobs"].items():
         waits = job.get("needs", [])

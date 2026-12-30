@@ -133,14 +133,22 @@ def test_the_copies_are_a_validated_list_of_one_to_ten():
     )
 
 
+READ_PACKAGES = {"contents": "read", "packages": "read"}
+
+
 def test_it_holds_read_permissions_and_only_the_first_job_reads_statuses():
     assert BED["permissions"] == {"contents": "read"}
     assert BED["jobs"]["admission"]["permissions"] == {"statuses": "read", "contents": "read"}
     assert "permissions" not in LANE_JOB
-    granted = [job["permissions"] for job in BED["jobs"].values() if "permissions" in job]
-    assert granted == [BED["jobs"]["admission"]["permissions"]], "no other job asks for more"
+    granted = {
+        name: job["permissions"] for name, job in BED["jobs"].items() if "permissions" in job
+    }
+    assert granted == {
+        "admission": BED["jobs"]["admission"]["permissions"],
+        "guests-lane": READ_PACKAGES,
+    }, "no other job asks for more"
     text = (_WORKFLOWS / "bed.yml").read_text()
-    for forbidden in ("packages:", "secrets.", "docker login", "docker push"):
+    for forbidden in ("packages: write", "secrets.", "docker login", "docker push"):
         assert forbidden not in "\n".join(
             line for line in text.splitlines() if not line.lstrip().startswith("#")
         ), forbidden
@@ -533,7 +541,7 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
         + lane["timeout-minutes"]
         + _guests_step("Diagnostics")["timeout-minutes"]
     )
-    preparation = _guests_step("Make the Zephyr workspaces")["timeout-minutes"]
+    preparation = _guests_step("Fetch the Zephyr workspaces")["timeout-minutes"]
     others, with_products = _guests_timeouts()
     headers = _guests_step("The headers, the compiler and kmod")["timeout-minutes"]
     assert bounded + headers < others, "the module lane's packages are budgeted"
@@ -909,7 +917,7 @@ def test_the_called_workflow_runs_for_what_has_no_green_evidence_and_only_for_a_
     assert lanes["if"] == RUN_LISTED
     assert lanes["uses"] == "./.github/workflows/bed.yml"
     assert lanes["with"] == {"lanes": "${{ needs.bed-scope.outputs.run }}"}
-    assert lanes["permissions"] == {"contents": "read", "statuses": "read"}
+    assert lanes["permissions"] == {"contents": "read", "packages": "read", "statuses": "read"}
     assert "steps" not in lanes
 
 
@@ -1120,20 +1128,15 @@ def _product_steps() -> "list[dict[str, Any]]":
     return [s for s in GUESTS_STEPS if s.get("if", "") == PRODUCTS_IF]
 
 
-def test_the_products_steps_are_the_guests_lanes_alone_between_its_setup_and_its_bed():
+def test_the_products_step_is_the_guests_lanes_alone_between_its_setup_and_its_bed():
     names = [s.get("name") for s in GUESTS_STEPS]
-    steps = _product_steps()
-    assert [s["name"] for s in steps] == [
-        "The home of the Zephyr workspaces",
-        "The packages the Zephyr builds need",
-        "Make the Zephyr workspaces, venvs and SDKs the products build in",
-    ]
-    first, last = (names.index(steps[0]["name"]), names.index(steps[-1]["name"]))
+    [step] = _product_steps()
+    assert step["name"] == "Fetch the Zephyr workspaces, or build them here"
     setup = names.index("Set up the toolchain and the bed's own commands")
-    assert setup < first < last < names.index("Fetch the base images")
-    for step in STEPS:
-        assert "products" not in str(step.get("if", "")), "the unix lanes install none of it"
-        assert "workspaces" not in step.get("name", "")
+    assert setup < names.index(step["name"]) < names.index("Fetch the base images")
+    for other in STEPS:
+        assert "products" not in str(other.get("if", "")), "the unix lanes install none of it"
+        assert "workspaces" not in other.get("name", "")
     assert "products" not in str(LANE_JOB.get("env", {}))
 
 
@@ -1142,14 +1145,32 @@ def test_the_checkout_takes_the_submodule_only_for_the_products_lane():
     assert checkout["with"] == {"submodules": "${{ matrix.record.products != '' }}"}
 
 
-def test_the_workspaces_are_made_by_the_scripts_own_verb_for_the_group_of_the_lanes_record():
-    home, packages, make = _product_steps()
-    assert make["env"]["PRODUCT_GROUP"] == "${{ matrix.record.products }}"
-    assert "PRODUCT_GROUP" not in home["run"]
-    assert "zephyr_guests.py get install_root" in home["run"], "the table's, never a path here"
-    assert "/home/" not in "".join(s.get("run", "") for s in _product_steps())
-    assert packages["run"] == "sudo bash scripts/bed/guests/zephyr_build.sh packages"
-    assert make["run"] == 'bash scripts/bed/guests/zephyr_build.sh workspaces "$PRODUCT_GROUP"'
-    names = [s.get("name") for s in GUESTS_STEPS]
-    assert names.index(home["name"]) < names.index(packages["name"]) < names.index(make["name"])
-    assert make["timeout-minutes"] <= 30
+def test_the_workspaces_are_fetched_or_made_by_the_script_for_the_group_of_the_lanes_record():
+    [step] = _product_steps()
+    assert step["env"] == {
+        "PRODUCT_GROUP": "${{ matrix.record.products }}",
+        "GH_TOKEN": "${{ github.token }}",
+    }
+    assert step["run"] == 'uv run python -m scripts.bed.ready_images workspaces "$PRODUCT_GROUP"'
+    assert step["timeout-minutes"] == 40
+    assert "/home/" not in step["run"], "the table's install root, never a path here"
+    assert "make" not in step["name"].lower().split()
+    others = [s for s in GUESTS_STEPS if s is not step]
+    assert "GH_TOKEN" not in str(others), "the token is this step's alone"
+    assert "GH_TOKEN" not in str(GUESTS_JOB["env"]), "and never the lane's"
+    for name in ("The home of the Zephyr workspaces", "The packages the Zephyr builds need"):
+        assert name not in [s.get("name") for s in GUESTS_STEPS], "the script does both"
+
+
+def test_the_guests_jobs_limit_covers_the_longest_lane_and_leaves_ten_minutes():
+    """Every step's limit of the longest lane, added up, and the 8 minutes of fetching."""
+    others, with_products = _guests_timeouts()
+    assert (with_products, others) == (180, 143)
+    fixed = {
+        name: _guests_step(name)["timeout-minutes"]
+        for name in ("Bring the bed up", "Run the lane", "Diagnostics")
+    }
+    products = _product_steps()[0]["timeout-minutes"]
+    headers = _guests_step("The headers, the compiler and kmod")["timeout-minutes"]
+    assert sum(fixed.values()) + products + 10 <= with_products
+    assert sum(fixed.values()) + headers + 10 <= others
