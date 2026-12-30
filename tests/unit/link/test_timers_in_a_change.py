@@ -796,13 +796,13 @@ class TestTheNewTimerIsNotAccountedFor:
         bed = await _bed(selector)
         table = bed.test1.timers
         table.launch_hidden = -1
-        real = sitecore.discard_launched
+        real = sitecore.find_launch
 
-        async def late(host, *args, **kw) -> None:
+        async def late(host, *args, **kw) -> dict[int, bool]:
             table.show_launched()
-            await real(host, *args, **kw)
+            return await real(host, *args, **kw)
 
-        monkeypatch.setattr(sitecore, "discard_launched", late)
+        monkeypatch.setattr(sitecore, "find_launch", late)
         with pytest.raises(LinkCommandFailedError, match="did not start on test1"):
             await bed.impair(expire=30)
         bed.assert_as_before(bed.test1)
@@ -839,6 +839,28 @@ class TestTheNewTimerIsNotAccountedFor:
         assert bed.timers(bed.test1) == [], "what the warning says to run removes it"
         assert bed.own(bed.test1) is None
         bed.assert_the_sibling_is_untouched()
+
+    @pytest.mark.asyncio
+    async def test_a_lost_launch_beside_its_double_is_reported_and_not_killed(
+        self, selector, caplog
+    ) -> None:
+        """Another otto started the same timer just now, so nothing says which one is whose."""
+        bed = await _bed(selector)
+        table = bed.test1.timers
+        table.lost, before = "exec -a", table.alive()
+
+        def double() -> None:
+            [args] = [p.args for p in table.procs if p.pid == table.newest()]
+            table.seed(f"7777 00:00 {args}\n")
+
+        table.when("exec -a", double, after=True)
+        with pytest.raises(LinkHostUnreachableError, match="did not say whether"):
+            await bed.impair(expire=30)
+        assert len(set(table.alive()) - {7777, *before}) == 1, "its own is left alone too"
+        assert 7777 in table.alive()
+        [warning] = _warnings(caplog)
+        assert "may be it, or another otto's, and were left alone" in warning
+        assert "7777" in warning
 
     @pytest.mark.asyncio
     async def test_a_lost_launch_that_is_listed_is_discarded(self, selector, caplog) -> None:

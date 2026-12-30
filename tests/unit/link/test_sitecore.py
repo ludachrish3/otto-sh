@@ -263,6 +263,7 @@ DONE: dict[str, Any] = {
     "until": 1.0,
     "guard": object(),
     "launched_at": 1.0,
+    "script": object(),
     "verified": object(),
     "survivors": {1: True},
     "timer_error": object(),

@@ -16,6 +16,7 @@ from otto.link.commands import (
     earlier_selector_clear_script,
     selector_clear_script,
     timer_argv,
+    timer_script_in,
 )
 from otto.link.hostio import LinkCommandFailedError, LinkHostUnreachableError
 from otto.link.netem import NetEmImpairer
@@ -27,8 +28,9 @@ from otto.link.timers import (
     HeldTimer,
     confirm_timer,
     continue_timers,
-    discard_launched,
+    discard_groups,
     discard_timers,
+    find_launch,
     finish_timers,
     hold_timers,
     pause_timers,
@@ -633,20 +635,36 @@ class TestConfirm:
         await _launch(host)
         new = host.timers.newest()
         host.timers.procs = [p for p in host.timers.procs if p.pid != new]
-        await discard_launched(host, WHOLE, known={4242}, seen=[new])
+        await discard_groups(host, [new, 78787])
         assert host.timers.alive() == [4242]
         assert host.timers.signals == [f"kill -KILL -- -{new}"]
 
     @pytest.mark.asyncio
-    async def test_a_timer_that_shows_up_only_now_is_discarded_too(self) -> None:
-        host = _host()
-        host.timers.launch_hidden = -1
+    @pytest.mark.parametrize(
+        ("others", "sure"),
+        [
+            ([], True),
+            ([(2, WHOLE_LINE)], True),
+            ([(2, "the same")], False),
+        ],
+        ids=["alone", "beside an older one", "beside its double"],
+    )
+    async def test_a_launch_that_was_never_confirmed_is_told_by_its_script_and_its_start(
+        self, others: list[tuple[int, str]], sure: bool, clock: VirtualClock
+    ) -> None:
+        host = _host(*[line for _, line in others if line != "the same"])
+        since = clock.now
         await _launch(host)
-        host.timers.show_launched()
-        seen: list[int] = []
-        await discard_launched(host, WHOLE, known=(), seen=seen)
-        assert seen == [host.timers.newest()]
-        assert host.timers.alive() == []
+        new = host.timers.newest()
+        if not sure:
+            await _launch(host)
+        [args] = [p.args for p in host.timers.procs if p.pid == new]
+        script = timer_script_in(args)
+        assert script is not None
+        clock.now += 9
+        found = await find_launch(host, WHOLE, known=(), script=script, since=since)
+        assert found[new] is sure
+        assert all(this is (sure and group == new) for group, this in found.items())
 
 
 # What ``ps`` printed for a paused stand-in timer, kept as it was captured: procps

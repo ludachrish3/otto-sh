@@ -34,7 +34,7 @@ from ..host.daemon import (
     signal_groups_command,
 )
 from ..host.exit_status import ran_to_its_end
-from .commands import as_seconds, timer_script_in
+from .commands import TimerScript, as_seconds, timer_script_in
 from .hostio import (
     LinkCommandFailedError,
     LinkHostUnreachableError,
@@ -51,8 +51,10 @@ __all__ = [
     "HeldTimer",
     "confirm_timer",
     "continue_timers",
-    "discard_launched",
+    "discard_groups",
     "discard_timers",
+    "find_launch",
+    "find_timers",
     "finish_timers",
     "hold_timers",
     "identify_timers",
@@ -70,6 +72,10 @@ TIMER_WAIT_S = 10.0
 
 TIMER_POLL_S = 0.2
 """How often a host's processes are read again while a timer has not got there yet."""
+
+_LAUNCH_SLACK_S = 3.0
+"""How far the age that ``ps`` prints for a timer may be from its launch. That is whole seconds,
+and the launch takes a moment."""
 
 _SLEEP_RE = re.compile(r"sleep \d+")
 _WAITING_MEMBERS = 2
@@ -314,9 +320,7 @@ async def pause_timers(
             timer was not seen paused in time.
     """
     found: list[HeldTimer] = []
-    timers = await scan_timers(host, wanted)
-    scanned = daemon.clock()
-    awake = await identify_timers(host, timers, found, scanned=scanned) if timers else []
+    awake = await find_timers(host, wanted, found)
     if not found:
         return
     if ready is not None:
@@ -325,6 +329,19 @@ async def pause_timers(
     if on_held is not None:
         on_held()
     await _stop(host, into, awake)
+
+
+async def find_timers(
+    host: Any, wanted: Callable[[ImpairTimer], bool], found: list[HeldTimer]
+) -> list[int]:
+    """List in *found* every timer on *host* that *wanted* accepts, and when each one ends.
+
+    None is touched. Returns the groups of those that are not all stopped. With
+    no such timer this is one command. The errors are :func:`identify_timers`'s.
+    """
+    timers = await scan_timers(host, wanted)
+    scanned = daemon.clock()
+    return await identify_timers(host, timers, found, scanned=scanned) if timers else []
 
 
 async def hold_timers(host: Any, timers: list[HeldTimer]) -> None:
@@ -508,6 +525,7 @@ async def confirm_timer(
     known: Collection[int],
     seen: list[int],
     cleared: Callable[[], Awaitable[bool]],
+    script: TimerScript | None = None,
 ) -> int:
     """Wait until the timer just launched with *sentinel* is in its ``sleep``, and return its pid.
 
@@ -515,8 +533,8 @@ async def confirm_timer(
     given for a :func:`~otto.link.commands.timer_argv`, an expire timer's or not.
 
     *known* are the groups that carried *sentinel* before the launch. Every
-    other group that shows up with it is added to *seen* at once, whatever
-    state it is in, so a caller that gives up can still discard it.
+    other group that shows up with it, and with *script* if there is one, is
+    added to *seen* at once, whatever state it is in.
 
     A short timer on a slow host may be done before it is looked for. So 0 is
     returned when nothing of the new timer is left and *cleared* says that
@@ -531,7 +549,15 @@ async def confirm_timer(
 
     async def accounted_for() -> bool:
         groups = await timer_groups(host)
-        _add_launched(groups, sentinel, known=known, seen=seen)
+        seen.extend(
+            group
+            for group, members in groups.items()
+            if group not in known
+            and group not in seen
+            and any(
+                _tag(m) == sentinel and script in (None, timer_script_in(m.args)) for m in members
+            )
+        )
         running[:] = [
             group
             for group in seen
@@ -546,29 +572,36 @@ async def confirm_timer(
     return running[0] if running else 0
 
 
-def _add_launched(
-    groups: _Groups, sentinel: str, *, known: Collection[int], seen: list[int]
-) -> None:
-    """Add to *seen* every group of *groups* that carries *sentinel* and is not in *known*."""
-    seen.extend(
-        group
-        for group, members in groups.items()
-        if group not in known
-        and group not in seen
-        and any(_tag(member) == sentinel for member in members)
-    )
+async def find_launch(
+    host: Any, sentinel: str, *, known: Collection[int], script: TimerScript, since: float
+) -> dict[int, bool]:
+    """Return the timers with *sentinel* that are not in *known*, by their groups.
+
+    For a launch that was never confirmed. The value says whether it is that
+    launch: the only one that runs *script*, and as old as a launch at *since*
+    is. Another otto can have started one like it for the same site since.
+    """
+    found: list[HeldTimer] = []
+    like = parse_impair_timer(0, sentinel)
+    await find_timers(host, lambda timer: replace(timer, pid=0) == like, found)
+    new = [timer for timer in found if timer.group not in known]
+    alike = [
+        timer.group
+        for timer in new
+        if timer_script_in(timer.args) == script
+        and timer.ends_at is not None
+        and abs(timer.ends_at - script.sleep - since) <= _LAUNCH_SLACK_S
+    ]
+    return {timer.group: alike == [timer.group] for timer in new}
 
 
-async def discard_launched(
-    host: Any, sentinel: str, *, known: Collection[int], seen: list[int]
-) -> None:
-    """Kill the timer launched with *sentinel*: every group in *seen*, and any that shows up now.
+async def discard_groups(host: Any, launched: Collection[int]) -> None:
+    """Kill the timers *launched*, by their groups, as far as they are still there.
 
-    A group in *seen* is killed by its number, even when the shell that
-    carried the tag is gone and only a command it started is left.
+    A group is killed by its number, even when the shell that carried the tag
+    is gone and only a command it started is left.
     """
     groups = await timer_groups(host)
-    _add_launched(groups, sentinel, known=known, seen=seen)
-    left = [group for group in seen if group in groups]
+    left = [group for group in launched if group in groups]
     if left:
         await _kill_groups(host, left)
