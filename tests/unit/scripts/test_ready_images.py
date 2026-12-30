@@ -6,24 +6,30 @@ the part holds makes parts for nothing.
 """
 
 import base64
+import contextlib
+import http.server
+import io
 import json
 import os
 import platform
 import re
 import shutil
 import subprocess
+import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from otto.utils import wait_for
 from scripts.bed import ready_images, runner_bed
 from scripts.bed.ready_images import InputsError, Trust
 from scripts.bed.registry import Package
 from scripts.bed.runner_bed import BedError
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.unit.scripts._registry_harness import NAME, FakeRegistry, digest_of
+from tests.unit.scripts._registry_harness import NAME, FakeRegistry, closed_address, digest_of
 
 COPIED = (
     "scripts/bed",
@@ -1169,6 +1175,7 @@ def test_the_recipe_runs_in_the_recipes_environment_and_nothing_else_does(
 ):
     monkeypatch.setenv("GH_TOKEN", TOKEN)
     monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/venv")
+    ready_images.install_packages(publishing)
     ready_images.make_workspaces(publishing, "arm", checkout)
     streamed = [c for c in publishing.calls if c.kind == "stream"]
     assert [c.argv[2] for c in streamed] == ["packages", "workspaces"]
@@ -1528,3 +1535,404 @@ def test_the_recipes_environment_has_none_of_them_either(monkeypatch):
     for name in OF_THE_JOB:
         monkeypatch.setenv(name, "x")
     assert set(ready_images.recipe_environment()).isdisjoint(OF_THE_JOB)
+
+
+# -- fetching the workspaces in a lane ----------------------------------------------------------
+
+SUMMARY = "GITHUB_STEP_SUMMARY"
+
+
+def _archive(tmp_path: Path, names: "list[str]", name: str = "archive.tar.zst") -> bytes:
+    """Return a ``tar --zstd`` archive whose top names are *names* (the parts file is a file)."""
+    source = tmp_path / f"{name}.source"
+    source.mkdir()
+    for entry in names:
+        if entry == ready_images.PARTS_FILE:
+            (source / entry).write_text("# parts\n", encoding="utf-8")
+        else:
+            (source / entry).mkdir(parents=True)
+            (source / entry / "file").write_text(entry, encoding="utf-8")
+    target = tmp_path / name
+    subprocess.run(
+        ["tar", "--zstd", "-cf", str(target), "-C", str(source), *names],
+        check=True,
+        capture_output=True,
+    )
+    return target.read_bytes()
+
+
+def _serve_archive(fake, tag: str, body: bytes, *, size: "int | None" = None, as_digest=None):
+    """Serve *tag* as a workspaces manifest of the one layer *body*; return the layer's digest."""
+    digest = as_digest or digest_of(body)
+    text = json.dumps(
+        {
+            "schemaVersion": 2,
+            "config": {"digest": digest_of(b"{}"), "size": 2},
+            "layers": [{"digest": digest, "size": len(body) if size is None else size}],
+            "annotations": {ready_images.KEY_NAME: tag},
+        }
+    ).encode()
+    fake.blobs[digest] = body
+    fake.manifests[digest_of(text)] = text
+    fake.manifests[tag] = text
+    return digest
+
+
+class LaneShell:
+    """A shell that plays a runner: it runs ``install``, ``mv`` and ``rm`` for real (without sudo),
+    runs the child of a fetch in this process against the fake registry, and records the rest."""
+
+    def __init__(self, fake, checkout: Path, install: Path, *, gh=None, address: str = ""):
+        self.fake, self.checkout, self.install = fake, checkout, install
+        self.gh = gh or GhShell()
+        self.address = address or fake.address
+        self.calls: "list[Call]" = []
+        self.failing: "set[str]" = set()
+        self.child_status: "int | None" = None
+        """When set, the child is not run: it answers this status, as ``timeout`` does."""
+        self.real_child = False
+        self.leftovers: "list[list[str]]" = []
+        """The ``.otto-ready-*`` names that were beside the install root when the recipe began."""
+
+    def _record(self, argv, kind, privileged, env=None, environment=None) -> "list[str]":
+        command = list(argv)
+        writes = len([s for s in self.fake.seen if s.method in ("PUT", "POST")])
+        self.calls.append(Call(command, kind, privileged, env, environment, writes))
+        return command
+
+    def run(self, argv, *, check=True, privileged=False, timeout_s=None, env=None):
+        command = self._record(argv, "run", privileged, None if env is None else dict(env))
+        if command[0] in self.failing:
+            if check:
+                raise BedError(f"`{' '.join(command)}` failed (1)")
+            return subprocess.CompletedProcess(command, 1, "", "")
+        if command[0] == "timeout":
+            return self._child(command, env)
+        if command[0] in ("install", "mv", "rm"):
+            return subprocess.run(command, capture_output=True, text=True, check=check)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def _child(self, command: "list[str]", env) -> "subprocess.CompletedProcess[str]":
+        if self.real_child:
+            return subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**os.environ, **(env or {})},
+            )
+        if self.child_status is not None:
+            return subprocess.CompletedProcess(command, self.child_status, "", "")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = ready_images.main(
+                command[command.index("fetch") :],
+                shell=self.gh,
+                environ=dict(env or {}),
+                root=self.checkout,
+                address=self.address,
+            )
+        return subprocess.CompletedProcess(command, status, out.getvalue(), err.getvalue())
+
+    def stream(self, argv, *, privileged=False, log=None, environment=None):
+        command = self._record(
+            argv, "stream", privileged, None, None if environment is None else dict(environment)
+        )
+        if command[:3] == ["bash", RECIPE, "workspaces"]:
+            self.leftovers.append(
+                sorted(p.name for p in self.install.parent.glob(".otto-ready-*"))  # type: ignore[arg-type]
+            )
+            table = json.loads((self.checkout / TABLE).read_text(encoding="utf-8"))
+            for name in ready_images.archive_names(table, "arm"):
+                (self.install / name).mkdir(parents=True, exist_ok=True)
+        return 1 if command[2] in self.failing else 0
+
+    def commands(self) -> "list[list[str]]":
+        return [call.argv for call in self.calls]
+
+    def recipe_runs(self) -> int:
+        return len([c for c in self.commands() if c[:3] == ["bash", RECIPE, "workspaces"]])
+
+
+@pytest.fixture
+def lane(checkout, python3, fake, tmp_path, monkeypatch):
+    """A checkout whose install root is under a scratch directory that exists; a shell for it."""
+    parent = tmp_path / "runner"
+    parent.mkdir()
+    install = parent / "zephyr-home"
+    _edit_table(checkout, lambda t: t.update(install_root=str(install)))
+    monkeypatch.setenv(SUMMARY, str(tmp_path / "summary.md"))
+    monkeypatch.setattr(ready_images, "PACKAGE", NAME)
+    shell = LaneShell(fake, checkout, install)
+    shell.tag = ready_images.part_tag("workspaces-arm", checkout)  # type: ignore[attr-defined]
+    shell.names = ready_images.archive_names(  # type: ignore[attr-defined]
+        json.loads((checkout / TABLE).read_text(encoding="utf-8")), "arm"
+    )
+    shell.tmp = tmp_path  # type: ignore[attr-defined]
+    return shell
+
+
+def _good(lane, fake) -> bytes:
+    body = _archive(lane.tmp, lane.names)
+    _serve_archive(fake, lane.tag, body)
+    return body
+
+
+def _prepare(lane, fake, checkout):
+    return ready_images.prepare_workspaces(lane, _package(fake), "arm", checkout)
+
+
+def _summary(lane) -> "list[str]":
+    path = lane.tmp / "summary.md"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def test_fetched_workspaces_are_whole_and_the_recipe_does_not_run(lane, fake, checkout):
+    _good(lane, fake)
+    _prepare(lane, fake, checkout)
+    assert lane.recipe_runs() == 0
+    assert sorted(p.name for p in lane.install.iterdir()) == sorted([*lane.names, "build"])
+    assert (lane.install / "build").is_dir()
+    assert not list(lane.install.parent.glob(".otto-ready-*"))
+    [line] = _summary(lane)
+    assert "workspaces-arm" in line
+    assert "fetched" in line
+    commands = lane.commands()
+    assert commands[0] == ["bash", RECIPE, "packages"]
+    [made] = [c for c in commands if c[:2] == ["install", "-d"] and ".otto-ready-" in c[-1]]
+    [(child, env)] = [(c.argv, c.env) for c in lane.calls if c.argv[0] == "timeout"]
+    assert child[1] == "--kill-after=10"
+    assert 0 < int(child[2]) <= ready_images.WORKSPACES_LIMIT_S - 10
+    assert child[3:7] == [sys.executable, "-m", "scripts.bed.ready_images", "fetch"]
+    assert child[7:] == ["workspaces-arm", made[-1]]
+    assert env == {"GH_TOKEN": TOKEN}
+    [(move, privileged)] = [(c.argv, c.privileged) for c in lane.calls if c.argv[0] == "mv"]
+    assert move == ["mv", "-T", made[-1], str(lane.install)]
+    assert privileged
+    assert [c.privileged for c in lane.calls if c.argv[:2] == ["install", "-d"]] == [True, True]
+    assert not any(TOKEN in word for c in commands for word in c)
+
+
+def _lacks_one(lane, fake):
+    _serve_archive(fake, lane.tag, _archive(lane.tmp, lane.names[1:]))
+
+
+def _has_extra(lane, fake):
+    _serve_archive(fake, lane.tag, _archive(lane.tmp, [*lane.names, "notes.txt"]))
+
+
+def _wrong_hash(lane, fake):
+    good, other = _archive(lane.tmp, lane.names), _archive(lane.tmp, lane.names, "other.tar.zst")
+    other += b"\0" * 64
+    _serve_archive(fake, lane.tag, other, as_digest=digest_of(good))
+
+
+def _cut(lane, fake):
+    body = _archive(lane.tmp, lane.names)
+    _serve_archive(fake, lane.tag, body, size=len(body) + 10)
+
+
+def _no_tag(lane, fake):
+    pass
+
+
+def _answer(method, prefix, status, body=b""):
+    def change(lane, fake):
+        _good(lane, fake)
+        fake.answers[(method, prefix)] = (status, body)
+
+    return change
+
+
+def _not_trusted(lane, fake):
+    _good(lane, fake)
+    lane.gh = GhShell(verify=(1, "", "no"), api=(0, '{"attestations":[]}', ""))
+
+
+def _no_answer(lane, fake):
+    _good(lane, fake)
+    lane.address = closed_address()
+
+
+def _mv_fails(lane, fake):
+    _good(lane, fake)
+    lane.failing.add("mv")
+
+
+def _out_of_time(lane, fake):
+    _good(lane, fake)
+    lane.child_status = 124
+
+
+def _inputs_error(lane, fake):
+    _good(lane, fake)
+    del ready_images.REVISIONS["workspaces-arm"]
+
+
+MANIFESTS = f"/v2/{NAME}/manifests/"
+FAILURES = [
+    ("no such tag", _no_tag, "no workspaces-arm-"),
+    ("not trusted", _not_trusted, "signature"),
+    ("401", _answer("GET", "/token", 401), "401"),
+    ("429", _answer("GET", "/token", 429), "429"),
+    ("500", _answer("GET", MANIFESTS, 500), "500"),
+    ("no answer", _no_answer, "cannot reach"),
+    ("html with 200", _answer("GET", MANIFESTS, 200, b"<html>hi</html>"), "not JSON"),
+    ("wrong hash", _wrong_hash, "hash"),
+    ("cut stream", _cut, "bytes"),
+    ("lacks a directory", _lacks_one, "lacks"),
+    ("an extra name", _has_extra, "notes.txt"),
+    ("failed mv", _mv_fails, "mv"),
+    ("limit ran out", _out_of_time, "limit"),
+    ("inputs error", _inputs_error, "REVISIONS"),
+]
+
+
+@pytest.mark.parametrize(
+    ("arrange", "cause"), [f[1:] for f in FAILURES], ids=[f[0] for f in FAILURES]
+)
+def test_every_failure_makes_the_workspaces_here(lane, fake, checkout, monkeypatch, arrange, cause):
+    monkeypatch.setattr(ready_images, "REVISIONS", dict(ready_images.REVISIONS))
+    arrange(lane, fake)
+    _prepare(lane, fake, checkout)
+    assert lane.recipe_runs() == 1
+    assert lane.leftovers == [[]], "no directory of the fetch was there when the recipe began"
+    assert not list(lane.install.parent.glob(".otto-ready-*"))
+    [line] = _summary(lane)
+    assert "made here" in line
+    assert cause in line
+    assert (lane.install / "build").is_dir()
+    assert not any(TOKEN in word for c in lane.commands() for word in c)
+
+
+def test_an_install_root_that_exists_is_the_installers(lane, fake, checkout):
+    _good(lane, fake)
+    lane.install.mkdir()
+    (lane.install / "marker").write_text("mine", encoding="utf-8")
+    _prepare(lane, fake, checkout)
+    assert fake.seen == []
+    assert not [c for c in lane.commands() if c[0] == "timeout"]
+    assert lane.recipe_runs() == 1
+    assert (lane.install / "marker").read_text(encoding="utf-8") == "mine"
+    assert not list(lane.install.parent.glob(".otto-ready-*"))
+    [line] = _summary(lane)
+    assert "exists" in line
+
+
+@pytest.mark.parametrize("left", [0, 10, 19])
+def test_a_budget_that_is_used_up_starts_no_child(lane, fake, checkout, monkeypatch, left):
+    _good(lane, fake)
+    monkeypatch.setattr(ready_images, "WORKSPACES_LIMIT_S", left)
+    _prepare(lane, fake, checkout)
+    assert not [c for c in lane.commands() if c[0] == "timeout"]
+    assert fake.seen == []
+    assert lane.recipe_runs() == 1
+    assert "made here" in _summary(lane)[0]
+
+
+def test_the_packages_come_first_and_once_whether_or_not_anything_is_fetched(lane, fake, checkout):
+    _good(lane, fake)
+    _prepare(lane, fake, checkout)
+    packages = ["bash", RECIPE, "packages"]
+    assert lane.commands()[0] == packages
+    assert lane.calls[0].privileged
+    assert lane.commands().count(packages) == 1
+    shutil.rmtree(lane.install)
+    fake.manifests.clear()
+    lane.calls.clear()
+    _prepare(lane, fake, checkout)
+    assert lane.commands()[0] == packages
+    assert lane.commands().count(packages) == 1
+    assert [c for c in lane.commands() if c[0] == "timeout"]
+    assert lane.recipe_runs() == 1
+
+
+def test_a_local_build_that_fails_is_red(lane, fake, checkout):
+    lane.failing.add("workspaces")
+    with pytest.raises(BedError, match="workspaces arm"):
+        _prepare(lane, fake, checkout)
+
+
+def _fake_gh(directory: Path) -> None:
+    script = directory / "gh"
+    script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    script.chmod(0o755)
+
+
+def _processes_naming(text: str) -> "list[int]":
+    found = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit() and entry.name != str(os.getpid()):
+            try:
+                words = (entry / "cmdline").read_bytes().decode(errors="replace")
+            except OSError:
+                continue
+            if text in words:
+                found.append(int(entry.name))
+    return found
+
+
+def test_a_stream_that_never_ends_is_killed(lane, python3, tmp_path, monkeypatch):
+    """A real child under a limit; a registry sends the blob's headers and nothing more."""
+    _fake_gh(Path(shutil.which("python3")).parent)  # type: ignore[arg-type]
+    tag = ready_images.part_tag("workspaces-arm")
+    body = _archive(lane.tmp, lane.names)
+    layer = digest_of(body)
+    manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "config": {"digest": digest_of(b"{}"), "size": 2},
+            "layers": [{"digest": layer, "size": len(body)}],
+            "annotations": {ready_images.KEY_NAME: tag},
+        }
+    ).encode()
+    release = threading.Event()
+    blob_started = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.path.startswith("/token"):
+                text = b'{"token":"t"}'
+            elif "/manifests/" in self.path:
+                text = manifest
+            else:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.flush()
+                blob_started.set()
+                release.wait(timeout=60)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(text)))
+            self.end_headers()
+            self.wfile.write(text)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv(ready_images.ADDRESS_ENV, f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setattr(ready_images, "MARGIN_S", 1)
+    monkeypatch.setattr(ready_images, "WORKSPACES_LIMIT_S", 3)
+    lane.real_child = True
+    try:
+        fetched = ready_images.workspaces(
+            lane, Package(NAME, "actor", TOKEN, "http://127.0.0.1:1"), "arm", lane.checkout
+        )
+        assert blob_started.is_set(), "the child reached the blob and was waiting for it"
+        assert not fetched
+        assert not list(lane.install.parent.glob(".otto-ready-*"))
+        assert "limit" in _summary(lane)[0]
+        directory = next(c.argv[-1] for c in lane.calls if c.argv[0] == "timeout")
+        wait_for(
+            lambda: not _processes_naming(directory),
+            10,
+            interval=0.05,
+            on_timeout="a process of the child is still there",
+        )
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()

@@ -11,12 +11,14 @@ cannot be computed is an :class:`InputsError`, never a key that leaves an input 
 
 import argparse
 import base64
+import contextlib
 import dataclasses
 import enum
 import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import stat
@@ -120,6 +122,15 @@ CREDENTIALS = (
 a signing identity or a cache, and the files that carry a step's variables, path and outputs to the
 steps after it (a script that wrote to them would change what the next steps run). This is no wall:
 a hostile process of the same user can still read them from ``/proc`` of the processes above it."""
+
+
+def take_credentials(environ: "MutableMapping[str, str]") -> "dict[str, str]":
+    """Remove every one of :data:`CREDENTIALS` from *environ* and return them, empty when unset.
+
+    The one place that decides what a process hands on: the publishing run, the lane's fetch and
+    the child that talks to the registry call it first, so that no command they start has one.
+    """
+    return {name: environ.pop(name, "") for name in CREDENTIALS}
 
 
 def recipe_environment() -> "dict[str, str]":
@@ -459,8 +470,8 @@ def workspaces_inputs(group: str, root: Path = ROOT) -> str:
     return "\n".join([_WORKSPACES_HEADER, *sorted(set(lines))]) + "\n"
 
 
-def part_tag(part: str, root: Path = ROOT) -> str:
-    """Return the tag of *part* for the checkout *root*: ``<part>-<first 32 hex of the key>``.
+def part_inputs(part: str, root: Path = ROOT) -> str:
+    """Return the text the key of *part* is taken over.
 
     Raises:
         InputsError: *part* is not one of :func:`parts`, or its key cannot be computed.
@@ -468,10 +479,22 @@ def part_tag(part: str, root: Path = ROOT) -> str:
     if part not in parts():
         raise InputsError(f"{part} is no part of the bed's package")
     if part.startswith(WORKSPACES):
-        text = workspaces_inputs(part.removeprefix(WORKSPACES), root)
-    else:
-        text = image_inputs(part, root)
-    return f"{part}-{hashlib.sha256(text.encode()).hexdigest()[:_KEY_LENGTH]}"
+        return workspaces_inputs(part.removeprefix(WORKSPACES), root)
+    return image_inputs(part, root)
+
+
+def tag_of(part: str, inputs: str) -> str:
+    """Return the tag of *part* for the *inputs* text: ``<part>-<first 32 hex of the key>``."""
+    return f"{part}-{hashlib.sha256(inputs.encode()).hexdigest()[:_KEY_LENGTH]}"
+
+
+def part_tag(part: str, root: Path = ROOT) -> str:
+    """Return the tag of *part* for the checkout *root*: ``<part>-<first 32 hex of the key>``.
+
+    Raises:
+        InputsError: *part* is not one of :func:`parts`, or its key cannot be computed.
+    """
+    return tag_of(part, part_inputs(part, root))
 
 
 # -- trust -----------------------------------------------------------------------------------
@@ -647,19 +670,29 @@ def _stream_ok(
         raise BedError(f"`{' '.join(argv)}` failed ({status})")
 
 
+def install_packages(shell: Shell) -> None:
+    """Install the packages the recipe and the products' builds need (the recipe's own verb).
+
+    Every path to workspaces runs it once, first: one that fetches them and one that makes them.
+
+    Raises:
+        BedError: the command fails.
+    """
+    _stream_ok(shell, ["bash", RECIPE, "packages"], privileged=True)
+
+
 def make_workspaces(shell: Shell, group: str, root: Path = ROOT) -> None:
     """Make the workspaces, virtual environments and SDKs of *group* under the install root.
 
-    The packages, then the install root (a fresh runner has none), then the recipe's own verb
-    in :func:`recipe_environment`: that environment is the whole one the command gets, since a
-    shell adds variables and cannot take one away.
+    The install root (a fresh runner has none), then the recipe's own verb in
+    :func:`recipe_environment`: that environment is the whole one the command gets, since a shell
+    adds variables and cannot take one away. The packages come first, from :func:`install_packages`.
 
     Raises:
         BedError: a command fails.
         InputsError: the table cannot be read.
     """
     install = _read_table(root)["install_root"]
-    _stream_ok(shell, ["bash", RECIPE, "packages"], privileged=True)
     shell.run(
         ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), install], privileged=True
     )
@@ -775,6 +808,7 @@ def _publish_workspaces(
     environ: "Mapping[str, str]",
 ) -> str:
     table = _read_table(root)
+    install_packages(shell)
     make_workspaces(shell, group, root)
     home = Path(table["install_root"])
     listing = _listing(shell, table, group, home)
@@ -896,6 +930,213 @@ def publish(
         return _publish_image(shell, package, part, tag, root, scratch, environ)
 
 
+# -- fetching in a lane ----------------------------------------------------------------------
+
+WORKSPACES_LIMIT_S = 300
+"""All that fetching the workspaces may take, the registry's questions and the check of the
+signature included. With :data:`IMAGES_LIMIT_S` it is the 8 minutes a lane's limits grow by."""
+IMAGES_LIMIT_S = 180
+"""All that fetching the images of a bed may take, together."""
+MARGIN_S = 10
+"""How long a child that was told to stop has to end before it is killed, and the least of the
+limit that is left that a child is worth starting for: less than twice this fetches nothing."""
+ADDRESS_ENV = "BED_REGISTRY_ADDRESS"
+"""The registry's address when it is not ghcr.io: a test's, never a lane's."""
+_MODULE = "scripts.bed.ready_images"
+_NEW_PREFIX = ".otto-ready-"
+_KILLED = 137
+"""The status of a child that ``timeout`` had to kill, ``--kill-after`` having run out."""
+_SUMMARY_LINE = 200
+_SAID = re.compile(r"^ready_images: [^:]+: ")
+
+
+class FetchError(BedError):
+    """A part that is not taken from the package: the message is the reason, in a line."""
+
+
+def say(part: str, how: str) -> None:
+    """Say what became of *part* in one line: on stdout and in the step's summary, if it has one."""
+    line = f"{part}: {how}"
+    print(line, flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with Path(summary).open("a", encoding="utf-8") as handle:
+            handle.write(f"- {line}\n")
+
+
+def _last_line(done: "subprocess.CompletedProcess[str]") -> str:
+    """Return the last line of what a child said, its errors first, cut for the summary."""
+    for text in (done.stderr, done.stdout):
+        lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+        if lines:
+            return _SAID.sub("", lines[-1])[:_SUMMARY_LINE]
+    return f"it ended with status {done.returncode} and said nothing"
+
+
+def _run_child(
+    shell: Shell, part: str, directory: Path, token: str, deadline: float
+) -> "subprocess.CompletedProcess[str]":
+    """Run ``fetch PART DIRECTORY`` in a child that ``timeout`` ends when the *deadline* comes.
+
+    ``timeout`` ends the child's whole process group, so a stream that trickles, a ``tar`` that
+    waits and a connection that hangs all end with it. The limit it is given is what is left less
+    :data:`MARGIN_S`, and never 0, which would switch it off. The child has the token in its
+    environment and nowhere else.
+
+    Raises:
+        FetchError: not enough time is left, the limit ran out, or the child failed.
+    """
+    left = deadline - time.monotonic()
+    if left < 2 * MARGIN_S:
+        raise FetchError(f"the limit for fetching has {max(left, 0):.0f} s left: too little")
+    limit = int(left) - MARGIN_S
+    argv = [
+        "timeout", f"--kill-after={MARGIN_S}", str(limit),
+        sys.executable, "-m", _MODULE, "fetch", part, str(directory),
+    ]  # fmt: skip
+    done = shell.run(argv, check=False, env={"GH_TOKEN": token} if token else None)
+    if done.stdout:
+        print(done.stdout, end="", flush=True)
+    if done.stderr:
+        print(done.stderr, end="", file=sys.stderr, flush=True)
+    if done.returncode in (TIMED_OUT, _KILLED):
+        raise FetchError(f"the limit for fetching ran out after {limit} s")
+    if done.returncode != 0:
+        raise FetchError(_last_line(done))
+    return done
+
+
+def _check_whole(directory: Path, names: "list[str]") -> None:
+    """Refuse *directory* unless its names are exactly *names*.
+
+    Each is a real directory, but the list of parts, which is a file.
+
+    Raises:
+        FetchError: a name is missing, one is extra, or one is of the wrong kind.
+    """
+    found = {entry.name for entry in directory.iterdir()}
+    extra, missing = sorted(found - set(names)), sorted(set(names) - found)
+    if extra:
+        raise FetchError(f"the archive holds {', '.join(extra)}, which it must not")
+    if missing:
+        raise FetchError(f"the archive lacks {', '.join(missing)}")
+    for name in names:
+        entry = directory / name
+        whole = entry.is_file() if name == PARTS_FILE else entry.is_dir()
+        if entry.is_symlink() or not whole:
+            kind = "file" if name == PARTS_FILE else "directory"
+            raise FetchError(f"{name} of the archive is not a {kind}")
+
+
+def workspaces(
+    shell: Shell, package: Package, group: str, root: Path = ROOT, *, limit_s: "float | None" = None
+) -> bool:
+    """Fetch the workspaces of *group* into the install root; return whether they were.
+
+    Nothing is fetched when the install root exists already: it is the installer's. Otherwise
+    a new directory beside it (made with root's rights, owned by the user) takes what a child
+    unpacks (:func:`fetch`); only when its names are the archive's exactly is it renamed to the
+    install root, in one step. In every other case it is removed first, the reason is said in one
+    line, and ``False`` is returned: the caller makes the workspaces.
+
+    Raises:
+        BedError: the new directory cannot be removed.
+    """
+    part = f"{WORKSPACES}{group}"
+    deadline = time.monotonic() + (WORKSPACES_LIMIT_S if limit_s is None else limit_s)
+    new: "Path | None" = None
+    try:
+        table = _read_table(root)
+        names = archive_names(table, group)
+        install = Path(table["install_root"])
+        if install.exists():
+            raise FetchError("the install root exists already: it is the installer's")
+        new = install.parent / f"{_NEW_PREFIX}{secrets.token_hex(6)}"
+        shell.run(
+            ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), str(new)],
+            privileged=True,
+        )
+        _run_child(shell, part, new, package.token, deadline)
+        _check_whole(new, names)
+        shell.run(["mv", "-T", str(new), str(install)], privileged=True)
+    except (BedError, OSError) as exc:
+        if new is not None and new.name.startswith(_NEW_PREFIX):
+            shell.run(["rm", "-rf", str(new)], privileged=True)
+        say(part, f"made here: {exc}")
+        return False
+    say(part, "fetched")
+    return True
+
+
+def prepare_workspaces(shell: Shell, package: Package, group: str, root: Path = ROOT) -> None:
+    """Have the workspaces of *group* where the tests look for them: fetched, or made here.
+
+    The packages come first in every case. After either, ``<install root>/build`` exists and is
+    the user's.
+
+    Raises:
+        BedError: a command that makes them here fails, which is red as it always was.
+        InputsError: the table cannot be read.
+    """
+    install_packages(shell)
+    if not workspaces(shell, package, group, root):
+        make_workspaces(shell, group, root)
+    build = f"{_read_table(root)['install_root']}/build"
+    shell.run(
+        ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), build], privileged=True
+    )
+
+
+def _extract(package: Package, layer: Layer, directory: Path, deadline: float) -> None:
+    """Stream *layer* into ``tar`` unpacking in *directory*; the hash is checked as it goes."""
+    tar = subprocess.Popen(  # noqa: S603 -- fixed argv
+        ["tar", "--zstd", "--no-same-owner", "-xf", "-", "-C", str(directory)],  # noqa: S607
+        stdin=subprocess.PIPE,
+    )
+    stdin = tar.stdin
+    assert stdin is not None  # noqa: S101 -- Popen made the pipe
+    try:
+        package.read_blob(layer, stdin.write, deadline)
+    except BaseException:
+        tar.kill()
+        raise
+    finally:
+        with contextlib.suppress(OSError):  # tar's status says what a closed pipe means
+            stdin.close()
+        status = tar.wait()
+    if status != 0:
+        raise FetchError(f"tar could not unpack the archive (status {status})")
+
+
+def fetch(shell: Shell, package: Package, part: str, directory: Path, root: Path = ROOT) -> None:
+    """Take *part* of the package into *directory*: the work of the child of a lane.
+
+    The key, the digest of its tag, :func:`trust` and then the content. A tag the package does not
+    have is the one case that is no failure of a service, and the inputs the key was made from are
+    printed in a log group, so that a lane that computed another key than ``main`` can be
+    explained.
+
+    Raises:
+        FetchError: the part is not there or is not signed for this key.
+        InputsError: the key cannot be computed.
+        RegistryError: the registry does not answer as it should.
+        BedError: a command fails.
+    """
+    inputs = part_inputs(part, root)
+    tag = tag_of(part, inputs)
+    digest = package.digest_of(tag, time.monotonic() + VERIFY_LIMIT_S)
+    if digest is None:
+        print(f"::group::the inputs of {tag}\n{inputs}::endgroup::", flush=True)
+        raise FetchError(f"the package has no {tag}")
+    verdict, reason = trust(shell, package, digest, tag)
+    if verdict is not Trust.SIGNED:
+        raise FetchError(f"{tag} is not taken: {reason}")
+    if not part.startswith(WORKSPACES):
+        raise FetchError(f"{part} is an image: not fetched here")
+    layer = package.only_layer(digest, time.monotonic() + VERIFY_LIMIT_S)
+    _extract(package, layer, directory, time.monotonic() + WORKSPACES_LIMIT_S)
+
+
 def main(
     argv: "Sequence[str] | None" = None,
     *,
@@ -904,32 +1145,46 @@ def main(
     root: Path = ROOT,
     address: str = "",
 ) -> int:
-    """Run ``publish PART``; return 0, or 1 with one line on stderr for a refusal or a failure.
+    """Run ``publish PART``, ``workspaces GROUP`` or ``fetch PART DIRECTORY``.
 
-    Every one of :data:`CREDENTIALS` is taken out of the environment first (the token is kept in
-    the package, the output file's name to write the digest with), so no build and no script it
-    starts is handed any. *address* is the registry's, when it is not :class:`Package`'s own. A
-    digest that was made is written to that output file, for the step that signs it.
+    Returns 0, or 1 with one line on stderr for a refusal or a failure. Every one of
+    :data:`CREDENTIALS` is taken out of the environment first (the token is kept in the package,
+    the output file's name to write the digest with), so no build and no script it starts is
+    handed any. *address* is the registry's, when it is not :class:`Package`'s own (or the one
+    :data:`ADDRESS_ENV` names). ``workspaces`` has the group's workspaces where the tests look for
+    them, fetched or made here; ``fetch`` is its child, which does all that talks to a server. A
+    digest that ``publish`` made is written to the output file, for the step that signs it.
     """
     parser = argparse.ArgumentParser(prog="ready_images", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("publish").add_argument("part")
+    sub.add_parser("workspaces").add_argument("group")
+    fetching = sub.add_parser("fetch")
+    fetching.add_argument("part")
+    fetching.add_argument("directory", type=Path)
     args = parser.parse_args(argv)
     env = os.environ if environ is None else environ
-    held = {name: env.pop(name, "") for name in CREDENTIALS}
+    held = take_credentials(env)
     package = Package(PACKAGE, env.get("GITHUB_ACTOR", ""), held["GH_TOKEN"])
-    if address:
-        package = dataclasses.replace(package, address=address)
+    if address or env.get(ADDRESS_ENV):
+        package = dataclasses.replace(package, address=address or env[ADDRESS_ENV])
+    what = f"{WORKSPACES}{args.group}" if args.command == "workspaces" else args.part
     try:
-        if args.part not in parts():
-            raise InputsError(f"{args.part} is no part of the bed's package")
+        if what not in parts():
+            raise InputsError(f"{what} is no part of the bed's package")
+        if args.command == "workspaces":
+            prepare_workspaces(shell or RealShell(), package, args.group, root)
+            return 0
+        if args.command == "fetch":
+            fetch(shell or RealShell(), package, what, args.directory, root)
+            return 0
         reason = refusal(env, package)
         if reason:
-            print(f"ready_images: not publishing {args.part}: {reason}", file=sys.stderr)
+            print(f"ready_images: not publishing {what}: {reason}", file=sys.stderr)
             return 1
-        digest = publish(shell or RealShell(), package, args.part, root, environ=env)
+        digest = publish(shell or RealShell(), package, what, root, environ=env)
     except (BedError, RegistryError, OSError) as exc:
-        print(f"ready_images: {args.part}: {exc}", file=sys.stderr)
+        print(f"ready_images: {what}: {exc}", file=sys.stderr)
         return 1
     if digest and held["GITHUB_OUTPUT"]:
         with Path(held["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:

@@ -1303,6 +1303,7 @@ jobs:
     if: needs.bed-scope.outputs.run != '' && needs.bed-scope.outputs.run != '[]'
     permissions:
       contents: read
+      packages: read
       statuses: read
     uses: ./.github/workflows/bed.yml
     with:

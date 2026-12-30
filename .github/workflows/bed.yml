@@ -24,11 +24,13 @@
 # calls it with such a list (nightly.yml does, with the word `nightly`), one copy of each. The six
 # nightly lanes start only by hand or by a caller, and a run by hand without a list leaves them out:
 # a pull request's run takes no more time because of them.
-# Each takes the labs and the downloads its record names, and the coverage lane also makes the
-# Zephyr workspaces it builds its products in. No image
-# is published and no job writes anything but its own artifacts, the firmware, base-image and
-# guest-file caches and the caches the setup action writes: the permissions are read-only, and
-# `statuses: read` is held by the first job alone.
+# Each takes the labs and the downloads its record names, and the coverage lane also has the
+# Zephyr workspaces it builds its products in: the ready-made ones that `main` publishes to the
+# bed's private package (bed-images.yml, scripts/bed/ready_images.py) when it signed them for this
+# checkout's key, and otherwise made here, as before. No job publishes anything or writes anything
+# but its own artifacts, the firmware, base-image and guest-file caches and the caches the setup
+# action writes: the permissions are read-only, `statuses: read` is held by the first job alone and
+# `packages: read` by the jobs that run lanes.
 #
 # The Python is the one the local bed runs, the first line of .python-versions (3.10).
 name: bed
@@ -462,7 +464,10 @@ jobs:
     if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.guests != '[]' }}
     runs-on: ubuntu-24.04
     # The lane that builds the products has the preparation of the Zephyr workspaces besides.
-    timeout-minutes: ${{ matrix.record.products != '' && 150 || 135 }}
+    timeout-minutes: ${{ matrix.record.products != '' && 180 || 143 }}
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -504,28 +509,20 @@ jobs:
         with:
           python: "3.10"
 
-      # What only a lane that builds for Zephyr needs (the record's `products`, the
-      # group of guests whose Zephyr versions it builds them for): the Zephyr workspaces, venvs and
-      # SDKs where the tests and the lab file look for them (the table's `install_root`, which a
-      # runner makes first), made fresh each run by the one installer, the verb `workspaces` of
-      # zephyr_build.sh (nothing of it is cached).
-      - name: The home of the Zephyr workspaces
+      # What only a lane that builds for Zephyr needs (the record's `products`, the group of guests
+      # whose Zephyr versions it builds them for): the Zephyr workspaces, venvs and SDKs where the
+      # tests and the lab file look for them (the table's `install_root`), after the packages their
+      # builds need. `ready_images workspaces` takes the ready-made ones that `main` published and
+      # signed when its key is in the package, and in every other case runs the installer's own verb
+      # (`zephyr_build.sh workspaces`) here, as before; it says which in the step's summary. The
+      # token reads the package and is handed to the one child that talks to the registry.
+      - name: Fetch the Zephyr workspaces, or build them here
         if: matrix.record.products != ''
-        run: |
-          set -euo pipefail
-          root="$(python3 -B scripts/bed/zephyr_guests.py get install_root)"
-          sudo install -d -o "$(id -un)" -g "$(id -gn)" "$root" "$root/build"
-
-      - name: The packages the Zephyr builds need
-        if: matrix.record.products != ''
-        run: sudo bash scripts/bed/guests/zephyr_build.sh packages
-
-      - name: Make the Zephyr workspaces, venvs and SDKs the products build in
-        if: matrix.record.products != ''
-        timeout-minutes: 30
+        timeout-minutes: 40
         env:
           PRODUCT_GROUP: ${{ matrix.record.products }}
-        run: bash scripts/bed/guests/zephyr_build.sh workspaces "$PRODUCT_GROUP"
+          GH_TOKEN: ${{ github.token }}
+        run: uv run python -m scripts.bed.ready_images workspaces "$PRODUCT_GROUP"
 
       - name: Fetch the base images
         uses: actions/download-artifact@v8
