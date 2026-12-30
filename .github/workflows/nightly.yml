@@ -120,16 +120,23 @@ jobs:
   # flush flakes anywhere in the suite (not just the stability tests). Runs
   # each interpreter's hostless sessions (tests_hostless_unit everywhere,
   # tests_hostless_e2e on the bookends, tests_hostless_guards on 3.10) and
-  # loops each with --count via pytest-repeat.
+  # loops each with --count via pytest-repeat, in a job of its own.
   unit-matrix:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        # One job for each session: in one job, 3.10's sessions reached GitHub's limit of six
+        # hours, five of them in the unit session, so that one runs as its two parts (#2472).
         include:
           - python-version: "3.10"
-            sessions: tests_hostless_unit-3.10 tests_hostless_e2e-3.10 tests_hostless_guards-3.10
+            sessions: tests_hostless_unit_heavy-3.10
+          - python-version: "3.10"
+            sessions: tests_hostless_unit_rest-3.10
+          - python-version: "3.10"
+            sessions: tests_hostless_e2e-3.10
+          - python-version: "3.10"
+            sessions: tests_hostless_guards-3.10
           - python-version: "3.11"
             sessions: tests_hostless_unit-3.11
           - python-version: "3.12"
@@ -137,7 +144,9 @@ jobs:
           - python-version: "3.13"
             sessions: tests_hostless_unit-3.13
           - python-version: "3.14"
-            sessions: tests_hostless_unit-3.14 tests_hostless_e2e-3.14
+            sessions: tests_hostless_unit-3.14
+          - python-version: "3.14"
+            sessions: tests_hostless_e2e-3.14
     steps:
       - uses: actions/checkout@v7.0.1
 

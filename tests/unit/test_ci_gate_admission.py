@@ -257,10 +257,14 @@ def test_include_entries_merge_into_matching_rows_and_append_only_when_none_matc
     assert matrix_rows(everywhere) == [{"py": "3.10", "os": "x"}, {"py": "3.11", "os": "x"}]
 
 
-def test_nightly_unit_matrix_renders_five_rows_each_naming_its_sessions():
+def test_nightly_unit_matrix_renders_one_row_for_each_session():
     job = NIGHTLY["jobs"]["unit-matrix"]
     rows = matrix_rows(job)
-    assert len(rows) == 5
+    unit = [f"{_UNIT_SESSION}-3.{minor}" for minor in range(11, 15)]
+    primary = [f"{session}-3.10" for session in _fold_sessions()]
+    expected = [*primary, *unit, "tests_hostless_e2e-3.14"]
+    assert sorted(row["sessions"] for row in rows) == sorted(expected)
+    assert all(row["sessions"].endswith(f"-{row['python-version']}") for row in rows)
     runs = [str(s["run"]) for s in job["steps"] if "run" in s]
     for row in rows:
         assert "sessions" in row, row
@@ -368,17 +372,18 @@ def _nox_sessions() -> "list[str]":
 
 
 def test_every_list_of_the_primarys_sessions_is_the_fold_list():
-    """CI's primary matrix and the partition pin's list are the sessions the fold combines: a
-    session uploaded but not folded would leave the floor judged on part of the primary's
-    selection. Nightly's 3.10 row runs the three whole sessions, which are the fold's with the
-    unit session as its two parts."""
+    """CI's primary matrix, the partition pin's list and nightly's 3.10 rows are the sessions the
+    fold combines: a session uploaded but not folded would leave the floor judged on part of the
+    primary's selection, and one that nightly lacks would never be repeated there."""
     fold = set(_fold_sessions())
     assert fold, "the fold names no session"
     assert set(CI["jobs"]["tests-primary"]["strategy"]["matrix"]["session"]) == fold
-    (row,) = [
-        r for r in matrix_rows(NIGHTLY["jobs"]["unit-matrix"]) if r["python-version"] == "3.10"
+    nightly = [
+        row["sessions"].removesuffix("-3.10")
+        for row in matrix_rows(NIGHTLY["jobs"]["unit-matrix"])
+        if row["python-version"] == "3.10"
     ]
-    assert {s.removesuffix("-3.10") for s in row["sessions"].split()} == set(_nox_sessions())
+    assert sorted(nightly) == sorted(fold)
     assert set(_PRIMARY_CI_SESSIONS) == fold
 
 
