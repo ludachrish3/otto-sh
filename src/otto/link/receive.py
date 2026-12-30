@@ -46,9 +46,16 @@ from .hostio import (
 )
 from .netem import dev_arg, is_receive_hook
 from .params import ImpairmentParams, LinkImpairer
-from .placement import LINK_SHOW_COMMAND, LinkInfo, parse_ip_link
+from .placement import (
+    LINK_SHOW_COMMAND,
+    MAX_NAME,
+    LinkInfo,
+    device_named,
+    may_be_a_number,
+    parse_ip_link,
+)
 from .route import LOOPBACK_NETDEV
-from .site import Owner
+from .site import Owner, Site, Way
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +74,6 @@ HOOK = "hook"
 CHECK_VETH_PREFIX = "ock"
 """What the root-side veth of a link check's sandbox is called, before the sandbox's token."""
 _CHECK_VETH_RE = re.compile(rf"{CHECK_VETH_PREFIX}[0-9a-f]{{6}}")
-_BY_INDEX_RE = re.compile(r"if[+-]?[0-9]")
-"""How a name starts that ``tc`` takes for an index when no interface has the name."""
 
 
 ####################
@@ -101,12 +106,17 @@ def why_reserved(name: str) -> str:
         return f"{name!r} is a name otto gives its own devices; name the interface it serves"
     if is_check_veth(name):
         return f"{name!r} is a name otto gives the interfaces of 'otto link check'"
-    if _BY_INDEX_RE.match(name) is not None:
-        return (
-            f"{name!r} is a name that tc can take for the number of another interface, "
-            "so otto does not use it"
-        )
-    return ""
+    return why_a_number(name)
+
+
+def why_a_number(name: str) -> str:
+    """Return the refusal of a *name* that ``tc`` can take for the index of a device, or ``""``."""
+    if not may_be_a_number(name):
+        return ""
+    return (
+        f"{name!r} is a name that tc can take for the number of another interface, "
+        "so otto does not use it"
+    )
 
 
 def why_not_listed_alone(name: str) -> str:
@@ -318,7 +328,7 @@ def parse_receive_side(
     netdev: str, links: dict[str, LinkInfo], *, qdisc_output: str, filter_output: str
 ) -> ReceiveSide:
     """Read what *netdev* has on its receiving side: its qdiscs, its hook's filters, *links*."""
-    device = ifb_name(links[netdev].index)
+    device = ifb_name(links[device_named(netdev, links)].index)
     info = links.get(device)
     taken = info is not None and not is_own(info)
     if taken:
@@ -816,11 +826,45 @@ async def read_all_qdiscs(host: Any, *, strict: bool = False) -> dict[str, str]:
         return qdiscs_by_device(result.output, strict=strict)
 
 
+def site_named(
+    host: Any, named: str, way: Way, links: dict[str, LinkInfo] | None, *, why: object = ""
+) -> Site:
+    """Return the site of the interface *named* on *host*, by its own name among *links*.
+
+    ``tc`` cuts a name after 15 characters, and takes ``if2`` for the interface with
+    that number when none has the name. So another name of an interface can reach
+    a third one. This is where a name that somebody gave becomes the one that otto
+    uses for every command and every comparison.
+
+    *links* is ``None`` when *host* could not list its devices, and *why* says why not.
+    Then *named* is taken as it is, if ``tc`` can only take it for a device of that name.
+
+    Raises:
+        ImpairmentRefusedError: ``tc`` could take the name for another interface.
+        LinkCommandFailedError: nothing shows which interface a long name is.
+    """
+    device = named if links is None else device_named(named, links)
+    refusal = why_a_number(named) or why_a_number(device)
+    if refusal:
+        raise ImpairmentRefusedError(refusal)
+    if len(device) > MAX_NAME:
+        if links is not None:
+            raise not_there(host, named)
+        raise cannot_tell(host, named, f"{why}. tc would take it for {device[:MAX_NAME]!r}")
+    return Site(host.id, device, way, "" if named == device else named, links)
+
+
 def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
     """Return the index of *netdev* among *host*'s *links*; raise when it is not there."""
-    if netdev not in links:
+    device = links.get(device_named(netdev, links))
+    if device is None:
         raise not_there(host, netdev)
-    return links[netdev].index
+    return device.index
+
+
+def serving_device(host: Any, netdev: str, links: dict[str, LinkInfo]) -> str:
+    """Return the name of otto's device for *netdev*, which is among *host*'s *links*."""
+    return ifb_name(interface_index(host, netdev, links))
 
 
 def not_there(host: Any, netdev: str) -> LinkCommandFailedError:
@@ -854,8 +898,25 @@ def presence_command(netdev: str, *, directory: str = SYS_CLASS_NET) -> str:
     )
 
 
-async def is_there(host: Any, netdev: str) -> bool:
+async def names_by(host: Any, listed: dict[str, dict[str, LinkInfo] | Exception]) -> None:
+    """Read *host*'s devices into *listed* by its id, once; the failure when it cannot say.
+
+    Raises:
+        LinkHostUnreachableError: *host* did not answer.
+    """
+    if host.id not in listed:
+        try:
+            listed[host.id] = await read_links(host, strict=True)
+        except LinkCommandFailedError as e:
+            listed[host.id] = e
+
+
+async def is_there(host: Any, netdev: str, *, unlisted: Exception | None = None) -> bool:
     """Return whether *host* has the interface *netdev*.
+
+    The kernel's entries have the interfaces' own names only. So when
+    the host could not list its devices, and *unlisted* says why, a name without an
+    entry can be another name of one.
 
     Raises:
         LinkCommandFailedError: the host did not say.
@@ -864,7 +925,9 @@ async def is_there(host: Any, netdev: str) -> bool:
     result = await exec_result(host, presence_command(netdev))
     said = result.output.split()
     if result.is_ok and said in (["there"], ["gone"]):
-        return said == ["there"]
+        if said == ["there"] or unlisted is None:
+            return said == ["there"]
+        raise cannot_tell(host, netdev, str(unlisted))
     if not result.is_ok:
         why = result.msg or f"the command that looks ended with exit status {result.retcode}"
     elif said == ["unknown"]:

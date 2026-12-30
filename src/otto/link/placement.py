@@ -54,11 +54,13 @@ class Placement:
     """True when *netdev* came from a route lookup, not the lab."""
     way: Way = Way.OUT
     """Whether the host sends this direction's traffic on *netdev*, or receives it there."""
+    _typed: str = field(default="", compare=False, repr=False)
+    """The other name of *netdev* that the lab gave, for messages only."""
 
     def describe(self) -> str:
         """Return ``host/netdev``, `` (resolved)`` when a route named it, `` (in)`` for received."""
         resolved = " (resolved)" if self.resolved else ""
-        return f"{self.host_id}/{self.netdev}{resolved}{self.way.mark}"
+        return f"{self.host_id}/{self._typed or self.netdev}{resolved}{self.way.mark}"
 
 
 def _words(text: str) -> list[str]:
@@ -145,6 +147,54 @@ class LinkInfo:
     """Whether it is set up. A device that is down loses what is sent to it."""
     address: str | None
     """Its Ethernet address, or ``None``."""
+    altnames: tuple[str, ...] = ()
+    """Its other names (``altname``). ``ip`` takes them, and ``tc`` one of up to 15 characters."""
+
+
+def device_named(name: str, links: Mapping[str, LinkInfo]) -> str:
+    """Return the device of *links* that *name* is, by its own name or by another one of it.
+
+    A name that no device has comes back as it is, so it is not in *links*. The
+    addresses, the routes and the stacked devices of a host have the device's
+    own name only. So this is for whoever looks a name of the lab up among them.
+    """
+    if name in links:
+        return name
+    named = [device for device, info in links.items() if name in info.altnames]
+    return named[0] if len(named) == 1 else name
+
+
+MAX_NAME = 15
+"""How long the own name of an interface can be. ``tc`` cuts a longer one there."""
+
+_NUMBER_RE = re.compile(r"if([+-]?\d+)", re.ASCII)
+"""How a name starts that ``tc`` takes for an index when no interface has the name."""
+
+
+def may_be_a_number(name: str) -> bool:
+    """Whether ``tc`` can take *name* for the index of an interface."""
+    return _NUMBER_RE.match(name) is not None
+
+
+def taken_for(name: str, links: Mapping[str, LinkInfo] | None) -> str:
+    """Return the device of *links* that a ``tc`` command with *name* acts on, by its own name.
+
+    This is the one answer to whose an expire timer is: an earlier otto wrote
+    the name that the lab had into it. ``tc`` cuts the name first. Then it looks for
+    a device that has it, as its own name or as another one, which the kernel gives
+    out only once. Then it reads ``if3`` as the number 3, whatever follows.
+
+    The cut name comes back when no device is meant. So does a number when *links* is
+    ``None``, because then nothing tells whose it is.
+    """
+    number, cut = _NUMBER_RE.match(name), name[:MAX_NAME]
+    if links is None:
+        return name if number else cut
+    device = device_named(cut, links)
+    if device in links or number is None:
+        return device
+    index = int(number[1]) % 2**32  # tc keeps it in 32 bits
+    return next((own for own, info in links.items() if info.index == index), cut)
 
 
 def parse_ip_link(output: str, *, strict: bool = False) -> dict[str, LinkInfo]:
@@ -165,7 +215,7 @@ def parse_ip_link(output: str, *, strict: bool = False) -> dict[str, LinkInfo]:
     # A name may hold a backslash, and characters at which ``splitlines`` cuts, but no blank.
     # One blank comes after a name, and four after the backslash that joins two lines.
     for line in output.split("\n"):
-        head, *rest = re.split(r"\\(?=\s{2}|\s*$)", line, maxsplit=1, flags=re.ASCII)
+        head, *rest = _LINE_BREAK_RE.split(line, maxsplit=1)
         fields, tail = _words(head), _words("".join(rest))
         no_device = len(fields) < 2 or not fields[0][:-1].isdigit()  # noqa: PLR2004 — index and name
         if strict and line.strip() and (no_device or not _says_whose(tail)):
@@ -183,10 +233,21 @@ def parse_ip_link(output: str, *, strict: bool = False) -> dict[str, LinkInfo]:
             index=int(fields[0].rstrip(":")),
             up="UP" in "".join(fields[2:3]).strip("<>").split(","),
             address=_token_after(tail, _ETHER),
+            altnames=tuple(_altnames("".join(rest))),
         )
     if strict and not links:
         raise ValueError("it lists no device")
     return links
+
+
+_LINE_BREAK_RE = re.compile(r"\\(?=\s{2}|\s*$)", re.ASCII)
+"""What stands for the end of a line in the output of ``ip -o``."""
+
+
+def _altnames(lines: str) -> list[str]:
+    """Return the other names of a device from its *lines* after the first one, one on each."""
+    each = (_words(line) for line in _LINE_BREAK_RE.split(lines))
+    return [words[1] for words in each if words[:1] == ["altname"] and len(words) == 2]  # noqa: PLR2004 — the word and the name
 
 
 _ETHER = "link/ether"

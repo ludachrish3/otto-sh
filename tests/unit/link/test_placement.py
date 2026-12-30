@@ -1,5 +1,6 @@
 """Placement resolution (endpoint + in-path) and the two mandatory refusals."""
 
+from dataclasses import replace
 from ipaddress import IPv6Interface
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from otto.link.placement import (
     FlowDirection,
     LinkInfo,
     Placement,
+    device_named,
     endpoint_placements,
     endpoint_plan,
     ensure_not_local_link,
@@ -26,9 +28,10 @@ from otto.link.placement import (
     seen_from_placed,
     sending_ways,
     stacked_below,
+    taken_for,
 )
 from tests._fixtures.fleet import DoubleLab
-from tests._fixtures.ip_link import link_line
+from tests._fixtures.ip_link import LINK_LO, link_line
 
 BOTH = {FlowDirection.A_TO_B, FlowDirection.B_TO_A}
 
@@ -336,3 +339,59 @@ def test_route_dev_moved_unchanged() -> None:
 def test_the_read_commands_are_plain_reads() -> None:
     assert LINK_SHOW_COMMAND == "ip -o link show"
     assert ADDR_SHOW_COMMAND == "ip -o addr show"
+
+
+def test_a_device_by_another_name_of_it() -> None:
+    """``ip -o`` puts each of them behind a backslash. An alias can hold the word too."""
+    text = (
+        LINK_LO
+        + link_line(2, "eth0").rstrip()
+        + "\\    altname enp0s8\\    altname ens8\n"
+        + link_line(3, "eth1").rstrip()
+        + "\\    alias altname wan\\    altname eth0\n"
+    )
+    links = parse_ip_link(text, strict=True)
+    assert links["eth0"].altnames == ("enp0s8", "ens8")
+    asked = ("eth0", "enp0s8", "ens8", "eth1", "wan", "gone")
+    assert [device_named(name, links) for name in asked] == [
+        "eth0",
+        "eth0",
+        "eth0",
+        "eth1",
+        "wan",
+        "gone",
+    ]
+    twice = parse_ip_link(text.replace("altname eth0", "altname ens8"))
+    assert device_named("ens8", twice) == "ens8", "otto takes neither of the two"
+
+
+@pytest.mark.parametrize(
+    ("name", "device"),
+    [
+        ("eth0", "eth0"),
+        ("wan", "eth0"),
+        ("if2", "eth0"),
+        ("management-port", "management-port"),
+        ("management-port-data", "management-port"),
+        ("cut-name-is-alt", "eth0"),
+        ("cut-name-is-alt-more", "eth0"),
+        ("long-altname-of-eth0", "long-altname-of"),
+        ("if3", "management-port"),
+        ("if3x", "management-port"),
+        ("if+3", "management-port"),
+        ("if03", "management-port"),
+        ("if4294967299", "management-port"),
+        ("if-3", "if-3"),
+        ("if3-and-a-long-tail", "management-port"),
+        ("if99", "if99"),
+        ("IF3", "IF3"),
+    ],
+)
+def test_what_tc_takes_a_name_for(name: str, device: str) -> None:
+    """Measured with iproute2 6.1.0 on Linux 6.8."""
+    links = parse_ip_link(link_line(2, "eth0") + link_line(3, "management-port"))
+    others = ("wan", "if2", "cut-name-is-alt", "long-altname-of-eth0")
+    links["eth0"] = replace(links["eth0"], altnames=others)
+    assert taken_for(name, links) == device
+    number = name.startswith("if")
+    assert taken_for(name, None) == (name if number else name[:15])

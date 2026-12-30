@@ -202,6 +202,7 @@ IMPAIR_TO_NOTHING = """
 """
 
 REPAIR_OF_A_PORT = """
+    ip -o link show
     <timers>
     <processes>
     kill -STOP -- -9008

@@ -3,11 +3,12 @@
 import itertools
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar
 
 import pytest
 
+from otto.link.manage import LinkState
 from otto.link.model import Way
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, LinkImpairer, Selector
@@ -156,3 +157,11 @@ def _without_tc(host: ReceiveHost) -> None:
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     """Return the text of every warning and error that was logged."""
     return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def not_listed(states: list[LinkState]) -> list[LinkState]:
+    """Return *states* without the lists of devices they came with, so that each host is asked."""
+    return [
+        replace(state, resolved=state.resolved and replace(state.resolved, links={}))
+        for state in states
+    ]

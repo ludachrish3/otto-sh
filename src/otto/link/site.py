@@ -8,16 +8,19 @@ reads or changes a host: the functions in :mod:`otto.link.sitecore` do.
 """
 
 import shlex
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from typing_extensions import final
 
 from .model import Way
 from .params import ImpairmentParams, Selector
+from .placement import taken_for
 
 if TYPE_CHECKING:
-    from .placement import Placement
+    from .placement import LinkInfo, Placement
+    from .sentinel import ImpairTimer
 
 __all__ = [
     "HostOwner",
@@ -40,11 +43,22 @@ class Site:
 
     host_id: str
     netdev: str
+    """Its own name, once the host's devices were read (:func:`~.receive.site_named`)."""
     way: Way = Way.OUT
+
+    typed: str = field(default="", compare=False)
+    """The other name of it that somebody gave, for messages only. Empty when it was its own."""
+
+    links: "Mapping[str, LinkInfo] | None" = field(default=None, compare=False, repr=False)
+    """The host's devices, to tell whose a timer is; ``None`` when it could not list them."""
 
     def describe(self) -> str:
         """Return ``host/netdev``, with `` (in)`` for what it receives."""
-        return f"{self.host_id}/{self.netdev}{self.way.mark}"
+        return f"{self.host_id}/{self.typed or self.netdev}{self.way.mark}"
+
+    def is_of(self, timer: "ImpairTimer") -> bool:
+        """Whether the script of *timer* acts on this interface, either way across it."""
+        return taken_for(timer.netdev, self.links) == self.netdev
 
 
 @final
@@ -64,9 +78,10 @@ class SiteRecord:
     done when otto looked. ``None`` when none was started."""
 
 
-def site_of(placement: "Placement") -> Site:
-    """Return the site a link placement lands on."""
-    return Site(placement.host_id, placement.netdev, placement.way)
+def site_of(placement: "Placement", links: "Mapping[str, LinkInfo] | None" = None) -> Site:
+    """Return the site a link placement lands on, on a host with the devices *links*."""
+    typed = placement._typed  # noqa: SLF001 - messages alone need it, so it is no public field
+    return Site(placement.host_id, placement.netdev, placement.way, typed, links)
 
 
 def selector_args(selector: Selector | None) -> list[str]:
