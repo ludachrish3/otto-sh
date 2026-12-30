@@ -26,9 +26,21 @@ from .params import (
     collides,
 )
 
-_TIME_TOKEN = re.compile(r"^(?P<num>\d+(?:\.\d+)?)(?P<unit>us|usec|ms|msec|s|sec)$")
-_PERCENT_TOKEN = re.compile(r"^(?P<num>\d+(?:\.\d+)?)%$")
-_TIME_TO_MS = {"us": 0.001, "usec": 0.001, "ms": 1.0, "msec": 1.0, "s": 1000.0, "sec": 1000.0}
+_NUMBER = r"(?P<num>\d+(?:\.\d+)?(?:e[+-]?\d+)?)"
+"""A number as ``tc`` prints it: with ``%g``, so ``1e+03ms`` is what it makes of 999.9 ms."""
+
+_TIME_TOKEN = re.compile(rf"^{_NUMBER}(?P<unit>ns|nsec|us|usec|ms|msec|s|sec)$")
+_PERCENT_TOKEN = re.compile(rf"^{_NUMBER}%$")
+_TIME_TO_MS = {
+    "ns": 1e-6,
+    "nsec": 1e-6,
+    "us": 0.001,
+    "usec": 0.001,
+    "ms": 1.0,
+    "msec": 1.0,
+    "s": 1000.0,
+    "sec": 1000.0,
+}
 _PERCENT_KEYWORDS = {
     "loss": "loss_pct",
     "corrupt": "corrupt_pct",
