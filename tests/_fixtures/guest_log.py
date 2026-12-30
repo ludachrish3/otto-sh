@@ -29,9 +29,9 @@ HEALTH_CMD = "kernel uptime"
 # Zephyr prints every error-level log line with this tag.
 _ERR_TAG = "<err>"
 
-# What the guest logs when it is told to remove a file that does not exist. It
-# does not name the file.
-CONTROL_ERROR = "failed to unlink path (-2)"
+# What the guest logs when it is told to remove a file under no mount point. Every
+# Zephyr LTS from 2.7 to 4.4 says it in these words, and does not name the file.
+CONTROL_ERROR = "fs: mount point not found!!"
 
 # What the BIOS of a guest prints when it starts the firmware, whose clock begins
 # again there. The guests are built without Zephyr's own boot banner. The first
@@ -130,10 +130,13 @@ async def run_control(host: Any) -> int:
 
     The guest's clock has moved on since everything the host did before, so an
     error stamped at that uptime or later can only be the control's.
+
+    It removes a file under a mount point that does not exist. The guest logs the
+    same error for that whether its own file system is mounted or not: a FAT disk
+    is not, from the guest's start until the first transfer.
     """
-    mount = host.filesystem.mount
-    if mount is None:
-        raise ValueError("the control has to remove a file, and this host has no mount")
+    if host.filesystem.mount is None:
+        raise ValueError("the control has to remove a file, and this host has no file system")
     before = control = await read_uptime(host)
 
     async def moved_on() -> bool:
@@ -147,7 +150,7 @@ async def run_control(host: Any) -> int:
         interval=_POLL_INTERVAL,
         on_timeout=f"the guest's clock stands still at {before} ms",
     )
-    missing = f"{mount}/missing_{uuid.uuid4().hex[:8]}.bin"
+    missing = f"/nowhere_{uuid.uuid4().hex[:8]}/missing.bin"
     result = await host.rm(missing)
     if result.status != Status.Failed:
         raise AssertionError(

@@ -90,7 +90,7 @@ class FakeGuest:
     sent: list[str] = field(default_factory=list)
     sink_lines: list[str] = field(default_factory=list)
     clock_ms: int = BEGIN_MS
-    # What the guest logged of the removal of a file that does not exist.
+    # What the guest logged of the removal of a file under no mount point.
     log: list[str] = field(default_factory=list)
     logs_errors: bool = True
 
@@ -154,7 +154,7 @@ class FakeHost:
 
     async def rm(self, _path: str) -> Any:
         if self.guest.logs_errors:
-            error = "<err> fs: failed to unlink path (-2)"
+            error = "<err> fs: mount point not found!!"
             self.guest.log.append(_stamped(self.guest.clock_ms, error))
         return SimpleNamespace(status=Status.Failed, msg="")
 
@@ -274,7 +274,7 @@ async def test_a_journal_that_never_shows_the_guests_errors_fails_the_arm() -> N
     guest = FakeGuest(logs_errors=False)
     outcome, _ = await _run("A", guest, cfg=replace(FAST, log_timeout=0.1))
     (failure,) = outcome.failures()
-    assert "the journal showed no 'failed to unlink path (-2)'" in failure
+    assert "the journal showed no 'fs: mount point not found!!'" in failure
     assert guest.closed == guest.built
 
 
