@@ -18,22 +18,24 @@ bed's own scripts: ``uv run python -m scripts.bed.runner_bed <command>``, with t
 ``setup``, ``preflight``, ``up``, ``down``, ``diagnostics`` and ``run``. The sequence a job (or a
 person) runs is in docs/contributing.md, "The bed on GitHub".
 
-``up [--firmware DIR] [--images DIR] [--guest-files DIR]`` builds the image targets the view needs
-from the checkout, each once (``target_of`` chooses a host's from its roles and guest scripts:
-``host`` for test1 to test3, ``busybox`` for test1 with its guests, ``modules`` for a host with a
-kernel-module guest (BusyBox beside it, so test1 can run both), ``zephyr`` for test4 when it runs
-the Zephyr guests and ``chaos`` when it does not: both have no role, and only ``zephyr`` holds the
-SDK's qemu, which its build reads from ``--firmware DIR``, never from the network), loads the
-kernel modules, makes the networks, starts the containers (each from its own target's image, with a
-one-line run file mounted: its host id and its guest scripts), checks
-that every interface (eth0 to eth2) has its name and an address in its network, waits for every
-host's roles to finish (``otto-bed.service`` is ``active``; a role includes the docker host's image
-pulls and the guest scripts' installs; ``failed`` ends the wait at once, with that host's journal),
-waits for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP answer; an
-Ubuntu guest whose unit fails or restarts, or whose console says ``Kernel panic``, ends the wait at
-once, with that console) and runs ``scripts/lab_health.py``. A view with Zephyr guests needs
-``--firmware DIR``: the firmware job's output, checked by ``zephyr_build.sh verify`` before anything
-starts, given to the image build and mounted read-only where ``zephyr.sh`` looks for it.
+``up [--firmware DIR] [--images DIR] [--guest-files DIR] [--ready]`` gets the image targets the view
+needs, each once: with ``--ready`` from the bed's package first (``scripts/bed/ready_images.py``:
+what ``main`` published and signed for the checkout's key, all images under one limit), and
+otherwise, or when that gives none, built from the checkout (``target_of`` chooses a host's from
+its roles and guest scripts: ``host`` for test1 to test3, ``busybox`` for test1 with its guests,
+``modules`` for a host with a kernel-module guest (BusyBox beside it, so test1 can run both),
+``zephyr`` for test4 when it runs the Zephyr guests and ``chaos`` when it does not: both have no
+role, and only ``zephyr`` holds the SDK's qemu, which its build reads from ``--firmware DIR``,
+never from the network), loads the kernel modules, makes the networks, starts the containers (each
+from its own target's image, with a one-line run file mounted: its host id and its guest scripts),
+checks that every interface (eth0 to eth2) has its name and an address in its network, waits for
+every host's roles to finish (``otto-bed.service`` is ``active``; a role includes the docker host's
+image pulls and the guest scripts' installs; ``failed`` ends the wait at once, with that host's
+journal), waits for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP
+answer; an Ubuntu guest whose unit fails or restarts, or whose console says ``Kernel panic``, ends
+the wait at once, with that console) and runs ``scripts/lab_health.py``. A view with Zephyr guests
+needs ``--firmware DIR``: the firmware job's output, checked by ``zephyr_build.sh verify`` before
+anything starts, given to the image build and mounted read-only where ``zephyr.sh`` looks for it.
 ``--images DIR`` is the base-images job's output (``scripts/bed/base_images.py``): before anything
 is built it is verified and served
 by a plain registry on the runner, which the runner's Docker and each container's Docker have as
@@ -58,6 +60,7 @@ own processes, with ``docker-init`` as PID 1 to reap them, and runs again as the
 
 import argparse
 import asyncio
+import contextlib
 import getpass
 import hashlib
 import ipaddress
@@ -66,6 +69,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from io import BufferedReader
@@ -81,6 +85,7 @@ from scripts.bed import guest_scripts as guest_view
 from scripts.bed import hosts as hosts_table
 from scripts.bed import zephyr_guests
 from scripts.bed.guest_scripts import BedView, ViewGuest
+from scripts.bed.registry import Package
 from scripts.gate_tip import LANE_KNOBS
 from scripts.lab_health import (
     CONSOLE_PROBE,
@@ -89,6 +94,7 @@ from scripts.lab_health import (
     console_target,
     guest_unit_globs,
 )
+from scripts.process_group import UndrainedError, drain_after_kill
 from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
 from scripts.render_chaos_guest_seed import UbuntuGuest, console_log
 
@@ -164,10 +170,11 @@ def build_command(
 ) -> "list[str]":
     """Return the one command that makes the image of *target*, from the checkout.
 
-    A job with no ready-made image (``scripts/bed/ready_images.py``) builds it from its own
-    checkout, about a minute on a runner for ``host``. A target built from the firmware job's
-    directory (*firmware*) is given it as the build context ``firmware``, which the Dockerfile
-    reads the SDK's qemu from. Each of *labels* is a ``--label`` of the image.
+    A job with no ready-made image (``scripts/bed/ready_images.py``, which ``up --ready`` asks
+    first) builds it from its own checkout, about a minute on a runner for ``host``. A target
+    built from the firmware job's directory (*firmware*) is given it as the build context
+    ``firmware``, which the Dockerfile reads the SDK's qemu from. Each of *labels* is a
+    ``--label`` of the image.
 
     Raises:
         BedError: *target* needs the firmware directory and none is given, or one is given that
@@ -269,11 +276,13 @@ class Shell(Protocol):
         check: bool = True,
         privileged: bool = False,
         timeout_s: "float | None" = None,
+        end_all: bool = False,
         env: "Mapping[str, str] | None" = None,
     ) -> "subprocess.CompletedProcess[str]":
         """Run *argv* in the checkout; raise :class:`BedError` on failure when *check*.
 
-        A command still running after *timeout_s* is killed and answers status 124. *env* is
+        A command still running after *timeout_s* is killed and answers status 124; with
+        *end_all*, all that it started is killed with it, and is gone when this returns. *env* is
         variables for this command on top of the inherited ones.
         """
         ...
@@ -334,6 +343,22 @@ def _status(returncode: int) -> int:
     return 128 - returncode if returncode < 0 else returncode
 
 
+def _kill(child: "subprocess.Popen[str]", *, all_of_it: bool) -> None:
+    """Kill *child*, or the group that it leads, and return when that is gone.
+
+    Raises:
+        BedError: something of the group is still there after the time that a kill may take.
+    """
+    if not all_of_it:
+        child.kill()
+        child.wait()
+        return
+    try:
+        drain_after_kill(child)
+    except UndrainedError as exc:
+        raise BedError(str(exc)) from exc
+
+
 class RealShell:
     """Run commands for real; ``privileged`` ones go through ``sudo`` unless this is root."""
 
@@ -347,29 +372,40 @@ class RealShell:
         check: bool = True,
         privileged: bool = False,
         timeout_s: "float | None" = None,
+        end_all: bool = False,
         env: "Mapping[str, str] | None" = None,
     ) -> "subprocess.CompletedProcess[str]":
-        """Run *argv*; see :class:`Shell`. Output that is not UTF-8 is decoded with replacement."""
+        """Run *argv*; see :class:`Shell`. Output that is not UTF-8 is decoded with replacement.
+
+        With *end_all* the command leads a process group, which is killed at the limit and at an
+        interrupt (the terminal's does not reach it), and empty on return. A command in it that is
+        run with *end_all* too would lead a group of its own and be missed.
+        """
         full = [*(self._sudo if privileged else ()), *argv]
-        try:
-            done = subprocess.run(  # noqa: S603 -- argv built here, no shell
-                full,
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                timeout=timeout_s,
-                env={**os.environ, **env} if env else None,
-            )
-        except subprocess.TimeoutExpired as exc:
-            done = subprocess.CompletedProcess(
-                full,
-                TIMED_OUT,
-                _text(exc.stdout),
-                _text(exc.stderr) + f"timed out after {timeout_s:g} s\n",
-            )
+        with subprocess.Popen(  # noqa: S603 -- argv built here, no shell
+            full,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, **env} if env else None,
+            start_new_session=end_all,
+        ) as child:
+            try:
+                stdout, stderr = child.communicate(timeout=timeout_s)
+                status = child.returncode
+            except subprocess.TimeoutExpired as exc:
+                _kill(child, all_of_it=end_all)
+                stdout = _text(exc.stdout)
+                stderr = _text(exc.stderr) + f"timed out after {timeout_s:g} s\n"
+                status = TIMED_OUT
+            except BaseException:
+                with contextlib.suppress(BedError):  # an interrupt stays one
+                    _kill(child, all_of_it=end_all)
+                raise
+        done = subprocess.CompletedProcess(full, status, stdout, stderr)
         if check and done.returncode != 0:
             said = f"{done.stdout}{done.stderr}".rstrip()
             raise BedError(
@@ -535,6 +571,7 @@ def container_command(
         "docker",
         "run",
         "-d",
+        "--pull=never",
         "--privileged",
         "--sysctl",
         "net.ipv4.ip_forward=0",
@@ -1068,6 +1105,7 @@ def up(
     firmware: "Path | None" = None,
     images: "Path | None" = None,
     guest_files: "Path | None" = None,
+    ready: "Package | None" = None,
     timeout_s: "float | None" = None,
     poll_s: float = 2,
     guests_timeout_s: float = GUESTS_TIMEOUT_S,
@@ -1085,7 +1123,7 @@ def up(
         BedError: A needed option is absent, one is given that the view does not use, or a
             directory does not verify.
     """
-    from scripts.bed import base_images
+    from scripts.bed import base_images, ready_images
     from scripts.bed import guest_files as guest_files_job
 
     table = hosts_table.read_hosts()
@@ -1115,9 +1153,18 @@ def up(
     daemon_json: "Path | None" = None
     if images is not None:
         daemon_json = base_images.serve(shell, images, RUN_DIR, poll_s=poll_s)
+    made: "dict[str, str]" = {}
+    deadline = time.monotonic() + ready_images.IMAGES_LIMIT_S
     for target in TARGETS:
         if target in targets.values():
-            shell.run(build_command(target, mounted if target.firmware else None))
+            fetched = (
+                ready_images.fetch_image(shell, target.name, ready.token, deadline)
+                if ready
+                else None
+            )
+            if fetched is None:
+                shell.run(build_command(target, mounted if target.firmware else None))
+            made[target.name] = fetched or image_tag(target)
     for module in MODULES:
         shell.run(["modprobe", module], privileged=True)
     for command in network_commands(table):
@@ -1139,7 +1186,7 @@ def up(
             container_command(
                 table,
                 key,
-                image_tag(targets[key]),
+                made[targets[key].name],
                 run_file=run_file.resolve(),
                 firmware=mounted if has_zephyr else None,
                 guest_files=guest_files if key in seeded else None,
@@ -1369,6 +1416,17 @@ def run(
     return shell.stream(wrapped, privileged=True, log=log)
 
 
+def _ready_package() -> Package:
+    """Return the bed's package with this run's login, the credentials taken out of ``os.environ``.
+
+    Every command the bring-up starts (``docker build``, the containers) then has none; the one
+    child that talks to the registry is given the token on its own.
+    """
+    from scripts.bed import ready_images
+
+    return ready_images.package_of(os.environ, ready_images.take_credentials(os.environ))
+
+
 def main(argv: "list[str] | None" = None) -> int:
     """Run the command line; return its exit status."""
     parser = argparse.ArgumentParser(prog="runner_bed", description=__doc__.splitlines()[0])
@@ -1385,6 +1443,12 @@ def main(argv: "list[str] | None" = None) -> int:
         "--images",
         type=Path,
         help="the base-images job's directory: served as the Docker Hub mirror, when given",
+    )
+    up_parser.add_argument(
+        "--ready",
+        action="store_true",
+        help="ask the bed's package for each image first (GH_TOKEN reads it): one that is not "
+        "there, not signed by main for this checkout's key, or not fetched in time is built here",
     )
     up_parser.add_argument(
         "--guest-files",
@@ -1405,6 +1469,7 @@ def main(argv: "list[str] | None" = None) -> int:
                 firmware=args.firmware,
                 images=args.images,
                 guest_files=args.guest_files,
+                ready=_ready_package() if args.ready else None,
             )
         elif args.command == "down":
             down(shell)

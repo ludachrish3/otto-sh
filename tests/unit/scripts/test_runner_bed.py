@@ -4,6 +4,7 @@ Nothing here starts a container or runs Docker: the module's commands go through
 seam, and the tests hand it a recorder that answers each command and keeps the list.
 """
 
+import contextlib
 import io
 import os
 import re
@@ -19,8 +20,11 @@ import pytest
 
 from otto.host.survey import snmp_check
 from otto.snmp import SnmpGet
-from scripts.bed import guest_files, hosts, runner_bed
+from otto.utils import wait_for
+from scripts.bed import guest_files, hosts, ready_images, runner_bed
+from scripts.bed.registry import Package
 from scripts.bed.runner_bed import BedError, Need
+from scripts.process_group import UndrainedError, process_state
 from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
 from tests._fixtures import bed_images
 from tests._fixtures.labdata import flat_hosts
@@ -80,6 +84,7 @@ class Recorder:
         check: bool = True,
         privileged: bool = False,
         timeout_s: "float | None" = None,
+        end_all: bool = False,
         env: "Mapping[str, str] | None" = None,
     ) -> "subprocess.CompletedProcess[str]":
         command = list(argv)
@@ -170,7 +175,7 @@ def test_a_container_is_started_with_exactly_these_arguments():
         TABLE, "test2", "otto-bed:runner", run_file=Path("/w/run/test2")
     )
     assert command == [
-        "docker", "run", "-d", "--privileged", "--sysctl", "net.ipv4.ip_forward=0",
+        "docker", "run", "-d", "--pull=never", "--privileged", "--sysctl", "net.ipv4.ip_forward=0",
         "--cgroupns=private", "--tmpfs", "/run",
         "-v", "/var/lib/docker", "-v", "/var/lib/containerd",
         "-v", "/w/run/test2:/etc/otto-bed/run:ro",
@@ -192,7 +197,7 @@ def test_up_runs_its_steps_in_order_with_the_runner_addresses_and_modules():
             "modprobe sch_netem",
             "docker network create",
             "ip addr add 10.10.200.100/24",
-            "docker run -d --privileged",
+            "docker run -d --pull=never --privileged",
             "docker exec test1 ip -o -4",
             "docker exec test1 systemctl show",
             f"{runner_bed.sys.executable} scripts/lab_health.py --labs unix",
@@ -642,6 +647,113 @@ def test_a_command_past_its_limit_is_killed_and_answers_124():
     done = shell.run(["sleep", "30"], check=False, timeout_s=0.2)
     assert done.returncode == runner_bed.TIMED_OUT
     assert "timed out after 0.2 s" in done.stderr
+
+
+_STUBBORN = (
+    "trap '' TERM; (trap '' TERM; echo $BASHPID; echo $BASHPID > {0}; exec sleep 600) & wait"
+)
+
+
+def _ended(pid: int) -> bool:
+    """Whether *pid* has run its course: gone, or dead and not yet collected."""
+    return process_state(pid) in (None, "X", "Z")
+
+
+@pytest.fixture
+def started(tmp_path, monkeypatch):
+    """The file a command's own child writes its pid to; a command's limit counts from then on.
+
+    So no test asks for a process to start within a time. What is left at the end is killed.
+    """
+    path = tmp_path / "pid"
+    real = subprocess.Popen.communicate
+
+    def communicate(self, *args, **kwargs):
+        wait_for(
+            lambda: path.exists() and path.read_text().endswith("\n"),
+            60,
+            interval=0.02,
+            on_timeout="the command did not start",
+        )
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", communicate)
+    yield path
+    if path.exists() and not _ended(int(path.read_text())):
+        os.kill(int(path.read_text()), signal.SIGKILL)
+
+
+def test_with_end_all_nothing_the_command_started_is_left_at_the_limit(started):
+    done = runner_bed.RealShell(sudo=()).run(
+        ["bash", "-c", _STUBBORN.format(started)], check=False, timeout_s=0.5, end_all=True
+    )
+    assert done.returncode == runner_bed.TIMED_OUT
+    assert "timed out after 0.5 s" in done.stderr
+    pid = started.read_text().strip()
+    assert done.stdout.split() == [pid], "what it said before the limit is kept"
+    # No wait here: what the command started must be gone when the call has returned.
+    assert _ended(int(pid))
+
+
+def test_without_end_all_a_limit_does_not_wait_for_what_the_command_left(started):
+    done = runner_bed.RealShell(sudo=()).run(
+        ["bash", "-c", _STUBBORN.format(started)], check=False, timeout_s=0.5
+    )
+    assert done.returncode == runner_bed.TIMED_OUT
+    assert not _ended(int(started.read_text())), "it still holds the pipes"
+
+
+def test_a_pipe_that_something_outside_the_group_holds_does_not_hold_the_call(started):
+    script = f"setsid bash -c 'echo $$ > {started}; exec sleep 600' & wait"
+    done = runner_bed.RealShell(sudo=()).run(
+        ["bash", "-c", script], check=False, timeout_s=0.5, end_all=True
+    )
+    assert done.returncode == runner_bed.TIMED_OUT
+    assert not _ended(int(started.read_text()))
+
+
+@pytest.fixture
+def interrupted(started, monkeypatch):
+    """Every ``communicate`` ends in an interrupt; the children it was called for."""
+    children: "list[subprocess.Popen]" = []
+    waits = subprocess.Popen.communicate
+
+    def communicate(self, *args, **kwargs):
+        children.append(self)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            waits(self, timeout=0.01)
+        self._sigint_wait_secs = 0  # as the real one leaves it: leaving the block waits no more
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", communicate)
+    return children
+
+
+def test_an_interrupted_command_with_end_all_leaves_nothing(started, interrupted):
+    """Its own group does not get the terminal's Ctrl+C, so the call has to end it."""
+    with pytest.raises(KeyboardInterrupt):
+        runner_bed.RealShell(sudo=()).run(["bash", "-c", _STUBBORN.format(started)], end_all=True)
+    assert _ended(int(started.read_text()))
+    assert interrupted[0].returncode == -signal.SIGKILL, "and the command itself is collected"
+
+
+def _undrained(proc: "subprocess.Popen") -> None:
+    proc.kill()
+    proc.wait()
+    raise UndrainedError(proc.pid, [7])
+
+
+def test_a_group_that_does_not_end_is_a_bed_error(monkeypatch):
+    monkeypatch.setattr(runner_bed, "drain_after_kill", _undrained)
+    with pytest.raises(BedError, match="still has members"):
+        runner_bed.RealShell(sudo=()).run(["sleep", "30"], timeout_s=0.2, end_all=True)
+
+
+def test_an_interrupt_stays_one_when_the_group_does_not_end(started, interrupted, monkeypatch):
+    """A :class:`BedError` would make the caller go on and build."""
+    monkeypatch.setattr(runner_bed, "drain_after_kill", _undrained)
+    with pytest.raises(KeyboardInterrupt):
+        runner_bed.RealShell(sudo=()).run(["bash", "-c", _STUBBORN.format(started)], end_all=True)
 
 
 def test_the_streamed_status_is_the_commands_own(tmp_path):
@@ -1461,7 +1573,7 @@ def test_up_takes_the_firmware_directory_from_its_option(monkeypatch):
     monkeypatch.setattr(
         runner_bed,
         "up",
-        lambda shell, firmware=None, images=None, guest_files=None: seen.append(
+        lambda shell, firmware=None, images=None, guest_files=None, ready=None: seen.append(
             (firmware, images, guest_files)
         ),
     )
@@ -1726,3 +1838,150 @@ def test_the_console_tails_command_reads_the_rotated_files_and_the_current_one(t
     assert f"== {log}.1\nfirst 2\n" in out
     assert f"== {log}.2\nsecond 2\n" in out
     assert out.rstrip().endswith(f"== {log}\nnow 2")
+
+
+# -- ready-made images --------------------------------------------------------------------------
+
+LANE_TOKEN = "the-token-of-a-lane"
+READY = Package("owner/bed", "actor", LANE_TOKEN)
+
+
+def _id(letter: str) -> str:
+    return "sha256:" + letter * 64
+
+
+def _is_fetch(command: "list[str]") -> bool:
+    return command[1:4] == ["-m", "scripts.bed.ready_images", "fetch"]
+
+
+def _child_for(rec: Recorder, target: str, answer: "subprocess.CompletedProcess[str]") -> None:
+    """Answer the child that fetches *target* (``fetch TARGET DIRECTORY``)."""
+    rec.rules.insert(
+        0,
+        (
+            lambda c: _is_fetch(c) and c[4] == target,
+            answer,
+        ),
+    )
+
+
+def _said(stdout: str = "", stderr: str = "", returncode: int = 0):
+    return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+
+def _children(rec: Recorder) -> "list[list[str]]":
+    return [c for c in rec.calls if _is_fetch(c)]
+
+
+@pytest.fixture
+def summary(monkeypatch, tmp_path):
+    path = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(path))
+    return lambda: path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def test_a_fetched_image_is_run_by_its_id_and_not_built(summary):
+    rec = _happy()
+    _child_for(rec, "host", _said(f"{_id('a')}\n"))
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, ready=READY)
+    assert not [c for c in rec.calls if c[:2] == ["docker", "build"]]
+    assert [c[-1] for c in _runs(rec)] == [_id("a")] * 3
+    [child] = _children(rec)
+    assert child[child.index("fetch") :][:2] == ["fetch", "host"]
+    assert [line for line in summary() if "host" in line and "fetched" in line]
+
+
+FAILED_CHILDREN = [
+    ("status 1", _said(stderr="ready_images: host: the package has no host-0\n", returncode=1)),
+    ("limit", _said(returncode=124)),
+    ("killed", _said(returncode=137)),
+    ("no id", _said("fine\n")),
+    ("not an id", _said("sha256:abc\n")),
+]
+
+
+@pytest.mark.parametrize(
+    "answer", [a for _, a in FAILED_CHILDREN], ids=[n for n, _ in FAILED_CHILDREN]
+)
+def test_every_failure_builds_the_image_here(summary, answer):
+    rec = _happy()
+    _child_for(rec, "host", answer)
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, ready=READY)
+    builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
+    assert [c[c.index("--target") + 1] for c in builds] == ["host"]
+    assert [c[-1] for c in _runs(rec)] == ["otto-bed:runner-host"] * 3
+    [line] = summary()
+    assert "host" in line
+    assert "made here" in line
+
+
+def test_one_limit_covers_all_images(monkeypatch, summary):
+    _view(monkeypatch, "unix,chaos")
+    now = [1000.0]
+    clock = type("Clock", (), {"monotonic": staticmethod(lambda: now[0])})
+    monkeypatch.setattr(ready_images, "time", clock)
+    monkeypatch.setattr(runner_bed, "time", clock)
+    rec = _happy([*HOSTS, "zephyr"])
+
+    def first_pull(command: "list[str]") -> bool:
+        taken = _is_fetch(command)
+        if taken:
+            now[0] += ready_images.IMAGES_LIMIT_S - 5
+        return taken
+
+    rec.rules.insert(0, (first_pull, _said(f"{_id('b')}\n")))
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, ready=READY, guest_files=GUEST_FILES)
+    assert len(_children(rec)) == 1, "the second image is not asked for: the limit is used up"
+    builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
+    assert [c[c.index("--target") + 1] for c in builds] == ["chaos"]
+    assert [c[-1] for c in _runs(rec)] == [_id("b")] * 3 + ["otto-bed:runner-chaos"]
+    assert len(summary()) == 2
+
+
+def test_the_token_is_in_no_command_and_in_the_childs_environment_alone():
+    rec = _happy()
+    _child_for(rec, "host", _said(f"{_id('c')}\n"))
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, ready=READY)
+    assert not any(LANE_TOKEN in word for call in rec.calls for word in call)
+    carrying = [env for env in rec.environments if env and LANE_TOKEN in env.values()]
+    assert carrying == [{"GH_TOKEN": LANE_TOKEN}]
+
+
+def test_no_container_start_pulls_an_image():
+    command = runner_bed.container_command(TABLE, "test1", "x", run_file=Path("/r/test1"))
+    assert "--pull=never" in command
+    assert command.index("--pull=never") < command.index("--privileged")
+    for ready in (None, READY):
+        rec = _happy()
+        _child_for(rec, "host", _said(f"{_id('d')}\n"))
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, ready=ready)
+        assert all("--pull=never" in c for c in _runs(rec))
+
+
+def test_up_without_ready_asks_no_registry(monkeypatch):
+    def refused(*args, **kwargs):
+        raise AssertionError("the registry was asked")
+
+    monkeypatch.setattr(ready_images, "fetch_image", refused)
+    rec = _happy()
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert not _children(rec)
+    assert [c for c in rec.calls if c[:2] == ["docker", "build"]]
+
+
+def test_ready_takes_the_credentials_out_of_the_environment_and_gives_them_to_up(monkeypatch):
+    seen: "dict[str, object]" = {}
+    monkeypatch.setattr(runner_bed, "up", lambda shell, **kwargs: seen.update(kwargs))
+    monkeypatch.setenv("GH_TOKEN", LANE_TOKEN)
+    monkeypatch.setenv("GITHUB_ACTOR", "someone")
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "signing")
+    assert runner_bed.main(["up", "--ready"]) == 0
+    ready = seen["ready"]
+    assert isinstance(ready, Package)
+    assert (ready.name, ready.user, ready.token) == (ready_images.PACKAGE, "someone", LANE_TOKEN)
+    for name in ready_images.CREDENTIALS:
+        assert name not in os.environ
+    monkeypatch.setenv("GH_TOKEN", LANE_TOKEN)
+    assert runner_bed.main(["up"]) == 0
+    assert seen["ready"] is None
+    assert os.environ["GH_TOKEN"] == LANE_TOKEN, "without --ready nothing is touched"

@@ -133,6 +133,25 @@ def take_credentials(environ: "MutableMapping[str, str]") -> "dict[str, str]":
     return {name: environ.pop(name, "") for name in CREDENTIALS}
 
 
+def package_of(
+    environ: "Mapping[str, str]", held: "Mapping[str, str]", address: str = ""
+) -> Package:
+    """Return the package a run reads (and publishes to) with the login the *held* token gives.
+
+    The user is the run's actor. *address* is the registry's when it is not ghcr.io, else the
+    one :data:`ADDRESS_ENV` names.
+
+    Raises:
+        BedError: that variable names another machine, which would be sent the token.
+    """
+    package = Package(PACKAGE, environ.get("GITHUB_ACTOR", ""), held["GH_TOKEN"])
+    named = environ.get(ADDRESS_ENV, "")
+    if named and not _LOCAL.fullmatch(named):
+        raise BedError(f"{ADDRESS_ENV} may name an address of 127.0.0.1 only")
+    found = address or named
+    return dataclasses.replace(package, address=found) if found else package
+
+
 def recipe_environment() -> "dict[str, str]":
     """Return the environment the workspaces' recipe runs in, and the key asks Python in.
 
@@ -141,8 +160,7 @@ def recipe_environment() -> "dict[str, str]":
     A job's credentials (:data:`CREDENTIALS`) are not for a recipe.
     """
     environment = dict(os.environ)
-    for name in CREDENTIALS:
-        environment.pop(name, None)
+    take_credentials(environment)
     venv = environment.pop("VIRTUAL_ENV", None)
     if venv:
         skip = os.path.normpath(Path(venv) / "bin")
@@ -488,6 +506,11 @@ def tag_of(part: str, inputs: str) -> str:
     return f"{part}-{hashlib.sha256(inputs.encode()).hexdigest()[:_KEY_LENGTH]}"
 
 
+def _show_inputs(tag: str, inputs: str) -> None:
+    """Print, in a group of the log, the *inputs* that the key in *tag* was made from."""
+    print(f"::group::the inputs of {tag}\n{inputs}::endgroup::", flush=True)
+
+
 def part_tag(part: str, root: Path = ROOT) -> str:
     """Return the tag of *part* for the checkout *root*: ``<part>-<first 32 hex of the key>``.
 
@@ -670,6 +693,13 @@ def _stream_ok(
         raise BedError(f"`{' '.join(argv)}` failed ({status})")
 
 
+def _make_directory(shell: Shell, path: str) -> None:
+    """Make the directory *path* with root's rights, owned by the user that runs this."""
+    shell.run(
+        ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), path], privileged=True
+    )
+
+
 def install_packages(shell: Shell) -> None:
     """Install the packages the recipe and the products' builds need (the recipe's own verb).
 
@@ -693,9 +723,7 @@ def make_workspaces(shell: Shell, group: str, root: Path = ROOT) -> None:
         InputsError: the table cannot be read.
     """
     install = _read_table(root)["install_root"]
-    shell.run(
-        ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), install], privileged=True
-    )
+    _make_directory(shell, install)
     _stream_ok(shell, ["bash", RECIPE, "workspaces", group], environment=recipe_environment())
 
 
@@ -911,7 +939,9 @@ def publish(
         BedError: a command fails, or a signature cannot be checked.
         RegistryError: the registry does not answer as it should.
     """
-    tag = part_tag(part, root)
+    inputs = part_inputs(part, root)
+    tag = tag_of(part, inputs)
+    _show_inputs(tag, inputs)
     present = package.digest_of(tag, time.monotonic() + VERIFY_LIMIT_S)
     if present is not None:
         verdict, reason = trust(shell, package, present, tag)
@@ -938,16 +968,16 @@ signature included. With :data:`IMAGES_LIMIT_S` it is the 8 minutes a lane's lim
 IMAGES_LIMIT_S = 180
 """All that fetching the images of a bed may take, together."""
 MARGIN_S = 10
-"""How long a child that was told to stop has to end before it is killed, and the least of the
-limit that is left that a child is worth starting for: less than twice this fetches nothing."""
+"""What is kept of the limit for what follows a child, and the least time that a child is worth
+starting for: with less than twice this left, nothing is fetched."""
 ADDRESS_ENV = "BED_REGISTRY_ADDRESS"
-"""The registry's address when it is not ghcr.io: a test's, never a lane's."""
+"""The registry's address in a test whose child is a real process: one of 127.0.0.1, no other."""
+_LOCAL = re.compile(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}")
 _MODULE = "scripts.bed.ready_images"
 _NEW_PREFIX = ".otto-ready-"
-_KILLED = 137
-"""The status of a child that ``timeout`` had to kill, ``--kill-after`` having run out."""
 _SUMMARY_LINE = 200
 _SAID = re.compile(r"^ready_images: [^:]+: ")
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class FetchError(BedError):
@@ -956,32 +986,31 @@ class FetchError(BedError):
 
 def say(part: str, how: str) -> None:
     """Say what became of *part* in one line: on stdout and in the step's summary, if it has one."""
-    line = f"{part}: {how}"
+    line = f"{part}: {' '.join(how.split())[:_SUMMARY_LINE]}"
     print(line, flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with Path(summary).open("a", encoding="utf-8") as handle:
+        with contextlib.suppress(OSError), Path(summary).open("a", encoding="utf-8") as handle:
             handle.write(f"- {line}\n")
 
 
 def _last_line(done: "subprocess.CompletedProcess[str]") -> str:
-    """Return the last line of what a child said, its errors first, cut for the summary."""
+    """Return the last line of what a child said, its errors first."""
     for text in (done.stderr, done.stdout):
         lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
         if lines:
-            return _SAID.sub("", lines[-1])[:_SUMMARY_LINE]
+            return _SAID.sub("", lines[-1])
     return f"it ended with status {done.returncode} and said nothing"
 
 
 def _run_child(
     shell: Shell, part: str, directory: Path, token: str, deadline: float
 ) -> "subprocess.CompletedProcess[str]":
-    """Run ``fetch PART DIRECTORY`` in a child that ``timeout`` ends when the *deadline* comes.
+    """Run ``fetch PART DIRECTORY`` in a child that ends, with all it started, by the *deadline*.
 
-    ``timeout`` ends the child's whole process group, so a stream that trickles, a ``tar`` that
-    waits and a connection that hangs all end with it. The limit it is given is what is left less
-    :data:`MARGIN_S`, and never 0, which would switch it off. The child has the token in its
-    environment and nowhere else.
+    So a stream that trickles, a ``tar`` that waits and a connection that hangs all end. The limit
+    is what is left less :data:`MARGIN_S`. The child has the token in its environment and nowhere
+    else.
 
     Raises:
         FetchError: not enough time is left, the limit ran out, or the child failed.
@@ -990,16 +1019,18 @@ def _run_child(
     if left < 2 * MARGIN_S:
         raise FetchError(f"the limit for fetching has {max(left, 0):.0f} s left: too little")
     limit = int(left) - MARGIN_S
-    argv = [
-        "timeout", f"--kill-after={MARGIN_S}", str(limit),
-        sys.executable, "-m", _MODULE, "fetch", part, str(directory),
-    ]  # fmt: skip
-    done = shell.run(argv, check=False, env={"GH_TOKEN": token} if token else None)
+    done = shell.run(
+        [sys.executable, "-m", _MODULE, "fetch", part, str(directory)],
+        check=False,
+        timeout_s=limit,
+        end_all=True,
+        env={"GH_TOKEN": token} if token else None,
+    )
     if done.stdout:
         print(done.stdout, end="", flush=True)
     if done.stderr:
         print(done.stderr, end="", file=sys.stderr, flush=True)
-    if done.returncode in (TIMED_OUT, _KILLED):
+    if done.returncode == TIMED_OUT:
         raise FetchError(f"the limit for fetching ran out after {limit} s")
     if done.returncode != 0:
         raise FetchError(_last_line(done))
@@ -1037,10 +1068,7 @@ def workspaces(
     a new directory beside it (made with root's rights, owned by the user) takes what a child
     unpacks (:func:`fetch`); only when its names are the archive's exactly is it renamed to the
     install root, in one step. In every other case it is removed first, the reason is said in one
-    line, and ``False`` is returned: the caller makes the workspaces.
-
-    Raises:
-        BedError: the new directory cannot be removed.
+    line, and ``False`` is returned: the caller makes the workspaces. Nothing here is an error.
     """
     part = f"{WORKSPACES}{group}"
     deadline = time.monotonic() + (WORKSPACES_LIMIT_S if limit_s is None else limit_s)
@@ -1052,17 +1080,16 @@ def workspaces(
         if install.exists():
             raise FetchError("the install root exists already: it is the installer's")
         new = install.parent / f"{_NEW_PREFIX}{secrets.token_hex(6)}"
-        shell.run(
-            ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), str(new)],
-            privileged=True,
-        )
+        _make_directory(shell, str(new))
         _run_child(shell, part, new, package.token, deadline)
         _check_whole(new, names)
         shell.run(["mv", "-T", str(new), str(install)], privileged=True)
     except (BedError, OSError) as exc:
-        if new is not None and new.name.startswith(_NEW_PREFIX):
-            shell.run(["rm", "-rf", str(new)], privileged=True)
-        say(part, f"made here: {exc}")
+        left = ""
+        if new is not None:
+            removed = shell.run(["rm", "-rf", str(new)], check=False, privileged=True)
+            left = "" if removed.returncode == 0 else f" ({new} is left behind)"
+        say(part, f"made here{left}: {exc}")
         return False
     say(part, "fetched")
     return True
@@ -1082,9 +1109,29 @@ def prepare_workspaces(shell: Shell, package: Package, group: str, root: Path = 
     if not workspaces(shell, package, group, root):
         make_workspaces(shell, group, root)
     build = f"{_read_table(root)['install_root']}/build"
-    shell.run(
-        ["install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), build], privileged=True
-    )
+    _make_directory(shell, build)
+
+
+def fetch_image(shell: Shell, target: str, token: str, deadline: float) -> "str | None":
+    """Fetch the image of *target*; return its ID, or ``None`` and one line that says why.
+
+    The child (:func:`fetch`) does everything that talks to a server and gets the token in its
+    environment alone. The parent makes the directory the child's login is written into, and
+    removes it, so that a child that is killed leaves no login behind. *deadline* is one
+    ``time.monotonic()`` value for all the images of a bed.
+    """
+    try:
+        with tempfile.TemporaryDirectory(prefix="bed-fetch-") as directory:
+            done = _run_child(shell, target, Path(directory), token, deadline)
+        lines = done.stdout.strip().splitlines()
+        found = lines[-1].strip() if lines else ""
+        if not _IMAGE_ID.fullmatch(found):
+            raise FetchError("the child gave no image ID")
+    except (BedError, OSError) as exc:
+        say(target, f"made here: {exc}")
+        return None
+    say(target, f"fetched {found}")
+    return found
 
 
 def _extract(package: Package, layer: Layer, directory: Path, deadline: float) -> None:
@@ -1108,13 +1155,39 @@ def _extract(package: Package, layer: Layer, directory: Path, deadline: float) -
         raise FetchError(f"tar could not unpack the archive (status {status})")
 
 
-def fetch(shell: Shell, package: Package, part: str, directory: Path, root: Path = ROOT) -> None:
-    """Take *part* of the package into *directory*: the work of the child of a lane.
+def _pull_image(shell: Shell, package: Package, digest: str, directory: Path) -> str:
+    """Pull the image *digest* names, by that digest, and return its ID.
 
-    The key, the digest of its tag, :func:`trust` and then the content. A tag the package does not
-    have is the one case that is no failure of a service, and the inputs the key was made from are
-    printed in a log group, so that a lane that computed another key than ``main`` can be
-    explained.
+    The login is the one file :func:`_docker_config` writes into *directory* (a directory of the
+    parent's, which removes it with the child gone): ``docker login`` would write the same file
+    and ask for the token on its standard input, one more command for no more safety.
+    """
+    host = urllib.parse.urlsplit(package.address).netloc
+    ref = f"{host}/{package.name}@{digest}"
+    config = _docker_config(package, directory)
+    pulled = shell.run(
+        ["docker", "--config", str(config), "pull", "--quiet", ref],
+        check=False,
+        timeout_s=IMAGES_LIMIT_S,
+    )
+    if pulled.returncode != 0:
+        raise FetchError(
+            f"docker pull of {digest} failed ({pulled.returncode}): {_last_line(pulled)}"
+        )
+    found = shell.run(["docker", "image", "inspect", "--format", "{{.Id}}", ref]).stdout.strip()
+    if not _IMAGE_ID.fullmatch(found):
+        raise FetchError(f"docker image inspect gave no ID for {ref}")
+    return found
+
+
+def fetch(shell: Shell, package: Package, part: str, directory: Path, root: Path = ROOT) -> None:
+    """Take *part* of the package: the work of the child of a lane.
+
+    The key, the digest of its tag, :func:`trust` and then the content: workspaces are unpacked
+    into *directory*; an image is pulled by its digest (*directory* holds the login) and its ID
+    is the last line printed. A tag the package does not have is the one case that is no failure of
+    a service, and the inputs the key was made from are printed in a log group, so that a lane that
+    computed another key than ``main`` can be explained.
 
     Raises:
         FetchError: the part is not there or is not signed for this key.
@@ -1126,15 +1199,16 @@ def fetch(shell: Shell, package: Package, part: str, directory: Path, root: Path
     tag = tag_of(part, inputs)
     digest = package.digest_of(tag, time.monotonic() + VERIFY_LIMIT_S)
     if digest is None:
-        print(f"::group::the inputs of {tag}\n{inputs}::endgroup::", flush=True)
+        _show_inputs(tag, inputs)
         raise FetchError(f"the package has no {tag}")
     verdict, reason = trust(shell, package, digest, tag)
     if verdict is not Trust.SIGNED:
         raise FetchError(f"{tag} is not taken: {reason}")
-    if not part.startswith(WORKSPACES):
-        raise FetchError(f"{part} is an image: not fetched here")
-    layer = package.only_layer(digest, time.monotonic() + VERIFY_LIMIT_S)
-    _extract(package, layer, directory, time.monotonic() + WORKSPACES_LIMIT_S)
+    if part.startswith(WORKSPACES):
+        layer = package.only_layer(digest, time.monotonic() + VERIFY_LIMIT_S)
+        _extract(package, layer, directory, time.monotonic() + WORKSPACES_LIMIT_S)
+    else:
+        print(_pull_image(shell, package, digest, directory), flush=True)
 
 
 def main(
@@ -1165,11 +1239,9 @@ def main(
     args = parser.parse_args(argv)
     env = os.environ if environ is None else environ
     held = take_credentials(env)
-    package = Package(PACKAGE, env.get("GITHUB_ACTOR", ""), held["GH_TOKEN"])
-    if address or env.get(ADDRESS_ENV):
-        package = dataclasses.replace(package, address=address or env[ADDRESS_ENV])
     what = f"{WORKSPACES}{args.group}" if args.command == "workspaces" else args.part
     try:
+        package = package_of(env, held, address)
         if what not in parts():
             raise InputsError(f"{what} is no part of the bed's package")
         if args.command == "workspaces":

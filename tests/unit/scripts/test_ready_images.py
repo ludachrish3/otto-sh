@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -497,7 +498,7 @@ class GhShell:
         self.api = api
         self.calls: "list[tuple[list[str], dict[str, str] | None, float | None, bytes]]" = []
 
-    def run(self, argv, *, check=True, privileged=False, timeout_s=None, env=None):
+    def run(self, argv, *, check=True, privileged=False, timeout_s=None, end_all=False, env=None):
         command = list(argv)
         attached = (
             Path(command[3]).read_bytes() if command[:3] == ["gh", "attestation", "verify"] else b""
@@ -919,7 +920,7 @@ class PublishShell:
         self.calls.append(Call(command, kind, privileged, env, environment, writes))
         return command
 
-    def run(self, argv, *, check=True, privileged=False, timeout_s=None, env=None):
+    def run(self, argv, *, check=True, privileged=False, timeout_s=None, end_all=False, env=None):
         command = self._record(argv, "run", privileged, None if env is None else dict(env), None)
         text = ""
         if command[:2] == ["gh", "attestation"]:
@@ -1578,6 +1579,10 @@ def _serve_archive(fake, tag: str, body: bytes, *, size: "int | None" = None, as
     return digest
 
 
+def _is_fetch(command: "list[str]") -> bool:
+    return command[1:4] == ["-m", "scripts.bed.ready_images", "fetch"]
+
+
 class LaneShell:
     """A shell that plays a runner: it runs ``install``, ``mv`` and ``rm`` for real (without sudo),
     runs the child of a fetch in this process against the fake registry, and records the rest."""
@@ -1591,6 +1596,8 @@ class LaneShell:
         self.child_status: "int | None" = None
         """When set, the child is not run: it answers this status, as ``timeout`` does."""
         self.real_child = False
+        self.limits: "list[dict]" = []
+        """The limit and *end_all* of each child that fetched."""
         self.leftovers: "list[list[str]]" = []
         """The ``.otto-ready-*`` names that were beside the install root when the recipe began."""
 
@@ -1600,27 +1607,22 @@ class LaneShell:
         self.calls.append(Call(command, kind, privileged, env, environment, writes))
         return command
 
-    def run(self, argv, *, check=True, privileged=False, timeout_s=None, env=None):
+    def run(self, argv, *, check=True, privileged=False, timeout_s=None, end_all=False, env=None):
         command = self._record(argv, "run", privileged, None if env is None else dict(env))
         if command[0] in self.failing:
             if check:
                 raise BedError(f"`{' '.join(command)}` failed (1)")
             return subprocess.CompletedProcess(command, 1, "", "")
-        if command[0] == "timeout":
-            return self._child(command, env)
+        if _is_fetch(command):
+            return self._child(command, env, timeout_s=timeout_s, end_all=end_all)
         if command[0] in ("install", "mv", "rm"):
             return subprocess.run(command, capture_output=True, text=True, check=check)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    def _child(self, command: "list[str]", env) -> "subprocess.CompletedProcess[str]":
+    def _child(self, command: "list[str]", env, **limit) -> "subprocess.CompletedProcess[str]":
+        self.limits.append(limit)
         if self.real_child:
-            return subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                check=False,
-                env={**os.environ, **(env or {})},
-            )
+            return runner_bed.RealShell(sudo=()).run(command, check=False, env=env, **limit)
         if self.child_status is not None:
             return subprocess.CompletedProcess(command, self.child_status, "", "")
         out, err = io.StringIO(), io.StringIO()
@@ -1700,11 +1702,12 @@ def test_fetched_workspaces_are_whole_and_the_recipe_does_not_run(lane, fake, ch
     commands = lane.commands()
     assert commands[0] == ["bash", RECIPE, "packages"]
     [made] = [c for c in commands if c[:2] == ["install", "-d"] and ".otto-ready-" in c[-1]]
-    [(child, env)] = [(c.argv, c.env) for c in lane.calls if c.argv[0] == "timeout"]
-    assert child[1] == "--kill-after=10"
-    assert 0 < int(child[2]) <= ready_images.WORKSPACES_LIMIT_S - 10
-    assert child[3:7] == [sys.executable, "-m", "scripts.bed.ready_images", "fetch"]
-    assert child[7:] == ["workspaces-arm", made[-1]]
+    [(child, env)] = [(c.argv, c.env) for c in lane.calls if _is_fetch(c.argv)]
+    [limit] = lane.limits
+    assert limit["end_all"], "nothing it started can outlive it"
+    assert 0 < limit["timeout_s"] <= ready_images.WORKSPACES_LIMIT_S - 10
+    assert child[:4] == [sys.executable, "-m", "scripts.bed.ready_images", "fetch"]
+    assert child[4:] == ["workspaces-arm", made[-1]]
     assert env == {"GH_TOKEN": TOKEN}
     [(move, privileged)] = [(c.argv, c.privileged) for c in lane.calls if c.argv[0] == "mv"]
     assert move == ["mv", "-T", made[-1], str(lane.install)]
@@ -1805,13 +1808,33 @@ def test_every_failure_makes_the_workspaces_here(lane, fake, checkout, monkeypat
     assert not any(TOKEN in word for c in lane.commands() for word in c)
 
 
+def test_a_directory_that_cannot_be_removed_is_said_and_the_workspaces_are_made(
+    lane, fake, checkout
+):
+    lane.failing |= {"rm"}
+    _prepare(lane, fake, checkout)
+    assert lane.recipe_runs() == 1
+    [line] = _summary(lane)
+    assert "made here" in line
+    assert "is left behind" in line
+
+
+def test_a_reason_of_several_lines_is_one_line_of_the_summary(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv(SUMMARY, str(tmp_path / "summary.md"))
+    ready_images.say("host", "made here: `mv` failed (1):\n  mv: cannot\n" + "x" * 500)
+    [line] = (tmp_path / "summary.md").read_text(encoding="utf-8").splitlines()
+    assert line.startswith("- host: made here: `mv` failed (1): mv: cannot x")
+    assert len(line) < 300
+    assert len(capsys.readouterr().out.splitlines()) == 1
+
+
 def test_an_install_root_that_exists_is_the_installers(lane, fake, checkout):
     _good(lane, fake)
     lane.install.mkdir()
     (lane.install / "marker").write_text("mine", encoding="utf-8")
     _prepare(lane, fake, checkout)
     assert fake.seen == []
-    assert not [c for c in lane.commands() if c[0] == "timeout"]
+    assert not [c for c in lane.commands() if _is_fetch(c)]
     assert lane.recipe_runs() == 1
     assert (lane.install / "marker").read_text(encoding="utf-8") == "mine"
     assert not list(lane.install.parent.glob(".otto-ready-*"))
@@ -1824,7 +1847,7 @@ def test_a_budget_that_is_used_up_starts_no_child(lane, fake, checkout, monkeypa
     _good(lane, fake)
     monkeypatch.setattr(ready_images, "WORKSPACES_LIMIT_S", left)
     _prepare(lane, fake, checkout)
-    assert not [c for c in lane.commands() if c[0] == "timeout"]
+    assert not [c for c in lane.commands() if _is_fetch(c)]
     assert fake.seen == []
     assert lane.recipe_runs() == 1
     assert "made here" in _summary(lane)[0]
@@ -1843,7 +1866,7 @@ def test_the_packages_come_first_and_once_whether_or_not_anything_is_fetched(lan
     _prepare(lane, fake, checkout)
     assert lane.commands()[0] == packages
     assert lane.commands().count(packages) == 1
-    assert [c for c in lane.commands() if c[0] == "timeout"]
+    assert [c for c in lane.commands() if _is_fetch(c)]
     assert lane.recipe_runs() == 1
 
 
@@ -1874,7 +1897,7 @@ def _processes_naming(text: str) -> "list[int]":
 
 def test_a_stream_that_never_ends_is_killed(lane, python3, tmp_path, monkeypatch):
     """A real child under a limit; a registry sends the blob's headers and nothing more."""
-    _fake_gh(Path(shutil.which("python3")).parent)  # type: ignore[arg-type]
+    _fake_gh(tmp_path / "fakebin")
     tag = ready_images.part_tag("workspaces-arm")
     body = _archive(lane.tmp, lane.names)
     layer = digest_of(body)
@@ -1915,7 +1938,7 @@ def test_a_stream_that_never_ends_is_killed(lane, python3, tmp_path, monkeypatch
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv(ready_images.ADDRESS_ENV, f"http://127.0.0.1:{server.server_address[1]}")
     monkeypatch.setattr(ready_images, "MARGIN_S", 1)
-    monkeypatch.setattr(ready_images, "WORKSPACES_LIMIT_S", 3)
+    monkeypatch.setattr(ready_images, "WORKSPACES_LIMIT_S", 12)  # time to reach the blob
     lane.real_child = True
     try:
         fetched = ready_images.workspaces(
@@ -1925,7 +1948,7 @@ def test_a_stream_that_never_ends_is_killed(lane, python3, tmp_path, monkeypatch
         assert not fetched
         assert not list(lane.install.parent.glob(".otto-ready-*"))
         assert "limit" in _summary(lane)[0]
-        directory = next(c.argv[-1] for c in lane.calls if c.argv[0] == "timeout")
+        directory = next(c.argv[-1] for c in lane.calls if _is_fetch(c.argv))
         wait_for(
             lambda: not _processes_naming(directory),
             10,
@@ -1936,3 +1959,202 @@ def test_a_stream_that_never_ends_is_killed(lane, python3, tmp_path, monkeypatch
         release.set()
         server.shutdown()
         server.server_close()
+
+
+# -- fetching the images in a lane --------------------------------------------------------------
+
+IMAGE_ID = "sha256:" + "e" * 64
+
+
+class DockerGhShell(GhShell):
+    """The child's shell: ``gh`` as set, and ``docker`` answering a pull and an inspect."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.pull = (0, "", "")
+        self.inspect = (0, IMAGE_ID + "\n", "")
+        self.config: "dict[str, object]" = {}
+        self.timeouts: "list[float | None]" = []
+
+    def run(self, argv, *, check=True, privileged=False, timeout_s=None, end_all=False, env=None):
+        command = list(argv)
+        if command[0] != "docker":
+            return super().run(
+                argv, check=check, privileged=privileged, timeout_s=timeout_s, env=env
+            )
+        self.calls.append((command, None if env is None else dict(env), timeout_s, b""))
+        self.timeouts.append(timeout_s)
+        if "pull" in command:
+            config = Path(command[command.index("--config") + 1]) / "config.json"
+            self.config = {
+                "text": config.read_text(encoding="utf-8"),
+                "mode": config.stat().st_mode & 0o777,
+            }
+            answer = self.pull
+        else:
+            answer = self.inspect
+        if check and answer[0] != 0:
+            raise BedError(f"`{' '.join(command)}` failed ({answer[0]}): {answer[2]}")
+        return subprocess.CompletedProcess(command, answer[0], answer[1], answer[2])
+
+
+@pytest.fixture
+def images(checkout, python3, fake, tmp_path, monkeypatch):
+    """A lane's shell for fetching the ``host`` image, with the image served under its tag."""
+    monkeypatch.setenv(SUMMARY, str(tmp_path / "summary.md"))
+    monkeypatch.setattr(ready_images, "PACKAGE", NAME)
+    child = DockerGhShell()
+    shell = LaneShell(fake, checkout, tmp_path / "unused", gh=child)
+    shell.tag = ready_images.part_tag("host", checkout)  # type: ignore[attr-defined]
+    shell.tmp = tmp_path  # type: ignore[attr-defined]
+    shell.child = child  # type: ignore[attr-defined]
+    shell.digest = _image(fake, {ready_images.KEY_NAME: shell.tag})  # type: ignore[attr-defined]
+    fake.manifests[shell.tag] = fake.manifests[shell.digest]
+    return shell
+
+
+def _fetch_image(shell, deadline: "float | None" = None):
+    left = ready_images.IMAGES_LIMIT_S if deadline is None else deadline
+    return ready_images.fetch_image(shell, "host", TOKEN, time.monotonic() + left)
+
+
+def test_a_fetched_image_is_pulled_by_its_digest_and_its_id_is_the_answer(images, fake):
+    assert _fetch_image(images) == IMAGE_ID
+    ref = f"127.0.0.1:{fake.server.server_address[1]}/{NAME}@{images.digest}"
+    [pull] = [c for c in images.child.commands() if "pull" in c]
+    [inspect] = [c for c in images.child.commands() if "inspect" in c]
+    assert pull[0] == "docker"
+    assert pull[1] == "--config"
+    assert pull[3:] == ["pull", "--quiet", ref]
+    assert inspect == ["docker", "image", "inspect", "--format", "{{.Id}}", ref]
+    config = Path(pull[2])
+    assert not config.exists(), "the parent removes the directory with the login"
+    assert images.child.config["mode"] == 0o600
+    [(host, entry)] = json.loads(str(images.child.config["text"]))["auths"].items()
+    assert host == f"127.0.0.1:{fake.server.server_address[1]}"
+    assert base64.b64decode(entry["auth"]).decode() == f"token:{TOKEN}"
+    [line] = _summary(images)
+    assert "host" in line
+    assert "fetched" in line
+
+
+def _pull_fails(shell, fake):
+    shell.child.pull = (1, "", "manifest unknown")
+
+
+def _inspect_is_empty(shell, fake):
+    shell.child.inspect = (0, "", "")
+
+
+def _digest_gone(shell, fake):
+    shell.child.pull = (1, "", "Error: manifest for the digest not found")
+
+
+def _image_untrusted(shell, fake):
+    shell.child.verify = (1, "", "no")
+
+
+def _image_no_tag(shell, fake):
+    del fake.manifests[shell.tag]
+
+
+def _image_login_refused(shell, fake):
+    fake.answers[("GET", "/token")] = (401, b"")
+
+
+def _image_out_of_time(shell, fake):
+    shell.child_status = 124
+
+
+def _image_inputs_error(shell, fake):
+    del ready_images.REVISIONS["host"]
+
+
+IMAGE_FAILURES = [
+    ("no tag", _image_no_tag, "no host-"),
+    ("not trusted", _image_untrusted, "signature"),
+    ("login refused", _image_login_refused, "401"),
+    ("pull status 1", _pull_fails, "manifest unknown"),
+    ("digest gone", _digest_gone, "not found"),
+    ("limit", _image_out_of_time, "limit"),
+    ("inspect says nothing", _inspect_is_empty, "ID"),
+    ("inputs error", _image_inputs_error, "REVISIONS"),
+]
+
+
+@pytest.mark.parametrize(
+    ("arrange", "cause"), [f[1:] for f in IMAGE_FAILURES], ids=[f[0] for f in IMAGE_FAILURES]
+)
+def test_every_failure_of_an_image_fetch_says_why_and_answers_none(
+    images, fake, monkeypatch, arrange, cause
+):
+    monkeypatch.setattr(ready_images, "REVISIONS", dict(ready_images.REVISIONS))
+    arrange(images, fake)
+    assert _fetch_image(images) is None
+    [line] = _summary(images)
+    assert "made here" in line
+    assert cause in line
+
+
+def test_the_token_of_an_image_fetch_is_in_no_command_and_in_the_childs_environment_alone(
+    images, fake
+):
+    _fetch_image(images)
+    assert [c.env for c in images.calls if _is_fetch(c.argv)] == [{"GH_TOKEN": TOKEN}]
+    assert not any(TOKEN in word for c in images.commands() for word in c)
+    assert not any(TOKEN in word for c in images.child.commands() for word in c)
+    gh = [call[1] for call in images.child.calls if call[0][0] == "gh"]
+    assert gh
+    assert all(env == {"GH_TOKEN": TOKEN} for env in gh)
+
+
+def test_a_killed_child_leaves_no_login(images, fake, tmp_path):
+    seen: "list[Path]" = []
+    inner = images.run
+
+    def run(argv, **kwargs):
+        command = list(argv)
+        if _is_fetch(command):
+            directory = Path(command[-1])
+            seen.append(directory)
+            login = ready_images._docker_config(_package(fake), directory)
+            assert (login / "config.json").is_file()
+            return subprocess.CompletedProcess(command, 124, "", "")
+        return inner(argv, **kwargs)
+
+    images.run = run
+    assert _fetch_image(images) is None
+    [directory] = seen
+    assert not directory.exists()
+
+
+def test_a_summary_that_cannot_be_written_is_no_failure(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv(SUMMARY, str(tmp_path / "gone" / "summary.md"))
+    ready_images.say("host", "fetched")
+    assert "host: fetched" in capsys.readouterr().out
+
+
+def test_no_temporary_directory_is_a_reason_to_build_the_image(images, monkeypatch):
+    def full(**kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(ready_images.tempfile, "TemporaryDirectory", full)
+    assert _fetch_image(images) is None
+    assert "No space left" in _summary(images)[0]
+
+
+def test_the_address_of_the_environment_is_a_local_one_or_none():
+    held = {"GH_TOKEN": TOKEN}
+    local = {ready_images.ADDRESS_ENV: "http://127.0.0.1:81"}
+    assert ready_images.package_of(local, held).address == "http://127.0.0.1:81"
+    for elsewhere in ("https://example.org", "http://127.0.0.1.example.org", "http://127.0.0.1:0"):
+        with pytest.raises(BedError, match="BED_REGISTRY_ADDRESS"):
+            ready_images.package_of({ready_images.ADDRESS_ENV: elsewhere}, held)
+
+
+def test_a_time_that_is_used_up_starts_no_child_for_an_image(images, fake):
+    for left in (0, 10, 19):
+        assert _fetch_image(images, left) is None
+    assert not [c for c in images.commands() if _is_fetch(c)]
+    assert fake.seen == []
+    assert len(_summary(images)) == 3
