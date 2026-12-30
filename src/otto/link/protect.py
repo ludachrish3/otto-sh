@@ -32,6 +32,7 @@ from .placement import (
     ADDR_SHOW_COMMAND,
     LINK_SHOW_COMMAND,
     LinkInfo,
+    device_named,
     ensure_addresses_readable,
     parse_ip6_addr,
     parse_ip_addr,
@@ -165,6 +166,8 @@ class ProtectedTraffic:
     management: ManagementAddress | None
     way: Way = Way.OUT
     """The way across the interface that :attr:`guard` is for."""
+    links: dict[str, LinkInfo] = field(default_factory=dict, compare=False, repr=False)
+    """The host's devices, by which this was judged."""
 
     def for_way(self, way: Way) -> "ProtectedTraffic":
         """Return the same answer for traffic that crosses the interface the *way* given.
@@ -476,15 +479,17 @@ def judge(
     using it. A protected leg that is IPv6, whose family, port or session
     address otto cannot tell, or that a device stacked above *netdev* carries,
     refuses the interface. The first refusal in leg order wins.
+    *netdev* may be another name of the device (:func:`~otto.link.placement.device_named`).
     """
+    device = device_named(netdev, facts.links)
     protected: list[Leg] = []
     for leg in legs:
         carriers = _carriers(leg, facts, management)
         known = carriers.devices
-        upper = next((d for d in known if stacked_below(netdev, d, facts.links)), None)
+        upper = next((d for d in known if stacked_below(device, d, facts.links)), None)
         # A device above the leg's own (a VLAN on it) does not carry the leg:
         # only the leg's device and the devices beneath it do.
-        uses = netdev in known
+        uses = device in known
         if carriers.complete and upper is None and not uses:
             continue
         protected.append(leg)
@@ -497,6 +502,7 @@ def judge(
                 guard=None,
                 refusal=refusal,
                 management=management,
+                links=facts.links,
             )
     guard = None
     if protected:
@@ -515,6 +521,7 @@ def judge(
         guard=guard,
         refusal=None,
         management=management,
+        links=facts.links,
     )
 
 

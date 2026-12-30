@@ -6,6 +6,7 @@ and the host's ``netem_capable`` field says whether otto may look.
 """
 
 import functools
+import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
@@ -53,7 +54,14 @@ from .manage import (
 from .model import Link, LinkEndpoint
 from .options import ImpairRequest
 from .params import ImpairmentParams, LinkImpairer, Selector, selector_order
-from .placement import is_netem_capable, lab_host, not_netem_capable
+from .placement import (
+    LinkInfo,
+    device_named,
+    is_netem_capable,
+    lab_host,
+    not_netem_capable,
+    taken_for,
+)
 from .protect import HostObservation, ProtectedTraffic, observe_host, on_host, protection_on
 from .receive import (
     NOT_CREATED,
@@ -62,9 +70,11 @@ from .receive import (
     interface_index,
     is_check_veth,
     is_there,
+    names_by,
     not_there,
     own_devices,
     read_links,
+    site_named,
     why_not_listed_alone,
     why_reserved,
 )
@@ -94,6 +104,8 @@ from .sitecore import (
     timer_tag,
 )
 from .timers import pids_text, scan_timers
+
+logger = logging.getLogger(__name__)
 
 _SERVES_NONE = "a device of otto's that serves no interface"
 _GUARD_ALONE = "a guard with no impairment behind it"
@@ -126,7 +138,8 @@ async def impairments(host: Any, *, interface: str | None) -> HostImpairments:
     impairer = _scannable_impairer(host)
     if is_dry_run():
         return HostImpairments(host_id=host.id, interface=interface, dry_run=True)
-    look, found = await _look(host, impairer), _Findings(host.id)
+    look = await _look(host, impairer)
+    found = _Findings(host.id, look.links)
     found.unlisted.update(look.unlisted)
     found.unread += [_not_listed(host, way, look.unlisted[way]) for way in look.unlisted]
     for reading in look.readings:
@@ -136,9 +149,10 @@ async def impairments(host: Any, *, interface: str | None) -> HostImpairments:
     else:
         found.unread.append(_not_listed(host, None, look.untimed))
     entries = sorted(found.entries.values(), key=_position)
+    asked = None if interface is None else device_named(interface, look.links or {})
     return HostImpairments(
         host_id=host.id,
-        entries=tuple(entry for entry in entries if interface in (None, entry.netdev)),
+        entries=tuple(entry for entry in entries if asked in (None, entry.netdev)),
         interface=interface,
         unread=tuple(found.unread),
     )
@@ -172,6 +186,9 @@ class _Look:
     untimed: Exception | None
     """Why the timers could not be listed."""
 
+    links: dict[str, LinkInfo] | None
+    """The host's devices, or ``None`` when it could not list them."""
+
 
 async def _look(host: Any, impairer: LinkImpairer) -> _Look:
     """Read what otto has on *host*: its trees and devices, and then the expire timers.
@@ -181,12 +198,14 @@ async def _look(host: Any, impairer: LinkImpairer) -> _Look:
     """
     readings: list[SiteReading] = []
     failed: dict[Way, Exception] = {}
+    links: dict[str, LinkInfo] | None = None
     try:
         readings += await read_sent(host, impairer, host_scan=True)
     except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
         failed[Way.OUT] = _failed_read(host, e)
     try:
-        owned = own_devices(await read_links(host, strict=True))
+        links = await read_links(host, strict=True)
+        owned = own_devices(links)
         readings += await read_received(host, impairer, owned, host_scan=True)
     except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
         failed[Way.IN] = _failed_read(host, e)
@@ -199,7 +218,8 @@ async def _look(host: Any, impairer: LinkImpairer) -> _Look:
         timers = await scan_timers(host, lambda _timer: True)
     except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
         untimed = _failed_read(host, e)
-    return _Look(readings=readings, unlisted=failed, timers=timers, untimed=untimed)
+    readings = [replace(read, site=replace(read.site, links=links)) for read in readings]
+    return _Look(readings=readings, unlisted=failed, timers=timers, untimed=untimed, links=links)
 
 
 def _not_listed(host: Any, way: Way | None, why: Exception) -> str:
@@ -247,6 +267,9 @@ class _Findings:
     """What was found on one host so far."""
 
     host_id: str
+    links: dict[str, LinkInfo] | None
+    """The host's devices, or ``None`` when it could not list them."""
+
     entries: dict[_Key, HostImpairment] = field(default_factory=dict)
     unread: list[str] = field(default_factory=list)
 
@@ -279,6 +302,7 @@ class _Findings:
 
     def add_timers(self, timers: list[ImpairTimer]) -> None:
         """Mark the impairments that have a timer, and add each timer that has no impairment."""
+        timers = [replace(t, netdev=taken_for(t.netdev, self.links)) for t in timers]
         for key, entry in self.entries.items():
             if entry.way is None or (entry.params is None and entry.leftover != _UNPRINTED):
                 continue
@@ -467,15 +491,16 @@ async def impair(
         plan = _plan_impair(host, impairer, named, ways, request)
         return HostImpairReport(host_id=host.id, plan=plan)
     seen = await observe_host(host, complete=True)
-    netdev = _interface_on(host, named, seen)
+    links = seen.facts.links
+    asked_for = _interface_on(host, named, seen)
+    _ensure_impairable(asked_for)
+    sites = [site_named(host, asked_for, way, links) for way in ways]
+    netdev = sites[0].netdev
     _ensure_impairable(netdev)
-    interface_index(host, netdev, seen.facts.links)
+    interface_index(host, netdev, links)
     protection = await protection_on(resolved_lab(host), host, netdev, seen)
     records = await impair_sites(
-        [
-            _change(host, impairer, Site(host.id, netdev, way), request.selector, protection)
-            for way in ways
-        ],
+        [_change(host, impairer, site, request.selector, protection) for site in sites],
         request.params,
         expire=request.expire,
         launch=functools.partial(
@@ -580,12 +605,13 @@ def _interface_on(host: Any, named: str | None, seen: HostObservation) -> str:
     it. Any other may be the one that a neighbour of the host depends on, and
     nobody has said that it is there for tests.
     """
-    declared = sorted(addressing_of_host(host).interfaces)
-    if named in declared:
+    declared, links = sorted(addressing_of_host(host).interfaces), seen.facts.links
+    devices = [device_named(name, links) for name in declared]
+    if named is not None and device_named(named, links) in devices:
         return named
     session = seen.management
     arrives = [] if session is None else sorted(on_host(session.address, seen.facts))
-    if named in arrives:
+    if named is not None and device_named(named, links) in arrives:
         return named
     declare = 'declare it under "interfaces" on the host'
     if named is None:
@@ -745,6 +771,9 @@ class _Repairing:
     failures: list[Exception] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)
 
+    unlisted: Exception | None = None
+    """Why the host could not list its devices, once it was asked and could not."""
+
     def report(self) -> HostRepairReport:
         """Return what was done, or raise when something of it failed.
 
@@ -770,16 +799,20 @@ class _Repairing:
         Whether it is there is asked first, because a clear pauses the timers before
         it looks. When it is gone, only its timers are left to end.
         """
-        if await is_there(self.host, netdev):
-            for way in ways:
-                await self._clear(Site(self.host.id, netdev, way))
+        listed: dict[str, dict[str, LinkInfo] | Exception] = {}
+        await names_by(self.host, listed)
+        links = listed[self.host.id]
+        known, self.unlisted = (None, links) if isinstance(links, Exception) else (links, None)
+        sites = [site_named(self.host, netdev, way, known, why=self.unlisted) for way in ways]
+        refused = _why_not_repaired(sites[0].netdev, ways)
+        if refused:
+            raise ImpairmentRefusedError(refused)
+        if await is_there(self.host, sites[0].netdev, unlisted=self.unlisted):
+            for site in sites:
+                await self._clear(site)
             return
-        timers = await scan_timers(self.host, lambda timer: timer.netdev == netdev)
-        gone = {
-            site: covered
-            for site in (Site(self.host.id, netdev, way) for way in ways)
-            if (covered := self._timers_of(site, timers))
-        }
+        timers = await scan_timers(self.host, sites[0].is_of)
+        gone = {site: covered for site in sites if (covered := self._timers_of(site, timers))}
         if not gone:
             raise not_there(self.host, netdev)
         for site, covered in gone.items():
@@ -797,11 +830,12 @@ class _Repairing:
         ]
         if look.untimed is not None:
             self.unread.append(_not_listed(self.host, None, look.untimed))
+        self.unlisted = None if look.links is not None else look.unlisted.get(Way.IN)
         read = {reading.site: reading for reading in look.readings if not reading.serves_none}
         timed = [
-            site
-            for site in (Site(self.host.id, timer.netdev, timer.way) for timer in look.timers)
-            if self._timers_of(site, look.timers)
+            Site(self.host.id, taken_for(t.netdev, look.links), t.way, links=look.links)
+            for t in look.timers
+            if self.selector in (None, t.selector)
         ]
         sites = [site for site in dict.fromkeys([*read, *timed]) if site.way in ways]
         sites.sort(key=lambda site: _site_position(site.netdev, site.way))
@@ -876,7 +910,7 @@ class _Repairing:
     async def _only_timed(self, site: Site, timers: list[ImpairTimer]) -> None:
         """Repair *site*, which nothing but its *timers* names."""
         try:
-            there = await is_there(self.host, site.netdev)
+            there = await is_there(self.host, site.netdev, unlisted=self.unlisted)
         except Exception as e:  # noqa: BLE001 - _failed_read raises a bug again
             self._fail(site, _failed_read(self.host, e))
             return

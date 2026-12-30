@@ -246,7 +246,7 @@ class TestRepairIsNotGatedByTheLockoutRefusals:
         assert [p.netdev for p in report.cleared] == ["eth1"]
         assert test1.qdisc == ""
         assert test1.filters == []
-        assert not any(c.startswith("ip ") for c in test1.commands), test1.commands
+        assert [c for c in test1.commands if c.startswith("ip ")] == ["ip -o link show"]
 
     @pytest.mark.asyncio
     async def test_a_clearing_call_resolves_no_address_table_at_all(self) -> None:
@@ -541,10 +541,11 @@ GOLDEN: dict[str, object] = {
         "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms",
         "tc qdisc show dev eth1.100",
         "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
+        "ip -o link show",
         "tc qdisc show dev eth1.100",
         "tc filter show dev eth1.100 parent 1: 2>/dev/null || true",
-        "ip -o link show",
         "tc qdisc show",
+        "ip -o link show",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
             "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "
@@ -569,10 +570,11 @@ GOLDEN: dict[str, object] = {
         "tc qdisc replace dev eth1.200 root handle 6f74: netem delay 50ms",
         "tc qdisc show dev eth1.200",
         "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
+        "ip -o link show",
         "tc qdisc show dev eth1.200",
         "tc filter show dev eth1.200 parent 1: 2>/dev/null || true",
-        "ip -o link show",
         "tc qdisc show",
+        "ip -o link show",
         (
             "{ ps -ww -eo pid= -eo etime= -eo args= 2>/dev/null || ps -eo pid= -eo etime= "
             "-eo args= 2>/dev/null || echo @ps-failed; } | \\grep -a -e ' otto-impair:' "

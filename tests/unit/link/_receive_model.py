@@ -260,6 +260,9 @@ class ReceiveHost(LabKernelHost):
     namespaces: str = "@now 9000\n"
     """The answer to the listing of the sandboxes of link checks."""
 
+    altnames: dict[str, str] = field(default_factory=dict)
+    """Another name of a netdev -> that netdev. ``ip`` takes either, and ``tc`` a short one."""
+
     hook_kind: dict[str, str] = field(default_factory=dict)
     """netdev -> the kind of the hook on it, where that is not ``ingress``."""
 
@@ -279,7 +282,39 @@ class ReceiveHost(LabKernelHost):
             return await self.timers.play(cmd, lambda: self._read(cmd))
         return await super().exec(cmd, timeout, **kw)
 
+    def _by_device(self, cmd: str) -> str:
+        """Return *cmd* with the device that ``tc`` or ``ip`` takes its name for.
+
+        Measured with iproute2 6.1.0: ``tc`` cuts a name after 15 characters, and it
+        takes ``if<N>``, whatever follows, for the interface with that number when none has
+        the name.
+        """
+        name = device_of(cmd)
+        asked = name[:15] if cmd.startswith("tc ") else name
+        device = self.altnames.get(asked, asked)
+        if cmd.startswith("tc ") and not self._has(device):
+            numbers = dict(enumerate(self.netdevs, start=2))
+            numbers |= {ifb.index: dev for dev, ifb in self.rx.ifbs.items()}
+            number = re.match(r"if(\d+)", device)
+            if number is not None:
+                device = numbers.get(int(number[1]), device)
+        return re.sub(rf"(?<=dev )'?{re.escape(name)}'?(?=\s|$)", device, cmd) if name else cmd
+
+    def _links(self, links: str) -> str:
+        """Return *links* with each other name of a device at the end of its line."""
+        return self._with_altnames(super()._links(links))
+
+    def _with_altnames(self, listing: str) -> str:
+        lines = listing.splitlines(keepends=True)
+        for name, device in self.altnames.items():
+            lines = [
+                f"{line.rstrip()}\\    altname {name}\n" if f" {device}: " in line else line
+                for line in lines
+            ]
+        return "".join(lines)
+
     def _read(self, cmd: str) -> CommandResult:
+        cmd = self._by_device(cmd)
         if cmd in self.refused:
             return CommandResult(
                 status=Status.Failed, output=self.refusal, command=cmd, retcode=self.refused[cmd]
@@ -295,7 +330,7 @@ class ReceiveHost(LabKernelHost):
             )
         if cmd == "ip -o link show":
             lines = "".join(link_line(n, dev) for n, dev in enumerate(self.netdevs, start=2))
-            return self._ok(cmd, LINK_LO + lines + self.rx.link_lines())
+            return self._ok(cmd, self._links(LINK_LO + lines + self.rx.link_lines()))
         looked_for = _PRESENCE_RE.match(cmd)
         if looked_for is not None:
             name = shlex.split(looked_for["entry"])[0].rpartition("/")[2]
@@ -326,7 +361,9 @@ class ReceiveHost(LabKernelHost):
             return self._ok(cmd, text)
         if cmd.startswith("tc qdisc show"):
             return self._ok(cmd, self._qdiscs(dev))
-        return super()._read(cmd)
+        result = super()._read(cmd)
+        listed = result.is_ok and cmd.startswith("ip -o link show dev")
+        return self._ok(cmd, self._with_altnames(result.output)) if listed else result
 
     def _has(self, dev: str) -> bool:
         return dev in self.netdevs or dev in self.rx.ifbs
@@ -351,10 +388,12 @@ class ReceiveHost(LabKernelHost):
 
     def _leafless(self, test: str) -> bool:
         """Answer the *test* before a root delete for the device it names."""
+        test = self._by_device(test)
         return "parent 1:" not in self._qdiscs(device_of(test))
 
     def _tc(self, cmd: str) -> bool:
         """Apply one ``tc`` or ``ip link`` command; false when the kernel rejects it."""
+        cmd = self._by_device(cmd)
         dev = device_of(cmd)
         if cmd.startswith("tc ") and not self._has(dev):
             return False

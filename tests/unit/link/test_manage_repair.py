@@ -35,6 +35,7 @@ from otto.result import CommandResult, Results, Status
 from tests._fixtures.ip_link import LINK_LO, link_line
 from tests.conftest import active_context
 
+from ._link_shared import not_listed
 from ._tc_render import LabKernelHost, device_of, render_scoped_tree, with_device
 from ._timer_host import install_clock, timer_line
 from .test_manage_impair import (
@@ -425,7 +426,7 @@ class TestReadStates:
         b_to_a = state.by_direction[FlowDirection.B_TO_A]
         assert b_to_a is not None
         assert b_to_a.exempt == []
-        assert not any(c.startswith("ip ") for c in test1.commands), test1.commands
+        assert [c for c in test1.commands if c.startswith("ip ")] == ["ip -o link show"]
 
     @pytest.mark.asyncio
     async def test_unreachable_host_direction_is_none(self) -> None:
@@ -1007,7 +1008,6 @@ class TestAProjectsOwnImpairer:
         test1.commands.clear()
         (found,) = await unaccounted_sites(lab, states)
         assert test1.commands == [
-            "ip -o link show",
             "tc qdisc show dev eth2",
             "tc filter show dev eth2 parent 2:",
         ], "its own commands, and no look at the whole host"
@@ -1028,7 +1028,7 @@ class TestAProjectsOwnImpairer:
     async def test_its_clean_routed_host_and_one_that_refuses_its_devices(self) -> None:
         lab, test1, test2 = self._moved(eth2="")
         _own_impairer(test1, test2, **self.OWN)
-        states = await read_link_states(lab)
+        states = not_listed(await read_link_states(lab))
         assert await unaccounted_sites(lab, states) == []
         exec_ = test1.exec
 
@@ -1176,7 +1176,8 @@ class TestUnnamedEndRepair:
         await repair_link(lab, ident="bare")
         assert test1.commands.count("ip route get 10.10.210.12") == 1
         assert test2.commands.count("ip route get 10.10.210.11") == 1
-        assert not any(c.startswith("ip -o") for c in test1.commands + test2.commands)
+        for host in (test1, test2):
+            assert [c for c in host.commands if c.startswith("ip -o")] == ["ip -o link show"]
 
     @pytest.mark.asyncio
     async def test_dry_run_repair_lists_unnamed_end_as_not_checked(self) -> None:
@@ -1253,7 +1254,11 @@ class TestUnnamedEndRepair:
         for host in hosts:
             host.commands.clear()
         assert await unaccounted_sites(lab, states) == []
-        assert [host.commands for host in hosts] == [["ip -o link show", "tc qdisc show"]] * 3
+        assert [host.commands for host in hosts] == [
+            ["tc qdisc show"],
+            ["tc qdisc show"],
+            ["ip -o link show", "tc qdisc show"],  # no link places on it
+        ]
 
     @pytest.mark.asyncio
     async def test_a_listing_reads_each_host_once(self) -> None:

@@ -16,7 +16,7 @@ from otto.link.netem import NetEmImpairer, netem_args
 from otto.link.params import ImpairmentParams, Selector
 from otto.link.receive import ALL_QDISCS_COMMAND
 from otto.result import CommandResult, Results, Status
-from tests._fixtures.ip_link import LINK_LO, link_line
+from tests._fixtures.ip_link import LINK_LO, link_line, links_with
 
 from ._timer_host import TimerTable, read_in
 
@@ -381,13 +381,19 @@ class LabKernelHost(KernelHost):
     def session_dials(self) -> list[object]:
         return list(self.dials)
 
+    def _links(self, links: str) -> str:
+        """Return *links* with every other device that has an address or a route."""
+        if not links:
+            return links
+        return links_with(links, addresses=self.addr_text, routed=self.routes.values())
+
     async def exec(self, cmd: str, timeout: float | None = None, **kw: object) -> CommandResult:
         if cmd == "ip -o addr show":
             self.commands.append(cmd)
             return self._ok(cmd, self.addr_text)
         if cmd == "ip -o link show":
             self.commands.append(cmd)
-            return await self.timers.play(cmd, lambda: self._ok(cmd, self.link_text))
+            return await self.timers.play(cmd, lambda: self._ok(cmd, self._links(self.link_text)))
         if cmd.startswith("ip route get "):
             self.commands.append(cmd)
             dev = self.routes.get(cmd.split()[3])

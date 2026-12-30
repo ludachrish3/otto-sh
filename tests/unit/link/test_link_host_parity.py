@@ -13,8 +13,8 @@ import re
 import shlex
 from collections import Counter
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, TypeVar
 
 import pytest
 from typer.main import get_command
@@ -23,18 +23,27 @@ from otto.cli.host import host_app
 from otto.cli.link import link_app
 from otto.host.connections import SessionEnds
 from otto.host.unix_host import UnixHost
-from otto.link.hostio import LinkCommandFailedError
+from otto.link.hostio import ImpairmentRefusedError, LinkCommandFailedError
 from otto.link.impairer import register_impairer
-from otto.link.manage import HOST_WORDS, impair_link, repair_link
+from otto.link.manage import (
+    HOST_WORDS,
+    impair_link,
+    read_link_states,
+    repair_all,
+    repair_link,
+    unaccounted_sites,
+)
 from otto.link.model import Link, LinkEndpoint
 from otto.link.netem import NetEmImpairer
 from otto.link.options import impair_request, repair_selector
+from otto.link.params import ImpairmentParams
 from otto.link.sentinel import parse_impair_timer
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
 from ._link_shared import (
     FOREIGN,
+    IP_LINKS,
     UNMARKED,
     SendsOnly,
     SilentHost,
@@ -48,6 +57,7 @@ from ._wired_host import CLIENT, SERVER, Wired, addresses, cli, logged_in, runne
 
 IFB = "ottoifb3"
 """Otto's device for ``eth1``."""
+_T = TypeVar("_T")
 Step = tuple[str, dict[str, Any]]
 """A verb with its options."""
 
@@ -98,14 +108,20 @@ class Bed:
 
     netdev: str = "eth1"
 
+    altname: str = ""
+    """Another name of ``eth1``. The lab data and the caller use it when there is one."""
+
     def __post_init__(self) -> None:
+        self.named = self.altname or self.netdev
         self.model = ReceiveHost(id="test1", netdevs=["eth0", self.netdev])
-        inside = {"interfaces": {self.netdev: "10.0.1.1"}, **self.fields}
+        if self.altname:
+            self.model.altnames[self.altname] = self.netdev
+        inside = {"interfaces": {self.named: "10.0.1.1"}, **self.fields}
         self.host: Wired = logged_in(
             self.model, Asked, on=self.netdev if self.guarded else "eth0", **inside
         )
         ends = (
-            LinkEndpoint(host="test1", interface=self.netdev, ip="10.0.1.1"),
+            LinkEndpoint(host="test1", interface=self.named, ip="10.0.1.1"),
             LinkEndpoint(host="test2", interface="eth9", ip="10.0.1.2"),
         )
         a, b = reversed(ends) if self.received_first else ends
@@ -124,6 +140,11 @@ class Bed:
             except (Exception, asyncio.CancelledError) as e:  # noqa: BLE001 - it is compared
                 return Said(str(e), type(e))
         return Said(str(report))
+
+    def returned(self, work: Coroutine[Any, Any, _T]) -> _T:
+        """Do *work* with the lab, and return what it returned."""
+        with active_context(self.lab):
+            return asyncio.run(work)
 
     async def _cancellable(self, work: Coroutine[Any, Any, object]) -> object:
         """Do *work* as a task of its own, which :attr:`task` can cancel like a Ctrl-C."""
@@ -144,7 +165,7 @@ class Bed:
         )
 
     async def _host_call(self, verb: str, options: dict[str, Any], way: str | None) -> object:
-        named = {"interface": self.netdev, "direction": way, **options}
+        named = {"interface": self.named, "direction": way, **options}
         return await getattr(self.host, verb)(**named)
 
     def _command(
@@ -152,7 +173,7 @@ class Bed:
     ) -> Said:
         given = [f"--{name}={value}" for name, value in options.items()]
         if form == "host command":
-            args = ["test1", verb, f"--interface={self.netdev}", *given]
+            args = ["test1", verb, f"--interface={self.named}", *given]
             args += [] if way is None else ["--direction", way]
             app = host_app
         else:
@@ -611,6 +632,259 @@ def test_a_rollback_clears_what_the_kernel_keeps(
 
 def _netems(bed: Bed, dev: str) -> list[str]:
     return [line for line in bed.model.tree(dev).qdisc.splitlines() if " netem " in line]
+
+
+ALTNAME = "enp0s9"
+
+
+def _on(bed: Bed, dev: str) -> tuple[str, list[str]]:
+    return bed.model.tree(dev).qdisc, bed.model.tree(dev).filters
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in", None])
+def test_the_lab_may_name_an_interface_by_its_altname(form: str, way: str | None) -> None:
+    """It is impaired and repaired like by its own name."""
+    trees = []
+    for altname in ("", ALTNAME):
+        bed = Bed(altname=altname)
+        assert bed.do(form, ("impair", {"delay": 50, "expire": 60}), way=way).error is None
+        trees.append([_on(bed, "eth1"), _on(bed, IFB)])
+        assert bed.do(form, ("repair", {})).error is None
+        assert bed.model.rx.clean
+        assert "netem" not in bed.model.tree("eth1").qdisc
+        assert bed.model.timers.alive() == []
+    assert trees[0] == trees[1]
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+def test_the_login_is_kept_on_an_interface_named_by_its_altname(form: str, way: str) -> None:
+    """The host's route and addresses name ``eth1``, which is the same interface."""
+    trees = []
+    for altname in ("", ALTNAME):
+        bed = Bed(guarded=True, altname=altname)
+        said = bed.do(form, ("impair", {"loss": 100}), way=way)
+        assert said.error is None, said.text
+        trees.append(_on(bed, "eth1" if way == "out" else IFB))
+    assert trees[0] == trees[1]
+    assert any(" 22 0xffff" in line for line in trees[1][1]), "port 22 is kept unimpaired"
+
+
+def test_the_host_takes_an_altname_of_the_interface_otto_logs_in_through() -> None:
+    bed = Bed(guarded=True, altname=ALTNAME, fields={"interfaces": {}})
+    assert bed.do("host", ("impair", {"delay": 50}), way="out").error is None
+
+
+LONG = "management-port-data"
+"""Another name of ``eth1``, which ``tc`` takes for the interface otto logs in through."""
+
+
+def _long_named(**fields: Any) -> Bed:
+    bed = Bed(altname=LONG, **fields)
+    bed.model.netdevs.append(LONG[:15])
+    return bed
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+def test_a_name_that_tc_takes_for_another_interface(way: str, form: str) -> None:
+    bed = _long_named()
+    assert bed.do(form, ("impair", {"loss": 100, "expire": 60}), way=way).error is None
+    dev = "eth1" if way == "out" else IFB
+    assert len(_netems(bed, dev)) == 1
+    assert LONG in str(_shown(bed)), "it is shown by the name that the lab has"
+    assert bed.do(form, ("repair", {}), way=None if form == "link" else way).error is None
+    assert _netems(bed, dev) == []
+    assert bed.model.timers.alive() == []
+    assert not any(LONG[:15] in command for command in bed.model.sudo_commands)
+
+
+def _shown(bed: Bed) -> object:
+    """What ``otto link list`` reads of the one link."""
+
+    async def look() -> object:
+        [state] = await read_link_states(bed.lab)
+        assert await unaccounted_sites(bed.lab, [state]) == []
+        return [d.placement.describe() for d in state.by_direction.values() if d and d.placement]
+
+    return bed.returned(look())
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("verb", ["impair", "repair"])
+@pytest.mark.parametrize("known", [True, False], ids=["another name", "no name"])
+def test_a_name_that_tc_takes_for_a_number(known: bool, verb: str, form: str) -> None:
+    """The host's ``eth0`` has the number 2, and otto logs in through it."""
+    bed = Bed(altname="if2")
+    if not known:
+        bed.model.altnames.clear()
+    said = bed.do(form, (verb, {"loss": 100} if verb == "impair" else {}), way="out")
+    assert said.error is ImpairmentRefusedError, said.text
+    assert "'if2' is a name that tc can take for the number of another interface" in said.text
+    assert bed.model.sudo_commands == []
+
+
+def _older_named(name: str) -> Bed:
+    """Return a bed on which ``tc`` takes *name* for ``eth1``, and otto need not."""
+    bed = Bed(altname=ALTNAME)
+    if not name.startswith("if"):
+        bed.model.altnames[name[:15]] = "eth1"
+    return bed
+
+
+def _renamed(bed: Bed, own: str, other: str) -> None:
+    """Have the timers for *own* be those of an earlier otto, which used the name *other*."""
+    for proc in bed.model.timers.procs:
+        proc.args = re.sub(rf"\b{own}\b(?!-)", other, proc.args)
+
+
+NAMES = pytest.mark.parametrize("name", ["eth1", ALTNAME, LONG, "if3", "if3.100"])
+"""What ``tc`` takes for ``eth1``: a short name of it, one that it cuts, and its number."""
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("way", ["out", "in"])
+@pytest.mark.parametrize("verb", ["impair", "repair"])
+@NAMES
+def test_a_timer_is_of_the_interface_it_acts_on(name: str, verb: str, way: str, form: str) -> None:
+    """An earlier otto wrote the name that the lab had for the interface into it."""
+    bed = _older_named(name)
+    timers = bed.model.timers
+    assert bed.do(form, ("impair", {"delay": 50, "expire": 600}), way=way).error is None
+    _renamed(bed, "eth1", name)
+    step = ("impair", {"loss": 5}) if verb == "impair" else ("repair", {})
+    on = way if verb == "impair" or form == "host" else None
+    assert bed.do(form, step, way=on).error is None
+    assert timers.alive() == []
+
+
+def _repairs(bed: Bed, how: str) -> Coroutine[Any, Any, Any]:
+    """Return the repair that *how* names, of ``eth1`` or of all that otto finds."""
+    if how == "the interface":
+        return bed.host.repair(interface="eth1")
+    if how == "the host":
+        return bed.host.repair()
+    if how == "the link":
+        return repair_link(bed.lab, ident="edge")
+    if how == "all that no link places":
+        bed.lab.links.clear()
+    return repair_all(lab=bed.lab)
+
+
+REPAIRS = pytest.mark.parametrize(
+    "how", ["the interface", "the host", "the link", "all links", "all that no link places"]
+)
+
+
+@REPAIRS
+@NAMES
+def test_every_repair_ends_such_a_timer(name: str, how: str) -> None:
+    bed = _older_named(name)
+    assert bed.do("host", ("impair", {"delay": 50, "expire": 600})).error is None
+    _renamed(bed, "eth1", name)
+    assert len(bed.model.timers.running()) == 2, "the premise"
+    bed.returned(_repairs(bed, how))
+    assert bed.model.timers.alive() == []
+    assert (_netems(bed, "eth1"), bed.model.rx.clean) == ([], True)
+
+
+@REPAIRS
+@pytest.mark.parametrize("way", ["out", "in"])
+@pytest.mark.parametrize("name", [LONG, "if2"])
+def test_a_timer_that_acts_on_another_interface(
+    name: str, way: str, how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``LONG`` is another name of ``eth1``, and ``tc`` cuts it to the name of a third one."""
+    on = "eth0" if name == "if2" else LONG[:15]
+    bed = Bed(fields={"interfaces": {"eth1": "10.0.1.1", on: "10.0.2.1"}})
+    bed.model.altnames[LONG] = "eth1"
+    bed.model.netdevs.append(LONG[:15])
+    bed.returned(bed.host.impair(interface=on, direction=way, delay=50, expire=600))
+    _renamed(bed, on, name)
+    [entry] = bed.returned(bed.host.impairments()).entries
+    assert (entry.netdev, entry.timer_seen, entry.leftover) == (on, True, "")
+    bed.returned(_repairs(bed, how))
+    left = 1 if how in ("the interface", "the link") else 0
+    assert len(bed.model.timers.running()) == left
+    assert _warnings(caplog) == []
+
+
+@NAMES
+@pytest.mark.parametrize("asked", ["eth1", ALTNAME])
+def test_a_host_lists_an_interface_by_any_name(asked: str, name: str) -> None:
+    bed = _older_named(name)
+    assert bed.do("host", ("impair", {"delay": 50, "expire": 600})).error is None
+    _renamed(bed, "eth1", name)
+    found = bed.returned(bed.host.impairments(interface=asked))
+    assert [(e.netdev, e.timer_seen, e.leftover) for e in found.entries] == [("eth1", True, "")] * 2
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+def test_a_timer_stays_when_nothing_tells_whose_it_is(
+    form: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The host cannot list its devices, and the timer has only a number."""
+    bed = Bed()
+    assert bed.do(form, ("impair", {"delay": 50, "expire": 600}), way="out").error is None
+    _renamed(bed, "eth1", "if3")
+    bed.model.refused = {IP_LINKS: 127}
+    bed.do(form, ("repair", {}), way="out" if form == "host" else None)
+    assert _netems(bed, "eth1") == []
+    assert len(bed.model.timers.running()) == 1
+    said = " ".join(_warnings(caplog))
+    assert "its command names 'if3'" in said
+
+
+def test_a_repair_refuses_another_name_of_ottos_device() -> None:
+    bed = Bed()
+    assert bed.do("host", ("impair", {"delay": 50}), way="in").error is None
+    bed.model.altnames["wan"] = IFB
+    bed.model.sudo_commands.clear()
+    said = bed.returned(_raised(bed.host.repair(interface="wan")))
+    assert f"{IFB!r} is a name otto gives its own devices" in said
+    assert bed.model.sudo_commands == []
+
+
+async def _raised(work: Coroutine[Any, Any, object]) -> str:
+    with pytest.raises(ImpairmentRefusedError) as raised:
+        await work
+    return str(raised.value)
+
+
+@pytest.mark.parametrize("form", ["host", "link"])
+@pytest.mark.parametrize("name", ["eth1", LONG])
+def test_a_host_that_cannot_list_its_devices(name: str, form: str) -> None:
+    """A name that ``tc`` can only take for that interface is used as it is."""
+    bed = Bed() if name == "eth1" else _long_named()
+    assert bed.do(form, ("impair", {"delay": 50}), way="out").error is None
+    bed.model.sudo_commands.clear()
+    bed.model.refused = {IP_LINKS: 127}
+    [state] = bed.returned(read_link_states(bed.lab))
+    said = bed.do(form, ("repair", {}), way="out")
+    if name == "eth1":
+        assert next(iter(state.by_direction.values())).whole == ImpairmentParams(delay_ms=50.0)
+        assert "tc qdisc del dev eth1 root" in bed.model.sudo_commands
+        return
+    for text in (said.text, *state.read_errors.values()):
+        assert f"did not say whether it has an interface {LONG!r}" in text
+        assert "tc would take it for 'management-port'" in text
+    assert bed.model.sudo_commands == []
+
+
+def test_a_listing_and_a_sweep_ask_each_host_once() -> None:
+    bed = Bed(altname=ALTNAME)
+    bed.lab.links.append(replace(bed.lab.links[0], name="again"))
+    bed.model.commands.clear()
+    _shown_all(bed)
+    assert bed.model.commands.count(IP_LINKS) == 1
+
+
+def _shown_all(bed: Bed) -> None:
+    async def look() -> None:
+        await unaccounted_sites(bed.lab, await read_link_states(bed.lab))
+
+    bed.returned(look())
 
 
 ####################

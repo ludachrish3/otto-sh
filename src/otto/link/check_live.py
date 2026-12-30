@@ -405,10 +405,10 @@ a timer has not got there yet are charged as the waits' own bound,
 :data:`~otto.link.timers.TIMER_WAIT_S`. Counted from the commands
 :mod:`otto.link.sitecore` sends: update it when adding a host command to
 :func:`~otto.link.manage.impair_link`."""
-_REPAIR_COMMANDS = 20
+_REPAIR_COMMANDS = 22
 """Host commands one ``repair_link`` call sends, at most: the routes that place both
-ends, the scan and the tree read of the end that is not impaired, and on the other
-one: pause the timer (scan, list, stop, list), read, let a clear that was
+ends, the devices of both, the scan and the tree read of the end that is not impaired,
+and on the other one: pause the timer (scan, list, stop, list), read, let a clear that was
 under way finish (continue, list, read), clear, read back, and discard the timer
 (kill, list). Counted as :data:`_IMPAIR_COMMANDS` is, from
 :func:`~otto.link.manage.repair_link`. The undo of a repair that fails is not
@@ -418,8 +418,10 @@ _IMPAIR_WAITS_S = TIMER_WAIT_S
 _REPAIR_WAITS_S = 3 * TIMER_WAIT_S + KILL_SETTLE_S
 """The waits of a repair: the timer matched to its process, seen paused, seen to finish
 the clear it was in the middle of, and seen gone."""
-_STATE_COMMANDS = 6
-"""Host commands one ``read_link_state`` sends: the tree reads on each endpoint.
+_STATE_COMMANDS = 8
+"""Host commands one ``read_link_state`` sends, at most: on each endpoint the route that places
+it, its devices, and the two reads of the tree. Where one host has the trees of both ways it is
+no more: the route, the devices, and two reads for what is sent and four for what is received.
 
 Hand-counted: update it when adding a host command to
 :func:`~otto.link.manage.read_link_state`."""

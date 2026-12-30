@@ -135,9 +135,6 @@ receives and one for what it sends. They have this shape:
 for each. It then reads only the interfaces that may hold a tree of otto's. An
 in-path link's middlebox placement and the named end of a link with one
 `netem_capable` host count as placed, so they are never reported here.
-If the lab data names a link's interface by an alternative name (`altname` in
-`ip link show`), the link's impairment can be listed a second time, under the name
-`tc` uses.
 
 `repair --all` and `otto run cleanup` clear the whole lab, also outside that scope.
 `otto run status --full` checks the whole lab too, except for

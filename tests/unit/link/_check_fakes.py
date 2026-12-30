@@ -144,7 +144,9 @@ class SandboxHost(ScriptedHost):
     term: str = "ssh"
     addr: str | None = None
     """What ``ip -o addr show`` answers; ``None`` puts the host's ``ip`` on ``eth0``."""
-    links: str = LINK_LO + link_line(2, "eth0")
+    links: str = (
+        LINK_LO + link_line(2, "eth0") + link_line(3, "eth1.100") + link_line(4, "eth1.200")
+    )
     """What ``ip -o link show`` answers, before the sandboxes' veths and otto's ``ifb`` devices."""
     rx: ReceiveModel = field(default_factory=ReceiveModel)
     """The receiving side of the devices: otto's ``ifb`` devices and the redirects to them."""

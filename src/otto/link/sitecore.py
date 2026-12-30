@@ -70,7 +70,7 @@ from .params import (
     collides,
     equivalent,
 )
-from .placement import LinkInfo, parse_ip_link
+from .placement import LinkInfo, device_named, may_be_a_number, parse_ip_link
 from .receive import (
     HOOK,
     NOT_CREATED,
@@ -90,8 +90,6 @@ from .receive import (
     has_own_hook,
     has_root_like,
     hook_removal_command,
-    ifb_name,
-    interface_index,
     is_own,
     loss,
     make_device,
@@ -106,6 +104,7 @@ from .receive import (
     remove_device,
     roots_pattern,
     run_checked,
+    serving_device,
 )
 from .rollback import (
     bare_repair,
@@ -224,6 +223,7 @@ async def view_site(
     complete: bool = False,
     begun: bool = False,
     seen: Callable[[TreeOutputs], None] | None = None,
+    links: dict[str, LinkInfo] | None = None,
 ) -> SiteView:
     """Read *site* on *host*: the tree, and for a receiving site what leads to it.
 
@@ -233,15 +233,18 @@ async def view_site(
     whose *begun* it is, used or not. *complete* is :func:`read_tree`'s too,
     and holds for the reads of what leads to the tree as well. *seen* gets the
     tree of a receiving site as soon as it is read, for a caller to whom it
-    counts though a later read fails.
+    counts though a later read fails. *links* are the host's devices, for a caller
+    that has just read them.
     """
     if site.way is Way.OUT:
         outputs = await read_tree(
             host, impairer, site.netdev, ownership=ownership, complete=complete
         )
         return SiteView(outputs.state, site.netdev, None, outputs)
-    links, clean = await read_links(host, strict=complete), ScopedState.clean()
-    device = ifb_name(interface_index(host, site.netdev, links))
+    clean = ScopedState.clean()
+    if links is None:
+        links = await read_links(host, strict=complete)
+    device = serving_device(host, site.netdev, links)
     outputs = None
     if is_own(links.get(device)):
         outputs = await read_tree(
@@ -615,7 +618,8 @@ async def _ensure_protection(change: "SiteChange") -> None:
         return
     output = (await _exec(host, impairer.link_read_command(netdev=site.netdev))).output
     with change.reading():
-        info = parse_ip_link(output, strict=change.complete).get(site.netdev)
+        links = parse_ip_link(output, strict=change.complete)
+        info = links.get(device_named(site.netdev, links))
     ensure_queue_length(host, site.netdev, 0 if info is None else info.qlen, guarded=True)
 
 
@@ -679,9 +683,7 @@ def site_timers(
     S's own. A sibling selector's timer is never signalled.
     """
     return lambda timer: (
-        timer.netdev == site.netdev
-        and timer.way is site.way
-        and (everything or timer.selector == selector)
+        site.is_of(timer) and timer.way is site.way and (everything or timer.selector == selector)
     )
 
 
@@ -1076,8 +1078,12 @@ def clear_of(impairer: LinkImpairer, site: Site, timer: HeldTimer, device: str) 
     Its own clear script decides, compared exactly with the ones otto writes
     for *device*, which has the site's tree, and wrote before: the whole-link
     clear, or its selector's clear on one of the selector bands. ``None`` is a
-    script otto does not know.
+    script otto does not know. An earlier otto wrote the interface's name as the
+    lab had it, so it is compared with the name that the timer carries.
     """
+    if device == site.netdev:
+        device = timer.timer.netdev
+    site = replace(site, netdev=timer.timer.netdev)
     script, selector = clear_script_in(timer.args), timer.timer.selector
     clears = [WHOLE_CLEAR]
     if selector is not None:
@@ -1119,8 +1125,22 @@ def footprints(
 
 async def _pause(change: SiteChange, *, everything: bool = False) -> None:
     """Pause the timers this change owns, with the forced exit's text ready before the signal."""
-    wanted = site_timers(change.site, change.selector, everything=everything)
+    covers, site = site_timers(change.site, change.selector, everything=everything), change.site
+    unknown: list[ImpairTimer] = []
+
+    def wanted(timer: ImpairTimer) -> bool:
+        numbered = site.links is None and may_be_a_number(timer.netdev)
+        if numbered and covers(replace(timer, netdev=site.netdev)):
+            unknown.append(timer)
+        return covers(timer)
+
     await pause_timers(change.host, wanted, change.timers, on_held=change.note)
+    for timer in unknown:
+        change.leave(
+            f"an expire timer (pid {timer.pid}) of an earlier otto was left alone and may still "
+            f"clear {change.where}: its command names {timer.netdev!r}, which tc takes for the "
+            f"number of an interface, and {change.host.id} could not list its interfaces"
+        )
     change.note()
 
 

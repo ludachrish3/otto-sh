@@ -58,6 +58,7 @@ from ._link_shared import (
     PORT,
     UNMARKED,
     _leave,
+    not_listed,
 )
 from ._receive_model import SECOND_FILTER, ReceiveHost, redirect_text
 from ._tc_render import ROOT_LINE
@@ -394,7 +395,7 @@ class TestAHostThatCannotListItsDevices:
     async def test_a_listing_that_fails_after_the_links_were_read_is_not_excused(self) -> None:
         """Otto makes devices on this host, so there may be one that no link places."""
         lab, test1 = _bed()
-        states = await read_link_states(lab)
+        states = not_listed(await read_link_states(lab))
         test1.failing = ["ip -o link show"]
         inventory = await receive_inventory(lab)
         assert (list(inventory.unread), inventory.excused) == (["test1"], {})
@@ -958,7 +959,7 @@ class TestTheScanOfWhatIsSent:
             host.commands.clear()
         assert await unaccounted_sites(lab, states) == []
         for host in lab.hosts.values():
-            assert host.commands == [IP_LINKS, ALL_QDISCS_COMMAND]
+            assert host.commands == [ALL_QDISCS_COMMAND]
 
     @pytest.mark.asyncio
     async def test_an_unmarked_root_and_a_foreign_one_are_not_mentioned(self) -> None:
@@ -1001,7 +1002,7 @@ class TestTheScanOfWhatIsSent:
         no_trees = sent and tc in ("lost", "refused")
 
         lab, test1 = bed()
-        states = await read_link_states(lab)
+        states = not_listed(await read_link_states(lab))
         test1.commands.clear()
         answer(test1)
         items = await unaccounted_sites(lab, states)
@@ -1031,7 +1032,7 @@ class TestTheScanOfWhatIsSent:
         for sweep in (False, True):
             lab, test1 = _sending()
             _leave(test1, "eth2")
-            states = await read_link_states(lab)
+            states = not_listed(await read_link_states(lab))
             test1.refused = {ALL_QDISCS_COMMAND: 1} | ({IP_LINKS: 1} if ip == "refused" else {})
             test1.refusal = "RTNETLINK answers: Operation not supported\n"
             if sweep:
