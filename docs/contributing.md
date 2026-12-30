@@ -322,7 +322,8 @@ cannot be rebuilt. Always name the VM: `vagrant destroy -f test3`.
 
 On a GitHub-hosted runner `test1`, `test2` and `test3` are containers of one image,
 `scripts/bed/image/Dockerfile`, which every job builds from its own checkout (about a
-minute) and nothing publishes, so it is always the image of the code under test. The
+minute), so it is the image of the code under test. (`main` also publishes ready-made copies;
+see [Ready-made images](#ready-made-images).) The
 build runs `scripts/bed/provision/*.sh packages`, which installs each role's packages;
 at boot `otto-bed.service` runs the host's own `install` and `start`, for the row of
 `scripts/bed/hosts.json` that the one-line run file `/etc/otto-bed/run` names (`test4`'s
@@ -547,6 +548,90 @@ cached: all of it took under five minutes on the first run on a runner (2026-12-
 of several GB would crowd the 10 GB the Actions cache has in all. The step has a 30-minute limit and
 the job 150 minutes, against 135 for the other guests jobs (the Unix jobs have 100). A piece that is missing fails where it is
 first needed, naming it, and never turns into a skipped test.
+
+(ready-made-images)=
+
+#### Ready-made images
+
+The workflow `bed-images.yml` makes the bed's parts and keeps them in one private package,
+`ghcr.io/ludachrish3/otto-sh-bed`. A part is one of the five image targets of
+`scripts/bed/image/Dockerfile` (`host`, `busybox`, `modules`, `chaos`, `zephyr`) or the Zephyr
+workspaces, virtual environments and SDKs of a group that a lane builds products for
+(`workspaces-arm`). A tag is `<part>-<key>`. The key is a hash of what decides the content, and
+`scripts/bed/ready_images.py` computes it: for an image, the Dockerfile and every file it copies;
+for workspaces, the recipe, the versions, the SDKs, the patches, the install root and the Python.
+A key that cannot be computed is an error that names the input, never a key that leaves one out.
+
+**What `main` publishes, and when.** The workflow runs on every push to `main`, every night at
+04:30 UTC, and by hand (it takes no input). Each part has a job and a runner of its own, and the
+job makes the part from the checkout of `main`, never from a run's cache or artifact. A part is
+made once for each key and is never replaced. A run with no new key makes nothing. The one
+exception is a part that GitHub has no signature for, or one that was signed for another tag:
+the next run makes it again under its tag. Each job signs the digest its own upload was given,
+with GitHub's artifact attestations. The certificate names the workflow file and the branch, and
+the signature stays at GitHub; it is not in the package. An image is one single-platform image
+manifest with the label `sh.otto.bed.key`, pushed without Docker's attestations. Workspaces are
+one `zstd` archive of the workspaces, the virtual environments, the SDKs and the CMake
+registrations, and nothing else of the home they were made in. The archive lists its content in
+`.otto-ready-parts.txt` (each workspace's commits, each environment's packages), and the log of
+an image job prints the image's packages. A red caused by a new key is explained by comparing two
+such lists. GitHub removes old logs, but `dpkg-query -W` run in the image gives its list again.
+
+**A red `bed-images` run.** The run is red on `main`, where it is seen. It holds up no pull
+request. The job is named after the part. By case:
+
+- `not publishing <part>: ...`: the job refused to push. It pushes only for `ludachrish3/otto-sh`
+  on `refs/heads/main`, and only after it has read that the package exists and is private: the
+  metadata of the package says `private`, the manifest of one tag can be read with the token, and
+  the same read without a login is refused with 401 or 403. Any other answer, a 429 too, is a
+  refusal. The line says which check failed. Do not make the check pass by making the package
+  public (below).
+- `<tag> is left as it is`: the job could not tell whether the part is signed, because a service
+  did not answer, or the signature is one of another workflow or branch. It changes nothing.
+  Re-run the job. If it stays red, read the log: one possible cause is that a person put
+  something with a signature of a branch in the place of the part, and then the way out is to
+  raise the part's number (next paragraph). A service that is down for longer is another.
+- A command failed (the build, a download, the push): re-run the job. If it fails again, read the
+  log: the cause may be a fault of `main`, or a server that is down for longer than the re-run.
+
+**Withdrawing a bad part.** A part can be whole and still wrong, for example because of a fault in
+that day's packages. It is not replaced by itself. Raise its number in `REVISIONS` in
+`scripts/bed/ready_images.py` with a pull request. That is a new key, so `main` publishes a new
+part after the merge. The bad part stays in the package, and nothing asks for its key again as
+long as the number is never lowered. A number is never lowered, a revert included: to undo such
+a pull request, raise the number once more.
+
+**The package is private and must stay so.** The images hold GPL software, and a public package
+would make this project a distributor of it. GitHub says a public package cannot be made private
+again. A push by a workflow to a name that does not exist makes a public package (measured on
+2026-12-30), so the command pushes nothing until it has read that the package exists and is
+private. The check is made twice, once at the start and once after the build, right before the
+upload. The time of the upload itself remains: the maintainer does not delete the package or
+change who sees it while a `bed-images` run is going on. The maintainer set it up once by hand:
+
+1. The maintainer's own token, with the right `write:packages`, pushed a first version made of
+   random bytes. That created the package, private. A read without a login must be refused.
+2. In the package's settings on GitHub, the project got the role Write. Not Admin: no workflow
+   can then remove a version or the package.
+
+**Who can write, and what the signature stops.** Everyone with write access to the project can
+push a branch with a workflow file that asks for `packages: write`, without a merge. So the right
+to write shows nothing about who made what is in the package. The signature does. Its certificate
+names the workflow file and the branch it ran from, so a signature made on a branch names that
+branch and does not count as one of `main`. The whole tag, part and key, is inside the signed
+content (a label of an image, an annotation of the archive's manifest). A signed part can be given
+the tag of another key or another part, but the check compares that tag with the one in the signed
+content and refuses it: it does not count as signed for the tag it was given. The signature does not stop a person with
+write access from putting something unsigned in the place of a part. The next run on `main` puts
+that right, except when the content carries a signature of a branch: then it is red and names
+the part, and the way out is a higher number. The signatures are in a public log that keeps them
+for ever: it shows the parts' names and digests, the commit and the workflow. It does not show
+the content.
+
+**Removing old versions.** No workflow removes anything. The maintainer removes old versions on the
+package's page on GitHub: everything but the newest version of each part can go, once the bed
+lanes are green with that newest version. Images are pushed without Docker's attestations so that
+the page has one version for each part and key, not untagged extras.
 
 ### Starting lanes by hand
 
