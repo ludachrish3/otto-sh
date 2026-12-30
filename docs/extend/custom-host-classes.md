@@ -291,6 +291,10 @@ class LoggedGadgetHost(GadgetHost):
     )
 ```
 
+A family with its own `__post_init__` calls `RemoteHost.__post_init__(self)`,
+or that of the class it extends: it checks the fields that every remote host has,
+such as `release_quiet`.
+
 A class that sets an inherited field itself, as `field(init=False)` filled in
 `__post_init__`, takes no constructor argument for it, so its spec re-declares
 that field {class}`~otto.host.construction.Consume`: an entry may still carry

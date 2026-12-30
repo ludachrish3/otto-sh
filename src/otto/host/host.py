@@ -374,7 +374,9 @@ to answer (a console waits out its ``login_timeout``).
 _FRESH_CLOSE_S = 10.0
 """Bound on closing what a reboot wait dialled, a fresh probe's throwaway manager or
 an uptime question's connections: SSH teardown awaits ``wait_closed()`` without
-a bound of its own, so a stalled close would otherwise eat the down window."""
+a bound of its own, so a stalled close would otherwise eat the down window. What a
+console's logout and the release of a single-client line may take comes on top
+(``_teardown_bound``)."""
 
 
 @dataclass(frozen=True)
@@ -5857,6 +5859,10 @@ class BaseHost(ABC):
             await self._drop_connections()
         return verdict
 
+    def _teardown_bound(self) -> float:
+        """Return the seconds a reboot wait gives a close of this host's connections."""
+        return _FRESH_CLOSE_S
+
     async def _drop_connections(self) -> None:
         """Close this host's sessions, then its transports and hops, bounded, and rebuild them.
 
@@ -5865,7 +5871,7 @@ class BaseHost(ABC):
         also when the caller is cancelled.
         """
         try:
-            await result_within(self._close(), _FRESH_CLOSE_S)
+            await result_within(self._close(), self._teardown_bound())
         except Exception as exc:  # noqa: BLE001 — teardown after a question must never raise out
             logger.debug("%s: closing after an uptime question did not finish: %r", self.name, exc)
         finally:

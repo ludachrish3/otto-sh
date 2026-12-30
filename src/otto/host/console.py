@@ -27,11 +27,10 @@ from typing_extensions import override
 from ..models.base import as_secret
 from ..utils import strip_escape_sequences
 from .errors import ConsoleError, ConsoleLoggedInError
-from .options import ConsoleOptions
+from .options import DEFAULT_RELEASE_QUIET, ConsoleOptions
 from .output_codec import OUTPUT_ENCODING, OUTPUT_ERRORS
 from .secret_wire import reveal, reveal_bytes, scrubbed, settle_before_password
 from .telnet import (
-    CONSOLE_QUIESCE_BUDGET,
     TELNET_EOL,
     ReadGate,
     _abort_and_observe,
@@ -40,6 +39,7 @@ from .telnet import (
     _TakenStream,
     negotiate_no_echo,
     open_telnet_connection,
+    release_budget,
     release_telnet_stream,
     single_client,
 )
@@ -181,6 +181,8 @@ class ConsoleClient(_StreamHolder):
     options: ConsoleOptions = field(default_factory=ConsoleOptions)
     name: str = ""
     server: str = ""
+    release_quiet: float = DEFAULT_RELEASE_QUIET
+    """The host's ``release_quiet``, the silence that ends this line's release."""
 
     _logged_in: bool = field(init=False, repr=False, default=False)
     _shell_unheard: bool = field(init=False, repr=False, default=False)
@@ -673,6 +675,7 @@ class ConsoleClient(_StreamHolder):
             reader, writer = await open_telnet_connection(
                 self.host,
                 single_client=single_client("console"),
+                release_quiet=self.release_quiet,
                 window_size=self._sends_window_size,
                 **open_kwargs,
             )
@@ -713,7 +716,7 @@ class ConsoleClient(_StreamHolder):
         Next, the reads already in flight are waited for: logout reads the
         line, and a read of its own beside one of theirs would collide. Then
         the logout, on the taken stream, then the release. The idle wait and
-        the drain share one :data:`~otto.host.telnet.CONSOLE_QUIESCE_BUDGET`;
+        the drain share one :func:`~otto.host.telnet.release_budget`;
         logout's time is added to the release's deadline, not charged to it,
         since logout has its own allowance.
 
@@ -733,7 +736,7 @@ class ConsoleClient(_StreamHolder):
         )
         owes_logout = self.owes_logout
         loop = asyncio.get_running_loop()
-        idle_deadline = loop.time() + CONSOLE_QUIESCE_BUDGET
+        idle_deadline = loop.time() + release_budget(self.release_quiet)
         logout_elapsed = 0.0
         try:
             idle = await gate.wait_idle(idle_deadline)
@@ -760,6 +763,7 @@ class ConsoleClient(_StreamHolder):
             writer,
             transport,
             single_client=single_client("console"),
+            quiet=self.release_quiet,
             reads_idle=gate,
             deadline=idle_deadline + logout_elapsed,
             sock=sock,

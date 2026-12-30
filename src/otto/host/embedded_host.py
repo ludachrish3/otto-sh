@@ -223,6 +223,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
     """Handles ``get``/``put`` over the device shell for this host."""
 
     def __post_init__(self) -> None:
+        RemoteHost.__post_init__(self)
 
         self.id = self._generate_id()
         if not self.name:
@@ -334,6 +335,7 @@ class EmbeddedHost(UserlandHost, RemoteHost):
                 # the lab on the first console dial, never at construction.
                 console_endpoint=self.console_endpoint if self.term == "console" else None,
                 host_id=self.id,
+                release_quiet=self.release_quiet,
             ),
         )
 
@@ -876,6 +878,10 @@ class ZephyrHost(EmbeddedHost):
     os_name: str | None = "Zephyr"
 
     command_frame: "CommandFrame | None" = field(default_factory=ZephyrFrame)
+
+    # A stock Zephyr sends a lost packet again after 200 to 300 ms, and its
+    # shell sends a prompt up to 100 ms late.
+    release_quiet: float = 0.45
 
     ####################
     #  Power / reboot

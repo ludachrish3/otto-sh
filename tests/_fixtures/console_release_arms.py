@@ -16,7 +16,8 @@ The arms:
   (``help`` three times), waits for the first output to arrive, and closes at
   once while the rest is still in flight.
 - **B** is the same setup, and it also requires the close itself to take at
-  least the drain's quiet window. That is the evidence that the drain ran
+  least the host's own ``release_quiet``, the silence that ends a drain with
+  no other end to see. That is the evidence that the drain ran
   inside ``close()``. B is A's control: the bed diagnostic called the drain
   explicitly before closing, and the drain has since moved into ``close()``.
 - **C** closes an idle console and re-opens it at once: a release must free
@@ -112,9 +113,6 @@ class ArmConfig:
     # Last-resort bound on one cycle; otto's own deadlines normally end a
     # failing cycle well before it (a failed open costs about 35 s).
     cycle_guard: float = 90.0
-    # Arm B: the shortest close that can have drained. A drain waits for at
-    # least one quiet window of silence, so a faster close skipped it.
-    min_drain_close: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -313,11 +311,11 @@ async def flood_cycle(arm: str, build_host: HostFactory, i: int, cfg: ArmConfig)
         arm == "B"
         and rec.error is None
         and rec.close_s is not None
-        and rec.close_s < cfg.min_drain_close
+        and rec.close_s < host.release_quiet
     ):
         rec.error = (
-            f"close took {rec.close_s:.3f} s, under the drain's {cfg.min_drain_close} s quiet "
-            "window, so close() released the console without draining it"
+            f"close took {rec.close_s:.3f} s, under the host's release_quiet of "
+            f"{host.release_quiet} s, so close() released the console without draining it"
         )
     return rec
 

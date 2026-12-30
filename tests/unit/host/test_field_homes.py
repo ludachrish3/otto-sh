@@ -62,7 +62,7 @@ OVERRIDES: dict[type, frozenset[str]] = {
     EmbeddedHost: frozenset(
         {"has_bash", "os_type", "term", "transfer", "valid_terms", "valid_transfers"}
     ),
-    ZephyrHost: frozenset({"command_frame", "os_name", "os_type"}),
+    ZephyrHost: frozenset({"command_frame", "os_name", "os_type", "release_quiet"}),
     LocalHost: frozenset({"name"}),
     DockerContainerHost: frozenset({"name"}),
 }

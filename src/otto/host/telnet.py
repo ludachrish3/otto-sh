@@ -34,7 +34,7 @@ from ..cancel_safe import await_within
 from ..errors import OttoError
 from ..models.base import as_secret
 from ..utils import WaitTimeoutError, wait_for_async
-from .options import ConsoleOptions, TelnetOptions
+from .options import DEFAULT_RELEASE_QUIET, ConsoleOptions, TelnetOptions
 from .secret_wire import reveal, settle_before_password
 
 logger = logging.getLogger(__name__)
@@ -150,7 +150,7 @@ def _call_on_first_data(protocol: Any, on_answer: Callable[[], None]) -> None:
     protocol.data_received = data_received
 
 
-async def _release_failed_open(record: _OpenRecord, *, single_client: bool) -> None:
+async def _release_failed_open(record: _OpenRecord, *, single_client: bool, quiet: float) -> None:
     """Release what an open that was cancelled or failed had already built.
 
     With no transport, nothing was opened. A transport asyncio is already
@@ -161,7 +161,7 @@ async def _release_failed_open(record: _OpenRecord, *, single_client: bool) -> N
     protocol never built a reader and writer is aborted.
 
     Any error, not only a cancellation, releases a live transport this way,
-    so the error reaches the caller up to :data:`CONSOLE_QUIESCE_BUDGET`
+    so the error reaches the caller up to :func:`release_budget`
     later.
     """
     transport = record.transport
@@ -178,7 +178,7 @@ async def _release_failed_open(record: _OpenRecord, *, single_client: bool) -> N
     else:
         _stop_negotiation(record.protocol)
         await release_telnet_stream(
-            reader, writer, transport, single_client=single_client, sock=record.sock
+            reader, writer, transport, single_client=single_client, quiet=quiet, sock=record.sock
         )
 
 
@@ -201,6 +201,7 @@ def _stop_negotiation(protocol: Any) -> None:
 async def open_telnet_connection(
     *args: Any,
     single_client: bool = False,
+    release_quiet: float = DEFAULT_RELEASE_QUIET,
     on_answer: Callable[[], None] | None = None,
     window_size: bool = True,
     **kwargs: Any,
@@ -222,8 +223,8 @@ async def open_telnet_connection(
     stream holds a console's only slot), the transport is registered for the
     emergency sweep from ``connection_made`` on. An open that is cancelled or
     fails before telnetlib3 hands the stream back releases whatever it had
-    built (see ``_release_failed_open``), then re-raises. *single_client*
-    is otto's, never passed to telnetlib3.
+    built (see ``_release_failed_open``), then re-raises; *release_quiet* is
+    the host's, for that release. Both are otto's, never passed to telnetlib3.
 
     *on_answer*, also otto's, is called once, when the first bytes arrive
     from the far end, whether or not the open then succeeds: it is how
@@ -267,7 +268,7 @@ async def open_telnet_connection(
         assert opening is not None  # noqa: S101 — internal invariant: with no timeout only the open ending returns
         opened = opening.result()
     except (asyncio.CancelledError, Exception):
-        await _release_failed_open(record, single_client=single_client)
+        await _release_failed_open(record, single_client=single_client, quiet=release_quiet)
         raise
     # The protocol's hook holds the record and the record holds the
     # protocol; clearing it breaks that cycle once the stream is the caller's.
@@ -366,18 +367,20 @@ def abort_console_transports() -> int:
     return count
 
 
-CONSOLE_QUIESCE_QUIET_WINDOW: float = 0.2
-"""How long a single-client console's line must stay silent before otto closes it.
-
-A Zephyr ``shell_telnet`` guest tears its backend down when a send fails
-because its client has gone, so otto reads and discards the guest's queued
-output until the line has been quiet this long, and only then closes."""
-
 CONSOLE_QUIESCE_BUDGET: float = 2.0
-"""The most one release spends waiting for reads to finish, draining and flushing.
+"""The most a release spends at the general ``release_quiet``; see :func:`release_budget`."""
 
-A line that never goes quiet, a read that never finishes or a socket that
-never flushes is aborted when this runs out."""
+
+def release_budget(quiet: float) -> float:
+    """Return the most seconds one release spends waiting for reads, draining and flushing.
+
+    *quiet* is the host's ``release_quiet``. :data:`CONSOLE_QUIESCE_BUDGET`,
+    and as much more as *quiet* is above the general default, so a longer
+    silence leaves the same room beside it. A line that never goes quiet, a
+    read that never finishes or a socket that never flushes is aborted when
+    this runs out.
+    """
+    return CONSOLE_QUIESCE_BUDGET + max(0.0, quiet - DEFAULT_RELEASE_QUIET)
 
 
 def single_client(term: str, telnet_options: TelnetOptions | None = None) -> bool:
@@ -652,10 +655,10 @@ async def _read_within(reader: Any, timeout: float) -> bytes | None:
     return None if read is None else read.result()
 
 
-async def _drain_to_quiet(reader: Any, deadline: float) -> bool:
+async def _drain_to_quiet(reader: Any, deadline: float, *, quiet: float) -> bool:
     """Read and discard until the line is quiet or at EOF; False if the deadline comes first.
 
-    Only a read that times out after the full quiet window, or EOF, means
+    Only a read that times out after *quiet* full seconds, or EOF, means
     quiet. A read cut short by the deadline proves nothing about the line.
     """
     loop = asyncio.get_running_loop()
@@ -663,10 +666,10 @@ async def _drain_to_quiet(reader: Any, deadline: float) -> bool:
         remaining = deadline - loop.time()
         if remaining <= 0:
             return False
-        window = min(CONSOLE_QUIESCE_QUIET_WINDOW, remaining)
+        window = min(quiet, remaining)
         data = await _read_within(reader, window)
         if data is None:
-            return window >= CONSOLE_QUIESCE_QUIET_WINDOW
+            return window >= quiet
         if not data:
             return True
 
@@ -678,6 +681,7 @@ async def _release_gracefully(
     sock: Any,
     *,
     single_client: bool,
+    quiet: float,
     reads_idle: "ReadGate | None",
     deadline: float,
 ) -> bool:
@@ -685,7 +689,7 @@ async def _release_gracefully(
     if single_client and reads_idle is not None and not await reads_idle.wait_idle(deadline):
         logger.debug("a read of the console did not finish before its release; aborting")
         return False
-    if single_client and not await _drain_to_quiet(reader, deadline):
+    if single_client and not await _drain_to_quiet(reader, deadline, quiet=quiet):
         logger.debug("the console did not go quiet before its release deadline; aborting")
         return False
     writer.close()
@@ -701,6 +705,7 @@ async def release_telnet_stream(
     transport: Any,
     *,
     single_client: bool,
+    quiet: float = DEFAULT_RELEASE_QUIET,
     reads_idle: "ReadGate | None" = None,
     deadline: float | None = None,
     sock: Any = None,
@@ -710,13 +715,13 @@ async def release_telnet_stream(
     A single-client console (Zephyr ``shell_telnet``, ser2net) can wedge when
     its client goes away while it still has output queued. So for one, the
     release first waits for otto's in-flight reads (*reads_idle*), then reads
-    and discards until the line has been quiet for
-    :data:`CONSOLE_QUIESCE_QUIET_WINDOW` or reaches EOF. Every stream is then
+    and discards until the line has been silent for *quiet* seconds (the host's
+    ``release_quiet``) or reaches EOF. Every stream is then
     closed, and the release waits until otto's socket is flushed and closed.
     Only then is the transport dropped from the emergency registry.
 
     *deadline* is absolute, on the running loop's clock, and defaults to now
-    plus :data:`CONSOLE_QUIESCE_BUDGET`. A deadline that runs out, any error
+    plus :func:`release_budget`. A deadline that runs out, any error
     and a cancellation all abort the stream instead, and the transport stays
     registered unless that abort's release is observed. A transport that
     cannot answer the release check is treated as not yet released, so its
@@ -729,7 +734,7 @@ async def release_telnet_stream(
     """
     loop = asyncio.get_running_loop()
     if deadline is None:
-        deadline = loop.time() + CONSOLE_QUIESCE_BUDGET
+        deadline = loop.time() + release_budget(quiet)
     if sock is None:
         sock = _transport_socket(transport)
     try:
@@ -739,6 +744,7 @@ async def release_telnet_stream(
             transport,
             sock,
             single_client=single_client,
+            quiet=quiet,
             reads_idle=reads_idle,
             deadline=deadline,
         )
@@ -1012,6 +1018,9 @@ class TelnetClient(_StreamHolder):
     ``options.port`` is used. Keeps tunnel port-forwarding transparent
     to the TelnetOptions carried through the rest of the stack."""
 
+    release_quiet: float = DEFAULT_RELEASE_QUIET
+    """The host's ``release_quiet``, the silence that ends a single-client line's release."""
+
     answered: bool = field(init=False, default=False)
     """Whether the far end has sent this client any byte, set by :meth:`connect`.
 
@@ -1057,6 +1066,7 @@ class TelnetClient(_StreamHolder):
         reader, writer = await open_telnet_connection(
             self.host,
             single_client=single_client("telnet", self.options),
+            release_quiet=self.release_quiet,
             on_answer=self._answer_heard,
             window_size=self._sends_window_size,
             **open_kwargs,  # type: ignore[arg-type]
@@ -1179,6 +1189,7 @@ class TelnetClient(_StreamHolder):
             taken.writer,
             taken.transport,
             single_client=single_client("telnet", self.options),
+            quiet=self.release_quiet,
             reads_idle=taken.gate,
             sock=taken.sock,
         )

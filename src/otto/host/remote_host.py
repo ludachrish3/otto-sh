@@ -53,8 +53,14 @@ from .connections import (
 )
 from .construction import LabEntry, RuntimeOnly
 from .errors import ConsoleError, HopCycleError, ReachFailure, UnknownHopError
-from .host import _FRESH_CLOSE_S, PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run, run_own
-from .options import ConsoleOptions, SshOptions, TelnetOptions
+from .host import PROBE_TIMEOUT_S, BaseHost, _ProbeAnswer, is_dry_run, run_own
+from .options import (
+    DEFAULT_RELEASE_QUIET,
+    ConsoleOptions,
+    SshOptions,
+    TelnetOptions,
+    validate_release_quiet,
+)
 
 if TYPE_CHECKING:
     from asyncssh import SSHClientConnection
@@ -419,6 +425,24 @@ class RemoteHost(BaseHost):
     ``console`` term (server host ID, port, dial mode, prompt patterns).
     See :class:`~otto.host.options.ConsoleOptions`."""
 
+    release_quiet: float = DEFAULT_RELEASE_QUIET
+    """Seconds a line that serves one client must be silent before otto closes it.
+
+    Closing such a line (the ``console`` term, or telnet with
+    ``single_client_console``) while the device still sends can wedge it, so
+    otto reads until the device has finished. Where otto cannot see that, it
+    waits for this much silence. Any other connection closes at once.
+
+    Raise it for a slow or lossy line, or a device that pauses longer in the
+    middle of its output: each such close then takes that much longer. A
+    finite number above 0. An entry's value wins over its OS profile's, and
+    that over the host class's: 0.5 s in general, and 0.45 s for
+    :class:`~otto.host.embedded_host.ZephyrHost`, because a stock Zephyr sends
+    a lost packet again after 200 to 300 ms and its shell sends a prompt up
+    to 100 ms late. That is the class of a host whose ``os_type`` is
+    ``zephyr`` or a profile based on it: one with ``os_type: embedded`` and
+    ``command_frame: zephyr`` has 0.5 s."""
+
     snmp: "SnmpOptions | None" = field(default=None, repr=False)
     """Optional per-host SNMP polling config (lab ``snmp`` block), or None. When
     set, otto's monitor collects this host over SNMP instead of by running shell
@@ -442,6 +466,19 @@ class RemoteHost(BaseHost):
     _connections: "ConnectionManager" = field(init=False, repr=False)
     """Manages the raw transport connection(s) for this host; built by the
     family's ``__post_init__``."""
+
+    def __post_init__(self) -> None:
+        """Check the fields every remote family shares; a family's own calls this one."""
+        self.release_quiet = validate_release_quiet(self.release_quiet)
+
+    @override
+    def _teardown_bound(self, conns: "ConnectionManager | None" = None) -> float:
+        """Count a console's logout and the release of a line that serves one client too.
+
+        *conns* are the connections that close, this host's own by default.
+        """
+        closing = self._connections if conns is None else conns
+        return BaseHost._teardown_bound(self) + closing.close_allowance()  # noqa: SLF001 — the base class of this one; super() needs the class a slots dataclass replaces
 
     def _build_connections(self) -> "ConnectionManager":
         """Construct a new connection manager for this host from its fields.
@@ -505,7 +542,7 @@ class RemoteHost(BaseHost):
         """Probe once through a throwaway manager, bounded by *timeout*, and say what it found.
 
         The line is released first, and the throwaway is closed (bounded by
-        ``_FRESH_CLOSE_S``, never raising) before returning; the live
+        ``_teardown_bound``, never raising) before returning; the live
         manager's caches are untouched. ``is_reachable(fresh=True)`` and
         ``reboot``'s down phase (:meth:`_probe_down`) both come here.
 
@@ -528,7 +565,7 @@ class RemoteHost(BaseHost):
             return _ProbeAnswer.of(None)
         finally:
             try:
-                await asyncio.wait_for(conns.close(), _FRESH_CLOSE_S)
+                await asyncio.wait_for(conns.close(), self._teardown_bound(conns))
             except Exception as exc:  # noqa: BLE001 — a throwaway's teardown must never raise out
                 logger.debug("%s: fresh probe close did not finish: %r", self.name, exc)
 
@@ -657,7 +694,7 @@ class RemoteHost(BaseHost):
 
         With *fresh* the probe line is released, a throwaway manager is built
         by ``_build_connections()`` and probed, and it is closed (bounded by
-        ``_FRESH_CLOSE_S``, never raising) before returning; the live
+        ``_teardown_bound``, never raising) before returning; the live
         manager's caches are untouched. ``reboot``'s down phase uses it so a
         transport cached by an early login cannot read a dead host as up (#435).
         Any failure is unreachable, a console line at a running shell

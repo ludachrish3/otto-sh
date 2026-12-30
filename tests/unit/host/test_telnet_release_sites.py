@@ -542,11 +542,11 @@ async def test_bounded_teardown_cancels_four_never_quiet_hosts(monkeypatch):
 
     # A counting pass-through around the real drain: test instrumentation,
     # coupled to the private name ``_drain_to_quiet``.
-    async def drain(reader: Any, deadline: float) -> bool:
+    async def drain(*args: Any, **kwargs: Any) -> bool:
         draining.append(None)
         if len(draining) == 4:
             all_draining.set()
-        return await real_drain(reader, deadline)
+        return await real_drain(*args, **kwargs)
 
     monkeypatch.setattr(telnet_mod, "_drain_to_quiet", drain)
     captured: list[tuple[Any, Any]] = []

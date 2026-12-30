@@ -403,6 +403,26 @@ This applies to a `telnet` host with ``single_client_console: true``, and
 to every host on the `console` term ({ref}`console-term`), whatever its
 telnet options say.
 
+(release-quiet)=
+
+How long the line must be silent is the host's `release_quiet`, in seconds: 0.5
+by default, and 0.45 on a host whose `os_type` is `zephyr` or a profile based on
+it, since Zephyr sends a lost packet again after 200 to 300 ms. A host with
+`os_type: embedded` and `command_frame: zephyr` has 0.5. Raise it when the line is slow or loses packets, or when the
+device pauses longer than that in the middle of its output; the 2 s limit grows
+by as much as the value is above 0.5 s. It is a field of the host, beside `term`, not of
+``telnet_options`` or ``console_options``, so one value serves both terms, and
+an OS profile can set it for all its hosts
+({doc}`os-profiles`):
+
+```json
+{
+    "ip": "192.0.2.7",
+    "os_type": "zephyr",
+    "release_quiet": 1.2
+}
+```
+
 ```{note}
 Connect one client at a time to a device that runs stock Zephyr 3.7. On that
 release, a second client that connects to the ``shell_telnet`` port while a

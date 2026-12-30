@@ -41,11 +41,18 @@ from ..errors import OttoError
 from ..models.base import Cred
 from ..registry import BackendRegistry, Ref, class_backend, registration_boundary
 from .login_proxy import LoginProxyError, cred_for, default_login, resolve_chain
-from .options import ConsoleOptions, FtpOptions, SftpOptions, SshOptions, TelnetOptions
+from .options import (
+    DEFAULT_RELEASE_QUIET,
+    ConsoleOptions,
+    FtpOptions,
+    SftpOptions,
+    SshOptions,
+    TelnetOptions,
+)
 from .telnet import (
-    CONSOLE_QUIESCE_BUDGET,
     TelnetClient,
     open_connection_default,
+    release_budget,
     single_client,
 )
 from .telnet import retries_failed_open as telnet_retries_failed_open
@@ -189,6 +196,9 @@ class TermContext:
     host_id: str = field(kw_only=True)
     """The host's otto ID, the name its SSH host key is checked and recorded
     under (:attr:`name` is a display label and is never used for that)."""
+    release_quiet: float = field(kw_only=True, default=DEFAULT_RELEASE_QUIET)
+    """The host's ``release_quiet``, the silence that ends a single-client line's
+    release, where otto cannot see that the device has finished."""
 
 
 logger = logging.getLogger(__name__)
@@ -685,14 +695,14 @@ def _telnetlib3_waits(open_kwargs: dict[str, Any]) -> float:
     return _seconds(open_kwargs.get("connect_timeout")) + maxwait
 
 
-def _console_logout_allowance(options: ConsoleOptions) -> float:
-    """Seconds a console client's logout can spend; ``0`` when ``logout`` is off.
+def _console_logout_allowance(options: ConsoleOptions, *, owed: bool) -> float:
+    """Seconds a console client's logout can spend; ``0`` when its close owes none (*owed*).
 
     Two ``login_timeout`` reads and a settle between them: a logout right
     after the login waits for the shell's first bytes, settles, types EOF and
     waits for the login prompt (see ``ConsoleClient.logout``).
     """
-    if not options.logout:
+    if not owed:
         return 0.0
     return 2 * options.login_timeout + options.settle
 
@@ -785,7 +795,9 @@ class ConnectionManager:
         console_options: ConsoleOptions | None = None,
         console_endpoint: "Callable[[], ConsoleEndpoint] | None" = None,
         host_id: str,
+        release_quiet: float = DEFAULT_RELEASE_QUIET,
     ) -> None:
+        self._release_quiet = release_quiet
         self._ip = ip
         self._host_id = host_id
         self._creds = creds
@@ -848,6 +860,7 @@ class ConnectionManager:
             console_options=ctx.console_options,
             console_endpoint=ctx.console_endpoint,
             host_id=ctx.host_id,
+            release_quiet=ctx.release_quiet,
         )
 
     @property
@@ -978,7 +991,8 @@ class ConnectionManager:
             if not console.login:
                 return opened
             each = console.login_timeout
-            way_out = max(2 * each, each + _console_logout_allowance(console))
+            owed = not self.keeps_console_shell(term=term)
+            way_out = max(2 * each, each + _console_logout_allowance(console, owed=owed))
             return opened + 2 * each + way_out
         return 0.0
 
@@ -987,16 +1001,35 @@ class ConnectionManager:
 
         *term* defaults to the active one. A single-client stream is drained
         to quiet before it is closed, bounded by
-        :data:`~otto.host.telnet.CONSOLE_QUIESCE_BUDGET`, and a failed open
+        :func:`~otto.host.telnet.release_budget`, and a failed open
         releases its stream, so a caller bounding a session open allows this
         per attempt too. Whether a term's stream is single-client is
         :func:`~otto.host.telnet.single_client`, the decision the client's
         release itself makes; any other stream counts ``0``. A console's
-        logout before its release is not counted here;
-        :meth:`connect_allowance` counts it.
+        logout before its release is not counted here:
+        :meth:`connect_allowance` counts it for a session open, and
+        :meth:`close_allowance` for a close.
         """
         term = self._term if term is None else term
-        return CONSOLE_QUIESCE_BUDGET if single_client(term, self._telnet_options) else 0.0
+        if not single_client(term, self._telnet_options):
+            return 0.0
+        return release_budget(self._release_quiet)
+
+    def close_allowance(self) -> float:
+        """Seconds a close of these connections can spend on the active term's line, bounded.
+
+        A console's logout and then the release (:meth:`release_allowance`).
+        An open console answers for itself whether it owes the logout: a setup
+        hook can log in on one whose options ask for no login.
+        A caller that bounds :meth:`close` allows this on top of its margin
+        for the transport's own teardown.
+        """
+        if self._term != "console":
+            return self.release_allowance()
+        client = self._console_conn
+        owed = not self.keeps_console_shell() if client is None else client.owes_logout
+        logout = _console_logout_allowance(self._console_options, owed=owed)
+        return logout + self.release_allowance()
 
     def retries_failed_open(self, *, term: str | None = None) -> bool:
         """Return whether ``SessionManager._open_confirmed`` retries a failed open on *term*.
@@ -1017,9 +1050,9 @@ class ConnectionManager:
 
         *term* defaults to the active one. True on a console whose options
         skip the login or the logout: its close then does not end the shell
-        it found or started. The options' answer, read only by
-        :meth:`~otto.host.session.SessionManager.open_budget` to size a
-        session open before any console client exists. It is an upper bound of the
+        it found or started. The options' answer, for whoever sizes a wait before
+        any console client exists: :meth:`connect_allowance`, :meth:`close_allowance`
+        and :meth:`~otto.host.session.SessionManager.open_budget`. It is an upper bound of the
         client's own answer, ``not``
         :attr:`~otto.host.console.ConsoleClient.owes_logout`, from the same
         rule (:func:`~otto.host.console.console_owes_logout`) given the login
@@ -1461,6 +1494,7 @@ class ConnectionManager:
             password=password,
             options=self._telnet_options if options is None else options,
             connect_port=target.port,
+            release_quiet=self._release_quiet,
         )
 
     async def telnet(self) -> TelnetClient:
@@ -1595,6 +1629,7 @@ class ConnectionManager:
             options=opts,
             name=self._name,
             server=opts.server,
+            release_quiet=self._release_quiet,
         )
 
     async def console(self) -> "ConsoleClient":

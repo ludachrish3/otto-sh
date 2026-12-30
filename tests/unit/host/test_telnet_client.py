@@ -292,7 +292,12 @@ class TestTakeThenRelease:
         _blocking_release(monkeypatch, released, calls)
         await client.close()
         assert calls == [
-            (reader, writer, transport, {"single_client": True, "reads_idle": gate, "sock": None})
+            (
+                reader,
+                writer,
+                transport,
+                {"single_client": True, "quiet": 0.5, "reads_idle": gate, "sock": None},
+            )
         ]
 
     @pytest.mark.asyncio
