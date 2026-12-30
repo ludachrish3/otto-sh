@@ -6,11 +6,13 @@ otto's has to go, and what a person is told to run. Nothing here reads or
 changes a host.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from typing_extensions import final
 
+from ..host.daemon import signal_groups_command
 from .commands import covers, live_guard
 from .params import (
     Guard,
@@ -25,6 +27,7 @@ from .params import (
 )
 from .receive import NOT_CREATED, qdisc_command
 from .roots import RootKind, Write, is_kernels, is_shared
+from .site import host_look_line, host_repair_line
 
 if TYPE_CHECKING:
     from .sitecore import SiteChange, SiteView, TreeOutputs
@@ -224,12 +227,15 @@ def shared_root(change: "SiteChange", view: "SiteView") -> bool:
 def cut_short(change: "SiteChange") -> str:
     """Say that putting *change* back was cut short, what shows its state and what clears it."""
     before = change.prior is not None and change.prior.tree
-    said = f"putting {change.where} back was cut short. otto does not know what is there now; "
-    said += f"look with '{change.owner.look_line}'. "
-    said += f"{repair_command(change, change.selector)} clears "
-    said += "it" if change.selector else "all that is impaired there"
+    said = f"putting {change.where} back was cut short. {look_and_clear(change)}"
     had = before and (before.kind == "whole" or change.selector in before.selectors)
     return f"{said}, what was there before too" if had else said
+
+
+def look_and_clear(change: "SiteChange") -> str:
+    """Say of a site whose state is not known what shows it, and then what clears it."""
+    look = f"otto does not know what is there now; look with '{look_line(change)}'"
+    return f"{look}. {repair_clears(change, change.selector)}"
 
 
 def may_restore(change: "SiteChange", view: "SiteView", tree: ScopedState) -> bool:
@@ -250,9 +256,46 @@ def is_gone(prior: "SiteView | None", view: "SiteView") -> bool:
     return before or is_kernels(view.root, view.outputs.state)
 
 
+def _has_host_form(change: "SiteChange") -> bool:
+    """Whether the host's own verbs reach the interface of *change*."""
+    return hasattr(change.host, "repair") and change.impairer.supports_host_scan
+
+
+def look_line(change: "SiteChange") -> str:
+    """Return the command that shows what is on the interface of *change*.
+
+    The host's own, as in :func:`repair_command`.
+    """
+    if _has_host_form(change):
+        return host_look_line(change.site.host_id)
+    return change.owner.look_line
+
+
 def repair_command(change: "SiteChange", port: Selector | None) -> str:
-    """Name the command that clears *port*, or everything, and that it takes a link's other way."""
+    """Name the command that clears *port*, or everything, on the interface of *change*.
+
+    It is the host's own repair, which names that interface. The repair of a link
+    asks the route again, and that can lead to another interface by then. Where the
+    host has no such command it is the link's, which takes the other way too.
+    """
+    if _has_host_form(change):
+        site = change.site
+        return f"'{host_repair_line(site.host_id, site.netdev, site.way, port)}'"
     return f"'{change.owner.repair_line(port)}'{change.owner.both_ways}"
+
+
+def repair_and_scope(change: "SiteChange", port: Selector | None) -> str:
+    """Name the command that clears *port*, and say when it clears every port."""
+    return repair_command(change, port) + ("" if port else f", which clears {_cleared_with(port)}")
+
+
+def repair_clears(change: "SiteChange", port: Selector | None) -> str:
+    """Say in a sentence which command clears *port*, or everything."""
+    return f"{repair_command(change, port)} clears {_cleared_with(port)}"
+
+
+def _cleared_with(port: Selector | None) -> str:
+    return "every port there" if port is None else "it"
 
 
 def repair_lines(change: "SiteChange", ports: list[Selector]) -> str:
@@ -260,20 +303,50 @@ def repair_lines(change: "SiteChange", ports: list[Selector]) -> str:
     return ", ".join(repair_command(change, port) for port in ports)
 
 
+def finds_timers(change: "SiteChange") -> bool:
+    """Whether the repair that :func:`repair_command` names finds a timer without its impairment."""
+    return _has_host_form(change) or change.owner.finds_timers
+
+
+def ends_timers(change: "SiteChange", timers: Collection[int]) -> str:
+    """Say what ends the expire timers *timers*, by their groups, when otto could not."""
+    if finds_timers(change):
+        return f"run {repair_and_scope(change, change.selector)}"
+    kill = signal_groups_command("KILL", timers)
+    return f"'sudo {kill}' on {change.host.id} ends that"
+
+
 def bare_repair(change: "SiteChange") -> str:
     """Name the command that also removes otto's redirect and device, and what goes with them."""
-    others = "" if change.selector is None else ", which clears every other port there too"
-    return f"run {repair_command(change, None)}{others}"
+    if change.selector is None:
+        return f"run {repair_and_scope(change, None)}"
+    return f"run {repair_command(change, None)}, which clears every other port there too"
+
+
+def clears_unmarked(change: "SiteChange") -> str:
+    """Say what clears a netem root without otto's mark, which the host's own verbs refuse.
+
+    The repair of a link takes such a root for otto's. It deletes the root, and
+    with it whatever somebody else has put under it.
+    """
+    netdev = change.site.netdev
+    return (
+        "An earlier release of otto may have placed it. If so, 'otto link repair <link>' clears "
+        f"it when a link places on {netdev}. That also removes every qdisc under it, whoever "
+        f"made it: '{qdisc_command(netdev)}' on {change.host.id} shows them"
+    )
 
 
 def not_known(change: "SiteChange", prior: "SiteView", said: str, e: Exception) -> str:
     """Add to *said* that *e* left otto without a view of the interface, and what to do."""
-    said += f". otto does not know what is there now ({e}); look with '{change.owner.look_line}'"
+    said += f". otto does not know what is there now ({e}); look with '{look_line(change)}'"
     if prior.side is not None and not prior.side.feeds:
         return f"{said}, and if anything of this is left, {bare_repair(change)}"
     if change.selector in prior.tree.selectors or prior.tree.kind == "whole":
         return said
-    return f"{said}, and run {repair_command(change, change.selector)} if anything of this is left"
+    return (
+        f"{said}, and if anything of this is left, run {repair_and_scope(change, change.selector)}"
+    )
 
 
 def what_is_left(change: "SiteChange", prior: "SiteView", view: "SiteView") -> str:
@@ -288,6 +361,10 @@ def what_is_left(change: "SiteChange", prior: "SiteView", view: "SiteView") -> s
     if state.kind == "foreign":
         ports = _names(list(prior.tree.selectors)) or "it"
         return f". otto cannot read what is there now: {ports} may still be impaired{shown}"
+    if view.root is RootKind.SHARED:
+        return f". A qdisc {NOT_CREATED} is under otto's, and a repair would remove it too{shown}"
+    if view.root is RootKind.UNMARKED and _has_host_form(change):
+        return f". A netem qdisc without otto's mark is there, which that repair refuses{shown}"
     if state.kind == "whole":
         return f"; all traffic there is impaired now; {bare_repair(change)}"
     said = _what_went(change, prior, state)

@@ -141,6 +141,11 @@ def host_repair_line(
     return " ".join([*words, *selector_args(selector)])
 
 
+def host_look_line(host_id: str) -> str:
+    """Build the command that lists what is impaired on the host."""
+    return f"otto host {shlex.quote(host_id)} impairments"
+
+
 class Owner(Protocol):
     """Who asked for the change of a site, and every word of an error text that comes from it.
 
@@ -323,7 +328,7 @@ class HostOwner:
     @property
     def look_line(self) -> str:
         """The host's own list."""
-        return f"otto host {shlex.quote(self.site.host_id)} impairments"
+        return host_look_line(self.site.host_id)
 
     @property
     def both_ways(self) -> str:
@@ -347,11 +352,10 @@ class HostOwner:
         return f"--direction {Way.OUT.value}"
 
     def unmarked(self, site: Site) -> str:
-        """Return the refusal, with what can clear such a root."""
+        """Return the refusal. What can clear such a root is the caller's to add."""
         return (
             f"{site.describe()} has a netem qdisc without otto's mark, so otto does not touch it "
-            "from the host. An earlier release of otto may have placed it; if so, "
-            f"'otto link repair <link>' clears it when a link places on {site.netdev}"
+            "from the host"
         )
 
     def in_part(self, device: str) -> str:

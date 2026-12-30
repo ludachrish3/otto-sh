@@ -171,8 +171,9 @@ ONE = {
     "clean": Case(f"{NOT_FOUND}/eth1"),
     "unmarked": Case(
         "test1/eth1 has a netem qdisc without otto's mark, so otto does not touch it from the "
-        "host. An earlier release of otto may have placed it; if so, 'otto link repair <link>' "
-        "clears it when a link places on eth1",
+        "host. An earlier release of otto may have placed it. If so, 'otto link repair <link>' "
+        "clears it when a link places on eth1. That also removes every qdisc under it, whoever "
+        "made it: 'tc qdisc show dev eth1' on test1 shows them",
         _sent(UNMARKED),
         error=ImpairmentRefusedError,
     ),

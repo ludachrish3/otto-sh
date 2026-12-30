@@ -408,8 +408,9 @@ async def test_the_sweeps_command_log_and_warnings(way: str, caplog) -> None:
         else (
             "otto link: test1: what otto redirects from test1/eth1.100 (in) was not wholly "
             "removed (test1: 'tc qdisc del dev ottoifb2 root' did not succeed: broken): run "
-            "'otto link repair --all'; expire timer(s) 9000 on test1 were already paused, and "
-            "will not clear the impairment on eth1.100: run 'otto link repair --all'"
+            "'otto link repair --all', which clears every port there; expire timer(s) 9000 "
+            "on test1 were already paused, and will not clear the impairment on eth1.100: "
+            "run 'otto link repair --all', which clears every port there"
         )
     ]
 
@@ -423,7 +424,7 @@ REFUSED = ImpairmentParams(delay_ms=0.0, jitter_ms=5.0)
 
 ALL_OF_IT = "root, 2 filters, delay 50ms"
 NONE_OF_IT = "nothing, 0 filters, no leaf"
-_REPAIR = "run 'otto link repair edge --port 5201 --proto tcp'"
+_REPAIR = "run 'otto link repair edge --port 5201 --proto tcp' (both directions)"
 _UNREAD = "'tc qdisc show dev eth1.100' failed on 'test1': no"
 
 TIMERS = [

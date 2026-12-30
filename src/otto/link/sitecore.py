@@ -37,7 +37,6 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from typing_extensions import final
 
-from ..host.daemon import signal_groups_command
 from ..host.errors import UnsupportedOnUserlandError
 from .commands import (
     clear_script_in,
@@ -112,15 +111,20 @@ from .rollback import (
     Found,
     Part,
     bare_repair,
+    clears_unmarked,
     cut_short,
+    ends_timers,
     find,
     find_in,
+    finds_timers,
     in_the_way,
     is_gone,
     is_guarded,
     may_restore,
     not_known,
     part_of,
+    repair_and_scope,
+    repair_clears,
     repair_lines,
     unexplained,
     what_is_left,
@@ -513,7 +517,7 @@ def _refuse_foreign(change: "SiteChange", view: SiteView) -> NoReturn:
     if view.side is None and view.root is RootKind.UNMARKED:
         said = change.owner.unmarked(change.site)
         if said:
-            raise ImpairmentRefusedError(said)
+            raise ImpairmentRefusedError(f"{said}. {clears_unmarked(change)}")
     device = view.device or change.site.netdev
     if view.root is RootKind.PARTS:
         said = change.owner.in_part(device)
@@ -964,16 +968,6 @@ class SiteChange:
         return self.site.describe()
 
     @property
-    def repair(self) -> str:
-        """The command that clears what this change works on, timers included."""
-        return self.owner.repair_line(self.selector)
-
-    @property
-    def repair_all(self) -> str:
-        """The command that also removes what is left without the impairment it was made for."""
-        return self.owner.repair_line(None)
-
-    @property
     def outcome(self) -> ClearOutcome:
         """What a clear has done so far and has verified, also when it failed after that."""
         return ClearOutcome(
@@ -1073,16 +1067,6 @@ class SiteChange:
         with self.reading(complete=by_mark):
             return footprints(self.impairer, view.outputs, self.clears.values())
 
-    def advice(self, timers: Collection[int]) -> str:
-        """Say what ends the expire timers *timers*, by their groups, when otto could not.
-
-        A repair does, if it finds a timer whose impairment is gone.
-        """
-        if self.owner.finds_timers:
-            return f"run '{self.repair}'"
-        kill = signal_groups_command("KILL", timers)
-        return f"'sudo {kill}' on {self.host.id} ends that"
-
     def made(self, part: Part) -> bool:
         """Whether *part* is one of :attr:`states`."""
         return any(state.reads_as(part) for state in self.states)
@@ -1092,7 +1076,7 @@ class SiteChange:
         said = [*self.leftovers, *([cut_short(self)] if self.undoing else [])]
         if not self.timers:
             return said
-        advice = self.advice([timer.group for timer in self.timers])
+        advice = ends_timers(self, [timer.group for timer in self.timers])
         return [*said, left_behind(self.host, self.timers, advice)]
 
     def note(self) -> None:
@@ -1365,7 +1349,7 @@ async def _settle(change: SiteChange, *, resume: bool = False) -> SiteView:
             change.leave(
                 f"the impairment {what}on {change.where} has no expire timer any more, because "
                 "the one it had ended without clearing it: it stays until you run "
-                f"'{change.owner.repair_line(clear[1])}'"
+                f"{repair_and_scope(change, clear[1])}"
             )
     await _let_go(change, fates, resume=resume)
     return view
@@ -1386,14 +1370,14 @@ def _unfinished_clear(
     if not others:
         return said
     said += f" ({', '.join(other.describe() for other in others)})"
-    if not change.owner.finds_timers:
+    if not finds_timers(change):
         # Such a timer would also clear what somebody impairs on that band next.
         theirs = [t.group for t in change.timers if t.timer.selector in others]
         if not theirs:
             return said
         return (
             f"{said}. Their expire timer(s) {pids_text(theirs)} may clear what is impaired "
-            f"there next: {change.advice(theirs)}"
+            f"there next: {ends_timers(change, theirs)}"
         )
     return (
         f"{said}. Then run {repair_lines(change, others)}, which ends their timers, "
@@ -1453,7 +1437,7 @@ async def _retire_timers(change: SiteChange) -> None:
         if running:
             change.unfinished = (
                 f"an earlier expire timer on {host.id} (pid {pids_text(running)}) could not be "
-                f"removed and may still clear {change.site.netdev}: {change.advice(running)}"
+                f"removed and may still clear {change.site.netdev}: {ends_timers(change, running)}"
             )
             change.leftovers.append(change.unfinished)
         change.note()
@@ -1658,7 +1642,7 @@ async def _undo_launch(change: SiteChange, sentinel: str) -> None:
         why = str(e)
     change.leave(
         f"a new expire timer may still clear {change.where} after it was put back "
-        f"({why}): '{change.repair}' removes that timer and the impairment"
+        f"({why}): {repair_clears(change, change.selector)}, and removes that timer"
     )
 
 
@@ -1846,7 +1830,7 @@ async def _give_back_timers(change: SiteChange) -> None:
     if paused:
         change.leave(
             f"expire timer(s) {pids_text(paused)} on {change.host.id} were already paused, and "
-            f"will not clear the impairment on {change.site.netdev}: {change.advice(paused)}"
+            f"will not clear the impairment on {change.site.netdev}: {ends_timers(change, paused)}"
         )
     unread = [
         group for group, clear in change.clears.items() if clear is None and group not in held
@@ -1855,7 +1839,8 @@ async def _give_back_timers(change: SiteChange) -> None:
         change.leave(
             f"expire timer(s) {pids_text(unread)} on {change.host.id} were removed, because otto "
             f"cannot read what they clear: an impairment they were to clear on "
-            f"{change.site.netdev} stays until you run '{change.repair}'"
+            f"{change.site.netdev} stays until you run "
+            f"{repair_and_scope(change, change.selector)}"
         )
     change.note()
 

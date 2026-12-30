@@ -9,7 +9,7 @@ from otto.link.model import Way
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Guard, ImpairmentParams, ScopedState, Selector
 from otto.link.receive import HookKind, ReceiveSide
-from otto.link.rollback import not_known, what_is_left
+from otto.link.rollback import cut_short, ends_timers, not_known, what_is_left
 from otto.link.roots import RootKind
 from otto.link.site import Site, SiteOwner
 from otto.link.sitecore import SiteChange, SiteView, TreeOutputs
@@ -28,8 +28,10 @@ FOREIGN = ScopedState.foreign()
 SHOWN = "; 'tc qdisc show dev eth1' on test1 shows what is there"
 UNREAD = f". otto cannot read what is there now: it may still be impaired{SHOWN}"
 UNREAD_IN = UNREAD.replace("dev eth1", "dev ottoifb2")
-ALL = "; run 'otto link repair edge' (both directions)"
-ALL_AND_PORTS = f"{ALL}, which clears every other port there too"
+UNDER = f". A qdisc otto did not create is under otto's, and a repair would remove it too{SHOWN}"
+UNDER_IN = UNDER.replace("dev eth1", "dev ottoifb2")
+ALL = "; run 'otto link repair edge' (both directions), which clears every port there"
+ALL_AND_PORTS = ALL.replace("every port there", "every other port there too")
 THIS = "; 'otto link repair edge --port 5201 --proto tcp' (both directions) clears 5201/tcp"
 EVERYTHING = "; all traffic there is impaired now"
 LOOK = "; look with 'otto link list'"
@@ -43,10 +45,19 @@ def _view(root: RootKind, state: ScopedState, way: Way, *, feeds: bool = True) -
     return SiteView(state, IFB, side, outputs)
 
 
-def _change(way: Way, asked: Selector | None, prior: SiteView) -> SiteChange:
+class _LabHost(TimerHost):
+    """A host with the verbs of its own, as every host of a lab has."""
+
+    async def repair(self) -> None:
+        raise AssertionError("no text repairs anything")
+
+
+def _change(
+    way: Way, asked: Selector | None, prior: SiteView, host: TimerHost | None = None
+) -> SiteChange:
     owner = SiteOwner("edge", "edge", "a->b")
     return SiteChange(
-        TimerHost(), NetEmImpairer(), Site("test1", DEV, way), owner, asked, prior=prior
+        host or TimerHost(), NetEmImpairer(), Site("test1", DEV, way), owner, asked, prior=prior
     )
 
 
@@ -65,7 +76,7 @@ def test_every_root_has_its_text(root: RootKind) -> None:
         RootKind.PARTS: (UNREAD, UNREAD, UNREAD_IN, UNREAD_IN),
         RootKind.UNSURE: (UNREAD, UNREAD, UNREAD_IN, UNREAD_IN),
         RootKind.UNMARKED: (*whole, UNREAD_IN, UNREAD_IN),
-        RootKind.SHARED: (*whole, *whole),
+        RootKind.SHARED: (UNDER, UNDER, UNDER_IN, UNDER_IN),
         RootKind.ALTERED: (UNREAD, UNREAD, UNREAD_IN, UNREAD_IN),
         RootKind.FOREIGN: (UNREAD, UNREAD, UNREAD_IN, UNREAD_IN),
     }
@@ -140,8 +151,8 @@ def test_a_state_that_is_not_known() -> None:
         return text.removeprefix(start)
 
     then = (
-        ", and run 'otto link repair edge --port 5201 --proto tcp' (both directions) "
-        "if anything of this is left"
+        ", and if anything of this is left, run "
+        "'otto link repair edge --port 5201 --proto tcp' (both directions)"
     )
     assert said(Way.OUT, CLEAN) == said(Way.OUT, JUST_DNS) == said(Way.IN, JUST_DNS) == then
     assert said(Way.OUT, ONE) == said(Way.IN, ONE) == ""
@@ -149,3 +160,38 @@ def test_a_state_that_is_not_known() -> None:
         ", and if anything of this is left, run 'otto link repair edge' (both directions), "
         "which clears every other port there too"
     )
+
+
+@pytest.mark.parametrize("way", list(Way))
+@pytest.mark.parametrize("asked", [None, PORT], ids=["whole", "port"])
+def test_the_command_names_the_interface_itself(asked: Selector | None, way: Way) -> None:
+    """The route of a link can lead to another interface by the time somebody runs it."""
+    prior = _view(RootKind.NONE, CLEAN, way)
+    change = _change(way, asked, prior, _LabHost())
+    port = "" if asked is None else " --port 5201 --proto tcp"
+    command = f"'otto host test1 repair -i eth1 --direction {way.value}{port}'"
+    look = "look with 'otto host test1 impairments'"
+    every = "" if asked else ", which clears every port there"
+    now = _view(RootKind.OURS, ONE if asked else WHOLE, way)
+    said = [
+        what_is_left(change, prior, now),
+        not_known(change, prior, "it failed", ValueError("no")),
+        cut_short(change),
+        ends_timers(change, [9000]),
+    ]
+    assert all(command in text and "otto link" not in text for text in said)
+    assert look in said[1]
+    assert said[1].index(look) < said[1].index(command)
+    assert said[1].endswith(f"{command}{every}")
+    assert said[2].index(look) < said[2].index(command)
+    assert ("every port there" in said[2]) is (asked is None)
+    assert said[3] == f"run {command}{every}"
+
+
+def test_a_root_without_the_mark_is_shown_and_not_repaired() -> None:
+    """The host's own repair refuses it."""
+    prior = _view(RootKind.NONE, CLEAN, Way.OUT)
+    change = _change(Way.OUT, None, prior, _LabHost())
+    said = what_is_left(change, prior, _view(RootKind.UNMARKED, WHOLE, Way.OUT))
+    assert said.endswith(SHOWN)
+    assert "otto host" not in said

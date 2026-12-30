@@ -165,7 +165,7 @@ async def test_what_a_custom_impairer_cannot_explain_is_told(
         if part:
             smaller += 1
             assert f"{part[0].describe()} is impaired there now" in said
-            assert " repair " in said
+            assert "otto host test1 repair -i eth1" in said
     assert smaller == 1
 
 
