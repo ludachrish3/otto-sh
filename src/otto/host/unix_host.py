@@ -1784,7 +1784,7 @@ class UnixHost(PosixPrivilege, PosixFileOps, RemoteHost):
 
         Without *interface* it is the one this host declares. When it declares
         none, it is the one otto logs in through. Only one otto may change an
-        interface at a time.
+        interface at a time. Tasks of one program wait for each other.
 
         Args:
             delay: Delay in milliseconds, or text with a ``us``/``ms``/``s`` suffix.

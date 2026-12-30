@@ -155,6 +155,7 @@ from .timers import (
     review_timers,
     scan_all_timers,
 )
+from .turns import turns_on
 
 if TYPE_CHECKING:
     from .protect import ProtectedTraffic
@@ -344,15 +345,17 @@ async def discard_unused(host: Any, impairer: LinkImpairer, own: OwnDevice) -> s
         LinkCommandFailedError: a step failed, or the device could not be read.
         LinkHostUnreachableError: the host did not answer.
     """
-    links = await read_links(host, strict=True)
-    if own.name not in links:
-        return ""
-    if not any(now == own and now.index == own.index for now in own_devices(links)):
-        return f"{own.name} is another device now, or for another interface"
-    why = await why_unused_stays(host, impairer, own)
-    if not why:
-        await remove_device(host, own.name, complete=True)
-    return why
+    # A change of the interface can be trying out the device now.
+    async with turns_on(Site(host.id, own.netdev or own.name, Way.IN)):
+        links = await read_links(host, strict=True)
+        if own.name not in links:
+            return ""
+        if not any(now == own and now.index == own.index for now in own_devices(links)):
+            return f"{own.name} is another device now, or for another interface"
+        why = await why_unused_stays(host, impairer, own)
+        if not why:
+            await remove_device(host, own.name, complete=True)
+        return why
 
 
 async def read_tree(
@@ -2506,9 +2509,10 @@ async def impair_sites(
         UnfinishedCleanupError: every site was impaired, and a timer or a
             device that had to go may still be there.
     """
-    await allow_changes(changes)
-    records = await make_changes(changes, params, expire=expire, launch=launch)
-    await retire_changes(changes, made=made)
+    async with turns_on(*(change.site for change in changes)):
+        await allow_changes(changes)
+        records = await make_changes(changes, params, expire=expire, launch=launch)
+        await retire_changes(changes, made=made)
     return records
 
 
@@ -2582,12 +2586,13 @@ async def clear_site(change: SiteChange) -> ClearOutcome:
     """
     if change.selector is not None:
         ensure_selector_capable(change.host, change.impairer)
-    try:
-        await _clear(change)
-    except BaseException as exc:
-        await undo_changes([change], exc)
-        raise
-    await retire_changes([change], made=f"the clear on {change.where} was made")
+    async with turns_on(change.site):
+        try:
+            await _clear(change)
+        except BaseException as exc:
+            await undo_changes([change], exc)
+            raise
+        await retire_changes([change], made=f"the clear on {change.where} was made")
     return change.outcome
 
 

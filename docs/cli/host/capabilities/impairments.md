@@ -31,7 +31,8 @@ status 1). See {doc}`../../../configuration/lab/host-fields`.
 
 :::{warning}
 Only one otto may change an interface at a time. That holds for these verbs and for
-`otto link`. Two at once can undo each other's work.
+`otto link`. Two at once can undo each other's work. Inside one Python program you can call
+them from several tasks: a change waits until an earlier one on the same interface is done.
 :::
 
 ## Impair an interface

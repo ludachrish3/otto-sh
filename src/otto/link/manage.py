@@ -120,6 +120,7 @@ from .sitecore import (
     wants_timer,
     why_unused_stays,
 )
+from .turns import turns_on
 
 if TYPE_CHECKING:
     from ..lab_view import LabView
@@ -1704,26 +1705,28 @@ async def _repair_link(
     outside: list[Placement] = []
     failed: list[Exception] = []
     timers_cancelled = 0
-    for site, placements in _by_site(resolved).items():
-        try:
-            host = lab_host(lab, site.host_id)
-        except ValueError as e:
-            unreachable.extend(f"{p.host_id}/{p.netdev}: {e}" for p in placements)
-            outside.extend(placements)
-            continue
-        owner = _link_owner(link, placements[0])
-        try:
-            impairer = impairer_for(host)
-            if tried is not None:
-                tried.add(site)
-            resolved.ensure_named(placements[0])
-            outcome = await clear_site(SiteChange(host, impairer, site, owner, selector))
-        except Exception as e:  # noqa: BLE001 — each end is attempted; raised below
-            failed.append(e)
-            continue
-        timers_cancelled += outcome.timers_cancelled
-        if outcome.cleared:
-            cleared.extend(placements)
+    grouped = _by_site(resolved)
+    async with turns_on(*grouped):
+        for site, placements in grouped.items():
+            try:
+                host = lab_host(lab, site.host_id)
+            except ValueError as e:
+                unreachable.extend(f"{p.host_id}/{p.netdev}: {e}" for p in placements)
+                outside.extend(placements)
+                continue
+            owner = _link_owner(link, placements[0])
+            try:
+                impairer = impairer_for(host)
+                if tried is not None:
+                    tried.add(site)
+                resolved.ensure_named(placements[0])
+                outcome = await clear_site(SiteChange(host, impairer, site, owner, selector))
+            except Exception as e:  # noqa: BLE001 — each end is attempted; raised below
+                failed.append(e)
+                continue
+            timers_cancelled += outcome.timers_cancelled
+            if outcome.cleared:
+                cleared.extend(placements)
     if failed:
         # What is known of the ends otto could not place is said too. A silent
         # host is a failure; an end no route places is a refusal, like the
