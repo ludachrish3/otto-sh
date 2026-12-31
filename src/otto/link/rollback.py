@@ -15,6 +15,7 @@ from typing_extensions import final
 from ..host.daemon import signal_groups_command
 from .commands import covers, live_guard
 from .derive import addressing_of_host
+from .host_slot import device_can_be_left
 from .model import Way
 from .params import (
     Guard,
@@ -30,9 +31,11 @@ from .params import (
 from .placement import device_named
 from .receive import NOT_CREATED, is_lone_root, qdisc_command
 from .roots import RootKind, Write, is_kernels, is_shared
-from .site import host_impair_line, host_look_line, host_repair_line
+from .site import container_repair_scope, host_impair_line, host_look_line, host_repair_line
+from .target import by_hand, enters_network, runner_of, sent_to
 
 if TYPE_CHECKING:
+    from .site import Site
     from .sitecore import SiteChange, SiteView, TreeOutputs
 
 
@@ -227,6 +230,20 @@ def shared_root(change: "SiteChange", view: "SiteView") -> bool:
     )
 
 
+def gone_text(host_id: str, netdev: str = "") -> str:
+    """Say that a container has not the network any more in which otto was at work.
+
+    That it is so was confirmed. *netdev* is the interface, once that is known: when only that
+    is gone, the network is still there, and so can be otto's device in it.
+    """
+    left = f". If only that interface went, {device_can_be_left(host_id)}" if netdev else ""
+    what = f"{host_id}/{netdev}" if netdev else f"the network of {host_id}"
+    return (
+        f"{what} is gone, because the container was restarted, removed or disconnected. What "
+        f"otto had impaired there went with it, so there is nothing to put back{left}"
+    )
+
+
 def cut_short(change: "SiteChange") -> str:
     """Say that putting *change* back was cut short, what shows its state and what clears it."""
     before = change.prior is not None and change.prior.tree
@@ -261,6 +278,8 @@ def is_gone(prior: "SiteView | None", view: "SiteView") -> bool:
 
 def _has_host_form(change: "SiteChange") -> bool:
     """Whether the host's own verbs reach the interface of *change*."""
+    if enters_network(change.host):
+        return change.impairer.supports_host_scan
     return hasattr(change.host, "repair") and change.impairer.supports_host_scan
 
 
@@ -282,8 +301,11 @@ def repair_command(change: "SiteChange", port: Selector | None) -> str:
     host has no such command it is the link's, which takes the other way too.
     """
     if _has_host_form(change):
-        site = change.site
-        return f"'{host_repair_line(site.host_id, site.netdev, site.way, port)}'"
+        site = _as_called_now(change)
+        line = f"'{host_repair_line(site.host_id, site.netdev, site.way, port)}'"
+        if not enters_network(change.host):
+            return line
+        return line + container_repair_scope(site.host_id, runner_of(change.host).id)
     return f"'{change.owner.repair_line(port)}'{change.owner.both_ways}"
 
 
@@ -294,14 +316,29 @@ def impair_again(change: "SiteChange", params: ImpairmentParams, expire: int | N
     login needs. The impair of a link would take the other way too. Of the
     interfaces it does not declare, the host impairs only the one that otto logs in
     through. This does not know which that is, so it names no command for any of them.
+    A container impairs each of its interfaces.
     """
-    site = change.site
-    declared = {
-        device_named(name, site.links or {}) for name in addressing_of_host(change.host).interfaces
-    }
-    if not _has_host_form(change) or site.netdev not in declared:
+    site = _as_called_now(change)
+    if not _has_host_form(change):
         return ""
-    return f"'{host_impair_line(change.site, params, change.selector, expire)}'"
+    if not enters_network(change.host):
+        declared = addressing_of_host(change.host).interfaces
+        if site.netdev not in {device_named(name, site.links or {}) for name in declared}:
+            return ""
+    return f"'{host_impair_line(site, params, change.selector, expire)}'"
+
+
+def _as_called_now(change: "SiteChange") -> "Site":
+    """Return the site of *change* with the name that its interface had in the last listing.
+
+    An interface of a container is bound by its index, which it keeps when it gets a new name:
+    a command for a person names it as the host calls it now. Any other interface is bound by
+    its name.
+    """
+    site, host = change.site, change.host
+    if site.target is None:
+        return site
+    return replace(site, netdev=host.name_of(site.target.index, site.netdev))
 
 
 def repair_and_scope(change: "SiteChange", port: Selector | None) -> str:
@@ -333,7 +370,7 @@ def ends_timers(change: "SiteChange", timers: Collection[int]) -> str:
     if finds_timers(change):
         return f"run {repair_and_scope(change, change.selector)}"
     kill = signal_groups_command("KILL", timers)
-    return f"'sudo {kill}' on {change.host.id} ends that"
+    return f"'sudo {kill}' on {sent_to(change.host).id} ends that"
 
 
 def bare_repair(change: "SiteChange") -> str:
@@ -343,6 +380,11 @@ def bare_repair(change: "SiteChange") -> str:
     return f"run {repair_command(change, None)}, which clears every other port there too"
 
 
+def shows_qdiscs(change: "SiteChange", device: str) -> str:
+    """Return what a person runs to see the qdiscs on *device*."""
+    return by_hand(change.host, qdisc_command(device), root=False)
+
+
 def clears_unmarked(change: "SiteChange") -> str:
     """Say what clears a netem root without otto's mark, which the host's own verbs refuse.
 
@@ -350,10 +392,12 @@ def clears_unmarked(change: "SiteChange") -> str:
     with it whatever somebody else has put under it.
     """
     netdev = change.site.netdev
+    if enters_network(change.host):  # no release of otto left one without its mark there
+        return f"{shows_qdiscs(change, netdev)} shows it"
     return (
         "An earlier release of otto may have placed it. If so, 'otto link repair <link>' clears "
         f"it when a link places on {netdev}. That also removes every qdisc under it, whoever "
-        f"made it: '{qdisc_command(netdev)}' on {change.host.id} shows them"
+        f"made it: {shows_qdiscs(change, netdev)} shows them"
     )
 
 
@@ -370,7 +414,7 @@ def what_clears(change: "SiteChange", view: "SiteView") -> str:
     # No otto placed one without its mark on its own device, or hung something under it.
     nobodys = unmarked and (change.site.way is Way.IN or not alone)
     if nobodys or shared_root(change, view) or (tree.kind == "foreign" and not unmarked):
-        shown = f"'{qdisc_command(device)}' on {change.host.id} shows it"
+        shown = f"{shows_qdiscs(change, device)} shows it"
         return f"otto did not create what is there, so it does not clear it: {shown}"
     if unmarked and _has_host_form(change):
         return f"it has no mark of otto's. {clears_unmarked(change)}"
@@ -403,7 +447,7 @@ def what_is_left(change: "SiteChange", prior: "SiteView", view: "SiteView") -> s
     """
     state = ScopedState.clean() if view.outputs is None else view.outputs.state
     device = view.device or change.site.netdev
-    shown = f"; '{qdisc_command(device)}' on {change.host.id} shows what is there"
+    shown = f"; {shows_qdiscs(change, device)} shows what is there"
     if state.kind == "foreign":
         ports = _names(list(prior.tree.selectors)) or "it"
         return f". otto cannot read what is there now: {ports} may still be impaired{shown}"

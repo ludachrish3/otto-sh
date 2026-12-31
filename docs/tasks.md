@@ -78,6 +78,7 @@ line links to the one place that answers it.
 - act on every host in a group from Python — [Acting on a group at once](setup/selecting-hosts.md#acting-on-a-group-at-once)
 - add delay or packet loss to a link — {doc}`cli/link/impair`
 - make one host's network slow, without a link — {doc}`cli/host/capabilities/impairments`
+- make one container's network slow — [Impair a container](cli/host/capabilities/impairments.md#impair-a-container)
 - see what otto impairs on one host — {doc}`cli/host/capabilities/impairments`
 - slow a network down only while a test runs — [Run a test under a bad network](setup/test-recipes.md#run-a-test-under-a-bad-network)
 - forward a port to or through a host — {doc}`cli/tunnel/index`

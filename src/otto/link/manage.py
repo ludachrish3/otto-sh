@@ -40,6 +40,7 @@ from ..result import CommandResult
 from .commands import single_command, timer_argv
 from .host_reads import (
     SiteReading,
+    is_for_a_sweep,
     is_ottos_tree,
     read_received,
     read_sent,
@@ -121,6 +122,7 @@ from .sitecore import (
     wants_timer,
     why_unused_stays,
 )
+from .target import has_timers
 from .turns import turns_on
 
 if TYPE_CHECKING:
@@ -999,6 +1001,9 @@ class PreviewWords:
     refusals: str
     """What a repair of a named one does about such a root."""
 
+    guarded: bool = True
+    """Otto keeps the traffic unimpaired that it needs itself."""
+
 
 LINK_WORDS = PreviewWords(
     place="placement",
@@ -1025,6 +1030,8 @@ HOST_WORDS = PreviewWords(
         "still repaired if you asked for both"
     ),
 )
+
+CONTAINER_WORDS = replace(HOST_WORDS, guarded=False)
 
 _UNCHECKED_BAND = (
     "the prio band this selector would land in. It is the lowest band still free on the "
@@ -1053,12 +1060,13 @@ _UNCHECKED_NO_TIMER = (
 
 
 def unchecked_of_impair(
-    words: PreviewWords, selector: Selector | None, *, received: bool
+    words: PreviewWords, selector: Selector | None, *, received: bool, timers: bool = True
 ) -> list[str]:
     """Say what a real impair decides from the host alone; *received* when it impairs that too.
 
     The command lines a dry run shows are the plain ones, because the guard
-    cannot be known without the host's session, addresses and routes.
+    cannot be known without the host's session, addresses and routes. *timers* is
+    :func:`~otto.link.target.has_timers`'s answer: without timers, none is looked for.
     """
     protection = (
         f"which traffic each {words.place} must keep unimpaired. On an interface otto depends on "
@@ -1084,14 +1092,19 @@ def unchecked_of_impair(
         *([_UNCHECKED_BAND, _UNCHECKED_COLLISION] if selector is not None else []),
         *([_UNCHECKED_RECEIVE] if received else []),
         merge,
-        protection,
+        *([protection] if words.guarded else []),
         shape,
-        unchecked_timers_and_verify(words),
+        unchecked_timers_and_verify(words, timers=timers),
     ]
 
 
-def unchecked_timers_and_verify(words: PreviewWords) -> str:
-    """Say what a real impair does about earlier timers, and at its end."""
+def unchecked_timers_and_verify(words: PreviewWords, *, timers: bool = True) -> str:
+    """Say what a real impair does about earlier timers, where there are any, and at its end."""
+    if not timers:
+        return (
+            "the post-apply verify (a real run re-reads the netdev and fails loudly, putting "
+            "everything back, if the impairment did not take)"
+        )
     return (
         f"live expire timers (a real run scans `ps` on {words.hosts}, pauses the ones that would "
         "clear what this call changes, and discards them once every change is verified) and the "
@@ -1101,11 +1114,16 @@ def unchecked_timers_and_verify(words: PreviewWords) -> str:
 
 
 def unchecked_of_repair(
-    words: PreviewWords, selector: Selector | None, *, refusals: str | None = None
+    words: PreviewWords,
+    selector: Selector | None,
+    *,
+    refusals: str | None = None,
+    timers: bool = True,
 ) -> list[str]:
     """Say what a real repair decides from the host alone.
 
     *refusals* is for a repair that finds its interfaces by itself; ``None`` = the one of *words*.
+    Without *timers* (:func:`~otto.link.target.has_timers`) none is counted.
     """
     anything = (
         f"whether any of these {words.place}s carries an impairment at all. A bare repair SKIPS a "
@@ -1115,7 +1133,7 @@ def unchecked_of_repair(
     return [
         *([_UNCHECKED_BAND] if selector is not None else []),
         anything,
-        unchecked_timer_count(words),
+        *([unchecked_timer_count(words)] if timers else []),
         refusals or words.refusals,
     ]
 
@@ -1169,6 +1187,23 @@ def ensure_capable(
         ensure_selector_capable(host, impairer)
     for site, owner in owners.items():
         ensure_ingress_capable(host, impairer, site, owner)
+
+
+def ensure_expiry_kept(host: Any, expire: int | None, *, instead: str) -> None:
+    """Refuse an *expire* for an impairment of *host*, before anything is sent to any host.
+
+    That is when the class of the host leaves no expire timer running
+    (:func:`~otto.link.target.has_timers`). The words are about the host, whatever its kind,
+    and *instead* is what the user does in place of the expiry, scoped to what was asked.
+
+    Raises:
+        ImpairmentRefusedError: *expire* is given and *host* keeps no expire timer.
+    """
+    if expire is None or has_timers(host):
+        return
+    raise ImpairmentRefusedError(
+        f"refusing an expiry on {host.id}: {host.id} keeps no expire timer. {instead}"
+    )
 
 
 def ensure_can_launch(host: Any, sentinel: str | None, *, instead: str) -> None:
@@ -1256,11 +1291,11 @@ def preview_repair(
     impairer: LinkImpairer,
     selector: Selector | None,
     *,
-    timers_of: str = "of this interface",
+    timers_of: str | None = "of this interface",
 ) -> list[str]:
     """Render the ``would`` lines for the repair of one *site*, called *label*.
 
-    *timers_of* says which timers end with everything on it.
+    *timers_of* says which timers end with everything on it; ``None`` where none is kept.
 
     Every clear is conditional in a way an impair's is not: a bare repair skips
     an interface that is already clean, and a scoped repair skips a selector
@@ -1280,7 +1315,7 @@ def preview_repair(
         timers = f"cancel {selector.describe()}'s own expire timer"
     if site.way is Way.IN:
         lines.append(f"{label}: {_planned_redirect_removal(site)}")
-    return [*lines, f"{label}: {timers}"]
+    return lines if timers_of is None else [*lines, f"{label}: {timers}"]
 
 
 def _inpath_unresolved(link: Link) -> str:
@@ -1355,6 +1390,14 @@ def unchecked_route(link: Link, direction: FlowDirection, way: Way) -> str:
         f"interface not checked: it is resolved from '{route_get_command(asked)}' on the host, "
         "which a dry run does not run"
     )
+
+
+def _placement_hosts(lab: Any, link: Link, directions: frozenset[FlowDirection]) -> list[str]:
+    """Return the hosts that an impair of *link* in *directions* changes, as the lab says them."""
+    plan = planned_placements(lab, link, directions)
+    if plan is None:
+        return [link.impair or ""]
+    return list(dict.fromkeys(p.host_id for p in route_placeholders(link, plan)))
 
 
 def route_placeholders(link: Link, plan: EndpointPlan) -> list[Placement]:
@@ -1674,6 +1717,13 @@ async def _planned_impair(
     directions = resolve_directions(link, from_host)
     # Every resolution refuses such a link too. Only an impair has another verb to name.
     ensure_not_local_link(link, advice=advice_on_own_machine(lab, link))
+    if expire is not None:
+        instead = (
+            "Impair the link without an expiry instead, and clear it with "
+            f"'{repair_line(link.id, selector)}', which clears it on both of its ends"
+        )
+        for host_id in _placement_hosts(lab, link, directions):
+            ensure_expiry_kept(lab_host(lab, host_id), expire, instead=instead)
     if is_dry_run():
         return ImpairReport(
             link.id,
@@ -1869,7 +1919,9 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
     """Repair every static link in *lab*, then clear what no link places; never raises.
 
     The second part finds otto's impairments by their own mark on every
-    ``netem_capable`` host, whoever made them (``_repair_unplaced``).
+    ``netem_capable`` host, whoever made them (``_repair_unplaced``), and in
+    the lab's containers that run there
+    (:func:`~otto.link.container_sweep.repair_containers`).
 
     A link none of whose placement hosts is marked ``netem_capable`` is passed
     over before any host is contacted, and named nowhere: lab data says otto
@@ -1936,7 +1988,21 @@ async def repair_all(*, lab: "LabView") -> RepairAllReport:
             bucket = report.planned if outcome.plan is not None else report.repaired
             bucket.append(outcome)
     await _repair_unplaced(lab, report, tried)
+    await _repair_in_containers(lab, report)
     return report
+
+
+async def _repair_in_containers(lab: Any, report: RepairAllReport) -> None:
+    """Clear what otto has in the containers of *lab*, unless this is a dry run."""
+    if report.dry_run:
+        return
+    from .container_sweep import repair_containers  # which only a lab's docker hosts need
+
+    swept = await repair_containers(lab)
+    report.interfaces.extend(swept.cleared)
+    report.failures.extend(swept.failures)
+    report.skipped.extend(swept.skipped)
+    report.skipped_sites.extend(swept.skipped)
 
 
 async def _repair_unplaced(lab: Any, report: RepairAllReport, tried: set[Site]) -> None:
@@ -2153,8 +2219,7 @@ async def _receive_entry(
         except RuntimeError as e:
             return _unread_entry(entry, e)
         return replace(entry, kept=kept, dirty=not kept)
-    impaired = reading.view.tree.kind in ("whole", "scoped")
-    return replace(entry, kept=reading.view.kept, dirty=impaired or not reading.view.kept)
+    return replace(entry, kept=reading.view.kept, dirty=is_for_a_sweep(reading))
 
 
 def _unread_entry(entry: "UnaccountedSite", why: Exception) -> "UnaccountedSite":
@@ -2358,15 +2423,17 @@ class UnaccountedSite:
 
     ``received`` when *way* is ``IN``: otto has a device for what *netdev*
     receives. ``orphan`` when *netdev* is itself a device of otto's that
-    serves no interface. ``unread`` when the host could not be fully read, so
-    a tree may be missing. Then *netdev* names what was not read, or is empty
-    when no netdev was."""
+    serves no interface. Empty for what was read in a container
+    (:attr:`in_container`): :attr:`reason` then has what it is.
+    ``unread`` when the host could not be fully read, so a tree may be missing. Then
+    *netdev* names what was not read, or is empty when no netdev was."""
     may_belong_to: list[str] = dc_field(default_factory=list)
     """The links with an end on this host that otto could not place, which may own the tree."""
     clear_command: str = dc_field(default="", compare=False)
     """What to run to remove it. When *dirty* that is the sweep, else the impairer's own command."""
     reason: str = dc_field(default="", compare=False)
-    """Why the host could not be fully read, for an ``unread`` item."""
+    """Why the host could not be fully read, for an ``unread`` item. What was found, for one
+    that is :attr:`in_container`."""
     way: Way = Way.OUT
     dirty: bool = dc_field(default=False, compare=False)
     """``repair --all`` has something to do here. For a tree on what an interface sends, that needs
@@ -2376,6 +2443,10 @@ class UnaccountedSite:
     """Why a sweep has to leave this device of otto's, or ``""`` when it removes it."""
     failed: bool = dc_field(default=False, compare=False)
     """:attr:`kept` is why otto could not look at the device, which a sweep calls a failure."""
+    foreign: bool = dc_field(default=False, compare=False)
+    """It is only a remark, which says nothing about whether this lab is clean."""
+    in_container: bool = dc_field(default=False, compare=False)
+    """It is about the containers of the lab, so *netdev* can be empty where all of one is meant."""
     own: OwnDevice | None = dc_field(default=None, compare=False)
     """The device of otto's this is about; ``None`` for a tree on what an interface sends."""
 
@@ -2387,12 +2458,17 @@ class UnaccountedSite:
     @property
     def where(self) -> str:
         """The interface, or the device itself, as messages name it."""
+        if self.in_container and not self.netdev:
+            return self.host_id
         return self.site.describe()
 
     def describe(self) -> str:
         """Return the line ``otto link list`` prints for this site."""
         if self.kind == UNREAD:
             return f"{self.host_id} {_not_read(self)}"
+        if self.in_container:
+            clear = f": clear it with '{self.clear_command}'" if self.dirty else ""
+            return f"{self.where}: {self.reason}{clear}"
         clear = f"clear it with '{self.clear_command}'" if self.dirty else ""
         stays = f"the device stays: {self.kept}" if self.kept else ""
         clear = "; ".join(filter(None, [clear, stays]))
@@ -2601,7 +2677,9 @@ def _shown_sites(states: list[LinkState]) -> set[Site]:
     return {site_of(placement) for placement in placements}
 
 
-async def unaccounted_sites(lab: Any, states: list[LinkState]) -> list[UnaccountedSite]:
+async def unaccounted_sites(
+    lab: Any, states: list[LinkState], *, enter_containers: bool = True
+) -> list[UnaccountedSite]:
     """Return what otto left that no link places, in both directions.
 
     What impairs received traffic is known to be otto's by its own mark, so
@@ -2618,6 +2696,10 @@ async def unaccounted_sites(lab: Any, states: list[LinkState]) -> list[Unaccount
     *states* are the links' own rows, and what they show is not repeated. A dry
     run reads nothing. A read that fails does not hide the rest: the host gets
     an item of kind ``UNREAD`` saying what could not be read.
+
+    No link ends at a container, so everything of otto's in one is here too.
+    Without *enter_containers* none is entered, and a remark for each docker
+    host says so.
     """
     if is_dry_run():
         return []
@@ -2647,7 +2729,27 @@ async def unaccounted_sites(lab: Any, states: list[LinkState]) -> list[Unaccount
         found += await _routed_leftovers(
             lab_host(lab, host_id), inventory.links[host_id], claims[host_id]
         )
-    return found
+    return [*found, *await _in_containers(lab, enter=enter_containers)]
+
+
+async def _in_containers(lab: Any, *, enter: bool) -> list[UnaccountedSite]:
+    """Return what otto has in the containers of *lab*, or only that they were not entered."""
+    from .container_sweep import read_containers
+
+    return [
+        UnaccountedSite(
+            host_id=found.host_id,
+            netdev=found.netdev,
+            way=found.way,
+            kind=UNREAD if found.unread else "",
+            clear_command=repair_line(None, None),
+            reason=found.text,
+            dirty=found.dirty,
+            foreign=found.foreign,
+            in_container=True,
+        )
+        for found in await read_containers(lab, enter=enter)
+    ]
 
 
 async def _routed_leftovers(

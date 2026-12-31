@@ -34,7 +34,7 @@ import asyncio
 import re
 import shlex
 import uuid
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import (
@@ -44,7 +44,7 @@ from dataclasses import (
 )
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import SecretStr
 from typing_extensions import final, override
@@ -80,6 +80,7 @@ from .host import (
     runs_stock_exec,
 )
 from .identity import ROOT_LOGIN
+from .impair_verbs import ImpairVerbs
 from .mount import Mount, mount_for, mount_for_parent, translate
 from .privilege import PosixPrivilege
 from .session import (
@@ -141,6 +142,19 @@ def compose_container_probe(
         f"--filter label=com.docker.compose.service={shlex.quote(service)} "
         f"{_ONE_OFF_FILTER}"
     )
+
+
+def service_containers_command(services: "Collection[tuple[str, str]]") -> str:
+    """Build the ``docker ps`` command that finds the running containers of compose *services*.
+
+    Each is its compose project and its name. For one service this is
+    :func:`compose_container_probe`. For several it is one listing of all that compose
+    runs, and the caller picks its own by their labels. One-offs are left out of either.
+    """
+    if len(services) == 1:
+        [(project, service)] = services
+        return compose_container_probe(project, service)
+    return f"docker ps -q --filter label=com.docker.compose.project {_ONE_OFF_FILTER}"
 
 
 def _caller_pairs(
@@ -568,7 +582,7 @@ async def ensure_private_root(parent: "Host") -> Path:
 
 @final
 @dataclass(slots=True, kw_only=True)
-class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
+class DockerContainerHost(PosixPrivilege, PosixFileOps, ImpairVerbs, BaseHost):
     """A Docker container exposed as a first-class otto host.
 
     Construction is normally done by :mod:`otto.docker.compose` after a
@@ -580,6 +594,16 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
     ``container_id`` empty) resolves the running container's id on first
     use, and raises :class:`~otto.host.errors.ContainerNotRunningError` when
     there is none; bring the stack up first (``otto docker compose up``).
+
+    ``impair``, ``impaired``, ``impairments`` and ``repair`` work on the container's own
+    network. Its :attr:`parent` runs the commands there, as root for the reads too, so the
+    parent has to be marked ``netem_capable``. *interface* can be the name of a docker network
+    or of an interface, and without it ``impair`` needs a container in one docker
+    network. A port is the one inside the container. Nothing is kept unimpaired: a
+    host that otto reaches at a port that this container publishes gets as slow
+    as asked. A container that is restarted, stopped or created again has lost its
+    impairments. When that happens in the body of ``impaired``, there is nothing to put
+    back, and a warning says so.
     """
 
     capabilities = HostCapabilities(
@@ -638,6 +662,13 @@ class DockerContainerHost(PosixPrivilege, PosixFileOps, BaseHost):
 
     is_virtual: bool = field(default=True, init=False)
     """Containers are always virtual by definition."""
+
+    # An expiry is not available on a container yet: an impair with one is refused, and
+    # ``impaired`` or ``repair`` ends an impairment.
+    _leaves_expiry_timers: ClassVar[bool] = False
+
+    # Its parent, the docker host, changes its interfaces inside the container's network.
+    _interfaces_changed_from_parent: ClassVar[bool] = True
 
     user: "str | None" = None
     """Declared default access user for this container (``users = {...}`` in

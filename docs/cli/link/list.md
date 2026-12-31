@@ -136,9 +136,25 @@ for each. It then reads only the interfaces that may hold a tree of otto's. An
 in-path link's middlebox placement and the named end of a link with one
 `netem_capable` host count as placed, so they are never reported here.
 
+`list` also looks into the [containers](../host/capabilities/impairments.md#impair-a-container) that
+your lab declares, when they run on a `netem_capable` docker host. No link ends at a container, so each
+impairment there has a line of its own:
+
+```text
+test3.store.client/eth0: out: delay 50ms  in: delay 50ms: clear it with 'otto link repair --all'
+```
+
+A container that does not run is passed over. When docker cannot say which ones run, `list` says so for
+the docker host. A container that your lab does not declare is not looked into.
+
+When otto's login on the docker host may not run `nsenter` as root, `list` has one line for that
+docker host: its containers were not entered, and why. Your lab still counts as clean, because such a
+login can have impaired none of them.
+
 `repair --all` and `otto run cleanup` clear the whole lab, also outside that scope.
 `otto run status --full` checks the whole lab too, except for
-[one end of some links](repair.md#when-one-end-is-out-of-scope).
+[one end of some links](repair.md#when-one-end-is-out-of-scope), and it does not look inside the
+networks of containers: for each docker host it says that its containers were not entered.
 
 `list` does not report:
 
@@ -160,6 +176,9 @@ in-path link's middlebox placement and the named end of a link with one
   does.
 - A port-scoped impairment whose repair was cut off half way. otto cannot tell what
   is left there from somebody else's qdisc.
+
+In a container, an otto root that somebody hung another qdisc under is listed after all: as
+left alone, which `repair --all` does.
 
 With a [custom impairer](../../extend/network-api.md#custom-impairers-and-leftover-impairments)
 that does not support this, otto looks only on hosts that have a link end with no

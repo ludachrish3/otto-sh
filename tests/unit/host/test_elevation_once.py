@@ -19,14 +19,14 @@ from pydantic import SecretStr
 
 import otto.host.session as session_mod
 from otto.host.element import Element
-from otto.host.errors import PasswordRefusedError
+from otto.host.errors import PasswordRefusedError, root_run
 from otto.host.host import CredentialExpect
 from otto.host.options import UserlandOptions
 from otto.host.unix_host import UnixHost
 from otto.host.userland import Userland
 from otto.logger.mode import LogMode
 from otto.models.base import Cred
-from otto.result import CommandResult
+from otto.result import CommandResult, Results
 from otto.utils import Status, wait_for_async
 from tests._fixtures.elevation_shell import ElevationSession, ElevationShell
 
@@ -364,3 +364,87 @@ async def test_under_log_never_no_response_is_logged_at_all(host, caplog):
     assert shell.writes_of(PLANTED) == 1
     assert "expect matched" not in caplog.text
     assert "response=" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# What otto's own elevated command says
+# ---------------------------------------------------------------------------
+
+
+async def _said_as_root(
+    host: UnixHost,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+    *,
+    asks: bool = True,
+    terminal: bool = True,
+) -> tuple[str, str]:
+    """Return the output of ``root_run`` on *host*, and of the ``run`` below it."""
+    shell = ElevationShell(
+        password=PLANTED, cached=not asks, outputs={"tc show": output}, terminal=terminal
+    )
+    shown: list[str] = []
+
+    async def run(cmd: str, *, sudo: bool, **_kw: object) -> Results:
+        session = ElevationSession(shell)
+        if sudo:
+            ran = await _run_elevated(host, session, cmd)
+        else:
+            ran = await session.run_cmd(cmd=cmd, timeout=_TIMEOUT)
+        shown.append(ran.output)
+        return Results.collect(items=[ran])
+
+    monkeypatch.setattr(host, "run", run)
+    ran = await root_run(host, "tc show", timeout=_TIMEOUT)
+    return ran.output, shown[0]
+
+
+SAYS = ["qdisc noqueue", "Password: x\nqdisc", "a\nPassword:\nb", "SUDO_PROMPT=otto-sudo-Aa1:"]
+
+
+@pytest.mark.parametrize("output", ["", *SAYS])
+@pytest.mark.parametrize("mechanism", ["sudo", "su"])
+@pytest.mark.asyncio
+async def test_the_prompt_is_no_part_of_what_a_command_of_ottos_said(
+    mechanism, output, monkeypatch
+):
+    if mechanism == "sudo":
+        host = _host([Cred(login="admin", password=PLANTED)])
+    else:
+        host = await _su_host([Cred(login="admin"), Cred(login="root", password=PLANTED)])
+    said, shown = await _said_as_root(host, monkeypatch, f"{output}\n" if output else "")
+    assert said == output
+    assert shown != output, "the premise: a run shows the prompt"
+
+
+@pytest.mark.parametrize("output", ["", *SAYS])
+@pytest.mark.asyncio
+async def test_on_a_pipe_the_prompt_of_sudo_leaves_the_first_line_whole(host, output, monkeypatch):
+    """The local host's ``run`` reads a pipe, where sudo ends the prompt with no newline."""
+    said, shown = await _said_as_root(
+        host, monkeypatch, f"{output}\n" if output else "", terminal=False
+    )
+    assert said == output
+    assert re.fullmatch(rf"otto-sudo-\w+:{re.escape(output)}", shown), "the premise: it is glued"
+
+
+@pytest.mark.parametrize("output", [*SAYS, "Password:\nqdisc"])
+@pytest.mark.asyncio
+async def test_where_sudo_asks_for_nothing_all_of_the_output_stays(host, output, monkeypatch):
+    assert await _said_as_root(host, monkeypatch, f"{output}\n", asks=False) == (output, output)
+
+
+@pytest.mark.asyncio
+async def test_what_root_runs_is_not_elevated_and_keeps_its_first_line(su_host, monkeypatch):
+    monkeypatch.setattr("otto.host.errors.is_root", lambda _user: True)
+    said, _shown = await _said_as_root(su_host, monkeypatch, "Password:\nqdisc\n")
+    assert said == "Password:\nqdisc"
+
+
+def test_the_lecture_of_sudo_goes_with_its_prompt_and_a_listed_prompt_stays(host):
+    prompt = f"otto-sudo-{'a1' * 8}:"
+    lecture = "We trust you have received the usual lecture.\n\n"
+    assert host._without_elevation_prompt(f"{lecture}{prompt}\r\n1: lo") == "1: lo"
+    assert host._without_elevation_prompt(f"{lecture}{prompt}1: lo") == "1: lo"
+    listed = f"7 root\n8 SUDO_PROMPT='{prompt}' sudo -S tc\n"
+    assert host._without_elevation_prompt(listed) == listed

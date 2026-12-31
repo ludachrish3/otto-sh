@@ -55,6 +55,7 @@ host internals
    power
    identity
    privilege
+   impair_verbs
    file_ops
    recursive_transfer
    elevated_transfer

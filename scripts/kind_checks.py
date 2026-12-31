@@ -252,6 +252,10 @@ NOT_A_KIND_BINDINGS: "Mapping[str, NotAKindBinding]" = {
     "otto.host.survey.owners._BUSYBOX": NotAKindBinding(
         frozenset({"busybox"}), "the busybox binary, in a process owner's name"
     ),
+    "otto.link.container._CONTAINER_MODE": NotAKindBinding(
+        frozenset({"container"}),
+        "docker's network mode text (host, container:<id>), not a host's kind",
+    ),
     "otto.host.builtin_hosts.BUILTIN_LOCAL_HOST_ID": NotAKindBinding(
         frozenset({"local"}), "the built-in local host's id"
     ),

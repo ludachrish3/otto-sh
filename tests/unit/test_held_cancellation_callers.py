@@ -124,7 +124,7 @@ def _fail_the_link_rollback(monkeypatch: pytest.MonkeyPatch) -> "list[int]":
     """Make the impair rollback fail; the list gets how many changes each one was to undo."""
     ran: "list[int]" = []
 
-    async def fails(changes: "list[Any]") -> None:
+    async def fails(changes: "list[Any]", _exc: BaseException) -> None:
         ran.append(len(changes))
         await _failing_rollback()
 

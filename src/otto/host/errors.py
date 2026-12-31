@@ -38,7 +38,7 @@ elevated unless the session already acts as root) and :func:`root_run`
 import enum
 import sys
 from collections.abc import Awaitable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -47,6 +47,7 @@ from typing_extensions import override
 from ..errors import OttoError, _UnquotedKeyError
 from ..logger.mode import LogMode
 from ..result import CommandResult, HostCommandError
+from ..utils import Status
 from .identity import is_root
 
 if TYPE_CHECKING:
@@ -813,7 +814,8 @@ async def root_run(
     session user is not root (:func:`~otto.host.identity.is_root`). It is
     sent through :func:`~otto.host.host.run_own`, so no alias of the user's
     reaches it: the session's own-command wrapper sits outside the elevation,
-    which still receives *cmd* as given.
+    which still receives *cmd* as given. The output is the command's alone: what
+    the elevation printed to ask for its password is taken off it.
 
     *named* is the command an error names, when the caller wrapped its own
     text into *cmd*; it defaults to *cmd*. A non-ok result and a timeout are
@@ -832,7 +834,11 @@ async def root_run(
         run_own(host, cmd, sudo=elevate, timeout=timeout, log=log),
         unreachable,
     )
-    return results[0]
+    result = results[0]
+    without_prompt = getattr(host, "_without_elevation_prompt", None)
+    if not elevate or without_prompt is None or result.status is Status.NotRun:
+        return result
+    return replace(result, output=without_prompt(result.output))
 
 
 async def root_run_or_unreachable(

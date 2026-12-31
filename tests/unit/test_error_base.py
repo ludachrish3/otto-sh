@@ -155,7 +155,13 @@ from otto.labs.errors import (
 )
 from otto.lifecycle import SyncPhaseInterrupt
 from otto.link.derive import SeveralInterfacesError
-from otto.link.hostio import HostRepairError, ImpairmentRefusedError, ImpairmentRestoreError
+from otto.link.hostio import (
+    HostRepairError,
+    ImpairmentRefusedError,
+    ImpairmentRestoreError,
+    MisnamedError,
+    NetworkNotEnteredError,
+)
 from otto.link.manage import (
     LinkCommandFailedError,
     LinkHostUnreachableError,
@@ -380,6 +386,8 @@ CASES: list[tuple[type[BaseException], type[BaseException]]] = [
     (HostRepairError, RuntimeError),
     (ImpairmentRestoreError, RuntimeError),
     (LinkCommandFailedError, RuntimeError),
+    (NetworkNotEnteredError, RuntimeError),
+    (MisnamedError, RuntimeError),
     (CommandRejectedError, RuntimeError),
     (UnfinishedCleanupError, RuntimeError),
     (ReceiveUnsupportedError, ValueError),

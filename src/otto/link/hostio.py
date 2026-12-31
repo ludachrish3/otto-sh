@@ -4,6 +4,9 @@ Reads go through :func:`~otto.host.errors.exec_or_unreachable` (no privilege nee
 mutations through :func:`~otto.host.errors.root_run_or_unreachable`. Every host
 call passes ``timeout=IMPAIR_HOST_TIMEOUT`` and a down host is a loud,
 host-named :class:`LinkHostUnreachableError`, never a skip.
+
+What is for a container's network (:class:`~otto.link.target.NetworkTarget`) runs on
+its docker host, inside that network and as root, a read too.
 """
 
 import re
@@ -12,8 +15,10 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from ..errors import OttoError
-from ..host.errors import exec_or_unreachable, root_run_or_unreachable
+from ..host.errors import UnsupportedOptionError, exec_or_unreachable, root_run_or_unreachable
 from ..host.host import is_dry_run
+from .placement import LINK_SHOW_COMMAND
+from .target import NetworkTarget, enter, enters_network, sent_to, why_not_entered
 
 if TYPE_CHECKING:
     from ..result import CommandResult
@@ -141,6 +146,64 @@ class ImpairmentRefusedError(OttoError, ValueError):
     """
 
 
+class NetworkNotEnteredError(LinkCommandFailedError):
+    """A docker host let otto into no container's network: its login may not, or it lacks a tool.
+
+    Nothing was asked and nothing was changed there.
+    """
+
+
+class MisnamedError(LinkCommandFailedError):
+    """Another device of a container has the name that ``tc`` takes for the index of an interface.
+
+    No command reaches the interface then, so whatever otto has there stays as it is.
+    """
+
+    def __init__(self, host_id: str, address: str) -> None:
+        super().__init__(
+            f"{host_id} has another interface called {address!r}, which tc takes for the "
+            f"interface with the index {address.removeprefix('if')}, so what otto has there stays "
+            "as it is; give the other one a name of another form, then repair"
+        )
+
+
+async def _run_inside(target: NetworkTarget, cmd: str) -> Any:
+    """Run *cmd* in the network of *target* and return its result, a failed one too.
+
+    Raises:
+        NetworkNotEnteredError: the docker host did not run it there.
+        LinkHostUnreachableError: the docker host did not answer.
+        MisnamedError: a listing showed that *cmd* can reach another device. It was not sent.
+    """
+    ambiguous = target.ambiguous_in(cmd)
+    if ambiguous:
+        raise MisnamedError(target.id, ambiguous)
+    try:
+        result = await root_run_or_unreachable(
+            target.parent,
+            enter(target.network_file, cmd),
+            timeout=IMPAIR_HOST_TIMEOUT,
+            unreachable=LinkHostUnreachableError,
+            named=cmd,
+        )
+    except UnsupportedOptionError as e:
+        # The session refused it before it sent anything: that docker host lets nobody in.
+        raise NetworkNotEnteredError(
+            f"{target.parent.id} let otto into no network of {target.id}: {e}"
+        ) from e
+    if LINK_SHOW_COMMAND in cmd:  # before anybody judges it: one that was cut off counts too
+        target.note_listing(result.output)
+    why = "" if result.is_ok else why_not_entered(target, said_by(result))
+    if why:
+        raise NetworkNotEnteredError(why)
+    return result
+
+
+def said_by(result: "CommandResult") -> str:
+    """Return what a command that failed said, or its exit status when it said nothing."""
+    return (result.output or result.msg or f"exit code {result.retcode}").strip()
+
+
 async def exec_result(host: Any, cmd: str) -> Any:
     """Run a read-only *cmd* on *host* and return its result, a failed one too.
 
@@ -152,6 +215,8 @@ async def exec_result(host: Any, cmd: str) -> Any:
             f"{cmd!r} was not run on host {host.id!r}: a dry run makes no device contact, "
             f"so nothing about this host's state was measured"
         )
+    if enters_network(host):
+        return await _run_inside(host, cmd)
     return await exec_or_unreachable(
         host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
     )
@@ -170,15 +235,15 @@ def tc_not_found(host_id: str) -> str:
     return f"tc not found on {host_id}"
 
 
-def without_tc(host_id: str, result: "CommandResult") -> str:
-    """Return :func:`tc_not_found` when *result* says so itself, or ``""``.
+def without_tc(host: Any, result: "CommandResult") -> str:
+    """Return :func:`tc_not_found` when *result* of *host* says so itself, or ``""``.
 
-    The exit status alone does not: something else in the command can be
-    missing, or a library that ``tc`` needs.
+    It names the host that ran the command. The exit status alone does not say it:
+    something else in the command can be missing, or a library that ``tc`` needs.
     """
     said = result.output or result.msg
     missing = result.retcode == NO_SUCH_COMMAND and _NO_TC_RE.search(said)
-    return tc_not_found(host_id) if missing else ""
+    return tc_not_found(sent_to(host).id) if missing else ""
 
 
 async def exec_read(host: Any, cmd: str) -> Any:
@@ -214,7 +279,7 @@ async def exec_read(host: Any, cmd: str) -> Any:
     backstop, and a dry run never reaches it either.
     """
     result = await exec_result(host, cmd)
-    no_tc = without_tc(host.id, result)
+    no_tc = without_tc(host, result)
     if no_tc:
         raise LinkCommandFailedError(no_tc)
     return result.raise_for_status(error=LinkCommandFailedError, host=host.id)
@@ -239,9 +304,12 @@ async def root_run(host: Any, cmd: str) -> Any:
     re-read), or by the caller judging the result itself, as a timer's launch
     is. It is returned, so the caller can.
     """
-    result = await root_run_or_unreachable(
-        host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
-    )
+    if enters_network(host):
+        result = await _run_inside(host, cmd)
+    else:
+        result = await root_run_or_unreachable(
+            host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
+        )
     on_change = ON_CHANGE.get()
     if on_change is not None:
         on_change(cmd, result)

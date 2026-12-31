@@ -23,7 +23,7 @@ from otto.host.element import Element
 from otto.host.product import elevates
 from otto.host.unix_host import UnixHost
 from otto.link.check import _privilege
-from otto.link.manage import _root_run
+from otto.link.hostio import root_run
 from otto.logger.mode import LogMode
 from otto.models.base import Cred
 from otto.result import CommandResult, Result, Results
@@ -78,7 +78,7 @@ async def test_every_root_decision_follows_the_one_rule(user, root, tmp_path):
     host = _Host(user)
     assert elevates(host) is not root
     await _elevated(host, "true", 1.0)
-    await _root_run(host, "true")
+    await root_run(host, "true")
     assert host.sudo == [not root, not root]
 
     unix = _unix_host(user)

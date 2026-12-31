@@ -909,7 +909,8 @@
   "success": null,
   "unfolded_errors": true,
   "verbs": [
-   "UnixHost impair"
+   "UnixHost impair",
+   "DockerContainerHost impair"
   ]
  },
  {
@@ -936,7 +937,8 @@
   "success": null,
   "unfolded_errors": false,
   "verbs": [
-   "UnixHost impairments"
+   "UnixHost impairments",
+   "DockerContainerHost impairments"
   ]
  },
  {
@@ -2132,7 +2134,8 @@
   "success": null,
   "unfolded_errors": true,
   "verbs": [
-   "UnixHost repair"
+   "UnixHost repair",
+   "DockerContainerHost repair"
   ]
  },
  {

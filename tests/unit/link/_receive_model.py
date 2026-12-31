@@ -293,12 +293,19 @@ class ReceiveHost(LabKernelHost):
         asked = name[:15] if cmd.startswith("tc ") else name
         device = self.altnames.get(asked, asked)
         if cmd.startswith("tc ") and not self._has(device):
-            numbers = dict(enumerate(self.netdevs, start=2))
+            numbers = {number: dev for dev, number in self.numbers().items()}
             numbers |= {ifb.index: dev for dev, ifb in self.rx.ifbs.items()}
             number = re.match(r"if(\d+)", device)
             if number is not None:
                 device = numbers.get(int(number[1]), device)
         return re.sub(rf"(?<=dev )'?{re.escape(name)}'?(?=\s|$)", device, cmd) if name else cmd
+
+    def numbers(self) -> dict[str, int]:
+        """Return the index that the kernel gave each netdev."""
+        return {dev: number for number, dev in enumerate(self.netdevs, start=2)}
+
+    def _link_line(self, number: int, dev: str) -> str:
+        return link_line(number, dev)
 
     def _links(self, links: str) -> str:
         """Return *links* with each other name of a device at the end of its line."""
@@ -329,7 +336,7 @@ class ReceiveHost(LabKernelHost):
                 retcode=int(not hidden),
             )
         if cmd == "ip -o link show":
-            lines = "".join(link_line(n, dev) for n, dev in enumerate(self.netdevs, start=2))
+            lines = "".join(self._link_line(n, dev) for dev, n in self.numbers().items())
             return self._ok(cmd, self._links(LINK_LO + lines + self.rx.link_lines()))
         looked_for = _PRESENCE_RE.match(cmd)
         if looked_for is not None:

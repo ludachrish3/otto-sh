@@ -6,6 +6,7 @@ form the old-userland capture showed by default, and the modern ``*flowid``
 form on request; the live captures in ``test_netem.py`` pin both.
 """
 
+import functools
 import os
 import re
 import shlex
@@ -92,18 +93,20 @@ def filter_show_text(add_commands: list[str], *, modern: bool = False) -> str:
     The default is the old userland's form (plain ``flowid``); *modern* gives
     iproute2 6.x's (``chain 0``, ``*flowid``, ``not_in_hw``). Both print two
     header lines the first time a pref appears, and a second filter under a
-    pref reads back as a further ``fh`` entry of that pref's table.
+    pref reads back as a further ``fh`` entry of that pref's table. The kernel lists
+    them by pref, whenever they were added.
     """
     chain = " chain 0" if modern else ""
     star = "*" if modern else ""
     tail = " not_in_hw" if modern else ""
     tables: dict[int, int] = {}
     entries: dict[int, int] = {}
-    out: list[str] = []
+    shown: dict[int, str] = {}
     for cmd in add_commands:
         m = _ADD_RE.search(cmd)
         assert m is not None, cmd
         pref = int(m["pref"])
+        out: list[str] = []
         head = f"filter protocol {m['protocol']} pref {pref} u32{chain}"
         if pref not in tables:
             tables[pref] = 0x800 + len(tables)
@@ -116,7 +119,8 @@ def filter_show_text(add_commands: list[str], *, modern: bool = False) -> str:
             f"{star}flowid 1:{m['band']}{tail} \n"
         )
         out.extend(f"  {_u32_line(clause)}\n" for clause in _CLAUSE_RE.findall(m["matches"]))
-    return "".join(out)
+        shown[pref] = shown.get(pref, "") + "".join(out)
+    return "".join(shown[pref] for pref in sorted(shown))
 
 
 def with_device(qdisc: str, device: str) -> str:
@@ -124,6 +128,7 @@ def with_device(qdisc: str, device: str) -> str:
     return re.sub(r"(?m)^(qdisc \S+ \S+) ", lambda head: f"{head[1]} dev {device} ", qdisc)
 
 
+@functools.cache
 def device_of(command: str) -> str:
     """The interface *command* names after ``dev``, as the shell reads it; ``""`` without one."""
     words = shlex.split(command)

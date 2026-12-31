@@ -2220,6 +2220,24 @@ class BaseHost(ABC):
     impairment command (no ``tc``, no ``ip``, no probe) to a host without it;
     the ``impairer`` field only chooses the backend on a host that has it."""
 
+    _leaves_expiry_timers: ClassVar[bool] = True
+    """Whether otto may leave an expire timer running for an impairment of a host of this
+    class, to clear it later (``--expire``), and so looks for such timers there.
+
+    otto's own, for the host classes it ships, and no setting. The container class says no,
+    because an expiry is not available on a container yet: there an impair with an expiry is
+    refused before any command is sent."""
+
+    _interfaces_changed_from_parent: ClassVar[bool] = False
+    """Whether otto changes the interfaces of a host of this class from its ``parent`` host,
+    inside the host's network namespace (``nsenter --net``), and not through a session of
+    its own.
+
+    otto's own, for the container class, and no setting: its parent runs every command of
+    ``impair``, ``impaired``, ``impairments`` and ``repair``. The code behind it asks docker
+    for the network, so no other class can say yes. It is about the interfaces: a command for
+    the host itself runs through its own session, as on any host."""
+
     source_lab: str = field(default="", init=False, repr=False)
     """Name of the lab this host came from — assigned by the LOADER, not lab data.
 
@@ -2581,6 +2599,15 @@ class BaseHost(ABC):
         raise NotImplementedError(
             f"{type(self).__name__} declares sudo honoured and implements no _elevate"
         ) from None
+
+    def _without_elevation_prompt(self, output: str) -> str:
+        """Return *output* of an elevated command without what the elevation printed to ask.
+
+        That is part of what the terminal showed, so it opens the output of a ``run`` whose
+        elevation asked for a password. This is for otto's own commands, whose output otto reads
+        (:func:`~otto.host.errors.root_run`). Default: a host that cannot elevate was not asked.
+        """
+        return output
 
     async def _prepare_elevation(self) -> None:
         """Resolve anything :meth:`_elevate` reads. Awaited by ``run(sudo=True)``.

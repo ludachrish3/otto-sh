@@ -25,7 +25,7 @@ import io
 import logging
 import re
 import shlex
-from collections.abc import Collection, Generator
+from collections.abc import AsyncGenerator, Collection, Generator
 from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
@@ -42,6 +42,7 @@ from .hostio import (
     exec_read,
     exec_result,
     root_run,
+    said_by,
     without_tc,
 )
 from .netem import dev_arg, is_receive_hook
@@ -57,7 +58,8 @@ from .placement import (
     parse_ip_link,
 )
 from .route import LOOPBACK_NETDEV
-from .site import Owner, Site, Way
+from .site import Owner, Site, TargetId, Way, site_on
+from .target import by_hand, enters_network
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +149,12 @@ def ifb_name(index: int, kind: str = _SERVING) -> str:
 def device_commands(device: str) -> list[str]:
     """Return the commands that create *device* and bring it up."""
     ifb = shell_operand(device)
-    return [f"ip link add {ifb} address {IFB_ADDRESS} type ifb", f"ip link set dev {ifb} up"]
+    return [f"ip link add {ifb} address {IFB_ADDRESS} type ifb", device_up_command(device)]
+
+
+def device_up_command(device: str) -> str:
+    """Return the command that brings *device* up."""
+    return f"ip link set dev {shell_operand(device)} up"
 
 
 def redirect_commands(netdev: str, device: str) -> list[str]:
@@ -181,9 +188,13 @@ def qdisc_command(device: str) -> str:
     return f"tc qdisc show {dev_arg(device)}"
 
 
-def filter_command(device: str, parent: str = "ffff:") -> str:
-    """Return the read of *device*'s filters under *parent*, its receive hook by default."""
-    return f"tc filter show {dev_arg(device)} parent {parent}"
+def filter_command(device: str, parent: str | None = "ffff:") -> str:
+    """Return the read of *device*'s filters under *parent*, its receive hook by default.
+
+    With ``None`` for *parent*, those of its root.
+    """
+    under = f" parent {parent}" if parent is not None else ""
+    return f"tc filter show {dev_arg(device)}{under}"
 
 
 ####################
@@ -353,12 +364,25 @@ def parse_receive_side(
     )
 
 
-def loss(host_id: str, netdev: str, side: ReceiveSide) -> str:
+def hook_advice(host: Any, netdev: str, does: str) -> str:
+    """Say what a person runs about *netdev*'s receive hook, which may not be otto's.
+
+    On most hosts that is the command that removes the hook, which *does* what it says. Where
+    the interfaces are changed from the host's parent
+    (:func:`~otto.link.target.enters_network`) it is only how to look into the hook: otto
+    names no command that removes what nothing shows to be its own.
+    """
+    if enters_network(host):
+        return f"{by_hand(host, filter_command(netdev), root=False)} shows what is in it"
+    return f"{by_hand(host, hook_removal_command(netdev))} {does}"
+
+
+def loss(host: Any, netdev: str, side: ReceiveSide) -> str:
     """Say that all *netdev* receives is lost, because the device it goes to is down or gone."""
     if side.gone:
         return (
             "everything it receives is lost, because the device its redirect points at is gone: "
-            f"'sudo {hook_removal_command(netdev)}' on {host_id} ends that"
+            f"{hook_advice(host, netdev, 'ends that')}"
         )
     if side.takes_all and side.info is not None and not side.info.up:
         return f"everything it receives is lost, because otto's device {side.device} is down"
@@ -696,11 +720,6 @@ class CommandRejectedError(LinkCommandFailedError):
         super().__init__(no_tc or f"{host.id}: {self.what}")
 
 
-def said_by(result: CommandResult) -> str:
-    """Return what a command that failed said, or its exit status when it said nothing."""
-    return (result.output or result.msg or f"exit code {result.retcode}").strip()
-
-
 class ReceiveUnsupportedError(ImpairmentRefusedError):
     """The host, or its impairer, lacks what it takes to impair what an interface receives."""
 
@@ -727,7 +746,7 @@ def _checked(host: Any, command: str, result: CommandResult) -> CommandResult:
         said,
         unsupported=lacking,
         no_such_command=missing,
-        no_tc=without_tc(host.id, result),
+        no_tc=without_tc(host, result),
     )
 
 
@@ -843,7 +862,7 @@ def site_named(
         if links is not None:
             raise not_there(host, named)
         raise cannot_tell(host, named, f"{why}. tc would take it for {device[:MAX_NAME]!r}")
-    return Site(host.id, device, way, "" if named == device else named, links)
+    return site_on(host, device, way, typed="" if named == device else named, links=links)
 
 
 def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
@@ -854,9 +873,16 @@ def interface_index(host: Any, netdev: str, links: dict[str, LinkInfo]) -> int:
     return device.index
 
 
-def serving_device(host: Any, netdev: str, links: dict[str, LinkInfo]) -> str:
-    """Return the name of otto's device for *netdev*, which is among *host*'s *links*."""
-    return ifb_name(interface_index(host, netdev, links))
+def serving_device(
+    host: Any, netdev: str, links: dict[str, LinkInfo], target: TargetId | None = None
+) -> str:
+    """Return the name of otto's device for *netdev*, which is among *host*'s *links*.
+
+    For the interface *target* of a container it is by the index that it has there, whatever
+    has the name *netdev* by now.
+    """
+    index = interface_index(host, netdev, links) if target is None else target.index
+    return ifb_name(index)
 
 
 def not_there(host: Any, netdev: str) -> LinkCommandFailedError:
@@ -903,6 +929,46 @@ async def names_by(host: Any, listed: dict[str, dict[str, LinkInfo] | Exception]
             listed[host.id] = e
 
 
+_LISTED = "listed all"
+"""What follows a listing that ran to its end."""
+
+_WHOLE_LISTING = f"{LINK_SHOW_COMMAND} && echo {_LISTED}"
+
+
+async def is_index_there(host: Any, index: int) -> bool:
+    """Return whether the network of a container, which is the target *host*, has *index*.
+
+    Raises:
+        LinkCommandFailedError: the listing did not come to its end.
+        LinkHostUnreachableError: the docker host did not answer.
+    """
+    return index in await indexes_there(host, f"if{index}")
+
+
+async def indexes_there(host: Any, about: str) -> set[int]:
+    """Return the index of each interface of the network of a container, the target *host*.
+
+    ``nsenter`` gives no view of the container's ``/sys``, and ``ip`` finds no interface by
+    its index when it is asked for one. So all of them are listed, with a word after the
+    last one: a listing that was cut off shows nothing, nor does one with a line that is none.
+    *about* names the interfaces that the caller asks about, for the error.
+
+    Raises:
+        LinkCommandFailedError: the listing did not come to its end.
+        LinkHostUnreachableError: the docker host did not answer.
+    """
+    links, listed, after = (await read_listing(host, _WHOLE_LISTING)).rpartition(f"\n{_LISTED}")
+    if not listed or after.strip():
+        raise cannot_tell(host, about, "the listing of its interfaces was cut off")
+    with parsing_answer(host, _WHOLE_LISTING, strict=True):
+        return {info.index for info in parse_ip_link(links, strict=True).values()}
+
+
+def is_own_name(name: str) -> bool:
+    """Whether *name* is one that otto gives a device of its own."""
+    return _OWN_NAME_RE.fullmatch(name) is not None
+
+
 async def is_there(host: Any, netdev: str, *, unlisted: Exception | None = None) -> bool:
     """Return whether *host* has the interface *netdev*.
 
@@ -943,7 +1009,12 @@ async def _hook_filters(host: Any, netdev: str, *, strict: bool) -> str:
 
 
 async def read_receive_side(
-    host: Any, netdev: str, *, links: dict[str, LinkInfo] | None = None, strict: bool = False
+    host: Any,
+    netdev: str,
+    *,
+    links: dict[str, LinkInfo] | None = None,
+    strict: bool = False,
+    target: TargetId | None = None,
 ) -> ReceiveSide:
     """Read what *netdev* has on its receiving side on *host*, whose *links* may be given.
 
@@ -951,15 +1022,17 @@ async def read_receive_side(
     answer runs no other command before that.
 
     With *strict* an answer that does not say what is there is a failure
-    (:func:`ensure_qdiscs_readable`, :func:`ensure_filters_readable`).
+    (:func:`ensure_qdiscs_readable`, :func:`ensure_filters_readable`). *target* is the interface
+    of a container, which the commands name in place of *netdev*.
     """
     if links is None:
         links = await read_links(host, strict=strict)
-    device = serving_device(host, netdev, links)
-    qdiscs = await read_listing(host, qdisc_command(netdev))
+    device = serving_device(host, netdev, links, target)
+    address = netdev if target is None else target.address
+    qdiscs = await read_listing(host, qdisc_command(address))
     if strict:
         ensure_qdiscs_readable(qdiscs)
-    filters = await _hook_filters(host, netdev, strict=strict)
+    filters = await _hook_filters(host, address, strict=strict)
     return parse_receive_side(device, links, qdisc_output=qdiscs, filter_output=filters)
 
 
@@ -980,7 +1053,11 @@ async def has_own_hook(host: Any, own: OwnDevice, qdisc_output: str) -> bool:
 
 
 async def make_device(
-    host: Any, device: str, created: set[str], *, complete: bool = False
+    host: Any,
+    device: str,
+    created: set[str],
+    *,
+    complete: bool = False,
 ) -> LinkInfo:
     """Create *device*, bring it up, and return it as it reads back; leave nothing on a failure.
 
@@ -1015,7 +1092,8 @@ async def make_device(
 
 async def _read_back(host: Any, device: str, *, complete: bool) -> LinkInfo:
     """Return *device* as *host* has it, once it is up and still carries otto's address."""
-    info = (await read_links(host, strict=complete)).get(device)
+    links = await read_links(host, strict=complete)
+    info = links.get(device)
     if not is_own(info) or not info.up:
         raise LinkCommandFailedError(f"{device} on {host.id} is not there as otto made it: {info}")
     return info
@@ -1028,29 +1106,48 @@ async def discard_device(
 
     With *complete*, a listing that was cut off does not show that it is gone.
     """
-    with _naming_what_may_be_left(host, device):
+    async with _naming_what_may_be_left(host, device):
         await remove_device(host, device, complete=complete)
         created.discard(device)
 
 
-@contextlib.contextmanager
-def _naming_what_may_be_left(host: Any, device: str) -> Generator[None]:
+def _removes(host: Any, device: str) -> str:
+    """Return how a person removes *device*, where the host is named before it already."""
+    command = device_removal_command(device)
+    return by_hand(host, command) if enters_network(host) else f"'sudo {command}'"
+
+
+@contextlib.asynccontextmanager
+async def _naming_what_may_be_left(
+    host: Any, device: str, *, ours: bool = True
+) -> AsyncGenerator[None, None]:
     """Name *device* in a warning when its removal fails.
 
-    The error alone could be lost behind an interrupt.
+    The error alone could be lost behind an interrupt. One in a container's network that is gone
+    went with it. Unless it is *ours*, the warning says only how to look at it: in a network
+    that is changed from the host's parent, a trial's device may be anybody's.
     """
     try:
         yield
     except Exception:
-        logger.warning(
-            f"otto link: {host.id}: otto's device {device} may still be there: "
-            f"'sudo {device_removal_command(device)}' removes it"
-        )
+        if enters_network(host):
+            from .container import Presence, presence  # which only a container needs
+
+            if await presence(host) is Presence.GONE:
+                raise
+        if ours:
+            said = f"otto's device {device} may still be there: {_removes(host, device)} removes it"
+        else:
+            said = (
+                f"a device {device} may still be there, and otto cannot tell whose it is: "
+                f"{_shows(host, device)} shows it"
+            )
+        logger.warning(f"otto link: {host.id}: {said}")
         raise
 
 
 async def attach(host: Any, netdev: str, device: str, created: set[str]) -> None:
-    """Redirect what *netdev* receives to *device*.
+    """Redirect what *netdev*, by the name that commands call it, receives to *device*.
 
     The hook is created exclusively: somebody else's, an empty one included,
     makes the host reject the command and stays as it is. With the redirect
@@ -1074,8 +1171,9 @@ async def remove_device(host: Any, device: str, *, complete: bool = False) -> No
 ####################
 
 
-def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: Owner) -> None:
+def ensure_usable(host: Any, netdev: str, side: ReceiveSide, owner: Owner) -> None:
     """Refuse a device or a hook that is not otto's, or may not be."""
+    host_id = host.id
     if side.taken:
         raise ImpairmentRefusedError(
             f"{host_id} has a device {side.device} otto did not create — otto needs that name for "
@@ -1093,13 +1191,14 @@ def ensure_usable(host_id: str, netdev: str, side: ReceiveSide, owner: Owner) ->
         f"what {host_id} sends on {netdev} can still be impaired with "
         f"{owner.sends_only_hint(host_id)}"
     )
-    removes = f"'sudo {hook_removal_command(netdev)}' on {host_id} removes it"
+    advice = hook_advice(host, netdev, "removes it")
     if side.hook is HookKind.EMPTY:
-        said += f". It is empty, so an otto that was killed may have left it: {removes}"
+        anybody = ", or anybody" if enters_network(host) else ""
+        said += f". It is empty, so an otto that was killed may have left it{anybody}: {advice}"
     elif side.gone:
         said += (
             f". Its redirect points at a device that is gone, so it drops what {netdev} "
-            f"receives: {removes}"
+            f"receives: {advice}"
         )
     raise ImpairmentRefusedError(said)
 
@@ -1116,8 +1215,19 @@ async def _discard_trial(
     return ""
 
 
+def _shows(host: Any, device: str) -> str:
+    """Return how a person looks at *device*, where the host is named before it already."""
+    command = f"ip link show dev {device}"
+    return by_hand(host, command) if enters_network(host) else f"'{command}'"
+
+
 async def _end_trial(
-    host: Any, impairer: LinkImpairer, device: str, created: set[str], *, complete: bool
+    host: Any,
+    impairer: LinkImpairer,
+    device: str,
+    created: set[str],
+    *,
+    complete: bool,
 ) -> None:
     """Remove the *device* of this call's trial.
 
@@ -1130,13 +1240,13 @@ async def _end_trial(
     if device in created:
         await discard_device(host, device, created, complete=complete)
     elif not_made(device) not in created:
-        with _naming_what_may_be_left(host, device):
+        async with _naming_what_may_be_left(host, device, ours=not enters_network(host)):
             links = await read_links(host, strict=True)
             why = await _discard_trial(host, impairer, device, links)
         if device in links and not is_own(links[device]):
             logger.warning(
                 f"otto link: {host.id}: otto cannot tell whose the device {device} is, so it "
-                f"stays: 'ip link show dev {device}' shows it"
+                f"stays: {_shows(host, device)} shows it"
             )
         elif why:
             logger.warning(f"otto link: {host.id}: otto's device {device} stays: {why}")
@@ -1150,6 +1260,7 @@ async def ensure_receive_works(
     owner: Owner,
     *,
     complete: bool = False,
+    target: TargetId | None = None,
 ) -> None:
     """Prove on a device of its own that otto can impair what *host* receives; change nothing else.
 
@@ -1160,7 +1271,7 @@ async def ensure_receive_works(
     this is interrupted, and so is one that a killed trial left, unless
     somebody else put something on it. A device that *links* does not have is not
     there, so they are from a strict read. With *complete*, a listing that was cut
-    off is a failed read and no refusal.
+    off is a failed read and no refusal. *target* is :func:`read_receive_side`'s.
 
     Raises:
         ReceiveUnsupportedError: the host does not know a command or what it
@@ -1174,7 +1285,8 @@ async def ensure_receive_works(
     # Imported in the calls that change a host: at module scope it would load for every --help.
     from ..lifecycle import undone_after
 
-    device = ifb_name(interface_index(host, netdev, links), _TRIAL)
+    index = interface_index(host, netdev, links) if target is None else target.index
+    device = ifb_name(index, _TRIAL)
     created: set[str] = set()
     refused, lacks = "", True
     if device in links:

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from otto.host.remote_host import Dial
+from otto.link.hostio import ImpairmentRefusedError
 from otto.link.impairer import register_impairer
 from otto.link.manage import (
     LinkCommandFailedError,
@@ -297,6 +298,66 @@ class TestInpath:
         assert {a.placement.netdev for a in report.applied} == {"eth1.100", "eth1.200"}
         assert not test1.sudo_commands
         assert not test2.sudo_commands
+
+
+class TestAHostThatLeavesNoExpiryTimer:
+    """Whatever host has the fact, a link that is placed on it takes no expiry."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("dry_run", [False, True], ids=["run", "dry run"])
+    @pytest.mark.parametrize(("link", "placed"), [(LINK, "test2"), (INPATH, "test3")])
+    async def test_an_expiry_is_refused_before_anything_is_sent(
+        self, link: Link, placed: str, dry_run: bool
+    ) -> None:
+        lab, *hosts = _bed(link=link)
+        lab.hosts[placed]._leaves_expiry_timers = False
+        with (
+            active_context(dry_run=dry_run),
+            pytest.raises(ImpairmentRefusedError, match=f"refusing an expiry on {placed}: "),
+        ):
+            await impair_link(lab, ident=link.id, params=ImpairmentParams(delay_ms=1.0), expire=30)
+        assert [host.commands for host in hosts] == [[], [], []]
+
+    @pytest.mark.asyncio
+    async def test_the_advice_is_the_repair_of_what_was_asked_on_both_ends(self) -> None:
+        """Only the link's port, on both of its ends: no repair of a whole host."""
+        lab, *hosts = _bed()
+        lab.hosts["test2"]._leaves_expiry_timers = False
+        with pytest.raises(ImpairmentRefusedError) as refused:
+            await impair_link(
+                lab,
+                ident="edge",
+                params=ImpairmentParams(delay_ms=50.0),
+                expire=30,
+                selector=Selector(port=80),
+            )
+        said = str(refused.value)
+        assert said == (
+            "refusing an expiry on test2: test2 keeps no expire timer. "
+            "Impair the link without an expiry instead, and clear it "
+            "with 'otto link repair edge --port 80', which clears it on both of its ends"
+        )
+        assert "otto host" not in said
+        assert [host.commands for host in hosts] == [[], [], []]
+
+    @pytest.mark.asyncio
+    async def test_a_host_that_the_link_does_not_change_is_not_asked(self) -> None:
+        lab, test1, _test2, test3 = _bed(link=INPATH)
+        test1._leaves_expiry_timers = False
+        test3.qdisc_texts = ["", DELAY_50_TEXT, "", DELAY_50_TEXT]
+        report = await impair_link(
+            lab, ident="dataplane", params=ImpairmentParams(delay_ms=50.0), expire=30
+        )
+        assert {a.placement.host_id for a in report.applied} == {"test3"}
+
+    @pytest.mark.asyncio
+    async def test_without_an_expiry_it_is_impaired(self) -> None:
+        lab, test1, test2, _test3 = _bed()
+        test1._leaves_expiry_timers = test2._leaves_expiry_timers = False
+        test1.qdisc_texts = ["", DELAY_50_TEXT]
+        test2.qdisc_texts = ["", DELAY_50_TEXT]
+        report = await impair_link(lab, ident="edge", params=ImpairmentParams(delay_ms=50.0))
+        assert {a.placement.host_id for a in report.applied} == {"test1", "test2"}
 
 
 class TestRefusalsAndSafety:
@@ -1128,7 +1189,7 @@ class TestTimeoutStillNamesTheHost:
         the fake mirrors that shape so a regression to ``results.timed_out``
         (``Results`` has no such attribute; only entries do) fails loud here
         instead of only at a real timeout in production."""
-        from otto.link.manage import _root_run
+        from otto.link.hostio import root_run
 
         class _Host:
             id = "test1"
@@ -1150,7 +1211,7 @@ class TestTimeoutStillNamesTheHost:
                 )
 
         with pytest.raises(RuntimeError, match=r"test1.*unreachable"):
-            await _root_run(
+            await root_run(
                 _Host(), "tc qdisc replace dev eth1.100 root handle 6f74: netem delay 50ms"
             )
 

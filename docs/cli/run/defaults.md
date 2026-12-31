@@ -754,7 +754,10 @@ lab is dirty — otto run cleanup takes it off
 lab is partially installed; otto run install --ensure recovers it
 ```
 
-Three things about that are contracts rather than styling:
+`--full` does not look into containers. A row of each `netem_capable` docker host that runs containers of
+your lab says so, and does not make the lab dirty: `otto link list` shows what is impaired in them.
+
+Three things about `--full` are contracts rather than styling:
 
 - **The exit code does not move.** It still means install state and nothing
   else — the run above exits `2` because the *install* aggregate is PARTIAL,

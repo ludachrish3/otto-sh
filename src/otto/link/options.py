@@ -71,14 +71,20 @@ Proto = Annotated[str | None, Opt(help="With --port: narrow to tcp or udp (defau
 Side = Annotated[
     str | None, Opt(help="With --port: match only the dst or src port (default: either).")
 ]
-Interface = Annotated[str | None, Opt(short="-i", help="Only this interface of the host.")]
+Interface = Annotated[
+    str | None,
+    Opt(
+        short="-i",
+        help="Only this interface of the host. For a container it can be a docker network too.",
+    ),
+]
 ImpairInterface = Annotated[
     str | None,
     Opt(
         short="-i",
         help=(
-            "The interface to impair (default: the one the lab declares, or the one otto "
-            "logs in through)."
+            "The interface to impair. Default: the one the lab declares, or the one otto logs in "
+            "through. For a container: its only one; the name of a docker network works too."
         ),
     ),
 ]

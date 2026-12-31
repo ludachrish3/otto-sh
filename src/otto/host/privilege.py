@@ -208,6 +208,21 @@ A captured log normalises the nonce with it, since each command's prompt differs
 """
 
 
+_SUDO_ASKED_RE = re.compile(rf"\A(?:.*\n)??{SUDO_PROMPT_SHAPE.pattern}\r*\n?", re.DOTALL)
+"""What sudo prints to ask: a first login's lecture, then the prompt, at the start of a line.
+
+On a terminal it ends that line once the password is typed. On a pipe, as for the local host's
+``run``, it does not, and the output follows the prompt. Only at the start of a line: ``ps`` can
+list the prompt of another command, which stands behind ``SUDO_PROMPT=`` there.
+"""
+
+_SU_ASKED_RE = re.compile(rf"\A{_SU_PROMPT} ?\r*(?:\n|\Z)")
+"""What su prints to ask: its prompt, alone on the first line.
+
+Its text is not otto's own, so ``Password: x`` can be output, and it stays whole.
+"""
+
+
 def _sudo_prompt() -> str:
     """Return a fresh sudo prompt, ``otto-sudo-<16 random letters and digits>:``.
 
@@ -429,6 +444,18 @@ class PosixPrivilege(UserlandHost):
             return forced[1]
         userland = self._userland()
         return "sudo" if userland is None else userland.elevation
+
+    def _without_elevation_prompt(self, output: str) -> str:
+        sudo = _SUDO_ASKED_RE.match(output)
+        if sudo is not None:
+            return output[sudo.end() :]
+        su = _SU_ASKED_RE.match(output)
+        asked = (
+            su is not None
+            and self._elevation_mechanism() == "su"
+            and self._elevation_password("su") is not None
+        )
+        return output[su.end() :] if su is not None and asked else output
 
     def _can_elevate(self, mechanism: str, user: str | None = None) -> bool:
         """Return whether a command run with *mechanism* would get root without a stuck prompt.

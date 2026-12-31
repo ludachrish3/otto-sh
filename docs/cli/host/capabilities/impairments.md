@@ -2,7 +2,7 @@
 
 *Reference.*
 
-Make the network of one Unix host slow or lossy, make it normal again, and see
+Make the network of one Unix host or [container](#impair-a-container) slow or lossy, make it normal again, and see
 what otto impairs there. You name the host and one of its network interfaces. You
 do not need a [link](../../link/index.md), which is how otto impairs the
 connection between two hosts of your lab.
@@ -48,7 +48,7 @@ otto host test1 impair --rate 10mbit --port 5201 --proto tcp
 | `--direction` | `out` impairs only what the interface sends, `in` only what it receives. Without it, both are impaired. |
 | `--delay`, `--jitter`, `--loss`, `--rate`, `--corrupt`, `--duplicate`, `--reorder` | What to do to the traffic. Give at least one. They mean the same as for [`otto link impair`](../../link/impair.md). |
 | `--port`, `--proto`, `--side` | Impair only the traffic of one port, or of a range `START:END`. See {doc}`../../link/port-scoped`. |
-| `--expire` | Clear the impairment by itself after this many seconds. See [auto-clearing](../../link/impair.md#--expire-auto-clearing). |
+| `--expire` | Clear the impairment by itself after this many seconds. See [auto-clearing](../../link/impair.md#--expire-auto-clearing). Not for a [container](#impair-a-container) yet. |
 
 With both directions, `--delay 50` adds 50 ms to each, so a round trip takes 100 ms
 longer.
@@ -122,6 +122,85 @@ without it. It cannot help when the session is lost before the timer starts (see
 [What the guard promises](../../link/safety.md#what-the-guard-promises)). The refusals in
 {doc}`../../link/safety` hold here too.
 
+## Impair a container
+
+The verbs work for a [container host](../../docker/index.md#container-hosts) too. Only that container
+gets the slow network. The docker host and the other containers on it keep theirs.
+
+For example, a compose file has a client and a server:
+
+```yaml
+services:
+  client:
+    image: alpine:3.20
+    command: sleep infinity
+    networks: [front]
+  server:
+    image: nginx:alpine
+    networks: [front]
+networks:
+  front:
+```
+
+When the stack runs on `test3`, this adds 50 ms to everything that `client` sends and receives:
+
+```console
+$ otto host test3.store.client impair --delay 50
+impaired test3.store.client/eth0  out: delay 50ms  in: delay 50ms
+$ otto host test3.store.client repair
+repaired test3.store.client: cleared test3.store.client/eth0, test3.store.client/eth0 (in)
+```
+
+**An expiry is not available on a container yet.** otto refuses `--expire` for a container, and
+`expire=` in Python, before it sends anything. Clear the impairment yourself instead: with
+`otto host <container> repair`, or in Python with a [block of `impaired`](#impair-for-the-length-of-a-block),
+which puts back what was there when the block ends.
+
+otto runs the commands on the docker host, inside the network of the container. So the image needs no
+`tc`, and the container no extra rights. The docker host needs these:
+
+- `netem_capable` is `true` in **its** entry in `lab.json`, not in one for the container. This also
+  allows otto to impair the docker host's own interfaces.
+- `tc`, `ip`, `sh` and `nsenter` are installed.
+- Its login is root, or `sudo` lets it run `nsenter`. Who may run `nsenter` as root can do
+  almost everything on that machine, so allow it only where that is acceptable.
+
+**`-i` takes the name of a docker network**, or of an interface in the container (`-i eth0`). It is
+the name that `docker network ls` shows: compose puts its project in front, so `front` is
+`<project>_front`, unless the compose file gives the network a `name`. A container in several docker
+networks needs `-i`, and the refusal lists their names. For `repair` and `impairments`, no `-i` means all of its networks.
+
+**Nothing is kept unimpaired.** otto does not log in through the network of a container, so there
+is no `exempt` line, and `--loss 100` loses everything.
+
+**A new network has no impairment.** A container that is restarted, stopped, created again, or changed by
+`otto docker compose up` loses its impairments. otto does not set them again. When you disconnect a
+container from one docker network, only the impairment of that interface goes. Those of its other
+interfaces stay, and so can otto's device for what the disconnected interface received: it serves no
+interface then, and `otto host <id> repair` removes it. When that happens during a command, otto says
+that the interface is gone. At the end of a block of [`impaired`](#impair-for-the-length-of-a-block) it is a warning and no
+error.
+
+**Only one otto may change a container at a time.** Nothing locks its network, so two at once can
+disturb each other, as on any host. When a command takes longer than otto waits for it, or the
+connection breaks, that command can still change something after otto has put the rest back.
+`otto host <container> repair` cleans up.
+
+**A published port is slow too.** Traffic to it goes through the container's interface. With
+`--port`, give the port inside the container, not the published one.
+
+otto refuses `impair` for a container that:
+
+- does not run. Start it with `otto docker compose up`.
+- uses the network of the docker host (`network_mode: host`). Impair the docker host.
+- uses the network of another container (`network_mode: service:...`). Impair that container.
+  All containers that share the network get the impairment.
+- is one of several replicas of its service. `repair` and `impairments` work on all of them.
+- has no network.
+- has an interface called `if` and a number. `tc` could take that for another interface.
+
+`otto link` does not impair containers, because a link does not end at one.
+
 ## Clear impairments
 
 ```bash
@@ -150,7 +229,9 @@ clear it and exits with status 1. Without `-i`, otto passes over it without a wo
 
 A tree that has otto's mark and is not complete, for example after an interrupted
 `otto link repair`, stays too, with or without `-i`. otto says how to look at it and how to
-remove it, and the exit status is 1. otto removes such a tree itself only on a device of its
+remove it, and the exit status is 1. In a container otto says only how to look at it: it
+names no command that removes what it cannot read. An otto root there that somebody hung
+another qdisc under is reported as left alone, with the command that shows it. otto removes such a tree itself only on a device of its
 own that nothing is redirected to, when the tree holds only parts otto recognizes, and in a
 repair without `--port`.
 
@@ -213,7 +294,7 @@ With nothing to show, the command says so:
 no impairments of otto's were found
 ```
 
-It is a read: it changes nothing and needs no `sudo`. With `--dry-run` it sends the
+It is a read: it changes nothing and needs no `sudo`, except for a container. With `--dry-run` it sends the
 host no command and says that nothing was read.
 
 otto knows its own impairments by the marks on them (see
@@ -368,7 +449,8 @@ What goes wrong is raised:
 - {class}`~otto.link.ImpairmentRefusedError`: otto declines. The host is not marked
   `netem_capable`, somebody else shapes the interface, or the host has a
   [custom impairer](../../../extend/network-api.md#custom-impairers-and-leftover-impairments)
-  that does not support being looked for. It is a `ValueError`.
+  that does not support being looked for, or `expire` was given for a container. It is a
+  `ValueError`.
 - {class}`~otto.link.LinkCommandFailedError`: a command failed on the host, or the host
   does not have the interface. It is a `RuntimeError`.
 - {class}`~otto.link.LinkHostUnreachableError`: the host did not answer. It is a

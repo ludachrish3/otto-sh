@@ -21,6 +21,7 @@ from otto.link.placement import (
     ensure_not_local_link,
     inpath_placements,
     link_ways,
+    names_listed,
     parse_ip6_addr,
     parse_ip_addr,
     parse_ip_link,
@@ -395,3 +396,14 @@ def test_what_tc_takes_a_name_for(name: str, device: str) -> None:
     assert taken_for(name, links) == device
     number = name.startswith("if")
     assert taken_for(name, None) == (name if number else name[:15])
+
+
+def test_the_names_of_a_listing_are_known_up_to_where_it_was_cut_off() -> None:
+    listing = (
+        "1: lo: <LOOPBACK> mtu 65536 \\    link/loopback 00:00:00:00:00:00\n"
+        "4: if7@if9: <UP> mtu 1500 \\    link/ether 02:00:00:00:00:01 \\    altname if8\n"
+    )
+    assert names_listed(listing + "Dump was interrupted\n") == ["lo", "if7", "if8"]
+    assert names_listed(listing + "5: if1") == ["lo", "if7", "if8"]
+    assert names_listed(listing[: listing.index("@if9") + 1]) == ["lo", "if7"]
+    assert names_listed("") == []

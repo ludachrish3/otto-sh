@@ -2150,6 +2150,9 @@ member	otto.host:DockerContainerHost.get_product_logs	method	coroutine	KO:dest:N
 member	otto.host:DockerContainerHost.glob	method	coroutine	PK:pattern:-
 member	otto.host:DockerContainerHost.has_bash	field
 member	otto.host:DockerContainerHost.id	field
+member	otto.host:DockerContainerHost.impair	method	coroutine	KO:delay:N KO:jitter:N KO:loss:N KO:rate:N KO:corrupt:N KO:duplicate:N KO:reorder:N KO:expire:N KO:port:N KO:proto:N KO:side:N KO:interface:N KO:direction:N
+member	otto.host:DockerContainerHost.impaired	method	asyncgen	KO:delay:N KO:jitter:N KO:loss:N KO:rate:N KO:corrupt:N KO:duplicate:N KO:reorder:N KO:expire:N KO:port:N KO:proto:N KO:side:N KO:interface:N KO:direction:N
+member	otto.host:DockerContainerHost.impairments	method	coroutine	KO:interface:N
 member	otto.host:DockerContainerHost.install	method	coroutine	KO:stage_only:B:false KO:owner:N
 member	otto.host:DockerContainerHost.install_dev_tools	method	coroutine	KO:owner:N
 member	otto.host:DockerContainerHost.install_product	method	coroutine	PK:product:-
@@ -2192,6 +2195,7 @@ member	otto.host:DockerContainerHost.rebuild_connections	method	sync	-
 member	otto.host:DockerContainerHost.remove_coverage_dirs	method	coroutine	KO:owner:N
 member	otto.host:DockerContainerHost.remove_staged_files	method	coroutine	KO:owner:N
 member	otto.host:DockerContainerHost.remove_toolchain_tools	method	coroutine	-
+member	otto.host:DockerContainerHost.repair	method	coroutine	KO:interface:N KO:direction:N KO:port:N KO:proto:N KO:side:N
 member	otto.host:DockerContainerHost.resources	field
 member	otto.host:DockerContainerHost.rm	method	coroutine	PK:path:- KO:recursive:B:false KO:force:B:false
 member	otto.host:DockerContainerHost.root_work_needs_sudo	method	sync	-
@@ -5001,6 +5005,7 @@ mro	otto.link:HostImpairment	-
 call	otto.link:HostImpairment	sync	@manifest:construct=false
 member	otto.link:HostImpairment.__eq__	method	sync	PK:other:-
 member	otto.link:HostImpairment.__hash__	method	sync	-
+member	otto.link:HostImpairment.container	field
 member	otto.link:HostImpairment.exempt	field
 member	otto.link:HostImpairment.expired	field
 member	otto.link:HostImpairment.leftover	field
@@ -5032,6 +5037,7 @@ call	otto.link:HostRepairRecord	sync	@manifest:construct=false
 member	otto.link:HostRepairRecord.__eq__	method	sync	PK:other:-
 member	otto.link:HostRepairRecord.__hash__	method	sync	-
 member	otto.link:HostRepairRecord.cleared	field
+member	otto.link:HostRepairRecord.container	field
 member	otto.link:HostRepairRecord.failure	field
 member	otto.link:HostRepairRecord.gone	field
 member	otto.link:HostRepairRecord.kept	field
@@ -5049,6 +5055,7 @@ member	otto.link:HostRepairReport.about	field
 member	otto.link:HostRepairReport.host_id	field
 member	otto.link:HostRepairReport.plan	field
 member	otto.link:HostRepairReport.records	field
+member	otto.link:HostRepairReport.timed	field
 member	otto.link:HostRepairReport.unread	field
 abstract	otto.link:HostRepairReport	@final @manifest:subclass=false
 name	otto.link:IMPAIRERS	value

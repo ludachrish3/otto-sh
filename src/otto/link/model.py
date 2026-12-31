@@ -26,6 +26,31 @@ class Way(enum.Enum):
         return " (in)" if self is Way.IN else ""
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class TargetId:
+    """Which interface of which container, by what no later one of either has again.
+
+    A container that is restarted gets a new network with a new file, and in one network the
+    kernel gives an index only once. So a command that comes late misses, and never
+    reaches a successor of the same name.
+    """
+
+    container_id: str
+    """Docker's id of the container."""
+
+    network_file: str
+    """The file of its network on the docker host."""
+
+    index: int
+    """The interface's index in that network."""
+
+    @property
+    def address(self) -> str:
+        """How ``tc`` is told of the interface by its index."""
+        return f"if{self.index}"
+
+
 class Provenance(enum.Enum):
     """Where a link came from."""
 
