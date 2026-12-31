@@ -28,8 +28,9 @@ from ..check.clock import SOCAT_CONNECT_S
 from ..check.fingerprint import HostFingerprint, check_read, check_root_run
 from ..check.sweep import COMMAND_ALLOWANCE_S, probe_worst_s
 from ..check.verdict import FeatureResult, UnmeasuredReason, Verdict
-from ..result import CommandResult
+from ..result import CommandResult, Status
 from ..utils import WaitTimeoutError, wait_for_async
+from .hostio import LinkCommandFailedError, whole_listing
 from .judge import judge_control, judge_delay, judge_loss, judge_port_range, judge_rate, judge_side
 from .params import ImpairmentParams, Selector
 from .placement import origin_end  # noqa: F401 — re-bound for the tests that import it from here
@@ -237,12 +238,23 @@ async def rejection(applying: Awaitable[None]) -> CommandResult | None:
     return None
 
 
+async def check_listing(host: Any, cmd: str) -> CommandResult:
+    """:func:`~otto.check.fingerprint.check_read` for a listing of ``ip`` or ``tc``.
+
+    One that stays interrupted is a command that failed, for the caller's verdict.
+    """
+    try:
+        return await whole_listing(host, cmd, check_read)
+    except LinkCommandFailedError as e:
+        return CommandResult(status=Status.Failed, output=str(e), command=cmd)
+
+
 async def read(ctx: ProbeCtx, cmds: list[str]) -> list[str]:
-    """Run each read-only command, recording it; a read the host fails makes the row ``fail``."""
+    """Run each listing, recording it; a read the host fails makes the row ``fail``."""
     outputs = []
     for cmd in cmds:
         ctx.ran.append(cmd)
-        result = await check_read(ctx.host, cmd)
+        result = await check_listing(ctx.host, cmd)
         if not result.is_ok:
             raise _ReadFailedError(cmd, result)
         outputs.append(result.output)

@@ -38,7 +38,7 @@ from otto.result import CommandResult, Status
 from ._link_shared import _warnings
 from ._receive_model import Ifb, ReceiveHost
 from ._tc_render import GUARDED_ROOT_LINE, ROOT_LINE, KernelHost, tree_state
-from ._timer_host import install_clock
+from ._timer_host import install_clock, never_whole
 from .test_roots import _CannotSay
 
 imp = NetEmImpairer()
@@ -62,6 +62,7 @@ SOMEBODYS = f"test1/{DEV} was not put back as it was: a qdisc otto did not creat
 
 @pytest.fixture(autouse=True)
 def _virtual_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    never_whole(monkeypatch)
     install_clock(monkeypatch)
 
 

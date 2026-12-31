@@ -41,8 +41,10 @@ from .hostio import (
     LinkHostUnreachableError,
     exec_read,
     exec_result,
+    no_usable_answer,
     root_run,
     said_by,
+    whole_listing,
     without_tc,
 )
 from .netem import dev_arg, is_receive_hook
@@ -792,19 +794,15 @@ def parsing_answer(host: Any, command: str, *, strict: bool) -> Generator[None]:
     except ValueError as e:
         if not strict:
             raise
-        raise LinkCommandFailedError(f"{host.id}: {command!r} gave no usable answer: {e}") from e
+        raise no_usable_answer(host, command, e) from e
 
 
 async def read_listing(host: Any, command: str) -> str:
-    """Return what the listing *command* prints on *host*.
+    """Return what the listing *command* prints on *host*, whole or not at all.
 
-    One that says that it was interrupted is a failed read, also for a caller
-    that takes any other answer: what it lacks would pass for not there.
+    :func:`~otto.link.hostio.whole_listing` says how.
     """
-    output = (await exec_read(host, command)).output
-    with parsing_answer(host, command, strict=True):
-        ensure_not_interrupted(output)
-    return output
+    return (await whole_listing(host, command, exec_read)).output
 
 
 async def read_links(host: Any, *, strict: bool = False) -> dict[str, LinkInfo]:
@@ -814,10 +812,8 @@ async def read_links(host: Any, *, strict: bool = False) -> dict[str, LinkInfo]:
     answer, for a caller to whom a device that is not in it is not there. One
     that was interrupted never is (:func:`read_listing`).
     """
-    result = _checked(host, LINK_SHOW_COMMAND, await exec_result(host, LINK_SHOW_COMMAND))
-    if not strict:  # with it, the parser says so
-        with parsing_answer(host, LINK_SHOW_COMMAND, strict=True):
-            ensure_not_interrupted(result.output)
+    answer = await whole_listing(host, LINK_SHOW_COMMAND, exec_result)
+    result = _checked(host, LINK_SHOW_COMMAND, answer)
     with parsing_answer(host, LINK_SHOW_COMMAND, strict=strict):
         return parse_ip_link(result.output, strict=strict)
 
@@ -832,7 +828,8 @@ async def read_all_qdiscs(host: Any, *, strict: bool = False) -> dict[str, str]:
         CommandRejectedError: *host* answered that it does not say.
         LinkHostUnreachableError: it did not answer to the end, so nothing is known.
     """
-    result = _checked(host, ALL_QDISCS_COMMAND, await exec_result(host, ALL_QDISCS_COMMAND))
+    answer = await whole_listing(host, ALL_QDISCS_COMMAND, exec_result)
+    result = _checked(host, ALL_QDISCS_COMMAND, answer)
     with parsing_answer(host, ALL_QDISCS_COMMAND, strict=strict):
         return qdiscs_by_device(result.output, strict=strict)
 

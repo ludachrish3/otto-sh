@@ -26,6 +26,7 @@ import pytest
 
 from otto.host import daemon
 from otto.host.daemon import PS_FAILED, etime_seconds, group_listing
+from otto.link import hostio
 from otto.link.commands import selector_clear_script, timer_argv, whole_clear_script
 from otto.link.netem import NetEmImpairer
 from otto.link.params import Selector
@@ -69,6 +70,15 @@ def install_clock(monkeypatch: pytest.MonkeyPatch) -> VirtualClock:
     monkeypatch.setattr(daemon, "sleep", no_wait)
     monkeypatch.setattr(daemon, "clock", clock)
     return clock
+
+
+def never_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have otto ask for a listing once, for tests whose interrupted one never gets whole.
+
+    One interrupted answer then stands for all that otto gets while it asks again, which
+    ``test_whole_listing.py`` is about.
+    """
+    monkeypatch.setattr(hostio, "LISTING_TIMEOUT", 0.0)
 
 
 def catch_force_exit_hooks(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[], None]]:
