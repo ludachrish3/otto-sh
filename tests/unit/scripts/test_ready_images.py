@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from otto.utils import wait_for
-from scripts.bed import ready_images, runner_bed
+from scripts.bed import ready_images, registry, runner_bed
 from scripts.bed.ready_images import InputsError, Trust
 from scripts.bed.registry import Package
 from scripts.bed.runner_bed import BedError
@@ -514,7 +514,9 @@ class GhShell:
 
 
 @pytest.fixture
-def fake():
+def fake(monkeypatch):
+    monkeypatch.setattr(registry, "ABSENT_LIMIT_S", 0.05)
+    monkeypatch.setattr(registry, "ABSENT_POLL_S", 0.01)
     server = FakeRegistry()
     server.start()
     yield server
@@ -870,8 +872,20 @@ def test_a_missing_or_public_package_gets_no_push(fake, private, change, capsys)
     assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
     lines = capsys.readouterr().err.strip().splitlines()
     assert len(lines) == 1
-    assert "not publishing host" in lines[0]
+    if change is _token_is_limited:  # it fails the look at the tag, before the package is judged
+        assert re.fullmatch(
+            r"ready_images: host: whether host-\w+ is published cannot be told: .* 429", lines[0]
+        )
+    else:
+        assert lines[0].startswith("ready_images: not publishing host: ")
     assert TOKEN not in lines[0]
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+def test_any_other_answer_than_404_is_judged_at_once(fake, private, status):
+    fake.answers[("GET", METADATA)] = (status, b"{}")
+    assert str(status) in ready_images.refusal(private, _package(fake))
+    assert len([s for s in fake.seen if s.path.startswith(METADATA)]) == 1
 
 
 @pytest.mark.parametrize("step", ["token", "read"])
@@ -1029,6 +1043,65 @@ def test_a_published_part_is_not_made_again(publishing, fake, checkout):
     assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
 
 
+def test_a_published_part_is_not_refused_for_a_404_of_the_metadata(
+    publishing, fake, checkout, private, capsys
+):
+    _sign_as_main(fake, ready_images.part_tag("workspaces-arm", checkout))
+    fake.answers[("GET", METADATA)] = (404, b'{"message":"Not Found"}')
+    status = _main(
+        fake,
+        ["publish", "workspaces-arm"],
+        shell=publishing,
+        environ={**private, "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 0
+    assert "published already" in capsys.readouterr().out
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+
+
+def test_a_published_part_the_first_look_missed_is_not_made_again(
+    publishing, fake, checkout, monkeypatch
+):
+    _sign_as_main(fake, ready_images.part_tag("workspaces-arm", checkout))
+    looks: "list[str]" = []
+    original = Package.digest_of
+
+    def digest_of_after_one_404(self, tag, deadline):
+        looks.append(tag)
+        return None if len(looks) == 1 else original(self, tag, deadline)
+
+    monkeypatch.setattr(Package, "digest_of", digest_of_after_one_404)
+    assert _publish(publishing, fake, "workspaces-arm", checkout) == ""
+    assert len(looks) == 2
+    assert [c[1] for c in publishing.commands()] == ["attestation"]
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+
+
+def test_a_run_that_may_not_publish_asks_nothing(publishing, fake, checkout, private, capsys):
+    status = _main(
+        fake,
+        ["publish", "workspaces-arm"],
+        shell=publishing,
+        environ={**private, "GITHUB_REF": "refs/heads/feature", "GH_TOKEN": TOKEN},
+        root=checkout,
+    )
+    assert status == 1
+    assert "not publishing workspaces-arm: this is not a run of" in capsys.readouterr().err
+    assert fake.seen == []
+    assert publishing.calls == []
+
+
+def test_a_digest_the_registry_named_and_then_does_not_know_is_asked_again(
+    publishing, fake, checkout, monkeypatch
+):
+    monkeypatch.setattr(registry, "ABSENT_LIMIT_S", 5)
+    digest = _sign_as_main(fake, ready_images.part_tag("workspaces-arm", checkout))
+    fake.wrong_404s["GET", f"/v2/{NAME}/manifests/{digest}"] = 2
+    assert _publish(publishing, fake, "workspaces-arm", checkout) == ""
+    assert not [s for s in fake.seen if s.method in ("PUT", "POST")]
+
+
 @pytest.mark.parametrize(
     "unsigned",
     [(1, "", "no")],
@@ -1122,8 +1195,9 @@ def test_the_digest_to_sign_is_the_uploads_own_for_an_image(
     asked = [
         s.path for s in fake.seen if "/manifests/" in s.path and not s.path.endswith(ANSWER_ONE_TAG)
     ]
-    assert asked[0].endswith(f"/manifests/{tag}"), "before the push, the tag was looked up once"
-    assert [p for p in asked if p.endswith(f"/manifests/{tag}")] == asked[:1]
+    looks = [p for p in asked if p.endswith(f"/manifests/{tag}")]
+    assert looks == asked[:2], "looked up before and after the package was checked, never later"
+    assert len(looks) == 2
 
 
 def test_a_part_that_was_there_writes_no_output(publishing, fake, checkout, private, tmp_path):

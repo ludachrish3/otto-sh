@@ -52,7 +52,11 @@ class FakeRegistry:
     """The tags, one list for each page."""
     answers: "dict[tuple[str, str], tuple[int, bytes]]" = field(default_factory=dict)
     """(method, path prefix) to the status and body that replace the normal answer."""
+    wrong_404s: "dict[tuple[str, str], int]" = field(default_factory=dict)
+    """(method, path prefix) to how many 404 come before the normal answer."""
     seen: "list[Seen]" = field(default_factory=list)
+    metadata: bytes = b""
+    """What GitHub's API says of the package, served under ``/users/`` when it is set."""
     private: bool = False
     """Whether a read needs a login (a private package). As at the real registry, the token service
     itself turns a request without one away, with ``anonymous_status``."""
@@ -99,7 +103,7 @@ class FakeRegistry:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _handle(self) -> None:  # noqa: PLR0911 -- one return for each route
+            def _handle(self) -> None:  # noqa: C901, PLR0911 -- one branch and return for each route
                 parts = urlsplit(self.path)
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else b""
@@ -116,12 +120,18 @@ class FakeRegistry:
                 for (method, prefix), (status, text) in registry.answers.items():
                     if method == self.command and parts.path.startswith(prefix):
                         return self._answer(status, text)
+                for (method, prefix), left in registry.wrong_404s.items():
+                    if left and method == self.command and parts.path.startswith(prefix):
+                        registry.wrong_404s[method, prefix] = left - 1
+                        return self._answer(404, b'{"message":"Not Found"}')
                 prefix = f"/v2/{NAME}/"
                 if registry.refuses(self.command, parts.path, self.headers.get("Authorization")):
                     if registry.anonymous_status == 0:
                         self.close_connection = True
                         return None
                     return self._answer(registry.anonymous_status)
+                if parts.path.startswith("/users/") and registry.metadata:
+                    return self._answer(200, registry.metadata)
                 if parts.path == "/token":
                     token = BEARER if self.headers.get("Authorization") else ANONYMOUS
                     return self._answer(200, json.dumps({"token": token}).encode())
