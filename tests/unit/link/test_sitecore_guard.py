@@ -7,6 +7,7 @@ impaired leaf sits on the tree without every guard entry in front of it.
 """
 
 import re
+from dataclasses import replace
 from typing import ClassVar
 
 import pytest
@@ -27,6 +28,7 @@ from otto.link.sitecore import (
     read_site,
     rebuild_tree,
 )
+from otto.result import CommandResult, Status
 
 from ._tc_render import KernelHost
 from ._timer_host import install_clock, timer_line
@@ -384,6 +386,52 @@ async def _impair_or_undo(
     await impair_sites([change], params, expire=None, launch=never, made="done")
 
 
+class Elevating(KernelHost):
+    """Its results name the line that was typed, as those of a login that is not root do."""
+
+    unread = False
+    """Whether every read fails once a command was rejected."""
+
+    def _change(self, cmd: str) -> CommandResult:
+        done = super()._change(cmd)
+        self.rejected = getattr(self, "rejected", False) or not done.is_ok
+        return replace(done, command=f"SUDO_PROMPT='x' sudo -S {cmd}")
+
+    def _read(self, cmd: str) -> CommandResult:
+        if self.unread and getattr(self, "rejected", False) and cmd.startswith("tc"):
+            return CommandResult(status=Status.Failed, output="no", command=cmd, retcode=1)
+        return super()._read(cmd)
+
+
+@pytest.mark.parametrize("unread", [False, True])
+@pytest.mark.asyncio
+async def test_a_failed_change_names_the_first_command_that_was_rejected(unread: bool) -> None:
+    """Whatever the read after it said, and as otto wrote the command."""
+    web = Selector(port=80, proto="tcp")
+    rejected = imp.scoped_filter_commands(netdev=DEV, band=4, selector=web)[0]
+    host = Elevating(id="test1", fail_on=rejected)
+    host.unread = unread
+    with pytest.raises(LinkCommandFailedError) as failed:
+        await _impair(host, D50, protection=None, selector=web)
+    said = str(failed.value)
+    assert (
+        "' failed on 'test1': no; " if unread else f"post-apply verify failed on test1/{DEV}: "
+    ) in said
+    assert said.endswith(f"; '{rejected}' did not succeed: scripted")
+
+
+@pytest.mark.parametrize("unread", [False, True])
+@pytest.mark.asyncio
+async def test_a_failed_clear_names_the_command_that_was_rejected(unread: bool) -> None:
+    host = Elevating(id="test1")
+    await _impair(host, D50, protection=None)
+    host.fail_on, host.unread = imp.clear_command(DEV), unread
+    with pytest.raises(LinkCommandFailedError) as failed:
+        await clear_site(SiteChange(host, imp, SITE, OWNER))
+    assert f"; '{imp.clear_command(DEV)}' did not succeed: scripted" in str(failed.value)
+    assert "sudo" not in str(failed.value).partition("did not succeed")[0]
+
+
 class TestGuardPhaseFailure:
     """A guard that did not go in stops the impairment, and what this call made goes.
 
@@ -405,6 +453,16 @@ class TestGuardPhaseFailure:
         else:
             assert host.sudo_commands[-1] == imp.clear_command(DEV)
             assert host.qdisc == ""
+
+    @pytest.mark.asyncio
+    async def test_the_failed_guard_command_is_named_as_otto_wrote_it(self) -> None:
+        rejected = _guards()[1]
+        host = Elevating(id="test1", watch=_guards(), fail_on=rejected)
+        with pytest.raises(LinkCommandFailedError) as failed:
+            await _impair(host, D50, protection=_protection())
+        assert str(failed.value) == (
+            f"guard failed on test1/{DEV}: {rejected!r} did not succeed: scripted"
+        )
 
     @pytest.mark.asyncio
     async def test_a_failed_guard_on_a_live_scoped_tree_puts_the_tree_back(self) -> None:

@@ -79,6 +79,7 @@ from .placement import LinkInfo, device_named, may_be_a_number, parse_ip_link
 from .receive import (
     HOOK,
     NOT_CREATED,
+    CommandRejectedError,
     HookKind,
     OwnDevice,
     ReceiveSide,
@@ -109,6 +110,7 @@ from .receive import (
     remove_device,
     roots_pattern,
     run_checked,
+    said_by,
     serving_device,
 )
 from .rollback import (
@@ -126,6 +128,7 @@ from .rollback import (
     in_the_way,
     is_gone,
     is_guarded,
+    look_line,
     may_restore,
     not_known,
     part_of,
@@ -934,6 +937,10 @@ class SiteChange:
     it is there before they are sent. A read that verified the change starts the list anew. Nothing
     locks an interface, so a rollback and a take-down go ahead only over one of these
     (see :meth:`made`). Anything else is somebody else's."""
+
+    rejected: str = field(default="", kw_only=True)
+    """The first command that the host rejected when a tree was last sent, and what it said. The
+    read after it judges the change, and whoever says that it failed says this too."""
 
     guarding: Guard | None = field(default=None, kw_only=True)
     """The guard whose commands this change has sent, or began to."""
@@ -2267,6 +2274,7 @@ async def _apply(
     read after them.
     """
     host, impairer = change.host, change.impairer
+    change.rejected = ""
     plan = site_plan(impairer, device, current=current, target=target, refresh=refresh)
     if plan.new_root:
         change.states += [NOTHING, Part(bare=True)]
@@ -2289,9 +2297,16 @@ async def _apply(
                 f"guard failed on {host.id}/{device}: the guard read back is "
                 f"{_describe_guard(read)}, not {_describe_guard(target.guard)}"
             )
+
+    async def send(command: str) -> bool:
+        ran = await _root_run(host, command)
+        if not ran.is_ok and not change.rejected:
+            change.rejected = CommandRejectedError(host, command, said_by(ran)).what
+        return ran.is_ok
+
     succeeded = True
     for command in plan.clear_first:
-        await (run_checked if rebuild else _root_run)(host, command)
+        await (run_checked(host, command) if rebuild else send(command))
     after, last = part_of(target, change.selector, asked=True), len(plan.impair_phase)
     of = after if after.params is not None else part_of(current, change.selector)
     for nth, command in enumerate(plan.impair_phase, 1):
@@ -2299,10 +2314,21 @@ async def _apply(
             change.states.append(after)
         elif nth == 1:
             change.states.append(replace(of, half=True))
-        succeeded = (await _root_run(host, command)).is_ok and succeeded
+        succeeded = await send(command) and succeeded
         if not succeeded and after.params is not None:
             break
     return succeeded
+
+
+@contextlib.contextmanager
+def _with_what_was_rejected(change: SiteChange) -> Generator[None]:
+    """Add the command of *change* that the host rejected to the error of a read that judges it."""
+    try:
+        yield
+    except (LinkCommandFailedError, LinkHostUnreachableError) as e:
+        if change.rejected and change.rejected not in str(e):
+            e.args = (f"{e}; {change.rejected}",)
+        raise
 
 
 async def _connect(
@@ -2336,9 +2362,10 @@ async def _connect(
         built = await rebuild_tree(change, device, target, current)
     if view.side is None:
         return built
-    wrong = _difference(built, (await change.read_tree(device)).state)
-    if wrong is not None:
-        raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
+    with _with_what_was_rejected(change):
+        wrong = _difference(built, (await change.read_tree(device)).state)
+        if wrong is not None:
+            raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
     if view.side.hook is HookKind.NONE:
         await attach(host, netdev, device, change.created)
     return built
@@ -2594,10 +2621,11 @@ async def impair_site(
         ensure_can_build(impairer, target.state)
         change.touched = True
         await _apply(change, device, current=state, target=target.state, refresh=target.refresh)
-    read = await change.view()
-    wrong = _missing_from(change, target.state, read, served=target.state.kind != "clean")
-    if wrong is not None:
-        raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
+    with _with_what_was_rejected(change):
+        read = await change.view()
+        wrong = _missing_from(change, target.state, read, served=target.state.kind != "clean")
+        if wrong is not None:
+            raise LinkCommandFailedError(f"{VERIFY_FAILED} on {host.id}/{device}: {wrong}")
     change.verified = read
     change.created.clear()
     change.emptied = read.side is not None and target.state.kind == "clean"
@@ -2762,6 +2790,10 @@ async def _clear(change: SiteChange) -> None:
     change.emptied = site.way is Way.IN and target.kind == "clean"
 
     async def clear() -> None:
+        with _with_what_was_rejected(change):
+            await send()
+
+    async def send() -> None:
         sent = await _apply(change, device, current=state, target=target)
         outputs = await change.read_tree(device)
         still = outputs.state
@@ -2774,7 +2806,7 @@ async def _clear(change: SiteChange) -> None:
         change.cleared = gone and state.kind != "clean"
         if outputs.root is RootKind.NONE:
             change.states = [NOTHING]
-        wrong = _difference(target, still) if gone else "impairment still present"
+        wrong = _difference(target, still) if gone else _still_there(change)
         if wrong is not None:
             raise LinkCommandFailedError(f"repair failed on {change.where}: {wrong}")
         change.root_removed = sent and target.kind == "clean"
@@ -2786,6 +2818,20 @@ async def _clear(change: SiteChange) -> None:
         from ..lifecycle import compensate
 
         await compensate(clear(), what=f"the clear on {change.where}")
+
+
+def _still_there(change: SiteChange) -> str:
+    """Say that what a clear was to take away is still there, wholly or in part.
+
+    A port goes in several commands. When the host rejected one of them, some of the others may
+    have taken part of it away, and nobody but a person can tell what to do with the rest.
+    """
+    if change.selector is None or not change.rejected:
+        return "impairment still present"
+    return (
+        f"{change.rejected}; port {change.selector.describe()} may be partly removed: "
+        f"'{look_line(change)}' shows what is left"
+    )
 
 
 def _is_left_by_a_port(impairer: LinkImpairer, view: SiteView) -> bool:

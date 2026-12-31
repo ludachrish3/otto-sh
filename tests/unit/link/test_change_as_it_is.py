@@ -382,6 +382,7 @@ async def test_the_sweeps_command_log_and_warnings(way: str, caplog) -> None:
     A device of otto's is found again by its name, so there the sweep is the advice.
     """
     where = "test1/eth9" if way == "sent" else "test1/eth1.100 (in)"
+    device = "eth9" if way == "sent" else "ottoifb2"
     lab, host = await _left_by_no_link(way)
     report = await repair_all(lab=lab)
     assert _sent(host) == _lines(SENT_SWEPT if way == "sent" else RECEIVED_SWEPT)
@@ -396,7 +397,12 @@ async def test_the_sweeps_command_log_and_warnings(way: str, caplog) -> None:
     assert _sent(host) == _lines(SENT_REJECTED if way == "sent" else RECEIVED_REJECTED)
     assert (report.interfaces, report.failures, report.skipped) == (
         [],
-        [f"{where}: repair failed on {where}: impairment still present"],
+        [
+            (
+                f"{where}: repair failed on {where}: impairment still present; "
+                f"'tc qdisc del dev {device} root' did not succeed: broken"
+            )
+        ],
         [],
     )
     assert _warnings(caplog) == [

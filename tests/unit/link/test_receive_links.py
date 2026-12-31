@@ -1493,7 +1493,10 @@ class TestTheSweepOfWhatIsSent:
         )
         report = await repair_all(lab=lab)
         [failure], [skipped] = report.failures, report.skipped
-        assert failure == "test1/eth2: repair failed on test1/eth2: impairment still present"
+        assert failure == (
+            "test1/eth2: repair failed on test1/eth2: impairment still present; "
+            "'tc qdisc del dev eth2 root' did not succeed: broken"
+        )
         assert skipped.startswith("test1/eth4: test1/eth4 has a foreign qdisc")
         assert report.interfaces == ["test1/eth3"]
         assert test1.tree("eth4").qdisc == UNMARKED
