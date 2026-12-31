@@ -7,7 +7,9 @@ is written last, a manifest held to its digest, and the list of tags. Every fail
 
 Time is a ``time.monotonic()`` *deadline*: each request's socket timeout is the lesser of
 :data:`SOCKET_TIMEOUT_S` and what is left. A stream that trickles is not stopped here; the caller
-runs this under a limit that kills.
+runs this under a limit that kills. A 404 to a read is asked again for :data:`ABSENT_LIMIT_S`,
+inside the deadline, before it is the answer; only :meth:`Package.digest_of`, which asks whether a
+tag is there, takes the first one.
 """
 
 import base64
@@ -20,16 +22,23 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from otto.utils import WaitTimeoutError, wait_for
 
 SOCKET_TIMEOUT_S = 30.0
 """The longest one request that reads may wait on its socket."""
 UPLOAD_TIMEOUT_S = 600.0
 """The longest one request that writes may wait on its socket: the registry commits a blob of
 3 GB before it gives the final answer to the PUT of it, and again before the manifest's."""
+ABSENT_LIMIT_S = 15.0
+"""How long a read of something that exists is asked again while the answer is 404. GitHub gives
+a wrong 404 at times: to one job while others of the same second read the package, and for a digest
+it named a second before."""
+ABSENT_POLL_S = 2.0
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 ARTIFACT_TYPE = "application/vnd.otto.bed.workspaces"
 EMPTY_TYPE = "application/vnd.oci.empty.v1+json"
@@ -107,8 +116,70 @@ class Package:
 
     # -- requests ---------------------------------------------------------------------------
 
+    def _ask(
+        self,
+        request: urllib.request.Request,
+        what: str,
+        deadline: "float | None",
+        socket_timeout: float,
+    ) -> "tuple[int, Any]":
+        """Send *request*; return the status, whatever it is, and the open answer."""
+        try:
+            try:
+                answer = urllib.request.urlopen(request, timeout=_timeout(deadline, socket_timeout))  # noqa: S310
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc
+        except RegistryError:
+            raise
+        except urllib.error.URLError as exc:
+            raise RegistryError(f"{what}: cannot reach the registry: {exc.reason}") from exc
+        except ValueError as exc:  # its text can hold the whole header, the token in it
+            raise RegistryError(f"{what}: {type(exc).__name__}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise RegistryError(f"{what}: {type(exc).__name__}: {exc}") from exc
+        return answer.status, answer
+
+    def _ask_past_404(
+        self,
+        build: "Callable[[], urllib.request.Request]",
+        what: str,
+        deadline: "float | None",
+        socket_timeout: float,
+    ) -> "tuple[int, Any]":
+        """As :meth:`_ask`, asked again while the status is 404; the 404 that stays is returned.
+
+        Each try is a request of its own from *build*, since ``urllib`` counts the redirects of a
+        request object. None starts once the time to ask again is over.
+        """
+        until = time.monotonic() + ABSENT_LIMIT_S
+        if deadline is not None:
+            until = min(until, deadline)
+        held = [self._ask(build(), what, deadline, socket_timeout)]
+
+        def found() -> bool:
+            if held[0][0] == _NOT_FOUND and time.monotonic() < until:
+                held[0][1].close()
+                held[0] = self._ask(build(), what, deadline, socket_timeout)
+            return held[0][0] != _NOT_FOUND
+
+        if held[0][0] != _NOT_FOUND:
+            return held[0]
+        try:
+            with suppress(WaitTimeoutError):
+                wait_for(
+                    found,
+                    max(until - time.monotonic(), 0),
+                    interval=ABSENT_POLL_S,
+                    probe_first=False,
+                    on_timeout=f"{what}: still 404",
+                )
+        except BaseException:
+            held[0][1].close()
+            raise
+        return held[0]
+
     @contextmanager
-    def _call(
+    def _call(  # noqa: PLR0913 -- one keyword for each fact of a request
         self,
         method: str,
         url: str,
@@ -121,39 +192,41 @@ class Package:
         headers: "Mapping[str, str] | None" = None,
         data: Any = None,
         socket_timeout: float = SOCKET_TIMEOUT_S,
+        absent_ok: bool = False,
     ) -> "Generator[tuple[int, Any]]":
         """Yield the status and the open answer of a request whose status is in *accept*.
+
+        A GET is asked again while the answer is 404, unless *absent_ok* says that the first
+        404 is an answer.
 
         The login goes in an unredirected header, so a redirect (to the blob store) never carries
         it.
         """
-        request = urllib.request.Request(  # noqa: S310 -- the address is the caller's
-            url, data=data, method=method, headers=dict(headers or {})
-        )
-        if bearer:
-            request.add_unredirected_header("Authorization", f"Bearer {bearer}")
-        elif basic and self.token:
-            pair = f"{self.user or 'token'}:{self.token}".encode()
-            request.add_unredirected_header(
-                "Authorization", "Basic " + base64.b64encode(pair).decode()
+
+        def build() -> urllib.request.Request:
+            request = urllib.request.Request(  # noqa: S310 -- the address is the caller's
+                url, data=data, method=method, headers=dict(headers or {})
             )
-        try:
-            try:
-                answer = urllib.request.urlopen(request, timeout=_timeout(deadline, socket_timeout))  # noqa: S310
-                status = answer.status
-            except urllib.error.HTTPError as exc:
-                answer, status = exc, exc.code
-        except RegistryError:
-            raise
-        except urllib.error.URLError as exc:
-            raise RegistryError(f"{what}: cannot reach the registry: {exc.reason}") from exc
-        except (OSError, http.client.HTTPException, ValueError) as exc:
-            raise RegistryError(f"{what}: {type(exc).__name__}: {exc}") from exc
+            if bearer:
+                request.add_unredirected_header("Authorization", f"Bearer {bearer}")
+            elif basic and self.token:
+                pair = f"{self.user or 'token'}:{self.token}".encode()
+                request.add_unredirected_header(
+                    "Authorization", "Basic " + base64.b64encode(pair).decode()
+                )
+            return request
+
+        if method == "GET" and not absent_ok:
+            status, answer = self._ask_past_404(build, what, deadline, socket_timeout)
+        else:
+            status, answer = self._ask(build(), what, deadline, socket_timeout)
         try:
             if status not in accept:
                 raise StatusError(what, status)
             yield status, answer
-        except (OSError, http.client.HTTPException, ValueError) as exc:
+        except ValueError as exc:  # its text can hold the whole header, the token in it
+            raise RegistryError(f"{what}: {type(exc).__name__}") from exc
+        except (OSError, http.client.HTTPException) as exc:
             raise RegistryError(f"{what}: {type(exc).__name__}: {exc}") from exc
         finally:
             answer.close()
@@ -222,6 +295,7 @@ class Package:
             what=what,
             bearer=bearer,
             headers={"Accept": _ACCEPT},
+            absent_ok=absent_ok,
         ) as (status, answer):
             if status == _NOT_FOUND:
                 return None
@@ -343,9 +417,9 @@ class Package:
         if "sha256:" + hasher.hexdigest() != layer.digest:
             raise RegistryError(f"{what} does not hash to its digest")
 
-    def tags(self) -> "list[str]":
+    def tags(self, deadline: float) -> "list[str]":
         """Return every tag of the package, reading each page the ``Link`` header names."""
-        bearer = self._bearer_for("pull", None)
+        bearer = self._bearer_for("pull", deadline)
         url: "str | None" = self._url("tags", "list") + "?n=100"
         found: "list[str]" = []
         seen: "set[str]" = set()
@@ -354,7 +428,7 @@ class Package:
                 raise RegistryError("the tag pages do not end")
             seen.add(url)
             with self._call(
-                "GET", url, deadline=None, accept=(200,), what="the tag list", bearer=bearer
+                "GET", url, deadline=deadline, accept=(200,), what="the tag list", bearer=bearer
             ) as (_, answer):
                 document = _parsed(self._read(answer, "the tag list"), "the tag list")
                 link = answer.headers.get("Link", "")

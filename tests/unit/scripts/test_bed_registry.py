@@ -19,7 +19,9 @@ TOKEN = "s3cret-pat-value"
 
 
 @pytest.fixture
-def fake():
+def fake(monkeypatch):
+    monkeypatch.setattr(registry, "ABSENT_LIMIT_S", 0.05)
+    monkeypatch.setattr(registry, "ABSENT_POLL_S", 0.01)
     server = FakeRegistry()
     server.start()
     yield server
@@ -47,6 +49,143 @@ def test_a_tag_that_is_not_there_is_none_and_nothing_else_is(fake, status):
     fake.answers[("GET", f"/v2/{NAME}/manifests/")] = (status, b"no")
     with pytest.raises(RegistryError, match=str(status)):
         package.digest_of("host-1", _soon())
+
+
+_THERE = _image_manifest([])
+_BLOB = Layer(digest_of(b"blob"), 4)
+
+
+def _status_read(status: int) -> int:
+    """*status*, or the error the client raises itself where any status is an answer."""
+    if status != 200:
+        raise RegistryError(f"answered {status}")
+    return status
+
+
+_READS = {
+    "the token": ("/token", lambda p: p.manifest(digest_of(_THERE), _soon())),
+    "a manifest": ("/v2/", lambda p: p.manifest(digest_of(_THERE), _soon())),
+    "a status": ("/v2/", lambda p: _status_read(p.manifest_status(digest_of(_THERE), _soon()))),
+    "a blob": (f"/v2/{NAME}/blobs/", lambda p: p.read_blob(_BLOB, bytearray, _soon())),
+    "the tags": (f"/v2/{NAME}/tags/", lambda p: p.tags(_soon())),
+    "the metadata": ("/users/", lambda p: _status_read(p.get(f"{p.address}/users/x", _soon())[0])),
+}
+
+
+@pytest.fixture
+def full(fake):
+    """The package with one of everything a read of :data:`_READS` asks for."""
+    fake.manifests[digest_of(_THERE)] = _THERE
+    fake.blobs[_BLOB.digest] = b"blob"
+    fake.pages = [["host-1"]]
+    fake.metadata = b"{}"
+    return fake
+
+
+@pytest.mark.parametrize("what", _READS)
+def test_a_wrong_404_to_a_read_is_asked_again(full, monkeypatch, what):
+    monkeypatch.setattr(registry, "ABSENT_LIMIT_S", 5)
+    prefix, read = _READS[what]
+    full.wrong_404s["GET", prefix] = 2
+    read(_package(full))
+    assert full.wrong_404s["GET", prefix] == 0
+
+
+@pytest.mark.parametrize("what", _READS)
+def test_a_404_that_stays_is_the_answer(full, what):
+    prefix, read = _READS[what]
+    full.wrong_404s["GET", prefix] = 1000
+    with pytest.raises(RegistryError, match="404"):
+        read(_package(full))
+
+
+def test_a_tag_that_is_not_there_is_asked_for_once(fake, monkeypatch):
+    monkeypatch.setattr(registry, "ABSENT_LIMIT_S", 5)
+    assert _package(fake).digest_of("host-1", _soon()) is None
+    assert len([s for s in fake.seen if "/manifests/" in s.path]) == 1
+
+
+class _Answer:
+    """An open answer that says whether it was closed."""
+
+    closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _Clocked:
+    """A clock that only moves when it is slept on, and a client whose every answer is a 404."""
+
+    def __init__(self, monkeypatch, limit: float) -> None:
+        self.now, self.asked, self.answers = 1000.0, [], []
+        monkeypatch.setattr(registry, "ABSENT_LIMIT_S", limit)
+        monkeypatch.setattr(registry, "ABSENT_POLL_S", 2.0)
+        monkeypatch.setattr(time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(time, "sleep", self._sleep)
+        monkeypatch.setattr(Package, "_ask", self._ask)
+
+    def _sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def _ask(self, *_args):
+        self.asked.append(self.now - 1000.0)
+        self.answers.append(_Answer())
+        return 404, self.answers[-1]
+
+
+@pytest.mark.parametrize(("limit", "left"), [(15.0, 60.0), (60.0, 15.0)], ids=["limit", "deadline"])
+def test_no_request_starts_once_the_time_to_ask_again_is_over(monkeypatch, limit, left):
+    clocked = _Clocked(monkeypatch, limit)
+    with pytest.raises(RegistryError, match="404"):
+        Package(NAME, "actor", TOKEN).manifest("sha256:" + "0" * 64, 1000.0 + left)
+    assert clocked.asked[0] == 0
+    assert clocked.asked[-1] == 14
+    assert all(answer.closed for answer in clocked.answers)
+
+
+def test_an_interrupted_wait_leaves_no_answer_open(monkeypatch):
+    clocked = _Clocked(monkeypatch, 15.0)
+
+    def interrupted(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(time, "sleep", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        Package(NAME, "actor", TOKEN).manifest("sha256:" + "0" * 64, 1060.0)
+    assert [answer.closed for answer in clocked.answers] == [True]
+
+
+def test_a_redirected_blob_is_asked_for_as_often_as_any_read(full, monkeypatch):
+    """The store behind the redirect says 404: each try is a request of its own, not one loop."""
+    monkeypatch.setattr(registry, "ABSENT_LIMIT_S", 5)
+    full.wrong_404s["GET", "/store/"] = 12
+    got = bytearray()
+    _package(full).read_blob(_BLOB, got.extend, _soon())
+    assert bytes(got) == b"blob"
+
+
+def test_a_token_that_makes_no_header_is_not_in_the_error(fake):
+    fake.answers[("GET", "/token")] = (200, json.dumps({"token": "s3cret-bearer\n"}).encode())
+    with pytest.raises(RegistryError) as caught:
+        _package(fake).digest_of("host-1", _soon())
+    assert "s3cret-bearer" not in str(caught.value)
+    assert "ValueError" in str(caught.value)
+
+
+def test_the_tag_list_keeps_to_the_deadline(fake):
+    fake.pages = [["host-1"]]
+    with pytest.raises(RegistryError, match="ran out"):
+        _package(fake).tags(time.monotonic() - 1)
+    assert fake.seen == []
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+def test_any_other_answer_to_a_read_is_taken_at_once(fake, status):
+    fake.answers[("GET", "/v2/")] = (status, b"no")
+    with pytest.raises(RegistryError, match=str(status)):
+        _package(fake).manifest("sha256:" + "0" * 64, _soon())
+    assert len([s for s in fake.seen if "/manifests/" in s.path]) == 1
 
 
 def test_a_refused_connection_is_a_registry_error_with_its_cause():
@@ -254,7 +393,7 @@ def test_an_upload_that_is_not_accepted_with_a_location_is_an_error(fake, tmp_pa
 
 def test_tags_reads_every_page(fake):
     fake.pages = [["a", "b"], ["c"]]
-    assert _package(fake).tags() == ["a", "b", "c"]
+    assert _package(fake).tags(_soon()) == ["a", "b", "c"]
     assert sum(1 for s in fake.seen if s.path.endswith("/tags/list")) == 2
 
 

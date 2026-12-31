@@ -741,6 +741,21 @@ _PUSHED = re.compile(r"digest: (sha256:[0-9a-f]{64}) size: \d+")
 _PRIVATE_AS_ANSWERED = (401, 403)
 
 
+class RefusedError(BedError):
+    """This run may not publish: the message is the reason, in a line."""
+
+
+def _run_refusal(environ: "Mapping[str, str]", package: Package) -> str:
+    """Return why a run like this one never publishes; nothing is asked for it."""
+    if environ.get("GITHUB_REPOSITORY") != REPOSITORY:
+        return f"this is not a run of {REPOSITORY}"
+    if environ.get("GITHUB_REF") != SOURCE_REF:
+        return f"this is not a run of {SOURCE_REF}"
+    if not package.token:
+        return "there is no token"
+    return ""
+
+
 def refusal(environ: "Mapping[str, str]", package: Package) -> str:
     """Return why this run may not publish, or an empty string when it may.
 
@@ -748,14 +763,12 @@ def refusal(environ: "Mapping[str, str]", package: Package) -> str:
     ``private`` (a push by a workflow to a name that does not exist makes a public package, and
     that cannot be undone), the manifest of one tag that exists must be readable with the token,
     and the same one must be refused without a login with 401 or 403. Any other answer, a 429
-    too, is a refusal: nothing is pushed on a doubt.
+    too, is a refusal: nothing is pushed on a doubt. A 404 counts once
+    the client has asked again for a while (``registry.ABSENT_LIMIT_S``).
     """
-    if environ.get("GITHUB_REPOSITORY") != REPOSITORY:
-        return f"this is not a run of {REPOSITORY}"
-    if environ.get("GITHUB_REF") != SOURCE_REF:
-        return f"this is not a run of {SOURCE_REF}"
-    if not package.token:
-        return "there is no token"
+    reason = _run_refusal(environ, package)
+    if reason:
+        return reason
     deadline = time.monotonic() + VERIFY_LIMIT_S
     try:
         return _package_refusal(environ.get("GITHUB_API_URL") or GITHUB_API, package, deadline)
@@ -775,7 +788,7 @@ def _package_refusal(api: str, package: Package, deadline: float) -> str:
         return f"GitHub's metadata of {package.name} is not JSON"
     if visibility != "private":
         return f"GitHub says {package.name} is {visibility!r}, not 'private'"
-    tags = package.tags()
+    tags = package.tags(deadline)
     if not tags:
         return f"{package.name} has no tag to read: the set-up by hand comes first"
     with_token = package.manifest_status(tags[0], deadline)
@@ -917,6 +930,27 @@ def _publish_image(
     return found[-1]
 
 
+def _published(shell: Shell, package: Package, tag: str) -> bool:
+    """Return whether the package holds *tag*, signed by ``main``, and say what was found.
+
+    Raises:
+        BedError: the registry does not say whether the tag is there, or it is and its signature
+            cannot be checked.
+    """
+    try:
+        present = package.digest_of(tag, time.monotonic() + VERIFY_LIMIT_S)
+    except RegistryError as exc:
+        raise BedError(f"whether {tag} is published cannot be told: {exc}") from exc
+    if present is None:
+        return False
+    verdict, reason = trust(shell, package, present, tag)
+    if verdict is Trust.UNKNOWN:
+        raise BedError(f"{tag} is left as it is: {reason}")
+    signed = verdict is Trust.SIGNED
+    print(f"{tag}: {'published already; ' if signed else ''}{reason}", flush=True)
+    return signed
+
+
 def publish(
     shell: Shell,
     package: Package,
@@ -931,26 +965,31 @@ def publish(
     of ``docker push`` for an image), never one looked up by the tag, which is what the run signs.
     An empty string means the part was there and is signed. A part with no signature at all, or
     signed for another tag, is made again under its tag; one whose signature cannot be checked
-    is left as it is and is an error. *environ* is what :func:`refusal` reads, asked again right
-    before the upload.
+    is left as it is and is an error. *environ* is what :func:`refusal` reads. That check comes
+    after the first look at the tag, since a part that is there needs no permission to push, and
+    again right before the upload. Once the package has answered it, the tag is looked for a
+    second time: the first look may have been told, wrongly, that there is none.
 
     Raises:
         InputsError: the key cannot be computed.
+        RefusedError: this run may not publish.
         BedError: a command fails, or a signature cannot be checked.
         RegistryError: the registry does not answer as it should.
     """
+    reason = _run_refusal(environ, package)
+    if reason:
+        raise RefusedError(reason)
     inputs = part_inputs(part, root)
     tag = tag_of(part, inputs)
     _show_inputs(tag, inputs)
-    present = package.digest_of(tag, time.monotonic() + VERIFY_LIMIT_S)
-    if present is not None:
-        verdict, reason = trust(shell, package, present, tag)
-        if verdict is Trust.SIGNED:
-            print(f"{tag}: published already; {reason}", flush=True)
-            return ""
-        if verdict is Trust.UNKNOWN:
-            raise BedError(f"{tag} is left as it is: {reason}")
-        print(f"{tag}: {reason}; making it again", flush=True)
+    if _published(shell, package, tag):
+        return ""
+    reason = refusal(environ, package)
+    if reason:
+        raise RefusedError(reason)
+    if _published(shell, package, tag):
+        return ""
+    print(f"{tag}: making it", flush=True)
     with tempfile.TemporaryDirectory(prefix="bed-publish-") as directory:
         scratch = Path(directory)
         if part.startswith(WORKSPACES):
@@ -1250,11 +1289,10 @@ def main(
         if args.command == "fetch":
             fetch(shell or RealShell(), package, what, args.directory, root)
             return 0
-        reason = refusal(env, package)
-        if reason:
-            print(f"ready_images: not publishing {what}: {reason}", file=sys.stderr)
-            return 1
         digest = publish(shell or RealShell(), package, what, root, environ=env)
+    except RefusedError as exc:
+        print(f"ready_images: not publishing {what}: {exc}", file=sys.stderr)
+        return 1
     except (BedError, RegistryError, OSError) as exc:
         print(f"ready_images: {what}: {exc}", file=sys.stderr)
         return 1
