@@ -302,10 +302,10 @@ def test_the_view_is_exactly_the_labs_each_lane_it_runs_needs(key):
     assert set(RUNNER_LANES[key].labs.split(",")) == set(needs)
 
 
-def test_the_modules_lane_needs_the_unix_lab_on_the_local_bed_and_its_own_on_a_runner():
-    """The same line: with no view it asks for the lab of test1 and test2, with the runner's
-    view for the lab of the module guests."""
-    assert _labs_a_lane_needs("make coverage-bed-modules") == ["unix"]
+def test_the_modules_lane_needs_the_lab_of_the_module_guests_on_every_bed():
+    """The same line, whatever the view: the lab of the module guests, never the lab of test1."""
+    assert _labs_a_lane_needs("make coverage-bed-modules") == ["modules"]
+    assert _labs_a_lane_needs("make coverage-bed-modules", "unix") == ["modules"]
     assert _labs_a_lane_needs("make coverage-bed-modules", "modules") == ["modules"]
 
 

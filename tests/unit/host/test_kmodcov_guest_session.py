@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from tests._fixtures import kmodcov_guests
+from scripts.bed.common import BedError
+from tests._fixtures import kmodcov_guests, module_hosts
 from tests.e2e.cov import _kmodcov_guests as guests
 
 GUEST = "kg54-64"
@@ -49,7 +50,23 @@ class _Hop:
         return any("systemctl start" in c for c in self.calls)
 
 
+def _module_guests(monkeypatch, answer: "list[str] | BedError" = ()) -> "list[object]":
+    """Make the module guests' hops answer *answer* (units up, or an error); return cells asked."""
+    asked: "list[object]" = []
+
+    def running(cell, hops):
+        asked.append((cell, tuple(hops)))
+        if isinstance(answer, BedError):
+            raise answer
+        return list(answer)
+
+    monkeypatch.setattr(module_hosts, "bed_cell", lambda: "the bed's cell")
+    monkeypatch.setattr(guests.module_guests, "running", running)
+    return asked
+
+
 def _bed(monkeypatch, installed: "tuple[int, str]", **kw: Any) -> _Hop:
+    _module_guests(monkeypatch)
     hop = _Hop(installed, **kw)
     monkeypatch.setattr(guests, "_hop", hop)
     monkeypatch.setattr(guests, "_copy_console_log", lambda _guest, _dest: None)
@@ -138,3 +155,105 @@ def test_an_active_unit_is_still_refused_as_active(monkeypatch, tmp_path):
     with pytest.raises(guests.GuestAlreadyRunning):
         _boot(tmp_path)
     assert not hop.started
+
+
+def test_an_old_kernel_guest_is_refused_while_a_module_guest_runs(monkeypatch, tmp_path):
+    hop = _bed(monkeypatch, _image(kmodcov_guests.pinned_sha256(f"{GUEST}.bzImage")))
+    asked = _module_guests(monkeypatch, ["ubumod2.service"])
+    with pytest.raises(guests.ModuleGuestRunning) as refused:
+        _boot(tmp_path)
+    assert asked == [("the bed's cell", (guests.HOP,))], "only test1 is asked"
+    message = str(refused.value)
+    assert "ubumod2.service" in message
+    assert GUEST in message
+    assert "make bed-reap" in message
+    assert "compiler tests" in message, "a run that left them out says where the stop comes from"
+    assert not any(c.startswith("sha256sum") for c in hop.calls), "refused before the hash"
+    assert not hop.started
+
+
+def test_an_old_kernel_guest_is_refused_when_the_module_guests_cannot_be_asked(
+    monkeypatch, tmp_path
+):
+    hop = _bed(monkeypatch, _image(kmodcov_guests.pinned_sha256(f"{GUEST}.bzImage")))
+    _module_guests(monkeypatch, BedError("the state of ubumod1.service could not be read in test1"))
+    with pytest.raises(guests.ModuleGuestRunning, match="could not be read in test1"):
+        _boot(tmp_path)
+    assert not any(c.startswith("sha256sum") for c in hop.calls)
+    assert not hop.started
+
+
+def test_an_old_kernel_guest_starts_when_no_module_guest_runs(monkeypatch, tmp_path):
+    pin = kmodcov_guests.pinned_sha256(f"{GUEST}.bzImage")
+    hop = _bed(monkeypatch, _image(pin))
+    asked = _module_guests(monkeypatch, [])
+    assert _boot(tmp_path).image_sha256 == pin
+    assert len(asked) == 1
+    assert hop.started
+
+
+def _process_and_guests(
+    monkeypatch, *, held: "BedError | None" = None, leaving=None
+) -> "list[str]":
+    """Script the lease check, the readiness check and the leaving; return what they saw."""
+    seen: "list[str]" = []
+
+    def hold(cell, pid):
+        seen.append(f"hold {cell} {pid}")
+        if held is not None:
+            raise held
+
+    def leave(cell, pid):
+        seen.append(f"leave {cell} {pid}")
+        if leaving is not None:
+            raise leaving
+
+    monkeypatch.setattr(module_hosts, "bed_cell", lambda: "the cell")
+    monkeypatch.setattr(guests.module_guests, "hold", hold)
+    monkeypatch.setattr(guests.module_guests, "leave", leave)
+    monkeypatch.setattr(module_hosts, "require_guests", lambda: seen.append("ready"))
+    return seen
+
+
+def test_the_compiler_tests_hold_the_lease_find_the_guests_ready_and_stop_them_at_the_end(
+    monkeypatch,
+):
+    import os
+
+    seen = _process_and_guests(monkeypatch)
+    with guests.module_guests_of_this_process():
+        seen.append("tests")
+    me = os.getpid()
+    assert seen == [f"hold the cell {me}", "ready", "tests", f"leave the cell {me}"]
+
+
+def test_a_process_without_the_lease_fails_before_the_first_test_and_names_the_command(
+    monkeypatch,
+):
+    from scripts.bed import module_guests
+
+    seen = _process_and_guests(monkeypatch, held=BedError(module_guests.NOT_HELD))
+    with (
+        pytest.raises(BedError, match="make bed-lease"),
+        guests.module_guests_of_this_process(),
+    ):
+        seen.append("tests")
+    assert "tests" not in seen
+    assert not any(line.startswith("leave") for line in seen)
+
+
+def test_a_guest_lost_or_not_stopped_is_an_error_of_the_module(monkeypatch):
+    seen = _process_and_guests(monkeypatch, leaving=BedError("module guest ubumod1 on test1 ended"))
+    with pytest.raises(BedError, match="ended"), guests.module_guests_of_this_process():
+        seen.append("tests")
+    assert "tests" in seen
+
+
+def test_the_leaving_is_made_when_a_test_failed_too(monkeypatch):
+    seen = _process_and_guests(monkeypatch)
+    with (
+        pytest.raises(AssertionError, match="a test failed"),
+        guests.module_guests_of_this_process(),
+    ):
+        raise AssertionError("a test failed")
+    assert sum(line.startswith("leave") for line in seen) == 1

@@ -14,8 +14,8 @@ from scripts import captures_module_guest as cmg
 from scripts import lab_health
 from scripts import refresh_docs_captures as rdc
 from scripts.render_chaos_guest_seed import module_guests
-from tests._fixtures.lease_env import VIEW_ENV
-from tests._fixtures.module_hosts import CHILD_ENV, module_hosts
+from tests._fixtures import module_hosts as module_hosts_module
+from tests._fixtures.module_hosts import GuestsNotReadyError, module_hosts
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -35,10 +35,10 @@ def _lab(path: Path, hosts: int = 1) -> Path:
     return path
 
 
-@pytest.fixture
-def guest_view(monkeypatch):
-    monkeypatch.delenv(CHILD_ENV, raising=False)
-    monkeypatch.setenv(VIEW_ENV, f"unix,{FIRST.lab}")
+@pytest.fixture(autouse=True)
+def guests_are_up(monkeypatch):
+    """The check that the guests are up asks a hop; nothing here has one."""
+    monkeypatch.setattr(module_hosts_module, "require_guests", lambda *a, **k: None)
 
 
 def _stand_in(monkeypatch, program: str) -> list[list[str]]:
@@ -53,16 +53,23 @@ def _stand_in(monkeypatch, program: str) -> list[list[str]]:
     return asked
 
 
-def test_the_local_bed_has_no_guest_and_opens_nothing(monkeypatch):
-    monkeypatch.delenv(CHILD_ENV, raising=False)
-    monkeypatch.setenv(VIEW_ENV, "")
+def test_guests_that_are_not_up_are_refused_naming_the_command_and_nothing_is_opened(
+    monkeypatch,
+):
     asked = _stand_in(monkeypatch, _SERVE)
-    with cmg.module_guest() as guest:
-        assert guest is None
+
+    def missing(*_a, **_k) -> None:
+        raise GuestsNotReadyError("run `make module-guests`")
+
+    monkeypatch.setattr(module_hosts_module, "require_guests", missing)
+    with (
+        pytest.raises(cmg.ModuleGuestError, match="make module-guests"),
+        cmg.module_guest(),
+    ):
+        pytest.fail("the block ran without guests")
     assert asked == []
 
 
-@pytest.mark.usefixtures("guest_view")
 def test_the_first_guest_is_reached_through_its_hop_and_built_for(monkeypatch):
     asked = _stand_in(monkeypatch, _SERVE)
     with cmg.module_guest() as guest:
@@ -74,7 +81,6 @@ def test_the_first_guest_is_reached_through_its_hop_and_built_for(monkeypatch):
     assert not cmg._answers(guest.port), "the forward outlived the run"
 
 
-@pytest.mark.usefixtures("guest_view")
 def test_an_ssh_that_ends_is_an_error_that_names_the_guest(monkeypatch):
     _stand_in(monkeypatch, "raise SystemExit(5)")
     with (
@@ -84,7 +90,6 @@ def test_an_ssh_that_ends_is_an_error_that_names_the_guest(monkeypatch):
         pytest.fail("the block ran without a way to the guest")
 
 
-@pytest.mark.usefixtures("guest_view")
 def test_an_ssh_that_ends_during_the_run_is_said(monkeypatch, capsys):
     _stand_in(monkeypatch, _SERVE)
     started = []

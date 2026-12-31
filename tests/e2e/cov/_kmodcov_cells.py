@@ -45,7 +45,7 @@ versions; what it expects is read from the modules (:func:`version_mismatches`).
 ``.tmp_<unit>.gcno``; :attr:`CellBuild.objects` holds the names found.
 
 Those trees are shared: the bed e2es build an AArch64 kernel-module half there
-for the bed's hosts, and the kernel-build columns check the demo's tree reads
+for the module guests, and the kernel-build columns check the demo's tree reads
 back as they found it. So a cell keeps them as it found them
 (:func:`trees_kept_as_found` over :data:`IN_PLACE_TREES`): its modules sit at the
 paths project5's products name while the cell runs, and once it is over, or its
@@ -1343,8 +1343,13 @@ CONFORMANCE_MODULE = "test_kmodcov_conformance_e2e.py"
 """The module whose cells build first, so the others on a tree reuse the build."""
 
 
-def tree_grouped_order(keys: "list[tuple[str | None, str]]") -> "list[int]":
-    """The order to run items in, given each item's ``(build tree, module file name)``.
+def tree_grouped_order(keys: "list[tuple[str | None, str, bool]]") -> "list[int]":
+    """The order to run items in, given each item's ``(build tree, module file name, loads in the
+    module guests)``.
+
+    The items that load their modules in the module guests (the compiler tests) come first,
+    in their own order: no old-kernel guest may be started beside the module guests, and the
+    compiler tests stop them when they are done. The others follow, ordered as below.
 
     An item of no cell has tree None. Every item of a tree runs right after the first
     item of that tree, conformance cells first (:data:`CONFORMANCE_MODULE`, whose
@@ -1353,18 +1358,21 @@ def tree_grouped_order(keys: "list[tuple[str | None, str]]") -> "list[int]":
     keep the order they first appear in. Items of no tree keep their order, those
     after the first cell's item following every cell's.
     """
-    trees = [tree for tree, _ in keys]
-    first = next((i for i, tree in enumerate(trees) if tree is not None), len(trees))
+    in_guests = [i for i, (_, _, loads) in enumerate(keys) if loads]
+    others = [i for i, (_, _, loads) in enumerate(keys) if not loads]
+    trees = [keys[i][0] for i in others]
+    first = next((j for j, tree in enumerate(trees) if tree is not None), len(trees))
     rank: "dict[str, int]" = {}
     for tree in trees:
         if tree is not None:
             rank.setdefault(tree, len(rank))
     grouped = sorted(
-        (i for i, tree in enumerate(trees) if tree is not None),
-        key=lambda i: (rank[trees[i]], keys[i][1] != CONFORMANCE_MODULE, i),  # type: ignore[index]
+        (j for j, tree in enumerate(trees) if tree is not None),
+        key=lambda j: (rank[trees[j]], keys[others[j]][1] != CONFORMANCE_MODULE, j),  # type: ignore[index]
     )
-    rest = [i for i, tree in enumerate(trees) if tree is None]
-    return [*(i for i in rest if i < first), *grouped, *(i for i in rest if i > first)]
+    rest = [j for j, tree in enumerate(trees) if tree is None]
+    arranged = [*(j for j in rest if j < first), *grouped, *(j for j in rest if j > first)]
+    return [*in_guests, *(others[j] for j in arranged)]
 
 
 def unit_notes(directory: Path) -> "dict[str, Path]":

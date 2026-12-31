@@ -1,7 +1,8 @@
-"""End-to-end: ``install_dir`` and the kept ``.ko`` on the unix bed (#1647).
+"""End-to-end: ``install_dir`` and the kept ``.ko`` on the bed (#1647).
 
-Three scenarios, each through the real ``otto run`` verbs against one leased
-bed host, each asserting host state read back by a host command:
+Three scenarios, each through the real ``otto run`` verbs, each asserting host
+state read back by a host command. The shell case leases one unix bed host; the
+two module cases run on the first module guest:
 
 - a ``shell`` product with ``install_dir`` lands there, not in ``stage_dir``;
   ``otto run cleanup`` removes the file and keeps the directory;
@@ -26,12 +27,11 @@ so the test asserts that the directory survives cleanup and then removes it
 itself.
 
 Prerequisites: the shell case needs test1 or test2 of the unix lab. The two module cases run
-on the module hosts of ``tests/_fixtures/module_hosts.py`` (test1 and test2 locally, a runner's
-module guests when the view names their lab, where nothing of them is leased: the xdist group
-below serialises them) with a kernel the build machine has headers for, as the kmod coverage
-e2e. The lane that runs the module cases alone needs the view ``modules``; the shell case runs
-in the unix lane. Pinned to one xdist group with the other kernel-module
-e2es: modules loaded on a bed host are shared state.
+on the module guests of ``tests/_fixtures/module_hosts.py``, which ``make module-guests`` starts
+(nothing of them is leased: the xdist group below serialises them), with the guests' kernel
+headers, as the kmod coverage e2e. The lane that runs the module cases alone needs the view
+``modules``; the shell case runs in the unix lane. Pinned to one xdist group with the other
+kernel-module e2es: modules loaded on a guest are shared state.
 """
 
 import shlex
@@ -43,9 +43,11 @@ import pytest
 
 from tests._fixtures._host_pool import lease_unix_host
 from tests._fixtures.module_hosts import (
+    MODULE_TEST_TIMEOUT_S,
     Sweep,
     loaded_modules,
     module_hosts,
+    require_guests,
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
@@ -113,7 +115,8 @@ library has an ``install_dir`` of its own is the one thing the two kmod tests va
 
 @pytest.fixture(scope="module")
 def built_modules(tmp_path_factory) -> None:
-    """Build the kernel-module half when stale, as the kmod coverage e2e does."""
+    """Build the kernel-module half when stale, once the guests are up."""
+    require_guests()
     ensure_kmod_artifacts(tmp_path_factory)
 
 
@@ -125,18 +128,13 @@ def host_id() -> Iterator[str]:
 
 
 @pytest.fixture
-def module_host_id() -> Iterator[str]:
-    """The host a module case drives: leased on the local bed, the first guest on a runner.
+def module_host_id() -> str:
+    """The host a module case drives: the first module guest.
 
-    A runner's guests are leased by nobody, as the other single guests of the bed are not
+    The guests are leased by nobody, as the other single guests of the bed are not
     (``tests/e2e/chaos/conftest.py``): the module-wide xdist group runs one case at a time.
     """
-    hosts = module_hosts()
-    if hosts.guests:
-        yield hosts.ids[0]
-    else:
-        with lease_unix_host(hosts.ids) as element:
-            yield element
+    return module_hosts().ids[0]
 
 
 def _lab_of(host: str) -> str:
@@ -364,6 +362,7 @@ def test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory
 
 
 @pytest.mark.bed_modules
+@pytest.mark.timeout(MODULE_TEST_TIMEOUT_S)
 def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
     built_modules: None,
     module_kernel_checked: None,
@@ -411,6 +410,7 @@ def test_kmod_product_loads_from_install_dir_and_keeps_its_ko(
 
 
 @pytest.mark.bed_modules
+@pytest.mark.timeout(MODULE_TEST_TIMEOUT_S)
 def test_module_coverage_stages_and_keeps_the_library(
     built_modules: None,
     module_kernel_checked: None,

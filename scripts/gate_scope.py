@@ -267,6 +267,7 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_plt32_rewrite.py",
         "tests/unit/test_kmodcov_rounds_script.py",
         "tests/unit/test_kmodcov_toolchain.py",
+        "tests/unit/test_kmodcov_toolchains_control.py",
         "tests/unit/test_provision_kmodcov_kernels.py",
         "tests/unit/scripts/test_build_kmodcov_guest_images.py",
         "tests/unit/scripts/test_build_kmodcov_guest_cli.py",

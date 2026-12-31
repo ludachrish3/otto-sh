@@ -1905,7 +1905,12 @@ def test_committed_captures_keep_no_artifact_size():
         ("68/udp systemd-network", False),
         ("68/udp systemd-network, 546/udp systemd-network", False),
         ("48272/udp qemu-system-x86, 43842/udp qemu-system-x86", False),
+        (
+            "48894/udp qemu-system-aar, 68/udp systemd-network, \n546/udp systemd-network",
+            False,
+        ),
         ("68/udp systemd-network, 8080/tcp surprise", True),
+        ("68/udp systemd-network, \n8080/tcp surprise", True),
         ("9999/udp systemd-network", True),
         ("8080/udp qemu-system-x86", True),
         ("8080/tcp surprise", True),

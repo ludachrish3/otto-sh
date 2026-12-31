@@ -5,7 +5,7 @@
       "name": "dut",
       "labs": ["example_lab"],
       "hosts": [
-        { "ip": "10.10.200.11", "os_type": "unix",
+        { "ip": "203.0.113.9", "os_type": "unix",
           "creds": [{ "login": "vagrant", "password": "vagrant" }] }
       ]
     }

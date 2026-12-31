@@ -1,7 +1,7 @@
 """Start the module guests on a bed, once per run, and wait until both are ready; settle them.
 
 ``make module-guests`` runs ``python -m scripts.bed.module_guests start --lab FILE [--labs L]
---pid PID [--headers-from DIR]``: exit 0 when both guests (``ubumod1`` behind ``test1`` and
+--pid PID``: exit 0 when both guests (``ubumod1`` behind ``test1`` and
 ``ubumod2`` behind ``test2``) are ready, 1 with the reason when not.
 
 ``make quick`` adds ``--if-selected EXPR`` and its classifier (``--unless-all-under DIR -- PATHS``):
@@ -31,14 +31,13 @@ import dataclasses
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
-from pathlib import Path
+from collections.abc import Callable, Collection, Sequence
 
 from scripts import bed_lease
 from scripts._lab_document import cell_hosts, resolve_labs
 from scripts.bed import kernel_headers, ubuntu_ready
 from scripts.bed.common import BedError
-from scripts.bed.ubuntu_ready import OnHop
+from scripts.bed.ubuntu_ready import STOPPED, OnHop
 from scripts.lab_health import _ON_DEMAND_UNIT, _hop_index, _on_hop, on_demand
 from scripts.render_chaos_guest_seed import UbuntuGuest
 from scripts.render_chaos_guest_seed import module_guests as module_guest_rows
@@ -62,12 +61,14 @@ NO_COLLECTION = 5
 """The status pytest exits with when it collected nothing."""
 CONSOLE_LINES = 25
 """How much of a console a failure or a time-out prints."""
+JOURNAL_LINES = 15
+"""How much of the unit's journal it prints after that."""
 LEASE_CHANGED = (
     "the bed's lease changed while the guests were being started: it is no longer this run's"
 )
 NOT_HELD = 'the bed\'s lease is not held by this run: take it with make bed-lease PURPOSE="..."'
-STOPPED = ("inactive", "failed")
-"""The states of a unit that is not running: what a stop is read back as."""
+ACTIVE_COLUMN = 2
+"""The column of ``systemctl list-units --plain`` that holds a unit's active state."""
 RUNNING = ("active", "activating")
 """The states of a unit that is up or coming up: it is not started again, and it is waited for."""
 
@@ -97,10 +98,14 @@ def _key(guest: UbuntuGuest) -> str:
     return f"{guest.hop}/{guest.unit}"
 
 
-def _hold(cell: bed_lease.Cell, pid: int) -> bed_lease.Record:
+def hold(cell: bed_lease.Cell, pid: int) -> bed_lease.Record:
     """Return the lease record of the run of *pid*, refusing one whose view lacks :data:`LAB`.
 
     The lease's own rule for a nested run decides it (:func:`scripts.bed_lease.refuse_wider_view`).
+    *pid* is the holder or a descendant of it: the start's, and a test process's own.
+
+    Raises:
+        BedError: The lease is not this run's, or its view lacks the modules lab.
     """
     try:
         record = bed_lease.read_record(cell)
@@ -170,28 +175,62 @@ def _note(
         raise BedError(LEASE_CHANGED)
 
 
+def is_up(active_state: str) -> bool:
+    """Say whether a unit in *active_state* still holds its guest's memory: anything not stopped.
+
+    A unit that is ``deactivating`` (a stop that has not taken) still has its QEMU.
+    """
+    return active_state not in STOPPED
+
+
 def _refuse_old_kernel_guests(ons: "dict[str, OnHop]") -> None:
-    """Refuse while an old-kernel guest (``kmodcov-guest@*``) is up or coming up on a hop."""
+    """Refuse while an old-kernel guest (``kmodcov-guest@*``) is not stopped on a hop."""
     for hop, on in ons.items():
         listed = on(
             [
                 "systemctl",
                 "list-units",
+                "--all",
                 "--plain",
                 "--no-legend",
-                f"--state={','.join(RUNNING)}",
                 _ON_DEMAND_UNIT.format("*"),
             ]
         )
         if listed.returncode != 0:
             raise BedError(f"the units of the old-kernel guests could not be read in {hop}")
-        running = [line.split()[0] for line in listed.stdout.splitlines() if line.split()]
+        rows = [line.split() for line in listed.stdout.splitlines() if line.split()]
+        running = [row[0] for row in rows if len(row) <= ACTIVE_COLUMN or is_up(row[ACTIVE_COLUMN])]
         if running:
             stops = "; ".join(f"ssh {hop} sudo -n systemctl stop {unit}" for unit in running)
             raise BedError(
                 f"{', '.join(running)} runs in {hop}: the module guests never run beside an "
                 f"old-kernel guest; stop it with: {stops}"
             )
+
+
+def running(cell: bed_lease.Cell, hops: "Collection[str]") -> "list[str]":
+    """Return the units of the module guests behind *hops* that are not stopped.
+
+    The one question an old-kernel guest asks before it starts (the two kinds never run side by
+    side: :func:`_refuse_old_kernel_guests` is the same rule from the other side). Only the hops
+    named are asked: the rule is about the memory of the machine that runs both, so another hop's
+    silence is not this guest's failure. A unit that is coming up or going down counts
+    (:func:`is_up`). A hop asked that does not answer is an error, never "nothing runs".
+
+    Raises:
+        BedError: A hop asked, or its unit, cannot be read (the message names the hop).
+    """
+    ways = reach(cell)
+    up: "list[str]" = []
+    for guest in module_guest_rows():
+        if guest.hop not in hops:
+            continue
+        state, error = ubuntu_ready.unit_state(ways(guest.hop), guest.unit, guest.hop)
+        if error:
+            raise BedError(error)
+        if is_up(state.get("ActiveState", "")):
+            up.append(guest.unit)
+    return up
 
 
 def _judge(guest: UbuntuGuest, state: "dict[str, str]", noted: "str | None") -> "tuple[str, bool]":
@@ -225,7 +264,16 @@ def _judge(guest: UbuntuGuest, state: "dict[str, str]", noted: "str | None") -> 
     return "", True
 
 
-def start(cell: bed_lease.Cell, pid: int, *, headers_from: "Path | None" = None) -> None:
+def _journal_command(guest: UbuntuGuest) -> "list[str]":
+    """Return the command that prints the end of the unit's journal, on its hop.
+
+    A QEMU that refuses to start (a file it lacks, an argument it does not know, no TAP) says so
+    there and writes no console.
+    """
+    return ["sudo", "-n", "journalctl", "--no-pager", "-n", str(JOURNAL_LINES), "-u", guest.unit]
+
+
+def start(cell: bed_lease.Cell, pid: int) -> None:
     """Start the module guests that are not up and wait until both are ready.
 
     *pid* is the run that must hold the lease: the holder or a descendant of it.
@@ -235,10 +283,10 @@ def start(cell: bed_lease.Cell, pid: int, *, headers_from: "Path | None" = None)
             cannot be made; an old-kernel guest runs; a unit does not exist, is enabled and down,
             or ended during the run (nothing is started then); a guest fails or is not ready in
             :data:`WAIT_S` s (the message holds the last :data:`CONSOLE_LINES` lines of the
-            console).
+            console and the end of the unit's journal).
     """
-    record = _hold(cell, pid)
-    kernel_headers.ensure(headers_from)
+    record = hold(cell, pid)
+    kernel_headers.ensure()
     record = _still_mine(cell, record)
     notes = record.module_guests or {}
     rows = module_guest_rows()
@@ -247,10 +295,13 @@ def start(cell: bed_lease.Cell, pid: int, *, headers_from: "Path | None" = None)
     _refuse_old_kernel_guests(ons)
 
     def tails(group: "Sequence[UbuntuGuest]") -> str:
-        return "\n".join(
-            ons[guest.hop](ubuntu_ready.console_command(guest, CONSOLE_LINES)).stdout
-            for guest in group
-        )
+        said = []
+        for guest in group:
+            on = ons[guest.hop]
+            said.append(on(ubuntu_ready.console_command(guest, CONSOLE_LINES)).stdout)
+            said.append(f"== the journal of {guest.unit} in {guest.hop}")
+            said.append(on(_journal_command(guest)).stdout)
+        return "\n".join(said)
 
     problems: "list[str]" = []
     to_start: "list[UbuntuGuest]" = []
@@ -332,6 +383,26 @@ class Settled:
     """Guests whose stop did not take (or whose read-back was not answered), and why."""
     lease_changed: bool = False
     """The lease stopped being this run's: the settling ended there, what was found is kept."""
+
+    def failures(self) -> "list[str]":
+        """Return what makes the settling a failure besides a lost guest, one line each."""
+        lines = [
+            f"module guest {guest.element} on {guest.hop} was not stopped: {why}"
+            for guest, why in self.not_stopped
+        ]
+        if self.lease_changed:
+            lines.append("module guests: the lease is no longer this run's; none settled after")
+        lines += [
+            f"module guest {u.guest.element} on {u.guest.hop} not read: {u.why}"
+            for u in self.unread
+        ]
+        return lines
+
+
+def lost_line(guest: UbuntuGuest, why: str = "") -> str:
+    """Return the one text that names a module guest whose start ended during the run."""
+    line = f"module guest {guest.element} on {guest.hop} ended DURING THIS RUN"
+    return f"{line}: {why}" if why else line
 
 
 def _lost(state: "dict[str, str]", noted: "str | None") -> bool:
@@ -458,6 +529,25 @@ def settle(
     return settled
 
 
+def leave(cell: bed_lease.Cell, pid: int) -> None:
+    """End the use of the module guests by the test process *pid*: settle them and stop them.
+
+    For a process that holds the lease and is done loading modules while old-kernel guests are
+    still to come: :func:`settle` with its stop, so a guest on demand is down and one enabled (a
+    runner's) stays up. A guest that ended during the run, a stop that did not take, a hop that
+    did not answer and a lease that changed are errors, all of them in one message.
+
+    Raises:
+        BedError: The lease is not this run's, or the settling found anything to report.
+    """
+    record = hold(cell, pid)
+    settled = settle(cell, True, held=record)
+    lines = [lost_line(guest, settled.why.get(guest.element, "")) for guest in settled.lost]
+    lines += settled.failures()
+    if lines:
+        raise BedError("\n".join(lines))
+
+
 def selects_a_module_test(expression: str, paths: "Sequence[str]") -> bool:
     """Whether a run of *paths* under the marker expression *expression* holds a module test.
 
@@ -512,9 +602,6 @@ def main(argv: "Sequence[str] | None" = None) -> int:
         help="start the guests only when the run of PATHS under the marker expression EXPR "
         "holds a module test (make quick)",
     )
-    starting.add_argument(
-        "--headers-from", type=Path, help="a directory with the headers' packages"
-    )
     args = parser.parse_args(argv)
     try:
         if bed_lease.classifier_says_skip(args):
@@ -524,7 +611,7 @@ def main(argv: "Sequence[str] | None" = None) -> int:
             print("module_guests: no module test is selected: no guest is started")
             return 0
         cell = bed_lease.load_cell(args.lab, bed_lease.root_from(args.root), resources=False)
-        start(dataclasses.replace(cell, view=args.labs), args.pid, headers_from=args.headers_from)
+        start(dataclasses.replace(cell, view=args.labs), args.pid)
     except (BedError, bed_lease.UsageError) as exc:
         print(f"module_guests: {exc}", file=sys.stderr)
         return 1

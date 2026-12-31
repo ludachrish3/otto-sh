@@ -569,35 +569,6 @@ Vagrant.configure("2") do |config|
             # stopped on; either one stops the provisioner.
             apt-get install -y curl sshpass strace gcc-11 clang llvm libgtest-dev \
                 || { echo "dev-root: could not install the test prerequisites" >&2; exit 1; }
-
-            # Kernel headers for the running kernel, which the kmod coverage
-            # e2e builds its module against (KDIR=/lib/modules/<release>/build).
-            # Installed on their own: the box's kernel can be older than
-            # anything the archive still carries (bento/ubuntu-24.04 ships
-            # 6.8.0-86, whose headers have left it), and one package with no
-            # candidate makes apt refuse a whole install line. Launchpad keeps
-            # every published build, so that is the fallback. The build is
-            # /proc/version_signature's second field up to its flavour
-            # (6.8.0-86.87 of 6.8.0-86.87-generic). The flavour deb comes
-            # first because its Depends names the common headers package,
-            # which is not always linux-headers-<abi> (HWE and lowlatency
-            # kernels use other source names).
-            kver=$(uname -r)
-            if ! apt-get install -y "linux-headers-$kver"; then
-                sig=$(awk '{print $2}' /proc/version_signature)
-                ver=${sig%%-[a-z]*}
-                arch=$(dpkg --print-architecture)
-                base=https://launchpad.net/ubuntu/+archive/primary/+files
-                hdr=$(mktemp -d)
-                chmod 755 "$hdr"
-                curl -fsSL -o "$hdr/flavour.deb" "$base/linux-headers-${kver}_${ver}_${arch}.deb" \
-                    && common=$(dpkg-deb -f "$hdr/flavour.deb" Depends | tr ',' '\\n' | awk '$1 ~ /^linux-.*headers-[0-9]/ {print $1; exit}') \
-                    && [ -n "$common" ] \
-                    && curl -fsSL -o "$hdr/common.deb" "$base/${common}_${ver}_all.deb" \
-                    && apt-get install -y "$hdr/common.deb" "$hdr/flavour.deb" \
-                    || { echo "dev-root: no headers for kernel $kver in the archive or on Launchpad ($base)" >&2; rm -rf "$hdr"; exit 1; }
-                rm -rf "$hdr"
-            fi
         SHELL
 
         # Node.js, the exact version in .nvmrc, for the web/ toolchain:
@@ -681,9 +652,9 @@ Vagrant.configure("2") do |config|
     bed_host_ids("unix").each do |key|
         host = bed_host(key)
         config.vm.define host.fetch("name"), autostart: false do |node|
-            # The box release `dev` was built from. The kernel-module tests build for dev's
-            # running kernel and load the module here, so a rebuilt host has to boot the same
-            # one. A newer box goes with a new dev VM, never into this line alone.
+            # The box release `dev` was built from: the test VMs stay on it, so a rebuilt one
+            # boots what the bed was measured on. (No module is loaded here: the module guests
+            # load them.) A newer box goes with a new dev VM, never into this line alone.
             node.vm.box_version = "202510.26.0"
             node.vm.network "private_network", ip: host.fetch("mgmt_ip")
             # Dedicated data-plane NIC (eth2). An *internal* network, not

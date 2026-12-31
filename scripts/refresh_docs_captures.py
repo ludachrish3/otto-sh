@@ -296,7 +296,7 @@ class RunContext:
     module_projects: list[str] = dataclasses.field(default_factory=list)
     """The projects whose one host loads kernel modules (the manifest's ``[kernel_modules]``)."""
     module_guest: "ModuleGuest | None" = None
-    """Where they load them when the bed has a guest for it; None: on their overlay's host."""
+    """The way to the module guest they load them in; None when no capture of the run loads one."""
 
     def project_dir(self, cap: Capture) -> Path:
         """Return the scratch-dir copy of ``cap.project``, copying it there on first use.
@@ -545,7 +545,7 @@ def _ordered(doc: dict[str, Any], path: Path, caps: list[Capture]) -> list[str]:
 
 @contextlib.contextmanager
 def _module_guest(needed: bool) -> "Iterator[ModuleGuest | None]":
-    """Open the way to the bed's module guest for the block when *needed*; None without one."""
+    """Open the way to the module guest for the block when *needed*; None when it is not."""
     if not needed:
         yield None
         return

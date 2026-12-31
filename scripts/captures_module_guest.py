@@ -1,8 +1,8 @@
-"""The docs captures that load a kernel module, on a bed whose modules go to a guest.
+"""The docs captures that load a kernel module: they load it in the first module guest.
 
 ``tests/_fixtures/module_hosts.py`` decides where modules are loaded and which kernel tree they are
-built against. On the local bed that is a host the example's bed overlay already names. A runner
-loads them on a guest behind that host instead, and :func:`module_guest` makes the example fit it:
+built against: the module guests, on the local bed as on a runner. The example's bed overlay names
+the first guest's address, and :func:`module_guest` makes the example reach it:
 
 - **A port of this machine leads to the guest's sshd.** The example's lab holds one host, ``dut``,
   and its captures print what a lab of one host prints. A hop would be a second host of that lab:
@@ -51,9 +51,10 @@ class ModuleGuest:
     def point_lab(self, lab_file: Path) -> None:
         """Rewrite the scratch copy's *lab_file* so that its one host is the guest.
 
-        Every other option of the host stays as the overlay has it. The guest's host key is new
-        in each run, so it is recorded beside the scratch copy (outside the project, whose tree a
-        capture checks), never in the user's own file.
+        Every other option of the host stays as the overlay has it. The guest answers on a port
+        of this machine that is another one in each run, so its host key is recorded beside the
+        scratch copy (outside the project, whose tree a capture checks), never in the user's own
+        file.
 
         Raises:
             ModuleGuestError: The lab does not hold exactly one host.
@@ -86,20 +87,22 @@ def _answers(port: int) -> bool:
 
 
 @contextlib.contextmanager
-def module_guest() -> "Iterator[ModuleGuest | None]":
-    """Open the way to the first module guest, or yield None on a bed that has none.
+def module_guest() -> "Iterator[ModuleGuest]":
+    """Open the way to the first module guest.
 
     Raises:
-        ModuleGuestError: ssh ended, or the guest's sshd did not answer through it.
+        ModuleGuestError: The guests are not up (the message says what to run), ssh ended, or the
+            guest's sshd did not answer through it.
     """
     from scripts._lab_document import cell_hosts
     from scripts.lab_health import DEFAULT_HOSTS, _hop_index, forward_command
-    from tests._fixtures.module_hosts import module_hosts
+    from tests._fixtures.module_hosts import GuestsNotReadyError, module_hosts, require_guests
 
+    try:
+        require_guests()
+    except GuestsNotReadyError as exc:
+        raise ModuleGuestError(str(exc)) from exc
     where = module_hosts()
-    if not where.guests:
-        yield None
-        return
     root = Path(__file__).resolve().parent.parent
     hosts = _hop_index(cell_hosts(root / DEFAULT_HOSTS, [where.lab]))
     guest = hosts[where.ids[0]]

@@ -16,6 +16,8 @@ from otto.utils import WaitTimeoutError, wait_for
 from scripts.bed.common import BedError
 from scripts.render_chaos_guest_seed import UbuntuGuest, console_log
 
+STOPPED = ("inactive", "failed")
+"""The states of a unit that is not running: a guest that ended, and what a stop is read back as."""
 GREP_ANSWERED = (0, 1)
 """The statuses of a ``grep`` that looked: a match, and none. Any other is no answer: 2 could not
 read the file, 255 is ssh's own, and a negative one is an ssh that a signal ended."""
@@ -115,7 +117,7 @@ def failure(
         if errors is not None:
             errors.append(error)
         return ""
-    if state.get("ActiveState") in ("failed", "inactive"):
+    if state.get("ActiveState") in STOPPED:
         return f"{guest.unit} is {state['ActiveState']}"
     restarts = state.get("NRestarts", "0")
     if restarts.isdigit() and int(restarts) > 0:

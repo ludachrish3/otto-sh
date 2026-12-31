@@ -11,11 +11,17 @@ guest's hop and tries to load it on both:
   reads the file, so what is refused is the caller, not the module;
 - on the guest (``ubumod1``) the same file loads, and is unloaded again.
 
-It runs only where the module hosts are the runner's guests: on the local bed ``test1`` still
-loads modules (until its guests exist), and the answer to "where are we" is the one definition,
-:func:`tests._fixtures.module_hosts.module_hosts`, whose ``guests`` is true on a runner. The
-test is skipped elsewhere, and the skip says so. A ``docker exec`` from the runner is outside
-the setting by design and is not tried here.
+It runs only where the guests' units are enabled, which is a runner (a bed that starts them with
+itself): the local bed's hosts have no such setting, and one would need a reboot. The answer to
+"where are we" is the unit's own state on the hop, read by :func:`require_enabled_units`, never
+the kernel's answer to a load: a runner that lost the setting would then skip the very test that
+is there to see it. A unit that is not enabled skips the test and the skip says so; a query that
+fails or answers nothing fails it. A ``docker exec`` from the runner is outside the setting by
+design and is not tried here.
+
+The destination guard (``tests/unit/test_module_destinations.py``) holds this file like any other:
+it takes its hosts from ``module_hosts()`` and spells no bed host (the hop comes from the guest
+table), so it is on no list of files that load elsewhere on purpose.
 """
 
 import base64
@@ -27,8 +33,14 @@ from pathlib import Path
 
 import pytest
 
-from scripts.render_chaos_guest_seed import GUESTS
-from tests._fixtures.module_hosts import Sweep, loaded_modules, module_hosts
+from scripts.lab_health import on_demand
+from scripts.render_chaos_guest_seed import GUESTS, module_guests
+from tests._fixtures.module_hosts import (
+    MODULE_TEST_TIMEOUT_S,
+    Sweep,
+    loaded_modules,
+    module_hosts,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.project_scaffold import make_project
 from tests.e2e._otto_subprocess import run_otto
@@ -38,11 +50,8 @@ _HOSTS = module_hosts()
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.bed_modules,
+    pytest.mark.timeout(MODULE_TEST_TIMEOUT_S),
     pytest.mark.xdist_group("coverage_e2e"),
-    pytest.mark.skipif(
-        not _HOSTS.guests,
-        reason="module loading is refused on a runner only: this bed's hosts still load modules",
-    ),
 ]
 
 MODULE = "dummy"
@@ -102,6 +111,36 @@ def _may_load(project: tuple[Path, Path], host: str) -> bool:
     """Whether a root process of a login on *host* has CAP_SYS_MODULE in its bounding set."""
     [line] = _output(project, host, "grep CapBnd /proc/self/status")
     return bool(int(line.split()[1], 16) >> _CAP_SYS_MODULE & 1)
+
+
+def require_enabled_units(project: tuple[Path, Path]) -> None:
+    """Skip where the guests are on demand; fail where the unit cannot be asked.
+
+    The unit file state of the first guest's launcher is read on its hop (``systemctl show`` exits
+    0 for every state, so a failure is the query's own): ``enabled`` is a runner's, any other state
+    is a bed that starts the guests on demand, where no host has the refusal setting.
+    """
+    guest = module_guests()[0]
+    lines = [
+        line
+        for line in _output(
+            project, guest.hop, f"systemctl show -p UnitFileState --value {guest.unit}"
+        )
+        if line
+    ]
+    assert len(lines) == 1, (
+        f"the state of {guest.unit} in {guest.hop} was not answered with one line: {lines!r}"
+    )
+    if on_demand(lines[0]):
+        pytest.skip(
+            "the module guests are on demand here: this bed's hosts have no refusal setting"
+        )
+
+
+@pytest.fixture(autouse=True)
+def runner_units(project: tuple[Path, Path]) -> None:
+    """Skip the test where the guests' units are not enabled, before anything is touched."""
+    require_enabled_units(project)
 
 
 @pytest.fixture

@@ -1842,12 +1842,12 @@ def test_items_of_one_tree_run_together_across_modules_in_their_own_order():
         (VERS, "t2"),
         (VERS, "t1"),
     ]
-    assert cells.tree_grouped_order([(t, m) for m, t in keys]) == [0, 1, 2, 5, 7, 3, 6, 4]
+    assert cells.tree_grouped_order([(t, m, False) for m, t in keys]) == [0, 1, 2, 5, 7, 3, 6, 4]
 
 
 def test_a_trees_conformance_items_run_before_its_version_controls_whatever_the_shuffle():
     keys = [(VERS, "t1"), (CONF, "t2"), (VERS, "t2"), (CONF, "t1"), (VERS, "t1"), (CONF, "t1")]
-    order = cells.tree_grouped_order([(t, m) for m, t in keys])
+    order = cells.tree_grouped_order([(t, m, False) for m, t in keys])
     assert [keys[i] for i in order] == [
         (CONF, "t1"),
         (CONF, "t1"),
@@ -1860,12 +1860,14 @@ def test_a_trees_conformance_items_run_before_its_version_controls_whatever_the_
     assert order == [3, 5, 0, 4, 1, 2]
 
 
-def _item(module: str, column: "str | None"):
+def _item(module: str, column: "str | None", *marks: str):
     from types import SimpleNamespace
 
     params = {} if column is None else {"kmodcov_guest": column}
     return SimpleNamespace(
-        path=Path("tests/e2e/cov") / module, callspec=SimpleNamespace(params=params)
+        path=Path("tests/e2e/cov") / module,
+        callspec=SimpleNamespace(params=params),
+        get_closest_marker=lambda name: name if name in marks else None,
     )
 
 
@@ -1891,4 +1893,58 @@ def test_the_collection_hook_groups_by_the_kmodcov_guest_parameter(monkeypatch):
 
 
 def test_items_without_a_tree_keep_their_order():
-    assert cells.tree_grouped_order([(None, "a.py"), (None, CONF), (None, VERS)]) == [0, 1, 2]
+    assert cells.tree_grouped_order(
+        [(None, "a.py", False), (None, CONF, False), (None, VERS, False)]
+    ) == [0, 1, 2]
+
+
+TOOLS = "test_kmodcov_toolchains_e2e.py"
+DEBUG = "test_kmodcov_debug_round_trip_e2e.py"
+METHODS = "test_kmodcov_methods_e2e.py"
+ACCESS = "test_kmodcov_guest_access_e2e.py"
+
+
+def test_the_compiler_items_come_before_every_item_that_starts_an_old_kernel_guest():
+    import random
+
+    keys = [
+        *((t, CONF, False) for t in ("t1", "t1", "t2", "t3")),
+        *((t, VERS, False) for t in ("t1", "t2", "t3", "t3")),
+        *((t, METHODS, False) for t in ("t1", "t2")),
+        *((None, DEBUG, False) for _ in range(2)),
+        *((None, ACCESS, False) for _ in range(3)),
+        *((None, TOOLS, True) for _ in range(4)),
+        (None, "test_other.py", False),
+    ]
+    for seed in range(20):
+        shuffled = list(keys)
+        random.Random(seed).shuffle(shuffled)  # noqa: S311 -- a seeded shuffle of test data
+        order = cells.tree_grouped_order(shuffled)
+        assert sorted(order) == list(range(len(shuffled)))
+        original = [i for i, k in enumerate(shuffled) if k[2]]
+        assert order[: len(original)] == original, "in their own order, not only equal keys"
+        # Every other item is where it would be without the compiler items.
+        others = [i for i, k in enumerate(shuffled) if not k[2]]
+        within = cells.tree_grouped_order([shuffled[i] for i in others])
+        assert order[len(original) :] == [others[j] for j in within]
+
+
+def test_compiler_and_access_items_alone_are_ordered_too():
+    from tests.e2e.cov import conftest
+
+    access_a, access_b = _item(ACCESS, None, "kmodcov"), _item(ACCESS, None, "kmodcov")
+    tool_a = _item(TOOLS, None, "kmodcov", "bed_modules")
+    tool_b = _item(TOOLS, None, "kmodcov", "bed_modules")
+    items = [access_a, tool_a, access_b, tool_b]
+    conftest.pytest_collection_modifyitems(items)
+    assert items == [tool_a, tool_b, access_a, access_b]
+
+
+def test_an_item_that_loads_in_the_module_guests_outside_the_kmodcov_lane_keeps_its_place():
+    from tests.e2e.cov import conftest
+
+    plain = _item("test_kmod_coverage_e2e.py", None, "bed_modules")
+    other = _item("test_other.py", None)
+    items = [other, plain]
+    conftest.pytest_collection_modifyitems(items)
+    assert items == [other, plain]

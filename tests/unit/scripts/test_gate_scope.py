@@ -1098,6 +1098,7 @@ def test_a_kmodcov_change_runs_its_direct_tests():
             "tests/unit/test_kmodcov_methods_data.py",
             "tests/unit/test_kmodcov_override.py",
             "tests/unit/test_kmodcov_plt32_rewrite.py",
+            "tests/unit/test_kmodcov_toolchains_control.py",
             *_RIDERS,
         ]
     )

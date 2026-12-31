@@ -51,9 +51,10 @@
 #   The key is a project some capture runs; the dir stays under docs/examples.
 #
 # [kernel_modules] -> projects = ["<project>", ...]: each project's one host
-#   loads kernel modules. On a bed that loads them on a guest (a runner:
-#   tests/_fixtures/module_hosts.py decides), the project's scratch lab leads to
-#   that guest and its captures get KDIR, the tree of the guest's kernel.
+#   loads kernel modules, in the first module guest (tests/_fixtures/module_hosts.py decides),
+#   on the local bed as on a runner. The bed overlay's host has that guest's address; the project's
+#   scratch lab leads to the guest through a port of this machine, and its captures get KDIR, the
+#   tree of the guest's kernel.
 #
 # [leases] -> docker_host = ["<project>", ...]: a run selecting any capture of
 #   these projects holds the docker host lease for its whole length, teardown
@@ -120,10 +121,11 @@ timeout = 300
 argv = ["{otto}", "--lab", "unix", "host", "test1", "probe"]
 # What else listens on test1 depends on what runs it: the VM has DHCP clients
 # and a few more services on its loopback, the container of a runner the guest
-# the module captures load on. A listener of any other program is still drift.
+# the module captures load on. The list wraps when it is long. A listener of any
+# other program is still drift.
 redact = [
     ["(?m)^\\d+ loopback-only listeners", "<n> loopback-only listeners"],
-    ["(?m)^other listeners: (?:(?:, )?(?:(?:68|546)/udp systemd-network|(?:3[2-9]|[45]\\d|60)\\d{3}/udp qemu-system-\\w+))+$", "other listeners: <udp ports of what runs the host>"],
+    ["(?m)^other listeners: (?:(?:,(?: ?\\n| ))?(?:(?:68|546)/udp systemd-network|(?:3[2-9]|[45]\\d|60)\\d{3}/udp qemu-system-\\w+))+$", "other listeners: <udp ports of what runs the host>"],
 ]
 
 [[capture]]
@@ -516,10 +518,9 @@ argv = ["{otto}", "--lab", "example_lab", "run", "cleanup"]
 # on dut, takes the manual tier, unloads the module so the e2e run's
 # ensure loads it after the pre-run clean, takes the e2e tier, puts the lab
 # back with --ensure, runs the unit tests, reports, monitors, and cleans the
-# host. On the lab VMs the module builds against this machine's own kernel
-# headers and test1 runs the same release; on a runner [kernel_modules] makes
-# dut a guest and KDIR the headers of its kernel. Either way the vermagic
-# matches and insmod accepts it (a mismatch fails the install).
+# host. The module builds against the headers of the guest's kernel (KDIR,
+# from [kernel_modules]) and loads in the guest, so the vermagic matches and
+# insmod accepts it (a mismatch fails the install).
 
 # The reader's first step (D1): vendor the library and write the consumer
 # starter. The settings already declare the kmodcov entry, so nothing is

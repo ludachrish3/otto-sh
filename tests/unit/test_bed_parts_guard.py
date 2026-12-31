@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures import bed_parts
+from tests._fixtures.module_hosts import MODULE_TEST_TIMEOUT_S
+from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.root_conftest_pytester import INNER_ARGS, root_conftest_session
 from tests.conftest import GUEST_XDIST_GROUPS
 
@@ -314,6 +316,106 @@ def test_an_unmarked_item_that_loads_a_module_is_refused(
             return {line!r}
         """
     _lone(_problems(pytester, test_own=source), "test_own.py::test_x", "not `bed_modules`")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "host.load(ko)",
+        "await self.host.insmod(ko)",
+        "lab_host.load(ko)",
+        "box.load(ko)",
+        "hosts['test1'].load(ko)",
+        "hosts[0].load(ko)",
+        "get_host('test1').load(ko)",
+        "(await up('test1')).load(ko)",
+        "run_otto(['host', hid, 'load', 'x.ko'])",
+        "declare(kind='kmodcov', name='x')",
+    ],
+    ids=[
+        "load",
+        "insmod",
+        "load-on-a-host-name",
+        "any-receiver",
+        "subscript-name",
+        "subscript-number",
+        "call-result",
+        "awaited-result",
+        "argv-form",
+        "kmodcov-declaration",
+    ],
+)
+def test_an_unmarked_item_that_calls_a_hosts_module_verb_is_refused(
+    pytester: pytest.Pytester, call: str
+) -> None:
+    source = f"""
+        import pytest
+        pytestmark = pytest.mark.integration
+
+        async def test_x(host, ko):
+            {call}
+        """
+    _lone(
+        _problems(pytester, test_own=source),
+        "test_own.py::test_x",
+        "not `bed_modules`",
+        "NOT_A_HOST_READER",
+    )
+
+
+def test_a_binary_load_on_an_embedded_board_is_no_module_load(pytester: pytest.Pytester) -> None:
+    assert not _problems(
+        pytester,
+        test_board="""
+        import pytest
+        pytestmark = pytest.mark.embedded
+
+        async def test_x(board, binary):
+            await board.load(binary, name="demo")
+        """,
+    )
+
+
+def test_the_argv_form_of_a_host_load_is_a_module_load_in_an_embedded_item_too(
+    pytester: pytest.Pytester,
+) -> None:
+    source = """
+        import pytest
+        pytestmark = pytest.mark.embedded
+
+        async def test_x(run):
+            await run(["host", "test1", "load", "x.ko"])
+        """
+    _lone(_problems(pytester, test_own=source), "test_own.py::test_x", "load", "not `bed_modules`")
+
+
+def test_an_embedded_item_that_writes_insmod_still_needs_bed_modules(
+    pytester: pytest.Pytester,
+) -> None:
+    source = """
+        import pytest
+        pytestmark = pytest.mark.embedded
+
+        async def test_x(board, binary):
+            await board.load(binary, name="demo")
+            await board.run("insmod x.ko")
+        """
+    _lone(_problems(pytester, test_own=source), "test_own.py", "'insmod'", "bed_modules")
+
+
+@pytest.mark.parametrize("reader", ["json", "tomllib", "tomli", "yaml", "pickle"])
+def test_a_load_that_is_no_hosts_is_not_a_module_load(
+    pytester: pytest.Pytester, reader: str
+) -> None:
+    source = f"""
+        import {reader}
+        import pytest
+        pytestmark = pytest.mark.integration
+
+        def test_x(fh):
+            {reader}.load(fh)
+        """
+    assert _problems(pytester, test_own=source) == []
 
 
 def test_a_module_loaded_through_a_real_fixture_is_refused(pytester: pytest.Pytester) -> None:
@@ -864,3 +966,44 @@ def test_a_file_naming_a_module_guest_needs_one_of_its_tests_to_be_bed_modules(
         """,
     )
     _lone(problems, "test_file.py", "'ubumod2'", "`bed_modules`")
+
+
+def test_every_module_test_has_the_one_limit_for_the_module_guests(
+    pytester: pytest.Pytester,
+) -> None:
+    """A module test makes about 13 otto commands, each a login into a guest: the default limit
+    of the suite is too short for a guest without KVM. The limit is one constant."""
+
+    class Grab:
+        def pytest_collection_modifyitems(self, items) -> None:
+            self.items = list(items)
+
+    files = sorted(
+        str(path)
+        for path in (CHECKOUT_ROOT / "tests" / "e2e").rglob("test_*.py")
+        if "bed_modules" in path.read_text()
+    )
+    assert files, "premise: some e2e file marks module tests"
+    grab = Grab()
+    pytester.inline_run(
+        "--collect-only",
+        "-p",
+        "no:cacheprovider",
+        "--rootdir",
+        str(CHECKOUT_ROOT),
+        "-c",
+        str(CHECKOUT_ROOT / "pyproject.toml"),
+        "-m",
+        "bed_modules",
+        *files,
+        plugins=[grab],
+    )
+    modules = [item for item in grab.items if item.get_closest_marker("bed_modules")]
+    assert modules, "premise: the collection holds module tests"
+    unbounded = [
+        item.nodeid
+        for item in modules
+        if (mark := item.get_closest_marker("timeout")) is None
+        or mark.args != (MODULE_TEST_TIMEOUT_S,)
+    ]
+    assert unbounded == []

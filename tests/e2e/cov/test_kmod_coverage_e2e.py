@@ -1,29 +1,31 @@
-"""End-to-end: kernel-module coverage through otto_kmodcov on the unix bed.
+"""End-to-end: kernel-module coverage through otto_kmodcov on the module guests.
 
-    otto -l unix test --cov TestKmodDemo      (project5)
-    otto -l unix cov report <run> --dir <report>
+    otto -l modules test --cov TestKmodDemo         (project5)
+    otto -l modules+unix cov report <run> --dir <report>
 
 and the same for ``TestKmodReload``: two loads of the demo in one session.
 
-Prerequisites: the module hosts up (``tests/_fixtures/module_hosts.py`` says which: test1 and
-test2 on the local bed, the two module guests when the view names their lab), the headers for
-their kernel release on this machine, gcc and gcov. The modules are built by
+Prerequisites: the module guests up (``tests/_fixtures/module_hosts.py`` says which; ``make
+module-guests`` starts them), the headers for their kernel release unpacked on this machine, gcc
+and gcov. The modules are built by
 ``tests/project5/kmod/build.sh`` when missing. Pinned to one xdist worker: both
 hosts' modules and /var/cov/otto_kmod_demo are shared bed state.
 """
 
-import contextlib
 import shutil
 import subprocess
-from collections.abc import Iterator
 
 import pytest
 
 from otto import layout
 from otto.coverage.capture.model import Capture
 from otto.coverage.store.model import CoverageStore
-from tests._fixtures.module_hosts import DEMO_MODULES, module_hosts
-from tests.e2e._otto_subprocess import PROJECT5, run_otto
+from tests._fixtures.module_hosts import (
+    DEMO_MODULES,
+    MODULE_TEST_TIMEOUT_S,
+    module_hosts,
+    require_guests,
+)
 from tests.e2e.cov._kmod_assertions import (
     DEMO,
     HOSTS,
@@ -37,8 +39,10 @@ from tests.e2e.cov._kmod_assertions import (
     assert_store_has_the_three_demo_files,
     assert_three_gcda_per_host,
     capture_file,
-    leave_guests_clean,
+    guests_cleaned_after,
     require_module_hosts_on_the_built_kernel,
+    run_demo_suite,
+    run_on_module_host,
     settle_through_otto,
 )
 from tests.e2e.cov._project5_build import (
@@ -55,12 +59,13 @@ RELOAD_CYCLES = 10
 """What tests/project5/tests/test_kmod_demo.py's RELOAD_CYCLES is: enqueues per load."""
 
 # `bed_modules`: every test here builds, loads or unloads the demo modules (#1769).
-pytestmark = pytest.mark.bed_modules
+pytestmark = [pytest.mark.bed_modules, pytest.mark.timeout(MODULE_TEST_TIMEOUT_S)]
 
 
 @pytest.fixture(scope="module")
 def built_modules(tmp_path_factory):
-    """Build the kernel-module artifact set when stale."""
+    """Build the kernel-module artifact set when stale, once the guests are up."""
+    require_guests()
     ensure_kmod_artifacts(tmp_path_factory)
     demo_ko = DEMO_SRC / f"{DEMO}.ko"
     release = module_hosts().kernel_release
@@ -83,41 +88,6 @@ def built_modules(tmp_path_factory):
     assert debugfs == [], f"otto_kmodcov.ko imports debugfs symbols: {debugfs}"
 
 
-def _run_otto(argv, *, xdir, timeout):
-    hosts = module_hosts()
-    lab = hosts.report_lab if argv[:2] == ["cov", "report"] else hosts.lab
-    result = run_otto(
-        argv,
-        xdir=xdir,
-        roots=PROJECT5,
-        lab=lab,
-        extra_env=hosts.child_env(),
-        timeout=timeout,
-    )
-    if result.returncode != 0:
-        raise AssertionError(
-            f"otto --lab {lab} {' '.join(argv)} exited {result.returncode}\n"
-            f"{result.stdout}\n{result.stderr}"
-        )
-    return result
-
-
-@contextlib.contextmanager
-def _guests_cleaned_after(xdir) -> Iterator[None]:
-    """The run's counters are collected and read inside; the guests are cleaned on every path."""
-    try:
-        yield
-    finally:
-        _leave_guests_clean(xdir)
-
-
-def _leave_guests_clean(xdir) -> None:
-    """A guest keeps nothing of a run: called when the run's counters are collected and read."""
-    leave_guests_clean(
-        lambda host_id, argv: _run_on(host_id, argv, xdir=xdir, timeout=300), module_hosts()
-    )
-
-
 @pytest.fixture(scope="module")
 def coverage_run(built_modules, tmp_path_factory):
     tmp = tmp_path_factory.mktemp("kmod_e2e")
@@ -125,13 +95,10 @@ def coverage_run(built_modules, tmp_path_factory):
     xdir.mkdir()
     report_dir = tmp / "report"
     # The guests are cleaned once the run has collected its counters, whatever happened.
-    with _guests_cleaned_after(xdir):
-        _run_otto(["test", "--cov", "--cov-clean", "TestKmodDemo"], xdir=xdir, timeout=900)
-        (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
-        cov_dir = layout.cov_dir(log_dir)
-        _run_otto(["cov", "report", str(log_dir), "--dir", str(report_dir)], xdir=xdir, timeout=120)
+    with guests_cleaned_after(xdir):
+        log_dir = run_demo_suite("TestKmodDemo", xdir=xdir, report_dir=report_dir)
         store = CoverageStore.load(path=report_dir / "store.json")
-        yield store, cov_dir, log_dir
+        yield store, layout.cov_dir(log_dir), log_dir
 
 
 @pytest.fixture(scope="module")
@@ -141,10 +108,8 @@ def reload_run(built_modules, tmp_path_factory):
     xdir = tmp / "xdir"
     xdir.mkdir()
     report_dir = tmp / "report"
-    with _guests_cleaned_after(xdir):
-        _run_otto(["test", "--cov", "--cov-clean", "TestKmodReload"], xdir=xdir, timeout=900)
-        (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
-        _run_otto(["cov", "report", str(log_dir), "--dir", str(report_dir)], xdir=xdir, timeout=120)
+    with guests_cleaned_after(xdir):
+        log_dir = run_demo_suite("TestKmodReload", xdir=xdir, report_dir=report_dir)
         yield CoverageStore.load(path=report_dir / "store.json"), layout.cov_dir(log_dir)
 
 
@@ -245,14 +210,7 @@ _DEBUGFS = "/sys/kernel/debug"
 
 
 def _run_on(host_id: str, argv: list[str], *, xdir, timeout: int = 120):
-    """``otto host <host_id> <argv>`` in project5, in the module hosts' lab."""
-    return run_otto(
-        ["host", host_id, *argv],
-        xdir=xdir,
-        roots=PROJECT5,
-        lab=module_hosts().lab,
-        timeout=timeout,
-    )
+    return run_on_module_host(host_id, argv, xdir=xdir, timeout=timeout)
 
 
 def _host(argv: list[str], *, xdir, timeout: int = 120):
@@ -282,7 +240,6 @@ def _settle(steps, modules, *, xdir) -> None:
         _PARAM_HOST,
         steps,
         modules,
-        module_hosts(),
     )
 
 
