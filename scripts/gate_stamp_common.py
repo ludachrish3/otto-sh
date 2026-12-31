@@ -149,6 +149,40 @@ def committed_text(repo: Path, rev: str, rel: str) -> "str | None":
     return None if found.data is None else found.data.decode("utf-8")
 
 
+def bumpversion_at(repo: Path, rev: str) -> dict:
+    """Return the ``[tool.bumpversion]`` table of ``pyproject.toml`` at commit *rev*.
+
+    Raises:
+        GateError: git could not read the file, or there is no such table.
+    """
+    text = committed_text(repo, rev, "pyproject.toml")
+    if text is None:
+        raise GateError(f"{rev[:12]} has no pyproject.toml")
+    try:
+        return tomli.loads(text)["tool"]["bumpversion"]
+    except (tomli.TOMLDecodeError, KeyError, TypeError) as exc:
+        raise GateError(
+            f"pyproject.toml at {rev[:12]} has no readable [tool.bumpversion] table ({exc!r})"
+        ) from exc
+
+
+def tag_for(config: dict, version: str) -> "list[str]":
+    """Return ``[tag_name, tag_message]`` of *version*, from a ``[tool.bumpversion]`` table."""
+    try:
+        formats = [config["tag_name"], config["tag_message"]]
+    except KeyError as exc:
+        raise GateError(
+            f"[tool.bumpversion] declares no {exc.args[0]}; the tag's format lives there"
+        ) from exc
+    try:
+        return [text.format(new_version=version) for text in formats]
+    except KeyError as exc:
+        raise GateError(
+            "[tool.bumpversion] tag_name/tag_message uses an unknown placeholder "
+            f"{{{exc.args[0]}}}; only {{new_version}} is substituted"
+        ) from exc
+
+
 def tree_state(repo: Path) -> TreeState:
     """Split the working tree's dirt into blocking and informational halves.
 

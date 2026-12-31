@@ -37,6 +37,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass, replace
+from functools import partial
 from pathlib import Path
 
 import tomli
@@ -48,6 +49,7 @@ from scripts.gate_stamp_common import (  # noqa: E402
     GateError,
     _git,
     at_main_tip,
+    bumpversion_at,
     differs_only_in,
     remote_slug,
     run_git,
@@ -62,10 +64,13 @@ from scripts.local_gate_status import (  # noqa: E402
     Verdict,
     ci_refusal,
     ci_verdict,
+    gh_api,
+    judge_run,
     required_contexts_under,
     run_gh,
 )
 from scripts.release_preflight import checkout_refusals  # noqa: E402
+from scripts.tested_tree import NotTestedError, tested_by  # noqa: E402
 
 RECORD = Path("reports/release/record.json")
 PENDING, CERTIFIED, LANDED, TIP_CERTIFIED = "pending", "certified", "landed", "tip-certified"
@@ -145,9 +150,22 @@ def _require(repo: Path, run: RunIdentity, state: str) -> Record:
 def read_verdict(
     repo: Path, *, remote: str, required: "list[str]", gh: GhRunner = run_gh
 ) -> "tuple[str, Verdict]":
-    """Return HEAD's sha and *remote*'s CI verdict on it, read once (no wait for a run)."""
-    head = _git(repo, "rev-parse", "HEAD").strip()
-    return head, ci_verdict(remote_slug(repo, remote), head, required, gh=gh, appear_s=0)
+    """Return HEAD's sha and *remote*'s CI verdict on it, read once (no wait for a run).
+
+    A run that skipped its jobs is judged by the pull request's run that tested the same code.
+    """
+    head, slug = _git(repo, "rev-parse", "HEAD").strip(), remote_slug(repo, remote)
+    verdict = ci_verdict(slug, head, required, gh=gh, appear_s=0)
+    if not verdict.skipped:
+        return head, verdict
+    try:
+        run, _ = tested_by(partial(gh_api, gh=gh), slug, repo, head)
+    except NotTestedError as exc:
+        why = f"it skipped its jobs, and {exc}; start that run again, which then runs everything"
+        return head, replace(verdict, detail=[why])
+    except OSError as exc:
+        return head, replace(verdict, detail=[str(exc)], unread=True)
+    return head, judge_run(slug, run["id"], run["html_url"], required, gh=gh)
 
 
 def write_pending(repo: Path, run: RunIdentity, *, trusted_run: str, trusted_head: str) -> None:
@@ -183,10 +201,7 @@ def _bump_configuration(repo: Path, rev: str) -> "tuple[set[str], str]":
     bump-my-version changes (``[[tool.bumpversion.files]]`` and the file that holds that
     configuration).
     """
-    try:
-        config = tomli.loads(_git(repo, "show", f"{rev}:pyproject.toml"))["tool"]["bumpversion"]
-    except (KeyError, tomli.TOMLDecodeError) as exc:
-        raise ReleaseError(f"pyproject.toml at {rev} has no [tool.bumpversion] table") from exc
+    config = bumpversion_at(repo, rev)
     files = {
         "CHANGELOG.md",
         "pyproject.toml",

@@ -108,7 +108,10 @@ does not ship a bound below a version that was already out.
       verdict on HEAD once, and
       writes `reports/release/record.json` as `pending` only when that run is
       green (a run that fails anywhere later leaves a pending record, never an
-      older certificate). It does not wait. It refuses with one of:
+      older certificate). A run that skipped its jobs because the pull request
+      had [tested exactly the same](contributing.md#what-main-runs-after-a-landing)
+      is judged by the pull request's run; if that cannot be shown,
+      start `main`'s run again, which then runs everything. It does not wait. It refuses with one of:
       - `main's CI on <sha> is still running; wait for <run url>`: run the
         release again once that run finishes;
       - `main's CI on <sha> is not green: <failed jobs>; <run url>`: fix

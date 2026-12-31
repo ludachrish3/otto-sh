@@ -182,19 +182,20 @@ def gh_api(
     *,
     paginate: bool = False,
     timeout: float = GH_API_TIMEOUT,
+    gh: "GhRunner | None" = None,
 ) -> str:
     """Return ``gh api <endpoint>``'s output, filtered by *jq* if given, or raise ``OSError``.
 
     *paginate* follows every page, for a listing that must be whole (a run's
     jobs). Never for a query that wants the newest row of a long history: it
-    would walk the history.
+    would walk the history. *gh* runs the command in place of :func:`run_gh`.
     """
     args = ["api", endpoint]
     if paginate:
         args.append("--paginate")
     if jq is not None:
         args += ["--jq", jq]
-    result = run_gh(args, timeout=timeout)
+    result = gh(args) if gh else run_gh(args, timeout=timeout)
     if result.status != 0:
         raise OSError(f"gh api {endpoint}: {result.stderr.strip() or result.status}")
     return result.stdout
@@ -497,6 +498,8 @@ class Verdict:
     detail: "list[str]"
     unread: bool = False
     """No run was read: none exists yet, or ``gh`` could not list or view it (``detail`` says)."""
+    skipped: bool = False
+    """The run is green, and skipped every job but the admission (``scripts/tested_tree.py``)."""
 
 
 def ci_refusal(verdict: Verdict, main_sha: str) -> str:
@@ -617,9 +620,9 @@ def _newest_run(
 
 
 def _view_run(slug: str, run_id: object, *, gh: GhRunner) -> "_Fetched":
-    """Return the run's ``jobs``/``url``/``status`` JSON as ``data``, or gh's complaint."""
+    """Return the run's jobs, url, status and conclusion as ``data``, or gh's complaint."""
     fetched = _gh_json(
-        gh(["run", "view", "--repo", slug, str(run_id), "--json", "jobs,url,status"])
+        gh(["run", "view", "--repo", slug, str(run_id), "--json", "jobs,url,status,conclusion"])
     )
     value = (fetched.data or {}).get("value")
     if isinstance(value, dict):
@@ -659,10 +662,17 @@ def ci_verdict(
         detail = [f"no ci.yml push run on {sha[:12]}"]
         detail += [picked.error] if picked.error else []
         return Verdict(False, False, "", detail, unread=True)
-    fetched = _view_run(slug, run["databaseId"], gh=gh)
+    return judge_run(slug, run["databaseId"], run.get("url", ""), required, gh=gh)
+
+
+def judge_run(
+    slug: str, run_id: object, url: str, required: "list[str]", *, gh: GhRunner = run_gh
+) -> Verdict:
+    """Judge one run by the jobs of *required* that a run has; *url* names it if it is unread."""
+    fetched = _view_run(slug, run_id, gh=gh)
     view = fetched.data
     if view is None:
-        return Verdict(False, False, run.get("url", ""), [fetched.error], unread=True)
+        return Verdict(False, False, url, [fetched.error], unread=True)
     jobs = {job["name"]: job for job in view.get("jobs", [])}
     run_done = view.get("status") == "completed"
     detail: list[str] = []
@@ -678,7 +688,10 @@ def ci_verdict(
             pending = True
         elif job.get("conclusion") != "success":
             detail.append(f"{name}: {job.get('conclusion')}")
-    return Verdict(not detail and not pending, pending, view.get("url", run.get("url", "")), detail)
+    others = {job.get("conclusion") for name, job in jobs.items() if name != ADMISSION_JOB}
+    skipped = run_done and view.get("conclusion") == "success" and others == {"skipped"}
+    green = not detail and not pending
+    return Verdict(green, pending, view.get("url", url), detail, skipped=skipped)
 
 
 def admit_pr_run(

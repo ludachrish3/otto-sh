@@ -203,12 +203,18 @@ def test_the_admission_job_says_which_lanes_run_by_the_one_table():
     assert admission["steps"][-1] is lanes
 
 
+def _admission_steps(job: dict) -> "list[dict]":
+    """The steps of ci.yml's *job* that admit a head: those that read the one decision. The rest
+    look for the run that tested a push to main (``tests/unit/scripts/test_tested_tree.py``)."""
+    return [step for step in job["steps"] if "AWAIT_LOCAL_GATE" in step["if"]]
+
+
 def test_the_lanes_step_reads_the_tree_the_lane_jobs_check_out_and_every_event_has_uv_and_python():
     """The checkout after the shared steps has no condition and no ref (the default, the tree
     the lane jobs get), so a branch older than the table still has it; uv and Python are set up
     only where the shared steps did not."""
     steps = BED["jobs"]["admission"]["steps"]
-    shared = _load("ci.yml")["jobs"]["gate-admission"]["steps"]
+    shared = _admission_steps(_load("ci.yml")["jobs"]["gate-admission"])
     extra = steps[1 + len(shared) : -1]
     assert [s.get("uses", s.get("name")) for s in extra] == [
         "actions/checkout@v7.0.1",
@@ -371,16 +377,19 @@ def test_a_changed_tree_is_red_by_gitignore_alone():
 
 
 def test_the_first_job_is_the_gate_admission_step_for_step_with_steps_before_and_after():
-    """One source for the admission: every step of ci.yml's job, in order and with nothing between
-    them, equal to this one's (the checkout's ref and depth, the uv setup, the wait), its time
-    limit, permissions, condition and token. The step before turns ``runs`` into the copies;
+    """One source for the admission: every step of ci.yml's job that admits a head, in order and
+    with nothing between them, equal to this one's (the checkout's ref and depth, the uv setup, the
+    wait), its time limit, condition and token, and no permission that job does not have.
+    The step before turns ``runs`` into the copies;
     the steps after are the lanes' (tested above)."""
     ci = _load("ci.yml")["jobs"]["gate-admission"]
     here = BED["jobs"]["admission"]
     assert here["steps"][0]["id"] == "copies"
-    assert here["steps"][1 : 1 + len(ci["steps"])] == ci["steps"]
+    shared = _admission_steps(ci)
+    assert shared
+    assert here["steps"][1 : 1 + len(shared)] == shared
     assert here["timeout-minutes"] == ci["timeout-minutes"]
-    assert here["permissions"] == ci["permissions"]
+    assert here["permissions"].items() <= ci["permissions"].items()
     assert here["runs-on"] == ci["runs-on"]
     extra = {"RUNS", "CALLED_LANES"}
     assert {k: v for k, v in here["env"].items() if k not in extra} == ci["env"]
@@ -923,7 +932,7 @@ def test_the_called_workflow_runs_for_what_has_no_green_evidence_and_only_for_a_
 def test_the_verdict_job_always_runs_and_is_red_unless_what_it_needs_succeeded():
     job = CI_JOBS["bed"]
     assert job["needs"] == ["gate-admission", "budget-scope", "bed-scope", "bed-lanes"]
-    assert job["if"] == "always()"
+    assert job["if"].startswith("always() && ")
     assert job["permissions"] == {"contents": "read", "actions": "read", "statuses": "read"}
     first = job["steps"][0]
     assert first["env"] == {

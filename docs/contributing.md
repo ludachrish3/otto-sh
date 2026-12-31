@@ -1834,6 +1834,35 @@ new one that reaches a guest and lacks `bed_guests`: the shared guard of the par
 
 A part has its own stamp key, as the parts of `coverage-bed` do.
 
+(what-main-runs-after-a-landing)=
+
+### What main runs after a landing
+
+The CI run of a push to `main` runs every job, except when the pull request that landed has
+already tested exactly the same code. Then every job after `gate-admission` is skipped, the run is
+green, and its summary links the pull request's run.
+
+"Exactly the same" is all of these. When one does not hold, or GitHub does not answer, everything
+runs:
+
+- The branch was up to date: it held the commit `main` was at before the landing, and its files are
+  the ones that landed.
+- The newest CI run of the pull request before it landed is green. An older green run does not count
+  when a newer one is red, cancelled or still going.
+- The last release was tagged before that run started: the import budget is measured against it.
+- The version that landed is already tagged. A release is tagged right after it lands, and that tag
+  changes what the docs job builds.
+- No bed lane has [a local result](#hosted-lanes) on the branch, since `main` accepts only GitHub's.
+
+`gate-admission` works this out from git and GitHub's records (`scripts/tested_tree.py`); nothing
+the pull request's run says about itself counts. So a branch that is rebased on `main` before its
+last CI run saves the second run. `make release` accepts a run that skipped its jobs by asking the
+same question again and judging the pull request's run.
+
+A run on `main` that is started again never skips. That is also the way to get a full run of a
+landing that skipped. A skipped run saves no caches for later pull requests; the nightly and the next
+full run do.
+
 (when-main-goes-red)=
 
 ### When main goes red
@@ -2048,9 +2077,10 @@ often it is posted, and it counts from its earliest post. A status of another tr
 lane's digest, or one that does not parse, counts as none; so does a success with no readable `at`
 or whose `at` is later than its earliest post (a run cannot end after GitHub heard of it), while a
 failure without a readable `at` stays a failure. A read GitHub refuses is red, never "no evidence".
-A push to `main` reads nothing: every needed lane runs there. The statuses cannot tell a clock that
-runs behind, or a first post long after the run, from the truth, so keep the clock of the machine
-right and post at once (`make gate-status`). A red on either side is never hidden by the other: a
+The verdict on a push to `main` reads no status: every needed lane runs there, unless
+[the pull request tested exactly this](#what-main-runs-after-a-landing). The statuses cannot tell a
+clock that runs behind, or a first post long after the run, from the truth, so keep the clock of the
+machine right and post at once (`make gate-status`). A red on either side is never hidden by the other: a
 failed job is red whatever the evidence says, and a red local run is red whatever the job did.
 
 A red `bed` check names each lane and says why. By case:
@@ -2075,7 +2105,8 @@ A hosted lane's key cannot be renamed or retired in one pull request: the truste
 asks for the old key and the head's table refuses it, so the called run is red. Take the mark off
 in one landing, change the lane in the next, and mark it again in a third.
 
-A push to `main` runs the same three jobs over the landing's range. A pull request can still
+A push to `main` that [does not skip its jobs](#what-main-runs-after-a-landing) runs the same three
+over the landing's range. A pull request can still
 edit the workflows themselves, `ci.yml` and `bed.yml`, and what a lane runs: its Makefile
 target, `scripts/bed/` (the runner's bring-up, and `hosted.py`'s `_record`, which names the
 command a job runs). The jobs guarantee that a change cannot drop its own requirement, not that

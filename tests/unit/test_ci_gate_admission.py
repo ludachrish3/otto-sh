@@ -42,7 +42,7 @@ def test_gate_admission_runs_on_every_event_and_polls_only_when_it_awaits_the_st
     job = CI["jobs"]["gate-admission"]
     assert "if" not in job
     assert job["timeout-minutes"] == 8
-    assert job["permissions"] == {"statuses": "read", "contents": "read"}
+    assert set(job["permissions"].values()) == {"read"}
     assert job["env"]["GH_TOKEN"] == "${{ github.token }}"
     polling = [s for s in job["steps"] if "local_gate_status.py await" in s.get("run", "")]
     assert len(polling) == 1
@@ -71,7 +71,8 @@ def test_each_push_to_main_has_its_own_run_and_a_pull_request_keeps_only_its_new
 
 
 def test_only_a_pull_request_dependabot_did_not_author_awaits_the_status():
-    """One expression decides whether admission waits, and every step reads it.
+    """One expression decides whether admission waits, and every step reads it but those that
+    look for the run that tested a push to main, which no pull request reaches.
 
     A Dependabot head is admitted without the wait so CI judges the bump; the
     ruleset's own ``local-gate`` requirement still stops it merging ungated. The
@@ -85,8 +86,12 @@ def test_only_a_pull_request_dependabot_did_not_author_awaits_the_status():
         f" && github.event.pull_request.user.login != '{local_gate_status.DEPENDABOT}' }}}}"
     )
     assert "github.actor" not in decision
-    conditions = [s["if"] for s in job["steps"]]
-    assert conditions == [SKIPS] + [AWAITS] * (len(conditions) - 1)
+    [asks] = [s["if"] for s in job["steps"] if s.get("id") == "tested"]
+    assert asks == "github.event_name == 'push' && github.run_attempt == 1", (
+        "a run started again would skip what failed"
+    )
+    others = [s["if"] for s in job["steps"] if s["if"] != asks]
+    assert set(others) == {SKIPS, AWAITS}
     assert "local-gate" in _required()
 
 
@@ -327,7 +332,7 @@ def test_a_hostless_certificate_keeps_its_names_and_accepts_success_or_a_skipped
     job = CI["jobs"][job_id]
     assert _expand(job_id, job) == names
     assert job["needs"] == [*needs, *skippable]
-    assert job["if"] == "always()"
+    assert job["if"].startswith("always() && ")
     assert CI["jobs"][skippable[0]]["if"] == "github.event_name == 'pull_request'"
     for name in skippable[1:]:
         assert CI["jobs"][name]["if"] == "needs.budget-scope.outputs.host_record == 'true'"
@@ -465,7 +470,6 @@ def _step_runs(job: dict) -> "list[str]":
 def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_names_no_path():
     job = CI["jobs"]["budget-scope"]
     assert job["needs"] == ["gate-admission"]
-    assert "if" not in job, "the certificate needs its answer on every event"
     assert set(job["outputs"]) == {"run", "host_record", "tag", "base", "head", "trusted"}
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
     assert checkout["with"]["fetch-depth"] == 0
@@ -533,7 +537,7 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
 def test_the_budget_certificate_is_required_always_runs_and_accepts_a_skipped_leg():
     job = CI["jobs"]["import-budget"]
     assert job["needs"] == ["gate-admission", "budget-scope", "import-budget-delta"]
-    assert job["if"] == "always()"
+    assert job["if"].startswith("always() && ")
     assert job["timeout-minutes"] == 5
     (step,) = job["steps"]
     assert step["run"] == (

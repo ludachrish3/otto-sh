@@ -253,7 +253,8 @@ failure warned about below, so this one states its blind spots instead.
 
 A tool nobody runs is a tool nobody runs. This table is the binding: the
 `make` target you would type, the `nox` session that wraps it, and the CI
-job that enforces it on the pull request and again on the push to `main`.
+job that enforces it on the pull request, and again on the push to `main` unless
+[the pull request tested exactly the same](../contributing.md#what-main-runs-after-a-landing).
 
 | Gate | `make` | `nox` | CI job |
 | --- | --- | --- | --- |
