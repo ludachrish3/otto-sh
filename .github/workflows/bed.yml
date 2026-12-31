@@ -549,17 +549,18 @@ jobs:
 
       # What a lane that builds kernel modules needs on the runner (the record's `kernel_release`,
       # which only such a lane has): the compiler, kmod and the headers of the module guests' kernel.
-      # The headers come from the guest files, where they are kept with the image they belong to, and
-      # not from the archive, which drops an old kernel's packages (#2435). The modules are built
+      # The headers are not installed: they are unpacked into the user's cache from the guest files,
+      # where they are kept with the image they belong to and not in the archive, which drops an old
+      # kernel's packages (#2435), the same way as on a developer's machine. libelf1t64 is what the
+      # headers' objtool needs and apt used to bring along with the packages. The modules are built
       # here against them and loaded in the guests.
       - name: The headers, the compiler and kmod for the module guests' kernel
         if: matrix.record.kernel_release != ''
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          paths=$(uv run python -m scripts.bed.guest_files headers --dir "$RUNNER_TEMP/guest-files")
-          mapfile -t headers <<<"$paths"
-          scripts/ci_apt_install.sh gcc-13 kmod "${headers[@]}"
+          scripts/ci_apt_install.sh gcc-13 kmod libelf1t64
+          uv run python -m scripts.bed.kernel_headers --from "$RUNNER_TEMP/guest-files"
 
       - name: Fetch the firmware
         if: matrix.record.firmware == 'true'

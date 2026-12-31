@@ -9,7 +9,9 @@ Two beds answer it:
 - A bed whose view names the module guests' lab (``BED_LABS=modules``, as a runner's lane has it)
   runs the modules on the two guests of ``scripts/render_chaos_guest_seed.GUESTS``: their host
   ids, their lab and the kernel release of the guest image. That kernel is not the machine's own,
-  so the build tree is the headers package of that release, ``/usr/src/linux-headers-<release>``.
+  so the build tree is the headers of that release, unpacked in the user's cache
+  (``scripts/bed/kernel_headers.py``): the one place a developer's machine and a runner both build
+  from. Nothing here unpacks them; ``kernel_headers.ensure`` does, before a suite builds.
 - Any other view (unset, empty, ``unix``, ...) is the local bed: the guests' hops, which are the
   bed hosts ``test1`` and ``test2``, in the ``unix`` lab, on the running kernel and its own build
   tree.
@@ -39,9 +41,6 @@ CHILD_ENV = "BED_MODULE_HOSTS"
 
 Not an ``OTTO_`` name: the suites strip undeclared ``OTTO_*`` variables from their own
 environment, and this one is set for a child, never inherited."""
-
-HEADERS_ROOT = Path("/usr/src")
-"""Where a distribution's kernel headers package puts its build tree."""
 
 MODULES_ROOT = Path("/lib/modules")
 """Where the running kernel's own build tree is linked from."""
@@ -140,6 +139,7 @@ def module_hosts(environ: "Mapping[str, str] | None" = None) -> ModuleHosts:
     # Imported here, not at the top: a child process that only decodes CHILD_ENV needs neither the
     # guest table nor the bed's view helpers, and the checkout's scripts may not be on its path.
     from scripts._lab_document import lab_names
+    from scripts.bed import kernel_headers
     from scripts.render_chaos_guest_seed import module_guests
     from tests._fixtures.bed_parts import UNIX_LAB
     from tests._fixtures.lease_env import VIEW_ENV
@@ -153,7 +153,7 @@ def module_hosts(environ: "Mapping[str, str] | None" = None) -> ModuleHosts:
             ids=(first.host_id, second.host_id),
             kernel_release=release,
             arch=machine.machine,
-            build_tree=HEADERS_ROOT / f"linux-headers-{release}",
+            build_tree=kernel_headers.build_tree(),
             guests=True,
         )
     return ModuleHosts(

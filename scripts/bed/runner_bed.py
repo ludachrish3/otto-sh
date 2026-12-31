@@ -62,7 +62,6 @@ import argparse
 import asyncio
 import contextlib
 import getpass
-import hashlib
 import ipaddress
 import os
 import re
@@ -84,6 +83,7 @@ from scripts._lab_document import lab_names, resolve_labs
 from scripts.bed import guest_scripts as guest_view
 from scripts.bed import hosts as hosts_table
 from scripts.bed import zephyr_guests
+from scripts.bed.common import BedError
 from scripts.bed.guest_scripts import BedView, ViewGuest
 from scripts.bed.registry import Package
 from scripts.gate_tip import LANE_KNOBS
@@ -256,19 +256,6 @@ _STEP = re.compile(r"otto-bed: (\S+) (install|start)")
 _ADDRESS = re.compile(r"^\d+:\s+(\S+)\s+inet\s+(\S+)", re.MULTILINE)
 
 
-class BedError(RuntimeError):
-    """The bed cannot be brought up, or a need is missing; the message says which.
-
-    A failed command carries its ``stdout`` and ``stderr``, because the tools that explain a
-    failure (``lab_health.py``'s table, ``ci_apt_install.sh``'s source list) print to stdout.
-    """
-
-    def __init__(self, message: str, *, stdout: str = "", stderr: str = "") -> None:
-        super().__init__(message)
-        self.stdout = stdout
-        self.stderr = stderr
-
-
 class Shell(Protocol):
     """What the commands run through: one call per command, so a test can record them."""
 
@@ -314,15 +301,6 @@ def _text(value: "str | bytes | None") -> str:
     if value is None:
         return ""
     return value if isinstance(value, str) else value.decode("utf-8", errors="replace")
-
-
-def sha256_of(path: Path) -> str:
-    """Return the hex sha256 of the file *path*, read in blocks."""
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
 
 
 def require_new_directory(out: Path) -> None:

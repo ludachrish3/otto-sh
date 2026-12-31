@@ -581,20 +581,18 @@ def test_the_tree_check_composite_fails_on_a_changed_tree():
     assert "exit 1" in tree["run"]
 
 
-def test_the_headers_are_installed_for_the_release_the_record_carries_and_only_for_that_lane():
+def test_the_headers_are_unpacked_for_the_release_the_record_carries_and_only_for_that_lane():
     """From the guest files, which keep them with the image (#2435), never from the archive."""
     from scripts.bed.hosted import _record
     from scripts.render_chaos_guest_seed import headers_pins, module_kernel_release
 
     step = _guests_step("The headers, the compiler and kmod")
     assert step["if"] == "matrix.record.kernel_release != ''"
-    headers = "uv run python -m scripts.bed.guest_files headers"
     assert step["run"].splitlines() == [
         "set -euo pipefail",
-        f'paths=$({headers} --dir "$RUNNER_TEMP/guest-files")',
-        'mapfile -t headers <<<"$paths"',
-        'scripts/ci_apt_install.sh gcc-13 kmod "${headers[@]}"',
-    ], "a file that is not its pin ends the step before anything is installed"
+        "scripts/ci_apt_install.sh gcc-13 kmod libelf1t64",
+        'uv run python -m scripts.bed.kernel_headers --from "$RUNNER_TEMP/guest-files"',
+    ], "the compiler and kmod are installed, the headers (each held to its pin) are unpacked"
     release = module_kernel_release()
     kept = [pin.filename for pin in headers_pins("amd64")]
     assert [name.split("_")[0] for name in kept] == [

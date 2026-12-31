@@ -5,12 +5,12 @@ A guest script downloads some files while a bed comes up: the BusyBox guests' ke
 (``scripts/bed/guests/busybox.sh``, ``scripts/build_busybox_guest_images.py``); the reboot guest's
 pinned cloud image (``scripts/bed/guests/chaos.sh``), which the kernel-module guests' script
 (``scripts/bed/guests/ubuntu_modules.sh``) boots too: there is one download of it. The headers
-packages of that image's kernel are kept with it: no guest reads them, the runner installs them to
-build the module tests' modules. On a runner the guests' files come from one directory instead,
-mounted read-only into the containers that run those scripts by ``runner_bed up --guest-files DIR``,
-so that a bed downloads nothing from other people's servers while it comes up. The scripts take each
-file from it, held to its pin or to its sum in the directory's manifest, and a file that is not
-there is a failure that names it.
+packages of that image's kernel are kept with it: no guest reads them, the runner unpacks them
+(``scripts/bed/kernel_headers.py``) to build the module tests' modules. On a runner the guests'
+files come from one directory instead, mounted read-only into the containers that run those
+scripts by ``runner_bed up --guest-files DIR``, so that a bed downloads nothing from other people's
+servers while it comes up. The scripts take each file from it, held to its pin or to its sum in
+the directory's manifest, and a file that is not there is a failure that names it.
 
 Every pin is read where it lives (the BusyBox pins file, the dropbear pin, the cloud image and
 headers pins) and every download of a guest's file is the guest script's own function, run by its
@@ -34,7 +34,7 @@ Run it as ``python -m scripts.bed.guest_files``:
 ``fill --out DIR``
     ``DIR`` is new or empty. Every file is downloaded into it, by the BusyBox builder's ``--fetch``
     and the guest scripts' ``fetch`` verbs (the latter as root, for apt), and the headers packages
-    by this module; ``names.txt`` and then
+    by ``kernel_headers.download``; ``names.txt`` and then
     ``manifest.sha256`` (the sha256 of every file, as :func:`render_manifest` writes it) are
     written last, so a cut-off fill is never complete.
 ``verify --dir DIR``
@@ -42,9 +42,6 @@ Run it as ``python -m scripts.bed.guest_files``:
     manifest is that text for the records it holds and lists exactly the files that are there, every
     file is one of the names' and has its manifest sum, every pinned file its pin, and each deb
     pattern one file (the kernel's image and modules of one version). What is wrong is named.
-``headers --dir DIR``
-    Print the paths of the headers packages in ``DIR``, one a line in the order to install them,
-    once each is its pin: what the runner installs is checked before it is installed.
 """
 
 import argparse
@@ -58,15 +55,14 @@ from pathlib import Path
 
 from scripts import build_busybox_guest_images as busybox_builder
 from scripts import render_chaos_guest_seed as chaos_seed
-from scripts.bed import base_images
+from scripts.bed import base_images, kernel_headers
+from scripts.bed.common import BedError, sha256_of
 from scripts.bed.runner_bed import (
     ROOT,
-    BedError,
     RealShell,
     Shell,
     hand_back,
     require_new_directory,
-    sha256_of,
 )
 
 NAMES_FILE = "names.txt"
@@ -79,12 +75,6 @@ LAYOUT = "1"
 FETCH_LIMIT_S = 480
 """How long one fetch command may run: the largest file is the 600 MB cloud image. The job allows
 45 minutes for three of them and the headers, so a hang ends here, naming the command."""
-HEADERS_CURL = ("curl", "-fsSL", "--retry", "2", "--retry-all-errors", "--max-time", "60")
-"""How a headers package (14 MB at most) is downloaded: a server that is busy for a moment is asked
-again."""
-HEADERS_LIMIT_S = 180
-"""How long one URL of a headers package may take with its three tries: the four URLs together take
-12 minutes at most, whatever a server asks curl to wait."""
 KERNEL_IMAGE = "linux-image-*_amd64.deb"
 KERNEL_MODULES = "linux-modules-*_amd64.deb"
 APT_FILES = (KERNEL_IMAGE, KERNEL_MODULES, "libcrypt-dev_*_amd64.deb", "libcrypt1_*_amd64.deb")
@@ -213,28 +203,6 @@ def takes_files(scripts: "Sequence[str]") -> bool:
     return any(f"{name}.sh" in RECIPE or name in READERS for name in scripts)
 
 
-def _download(shell: Shell, entry: Entry, out: Path) -> None:
-    """Download *entry* into *out* from the first of its URLs that gives the pinned file.
-
-    Raises:
-        BedError: None of them does; the message says what each gave.
-    """
-    target = out / entry.name
-    said: "list[str]" = []
-    for url in entry.urls:
-        try:
-            shell.run([*HEADERS_CURL, "-o", str(target), url], timeout_s=HEADERS_LIMIT_S)
-        except BedError as exc:
-            said.append(str(exc))
-            continue
-        actual = sha256_of(target)
-        if actual == entry.pin:
-            return
-        said.append(f"{url} is not the pinned file (sha256 {actual})")
-    target.unlink(missing_ok=True)
-    raise BedError(f"{entry.name} cannot be downloaded:\n" + "\n".join(said))
-
-
 def fill(shell: Shell, out: Path, *, architecture: "str | None" = None) -> None:
     """Fill *out* with every file; see the module docstring.
 
@@ -257,9 +225,12 @@ def fill(shell: Shell, out: Path, *, architecture: "str | None" = None) -> None:
             timeout_s=FETCH_LIMIT_S,
         )
     hand_back(shell, out)
-    for entry in entries(architecture):
-        if entry.kind == "headers":
-            _download(shell, entry, out)
+
+    def run(argv: "Sequence[str]", timeout_s: float) -> None:
+        shell.run(argv, timeout_s=timeout_s)
+
+    for pin in chaos_seed.headers_pins(architecture or base_images.machine_architecture()):
+        kernel_headers.download(pin, out, run)
     (out / NAMES_FILE).write_bytes(text.encode())
     made = [path for path in out.iterdir() if path.is_file() and path.name != NAMES_FILE]
     sums = {path.name: sha256_of(path) for path in made}
@@ -350,26 +321,6 @@ def verify(directory: Path, architecture: "str | None" = None) -> None:
         raise BedError(f"the guest files in {directory} are not whole:\n" + "\n".join(found))
 
 
-def headers(directory: Path, architecture: "str | None" = None) -> "list[Path]":
-    """Return the headers packages in *directory*, in the order to install them, each its pin.
-
-    Raises:
-        BedError: One is missing or is not the pinned file.
-    """
-    paths = []
-    for entry in entries(architecture):
-        if entry.kind != "headers":
-            continue
-        path = directory / entry.name
-        if not path.is_file():
-            raise BedError(f"{path} is missing")
-        actual = sha256_of(path)
-        if actual != entry.pin:
-            raise BedError(f"{path} is not the pinned file (sha256 {actual})")
-        paths.append(path)
-    return paths
-
-
 def main(argv: "Sequence[str] | None" = None) -> int:
     """Run the command line; return its exit status."""
     parser = argparse.ArgumentParser(prog="guest_files", description=__doc__.splitlines()[0])
@@ -377,15 +328,12 @@ def main(argv: "Sequence[str] | None" = None) -> int:
     sub.add_parser("names")
     sub.add_parser("fill").add_argument("--out", type=Path, required=True)
     sub.add_parser("verify").add_argument("--dir", type=Path, required=True)
-    sub.add_parser("headers").add_argument("--dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "names":
             sys.stdout.write(_names_text())
         elif args.command == "fill":
             fill(RealShell(), args.out)
-        elif args.command == "headers":
-            sys.stdout.write("".join(f"{path}\n" for path in headers(args.dir)))
         else:
             verify(args.dir)
     except BedError as exc:

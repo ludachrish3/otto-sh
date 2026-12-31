@@ -37,7 +37,6 @@ import argparse
 import hashlib
 import ipaddress
 import json
-import platform
 import re
 import sys
 import tempfile
@@ -47,19 +46,18 @@ from typing import Any
 
 from otto.utils import WaitTimeoutError, wait_for
 from scripts.bed import hosts as hosts_table
+from scripts.bed.common import BedError, machine_architecture, sha256_of
 from scripts.bed.runner_bed import (
     BED_DOCKERFILE,
     DAEMON_JSON,
     MIRROR_PORT,
     REGISTRY_CONTAINER,
     ROOT,
-    BedError,
     RealShell,
     Shell,
     hand_back,
     networks,
     require_new_directory,
-    sha256_of,
 )
 
 REGISTRY = "registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
@@ -173,19 +171,6 @@ def repository_and_reference(name: str) -> "tuple[str, str]":
     """Return the repository of *name* and what a pull asks it for: the digest, else the tag."""
     repository, tag, digest = split_name(name)
     return repository, digest or tag or "latest"
-
-
-def machine_architecture() -> str:
-    """Return the image architecture of this machine: ``amd64`` or ``arm64``.
-
-    Raises:
-        BedError: The machine is neither.
-    """
-    machine = platform.machine().lower()
-    found = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
-    if found is None:
-        raise BedError(f"no base images for the machine type {machine}")
-    return found
 
 
 def mirrored(table: "Mapping[str, Any] | None" = None) -> "list[str]":
