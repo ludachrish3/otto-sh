@@ -472,7 +472,7 @@ jobs:
     if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.guests != '[]' }}
     runs-on: ubuntu-24.04
     # The lane that builds the products has the preparation of the Zephyr workspaces besides.
-    timeout-minutes: ${{ matrix.record.products != '' && 180 || 143 }}
+    timeout-minutes: ${{ matrix.record.products != '' && 190 || 153 }}
     permissions:
       contents: read
       packages: read
@@ -587,7 +587,7 @@ jobs:
           uv run --no-sync python -m scripts.bed.runner_bed up "${options[@]}"
 
       - name: Run the lane
-        timeout-minutes: 75
+        timeout-minutes: 85
         run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- $LANE_COMMAND
 
       - name: A lane that leaves the tree changed is red

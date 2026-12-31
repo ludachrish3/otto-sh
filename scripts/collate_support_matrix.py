@@ -155,7 +155,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from scripts.check_matrix_downgrades import lost_elements, new_broken
+from scripts.check_matrix_downgrades import (
+    CHANGES_PATH,
+    NO_SPLITS,
+    Splits,
+    lost_elements,
+    new_broken,
+    read_changes,
+    split_rows,
+)
 from tests._fixtures.support_matrix import FORMAT as MATRIX_FORMAT
 from tests._fixtures.support_matrix import (
     MATRIX_PATH,
@@ -253,7 +261,7 @@ class Collation:
         return not self.refused
 
 
-FAILURE_SUMMARY_LIMIT = 14000
+FAILURE_SUMMARY_LIMIT = 18000
 """How much of a cell's joined failure text reaches the artifact.
 
 A CAP, and `scripts/render_support_matrix.py` marks any cell that reached it --
@@ -298,8 +306,13 @@ MEASURED 2026-12-24, which is why 11000 was wrong. The command and transfer
 identity contracts also ask a declared login the server refuses: the command
 contract on every cell and leg, the transfer contract on every cell and on its
 proxied and own-credential legs (a chained leg is asked its login alone). The GNU
-profile's joined reasons are 11486 and 11968 characters whole. 14000 holds them
+profile's joined reasons are 11486 and 11968 characters whole. 14000 held them
 with room for a reason a few words longer.
+
+MEASURED 2027-01-01, which is why 14000 was wrong. Each login of the transfer
+identity contract is an item of its own, so a cell joins one segment for each leg
+that fails, each with the cell's label. The GNU profile's joined reason is 16390
+characters whole. 18000 holds it with room for a few more segments.
 """
 
 
@@ -833,14 +846,20 @@ def dropped_defects(result: Collation, *, own_directory: bool) -> "list[str]":
 
 
 def part_blockers(
-    matrix: dict, result: Collation, owns: "Callable[[str], bool]", *, run: str
+    matrix: dict,
+    result: Collation,
+    owns: "Callable[[str], bool]",
+    *,
+    run: str,
+    splits: Splits = NO_SPLITS,
 ) -> "list[str]":
     """Answer why a part's run blocks, one line per cause; empty when it does not.
 
     *matrix* is the committed matrix the run is judged against, *result* the fold of the
     part's own records into it (:attr:`Collation.records`), *owns* says which elements the part
-    measures, and *run* names the run. The two rules are in docs/contributing.md; every line
-    names the cell, the element and contract or the failing records, and the run.
+    measures, *run* names the run, and *splits* says which row each split row came from. The
+    two rules are in docs/contributing.md; every line names the cell, the element and contract
+    or the failing records, and the run.
     """
     kept = result.records
     lines = [f"{line}; {PART_REMEDY_RUN}" for line in dropped_defects(result, own_directory=True)]
@@ -848,7 +867,7 @@ def part_blockers(
         (r["surface"], r["profile"], r["element"]) for r in kept if r["kind"] == OBSERVATION
     }
     contracts = {s["id"]: s["contract"] for s in matrix["surfaces"]}
-    for t in new_broken(matrix, result.matrix):
+    for t in new_broken(matrix, result.matrix, splits):
         failing = sorted(
             {
                 r["cell_label"]
@@ -1022,6 +1041,7 @@ def main(argv: "list[str]") -> int:
             result,
             lambda element: part_of_element(element) == args.part,
             run=args.run_id,
+            splits=split_rows(read_changes(CHANGES_PATH)),
         )
         if args.part is not None
         else []

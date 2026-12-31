@@ -77,6 +77,26 @@ On the kind, as the hooked suffix is, so the label still ends in the cell's axes
 (``tests/_fixtures/support_matrix.py`` checks an observed label against them)."""
 
 
+TERMINAL_WORDS: "dict[bool | None, str]" = {None: "unset", True: "on", False: "off"}
+"""The word for each ``terminal`` value a call can ask for, as a route spells it."""
+
+
+def _label(kind: str, resolved: ResolvedCell, entry: str = "") -> str:
+    """*kind* and *resolved*'s axes, with *entry* last where there is one: THE ONE SPELLING."""
+    cell = resolved.cell
+    axes = [cell.element, cell.term, cell.transfer, *([entry] if entry else [])]
+    return f"{kind}[{':'.join(axes)}]"
+
+
+def base_label(resolved: ResolvedCell) -> str:
+    """The label of the cell its venue resolved, whatever variant of it *resolved* is.
+
+    What a module's draw is made of: it chooses cells, and each chosen cell is then asked in
+    every variant the contract declares.
+    """
+    return _label(resolved.kind, resolved)
+
+
 def cell_label(resolved: ResolvedCell) -> str:
     """A cell's name, in the ONE spelling the run uses everywhere.
 
@@ -99,19 +119,22 @@ def cell_label(resolved: ResolvedCell) -> str:
     names its kind with :data:`HOOKED_SUFFIX`, so it never shares a label, a
     parametrization id or an observation record with the same cell unhooked;
     a leg (:attr:`~tests.conformance._resolved.ResolvedCell.leg`) names its kind
-    with ``+`` and the leg (:data:`PROXIED_SUFFIX`), for the same reason.
+    with ``+`` and the leg (:data:`PROXIED_SUFFIX`), for the same reason. So do
+    the account the item's call names (``+login=mysql``) and the ``terminal`` value it asks for
+    (``+terminal=off``); one that asks for none names none.
     """
-    cell = resolved.cell
     kind = f"{resolved.kind}{HOOKED_SUFFIX}" if resolved.hooked else resolved.kind
     if resolved.leg:
         kind = f"{kind}+{resolved.leg}"
-    if not resolved.entry:
-        return f"{kind}[{cell.element}:{cell.term}:{cell.transfer}]"
-    return f"{kind}[{cell.element}:{cell.term}:{cell.transfer}:{resolved.entry}]"
+    if resolved.asked_login is not None:
+        kind = f"{kind}+login={resolved.asked_login}"
+    if resolved.terminal is not None:
+        kind = f"{kind}+terminal={TERMINAL_WORDS[resolved.terminal]}"
+    return _label(kind, resolved, resolved.entry)
 
 
 def kind_of_label(label: str) -> str:
-    """The cell kind a :func:`cell_label` names, without its leg and its hook suffix."""
+    """The cell kind a :func:`cell_label` names, without its hook suffix, leg and variants."""
     return label.split("[", 1)[0].split("+", 1)[0].removesuffix(HOOKED_SUFFIX)
 
 

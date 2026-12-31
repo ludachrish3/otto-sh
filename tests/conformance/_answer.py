@@ -5,13 +5,14 @@ answer contracts collapse the transfer axis: one cell per host and term
 (:func:`~tests.conformance._entry.project`), which still reaches every host
 over every term it offers.
 
-A form is a way a call reaches the shell: ``run``, ``exec`` (the next
-``exec`` on the host) and a named ``session``. :func:`forms_of` is the one
-place that decides which forms an item on a cell runs, and so which parts
-it has; the items and their expected failures both read it.
+A form is a way a call reaches the shell, the item's entry: ``run``, ``exec``
+and a named ``session`` (:func:`calls_on`). Each form is an item of its own, so
+its parts, and the known break it is expected to fail with, name that form
+alone. :func:`offers_the_form` says which cells a form can be asked of.
 """
 
 import contextlib
+import dataclasses
 import functools
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
@@ -22,20 +23,29 @@ from otto.host.host import BaseHost
 from otto.result import CommandResult, ShellResult
 from otto.testing import OutputCase
 from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import EXEC, RUN, entries_of, issued, project, setup_also_runs
-from tests.conformance._framing import PERSON_PLACES, clean, frame_hits, without_escapes
+from tests.conformance._entry import (
+    SESSION,
+    issued,
+    project,
+    setup_also_runs,
+)
+from tests.conformance._framing import (
+    PERSON_PLACES,
+    clean,
+    frame_hits,
+    planted_values,
+    polluted,
+    without_escapes,
+)
 from tests.conformance._halves import InstrumentError
 from tests.conformance._mints import ids_since
 from tests.conformance._options import completed, fresh_token
 from tests.conformance._output_cases import planted_case
-from tests.conformance._parts import Parts
+from tests.conformance._parts import Parts, PartsFailed
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._sample import cell_label
+from tests.conformance._sample import base_label, cell_label
 from tests.conformance._spaces import venue_space
 from tests.conformance._venue import BED, current_venue
-
-SESSION = "session"
-"""The form of a call on a named session the item opens."""
 
 SESSION_NAME = "otto-cf-answer"
 """The name of the named session an answer contract opens."""
@@ -66,23 +76,13 @@ def in_answer_domain(resolved: ResolvedCell, draw: Draw = answer_domain) -> bool
 
     *draw* is the asking module's own draw, where it keeps more than :func:`answer_domain`.
     """
-    return cell_label(resolved) in _venue_domain(draw)
+    return base_label(resolved) in _venue_domain(draw)
 
 
-def forms_of(resolved: ResolvedCell, *, stateful: bool) -> "tuple[str, ...]":
-    """The forms an item on *resolved* runs, in order.
-
-    ``run``, then ``exec`` where the cell is reached by it
-    (:func:`~tests.conformance._entry.entries_of`) and the stimulus keeps no
-    shell state (*stateful* False: ``exec`` keeps none), then a named
-    session where the host may take a second client.
-    """
-    forms = [RUN]
-    if not stateful and EXEC in entries_of(resolved):
-        forms.append(EXEC)
-    if not opens_a_single_client_console(resolved):
-        forms.append(SESSION)
-    return tuple(forms)
+def offers_the_form(resolved: ResolvedCell) -> bool:
+    """Whether *resolved*'s host can be asked by its entry: a named session is a second client,
+    which a console that serves one refuses."""
+    return resolved.entry != SESSION or not opens_a_single_client_console(resolved)
 
 
 Call = Callable[..., Awaitable[CommandResult]]
@@ -230,25 +230,76 @@ def judge_traced(
     """
     unfinished = [(case, got) for case, got in calls if not completed(got)]
     finished = [(case, got) for case, got in calls if completed(got)]
-    with parts.part(f"{form}-completed"):
+    with parts.bounded(f"{form}-completed"):
         assert not unfinished, f"{label}: " + "; ".join(
             f"`{case.command}` did not complete: {got.output!r}" for case, got in unfinished
         )
-    with parts.part(f"{form}-codes"):
+    with parts.bounded(f"{form}-codes"):
         assert_codes(finished, label)
-    with parts.part(f"{form}-answers"):
+    with parts.bounded(f"{form}-answers"):
         assert_answers(finished, label)
-    with parts.part(f"{form}-frame"):
+    with parts.bounded(f"{form}-frame"):
         assert_frame_free(calls, resolved)
 
 
+def judged_parts(form: str) -> "list[str]":
+    """Every part :func:`judge_traced` judges *form*'s calls in, in order."""
+    return [f"{form}-{kind}" for kind in ("completed", "codes", "answers", "frame")]
+
+
 def traced_parts(resolved: ResolvedCell) -> "tuple[str, ...]":
-    """The parts a traced item fails on *resolved* when every form lags: its codes and answers."""
-    return tuple(
-        f"{form}-{kind}"
-        for form in forms_of(resolved, stateful=True)
-        for kind in ("codes", "answers")
-    )
+    """The parts *resolved*'s traced item fails when its form lags: its codes and answers."""
+    return tuple(f"{resolved.entry}-{kind}" for kind in ("codes", "answers"))
+
+
+def failed_parts(calls: "Sequence[Asked]", resolved: ResolvedCell, label: str) -> "frozenset[str]":
+    """The parts :func:`judge_traced` fails *calls* in, by *resolved*'s entry; none if it passes.
+
+    The values are ones the caller made, so no marker in them is kept for the item.
+    """
+    parts = Parts(label, judged_parts(resolved.entry))
+    with planted_values():
+        judge_traced(calls, resolved=resolved, form=resolved.entry, parts=parts, label=label)
+    try:
+        parts.finish()
+    except PartsFailed as failed:
+        return failed.parts
+    return frozenset()
+
+
+def _faults_of(
+    calls: "Sequence[Asked]", index: int, minted: "frozenset[str]"
+) -> "list[tuple[str, CommandResult]]":
+    """Each fault the call at *index* of *calls*, two, can have, with the part it is of. Each is
+    wrong in one way alone, so the judge that misses it is known by the part."""
+    (case, got), (other, _) = calls[index], calls[1 - index]
+    return [
+        ("codes", dataclasses.replace(got, retcode=other.retcode)),
+        ("answers", dataclasses.replace(got, output="")),
+        ("answers", dataclasses.replace(got, output=f"{case.value}\n{other.value}")),
+        ("completed", dataclasses.replace(got, timed_out=True)),
+        ("frame", polluted(got, minted)),
+    ]
+
+
+def assert_each_fault_fails_its_own_part(
+    calls: "Sequence[Asked]", resolved: ResolvedCell, label: str, minted: "frozenset[str]"
+) -> None:
+    """:func:`judge_traced` passes the two honest *calls*, and refuses each fault planted in the
+    first alone, and in the second alone, in the part that is about it and in no other: a wrong
+    code, no answer, the other call's answer beside its own, a call that ran out of time, and a
+    BEGIN line of a *minted* id."""
+    honest = failed_parts(calls, resolved, label)
+    assert not honest, f"{label}: the judge refused honest calls in {sorted(honest)}"
+    for index, (case, _) in enumerate(calls):
+        for part, planted in _faults_of(calls, index, minted):
+            offered = list(calls)
+            offered[index] = (case, planted)
+            found = failed_parts(offered, resolved, label)
+            assert found == {f"{resolved.entry}-{part}"}, (
+                f"{label}: a fault of the {part} in call {index + 1} was judged in "
+                f"{sorted(found)}: {planted!r}"
+            )
 
 
 async def ask_follow_ups(call: Call, resolved: ResolvedCell, times: int) -> "list[Asked]":
@@ -341,11 +392,6 @@ def composition_refused() -> Iterator[None]:
         if not str(refused).startswith(COMPOSITION_ERROR):
             raise
         raise AssertionError(f"expects pattern refused: {refused}") from refused
-
-
-def expects_forms(resolved: ResolvedCell) -> "tuple[str, ...]":
-    """The forms an ``expects`` item runs: those of :func:`forms_of` a command reaches directly."""
-    return tuple(form for form in forms_of(resolved, stateful=False) if form != SESSION)
 
 
 def assert_answered_once(got: CommandResult, *, answer: str, command: str, label: str) -> None:

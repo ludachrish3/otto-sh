@@ -23,17 +23,20 @@ WHAT THIS CONTRACT IS ABOUT, declared rather than assumed: see
 import hashlib
 import shlex
 import string
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from functools import partial
+from typing import NamedTuple
 
 import pytest
 
 from otto.host.errors import UntypableCommandError
+from otto.host.host import BaseHost
 from otto.result import CommandResult
 from tests.conformance._entry import has_terminal, issue, opened
 from tests.conformance._framing import assert_single_line_answer
+from tests.conformance._marks import Mark, mark_for, mark_is_there, mark_removed
+from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._witness import scratch_file
-from tests.conformance.test_dry_run_contract import mark_answer
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -85,7 +88,7 @@ def checksum_answer(result: CommandResult) -> str:
 
 
 async def _arrived(
-    host, resolved: ResolvedCell, argument: str, command: "str | None" = None
+    host: BaseHost, resolved: ResolvedCell, argument: str, command: "str | None" = None
 ) -> str:
     """The checksum the shell computed over *argument*, as typed through *resolved*'s entry.
 
@@ -97,20 +100,43 @@ async def _arrived(
     return checksum_answer(result)
 
 
+class Arrival(NamedTuple):
+    """One argument that was typed, and what the shell read of it."""
+
+    argument: str
+    checksum: str
+    wrong: str
+    """What it is, in the item's words, where the two are not the same."""
+
+
+def assert_arrived(arrivals: "Sequence[Arrival]", label: str) -> None:
+    """Each argument reached the shell byte for byte: every one is judged, not only the first."""
+    wrong = [
+        f"{one.wrong}: MD5 {one.checksum!r}, sent {md5_of(one.argument)!r}"
+        for one in arrivals
+        if one.checksum != md5_of(one.argument)
+    ]
+    assert not wrong, f"{label}: {'; '.join(wrong)}"
+
+
+async def _answers_afterwards(host: BaseHost, resolved: ResolvedCell) -> None:
+    words = resolved.vocabulary
+    afterwards = await issue(host, resolved, words.single_line_command)
+    assert_single_line_answer(
+        afterwards.output, words, resolved.cell, "the command after the typed input"
+    )
+
+
 @pytest.mark.entries("run", "exec")
 @pytest.mark.observable(
     "the MD5 the shell computes over an argument of ASCII punctuation, TABs and UTF-8 text, "
-    "over an unquoted `!word`, over a word with a `#` comment after the command, "
-    "then over one holding BEL (or otto's refusal of it, and the absence of the mark the "
-    "refused command would leave), then whether "
-    "`{words.single_line_command}` answers on the same host"
+    "over an unquoted `!word` and over a word with a `#` comment after the command, then "
+    "whether `{words.single_line_command}` answers on the same host"
 )
 async def test_a_typed_command_reaches_the_shell_byte_for_byte(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
 ) -> None:
-    """Printable text arrives intact everywhere; BEL arrives intact or is refused, by the mode."""
-    words = resolved_cell.vocabulary
-    terminal = has_terminal(resolved_cell)
+    """Printable text arrives intact on every session, a terminal or not."""
     async with opened(resolved_cell) as host:
         printable = await _arrived(host, resolved_cell, PRINTABLE_ARGUMENT)
         bang = await _arrived(
@@ -119,55 +145,93 @@ async def test_a_typed_command_reaches_the_shell_byte_for_byte(
         commented = await _arrived(
             host, resolved_cell, "kept", f"{checksum_command(resolved_cell, 'kept')} {COMMENT}"
         )
-        bel: "str | None" = None
-        if terminal:
-            # The refused command would leave a mark first: its absence afterwards
-            # is what shows nothing of it was typed, not the next command answering.
-            leave, left = words.leave_mark_template, words.mark_left_template
-            assert leave is not None, f"{resolved_cell.cell}: no leave_mark_template"
-            assert left is not None, f"{resolved_cell.cell}: no mark_left_template"
-            path = scratch_file("typed-input")
-            bel_command = checksum_command(resolved_cell, shlex.quote(BEL_ARGUMENT))
-            refused = f"{leave.format(path=path)}; {bel_command}"
-            with pytest.raises(UntypableCommandError):
-                await issue(host, resolved_cell, refused)
-            marked = mark_answer(await issue(host, resolved_cell, left.format(path=path)))
-            assert marked is False, (
-                f"{resolved_cell.cell}: after the refusal the mark check at {path} answered "
-                f"{marked!r}, not absent: part of the refused command was typed"
-            )
-        else:
-            bel = await _arrived(host, resolved_cell, BEL_ARGUMENT)
-        afterwards = await issue(host, resolved_cell, words.single_line_command)
-    assert printable == md5_of(PRINTABLE_ARGUMENT), (
-        f"{resolved_cell.cell}: the shell received other bytes than the command held: "
-        f"MD5 {printable!r}, sent {md5_of(PRINTABLE_ARGUMENT)!r}"
-    )
-    assert bang == md5_of(BANG_WORD), (
-        f"{resolved_cell.cell}: an unquoted {BANG_WORD!r} was not read literally, as a "
-        f"script reads it: MD5 {bang!r}, sent {md5_of(BANG_WORD)!r}"
-    )
-    assert commented == md5_of("kept"), (
-        f"{resolved_cell.cell}: {COMMENT!r} after the command was not read as a comment: "
-        f"MD5 {commented!r}, expected {md5_of('kept')!r}"
-    )
-    if not terminal:
-        assert bel == md5_of(BEL_ARGUMENT), (
-            f"{resolved_cell.cell}: a BEL typed into a session without a terminal did not "
-            f"arrive intact: MD5 {bel!r}, sent {md5_of(BEL_ARGUMENT)!r}"
-        )
-    assert_single_line_answer(
-        afterwards.output, words, resolved_cell.cell, "the command after the typed input"
-    )
-    mode = (
-        "a terminal: a BEL refused, and the mark the refused command would leave absent"
-        if terminal
-        else "no terminal: a BEL arrived intact"
-    )
+        await _answers_afterwards(host, resolved_cell)
+    arrivals = [
+        Arrival(
+            PRINTABLE_ARGUMENT, printable, "the shell received other bytes than the command held"
+        ),
+        Arrival(
+            BANG_WORD, bang, f"an unquoted {BANG_WORD!r} was not read literally, as a script does"
+        ),
+        Arrival("kept", commented, f"{COMMENT!r} after the command was not read as a comment"),
+    ]
+    assert_arrived(arrivals, str(resolved_cell.cell))
     note_observable(
         f"the MD5 the shell computes over punctuation, TABs and UTF-8 text, an unquoted "
-        f"`!word` and a word before a `#` comment; {mode}; "
-        f"and `{words.single_line_command}` answered afterwards"
+        f"`!word` and a word before a `#` comment; and "
+        f"`{resolved_cell.vocabulary.single_line_command}` answered afterwards"
+    )
+
+
+def marked_command(resolved: ResolvedCell, mark: Mark, argument: str) -> str:
+    """A command that leaves *mark* and then checksums *argument*.
+
+    Its first half runs on its own whatever the argument holds, so a mark that is there says
+    that some of the command was typed, which the next command answering would not.
+    """
+    return f"{mark.leave}; {checksum_command(resolved, shlex.quote(argument))}"
+
+
+async def assert_refused_whole(
+    host: BaseHost, resolved: ResolvedCell, mark: Mark, command: str
+) -> None:
+    """*command*, which would leave *mark*, is refused as untypable, and no part of it ran."""
+    try:
+        answer = await issue(host, resolved, command)
+    except UntypableCommandError:
+        answer = None
+    assert answer is None, f"{resolved.cell}: {command!r} was not refused; {answer!r}"
+    await assert_no_mark(host, resolved, mark)
+
+
+async def assert_no_mark(host: BaseHost, resolved: ResolvedCell, mark: Mark) -> None:
+    """The device answers that *mark* is absent: nothing of the command was typed."""
+    assert not await mark_is_there(host, resolved, mark), (
+        f"{resolved.cell}: after the refusal `{mark.check}` found the mark: part of the refused "
+        f"command was typed"
+    )
+
+
+@pytest.mark.entries("run", "exec")
+@pytest.mark.observable(
+    "what becomes of a command holding BEL: the MD5 the shell computes over its argument, or "
+    "otto's refusal of it and the absence of the mark its first half would leave; then "
+    "whether `{words.single_line_command}` answers on the same host"
+)
+async def test_a_command_holding_a_control_character_arrives_or_is_refused_whole(
+    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+) -> None:
+    """BEL arrives intact where the session reads a pipe, and is refused where a terminal does."""
+    async with opened(resolved_cell) as host:
+        if has_terminal(resolved_cell):
+            mark = mark_for(resolved_cell, "typed-input")
+            command = marked_command(resolved_cell, mark, BEL_ARGUMENT)
+            async with mark_removed(host, resolved_cell, mark):
+                await assert_refused_whole(host, resolved_cell, mark, command)
+            seen = "a terminal: a BEL refused, and the mark the refused command would leave absent"
+        else:
+            bel = await _arrived(host, resolved_cell, BEL_ARGUMENT)
+            what = "a BEL typed into a session without a terminal did not arrive intact"
+            assert_arrived([Arrival(BEL_ARGUMENT, bel, what)], str(resolved_cell.cell))
+            seen = "no terminal: a BEL arrived intact"
+        await _answers_afterwards(host, resolved_cell)
+    note_observable(
+        f"{seen}; and `{resolved_cell.vocabulary.single_line_command}` answered afterwards"
+    )
+
+
+async def _assert_the_checksum_moves(host: BaseHost, resolved: ResolvedCell, argument: str) -> None:
+    """The shell's checksum is *argument*'s, and another one once its last byte is changed; and
+    the judge refuses that one as *argument*'s, though the one before it is right."""
+    changed = argument[:-1] + "x"
+    sent = await _arrived(host, resolved, argument)
+    other = await _arrived(host, resolved, changed)
+    right = Arrival(argument, sent, "the argument did not arrive")
+    label = str(resolved.cell)
+    assert_arrived([right, Arrival(changed, other, "the changed argument did not arrive")], label)
+    wrong = Arrival(argument, other, "a changed byte arrived")
+    await assert_refused_because(
+        partial(assert_arrived, [right, wrong], label), "a changed byte arrived", label
     )
 
 
@@ -181,10 +245,34 @@ async def test_control_the_checksum_comparison_sees_one_changed_byte(
     Fails a host whose checksum command answers one value whatever it was
     given, on which the contract's equality could not go red.
     """
-    changed = PRINTABLE_ARGUMENT[:-1] + "x"
     async with opened(resolved_cell) as host:
-        sent = await _arrived(host, resolved_cell, PRINTABLE_ARGUMENT)
-        other = await _arrived(host, resolved_cell, changed)
-    assert sent == md5_of(PRINTABLE_ARGUMENT)
-    assert other == md5_of(changed)
-    assert other != sent
+        await _assert_the_checksum_moves(host, resolved_cell, PRINTABLE_ARGUMENT)
+
+
+@pytest.mark.entries("run", "exec")
+@pytest.mark.positive_control("typed-input-bel")
+async def test_control_a_command_that_was_typed_in_part_is_seen(
+    resolved_cell: ResolvedCell,
+) -> None:
+    """Where BEL is owed a refusal: the same marked command without the BEL runs, so its mark is
+    there, and the contract's judges say of it that it was not refused, and that part of it was
+    typed. Elsewhere the checksum moves with the byte after the BEL.
+    """
+    async with opened(resolved_cell) as host:
+        if not has_terminal(resolved_cell):
+            await _assert_the_checksum_moves(host, resolved_cell, BEL_ARGUMENT)
+            return
+        label = f"{resolved_cell.cell}: a command the host ran"
+        mark = mark_for(resolved_cell, "typed-input")
+        typed = marked_command(resolved_cell, mark, BEL_ARGUMENT.replace("\x07", ""))
+        async with mark_removed(host, resolved_cell, mark):
+            await assert_refused_because(
+                assert_refused_whole(host, resolved_cell, mark, typed), "was not refused", label
+            )
+            # The mark is there now, so the command that is refused is judged as typed in part.
+            refused = marked_command(resolved_cell, mark, BEL_ARGUMENT)
+            await assert_refused_because(
+                assert_refused_whole(host, resolved_cell, mark, refused),
+                "part of the refused command was typed",
+                label,
+            )

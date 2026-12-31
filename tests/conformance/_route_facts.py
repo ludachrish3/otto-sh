@@ -11,7 +11,14 @@ from typing import Any
 from otto.host.command_frame import frame_or_default
 from otto.host.os_profile import build_os_profile
 from otto.host.remote_host import RemoteHost
-from tests.conformance._entry import family_of, login_chain, login_on, transfer_login_on
+from tests.conformance._entry import (
+    declared_chains,
+    family_of,
+    login_chain,
+    login_on,
+    switches_from,
+    transfer_login_on,
+)
 from tests.conformance._resolved import RouteFacts
 
 DEFAULT_FRAME = frame_or_default(None).type_name
@@ -37,5 +44,7 @@ def host_route_facts(
         command_frame=frame.type_name,
         landing_frame=(host.landing_frame or frame).type_name,
         login_chain=None if login is None else login_chain(entry, login, term),
+        declared_chains=declared_chains(entry, term),
+        switches={} if login is None else switches_from(entry, login, term),
         transfer_login=transfer_login_on(entry, transfer),
     )

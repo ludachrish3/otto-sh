@@ -40,12 +40,14 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from otto.host.command_frame import BashFrame, SessionMarkers
 from otto.host.embedded_host import EmbeddedHost
+from otto.host.errors import UnsupportedOptionError, UntypableCommandError, terminal_refusal
 from otto.host.host import BaseHost, ShellCommand, output_log_prefix
 from otto.host.limitation import Limitation
 from otto.host.session import _SESSION_ID_LEN, ShellSession
@@ -84,6 +86,7 @@ from scripts.render_support_matrix import (
     ENTRY_VOICE,
     FAMILIES_PAGE_PATH,
     FAMILY_BLURB,
+    HOST_KIND_GLOSS,
     HOST_KIND_VOICE,
     KNOWN_GAPS_HEADING,
     PAGE_PATH,
@@ -96,6 +99,7 @@ from scripts.render_support_matrix import (
     _failure_words,
     _predicted_words,
     _suite_cells,
+    _through_a_proxied_login,
     axes_mismatch,
     branch_capability,
     code_spans,
@@ -103,6 +107,7 @@ from scripts.render_support_matrix import (
     contract_rows,
     declared_limitations,
     defect_mark,
+    entry_capability,
     has_command_pages,
     meaning,
     narrowing_mismatch,
@@ -142,7 +147,7 @@ from tests._fixtures.support_matrix import (
     positive_control_errors,
 )
 from tests._fixtures.witness_shell import RUNNING, STARTED_TOKEN, STOPPED, without_ignoring
-from tests.conformance import _entry, _output_cases
+from tests.conformance import _entry, _obligations, _options, _output_cases, _terminals
 from tests.conformance import conftest as conformance_conftest
 from tests.conformance import test_answer_backreference_contract as _answer_backreference_contract
 from tests.conformance import test_answer_contract as _answer_contract
@@ -160,6 +165,7 @@ from tests.conformance import test_frame_contract as _frame_contract
 from tests.conformance import test_frame_identity_contract as _frame_identity_contract
 from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_identity_command_contract as _identity_command_contract
+from tests.conformance import test_identity_root_refused_contract as _identity_root_refused_contract
 from tests.conformance import test_input_contract as _input_contract
 from tests.conformance import test_log_contract as _log_contract
 from tests.conformance import test_options_contract as _options_contract
@@ -183,9 +189,12 @@ from tests.conformance._controls import (
     remove_landed,
 )
 from tests.conformance._entry import (
-    ALL_ENTRIES,
+    CONTAINER,
     DECLARABLE_ENTRIES,
+    EXEC,
+    LOCAL_FAMILY,
     LOGIN,
+    RUN,
     entries_declared,
     space_for,
     with_entry,
@@ -201,6 +210,7 @@ from tests.conformance._evidence import (
 )
 from tests.conformance._halves import md5_of as md5_of_bytes
 from tests.conformance._log import logged_lines
+from tests.conformance._obligations import items_of, row_of
 from tests.conformance._observable import (
     OBSERVABLE_MARK,
     discover_observables,
@@ -234,7 +244,8 @@ from tests.conformance._observation import (
 from tests.conformance._parts import parts_failed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, kind_of_label
-from tests.conformance._venue import part_of_element
+from tests.conformance._spaces import space_of
+from tests.conformance._venue import BED_ONLY_MODULES, part_of_element
 from tests.conformance._vocabulary import POSIX, vocabulary_for
 from tests.conformance._witness import fake_witnesses
 from tests.conformance.test_transfer_contract import _MODE as _TRANSFER_MODE
@@ -2718,6 +2729,22 @@ class _FakeTransfer:
         return {src: await transfer_one(src) for src in src_files}
 
 
+class _FakeSession:
+    """A named session of a :class:`_FakeHost`, answering as the user it was switched to."""
+
+    def __init__(self, host: "_FakeHost") -> None:
+        self._host = host
+        self._user: "str | None" = None
+
+    async def switch_user(self, user: str) -> None:
+        self._user = user
+
+    async def run(self, command, **options):
+        if self._user is not None:
+            options.setdefault("user", self._user)
+        return await self._host.run(command, **options)
+
+
 class _FakeHost:
     """A POSIX cell in memory, honest by default and IMMOVABLE on request.
 
@@ -2773,6 +2800,8 @@ class _FakeHost:
         self._previous_printf: "str | None" = None
         # Whether the shell traces each command, once asked to.
         self._traced = False
+        # The `terminal` value this host refuses by name, as a container's entry does.
+        self.refuses: "bool | None" = None
         # What a `send` left to read, one round per entry, and the prompt the
         # login left waiting.
         self._sent: "list[str]" = []
@@ -2784,9 +2813,10 @@ class _FakeHost:
     name = "fake"
 
     @contextlib.asynccontextmanager
-    async def open_session(self, name: str):
+    async def open_session(self, name: str, *, terminal: "bool | None" = None):
         """A named session whose commands this host answers as its own ``run`` does."""
-        yield SimpleNamespace(run=self.run)
+        self._refuse(terminal)
+        yield _FakeSession(self)
 
     #: What the options contract reads to pick its arms: a unix host's, which honours all three.
     capabilities = UnixHost.capabilities
@@ -2801,8 +2831,10 @@ class _FakeHost:
         user=None,
         sudo=False,
     ):
+        self._refuse(terminal)
         commands = [command] if isinstance(command, (str, ShellCommand)) else list(command)
         for one in commands:
+            self._refuse_untypable(one)
             await self._stop_if_witnessed(one, timeout)
         return Results.collect(
             items=[
@@ -2827,6 +2859,8 @@ class _FakeHost:
         user=None,
         sudo=False,
     ) -> CommandResult:
+        self._refuse(terminal)
+        self._refuse_untypable(command)
         if isinstance(command, ShellCommand) and command.log is not None:
             log = command.log
         command = _without_padding(command)
@@ -2843,16 +2877,34 @@ class _FakeHost:
         await self._stop_if_witnessed(command, timeout)
         return self._logged(self._answer(command, timeout, dict(self._state)), log)
 
-    def _who(self, command, user: "str | None", sudo: bool) -> "CommandResult | None":
-        """The who-am-I command's answer as the *user* or ``sudo`` a call named; ``None`` else.
+    def _refuse(self, terminal: "bool | None") -> None:
+        """Refuse the value this host was told to, by name."""
+        if terminal is not None and terminal is self.refuses:
+            raise terminal_refusal(host=self.name, terminal=terminal, reason="is refused here")
 
-        A call naming neither is answered by :meth:`_answer`, as the login. The
-        call is framed with markers minted for it, as :meth:`_answer`'s is.
+    def _refuse_untypable(self, command) -> None:
+        """Refuse a command holding BEL whole, as otto does on a session with a terminal.
+
+        The twisted hosts type it, or refuse it once its first half has run.
         """
-        if command != POSIX.whoami_command or (user is None and not sudo):
+        if not isinstance(command, str) or "\x07" not in command:
+            return
+        if "types-a-control-character" in self._twists:
+            return
+        if "types-half-of-a-refused-command" in self._twists:
+            self._checksum_answer(command)
+        raise UntypableCommandError(f"{self.name}: a BEL cannot be typed")
+
+    def _who(self, command, user: "str | None", sudo: bool) -> "CommandResult | None":
+        """The who-am-I command's answer as the *user* or ``sudo`` a call named, else as the
+        login; ``None`` for another command.
+
+        The call is framed with markers minted for it, as :meth:`_answer`'s is.
+        """
+        if command != POSIX.whoami_command:
             return None
         SessionMarkers.for_session(session_id=uuid.uuid4().hex[:_SESSION_ID_LEN])
-        who = "root" if sudo else user
+        who = "root" if sudo else user or "fake"
         if "ignores-the-user-named" in self._twists:
             who = "fake"
         return CommandResult(status=Status.Success, output=who, command=command, retcode=0)
@@ -3113,8 +3165,14 @@ class _FakeHost:
     def _checksum_answer(self, command: str) -> "str | None":
         """``md5sum``'s answer for the typed checksum command, or ``None`` for any other.
 
-        The twisted host answers one checksum whatever its argument was.
+        The twisted host answers one checksum whatever its argument was. A command that
+        leaves a mark first (``typed-input-bel``'s) leaves it.
         """
+        first, chained, rest = command.partition("; ")
+        if chained and (mark := _after(first, POSIX.leave_mark_template)) is not None:
+            if "leaves-no-mark" not in self._twists:
+                self._files[mark] = b""
+            command = rest
         template = POSIX.typed_checksum_template
         assert template is not None
         before, after = template.split("{arg}")
@@ -3223,6 +3281,10 @@ class _FakeHost:
     def _honest(self, command: str) -> "tuple[int, str]":  # noqa: PLR0911 — one arm per command the vocabulary names
         if command == POSIX.succeeding_command:
             return 0, ""
+        if "a-mark-check-gives-no-answer" in self._twists and (
+            _after(command, POSIX.mark_left_template) is not None
+        ):
+            return 2, ""
         if command == POSIX.session_pid_command:
             return 0, str(self.session)
         if (checksum := self._checksum_answer(command)) is not None:
@@ -3728,7 +3790,7 @@ def _fake_cell_for(
         return dataclasses.replace(
             resolved, switch_user=_FAKE_OTHER_USER, switch_user_stand_in=True
         )
-    if surface == "frame-app-shell":
+    if surface in ("frame-app-shell", "frame-app-shell-borrowed", "answer-follow-up"):
         monkeypatch.setattr(_frame_app_shell_contract, "shell_on", RunAnsweredShell)
     if surface == "answer-traced-at-open":
         monkeypatch.setattr(_answer_traced_at_open_contract, "traced_opener", _fake_traced_opener)
@@ -3768,6 +3830,9 @@ CONTROLS = {
     "frame-app-shell": (
         _frame_app_shell_contract.test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_every_sink
     ),
+    "frame-app-shell-borrowed": (
+        _frame_app_shell_contract.test_control_a_frame_in_a_borrowed_sessions_shell_is_refused_and_seen_in_every_sink
+    ),
     "exec-failure-in-sequence": (
         _exec_contract.test_control_a_succeeding_sequence_is_not_reported_as_failed
     ),
@@ -3775,6 +3840,7 @@ CONTROLS = {
         _signal_contract.test_control_143_is_reported_as_143_and_an_ordinary_command_as_success
     ),
     "exec-isolated": _state_contract.test_control_state_set_inside_one_exec_is_seen_by_that_exec,
+    "run-after-exec": _state_contract.test_control_a_run_whose_state_moved_is_refused,
     "run-keeps-state": (
         _state_contract.test_control_a_run_that_sets_nothing_reads_the_same_and_one_that_sets_reads_it
     ),
@@ -3785,8 +3851,12 @@ CONTROLS = {
     "exec-dry-run": _dry_run_contract.test_control_a_command_issued_live_leaves_its_mark,
     "exec-options": _options_contract.test_control_an_answer_otto_did_not_type_is_refused,
     "typed-input": _input_contract.test_control_the_checksum_comparison_sees_one_changed_byte,
+    "typed-input-bel": _input_contract.test_control_a_command_that_was_typed_in_part_is_seen,
     "terminal-switch": (
         _terminal_contract.test_control_the_mode_reading_tells_a_terminal_from_none
+    ),
+    "terminal-switch-keeps-default": (
+        _terminal_contract.test_control_a_default_session_that_changed_is_refused
     ),
     "transfer-roundtrip": (
         _transfer_contract.test_control_the_roundtrip_comparison_rejects_a_corrupted_byte
@@ -3810,7 +3880,10 @@ CONTROLS = {
     "transfer-path-relative": (
         _path_home_contract.test_control_a_file_in_another_directory_is_refused
     ),
-    "transfer-path-tilde": _path_home_contract.test_control_a_named_home_that_lands_is_refused,
+    "transfer-path-tilde": (
+        _path_home_contract.test_control_a_tilde_file_in_another_directory_is_refused
+    ),
+    "transfer-path-named-home": _path_home_contract.test_control_a_named_home_that_lands_is_refused,
     "transfer-path-semicolon": _path_home_contract.test_control_a_canary_created_is_refused,
     "timeout": (
         _timeout_contract.test_control_a_command_inside_its_budget_is_not_reported_as_timed_out
@@ -3887,6 +3960,14 @@ HOST_CASES = [
         True,
         False,
     ),
+    ("a borrowed session's shell is judged alike", "frame-app-shell-borrowed", (), True, True),
+    (
+        "the borrowed shell's plant never prints the marker",
+        "frame-app-shell-borrowed",
+        ("every-printf-answers-one-value",),
+        True,
+        False,
+    ),
     ("the honest output matches", "exec-output-exact", (), True, True),
     ("no command answers honestly", "exec-output-exact", ("every-command-fails",), True, False),
     ("aggregate discriminates", "exec-failure-in-sequence", (), True, True),
@@ -3904,6 +3985,14 @@ HOST_CASES = [
     (
         "the state read never moves, for exec",
         "exec-isolated",
+        ("the-state-read-answers-one-value",),
+        True,
+        False,
+    ),
+    ("a run whose state moved is refused", "run-after-exec", (), True, True),
+    (
+        "the state read never moves, after an exec",
+        "run-after-exec",
         ("the-state-read-answers-one-value",),
         True,
         False,
@@ -3972,10 +4061,27 @@ HOST_CASES = [
         True,
         False,
     ),
+    ("a marked command that ran is seen", "typed-input-bel", (), True, True),
+    ("the mark never shows", "typed-input-bel", ("leaves-no-mark",), True, False),
+    (
+        "no mark check gives an answer",
+        "typed-input-bel",
+        ("a-mark-check-gives-no-answer",),
+        True,
+        False,
+    ),
     ("the terminal read follows the mode asked for", "terminal-switch", (), True, True),
     (
         "every terminal read answers one value",
         "terminal-switch",
+        ("the-terminal-read-answers-one-value",),
+        True,
+        False,
+    ),
+    ("the default session is read again", "terminal-switch-keeps-default", (), True, True),
+    (
+        "the default session's read never moves",
+        "terminal-switch-keeps-default",
         ("the-terminal-read-answers-one-value",),
         True,
         False,
@@ -4078,10 +4184,18 @@ HOST_CASES = [
         True,
         False,
     ),
-    ("a refusal that left nothing is taken", "transfer-path-tilde", (), True, True),
+    ("a file only in the home is taken, for a tilde", "transfer-path-tilde", (), True, True),
+    (
+        "the other directory is never seen, for a tilde",
+        "transfer-path-tilde",
+        ("every-name-reads-absent",),
+        True,
+        False,
+    ),
+    ("a refusal that left nothing is taken", "transfer-path-named-home", (), True, True),
     (
         "a landed file is never seen",
-        "transfer-path-tilde",
+        "transfer-path-named-home",
         ("every-name-reads-absent",),
         True,
         False,
@@ -4236,14 +4350,35 @@ NOT_DRIVEN_HERE = {
     "identity-login-library": (
         "tests/unit/test_conformance_identity_login_library.py",
         (
-            "test_the_control_passes_on_an_honest_login",
+            "test_each_item_s_control_passes_on_an_honest_login",
             "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
+        ),
+    ),
+    "identity-login-library-as-user": (
+        "tests/unit/test_conformance_identity_login_library.py",
+        (
+            "test_each_item_s_control_passes_on_an_honest_login",
+            "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
+        ),
+    ),
+    "identity-command-root-refused": (
+        "tests/unit/test_conformance_bed.py",
+        (
+            "test_the_control_of_root_s_refusal_passes_where_otto_refuses_root",
+            "test_the_control_catches_a_refusal_judge_that_reads_the_class_alone",
         ),
     ),
     "identity-transfer": (
         "tests/unit/test_conformance_identity_transfer.py",
         (
             "test_the_control_passes_on_an_honest_device",
+            "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
+        ),
+    ),
+    "identity-transfer-console-refused": (
+        "tests/unit/test_conformance_identity_transfer.py",
+        (
+            "test_the_console_control_passes_whether_the_block_is_broken_or_not",
             "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
         ),
     ),
@@ -4259,6 +4394,13 @@ NOT_DRIVEN_HERE = {
         (
             "test_the_control_passes_on_an_honest_device",
             "test_each_judge_made_lax_lets_its_wrong_offers_through_the_control",
+        ),
+    ),
+    "transfer-path-relative-user-console-refused": (
+        "tests/unit/test_conformance_path_home_user.py",
+        (
+            "test_on_a_console_a_refusal_inside_as_user_passes",
+            "test_the_control_plants_the_refused_form_on_a_console",
         ),
     ),
     "login-frame": (
@@ -4353,6 +4495,107 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
             await control(**kwargs)
 
 
+#: The controls whose item asks for one ``terminal`` value, and the entries a container has.
+_REFUSED_VALUES = [
+    ("frame-output", RUN, False),
+    ("frame-output", EXEC, True),
+    ("frame-session", "session", False),
+    ("terminal-switch", RUN, False),
+    ("terminal-switch", EXEC, True),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("surface", "entry", "value"), _REFUSED_VALUES)
+@pytest.mark.parametrize(
+    "judge", ["honest", "takes-any-answer", "takes-any-error", "takes-any-refusal"]
+)
+async def test_the_control_of_a_refused_value_fails_when_the_refusals_judge_is_lax(
+    surface, entry, value, judge, monkeypatch
+):
+    """Where a value is owed a refusal, the control proves the refusal's judge, not a mode's.
+
+    With the judge made to pass whatever came back, the control must fail: it handed the
+    judge a call the host accepted, and a refusal that names the other value. A judge that
+    fails for another reason is no proof either.
+    """
+
+    async def lax(call, resolved):
+        try:
+            await call
+        except UnsupportedOptionError:
+            return
+        if judge == "takes-any-refusal":
+            raise AssertionError("it was not refused")
+        if judge == "takes-any-error":
+            raise AssertionError("something else")
+
+    if judge != "honest":
+        monkeypatch.setattr(_terminals, "assert_refused_by_name", lax)
+    host = _FakeHost()
+    host.refuses = value
+    resolved = dataclasses.replace(
+        _fake_cell(host, entry), family=CONTAINER, terminal=value, open_shell_host=None
+    )
+    if judge == "honest":
+        await CONTROLS[surface](resolved_cell=resolved)
+        return
+    with pytest.raises(AssertionError, match="should have refused"):
+        await CONTROLS[surface](resolved_cell=resolved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+@pytest.mark.parametrize("value", [True, False])
+async def test_the_terminal_control_proves_each_explicit_value(entry, value):
+    """Each value's own item: the other mode's answer is refused, and a read that never moves."""
+    control = CONTROLS["terminal-switch"]
+    for twists, passes in (((), True), (("the-terminal-read-answers-one-value",), False)):
+        resolved = dataclasses.replace(_fake_cell(_FakeHost(*twists), entry), terminal=value)
+        if passes:
+            await control(resolved_cell=resolved)
+            continue
+        with pytest.raises(AssertionError):
+            await control(resolved_cell=resolved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+@pytest.mark.parametrize(
+    ("twists", "terminal", "seen"),
+    [
+        ((), True, None),
+        (("types-a-control-character",), True, "was not refused"),
+        (("types-half-of-a-refused-command",), True, "part of the refused command was typed"),
+        (("a-mark-check-gives-no-answer",), True, "gave no answer"),
+        (("types-a-control-character",), False, None),
+        ((), False, "cannot be typed"),
+        (
+            ("types-a-control-character", "every-checksum-answers-one-value"),
+            False,
+            "did not arrive intact",
+        ),
+    ],
+)
+async def test_a_bel_is_refused_whole_on_a_terminal_and_arrives_without_one(
+    entry, twists, terminal, seen
+):
+    """The contract on each kind of session, on an honest host and on each wrong one."""
+    resolved = _fake_cell(_FakeHost(*twists), entry)
+    if not terminal:
+        resolved = dataclasses.replace(resolved, family=LOCAL_FAMILY)
+    contract = (
+        _input_contract.test_a_command_holding_a_control_character_arrives_or_is_refused_whole
+    )
+    notes: "list[str]" = []
+    if seen is None:
+        await contract(resolved, notes.append)
+        assert ("refused" in notes[0]) is terminal
+        return
+    with pytest.raises((AssertionError, UntypableCommandError), match=seen):
+        await contract(resolved, notes.append)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("surface", "module"),
@@ -4361,6 +4604,7 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
         ("frame-session", _frame_session_contract),
         ("frame-identity", _frame_identity_contract),
         ("frame-app-shell", _frame_app_shell_contract),
+        ("frame-app-shell-borrowed", _frame_app_shell_contract),
     ],
 )
 async def test_a_frame_control_whose_value_check_accepts_a_splice_fails(
@@ -4506,13 +4750,14 @@ async def test_a_path_contract_fails_as_exactly_the_parts_a_break_reaches(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("module", ["prior", "at-open"])
+@pytest.mark.parametrize("entry", ["run", "session"])
 @pytest.mark.parametrize(
     ("twists", "failed"),
-    [((), None), (("answers-the-previous-call",), ("run-answers", "session-answers"))],
+    [((), None), (("answers-the-previous-call",), ("answers",))],
     ids=["an honest host", "a host that answers a call late"],
 )
 async def test_a_traced_answer_fails_as_exactly_its_forms_parts(
-    module, twists, failed, monkeypatch
+    module, entry, twists, failed, monkeypatch
 ):
     """Each traced item passes an honest host and fails a late one with its forms' answer parts."""
     monkeypatch.setattr(_answer_traced_at_open_contract, "traced_opener", _fake_traced_opener)
@@ -4521,13 +4766,13 @@ async def test_a_traced_answer_fails_as_exactly_its_forms_parts(
         if module == "prior"
         else _answer_traced_at_open_contract.test_a_shell_traced_at_open_leaves_each_answer_its_own
     )
-    resolved = _fake_cell(_FakeHost(*twists))
+    resolved = _fake_cell(_FakeHost(*twists), entry)
     if failed is None:
         await contract(resolved_cell=resolved)
         return
     with pytest.raises(AssertionError) as caught:
         await contract(resolved_cell=resolved)
-    assert type(caught.value) is parts_failed(*failed), caught.value
+    assert type(caught.value) is parts_failed(*(f"{entry}-{part}" for part in failed)), caught.value
 
 
 @pytest.mark.asyncio
@@ -4553,23 +4798,24 @@ async def test_the_first_expect_fails_as_its_first_round(twists, failed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["run", "exec"])
 @pytest.mark.parametrize(
     ("twists", "failed"),
-    [((), None), (("expects-refuses-backreference",), ("run-compiles", "exec-compiles"))],
+    [((), None), (("expects-refuses-backreference",), "compiles")],
     ids=["an honest host", "a host that refuses the backreference"],
 )
-async def test_a_backreference_fails_as_exactly_its_forms_compiles_parts(twists, failed):
-    """The backreference item passes an honest host and a refusal fails only the compiles parts."""
+async def test_a_backreference_fails_as_exactly_its_forms_compiles_part(entry, twists, failed):
+    """The backreference item passes an honest host and a refusal fails only the compiles part."""
     contract = (
         _answer_backreference_contract.test_a_backreference_in_expects_compiles_and_answers_once
     )
-    resolved = _fake_cell(_FakeHost(*twists))
+    resolved = _fake_cell(_FakeHost(*twists), entry)
     if failed is None:
         await contract(resolved_cell=resolved)
         return
     with pytest.raises(AssertionError) as caught:
         await contract(resolved_cell=resolved)
-    assert type(caught.value) is parts_failed(*failed), caught.value
+    assert type(caught.value) is parts_failed(f"{entry}-{failed}"), caught.value
 
 
 _MISLANDED_PARTS = {
@@ -4658,7 +4904,8 @@ async def test_the_duplicate_control_fails_when_the_earlier_kept_judge_is_blind(
 
 _PATH_HOME_CONTRACTS = {
     "relative": _path_home_contract.test_a_relative_path_is_taken_from_the_home,
-    "tilde": _path_home_contract.test_a_tilde_is_the_home_and_a_named_home_is_refused,
+    "tilde": _path_home_contract.test_a_tilde_is_the_home,
+    "named home": _path_home_contract.test_a_named_home_is_refused,
     "semicolon": _path_home_contract.test_a_semicolon_is_part_of_the_name,
 }
 
@@ -4670,24 +4917,28 @@ _PATH_HOME_CONTRACTS = {
     [
         ("relative", (), None),
         ("tilde", (), None),
+        ("named home", (), None),
         ("semicolon", (), None),
         ("relative", ("relative-lands-in-the-scratch-directory",), ("put",)),
         (
             "tilde",
             ("a-tilde-is-a-literal-directory",),
-            ("put", "get", "put-default-dir", "get-default-dir", "name-put", "name-get"),
+            ("put", "get", "put-default-dir", "get-default-dir"),
         ),
+        ("named home", ("a-tilde-is-a-literal-directory",), ("name-put", "name-get")),
         ("semicolon", ("a-semicolon-runs",), ("get", "get-canary")),
-        ("tilde", ("a-named-home-lands-in-the-scratch-directory",), ("name-put",)),
+        ("named home", ("a-named-home-lands-in-the-scratch-directory",), ("name-put",)),
     ],
     ids=[
         "relative on an honest host",
         "tilde on an honest host",
+        "named home on an honest host",
         "semicolon on an honest host",
         "relative where a relative put lands in the scratch directory",
         "tilde where a tilde is a literal directory",
+        "named home where a tilde is a literal directory",
         "semicolon where the text after a semicolon runs",
-        "tilde where a refused named home lands in the scratch directory",
+        "named home where a refused named home lands in the scratch directory",
     ],
 )
 async def test_a_home_path_contract_fails_as_exactly_the_parts_a_break_reaches(
@@ -4715,7 +4966,7 @@ async def test_a_home_path_contract_fails_as_exactly_the_parts_a_break_reaches(
         with pytest.raises(AssertionError) as caught:
             await _PATH_HOME_CONTRACTS[contract](**kwargs)
         assert type(caught.value) is parts_failed(*failed), caught.value
-    if "a-tilde-is-a-literal-directory" in twists:
+    if "a-tilde-is-a-literal-directory" in twists and contract == "tilde":
         tilde_subs = [one for one in host.put_dirs if len(one.parts) == 2 and one.parts[0] == "~"]
         assert tilde_subs, f"no put to ~/<sub> was attempted: {host.put_dirs}"
     assert host.default_dest_dir == Path()
@@ -4742,7 +4993,7 @@ async def test_a_home_path_contract_removes_what_it_made_under_a_literal_tilde(
     before = {f"{host.home}/~"} if tilde_before else set()
     host._dirs |= before
     with pytest.raises(AssertionError) as caught:
-        await _path_home_contract.test_a_tilde_is_the_home_and_a_named_home_is_refused(
+        await _path_home_contract.test_a_tilde_is_the_home(
             resolved_cell=_fake_cell(host), remote_scratch=remote, tmp_path=local, worker_id="gw10"
         )
     assert "left-clean" not in str(caught.value), caught.value
@@ -6213,7 +6464,7 @@ def test_no_ci_workflow_runs_the_collate_step():
             assert offending == [], f"{path.name} runs the collate step: {offending}"
 
 
-def test_the_downgrade_gate_reads_the_artifact_and_never_writes_it():
+def test_the_downgrade_gate_reads_the_artifact_and_never_writes_it(tmp_path):
     """What stops the gate's allow-listing above from being a hole.
 
     It is exempted from the `measured-*` literal scan because classifying a
@@ -6234,7 +6485,11 @@ def test_the_downgrade_gate_reads_the_artifact_and_never_writes_it():
         )
 
     before = MATRIX_PATH.read_bytes()
-    assert gate_main(["--baseline", str(MATRIX_PATH), "--candidate", str(MATRIX_PATH)]) == 0
+    # No split: a row a split made stays owed what its old row held until a run measures it.
+    unsplit = tmp_path / "changes.json"
+    unsplit.write_text('{"splits": []}', encoding="utf-8")
+    same = ["--baseline", str(MATRIX_PATH), "--candidate", str(MATRIX_PATH)]
+    assert gate_main([*same, "--changes", str(unsplit)]) == 0
     assert MATRIX_PATH.read_bytes() == before, "running the gate rewrote the committed matrix"
 
 
@@ -7167,6 +7422,40 @@ def test_a_cited_split_injected_where_there_was_none_is_still_cited(committed):
     assert f"*Positive control {where}:* `{survivor['positive_control']}`" in block, block
 
 
+@pytest.mark.parametrize("surface_id", ["identity-transfer", "transfer-path-relative-user"])
+def test_a_mixed_row_asked_in_parts_promises_no_route_the_whole(committed, surface_id):
+    """A passing route of such a row was asked some parts of the promise: a login behind two
+    accounts only what its own login may do, a console only root. "You can <all of it> there"
+    would promise what nobody asked there."""
+    row = _row(_page(committed), surface_id, "gnu")
+    capability = VOICE[surface_id].capability
+    assert "the parts of this promise that it can show" in row, row
+    assert f"The whole promise is that you can {capability}." in row, row
+    assert f"** You can {capability}" not in row, row
+
+
+def test_a_mixed_row_promises_an_entry_what_that_entry_is_asked(committed):
+    """Where only the session items pass, the row promises what they ask: `switch_user`, and not
+    the `user=`, `as_user()` and `sudo=True` that the failing `run` and `exec` items ask."""
+    cell = committed["cells"]["identity-command"]["gnu"]
+    passed = {e["entry"] for e in cell["observed_cells"] if e["outcome"] == "passed"}
+    row = _row(_page(committed), "identity-command", "gnu")
+    assert passed == {"session"}, "premise: the run and exec items fail on a known defect"
+    assert f"You can {entry_capability('identity-command', 'session')}" in row, row
+    assert "sudo=True" not in row, row
+
+
+def test_a_mixed_row_with_entries_asked_different_things_is_asked_in_parts(committed):
+    """One passing `run` item beside the session items: no single entry's promise covers both."""
+    injected = copy.deepcopy(committed)
+    cell = injected["cells"]["identity-command"]["gnu"]
+    run = next(e for e in cell["observed_cells"] if e["entry"] == "run")
+    run["outcome"] = "passed"
+    run["positive_control"] = "tests/conformance/test_identity_command_contract.py::injected"
+    row = _row(_page(injected), "identity-command", "gnu")
+    assert "the parts of this promise that it can show" in row, row
+
+
 def test_a_partial_verdict_injected_where_there_was_none_still_names_its_remainder(committed):
     """The same, for the per-device axis: `gnu` rests on all four devices today.
 
@@ -7955,11 +8244,13 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
     narrowing = {
         "exec-signal-exit",
         "exec-isolated",
+        "run-after-exec",
         "run-keeps-state",
         "exec-stdin",
         "exec-cancel",
         "exec-dry-run",
         "typed-input",
+        "typed-input-bel",
         "transfer-roundtrip",
         "transfer-mode",
         "transfer-progress",
@@ -7972,11 +8263,13 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "transfer-path-relative",
         "transfer-path-relative-user",
         "transfer-path-tilde",
+        "transfer-path-named-home",
         "transfer-path-semicolon",
         "timeout",
         "frame-session",
         "frame-identity",
         "frame-app-shell",
+        "frame-app-shell-borrowed",
         "login-frame",
         "answer-follow-up",
         "answer-traced-prior",
@@ -7986,9 +8279,13 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         "failure-long-exec",
         "failure-container-stop",
         "identity-command",
+        "identity-command-root-refused",
         "identity-login",
         "identity-login-library",
+        "identity-login-library-as-user",
         "identity-transfer",
+        "identity-transfer-console-refused",
+        "transfer-path-relative-user-console-refused",
         "put-placement",
     }
     assert set(with_rules) == narrowing, (
@@ -8472,7 +8769,7 @@ def test_a_surface_with_one_observable_still_promises_it(committed):
     """
     page = _page(committed)
     unbranched = [surface.id for surface in SURFACES if not VOICE[surface.id].branches]
-    assert len(unbranched) == 37, f"the tree's branching surfaces have changed: {unbranched}"
+    assert len(unbranched) == 46, f"the tree's branching surfaces have changed: {unbranched}"
     for surface_id in unbranched:
         cell = committed["cells"][surface_id]["gnu"]
         assert promise_of(surface_id, cell).capability == VOICE[surface_id].capability
@@ -8605,22 +8902,27 @@ def test_a_cell_whose_observable_matches_two_arms_fails_the_build(committed):
 @pytest.mark.parametrize(
     ("observable", "arm"),
     [
-        ("unset: no terminal; terminal=True: a terminal; terminal=False: no terminal", 0),
-        ("unset: a terminal; terminal=True: a terminal; terminal=False: no terminal", 0),
-        ("unset: a terminal; terminal=True: a terminal; terminal=False: refused by name", 1),
-        ("unset: answered; terminal=True: answered; terminal=False: refused by name", 1),
-        ("unset: no terminal; terminal=True: refused by name; terminal=False: no terminal", 2),
+        ("terminal unset: a terminal", 0),
+        ("terminal unset: no terminal", 1),
+        ("terminal unset: answered", 2),
+        ("terminal=True: a terminal", 3),
+        ("terminal=True: answered", 4),
+        ("terminal=True: refused by name", 5),
+        ("terminal=False: no terminal", 6),
+        ("terminal=False: refused by name", 7),
     ],
 )
 def test_each_terminal_switch_observable_lands_on_exactly_one_arm(observable, arm):
-    """The arms are told apart by the two explicit values, whatever the unset call saw.
+    """Every observable an item can note lands on one arm, and no arm is left over.
 
     Through `_arm_matching`, the one placement the page and `promise_mismatch` use, so
     a marker that stopped discriminating (or started naming the unset mode) reddens here
     before a re-measured cell fails the docs build.
     """
     voice = VOICE["terminal-switch"]
-    assert len(voice.branches) == 3
+    assert observable in _terminal_contract.SEEN
+    assert len(_terminal_contract.SEEN) == 8, "an observable was added; place it above"
+    assert len(voice.branches) == 8
     matched = [branch for branch in voice.branches if branch.marker in observable]
     assert matched == [voice.branches[arm]], (observable, [b.marker for b in matched])
     assert _arm_matching(voice, observable) is voice.branches[arm]
@@ -9334,17 +9636,17 @@ def _contract_row_line(page: str, surface_id: str, entry: str) -> str:
 
 
 def _paged_entries(row) -> "list[str]":
-    """The entries of *row* that have a command page: ``ALL_ENTRIES``, never ``login``."""
-    return [entry for entry in row.entries if entry in ALL_ENTRIES]
+    """The entries of *row* that have a table on a command page: never ``login``."""
+    return [entry for entry in row.entries if entry in ENTRY_VOICE]
 
 
 def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_its_promise():
-    """``login`` is outside ``ALL_ENTRIES``, so it has no page; its promises are still listed.
+    """``login`` has no voice in ``ENTRY_VOICE``, so it has no page; its promises are still listed.
 
     The page tests read only :func:`_paged_entries`; this pins that what they
-    leave out is exactly the ``login-frame``, ``identity-login`` and
+    leave out is exactly the ``login-frame``, ``identity-login`` and both
     ``identity-login-library`` rows' ``login``, and that the overview still names
-    each promise by its id, with both identity rows' known gaps under them.
+    each promise by its id, with each identity row's known gaps under it.
     """
     unpaged = {
         (row.surface_id, entry)
@@ -9356,6 +9658,7 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
         ("login-frame", LOGIN),
         ("identity-login", LOGIN),
         ("identity-login-library", LOGIN),
+        ("identity-login-library-as-user", LOGIN),
     }
     assert LOGIN not in ENTRY_VOICE
     overview = render_command_contracts()["index.md"]
@@ -9379,7 +9682,11 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
     ) in login
     assert "container" not in login
     assert "0xFF" not in login
-    for surface in ("identity-login", "identity-login-library"):
+    for surface in (
+        "identity-login",
+        "identity-login-library",
+        "identity-login-library-as-user",
+    ):
         identity = login.split(f"`{surface}`: you can ", 1)[1]
         assert identity.startswith(f"{VOICE[surface].capability}.")
         gaps = identity.split(f"{KNOWN_GAPS_HEADING}:", 1)[1]
@@ -9695,6 +10002,146 @@ def _escaped(text: str) -> str:
 # --------------------------------------------------------------------------
 
 
+def test_a_cell_a_draw_leaves_out_is_no_gap_of_the_page():
+    """The answer contracts keep one transfer per host and term; the page asks for a host."""
+    (row,) = [row for row in contract_rows() if row.surface_id == "answer-backreference"]
+    (note,) = [note for note in row.notes if note.entry is None]
+    assert {kind for kind, _term in note.hosts} == {"bed-zephyr"}
+
+
+_ROAD_WORDS = {
+    "`user=`": _options.USER_ROAD,
+    "`as_user()`": _options.AS_USER_ROAD,
+    "`sudo=True`": _identity_command_contract.SUDO,
+    "`sudo=`": _identity_command_contract.SUDO,
+    "`switch_user`": _identity_command_contract.HANDLE,
+    '`user="root"`': _options.USER_ROAD,
+}
+"""How a page's sentence names each way to be another user: the words, and the road."""
+
+
+def _roads_of_identity_command(cell: ResolvedCell) -> "set[str]":
+    names = _identity_command_contract.asked_parts(cell, "")
+    return {name.split("/")[1] for name in names} & set(_ROAD_WORDS.values())
+
+
+def _roads_of_the_options_table(cell: ResolvedCell) -> "set[str]":
+    """The roads of an item that takes them from ``_options``' tables, a session's its handle."""
+    if cell.entry == _entry.SESSION:
+        return {_identity_command_contract.HANDLE}
+    host = SimpleNamespace(capabilities=UnixHost.capabilities)
+    return {
+        _identity_command_contract.SUDO if arm.kwargs.get("sudo") else arm.name.partition("=")[0]
+        for arm in _options.identity_roads(cell, cast("BaseHost", host))
+    }
+
+
+_ROADS_ASKED = {
+    "identity-command": _roads_of_identity_command,
+    "identity-command-root-refused": lambda _cell: {_options.USER_ROAD},
+    "identity-login-library-as-user": lambda _cell: {_options.AS_USER_ROAD},
+    "frame-identity": _roads_of_the_options_table,
+    "exec-options": _roads_of_the_options_table,
+}
+"""What each command row that names a way to be another user asks, by its items."""
+
+
+def test_a_page_names_through_an_entry_only_the_ways_its_items_ask():
+    """One row has a sentence per entry: what a ``run`` item asks is not promised of a session.
+
+    Both ways round: each way the sentence names is asked by an item of that entry on the bed's
+    GNU hosts, and each way they ask is named. A row that starts to name one says here how its
+    items are read.
+    """
+    seen: "set[tuple[str, str]]" = set()
+    for row in contract_rows():
+        for entry, sentence in row.capabilities.items():
+            named = {road for words, road in _ROAD_WORDS.items() if words in sentence}
+            if not named and row.surface_id not in _ROADS_ASKED:
+                continue
+            surface = row_of(row.surface_id)
+            asked = {
+                road
+                for cell in items_of(surface, space_of(BED, surface.domain.spaces))
+                if cell.entry == entry and cell.kind == "bed-unix"
+                for road in _ROADS_ASKED[row.surface_id](cell)
+            }
+            assert named == asked, (row.surface_id, entry)
+            seen.add((row.surface_id, entry))
+    assert seen >= {
+        (row, entry)
+        for row in ("identity-command", "frame-identity")
+        for entry in ("run", "exec", "session")
+    }
+
+
+def test_a_note_on_one_entrys_words_is_on_no_other_entrys_page():
+    """A note excuses words of the promise, so it goes where the page has them."""
+    (row,) = [row for row in contract_rows() if row.surface_id == "identity-command"]
+    texts = {entry: " ".join(n.text for n in row.notes_for(entry)) for entry in row.entries}
+    for words, at in (("no `SUDO_USER`", "run exec session"), ("declare none", "run exec")):
+        assert {entry for entry, text in texts.items() if words in text} == set(at.split()), words
+    assert "ssh key or agent" in texts["session"]
+    assert "ssh key or agent" not in texts["run"] + texts["exec"]
+
+
+def test_an_entrys_note_gives_the_reason_of_that_entry():
+    """A named session is left out for its own reason, not for that of the hosts no entry asks."""
+    rows = {row.surface_id: row for row in contract_rows()}
+    for surface_id in ("frame-identity", "identity-command", "answer-traced-prior"):
+        own = [note for note in rows[surface_id].notes if note.entry == "session" and note.hosts]
+        assert own, surface_id
+        for note in own:
+            assert "a console that serves one client" in note.text, note.text
+            assert reader_narrowed(surface_id) not in note.text, note.text
+
+
+def test_a_row_asked_only_in_the_lab_says_so_of_every_host_beside_it():
+    """A kind of host that needs no lab is in no item of a bed-only row, so its page names it,
+    whether the row's own rule leaves it out or only the venue does."""
+    beside = {kind for kind, (_words, needs_lab) in HOST_KIND_GLOSS.items() if not needs_lab}
+    rows = {
+        row.surface_id: {kind for note in row.notes if not note.only for kind, _term in note.hosts}
+        for row in contract_rows()
+        if row.contract.partition("::")[0].rpartition("/")[2] in BED_ONLY_MODULES
+    }
+    assert {"identity-command-root-refused", "identity-login"} <= set(rows)
+    for surface_id, named in rows.items():
+        assert beside <= named, surface_id
+    (login,) = [row for row in contract_rows() if row.surface_id == "identity-login"]
+    (venue,) = [note for note in login.notes if "the lab's test bed" in note.text]
+    assert {kind for kind, _term in venue.hosts} == {"loopback-ssh"}
+
+
+def test_the_overview_names_the_promises_checked_through_a_proxy_and_in_a_container():
+    """Both lists are the declared ones: a row with a proxied leg, and one with the containers."""
+    page = _overview().partition("## What is not covered at all")[2]
+    proxied, containers = page.partition("## Declared exceptions")[0].split("A docker container's")
+    for text, ids, not_ids in (
+        (proxied, ("frame-output", "identity-command", "identity-login"), ("exec-exit-code",)),
+        (containers, ("frame-output", "failure-container-stop"), ("identity-command", "timeout")),
+    ):
+        assert all(f"`{one}`" in text for one in ids), text
+        assert not any(f"`{one}`" in text for one in not_ids), text
+
+
+def test_a_row_asked_through_a_chain_alone_is_named_among_the_proxied(monkeypatch):
+    """A chained login walks through a proxy too, so its row is in the overview's list."""
+    chained = SimpleNamespace(legs=(_entry.CHAINED,), logins=())
+    direct = SimpleNamespace(legs=(_entry.OWN_CREDENTIAL,), logins=("unnamed",))
+    monkeypatch.setattr(
+        _obligations, "selection_for", lambda row: chained if row.id == "timeout" else direct
+    )
+    assert _through_a_proxied_login(contract_rows()) == ["timeout"]
+
+
+def test_the_overview_says_which_login_a_container_is_checked_with():
+    """``login-frame`` promises the command line's login; a container is asked the library's."""
+    text = " ".join(_overview().partition("A docker container's")[2].split())
+    assert "`login-frame` is checked for a login from Python" in text
+    assert "and not for `otto host <id> login`" in text
+
+
 def test_the_not_checked_cell_says_each_place_in_words_beside_its_note():
     """The table's **Not checked** cell names each place, then points at its note.
 
@@ -9729,8 +10176,9 @@ def test_the_not_checked_cell_says_each_place_in_words_beside_its_note():
             for note in own:
                 number = _contract_note_number(page, note.text)
                 assert f"{note.short} (note {number})" in cell, (row.surface_id, entry, cell)
+            # A note about two entries is one note of each, in the same words.
             for note in row.notes:
-                if note not in own:
+                if note.text not in {one.text for one in own}:
                     assert note.short not in cell, (row.surface_id, entry, cell)
 
 
@@ -9740,6 +10188,7 @@ def test_a_narrower_promise_names_the_device_it_applies_to():
     section = page.split("## Where a device gets a narrower promise", 1)[1].split("\n## ", 1)[0]
     bullets = [line for line in section.splitlines() if line.startswith("- ")]
     assert bullets, section
+    assert len(bullets) == len(set(bullets)), "one device and promise, two bullets"
     for bullet in bullets:
         assert bullet.startswith("- On "), bullet
     assert any(bullet.startswith("- On a Zephyr board, ") for bullet in bullets), bullets
@@ -9754,10 +10203,14 @@ def test_an_arms_kinds_are_the_kinds_its_marker_was_watched_on(committed):
 
     Every drawn cell whose observable carries the arm's marker is of one of the
     arm's kinds, and every kind the arm names was drawn so -- a reworded marker or
-    a new device kind on that arm fails here instead of misnaming the device.
+    a new device kind on that arm fails here instead of misnaming the device. A row with
+    an ``untested`` cell waits for a measurement, so a kind of it may not be drawn yet.
     """
     checked = 0
     for surface_id, voice in VOICE.items():
+        waits = any(
+            cell["status"] == "untested" for cell in committed["cells"][surface_id].values()
+        )
         for branch in voice.branches:
             if not branch.kinds:
                 continue
@@ -9767,7 +10220,9 @@ def test_an_arms_kinds_are_the_kinds_its_marker_was_watched_on(committed):
                 for entry in cell.get("observed_cells") or []
                 if branch.marker in (entry.get("observable") or cell.get("observable") or "")
             }
-            assert seen == set(branch.kinds), (surface_id, branch.marker, seen)
+            named = set(branch.kinds)
+            assert seen <= named, (surface_id, branch.marker, seen)
+            assert waits or seen == named, (surface_id, branch.marker, seen)
             checked += 1
     assert checked, "no arm declares kinds; vacuous"
 
@@ -10403,19 +10858,25 @@ def test_control_a_mark_that_is_not_strict_is_refused(monkeypatch):
 
 
 def test_the_identity_defect_names_the_issue_its_expected_failure_names():
-    """The contract's strict expected failure names the command pages' filed defects: both
+    """Each contract's strict expected failure names the command pages' filed defects: both
     read one constant for each, and the reason carries each defect's issue mark."""
-    defects = VOICE["identity-command"].defects
-    cell = next(
-        with_entry(rc, "run")
-        for rc in bed_space()
-        if rc.kind == "bed-unix" and _identity_command_contract.asks_root_refusal(rc)
-    )
-    known = _identity_command_contract.expected_item_failure(
-        cell, "test_a_command_runs_as_the_user_it_names"
-    )
-    assert known is not None
-    assert set(re.findall(r"#(\d+)\)", known.reason)) == {str(one.issue) for one in defects}
+    for surface_id, module in (
+        ("identity-command", _identity_command_contract),
+        ("identity-command-root-refused", _identity_root_refused_contract),
+    ):
+        known = [
+            module.expected_item_failure(cell, module._ITEM)
+            for cell in (with_entry(rc, "run") for rc in bed_space() if rc.kind == "bed-unix")
+            if module.applicable_cell(cell)
+        ]
+        said = {
+            issue
+            for one in known
+            if one is not None
+            for issue in re.findall(r"#(\d+)\)", one.reason)
+        }
+        assert said, surface_id
+        assert said == {str(one.issue) for one in VOICE[surface_id].defects}, surface_id
 
 
 def test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries():
@@ -10436,10 +10897,10 @@ def test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries():
     assert "registered gap ({doc}`subsystems/busybox-support`)" in gap
     assert "filed defect" not in gap
 
-    traced = VOICE["answer-traced-prior"]
-    assert not traced.gaps
-    assert not traced.defects
-    neither = _predicted_words(traced)
+    first = VOICE["answer-first-expect"]
+    assert not first.gaps
+    assert not first.defects
+    neither = _predicted_words(first)
     assert "registered gap" not in neither
     assert "filed defect" not in neither
     assert "expected failure" in neither
@@ -10934,6 +11395,58 @@ def test_a_part_needs_a_run_id_and_a_directory(tmp_path, committed):
             collate_main(["--matrix", str(matrix), *argv])
 
 
+def _split_landing(committed: dict, before: str) -> "tuple[dict, str]":
+    """A matrix in which the roundtrip row is new and untested, split from a row whose ``gnu``
+    cell is a committed one at *before*, or is untested too; and that row."""
+    real = "measured-ok" if before == "untested" else before
+    old = next(
+        row
+        for row, cells in committed["cells"].items()
+        if row != _ROUNDTRIP and cells[_GNU]["status"] == real
+    )
+    matrix = _small_matrix(committed, "untested")
+    matrix["surfaces"] += [s for s in committed["surfaces"] if s["id"] == old]
+    was = {"status": before} if before == "untested" else committed["cells"][old][_GNU]
+    matrix["cells"][old] = {_GNU: was}
+    return matrix, old
+
+
+@pytest.mark.parametrize(
+    ("before", "blocks"),
+    [("measured-broken", False), ("measured-ok", True), ("untested", True)],
+)
+def test_a_part_compares_a_split_row_with_the_row_it_came_from(
+    tmp_path, committed, exhaustive, capsys, monkeypatch, before, blocks
+):
+    """A failure the old row had is no new one, and a pass it had is lost. The judge reads the
+    committed matrix alone, so where a landing reset the old row too it cannot tell, and blocks
+    until the landing commits what a whole run measured."""
+    baseline, old = _split_landing(committed, before)
+    changes = tmp_path / "changes.json"
+    changes.write_text(
+        json.dumps({"splits": [{"row": old, "into": [old, _ROUNDTRIP]}]}), encoding="utf-8"
+    )
+    monkeypatch.setattr(_collator, "CHANGES_PATH", changes)
+    directory = tmp_path / "run"
+    records = [
+        *_unix_records(("test1", "test3")),
+        _seen("test2", outcome=FAILED),
+        _backed("test2"),
+    ]
+    _write_run(directory, records)
+    code, _ = _collate_part(tmp_path, committed, directory, baseline=baseline)
+    out = capsys.readouterr().out
+    line = f"{_ROUNDTRIP} x {_GNU}: run {_RUN} makes it measured-broken (was {before})"
+    assert (line in out) is blocks, out
+    assert (code != 0) is blocks, out
+
+    refreshed = collate(baseline, [_stamped(record) for record in records]).matrix
+    # The row's own verdict is the one compared now, whatever the old row says.
+    refreshed["cells"][old] = {_GNU: {"status": "not-observable"}}
+    code, _ = _collate_part(tmp_path, committed, directory, baseline=refreshed)
+    assert code == 0, capsys.readouterr().out
+
+
 def test_a_part_blocks_when_its_own_fold_makes_a_cell_broken(
     tmp_path, committed, exhaustive, capsys
 ):
@@ -11149,7 +11662,10 @@ def _frame_session_scenario(committed: dict) -> "tuple[dict, list[dict], dict]":
             _FRAME: {p: committed["cells"][_FRAME][p] for p in (_GNU, "zephyr-2.7")},
         },
     }
-    routes = ("bed-unix+proxied[test4:ssh:scp:run]", "bed-unix+proxied[test4:telnet:scp:run]")
+    routes = (
+        "bed-unix+proxied[test4:ssh:scp:session]",
+        "bed-unix+proxied[test4:telnet:scp:session]",
+    )
     records = [
         record
         for label in routes
@@ -11162,14 +11678,14 @@ def _frame_session_scenario(committed: dict) -> "tuple[dict, list[dict], dict]":
         _exclusion(
             "zephyr27_fat",
             surface=_FRAME,
-            label="bed-zephyr[zephyr27_fat:telnet:console:run]",
+            label="bed-zephyr[zephyr27_fat:telnet:console:session]",
         )
     )
     wrong = {
         **_observation(
             "test4",
             surface=_FRAME,
-            label="bed-unix+proxied[test4:ssh:sftp:run]",
+            label="bed-unix+proxied[test4:ssh:sftp:session]",
             outcome=XFAILED,
         ),
         "profile": "zephyr-2.7",
@@ -11530,7 +12046,7 @@ def test_a_part_plans_every_element_the_committed_matrix_says_it_owns_and_measur
     assert not lost, (
         f"the {part} part plans no observation of {lost}, which the committed matrix says "
         f"were measured: a domain was narrowed, or a host left the lab. Accept it from a "
-        f"whole run: remove reports/conformance-observations/, run "
+        f"whole run: run "
         f"`make conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS=`, "
         f"run `make support-matrix`, commit the matrix "
         f'(docs/contributing.md, "The parts of `conformance-bed`")'

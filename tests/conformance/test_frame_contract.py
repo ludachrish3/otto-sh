@@ -17,8 +17,10 @@ The output cases come from the output contract's selection
 comparison (:func:`~tests.conformance._output_cases.mismatches`): the first
 case of each shape (:func:`~tests.conformance._output_cases.first_of_each_shape`),
 no output, one line and many lines. The whole table is the output
-contract's; here each shape is asked once per terminal mode. Which shapes a
-userland has is a stated fact of its vocabulary
+contract's; here each shape is asked once per terminal mode, one item each:
+unset, the value that gives another mode where the cell has one, since a session without a
+terminal is framed differently from one with, and the value a container's entry refuses.
+Which shapes a userland has is a stated fact of its vocabulary
 (:attr:`~tests.conformance._vocabulary.Vocabulary.output_shapes`), and the
 contract requires it ran exactly those: every POSIX shell and the
 ``zephyr27_fat`` guest have all three, the other Zephyr guests have no
@@ -39,19 +41,12 @@ from collections.abc import Callable
 
 import pytest
 
-from otto.host.errors import UnsupportedOptionError
 from otto.host.host import BaseHost, exec_own, run_own
 from otto.result import CommandResult
-from tests.conformance._entry import (
-    EXEC,
-    has_terminal,
-    issue,
-    offers_no_terminal,
-    opened,
-    refused_terminal,
-)
+from tests.conformance._entry import EXEC, issue, opened
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
+    assert_every_value_is_compared,
     assert_never_minted,
     assert_refused,
     lookalike_case,
@@ -63,30 +58,19 @@ from tests.conformance._mints import mint_mark
 from tests.conformance._output_cases import mismatches
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
+from tests.conformance._terminals import (
+    assert_refused_by_name,
+    assert_the_refusal_judge_refuses,
+    by_default,
+    described,
+    owed_mode,
+    terminal_keyword,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 # The bed's container cells are drawn here too (tests/conformance/_container_cells.py).
 CONTAINER_CELLS = True
-
-
-def terminal_modes(resolved: ResolvedCell) -> "list[bool | None]":
-    """The ``terminal`` values the contract sends: unset, and ``False`` where it is another mode.
-
-    From the cell's facts. ``False`` is sent where the cell can open a
-    session without a terminal
-    (:func:`~tests.conformance._entry.offers_no_terminal`) and its unset
-    session has one (:func:`~tests.conformance._entry.has_terminal`); on the
-    local host unset already reads a pipe, so ``False`` would ask the same
-    mode twice.
-    """
-    if offers_no_terminal(resolved) and has_terminal(resolved):
-        return [None, False]
-    return [None]
-
-
-def _mode(terminal: "bool | None") -> str:
-    return "terminal unset" if terminal is None else f"terminal={terminal}"
 
 
 async def own_call(host: BaseHost, resolved: ResolvedCell, command: str) -> CommandResult:
@@ -103,63 +87,69 @@ async def own_call(host: BaseHost, resolved: ResolvedCell, command: str) -> Comm
 
 @pytest.mark.entries("run", "exec")
 @pytest.mark.legs("proxied")
+@pytest.mark.terminals("unset", "another", "refused")
 @pytest.mark.observable(
     "the value of the first output case of each shape this userland has and of a "
-    "`__OTTO_<id>_BEGIN__` lookalike, under each terminal mode the cell offers, and of the "
-    "one-line case through otto's own dispatcher for the entry: exact, and none of otto's "
-    "frame in it or in the console, console.log or verbose.log"
+    "`__OTTO_<id>_BEGIN__` lookalike, under one terminal mode, and of the one-line case "
+    "through otto's own dispatcher for the entry: exact, and none of otto's frame in it or in "
+    "the console, console.log or verbose.log; or, for a value the entry refuses, its refusal "
+    "and none of otto's frame in any of the three"
 )
 async def test_output_of_every_shape_keeps_the_frame_hidden(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
 ) -> None:
     """No output, one line, many lines and a lookalike come back exact, with no frame.
 
-    Under each terminal mode the cell offers (:func:`terminal_modes`), since
-    a session without a terminal is framed differently from one with. The
-    sinks are judged for this item by the capture every item of this tree
+    The sinks are judged for this item by the capture every item of this tree
     runs inside.
 
-    Also the one-line case once through :func:`otto.host.host.run_own` (on
-    the ``run`` entry) or :func:`otto.host.host.exec_own` (on ``exec``),
-    otto's own dispatchers, driven here on purpose: they are how otto sends
-    the commands it writes itself (a transfer's, a probe's), and they type
-    the command inside the frame's own-command wrapper, a frame no user call
-    reaches.
+    With ``terminal`` unset, also the one-line case once through
+    :func:`otto.host.host.run_own` (on the ``run`` entry) or
+    :func:`otto.host.host.exec_own` (on ``exec``), otto's own dispatchers,
+    driven here on purpose: they are how otto sends the commands it writes
+    itself (a transfer's, a probe's), and they type the command inside the
+    frame's own-command wrapper, a frame no user call reaches. They take no
+    ``terminal``.
 
-    On a container cell, whose ``exec`` has no terminal and whose ``run`` has
-    only one, the other value of ``terminal`` on the cell's entry
-    (:func:`~tests.conformance._entry.refused_terminal`) must raise the
-    declared refusal; the item's frame verdict judges that it leaked nothing.
+    A value the entry refuses is refused on a host that has answered a call, so
+    there is a frame a refusal could leak; the item's frame verdict judges that
+    it leaked nothing.
     """
-    label = cell_label(resolved_cell)
+    label, asked = cell_label(resolved_cell), described(resolved_cell.terminal)
     mark = mint_mark()
-    lookalike = lookalike_case(resolved_cell.vocabulary)
     async with opened(resolved_cell) as host:
         by_shape = shape_cases(resolved_cell, host)
-        cases = [*by_shape.values(), lookalike]
-        for terminal in terminal_modes(resolved_cell):
-            kwargs = {} if terminal is None else {"terminal": terminal}
-            got = [await issue(host, resolved_cell, case.command, **kwargs) for case in cases]
-            wrong = mismatches(got, cases)
-            assert not wrong, f"{label}: with {_mode(terminal)}: {wrong}"
         one_line = by_shape["one line"]
-        own = await own_call(host, resolved_cell, one_line.command)
-        refused = refused_terminal(resolved_cell)
-        if refused is not None:
-            with pytest.raises(UnsupportedOptionError):
-                await issue(host, resolved_cell, one_line.command, terminal=refused)
-    assert mismatches([own], [one_line]) == [], (
-        f"{label}: otto's own dispatcher for {resolved_cell.entry} returned "
-        f"{own.output!r} ({own.retcode}) for `{one_line.command}`"
-    )
+        if owed_mode(resolved_cell) == "refused":
+            before = await issue(host, resolved_cell, one_line.command)
+            assert mismatches([before], [one_line]) == [], f"{label}: {before!r}"
+            await assert_refused_by_name(
+                issue(host, resolved_cell, one_line.command, **terminal_keyword(resolved_cell)),
+                resolved_cell,
+            )
+            note_observable(
+                f"{asked}: refused, and none of otto's frame in the console, console.log or "
+                f"verbose.log"
+            )
+            return
+        cases = [*by_shape.values(), lookalike_case(resolved_cell.vocabulary)]
+        keyword = terminal_keyword(resolved_cell)
+        got = [await issue(host, resolved_cell, case.command, **keyword) for case in cases]
+        wrong = mismatches(got, cases)
+        assert not wrong, f"{label}: with {asked}: {wrong}"
+        own = ""
+        if resolved_cell.terminal is None:
+            answer = await own_call(host, resolved_cell, one_line.command)
+            assert mismatches([answer], [one_line]) == [], (
+                f"{label}: otto's own dispatcher for {resolved_cell.entry} returned "
+                f"{answer.output!r} ({answer.retcode}) for `{one_line.command}`"
+            )
+            own = ", and of the one-line case through otto's own dispatcher"
     assert_never_minted(resolved_cell, mark)
-    modes = ", ".join(_mode(terminal) for terminal in terminal_modes(resolved_cell))
-    refusal = "" if refused is None else f", and {_mode(refused)} refused"
     note_observable(
         f"the exact value of the first output case of each shape ({', '.join(by_shape)}) "
-        f"and a lookalike marker under {modes}, and of the one-line case through otto's own "
-        f"dispatcher{refusal}: none of otto's frame in a value or in the console, console.log "
-        f"or verbose.log"
+        f"and a lookalike marker under {asked}{own}: none of otto's frame in a value or in the "
+        f"console, console.log or verbose.log"
     )
 
 
@@ -172,6 +162,7 @@ async def test_output_of_every_shape_keeps_the_frame_hidden(
 
 @pytest.mark.entries("run", "exec")
 @pytest.mark.legs("proxied")
+@pytest.mark.terminals("unset", "another", "refused")
 @pytest.mark.positive_control("frame-output")
 @pytest.mark.frame_leak_expected(
     "the control has the host print a marker minted in the item, to prove the value "
@@ -183,7 +174,8 @@ async def test_control_a_frame_in_output_is_refused_and_seen_in_every_sink(
     """A minted marker spliced into a value is refused, and one a command prints is everywhere.
 
     Three calls. The one-line case, which must come back exact (so a host
-    whose answers are wrong fails here as in the contract). That value with
+    whose answers are wrong fails here as in the contract), and which the comparison must
+    refuse once it is made wrong (:func:`assert_every_value_is_compared`). That value with
     a BEGIN line of an id its session minted spliced in, which
     :func:`~tests.conformance._framing.clean` must refuse. Then the plant of
     a marker minted in this item, so otto itself logs the line as the host's
@@ -191,16 +183,28 @@ async def test_control_a_frame_in_output_is_refused_and_seen_in_every_sink(
     frame verdict (``frame_places_missing`` in ``tests/conformance/conftest.py``)
     requires the marker in all three places a person reads. The control
     passes when all of that holds. Nothing is written on the far side.
+
+    Each call asks for the item's own ``terminal`` value. Where that one is
+    refused no call of it answers, so the three go through the mode the entry has,
+    on the same host, which proves the leak check; and the refusal's judge is handed
+    a call the host accepts, which it must not take for a refusal.
     """
     words = resolved_cell.vocabulary
     label = cell_label(resolved_cell)
     mark = mint_mark()
     async with opened(resolved_cell) as host:
         one_line = shape_cases(resolved_cell, host)["one line"]
-        got = await issue(host, resolved_cell, one_line.command)
-        assert mismatches([got], [one_line]) == [], f"{label}: {got.output!r} ({got.retcode})"
+        answered = resolved_cell
+        if owed_mode(resolved_cell) == "refused":
+            answered = by_default(resolved_cell)
+            await assert_the_refusal_judge_refuses(
+                issue(host, answered, one_line.command), resolved_cell
+            )
+        keyword = terminal_keyword(answered)
+        got = await issue(host, answered, one_line.command, **keyword)
+        assert_every_value_is_compared(got, one_line, label)
         assert_a_spliced_marker_is_refused(got, one_line.command, resolved_cell, ids_since(mark))
         injected = minted_marker_case(words)
         await assert_refused(
-            issue(host, resolved_cell, injected.command), label, "the printed minted marker"
+            issue(host, answered, injected.command, **keyword), label, "the printed minted marker"
         )

@@ -99,6 +99,16 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return in_answer_domain(resolved, drawn) and applies(resolved)
 
 
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved*."""
+    return [part for number in range(1, ROUNDS + 1) for part in _round_parts(number)]
+
+
+def _round_parts(number: int) -> "list[str]":
+    """The parts of round *number*, in order."""
+    return [f"round-{number}{of}" for of in ("-prompt", "-frame", "")]
+
+
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
     """The first round returns what the handshake left: a prompt, or its answer's end."""
     return known_item_failure(_KNOWN, resolved, test_name)
@@ -132,7 +142,7 @@ async def test_each_expect_returns_its_own_round(
     """Three rounds; a round after a failed one is not judged."""
     label = cell_label(resolved_cell)
     pattern = _prompt(resolved_cell)
-    parts = Parts(label)
+    parts = Parts(label, asked_parts(resolved_cell, _ITEM))
     earlier: "list[str]" = []
     judged = 0
     async with opened(resolved_cell) as host:
@@ -143,19 +153,23 @@ async def test_each_expect_returns_its_own_round(
             judged = number
             await host.send(f"{case.command}\n")
             text = None
-            with parts.part(f"round-{number}-prompt"):
+            with parts.bounded(f"round-{number}-prompt"):
                 text = await _expect(host, pattern, label)
             if text is None:
+                prompt, *read_from_it = _round_parts(number)
+                parts.leave(*read_from_it, after=[prompt])
                 break
-            with parts.part(f"round-{number}-frame"):
+            with parts.bounded(f"round-{number}-frame"):
                 found = round_frame(text)
                 assert not found, f"{label}: round {number} read otto's frame: {found}"
-            with parts.part(f"round-{number}"):
+            with parts.bounded(f"round-{number}"):
                 assert_own_round(
                     text, pattern=pattern, answer=case.value, earlier=earlier, label=label
                 )
             earlier.append(case.value)
     if judged < ROUNDS:
+        later = [part for number in range(judged + 1, ROUNDS + 1) for part in _round_parts(number)]
+        parts.leave(*later, after=_round_parts(judged))
         note_observable(
             f"round {judged} of send then expect failed, so rounds {judged + 1} to {ROUNDS} "
             f"were not judged"

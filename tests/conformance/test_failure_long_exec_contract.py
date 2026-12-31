@@ -96,6 +96,11 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return on_busybox_ssh(resolved) or resolved.kind in RUNNER_LOCAL_KINDS
 
 
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved*."""
+    return [RETURNED, TIMEOUT, VALUE, CODE, FOLLOW_UP]
+
+
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
     """On BusyBox over ``ssh`` the long command is refused before it is sent."""
     if on_busybox_ssh(resolved) and test_name == _ITEM:
@@ -175,15 +180,16 @@ def judge_long(
     got: "CommandResult | OttoError", case: OutputCase, parts: Parts, label: str
 ) -> None:
     """Judge the long call in its parts; a refused call is judged for nothing else."""
-    with parts.part(RETURNED):
+    with parts.bounded(RETURNED):
         judge_returned(got, label)
     if isinstance(got, OttoError):
+        parts.leave(TIMEOUT, VALUE, CODE, after=[RETURNED])
         return
-    with parts.part(TIMEOUT):
+    with parts.bounded(TIMEOUT):
         judge_timeout(got, label)
-    with parts.part(VALUE):
+    with parts.bounded(VALUE):
         assert_own_value(got, case=case, label=label)
-    with parts.part(CODE):
+    with parts.bounded(CODE):
         assert_codes([(case, got)], label)
 
 
@@ -196,13 +202,13 @@ def judge_long(
 async def test_a_4000_character_exec_gives_its_own_result(resolved_cell: ResolvedCell) -> None:
     """The long command's own result, then a follow-up's; a part each."""
     label = cell_label(resolved_cell)
-    parts = Parts(label)
+    parts = Parts(label, asked_parts(resolved_cell, _ITEM))
     case = long_case(resolved_cell, fresh_token())
     async with opened(resolved_cell) as host:
         judge_long(await asked(host, resolved_cell, case.command), case, parts, label)
         after = follow_up(resolved_cell, fresh_token())
         got = await issue(host, resolved_cell, after.command)
-        with parts.part(FOLLOW_UP):
+        with parts.bounded(FOLLOW_UP):
             assert_own_answer(got, resolved=resolved_cell, case=after, label=label)
     parts.finish()
 

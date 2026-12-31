@@ -1,10 +1,11 @@
 """What a caller owes nothing for: the shell state one command leaves, and who sees it.
 
-Two promises, one per entry. ``run`` keeps one shell, so what one ``run``
+``run`` keeps one shell, so what one ``run``
 does to it (a ``cd``, an ``export``, a ``set``) the next ``run`` sees. An
 ``exec`` keeps nothing: what it changes (an ``exit`` included) reaches
-neither the next ``exec`` nor a ``run`` (``exec`` -> ``exec``, ``exec`` ->
-``run``), because the exec frame runs it in a subshell of its own. Where it
+neither the next ``exec`` nor a ``run`` (``exec`` -> ``exec``, and, a contract
+of its own since a ``run`` is what reads it, ``exec`` -> ``run``), because the
+exec frame runs it in a subshell of its own. Where it
 is typed into a pooled session, it also starts from the state that session
 was set up with, so nothing a ``run`` did reaches it (``run`` -> ``exec``).
 On a console, whose one shell ``run`` also uses, the subshell is a child of
@@ -27,12 +28,14 @@ WHAT THIS CONTRACT IS ABOUT, declared rather than assumed: see
 """
 
 from collections.abc import Callable
+from functools import partial
 from typing import NamedTuple
 
 import pytest
 
 from tests.conformance._entry import UNIX, has_terminal, issue, on_console, opened
 from tests.conformance._framing import clean, clean_each
+from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -135,10 +138,26 @@ def _words(resolved: ResolvedCell) -> _StateWords:
     return _StateWords(read, run_set, exec_set, leave)
 
 
+def assert_unmoved(after: StateRead, before: StateRead, what: str) -> None:
+    """The state read *after* is the one read *before*: *what* changed nothing of it."""
+    assert after == before, f"{what} moved the state: it read {before!r}, and then {after!r}"
+
+
+async def assert_each_field_is_compared(read: StateRead, label: str) -> None:
+    """:func:`assert_unmoved` takes *read* for itself, and refuses it with any one field moved."""
+    assert_unmoved(read, read, "nothing")
+    for field in StateRead._fields:
+        moved = read._replace(**{field: f"{getattr(read, field)}-moved"})
+        await assert_refused_because(
+            partial(assert_unmoved, moved, read, f"a change of {field}"),
+            f"a change of {field} moved the state",
+            label,
+        )
+
+
 @pytest.mark.entries("exec")
 @pytest.mark.observable(
-    "`{words.state_read_command}` by exec before and after run's state, exec's state and "
-    "`exit`, and by run afterwards"
+    "`{words.state_read_command}` by exec before and after run's state, exec's state and `exit`"
 )
 async def test_an_exec_starts_from_its_own_state_and_leaves_none(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
@@ -165,8 +184,6 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
         after_set = _fields((await issue(host, resolved_cell, read)).output)  # exec -> exec
         await issue(host, resolved_cell, leave)
         after_exec = _fields((await issue(host, resolved_cell, read)).output)  # exec -> exec
-        run_after = _fields(clean((await host.run(read)).only, resolved_cell, read).output)
-        # exec -> run
         terminal_reads: "list[str]" = []
         if terminal is not None:
             terminal_reads.append((await issue(host, resolved_cell, terminal.read)).output)
@@ -183,7 +200,6 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
         )
     assert baseline.hook == ("ran" if resolved_cell.hooked else "unset")
     assert (run_read.cwd, run_read.run, "f" in run_read.opts) == ("/dev", "run", True)
-    assert run_after == run_read  # exec -> run: nothing
     if terminal is not None:
         # exec -> exec, the terminal: a change and a long exec after it leave the baseline
         assert terminal_reads == [terminal.baseline, "otto-cf-long", terminal.baseline]
@@ -200,13 +216,10 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
         )
         assert "f" in after_run.opts
     else:
-        assert after_run == baseline  # run -> exec: nothing
-    assert after_set == after_run  # exec -> exec: nothing, before the exit
-    assert after_exec == after_run  # exec -> exec: nothing, after it
-    state = (
-        f"`{read}` by exec before and after run's state, exec's state and `exit`, "
-        "and by run afterwards"
-    )
+        assert_unmoved(after_run, baseline, "a run")
+    assert_unmoved(after_set, after_run, "an exec")
+    assert_unmoved(after_exec, after_run, "an exec's exit")
+    state = f"`{read}` by exec before and after run's state, exec's state and `exit`"
     if as_other is not None:
         # exec as another user: a session that is them, set up as them.
         assert (as_other.user, as_other.hook) == (other, baseline.hook)
@@ -250,9 +263,55 @@ async def test_control_state_set_inside_one_exec_is_seen_by_that_exec(
         "exec",
         True,
     )  # fails a read that answers nothing set
-    assert inside != plain  # fails an implementation answering one value always
+    # fails an implementation answering one value always, and a judge that takes a moved state
+    await assert_refused_because(
+        partial(assert_unmoved, inside, plain, "an exec"),
+        "moved the state",
+        str(resolved_cell.cell),
+    )
+    await assert_each_field_is_compared(plain, str(resolved_cell.cell))
     if terminal is not None:
         assert changed == "echo noicanon"  # fails a read that answers the baseline regardless
+
+
+@pytest.mark.entries("run")
+@pytest.mark.landings("own", "hooked")
+@pytest.mark.observable(
+    "`{words.state_read_command}` by run before and after an exec's state and `exit`"
+)
+async def test_what_an_exec_does_reaches_no_later_run(resolved_cell: ResolvedCell) -> None:
+    """A ``run`` after an ``exec`` that changed its own state and left reads what it read before.
+
+    The run session has a state of its own first, so a fresh one put in its place shows. Asked
+    on the hooked cell too, whose ``exec`` goes another way.
+    """
+    read, run_set, exec_set, leave = _words(resolved_cell)
+    async with opened(resolved_cell) as host:
+        await issue(host, resolved_cell, run_set)
+        before = _fields((await issue(host, resolved_cell, read)).output)
+        for command in (exec_set, leave):
+            clean(await host.exec(command), resolved_cell, command)
+        after = _fields((await issue(host, resolved_cell, read)).output)
+    assert (before.cwd, before.run, "f" in before.opts) == ("/dev", "run", True)
+    assert_unmoved(after, before, "an exec")
+
+
+@pytest.mark.entries("run")
+@pytest.mark.landings("own", "hooked")
+@pytest.mark.positive_control("run-after-exec")
+async def test_control_a_run_whose_state_moved_is_refused(resolved_cell: ResolvedCell) -> None:
+    """The same state set by a ``run``, on ``run``'s own shell, is what the judge refuses."""
+    read, run_set, exec_set, _leave = _words(resolved_cell)
+    async with opened(resolved_cell) as host:
+        await issue(host, resolved_cell, run_set)
+        before = _fields((await issue(host, resolved_cell, read)).output)
+        await issue(host, resolved_cell, exec_set)
+        moved = _fields((await issue(host, resolved_cell, read)).output)
+    await assert_each_field_is_compared(before, str(resolved_cell.cell))
+    assert (moved.exec_, "C" in moved.opts) == ("exec", True)
+    await assert_refused_because(
+        partial(assert_unmoved, moved, before, "a run"), "moved the state", str(resolved_cell.cell)
+    )
 
 
 @pytest.mark.entries("run")

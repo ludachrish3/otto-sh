@@ -37,10 +37,13 @@ crossed with the entries the contract declares and the cell admits
 (:func:`space_for`). An unmarked contract keeps the full, entry-less space.
 
 A contract may also ask for legs, ``@pytest.mark.legs("proxied")``: a leg is a
-further way of reaching a cell that derives from one of its entries (as the
-hooked leg derives from ``exec``), so a contract with legs and no entries is
-refused (:func:`selection_of`). The entries and legs a contract declares are
-one :class:`Selection`, which is what the draw is keyed by.
+further way of reaching a cell, taken by each entry the contract declares, or by
+the entry-less cell where it declares none (a transfer contract, which keeps every
+transfer). And it may ask for ``terminal`` values, ``@pytest.mark.terminals("on",
+"off")``, and for the accounts its calls name, ``@pytest.mark.logins("unnamed",
+"proxy")``. What a contract declares is one :class:`Selection`, which the draw is
+keyed by, and :func:`crossed` is the one expansion of a cell into its variants:
+collection, the draw and the list of what is owed all take it.
 
 THE LEGS. The same host, reached through a transformed copy of its lab entry.
 On the proxied and chained legs the session logs in as one account and
@@ -66,9 +69,12 @@ import contextvars
 import copy
 import dataclasses
 import functools
+import importlib
 import logging
+import re
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
+from types import ModuleType
 from typing import Any, TypeVar
 
 from otto.host.docker_host import DockerContainerHost
@@ -82,9 +88,17 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.session_setup_hooks import temporary_session_setup
 from tests.conformance._controls import mark_string_arguments, walk_test_functions
 from tests.conformance._framing import clean, clean_labelled
-from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
-from tests.conformance._sample import cell_label
+from tests.conformance._resolved import (
+    OWN_LOGIN,
+    PROXY,
+    SERVER_REFUSED,
+    ProxyUser,
+    ResolvedCell,
+    SudoFact,
+)
+from tests.conformance._sample import TERMINAL_WORDS, base_label, cell_label
 from tests.conformance._transfer import signs_in_for_itself
+from tests.conformance._venue import current_venue
 
 _LOG = logging.getLogger(__name__)
 
@@ -104,7 +118,13 @@ has a command contract page: a ``login`` issues no command of otto's.
 :func:`space_for` crosses it with every cell; a contract that declares it
 narrows the cells by its own applicable domain."""
 
-DECLARABLE_ENTRIES: "list[str]" = [*ALL_ENTRIES, LOGIN]
+SESSION = "session"
+"""A command on a named session the item opens (``open_session``)."""
+
+APP_SHELL = "app_shell"
+"""A command inside an application shell the item enters."""
+
+DECLARABLE_ENTRIES: "list[str]" = [*ALL_ENTRIES, LOGIN, SESSION, APP_SHELL]
 """Every entry a contract's ``@pytest.mark.entries(...)`` may name, in the published order."""
 
 LEGS_MARK = "legs"
@@ -123,11 +143,48 @@ its transfer signed in as the second user by a cred scoped to the transfer's pro
 
 ALL_LEGS: list[str] = [PROXIED, CHAINED, OWN_CREDENTIAL]
 
-MARKABLE_LEGS: list[str] = [PROXIED, CHAINED]
-"""The legs a contract may ask for with ``@pytest.mark.legs``: the path legs, whose session
-walks :attr:`~tests.conformance._resolved.ResolvedCell.hops` to its login, which a command
-contract's walk and hop parts read. The own-credential leg has no hops and is asked inside
-the transfer contract's item (``leg_of``), never by the mark."""
+PATH_LEGS: list[str] = [PROXIED, CHAINED]
+"""The legs whose session walks :attr:`~tests.conformance._resolved.ResolvedCell.hops` to its
+login. The own-credential leg has none: its session is the base cell's own."""
+
+TERMINALS_MARK = "terminals"
+"""``@pytest.mark.terminals("unset", "off")``: the ``terminal`` values a contract asks for, one
+item each. A contract without the mark names no value."""
+
+_TERMINAL_VALUES = {word: value for value, word in TERMINAL_WORDS.items()}
+
+ANOTHER_MODE, REFUSED_VALUE = "another", "refused"
+"""Two more words of the mark, each the value a cell's own facts give it, and no item where they
+give none (:func:`terminal_values`): the value that gives another mode than leaving it unset
+does, and the one the cell's entry refuses."""
+
+_TERMINALS = [*_TERMINAL_VALUES, ANOTHER_MODE, REFUSED_VALUE]
+"""Every word the mark takes."""
+
+LANDINGS_MARK = "landings"
+"""``@pytest.mark.landings("own", "hooked")``: how the sessions of a contract's items are set
+up, one item each. A contract without the mark lands as the host does, and its ``exec`` through
+the hook too (:func:`hooked_leg`)."""
+
+OWN_LANDING, HOOKED = "own", "hooked"
+"""The host's own landing, and the one through the session-setup hook the venue opens the cell
+with (:attr:`~tests.conformance._resolved.ResolvedCell.hooked`)."""
+
+LOGINS_MARK = "logins"
+"""``@pytest.mark.logins("unnamed", "proxy")``: the accounts the calls of a contract's items ask
+for, one item each (:func:`asked_logins`). A contract without the mark names none."""
+
+UNNAMED, ROOT_ASKED = "unnamed", "root"
+"""Two words of the mark beside the ways a target is reached: a call that names no account, and
+one that names root, however the cell reaches it."""
+
+ALL_LOGINS: "list[str]" = [UNNAMED, OWN_LOGIN, PROXY, SERVER_REFUSED, ROOT_ASKED]
+"""Every word the mark takes, in the order the items are asked."""
+
+SWITCHES_FROM_THE_LOGIN = frozenset({APP_SHELL})
+"""The entries that name an account by opening the host's session as its own login and then
+switching it (``otto.host.app_shell.AppShell``'s ``user``), so the way to the account starts from
+that login. Every other entry reaches a named account by its own chain."""
 
 UNIX, EMBEDDED, LOCAL_FAMILY, CONTAINER = "unix", "embedded", "local", "container"
 """The values :attr:`ResolvedCell.family` takes."""
@@ -214,35 +271,74 @@ def legs_declared(contract: str) -> "list[str]":
     Read and refused as :func:`entries_declared` reads entries.
     """
     node = _contract_node(contract)
-    return [] if node is None else _marked_names(node, LEGS_MARK, MARKABLE_LEGS)
+    return [] if node is None else _marked_names(node, LEGS_MARK, ALL_LEGS)
+
+
+def terminals_declared(contract: str) -> "list[str]":
+    """The ``terminal`` values *contract*'s ``@pytest.mark.terminals(...)`` names, as words of
+    :data:`~tests.conformance._sample.TERMINAL_WORDS`, or as :data:`ANOTHER_MODE` or
+    :data:`REFUSED_VALUE`; ``[]`` if unmarked.
+
+    Read and refused as :func:`entries_declared` reads entries.
+    """
+    node = _contract_node(contract)
+    return [] if node is None else _marked_names(node, TERMINALS_MARK, _TERMINALS)
+
+
+def landings_declared(contract: str) -> "list[str]":
+    """The landings *contract*'s ``@pytest.mark.landings(...)`` names; ``[]`` if unmarked.
+
+    Read and refused as :func:`entries_declared` reads entries.
+    """
+    node = _contract_node(contract)
+    return [] if node is None else _marked_names(node, LANDINGS_MARK, [OWN_LANDING, HOOKED])
+
+
+def logins_declared(contract: str) -> "list[str]":
+    """The logins *contract*'s ``@pytest.mark.logins(...)`` names, words of :data:`ALL_LOGINS`;
+    ``[]`` if unmarked.
+
+    Read and refused as :func:`entries_declared` reads entries.
+    """
+    node = _contract_node(contract)
+    return [] if node is None else _marked_names(node, LOGINS_MARK, ALL_LOGINS)
 
 
 @dataclasses.dataclass(frozen=True)
 class Selection:
-    """What a contract selects of a cell: the entries it issues through and the legs it asks for.
+    """What a contract asks of a cell: the entries it issues through, the legs, the
+    ``terminal`` values, the landings and the accounts named, each an item of its own.
 
     Hashable, so the draw is memoised per selection: two contracts with the
     same selection draw the same cells, and two with different ones never
     share a draw.
     """
 
-    entries: "tuple[str, ...]"
-    legs: "tuple[str, ...]"
+    entries: "tuple[str, ...]" = ()
+    legs: "tuple[str, ...]" = ()
+    terminals: "tuple[str, ...]" = ()
+    landings: "tuple[str, ...]" = ()
+    logins: "tuple[str, ...]" = ()
 
 
 def selection_of(contract: str) -> Selection:
     """*contract*'s :class:`Selection`, read off its markers.
 
     Raises:
-        ValueError: *contract* asks for legs and declares no entries; a leg
-            derives from an entry, so there would be nothing to derive it from.
+        ValueError: *contract* declares entries and asks for the own-credential leg, whose
+            transfer alone signs in otherwise: no command goes another way on it.
     """
-    selection = Selection(tuple(entries_declared(contract)), tuple(legs_declared(contract)))
-    if selection.legs and not selection.entries:
+    selection = Selection(
+        entries=tuple(entries_declared(contract)),
+        legs=tuple(legs_declared(contract)),
+        terminals=tuple(terminals_declared(contract)),
+        landings=tuple(landings_declared(contract)),
+        logins=tuple(logins_declared(contract)),
+    )
+    if selection.entries and OWN_CREDENTIAL in selection.legs:
         raise ValueError(
-            f"{contract}: @pytest.mark.{LEGS_MARK}{selection.legs} without "
-            f"@pytest.mark.{ENTRIES_MARK}: a leg derives from an entry, so declare the "
-            f"entries it derives from"
+            f"{contract}: @pytest.mark.{LEGS_MARK}({OWN_CREDENTIAL!r}) beside "
+            f"@pytest.mark.{ENTRIES_MARK}: only a transfer takes that leg"
         )
     return selection
 
@@ -339,15 +435,15 @@ def with_entry(resolved: ResolvedCell, entry: str) -> ResolvedCell:
     return dataclasses.replace(resolved, entry=entry)
 
 
-def hooked_leg(resolved: ResolvedCell) -> "ResolvedCell | None":
-    """*resolved*'s ``exec`` leg of the hooked-ssh cell kind, or ``None`` where it has none.
+def hooked_leg(resolved: ResolvedCell, entry: str = EXEC) -> "ResolvedCell | None":
+    """*resolved* by *entry* on the hooked-ssh cell kind, or ``None`` where it has none.
 
     A cell has one exactly where its venue set ``open_shell_host`` (an ``ssh``
     cell whose login is not proxied); see the module docstring.
     """
     if resolved.open_shell_host is None or EXEC not in entries_of(resolved):
         return None
-    return dataclasses.replace(resolved, entry=EXEC, hooked=True)
+    return dataclasses.replace(resolved, entry=entry, hooked=True)
 
 
 def leg_of(resolved: ResolvedCell, leg: str) -> "ResolvedCell | None":
@@ -427,18 +523,6 @@ def proxy_via(cred: "dict[str, Any]", login: str) -> str:
     """The account *cred*'s proxy is typed from: its ``via``, else *login*, the account the
     session logged in as. THE ONE READING of a proxy cred's ``via``."""
     return cred.get("via", login)
-
-
-def command_line_user(resolved: ResolvedCell) -> "str | None":
-    """The user a command line's ``login`` to *resolved* names, or ``None`` where it names none
-    and logs in as the lab entry's own login: THE ONE CHOICE of it.
-
-    A command line has no word for a leg, so on the proxied leg it makes the proxied login
-    the lab entry itself declares: the first user it reaches only through a proxy.
-    """
-    if resolved.leg != PROXIED or not resolved.proxy_users:
-        return None
-    return resolved.proxy_users[0].login
 
 
 def is_leg(resolved: ResolvedCell) -> bool:
@@ -686,6 +770,54 @@ def login_chain(entry: "dict[str, Any]", login: str, protocol: str) -> "tuple[st
     return (first["login"], *(f"{hop['proxy']}:{hop['login']}" for hop in hops))
 
 
+def declared_chains(entry: "dict[str, Any]", protocol: str) -> "dict[str, tuple[str, ...] | None]":
+    """The :func:`login_chain` of each account *entry* declares that applies to *protocol*."""
+    logins = [c["login"] for c in entry.get("creds", []) if c.get("login")]
+    return {
+        login: login_chain(entry, login, protocol)
+        for login in dict.fromkeys(logins)
+        if cred_of(entry["creds"], login, protocol) is not None
+    }
+
+
+def switches_from(
+    entry: "dict[str, Any]", login: str, protocol: str
+) -> "dict[str, tuple[str, ...]]":
+    """How a session open on *entry*'s host as *login* becomes each other account *entry* declares
+    that applies to *protocol* (:func:`_switches_to`)."""
+    return {
+        user: _switches_to(entry, user, protocol, login)
+        for user in declared_chains(entry, protocol)
+        if user != login
+    }
+
+
+def _switches_to(
+    entry: "dict[str, Any]",
+    user: str,
+    protocol: str,
+    current: str,
+    towards: "tuple[str, ...]" = (),
+) -> "tuple[str, ...]":
+    """``<proxy>:<account>`` for each switch that takes *current*'s shell to *user*, in order. An
+    account whose cred names a ``via`` is switched to from that one, which is switched to first
+    where it is not *current*; any other from *current*. A cred with no proxy is by ``su``.
+    *towards* are the accounts being switched to by way of *user*.
+
+    Raises:
+        ValueError: a ``via`` leads back to an account it is on the way to, or to one *entry*
+            declares no cred of for *protocol*.
+    """
+    way = (*towards, user)
+    cred = cred_of(entry["creds"], user, protocol)
+    if user in towards or cred is None:
+        why = "comes back to itself" if user in towards else f"has no cred over {protocol}"
+        raise ValueError(f"the way to {way[0]!r} from {current!r} by {way} {why}")
+    via = cred.get("via")
+    first = () if via in (None, current) else _switches_to(entry, via, protocol, current, way)
+    return (*first, f"{cred.get('proxy', _SU)}:{user}")
+
+
 def _via_of(
     creds: "list[dict[str, Any]]", cred: "dict[str, Any]", protocol: str
 ) -> "dict[str, Any] | None":
@@ -774,26 +906,24 @@ def _built_leg(
         login=leg_login,
         login_sudo=facts.login_sudo,
     )
-    return _with_leg_route(built, entry, transformed)
+    return _with_leg_route(built, transformed)
 
 
-def _with_leg_route(
-    built: ResolvedCell, entry: "dict[str, Any]", transformed: "dict[str, Any]"
-) -> ResolvedCell:
+def _with_leg_route(built: ResolvedCell, transformed: "dict[str, Any]") -> ResolvedCell:
     """*built*, a leg, its route's accounts read off *transformed*, the entry its host is built
-    from, and its command line's off *entry*, the one the command line reads. A base cell
-    that states no route gives its legs none."""
+    from. A base cell that states no route gives its legs none."""
     if built.route_facts is None:
         return built
-    term, user = built.cell.term, command_line_user(built)
     return dataclasses.replace(
         built,
         route_facts=dataclasses.replace(
             built.route_facts,
             login_chain=None
             if built.login is None
-            else login_chain(transformed, built.login, term),
-            command_line_chain=None if user is None else login_chain(entry, user, term),
+            else login_chain(transformed, built.login, built.cell.term),
+            switches={}
+            if built.login is None
+            else switches_from(transformed, built.login, built.cell.term),
             transfer_login=built.transfer_login,
         ),
     )
@@ -846,55 +976,175 @@ def cell_sudo(
     )
 
 
-def space_for(contract: str, space: "list[ResolvedCell]") -> "list[ResolvedCell]":
-    """The cells *contract* is parametrised over, before the draw.
+def space_for(
+    contract: str, space: "list[ResolvedCell]", *, venue: "str | None" = None
+) -> "list[ResolvedCell]":
+    """The cells *contract* is parametrised over in *venue* (the run's), before the draw.
 
-    Unmarked: *space* itself, entry-less. Marked: :func:`project` of *space*,
-    each crossed with the declared entries the cell admits, entry-major
-    within a cell, its :func:`hooked_leg` right after its ``exec`` leg and each
-    declared leg (:func:`leg_of`) right after the entry it derives from, so
-    the order is a pure function of *space* and the :class:`Selection`.
+    Unmarked: *space* itself. Marked: :func:`selected_cells` by its markers and by its
+    :func:`space_draw`, so the order is a pure function of *space* and of the contract.
     """
-    return selected_cells(space, selection_of(contract))
+    selection = selection_of(contract)
+    if selection == Selection():
+        return list(space)
+    own = space_draw(contract)
+    kept = None if own is None else own(space, venue or current_venue())
+    return selected_cells(space, selection, kept)
 
 
-def selected_cells(space: "list[ResolvedCell]", selection: Selection) -> "list[ResolvedCell]":
-    """The cells of *space* a contract with *selection* measures: :func:`project` of it crossed
-    with the selection, or *space* itself where that names no entry.
+def draw_words(contract: str) -> str:
+    """What the log names *contract*'s draw by, after the venue: each kind of its selection and
+    its :func:`space_draw`, or nothing where it takes the run's own draw. Two contracts have
+    the same words exactly where they take the same draw."""
+    selection = selection_of(contract)
+    if selection == Selection():
+        return ""
+    words = [
+        f" {field.name}={','.join(getattr(selection, field.name))}"
+        for field in dataclasses.fields(selection)
+        if getattr(selection, field.name)
+    ]
+    own = space_draw(contract)
+    if own is not None:
+        words.append(f" draw={own.__module__.rpartition('.')[2]}.{own.__name__}")
+    return "".join(words)
 
-    THE ONE DECISION that a marked contract keeps one transfer: collection takes it from the
-    contract's markers (:func:`space_for`), the list of what is owed from its row.
+
+def module_of(contract: str) -> ModuleType:
+    """The module *contract* is in, imported: its rule and its draw live there."""
+    path = contract.partition("::")[0]
+    return importlib.import_module(path.removesuffix(".py").replace("/", "."))
+
+
+def space_draw(contract: str) -> "ModuleDraw | None":
+    """The draw *contract*'s space is narrowed by before the run's own draw, or ``None``.
+
+    Its module's (:func:`module_draw`), where the contract declares entries: there it stands in
+    for the one cell per element and term (:func:`project`). Any other contract keeps every
+    transfer, and its module's rule leaves out what its draw does, so that a key the rule does
+    not ask is still seen and written down as an exclusion.
     """
+    return module_draw(contract) if selection_of(contract).entries else None
+
+
+ModuleDraw = Callable[[list[ResolvedCell], str], frozenset[str]]
+"""A module's draw (``drawn``): the labels it keeps of a venue's space."""
+
+
+def module_draw(contract: str) -> "ModuleDraw | None":
+    """The draw (``drawn``) *contract*'s module declares, or ``None``: THE ONE READING of it.
+
+    The module is imported only where its source names one, so asking for the cells of any
+    other contract costs a read.
+    """
+    return module_of(contract).drawn if _names_a_draw(contract.partition("::")[0]) else None
+
+
+@functools.cache
+def _names_a_draw(module: str) -> bool:
+    path = CHECKOUT_ROOT / module
+    return path.is_file() and bool(
+        re.search(r"^(def drawn\(|drawn = )", path.read_text(), re.MULTILINE)
+    )
+
+
+def selected_cells(
+    space: "list[ResolvedCell]", selection: Selection, kept: "frozenset[str] | None" = None
+) -> "list[ResolvedCell]":
+    """The cells of *space* a contract with *selection* measures: its base cells, chosen first,
+    each in every variant (:func:`crossed`).
+
+    THE ONE CHOICE of the base cells: those a module's own draw *kept*, by their labels; else
+    one per element and term where the contract declares entries, whose answers do not depend
+    on the transfer (:func:`project`); else all.
+    """
+    if kept is not None:
+        return crossed([cell for cell in space if base_label(cell) in kept], selection)
     return crossed(project(space) if selection.entries else space, selection)
 
 
 def crossed(space: "list[ResolvedCell]", selection: Selection) -> "list[ResolvedCell]":
-    """Each cell of *space* crossed with *selection*'s entries and legs; *space* where it has none.
+    """Each cell of *space* in every variant *selection* asks for: THE ONE EXPANSION.
 
-    Every cell of *space* is kept, whatever its transfer: :func:`space_for`
-    projects first, and the list of what is owed
-    (``tests/conformance/_obligations.py``) does not.
-    :data:`LOGIN` is crossed with every cell here, whether or not otto has a
-    ``login`` for that host (an embedded board has none yet): the contract's
-    applicable domain says which cells it is about.
+    Entry-major within a cell: each account it asks for (:func:`asked_logins`), its
+    :func:`hooked_leg` right after its ``exec``, each declared
+    leg right after the entry it is reached by, and each of those once per ``terminal`` value.
+    A selection with no entry expands the entry-less cell. Every cell of *space* is kept,
+    whatever its transfer (:func:`selected_cells` projects first).
+
+    An entry outside :data:`ALL_ENTRIES` is crossed with every cell, whether or not otto has
+    it for that host (an embedded board has no ``login`` yet), and so is each ``terminal``
+    value named outright (:func:`terminal_values`): the contract's applicable domain says
+    which it is about. A contract that lands through the hook alone is asked of the plain
+    cell where there is no hook to open it by, for the same reason.
     """
-    if not selection.entries:
-        return list(space)
-    crossed: "list[ResolvedCell]" = []
-    for resolved in space:
-        for entry in selection.entries:
-            if entry != LOGIN and entry not in entries_of(resolved):
+    return [
+        reached if value is None else dataclasses.replace(reached, terminal=value)
+        for resolved in space
+        for reached in _reached(resolved, selection)
+        for value in terminal_values(reached, selection.terminals)
+    ]
+
+
+def terminal_values(reached: ResolvedCell, words: "tuple[str, ...]") -> "list[bool | None]":
+    """The ``terminal`` values *words* name on *reached*, in order; unset alone for no word."""
+    values: "list[bool | None]" = []
+    for word in words or (TERMINAL_WORDS[None],):
+        if word == ANOTHER_MODE:
+            values += [False] if has_terminal(reached) and offers_no_terminal(reached) else []
+        elif word == REFUSED_VALUE:
+            refused = refused_terminal(reached)
+            values += [] if refused is None else [refused]
+        else:
+            values.append(_TERMINAL_VALUES[word])
+    return values
+
+
+def asked_logins(resolved: ResolvedCell, words: "tuple[str, ...]") -> "list[str | None]":
+    """The accounts *words* name on *resolved*, in order and each once, ``None`` for a call that
+    names none; no word is that call alone: THE ONE EXPANSION of requested logins.
+
+    Each account is one the cell's facts give (:attr:`~ResolvedCell.targets`), and root where
+    the cell has a login that is not root. Whether the host lets it in is no matter here: a
+    refused one is owed its refusal.
+    """
+    asked: "list[str | None]" = []
+    for word in words or (UNNAMED,):
+        if word == UNNAMED:
+            asked.append(None)
+        elif word == ROOT_ASKED:
+            asked += [] if resolved.login in (None, ROOT_LOGIN) else [ROOT_LOGIN]
+        else:
+            asked += [target.user for target in resolved.targets if target.reached_by == word]
+    return list(dict.fromkeys(asked))
+
+
+def _reached(resolved: ResolvedCell, selection: Selection) -> "Iterator[ResolvedCell]":
+    """*resolved* by each entry, login and leg of *selection*, in :func:`crossed`'s order.
+
+    A named account is asked of the cell as its host lands, and of a leg where the entry
+    switches to it from the session's own login (:data:`SWITCHES_FROM_THE_LOGIN`), which a leg
+    changes. By any other entry a call that names an account walks that one's own chain, on a
+    leg as on the cell.
+    """
+    for entry in selection.entries or ("",):
+        if entry in ALL_ENTRIES and entry not in entries_of(resolved):
+            continue
+        by_entry = with_entry(resolved, entry)
+        landings = selection.landings or (OWN_LANDING, *([HOOKED] if entry == EXEC else []))
+        hooked = hooked_leg(resolved, entry) if HOOKED in landings else None
+        if OWN_LANDING in landings or hooked is None:
+            for user in asked_logins(resolved, selection.logins):
+                yield dataclasses.replace(by_entry, asked_login=user)
+        if hooked is not None:
+            yield hooked
+        for name in selection.legs:
+            leg = leg_of(by_entry, name)
+            if leg is None:
                 continue
-            reached = with_entry(resolved, entry)
-            crossed.append(reached)
-            leg = hooked_leg(resolved) if entry == EXEC else None
-            if leg is not None:
-                crossed.append(leg)
-            for name in selection.legs:
-                derived = leg_of(reached, name)
-                if derived is not None:
-                    crossed.append(derived)
-    return crossed
+            switched = entry in SWITCHES_FROM_THE_LOGIN
+            for user in asked_logins(leg, selection.logins) if switched else (None,):
+                yield dataclasses.replace(leg, asked_login=user)
 
 
 _Opened = TypeVar("_Opened")
@@ -971,7 +1221,13 @@ async def issue(
 async def issued(
     host: BaseHost, entry: str, cmd: "str | ShellCommand", **kwargs: Any
 ) -> CommandResult:
-    """*cmd*'s value through *entry*, ``exec`` or ``run``, unjudged: its caller judges it."""
+    """*cmd*'s value through *entry*, ``exec`` or ``run``, unjudged: its caller judges it.
+
+    A :data:`SESSION` or :data:`APP_SHELL` item has a handle of its own to send through, so a
+    call of the host's own from one would be evidence for a route nobody asked.
+    """
+    if entry in (SESSION, APP_SHELL):
+        raise ValueError(f"an item on the {entry!r} entry sends through its own handle, not here")
     if entry == EXEC:
         return await host.exec(cmd, **kwargs)  # value judged by issue or the answer judges
     return (await host.run(cmd, **kwargs)).only  # value judged by issue or the answer judges

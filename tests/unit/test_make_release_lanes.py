@@ -31,6 +31,7 @@ from tests._fixtures.fake_gh import GhReply, gh_calls, install_fake_gh
 from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.lease_env import lease_free_environ
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests.conformance._observation import DEFAULT_OBSERVATIONS_DIR
 from tests.unit.scripts.test_local_gate_status import _jobs, _runs
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -1208,7 +1209,7 @@ def test_the_verify_macro_folds_into_a_candidate_and_judges_it():
     assert body == (
         "mkdir -p $(dir $(3)) && cp $(1) $(3)"
         " && uv run python -m $(2) --matrix $(3) --write"
-        " && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3)"
+        " && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3) $(4)"
     )
     assert "schemas/" not in body
 
@@ -1220,7 +1221,7 @@ def test_the_verify_macro_folds_into_a_candidate_and_judges_it():
             "conformance-bed",
             "schemas/support_matrix.json",
             "scripts.collate_support_matrix",
-            "$(MATRIX_CANDIDATE)",
+            "$(MATRIX_CANDIDATE),--against origin/main",
         ),
         (
             "kmodcov",
@@ -1242,6 +1243,16 @@ def test_the_verify_lanes_call_the_verify_macro_after_the_lane_and_exit_on_it(
     assert joined.index("rc=$$verify") < joined.index("( exit $$rc ) $(call bed_fail)")
     assert "$(MAKE)" not in joined
     assert "schemas/" not in joined.replace(matrix, "")
+
+
+def test_the_conformance_lane_records_into_an_empty_directory():
+    """What an earlier tree's items left would be folded beside this run's, and refused."""
+    text = (CHECKOUT_ROOT / "Makefile").read_text()
+    (named,) = re.findall(r"^CONFORMANCE_OBSERVATIONS := (.+)$", text, re.MULTILINE)
+    assert CHECKOUT_ROOT / named == DEFAULT_OBSERVATIONS_DIR
+    _, recipe = _rule(text, "conformance-bed")
+    joined = " ".join(recipe)
+    assert joined.index("rm -rf $(CONFORMANCE_OBSERVATIONS)") < joined.index("uv run pytest")
 
 
 @pytest.mark.parametrize(

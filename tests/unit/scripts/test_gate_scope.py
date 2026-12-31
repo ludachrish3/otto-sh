@@ -3534,6 +3534,10 @@ def test_the_host_record_flag_runs_the_lane_only_for_a_diff_reaching_an_input(
     [
         (".github/required_contexts.json", ["required_contexts.json", "REQUIRED_CONTEXTS_FILE"]),
         (".python-versions", [".python-versions"]),
+        (
+            "schemas/support_matrix_changes.json",
+            ["support_matrix_changes.json", "check_matrix_downgrades"],
+        ),
     ],
 )
 def test_a_config_row_is_every_reader_of_its_file(path, names):

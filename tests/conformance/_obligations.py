@@ -11,10 +11,9 @@ over two transfers on purpose, and losing one of them is a loss.
 """
 
 import functools
-import importlib
 import inspect
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import ModuleType
 from typing import Any, NamedTuple
 
@@ -22,15 +21,20 @@ from otto.testing.route import Route, route_key, whole_key
 from tests._fixtures.support_matrix import SURFACES, Surface
 from tests.conformance._entry import (
     ALL_LEGS,
+    ALL_LOGINS,
     DECLARABLE_ENTRIES,
+    HOOKED,
+    OWN_LANDING,
     Selection,
     crossed,
+    module_draw,
+    module_of,
     selected_cells,
 )
 from tests.conformance._observation import OBSERVATION, contract_of, surface_for
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._route import NONE, route_of
-from tests.conformance._sample import cell_label
+from tests.conformance._sample import TERMINAL_WORDS, cell_label
 from tests.conformance._spaces import every_space, space_of
 from tests.conformance._venue import BED, BED_ONLY_MODULES, HERMETIC
 
@@ -244,10 +248,23 @@ def account(
     )
 
 
-def module_of(contract: str) -> ModuleType:
-    """The module *contract* is in, imported: its rule and its draw live there."""
-    path = contract.partition("::")[0]
-    return importlib.import_module(path.removesuffix(".py").replace("/", "."))
+def selection_for(row: Surface) -> Selection:
+    """What *row* says each of its cells is asked, as its contract's markers say it."""
+    asked = row.domain
+    return Selection(asked.entries, asked.legs, asked.terminals, asked.landings, asked.logins)
+
+
+def items_of(row: Surface, space: "list[ResolvedCell]") -> "list[ResolvedCell]":
+    """Each item of *row* on the cells of *space*, drawn or not: every variant it asks for
+    (:func:`~tests.conformance._entry.crossed`) that its module's rule takes."""
+    rule = applicability(module_of(row.contract))
+    asked = crossed(space, selection_for(row))
+    return [resolved for resolved in asked if rule is None or rule.applies(resolved)]
+
+
+def row_of(row_id: str) -> Surface:
+    """The row whose id is *row_id*."""
+    return next(row for row in SURFACES if row.id == row_id)
 
 
 def _rows(venue: str) -> "Iterator[Surface]":
@@ -264,8 +281,8 @@ def _obligations_of(
     module = module_of(row.contract)
     rule = applicability(module)
     cannot = DOES_NOT_APPLY.get(row.id)
-    selection = Selection(row.domain.entries, row.domain.legs)
-    kept = _drawn_labels(module, space, venue, selection)
+    selection = selection_for(row)
+    kept = _drawn_labels(row.contract, space, venue, selection)
     by_key: "dict[str, list[ResolvedCell]]" = {}
     for resolved in crossed(space, selection):
         by_key.setdefault(route_key(_route(resolved), row.observes), []).append(resolved)
@@ -288,13 +305,12 @@ def _obligations_of(
 
 
 def _drawn_labels(
-    module: ModuleType, space: "list[ResolvedCell]", venue: str, selection: Selection
+    contract: str, space: "list[ResolvedCell]", venue: str, selection: Selection
 ) -> "frozenset[str]":
-    """The labels a run of every cell parametrizes *module*'s contracts over, before their rule."""
-    draw = getattr(module, "drawn", None)
-    if draw is not None:
-        return draw(space, venue)
-    return frozenset(cell_label(resolved) for resolved in selected_cells(space, selection))
+    """The labels a run of every cell parametrizes *contract* over, before its module's rule."""
+    draw = module_draw(contract)
+    kept = None if draw is None else draw(space, venue)
+    return frozenset(cell_label(resolved) for resolved in selected_cells(space, selection, kept))
 
 
 def _route(resolved: ResolvedCell) -> Route:
@@ -308,11 +324,23 @@ def _evidence(row: Surface, route: Route) -> Evidence:
 
 @functools.cache
 def _routes_by_label() -> "dict[str, Route]":
-    """The route of every cell of both venues, by its label: with no entry, and by each entry."""
-    everything = Selection(tuple(DECLARABLE_ENTRIES), tuple(ALL_LEGS))
+    """The route of every variant of every cell of both venues, by its label."""
     return {
         cell_label(resolved): _route(resolved)
         for venue in (BED, HERMETIC)
-        for space in [space_of(venue, every_space())]
-        for resolved in (*space, *crossed(space, everything))
+        for resolved in every_variant(space_of(venue, every_space()))
     }
+
+
+def every_variant(space: "list[ResolvedCell]") -> "list[ResolvedCell]":
+    """Each cell of *space* in every variant a contract can ask for, with no entry and by each.
+
+    An account is named by a call, so one is asked by an entry alone."""
+    asked = Selection((), tuple(ALL_LEGS), tuple(TERMINAL_WORDS.values()))
+    by_entry = replace(
+        asked,
+        entries=tuple(DECLARABLE_ENTRIES),
+        landings=(OWN_LANDING, HOOKED),
+        logins=tuple(ALL_LOGINS),
+    )
+    return [*crossed(space, asked), *crossed(space, by_entry)]

@@ -7,7 +7,7 @@ failure of the get alone: a put that also fails raises a different class,
 which the mark does not absorb.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from typing import ClassVar
 
@@ -43,28 +43,47 @@ defect does: a name no expected failure holds. THE ONE WORDING."""
 
 
 class Parts:
-    """Runs named parts of one item, keeps going after an AssertionError, raises once at the end."""
+    """Runs named parts of one item, keeps going after an AssertionError, raises once at the end.
 
-    def __init__(self, label: str) -> None:
+    *owed* are the parts the item's module lists for it (its ``asked_parts``), which a known
+    failure is declared from: a part that is not listed is refused, and so is an item that ends
+    with a listed one not asked, but for those a failed part left nothing to ask
+    (:meth:`leave`).
+    """
+
+    def __init__(self, label: str, owed: "Iterable[str] | None" = None) -> None:
         self._label = label
         self._failures: "dict[str, str]" = {}
+        self._owed = None if owed is None else tuple(owed)
         self.asked: "list[str]" = []
-        """Every part run by :meth:`bounded`, by its own name, in order."""
+        """Every part run, by its own name, in order."""
+        self._left: "set[str]" = set()
 
     def bounded(self, name: str, known: bool = True) -> AbstractContextManager[None]:
-        """Runs the block as part *name*. Where a known defect fails that part, *known* says
-        whether what was seen has the defect's own shape: where it has not, a failure is
-        kept under another name (:data:`NOT_THE_KNOWN`), so no expected failure absorbs
-        it. THE ONE SPELLING of that bound."""
+        """Runs the block as part *name*; an AssertionError is kept, anything else propagates.
+        A name used twice keeps both messages under the one part.
+
+        Where a known defect fails that part, *known* says whether what was seen has the
+        defect's own shape: where it has not, a failure is kept under another name
+        (:data:`NOT_THE_KNOWN`), so no expected failure absorbs it. THE ONE SPELLING of that
+        bound."""
+        if self._owed is not None and name not in self._owed:
+            raise AssertionError(
+                f"{self._label}: asks {name!r}, which its module does not list: {self._owed}"
+            )
         self.asked.append(name)
-        return self.part(name if known else name + NOT_THE_KNOWN)
+        return self._kept(name if known else name + NOT_THE_KNOWN)
+
+    def leave(self, *names: str, after: "Iterable[str]") -> None:
+        """Say that *names* cannot be asked, because one of *after*, the parts they are read
+        from, failed. Where none of those did, that is a fault of the item."""
+        after = tuple(after)
+        if not any(one in self._failures or one + NOT_THE_KNOWN in self._failures for one in after):
+            raise AssertionError(f"{self._label}: {names} left unasked, and none of {after} failed")
+        self._left.update(names)
 
     @contextmanager
-    def part(self, name: str) -> Iterator[None]:
-        """Runs the block as part *name*; an AssertionError is kept, anything else propagates.
-
-        A name used twice keeps both messages under the one part.
-        """
+    def _kept(self, name: str) -> Iterator[None]:
         try:
             yield
         except AssertionError as failure:
@@ -77,12 +96,19 @@ class Parts:
         return bool(self._failures)
 
     def finish(self) -> None:
-        """Returns when no part failed; else raises the failed set's class with every message."""
-        if not self._failures:
-            return
-        lines = [f"{self._label}: {len(self._failures)} part(s) failed"]
-        lines += [f"[{name}] {text}" for name, text in self._failures.items()]
-        raise parts_failed(*self._failures)("\n".join(lines))
+        """Returns when no part failed and every listed one was asked; else raises the failed
+        set's class with every message, or, where a listed part was neither asked nor left
+        (:meth:`leave`), a plain failure, which no expected failure absorbs."""
+        lines = [f"[{name}] {text}" for name, text in self._failures.items()]
+        unasked = [n for n in self._owed or () if n not in self.asked and n not in self._left]
+        if unasked:
+            raise AssertionError(
+                "\n".join([f"{self._label}: ended without asking {unasked}", *lines])
+            )
+        if self._failures:
+            head = f"{self._label}: {len(self._failures)} part(s) failed"
+            left = [f"not asked after that: {sorted(self._left)}"] if self._left else []
+            raise parts_failed(*self._failures)("\n".join([head, *lines, *left]))
 
 
 def passes(judge: "Callable[[], object]") -> bool:
@@ -92,3 +118,32 @@ def passes(judge: "Callable[[], object]") -> bool:
     except AssertionError:
         return False
     return True
+
+
+async def refusal_of_judge(
+    judging: "Awaitable[object] | Callable[[], object]",
+) -> "str | None":
+    """What the judge *judging* refuses with, or ``None`` where it passes.
+
+    One to await, or one to call, whose answer is awaited if it can be. A control reads the
+    words, not only that there are some: a judge that fails for another reason proves nothing.
+    """
+    try:
+        judged = judging() if callable(judging) else judging
+        if isinstance(judged, Awaitable):
+            await judged
+    except AssertionError as refused:
+        return str(refused)
+    return None
+
+
+async def assert_refused_because(
+    judging: "Awaitable[object] | Callable[[], object]", because: str, label: str
+) -> None:
+    """The judge *judging* refuses, and its words hold *because*: THE ONE PROOF a control makes
+    of a judge, so that one which stopped looking, or fails on everything, fails the control."""
+    why = await refusal_of_judge(judging)
+    if because not in (why or ""):
+        raise AssertionError(
+            f"{label}: the judge should have refused this with {because!r}; it said {why!r}"
+        )

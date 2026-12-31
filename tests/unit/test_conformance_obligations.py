@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from otto.testing.route import whole_key
+from scripts.check_matrix_downgrades import CHANGES_PATH, read_changes
 from tests._fixtures.conformance_child import VENUE_ENV_VARS
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import (
@@ -24,8 +25,8 @@ from tests._fixtures.support_matrix import (
     SURFACES,
     collect_conformance_nodeids,
 )
-from tests.conformance import _entry, _obligations, _spaces
-from tests.conformance._entry import ALL_LEGS, DECLARABLE_ENTRIES, Selection, crossed
+from tests.conformance import _answer, _entry, _obligations, _spaces
+from tests.conformance._entry import APP_SHELL, PROXIED, Selection, crossed
 from tests.conformance._evidence import read_manifest
 from tests.conformance._obligations import (
     DOES_NOT_APPLY,
@@ -36,20 +37,27 @@ from tests.conformance._obligations import (
     Gap,
     Obligation,
     account,
+    every_variant,
     evidence_key,
     evidence_of,
     excluded,
+    items_of,
     key_of,
     module_of,
     obligations,
+    row_of,
+    selection_for,
 )
 from tests.conformance._observation import (
     DOMAIN_EXCLUSION,
     exclusion_record,
     observation_record,
+    profile_for,
+    record_filename,
 )
+from tests.conformance._parts import PartsFailed
 from tests.conformance._path_domain import path_domain
-from tests.conformance._sample import cell_label
+from tests.conformance._sample import base_label, cell_label, kind_of_label
 from tests.conformance._spaces import space_of
 from tests.conformance._venue import BED, HERMETIC
 
@@ -105,10 +113,6 @@ def _account(
     )
 
 
-def _row(row_id: str):
-    return next(row for row in SURFACES if row.id == row_id)
-
-
 # --- the list -------------------------------------------------------------------------------
 
 
@@ -148,7 +152,82 @@ def test_the_bed_owes_the_reconciled_totals():
         "keys": len(owed),
         "asked": sum(one.asked for one in owed),
         "evidence": sum(len(one.drawn) for one in owed),
-    } == {"routes": 3936, "keys": 2029, "asked": 1681, "evidence": 1512}
+    } == {"routes": 6039, "keys": 2980, "asked": 2343, "evidence": 2108}
+
+
+def test_a_known_failure_is_declared_for_parts_its_item_asks():
+    """A part an item is said to fail and never asks is no failure: the item passes, and a strict
+    expected failure that passes fails the run. Every item of the bed is read from its module's
+    two lists, what it fails (``expected_item_failure``) and what it asks (``asked_parts``); that
+    the second is what the item really asks is held where it runs (``Parts``)."""
+    not_asked: "list[tuple[str, str, list[str]]]" = []
+    declaring: "set[str]" = set()
+    for row in SURFACES:
+        test_name = row.contract.partition("::")[2]
+        module = module_of(row.contract)
+        declared = getattr(module, "expected_item_failure", lambda *_: None)
+        for resolved in items_of(row, space_of(BED, row.domain.spaces)):
+            known = declared(resolved, test_name)
+            if known is None or not issubclass(known.raises, PartsFailed):
+                continue
+            declaring.add(row.id)
+            asked = module.asked_parts(resolved, test_name)
+            extra = sorted(known.raises.parts - set(asked))
+            if extra:
+                not_asked.append((row.id, cell_label(resolved), extra))
+    assert not not_asked
+    assert declaring >= {"identity-command", "transfer-path-relative-user", "answer-traced-prior"}
+
+
+def _wrong_absent_cells(changes: dict) -> "list[str]":
+    """Each ``absent`` cell of *changes* that excuses nothing a run could not repeat: its row is
+    gone, or has an item on that profile, or no other row of the split has one."""
+    rows = {row.id: row for row in SURFACES}
+    wrong = []
+    for split in changes.get("splits", []):
+        asked = {
+            name: {
+                profile_for(one.cell.element)
+                for one in items_of(rows[name], space_of(BED, rows[name].domain.spaces))
+            }
+            for name in split["into"]
+            if name in rows
+        }
+        for entry in split.get("absent", []):
+            row, profile = entry["row"], entry["profile"]
+            if row not in asked:
+                wrong.append(f"{row} x {profile}: the row is gone; delete the entry")
+            elif profile in asked[row]:
+                wrong.append(f"{row} x {profile}: the row has an item there")
+            elif not any(profile in profiles for profiles in asked.values()):
+                wrong.append(f"{row} x {profile}: no other row of the split has an item there")
+    return wrong
+
+
+def test_a_cell_a_split_calls_absent_is_one_its_row_never_asks():
+    """``absent`` in ``schemas/support_matrix_changes.json`` excuses a pass no run can repeat."""
+    assert _wrong_absent_cells(read_changes(CHECKOUT_ROOT / CHANGES_PATH)) == []
+
+
+@pytest.mark.parametrize(
+    ("row", "profile", "why"),
+    [
+        ("identity-command-root-refused", "busybox-1.16.1", None),
+        ("identity-command-root-refused", "gnu", "the row has an item there"),
+        ("identity-command-root-refused", "no-such", "no other row of the split has an item"),
+        ("a-row-since-retired", "gnu", "the row is gone; delete the entry"),
+    ],
+)
+def test_a_wrong_absent_cell_is_named(row, profile, why):
+    into = ["identity-command", "identity-command-root-refused", "a-row-since-retired"]
+    entry = {"row": row, "profile": profile, "reason": "made up"}
+    wrong = _wrong_absent_cells({"splits": [{"row": "old", "into": into, "absent": [entry]}]})
+    assert wrong == [] if why is None else why in wrong[0]
+
+
+def test_a_history_with_nothing_left_in_it_is_in_order():
+    """A landed split may be deleted, and so may the last one."""
+    assert _wrong_absent_cells({}) == _wrong_absent_cells({"splits": []}) == []
 
 
 def test_an_obligation_not_asked_says_why():
@@ -174,7 +253,7 @@ def test_a_row_about_a_container_does_not_apply_to_a_device():
 def test_a_structural_reason_is_never_given_where_the_row_is_collected():
     """``DOES_NOT_APPLY`` and the module's own rule say the same of every cell."""
     for row_id, cannot in DOES_NOT_APPLY.items():
-        row = _row(row_id)
+        row = row_of(row_id)
         module = module_of(row.contract)
         cells = crossed(space_of(BED, row.domain.spaces), Selection(row.domain.entries, ()))
         for cell in cells:
@@ -225,7 +304,7 @@ def test_evidence_on_a_new_extra_space_is_found_by_its_label(monkeypatch):
     monkeypatch.setitem(
         _spaces.EXTRA_CELLS, "NEW_CELLS", (lambda _venue=None: [added], "new-space")
     )
-    contract = _row("transfer-roundtrip").contract
+    contract = row_of("transfer-roundtrip").contract
     _obligations._routes_by_label.cache_clear()
     try:
         found = evidence_key(f"{contract}[{cell_label(added)}]")
@@ -236,14 +315,69 @@ def test_evidence_on_a_new_extra_space_is_found_by_its_label(monkeypatch):
 
 
 def test_a_label_names_one_route():
-    everything = Selection(tuple(DECLARABLE_ENTRIES), tuple(ALL_LEGS))
     routes = collections.defaultdict(set)
     for venue in (BED, HERMETIC):
-        space = space_of(venue, _spaces.every_space())
-        for cell in (*space, *crossed(space, everything)):
+        for cell in every_variant(space_of(venue, _spaces.every_space())):
             routes[cell_label(cell)].add(whole_key(_obligations._route(cell)))
     assert routes
     assert {label: found for label, found in routes.items() if len(found) > 1} == {}
+
+
+def test_every_variant_of_a_cell_has_a_label_a_file_and_a_route_of_its_own():
+    """The terminal, the entry and the leg: none hides another.
+
+    One walk has two names: an application shell that switches from the login to the account a
+    leg logs in as is on that leg's own route. No row asks for both.
+    """
+    contract = row_of("exec-framing").contract
+    space = [cell for cell in space_of(BED, (MAIN,)) if cell.cell.element == "test1"]
+    variants = every_variant(space)
+    assert {cell.terminal for cell in variants} == {None, True, False}
+    assert {cell.entry for cell in variants} == {"", *_entry.DECLARABLE_ENTRIES}
+    assert {cell.leg for cell in variants} == {"", *_entry.ALL_LEGS}
+    records = [
+        observation_record(resolved=c, venue=BED, contract=contract, nodeid="", outcome="passed")
+        for c in variants
+    ]
+    assert len({cell_label(cell) for cell in variants}) == len(variants)
+    assert len({record_filename(record) for record in records}) == len(variants)
+    by_route = collections.defaultdict(list)
+    for cell in variants:
+        by_route[whole_key(_obligations._route(cell))].append(cell)
+    for named, *others in by_route.values():
+        for leg in others:
+            assert (named.entry, named.leg, named.asked_login) == (APP_SHELL, "", leg.login)
+            assert (leg.entry, leg.leg, leg.asked_login) == (APP_SHELL, PROXIED, None)
+    for cell in variants:
+        assert evidence_key(f"{contract}[{cell_label(cell)}]") == evidence_of(contract, cell)
+        assert kind_of_label(cell_label(cell)) == cell.kind
+        assert base_label(cell) in {cell_label(base) for base in space}
+
+
+@pytest.mark.parametrize("venue", [BED, HERMETIC])
+@pytest.mark.parametrize("entries", [("run", "session"), ()])
+def test_a_modules_draw_chooses_the_cells_and_each_is_asked_in_every_variant(
+    venue, entries, monkeypatch
+):
+    """Collection, the draw and the list of what is owed expand the same cells alike.
+
+    With entries the draw narrows the space itself; without, every cell reaches the module's
+    rule, which keeps the same ones and lets the others be written down.
+    """
+    row = row_of("answer-follow-up")
+    asked = Selection(entries, ("proxied",), ("on", "off"))
+    monkeypatch.setattr(_entry, "selection_of", lambda _contract: asked)
+    module, space = module_of(row.contract), space_of(venue, (MAIN,))
+    offered = _entry.space_for(row.contract, space, venue=venue)
+    monkeypatch.setattr(_answer, "_venue_domain", lambda draw: draw(space, venue))
+    collected = [cell for cell in offered if _answer.in_answer_domain(cell)]
+    assert collected == offered if entries else offered == crossed(space, asked)
+    kept = module.drawn(space, venue)
+    assert {base_label(cell) for cell in collected} == kept
+    assert _obligations._drawn_labels(row.contract, space, venue, asked) == {
+        cell_label(cell) for cell in collected
+    }
+    assert {cell.entry for cell in collected} == set(entries or ("",))
 
 
 def test_a_control_and_a_witness_have_no_evidence_and_every_row_item_has(bed_ids):
@@ -256,7 +390,7 @@ def test_a_control_and_a_witness_have_no_evidence_and_every_row_item_has(bed_ids
 
 
 def test_a_record_and_its_node_id_are_one_piece_of_evidence():
-    row = _row("transfer-roundtrip")
+    row = row_of("transfer-roundtrip")
     cell = space_of(BED, (MAIN,))[0]
     nodeid = f"{row.contract}[{cell_label(cell)}]"
     record = observation_record(
@@ -270,7 +404,7 @@ def test_a_record_and_its_node_id_are_one_piece_of_evidence():
 
 def test_an_exclusion_record_completes_no_selected_item():
     """It says the row was not asked there, which is no result of an item that was to ask it."""
-    row = _row("transfer-roundtrip")
+    row = row_of("transfer-roundtrip")
     cell = space_of(BED, (MAIN,))[0]
     selected = evidence_of(row.contract, cell)
     assert selected is not None
@@ -282,7 +416,7 @@ def test_an_exclusion_record_completes_no_selected_item():
 
 def test_a_row_on_a_cell_no_venue_has_is_refused_by_name():
     with pytest.raises(ValueError, match=r"no venue has a cell 'bed-unix\[gone:ssh:scp\]'"):
-        evidence_key(f"{_row('transfer-roundtrip').contract}[bed-unix[gone:ssh:scp]]")
+        evidence_key(f"{row_of('transfer-roundtrip').contract}[bed-unix[gone:ssh:scp]]")
 
 
 # --- what is owed against what is collected -------------------------------------------------
@@ -302,13 +436,13 @@ def test_the_bed_collects_exactly_what_it_owes(on_the_bed):
         kept, module = path_domain(space), module_of(row.contract)
         left_out |= {
             Gap(row.id, key_of(row.contract, cell), route="", why=SAMPLED_AWAY)
-            for cell in space
-            if module.applies(cell) and cell_label(cell) not in kept
+            for cell in crossed(space, selection_for(row))
+            if module.applies(cell) and base_label(cell) not in kept
         }
-    assert len(left_out) == 171
+    assert len(left_out) == 237
     found = _account(obligations(BED), on_the_bed)
     assert set(found.not_collected) == left_out
-    assert len(found.not_collected) == 171
+    assert len(found.not_collected) == 237
     assert found.unowed == ()
     assert found.sampled_away == found.not_completed == found.not_published == ()
 
@@ -341,7 +475,7 @@ def test_an_asked_key_nobody_collects_is_missing(on_the_bed):
 
 def test_a_key_the_draw_leaves_out_and_a_run_collects_is_no_gap(on_the_bed):
     """The draw kept more than it says: the key has its answer, whatever the draw meant."""
-    row = _row("transfer-path-checksum")
+    row = row_of("transfer-path-checksum")
     cell = next(
         cell for cell in space_of(BED, (MAIN,)) if cell_label(cell) == "bed-unix[test1:ssh:sftp]"
     )
@@ -361,7 +495,7 @@ def test_a_marker_lost_from_a_module_is_evidence_missing(on_the_bed, monkeypatch
     The marker is gone before either side is worked out, so a list made from the markers
     would lose the entry too and miss nothing.
     """
-    row, declared = _row("exec-framing"), obligations(BED)
+    row, declared = row_of("exec-framing"), obligations(BED)
     marked = _entry.entries_declared
     monkeypatch.setattr(
         _entry,
@@ -391,7 +525,7 @@ def test_evidence_nobody_owes_is_named(on_the_bed, why):
         stray = Evidence("transfer-mode", no_disk.key, whole_key(no_disk.routes[0]))
     else:
         (jail,) = [cell for cell in space_of(BED, (MAIN, FTP_JAIL)) if cell.kind == "bed-ftp-jail"]
-        found = evidence_of(_row("transfer-mode").contract, jail)
+        found = evidence_of(row_of("transfer-mode").contract, jail)
         assert found is not None
         stray = found
     assert stray not in on_the_bed
@@ -444,9 +578,7 @@ def test_an_obligation_the_file_does_not_hold_is_named_asked_or_not(hermetic):
 @pytest.mark.parametrize("row", SURFACES, ids=lambda row: row.id)
 def test_a_run_excludes_each_key_a_row_is_not_asked_at_once(row):
     """And no other: not a cell the draw left out, nor a second transfer of one key."""
-    cells = crossed(
-        space_of(BED, row.domain.spaces), Selection(row.domain.entries, row.domain.legs)
-    )
+    cells = crossed(space_of(BED, row.domain.spaces), selection_for(row))
     out = excluded(row.contract, module_of(row.contract), cells)
     keys = [evidence_of(row.contract, cell).key for cell in out]
     not_asked = [one.key for one in obligations(BED) if one.behaviour == row.id and not one.asked]
@@ -463,13 +595,13 @@ def test_a_whole_bed_run_writes_one_exclusion_for_each_key_not_asked(bed_collect
             assert found is not None, entry
             written[found.behaviour, found.key] += 1
     not_asked = {(one.behaviour, one.key) for one in obligations(BED) if not one.asked}
-    assert len(not_asked) == 348
+    assert len(not_asked) == 637
     assert written == dict.fromkeys(not_asked, 1)
 
 
 def test_a_contract_that_is_no_row_excludes_cell_by_cell():
     cells = space_of(BED, (MAIN,))[:3]
-    module = module_of(_row("transfer-mode").contract)
+    module = module_of(row_of("transfer-mode").contract)
     fabricated = dataclasses.make_dataclass("Fabricated", [])()
     fabricated.applicable_cell = lambda resolved: resolved is cells[0]
     contract = f"{module.__name__}::test_fabricated"

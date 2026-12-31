@@ -546,7 +546,7 @@ tests and the lab file's toolchains look (not under the runner's `$HOME`). It fe
 ones ([Ready-made images](#ready-made-images)), and otherwise makes them with the one installer,
 `zephyr_build.sh workspaces <group>` of `scripts/bed/guests`, the script the `firmware` job runs.
 None of it is in the Actions cache: an entry of several GB would crowd the 10 GB that cache has in
-all. The step has a 40-minute limit and the job 180 minutes, against 143 for the other guests jobs
+all. The step has a 40-minute limit and the job 190 minutes, against 153 for the other guests jobs
 (the Unix jobs have 108). A piece that is missing fails where it is first needed, naming it, and
 never turns into a skipped test.
 
@@ -673,8 +673,7 @@ The nightly run (`nightly.yml`, job `bed-lanes`) calls `bed.yml` with
 `nightly`: one copy of each, on a bed of its own. No other nightly test job waits for it, a red lane does
 not stop another, and the nightly's issue names a red lane by its job, `bed-lanes / <lane> (copy 1)`.
 A soak has a job name of its own (`-soak`), so that it shares no job or artifact with the single pass
-of its target. Job times are those of the first run (2026-12-28); each lane's step has 75 minutes
-(85 for the Unix lanes).
+of its target. Job times are those of the first run (2026-12-28); each lane's step has 85 minutes.
 
 If `firmware`, `guest-files` or `base-images` is red, it is the cause of the red lanes that need it:
 rerun the failed jobs. Otherwise look in the lane's artifact, which holds its log, the journals of the
@@ -1808,12 +1807,22 @@ one of its exclusion records. A whole run, which accepts a change, still writes 
 narrowed, a host left the lab, a gap that is real) is accepted from a whole run, in this
 order:
 
-1. remove `reports/conformance-observations/`, so no record of an earlier run is folded;
-2. run `make conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS=` (every cell, no inherited
-   filter): it writes the whole selection's records there (the lane may be red on a new
-   `measured-broken` or a lost `measured-ok`; the records are written either way);
-3. run `make support-matrix`, which folds them into `schemas/support_matrix.json`;
-4. commit the matrix.
+1. run `make conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS=` (every cell, no inherited
+   filter): it empties `reports/conformance-observations/` and writes the whole selection's
+   records there (the lane may be red on a new `measured-broken` or a lost `measured-ok`; the
+   records are written either way);
+2. run `make support-matrix`, which folds them into `schemas/support_matrix.json`;
+3. commit the matrix.
+
+The lane compares with two matrices: the one the run started from, and the one at the merge
+base with `origin/main`. Committing the matrix accepts a change from the first. A change from
+the second also needs an entry in the same pull request, under `transitions` in
+`schemas/support_matrix_changes.json`: `{"row": "<id>", "profile": "<id>", "was": "<status>",
+"now": "<status>", "reason": "<why>"}`. With both, the lane is green before the pull request
+lands; the entry accepts nothing after it landed. A contract that was split into several rows is
+named under `splits` in `schemas/support_matrix_changes.json` (`{"row": "<old id>", "into":
+["<id>", ...]}`): a new row is then compared with the row it came from, so a gap that row
+already had does not block.
 
 The fold rewrites only cells the run left a record of. Where it left none at all (every host
 of the cell is gone from the selection), `make support-matrix` changes nothing and the part
@@ -3740,32 +3749,59 @@ test fixtures, so edit them with the tie in mind:
 
 ### Adding a behaviour promise
 
-A promise about a command's result reaches the
-{ref}`command contract pages <command-contracts>` through five pieces, each in
-one place:
+A promise about what a host does is one row of the support matrix. A promise about a
+command also reaches the {ref}`command contract pages <command-contracts>`. **One row is
+one promise, and each of its test items asks it on one route** (one host, entry, login,
+transfer and so on). A test that asks two things is two rows.
 
-1. A `Surface` row in `SURFACES` (`tests/_fixtures/support_matrix.py`).
-2. Its `VOICE` entry in `scripts/render_support_matrix.py`: the
-   "You can ..." phrase is the only wording the page uses for the promise.
-3. The contract test under `tests/conformance/`, carrying the
-   `@pytest.mark.entries(...)` marker that names the entries (`run`,
-   `exec`) it is checked through; the marker is what puts its row on the
-   page of each command those entries map to (`ENTRY_VOICE`). A contract
-   declaring `exec` is also checked on the hooked-ssh cell kind: an `ssh`
-   cell whose host declares a session-setup hook, so its `exec` takes a
-   session with a terminal where the plain cell's takes one without
-   (`tests/conformance/_entry.py`). A contract that also carries
-   `@pytest.mark.legs("proxied")` is checked on the proxied leg of each
-   unix cell over `ssh` or `telnet` that has a second account: the same
-   host, whose session logs in as one account and becomes the other by
-   `su`, so every call goes through otto's login proxy. Its cells are
-   labelled `<kind>+proxied[...]`.
-4. Its positive control (`@pytest.mark.positive_control("<surface id>")`),
-   proving the contract can go red on the cell.
-5. Regenerated pages.
+1. **The row.** Add a `Surface` to `SURFACES` (`tests/_fixtures/support_matrix.py`), and
+   its cells, `untested`, to `schemas/support_matrix.json`.
+2. **The words.** Add its `VOICE` entry in `scripts/render_support_matrix.py`. Where one
+   entry's items ask less than another's, give that entry its own sentence in
+   `entry_capabilities`, and its own reason in `reader_entry_narrowed`.
+3. **The contract test**, under `tests/conformance/`. Its module's `applicable_cell` says
+   which cells can be asked. Only a module that draws from them also has `applies`, the same
+   rule without the draw. Its marks say which items there are:
 
-Why each piece exists, and what the collator and renderer refuse, is in the
-command-execution conformance design
+   | Mark | One item for each |
+   |---|---|
+   | `entries` | way a command is sent: `run`, `exec`, `session`, `app_shell`, `login` |
+   | `legs` | further login of the host: `proxied`, `chained`, `own-credential` |
+   | `terminals` | value of `terminal` |
+   | `landings` | way the session is set up: `own`, or `hooked` where the cell has a hook |
+   | `logins` | account the call names |
+
+   A mark only makes the items. The test passes the value on to the call itself, for example
+   with `terminal_keyword(resolved)`; else the item reports a call it did not make. With
+   `hooked` alone, a cell that has no hook is still asked: `applicable_cell` has to leave it out.
+   `observable` says what the test watches. A case that a mark can express is never a loop
+   in the test. `user=`, `as_user()` and `sudo=` are options of a call and stay inside an item.
+4. **A known failure**, if otto breaks the promise today. `expected_item_failure` in the module
+   returns it, with its issue and the exact parts that fail. `asked_parts`, beside it, lists
+   every part the item asks. Give that list to `Parts` and end the test with `finish()`, which
+   raises what failed: a part missing from the list fails the item, and so does a listed part
+   that was not asked. If a failed part leaves nothing to ask another from, say so with
+   `Parts.leave`. Any failed assertion in a named part counts as the known failure. To bind it
+   to the defect, pass `known=` to `bounded`: whether what you saw has the shape of the defect.
+5. **The positive control** (`@pytest.mark.positive_control("<row id>")`). It shows that the
+   test's judge accepts an honest result, then refuses it with one thing wrong at a time, the
+   last of several included. Check the reason of the refusal too (`assert_refused_because`):
+   a judge that fails for another reason proves nothing.
+6. **A test only the lab can run.** Add its module to `BED_ONLY_MODULES`
+   (`tests/conformance/_venue.py`), and give it a row in `SPECIAL_TREES`
+   (`scripts/gate_scope.py`).
+7. **What the matrix is compared with.** If the row was part of another row, name both under
+   `splits` in `schemas/support_matrix_changes.json`, so that it is compared with the row it came
+   from. Where the old row had a pass on a device that the new row cannot ask at all, name the
+   cell under the split's `absent` (`{"row": "<id>", "profile": "<id>", "reason": "<why>"}`);
+   another new row of the split has to pass there. Any other lost pass is refused. If a cell of
+   a row that is no split is first measured broken, accept it under `transitions` with the
+   reason. `"was"` is its status at the merge base, or `null` if the cell is not there. {ref}`Accepting a change <the-parts-of-conformance-bed>`
+   has the format and the order of the steps. After the landing, a transition says nothing and
+   can be deleted. A split can be deleted once each new row has a verdict of its own.
+8. **The pages.** Run `uv run python -m scripts.render_support_matrix`.
+
+The reasons behind the pieces are in the command-execution conformance design
 (`docs/superpowers/specs/2026-11-13-command-execution-conformance-design.md`).
 
 ### Declaring a limitation

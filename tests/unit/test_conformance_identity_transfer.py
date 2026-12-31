@@ -11,6 +11,7 @@ judge it; and each judge made lax lets the control's wrong offer through.
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import logging
 import re
 from pathlib import Path, PurePosixPath
@@ -30,10 +31,12 @@ from otto.host.login_proxy import LoginProxyError
 from otto.host.transfer.base import aggregate_transfer
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
-from tests._fixtures.leg_cells import modelled_leg
+from tests._fixtures.leg_cells import control_each, known_of_each, modelled_leg, run_each
 from tests._fixtures.profiles import Cell
 from tests.conformance import _identity, _owned_files, _transferred
+from tests.conformance import test_identity_transfer_console_contract as console_contract
 from tests.conformance import test_identity_transfer_contract as contract
+from tests.conformance._entry import leg_of
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
     AS_USER_HOME_TRANSFERS,
@@ -42,8 +45,10 @@ from tests.conformance._known_failure import (
     OWN_SIGN_IN_USER_ISSUE,
     PROXIED_TRANSFER_ISSUE,
     REFUSED_LOGIN_ISSUE,
+    KnownFailure,
 )
 from tests.conformance._mints import watch_mints
+from tests.conformance._obligations import items_of, row_of
 from tests.conformance._options import NO_PASSWORD_SENTENCE, SwitchAnswered, as_user_targets
 from tests.conformance._owned_files import (
     FileState,
@@ -541,16 +546,71 @@ def _cell(device: "Device | None" = None, **facts) -> ResolvedCell:
     return dataclasses.replace(base, **facts)
 
 
-async def _item(device: Device, tmp_path: Path, **facts) -> None:
-    await contract.test_a_transfer_runs_as_the_user_it_names(
-        _cell(device, **facts), Path(_SCRATCH), tmp_path
+def _items(resolved: ResolvedCell) -> "list[tuple[Any, ResolvedCell]]":
+    """The items of *resolved*, each by its contract: the transfer row's, and the console's
+    refusals'."""
+    rows = (
+        (contract, "identity-transfer"),
+        (console_contract, "identity-transfer-console-refused"),
     )
+    return [(module, cell) for module, row in rows for cell in items_of(row_of(row), [resolved])]
+
+
+def _known(resolved: ResolvedCell) -> "KnownFailure | None":
+    """What the items of *resolved* are expected to fail by, together."""
+    return known_of_each(
+        module.expected_item_failure(cell, module._ITEM) for module, cell in _items(resolved)
+    )
+
+
+def _part_names(resolved: ResolvedCell) -> "list[str]":
+    """Every part the items of *resolved* ask."""
+    refused = contract.console_refused_subjects(resolved)
+    return [
+        *(
+            name
+            for module, cell in _items(resolved)
+            if module is contract
+            for name in contract.part_names(cell)
+        ),
+        *(name for subject in refused for name in contract.subject_parts(subject)),
+    ]
+
+
+async def _every_item(resolved: ResolvedCell, tmp_path: Path) -> None:
+    """Every item of *resolved* (:func:`_items`)."""
+    run = {
+        contract: contract.test_a_transfer_runs_as_the_user_it_names,
+        console_contract: (
+            console_contract.test_a_console_refuses_a_transfer_as_a_user_it_would_sign_in_as
+        ),
+    }
+    await run_each(
+        functools.partial(run[module], cell, Path(_SCRATCH), tmp_path)
+        for module, cell in _items(resolved)
+    )
+
+
+async def _every_control(resolved: ResolvedCell, tmp_path: Path) -> None:
+    """Every control of *resolved*, each beside its item (:func:`_items`)."""
+    run = {
+        contract: contract.test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused,
+        console_contract: (
+            console_contract.test_control_a_moved_file_or_another_accounts_refusal_is_refused
+        ),
+    }
+    await control_each(
+        functools.partial(run[module], cell, Path(_SCRATCH), tmp_path)
+        for module, cell in _items(resolved)
+    )
+
+
+async def _item(device: Device, tmp_path: Path, **facts) -> None:
+    await _every_item(_cell(device, **facts), tmp_path)
 
 
 async def _control(device: Device, tmp_path: Path, **facts) -> None:
-    await contract.test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused(
-        _cell(device, **facts), Path(_SCRATCH), tmp_path
-    )
+    await _every_control(_cell(device, **facts), tmp_path)
 
 
 # --------------------------------------------------------------------------
@@ -591,7 +651,7 @@ def test_the_console_refusal_matches_otto_s_own_sentence_and_no_other_account():
 
 
 def test_the_parts_name_user_verb_and_case():
-    names = contract.part_names(_cell())
+    names = _part_names(_cell())
     assert names == [
         f"{_OTHER}/put/lands",
         f"{_OTHER}/put/keeps-owner",
@@ -1034,14 +1094,18 @@ async def test_each_judge_made_lax_lets_its_wrong_offers_through_the_control(
 
 def test_the_control_asks_one_subject_of_each_kind_the_item_asks():
     proxy = (ProxyUser(login=_PROXY, proxy="sudo-su-shell", via=_LOGIN),)
-    on_console = contract.control_subjects(_cell(proxy_users=proxy, **_CONSOLE))
-    assert [s.prefix for s in on_console] == [_OTHER, _PROXY, ROOT_LOGIN, "login"]
-    assert on_console[0].refusal is not None
-    plain = contract.control_subjects(_cell(proxy_users=proxy))
-    assert [s.prefix for s in plain] == [_OTHER, _PROXY, ROOT_LOGIN, "login"]
+
+    def of(resolved: ResolvedCell) -> "list[contract.Subject]":
+        return contract.control_subjects(contract.asked_subjects(resolved))
+
+    on_console = _cell(proxy_users=proxy, **_CONSOLE)
+    assert [s.prefix for s in of(on_console)] == [_PROXY, ROOT_LOGIN]
+    refused = contract.console_refused_subjects(on_console)
+    assert [s.prefix for s in refused] == [_OTHER, f"as-user/{_OTHER}"]
+    plain = of(_cell(proxy_users=proxy))
+    assert [s.prefix for s in plain] == [_OTHER, _PROXY, ROOT_LOGIN]
     assert [s.elevated for s in plain[:2]] == [False, True]
-    alone = contract.control_subjects(_cell())
-    assert [s.prefix for s in alone] == [_OTHER, ROOT_LOGIN, "login"]
+    assert [s.prefix for s in of(_cell())] == [_OTHER, ROOT_LOGIN]
 
 
 @pytest.mark.asyncio
@@ -1131,7 +1195,7 @@ def test_a_login_the_server_refuses_owes_the_refusal_whatever_the_login_may_sudo
     """On a console too, whose session cannot be anyone but its login."""
     cell = Cell("test2", term, "scp")
     facts = {**_BARE_CELL, "cell": cell, "login_sudo": SudoFact(True, may, True)}
-    names = [name for name in contract.part_names(_cell(**facts)) if name.startswith(_BARE)]
+    names = [name for name in _part_names(_cell(**facts)) if name.startswith(_BARE)]
     verbs = ("put", "get")
     assert names == [
         f"{_BARE}/{verb}/{case}" for verb in verbs for case in ("refused", "then-answers")
@@ -1246,7 +1310,7 @@ def _bare_on(term: str, transfer: str) -> "dict[str, object]":
 )
 def test_a_refused_login_is_expected_to_fail_where_a_known_defect_answers(term, transfer, issue):
     """Its two refusals and never the next command's answer."""
-    known = contract.expected_item_failure(_cell(**_bare_on(term, transfer)), contract._ITEM)
+    known = _known(_cell(**_bare_on(term, transfer)))
     declared = set() if known is None else known.raises.parts
     assert {part for part in declared if part.startswith(_BARE)} == (
         set() if issue is None else _BARE_REFUSED
@@ -1267,7 +1331,7 @@ async def test_only_a_typed_su_is_absorbed_over_nc_on_telnet(known, tmp_path, mo
     error = _SU_ASKED if known else ConnectionError(f"{_BARE}: Connection lost")
     _put_answers(monkeypatch, str(error))
     facts = _bare_on("telnet", "nc")
-    declared = contract.expected_item_failure(_cell(**facts), contract._ITEM)
+    declared = _known(_cell(**facts))
     assert declared is not None
     with pytest.raises(PartsFailed) as failed:
         await _item(Device(carrier="nc", unreachable=error), tmp_path, **facts)
@@ -1509,7 +1573,7 @@ async def test_a_file_moved_beside_the_expected_error_is_not_absorbed(verb, tmp_
 
     monkeypatch.setattr(Device, verb, leaves)
     facts = _bare_on("telnet", "nc")
-    declared = contract.expected_item_failure(_cell(**facts), contract._ITEM)
+    declared = _known(_cell(**facts))
     assert declared is not None
     with pytest.raises(PartsFailed) as failed:
         await _item(Device(carrier="nc", unreachable=_SU_ASKED), tmp_path, **facts)
@@ -1686,10 +1750,6 @@ def _with_legs(
     return dataclasses.replace(cell, **built)
 
 
-async def _leg_item(resolved: ResolvedCell, tmp_path: Path) -> None:
-    await contract.test_a_transfer_runs_as_the_user_it_names(resolved, Path(_SCRATCH), tmp_path)
-
-
 def _six(prefix: str) -> "list[str]":
     """The six parts of a subject asked denials, spelled here, not by the contract."""
     return [
@@ -1771,7 +1831,7 @@ def _both_legs(transfer: str, sudo: bool, **lies: Any) -> ResolvedCell:
 @pytest.mark.parametrize("sudo", [True, False], ids=["may sudo", "may not sudo"])
 @pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
 def test_the_declared_parts_are_exactly_each_arm_s_union(transfer, sudo):
-    known = contract.expected_item_failure(_both_legs(transfer, sudo), contract._ITEM)
+    known = _known(_both_legs(transfer, sudo))
     assert known is not None
     assert known.raises is parts_failed(*_DECLARED[(transfer, sudo)])
     assert (_AS_CONNECTED_ISSUE in known.reason) is (transfer != "nc")
@@ -1783,10 +1843,10 @@ def test_the_declared_parts_are_exactly_each_arm_s_union(transfer, sudo):
 @pytest.mark.asyncio
 async def test_the_product_as_it_is_fails_exactly_as_declared(transfer, sudo, tmp_path):
     resolved = _both_legs(transfer, sudo)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(known.raises):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -1812,10 +1872,10 @@ async def test_fixing_one_leg_or_one_subject_alone_is_not_the_declared_failure(
         elevation_refused=lies.get("elevation_refused", frozenset({_PROXY, ROOT_LOGIN})),
         elevated=frozenset({_PROXY}),
     )
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert not isinstance(failed.value, known.raises), fixed
 
 
@@ -1837,11 +1897,11 @@ async def test_one_leg_fixed_alone_fails_exactly_the_other_leg_s_share(fixed, br
         elevation_refused=frozenset({_PROXY, ROOT_LOGIN}),
         elevated=frozenset({_PROXY}),
     )
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     left = set(_DECLARED[("scp", True)]) - set(_as_connected(f"{fixed}/login"))
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert getattr(failed.value, "parts", None) == frozenset(left)
     assert not isinstance(failed.value, known.raises)
 
@@ -1854,10 +1914,10 @@ async def test_a_matched_refusal_whose_repeat_fails_another_way_is_not_the_decla
     repeat once opened up answers a failed result: the denied parts fail under another
     name, outside the declaration."""
     resolved = _both_legs("nc", True, repeat_fails=frozenset({_PROXY}))
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert not isinstance(failed.value, known.raises)
     other = " (failed, but not with the known refusal)"
     assert f"proxied/{_PROXY}/get/denied{other}" in getattr(failed.value, "parts", set())
@@ -1870,10 +1930,10 @@ async def test_a_refused_subject_that_fails_another_way_is_not_the_declared_fail
     resolved = _both_legs(
         "nc", True, elevation_refused=frozenset({ROOT_LOGIN}), fails_for=frozenset({_PROXY})
     )
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert not isinstance(failed.value, known.raises)
     assert "not with the known refusal" in str(failed.value)
 
@@ -1883,8 +1943,8 @@ async def test_a_refused_subject_reached_after_all_turns_the_strict_declaration_
     """Root and the proxy user reached on the leg pass their parts: the failed set shrinks
     and the item fails as another class (on nc, it passes: an XPASS)."""
     resolved = _both_legs("nc", True, elevation_refused=frozenset())
-    assert contract.expected_item_failure(resolved, contract._ITEM) is not None
-    await _leg_item(resolved, tmp_path)
+    assert _known(resolved) is not None
+    await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
@@ -1892,7 +1952,7 @@ async def test_a_no_sudo_refusal_that_is_a_probe_timeout_escapes_as_itself(tmp_p
     """The product's timeout wording shares the refusal's prefix; it is no part's answer."""
     resolved = _both_legs("nc", False, refusal_wording="timeout")
     with pytest.raises(UnsupportedOnUserlandError, match="did not answer in time"):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
@@ -1901,7 +1961,7 @@ async def test_a_no_sudo_refusal_with_another_exit_status_escapes_as_itself(tmp_
     part's answer."""
     resolved = _both_legs("nc", False, refusal_wording="127")
     with pytest.raises(UnsupportedOnUserlandError, match="exited 127"):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
@@ -1909,7 +1969,7 @@ async def test_a_staging_refusal_naming_another_account_escapes_as_itself(tmp_pa
     """Only the refusal naming the leg's own accounts is the defect's answer."""
     resolved = _both_legs("nc", True, refusal_names="someone")
     with pytest.raises(StagingRefusedError, match="someone"):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
@@ -1918,22 +1978,23 @@ async def test_an_honest_leg_is_not_set_up_to_fail_for_another_reason(transfer, 
     """The leg's route decides its diagnosis as any other subject's: on a correct product
     each carrier's own denial passes the leg's parts."""
     resolved = _with_legs(transfer, as_via=False)
-    ((_, (own, named)),) = contract.leg_subjects(resolved)
+    assert resolved.proxied is not None
+    own, named = contract.leg_subjects(resolved.proxied)
     assert own.diagnosis == contract.diagnosis(transfer, elevated=False)
     assert (own.prefix, named.prefix, named.denier) == ("proxied/login", f"proxied/{_OTHER}", _LEG)
     assert (own.readable, named.readable, named.defect) == (True, False, None)
-    await _leg_item(resolved, tmp_path)
+    await _every_item(resolved, tmp_path)
 
 
 def test_the_connected_account_defect_is_declared_only_where_the_carrier_opens_its_own_ssh():
     for transfer in ("scp", "sftp"):
-        known = contract.expected_item_failure(_with_legs(transfer, as_via=True), contract._ITEM)
+        known = _known(_with_legs(transfer, as_via=True))
         assert known is not None
         assert _AS_CONNECTED_ISSUE in known.reason
         assert known.raises is parts_failed(*_as_connected("proxied/login"), *_BLOCK)
-    assert contract.expected_item_failure(_with_legs("nc", as_via=True), contract._ITEM) is None
+    assert _known(_with_legs("nc", as_via=True)) is None
     on_nc = _cell(cell=Cell("modelled", "ssh", "nc"))
-    assert contract.expected_item_failure(on_nc, contract._ITEM) is None
+    assert _known(on_nc) is None
     other = "test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused"
     assert contract.expected_item_failure(_with_legs("scp", as_via=True), other) is None
 
@@ -1941,27 +2002,27 @@ def test_the_connected_account_defect_is_declared_only_where_the_carrier_opens_i
 @pytest.mark.asyncio
 async def test_a_leg_transfer_run_as_the_via_account_fails_as_declared(tmp_path):
     resolved = _with_legs("scp", as_via=True)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(known.raises):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_an_honest_leg_passes_so_the_strict_declaration_would_go_red(tmp_path):
     """The item passes; a strict expected failure on it reports XPASS, which fails the lane."""
     resolved = _with_legs("scp", as_via=False)
-    assert contract.expected_item_failure(resolved, contract._ITEM) is not None
-    await _leg_item(resolved, tmp_path)
+    assert _known(resolved) is not None
+    await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_a_sixth_part_failing_beside_the_defect_is_not_absorbed(tmp_path):
     resolved = _with_legs("scp", as_via=True, breaks_another=True)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert not isinstance(failed.value, known.raises)
 
 
@@ -1972,10 +2033,10 @@ async def test_a_leg_whose_get_does_not_work_fails_the_readable_part_outside_the
     """A leg login whose every get fails: ``get/readable`` fails beside the declared parts,
     so the item is not the declared class."""
     resolved = _with_legs("scp", as_via=True, raises_on_get=True)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert "[proxied/login/get/readable]" in str(failed.value)
     assert not isinstance(failed.value, known.raises)
 
@@ -1983,9 +2044,9 @@ async def test_a_leg_whose_get_does_not_work_fails_the_readable_part_outside_the
 @pytest.mark.asyncio
 async def test_on_an_nc_cell_the_same_defect_fails_plainly(tmp_path):
     resolved = _with_legs("nc", as_via=True)
-    assert contract.expected_item_failure(resolved, contract._ITEM) is None
+    assert _known(resolved) is None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert isinstance(failed.value, parts_failed(*_as_connected("proxied/login")))
 
 
@@ -1995,10 +2056,10 @@ async def test_an_error_no_part_is_owed_escapes_rather_than_pass_as_the_defect(v
     """On a cell that declares the defect, a leg transfer that raises is not an expected
     failure: the error is raised as itself, not judged as a part."""
     resolved = _with_legs("scp", as_via=True, raises=frozenset({verb}))
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(RuntimeError, match="an error no part is owed"):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
@@ -2007,25 +2068,26 @@ async def test_the_chained_leg_asks_its_login_alone_and_declares_where_the_carri
     transfer, tmp_path
 ):
     resolved = _with_legs(transfer, as_via=True, legs=("chained",))
-    ((leg, (own,)),) = contract.leg_subjects(resolved)
-    assert (leg.leg, own.prefix, own.denier, own.readable) == (
+    assert resolved.chained is not None
+    (own,) = contract.leg_subjects(resolved.chained)
+    assert (resolved.chained.leg, own.prefix, own.denier, own.readable) == (
         "chained",
         "chained/login",
         _LOGIN,
         True,
     )
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     if transfer == "nc":
         assert known is None
         with pytest.raises(AssertionError) as failed:
-            await _leg_item(resolved, tmp_path)
+            await _every_item(resolved, tmp_path)
         assert isinstance(failed.value, parts_failed(*_as_connected("chained/login")))
         return
     assert known is not None
     assert "chained login" in known.reason
     assert known.raises is parts_failed(*_as_connected("chained/login"), *_BLOCK)
     with pytest.raises(known.raises):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 # --------------------------------------------------------------------------
@@ -2063,16 +2125,16 @@ def test_the_own_sign_in_refusal_matches_otto_s_sentence_and_no_other_error(verb
 
 def test_over_ftp_every_named_user_is_owed_and_declared_refused_and_the_login_s_parts_are_not():
     resolved = _cell(cell=_FTP)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     assert known.raises is parts_failed(*_six(_OTHER), *_ROOT_TWO, *_BLOCK)
     assert _OWN_SIGN_IN_ISSUE in known.reason
-    assert {"login/put/keeps-owner", "login/put/denied-file"} <= set(contract.part_names(resolved))
+    assert {"login/put/keeps-owner", "login/put/denied-file"} <= set(_part_names(resolved))
 
 
 def test_on_an_ftp_console_the_refused_parts_are_declared_since_otto_refuses_ftp_first():
     resolved = _cell(cell=Cell("modelled", "console", "ftp"))
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     assert known.raises is parts_failed(
         f"{_OTHER}/put/refused", f"{_OTHER}/get/refused", *_ROOT_TWO, *_BLOCK_REFUSED
@@ -2083,18 +2145,19 @@ def test_on_an_ftp_console_the_refused_parts_are_declared_since_otto_refuses_ftp
 @pytest.mark.asyncio
 async def test_the_product_over_ftp_fails_exactly_as_declared(term, tmp_path):
     resolved = _cell(Device(carrier="ftp"), cell=Cell("modelled", term, "ftp"))
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(known.raises):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_the_control_passes_over_ftp_on_the_login_alone(tmp_path):
     """A subject with a known defect gives the control no honest answer, so over ftp the
-    control judges the login's own parts, and passes."""
+    control asks the host the login's own parts, and passes."""
     await _control(Device(carrier="ftp"), tmp_path, cell=_FTP)
-    assert [s.prefix for s in contract.control_subjects(_cell(cell=_FTP))] == ["login"]
+    asked = contract.asked_subjects(_cell(cell=_FTP))
+    assert contract.control_subjects(asked) == []
 
 
 @pytest.mark.asyncio
@@ -2109,10 +2172,10 @@ async def test_a_login_s_ftp_part_that_fails_is_not_absorbed(tmp_path):
     """Every ftp transfer failing (a lost connection) fails the login's own parts too, which
     no declaration holds."""
     resolved = _cell(Device(carrier="ftp", transport=True), cell=_FTP)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert not isinstance(failed.value, known.raises)
 
 
@@ -2141,8 +2204,9 @@ _OWN_LOGIN = "own-credential/login"
 
 
 def test_the_own_credential_leg_asks_its_login_denied_by_the_transfer_s_account():
-    ((leg, asked),) = contract.leg_subjects(_own_credential(signs_in_as=_OTHER))
-    assert leg.leg == "own-credential"
+    leg = _own_credential(signs_in_as=_OTHER).own_credential
+    assert leg is not None
+    asked = contract.leg_subjects(leg)
     login = asked[0]
     assert (login.prefix, login.user, login.account, login.denier) == (
         _OWN_LOGIN,
@@ -2155,7 +2219,7 @@ def test_the_own_credential_leg_asks_its_login_denied_by_the_transfer_s_account(
 
 
 def test_the_own_credential_union_is_the_login_s_five_and_every_user_s_parts():
-    known = contract.expected_item_failure(_own_credential(signs_in_as=_OTHER), contract._ITEM)
+    known = _known(_own_credential(signs_in_as=_OTHER))
     assert known is not None
     assert known.raises is parts_failed(
         *_six(_OTHER),
@@ -2173,10 +2237,10 @@ def test_the_own_credential_union_is_the_login_s_five_and_every_user_s_parts():
 @pytest.mark.asyncio
 async def test_the_own_credential_leg_as_the_product_is_fails_exactly_as_declared(tmp_path):
     resolved = _own_credential(signs_in_as=_OTHER)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(known.raises):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
@@ -2184,10 +2248,10 @@ async def test_an_honest_own_credential_leg_turns_the_strict_declaration_red(tmp
     """The leg's transfer signing in as the login passes its five parts: the failed set
     shrinks, another class."""
     resolved = _own_credential(signs_in_as=None)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert not isinstance(failed.value, known.raises)
 
 
@@ -2210,7 +2274,7 @@ async def test_an_own_credential_leg_whose_terminal_took_the_ftp_credential_fail
     the transfer's account fails the item as itself, never as the declared five."""
     resolved = _own_credential(signs_in_as=_OTHER, terminal_as=_OTHER)
     with pytest.raises(OwnedFileError, match="the leg's own terminal must answer as"):
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
 
 
 def test_the_own_credential_leg_is_predicted_no_proxied_chain_refusal():
@@ -2236,10 +2300,10 @@ async def test_a_refusal_that_left_a_file_fails_the_item_as_itself(tmp_path, mon
 
     monkeypatch.setattr(device, "put", put_and_leave)
     resolved = _cell(device, cell=_FTP)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError, match="changed") as failed:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     assert not isinstance(failed.value, known.raises)
 
 
@@ -2261,19 +2325,17 @@ async def test_a_broken_ftp_denial_shape_turns_the_login_s_parts_red(
     broken = dataclasses.replace(contract.CARRIER_DIAGNOSES["ftp"], **{shape: r"never {path}"})
     monkeypatch.setitem(contract.CARRIER_DIAGNOSES, "ftp", broken)
     resolved = _cell(Device(carrier="ftp"), cell=_FTP)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as raised:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     unbounded = known.raises.parts - {block} | {f"{block}{NOT_THE_KNOWN}"}
     assert getattr(raised.value, "parts", None) == unbounded | failed
 
 
 def test_over_ftp_the_login_is_asked_a_denied_directory_and_get_and_over_scp_not():
-    assert {"login/put/denied-dir", "login/get/denied"} <= set(
-        contract.part_names(_cell(cell=_FTP))
-    )
-    assert "login/get/denied" not in contract.part_names(_cell())
+    assert {"login/put/denied-dir", "login/get/denied"} <= set(_part_names(_cell(cell=_FTP)))
+    assert "login/get/denied" not in _part_names(_cell())
 
 
 @pytest.mark.asyncio
@@ -2282,10 +2344,10 @@ async def test_a_wrong_account_lands_that_fails_another_way_is_not_absorbed(tmp_
     put was refused for permission: refused by a lost connection, it fails under another
     name."""
     resolved = _with_legs("scp", as_via=True, unrelated=True)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as raised:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     parts = getattr(raised.value, "parts", frozenset())
     assert "proxied/login/put/lands (failed, but not with the known refusal)" in parts
     assert not isinstance(raised.value, known.raises)
@@ -2297,10 +2359,10 @@ async def test_a_wrong_account_denial_part_lost_alone_is_not_absorbed(tmp_path):
     the get succeeded as the other account: a lost connection on that get alone is named as
     not the known failure, and the rest stays declared."""
     resolved = _with_legs("scp", as_via=True, loses_get=(_LOGIN, 0o600))
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as raised:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     parts = getattr(raised.value, "parts", frozenset())
     other = " (failed, but not with the known refusal)"
     assert parts == (known.raises.parts - {"proxied/login/get/denied"}) | {
@@ -2313,10 +2375,10 @@ async def test_a_wrong_account_refused_get_that_left_an_empty_file_is_not_absorb
     """``get/fetched`` refused for permission counts toward the declaration only where it
     left nothing locally."""
     resolved = _with_legs("scp", as_via=True, leaves_empty=True)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as raised:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     parts = getattr(raised.value, "parts", frozenset())
     assert "proxied/login/get/fetched (failed, but not with the known refusal)" in parts
     assert not isinstance(raised.value, known.raises)
@@ -2342,7 +2404,7 @@ async def test_a_wrong_account_refused_get_that_left_an_empty_file_is_not_absorb
 def test_the_login_is_asked_denials_where_no_named_user_answers_one_over_the_carrier(facts, asks):
     resolved = _cell(**facts)
     assert contract.login_asks_denials(resolved) is asks
-    names = set(contract.part_names(resolved))
+    names = set(_part_names(resolved))
     assert ({"login/put/denied-dir", "login/get/denied"} <= names) is asks
 
 
@@ -2352,10 +2414,10 @@ async def test_a_wrong_account_denied_get_whose_repeat_is_lost_is_not_absorbed(t
     working: its unexpected success, then a repeat once opened that comes back byte for
     byte. A repeat that loses the connection is named as not the known failure."""
     resolved = _with_legs("scp", as_via=True, repeat_fails=frozenset({None}))
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as raised:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     other = " (failed, but not with the known refusal)"
     assert getattr(raised.value, "parts", None) == (
         known.raises.parts - {"proxied/login/get/denied"}
@@ -2368,10 +2430,10 @@ async def test_a_wrong_account_denied_get_whose_repeat_writes_nothing_is_not_abs
     that answers success without writing cannot pass off the first get's copy, so the part is
     named as not the known failure."""
     resolved = _with_legs("scp", as_via=True, repeat_writes_nothing=True)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as raised:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     other = " (failed, but not with the known refusal)"
     assert getattr(raised.value, "parts", None) == (
         known.raises.parts - {"proxied/login/get/denied"}
@@ -2389,10 +2451,10 @@ async def test_a_wrong_account_refused_get_that_left_another_file_is_not_absorbe
     """ "Left nothing" is judged on the whole fresh destination: a partial file of another
     name fails ``get/fetched`` under another name."""
     resolved = _with_legs("scp", as_via=True, leaves_stray=True)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(AssertionError) as raised:
-        await _leg_item(resolved, tmp_path)
+        await _every_item(resolved, tmp_path)
     parts = getattr(raised.value, "parts", frozenset())
     assert "proxied/login/get/fetched (failed, but not with the known refusal)" in parts
 
@@ -2436,7 +2498,7 @@ def test_on_a_console_a_block_owes_the_refusal_a_transfer_naming_its_user_does(c
     assert block.refusal is not None
     assert block.refusal == named.refusal
     assert contract.subject_parts(block) == _BLOCK_REFUSED
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     assert set(_BLOCK_REFUSED) <= known.raises.parts
     assert f"#{AS_USER_HOME_ISSUE}" in known.reason
@@ -2459,9 +2521,7 @@ async def _failed_on_a_console(tmp_path: Path, carrier: str = "scp", **lies) -> 
 async def test_on_a_console_a_block_whose_files_go_as_the_login_fails_as_declared(
     carrier, tmp_path
 ):
-    known = contract.expected_item_failure(
-        _cell(cell=Cell("modelled", "console", carrier)), contract._ITEM
-    )
+    known = _known(_cell(cell=Cell("modelled", "console", carrier)))
     assert known is not None
     failed = await _failed_on_a_console(tmp_path, carrier, block_as_login=True)
     assert failed == known.raises.parts
@@ -2527,9 +2587,7 @@ async def test_a_block_whose_every_file_is_refused_as_the_login_fails_as_declare
     carrier, tmp_path
 ):
     device = Device(carrier=carrier, block_as_login=True)
-    known = contract.expected_item_failure(
-        _cell(cell=Cell("modelled", "ssh", carrier)), contract._ITEM
-    )
+    known = _known(_cell(cell=Cell("modelled", "ssh", carrier)))
     assert known is not None
     assert f"#{AS_USER_HOME_ISSUE}" in known.reason
     failed = await _failed_in_the_block(device, tmp_path)
@@ -2914,3 +2972,88 @@ async def test_each_judge_of_several_made_lax_is_caught_by_the_control(
         await _control(Device(), tmp_path)
     for offer in offers:
         assert f"as-user/{_OTHER}'s {offer}" in str(failed.value)
+
+
+# --------------------------------------------------------------------------
+# Each leg's own control
+# --------------------------------------------------------------------------
+
+
+def _leg_today(leg: str, transfer: str) -> ResolvedCell:
+    """That leg as the product answers it today."""
+    own = leg == "own-credential"
+    whole = _own_credential(signs_in_as=_OTHER) if own else _both_legs(transfer, True)
+    found = leg_of(whole, leg)
+    assert found is not None
+    return found
+
+
+_EACH_LEG = [
+    *((leg, transfer) for leg in ("proxied", "chained") for transfer in ("scp", "sftp", "nc")),
+    ("own-credential", "ftp"),
+]
+
+
+@pytest.mark.parametrize(("leg", "transfer"), _EACH_LEG)
+@pytest.mark.asyncio
+async def test_each_leg_s_control_passes_on_the_product_as_it_is(leg, transfer, tmp_path):
+    await _every_control(_leg_today(leg, transfer), tmp_path)
+
+
+@pytest.mark.parametrize("transfer", ["scp", "sftp", "ftp"])
+@pytest.mark.parametrize("leg", ["proxied", "chained"])
+@pytest.mark.asyncio
+async def test_a_leg_whose_defect_is_fixed_needs_its_facts_changed_too(leg, transfer, tmp_path):
+    """The declaration and the control read one fact, so the fix changes both at once: with
+    today's fact the control of a right leg fails."""
+    whole = _with_legs(transfer, as_via=False, legs=(leg,))
+    found = leg_of(whole, leg)
+    assert found is not None
+    with pytest.raises(AssertionError):
+        await _every_control(found, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("leg", "transfer", "judge", "lax", "offers"),
+    [
+        ("proxied", "scp", "judge_state", None, ["with one byte changed", "with another owner"]),
+        ("chained", "nc", "judge_state", None, ["with one byte changed", "with another owner"]),
+        ("chained", "scp", "judge_fetched", None, ["get of a 644 file, offered as other bytes"]),
+        (
+            "chained",
+            "scp",
+            "carrier_denied",
+            True,
+            ["put lost, taken for the known break", "get answered as moved, taken for the known"],
+        ),
+        ("own-credential", "ftp", "judge_put_denied", None, ["a directory that was never there"]),
+        ("own-credential", "ftp", "judge_get_denied", None, ["a file that was never there"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_judge_made_lax_is_caught_on_the_leg_s_own_control(
+    leg, transfer, judge, lax, offers, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(contract, judge, lambda *_args, **_kwargs: lax)
+    with pytest.raises(AssertionError, match="the judges passed") as failed:
+        await _every_control(_leg_today(leg, transfer), tmp_path)
+    for offer in offers:
+        assert f"{leg}/login" in str(failed.value)
+        assert offer in str(failed.value)
+
+
+@pytest.mark.parametrize(
+    ("leg", "transfer", "subject"),
+    [("proxied", "nc", _PROXY), ("proxied", "nc", "root"), ("own-credential", "ftp", _OTHER)],
+)
+@pytest.mark.asyncio
+async def test_a_known_refusal_that_takes_any_error_is_caught_on_the_leg_s_own_control(
+    leg, transfer, subject, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(_identity.Refusal, "matches", lambda *_args: True)
+    with pytest.raises(AssertionError, match="the judges passed") as failed:
+        await _every_control(_leg_today(leg, transfer), tmp_path)
+    for verb in ("put", "get"):
+        for offer in ("a success", "its words in another error"):
+            said = f"{offer}, taken for the known defect of a {verb} as {leg}/{subject}"
+            assert said in str(failed.value)

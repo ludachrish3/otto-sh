@@ -97,6 +97,7 @@ docs/release-notes/
 /schemas/*
 !/schemas/support-matrix.schema.json
 !/schemas/support_matrix.json
+!/schemas/support_matrix_changes.json
 !/schemas/kmodcov-matrix.schema.json
 !/schemas/kmodcov_matrix.json
 

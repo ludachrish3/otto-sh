@@ -478,8 +478,11 @@ junitxml = --junitxml=$(JUNIT_DIR)/$(1)/$(1).xml
 # into a CANDIDATE copy of the committed matrix and judge it, never touching
 # schemas/. $(1) matrix path, $(2) collate module, $(3) candidate path. The
 # fold is the collate script's `--matrix PATH --write`; the downgrade rule is
-# scripts/check_matrix_downgrades.py. Usage: $(call verify_matrix,M,mod,C)
-verify_matrix = mkdir -p $(dir $(3)) && cp $(1) $(3) && uv run python -m $(2) --matrix $(3) --write && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3)
+# scripts/check_matrix_downgrades.py, and $(4) its further arguments: the support
+# matrix is compared with the file at the merge base (`--against origin/main`), since a
+# landing that splits a row writes the new rows into the file itself.
+# Usage: $(call verify_matrix,M,mod,C[,ARGS])
+verify_matrix = mkdir -p $(dir $(3)) && cp $(1) $(3) && uv run python -m $(2) --matrix $(3) --write && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3) $(4)
 
 # min(4, nproc): a targeted run is short; more workers only add startup cost.
 # `:=` probes nproc once, at parse (a recursive `?=` reran it at every reference); a
@@ -1637,9 +1640,18 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # stopped and proved gone. At 3450s the margin above that fell to 265 s,
 # under the 295 s spread this lane has measured between a quiet machine and a
 # shared one, so the cap moved; the floor stays where its rule puts it.
+#
+# RAISED FROM 3750s TO 4500s on 2027-01-01, with each conformance item asking
+# for one route (4408 items): pytest took 4085 s with three workers on a quiet
+# machine. A login, a leg or a terminal value that shared an item with others
+# is now an item with its own session and its own control. 4500 s leaves 415 s
+# above that run, more than the 295 s spread named above.
 CONFORMANCE_CELLS ?= all
-CONFORMANCE_BED_TIMEOUT := 3750s
+CONFORMANCE_BED_TIMEOUT := 4500s
 MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
+# Where the suite writes its records by default. The lane empties it first: a record is named
+# by what it measured, so one an earlier tree's item left would be folded beside this run's.
+CONFORMANCE_OBSERVATIONS := reports/conformance-observations
 # A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
 # the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;
 # `make release-matrix` copies the judged candidate over the matrix. The fold
@@ -1655,11 +1667,12 @@ conformance-bed: ## Run the host-contract conformance suite against the REAL BED
 	$(call bed_acquire,conformance-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue (real lab hosts, cells=$(CONFORMANCE_CELLS))"
+	@rm -rf $(CONFORMANCE_OBSERVATIONS) $(call bed_fail)
 	@OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=$(CONFORMANCE_CELLS) \
 	    OTTO_CONFORMANCE_PART= OTTO_CONFORMANCE_RUN= OTTO_CONFORMANCE_OBSERVATIONS= \
 	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
 	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed); \
-	  lane=$$?; $(call verify_matrix,schemas/support_matrix.json,scripts.collate_support_matrix,$(MATRIX_CANDIDATE)); verify=$$?; \
+	  lane=$$?; $(call verify_matrix,schemas/support_matrix.json,scripts.collate_support_matrix,$(MATRIX_CANDIDATE),--against origin/main); verify=$$?; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)

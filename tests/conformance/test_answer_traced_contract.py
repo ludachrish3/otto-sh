@@ -1,12 +1,11 @@
 """A command's answer is its own on a shell the caller set to trace each command (``set -x``).
 
 The domain is every cell on the hermetic venue and one per host and term
-on the bed, of the cells whose shell can trace. Per form that keeps shell
-state (``run`` and a named session, :func:`~tests.conformance._answer.forms_of`),
-the trace is turned on, then
+on the bed, of the cells whose shell can trace. Each entry that keeps shell
+state (``run`` and a named session) is an item: the trace is turned on, then
 four calls are issued, each whatever the earlier ones gave, each printing
 its own answer and exiting with a code no neighbour has. They are judged
-together in parts per form: every call completed, every exit code exact,
+together in parts: every call completed, every exit code exact,
 each call's own answer a line of its value with no other call's answer in
 it, and no marker of otto's frame in any value. The trace lines are not
 judged: their place in the value is not ruled.
@@ -27,23 +26,18 @@ from tests.conformance._answer import (
     SETUP,
     answer_domain,
     ask_follow_ups,
-    assert_answers,
-    assert_codes,
-    assert_frame_free,
+    assert_each_fault_fails_its_own_part,
     calls_on,
-    forms_of,
     in_answer_domain,
     judge_traced,
-    traced_case,
+    judged_parts,
+    offers_the_form,
     traced_parts,
 )
-from tests.conformance._entry import RUN, opened
-from tests.conformance._frame_stimuli import assert_a_spliced_marker_is_refused
+from tests.conformance._entry import opened
 from tests.conformance._framing import clean
-from tests.conformance._halves import refuses
-from tests.conformance._known_failure import KnownFailure
+from tests.conformance._known_failure import TRACED_PRIOR_ISSUE, KnownFailure
 from tests.conformance._mints import ids_since, mint_mark
-from tests.conformance._options import fresh_token
 from tests.conformance._parts import Parts
 from tests.conformance._path_domain import EVERY, Known, known_item_failure
 from tests.conformance._resolved import ResolvedCell
@@ -56,7 +50,7 @@ _ITEM = "test_a_prior_set_x_leaves_each_answer_its_own"
 
 _KNOWN: "dict[tuple[str, str], Known | None]" = {
     (_ITEM, EVERY): Known(
-        issue="#1906",
+        issue=f"#{TRACED_PRIOR_ISSUE}",
         what=(
             "after `set -x` every other call reads as never run and each answer arrives one "
             "call late or more, the lag growing"
@@ -67,8 +61,9 @@ _KNOWN: "dict[tuple[str, str], Known | None]" = {
 
 
 def applies(resolved: ResolvedCell) -> bool:
-    """A shell that can trace its commands (``trace_on_command``)."""
-    return resolved.vocabulary.trace_on_command is not None
+    """A shell that can trace its commands (``trace_on_command``), by an entry its host offers
+    (:func:`offers_the_form`)."""
+    return resolved.vocabulary.trace_on_command is not None and offers_the_form(resolved)
 
 
 drawn = answer_domain
@@ -80,8 +75,13 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return in_answer_domain(resolved) and applies(resolved)
 
 
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved*."""
+    return [SETUP, *judged_parts(resolved.entry)]
+
+
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The traced item fails every form's codes and answers on every cell."""
+    """The traced item fails its form's codes and answers on every cell."""
     return known_item_failure(_KNOWN, resolved, test_name)
 
 
@@ -90,7 +90,7 @@ def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | 
     if test_name != _ITEM:
         return None
     return KnownLeak(
-        reason="otto's frame leaks to the logs under a traced shell (#1906)",
+        reason=f"otto's frame leaks to the logs under a traced shell (#{TRACED_PRIOR_ISSUE})",
         places=LEAK_PLACES,
         text=r"_BEGIN__",
     )
@@ -101,56 +101,40 @@ def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | 
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.entries("run", "session")
 @pytest.mark.observable(
-    "after `set -x` on run and a named session, four calls each completing with its own exit "
+    "after `set -x` on the entry's shell, four calls each completing with its own exit "
     "code and its own answer as a line of its value, and no marker of otto's frame in any "
     "value; the trace lines are not judged"
 )
 async def test_a_prior_set_x_leaves_each_answer_its_own(resolved_cell: ResolvedCell) -> None:
-    """Four calls per form after the trace is on, judged together in each form's parts."""
+    """Four calls after the trace is on, judged together in the form's parts."""
     label = cell_label(resolved_cell)
     trace = resolved_cell.vocabulary.trace_on_command
     assert trace is not None
-    parts = Parts(label)
-    async with opened(resolved_cell) as host:
-        for form in forms_of(resolved_cell, stateful=True):
-            async with calls_on(host, form) as call:
-                turned = await call(trace)
-                with parts.part(SETUP):
-                    clean(turned, resolved_cell, trace)
-                    assert turned.retcode == 0, f"{label}: `{trace}` exited {turned.retcode}"
-                calls = await ask_follow_ups(call, resolved_cell, CALLS)
-            judge_traced(calls, resolved=resolved_cell, form=form, parts=parts, label=label)
+    parts = Parts(label, asked_parts(resolved_cell, _ITEM))
+    async with opened(resolved_cell) as host, calls_on(host, resolved_cell.entry) as call:
+        turned = await call(trace)
+        with parts.bounded(SETUP):
+            clean(turned, resolved_cell, trace)
+            assert turned.retcode == 0, f"{label}: `{trace}` exited {turned.retcode}"
+        calls = await ask_follow_ups(call, resolved_cell, CALLS)
+    judge_traced(calls, resolved=resolved_cell, form=resolved_cell.entry, parts=parts, label=label)
     parts.finish()
 
 
+@pytest.mark.entries("run", "session")
 @pytest.mark.positive_control("answer-traced-prior")
 async def test_control_a_wrong_code_a_missing_token_or_a_frame_line_is_refused(
     resolved_cell: ResolvedCell,
 ) -> None:
-    """On an untraced shell each traced judge passes honest calls and refuses a planted fault.
+    """On an untraced shell the traced judge passes honest calls and refuses each planted fault.
 
-    The failing command judged as a follow-up must be refused by the code
-    judge; a follow-up judged as another's must be refused by the answer
-    judge; a value with a minted BEGIN line spliced in must be refused by
-    the frame check.
+    Each fault is refused in the part that is about it
+    (:func:`assert_each_fault_fails_its_own_part`).
     """
     label = cell_label(resolved_cell)
-    words = resolved_cell.vocabulary
     mark = mint_mark()
-    async with opened(resolved_cell) as host, calls_on(host, RUN) as call:
+    async with opened(resolved_cell) as host, calls_on(host, resolved_cell.entry) as call:
         honest = await ask_follow_ups(call, resolved_cell, 2)
-        failed = clean(await call(words.failing_command), resolved_cell, words.failing_command)
-    assert_codes(honest, label)
-    assert_answers(honest, label)
-    assert_frame_free(honest, resolved_cell)
-    (first, first_got), (_, second_got) = honest
-    assert await refuses(lambda: assert_codes([(first, failed)], label)), (
-        f"{label}: the code judge took exit {failed.retcode} for {first.retcode}"
-    )
-    assert await refuses(lambda: assert_answers([(first, second_got)], label)), (
-        f"{label}: the answer judge took the second call's value as the first's"
-    )
-    late = traced_case(resolved_cell, fresh_token(), 2)
-    assert await refuses(lambda: assert_answers([(late, first_got), (first, second_got)], label))
-    assert_a_spliced_marker_is_refused(first_got, first.command, resolved_cell, ids_since(mark))
+    assert_each_fault_fails_its_own_part(honest, resolved_cell, label, ids_since(mark))

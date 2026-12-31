@@ -10,6 +10,7 @@ someone else, or fails another way than the known one fails the parts that judge
 
 import contextlib
 import dataclasses
+import functools
 import itertools
 import re
 import shlex
@@ -27,10 +28,12 @@ from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from scripts.render_support_matrix import VOICE
-from tests._fixtures.leg_cells import modelled_leg
+from tests._fixtures.leg_cells import control_each, known_of_each, modelled_leg, run_each
 from tests._fixtures.profiles import Cell
 from tests.conformance import _halves, _identity, _owned_files, _transferred
+from tests.conformance import test_path_home_user_console_contract as console_contract
 from tests.conformance import test_path_home_user_contract as contract
+from tests.conformance._entry import ALL_LEGS, leg_of
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
     OWN_CREDENTIAL_TRANSFER_ISSUE,
@@ -38,6 +41,7 @@ from tests.conformance._known_failure import (
     TILDE_ISSUE,
 )
 from tests.conformance._mints import watch_mints
+from tests.conformance._obligations import items_of, row_of
 from tests.conformance._owned_files import LISTED, OwnedFileError
 from tests.conformance._parts import NOT_THE_KNOWN, Parts, PartsFailed
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
@@ -462,6 +466,13 @@ def _with_legs(
     )
 
 
+def _leg(device: Device, name: str, transfer: str = "nc", **options: Any) -> ResolvedCell:
+    """That leg of :func:`_with_legs`, the cell of an item of its own."""
+    found = leg_of(_with_legs(device, transfer, **options), name)
+    assert found is not None
+    return found
+
+
 def _cell(device: "Device | None" = None, transfer: str = "nc", **facts) -> ResolvedCell:
     """A bed GNU ``ssh`` cell over *transfer* whose login may elevate, with a user of its own
     login and one reached through a proxy, opened on *device*; *facts* replaced."""
@@ -488,17 +499,60 @@ def _cell(device: "Device | None" = None, transfer: str = "nc", **facts) -> Reso
     return dataclasses.replace(base, **facts)
 
 
+def _items(resolved: ResolvedCell) -> "list[tuple[Any, ResolvedCell]]":
+    """The items of *resolved*, each by its contract: the relative path row's, and the console's
+    refusals'."""
+    named = "transfer-path-relative-user"
+    rows = ((contract, named), (console_contract, f"{named}-console-refused"))
+    return [(module, cell) for module, row in rows for cell in items_of(row_of(row), [resolved])]
+
+
+def _part_names(resolved: ResolvedCell) -> "list[str]":
+    """Every part the items of *resolved* ask."""
+    names: "list[str]" = []
+    for module, cell in _items(resolved):
+        asked = contract.console_refused(cell) if module is console_contract else None
+        names += contract.part_names(contract.asked(cell) if asked is None else asked)[:-1]
+    return [*names, "left-clean"]
+
+
+def _known(resolved: ResolvedCell):
+    """What the items of *resolved* are expected to fail by, together."""
+    return known_of_each(
+        module.expected_item_failure(cell, module._ITEM) for module, cell in _items(resolved)
+    )
+
+
 async def _item(
     resolved: ResolvedCell, work: Path, noted: "Callable[[str], None]" = lambda _said: None
 ) -> None:
-    await contract.test_a_relative_path_is_taken_from_the_named_user_s_home(
-        resolved, Path(_SCRATCH), work, "master", noted
+    """Every item of *resolved* (:func:`_items`), or the one of a leg."""
+    run = {
+        contract: contract.test_a_relative_path_is_taken_from_the_named_user_s_home,
+        console_contract: (
+            console_contract.test_a_console_refuses_a_relative_path_inside_a_users_block
+        ),
+    }
+    scratch = Path(_SCRATCH)
+    items = _items(resolved)
+    assert items, "the cell has no item"
+    await run_each(
+        functools.partial(run[module], cell, scratch, work, "master", noted)
+        for module, cell in items
     )
 
 
 async def _control(resolved: ResolvedCell, work: Path) -> None:
-    await contract.test_control_a_file_in_the_login_s_home_is_refused(
-        resolved, Path(_SCRATCH), work, "master"
+    """Every control of *resolved*, each beside its item (:func:`_items`)."""
+    run = {
+        contract: contract.test_control_a_file_in_the_login_s_home_is_refused,
+        console_contract: (
+            console_contract.test_control_a_placed_file_or_another_accounts_refusal_is_refused
+        ),
+    }
+    await control_each(
+        functools.partial(run[module], cell, Path(_SCRATCH), work, "master")
+        for module, cell in _items(resolved)
     )
 
 
@@ -524,20 +578,7 @@ def _today_on_legs(transfer: str) -> "dict[str, str]":
     return {**_today(), **dict.fromkeys(_leg_parts(transfer), "other-home"), **by_tilde}
 
 
-_UNEXPANDED_SAID = {
-    ("scp", "put"): "{source}: scp: {path}: No such file or directory",
-    ("sftp", "put"): "{source}: No such file",
-    ("sftp", "get"): "{path}: No such file",
-    ("nc", "put"): (
-        "nc put to {path}: the listener on test2 port 10443 ended before the transfer started: "
-        "the listener command exited with status 1 (two attempts were made)"
-    ),
-    ("nc", "get"): (
-        "nc get of {path}: could not stat the remote file (stat -L -c '%s %F' answered rc=1); "
-        "a size is required to bound the transfer"
-    ),
-}
-"""What each transfer says today where it sent a ``~`` as written, as measured."""
+_UNEXPANDED_SAID = contract.UNEXPANDED_SAID
 
 
 def _unexpanded(transfer: str) -> "list[str]":
@@ -574,41 +615,47 @@ def _all_leg_parts(transfer: str) -> "list[str]":
 
 
 def test_each_target_is_asked_by_user_and_an_own_login_inside_as_user_too():
-    assert contract.part_names(_cell()) == [*_USER_PARTS, *_AS_USER_PARTS, "left-clean"]
+    assert _part_names(_cell()) == [*_USER_PARTS, *_AS_USER_PARTS, "left-clean"]
 
 
 def test_a_transfer_that_signs_in_for_itself_is_asked_inside_as_user_only():
-    assert contract.part_names(_cell(transfer="ftp")) == [*_AS_USER_PARTS, "left-clean"]
+    assert _part_names(_cell(transfer="ftp")) == [*_AS_USER_PARTS, "left-clean"]
 
 
 @pytest.mark.parametrize("transfer", ["scp", "sftp", "nc", "ftp"])
 def test_each_leg_s_login_is_asked_naming_no_user(transfer):
     named = [] if transfer == "ftp" else _USER_PARTS
-    assert contract.part_names(_with_legs(transfer=transfer)) == [
+    resolved = _with_legs(transfer=transfer)
+    assert _part_names(resolved) == [
         *named,
         *_AS_USER_PARTS,
         *_all_leg_parts(transfer),
         "left-clean",
     ]
+    legs = ["proxied", "chained", *(["own-credential"] if transfer == "ftp" else [])]
+    for (_module, item), leg in zip(_items(resolved), ["", *legs], strict=True):
+        assert item.leg == leg
+        assert all(one.prefix == f"{leg}/login" for one in contract.asked(item) if leg)
 
 
 @pytest.mark.parametrize("transfer", ["scp", "sftp", "nc", "ftp"])
 def test_each_leg_s_login_is_expected_to_fail_by_its_own_defect(transfer):
-    known = contract.expected_item_failure(_with_legs(transfer=transfer), contract._ITEM)
+    known = _known(_with_legs(transfer=transfer))
     assert known is not None
     # nc runs on the leg's own session, so only its paths by ~ fail.
     connects = [] if transfer == "nc" else [*_AS_USER_PARTS, *_leg_parts(transfer)]
     assert known.raises.parts == {*connects, *_by_tilde(transfer)}
-    issues = [] if transfer == "nc" else [AS_USER_HOME_ISSUE, PROXIED_TRANSFER_ISSUE]
-    issues += [OWN_CREDENTIAL_TRANSFER_ISSUE] if transfer == "ftp" else [TILDE_ISSUE]
+    of_a_leg = [] if transfer == "nc" else [PROXIED_TRANSFER_ISSUE]
+    of_a_leg += [] if transfer == "ftp" else [TILDE_ISSUE]
+    own = [OWN_CREDENTIAL_TRANSFER_ISSUE] if transfer == "ftp" else []
+    issues = [*([] if transfer == "nc" else [AS_USER_HOME_ISSUE]), *of_a_leg, *of_a_leg, *own]
     assert re.findall(r"#(\d+)", known.reason) == [str(issue) for issue in issues]
-    assert ("on the proxied and the chained login" in known.reason) is (transfer != "nc")
 
 
 def test_the_page_names_the_defects_the_contract_declares():
     declared: "set[str]" = set()
     for transfer in ("scp", "sftp", "nc", "ftp"):
-        known = contract.expected_item_failure(_with_legs(transfer=transfer), contract._ITEM)
+        known = _known(_with_legs(transfer=transfer))
         assert known is not None
         declared |= set(re.findall(r"#(\d+)", known.reason))
     defects = VOICE["transfer-path-relative-user"].defects
@@ -617,10 +664,11 @@ def test_the_page_names_the_defects_the_contract_declares():
 
 def test_a_console_is_not_asked_by_user_what_it_refuses_and_owes_the_refusal_inside_as_user():
     console = _cell(cell=Cell("modelled", "console", "scp"))
-    assert contract.part_names(console) == [*_USER_PARTS[2:], *_REFUSED_PARTS, "left-clean"]
+    assert _part_names(console) == [*_USER_PARTS[2:], *_REFUSED_PARTS, "left-clean"]
     named = dataclasses.replace(console, root_by_name=True)
-    assert contract.part_names(named) == [*_USER_PARTS[2:4], *_REFUSED_PARTS, "left-clean"]
-    (block,) = [one for one in contract.asked(console) if one.prefix == _AS_OTHER]
+    assert _part_names(named) == [*_USER_PARTS[2:4], *_REFUSED_PARTS, "left-clean"]
+    (block,) = contract.console_refused(console)
+    assert block.prefix == _AS_OTHER
     assert block.refusal == _identity.console_refusal(console, _OTHER)
 
 
@@ -631,7 +679,7 @@ async def test_on_a_console_today_s_result_inside_as_user_is_what_the_declaratio
 ):
     device = Device(_today())
     resolved = _cell(device, transfer, cell=Cell("modelled", "console", transfer))
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     assert known.raises.parts == set(_REFUSED_PARTS)
     with pytest.raises(known.raises):
@@ -740,12 +788,20 @@ async def test_the_control_plants_the_refused_form_on_a_console(transfer, tmp_pa
             with pytest.raises(AssertionError, match="the judges passed") as failed:
                 await _control(_cell(Device(), transfer, cell=cell), tmp_path)
         for verb in ("put", "get"):
-            assert f"{_AS_OTHER}: a {verb} {offer}" in str(failed.value)
+            assert f"'a {verb} {offer}'" in str(failed.value)
 
 
 def test_the_domain_is_the_path_domain_s_unix_cells_with_a_user_to_ask(monkeypatch):
     monkeypatch.setattr(contract, "in_path_domain", lambda resolved: True)
     assert contract.applicable_cell(_cell())
+    console = _cell(cell=_CONSOLE)
+    assert console_contract.applicable_cell(console)
+    assert not console_contract.applicable_cell(_cell())
+    assert not console_contract.applicable_cell(dataclasses.replace(console, switch_user=None))
+    legs = _with_legs()
+    assert legs.proxied is not None
+    assert contract.applicable_cell(legs.proxied)
+    assert not console_contract.applicable_cell(dataclasses.replace(legs.proxied, cell=_CONSOLE))
     alone = {"switch_user": None, "proxy_users": (), "login_sudo": None}
     assert not contract.applicable_cell(_cell(**alone))
     assert not contract.applicable_cell(_cell(family="embedded"))
@@ -809,10 +865,9 @@ async def test_the_record_names_each_road_and_case_judged_and_no_other(
     device.homes[_PROXIED] = proxied_home
     noted: "list[str]" = []
     await _item(_cell(device, transfer, **facts), tmp_path, noted.append)
-    (said,), (parts,) = noted, kept
-    puts = {
-        name.partition("/put")[0] for name in parts.asked if name.endswith(("/put", "/put/refused"))
-    }
+    said = "; ".join(noted)
+    judged = [name for parts in kept for name in parts.asked]
+    puts = {name.partition("/put")[0] for name in judged if name.endswith(("/put", "/put/refused"))}
     named = {
         "is refused": on_console,
         "with user=": bool(puts - {_AS_OTHER}),
@@ -832,14 +887,16 @@ async def test_the_record_names_each_road_and_case_judged_and_no_other(
 async def test_the_record_names_each_leg_judged_and_no_other(transfer, tmp_path):
     noted: "list[str]" = []
     await _item(_with_legs(Device(), transfer), tmp_path, noted.append)
-    (said,) = noted
-    plain = contract.observable_of(
+    plain, *of_legs = noted
+    assert len(of_legs) == (3 if transfer == "ftp" else 2)
+    said = "; ".join(of_legs)
+    assert plain == contract.observable_of(
         contract.asked(_cell(transfer=transfer)), frozenset({_PROXIED}), transfer
     )
     for phrase, asked_here in {
         "naming no user for a login reached through another account": True,
-        "and a login reached through two other accounts": True,
-        "and a login whose transfer signs in as another account": transfer == "ftp",
+        "naming no user for a login reached through two other accounts": True,
+        "naming no user for a login whose transfer signs in as another account": transfer == "ftp",
     }.items():
         assert (phrase in said) is asked_here, said
         assert phrase not in plain
@@ -888,15 +945,25 @@ async def test_the_item_passes_with_its_legs_on_an_honest_device(transfer, tmp_p
     device = Device()
     resolved = _with_legs(device, transfer)
     await _item(resolved, tmp_path)
-    assert [*device.asked, "left-clean"] == contract.part_names(resolved)
+    assert [*device.asked, "left-clean"] == _part_names(resolved)
     assert device.left() == []
 
 
-@pytest.mark.parametrize("built", [_cell, _with_legs])
+@pytest.mark.parametrize("leg", ["", *ALL_LEGS])
 @pytest.mark.asyncio
-async def test_each_home_is_read_once(built, tmp_path):
+async def test_each_item_reads_every_home_once(leg, tmp_path):
+    """Root's too on a leg that does not reach it, and a leg's login's from the database: the
+    road its files are placed by is another account's shell."""
     device = Device()
-    await _item(built(device), tmp_path)
+    resolved = _with_legs(device, "ftp")
+    if leg:
+        found = leg_of(resolved, leg)
+        assert found is not None
+        resolved = dataclasses.replace(found, login_sudo=None)
+        assert ROOT_LOGIN not in {target.user for target in resolved.targets}
+    else:
+        resolved = _cell(device)
+    await _item(resolved, tmp_path)
     assert sorted(device.home_reads) == sorted(_HOMES)
 
 
@@ -905,7 +972,7 @@ async def test_each_home_is_read_once(built, tmp_path):
 async def test_today_s_result_inside_as_user_is_what_the_declaration_absorbs(transfer, tmp_path):
     device = Device(_today())
     resolved = _cell(device, transfer)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(known.raises):
         await _item(resolved, tmp_path)
@@ -917,7 +984,7 @@ async def test_today_s_result_inside_as_user_is_what_the_declaration_absorbs(tra
 async def test_today_s_result_on_the_legs_is_what_the_declaration_absorbs(transfer, tmp_path):
     device = Device(_today_on_legs(transfer))
     resolved = _with_legs(device, transfer)
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     with pytest.raises(known.raises):
         await _item(resolved, tmp_path)
@@ -977,7 +1044,7 @@ async def test_what_is_already_named_tilde_is_refused_before_anything_is_sent(he
     else:
         device.made_dirs.add(there)
     with pytest.raises(OwnedFileError, match=r"/~'\] already there, where a put by an unexpanded"):
-        await _item(_with_legs(device), tmp_path)
+        await _item(_leg(device, "proxied"), tmp_path)
     assert device.asked == []
     assert device.left() == [there]
     assert there not in device.removals
@@ -1086,7 +1153,7 @@ async def test_the_home_of_a_user_the_server_refuses_is_searched_and_never_asked
     device = Device()
     device.homes["modelled-bare"] = "/home/modelled-bare"
     resolved = dataclasses.replace(_cell(device), server_refused_users=("modelled-bare",))
-    assert contract.part_names(resolved) == contract.part_names(_cell())
+    assert _part_names(resolved) == _part_names(_cell())
     await _item(resolved, tmp_path)
     assert "modelled-bare" in device.home_reads
 
@@ -1140,7 +1207,7 @@ async def test_another_failure_of_a_declared_part_is_not_absorbed(prefix, verb, 
     part = f"{prefix}/{verb}"
     device = Device({**_today_on_legs("ftp"), part: lie})
     resolved = _with_legs(device, "ftp")
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = _known(resolved)
     assert known is not None
     failed = await _failed_parts(resolved, tmp_path)
     assert failed == known.raises.parts - {part} | {part + NOT_THE_KNOWN}
@@ -1387,8 +1454,8 @@ async def test_a_leg_s_host_with_a_default_dest_dir_is_refused_before_it_is_aske
 
     device = Device()
     with pytest.raises(OwnedFileError, match="default_dest_dir"):
-        await _item(_with_legs(device, prepared=prepared), tmp_path)
-    assert device.asked == [*_USER_PARTS, *_AS_USER_PARTS]
+        await _item(_leg(device, "proxied", prepared=prepared), tmp_path)
+    assert device.asked == []
     assert device.left() == []
 
 
@@ -1432,7 +1499,7 @@ async def test_a_path_leg_whose_proxy_was_skipped_fails_as_itself(leg, transfer,
 @pytest.mark.parametrize(
     ("leg", "facts", "part"),
     [
-        ("proxied", {"login": "modelled-stranger"}, "proxied/login"),
+        ("proxied", {"transfer_login": "modelled-stranger"}, "proxied/login"),
         ("own_credential", {"transfer_login": "modelled-stranger"}, "own-credential/login"),
     ],
 )
@@ -1440,13 +1507,13 @@ async def test_a_path_leg_whose_proxy_was_skipped_fails_as_itself(leg, transfer,
 async def test_an_account_whose_home_was_not_read_is_refused_before_anything_is_sent(
     leg, facts, part, tmp_path
 ):
-    """The user a part is about, or the one a wrong road would take the path from."""
+    """The one a wrong road would take the path from."""
     device = Device()
     resolved = _with_legs(device, "ftp")
     stranger = dataclasses.replace(getattr(resolved, leg), **facts)
     resolved = dataclasses.replace(resolved, **{leg: stranger})
     with pytest.raises(OwnedFileError, match=rf"{part} is about \['modelled-stranger'\]"):
-        await _item(resolved, tmp_path)
+        await _item(getattr(resolved, leg), tmp_path)
     assert device.asked == []
     assert device.left() == []
 
@@ -1455,7 +1522,7 @@ async def test_an_account_whose_home_was_not_read_is_refused_before_anything_is_
 async def test_a_name_a_leg_would_use_is_refused_before_anything_is_sent(tmp_path, monkeypatch):
     monkeypatch.setattr(contract, "run_token", lambda: "0a1b2c")
     device = Device()
-    resolved = _with_legs(device)
+    resolved = _leg(device, "chained")
     last = len(contract.asked(resolved)) - 1
     taken = f"{_HOMES[_OTHER]}/{contract.names_for('master', '0a1b2c', last)[1]}"
     device.files[taken] = File(ROOT_LOGIN, 0o600, b"not ours\n")
@@ -1511,23 +1578,50 @@ async def test_the_control_passes_on_an_honest_device(transfer, built, tmp_path)
 @pytest.mark.parametrize(
     ("transfer", "cases"),
     [
-        ("nc", [(_OTHER, _LOGIN)]),
-        ("ftp", [(_OTHER, _LOGIN), (_LOGIN, _OTHER)]),
+        ("nc", [(_OTHER, _LOGIN)] * 3),
+        ("ftp", [(_OTHER, _LOGIN)] * 3 + [(_LOGIN, _OTHER)]),
     ],
 )
-def test_the_control_plants_for_each_pair_of_accounts_the_item_tells_apart(transfer, cases):
-    users = contract.asked(_with_legs(transfer=transfer))
-    planted = contract.control_cases(users, frozenset({_PROXIED}))
-    assert [(one.user, one.instead) for one in planted] == cases
+def test_each_item_s_control_plants_its_own_user_s_files(transfer, cases):
+    """The cell's, the proxied leg's and the chained leg's alike, though the accounts are the
+    same: a leg's control stands for no other's."""
+    planted = [
+        contract.control_case(contract.asked(cell), frozenset({_PROXIED}))
+        for _module, cell in _items(_with_legs(transfer=transfer))
+    ]
+    assert [(one.user, one.instead) for one in planted if one is not None] == cases
 
 
+@pytest.mark.parametrize("leg", ["", *ALL_LEGS])
 @pytest.mark.asyncio
-async def test_each_case_of_the_control_can_fail_it(tmp_path, monkeypatch):
+async def test_each_item_s_control_can_fail(leg, tmp_path, monkeypatch):
     monkeypatch.setattr(contract, "judge_get_home", lambda *args, **kwargs: None)
+    device = Device()
+    resolved = _leg(device, leg, "ftp") if leg else _cell(device, "ftp")
+    with pytest.raises(AssertionError, match="the other account's bytes"):
+        await _control(resolved, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("leg", "transfer", "bound", "offer"),
+    [
+        ("", "scp", "in_other_home", "a put in both homes, taken for the known break"),
+        ("", "scp", "from_other_home", "a get of the user's bytes, taken for the known break"),
+        ("proxied", "scp", "in_other_home", "a put in the user's home, taken for"),
+        ("proxied", "scp", "sent_unexpanded", "a success, taken for a put of a ~ sent as written"),
+        ("chained", "nc", "sent_unexpanded", "the same and more, taken for a get of a ~"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_known_break_s_bound_made_lax_is_caught_by_the_control(
+    leg, transfer, bound, offer, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(contract, bound, lambda *args, **kwargs: True)
+    device = Device()
+    resolved = _leg(device, leg, transfer) if leg else _cell(device, transfer)
     with pytest.raises(AssertionError, match="the judges passed") as failed:
-        await _control(_with_legs(Device(), "ftp"), tmp_path)
-    for prefix in (_AS_OTHER, "own-credential/login"):
-        assert f"{prefix}: the other account's bytes" in str(failed.value)
+        await _control(resolved, tmp_path)
+    assert offer in str(failed.value)
 
 
 @pytest.mark.asyncio
@@ -1549,7 +1643,7 @@ async def test_a_planted_file_that_vanishes_under_the_control_fails_it(tmp_path,
 @pytest.mark.asyncio
 async def test_the_control_says_so_where_no_asked_user_has_a_home(tmp_path):
     alone = _cell(Device(), switch_user=None, login_sudo=None)
-    assert contract.part_names(alone) == [*_USER_PARTS[2:4], "left-clean"]
+    assert _part_names(alone) == [*_USER_PARTS[2:4], "left-clean"]
     with pytest.raises(OwnedFileError, match="no user asked here has a home"):
         await _control(alone, tmp_path)
 

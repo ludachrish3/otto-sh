@@ -22,6 +22,7 @@ import pytest
 from tests._fixtures.root_conftest_pytester import INNER_ARGS, isolate_inner_session
 from tests.conformance import _entry, _spaces
 from tests.conformance import conftest as _conformance_conftest
+from tests.conformance._bed import bed_space
 from tests.conformance._cells import hermetic_space
 from tests.conformance._controls import (
     FRAME_LEAK_EXPECTED_MARK,
@@ -814,11 +815,18 @@ def test_every_way_a_marker_reaches_a_test_is_read_off_source(source, users):
     assert mark_users(ast.parse(source), "f.py", FRAME_LEAK_EXPECTED_MARK) == users
 
 
-def test_legs_without_entries_is_refused(monkeypatch):
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [])
-    monkeypatch.setattr(_entry, "legs_declared", lambda contract: ["proxied"])
-    with pytest.raises(ValueError, match="a leg derives from an entry"):
-        selection_of("any::test")
+def test_legs_without_entries_keep_every_transfer(monkeypatch):
+    """A transfer contract's legs: each entry-less cell, then each leg it has, none projected
+    away and none dropped."""
+    monkeypatch.setattr(_entry, "legs_declared", lambda contract: list(_entry.ALL_LEGS))
+    space = bed_space()
+    cells = _entry.space_for("any::test", space, venue="bed")
+    assert [cell for cell in cells if not cell.leg] == space
+    assert {cell.entry for cell in cells} == {""}
+    for leg in _entry.ALL_LEGS:
+        owed = [cell_label(built) for r in space if (built := _entry.leg_of(r, leg)) is not None]
+        assert owed
+        assert [cell_label(cell) for cell in cells if cell.leg == leg] == owed
 
 
 def test_a_leg_adds_a_cell_only_where_the_cell_has_one(monkeypatch):
@@ -865,7 +873,10 @@ def test_a_legs_contract_and_a_plain_one_each_get_their_own_draw(monkeypatch, or
     assert {cell.entry for cell in drawn["plain"]} == {"run"}
     assert {cell.entry for cell in drawn["legs"]} == {"run", "run+proxied"}
     memo = config.stash[_conformance_conftest._DRAWN_FOR_SELECTION_KEY]
-    assert set(memo) == {Selection(("run",), ()), Selection(("run",), ("proxied",))}
+    assert set(memo) == {
+        (Selection(("run",), ()), None),
+        (Selection(("run",), ("proxied",)), None),
+    }
 
 
 def _function(source: str) -> "ast.FunctionDef":
@@ -1043,12 +1054,11 @@ def test_the_traced_contracts_expect_only_their_own_leak():
     assert follow_up_module.expected_frame_leak(cell, name) is None
 
 
-def test_a_legs_marker_naming_the_own_credential_leg_is_refused_at_selection(monkeypatch):
-    """The own-credential leg has no hops for a command contract's walk to read: it is asked
-    inside the transfer item, and a legs mark naming it is refused with the legs it may name."""
-    marked = _function('@pytest.mark.legs("own-credential")\ndef test_x(): pass')
-    monkeypatch.setattr(_entry, "_contract_node", lambda _contract: marked)
+def test_a_command_contract_naming_the_own_credential_leg_is_refused(monkeypatch):
+    """No command goes another way on it, so only a contract with no entries may name it."""
+    monkeypatch.setattr(_entry, "legs_declared", lambda _contract: ["own-credential"])
+    assert selection_of("any::test").legs == ("own-credential",)
+    monkeypatch.setattr(_entry, "entries_declared", lambda _contract: [RUN])
     with pytest.raises(ValueError, match="own-credential"):
-        _entry.legs_declared("tests/conformance/test_x.py::test_x")
-    assert _entry.OWN_CREDENTIAL in _entry.ALL_LEGS
-    assert _entry.OWN_CREDENTIAL not in _entry.MARKABLE_LEGS
+        selection_of("any::test")
+    assert _entry.OWN_CREDENTIAL not in _entry.PATH_LEGS

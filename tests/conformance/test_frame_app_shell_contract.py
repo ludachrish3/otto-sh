@@ -8,12 +8,13 @@ returns nor the console, ``console.log`` or ``verbose.log``. The shell is
 ``sh -i`` with a set prompt (:class:`tests._fixtures.app_shells.InteractiveSh`),
 which answers the output contract's one-line and many-line cases
 (:func:`~tests.conformance._frame_stimuli.shape_cases`) exactly; each is sent
-once on a shell the host opens a session for and, on a base cell, once on a
-shell borrowing a named session the contract opened (the proxied leg asks
-the own-session shell only: it already crosses the leg's hop, and the lane's
-time is short). Where the lab declares the ``mysql`` user reached through a
-login proxy, the shared :class:`~tests._fixtures.app_shells.MySql` client is
-entered as that user and asked one query, whose reply is compared exactly
+once on a shell the host opens a session for and, as an item of its own, once on a
+shell borrowing a named session the contract opened (on a base cell only: the
+own-session shell already crosses the proxied leg's hop, and a second session there
+would cross it again and prove the same frame twice). Where the lab declares the
+``mysql`` user reached through a login proxy, an item asked for that login enters the shared
+:class:`~tests._fixtures.app_shells.MySql` client as that user and
+asks one query, whose reply is compared exactly
 but for the timing of its row-count line (:func:`mysql_mismatch`).
 
 Only ``cmd`` is asked here; the rest of what an application shell owes is
@@ -33,8 +34,10 @@ Not to be confused with :mod:`otto.testing.conformance`, which asserts that
 pluggable backend interfaces conform. This tree is about host contracts.
 """
 
+import dataclasses
 import re
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 
@@ -42,6 +45,7 @@ from otto import AppShell
 from otto.host.host import BaseHost
 from otto.host.session import HostSession
 from otto.result import CommandResult, ShellResult
+from otto.testing import OutputCase
 from otto.utils import Status
 from tests._fixtures.app_shells import InteractiveSh, MySql
 from tests.conformance._bed import BED_BUSYBOX
@@ -50,6 +54,7 @@ from tests.conformance._entry import UNIX, opened
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
     assert_refused,
+    minted_marker,
     minted_marker_case,
     shape_cases,
 )
@@ -57,8 +62,10 @@ from tests.conformance._framing import clean, ids_since
 from tests.conformance._mints import mint_mark
 from tests.conformance._options import fresh_token
 from tests.conformance._output_cases import mismatches
+from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
+from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -74,9 +81,12 @@ PROMPT_WAIT_S = 30.0
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """Whether an application shell may be opened on *resolved*: a unix or BusyBox guest
-    whose host may take a second client (:func:`opens_a_single_client_console`)."""
-    return (resolved.family == UNIX or resolved.kind == BED_BUSYBOX) and (
-        not opens_a_single_client_console(resolved)
+    whose host may take a second client (:func:`opens_a_single_client_console`), asked for no
+    account or for the one :class:`MySql` is launched as."""
+    return (
+        (resolved.family == UNIX or resolved.kind == BED_BUSYBOX)
+        and not opens_a_single_client_console(resolved)
+        and resolved.asked_login in (None, MySql.user)
     )
 
 
@@ -85,13 +95,10 @@ def shell_on(target: "BaseHost | HostSession") -> AppShell:
     return InteractiveSh(target, timeout=PROMPT_WAIT_S)
 
 
-def borrows_a_session(resolved: ResolvedCell) -> bool:
-    """Whether the borrowed-session shell is asked: on a base cell, not on the proxied leg.
-
-    The leg's own-session shell already crosses its hop; a second session there
-    would cross it again and prove the same frame twice.
-    """
-    return not resolved.leg
+def shell_cases(resolved: ResolvedCell, host: BaseHost) -> "list[OutputCase]":
+    """The cases a shell is sent (:data:`SHELL_SHAPES`), by the contract and its control alike."""
+    by_shape = shape_cases(resolved, host)
+    return [by_shape[one] for one in SHELL_SHAPES]
 
 
 #: The line the mysql client ends a one-row reply with; its timing is the one part otto
@@ -120,65 +127,10 @@ def mysql_mismatch(output: str, column: str, value: str) -> "str | None":
     return f"answered {output!r}, not the table {table!r}, a row count and an empty line"
 
 
-def reached_by_mysql(resolved: ResolvedCell) -> bool:
-    """Whether the lab declares :class:`MySql`'s user as reached through a proxy here."""
-    return any(proxy.login == MySql.user for proxy in resolved.proxy_users)
-
-
-@pytest.mark.entries("run")
-@pytest.mark.legs("proxied")
-@pytest.mark.observable(
-    "the reply of `sh -i` with a set prompt to a one-line and a many-line output case, on a "
-    "shell with a session of its own and on one borrowing a named session, through "
-    "AppShell.cmd: exact, and none of otto's frame in it or in the console, console.log or "
-    "verbose.log; and, where the lab declares the mysql proxy user, one query's reply "
-    "through the mysql client as that user, with none of the frame"
-)
-async def test_an_application_shell_keeps_the_frame_hidden(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
-    """An application shell's replies come back exact and carry no frame, on both kinds of session.
-
-    Declared ``@pytest.mark.entries("run")`` for the projection only: an
-    application shell is not reached through ``run`` or ``exec``.
-    """
-    label = cell_label(resolved_cell)
-    async with opened(resolved_cell) as host:
-        by_shape = shape_cases(resolved_cell, host)
-        cases = [by_shape[shape] for shape in SHELL_SHAPES]
-        async with shell_on(host) as own:
-            on_own = [
-                clean(await own.cmd(case.command), resolved_cell, case.command) for case in cases
-            ]
-        replies = {"own session": on_own}
-        if borrows_a_session(resolved_cell):
-            async with host.open_session(SESSION_NAME) as session, shell_on(session) as borrowed:
-                replies["borrowed session"] = [
-                    clean(await borrowed.cmd(case.command), resolved_cell, case.command)
-                    for case in cases
-                ]
-        query = None
-        if reached_by_mysql(resolved_cell):
-            token = fresh_token()
-            query = f"SELECT '{token}' AS word;"
-            async with MySql(host, timeout=PROMPT_WAIT_S) as sql:
-                answer = clean(await sql.cmd(query), resolved_cell, query)
-            why = mysql_mismatch(answer.output, "word", token)
-            assert why is None, f"{label}: `{query}` {why}"
-    wrong = [
-        f"{where}: {why}"
-        for where, got in replies.items()
-        for why in mismatches([as_command_result(one) for one in got], cases)
-    ]
-    assert not wrong, f"{label}: {wrong}"
-    note_observable(
-        f"the exact reply of `sh -i` to the {' and '.join(SHELL_SHAPES)} cases on "
-        f"{' and on a '.join(replies)}"
-        # The query's word is new on every run, so it is left out: a cell's
-        # observable has to read the same from one run to the next.
-        + (", and the mysql client's reply to one query as mysql" if query else "")
-        + ": none of otto's frame in a reply or in the console, console.log or verbose.log"
-    )
+def assert_mysql_answers(output: str, value: str, label: str) -> None:
+    """*output* is the client's whole reply to a query whose one ``word`` is *value*."""
+    why = mysql_mismatch(output, "word", value)
+    assert why is None, f"{label}: the mysql client {why}"
 
 
 def as_command_result(reply: ShellResult) -> CommandResult:
@@ -192,47 +144,192 @@ def as_command_result(reply: ShellResult) -> CommandResult:
     )
 
 
+def assert_exact(got: "list[ShellResult]", cases: "list[OutputCase]", label: str) -> None:
+    """Each reply of *got* is its case's, whole."""
+    wrong = mismatches([as_command_result(one) for one in got], cases)
+    assert not wrong, f"{label}: a reply is not exact: {wrong}"
+
+
+async def assert_exact_replies(
+    shell: AppShell, cases: "list[OutputCase]", resolved: ResolvedCell
+) -> None:
+    """Each of *cases*, sent through *shell*, comes back exact and carries no frame."""
+    got = [clean(await shell.cmd(case.command), resolved, case.command) for case in cases]
+    assert_exact(got, cases, cell_label(resolved))
+
+
+_SEEN = (
+    f"the exact reply of `sh -i` to the {' and '.join(SHELL_SHAPES)} cases on {{session}}: none "
+    f"of otto's frame in a reply or in the console, console.log or verbose.log"
+)
+_SEEN_BY_MYSQL = (
+    "the exact reply of the mysql client, launched as mysql, to one query: none of otto's frame "
+    "in it or in the console, console.log or verbose.log"
+)
+
+
+@pytest.mark.entries("app_shell")
+@pytest.mark.legs("proxied")
+@pytest.mark.logins("unnamed", "proxy")
+@pytest.mark.observable(
+    "the reply of `sh -i` with a set prompt to a one-line and a many-line output case, on a "
+    "shell with a session of its own, through AppShell.cmd: exact, and none of otto's frame in "
+    "it or in the console, console.log or verbose.log; as the mysql proxy user the lab declares, "
+    "one query's reply through the mysql client, the same way"
+)
+async def test_an_application_shell_keeps_the_frame_hidden(
+    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+) -> None:
+    """An application shell's replies come back exact and carry no frame.
+
+    One item is one login's shell: ``sh -i`` as the session's own, and the mysql client as the
+    account it is launched as.
+    """
+    async with opened(resolved_cell) as host:
+        if resolved_cell.asked_login is not None:
+            # The query's word is new on every run, so the note leaves it out: a cell's
+            # observable has to read the same from one run to the next.
+            token = fresh_token()
+            query = f"SELECT '{token}' AS word;"
+            async with MySql(host, timeout=PROMPT_WAIT_S) as sql:
+                answer = clean(await sql.cmd(query), resolved_cell, query)
+            assert_mysql_answers(answer.output, token, f"{cell_label(resolved_cell)}: `{query}`")
+            note_observable(_SEEN_BY_MYSQL)
+            return
+        cases = shell_cases(resolved_cell, host)
+        async with shell_on(host) as own:
+            await assert_exact_replies(own, cases, resolved_cell)
+    note_observable(_SEEN.format(session="its own session"))
+
+
+@pytest.mark.entries("app_shell")
+@pytest.mark.observable(
+    "the reply of `sh -i` with a set prompt to a one-line and a many-line output case, on a "
+    "shell borrowing a named session, through AppShell.cmd: exact, and none of otto's frame in "
+    "it or in the console, console.log or verbose.log"
+)
+async def test_an_application_shell_on_a_borrowed_session_keeps_the_frame_hidden(
+    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+) -> None:
+    """The same of a shell that borrows a named session the contract opened."""
+    async with opened(resolved_cell) as host:
+        cases = shell_cases(resolved_cell, host)
+        async with host.open_session(SESSION_NAME) as session, shell_on(session) as borrowed:
+            await assert_exact_replies(borrowed, cases, resolved_cell)
+    note_observable(_SEEN.format(session="a borrowed named session"))
+
+
 # ==========================================================================
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
 
 
-@pytest.mark.entries("run")
-@pytest.mark.legs("proxied")
-@pytest.mark.positive_control("frame-app-shell")
-@pytest.mark.frame_leak_expected(
+_LEAK = (
     "the control has the application shell print a marker minted in the item, to prove the "
     "value check refuses it and the console, console.log and verbose.log each show it"
 )
+
+
+async def _assert_a_frame_is_seen_through(
+    shell: AppShell, cases: "list[OutputCase]", resolved: ResolvedCell, mark: int
+) -> None:
+    """Each of *cases*, those of the contract, through *shell*: their replies exact, and refused
+    with only the last one wrong; the first reply with a BEGIN line of an id the session minted
+    spliced in, which :func:`~tests.conformance._framing.clean` must refuse; and the plant of a
+    marker minted in this item, which ``clean`` must refuse and the item's frame verdict
+    requires in the console, ``console.log`` and ``verbose.log``. Nothing is written on the
+    far side.
+    """
+    label = cell_label(resolved)
+    got = [clean(await shell.cmd(case.command), resolved, case.command) for case in cases]
+    assert_exact(got, cases, label)
+    longer = dataclasses.replace(got[-1], output=f"{got[-1].output}x")
+    judge = partial(assert_exact, [*got[:-1], longer], cases, label)
+    await assert_refused_because(judge, "a reply is not exact", label)
+    assert_a_spliced_marker_is_refused(
+        as_command_result(got[0]), cases[0].command, resolved, ids_since(mark)
+    )
+    injected = minted_marker_case(resolved.vocabulary)
+
+    async def printed() -> None:
+        clean(await shell.cmd(injected.command), resolved, injected.command)
+
+    await assert_refused(printed(), label, "the minted marker the application shell printed")
+
+
+async def assert_the_mysql_judge_refuses(reply: str, token: str, label: str) -> None:
+    """The judge of the client's *reply* takes it as *token*'s, and refuses it as another
+    word's and with each other thing it reads wrong alone."""
+    assert_mysql_answers(reply, token, label)
+    lines = reply.split("\n")
+    header = lines[1].replace("word", "work")
+    wrong = {
+        "another word": (reply, fresh_token()),
+        "a reply with no row count": ("\n".join([*lines[:5], "", ""]), token),
+        "a reply with another column": ("\n".join([lines[0], header, *lines[2:]]), token),
+        "a reply whose last line is not empty": (f"{reply}x", token),
+        "a reply with a line after its last": (f"{reply}\nx", token),
+        "a reply with another first line": ("\n".join(["x", *lines[1:]]), token),
+    }
+    for what, (output, value) in wrong.items():
+        await assert_refused_because(
+            partial(assert_mysql_answers, output, value, label), "not the table", what
+        )
+
+
+async def _assert_a_frame_is_seen_through_mysql(
+    host: BaseHost, resolved: ResolvedCell, mark: int
+) -> None:
+    """The same through the mysql client, by its own judge: one query's reply, exact, and
+    refused as another word's, and with each other thing the judge reads of it wrong; that
+    reply with a BEGIN line spliced in; and a marker minted in this item, which the query joins
+    from two halves, so that the echo of what was typed is not it.
+    """
+    label, token = cell_label(resolved), fresh_token()
+    query = f"SELECT '{token}' AS word;"
+    async with MySql(host, timeout=PROMPT_WAIT_S) as sql:
+        got = clean(await sql.cmd(query), resolved, query)
+        await assert_the_mysql_judge_refuses(got.output, token, label)
+        assert_a_spliced_marker_is_refused(as_command_result(got), query, resolved, ids_since(mark))
+        marker = minted_marker()
+        prefix, rest = marker[: len(OTTO_SENTINEL_PREFIX)], marker[len(OTTO_SENTINEL_PREFIX) :]
+        injected = f"SELECT CONCAT('{prefix}', '{rest}') AS word;"
+
+        async def printed() -> None:
+            clean(await sql.cmd(injected), resolved, injected)
+
+        await assert_refused(printed(), label, "the minted marker the mysql client printed")
+
+
+@pytest.mark.entries("app_shell")
+@pytest.mark.legs("proxied")
+@pytest.mark.logins("unnamed", "proxy")
+@pytest.mark.positive_control("frame-app-shell")
+@pytest.mark.frame_leak_expected(_LEAK)
 async def test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_every_sink(
     resolved_cell: ResolvedCell,
 ) -> None:
-    """The contract's control, through ``sh -i``'s ``cmd`` on a session of its own.
-
-    Three lines: the one-line case, exact; that reply with a BEGIN line of
-    an id the session minted spliced in, which
-    :func:`~tests.conformance._framing.clean` must refuse; and the plant of a
-    marker minted in this item, which ``clean`` must refuse and the item's
-    frame verdict requires in the console, ``console.log`` and
-    ``verbose.log``. Nothing is written on the far side.
-    """
-    label = cell_label(resolved_cell)
+    """The contract's control, through the ``cmd`` of the item's own shell: ``sh -i`` on a
+    session of its own, or the mysql client."""
     mark = mint_mark()
     async with opened(resolved_cell) as host:
-        one_line = shape_cases(resolved_cell, host)["one line"]
+        if resolved_cell.asked_login is not None:
+            await _assert_a_frame_is_seen_through_mysql(host, resolved_cell, mark)
+            return
+        cases = shell_cases(resolved_cell, host)
         async with shell_on(host) as shell:
-            got = as_command_result(
-                clean(await shell.cmd(one_line.command), resolved_cell, one_line.command)
-            )
-            assert mismatches([got], [one_line]) == [], f"{label}: {got.output!r}"
-            assert_a_spliced_marker_is_refused(
-                got, one_line.command, resolved_cell, ids_since(mark)
-            )
-            injected = minted_marker_case(resolved_cell.vocabulary)
+            await _assert_a_frame_is_seen_through(shell, cases, resolved_cell, mark)
 
-            async def printed() -> None:
-                clean(await shell.cmd(injected.command), resolved_cell, injected.command)
 
-            await assert_refused(
-                printed(), label, "the minted marker the application shell printed"
-            )
+@pytest.mark.entries("app_shell")
+@pytest.mark.positive_control("frame-app-shell-borrowed")
+@pytest.mark.frame_leak_expected(_LEAK)
+async def test_control_a_frame_in_a_borrowed_sessions_shell_is_refused_and_seen_in_every_sink(
+    resolved_cell: ResolvedCell,
+) -> None:
+    """The contract's control, through ``cmd`` of a shell on a borrowed named session."""
+    mark = mint_mark()
+    async with opened(resolved_cell) as host:
+        cases = shell_cases(resolved_cell, host)
+        async with host.open_session(SESSION_NAME) as session, shell_on(session) as shell:
+            await _assert_a_frame_is_seen_through(shell, cases, resolved_cell, mark)

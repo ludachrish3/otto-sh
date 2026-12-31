@@ -30,9 +30,9 @@ Not to be confused with :mod:`otto.testing.conformance`, which asserts that
 pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from otto.host.host import BaseHost
@@ -149,10 +149,15 @@ class RouteFacts:
     each later one as ``<proxy>:<account>``; ``None`` where the login has none that resolves,
     a host with no login included."""
 
-    command_line_chain: "tuple[str, ...] | None" = None
-    """The chain of the user a command line's ``login`` to this cell names, where it names one
-    (:func:`~tests.conformance._entry.command_line_user`: a proxied leg's); ``None`` where that
-    does not resolve, and where it names none and logs in by :attr:`login_chain`."""
+    declared_chains: "Mapping[str, tuple[str, ...] | None]" = field(default_factory=dict)
+    """The chain of each account the lab entry itself declares over the cell's term, which is
+    what a login that names an account walks; ``None`` for one whose chain does not resolve.
+    A leg's are its base cell's: the entry is the same one."""
+
+    switches: "Mapping[str, tuple[str, ...]]" = field(default_factory=dict)
+    """How a session open as the login becomes each other account the lab entry declares over
+    the cell's term, a ``<proxy>:<account>`` for each switch: what a call that switches an open
+    session walks after :attr:`login_chain`. A leg's are its own."""
 
     transfer_login: "str | None" = None
     """The account the cell's transfer signs in as, where it signs in for itself. Set on every
@@ -392,6 +397,13 @@ class ResolvedCell:
     element: a container cell's, and the chrooted ftp cell's, name the element they run on.
     ``None`` on every other cell. Which part of the bed selection owns a cell is decided from
     :attr:`host_element` (``tests/conformance/_venue.py``, ``part_of_element``)."""
+
+    terminal: "bool | None" = None
+    """The ``terminal`` value the item asks for; ``None`` where its call names none."""
+
+    asked_login: "str | None" = None
+    """The account the item's call names (``--user``, ``login(user=)``), where the item is one of
+    several that each name another; ``None`` where its call names none."""
 
     route_facts: "RouteFacts | None" = None
     """The way to this cell's host, as its venue states it; ``None`` on a cell a test models,

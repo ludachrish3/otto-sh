@@ -67,6 +67,7 @@ from tests.conformance._entry import entries_declared
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
     AS_USER_LOGIN_ISSUE,
+    BACKREFERENCE_ISSUE,
     LEFT_LOGIN_ISSUE,
     LOGIN_USER_ISSUE,
     NAMED_USER_TRANSFER_ISSUE,
@@ -77,6 +78,8 @@ from tests.conformance._known_failure import (
     REFUSED_LOGIN_ISSUE,
     ROOT_REFUSAL_ISSUE,
     TILDE_ISSUE,
+    TRACED_AT_OPEN_ISSUE,
+    TRACED_PRIOR_ISSUE,
 )
 
 if TYPE_CHECKING:
@@ -214,6 +217,9 @@ class Unproven:
 
     An entry that reaches none of them does not carry the note."""
 
+    entries: "tuple[str, ...]" = ()
+    """The entries whose page says the part this is about; empty for every entry."""
+
 
 @dataclass(frozen=True)
 class Defect:
@@ -294,9 +300,16 @@ class Voice:
     reads plainly. Not pinned to the domain rule's tokens, as :attr:`narrowed` is:
     it is the same fact, rewritten, beside the clause that is pinned, so a change
     to the rule meets both (:func:`reader_narrowed`)."""
-    reader_entry_narrowed: str = ""
-    """Why the domain drops an ENTRY on hosts that entry reaches, for the same reader;
-    empty when :attr:`reader_narrowed` already says it (:func:`reader_entry_narrowed`)."""
+    entry_capabilities: "dict[str, str]" = dataclass_field(default_factory=dict)
+    """:attr:`capability` as the page of one entry says it, by entry, where the entry's items
+    ask only a part of it: a page promises through an entry what is checked through it."""
+    asked_in_parts: bool = False
+    """Whether the items of one profile ask different parts of :attr:`capability`, by the leg
+    their login takes or the user they name. A passing item then proves its parts and not the
+    whole, which a mixed row says (:func:`_passing_sentence`)."""
+    reader_entry_narrowed: "dict[str, str]" = dataclass_field(default_factory=dict)
+    """Why the domain drops an ENTRY on hosts that entry reaches, for the same reader, by entry;
+    one not here has :attr:`reader_narrowed`'s reason (:func:`reader_entry_narrowed`)."""
     unproven: "list[Unproven]" = dataclass_field(default_factory=list)
     """The parts of the promise the contract proves on no device, each a note on the page."""
     gaps: "tuple[str, ...]" = ()
@@ -352,21 +365,63 @@ _IDENTITY_LOGIN = f"{_LOGIN_LANDS}, and, {_LOGIN_FILE_REFUSED}; {_LOGIN_DENIED}"
 KNOWN_GAPS_HEADING = "Known gaps (not device limitations)"
 """The heading over an entry's filed defects, on its command page and under its promise."""
 
-_IDENTITY_CAPABILITY = (
-    "send a command as another user -- with `user=`, inside `as_user()`, on a named "
-    "session after `switch_user`, or as root with `sudo=True` -- and have it run as "
-    "that user: asking who it runs as answers that user, a file only the login may "
-    "read is refused to that user and read once anyone may read it, and a file only "
-    "root may read is read as root; `sudo=True` with a second user's name runs as root "
-    "with that user as `SUDO_USER`, or is refused where sudo refuses that user. "
-    '`user="root"` runs '
-    "as root where the host declares a password for root; where it declares none, otto "
-    "refuses the call with `LoginProxyError` rather than answer the password prompt "
-    "itself, and the next command answers as the login. A user whose own login the server "
-    "refuses is denied by name: the call does not go through root or `su`, and the next "
-    "command answers as the login"
+_LEFT_AT_THE_PROMPT = Defect(
+    issue=ROOT_REFUSAL_ISSUE,
+    text=(
+        "After otto refuses `user=` for a user the host declares no password "
+        "for, a `run`, or an `exec` over a serial console, leaves its session at "
+        "`su`'s password prompt: the next command on that session times out or is "
+        "reported as never run, and a serial console stays logged in until it is "
+        "logged out"
+    ),
 )
-"""What the identity contract lets a page say where the host has another user to reach."""
+"""The defect of both rows whose refused call types `su`: a declared login the server refuses,
+and root by name."""
+
+_ON_A_CONSOLE = (
+    "a named session there would be a second connection to a console that serves one client"
+)
+"""Why no named session is asked on a console that serves one client."""
+
+
+def _identity_capability(ways: str) -> str:
+    """Say what the identity contract promises of a command sent as another user by *ways*."""
+    return (
+        f"send a command as another user -- with {ways}, or as root with `sudo=True` -- and have "
+        "it run as "
+        "that user: asking who it runs as answers that user, a file only the login may "
+        "read is refused to that user and read once anyone may read it, and a file only "
+        "root may read is read as root; `sudo=True` with a second user's name runs as root "
+        "with that user as `SUDO_USER`, or is refused where sudo refuses that user. "
+        '`user="root"` runs '
+        "as root where the host declares a password for root. A user whose own login the server "
+        "refuses is denied by name: the call does not go through root or `su`, and the next "
+        "command answers as the login"
+    )
+
+
+_IDENTITY_CAPABILITY = _identity_capability(
+    "`user=`, inside `as_user()`, on a named session after `switch_user`"
+)
+"""What the identity contract lets a page say where the host has another user to reach, of every
+entry together."""
+
+_IDENTITY_OF_A_CALL = _identity_capability("`user=`, inside `as_user()`")
+"""The same of `run` and `exec`, whose items name the user on the call or around it."""
+
+
+def _hidden_frame_capability(ways: str) -> str:
+    """Say what the hidden-frame contract promises of a command run as another user by *ways*."""
+    return (
+        f"run a command as another user -- {ways}, with `sudo=True`, or as a user reached "
+        "through a "
+        "login proxy -- and read its output with none of otto's markers in it, on the "
+        "console or in `console.log` and `verbose.log`"
+    )
+
+
+_HIDDEN_FRAME_OF_A_CALL = _hidden_frame_capability("with `user=`, inside `as_user()`")
+"""What `run` and `exec` promise of it."""
 
 
 _EMBEDDED_NO_USERS = (
@@ -474,12 +529,18 @@ VOICE: "dict[str, Voice]" = {
             # otto.host.embedded_host's own limitations.
             "zephyr-": _EMBEDDED_NO_USERS,
         },
-        capability=(
-            "run a command as another user -- with `user=`, inside `as_user()`, on a named "
-            "session after `switch_user`, with `sudo=True`, or as a user reached through a "
-            "login proxy -- and read its output with none of otto's markers in it, on the "
-            "console or in `console.log` and `verbose.log`"
+        capability=_hidden_frame_capability(
+            "with `user=`, inside `as_user()`, on a named session after `switch_user`"
         ),
+        entry_capabilities={
+            "run": _HIDDEN_FRAME_OF_A_CALL,
+            "exec": _HIDDEN_FRAME_OF_A_CALL,
+            "session": (
+                "switch the session to another user with `switch_user`, and read the output of a "
+                "command you then run on it with none of otto's markers in it, on the console or "
+                "in `console.log` and `verbose.log`"
+            ),
+        },
         narrowed=(
             "the contract declares a host with no second user (`switch_user`) and no user "
             "reached through a login proxy (`proxy_users`) outside its own domain"
@@ -488,6 +549,7 @@ VOICE: "dict[str, Voice]" = {
             "the host declares no second user and no user reached through a login proxy, "
             "so there is no other user to run a command as"
         ),
+        reader_entry_narrowed={"session": _ON_A_CONSOLE},
         unproven=[
             Unproven(
                 short="otto's sudo prompt line in a `sudo=True` value",
@@ -497,31 +559,42 @@ VOICE: "dict[str, Voice]" = {
                     "not promised: `run` has the line, and `exec` has it only where sudo asks "
                     "every time."
                 ),
-            ),
-            Unproven(
-                short="`switch_user` on a named session over `console`",
-                text=(
-                    "On a machine reached over `console`, `switch_user` on a named session is "
-                    "not checked: a named session there would be a second connection to a "
-                    "console that serves one client."
-                ),
+                entries=("run", "exec"),
             ),
             Unproven(
                 short="a user reached through a login proxy, where none is declared",
                 text=(
-                    "Running as a user reached through a login proxy, and that user being "
-                    "refused a file only the login may read, is checked only on hosts whose "
-                    "lab entry declares such a user."
+                    "Running as a user reached through a login proxy is checked only on hosts "
+                    "whose lab entry declares such a user."
                 ),
+                entries=("run", "exec"),
             ),
         ],
     ),
     "frame-app-shell": Voice(
         short="app shell frame hidden",
         capability=(
-            "drive an application shell with `AppShell.cmd`, on a session of its own or on a "
-            "borrowed named session, and read exactly its replies, with none of otto's markers "
-            "in any reply, on the console or in `console.log` and `verbose.log`"
+            "drive an application shell with `AppShell.cmd`, on a session of its own, and read "
+            "exactly its replies, with none of otto's markers in any reply, on the console or in "
+            "`console.log` and `verbose.log`"
+        ),
+        narrowed=(
+            "the contract declares a host that is neither a unix host (`UNIX`) nor a BusyBox "
+            "guest (`BED_BUSYBOX`), or whose console serves one client "
+            "(`opens_a_single_client_console`), outside its own domain"
+        ),
+        reader_narrowed=(
+            "an application shell needs a session of its own or a named one, which on a "
+            "console that serves one client would be a second connection; and the contract "
+            "drives `sh -i`, which it asks only of a unix host or a BusyBox device"
+        ),
+    ),
+    "frame-app-shell-borrowed": Voice(
+        short="borrowed app shell frame hidden",
+        capability=(
+            "drive an application shell with `AppShell.cmd` on a named session you opened, and "
+            "read exactly its replies, with none of otto's markers in any reply, on the console "
+            "or in `console.log` and `verbose.log`"
         ),
         narrowed=(
             "the contract declares a host that is neither a unix host (`UNIX`) nor a BusyBox "
@@ -571,8 +644,8 @@ VOICE: "dict[str, Voice]" = {
         narrowed=(
             "the contract declares a host that is neither a unix host (`UNIX`) reached over a "
             "term a person logs in by (`LOGIN_TERMS`), nor an embedded board (`EMBEDDED`), nor "
-            "a container (`CONTAINER`) outside its own domain; also outside it are a proxied leg "
-            "whose lab entry declares no user reached through a proxy (`proxy_users`), and a "
+            "a container (`CONTAINER`) outside its own domain; also outside it are a login "
+            "as a user reached through a proxy on a console (`on_console`), and a "
             "unix host's console that declares `UNESCAPED_IAC`, whose server passes the "
             "bridge's window-size frame to the guest as typed bytes and loses the first "
             "keystroke (issue #2037)"
@@ -605,7 +678,7 @@ VOICE: "dict[str, Voice]" = {
             "console's narrower promise is linked below the table), and trust that its "
             "`cd`, "
             "variables, options, `exit` and, where it runs on a terminal, its terminal "
-            "settings reach no later `exec` or `run`"
+            "settings reach no later `exec`"
         ),
         branches=(
             Branch(
@@ -614,7 +687,7 @@ VOICE: "dict[str, Voice]" = {
                 capability=(
                     "run an `exec` that starts from the state its session was set up with "
                     "-- nothing a `run` or an earlier `exec` changed -- and trust that its "
-                    "`cd`, variables, options and `exit` reach no later `exec` or `run`"
+                    "`cd`, variables, options and `exit` reach no later `exec`"
                 ),
             ),
             Branch(
@@ -624,7 +697,7 @@ VOICE: "dict[str, Voice]" = {
                     "run an `exec` that starts from the state its session was set up with "
                     "-- nothing a `run` or an earlier `exec` changed -- and trust that its "
                     "`cd`, variables, options, `exit` and terminal settings reach no later "
-                    "`exec` or `run`"
+                    "`exec`"
                 ),
             ),
             Branch(
@@ -633,7 +706,7 @@ VOICE: "dict[str, Voice]" = {
                 capability=(
                     "run an `exec` on the console's one shell, the one `run` uses: it starts "
                     "from `run`'s directory, variables and options, and its `cd`, variables, "
-                    "options, `exit` and terminal settings reach no later `exec` or `run`. A "
+                    "options, `exit` and terminal settings reach no later `exec`. A "
                     "command that kills `$$` kills that shell, so it ends the session as the "
                     "same command from `run` does"
                 ),
@@ -643,6 +716,18 @@ VOICE: "dict[str, Voice]" = {
         reader_narrowed=(
             "otto has not measured whether one `exec` on a Zephyr board can change the "
             "shell state the next one sees, so this is not checked there"
+        ),
+    ),
+    "run-after-exec": Voice(
+        short="run after exec",
+        capability=(
+            "issue an `exec` between two `run` calls and have the second `run` start where the "
+            "first left off: the `exec`'s `cd`, variables, options and `exit` do not reach it"
+        ),
+        narrowed="this suite's vocabulary for such a target declares no `state_read_command`",
+        reader_narrowed=(
+            "otto has not measured whether an `exec` on a Zephyr board can change the shell "
+            "state a later `run` sees, so this is not checked there"
         ),
     ),
     "run-keeps-state": Voice(
@@ -776,6 +861,16 @@ VOICE: "dict[str, Voice]" = {
             "zephyr-": _EMBEDDED_NO_USERS,
         },
         capability=_IDENTITY_CAPABILITY,
+        entry_capabilities={
+            "run": _IDENTITY_OF_A_CALL,
+            "exec": _IDENTITY_OF_A_CALL,
+            "session": (
+                "switch the session to another user with `switch_user`, and have the commands you "
+                "then run on it run as that user: asking who they run as answers that user, and a "
+                "file only the login may read is refused to that user and read once anyone may "
+                "read it"
+            ),
+        },
         branches=(
             Branch(marker="for each user the cell can reach", capability=_IDENTITY_CAPABILITY),
             Branch(
@@ -801,6 +896,13 @@ VOICE: "dict[str, Voice]" = {
             "the host declares no other user to run a command as and its login is not root, "
             "or it has no way to say which user a command runs as, or nowhere to put a file"
         ),
+        reader_entry_narrowed={
+            "session": (
+                "a named session is switched to a second user of the host, which a BusyBox device "
+                "does not declare; and it is a connection of its own, which a console that serves "
+                "one client refuses"
+            )
+        },
         unproven=[
             Unproven(
                 short="file permissions on the local machine",
@@ -817,18 +919,10 @@ VOICE: "dict[str, Voice]" = {
                     '`user="root"` running as root where the host declares a password for '
                     "root is checked on no device: the GNU/Linux machines in the lab declare "
                     "none, the BusyBox devices log in as root, and on the local machine root "
-                    "is a stand-in. Where none is declared and the login may become root "
-                    "with `sudo`, otto's refusal of the call is checked; where the login "
-                    "may not, its `sudo` refusal is checked instead."
+                    "is a stand-in. Where the login may not become root with `sudo`, its "
+                    "`sudo` refusal is checked instead."
                 ),
-            ),
-            Unproven(
-                short="a named session over a serial console",
-                text=(
-                    "A named session after `switch_user` is checked only through its `run`, "
-                    "and not over a serial console that serves one client, where a named "
-                    "session would be a second client."
-                ),
+                entries=("run", "exec"),
             ),
             Unproven(
                 short="a named session as a login the server refuses",
@@ -838,6 +932,7 @@ VOICE: "dict[str, Voice]" = {
                     "with `user=` and inside `as_user()` on the GNU/Linux machines, not by "
                     "`switch_user` on a named session."
                 ),
+                entries=("session",),
             ),
             Unproven(
                 short="a declared user with no credential, reached through root (issue #2343)",
@@ -849,16 +944,6 @@ VOICE: "dict[str, Voice]" = {
         ],
         defects=(
             Defect(
-                issue=ROOT_REFUSAL_ISSUE,
-                text=(
-                    "After otto refuses `user=` for a user the host declares no password "
-                    "for, a `run`, or an `exec` over a serial console, leaves its session at "
-                    "`su`'s password prompt: the next command on that session times out or is "
-                    "reported as never run, and a serial console stays logged in until it is "
-                    "logged out"
-                ),
-            ),
-            Defect(
                 issue=REFUSED_LOGIN_ISSUE,
                 text=(
                     "For a user the lab declares by login name alone, whose login the server "
@@ -867,7 +952,35 @@ VOICE: "dict[str, Voice]" = {
                     "instead, and fail on its password prompt"
                 ),
             ),
+            _LEFT_AT_THE_PROMPT,
         ),
+    ),
+    "identity-command-root-refused": Voice(
+        short="root by name refused",
+        capability=(
+            "rely on otto to refuse a command with "
+            '`user="root"` where the host declares no password for root: it raises '
+            "`LoginProxyError` naming root rather than answer the password prompt itself, and the "
+            "next command answers as the login"
+        ),
+        not_observable_here={
+            "zephyr-": _EMBEDDED_NO_USERS,
+            "busybox-": (
+                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
+                "device logs in as root, so there is no root for otto to become."
+            ),
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain whose login may not become root "
+            "(`root_target`) or whose lab entry declares root's password (`root_by_name`)"
+        ),
+        reader_narrowed=(
+            "the login is root, or may not become root with `sudo`, or the host declares a "
+            "password for root; or it has no way to say which user a command runs as; and on the "
+            "local machine, directly and over `ssh`, a stand-in `su` asks no password, so there "
+            "is no prompt to refuse"
+        ),
+        defects=(_LEFT_AT_THE_PROMPT,),
     ),
     "identity-login": Voice(
         short="login lands as the user",
@@ -878,23 +991,33 @@ VOICE: "dict[str, Voice]" = {
             "answer"
         ),
         branches=(
-            Branch(marker="for each login a person can make", capability=_IDENTITY_LOGIN),
             Branch(
-                marker="no login here reads a file",
+                marker="a login naming a user it lands as",
+                where="a user the login reaches",
+                capability=f"{_LOGIN_LANDS}, and, {_LOGIN_FILE_REFUSED}",
+            ),
+            Branch(
+                marker="a login naming no user",
+                where="a login with no `--user`",
                 capability=(
-                    f"{_LOGIN_LANDS}; {_LOGIN_DENIED}; where the host declares no credential "
-                    "for root, "
-                    "`--user root` shows you `su`'s password prompt for root"
+                    "log in to a host with `otto host <id> login` and land in a shell that is the "
+                    "host's login"
                 ),
             ),
             Branch(
-                marker="no user to reach from the login",
+                marker="a login naming a user whose login the server refuses",
+                where="a user whose own login the server refuses",
                 capability=(
-                    "log in to a host with `otto host <id> login` and land in a shell that is "
-                    "the login, root on these devices (they log in as root and declare no "
-                    "other user, so `--user` is not checked on them)"
+                    "name that user with `--user` and be denied by name, with no `su` started in "
+                    "their place"
                 ),
-                kinds=("bed-busybox",),
+            ),
+            Branch(
+                marker="a login naming root where no credential is declared for it",
+                where="root, where the host declares no credential for root",
+                capability=(
+                    "use `--user root` and get `su`'s password prompt for root, for you to answer"
+                ),
             ),
         ),
         not_observable_here={
@@ -946,8 +1069,7 @@ VOICE: "dict[str, Voice]" = {
             "switch or two, that is the proxied login: asking who you are answers it, the shell "
             "was reached through each account the host declares on the way, and the login ends "
             "when you type `exit`. `host.login(user=)` naming a user whose own login the server "
-            "refuses is denied by name, with no `su`. Inside `as_user()` it is the user the "
-            "block names. An embedded "
+            "refuses is denied by name, with no `su`. An embedded "
             "board has no accounts: there a login naming no user opens the board's shell, and a "
             "command typed at its prompt is answered"
         ),
@@ -959,10 +1081,9 @@ VOICE: "dict[str, Voice]" = {
             ),
         },
         narrowed=(
-            "the contract declares a host outside its own domain that is not embedded and that "
-            "a person does not log in to (`cli_login_cell`), that is `hooked`, whose console "
-            "serves one client (`opens_a_single_client_console`), or that has no proxied login "
-            "and no user to name (`logins_made`)"
+            "the contract declares a host outside its own domain that is not `EMBEDDED` and on "
+            "which no login from Python is asked (`logs_in_from_python`), or that has no proxied "
+            "login and no login its server refuses (`login_of`)"
         ),
         reader_narrowed=(
             "the host is a unix machine reached over a console, which serves one client, or has "
@@ -973,11 +1094,6 @@ VOICE: "dict[str, Voice]" = {
             (
                 "Not checked on a GNU/Linux machine over a console, which serves one client, nor "
                 "on a BusyBox device, which logs in as root and declares no other user."
-            ),
-            (
-                "Inside `as_user()` it is checked for one user on each GNU/Linux machine, "
-                "one with a login "
-                "of their own, from a login that is not itself reached through a proxy."
             ),
         ),
         defects=(
@@ -990,13 +1106,6 @@ VOICE: "dict[str, Voice]" = {
                 ),
             ),
             Defect(
-                issue=AS_USER_LOGIN_ISSUE,
-                text=(
-                    "Inside `as_user()`, `host.login()` opens a shell that is the host's login, "
-                    "not the user the block names"
-                ),
-            ),
-            Defect(
                 issue=LOGIN_USER_ISSUE,
                 text=(
                     "`host.login(user=)` naming a different account with a credential of its own "
@@ -1006,8 +1115,50 @@ VOICE: "dict[str, Voice]" = {
             ),
         ),
     ),
+    "identity-login-library-as-user": Voice(
+        short="login from Python in as_user()",
+        capability=(
+            "open a login from Python with `host.login()` inside `as_user()`, and land in a shell "
+            "that is the user the block names"
+        ),
+        not_observable_here={
+            "zephyr-": _EMBEDDED_NO_USERS,
+            "busybox-": (
+                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
+                "device logs in as root and declares no other user, so there is no user for a "
+                "block to name."
+            ),
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain on which no login from Python is "
+            "asked (`logs_in_from_python`), or that has no second user who can log in, for a "
+            "block to name (`block_user`)"
+        ),
+        reader_narrowed=(
+            "the host is reached over a console, which serves one client, or has no other user "
+            "with a login of their own: a BusyBox device logs in as root and declares no second "
+            "user, and an embedded board has no accounts"
+        ),
+        unpaged_not_checked=(
+            (
+                "Inside `as_user()` it is checked for one user on each GNU/Linux machine, "
+                "one with a login "
+                "of their own, from a login that is not itself reached through a proxy."
+            ),
+        ),
+        defects=(
+            Defect(
+                issue=AS_USER_LOGIN_ISSUE,
+                text=(
+                    "Inside `as_user()`, `host.login()` opens a shell that is the host's login, "
+                    "not the user the block names"
+                ),
+            ),
+        ),
+    ),
     "identity-transfer": Voice(
         short="transfer as the user",
+        asked_in_parts=True,
         not_observable_here={
             # The text otto raises: tests/unit/test_support_matrix.py holds it to
             # otto.host.embedded_host's own message.
@@ -1032,25 +1183,18 @@ VOICE: "dict[str, Voice]" = {
             "mode. As root, a "
             "place only root may reach is reached. With no user named, a put onto another "
             "account's file obeys the login's own permissions. As a user whose own login the "
-            "server refuses, the call is denied by name and moves nothing. Over a serial "
-            "console, a "
-            "user otto would sign in as, and root where the host declares root's credential, "
-            "is refused, since the console carries every transfer as its login, and so is a "
-            "transfer inside such a user's `as_user()` block. Through a "
+            "server refuses, the call is denied by name and moves nothing. Through a "
             "login proxy, a put or get naming no user is the proxied login's, not the account "
             "you connected as, through one hop or two; and one naming a user is that user's. "
             "Over `ftp`, which signs in with a credential of its own, the same holds; where "
             "the host gives `ftp` a credential of another account, a put or get naming no "
             "user is still the login's. Inside `as_user()`, one call that moves several files "
-            "moves every one of them as the user the block names, or on a serial console is "
-            "refused"
+            "moves every one of them as the user the block names"
         ),
         narrowed=(
-            "the contract declares a host outside its own domain that is not a unix host, "
-            "that has nowhere to put a file (`remote_scratch`), "
-            "whose login is root or unknown, whose file permissions are not real "
-            "(`proves_files`), or that has no user to name and no proxied login (`subjects`, "
-            "`leg_subjects`)"
+            "the contract declares a host outside its own domain whose files are not moved as "
+            "users (`moves_files_as_users`), or that has no user to name (`subjects`) and no "
+            "proxied login (`is_leg`)"
         ),
         reader_narrowed=(
             "the host has no other user to name: a BusyBox device logs in as root and "
@@ -1094,8 +1238,7 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Inside `as_user()`, a put or get over a transfer that opens a connection "
                     "of its own (`scp`, `sftp`, `ftp`) moves every file as the login, not as "
-                    "the user the block names; on a serial console, where it is owed a "
-                    "refusal, it is not refused"
+                    "the user the block names"
                 ),
             ),
         ),
@@ -1134,14 +1277,73 @@ VOICE: "dict[str, Voice]" = {
             ),
         ],
     ),
+    "identity-transfer-console-refused": Voice(
+        short="console refuses a transfer as the user",
+        capability=(
+            "rely on otto to refuse a transfer over a serial console as a user it would sign in "
+            "as, and as root where the host declares root's credential, since the console carries "
+            "every transfer as its login: a put or a get with `user=`, and one call that moves "
+            "several files inside that user's `as_user()` block, is refused naming the user, and "
+            "nothing is moved"
+        ),
+        not_observable_here={
+            "zephyr-": (
+                "**Not checked here.** An embedded board has no accounts, so there is no user to "
+                "name."
+            ),
+            "busybox-": (
+                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
+                "device logs in as root and declares no other user, so there is no user to refuse."
+            ),
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain that is not a unix host whose "
+            "files are moved as users (`moves_files_as_users`), or whose console owes no user a "
+            "refusal (`console_refused_subjects`)"
+        ),
+        reader_narrowed=(
+            "the host is not reached over a serial console, or declares no other user with a "
+            "login of their own"
+        ),
+        defects=(
+            Defect(
+                issue=AS_USER_HOME_ISSUE,
+                text=(
+                    "Inside `as_user()` on a serial console, a put or get over a transfer that "
+                    "opens a connection of its own (`scp`, `sftp`, `ftp`) is not refused: it "
+                    "moves every file as the login"
+                ),
+            ),
+            Defect(
+                issue=OWN_SIGN_IN_USER_ISSUE,
+                text=(
+                    "Over `ftp`, a put or get naming any user is refused with "
+                    "`NotImplementedError`, which does not name the user"
+                ),
+            ),
+        ),
+    ),
     "typed-input": Voice(
         short="typed input",
         capability=(
             "type a command holding punctuation, a TAB, UTF-8 text or an unquoted `!word`, "
             "or one ending in a `#` comment, and have the shell receive it byte for byte, "
-            "the comment read as a comment; one holding a control character a terminal would act "
-            "on reaches a session without a terminal intact, and on a session with one is "
-            "refused with `UntypableCommandError` before anything is typed"
+            "the comment read as a comment"
+        ),
+        narrowed=(
+            "this suite's vocabulary for such a target declares no `typed_checksum_template`"
+        ),
+        reader_narrowed=(
+            "no command of the Zephyr shell reads its own argument back as data, and its line "
+            "editor takes a TAB as completion"
+        ),
+    ),
+    "typed-input-bel": Voice(
+        short="typed control character",
+        capability=(
+            "send a command holding a control character a terminal would act on: it reaches a "
+            "session without a terminal intact, and on a session with one is refused with "
+            "`UntypableCommandError` before anything is typed"
         ),
         narrowed=(
             "this suite's vocabulary for such a target declares no `typed_checksum_template`"
@@ -1158,14 +1360,45 @@ VOICE: "dict[str, Voice]" = {
             "terminal or without one, as asked, or see otto refuse the value by name"
         ),
         narrowed="the contract declares such a device outside its own domain",
+        # One arm per value and answer: each drawn cell asks for one value.
         branches=(
             Branch(
-                marker="terminal=True: a terminal; terminal=False: no terminal",
-                where="a host that gives both modes (ssh, reached directly)",
-                capability=(
-                    "pass `terminal=True` and have the command run with a terminal, and "
-                    "pass `terminal=False` and have it run without one"
+                marker="terminal unset: a terminal",
+                where="a host whose commands have a terminal by default (any but the local host)",
+                capability="leave `terminal` unset and have the command run with a terminal",
+            ),
+            Branch(
+                marker="terminal unset: no terminal",
+                where="the local host, whose commands have no terminal by default",
+                capability="leave `terminal` unset and have the command run without a terminal",
+            ),
+            Branch(
+                marker="terminal unset: answered",
+                where="an embedded host, whose shell has no command that reads the mode",
+                capability="leave `terminal` unset and have the command answered",
+            ),
+            Branch(
+                marker="terminal=True: a terminal",
+                where="a host that gives a terminal and has a command that reads it (a unix host)",
+                capability="pass `terminal=True` and have the command run with a terminal",
+            ),
+            Branch(
+                marker="terminal=True: answered",
+                where="an embedded host, whose shell has no command that reads the mode",
+                capability="pass `terminal=True` and have the command answered",
+            ),
+            Branch(
+                marker="terminal=True: refused by name",
+                where="a host with one mode, no terminal (the local host)",
+                capability="pass `terminal=True` and see otto refuse the value by name",
+            ),
+            Branch(
+                marker="terminal=False: no terminal",
+                where=(
+                    "a host that opens a session without a terminal (ssh, reached directly, "
+                    "and the local host)"
                 ),
+                capability="pass `terminal=False` and have the command run without a terminal",
             ),
             Branch(
                 marker="terminal=False: refused by name",
@@ -1173,20 +1406,28 @@ VOICE: "dict[str, Voice]" = {
                     "a host with one mode, a terminal (telnet, a console, an embedded host, "
                     "an ssh host reached through a login proxy or with a session setup hook)"
                 ),
-                capability=(
-                    "pass `terminal=True` and have the command run with a terminal; "
-                    "`terminal=False` is refused by name"
-                ),
-            ),
-            Branch(
-                marker="terminal=True: refused by name",
-                where="a host with one mode, no terminal (the local host)",
-                capability=(
-                    "pass `terminal=False` and have the command run without a terminal; "
-                    "`terminal=True` is refused by name"
-                ),
+                capability="pass `terminal=False` and see otto refuse the value by name",
             ),
         ),
+    ),
+    "terminal-switch-keeps-default": Voice(
+        short="default session kept",
+        capability=(
+            "pass `terminal=True` or `terminal=False` on some calls and have the calls that "
+            "leave it unset still answered, and, where the device can tell, in the mode they had"
+        ),
+        narrowed="the contract declares such a device outside its own domain",
+        unproven=[
+            Unproven(
+                short="the mode itself on a Zephyr board",
+                text=(
+                    "On a Zephyr board only that the calls that leave `terminal` unset are "
+                    "still answered is checked: its shell has no command that reads whether "
+                    "it has a terminal."
+                ),
+                kinds=["bed-zephyr"],
+            ),
+        ],
     ),
     "transfer-roundtrip": Voice(
         short="file roundtrip",
@@ -1518,12 +1759,11 @@ VOICE: "dict[str, Voice]" = {
     ),
     "transfer-path-relative-user": Voice(
         short="relative path as a user",
+        asked_in_parts=True,
         capability=(
             "give a relative remote path with a user named, with `user=` or inside "
             "`as_user()`, and have the put land in that user's home, owned by them, and "
-            "nowhere else, and the get read that user's home, not the login's. Over a serial "
-            "console, a put or get inside `as_user()` for a user otto would sign in as is "
-            "refused, and nothing is placed or fetched. What a user "
+            "nowhere else, and the get read that user's home, not the login's. What a user "
             "whose home does not exist is owed is not yet decided: today a put and a get "
             "with `user=` fail, naming the home, and nothing is left on the host or locally. "
             "With no user named, through a login proxy, the home is the proxied login's, not that "
@@ -1545,7 +1785,7 @@ VOICE: "dict[str, Voice]" = {
         },
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host in "
-            "`in_path_domain`, whose accounts are not real (`proves_files`), or whose login "
+            "`in_path_domain`, whose accounts are not real, or whose login "
             "has no user to name (`asked`); and of the rest it keeps every cell of one host "
             "and one cell of each other host"
         ),
@@ -1564,8 +1804,7 @@ VOICE: "dict[str, Voice]" = {
                 text=(
                     "Inside `as_user()`, a put or get over a transfer that opens a connection "
                     "of its own (`scp`, `sftp`, `ftp`) takes a relative path from the login's "
-                    "home, and moves the file as the login; on a serial console, where it is "
-                    "owed a refusal, it is not refused"
+                    "home, and moves the file as the login"
                 ),
             ),
             Defect(
@@ -1626,11 +1865,48 @@ VOICE: "dict[str, Voice]" = {
             ),
         ],
     ),
+    "transfer-path-relative-user-console-refused": Voice(
+        short="console refuses a relative path as a user",
+        capability=(
+            "rely on otto to refuse a put or a get by a relative remote path inside `as_user()` "
+            "over a serial console, for a user it would sign in as: the call is refused naming "
+            "the user, and nothing is placed or fetched"
+        ),
+        not_observable_here={
+            "zephyr-": (
+                "**Not checked here.** An embedded board has no accounts, so there is no user to "
+                "name."
+            ),
+            "busybox-": (
+                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
+                "device logs in as root and declares no other user, so there is no user to refuse."
+            ),
+        },
+        narrowed=(
+            "the contract declares a host outside its own domain that is not a unix host in "
+            "`in_path_domain`, or whose console refuses no user inside a block "
+            "(`owes_a_block_refusal`)"
+        ),
+        reader_narrowed=(
+            "the host is not reached over a serial console, or declares no other user with a "
+            "login of their own"
+        ),
+        defects=(
+            Defect(
+                issue=AS_USER_HOME_ISSUE,
+                text=(
+                    "Inside `as_user()` on a serial console, a put or get over `scp`, `sftp` or "
+                    "`ftp` is not refused: it takes a relative path from the login's home, and "
+                    "moves the file as the login"
+                ),
+            ),
+        ),
+    ),
     "transfer-path-tilde": Voice(
         short="tilde",
         capability=(
             "put or get with a remote path that starts with `~` and have it taken as the "
-            "login's home, even when `default_dest_dir` is set, while `~name` is refused"
+            "login's home, even when `default_dest_dir` is set"
         ),
         narrowed=(
             "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
@@ -1644,6 +1920,42 @@ VOICE: "dict[str, Voice]" = {
             "machine and an embedded host has no login home. A path means the same to a "
             "backend on every host of a kind, so the surface runs every cell of the "
             "kind's host with the most cells and the first cell of each other host."
+        ),
+        defects=(
+            Defect(
+                issue=TILDE_ISSUE,
+                text=(
+                    "`~` is taken as a directory of that name on a put or a get over `sftp`, `nc` "
+                    "and `shell`, and on a put over `scp`; over `ftp`, only on a put with "
+                    "`default_dest_dir` set"
+                ),
+            ),
+        ),
+    ),
+    "transfer-path-named-home": Voice(
+        short="named home",
+        capability=(
+            "put or get with a remote path that starts with `~name` and see otto refuse it, "
+            "with nothing moved"
+        ),
+        narrowed=(
+            "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
+            "an embedded host are not asked, nor a host with nowhere to put a file; and of "
+            "the rest it keeps a sample of each kind's cells, every cell of one host and "
+            "one cell of each other host"
+        ),
+        narrowed_detail=(
+            "A relative path, `~` and a `;` are read by a unix login's shell or its "
+            "transfer server, so only a unix host is asked: the local host copies on this "
+            "machine and an embedded host has no login home. A path means the same to a "
+            "backend on every host of a kind, so the surface runs every cell of the "
+            "kind's host with the most cells and the first cell of each other host."
+        ),
+        defects=(
+            Defect(
+                issue=TILDE_ISSUE,
+                text="`~name` is taken as a directory of that name, over every transfer",
+            ),
         ),
     ),
     "transfer-path-semicolon": Voice(
@@ -1717,14 +2029,38 @@ VOICE: "dict[str, Voice]" = {
     "answer-follow-up": Voice(
         short="own answer",
         capability=(
-            "issue a command on `run`, on `exec` or on a named session and then another, and "
-            "read each one's own answer and exit code, with nothing of an earlier call's left "
-            "on the line; and on an application shell, each `cmd`'s own reply"
+            "issue a command and then another, and read each one's own answer and exit code "
+            "(an application shell gives none), with nothing of an earlier call's left on the "
+            "line"
         ),
+        entry_capabilities={
+            **dict.fromkeys(
+                ("run", "exec", "session"),
+                "issue a command and then another, and read each one's own answer and exit code, "
+                "with nothing of an earlier call's left on the line",
+            ),
+            "app_shell": (
+                "issue a command and then another, and read each one's own answer, with nothing "
+                "of an earlier call's left on the line"
+            ),
+        },
         narrowed=(
             "`in_answer_domain` keeps one cell per host and term, so the other cells of a "
-            "host and term, which differ only in how files move, are not asked"
+            "host and term, which differ only in how files move, are not asked; and "
+            "`offers_the_form` leaves a named session out where the console serves one client"
         ),
+        reader_narrowed=(
+            "a named session and an application shell are a second connection, which a console "
+            "that serves one client refuses; and an application shell is asked only of a unix "
+            "host or a BusyBox device"
+        ),
+        reader_entry_narrowed={
+            "session": _ON_A_CONSOLE,
+            "app_shell": (
+                "an application shell is a second connection, which a console that serves one "
+                "client refuses, and is asked only of a unix host or a BusyBox device"
+            ),
+        },
         narrowed_detail=(
             "A command's answer does not depend on the transfer backend, so the surface "
             "collapses that axis and still reaches every host over every term it offers. "
@@ -1734,13 +2070,25 @@ VOICE: "dict[str, Voice]" = {
     "answer-traced-prior": Voice(
         short="traced answer",
         capability=(
-            "turn on the shell's trace (`set -x`) on `run` or a named session and then read, "
+            "turn on the shell's trace (`set -x`) and then read, "
             "for the next command and the three after it, each one's exit code and its own "
             "answer among the trace lines, with none of otto's frame in any value"
         ),
         narrowed=(
             "`in_answer_domain` keeps one cell per host and term, and of those a shell that "
-            "can trace (`trace_on_command`): a Zephyr shell has no trace"
+            "can trace (`trace_on_command`): a Zephyr shell has no trace; and "
+            "`offers_the_form` leaves a named session out where the console serves one client"
+        ),
+        reader_narrowed="a Zephyr shell has no trace to turn on",
+        reader_entry_narrowed={"session": _ON_A_CONSOLE},
+        defects=(
+            Defect(
+                issue=TRACED_PRIOR_ISSUE,
+                text=(
+                    "After `set -x`, every other command reads as never run, each answer arrives "
+                    "with a later command's, and otto's own markers show in the logs"
+                ),
+            ),
         ),
     ),
     "answer-traced-at-open": Voice(
@@ -1753,7 +2101,21 @@ VOICE: "dict[str, Voice]" = {
         narrowed=(
             "`in_answer_domain` keeps one cell per host and term, and of those a shell that "
             "can trace (`trace_on_command`) on a host the venue opens through a setup hook "
-            "(`open_shell_host`): only an ssh login that is not proxied"
+            "(`takes_the_hook`): only an ssh login that is not proxied"
+        ),
+        reader_narrowed=(
+            "the suite opens a host through a setup hook only over `ssh`, where you log in "
+            "directly, and a Zephyr shell has no trace to turn on"
+        ),
+        defects=(
+            Defect(
+                issue=TRACED_AT_OPEN_ISSUE,
+                text=(
+                    "On a shell a setup hook set to trace, every other command reads as never "
+                    "run, its answer arrives with the next one's, and otto's own markers show in "
+                    "the logs"
+                ),
+            ),
         ),
     ),
     "answer-first-expect": Voice(
@@ -1774,12 +2136,24 @@ VOICE: "dict[str, Voice]" = {
     "answer-backreference": Voice(
         short="backreference",
         capability=(
-            "answer a prompt with `expects` whose pattern holds a numbered backreference, "
-            "have it matched and answered once, and read the next call's own answer"
+            "answer a prompt with `expects` whose pattern names one of its own groups again by "
+            "number, as in `(a)\\1`, have it matched and answered once, and read the next call's "
+            "own answer"
         ),
         narrowed=(
             "`in_answer_domain` keeps one cell per host and term whose shell has a command "
             "that reads (`expects_read_twice_command`): a Zephyr shell has none"
+        ),
+        reader_narrowed="a Zephyr shell has no command that reads its input",
+        defects=(
+            Defect(
+                issue=BACKREFERENCE_ISSUE,
+                text=(
+                    "A pattern of `expects` that names one of its own groups again by number, as "
+                    "in `(a)\\1`, is refused with "
+                    "`re.error`"
+                ),
+            ),
         ),
     ),
     "timeout": Voice(
@@ -2587,13 +2961,38 @@ def meaning(surface_id: str, cell: dict, coverage: CellCoverage, *, profile_id: 
                 f"{predicted}.{tail}"
             )
         return (
-            f"**Only {split.phrase('passed')}.** You can {promise.capability} "
-            f"{split.phrase('passed')}; {_where(broken, split.varying)} it fails -- "
+            f"**Only {split.phrase('passed')}.** "
+            f"{_passing_sentence(surface_id, promise, split, _where(broken, split.varying))} "
+            f"it fails -- "
             f"{predicted}. Nothing here says the device cannot do it at all.{tail}"
         )
     return (
         f"**No.** Every drawn cell failed when asked to {promise.capability} -- {predicted}.{tail}"
     )
+
+
+def _passing_sentence(surface_id: str, promise: Promise, split: Split, broken: str) -> str:
+    """Say what the passed drawn cells of a mixed cell prove, up to *broken*, where it fails.
+
+    The items of one entry may ask only a part of the promise
+    (:attr:`Voice.entry_capabilities`), and so may the items of one leg or user
+    (:attr:`Voice.asked_in_parts`). "You can <the whole promise>" on such a route
+    would promise what no item asked there.
+    """
+    voice = VOICE[surface_id]
+    offered = {promise.capability}
+    if promise.capability == voice.capability:
+        offered = {
+            entry_capability(surface_id, entry.get(_ENTRY_AXIS, ""))
+            for entry in split.by_outcome["passed"]
+        }
+    if voice.asked_in_parts or len(offered) > 1:
+        return (
+            f"Each way of reaching the device is asked the parts of this promise that it can "
+            f"show, and every part asked there held. The whole promise is that you can "
+            f"{promise.capability}. {_capitalise(broken)}"
+        )
+    return f"You can {offered.pop()} {split.phrase('passed')}; {broken}"
 
 
 def _arm_sentence(arm: Arm, varying: "list[str]", voice: "Voice") -> str:
@@ -2894,15 +3293,17 @@ def _domain_rule(module: Path) -> "_Domain | None":
     a conformance module there would drag pytest's collection machinery into the docs
     build for a question about source text. A half is used in one of the two forms the
     modules have: called by its name (``applies(resolved)``), or handed to a call by position
-    (``in_answer_domain(resolved, drawn)``).
+    (``in_answer_domain(resolved, drawn)``). A module that takes a sibling's rule by
+    assignment (``applicable_cell = _home.refused_in_a_block``) has that function's.
     """
+    module, wanted = _assigned_rule(module) or (module, _DOMAIN_PREDICATE)
     text = module.read_text(encoding="utf-8")
     functions = {
         node.name: node
         for node in ast.parse(text).body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
-    predicate = functions.get(_DOMAIN_PREDICATE)
+    predicate = functions.get(wanted)
     if predicate is None:
         return None
     # Called, or handed to a call that applies it.
@@ -2926,6 +3327,32 @@ def _domain_rule(module: Path) -> "_Domain | None":
         source="\n".join(ast.get_source_segment(text, node) or "" for node in rule),
         reads=frozenset(reads),
     )
+
+
+def _assigned_rule(module: Path) -> "tuple[Path, str] | None":
+    """Return the file and the function *module* assigns to :data:`_DOMAIN_PREDICATE`.
+
+    Imported by its name or through its module; ``None`` where the module assigns none.
+    """
+    body = ast.parse(module.read_text(encoding="utf-8")).body
+    value = next(
+        (
+            node.value
+            for node in body
+            if isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == [_DOMAIN_PREDICATE]
+        ),
+        None,
+    )
+    if value is None:
+        return None
+    through, _, name = ast.unparse(value).rpartition(".")
+    for node in body:
+        for alias in node.names if isinstance(node, ast.ImportFrom) else ():
+            if (alias.asname or alias.name) == (through or name):
+                source = f"{node.module}.{alias.name}" if through else str(node.module)
+                return CHECKOUT_ROOT / f"{source.replace('.', '/')}.py", name or alias.name
+    raise ValueError(f"{module.name}: nothing it imports is its {_DOMAIN_PREDICATE}")
 
 
 def narrowing_mismatch(matrix: dict) -> "list[str]":
@@ -3835,7 +4262,8 @@ class ContractRow:
     """One command contract: the surface it backs, and the entries it is checked through."""
 
     surface_id: str
-    capability: str
+    capabilities: "dict[str, str]"
+    """The promise each of :attr:`entries` makes, by entry (:func:`entry_capability`)."""
     contract: str
     entries: "list[str]"
     notes: "list[NotChecked]" = dataclass_field(default_factory=list)
@@ -3884,9 +4312,15 @@ HOST_KIND_VOICE = {
 }
 
 
-def reader_entry_narrowed(surface_id: str) -> str:
-    """Say why a domain drops an entry where that entry reaches, in a reader's words."""
-    return VOICE[surface_id].reader_entry_narrowed or reader_narrowed(surface_id)
+def entry_capability(surface_id: str, entry: str) -> str:
+    """Return what *surface_id* promises through *entry*, completing "you can ..."."""
+    voice = VOICE[surface_id]
+    return voice.entry_capabilities.get(entry, voice.capability)
+
+
+def reader_entry_narrowed(surface_id: str, entry: str) -> str:
+    """Say why a domain drops *entry* where that entry reaches, in a reader's words."""
+    return VOICE[surface_id].reader_entry_narrowed.get(entry) or reader_narrowed(surface_id)
 
 
 def reader_narrowed(surface_id: str) -> str:
@@ -3914,11 +4348,22 @@ def _suite_cells() -> "list[ResolvedCell]":
 
 
 def _domain_of(contract: str) -> "Callable[[ResolvedCell], bool] | None":
-    """*contract*'s module's ``applicable_cell``: the predicate the suite applies."""
-    import importlib
+    """Where *contract* can be asked at all: its module's rule, and nothing of a venue's draw.
 
-    module = contract.split("::", maxsplit=1)[0].removesuffix(".py").replace("/", ".")
-    return getattr(importlib.import_module(module), _DOMAIN_PREDICATE, None)
+    A cell a draw leaves out is measured by another of its host, so it is no gap of the page.
+    """
+    from tests.conformance._entry import module_of
+    from tests.conformance._obligations import applicability
+
+    rule = applicability(module_of(contract))
+    return None if rule is None else rule.applies
+
+
+def _asked_cells(contract: str, cells: "list[ResolvedCell]") -> "list[ResolvedCell]":
+    """*cells* in every variant *contract*'s marks ask for, whatever its module's draw keeps."""
+    from tests.conformance._entry import selected_cells, selection_of
+
+    return selected_cells(cells, selection_of(contract))
 
 
 @dataclass(frozen=True)
@@ -3952,10 +4397,29 @@ def collected_cells(
 
     Only from the venue it is collected in (:func:`venue_cells`).
     """
-    from tests.conformance._entry import space_for
+    asked = _asked_cells(contract, venue_cells(contract, cells))
+    return [cell for cell in asked if applies is None or applies(cell)]
 
-    venue = venue_cells(contract, cells)
-    return [cell for cell in space_for(contract, venue) if applies is None or applies(cell)]
+
+def _through_a_proxied_login(rows: "list[ContractRow]") -> "list[str]":
+    """Return the ids of *rows* asked on a leg with a login path, or of a user behind a proxy."""
+    from tests.conformance._entry import PATH_LEGS
+    from tests.conformance._obligations import row_of, selection_for
+
+    asked = {row.surface_id: selection_for(row_of(row.surface_id)) for row in rows}
+    return [
+        name
+        for name, one in asked.items()
+        if set(PATH_LEGS) & set(one.legs) or "proxy" in one.logins
+    ]
+
+
+def _in_a_container(rows: "list[ContractRow]") -> "list[str]":
+    """Return the ids of *rows* whose domain has the suite's containers."""
+    from tests._fixtures.support_matrix import CONTAINERS
+    from tests.conformance._obligations import row_of
+
+    return [row.surface_id for row in rows if CONTAINERS in row_of(row.surface_id).domain.spaces]
 
 
 def venue_cells(contract: str, cells: "list[ResolvedCell]") -> "list[ResolvedCell]":
@@ -3994,27 +4458,28 @@ def not_checked_notes(
 ) -> "list[NotChecked]":
     """Say where *contract*'s promise is not checked, from what the suite collects.
 
-    Read through the suite's own functions: :func:`~tests.conformance._entry.space_for`
+    Read through the suite's own functions: :func:`~tests.conformance._entry.selected_cells`
     crosses each cell with the declared entries it admits (``entries_of``), and
     *applies* is the contract's domain rule, applied to that space as
     ``tests/conformance/conftest.py``'s ``pytest_generate_tests`` does. A host
     kind no collected cell reaches is outside the domain, and the clause says
     why in :func:`reader_narrowed`'s words; an entry that reaches fewer hosts
-    than the domain names where it is, or is not, checked.
+    than the domain names where it is, or is not, checked. So does a contract
+    asked only on the lab's test bed (:func:`venue_cells`), of the hosts beside it.
     """
-    from tests.conformance._entry import ENTRY_REASON, project, space_for
+    from tests.conformance._entry import ENTRY_REASON, project
 
-    cells = venue_cells(contract, cells)
     declared = entries_declared(contract)
     universe = project(cells)
-    reachable = space_for(contract, cells)
+    reachable = _asked_cells(contract, cells)
     collected = collected_cells(contract, cells, applies=applies)
     notes: "list[NotChecked]" = []
     # The domain note speaks only of hosts some declared entry reaches: a host
     # every entry withholds is not checked for the entry's reason, below.
     every = {(cell.kind, cell.cell.term) for cell in reachable}
     withheld = {(cell.kind, cell.cell.term) for cell in universe} - every
-    domain = {(cell.kind, cell.cell.term) for cell in collected}
+    everywhere = [cell for cell in reachable if applies is None or applies(cell)]
+    domain = {(cell.kind, cell.cell.term) for cell in everywhere}
     outside_kinds = sorted(
         {kind for kind, _ in every} - {kind for kind, _ in domain}, key=list(HOST_KIND_VOICE).index
     )
@@ -4032,6 +4497,20 @@ def not_checked_notes(
                 ),
             )
         )
+    not_in_the_lab = domain - {(cell.kind, cell.cell.term) for cell in collected}
+    if not_in_the_lab:
+        names = _join([_host_phrase(*pair) for pair in sorted(not_in_the_lab)])
+        notes.append(
+            NotChecked(
+                hosts=frozenset(not_in_the_lab),
+                short=f"not on {names}",
+                text=(
+                    f"Not checked on {names}, so not promised there: the suite asks this only of "
+                    "the hosts on the lab's test bed."
+                ),
+            )
+        )
+        domain -= not_in_the_lab
     for entry in declared:
         checked = {(cell.kind, cell.cell.term) for cell in collected if cell.entry == entry}
         missing = (domain | withheld) - checked
@@ -4042,14 +4521,17 @@ def not_checked_notes(
         admitted = {(cell.kind, cell.cell.term) for cell in reachable if cell.entry == entry}
         for left_out, among, reason in (
             (missing - admitted, admitted, ENTRY_REASON.get(entry)),
-            (missing & admitted, checked, reader_entry_narrowed(surface_id)),
+            (missing & admitted, checked, reader_entry_narrowed(surface_id, entry)),
         ):
             if left_out:
                 notes.append(_entry_note(entry, among=among, left_out=left_out, reason=reason))
     for unproven in VOICE[surface_id].unproven:
         about = frozenset(pair for pair in every if pair[0] in unproven.kinds)
         if not unproven.kinds or about:
-            notes.append(NotChecked(short=unproven.short, text=unproven.text, hosts=about))
+            notes += [
+                NotChecked(short=unproven.short, text=unproven.text, entry=entry, hosts=about)
+                for entry in unproven.entries or (None,)
+            ]
     return notes
 
 
@@ -4097,7 +4579,7 @@ def contract_rows(cells: "list[ResolvedCell] | None" = None) -> "list[ContractRo
     return [
         ContractRow(
             surface_id=surface.id,
-            capability=VOICE[surface.id].capability,
+            capabilities={entry: entry_capability(surface.id, entry) for entry in entries},
             contract=surface.contract,
             entries=entries,
             notes=notes,
@@ -4394,12 +4876,31 @@ class EntryVoice:
 
 
 #: Which command page each entry's promises are on: THE entry -> page mapping.
-#: Keyed by the entry vocabulary of ``tests/conformance/_entry.py``
-#: (``ALL_ENTRIES``); :func:`render_command_contracts` raises on an entry with no
-#: line here, so a new entry cannot reach the suite without a page.
+#: Keyed by the entry vocabulary of ``tests/conformance/_entry.py``;
+#: :func:`render_command_contracts` raises on a command entry (``ALL_ENTRIES``) with no
+#: line here, so a new one cannot reach the suite without a page. Any other entry is a
+#: section of the page it maps to, or is in :data:`UNPAGED_ENTRY_VOICE`.
 ENTRY_VOICE = {
     "run": EntryVoice(page="run", lead="With `run` you can"),
     "exec": EntryVoice(page="exec", lead="With `exec` you can"),
+    "session": EntryVoice(
+        page="run",
+        lead="On a named session you can",
+        heading="What a named session promises",
+        about=(
+            "`host.open_session(name)` opens a further shell session on the host, and you",
+            "run a command on it with the session's own `run`.",
+        ),
+    ),
+    "app_shell": EntryVoice(
+        page="run",
+        lead="In an application shell you can",
+        heading="What an application shell promises",
+        about=(
+            "An application shell is a program with a prompt of its own, such as a database",
+            "client, that you enter on a session and send commands to with its own `run`.",
+        ),
+    ),
 }
 
 
@@ -4560,9 +5061,13 @@ def _contract_page_header(source: str) -> "list[str]":
 
 def entries_on_page(command: str) -> "list[str]":
     """Return the entries :data:`ENTRY_VOICE` puts on *command*'s page, in entry order."""
-    from tests.conformance._entry import ALL_ENTRIES
+    from tests.conformance._entry import DECLARABLE_ENTRIES
 
-    return [entry for entry in ALL_ENTRIES if ENTRY_VOICE[entry].page == command]
+    return [
+        entry
+        for entry in DECLARABLE_ENTRIES
+        if entry in ENTRY_VOICE and ENTRY_VOICE[entry].page == command
+    ]
 
 
 def _check_page_mapping() -> None:
@@ -4852,7 +5357,7 @@ def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCel
             ]
             direct = {(cell.kind, cell.cell.term) for cell in collected if not is_leg(cell)}
             proxied = {(cell.kind, cell.cell.term) for cell in collected if is_leg(cell)}
-            sentences = [f"`{row.surface_id}`: you can {row.capability}."]
+            sentences = [f"`{row.surface_id}`: you can {row.capabilities[entry]}."]
             if direct:
                 sentences.append(f"Checked on {_hosts_by_terms(direct)}.")
             if proxied:
@@ -5049,20 +5554,23 @@ def render_contracts_overview(
             "page says, and only the narrower one is promised there, for every command:",
             "",
         ]
-        lines += [
-            f"- {_narrower_promise(surface_id, branch, limitations)}"
-            for surface_id, branch in narrower
-        ]
+        # A device with several narrower forms of one promise is one bullet that lists them.
+        forms: "dict[str, list[str]]" = {}
+        for surface_id, branch in narrower:
+            where, _, form = _narrower_promise(surface_id, branch, limitations).partition("\n")
+            forms.setdefault(where, []).append(form)
+        lines += ["\n".join([f"- {where}", *said]) for where, said in forms.items()]
         lines.append("")
     lines += ["(command-contracts-not-covered)=", "", "## What is not covered at all", ""]
     if not any(cell.proxied_login for cell in cells):
         if any(cell.proxied is not None for cell in cells):
             lines += [
                 "No host the conformance suite reaches has a **proxied** login of its",
-                "own. The suite gives some of its hosts one for a single promise: that",
-                "otto's own framing stays out of a command's output and out of the",
-                "console and the log files. Every other promise on these pages is",
-                "covered through a proxied login by unit tests only.",
+                "own. The suite gives some of its hosts one, and checks these promises",
+                "through it:",
+                f"{_join(_code(_through_a_proxied_login(rows)))}.",
+                "Every other promise on these pages is covered through a proxied login by",
+                "unit tests only.",
                 "",
             ]
         else:
@@ -5075,10 +5583,14 @@ def render_contracts_overview(
     lines += [
         "A docker container's `exec` is designed to follow its parent host's session",
         "({ref}`What a command's output holds <command-output-contract>`). otto's tests",
-        "reach two containers, an Alpine one and a CentOS one, for one row only: a",
-        "timed-out or cancelled `exec` there leaves its command running inside the",
-        "container today (issue #1200). Nothing else on these pages is promised for a",
-        "container.",
+        "reach two containers, an Alpine one and a CentOS one, and check these",
+        "promises there:",
+        f"{_join(_code(_in_a_container(rows)))}.",
+        "There `login-frame` is checked for a login from Python, with",
+        "{meth}`~otto.host.BaseHost.login`, and not for `otto host <id> login`.",
+        "`failure-container-stop` is broken: a timed-out or cancelled `exec` leaves",
+        "its command running inside the container today (issue #1200). Nothing else",
+        "on these pages is promised for a container.",
         "",
     ]
     lines += [
@@ -5218,7 +5730,7 @@ def _entry_table(entry: str, rows: "list[ContractRow]", notes: "list[str]") -> "
         "| --- | --- | --- |",
     ]
     lines += [
-        f"| {_esc(row.capability)} | {_esc(_not_checked_cell(row, entry, notes))} "
+        f"| {_esc(row.capabilities[entry])} | {_esc(_not_checked_cell(row, entry, notes))} "
         f"| `{row.surface_id}` |"
         for row in own
     ]
@@ -5283,7 +5795,7 @@ def render_command_page(
     ]
     for entry in entries:
         voice = ENTRY_VOICE[entry]
-        if entry == command:
+        if entry == command or not any(entry in row.entries for row in rows):
             continue
         lines += [
             "",

@@ -26,17 +26,15 @@ WHAT THIS CONTRACT IS ABOUT, declared rather than assumed: see
 
 import contextlib
 import dataclasses
-from collections.abc import AsyncIterator
 
 import pytest
 
-from otto.host.host import BaseHost
 from otto.result import CommandNotRunError, CommandResult
 from otto.utils import Status
 from tests.conformance._entry import issue, opened
+from tests.conformance._marks import mark_answer, mark_for, mark_is_there, mark_removed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._witness import scratch_file
 from tests.conftest import active_context
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -52,60 +50,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     ``TestADryRunOnAnOpenedEmbeddedHostWritesNothing``.
     """
     return resolved.vocabulary.leave_mark_template is not None
-
-
-def _mark_words(resolved: ResolvedCell, path: str) -> "list[str]":
-    """The leave and check commands for a mark at *path* (the domain admitted the cell)."""
-    words = resolved.vocabulary
-    leave, left = words.leave_mark_template, words.mark_left_template
-    why = f"{cell_label(resolved)}: the domain admitted a cell with no mark words"
-    assert leave is not None, why
-    assert left is not None, why
-    return [leave.format(path=path), left.format(path=path)]
-
-
-_PRESENT, _ABSENT = 0, 1
-"""The two answers of :attr:`~tests.conformance._vocabulary.Vocabulary.mark_left_template`."""
-
-
-def mark_answer(left: CommandResult) -> "bool | None":
-    """Whether the live check *left* found the mark: ``True``, ``False``, or ``None`` for no answer.
-
-    A completed check answers with its status and code: present
-    (``Success``, 0) or absent (``Failed``, 1). A timeout, a transport
-    error or any other code is no answer, never "absent".
-    """
-    if left.timed_out:
-        return None
-    if (left.status, left.retcode) == (Status.Success, _PRESENT):
-        return True
-    if (left.status, left.retcode) == (Status.Failed, _ABSENT):
-        return False
-    return None
-
-
-def _answered(resolved: ResolvedCell, left: CommandResult) -> bool:
-    """*left*'s answer, asserting it is one."""
-    found = mark_answer(left)
-    assert found is not None, (
-        f"{cell_label(resolved)}: the mark check gave no answer: status={left.status!r} "
-        f"retcode={left.retcode} timed_out={left.timed_out}"
-    )
-    return found
-
-
-@contextlib.asynccontextmanager
-async def _mark_removed(host: BaseHost, resolved: ResolvedCell, path: str) -> AsyncIterator[None]:
-    """Remove a mark the body left at *path*, live, also when the body failed."""
-    try:
-        yield
-    finally:
-        left = _mark_words(resolved, path)[1]
-        if _answered(resolved, await issue(host, resolved, left)):
-            removed = await issue(
-                host, resolved, resolved.vocabulary.remove_file_template.format(path=path)
-            )
-            assert removed.retcode == 0, f"{cell_label(resolved)}: {path} was not removed"
 
 
 def dry_run_mismatch(result: CommandResult, left: CommandResult, command: str) -> "str | None":
@@ -158,18 +102,16 @@ async def _issue_and_check(resolved: ResolvedCell, *, dry: bool) -> _Issued:
     call would use is open and writable when the dry run begins (a host's
     sessions open on first use), and the mark is asserted absent.
     """
-    path = scratch_file("dry-run")
-    leave, left = _mark_words(resolved, path)
+    mark = mark_for(resolved, "dry-run")
     declined = active_context(dry_run=True) if dry else contextlib.nullcontext()
-    async with opened(resolved) as host, _mark_removed(host, resolved, path):
-        before = await issue(host, resolved, left)
-        assert _answered(resolved, before) is False, (
-            f"{cell_label(resolved)}: {path} was there before the command was issued"
+    async with opened(resolved) as host, mark_removed(host, resolved, mark):
+        assert not await mark_is_there(host, resolved, mark), (
+            f"{cell_label(resolved)}: {mark.path} was there before the command was issued"
         )
         with declined:
-            result = await issue(host, resolved, leave)
-        found = await issue(host, resolved, left)
-    return _Issued(result, found, leave)
+            result = await issue(host, resolved, mark.leave)
+        found = await issue(host, resolved, mark.check)
+    return _Issued(result, found, mark.leave)
 
 
 @pytest.mark.entries("run", "exec")
@@ -204,6 +146,7 @@ async def test_control_a_command_issued_live_leaves_its_mark(resolved_cell: Reso
         f"{label}: a live `{issued.command}` left no mark the live check can find, so "
         f"the contract's check could never see a command that ran"
     )
-    assert dry_run_mismatch(issued.result, issued.left, issued.command) is not None, (
-        f"{label}: the comparison accepted a command that ran as a dry run"
+    why = dry_run_mismatch(issued.result, issued.left, issued.command)
+    assert "the device carries the mark" in (why or ""), (
+        f"{label}: the comparison did not see the mark of a command that ran: {why}"
     )
