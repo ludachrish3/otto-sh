@@ -29,6 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+from scripts import committed_list  # noqa: E402 -- path set up above
+
 BASELINE = REPO_ROOT / "scripts" / "duplicate_code_baseline.txt"
 SCAN_ROOTS = ["src/otto"]
 MIN_SIMILAR_LINES = 6
@@ -125,17 +128,12 @@ def read_baseline(path: Path) -> set[str]:
     """Read the pairs the baseline lists, comment and blank lines dropped."""
     if not path.exists():
         return set()
-    return {
-        line.strip()
-        for line in path.read_text().splitlines()
-        if line.strip() and not line.startswith("#")
-    }
+    return set(committed_list.list_lines(path.read_text()))
 
 
 def render_baseline(clones: list[Clone]) -> str:
     """Render the baseline file for *clones*: the header, then every key once, sorted."""
-    keys = sorted({c.key for c in clones})
-    return _BASELINE_HEADER + "".join(f"{k}\n" for k in keys)
+    return committed_list.render(_BASELINE_HEADER, (c.key for c in clones))
 
 
 @dataclass(frozen=True)
@@ -155,11 +153,10 @@ class Verdict:
 
 def compare(clones: list[Clone], baseline: set[str]) -> Verdict:
     """Split the report into pairs the baseline does not list and listed pairs that went."""
-    found = {c.key for c in clones}
-    return Verdict(
-        new=[c for c in clones if c.key not in baseline],
-        gone=sorted(baseline - found),
-    )
+    found = dict.fromkeys((c.key for c in clones), 1)  # a pair is listed or not
+    judged = committed_list.split(found, dict.fromkeys(baseline, 1))
+    new = set(judged.above)
+    return Verdict(new=[c for c in clones if c.key in new], gone=judged.below)
 
 
 def run_pylint(roots: list[str]) -> str:

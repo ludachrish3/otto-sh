@@ -582,7 +582,22 @@ def test_root_conftest_refuses_serial_timing_inside_an_xdist_worker(
 # losing its own motivating match is invisible until someone runs the other
 # subcommand. Both files therefore need the leg, and both say so only in prose
 # ("keep both in sync"). These two pins are that sentence, enforced.
+#
+# The shrinking-rules count (scripts/check_shrinking_rules.py) is a leg of both
+# too, on its own line: dropping either leg from either surface fails here.
 _RULE_TEST_ARGV = ("ast-grep", "test")
+_SHRINKING_CHECK = ("python", "scripts/check_shrinking_rules.py")
+
+
+def _is_rule_test(argv: "list[str]") -> bool:
+    """Whether *argv* runs the ast-grep rule tests."""
+    return argv[: len(_RULE_TEST_ARGV)] == list(_RULE_TEST_ARGV)
+
+
+def _is_shrinking_check(argv: "list[str]") -> bool:
+    """Whether *argv* runs the shrinking-rules count (not ``--write``, not ``--against``)."""
+    at = next((i for i in range(len(argv)) if tuple(argv[i : i + 2]) == _SHRINKING_CHECK), None)
+    return at is not None and not ({"--write", "--against"} & set(argv[at + 2 :]))
 
 
 def noxfile_session_commands(text: str, session: str) -> list[list[str]]:
@@ -605,17 +620,29 @@ def noxfile_session_commands(text: str, session: str) -> list[list[str]]:
     return []
 
 
+def _make_argvs(make_text: str, target: str) -> "list[list[str]]":
+    """Each live recipe line of *target* as words, from its first ``ast-grep`` or ``python``."""
+    out = []
+    for line in makefile_live_recipe(make_text, target):
+        words = line.strip().lstrip("@-+").split()
+        starts = [i for i, w in enumerate(words) if w in {"ast-grep", "python"}]
+        if starts:
+            out.append(words[starts[0] :])
+    return out
+
+
 def ast_grep_rule_test_gaps(make_text: str, nox_text: str) -> list[str]:
-    """Which of the two build files fails to RUN the ast-grep rule tests."""
+    """Which of the two build files fails to RUN the rule tests or the shrinking count."""
     gaps: list[str] = []
-    joined = " ".join(makefile_live_recipe(make_text, "lint-arch"))
-    if " ".join(_RULE_TEST_ARGV) not in joined:
-        gaps.append("Makefile lint-arch: no live `ast-grep test` recipe line")
-    if not any(
-        argv[: len(_RULE_TEST_ARGV)] == list(_RULE_TEST_ARGV)
-        for argv in noxfile_session_commands(nox_text, "lint")
-    ):
-        gaps.append('noxfile.py lint session: no `session.run("ast-grep", "test", ...)`')
+    surfaces = {
+        "Makefile lint-arch": _make_argvs(make_text, "lint-arch"),
+        "noxfile.py lint session": noxfile_session_commands(nox_text, "lint"),
+    }
+    for surface, argvs in surfaces.items():
+        if not any(_is_rule_test(a) for a in argvs):
+            gaps.append(f"{surface}: no live `ast-grep test`")
+        if not any(_is_shrinking_check(a) for a in argvs):
+            gaps.append(f"{surface}: no live `python scripts/check_shrinking_rules.py`")
     return gaps
 
 
@@ -624,53 +651,62 @@ def test_both_build_files_run_the_ast_grep_rule_tests() -> None:
         (_REPO / "Makefile").read_text(), (_REPO / "noxfile.py").read_text()
     )
     assert not gaps, (
-        "the architecture RULE TESTS (.ast-grep/rule-tests/) are not run by every "
-        "lint surface — `ast-grep scan` does not execute them, so a rule that stops "
-        "matching its own motivating snippet would fail nothing there:\n  " + "\n  ".join(gaps)
+        "the architecture RULE TESTS (.ast-grep/rule-tests/) or the shrinking count are not "
+        "run by every lint surface — `ast-grep scan` does not execute rule tests, so a rule "
+        "that stops matching its own motivating snippet would fail nothing there:\n  "
+        + "\n  ".join(gaps)
     )
+
+
+_GOOD_MAKE = (
+    "lint-arch: check-breaking\n"
+    '\t@$(SAY) "ast-grep: architecture pattern rules"\n'
+    "\t@uv run --group lint ast-grep scan src/otto web/src tests\n"
+    '\t@$(SAY) "ast-grep: rule tests"\n'
+    "\t@uv run --group lint ast-grep test --skip-snapshot-tests\n"
+    '\t@$(SAY) "shrinking rules"\n'
+    "\t@uv run python scripts/check_shrinking_rules.py\n"
+)
+_NOX_RULE_TESTS = '    session.run("ast-grep", "test", "--skip-snapshot-tests")\n'
+_NOX_CHECK = '    session.run("python", "scripts/check_shrinking_rules.py")\n'
+_GOOD_NOX = (
+    "def lint(session):\n"
+    '    """Runs ast-grep test on the rule tests."""\n'
+    '    session.run("ast-grep", "scan", "src/otto")\n' + _NOX_RULE_TESTS + _NOX_CHECK
+)
+_MAKE_RULE_TESTS = "\t@uv run --group lint ast-grep test --skip-snapshot-tests\n"
+_MAKE_CHECK = "\t@uv run python scripts/check_shrinking_rules.py\n"
 
 
 def test_rule_test_parity_scanner_flags_a_missing_leg() -> None:
-    """Positive controls: each half observed red, and neither greened by text."""
-    good_make = (
-        "lint-arch: check-breaking\n"
-        '\t@$(SAY) "ast-grep: architecture pattern rules"\n'
-        "\t@uv run --group lint ast-grep scan src/otto web/src tests\n"
-        '\t@$(SAY) "ast-grep: rule tests"\n'
-        "\t@uv run --group lint ast-grep test --skip-snapshot-tests\n"
-    )
-    good_nox = (
-        "def lint(session):\n"
-        '    """Runs ast-grep test on the rule tests."""\n'
-        '    session.run("ast-grep", "scan", "src/otto")\n'
-        '    session.run("ast-grep", "test", "--skip-snapshot-tests")\n'
-    )
-    assert ast_grep_rule_test_gaps(good_make, good_nox) == []
-    # The leg gone from each side in turn, and gone in the two shapes that
-    # leave its name behind: a SAY banner, and a tab-commented recipe line.
-    no_make_leg = good_make.replace(
-        "\t@uv run --group lint ast-grep test --skip-snapshot-tests\n", ""
-    )
-    assert ast_grep_rule_test_gaps(no_make_leg, good_nox) == [
-        "Makefile lint-arch: no live `ast-grep test` recipe line"
-    ]
-    commented_make = good_make.replace(
-        "\t@uv run --group lint ast-grep test", "\t# @uv run --group lint ast-grep test"
-    )
-    assert ast_grep_rule_test_gaps(commented_make, good_nox) != []
-    # no_make_leg still carries its SAY banner naming the rule tests: a line
-    # that only prints must never green the pin.
-    assert "ast-grep: rule tests" in no_make_leg
-    # A leg under a DIFFERENT target does not count as lint-arch having one.
-    other_target = no_make_leg + "\nlint-ts:\n\t@uv run --group lint ast-grep test\n"
-    assert ast_grep_rule_test_gaps(other_target, good_nox) != []
-    # nox: the docstring names the command, and a bare expression is not a run.
-    no_nox_leg = good_nox.replace(
-        '    session.run("ast-grep", "test", "--skip-snapshot-tests")\n',
-        '    print("ast-grep", "test")\n',
-    )
-    (gap,) = ast_grep_rule_test_gaps(good_make, no_nox_leg)
-    assert "noxfile.py lint session" in gap
+    """Positive controls: each leg observed red on each side, and none greened by text."""
+    assert ast_grep_rule_test_gaps(_GOOD_MAKE, _GOOD_NOX) == []
+    for leg, gap in (
+        (_MAKE_RULE_TESTS, "Makefile lint-arch: no live `ast-grep test`"),
+        (_MAKE_CHECK, "Makefile lint-arch: no live `python scripts/check_shrinking_rules.py`"),
+    ):
+        assert ast_grep_rule_test_gaps(_GOOD_MAKE.replace(leg, ""), _GOOD_NOX) == [gap]
+        # A tab-commented leg, whose SAY banner still names it, never greens the pin.
+        commented = _GOOD_MAKE.replace(leg, leg.replace("\t@", "\t# @"))
+        assert ast_grep_rule_test_gaps(commented, _GOOD_NOX) == [gap]
+        # A leg under a DIFFERENT target does not count as lint-arch having one.
+        elsewhere = _GOOD_MAKE.replace(leg, "") + "\nlint-ts:\n" + leg
+        assert ast_grep_rule_test_gaps(elsewhere, _GOOD_NOX) == [gap]
+    # --write and --against are not the count.
+    for flag in ("--write", "--against main"):
+        moved = _GOOD_MAKE.replace(_MAKE_CHECK, _MAKE_CHECK.replace(".py", f".py {flag}"))
+        assert ast_grep_rule_test_gaps(moved, _GOOD_NOX) == [
+            "Makefile lint-arch: no live `python scripts/check_shrinking_rules.py`"
+        ]
+    # nox: each run gone in turn, and a bare expression is not a run (the docstring
+    # names the rule tests and is not one either).
+    for run, gap in (
+        (_NOX_RULE_TESTS, "noxfile.py lint session: no live `ast-grep test`"),
+        (_NOX_CHECK, "noxfile.py lint session: no live `python scripts/check_shrinking_rules.py`"),
+    ):
+        assert ast_grep_rule_test_gaps(_GOOD_MAKE, _GOOD_NOX.replace(run, "")) == [gap]
+        printed = _GOOD_NOX.replace(run, run.replace("session.run", "print"))
+        assert ast_grep_rule_test_gaps(_GOOD_MAKE, printed) == [gap]
 
 
 # ── lane-leg membership ─────────────────────────────────────────────────────

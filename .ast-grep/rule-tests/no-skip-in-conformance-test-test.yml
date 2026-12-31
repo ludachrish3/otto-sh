@@ -1,0 +1,53 @@
+# Rule test for .ast-grep/rules/no-skip-in-conformance-test.yml.
+# `valid` snippets must NOT match, `invalid` snippets must. Run by
+# `make lint-arch` (`ast-grep test`), whose test dir is sgconfig.yml's
+# testConfigs entry.
+id: no-skip-in-conformance-test
+valid:
+# Other marks, and reading pytest's verdict, are not a skip.
+- |
+  @pytest.mark.parametrize("cell", cells)
+  def test_x(cell): ...
+- |
+  if hasattr(report, "wasxfail"):
+      ...
+- |
+  skipped = call.skipped
+invalid:
+- |
+  pytest.skip("no ssh on this host")
+- |
+  pytest.xfail("known defect")
+- |
+  @pytest.mark.skip(reason="later")
+  def test_a(): ...
+- |
+  @pytest.mark.skipif(sys.platform != "linux", reason="linux only")
+  def test_b(): ...
+- |
+  from pytest import skip
+  skip("no ssh")
+- |
+  asyncssh = pytest.importorskip("asyncssh")
+# Whatever the module is called.
+- |
+  import pytest as pt
+  pt.skip("no ssh")
+- |
+  pt.xfail("known defect")
+- |
+  @pt.mark.skipif(True, reason="x")
+  def test_c(): ...
+- |
+  from pytest import mark
+  @mark.skip(reason="later")
+  def test_d(): ...
+# Outside conftest.py even the hook's own spelling is refused.
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      known = expected(resolved, test_name)
+      return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)]
+- |
+  raise unittest.SkipTest("no ssh")
+- |
+  raise SkipTest

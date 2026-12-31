@@ -40,13 +40,23 @@ import tomli
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))  # run by path, only scripts/ is on sys.path
 from scripts import release_record  # noqa: E402
-from scripts.gate_stamp_common import GateError, _git, fetch_main, tree_hash  # noqa: E402
+from scripts.gate_stamp_common import (  # noqa: E402
+    GateError,
+    _git,
+    committed_text,
+    fetch_main,
+    tree_hash,
+)
 
 
 def _bumpversion_at(repo: Path, sha: str) -> dict:
     """Return the ``[tool.bumpversion]`` table of ``pyproject.toml`` at *sha*."""
+    text = committed_text(repo, sha, "pyproject.toml")
+    if text is None:
+        msg = f"{sha[:12]} has no pyproject.toml"
+        raise release_record.ReleaseError(msg)
     try:
-        return tomli.loads(_git(repo, "show", f"{sha}:pyproject.toml"))["tool"]["bumpversion"]
+        return tomli.loads(text)["tool"]["bumpversion"]
     except (tomli.TOMLDecodeError, KeyError, TypeError) as exc:
         raise release_record.ReleaseError(
             f"pyproject.toml at {sha[:12]} has no readable [tool.bumpversion] table ({exc!r})"

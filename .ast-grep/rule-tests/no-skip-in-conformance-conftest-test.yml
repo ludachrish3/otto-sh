@@ -1,0 +1,65 @@
+# Rule test for .ast-grep/rules/no-skip-in-conformance-conftest.yml.
+# `valid` snippets must NOT match, `invalid` snippets must. Run by
+# `make lint-arch` (`ast-grep test`), whose test dir is sgconfig.yml's
+# testConfigs entry.
+id: no-skip-in-conformance-conftest
+valid:
+# The one exemption: the strict, exception-bounded known-failure mark in its hook.
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      known = expected(resolved, test_name)
+      return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)]
+- |
+  if hasattr(report, "wasxfail"):
+      del report.wasxfail
+invalid:
+- |
+  pytest.skip("no ssh on this host")
+- |
+  @pytest.mark.skipif(True, reason="x")
+  def test_b(): ...
+# Each escape from the exemption.
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises, run=False)]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.xfail(reason=known.reason, strict=True, raises=None)]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.xfail(reason=known.reason, strict=False, raises=known.raises)]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.xfail(reason=known.reason, raises=known.raises)]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.skip(reason=known.reason)]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.skipif(True, reason=known.reason, strict=True, raises=known.raises)]
+- |
+  def other_hook(expected, resolved, test_name):
+      return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises).with_args(run=False)]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)] + [pytest.mark.skip]
+- |
+  def _expected_item_failure_marks(expected, resolved, test_name):
+      def inner():
+          return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)]
+      return inner()
+# Whatever the module is called.
+- |
+  pt.skip("no ssh")
+- |
+  @pt.mark.xfail(reason="x")
+  def test_c(): ...
+- |
+  pytest.importorskip("asyncssh")
+- |
+  raise unittest.SkipTest("no ssh")
+- |
+  raise SkipTest

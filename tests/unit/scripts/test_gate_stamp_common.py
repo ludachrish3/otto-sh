@@ -7,6 +7,7 @@ import pytest
 from scripts import coverage_stamp
 from scripts import gate_stamp_common as common
 from scripts import gate_tip as gt
+from tests._fixtures.gitrepo import TmpGitRepo, failing_ls_tree
 from tests.unit.scripts._gate_repos import _git
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -338,3 +339,24 @@ def test_run_git_names_a_spawn_failure_as_unavailable(tmp_path: Path, monkeypatc
     monkeypatch.setattr(common.subprocess, "run", no_spawn)
     with pytest.raises(common.GateError, match="git is not available"):
         common.run_git(tmp_path, "status")
+
+
+def test_committed_file_reads_bytes_tells_absent_from_unreadable_and_normalises_the_path(
+    tmp_path, monkeypatch
+):
+    repo = TmpGitRepo(tmp_path / "repo")
+    repo.write("scripts/x.py", "a\r\nb\n")
+    repo.commit("x")
+    read = common.committed_file
+    assert read(repo.root, "HEAD", "scripts/x.py") == common.CommittedFile(b"a\r\nb\n")
+    assert read(repo.root, "HEAD", "./scripts/x.py") == common.CommittedFile(b"a\r\nb\n")
+    assert read(repo.root, "HEAD", "scripts/../scripts/x.py").data == b"a\r\nb\n"
+    assert read(repo.root, "HEAD", "scripts/gone.py") == common.CommittedFile(None)
+    # A path outside the checkout is in no commit's tree: absent, as it always read.
+    assert read(repo.root, "HEAD", str(tmp_path / "outside.txt")) == common.CommittedFile(None)
+    assert read(repo.root, "HEAD", "../outside.txt") == common.CommittedFile(None)
+    assert "names no commit" in (read(repo.root, "no-such-rev", "scripts/x.py").error or "")
+    failing_ls_tree(monkeypatch)
+    failed = read(repo.root, "HEAD", "scripts/x.py")
+    assert failed.data is None
+    assert "simulated failure" in (failed.error or "")

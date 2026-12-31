@@ -10,6 +10,7 @@ imports nothing from the other scripts; they import it.
 import contextlib
 import fcntl
 import os
+import posixpath
 import re
 import subprocess
 import tempfile
@@ -52,8 +53,9 @@ def run_git(
 ) -> "subprocess.CompletedProcess[str]":
     """Run git in *repo* and return the completed process, whatever its exit status.
 
-    The one git spawn of ``gate_tip``, ``gate_scope`` and this module: *stdin* is fed
-    when given, *env* replaces the environment when given (``None`` inherits it).
+    The git spawn of ``gate_tip``, ``gate_scope`` and this module for text output, beside
+    :func:`committed_file`, which reads bytes: *stdin* is fed when given, *env* replaces
+    the environment when given (``None`` inherits it).
     Output is text, undecodable bytes replaced. A caller that reads the status itself
     (an exit 1 that means "no") calls this; one for which any non-zero exit is an error
     calls :func:`_git`. Only a failure to spawn git at all raises (:class:`GateError`).
@@ -81,6 +83,71 @@ def _git(repo: Path, *args: str, stdin: "str | None" = None) -> str:
         error.stderr = result.stderr.strip()
         raise error
     return result.stdout
+
+
+@dataclass(frozen=True)
+class CommittedFile:
+    """What a commit's tree holds at a path: its bytes, nothing, or a read that failed."""
+
+    data: "bytes | None"
+    """The file's exact bytes; ``None`` when the tree has no such file or it could not be read."""
+    error: "str | None" = None
+    """Why it could not be read; ``None`` when it was read or is absent."""
+
+
+def committed_file(
+    repo: Path, rev: str, rel: str, *, env: "dict[str, str] | None" = None
+) -> CommittedFile:
+    """Read *rel* in the tree of commit *rev*: the one lookup of a file at a commit.
+
+    Bytes, never text: text mode would translate CRLF line endings to LF, so a CRLF
+    hand edit would read back as the LF original. Absence is established, never
+    inferred from a failed read: *rev* is resolved to a commit, its tree is listed
+    for *rel*, and only a listed path is read. *rel* is normalised first
+    (``./scripts/x.py`` is ``scripts/x.py``); a path outside the checkout is in no
+    commit's tree, so it is absent. *env* replaces the environment when given
+    (``None`` inherits it). A failure to spawn git at all raises ``OSError``.
+    """
+    rel = posixpath.normpath(str(rel))
+    if posixpath.isabs(rel) or rel.split("/")[0] == "..":
+        return CommittedFile(None)
+
+    def git(*args: str) -> "subprocess.CompletedProcess[bytes]":
+        return subprocess.run(  # noqa: S603 -- fixed argv, no shell; `repo`/`rel` are ours
+            ["git", *args],  # noqa: S607 -- `git` via PATH
+            cwd=repo,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+
+    resolved = git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    sha = resolved.stdout.decode(errors="replace").strip()
+    if resolved.returncode != 0 or not sha:
+        return CommittedFile(None, f"{rev!r} names no commit in {repo}")
+    listed = git("ls-tree", "--name-only", "-z", sha, "--", str(rel))
+    if listed.returncode != 0:
+        why = listed.stderr.decode(errors="replace").strip()
+        return CommittedFile(None, f"git ls-tree {sha[:12]} -- {rel} failed in {repo}: {why}")
+    if str(rel) not in listed.stdout.decode(errors="replace").split("\0"):
+        return CommittedFile(None)
+    blob = git("cat-file", "blob", f"{sha}:{rel}")
+    if blob.returncode != 0:
+        why = blob.stderr.decode(errors="replace").strip()
+        return CommittedFile(None, f"{rel} at {sha[:12]} cannot be read in {repo}: {why}")
+    return CommittedFile(blob.stdout)
+
+
+def committed_text(repo: Path, rev: str, rel: str) -> "str | None":
+    """Return *rel*'s text at commit *rev* (strict UTF-8, newlines kept); ``None`` when absent.
+
+    Raises:
+        GateError: *rev* names no commit, or git failed to list or read the file.
+    """
+    found = committed_file(repo, rev, rel)
+    if found.error is not None:
+        raise GateError(found.error)
+    return None if found.data is None else found.data.decode("utf-8")
 
 
 def tree_state(repo: Path) -> TreeState:

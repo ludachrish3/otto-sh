@@ -19,6 +19,8 @@ message being equal); the changelog test and ``GitTimeline`` do.
 import subprocess
 from pathlib import Path
 
+import pytest
+
 _IDENTITY = {
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@t",
@@ -110,3 +112,15 @@ class TmpGitRepo:
             args.append("--allow-empty")
         self.git(*args)
         return self.git("rev-parse", "HEAD").strip()
+
+
+def failing_ls_tree(monkeypatch: "pytest.MonkeyPatch") -> None:
+    """Make every ``git ls-tree`` fail, as a corrupt object store or a killed git would."""
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if list(argv[:2]) == ["git", "ls-tree"]:
+            return subprocess.CompletedProcess(argv, 128, b"", b"fatal: simulated failure")
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)

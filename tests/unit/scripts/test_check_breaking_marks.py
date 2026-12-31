@@ -42,7 +42,7 @@ from scripts.check_breaking_marks import (
     removed_golden_lines,
     validate_range,
 )
-from tests._fixtures.gitrepo import TmpGitRepo
+from tests._fixtures.gitrepo import TmpGitRepo, failing_ls_tree
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -813,6 +813,41 @@ def test_merge_that_leaves_v2_is_refused_even_when_marked(tmp_path, capsys):
     merge = repo.git("rev-parse", "HEAD").strip()
     assert _run(repo, f"{merge}~1..{merge}") == 1
     assert "merge leaves api-snapshot v2" in capsys.readouterr().out
+
+
+def _v2_removal(repo):
+    _commit_dump(repo, _init(["f", "g"], "def f(): pass\ndef g(): pass\n"), "feat: f and g")
+    tip = _commit_dump(repo, _init(["f"], "def f(): pass\n"), "refactor(api): drop g")
+    return f"{tip}~1..{tip}"
+
+
+def _v2_merge(repo):
+    base = _commit_dump(repo, _init(["f"], "def f(): pass\n"), "feat: f")
+    repo.git("checkout", "-q", "-b", "side")
+    repo.write("README", "x\n")
+    repo.commit("docs: readme")
+    repo.git("checkout", "-q", "main")
+    repo.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+    return f"{base}..HEAD"
+
+
+@pytest.mark.parametrize("build", [_v2_removal, _v2_merge], ids=["v2-commit", "v2-merge"])
+def test_a_failed_lookup_stops_the_scan_instead_of_reading_as_no_golden(
+    tmp_path, capsys, monkeypatch, build
+):
+    """A golden git failed to list is not an absent one: no v1 rules, no skipped merge.
+
+    Read as absent, the commit would be judged by the v1 rules, which do not
+    read the dump. The scan stops with exit 2 and gives no verdict.
+    """
+    repo = TmpGitRepo(tmp_path)
+    rev_range = build(repo)
+    failing_ls_tree(monkeypatch)
+    assert _run(repo, rev_range) == 2
+    captured = capsys.readouterr()
+    assert "ls-tree" in captured.err
+    assert "simulated failure" in captured.err
+    assert "commit " not in captured.out
 
 
 def test_rollback_from_v2_to_v1_is_refused_even_when_marked(tmp_path, capsys):

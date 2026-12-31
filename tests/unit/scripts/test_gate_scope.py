@@ -17,7 +17,7 @@ from _pytest.mark.expression import Expression
 from scripts import check_breaking_marks
 from scripts import gate_scope as gs
 from scripts import gate_tip as gt
-from tests._fixtures.gitrepo import git_env
+from tests._fixtures.gitrepo import TmpGitRepo, failing_ls_tree, git_env
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance._venue import BED_ONLY_MODULES
@@ -3890,3 +3890,17 @@ def test_with_both_conformance_parts_hosted_the_tip_names_no_local_part_of_it(mo
     parts = gs.expand_parts(["make conformance-bed"])
     assert parts == ["make conformance-bed-unix", "make conformance-bed-guests"]
     assert all(gs.held_back(part) is not None for part in parts)
+
+
+def test_the_reader_tells_a_file_a_revision_lacks_from_one_git_failed_to_read(
+    tmp_path, monkeypatch
+):
+    repo = TmpGitRepo(tmp_path / "repo")
+    repo.write("a.py", "x = 1\n")
+    repo.commit("a")
+    read = gs._reader(repo.root, None)
+    assert read("HEAD", "a.py") == "x = 1\n"
+    assert read("HEAD", "gone.py") is None
+    failing_ls_tree(monkeypatch)
+    with pytest.raises(gs.GateScopeError, match="simulated failure"):
+        read("HEAD", "a.py")

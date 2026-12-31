@@ -92,3 +92,12 @@ def test_check_vocabulary_runs_exactly_the_guard_ci_runs_uninstrumented_and_seri
     assert prereqs == []
     assert recipe[-1].strip() == (f"@uv run pytest {guard} --no-cov -n 0 -q -p no:cacheprovider")
     assert re.search(r"^\.PHONY:.*\scheck-vocabulary(\s|$)", _MAKEFILE, re.MULTILINE)
+
+
+def test_check_breaking_compares_the_shrinking_list_from_the_start_of_its_range():
+    """The `--against` leg rides on the one resolved range; the script takes its merge base."""
+    recipe = [line.strip() for line in makefile_live_recipe(_MAKEFILE, "check-breaking")]
+    assert (
+        "@uv run python scripts/check_shrinking_rules.py --against "
+        "$(firstword $(subst .., ,$(RANGE)))"
+    ) in recipe

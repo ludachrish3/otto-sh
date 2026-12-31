@@ -817,8 +817,22 @@ jobs:
       # Whatever the event, a v2 golden at HEAD must open with exactly its two
       # header lines (dump spec §2.1); the pre-flight below says so, naming the
       # file, before the checker regenerates a single commit.
-      - name: check-breaking-marks — a public-API golden deletion must be marked
+      # The shrinking-rules list is compared with the list at the merge base
+      # of the range's start and HEAD (scripts/check_shrinking_rules.py
+      # --against, as `make check-breaking` runs it): no rule may count more
+      # places of a kind than there. It runs first, on the tree the lint job
+      # checked (a pull request's merged tree); only then may the marking
+      # check detach.
+      - name: check-breaking-marks — a public-API golden deletion must be marked, and no rule counts more places of a kind
         run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="${{ github.event.pull_request.base.sha }}..HEAD"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            RANGE="${{ github.event.before }}..HEAD"
+          else
+            RANGE="origin/main..HEAD"
+          fi
+          uv run python scripts/check_shrinking_rules.py --against "${RANGE%%..*}"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             if git show "${{ github.event.pull_request.base.sha }}:tests/unit/api_snapshot/public_api.txt" 2>/dev/null \
                 | grep -qxE '[[:space:]]*# api-snapshot v2[[:space:]]*' \
@@ -826,11 +840,6 @@ jobs:
                 | grep -qxE '[[:space:]]*# api-snapshot v2[[:space:]]*'; then
               git checkout -q --detach "${{ github.event.pull_request.head.sha }}"
             fi
-            RANGE="${{ github.event.pull_request.base.sha }}..HEAD"
-          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            RANGE="${{ github.event.before }}..HEAD"
-          else
-            RANGE="origin/main..HEAD"
           fi
           golden="$(mktemp)"
           trap 'rm -f "$golden"' EXIT

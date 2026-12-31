@@ -1,0 +1,79 @@
+id: no-skip-in-conformance-conftest
+language: python
+severity: error
+message: >-
+  a skip, or an expected failure outside the known-failure hook, in a
+  conformance test turns a cell into an outcome its author chose: a skip
+  reports nothing about the contract, and a hand-written xfail can absorb a
+  failure or be dropped from a lane. Declare the facts the contract needs so
+  the cell is not drawn where they do not hold. A known product defect is
+  declared to the module's expected-failure hook, which marks the item
+  strict and bounded by the declared exception, so the run fails when the
+  defect is fixed.
+note: >
+  Seen in tests/conformance/conftest.py: a call to `skip`, `xfail`,
+  `importorskip` or `SkipTest`, bare or as an attribute of any module
+  (`pytest.skip`, `pt.skip`, `unittest.SkipTest`), a `raise` of `SkipTest`,
+  and the `skip`, `skipif` and `xfail` marks whatever the module is called,
+  all but one: the list that `_expected_item_failure_marks` returns from its
+  own body, spelled exactly `[pytest.mark.xfail(reason=<anything>,
+  strict=True, raises=known.raises)]` with nothing chained after it, which
+  runs the contract, requires the declared exception and fails when the
+  defect is fixed (XPASS). Any other keyword (such as `run=False`), `strict`
+  not True, `raises` not `known.raises`, a call chained after it
+  (`.with_args(run=False)`), another expression around it, another mark or
+  another function is seen. Not seen: `pytest.mark` bound to another name
+  (`m = pytest.mark`, then `@m.skipif(...)`), and `pytest` itself imported
+  as `mark` (`import pytest as mark`, then `mark.importorskip(...)`, which
+  reads as a mark), which review owns. The rest of
+  tests/conformance is no-skip-in-conformance-test's. There was no other
+  place when the rule was written, so it is an ordinary rule: any match
+  fails `make lint-arch`.
+files:
+- tests/conformance/conftest.py
+utils:
+  # Each `inside` below is the direct parent: the mark is the call's function,
+  # the call the list's only element, the list what the hook's own body returns.
+  the-known-failure-mark:
+    kind: attribute
+    regex: '^pytest\.mark\.xfail$'
+    inside:
+      kind: call
+      pattern: 'pytest.mark.xfail(reason=$REASON, strict=True, raises=known.raises)'
+      inside:
+        kind: list
+        pattern: '[pytest.mark.xfail(reason=$REASON, strict=True, raises=known.raises)]'
+        inside:
+          kind: return_statement
+          inside:
+            kind: block
+            inside:
+              kind: function_definition
+              has:
+                field: name
+                regex: '^_expected_item_failure_marks$'
+rule:
+  any:
+  - all:
+    - kind: call
+    - has:
+        field: function
+        regex: '^([\w.]+\.)?(skip|xfail|importorskip|SkipTest)$'
+    # a mark called with arguments is the mark arm's
+    - not:
+        has:
+          field: function
+          regex: '(^|\.)mark\.\w+$'
+  # raise SkipTest, raise unittest.SkipTest: the class raised without a call
+  - all:
+    - kind: raise_statement
+    - has:
+        any:
+        - kind: identifier
+        - kind: attribute
+        regex: '^([\w.]+\.)?SkipTest$'
+  - all:
+    - kind: attribute
+    - regex: '^([\w.]+\.)?mark\.(skip|skipif|xfail)$'
+    - not:
+        matches: the-known-failure-mark
