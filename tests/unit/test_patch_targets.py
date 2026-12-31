@@ -48,8 +48,13 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import pytest
+
 from tests._fixtures._lazy_exports import lazy_export_map, lazy_facade_names
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
+
+# It checks names in the source tree. That otto imports on every Python is tested elsewhere.
+pytestmark = pytest.mark.interpreter_agnostic
 
 
 def _dotted(node: ast.AST) -> str | None:

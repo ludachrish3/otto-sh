@@ -20,6 +20,9 @@ from scripts.build_kmodcov_guest_images import GUEST_IDS, guest_assets, load_rec
 from tests._fixtures import kmodcov_guests, kmodcov_published_all
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 ROOT = CHECKOUT_ROOT
 PINS = ROOT / "tests" / "_fixtures" / "kmodcov_guest_pins.json"
 WORKFLOW = ROOT / ".github" / "workflows" / "kmodcov-guest-images.yml"

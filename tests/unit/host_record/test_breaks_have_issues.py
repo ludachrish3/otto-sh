@@ -37,6 +37,9 @@ from ._guarantee import (
 from ._record import row_key
 from ._store import committed_records
 
+# It reads the committed host record, which is made on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 LOGIN_STEPS = frozenset({"ssh-connect", "ssh-refused", "line-login"})
 """The steps that log in as an account (the predicates' own reading)."""
 

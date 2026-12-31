@@ -32,6 +32,9 @@ from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._registry_harness import NAME, FakeRegistry, closed_address, digest_of
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 COPIED = (
     "scripts/bed",
     "scripts/build_busybox_guest_images.py",

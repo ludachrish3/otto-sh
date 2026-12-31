@@ -50,6 +50,9 @@ import pytest
 from tests._fixtures.make_caps import makefile_session_cap
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
+# Its subject is how the test lanes select, bound and collect their tests.
+pytestmark = pytest.mark.interpreter_agnostic
+
 # ── Part A: every lane declares its own runaway guard ───────────────────────
 #
 # Floors, not values. The gate's job is to stop a bound reverting to an

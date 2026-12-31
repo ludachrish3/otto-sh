@@ -61,6 +61,9 @@ from tests.conformance._parts import NOT_THE_KNOWN, PartsFailed, parts_failed
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._vocabulary import POSIX
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _LOGIN, _OTHER, _PROXY = "modelled", "modelled-other", "modelled-proxy"
 _BARE = "modelled-bare"
 _SCRATCH = PurePosixPath("/modelled-scratch")

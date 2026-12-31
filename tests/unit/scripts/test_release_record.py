@@ -19,6 +19,9 @@ from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts.test_local_gate_status import _jobs, _runs
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _started = pg.process_start(os.getpid())
 assert _started is not None
 RUN = rr.RunIdentity(os.getpid(), _started)

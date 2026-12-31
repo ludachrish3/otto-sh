@@ -824,9 +824,9 @@ def tests_unit_repeat(session: nox.Session) -> None:
     pull request's wall clock, while the registry class above is now restored
     per test by the root conftest's ``_isolate_registries`` and the tmp-import
     class by ``purge_tmp_imports``; what the repeat still catches is the class
-    nobody has named yet. The ``interpreter_agnostic`` guards are left out:
-    they hold no process-global state, and repeating them is most of the job's
-    wall clock
+    nobody has named yet. The ``interpreter_agnostic`` modules are left out:
+    their subject is not otto in this process, whose state is what leaks, and
+    repeating them is most of the job's wall clock
     (see the ``-m`` comment below). Single-process is deliberate: under
     ``-n auto`` the repeated items scatter across workers, so within-module
     collisions become probabilistic and cross-module leaks (a later test

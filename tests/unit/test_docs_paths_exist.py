@@ -26,8 +26,13 @@ import tokenize
 from collections.abc import Iterator
 from functools import cache
 
+import pytest
+
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
+
+# It reads the source tree, which is the same on every Python.
+pytestmark = pytest.mark.interpreter_agnostic
 
 DOCS_PATH = re.compile(r"(?<![\w/.:-])docs/\w[\w.-]*(?:/\w[\w.-]*)*/?")
 """A path into the ``docs/`` tree, as source text spells one (no ``..`` prefix, no anchor)."""

@@ -19,6 +19,9 @@ from scripts.bed.runner_bed import BedError
 from tests.unit.scripts import test_runner_bed as bed_tests
 from tests.unit.scripts.test_runner_bed import Recorder
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 REGISTRY = "registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
 
 

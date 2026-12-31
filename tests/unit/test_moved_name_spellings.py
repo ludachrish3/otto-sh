@@ -81,8 +81,13 @@ import importlib.util
 import re
 from pathlib import Path
 
+import pytest
+
 from tests._fixtures.import_walk import module_of, resolve_import
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
+
+# It checks names in the source tree. That otto imports on every Python is tested elsewhere.
+pytestmark = pytest.mark.interpreter_agnostic
 
 SRC_ROOT = CHECKOUT_ROOT / "src" / "otto"
 THIS_FILE = Path(__file__).resolve()

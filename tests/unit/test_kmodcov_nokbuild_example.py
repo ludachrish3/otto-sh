@@ -21,6 +21,9 @@ import pytest
 
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# It runs a shell script and stand-ins for the compiler; none of otto runs.
+pytestmark = pytest.mark.interpreter_agnostic
+
 SCRIPT = CHECKOUT_ROOT / "docs" / "examples" / "kmodcov-clang-nokbuild" / "build.sh"
 
 # One stand-in for clang, ld, nm and readelf. Each call appends its argv to $STUB_LOG.

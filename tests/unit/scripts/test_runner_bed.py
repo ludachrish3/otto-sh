@@ -31,6 +31,9 @@ from tests._fixtures.labdata import flat_hosts
 from tests._fixtures.lane_labs import needed_labs
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 TABLE = hosts.read_hosts()
 HOSTS = ["test1", "test2", "test3"]
 ROLES = {"test1": "docker mysql console_server", "test2": "docker mysql console_host"}

@@ -35,6 +35,9 @@ from scripts.docs_tree import docs_sources
 from tests._fixtures.otto_modules import import_otto_modules
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# It checks names in the source tree. That otto imports on every Python is tested elsewhere.
+pytestmark = pytest.mark.interpreter_agnostic
+
 # The frozen rename inventory, spelled literally: this guard never reads the JSON.
 RENAMES = [
     {

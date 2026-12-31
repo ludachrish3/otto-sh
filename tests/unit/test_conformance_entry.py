@@ -38,6 +38,9 @@ from tests.conformance._entry import (
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import _rank, cell_label, draw
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 
 def lab_entry(resolved: ResolvedCell) -> dict:
     return host_data(resolved.cell.element, BED_TECH)
