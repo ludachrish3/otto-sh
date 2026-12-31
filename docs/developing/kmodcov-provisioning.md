@@ -1001,7 +1001,10 @@ bounded queue driven from a debugfs control file. `tests/project5/kmod/build.sh`
 builds the library out of tree from the fixture's vendored copy, then the demo
 in place against it, and checks both modules' `vermagic` before it calls the
 build a success; `tests/project5/build.sh` is the human entry point, running
-that script and then the container image's own `docker/build.sh`. The suite
+that script and then the container image's own `docker/build.sh`. The dev VM has no
+headers of its own kernel: name the module guests' tree with
+`KDIR=$(uv run python -c 'from scripts.bed.kernel_headers import build_tree; print(build_tree())') tests/project5/build.sh`
+(`make module-guests` unpacks it). The suite
 that drives the demo, `tests/project5/tests/test_kmod_demo.py`, never runs
 `cleanup`: its teardown unloads the demo and then the library, because the next
 `make kmodcov` column's demo, built by another compiler, cannot use a library

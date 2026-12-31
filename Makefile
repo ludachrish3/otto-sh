@@ -382,11 +382,11 @@ override CHAOS_LABS := unix busybox chaos
 override CHAOS_EMBEDDED_LABS := embedded
 override CONSOLE_RELEASE_LABS := embedded
 # The lab the module suites run in. It is the one definition's (tests/_fixtures/module_hosts.py):
-# `modules` when the view names it (a runner's), `unix` otherwise (the local bed's test1 and test2).
+# `modules`, the lab of the two module guests, on the local bed as on a runner.
 # The lane takes it as its `--needs-lab`, so a view that holds the lab the run will use is served
 # (none, which is the whole bed, always) and any other is refused before the lease. It is a
 # recursive variable on purpose: it is read where a recipe uses it, never when make reads this file.
-override MODULES_LAB = $(shell BED_LABS=$(call shell_word,$(BED_LABS)) uv run python -m tests._fixtures.module_hosts lab)
+override MODULES_LAB = $(shell uv run python -m tests._fixtures.module_hosts lab)
 # The labs the docs captures reach: the getting-started hosts, the quickstarts' hosts and the hosts
 # that load the kernel quickstart's module.
 override CAPTURES_LABS = $(sort unix busybox embedded $(MODULES_LAB))
@@ -1318,8 +1318,8 @@ coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection 
 # and reap, a parallel leg and, but for the modules part, its -n0 serial_timing twin.
 # The unix part touches only the unix lab's hosts, so it takes `bed_acquire_lab` and
 # BED_LABS=unix (or any view holding unix) serves it. The modules part loads kernel
-# modules on the module hosts, which are test1 and test2 of the unix lab locally and the module
-# guests of the lab `modules` on a runner, so its lab is MODULES_LAB (above). No module
+# modules in the module guests of the lab `modules`, which `make module-guests` starts, so its
+# lab is MODULES_LAB (above). No module
 # test is `serial_timing`, so the modules part runs one leg, which names no serial_timing
 # at all (a -n0 twin would select nothing and exit 5);
 # tests/unit/test_lane_invariants.py fails the day a module test carries the mark.
@@ -1333,7 +1333,7 @@ coverage-bed-unix: $(COVAPP_DIST) ## The unix part of `coverage-bed` (#1769): th
 	$(call bed_reap)
 	$(call bed_release)
 
-coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#1769): the bed-half tests marked `bed_modules`, which load a kernel module on a host. Uninstrumented, pass/fail. Hosted: GitHub's `bed` check runs it on the two module guests (BED_LABS=modules); a local run takes test1 and test2 of the unix lab (lab VMs). JUnit XML in reports/junit/coverage-bed-modules/.
+coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#1769): the bed-half tests marked `bed_modules`, which load a kernel module on a host. Uninstrumented, pass/fail. Hosted: GitHub's `bed` check runs it on the two module guests (BED_LABS=modules); a local run starts them (`make module-guests`) behind test1 and test2 (lab VMs). JUnit XML in reports/junit/coverage-bed-modules/.
 	$(call bed_acquire_lab,coverage-bed-modules,$(MODULES_LAB))
 	$(call bed_reap)
 	$(call module_guests) $(call bed_fail)
@@ -1744,7 +1744,7 @@ shell-transcripts: ## Record the raw buffer every bed Zephyr guest, one BusyBox 
 # kmod and docker coverage e2es already run under `make nox` at release with
 # the system gcc; this lane is the rest of otto_kmodcov's promise — any gcc,
 # clang, another ISA — and it is opt-in because it needs what only the dev
-# VM has: gcc 9 to 14 and clang 18 installed, the bed to load each build on,
+# VM has: gcc 9 to 14 and clang 18 installed, the module guests to load each build in,
 # a prepared kernel source tree for the cross build, and the provisioned
 # kernel set (scripts/provision_kmodcov_kernels.sh; docker with the
 # qemu-x86_64 binfmt) for the per-kernel build columns. A compiler or tree
@@ -1789,9 +1789,10 @@ KMODCOV_MATRIX_CANDIDATE := reports/.kmodcov-matrix-candidate.json
 # lane is red (the lane's own exit status still wins);
 # `make release-kmodcov-matrix` copies the judged candidate over the matrix.
 # The lane takes the bed lease, reaps and drives the real bed: do not dry-run it.
-kmodcov: ## Run the otto_kmodcov toolchain proofs (`kmodcov`-marked; excluded from every default lane): rebuild the kernel-module fixture with each compiler in KMODCOV_TOOLCHAINS and run the kmod coverage e2e on the bed per compiler, then build it for every kernel in KMODCOV_KERNELS: the x86_64 cross build from the source tree at KMODCOV_CROSS_KDIR on the host, and each provisioned kernel under KMODCOV_KERNELS_DIR inside a container image of its own era (scripts/provision_kmodcov_kernels.sh), then run the conformance suite and its four symbol-version controls on each plain guest cell in KMODCOV_GUEST_CELLS (one boot per cell and one per control, one guest at a time on test1), one round trip under the kernel's checks on each debug guest, and the paired module-vs-kernel-method run on each kernel-gcov twin in KMODCOV_METHOD_GUESTS. Each guest's build tree is staged just before its cells and removed after (KMODCOV_STAGE_TREES=1, the default; 0 uses the trees already provisioned). Dev VM only; a missing compiler, tree or image FAILS. Invoked through `make release-kmodcov-matrix` by `make release`. JUnit XML lands in reports/junit/kmodcov/. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.kmodcov-matrix-candidate.json and a downgrade fails the lane; `make release-kmodcov-matrix` copies the judged candidate over the matrix.
+kmodcov: ## Run the otto_kmodcov toolchain proofs (`kmodcov`-marked; excluded from every default lane): rebuild the kernel-module fixture with each compiler in KMODCOV_TOOLCHAINS and run the kmod coverage e2e in the module guests per compiler, then build it for every kernel in KMODCOV_KERNELS: the x86_64 cross build from the source tree at KMODCOV_CROSS_KDIR on the host, and each provisioned kernel under KMODCOV_KERNELS_DIR inside a container image of its own era (scripts/provision_kmodcov_kernels.sh), then run the conformance suite and its four symbol-version controls on each plain guest cell in KMODCOV_GUEST_CELLS (one boot per cell and one per control, one guest at a time on test1), one round trip under the kernel's checks on each debug guest, and the paired module-vs-kernel-method run on each kernel-gcov twin in KMODCOV_METHOD_GUESTS. Each guest's build tree is staged just before its cells and removed after (KMODCOV_STAGE_TREES=1, the default; 0 uses the trees already provisioned). Dev VM only; a missing compiler, tree or image FAILS. Invoked through `make release-kmodcov-matrix` by `make release`. JUnit XML lands in reports/junit/kmodcov/. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.kmodcov-matrix-candidate.json and a downgrade fails the lane; `make release-kmodcov-matrix` copies the judged candidate over the matrix.
 	$(call bed_acquire,kmodcov)
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "pytest: otto_kmodcov toolchain proofs ($(KMODCOV_TOOLCHAINS); kernels $(KMODCOV_KERNELS); guest cells $(or $(KMODCOV_GUEST_CELLS),the default set); method guests $(or $(KMODCOV_METHOD_GUESTS),every published twin); tree staging $(KMODCOV_STAGE_TREES); cross tree $(KMODCOV_CROSS_KDIR))"
 	@OTTO_KMODCOV_TOOLCHAINS="$(KMODCOV_TOOLCHAINS)" OTTO_KMODCOV_CROSS_KDIR="$(KMODCOV_CROSS_KDIR)" OTTO_KMODCOV_KERNELS="$(KMODCOV_KERNELS)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_GUEST_CELLS="$(KMODCOV_GUEST_CELLS)" OTTO_KMODCOV_METHOD_GUESTS="$(KMODCOV_METHOD_GUESTS)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)" \
 	    timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_TIMEOUT) \

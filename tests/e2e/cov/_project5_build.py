@@ -6,7 +6,7 @@ Two things both bed e2es need, and one the kmodcov build e2e needs:
   a product verb (``stage``/``install``/``uninstall``/``get_product_logs``
   are reachable only from the project-CLI actions, ``otto install`` and
   friends) — each test class installs only its OWN products, on the hosts it
-  itself selects: ``TestKmodDemo`` on test1/test2, ``TestCovContainer`` on
+  itself selects: ``TestKmodDemo`` in the two module guests, ``TestCovContainer`` on
   test3. So the kmod e2e needs only the kernel-module half built
   (``ensure_kmod_artifacts``, which runs ``tests/project5/kmod/build.sh`` —
   the kernel half alone, not the whole fixture's ``build.sh``), and the
@@ -144,7 +144,7 @@ class Toolchain:
     no matrix column.
     """
     kernel_release: str = ""
-    """The kernel release the modules were built for (the bed's running kernel
+    """The kernel release the modules were built for (the module guests' kernel
     for a bed build; the cross tree's ``include/config/kernel.release``)."""
     image_sha256: str = ""
     """The guest kernel image that booted, once it was compared with the pin.

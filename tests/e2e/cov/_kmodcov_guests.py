@@ -17,6 +17,7 @@ idle serial terminal stalls until the kernel next prints.
 import asyncio
 import contextlib
 import dataclasses
+import os
 import shlex
 import sys
 from collections.abc import Iterator
@@ -27,7 +28,10 @@ from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
+from scripts.bed import module_guests
+from scripts.bed.common import BedError
 from tests._ambient_env import ambient
+from tests._fixtures import module_hosts
 from tests._fixtures.kmodcov_guests import GUEST_HOME, GUESTS, pinned_sha256, release_of, tree_id
 from tests._fixtures.labdata import element_for, host_data
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -188,7 +192,9 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
 
     A unit that is already active is refused, never reused: its kernel log and
     boot time would not be this boot's, and it is not this session's to stop.
-    An installed kernel image that is not the pinned one is refused before the start
+    It is refused too while a module guest runs, or cannot be asked whether it does
+    (:class:`ModuleGuestRunning`): the two kinds of guest never run side by side on one machine's
+    memory. An installed kernel image that is not the pinned one is refused before the start
     (:class:`GuestImageMismatch`). It is hashed again once the guest has logged in, when
     QEMU has long read it: a provisioner may have replaced it between the first hash and
     the start, so an image that is no longer the pin fails the same way, and the unit is stopped.
@@ -202,6 +208,7 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
     _rc, state = _hop(f"systemctl is-active {shlex.quote(unit)}")
     if state.strip() == "active":
         raise GuestAlreadyRunning(f"{unit} is already active on {HOP}; refusing to reuse it")
+    _refuse_beside_module_guests(guest_id)
     # Read once: both checks hold the image to one pin, whatever happens to the pin file.
     pinned = pinned_sha256(f"{guest_id}.bzImage")
     _verify_image(guest_id, pinned, "not started")
@@ -242,6 +249,55 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
 
 class GuestAlreadyRunning(AssertionError):  # noqa: N818 -- reads as the state it reports
     """The guest's unit was active before this session started it."""
+
+
+@contextlib.contextmanager
+def module_guests_of_this_process() -> Iterator[None]:
+    """Hold the module guests for a process that loads modules in them, then stop them.
+
+    The guests are the lane's (``make kmodcov`` started them); this process must be in the run
+    that holds the lease, and finds both ready, before its first test. Whatever happens in the
+    tests, the guests are settled at the end (:func:`scripts.bed.module_guests.leave`): an
+    old-kernel guest is refused while one runs. A guest lost during the run, a stop that did not
+    take or a hop that did not answer is an error of the caller.
+
+    Raises:
+        BedError: The lease is not this run's, or the settling found a fault.
+        GuestsNotReadyError: A guest is not ready or the headers are not unpacked.
+    """
+    cell = module_hosts.bed_cell()
+    me = os.getpid()
+    module_guests.hold(cell, me)
+    try:
+        module_hosts.require_guests()
+        yield
+    finally:
+        module_guests.leave(cell, me)
+
+
+class ModuleGuestRunning(AssertionError):  # noqa: N818 -- reads as the state it reports
+    """A module guest behind the hop is not stopped, or the hop did not say: no old-kernel guest."""
+
+
+def _refuse_beside_module_guests(guest_id: str) -> None:
+    """Refuse *guest_id* while the module guest behind its hop is not stopped, or cannot be asked.
+
+    Only the guest behind :data:`HOP` is asked: the two kinds share the memory of one machine.
+    """
+    try:
+        up = module_guests.running(module_hosts.bed_cell(), [HOP])
+    except BedError as exc:
+        raise ModuleGuestRunning(
+            f"kmodcov guest {guest_id} not started: the module guests could not be asked ({exc}); "
+            "an old-kernel guest never runs beside a module guest"
+        ) from exc
+    if up:
+        raise ModuleGuestRunning(
+            f"kmodcov guest {guest_id} not started: {', '.join(up)} runs, and an old-kernel guest "
+            "never runs beside a module guest; stop it with `make bed-reap`. In `make kmodcov` the "
+            "compiler tests (test_kmodcov_toolchains_e2e.py) stop the module guests at their end: "
+            "this run may have left them out"
+        )
 
 
 class GuestImageMismatch(AssertionError):  # noqa: N818 -- reads as the state it reports

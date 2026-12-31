@@ -34,26 +34,36 @@ def pytest_runtest_makereport(item, call):
     return report
 
 
+def _loads_in_module_guests(item) -> bool:
+    """Whether *item* of the kmodcov lane loads its modules in the module guests (``bed_modules``).
+
+    The compiler tests: every other kmodcov item starts an old-kernel guest of its own.
+    """
+    return (
+        item.get_closest_marker("kmodcov") is not None
+        and item.get_closest_marker("bed_modules") is not None
+    )
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(items):
-    """Run every item of one guest build tree together, whichever module it is in.
+    """Order the lane's items: the compiler tests first, then each guest build tree together.
 
-    The conformance cells and the version controls of a cell share its tree; grouped
-    by tree (``tree_grouped_order``), one staging of it serves both modules. Within a
-    tree the conformance cells run first, so the version controls reuse their builds
-    whatever order pytest-randomly collected the modules in (this hook runs last).
-    Items of no cell keep their order.
+    The compiler tests load in the module guests, which never run beside an old-kernel guest;
+    they run first and stop the guests at their end. The conformance cells and the version
+    controls of a cell share its tree; grouped by tree (``tree_grouped_order``), one staging of
+    it serves both modules. Within a tree the conformance cells run first, so the version
+    controls reuse their builds whatever order pytest-randomly collected the modules in (this
+    hook runs last). Items of no cell keep their order.
     """
     columns = [
         item.callspec.params.get("kmodcov_guest") if hasattr(item, "callspec") else None
         for item in items
     ]
-    if not any(columns):
-        return
-    tree_of = {c.column: c.kernel_id for c in cells_from_env()}
+    tree_of = {c.column: c.kernel_id for c in cells_from_env()} if any(columns) else {}
     order = tree_grouped_order(
         [
-            (tree_of.get(c) if c else None, item.path.name)
+            (tree_of.get(c) if c else None, item.path.name, _loads_in_module_guests(item))
             for c, item in zip(columns, items, strict=True)
         ]
     )

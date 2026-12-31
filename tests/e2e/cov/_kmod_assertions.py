@@ -10,11 +10,13 @@ gcc's branch folding (the four-arc ``-ERANGE`` compare and its per-arc
 count) stay in the routine e2e's own module.
 """
 
+import contextlib
 import re
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
+from otto import layout
 from otto.coverage.capture.model import Capture, CaptureFileCov
 from otto.coverage.store.model import CoverageStore, FileRecord
 from tests._fixtures.module_hosts import (
@@ -24,6 +26,7 @@ from tests._fixtures.module_hosts import (
     check_kernel_releases,
     module_hosts,
 )
+from tests.e2e._otto_subprocess import PROJECT5, run_otto
 from tests.e2e.cov._project5_build import DEMO_SRC, _hits, _line_of, _record
 
 DEMO = "otto_kmod_demo"
@@ -74,7 +77,7 @@ def capture_file(capture: Capture, name: str) -> CaptureFileCov | None:
 
 
 def assert_only_the_demo_is_fetched_from_the_two_hosts(cov_dir: Path) -> None:
-    # The suite's own fixture installs only on test1/test2 — otto test never
+    # The suite's own fixture installs only on the module guests — otto test never
     # touches a product verb, so no other host's leaf (in particular, no
     # container leaf on test3) can appear.
     # Dot entries are otto's own (the metadata sidecar); the capture's
@@ -294,7 +297,6 @@ def _settle_into(
     host_id: str,
     steps: "Sequence[list[str]]",
     modules: "Sequence[str]",
-    hosts: ModuleHosts,
 ) -> None:
     def verb(argv: list[str]) -> None:
         result = run(host_id, argv)
@@ -303,9 +305,8 @@ def _settle_into(
 
     for argv in steps:
         sweep.attempt(f"{host_id}: {' '.join(argv)}", lambda argv=argv: verb(argv))
-    if hosts.guests:
-        sweep.attempt(f"{host_id}: cleanup", lambda: verb(["cleanup"]))
-        sweep.attempt(f"{host_id}: is-clean", lambda: verb(["is-clean"]))
+    sweep.attempt(f"{host_id}: cleanup", lambda: verb(["cleanup"]))
+    sweep.attempt(f"{host_id}: is-clean", lambda: verb(["is-clean"]))
     sweep.expect_unloaded(
         host_id, modules, lambda: "\n".join(_on(run, host_id, "cat /proc/modules"))
     )
@@ -316,21 +317,19 @@ def settle_through_otto(
     host_id: str,
     steps: "Sequence[list[str]]",
     modules: "Sequence[str]",
-    hosts: ModuleHosts = _DEFINITION,
 ) -> None:
     """Leave nothing of a case on *host_id*: try every verb of *steps*, then ask the host.
 
-    Each of *steps* is the argv after the host id. On a runner's guests ``cleanup`` follows and
-    ``is-clean`` must then hold, so no staged file and no counter stays; the local bed's hosts
-    get *steps* alone. Last, the host is asked what is loaded, and any of *modules* (what the
-    case loads, no more: a module someone else holds is not its failure) still there fails the
-    clean-up.
+    Each of *steps* is the argv after the host id. ``cleanup`` follows and ``is-clean`` must then
+    hold, so no staged file and no counter stays. Last, the host is asked what is loaded, and any
+    of *modules* (what the case loads, no more: a module someone else holds is not its failure)
+    still there fails the clean-up.
 
     Raises:
         CleanupError: A step failed, a module is still loaded, or the host could not be asked.
     """
     sweep = Sweep()
-    _settle_into(sweep, run, host_id, steps, modules, hosts)
+    _settle_into(sweep, run, host_id, steps, modules)
     sweep.finish()
 
 
@@ -340,12 +339,65 @@ def leave_guests_clean(run: RunOnHost, hosts: ModuleHosts = _DEFINITION) -> None
     The child unloads what it loaded but cannot clean up: ``otto test`` collects the counters
     after its sessions end (``src/otto/suite/run.py``, ``sessions.run()`` and then
     ``_post_run_coverage_beside``), and ``cleanup`` removes them. So the suite that started the
-    run calls this when its assertions are done, on every path. The local bed's hosts are left
-    as the run leaves them.
+    run calls this when its assertions are done, on every path.
     """
-    if not hosts.guests:
-        return
     sweep = Sweep()
     for host_id in hosts.ids:
-        _settle_into(sweep, run, host_id, [], DEMO_MODULES, hosts)
+        _settle_into(sweep, run, host_id, [], DEMO_MODULES)
     sweep.finish()
+
+
+# ---- the one runner of the demo suites ----------------------------------------------------------
+
+
+def run_otto_in_module_lab(argv: "list[str]", *, xdir: Path, timeout: int):
+    """Run ``otto`` with *argv* in project5, in the module hosts' lab (a report: with ``unix`` too).
+
+    Raises:
+        AssertionError: It exited non-zero; the message holds its output.
+    """
+    hosts = module_hosts()
+    lab = hosts.report_lab if argv[:2] == ["cov", "report"] else hosts.lab
+    result = run_otto(argv, xdir=xdir, roots=PROJECT5, lab=lab, timeout=timeout)
+    if result.returncode != 0:
+        raise AssertionError(
+            f"otto --lab {lab} {' '.join(argv)} exited {result.returncode}\n"
+            f"{result.stdout}\n{result.stderr}"
+        )
+    return result
+
+
+def run_on_module_host(host_id: str, argv: "list[str]", *, xdir: Path, timeout: int = 120):
+    """``otto host <host_id> <argv>`` in project5, in the module hosts' lab."""
+    return run_otto(
+        ["host", host_id, *argv],
+        xdir=xdir,
+        roots=PROJECT5,
+        lab=module_hosts().lab,
+        timeout=timeout,
+    )
+
+
+@contextlib.contextmanager
+def guests_cleaned_after(xdir: Path) -> Iterator[None]:
+    """The run's counters are collected and read inside; the guests are cleaned on every path."""
+    try:
+        yield
+    finally:
+        leave_guests_clean(
+            lambda host_id, argv: run_on_module_host(host_id, argv, xdir=xdir, timeout=300),
+            module_hosts(),
+        )
+
+
+def run_demo_suite(suite: str, *, xdir: Path, report_dir: Path) -> Path:
+    """Run project5's *suite* with coverage, then report it; return the run's log directory.
+
+    The caller reads the run's counters inside :func:`guests_cleaned_after`.
+    """
+    run_otto_in_module_lab(["test", "--cov", "--cov-clean", suite], xdir=xdir, timeout=900)
+    (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
+    run_otto_in_module_lab(
+        ["cov", "report", str(log_dir), "--dir", str(report_dir)], xdir=xdir, timeout=120
+    )
+    return log_dir

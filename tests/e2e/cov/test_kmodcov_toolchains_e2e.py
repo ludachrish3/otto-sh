@@ -1,40 +1,64 @@
-"""otto_kmodcov toolchain matrix: the kmod coverage e2e once per compiler, on the unix bed.
+"""otto_kmodcov toolchain matrix: the kmod coverage e2e once per compiler, in the module guests.
 
+    make kmodcov KMODCOV_TOOLCHAINS=gcc-9,gcc-10,gcc-11,gcc-12,gcc-13,gcc-14,clang
+
+or this file alone, in a shell that holds the bed and has started the guests:
+
+    make bed-lease PURPOSE="toolchains"
+    make module-guests
     OTTO_KMODCOV_TOOLCHAINS=gcc-9,gcc-10,gcc-11,gcc-12,gcc-13,gcc-14,clang \\
         uv run pytest tests/e2e/cov/test_kmodcov_toolchains_e2e.py -n0 --no-cov
 
 (`make kmodcov` sets the variable from KMODCOV_TOOLCHAINS and runs this together
-with the cross build.) For each compiler the kernel-module fixture is rebuilt
-for the running kernel — CC=<name> for a gcc, with the older-gcc overrides
+with the cross build, after it started the module guests.) For each compiler the
+kernel-module fixture is rebuilt for the kernel of the module guests
+(``tests/_fixtures/module_hosts.py``: the headers of its release, not this
+machine's own kernel) — CC=<name> for a gcc, with the older-gcc overrides
 when the kernel was configured for a newer one; LLVM=1 with the gcc-kernel
 overrides for clang (tests/e2e/cov/_project5_build.py has both) — the demo's
 .init_array bracket is checked in the .ko, and the routine kmod e2e's
 compiler-independent assertions run through the shared helpers on a real
 ``otto test --cov`` run. otto reads each host's counters with the gcov the
 counters' own stamp names (``gcov-N`` for a gcc, ``llvm-cov`` for clang, from
-PATH), so the bed hosts are left unconfigured for every compiler, clang
+PATH), so the module guests are left unconfigured for every compiler, clang
 included, and the run's green is that discovery's proof. Unset or empty, the
 variable means the system's default compiler, so this module never collects
 an empty, skipped parameter set; a compiler that is not installed FAILS the
 run naming it — a release must be able to trust a green here, so nothing skips. Carries `kmodcov`:
 excluded from every default lane, selected by `make kmodcov`, which
 `make release` invokes. Pinned to one xdist worker like the routine e2e:
-both hosts' modules and /var/cov/otto_kmod_demo are shared bed state.
+both guests' modules and /var/cov/otto_kmod_demo are shared bed state.
+
+The module guests never run beside an old-kernel guest (the lane's other tests each boot one),
+so this module runs first (``tests/e2e/cov/conftest.py`` orders it), holds the lease and finds
+both guests ready before its first test, and stops them after its last
+(:func:`~tests.e2e.cov._kmodcov_guests.module_guests_of_this_process`): a guest that was lost
+meanwhile or a stop that did not take is an error of this module.
 """
 
 import asyncio
+import contextlib
 import re
 import subprocess
 import uuid
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
 from otto import layout
+from otto.context import OttoContext, set_context
 from otto.coverage.store.model import CoverageStore
-from otto.host.factory import create_host_from_dict
 from tests._ambient_env import ambient
-from tests._fixtures.labdata import element_for, host_data
-from tests.e2e._otto_subprocess import PROJECT5, run_otto
+from tests._fixtures.labdata import load_tech_lab, register_custom_hosts
+from tests._fixtures.module_hosts import (
+    DEMO_MODULES,
+    MODULE_TEST_TIMEOUT_S,
+    Sweep,
+    module_hosts,
+    require_kernel_release,
+)
+from tests._fixtures.run_state import preserved_run_state
 from tests.e2e.cov._kmod_assertions import (
     assert_exit_routine_lines_are_hit_once_per_host,
     assert_mid_suite_dump_does_not_double_count,
@@ -45,7 +69,10 @@ from tests.e2e.cov._kmod_assertions import (
     assert_run_log_reports_the_library_loaded_on_demand,
     assert_store_has_the_three_demo_files,
     assert_three_gcda_per_host,
+    guests_cleaned_after,
+    run_demo_suite,
 )
+from tests.e2e.cov._kmodcov_guests import module_guests_of_this_process
 from tests.e2e.cov._project5_build import (
     BUILD,
     DEMO2_SRC,
@@ -58,15 +85,21 @@ from tests.e2e.cov._project5_build import (
     toolchain,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.kmodcov, pytest.mark.xdist_group("coverage_e2e")]
+# `bed_modules`: every test here builds, loads or unloads the demo modules in the module guests.
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.bed_modules,
+    pytest.mark.kmodcov,
+    pytest.mark.timeout(MODULE_TEST_TIMEOUT_S),
+    pytest.mark.xdist_group("coverage_e2e"),
+]
 
-_LAB = "unix"
+_HOSTS = module_hosts()
 _NAMES = [n.strip() for n in ambient("OTTO_KMODCOV_TOOLCHAINS", "").split(",") if n.strip()] or [
     "default"
 ]
 _GCOV_CONSTRUCTORS = {"_sub_I_00100_0", "__llvm_gcov_init"}
 
-_CONTROL_HOST = "test1"
 _LIBRARY = "otto_kmodcov"
 _DEMO = "otto_kmod_demo"
 _DEMO2 = "otto_kmod_demo2"
@@ -74,6 +107,13 @@ _DEMO2 = "otto_kmod_demo2"
 # per family: what the loader's own refusal has to be about under the family
 # rule (kmodcov-reference.md, "Another kernel, ISA or compiler").
 _FAMILY_SYMBOLS = ("__gcov_init", "llvm_gcov_init")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_guests():
+    """The module guests for this module's tests; stopped after the last, whatever it did."""
+    with module_guests_of_this_process():
+        yield
 
 
 @pytest.fixture(scope="module", params=_NAMES, ids=_NAMES)
@@ -126,58 +166,99 @@ def _assert_the_log_refused_this_demo(log: str, built_with, foreign) -> None:
     )
 
 
-async def _refusal_on_the_bed(foreign_ko) -> "tuple[bool, str, list[str]]":
-    """Load this column's library on the bed, try the foreign demo, read the kernel log.
+@contextlib.contextmanager
+def _module_guests_of_the_lab() -> Iterator[list[Any]]:
+    """Both module guests, in the order of the definition, built from the lab ``modules``.
 
-    Answers ``(demo_load_ok, kernel log after the marker, lsmod names)``.
-    Everything the control leaves behind is undone before it returns: the
-    demo (never resident, but ``unload`` is idempotent), the second consumer and the library, so
-    the coverage run that follows reloads a library of its own.
+    A guest is reached through its hop, which resolves through the active lab, so the lab is
+    loaded whole and installed for the block.
     """
-    host = create_host_from_dict(dict(host_data(_CONTROL_HOST)), element=element_for(_CONTROL_HOST))
-    async with host:
-        await host.verify_connection()
-        for name in (_DEMO, _DEMO2, _LIBRARY):
-            unload = await host.unload(name)
-            assert unload.is_ok, f"{name}: {unload.msg}"
+    register_custom_hosts()  # the lab's hosts name frames and proxies the shared package registers
+    lab = load_tech_lab(_HOSTS.lab)
+    with preserved_run_state():
+        set_context(OttoContext(lab=lab))
+        yield [lab.hosts[host_id] for host_id in _HOSTS.ids]
+
+
+async def _refusal_on_the_bed(foreign_ko) -> "tuple[bool, str, list[str]]":
+    """Run the refusal control on the first module guest of the lab, after asking both."""
+    with _module_guests_of_the_lab() as machines:
+        return await _refusal_in(machines, foreign_ko)
+
+
+async def _refusal_in(machines: "list[Any]", foreign_ko) -> "tuple[bool, str, list[str]]":
+    """Load this column's library in ``machines[0]``, try the foreign demo, read its log.
+
+    Both guests must run the kernel the modules were built for before anything is loaded
+    (:func:`~tests._fixtures.module_hosts.require_kernel_release` asks every host of the
+    definition). Answers ``(demo_load_ok, kernel log after the marker, lsmod names)``.
+    The modules are removed before and after the control (:func:`_settle`), and no staged file
+    stays: the coverage run that follows loads a library of its own.
+    """
+    host = machines[0]
+    async with contextlib.AsyncExitStack() as stack:
+        for machine in machines:
+            await stack.enter_async_context(machine)
+            await machine.verify_connection()
+        await require_kernel_release(_HOSTS, machines)
+        await _settle(host)
         try:
-            library = await host.load(BUILD / "lib" / "otto_kmodcov.ko", name=_LIBRARY)
-            assert library.is_ok, f"this column's library did not load: {library.msg}"
-            marker = f"kmodcov-control {uuid.uuid4().hex}"
-            stamped = await host.run(f"sh -c 'echo {marker} > /dev/kmsg'", sudo=True)
-            assert stamped.is_ok, stamped.only.output
-            demo = await host.load(foreign_ko, name=_DEMO, params="cov_dir=/var/cov/otto_kmod_demo")
-            # Slice on the host. The whole ring buffer is thousands of lines the
-            # host layer logs at INFO, once per column; only the window this
-            # column stamped is evidence. The marker is a literal plus a uuid
-            # hex, so it carries no sed address or shell metacharacter.
-            log = await host.run(f"sh -c \"dmesg | sed -n '/{marker}/,\\$p'\"", sudo=True)
-            assert log.is_ok, log.only.output
-            text = log.only.output
-            # No fallback to the whole buffer: the ring buffer still holds the
-            # previous column's refusal (the lane runs several columns in one
-            # session), so a lost marker must fail here rather than hand the
-            # caller a window a stale line can satisfy.
-            assert marker in text, (
-                f"the marker never reached the kernel log; the slice returned:\n{text[-3000:]}"
-            )
-            after = text[text.index(marker) :]
-            listing = await host.lsmod()
-            assert listing.is_ok, listing.msg
-            return demo.is_ok, after, list(listing.value)
+            return await _try_the_foreign_demo(host, foreign_ko)
         finally:
-            for name in (_DEMO, _DEMO2, _LIBRARY):
-                await host.unload(name)
+            await _settle(host)
 
 
-def _run_otto(argv, *, xdir, timeout):
-    result = run_otto(argv, xdir=xdir, roots=PROJECT5, lab=_LAB, timeout=timeout)
-    if result.returncode != 0:
-        raise AssertionError(
-            f"otto --lab {_LAB} {' '.join(argv)} exited {result.returncode}\n"
-            f"{result.stdout}\n{result.stderr}"
-        )
-    return result
+async def _settle(host) -> None:
+    """Remove the demo's modules from *host*; a failed removal or a resident module is an error.
+
+    Every removal is tried and the listing read whatever failed before
+    (:class:`~tests._fixtures.module_hosts.Sweep`).
+    """
+    sweep = Sweep()
+    for name in DEMO_MODULES:
+        await sweep.attempt_async(f"unload {name}", _removed(host, name))
+    await sweep.expect_unloaded_async(host.id, DEMO_MODULES, lambda: _modules_of(host))
+    sweep.finish()
+
+
+async def _removed(host, name: str) -> None:
+    unload = await host.unload(name)
+    assert unload.is_ok, f"{name}: {unload.msg}"
+
+
+async def _modules_of(host) -> str:
+    listing = await host.run("cat /proc/modules")
+    assert listing.is_ok, listing.only.output
+    return listing.only.output
+
+
+async def _try_the_foreign_demo(host, foreign_ko) -> "tuple[bool, str, list[str]]":
+    library = await host.load(BUILD / "lib" / "otto_kmodcov.ko", name=_LIBRARY, delete=True)
+    assert library.is_ok, f"this column's library did not load: {library.msg}"
+    marker = f"kmodcov-control {uuid.uuid4().hex}"
+    stamped = await host.run(f"sh -c 'echo {marker} > /dev/kmsg'", sudo=True)
+    assert stamped.is_ok, stamped.only.output
+    demo = await host.load(
+        foreign_ko, name=_DEMO, params="cov_dir=/var/cov/otto_kmod_demo", delete=True
+    )
+    # Slice on the host. The whole ring buffer is thousands of lines the
+    # host layer logs at INFO, once per column; only the window this
+    # column stamped is evidence. The marker is a literal plus a uuid
+    # hex, so it carries no sed address or shell metacharacter.
+    log = await host.run(f"sh -c \"dmesg | sed -n '/{marker}/,\\$p'\"", sudo=True)
+    assert log.is_ok, log.only.output
+    text = log.only.output
+    # No fallback to the whole buffer: the ring buffer still holds the
+    # previous column's refusal (the lane runs several columns in one
+    # session), so a lost marker must fail here rather than hand the
+    # caller a window a stale line can satisfy.
+    assert marker in text, (
+        f"the marker never reached the kernel log; the slice returned:\n{text[-3000:]}"
+    )
+    after = text[text.index(marker) :]
+    listing = await host.lsmod()
+    assert listing.is_ok, listing.msg
+    return demo.is_ok, after, list(listing.value)
 
 
 @pytest.fixture(scope="module")
@@ -186,20 +267,12 @@ def coverage_run(built_with, tmp_path_factory):
     xdir = tmp / "xdir"
     xdir.mkdir()
     report_dir = tmp / "report"
-    _run_otto(
-        ["test", "--cov", "--cov-clean", "TestKmodDemo"],
-        xdir=xdir,
-        timeout=900,
-    )
-    (log_dir,) = sorted(layout.command_output_dir(xdir, "test").glob("*"))
-    cov_dir = layout.cov_dir(log_dir)
-    _run_otto(
-        ["cov", "report", str(log_dir), "--dir", str(report_dir)],
-        xdir=xdir,
-        timeout=120,
-    )
-    store = CoverageStore.load(path=report_dir / "store.json")
-    return store, cov_dir, log_dir
+    # The guests are cleaned once the run has collected its counters, whatever happened: the next
+    # compiler's run starts on guests that hold nothing of this one.
+    with guests_cleaned_after(xdir):
+        log_dir = run_demo_suite("TestKmodDemo", xdir=xdir, report_dir=report_dir)
+        store = CoverageStore.load(path=report_dir / "store.json")
+        yield store, layout.cov_dir(log_dir), log_dir
 
 
 def _comment(ko) -> str:
@@ -241,7 +314,7 @@ class TestBuild:
         failed. This builds the demo with the compiler kmodcov-reference.md says
         this column's library must refuse — the nearest other gcc major for a
         gcc column (the same-major rule), the system gcc for clang (the family
-        rule) — loads THIS column's library on one bed host, tries the foreign
+        rule) — loads THIS column's library in one module guest, tries the foreign
         demo, and asserts the load fails, the module is not resident, and the
         kernel log carries the documented refusal.
 

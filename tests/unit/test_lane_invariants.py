@@ -3267,8 +3267,7 @@ def test_every_lab_a_lane_needs_is_declared_by_the_lab_file() -> None:
         assert set(labs.split()) <= declared, (target, labs)
     from tests._fixtures.module_hosts import module_hosts
 
-    assert module_hosts({}).lab in declared
-    assert module_hosts({"BED_LABS": "modules"}).lab in declared
+    assert module_hosts().lab in declared
 
 
 def test_stability_embedded_needs_the_labs_of_the_hosts_its_tests_lease() -> None:
@@ -4030,13 +4029,10 @@ def test_a_leg_may_skip_paths_only_where_the_census_is_told() -> None:
 
 
 def test_the_modules_lane_names_the_lab_the_definition_of_the_module_hosts_decides() -> None:
-    """The lane's lab is asked of ``tests/_fixtures/module_hosts.py`` with the run's view, where
-    the lane uses it, and no Makefile line spells the rule (`modules` for a view that names it)."""
+    """The lane's lab is asked of ``tests/_fixtures/module_hosts.py`` where the lane uses it, and
+    no Makefile line spells it: the answer is the module guests' lab, whatever the view."""
     [definition] = re.findall(r"^override MODULES_LAB = (.+)$", _MAKEFILE_TEXT, flags=re.MULTILINE)
-    assert definition == (
-        "$(shell BED_LABS=$(call shell_word,$(BED_LABS)) "
-        "uv run python -m tests._fixtures.module_hosts lab)"
-    )
+    assert definition == "$(shell uv run python -m tests._fixtures.module_hosts lab)"
     assert _bed_lines("coverage-bed-modules")[0] == (
         "$(call bed_acquire_lab,coverage-bed-modules,$(MODULES_LAB))"
     )
@@ -4045,7 +4041,8 @@ def test_the_modules_lane_names_the_lab_the_definition_of_the_module_hosts_decid
 
 
 def _lab_the_definition_names(view: str) -> str:
-    env = {k: v for k, v in os.environ.items() if k not in ("BED_LABS", "BED_MODULE_HOSTS")}
+    """What the definition answers in a process whose view is *view*: the view changes nothing."""
+    env = {k: v for k, v in os.environ.items() if k != "BED_LABS"}
     return subprocess.run(
         [sys.executable, "-m", "tests._fixtures.module_hosts", "lab"],
         cwd=CHECKOUT_ROOT,
@@ -4059,12 +4056,12 @@ def _lab_the_definition_names(view: str) -> str:
 @pytest.mark.parametrize(
     ("view", "lab", "served"),
     [
-        ("", "unix", True),
-        ("unix", "unix", True),
+        ("", "modules", True),
+        ("unix", "modules", False),
         ("modules", "modules", True),
         ("unix,modules", "modules", True),
-        ("embedded", "unix", False),
-        ("busybox,chaos", "unix", False),
+        ("embedded", "modules", False),
+        ("busybox,chaos", "modules", False),
     ],
 )
 def test_the_modules_lane_is_served_by_a_view_holding_the_lab_it_runs_in_and_by_no_other(
@@ -4112,11 +4109,6 @@ def test_the_declared_matrix_changes_are_routed_and_are_no_measurement():
 # a start under an `if` that is not about the Python version. A lane with such a shape that
 # loads a module and has no start still fails when it runs: its module tests find no guest.
 
-_MODULE_TEST_FILES = ("tests/e2e/cov/test_kmodcov_toolchains_e2e.py",)
-"""Files whose tests load a module without `bed_modules`: the `kmodcov` toolchain proofs."""
-_MODULE_GUESTS_GAPS = ("Makefile:kmodcov",)
-"""Units this guard does not judge: the `kmodcov` recipe is not changed here, and it is the one
-recipe that selects the toolchain proofs. Its own start replaces the name when it is changed."""
 _STARTS_FOR_ITS_OWN_SAKE = ("Makefile:module-guests",)
 """The target that is the start and runs no leg (judged by its own test below)."""
 _PATHS_LANE = "Makefile:quick"
@@ -4142,8 +4134,8 @@ class _Command:
 
 
 def _is_module_test(item: "_Item") -> bool:
-    """Whether *item* loads a kernel module on a host: `bed_modules`, or a toolchain proof."""
-    return MODULES_MARK in item.markers or item.path in _MODULE_TEST_FILES
+    """Whether *item* loads a kernel module on a host: it carries `bed_modules`."""
+    return MODULES_MARK in item.markers
 
 
 def _guard_legs(
@@ -4306,7 +4298,7 @@ def _module_guest_offenders(units: "dict[str, list[_Command]]", collect) -> "lis
     """
     offenders: "list[str]" = []
     for unit, commands in units.items():
-        if unit in (*_MODULE_GUESTS_GAPS, *_STARTS_FOR_ITS_OWN_SAKE, _PATHS_LANE):
+        if unit in (*_STARTS_FOR_ITS_OWN_SAKE, _PATHS_LANE):
             continue
         refused = [c.note for c in commands if c.kind == "refused"]
         if refused:

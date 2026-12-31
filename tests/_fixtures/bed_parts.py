@@ -111,10 +111,49 @@ COVERAGE_EXCLUDED = frozenset(
 """The tiers the Makefile's M_COVERAGE deselects (tests/unit pins the two equal): an item
 carrying one is in no part, so the guard leaves it to its own lane."""
 
-_LOADS_A_MODULE = re.compile(
-    r"\b(?:insmod|rmmod|modprobe)\b|\bkind\s*=\s*[\"']kmod[\"']|[\"']kind[\"']\s*:\s*[\"']kmod[\"']"
+NOT_A_HOST_READER = (
+    "json",
+    "tomllib",
+    "tomli",
+    "yaml",
+    "pickle",
+    "marshal",
+    "plistlib",
+    "CoverageStore",
+    "Capture",
+    "loader",
 )
-"""What loads or unloads a kernel module, or declares a `kmod` product that otto installs."""
+"""Receivers whose `load` reads a file and loads nothing into a kernel: the parsers, otto's
+coverage store, capture and tracefile loader classes."""
+
+_LOADS_A_MODULE_WORDS = (
+    r"\b(?:insmod|rmmod|modprobe)\b"
+    r"|\bkind\s*=\s*[\"']kmod(?:cov)?[\"']|[\"']kind[\"']\s*:\s*[\"']kmod(?:cov)?[\"']"
+    r"|\.insmod\("
+)
+_LOADS_A_MODULE_ARGV = r"^host .+ load$"
+_LOADS_A_MODULE_BY_RECEIVER = rf"(?s:^(?!(?:{'|'.join(NOT_A_HOST_READER)})\.load\($).*\.load\($)"
+_LOADS_A_MODULE = re.compile(
+    f"{_LOADS_A_MODULE_WORDS}|{_LOADS_A_MODULE_BY_RECEIVER}|{_LOADS_A_MODULE_ARGV}"
+)
+"""What loads or unloads a kernel module, or declares a `kmod` or `kmodcov` product or tool.
+
+Besides the words and the declaration: a call of `.insmod(`; `.load(` on any receiver (a name, a
+subscript, a call, an awaited result) but the readers of :data:`NOT_A_HOST_READER`; and the argv
+form `"host", <id>, "load"` of `otto host`.
+:func:`_strings` writes a call as its callee and `(`, and an argv list as `host <id> load`."""
+
+_LOADS_A_MODULE_NOT_BY_CALL = re.compile(f"{_LOADS_A_MODULE_WORDS}|{_LOADS_A_MODULE_ARGV}")
+"""What loads a module in a test marked `embedded`: the same, but `.load(` on a receiver is not.
+
+A Zephyr board's `load(binary, name=...)` puts a binary on the board; it loads no kernel module,
+and the mark cannot be put right (`bed_modules` is for hosts that run a kernel). The words, the
+declarations and the argv form of `otto host` stay."""
+
+
+def _module_pattern(marks: "set[str]") -> "re.Pattern[str]":
+    """Return the pattern that says a test with *marks* loads a kernel module."""
+    return _LOADS_A_MODULE_NOT_BY_CALL if "embedded" in marks else _LOADS_A_MODULE
 
 
 def in_modules_lab_only(host: dict[str, Any]) -> bool:
@@ -233,19 +272,36 @@ def _strings(node: ast.AST) -> Iterator[tuple[str, int]]:
 
     A string constant is itself; a keyword argument or a dict entry whose value is a string
     constant also yields `name = "value"`, so `DeclaredEntry(kind="kmod")` and `{"kind": "kmod"}`
-    read as the declaration they are.
+    read as the declaration they are. A call of an attribute yields its callee and `(`
+    (`host.load(`), so a verb called on a host is read as written; the argv `["host", id, "load"]`
+    yields `host <id> load`.
     """
     docstrings = _docstring_ids(node)
     for sub in ast.walk(node):
         if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
             if id(sub) not in docstrings:
                 yield sub.value, sub.lineno
+        elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+            yield f"{ast.unparse(sub.func)}(", sub.lineno
+        elif isinstance(sub, ast.List | ast.Tuple) and _is_host_load_argv(sub.elts):
+            yield f"host {ast.unparse(sub.elts[1])} load", sub.lineno
         elif isinstance(sub, ast.keyword) and sub.arg and _is_text(sub.value):
             yield f'{sub.arg} = "{sub.value.value}"', sub.value.lineno
         elif isinstance(sub, ast.Dict):
             for key, value in zip(sub.keys, sub.values, strict=True):
                 if key is not None and _is_text(key) and _is_text(value):
                     yield f'{key.value} = "{value.value}"', value.lineno
+
+
+def _is_host_load_argv(elts: "list[ast.expr]") -> bool:
+    """Whether *elts* is the argv ``["host", <id>, "load", ...]``."""
+    return (
+        len(elts) >= 3
+        and isinstance(elts[0], ast.Constant)
+        and elts[0].value == "host"
+        and isinstance(elts[2], ast.Constant)
+        and elts[2].value == "load"
+    )
 
 
 def _is_text(node: ast.AST) -> bool:
@@ -423,7 +479,7 @@ def guest_evidence(
 def module_evidence(item: Any, root: Path = TESTS_ROOT) -> str | None:
     """Return what in *item*'s own code or fixtures loads a kernel module, or None."""
     for code in _code_of(item, for_guests=False):
-        found = _spelled(code, _LOADS_A_MODULE, root)
+        found = _spelled(code, _module_pattern(_marks(item)), root)
         if found:
             return found
     return None
@@ -487,18 +543,20 @@ def _file_problems(
     found: list[tuple[Any, str]] = []
     for path, members in by_file.items():
         marks = set().union(*(_marks(item) for item in members))
+        # A file is a board's only when each of its tests is: a host's load may sit in another.
+        loads = _module_pattern(set.intersection(*(_marks(item) for item in members)))
         for pattern, wanted, mark in (
             (guest_pattern, GUEST_MARKS, "either guest mark"),
-            (_LOADS_A_MODULE, frozenset({MODULES_MARK}), "`bed_modules`"),
+            (loads, frozenset({MODULES_MARK}), "`bed_modules`"),
             (module_guest_pattern(), frozenset({MODULES_MARK}), "`bed_modules`"),
         ):
             hit = None if wanted & marks else file_evidence(path, pattern)
             if hit:
                 text, line = hit
                 why = f"its file writes {text!r} at line {line}, "
-                found.append(
-                    (members[0], f"{members[0].nodeid}: {why}but none of its bed tests has {mark}")
-                )
+                tail = _NOT_A_HOST if pattern is loads else ""
+                message = f"{members[0].nodeid}: {why}but none of its bed tests has {mark}{tail}"
+                found.append((members[0], message))
         hit = file_evidence(path, unreserved_pattern) if unreserved_pattern is not None else None
         if hit:
             text, line = hit
@@ -506,6 +564,8 @@ def _file_problems(
             found.append((members[0], f"{members[0].nodeid}: {why}{_UNRESERVED_TAIL}"))
     return found
 
+
+_NOT_A_HOST = " (a receiver that is no host goes on NOT_A_HOST_READER in bed_parts.py)"
 
 _UNRESERVED_TAIL = (
     ", a guest in no lab of GUESTS_LABS, so the guests part does not reserve it. Mark the test "
@@ -560,9 +620,8 @@ def guard_items(
         if "modules" not in held:
             loaded = module_evidence(item, root) or module_guest_evidence(item, root)
             if loaded:
-                found.append(
-                    (item, f"{item.nodeid}: it reaches {loaded!r}, but it is not `bed_modules`")
-                )
+                reached = f"{item.nodeid}: it reaches {loaded!r}, but it is not `bed_modules`"
+                found.append((item, reached + _NOT_A_HOST))
     if not whole_files:
         return found
     refused = {str(item.nodeid).partition("::")[0] for item, _line in found}

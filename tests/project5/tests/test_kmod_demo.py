@@ -1,7 +1,7 @@
-"""Tests driving otto_kmod_demo on the unix bed through the kmod products.
+"""Tests driving otto_kmod_demo on the module guests through the kmod products.
 
-Both hosts run the common mix; test1 adds the drop-oldest policy, a parse
-error and a range error, and a mid-suite dump; test2 adds the stop-marker
+Both hosts run the common mix; the first guest adds the drop-oldest policy, a parse
+error and a range error, and a mid-suite dump; the second adds the stop-marker
 drain and a limit change. Both hosts' mixes end with one more ``enqueue`` so
 the queue is non-empty when teardown unloads the module — otherwise
 ``demo_exit``'s ``if (queue.len)`` drain branch is never taken and the exit
@@ -21,7 +21,6 @@ line the fixture already captured. The two ONLY tests target different
 hosts, so they stay independent of each other under any ordering.
 """
 
-import os
 import shlex
 
 import pytest
@@ -38,8 +37,8 @@ from tests._fixtures.module_hosts import (
 
 CTL = "/sys/kernel/debug/otto_kmod_demo/ctl"
 DUMP = "/sys/module/otto_kmod_demo/kmodcov/dump"
-_DEFINITION = module_hosts(os.environ)
-"""The module hosts this run drives: the parent's choice arrives in the environment."""
+_DEFINITION = module_hosts()
+"""The module hosts this run drives: the guest table decides, in every process."""
 _HOSTS = _DEFINITION.pattern
 _FIRST, _SECOND = _DEFINITION.ids
 """The host that takes the drop-oldest mix, and the one that takes the stop-marker mix."""
@@ -127,7 +126,7 @@ async def _settle(host: UnixHost) -> None:
     (built by another compiler under `make kmodcov`) would load against a library it cannot use.
 
     Nothing here removes counters or staged files: ``otto test`` collects the counters after this
-    session has ended, so on a runner's guests the suite that started the run cleans up once it
+    session has ended, so on the guests the suite that started the run cleans up once it
     has them (``leave_guests_clean`` in tests/e2e/cov/_kmod_assertions.py).
     """
     sweep = Sweep()

@@ -258,11 +258,7 @@ cannot be rebuilt. Always name the VM: `vagrant destroy -f test3`.
    was still running its own apt job, run `vagrant provision <vm>`. The provisioning
    also downloads the docker images the host's tests use (its `images` row in
    `scripts/bed/hosts.json`) and fails naming the image if a download does.
-5. On the host machine, `vagrant ssh <vm> -c "uname -r"` must print what `uname -r`
-   prints in the holding shell: the module tests build for the `dev` VM's running kernel
-   and load the module on the test hosts. The `Vagrantfile` names the box release `dev`
-   was built from, so they agree. If they do not, stop here and rebuild no other VM.
-6. A rebuilt VM has new ssh host keys and new network hardware addresses, and the other
+5. A rebuilt VM has new ssh host keys and new network hardware addresses, and the other
    machines still remember the old ones. An old key is refused or warned about. An old
    hardware address loses the first packets sent to the VM: the health check can report it
    `UNREACHABLE`, and a tunnel test that sends UDP through it fails. Clear both, with the
@@ -309,12 +305,12 @@ cannot be rebuilt. Always name the VM: `vagrant destroy -f test3`.
    ```
 
    Each host must print `clean`. A host with no key file has only its addresses to clear.
-7. In the holding shell, `make vm-health BED_LABS=unix` must report every host of
+6. In the holding shell, `make vm-health BED_LABS=unix` must report every host of
    the unix lab clean before the next VM is started.
 
 **At the end**
 
-8. In the holding shell, `make vm-health BED_LABS=unix,busybox` also checks the BusyBox
+7. In the holding shell, `make vm-health BED_LABS=unix,busybox` also checks the BusyBox
    guests, which run on `test1`. When it is clean, release the hold:
    `make bed-release` (or end the shell).
 
@@ -346,12 +342,13 @@ the kernel's module loader (`kernel.usermodehelper.bset`), which all containers 
 share. **A `docker exec`
 from the runner is outside it**: only the bed's own tooling does that, and a test reaches a bed
 host through otto, whose commands run inside. Only the runner image has the setting; the local
-bed's VMs are not provisioned with it (a unit test fails the day a provisioning script spells it)
-and still load modules on `test1` and `test2` until their guests exist. The lane
+bed's VMs are not provisioned with it (a unit test fails the day a provisioning script spells it),
+and the module guests behind them are what load modules there. The lane
 `make coverage-bed-modules` holds it up on a runner: `test_module_loading_refused_e2e.py` tries a
 guest's own module on `test1` over ssh and expects the refusal, and loads the same file on
-`ubumod1`. It runs only where `module_hosts().guests` says the module hosts are the guests, and is
-skipped on the local bed.
+`ubumod1`. It reads the guest's unit file state on the hop, and runs only where the unit is
+`enabled` (a runner's): on the local bed the guests are on demand and it is skipped, saying so.
+A query that fails or answers nothing fails it, so a runner that lost the setting is not skipped.
 
 The Dockerfile has a `base` stage (systemd, the tools, `base.sh`'s packages, the login, the
 units, `boot.sh` and the setting that keeps a module from loading, below) and five targets:
@@ -1693,7 +1690,7 @@ Today all three parts are hosted.
 | Part | Selects | Needs | Lease |
 |---|---|---|---|
 | `make coverage-bed-unix` | the bed half without `embedded`, `bed_guests` and `bed_modules` | `test1` to `test3` | takes a `BED_LABS` view that holds `unix` (`unix`, `unix,embedded`); refuses one without it ([the bed lease](#bed-lease)) |
-| `make coverage-bed-modules` | the items marked `bed_modules`: they load or unload a kernel module on a host | locally `test1` and `test2` of the `unix` lab; on a runner (`BED_LABS=modules`) the two module guests | takes the lab the module hosts' definition names (`tests/_fixtures/module_hosts.py`): `unix` for no view or any view without `modules`, `modules` for a view that names it; refuses a view that does not hold that lab |
+| `make coverage-bed-modules` | the items marked `bed_modules`: they load or unload a kernel module on a host | the two module guests, `ubumod1-qemu` behind `test1` and `ubumod2-qemu` behind `test2`, which the lane starts (`make module-guests`) | takes the lab the module hosts' definition names (`tests/_fixtures/module_hosts.py`): `modules`, on every bed; refuses a view that does not hold it |
 | `make coverage-bed-guests` | the items marked `embedded` or `bed_guests`: they reach a guest outside the unix lab (the Zephyr boards, the BusyBox guests, `test4`, `ubu2404`) | `test1` to `test4`, the Zephyr boards, the BusyBox guests and `ubu2404` | takes a `BED_LABS` view that holds `unix`, `busybox`, `embedded` and `chaos`; refuses one missing any of them |
 
 The three are disjoint and add up to the bed half, counted per leg (the parallel
@@ -2487,7 +2484,7 @@ needs, and a view that holds every one serves it:
 | Lane | Needs |
 |---|---|
 | `coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel` | `unix` |
-| `coverage-bed-modules` | the lab of the module hosts: `unix` for no view, or a view without `modules` (the local bed's `test1` and `test2`); `modules` for a view that names it (a runner's guests) |
+| `coverage-bed-modules` | `modules`, the lab of the module guests, on every bed |
 | `coverage-bed-guests`, `conformance-bed-guests` | `unix`, `busybox`, `embedded`, `chaos` |
 | `stability-unix` | `unix`, `busybox` |
 | `stability-embedded`, `chaos-embedded`, `console-release-bed` | `embedded` |
@@ -2505,10 +2502,9 @@ the lease, and names the commands that accept one. The reason is that those suit
 bed: some go through `test4`, the VM in front of the embedded and chaos guests, so
 a view that left it out would run them against hosts the lease never reserved. The modules
 part asks the one definition of the module hosts for its lab (the Makefile's `MODULES_LAB`, which
-runs `python -m tests._fixtures.module_hosts lab` with the run's `BED_LABS` where the recipe uses
-it), and so takes a view that holds the lab it will really run in: none, `unix` or `unix,embedded`
-on the local bed; `modules` or `unix,modules` on a runner; `BED_LABS=embedded` is refused
-because it holds neither. A
+runs `python -m tests._fixtures.module_hosts lab` where the recipe uses it), and so takes a view
+that holds the lab it will really run in: none, `modules` or `unix,modules`; `BED_LABS=unix` and
+`BED_LABS=embedded` are refused because they do not hold it. A
 unit-only `make quick` takes no lease and is not refused. The refusal goes away
 target by target as the suites are split.
 
@@ -3627,8 +3623,7 @@ every example project. Labless captures
 diffed by `make docs-captures-check`, which GitHub runs for every change that can move them, and
 refreshed by `make docs-captures`. By hand, both need the lab VMs. What differs only from bed to
 bed (a build date, a home directory, a forwarded port) is redacted, so both beds print one artifact.
-The kernel quickstart loads its module where the module tests do: on a module guest on GitHub, on
-`test1` on the lab VMs. When the check is red on a line that your change cannot have moved (a package
+The kernel quickstart loads its module where the module tests do: on the first module guest, on both beds. When the check is red on a line that your change cannot have moved (a package
 update on one bed, for example), add a redaction rule for it in a pull request of its own. To refresh one: `uv run --no-sync python
 scripts/refresh_docs_captures.py --only <id>`; a capture in an ordered set
 (the manifest's `[ordered]` table) refreshes only with its whole set, so

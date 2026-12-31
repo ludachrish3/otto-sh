@@ -493,8 +493,7 @@ class Outcome:
 
 def _lost_line(guest: Any, why: str = "") -> str:
     """Return the one text that names a module guest whose start ended during the run."""
-    line = f"module guest {guest.element} on {guest.hop} ended DURING THIS RUN"
-    return f"{line}: {why}" if why else line
+    return module_guests.lost_line(guest, why)
 
 
 def _settle_module_guests(
@@ -519,13 +518,7 @@ def _settle_module_guests(
         out.removed.append(f"module guest {guest.element} on {guest.hop}: stopped")
     out.lost.extend(_lost_line(g, settled.why.get(g.element, "")) for g in settled.lost)
     out.guest_lost = bool(settled.lost)
-    for guest, why in settled.not_stopped:
-        out.failures.append(f"module guest {guest.element} on {guest.hop} was not stopped: {why}")
-    if settled.lease_changed:
-        out.failures.append("module guests: the lease is no longer this run's; none settled after")
-    for unread in settled.unread:
-        line = f"module guest {unread.guest.element} on {unread.guest.hop} not read: {unread.why}"
-        out.failures.append(line)
+    out.failures.extend(settled.failures())
     return settled
 
 

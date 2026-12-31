@@ -245,7 +245,10 @@ def test_each_host_matches_its_own_method(assembled):
         "otto_kmod_demo2",
     }
     assert _matched(assembled, "kg54-64-gcov-qemu") == {KERNEL_PRODUCT}
-    assert _matched(assembled, "test1") == {"otto_kmodcov", "otto_kmod_demo", "otto_kmod_demo2"}
+    for guest in ("ubumod1-qemu", "ubumod2-qemu"):
+        assert _matched(assembled, guest) == {"otto_kmodcov", "otto_kmod_demo", "otto_kmod_demo2"}
+    for bed_host in ("test1", "test2", "test4"):
+        assert _matched(assembled, bed_host) == set(), bed_host
     assert _matched(assembled, "test3") == {"cov_container", "cov_container_ref"}
 
 
@@ -265,9 +268,10 @@ def test_the_kernel_product_builds_with_the_resolved_gcov_path(assembled):
 def test_the_coverage_hosts_take_in_the_twins():
     data = tomli.loads((PROJECT5 / ".otto" / "settings.toml").read_text())
     hosts = re.compile(data["coverage"]["hosts"])
-    for host_id in ("test1", "test2", "test3", "kg54-64-qemu", "kg54-64-gcov-qemu"):
+    for host_id in ("test3", "ubumod1-qemu", "ubumod2-qemu", "kg54-64-qemu", "kg54-64-gcov-qemu"):
         assert hosts.fullmatch(host_id), host_id
-    assert not hosts.fullmatch("test4")
+    for host_id in ("test1", "test2", "test4"):
+        assert not hosts.fullmatch(host_id), host_id
 
 
 # ---- the comparison ---------------------------------------------------------

@@ -4,31 +4,24 @@ Every suite that builds, loads or unloads a module asks :func:`module_hosts` for
 in, the two hosts it drives, the kernel those hosts run, the machine architecture and the tree the
 modules are built against. Nothing else spells them.
 
-Two beds answer it:
+The answer is the same on every bed and for every view: the two guests of
+``scripts/render_chaos_guest_seed.GUESTS`` (``ubumod1-qemu`` behind ``test1`` and ``ubumod2-qemu``
+behind ``test2``), their lab, and the kernel release of the guest image. That kernel is not the
+machine's own, so the build tree is the headers of that release, unpacked in the user's cache
+(``scripts/bed/kernel_headers.py``): the one place a developer's machine and a runner both build
+from. ``make module-guests`` starts the guests and unpacks the headers; :func:`require_guests` is
+the check that it did. No module is loaded on ``test1`` to ``test4``.
 
-- A bed whose view names the module guests' lab (``BED_LABS=modules``, as a runner's lane has it)
-  runs the modules on the two guests of ``scripts/render_chaos_guest_seed.GUESTS``: their host
-  ids, their lab and the kernel release of the guest image. That kernel is not the machine's own,
-  so the build tree is the headers of that release, unpacked in the user's cache
-  (``scripts/bed/kernel_headers.py``): the one place a developer's machine and a runner both build
-  from. Nothing here unpacks them; ``kernel_headers.ensure`` does, before a suite builds.
-- Any other view (unset, empty, ``unix``, ...) is the local bed: the guests' hops, which are the
-  bed hosts ``test1`` and ``test2``, in the ``unix`` lab, on the running kernel and its own build
-  tree.
+The architecture is the machine's: a guest runs the architecture of the machine that hosts it.
 
-The architecture is the machine's in both: a guest runs the architecture of the machine that
-hosts it.
-
-``otto test`` runs as a child process whose environment is built from scratch, so it never sees
-``BED_LABS``. :meth:`ModuleHosts.child_env` is the one way the choice reaches it, and
-:func:`module_hosts` reads that variable first, so the child decides exactly as its parent did.
+``otto test`` runs as a child process whose environment is built from scratch; it computes the
+definition itself, from the same guest table, and so decides exactly as its parent did.
 
 :func:`require_kernel_release` is the check every suite makes before it loads anything: each
 host's own ``uname -r`` must be the definition's release.
 """
 
 import asyncio
-import json
 import os
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -36,14 +29,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-CHILD_ENV = "BED_MODULE_HOSTS"
-"""The variable that carries a resolved :class:`ModuleHosts` to a child process.
-
-Not an ``OTTO_`` name: the suites strip undeclared ``OTTO_*`` variables from their own
-environment, and this one is set for a child, never inherited."""
-
-MODULES_ROOT = Path("/lib/modules")
-"""Where the running kernel's own build tree is linked from."""
+MODULE_TEST_TIMEOUT_S = 600
+"""The limit of a test that loads modules in the guests, as ``pytest.mark.timeout``: an upper
+bound that turns a hang into an error. It is set for a guest without KVM, where the slowest module
+test took 203 s (about 13 otto commands, each a login into an emulated guest). It bounds the test
+itself, not its fixtures (`timeout_func_only`): a run that a fixture makes has its own limit."""
 
 DEMO_MODULES = ("otto_kmod_demo2", "otto_kmod_demo", "otto_kmodcov")
 """The modules project5's suites load, in the order they are removed: both consumers, then the
@@ -64,10 +54,9 @@ class ModuleHosts:
 
     ``ids`` are host ids of the lab ``lab``, in the order of the bed's hops. ``kernel_release`` is
     what ``uname -r`` prints on each of them and what the modules' vermagic names. ``arch`` is
-    ``uname -m``. ``build_tree`` is the kernel tree the modules are built against. ``guests``
-    is true when the hosts are a runner's module guests: they exist for one run, so a suite leaves
-    nothing on them (not the staged files, not the counters), where the local bed's hosts keep
-    what otto's own uninstall leaves.
+    ``uname -m``. ``build_tree`` is the kernel tree the modules are built against. The hosts are
+    the module guests, which exist for one run: a suite leaves nothing on them (not the staged
+    files, not the counters).
     """
 
     lab: str
@@ -75,7 +64,6 @@ class ModuleHosts:
     kernel_release: str
     arch: str
     build_tree: Path
-    guests: bool = False
 
     @property
     def pattern(self) -> "re.Pattern[str]":
@@ -92,77 +80,82 @@ class ModuleHosts:
         """
         from tests._fixtures.bed_parts import UNIX_LAB
 
-        return self.lab if self.lab == UNIX_LAB else f"{self.lab}+{UNIX_LAB}"
-
-    def child_env(self) -> dict[str, str]:
-        """The environment a child process needs to resolve this same definition."""
-        return {
-            CHILD_ENV: json.dumps(
-                {
-                    "lab": self.lab,
-                    "ids": list(self.ids),
-                    "kernel_release": self.kernel_release,
-                    "arch": self.arch,
-                    "build_tree": str(self.build_tree),
-                    "guests": self.guests,
-                }
-            )
-        }
+        return f"{self.lab}+{UNIX_LAB}"
 
 
-def _from_child_env(raw: str) -> ModuleHosts:
-    """Decode what :meth:`ModuleHosts.child_env` wrote, refusing a malformed value by name."""
-    try:
-        data = json.loads(raw)
-        first, second = data["ids"]
-        return ModuleHosts(
-            lab=str(data["lab"]),
-            ids=(str(first), str(second)),
-            kernel_release=str(data["kernel_release"]),
-            arch=str(data["arch"]),
-            build_tree=Path(data["build_tree"]),
-            guests=bool(data.get("guests", False)),
-        )
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"{CHILD_ENV} is not a module-host definition: {raw!r}") from exc
+def module_hosts() -> ModuleHosts:
+    """Return the module hosts of this run: the guests, from the guest table.
 
-
-def module_hosts(environ: "Mapping[str, str] | None" = None) -> ModuleHosts:
-    """Return the module hosts of this run, from *environ* (the process's when None).
-
-    The child variable decides when it is set. Otherwise the view in ``BED_LABS`` does: it names
-    the module guests' lab, or the run is on the local bed.
+    Every process computes the same answer, the ``otto test`` child included (it has the checkout
+    on its library path), so nothing is handed down.
     """
-    env = os.environ if environ is None else environ
-    if env.get(CHILD_ENV):
-        return _from_child_env(env[CHILD_ENV])
-    # Imported here, not at the top: a child process that only decodes CHILD_ENV needs neither the
-    # guest table nor the bed's view helpers, and the checkout's scripts may not be on its path.
-    from scripts._lab_document import lab_names
+    # Imported here, not at the top: a process that only reads the constants needs neither the
+    # guest table nor the headers' helper.
     from scripts.bed import kernel_headers
     from scripts.render_chaos_guest_seed import module_guests
-    from tests._fixtures.bed_parts import UNIX_LAB
-    from tests._fixtures.lease_env import VIEW_ENV
 
     first, second = module_guests()
-    machine = os.uname()
-    if first.lab in lab_names(env.get(VIEW_ENV, "")):
-        release = first.kernel_release
-        return ModuleHosts(
-            lab=first.lab,
-            ids=(first.host_id, second.host_id),
-            kernel_release=release,
-            arch=machine.machine,
-            build_tree=kernel_headers.build_tree(),
-            guests=True,
-        )
     return ModuleHosts(
-        lab=UNIX_LAB,
-        ids=(first.hop, second.hop),
-        kernel_release=machine.release,
-        arch=machine.machine,
-        build_tree=MODULES_ROOT / machine.release / "build",
+        lab=first.lab,
+        ids=(first.host_id, second.host_id),
+        kernel_release=first.kernel_release,
+        arch=os.uname().machine,
+        build_tree=kernel_headers.build_tree(),
     )
+
+
+class GuestsNotReadyError(RuntimeError):
+    """The module guests are not up, or their headers are not unpacked."""
+
+
+def require_guests(hops: "Callable[[str], Any] | None" = None) -> None:
+    """Refuse a run whose module guests are not up or whose build tree is not unpacked.
+
+    THE check a module test or capture makes before it builds or loads anything. A guest is up
+    when ``scripts/bed/ubuntu_ready.ready`` says so, the decision ``make module-guests`` waits
+    for. *hops* maps a hop's host id to the way to run a command there (the bed's own ssh when
+    None).
+
+    Raises:
+        GuestsNotReadyError: The build tree is missing, or a guest is not ready; the message
+            says what to run.
+    """
+    from scripts.bed import ubuntu_ready
+    from scripts.render_chaos_guest_seed import module_guests
+
+    run = "run `make module-guests`"
+    tree = module_hosts().build_tree
+    if not tree.is_dir():
+        raise GuestsNotReadyError(f"the kernel headers {tree} are not unpacked: {run}")
+    way = hops if hops is not None else _bed_hops()
+    for guest in module_guests():
+        errors: list[str] = []
+        if not ubuntu_ready.ready(way(guest.hop), guest, errors):
+            why = f" ({'; '.join(errors)})" if errors else ""
+            raise GuestsNotReadyError(
+                f"the module guest {guest.host_id} behind {guest.hop} is not ready{why}: {run}"
+            )
+
+
+def bed_cell() -> "Any":
+    """The bed's cell as ``make module-guests`` loads it: the checkout's lab file, no resources.
+
+    The lease a test process holds (by its ancestor the lane) is the cell's record.
+    """
+    from scripts import bed_lease
+    from scripts.lab_health import DEFAULT_HOSTS
+    from tests._fixtures.paths import CHECKOUT_ROOT
+
+    return bed_lease.load_cell(
+        CHECKOUT_ROOT / DEFAULT_HOSTS, bed_lease.root_from(None), resources=False
+    )
+
+
+def _bed_hops() -> "Callable[[str], Any]":
+    """The way to each hop of the module guests: the one ``make module-guests`` uses."""
+    from scripts.bed import module_guests
+
+    return module_guests.reach(bed_cell())
 
 
 def check_kernel_releases(hosts: ModuleHosts, found: "Mapping[str, str]") -> None:

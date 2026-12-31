@@ -1,10 +1,11 @@
 """The one definition of the module hosts (``tests/_fixtures/module_hosts.py``) and what reads it.
 
-Pinned here: which hosts, lab, kernel and build tree each bed gets from its view; that a child
-process, whose environment is built from scratch, decides as its parent did; the kernel check a
-suite makes before it loads anything; and that project5's three host selections agree on both
-beds without ever reaching ``test1`` or ``test2`` in the module guests' lab, where they are
-members as hops.
+Pinned here: that every view gets the module guests, their kernel and the headers' build tree; that
+a child process, whose environment is built from scratch, computes the same answer itself; the
+check that the guests are up and the headers unpacked, which says what to run when they are not;
+the kernel check a suite makes before it loads anything; and that project5's three host
+selections agree and never reach ``test1`` or ``test2``, which are the guests' hops and members of
+their lab.
 """
 
 import asyncio
@@ -21,17 +22,20 @@ import tomli
 from otto.declared import host_matches
 from otto.host.remote_host import make_host_id
 from scripts.bed import kernel_headers
+from scripts.bed.ubuntu_ready import Answer
 from scripts.render_chaos_guest_seed import module_guests
+from tests._fixtures.lab_hosts import host_in, hosts_by_lab
 from tests._fixtures.labdata import flat_hosts
 from tests._fixtures.module_hosts import (
-    CHILD_ENV,
     DEMO_MODULES,
     CleanupError,
+    GuestsNotReadyError,
     ModuleHosts,
     Sweep,
     check_kernel_releases,
     loaded_modules,
     module_hosts,
+    require_guests,
     require_kernel_release,
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -39,6 +43,7 @@ from tests.e2e._otto_subprocess import PROJECT5, otto_subprocess_env
 from tests.e2e.cov import _kmod_assertions as kmod_assertions
 from tests.e2e.cov import test_kmod_coverage_e2e as cov_e2e
 from tests.e2e.host import test_install_dir_e2e as install_dir
+from tests.e2e.host import test_module_loading_refused_e2e as refused_e2e
 
 LAUNCHED = module_guests()
 GUEST_LAB = LAUNCHED[0].lab
@@ -65,28 +70,17 @@ def _lab_members(lab: str) -> set[str]:
         {"BED_LABS": "unix"},
         {"BED_LABS": "unix,busybox"},
         {"BED_LABS": "guests"},
+        {"BED_LABS": "modules"},
+        {"BED_LABS": "unix,modules"},
+        {"BED_LABS": "modules,unix"},
     ],
-    ids=["unset", "empty", "unix", "unix-busybox", "other-lab"],
+    ids=["unset", "empty", "unix", "unix-busybox", "other-lab", "modules", "unix-modules", "both"],
 )
-def test_the_local_bed_is_the_running_kernel_on_test1_and_test2(environ):
-    hosts = module_hosts(environ)
-    machine = os.uname()
-    assert hosts.lab == "unix"
-    assert hosts.ids == ("test1", "test2")
-    assert hosts.kernel_release == machine.release
-    assert hosts.arch == machine.machine
-    assert str(hosts.build_tree) == f"/lib/modules/{machine.release}/build"
-
-
-def test_the_local_hosts_are_the_hops_of_the_module_guests_and_members_of_the_lab():
-    hosts = module_hosts({})
-    assert hosts.ids == tuple(g.hop for g in LAUNCHED)
-    assert set(hosts.ids) <= _lab_members(hosts.lab)
-
-
-@pytest.mark.parametrize("view", ["modules", "unix,modules", "modules,unix"])
-def test_a_view_that_names_the_guest_lab_gives_the_guests_their_kernel_and_headers(view):
-    hosts = module_hosts({"BED_LABS": view})
+def test_every_view_gives_the_guests_their_kernel_and_headers(environ, monkeypatch):
+    monkeypatch.delenv("BED_LABS", raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    hosts = module_hosts()
     release = LAUNCHED[0].kernel_release
     assert hosts.lab == GUEST_LAB
     assert hosts.ids == GUEST_IDS
@@ -95,6 +89,11 @@ def test_a_view_that_names_the_guest_lab_gives_the_guests_their_kernel_and_heade
     assert hosts.build_tree == kernel_headers.build_tree()
     assert hosts.build_tree.name == f"linux-headers-{release}"
     assert set(hosts.ids) <= _lab_members(hosts.lab)
+    assert not hasattr(hosts, "guests")
+
+
+def test_the_guests_are_never_a_bed_host():
+    assert set(module_hosts().ids).isdisjoint({"test1", "test2", "test3", "test4"})
 
 
 def test_the_guests_run_one_kernel():
@@ -104,26 +103,19 @@ def test_the_guests_run_one_kernel():
 # ---- the child process ---------------------------------------------------------------------
 
 
-def test_a_child_decodes_what_its_parent_resolved_without_the_view():
-    parent = module_hosts({"BED_LABS": GUEST_LAB})
-    assert module_hosts(parent.child_env()) == parent
-    local = module_hosts({})
-    assert module_hosts(local.child_env()) == local
-
-
-def test_the_child_variable_decides_before_the_view():
-    local = module_hosts({})
-    assert module_hosts({**local.child_env(), "BED_LABS": GUEST_LAB}) == local
-
-
-@pytest.mark.parametrize("raw", ["not json", "{}", '{"ids": ["only-one"]}', "[1, 2]"])
-def test_a_malformed_child_variable_is_refused_by_name(raw):
-    with pytest.raises(ValueError, match=CHILD_ENV):
-        module_hosts({CHILD_ENV: raw})
+def test_an_old_definition_in_the_environment_changes_nothing(monkeypatch):
+    old = (
+        '{"lab": "unix", "ids": ["test1", "test2"], "kernel_release": "1", "arch": "x",'
+        ' "build_tree": "/"}'
+    )
+    monkeypatch.setenv("BED_MODULE_HOSTS", old)
+    hosts = module_hosts()
+    assert hosts.lab == GUEST_LAB
+    assert hosts.ids == GUEST_IDS
 
 
 def test_the_pattern_matches_exactly_the_ids():
-    hosts = module_hosts({"BED_LABS": GUEST_LAB})
+    hosts = module_hosts()
     assert [i for i in (*GUEST_IDS, "test1", "test3") if hosts.pattern.fullmatch(i)] == [*GUEST_IDS]
 
 
@@ -135,7 +127,7 @@ import sys
 sys.path.insert(0, {root!r})
 from tests._fixtures.module_hosts import module_hosts
 h = module_hosts()
-print(h.lab, *h.ids, h.kernel_release, h.build_tree)
+print(h.lab, *h.ids, h.kernel_release)
 """
 
 
@@ -153,18 +145,12 @@ def _child(extra_env: "dict[str, str]") -> "list[str]":
     return out.stdout.split()
 
 
-def test_a_real_child_chooses_the_guests_only_through_the_one_variable(monkeypatch):
-    monkeypatch.setenv("BED_LABS", GUEST_LAB)
+def test_a_real_child_computes_the_same_definition_itself():
     parent = module_hosts()
     assert parent.lab == GUEST_LAB
-    # Built from scratch, the child has no BED_LABS: left alone it would take the local bed.
-    assert _child({})[0] == "unix"
-    assert _child(parent.child_env()) == [
-        parent.lab,
-        *parent.ids,
-        parent.kernel_release,
-        str(parent.build_tree),
-    ]
+    # Built from scratch, the child has no BED_LABS and no variable from the parent: the guest
+    # table decides, so it decides alike. (Its cache home may differ, so the tree is not compared.)
+    assert _child({}) == [parent.lab, *parent.ids, parent.kernel_release]
 
 
 # ---- the check before anything is loaded ---------------------------------------------------
@@ -233,8 +219,8 @@ _KMOD_PRODUCTS = {"otto_kmod_demo", "otto_kmod_demo2"}
 
 
 def _names(entries: "list[dict]", host_id: str, lab: str) -> set[str]:
-    """The names of the entries whose match holds for *host_id* loaded from *lab*."""
-    host = SimpleNamespace(id=host_id, source_lab=lab)
+    """The names of the entries whose match holds for *host_id* as the loader builds it in *lab*."""
+    host = host_in(host_id, lab)
     return {e["name"] for e in entries if host_matches(e.get("match", {}), host)}
 
 
@@ -246,16 +232,14 @@ def _selected(host_id: str, lab: str) -> "tuple[set[str], set[str], bool]":
     return products, tools, walked
 
 
-@pytest.mark.parametrize("environ", [{}, {"BED_LABS": GUEST_LAB}], ids=["local", "guests"])
-def test_each_beds_hosts_get_both_products_the_library_and_coverage(environ):
-    hosts = module_hosts(environ)
+def test_the_guests_get_both_products_the_library_and_coverage():
+    hosts = module_hosts()
     for host_id in hosts.ids:
         assert _selected(host_id, hosts.lab) == (_KMOD_PRODUCTS, {"otto_kmodcov"}, True), host_id
 
 
-@pytest.mark.parametrize("environ", [{}, {"BED_LABS": GUEST_LAB}], ids=["local", "guests"])
-def test_only_the_beds_hosts_get_a_module_in_the_beds_lab(environ):
-    hosts = module_hosts(environ)
+def test_only_the_guests_get_a_module_in_their_lab():
+    hosts = module_hosts()
     loaded = {
         host_id
         for host_id in _lab_members(hosts.lab)
@@ -264,10 +248,15 @@ def test_only_the_beds_hosts_get_a_module_in_the_beds_lab(environ):
     assert loaded == set(hosts.ids)
 
 
-def test_test1_and_test2_get_no_module_in_the_guest_lab_where_they_are_hops():
+def test_no_bed_host_gets_a_module_in_any_lab_and_is_not_walked_for_one():
+    for lab, hosts in sorted(hosts_by_lab().items()):
+        for host in hosts:
+            if host.id in ("test1", "test2", "test3", "test4"):
+                assert _selected(host.id, lab)[:2] == (set(), set()), (lab, host.id)
+    assert not re.fullmatch(_SETTINGS["coverage"]["hosts"], "test4")
     for hop in (g.hop for g in LAUNCHED):
         assert hop in _lab_members(GUEST_LAB)
-        assert _selected(hop, GUEST_LAB)[:2] == (set(), set()), hop
+        assert re.fullmatch(_SETTINGS["coverage"]["hosts"], hop) is None, hop
 
 
 def test_in_every_lab_the_products_and_the_library_go_to_the_same_hosts():
@@ -281,12 +270,6 @@ def test_in_every_lab_the_products_and_the_library_go_to_the_same_hosts():
 
 
 # ---- the guests keep nothing ---------------------------------------------------------------
-
-
-def test_only_the_guest_view_takes_the_guest_clean_up():
-    assert module_hosts({}).guests is False
-    assert module_hosts({"BED_LABS": GUEST_LAB}).guests is True
-    assert module_hosts(module_hosts({"BED_LABS": GUEST_LAB}).child_env()).guests is True
 
 
 def test_the_listing_of_loaded_modules_names_each_first_word():
@@ -399,8 +382,7 @@ class _Otto:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-_LOCAL = ModuleHosts("unix", ("t1", "t2"), "6.8.0-86-generic", "aarch64", PROJECT5)
-_GUESTS = ModuleHosts("modules", ("g1", "g2"), "6.8.0-147-generic", "x86_64", PROJECT5, guests=True)
+_GUESTS = ModuleHosts("modules", ("g1", "g2"), "6.8.0-147-generic", "x86_64", PROJECT5)
 _ASKED = "exec"
 
 
@@ -435,9 +417,9 @@ def test_the_release_is_asked_of_every_host_through_otto():
     otto = _Otto(release="6.8.0-147-generic")
     kmod_assertions.require_module_hosts_on_the_built_kernel(otto, _GUESTS)
     assert [c[0] for c in otto.calls] == ["g1", "g2"]
-    with pytest.raises(RuntimeError, match=r"t1 runs kernel '6\.8\.0-147-generic'"):
+    with pytest.raises(RuntimeError, match=r"g1 runs kernel '6\.8\.0-86-generic'"):
         kmod_assertions.require_module_hosts_on_the_built_kernel(
-            _Otto(release="6.8.0-147-generic"), _LOCAL
+            _Otto(release="6.8.0-86-generic"), _GUESTS
         )
 
 
@@ -448,53 +430,54 @@ def _asks(argv: "list[str]") -> bool:
     return argv[0] == _ASKED
 
 
-def test_the_local_clean_up_runs_its_own_steps_in_order_and_asks_the_host():
+def test_a_guests_clean_up_runs_its_steps_in_order_then_cleanup_the_clean_check_and_asks_the_host():
     otto = _Otto(modules="nfsd 1 0 - Live 0x0")
     steps = [["uninstall"], ["uninstall-dev-tools"], ["remove-coverage-dirs"]]
-    kmod_assertions.settle_through_otto(otto, "t1", steps, _MODS, _LOCAL)
-    assert [c for c in otto.calls if not _asks(c[1])] == [("t1", s) for s in steps]
+    kmod_assertions.settle_through_otto(otto, "g1", steps, _MODS)
+    assert [c for c in otto.calls if not _asks(c[1])] == [
+        *(("g1", s) for s in steps),
+        ("g1", ["cleanup"]),
+        ("g1", ["is-clean"]),
+    ]
     assert otto.calls[-1][1][0] == _ASKED
     assert otto.calls[-1][1][1].startswith("cat /proc/modules")
-
-
-def test_a_guests_clean_up_adds_cleanup_and_the_clean_check():
-    otto = _Otto(modules="nfsd 1 0 - Live 0x0")
-    kmod_assertions.settle_through_otto(otto, "g1", [["uninstall"]], _MODS, _GUESTS)
-    assert [argv[0] for _, argv in otto.calls] == ["uninstall", "cleanup", "is-clean", "exec"]
 
 
 def test_a_failed_step_does_not_stop_the_rest_and_fails_the_clean_up_at_the_end():
     otto = _Otto(modules="otto_kmod_demo 1 0 - Live 0x0", fail=("uninstall",))
     steps = [["uninstall"], ["uninstall-dev-tools"], ["remove-coverage-dirs"]]
     with pytest.raises(CleanupError) as left:
-        kmod_assertions.settle_through_otto(otto, "t1", steps, _MODS, _LOCAL)
-    assert [argv[0] for _, argv in otto.calls] == [*(s[0] for s in steps), "exec"]
-    assert "t1: uninstall" in str(left.value)
+        kmod_assertions.settle_through_otto(otto, "g1", steps, _MODS)
+    assert [argv[0] for _, argv in otto.calls] == [
+        *(s[0] for s in steps),
+        "cleanup",
+        "is-clean",
+        "exec",
+    ]
+    assert "g1: uninstall" in str(left.value)
     assert "module otto_kmod_demo is still loaded" in str(left.value)
 
 
 def test_a_case_answers_only_for_the_modules_it_loads():
     resident = "otto_kmod_demo2 1 0 - Live 0x0"  # someone else's, not in this case's list
     kmod_assertions.settle_through_otto(
-        _Otto(modules=resident), "t1", [], ("otto_kmod_demo", "otto_kmodcov"), _LOCAL
+        _Otto(modules=resident), "g1", [], ("otto_kmod_demo", "otto_kmodcov")
     )
     with pytest.raises(CleanupError, match="module otto_kmod_demo2 is still loaded"):
-        kmod_assertions.settle_through_otto(
-            _Otto(modules=resident), "t1", [], ("otto_kmod_demo2",), _LOCAL
-        )
+        kmod_assertions.settle_through_otto(_Otto(modules=resident), "g1", [], ("otto_kmod_demo2",))
 
 
 def test_an_unfinished_answer_is_an_error_not_nothing_loaded():
-    with pytest.raises(CleanupError, match="t1: could not be asked what is loaded"):
-        kmod_assertions.settle_through_otto(_Otto(unfinished=True), "t1", [], _MODS, _LOCAL)
+    with pytest.raises(CleanupError, match="g1: could not be asked what is loaded"):
+        kmod_assertions.settle_through_otto(_Otto(unfinished=True), "g1", [], _MODS)
 
 
 def test_another_hosts_lines_are_not_this_hosts_modules():
     otto = _Otto(modules="nfsd 1 0 - Live 0x0", elsewhere=["otto_kmod_demo 1 0 - Live 0x0"])
-    kmod_assertions.settle_through_otto(otto, "t1", [], _MODS, _LOCAL)
+    kmod_assertions.settle_through_otto(otto, "g1", [], _MODS)
 
 
-def test_guests_are_cleaned_after_a_run_and_the_local_bed_is_left_alone():
+def test_guests_are_cleaned_after_a_run():
     otto = _Otto(modules="nfsd 1 0 - Live 0x0")
     kmod_assertions.leave_guests_clean(otto, _GUESTS)
     assert [(h, argv[0]) for h, argv in otto.calls] == [
@@ -505,9 +488,6 @@ def test_guests_are_cleaned_after_a_run_and_the_local_bed_is_left_alone():
         ("g2", "is-clean"),
         ("g2", "exec"),
     ]
-    local = _Otto()
-    kmod_assertions.leave_guests_clean(local, _LOCAL)
-    assert local.calls == []
 
 
 def test_every_guest_is_cleaned_even_when_the_first_cannot_be():
@@ -561,17 +541,21 @@ class _Run:
 
 
 @pytest.fixture
-def guest_bed(monkeypatch):
-    monkeypatch.setenv("BED_LABS", GUEST_LAB)
+def guest_bed():
     return module_hosts()
 
 
+module_host_id = install_dir.module_host_id
+"""The module cases' own fixture, so that the host they really drive is the one judged here."""
+
+
 def test_the_install_dir_cases_drive_every_command_in_the_module_hosts_lab(
-    guest_bed, monkeypatch, tmp_path
+    guest_bed, module_host_id, monkeypatch, tmp_path
 ):
     run = _Run()
     monkeypatch.setattr(install_dir, "run_otto", run)
-    host = guest_bed.ids[0]
+    host = module_host_id
+    assert host in guest_bed.ids
     for name in ("first", "second"):
         (tmp_path / name).mkdir()
     sweeper, xdir = install_dir._sweeper(tmp_path / "first")
@@ -581,6 +565,17 @@ def test_the_install_dir_cases_drive_every_command_in_the_module_hosts_lab(
     install_dir.test_module_coverage_stages_and_keeps_the_library(
         None, None, tmp_path / "second", host, (sweeper, xdir)
     )
+    # what each generated project declares is matched by otto to that guest and to no other host
+    for name in ("first", "second"):
+        settings = tomli.loads(
+            (tmp_path / name / "project" / ".otto" / "settings.toml").read_text()
+        )
+        entries = [*settings["products"], *settings["dev_tools"]]
+        assert {e["kind"] for e in entries} == {"kmod", "kmodcov"}
+        for entry in entries:
+            bed = (h for lab_hosts in hosts_by_lab().values() for h in lab_hosts)
+            assert {h.id for h in bed if host_matches(entry["match"], h)} == {host}, entry["name"]
+        assert settings["coverage"]["hosts"] == host
     commands = ["rmmod otto_kmod_demo", "rm -rf /var/cov/otto_kmod_demo"]
     modules = (install_dir.KMOD, install_dir.LIBRARY)
     assert install_dir._sweep(sweeper, xdir, host, commands, modules) == []
@@ -598,27 +593,24 @@ def test_the_direct_cases_and_the_run_build_their_commands_in_the_module_hosts_l
     guest_bed, monkeypatch, tmp_path
 ):
     run = _Run()
-    monkeypatch.setattr(cov_e2e, "run_otto", run)
+    monkeypatch.setattr(kmod_assertions, "run_otto", run)
     monkeypatch.setattr(cov_e2e, "_PARAM_HOST", guest_bed.ids[0])
     cov_e2e._host(["uninstall"], xdir=tmp_path)
     cov_e2e._settle([["uninstall"]], ("otto_kmodcov",), xdir=tmp_path)
-    cov_e2e._leave_guests_clean(tmp_path)
-    cov_e2e._run_otto(["test", "--cov"], xdir=tmp_path, timeout=1)
+    with kmod_assertions.guests_cleaned_after(tmp_path):
+        pass
+    kmod_assertions.run_otto_in_module_lab(["test", "--cov"], xdir=tmp_path, timeout=1)
     assert {call["lab"] for call in run.calls} == {GUEST_LAB}
     # the guests are cleaned, each, once the direct commands are done
     cleaned = [c["argv"][1] for c in run.calls if c["argv"][2:3] == ["cleanup"]]
     assert cleaned == [guest_bed.ids[0], *guest_bed.ids]
-    # the child process is told the same hosts
-    child = run.calls[-1]["extra_env"]
-    assert module_hosts(child) == guest_bed
     # the report also needs the lab that declares the unit tier's product
-    cov_e2e._run_otto(["cov", "report", "x"], xdir=tmp_path, timeout=1)
+    kmod_assertions.run_otto_in_module_lab(["cov", "report", "x"], xdir=tmp_path, timeout=1)
     assert run.calls[-1]["lab"] == f"{GUEST_LAB}+unix"
 
 
-def test_the_local_report_runs_in_the_unix_lab_alone(monkeypatch):
-    monkeypatch.delenv("BED_LABS", raising=False)
-    assert module_hosts({}).report_lab == "unix"
+def test_the_report_runs_in_the_guests_lab_joined_with_the_unix_lab():
+    assert module_hosts().report_lab == f"{GUEST_LAB}+unix"
 
 
 def test_a_run_that_fails_still_cleans_the_guests_and_only_after_it(
@@ -626,11 +618,11 @@ def test_a_run_that_fails_still_cleans_the_guests_and_only_after_it(
 ):
     """The coverage fixtures' guard: the clean-up follows the run on every path."""
     run = _Run()
-    monkeypatch.setattr(cov_e2e, "run_otto", run)
+    monkeypatch.setattr(kmod_assertions, "run_otto", run)
 
     def failing_run() -> None:
-        with cov_e2e._guests_cleaned_after(tmp_path):
-            cov_e2e._run_otto(["test", "--cov"], xdir=tmp_path, timeout=1)
+        with kmod_assertions.guests_cleaned_after(tmp_path):
+            kmod_assertions.run_otto_in_module_lab(["test", "--cov"], xdir=tmp_path, timeout=1)
             raise RuntimeError("the report failed")
 
     with pytest.raises(RuntimeError, match="the report failed"):
@@ -667,4 +659,133 @@ def test_the_project_names_the_checkout_root_so_a_child_can_import_the_definitio
         text=True,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "unix"
+    assert done.stdout.strip() == GUEST_LAB
+
+
+# ---- the guests are up ---------------------------------------------------------------------
+
+
+def _hops(*, active: "dict[str, str] | None" = None, cloud_init: bool = True, status: int = 0):
+    """A stand-in for the way to each hop: what ``systemctl show`` and the console grep answer."""
+    states = {"test1": "active", "test2": "active", **(active or {})}
+    asked: list[tuple[str, tuple[str, ...]]] = []
+
+    def way(hop: str):
+        def on(argv):
+            asked.append((hop, tuple(argv)))
+            if argv[0] == "systemctl":
+                return Answer(status, f"ActiveState={states[hop]}\nLoadState=loaded\n")
+            return Answer(0 if cloud_init else 1, "")
+
+        return on
+
+    way.asked = asked  # type: ignore[attr-defined]
+    return way
+
+
+@pytest.fixture
+def headers(tmp_path, monkeypatch):
+    tree = tmp_path / "usr" / "src" / "linux-headers-x"
+    tree.mkdir(parents=True)
+    monkeypatch.setattr(kernel_headers, "build_tree", lambda arch=None: tree)
+    return tree
+
+
+def test_ready_guests_and_unpacked_headers_pass(headers):
+    way = _hops()
+    require_guests(way)
+    assert {hop for hop, _ in way.asked} == {g.hop for g in LAUNCHED}
+
+
+def test_headers_that_are_not_unpacked_say_to_run_the_command(headers):
+    headers.rmdir()
+    with pytest.raises(GuestsNotReadyError, match=r"run `make module-guests`") as said:
+        require_guests(_hops())
+    assert str(headers) in str(said.value)
+
+
+@pytest.mark.parametrize(
+    "way",
+    [
+        _hops(active={"test2": "inactive"}),
+        _hops(cloud_init=False),
+        _hops(status=255),
+    ],
+    ids=["unit-stopped", "cloud-init-unfinished", "hop-unreachable"],
+)
+def test_a_guest_that_is_not_ready_says_to_run_the_command(headers, way):
+    with pytest.raises(GuestsNotReadyError, match=r"run `make module-guests`"):
+        require_guests(way)
+
+
+def test_the_message_names_the_guest_that_is_not_ready(headers):
+    with pytest.raises(GuestsNotReadyError, match=LAUNCHED[1].host_id):
+        require_guests(_hops(active={"test2": "inactive"}))
+
+
+def _fail(*_a, **_k):
+    raise AssertionError("the modules were built before the guests were looked at")
+
+
+@pytest.mark.parametrize("fixture", [install_dir.built_modules, cov_e2e.built_modules])
+def test_the_fixtures_that_build_modules_look_at_the_guests_first(fixture, monkeypatch):
+    module = install_dir if fixture is install_dir.built_modules else cov_e2e
+
+    def missing() -> None:
+        raise GuestsNotReadyError("run `make module-guests`")
+
+    monkeypatch.setattr(module, "require_guests", missing)
+    monkeypatch.setattr(module, "ensure_kmod_artifacts", _fail)
+    with pytest.raises(GuestsNotReadyError):
+        fixture.__wrapped__(None)
+
+
+# ---- the refusal test asks the unit, not the kernel ----------------------------------------
+
+
+def _answers(lines: "list[str] | Exception"):
+    asked: list[tuple[str, str]] = []
+
+    def output(project, host, command):
+        asked.append((host, command))
+        if isinstance(lines, Exception):
+            raise lines
+        return lines
+
+    return output, asked
+
+
+def test_the_refusal_is_asked_of_the_hops_unit_file_state(monkeypatch):
+    output, asked = _answers(["enabled"])
+    monkeypatch.setattr(refused_e2e, "_output", output)
+    refused_e2e.require_enabled_units(("project", "xdir"))
+    guest = LAUNCHED[0]
+    assert asked == [
+        (guest.hop, f"systemctl show -p UnitFileState --value {guest.unit}"),
+    ]
+
+
+@pytest.mark.parametrize("state", ["disabled", "static", "masked", "indirect"])
+def test_a_unit_that_is_not_enabled_skips_the_test_saying_the_guests_are_on_demand(
+    monkeypatch, state
+):
+    output, _ = _answers([state])
+    monkeypatch.setattr(refused_e2e, "_output", output)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        refused_e2e.require_enabled_units(("project", "xdir"))
+    assert str(skipped.value) == (
+        "the module guests are on demand here: this bed's hosts have no refusal setting"
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [[], [""], ["enabled", "disabled"], AssertionError("exited 1"), RuntimeError("no marker")],
+    ids=["nothing", "blank", "two-lines", "failed", "no-answer"],
+)
+def test_a_query_that_fails_or_answers_nothing_fails_and_does_not_skip(monkeypatch, answer):
+    output, _ = _answers(answer)
+    monkeypatch.setattr(refused_e2e, "_output", output)
+    with pytest.raises((pytest.fail.Exception, AssertionError, RuntimeError)) as failed:
+        refused_e2e.require_enabled_units(("project", "xdir"))
+    assert not isinstance(failed.value, pytest.skip.Exception)

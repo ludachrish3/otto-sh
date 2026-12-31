@@ -57,6 +57,8 @@ class Bed:
         self.start_answer: "dict[str, Answer]" = {}
         self.start_does_nothing: "set[str]" = set()
         self.console_unreadable: "set[str]" = set()
+        self.journal: "dict[str, str]" = {}
+        self.tail: "dict[str, str]" = {}
         self.stops: "list[str]" = []
         self.stop_answer: "dict[str, Answer]" = {}
         self.after_stop: "dict[str, str]" = {}
@@ -115,8 +117,14 @@ class Bed:
                 return Answer(2, "", "No such file")
             panic = self.panic.get(hop, "")
             return Answer(0 if panic else 1, panic)
-        if argv[:2] == ["sh", "-c"]:
-            return Answer(0, f"the console of {hop}")
+        said = {
+            ("sh", "-c"): self.tail.get(hop, f"the console of {hop}"),
+            ("sudo", "-n", "journalctl"): self.journal.get(hop, ""),
+        }
+        for command, text in said.items():
+            if tuple(argv[: len(command)]) == command:
+                assert command[0] == "sh" or argv[-2:] == ["-u", UNITS[hop]]
+                return Answer(0, text)
         raise AssertionError(f"{hop}: {argv}")
 
     def asked(self, hop: "str | None" = None) -> "list[list[str]]":
@@ -257,7 +265,7 @@ def test_a_lease_of_the_whole_bed_that_does_not_hold_the_modules_hosts_is_refuse
 # --- what is found on the hops ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("state", ["active", "activating"])
+@pytest.mark.parametrize("state", ["active", "activating", "deactivating"])
 def test_an_old_kernel_guest_that_runs_refuses_the_start(held, bed, state):
     bed.old_kernel["test1"] = f"kmodcov-guest@kg54-64.service loaded {state} running a guest\n"
     with pytest.raises(BedError) as raised:
@@ -424,13 +432,26 @@ def test_a_second_session_of_the_same_run_finds_the_same_starts(held, bed):
             child.wait()
 
 
-def test_the_headers_are_made_from_the_directory_given(held, bed, monkeypatch):
-    seen: "list[Path | None]" = []
-    monkeypatch.setattr(
-        kernel_headers, "ensure", lambda source=None, arch=None: seen.append(source)
+@pytest.mark.parametrize("ends", ["in the start", "after the start"])
+def test_a_guest_whose_qemu_wrote_no_console_fails_with_the_journal_of_its_unit(held, bed, ends):
+    """A QEMU that refuses its arguments tells only systemd, mostly after the start returned."""
+    bed.tail["test1"] = ""
+    bed.journal["test1"] = "qemu-system-aarch64: could not load the firmware"
+    if ends == "in the start":
+        bed.start_answer["test1"] = Answer(1, "", "Job failed")
+    else:
+
+        def show(hop: str) -> None:
+            if hop == "test1" and bed.counts[hop, "show"] > 2:  # before the start, and after it
+                bed.props[hop]["ActiveState"] = "failed"
+
+        bed.on_show = show
+    with pytest.raises(BedError) as raised:
+        start(held)
+    assert f"== the journal of {UNITS['test1']} in test1\n{bed.journal['test1']}" in str(
+        raised.value
     )
-    start(held, headers_from=Path("/packages"))
-    assert seen == [Path("/packages")]
+    assert (f"{UNITS['test1']} is failed" in str(raised.value)) is (ends == "after the start")
 
 
 # --- the command line ------------------------------------------------------------------------
@@ -781,11 +802,12 @@ def test_a_unit_that_cannot_be_read_after_its_start_fails_and_the_next_is_not_st
     assert noted(held) == {key_of("test1"): ""}
 
 
-def test_the_states_asked_for_are_the_running_ones(held, bed, monkeypatch):
-    monkeypatch.setattr(module_guests, "RUNNING", ("active", "activating", "reloading"))
+@pytest.mark.parametrize("state", list(module_guests.STOPPED))
+def test_an_old_kernel_unit_that_is_stopped_does_not_refuse_the_start(held, bed, state):
+    bed.old_kernel["test1"] = f"kmodcov-guest@kg54-64.service loaded {state} dead a guest\n"
     start(held)
     listed = next(a for a in bed.asked("test1") if a[:2] == ["systemctl", "list-units"])
-    assert "--state=active,activating,reloading" in listed
+    assert "--all" in listed, "a unit that is not active is listed too, and judged by its state"
 
 
 # --- the refusal of a start that was asked and never read ----------------------------------------
@@ -1133,3 +1155,99 @@ def test_a_settling_for_a_lease_that_is_another_runs_touches_nothing(held, bed):
     assert bed.seen == []
     assert bed.stops == []
     assert noted(held) == {K1: "x"}
+
+
+# --- running: what an old-kernel guest asks before it starts ------------------------------------
+
+BOTH = ("test1", "test2")
+
+
+def test_nothing_runs_when_both_units_are_down(cell, bed):
+    assert module_guests.running(cell, BOTH) == []
+
+
+def test_a_guest_that_runs_is_named_by_its_unit(cell, bed):
+    bed.run_unit("test2", "two")
+    assert module_guests.running(cell, BOTH) == [UNITS["test2"]]
+
+
+def test_only_the_hops_asked_for_are_asked(cell, bed):
+    bed.run_unit("test2", "two")
+    assert module_guests.running(cell, ["test1"]) == []
+    assert {hop for hop, _argv in bed.seen} == {"test1"}
+
+
+def test_a_hop_that_is_not_asked_may_fail_to_answer(cell, bed):
+    bed.unanswered["test2", "show"] = (0, Answer(255, "", "ssh: refused"))
+    assert module_guests.running(cell, ["test1"]) == []
+    assert bed.seen
+    assert all(hop == "test1" for hop, _argv in bed.seen)
+
+
+@pytest.mark.parametrize("state", ["activating", "deactivating", "reloading"])
+def test_a_guest_that_is_not_stopped_runs_too(cell, bed, state):
+    bed.props["test1"].update(ActiveState=state)
+    bed.run_unit("test2", "two")
+    assert module_guests.running(cell, BOTH) == [UNITS["test1"], UNITS["test2"]]
+
+
+@pytest.mark.parametrize("state", list(module_guests.STOPPED))
+def test_a_guest_that_is_stopped_does_not_run(cell, bed, state):
+    bed.props["test1"].update(ActiveState=state)
+    assert module_guests.running(cell, BOTH) == []
+
+
+def test_a_hop_that_does_not_answer_is_an_error_naming_it_never_nothing_running(cell, bed):
+    bed.unanswered["test2", "show"] = (0, Answer(255, "", "ssh: refused"))
+    with pytest.raises(BedError, match="test2"):
+        module_guests.running(cell, BOTH)
+
+
+def test_running_asks_through_the_one_way_to_a_hop(cell, bed):
+    module_guests.running(cell, BOTH)
+    assert {hop for hop, _argv in bed.seen} == set(UNITS)
+    assert all(argv[:2] == ["systemctl", "show"] for _hop, argv in bed.seen)
+
+
+# --- leave: a test process ends its use of the guests ------------------------------------------
+
+
+def test_a_process_that_holds_no_lease_cannot_leave(cell, bed):
+    with pytest.raises(BedError, match="make bed-lease"):
+        module_guests.leave(cell, ME)
+    assert bed.seen == []
+
+
+def test_leaving_stops_the_guests_that_run_on_demand(held, bed):
+    bed.run_unit("test1", "one")
+    bed.run_unit("test2", "two")
+    note(held, k1="one", k2="two")
+    module_guests.leave(held, ME)
+    assert sorted(bed.stops) == ["test1", "test2"]
+    assert noted(held) in (None, {})
+
+
+def test_leaving_leaves_an_enabled_guest_running(held, bed):
+    bed.props["test1"].update(UnitFileState="enabled")
+    bed.run_unit("test1", "one")
+    module_guests.leave(held, ME)
+    assert bed.stops == []
+
+
+def test_a_guest_that_ended_during_the_run_fails_the_leaving_and_is_named(held, bed):
+    note(held, k1="one")
+    with pytest.raises(BedError, match="ubumod1 on test1 ended DURING THIS RUN"):
+        module_guests.leave(held, ME)
+
+
+def test_a_stop_that_did_not_take_fails_the_leaving(held, bed):
+    bed.run_unit("test1", "one")
+    bed.after_stop["test1"] = "deactivating"
+    with pytest.raises(BedError, match="ubumod1 on test1 was not stopped"):
+        module_guests.leave(held, ME)
+
+
+def test_a_hop_that_does_not_answer_fails_the_leaving(held, bed):
+    bed.unanswered["test1", "show"] = (0, Answer(255, ""))
+    with pytest.raises(BedError, match="ubumod1 on test1 not read"):
+        module_guests.leave(held, ME)
