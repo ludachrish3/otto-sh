@@ -1200,6 +1200,33 @@ jobs:
         shell: bash
         run: uv run --no-project --no-build --with nox --with nox-uv nox -s packaging_offline
 
+  # The live merge rules of `main` against the committed ones (tests/unit/test_landing_ruleset.py),
+  # which a release alone compared before. GitHub leaves two things out of its answer to the
+  # workflow's read-only token: the list of who may bypass the rules, and the merge buttons of the
+  # repository's settings. Their two tests are deselected here and stay with
+  # `make release-preflight`; that `main` takes rebase merges only is a rule, which is read here.
+  landing-rules:
+    name: landing-rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OTTO_RULESET_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: ./.github/actions/hostless-setup
+        with:
+          python: "3.10"
+
+      - name: Compare the live merge rules with the committed ones
+        run: >-
+          uv run pytest tests/unit/test_landing_ruleset.py -q -n0 -p no:randomly -p no:cacheprovider --no-cov
+          --deselect tests/unit/test_landing_ruleset.py::test_the_one_bypass_actor_is_the_admin_role_for_pull_requests_only
+          --deselect tests/unit/test_landing_ruleset.py::test_the_repository_merges_by_rebase_only
+
   # The soak and chaos lanes of the lab bed, each on a bed of its own on a GitHub runner, run by
   # bed.yml. `nightly` names the lanes (scripts/bed/hosted.py's NIGHTLY_LANES), so no lane is named
   # here. No other test job waits for it, and each lane is a job of its own in the called run, so a red
@@ -1236,6 +1263,7 @@ jobs:
         packaging-offline-wheel,
         packaging-offline,
         bed-lanes,
+        landing-rules,
       ]
     # Only a run on main files an issue, the same condition as ci.yml's
     # reporter: a workflow_dispatch on a branch is someone's experiment, and its
