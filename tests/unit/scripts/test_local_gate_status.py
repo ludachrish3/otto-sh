@@ -289,6 +289,31 @@ def test_ci_verdict_reports_a_missing_context_a_pending_job_and_a_failure():
     assert v.detail == ["tests_hostless-3.10: no job", "lint-python: failure"]
 
 
+@pytest.mark.parametrize(
+    ("run", "jobs", "skipped"),
+    [
+        (("completed", "success"), {"lint-python": "skipped"}, True),
+        (("completed", "success"), {"lint-python": "success"}, False),
+        (("completed", "failure"), {"lint-python": "skipped"}, False),
+        (("in_progress", None), {"lint-python": "skipped"}, False),
+        (("completed", "success"), {"lint-python": "skipped", "busybox": "success"}, False),
+        (("completed", "success"), {}, False),
+    ],
+)
+def test_only_a_green_run_that_skipped_every_job_is_said_to_have_skipped(run, jobs, skipped):
+    """``release_record.read_verdict`` then asks which run tested the code."""
+    status, conclusion = run
+    view = json.loads(_jobs(status, **{"gate-admission": "success", **jobs}))
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((1, status, conclusion))),
+            fg.GhReply(["run", "view"], stdout=json.dumps({**view, "conclusion": conclusion})),
+        ]
+    )
+    v = lgs.ci_verdict("o/r", SHA, REQ, gh=gh, sleep=lambda s: None)
+    assert (v.green, v.skipped) == (False, skipped)
+
+
 def test_a_required_job_absent_from_an_unfinished_run_is_pending_and_optional_jobs_never_gate():
     gh = fg.scripted_gh(
         [

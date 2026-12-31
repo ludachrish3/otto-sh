@@ -15,7 +15,7 @@ import scripts.release_record as rr
 import scripts.release_tag as rt
 import tests._fixtures.fake_gh as fg
 from scripts import process_group as pg
-from scripts.gate_stamp_common import GateError
+from scripts.gate_stamp_common import GateError, bumpversion_at
 from tests._fixtures.gitrepo import TmpGitRepo, failing_ls_tree, git_env
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -148,7 +148,7 @@ def test_the_tag_name_and_message_come_from_the_bumpversion_config():
 
 def test_an_unknown_placeholder_in_the_tag_format_is_named_as_such():
     config = {"tag_name": "v{new_verison}", "tag_message": "Release v{new_version}"}
-    with pytest.raises(rr.ReleaseError, match=r"unknown placeholder \{new_verison\}"):
+    with pytest.raises(GateError, match=r"unknown placeholder \{new_verison\}"):
         rt.tag_for(config, "1.2.3")
 
 
@@ -202,8 +202,8 @@ def test_a_main_without_a_pyproject_or_one_git_cannot_read_refuses(repo, monkeyp
     head = repo.git("rev-parse", "HEAD").strip()
     repo.git("rm", "-q", "pyproject.toml")
     gone = repo.commit("no pyproject")
-    with pytest.raises(rr.ReleaseError, match=r"has no pyproject\.toml"):
-        rt._bumpversion_at(repo.root, gone)
+    with pytest.raises(GateError, match=r"has no pyproject\.toml"):
+        bumpversion_at(repo.root, gone)
     failing_ls_tree(monkeypatch)
     with pytest.raises(GateError, match="simulated failure"):
-        rt._bumpversion_at(repo.root, head)
+        bumpversion_at(repo.root, head)

@@ -40,6 +40,15 @@ def _blocking(step: "dict") -> bool:
     return "continue-on-error" not in step and "if" not in step
 
 
+def _always_judges(job: "dict") -> bool:
+    """No ``continue-on-error``, and skipped only where a pull request's run tested the same code.
+
+    GitHub counts a required job that is skipped as passed.
+    """
+    untested = "needs.gate-admission.outputs.tested_by == ''"
+    return "continue-on-error" not in job and job.get("if") == untested
+
+
 def _reported(jobs: "dict") -> "set[str]":
     needs = jobs["report-failure"]["needs"]
     return {needs} if isinstance(needs, str) else set(needs)
@@ -55,8 +64,7 @@ def test_ci_runs_the_teaching_gate_on_the_tree_the_pr_would_land():
     gate = re.compile(r"\bmake\b[^\n]*\bcheck-api-teaching\b(?![-\w])")
     running = [name for name, job in jobs.items() if any(gate.search(r) for r in _runs(job))]
     assert running == ["lint-python"], running
-    assert "continue-on-error" not in jobs["lint-python"]
-    assert "if" not in jobs["lint-python"]
+    assert _always_judges(jobs["lint-python"])
     assert _blocking(_step(jobs["lint-python"], gate))
     assert "lint-python" in _reported(jobs)
     runs = _runs(jobs["lint-python"])
@@ -85,8 +93,7 @@ def test_the_invariance_lane_regenerates_the_dump_on_every_matrix_python():
     job = jobs["api-dump-invariance"]
     assert job["strategy"]["matrix"]["python"] == _python_versions()
     assert "uv run nox -s api_dump_invariance-${{ matrix.python }}" in _runs(job)
-    assert "continue-on-error" not in job
-    assert "if" not in job
+    assert _always_judges(job)
     nox = re.compile(r"\bnox -s api_dump_invariance-")
     assert _blocking(_step(job, nox))
     assert "api-dump-invariance" in _reported(jobs)
@@ -98,8 +105,7 @@ def test_the_uv_floor_lane_runs_its_session_in_a_blocking_reported_job():
     jobs = _jobs()
     job = jobs["uv-floor"]
     nox = re.compile(r"\buv run nox -s tests_uv_floor\b(?![-\w])")
-    assert "continue-on-error" not in job
-    assert "if" not in job
+    assert _always_judges(job)
     assert _blocking(_step(job, nox))
     assert "uv-floor" in _reported(jobs)
     _, tree = _noxfile()

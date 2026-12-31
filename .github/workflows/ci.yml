@@ -70,6 +70,11 @@ jobs:
     permissions:
       statuses: read
       contents: read
+      # The pull request that landed and its run, for a push (scripts/tested_tree.py).
+      actions: read
+      pull-requests: read
+    outputs:
+      tested_by: ${{ steps.tested.outputs.tested_by }}
     env:
       GH_TOKEN: ${{ github.token }}
       AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
@@ -99,6 +104,34 @@ jobs:
         run: |
           base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
           uv run --no-project --with tomli python scripts/local_gate_status.py await --repo-slug "$GITHUB_REPOSITORY" --sha "${{ github.event.pull_request.head.sha }}" --base "$base"
+      # A push to main whose exact code a pull request's run tested, on the commit main was at
+      # before: every job of this run is skipped, and the summary links that run. main's own copy of
+      # the script decides, from git and GitHub's records. A step that fails or finds nothing leaves
+      # `tested_by` empty, and everything runs. So does a run that is started again: it is there to
+      # run what failed, never to skip it.
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'push' && github.run_attempt == 1
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: github.event_name == 'push' && github.run_attempt == 1
+        continue-on-error: true
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
+      - name: Was exactly this tested by the pull request that landed it
+        id: tested
+        if: github.event_name == 'push' && github.run_attempt == 1
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          uv run --no-project --python 3.10 --with tomli python scripts/tested_tree.py --repo-slug "$GITHUB_REPOSITORY" --before "$BEFORE" > tested-by.txt
+          tee -a "$GITHUB_STEP_SUMMARY" < tested-by.txt >> "$GITHUB_OUTPUT"
 
   # The hostless suite on the primary Python, one leg per nox session, each
   # instrumented: a leg checks that its session wrote the combined data file,
@@ -117,6 +150,7 @@ jobs:
   # directories are the heavy leg's and how to re-balance them.
   tests-primary:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     name: ${{ matrix.session }}-3.10
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -219,6 +253,7 @@ jobs:
   # by interpreter. Same timeout reasoning as `tests-primary`.
   tests-canary:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     name: ${{ matrix.session }}-3.14
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -269,6 +304,7 @@ jobs:
   # this job and its repeat. Same timeout reasoning as `tests-primary`.
   tests:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     name: tests_hostless_unit-${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -357,7 +393,7 @@ jobs:
   hostless-primary:
     needs: [gate-admission, tests-primary, coverage-hostless, budget-scope, repeat-primary, host-record]
     name: tests_hostless-3.10
-    if: always()
+    if: always() && needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -368,7 +404,7 @@ jobs:
   hostless-canary:
     needs: [gate-admission, tests-canary, repeat-canary]
     name: tests_hostless-3.14
-    if: always()
+    if: always() && needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -382,7 +418,7 @@ jobs:
   hostless-interior:
     needs: [gate-admission, tests, repeat-interior]
     name: tests_hostless-${{ matrix.python }}
-    if: always()
+    if: always() && needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
@@ -426,6 +462,7 @@ jobs:
   playwright-version:
     name: playwright-version
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -655,6 +692,7 @@ jobs:
   # being emulated" is a question about every future artifact assertion.)
   busybox:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     name: busybox-artifacts (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     # ABOVE the Makefile's LANE_TIMEOUT wrap (2400s), plus the minutes of
@@ -759,6 +797,7 @@ jobs:
   # after its headline gate; it also runs the vitest unit floor.)
   check-ts:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     name: check-ts
     runs-on: ubuntu-latest
     steps:
@@ -774,6 +813,7 @@ jobs:
   # sessions (ruff / ty); the TS analogues live in the `check-ts` job above.
   lint-python:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -854,6 +894,7 @@ jobs:
 
   typecheck-python:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -867,6 +908,7 @@ jobs:
 
   docs:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -928,6 +970,7 @@ jobs:
   # the locked runtime dependencies, then their declared floors (#1181).
   wheel-smoke:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -950,6 +993,7 @@ jobs:
   # fails here, on the minor that disagrees.
   api-dump-invariance:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     name: api-dump-invariance-${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -976,6 +1020,7 @@ jobs:
   uv-floor:
     name: uv-floor
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1001,6 +1046,7 @@ jobs:
   # that was skipped (a diff that cannot move the budget).
   budget-scope:
     needs: [gate-admission]
+    if: needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -1142,7 +1188,7 @@ jobs:
   # (a diff that cannot move the budget skips them).
   import-budget:
     needs: [gate-admission, budget-scope, import-budget-delta]
-    if: always()
+    if: always() && needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1295,7 +1341,7 @@ jobs:
   # must accept (see `bed-scope`).
   bed:
     needs: [gate-admission, budget-scope, bed-scope, bed-lanes]
-    if: always()
+    if: always() && needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

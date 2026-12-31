@@ -35,49 +35,17 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import tomli
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))  # run by path, only scripts/ is on sys.path
 from scripts import release_record  # noqa: E402
 from scripts.gate_stamp_common import (  # noqa: E402
     GateError,
     _git,
-    committed_text,
+    bumpversion_at,
     fetch_main,
+    tag_for,
     tree_hash,
 )
-
-
-def _bumpversion_at(repo: Path, sha: str) -> dict:
-    """Return the ``[tool.bumpversion]`` table of ``pyproject.toml`` at *sha*."""
-    text = committed_text(repo, sha, "pyproject.toml")
-    if text is None:
-        msg = f"{sha[:12]} has no pyproject.toml"
-        raise release_record.ReleaseError(msg)
-    try:
-        return tomli.loads(text)["tool"]["bumpversion"]
-    except (tomli.TOMLDecodeError, KeyError, TypeError) as exc:
-        raise release_record.ReleaseError(
-            f"pyproject.toml at {sha[:12]} has no readable [tool.bumpversion] table ({exc!r})"
-        ) from exc
-
-
-def tag_for(config: dict, version: str) -> "list[str]":
-    """Return ``[tag_name, tag_message]`` of *version*, from a ``[tool.bumpversion]`` table."""
-    try:
-        formats = [config["tag_name"], config["tag_message"]]
-    except KeyError as exc:
-        raise release_record.ReleaseError(
-            f"[tool.bumpversion] declares no {exc.args[0]}; the tag's format lives there"
-        ) from exc
-    try:
-        return [text.format(new_version=version) for text in formats]
-    except KeyError as exc:
-        raise release_record.ReleaseError(
-            "[tool.bumpversion] tag_name/tag_message uses an unknown placeholder "
-            f"{{{exc.args[0]}}}; only {{new_version}} is substituted"
-        ) from exc
 
 
 @dataclass(frozen=True)
@@ -139,10 +107,10 @@ def release_tag(repo: Path, *, remote: str) -> int:
             "something else landed; run the recertification (docs/release_process.md)"
         )
     try:
-        config = _bumpversion_at(repo, main_sha)
+        config = bumpversion_at(repo, main_sha)
         version = str(config.get("current_version"))
         name, message = tag_for(config, version)
-    except release_record.ReleaseError as exc:
+    except (release_record.ReleaseError, GateError) as exc:
         return _refuse(str(exc))
     if version != record.version:
         return _refuse(

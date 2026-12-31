@@ -14,6 +14,7 @@ import tests._fixtures.fake_gh as fg
 from scripts import gate_stamp_common
 from scripts import process_group as pg
 from scripts import release_record as rr
+from scripts.tested_tree import NotTestedError
 from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts.test_local_gate_status import _jobs, _runs
@@ -284,6 +285,51 @@ def test_pending_reads_main_s_verdict_once_and_records_the_trusted_run(repo: Tmp
     assert record.state == rr.PENDING
     assert record.trusted_head == repo.git("rev-parse", "HEAD").strip()
     assert record.trusted_run == "run-url"
+
+
+PULL_REQUEST_RUN = {"id": 77, "html_url": "https://example.invalid/runs/77"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "jobs", "said"),
+    [
+        (PULL_REQUEST_RUN, _all_success(), ""),
+        (PULL_REQUEST_RUN, {**_all_success(), "docs": "skipped"}, "docs: skipped"),
+        (NotTestedError("the newest run is red"), {}, "it skipped its jobs, and the newest run is"),
+        (OSError("HTTP 502"), {}, "cannot be read: HTTP 502"),
+    ],
+)
+def test_pending_judges_a_run_that_skipped_its_jobs_by_the_pull_request_s_run(
+    repo: TmpGitRepo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: "dict | Exception",
+    jobs: "dict[str, str]",
+    said: str,
+) -> None:
+    """main skipped what the pull request tested (``scripts/tested_tree.py``)."""
+    _github_origin(repo)
+    _copy_required(repo)
+    skipped = json.loads(_jobs(**dict.fromkeys(_all_success(), "skipped")))
+    gh = fg.scripted_gh(
+        [
+            fg.GhReply(["run", "list"], stdout=_runs((1, "completed", "success"))),
+            fg.GhReply(["run", "view", "--repo", "o/r", "77"], stdout=_jobs(**jobs)),
+            fg.GhReply(["run", "view"], stdout=json.dumps({**skipped, "conclusion": "success"})),
+        ]
+    )
+
+    def tested_by(_api: object, slug: str, root: Path, sha: str) -> "tuple[dict, str]":
+        assert (slug, root) == ("o/r", repo.root)
+        assert sha == repo.git("rev-parse", "HEAD").strip()
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, "base"
+
+    monkeypatch.setattr(rr, "tested_by", tested_by)
+    assert _pending(repo, gh) == (1 if said else 0)
+    assert said in capsys.readouterr().err
+    assert (rr.read(repo.root) is None) == bool(said)
 
 
 @pytest.mark.parametrize(
