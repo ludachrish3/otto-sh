@@ -1985,17 +1985,16 @@ lanes the range reaches, first and alone, and stores the answer; only then does 
 answers, and a change therefore cannot drop its own requirement by emptying `HOSTED_LANES` or
 editing the verdict. A branch older than a lane's move is held to main's list: the lane runs on
 GitHub although the branch was gated locally before the move, because the merged tree's `bed.yml`
-leaves that lane out of its own run. If the trusted commit has no `hosted.py` and the head has, the
-head's copy stands in for both and the step says so; if neither has one (a commit older than the
-file) no lane is needed and the step says so; if the trusted commit has one there is no fallback. A head that has no `hosted.py` while its merge base has none either (a branch older
+leaves that lane out of its own run. A trusted commit with no `hosted.py` is red: nothing else may
+judge. A head that has no `hosted.py` while its merge base has none either (a branch older
 than the file) gives an empty answer and the trusted commit's list stands; a head that deleted the
 file its merge base had is red. `bed-lanes` calls `bed.yml` for
 the lanes that have no green evidence yet (see "Local evidence" below). `bed` always
 runs, because GitHub counts a skipped job as passed. On a runner of its own, with the trusted
-commit as its workspace (the head only when the head's copy is the one that judges, and nothing at all when no
-tree has the file), it takes the two stored
-lists, joins them with the trusted copy and judges the run's jobs with it, so a head that disturbs
-the scope job can at most leave a lane with no job, which is red. It is red unless `gate-admission`,
+commit as its workspace, it takes the two stored lists, joins them with the trusted copy and judges
+the run's jobs with it. The head's code can disturb what comes after it in `bed-scope`, so the list
+of lanes to start is a plan and never a verdict: a needed lane it leaves out has no job, which is red
+without green local evidence. `bed` is red unless `gate-admission`,
 `budget-scope` and `bed-scope` succeeded, and for each needed lane when a job of the lane failed
 or timed out, or when none passed and no green evidence stands in. An empty list is green: the
 change needs no hosted lane. A lane's jobs are `<lane> (copy <n>)`, and one failed copy makes
@@ -2040,8 +2039,9 @@ A red local lane makes `make gate-tip` exit 1 (so `make land` stops), after `loc
 usual: the plan's own lanes alone decide it, and the run says so in one line. The lanes of
 `LOCAL_LANES` are not run at all when a lane of the plan is red.
 
-On a pull request, `bed-scope` and `bed` each read every status of the head commit, with the
-trusted copy of `hosted.py` and for the head's tree id as git gives it. For a lane, the latest run
+On a pull request, `bed-scope` and `bed` each read every status of the head commit, for the head's
+tree id as git gives it to each of them; what `bed` reads, with the trusted copy of `hosted.py` on
+its own runner, decides. For a lane, the latest run
 among its own statuses decides, by `at`; at the same second a failure wins. A lane stands in
 without a job when that run is `success`. An attestation (the same state and `at`) is one however
 often it is posted, and it counts from its earliest post. A status of another tree or another

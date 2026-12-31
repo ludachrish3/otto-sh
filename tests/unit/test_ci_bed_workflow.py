@@ -896,27 +896,18 @@ def test_the_scope_job_uses_the_range_budget_scope_made_and_makes_none_of_its_ow
 
 def test_the_scope_job_asks_the_base_first_alone_then_the_head_then_says_what_has_to_run():
     scope = CI_JOBS["bed-scope"]
-    assert set(scope["outputs"]) == {"judge", "base_needed", "head_needed", "run"}
+    assert set(scope["outputs"]) == {"base_needed", "head_needed", "run"}
     ids = [s["id"] for s in scope["steps"] if "id" in s]
-    assert ids == ["workspace", "base-answer", "head-answer", "to-run"]
-    workspace, base, head, run = (_runs("bed-scope")[i] for i in ids)
-    assert 'hosted "$HEAD_TREE"' not in base, "the head's copy is not run for the base's answer"
-    assert 'hosted "$RUNNER_TEMP/bed-head" needed' in head
-    assert 'hosted "$COPY" scope --needed "$BASE_NEEDED" --needed "$HEAD_NEEDED"' in run
-    assert 'git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"' in workspace
-    for script in (workspace, base, head, run):
-        assert "${{" not in script
-
-
-def test_the_judge_is_the_base_when_it_has_the_file_and_the_head_only_when_it_alone_has_it():
-    base = _runs("bed-scope")["base-answer"]
-    has_file = r'-f "\$PWD/scripts/bed/hosted.py" \]; then\n\s+JUDGE=base'
-    assert re.search(has_file, base)
-    head_only = r'elif \[ -f "\$HEAD_TREE/scripts/bed/hosted.py" \]; then\n[^\n]*\n\s+JUDGE=head'
-    assert re.search(head_only, base)
-    neither = r"else\n[^\n]*\n\s+JUDGE=none\n"
-    assert re.search(neither, base)
-    assert base.count("|| ") == 0, "no fallback of any kind when the base has the file"
+    assert ids == ["workspace", "evidence", "base-answer", "head-answer", "to-run"]
+    _, _, base, head, run = (_runs("bed-scope")[i] for i in ids)
+    assert "bed-head" not in base, "the head's copy is not run for the base's answer"
+    assert "$BARE_PYTHON scripts/bed/hosted.py needed" in base
+    assert 'COPY="$RUNNER_TEMP/bed-head/scripts/bed/hosted.py"' in head
+    assert '$BARE_PYTHON "$COPY" needed' in head
+    assert (
+        '$BARE_PYTHON scripts/bed/hosted.py scope --needed "$BASE_NEEDED" --needed "$HEAD_NEEDED"'
+    ) in run
+    assert 'git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"' in head
 
 
 def test_the_called_workflow_runs_for_what_has_no_green_evidence_and_only_for_a_listed_run():
@@ -929,7 +920,7 @@ def test_the_called_workflow_runs_for_what_has_no_green_evidence_and_only_for_a_
     assert "steps" not in lanes
 
 
-def test_the_verdict_job_always_runs_and_is_red_unless_admission_and_the_range_succeeded():
+def test_the_verdict_job_always_runs_and_is_red_unless_what_it_needs_succeeded():
     job = CI_JOBS["bed"]
     assert job["needs"] == ["gate-admission", "budget-scope", "bed-scope", "bed-lanes"]
     assert job["if"] == "always()"
@@ -938,50 +929,45 @@ def test_the_verdict_job_always_runs_and_is_red_unless_admission_and_the_range_s
     assert first["env"] == {
         "ADMISSION": "${{ needs.gate-admission.result }}",
         "BUDGET": "${{ needs.budget-scope.result }}",
+        "SCOPE_RESULT": "${{ needs.bed-scope.result }}",
     }
-    assert '[ "$ADMISSION" = success ]' in first["run"]
-    assert '[ "$BUDGET" = success ]' in first["run"]
+    for result in ("ADMISSION", "BUDGET", "SCOPE_RESULT"):
+        assert f'[ "${result}" = success ]' in first["run"]
     assert "exit 1" in first["run"]
     assert "if" not in first
 
 
-def test_the_verdict_step_checks_the_scope_first_then_names_the_copy_and_joins_both_lists():
+def test_the_verdict_step_joins_both_lists_with_the_trusted_copy():
     step = next(s for s in CI_JOBS["bed"]["steps"] if "verdict" in s.get("run", ""))
     assert step["env"] == {
         "SCOPE_RESULT": "${{ needs.bed-scope.result }}",
-        "JUDGE": "${{ needs.bed-scope.outputs.judge }}",
         "BASE_NEEDED": "${{ needs.bed-scope.outputs.base_needed }}",
         "HEAD_NEEDED": "${{ needs.bed-scope.outputs.head_needed }}",
-        "TRUSTED": "${{ needs.budget-scope.outputs.trusted }}",
-        "EVENT_NAME": "${{ github.event_name }}",
-        "HEAD": "${{ needs.budget-scope.outputs.head }}",
+        "EVIDENCE_SHA": "${{ steps.evidence.outputs.sha }}",
+        "EVIDENCE_TREE": "${{ steps.evidence.outputs.tree }}",
+        "GH_TOKEN": "${{ github.token }}",
     }
     script = step["run"]
-    assert script.index('[ "$SCOPE_RESULT" = success ]') < script.index("COPY=")
-    for judge in ("base)", "head)", "none)", "*)"):
-        assert judge in script
-    assert '[ -n "$TRUSTED" ]' in script
+    assert "$BARE_PYTHON scripts/bed/hosted.py verdict" in script
     assert '--needed "$BASE_NEEDED" --needed "$HEAD_NEEDED"' in script
     assert "--evidence" not in script
     assert "${{" not in script
 
 
-def test_local_lane_evidence_is_asked_for_on_pull_requests_only_by_the_judging_copy():
-    """A push runs every needed lane; the evidence names are fixed before the head's code ran."""
-    verdict = next(s for s in CI_JOBS["bed"]["steps"] if "verdict" in s.get("run", ""))["run"]
-    to_run = _runs("bed-scope")["to-run"]
-    for script in (verdict, to_run):
-        assert script.count("EVIDENCE=(") == 2, "emptied first, filled under one condition"
-        filled = script[script.index('if [ "$EVENT_NAME" = pull_request ]') :]
-        closing = re.search(r"\n\s*fi\n", filled)
-        assert closing
-        assert filled.index("--sha") < closing.start(), "inside the condition"
-        assert script.index("EVIDENCE=()") < script.index('"$EVENT_NAME" = pull_request')
-        assert '"${EVIDENCE[@]}"' in script
-        assert '--sha "$HEAD"' in script
-    assert '--tree "$TREE"' in to_run
-    assert '--tree "$(git rev-parse "$HEAD^{tree}")"' in verdict
-    assert '--repo-slug "$GITHUB_REPOSITORY"' in to_run
+def test_each_job_asks_git_itself_whose_local_runs_count_before_the_heads_code_runs():
+    """On pull requests only, never through an output of the other job, which GitHub may drop."""
+    ids = [s.get("id") for s in CI_JOBS["bed-scope"]["steps"]]
+    assert ids.index("evidence") < ids.index("head-answer")
+    asked = _runs("bed-scope")["evidence"]
+    assert 'TREE="$(git rev-parse "$HEAD^{tree}")"' in asked, "a failure of git stops the step"
+    condition = asked.index('if [ "$EVENT_NAME" = pull_request ]')
+    assert condition < asked.index("GITHUB_OUTPUT") < asked.rindex("fi")
+    for job_id, verb in (("bed-scope", "scope"), ("bed", "verdict")):
+        [step] = [s for s in CI_JOBS[job_id]["steps"] if f"hosted.py {verb}" in s.get("run", "")]
+        assert step["env"]["EVIDENCE_SHA"] == "${{ steps.evidence.outputs.sha }}", job_id
+        assert step["env"]["EVIDENCE_TREE"] == "${{ steps.evidence.outputs.tree }}", job_id
+        assert '--sha "$EVIDENCE_SHA" --tree "$EVIDENCE_TREE"' in step["run"], job_id
+        assert '--repo-slug "$GITHUB_REPOSITORY"' in step["run"], job_id
     assert "evidence" not in _runs("bed-scope")["head-answer"].lower()
 
 
@@ -990,9 +976,6 @@ def test_the_scope_step_reads_the_statuses_with_a_token_of_its_own_and_the_job_m
     assert job["permissions"] == {"contents": "read", "statuses": "read"}
     to_run = next(s for s in job["steps"] if s.get("id") == "to-run")
     assert to_run["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert to_run["env"]["TREE"] == "${{ steps.workspace.outputs.tree }}"
-    assert to_run["env"]["HEAD"] == "${{ needs.budget-scope.outputs.head }}"
-    assert "tree=" in _runs("bed-scope")["workspace"], "the tree is read from git, first"
 
 
 def test_the_scope_and_verdict_scripts_take_every_expression_through_env():
@@ -1010,9 +993,9 @@ def test_the_scope_job_checks_out_the_base_in_full_depth_and_fetches_the_head_to
         "ref": "${{ needs.budget-scope.outputs.trusted }}",
         "fetch-depth": 0,
     }
-    workspace = _runs("bed-scope")["workspace"]
-    assert 'git fetch --no-tags origin "$HEAD"' in workspace
-    assert 'git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"' in workspace
+    assert 'git fetch --no-tags origin "$HEAD"' in _runs("bed-scope")["evidence"]
+    head = _runs("bed-scope")["head-answer"]
+    assert 'git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"' in head
 
 
 def test_the_scope_and_verdict_jobs_are_light_and_the_failure_report_waits_for_all_three():
@@ -1100,17 +1083,18 @@ def test_the_base_is_checked_out_before_uv_is_set_up_in_both_jobs():
     )
 
 
-def test_the_verdict_job_takes_the_head_as_workspace_only_when_the_head_judges():
-    steps = CI_JOBS["bed"]["steps"]
-    [checkout] = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
-    assert checkout["if"] == "needs.bed-scope.outputs.judge != 'none'"
-    assert checkout["with"]["ref"] == (
-        "${{ needs.bed-scope.outputs.judge == 'head' && needs.budget-scope.outputs.head"
-        " || needs.budget-scope.outputs.trusted }}"
-    )
-    for step in steps[1:-1]:
-        assert step["if"] == "needs.bed-scope.outputs.judge != 'none'", step
-    assert "worktree" not in steps[-1]["run"]
+def test_both_jobs_make_and_check_their_workspace_with_the_same_steps():
+    """The trusted commit is the workspace of both and is checked alike: one step each, shared."""
+    steps = {job_id: CI_JOBS[job_id]["steps"] for job_id in ("bed-scope", "bed")}
+    shared = [step for step in steps["bed"] if step in steps["bed-scope"]]
+    kinds = [s.get("id") or s.get("uses", "").split("@")[0] or s["run"] for s in shared]
+    assert kinds == [
+        *("actions/checkout", "workspace", "evidence", "astral-sh/setup-uv"),
+        "uv python install 3.10",
+    ]
+    assert len(steps["bed"]) == len(shared) + 2, "the results first, and the verdict last"
+    assert not any("if" in step for step in steps["bed"])
+    assert CI_JOBS["bed"]["env"] == CI_JOBS["bed-scope"]["env"]
 
 
 # --- what a lane needs of the jobs it depends on, by its own record ---------------------------
