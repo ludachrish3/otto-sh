@@ -59,20 +59,23 @@ async def start_container(
     *,
     sleep_s: int = 900,
     user: "str | None" = None,
+    options: str = "",
 ) -> str:
     """Start a container of *image* named *name* on *parent*, running ``sleep``; return its id.
 
     *image* must already be on *parent* (the host's own setup pulls it:
     ``images`` of scripts/bed/hosts.json). *sleep_s* is how long the container lives if
     nothing removes it. *user*, when given, is ``docker run --user``'s value
-    (``"1000:1000"``); otherwise the image's default user runs it.
+    (``"1000:1000"``); otherwise the image's default user runs it. *options* are more
+    words for ``docker run``, as they stand on its command line.
 
     Raises:
         RuntimeError: ``docker run`` did not succeed; its output is in the message.
     """
-    as_user = f" --user {user}" if user else ""
+    given = f" --user {user}" if user else ""
+    given += f" {options}" if options else ""
     result = await parent.exec(
-        f"docker run -d --name {name}{as_user} {image} sleep {sleep_s}", timeout=_DOCKER_TIMEOUT_S
+        f"docker run -d --name {name}{given} {image} sleep {sleep_s}", timeout=_DOCKER_TIMEOUT_S
     )
     # The id is the last line docker prints; a warning may come before it.
     lines = [line for line in result.output.splitlines() if line.strip()]
