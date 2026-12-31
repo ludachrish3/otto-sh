@@ -1,15 +1,17 @@
 """A ``login`` opened from Python lands as the user it is for, or opens where there are no users.
 
 ``test_identity_login_contract.py`` asks the logins a person makes on the command line. Two
-of the logins here have no command line: one to a host whose OWN login is reached through
+kinds of login have no command line: one to a host whose OWN login is reached through
 another account, which here is a leg (a copy of the lab entry the suite makes, in no lab
-file), and one inside ``as_user()``. Each is ``host.login()``, awaited in a child on a
-pseudo-terminal (``tests/conformance/_login_child.py``, the ``library`` form) on the host the
-suite opens for every other contract. :func:`logins_made` is THE ONE TABLE of them, judged
+file), and one inside ``as_user()``, which is a row of its own
+(``test_identity_login_as_user_contract.py``, by the functions here). Each is
+``host.login()``, awaited in a child on a pseudo-terminal
+(``tests/conformance/_login_child.py``, the ``library`` form) on the host the suite opens
+for every other contract. An item makes one (:func:`login_of`), judged
 in named parts (:class:`~tests.conformance._parts.Parts`):
 
-- on each path leg the cell has (``proxied``, one switch from the account connected as, and
-  ``chained``, two), naming no user:
+- on each path leg a cell has, an item each (``proxied``, one switch from the account
+  connected as, and ``chained``, two), naming no user:
 
   - ``<leg>/login/is-user``: the who-am-I command typed at the prompt answers exactly the
     leg's login;
@@ -18,14 +20,6 @@ in named parts (:class:`~tests.conformance._parts.Parts`):
     (:func:`~tests.conformance._identity.judge_path`, as the command contract reads it);
   - ``<leg>/login/left``: left with ``exit``, the login ends: end of file, and the child
     exits 0;
-
-- ``as-user/<user>/login/is-user``: a login naming no user, inside ``as_user(user=<user>)``
-  on the cell's own login, lands as the block's user. ONE user a cell, the first other
-  than the cell's login and root with a login of their own (:func:`block_user`): ``login``
-  either reads the block or does not, whoever the block names, so a second user would buy a
-  second login and no second answer.
-  Root is left out because the block cannot be entered where no password is declared for
-  root, which the command contract judges;
 
 - ``<user>/login/refused``: ``host.login(user=<user>)`` on the cell's own login, for a login the
   lab declares and the server refuses
@@ -37,24 +31,20 @@ in named parts (:class:`~tests.conformance._parts.Parts`):
 - ``login/opens``: on an embedded host, which has no accounts, a login naming no user opens its
   shell, which shows a fresh word as it is typed and answers it
   (:func:`~tests.conformance._login_seen.judge_opened`). It is the only login such a host owes,
-  and made alone it takes the console's one client.
+  and takes the console's one client.
 
-Not asked here:
-
-- the own-credential leg, whose terminal is the cell's own login, which the command line's
-  contract asks;
-- how a login inside ``as_user()`` is left, and the block on a leg.
+Not asked here: the own-credential leg, whose terminal is the cell's own login, which the
+command line's contract asks.
 
 No unix host is asked on a console that serves one client
-(:func:`~tests.conformance._console_safety.opens_a_single_client_console`): the block's own
-session and the login would share its one line. No console cell has a leg, and the command
+(:func:`~tests.conformance._console_safety.opens_a_single_client_console`): the login the
+refusal is asked beside would share its one line. No console cell has a leg, and the command
 line's contract asks the refusal there.
 
 KNOWN BREAKS, each absorbed only in the shape it was measured in
 (:func:`is_known_break`). A leg's login left with ``exit`` drops to the shell of the account
 the last switch was typed from, the login still open until otto's escape ends it
-(:func:`~tests.conformance._login_seen.known_drop`). A login inside ``as_user()`` is whole
-in every way but one: it answers the host's login. A login naming one the server refuses is
+(:func:`~tests.conformance._login_seen.known_drop`). A login naming one the server refuses is
 refused by otto before it dials, so the server is never asked (:func:`refused_undialled`):
 that refusal is the last error the child printed, whole, so another one raised after it is not
 absorbed. Any other failure of those parts fails them under another name, which no expected
@@ -72,7 +62,7 @@ import pytest
 
 from otto.host.identity import ROOT_LOGIN
 from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import EMBEDDED, MARKABLE_LEGS, is_leg, leg_of
+from tests.conformance._entry import EMBEDDED, is_leg
 from tests.conformance._identity import (
     accounts_proved,
     ancestry_command,
@@ -114,11 +104,12 @@ from tests.conformance._login_seen import (
     reported_beside,
     seen_to_its_end,
     way_out_owed,
+    wrong_entries,
     wrong_refusals,
     wrong_ways_out,
 )
 from tests.conformance._login_session import cli_login_cell, library_capture
-from tests.conformance._options import REFUSED_USER, as_user_targets, server_refused_targets
+from tests.conformance._options import REFUSED_USER, as_user_targets
 from tests.conformance._parts import Parts, parts_failed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
@@ -131,18 +122,17 @@ from tests.conformance._sample import cell_label
 # each, 1.5 s); the fallback escape (END_S for the disconnected line and END_S for the child,
 # 60 s); and the capture's own exit (its 10 s grace, 30 s after the escape, 30 s after SIGTERM,
 # the kill's two waits of controlling_pty.py's _REAP_TIMEOUT, 5 s each, and a 2 s final read,
-# 82 s). That is 323.5 s a login, and the largest table on the bed's cells makes four:
-# 1294 s.
+# 82 s). That is 323.5 s, for the item's one login.
 #
 # The account check before them: the host and its setup road opened, each behind its
 # connection probe (60 s, tests/conformance/_bed.py), 120 s; the setup road's who-am-I and one
 # read of the account database, each within the 30 s command timeout, 60 s: 180 s. No file is
 # placed and no console line is reset.
 #
-# 1474 s in all; the mark leaves a tenth over it for what no bound covers (closing the hosts,
+# 503.5 s in all; the mark leaves a tenth over it for what no bound covers (closing the hosts,
 # starting the children). A login that is refused ends at once and a healthy one in seconds,
 # so the mark is the arithmetic, not the run.
-pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(1650)]
+pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(560)]
 
 PATH, OPENS = "path", "opens"
 """The kinds of part only this contract judges a login in, beside the shared ``IS_USER``,
@@ -154,7 +144,7 @@ _ITEM = "test_a_library_login_lands_as_the_user_it_is_for"
 
 @dataclasses.dataclass(frozen=True)
 class LibraryLogin:
-    """One ``host.login()`` the item makes: on which host, in which block, and who it owes."""
+    """One ``host.login()`` an item makes: on which host, in which block, and who it owes."""
 
     cell: ResolvedCell
     """The cell or the leg whose host it is opened on."""
@@ -201,7 +191,7 @@ def described(login: LibraryLogin) -> str:
 
 
 def block_user(resolved: ResolvedCell) -> "str | None":
-    """The one user whose ``as_user()`` block the item opens a login in: the first the cell
+    """The one user whose ``as_user()`` block a login is opened in: the first the cell
     names with a login of their own (:func:`~tests.conformance._options.as_user_targets`),
     other than the cell's own login, whom a login that ignored the block would answer too,
     and root; ``None`` where there is none."""
@@ -212,38 +202,50 @@ def block_user(resolved: ResolvedCell) -> "str | None":
     )
 
 
-def logins_made(resolved: ResolvedCell) -> "list[LibraryLogin]":
-    """THE ONE TABLE of the logins the item makes on *resolved*, in order, and who each owes:
-    one on each path leg it has, one inside ``as_user()`` where it names a user, and one naming
-    each user whose declared login the server refuses. On an embedded host, one naming no user."""
+def login_of(resolved: ResolvedCell) -> "LibraryLogin | None":
+    """THE ONE LOGIN *resolved*'s item makes, and who it owes: on a path leg the leg's own; on a
+    base cell one naming the account the item asks for, which the server refuses; on an embedded
+    host one naming no user. ``None`` on a base cell asked for no account: its own login is the
+    command line's contract's."""
     if resolved.family == EMBEDDED:
-        return [LibraryLogin(resolved, None)]
-    legs = [leg for leg in (leg_of(resolved, name) for name in MARKABLE_LEGS) if leg is not None]
-    made = [LibraryLogin(leg, leg.login) for leg in legs if leg.login is not None]
+        return LibraryLogin(resolved, None)
+    if resolved.asked_login is not None:
+        return LibraryLogin(resolved, None, named=resolved.asked_login)
+    return LibraryLogin(resolved, resolved.login) if is_leg(resolved) else None
+
+
+def block_login(resolved: ResolvedCell) -> LibraryLogin:
+    """The login of the ``as_user()`` row's item, in the block of :func:`block_user`."""
     user = block_user(resolved)
-    if user is not None:
-        made.append(LibraryLogin(resolved, user, block=user))
-    made += [
-        LibraryLogin(resolved, None, named=target.user)
-        for target in server_refused_targets(resolved)
-    ]
-    return made
+    assert user is not None, f"{cell_label(resolved)}: no user to open a block for"
+    return LibraryLogin(resolved, user, block=user)
 
 
-def applicable_cell(resolved: ResolvedCell) -> bool:
-    """A unix host a person logs in to (``cli_login_cell``), not ``hooked``, not itself a leg
-    (the item opens its legs itself), whose console, if that is its term, does not serve one
-    client (``opens_a_single_client_console``), with a login to make (``logins_made``); or an
-    embedded host, whose console serves one client and whose one login is all the item opens."""
-    if resolved.family == EMBEDDED:
-        return True
+def logs_in_from_python(resolved: ResolvedCell) -> bool:
+    """A unix host a person logs in to (``cli_login_cell``), not ``hooked``, whose console, if
+    that is its term, does not serve one client (``opens_a_single_client_console``)."""
     return (
         cli_login_cell(resolved)
         and not resolved.hooked
-        and not is_leg(resolved)
         and not opens_a_single_client_console(resolved)
-        and bool(logins_made(resolved))
     )
+
+
+def opens_in_a_block(resolved: ResolvedCell) -> bool:
+    """A unix host a login from Python is asked on (``logs_in_from_python``), reached as its own
+    login, with a user of their own login to name in ``as_user()`` (``block_user``)."""
+    return (
+        logs_in_from_python(resolved) and not is_leg(resolved) and block_user(resolved) is not None
+    )
+
+
+def applicable_cell(resolved: ResolvedCell) -> bool:
+    """A unix host a login from Python is asked on (``logs_in_from_python``), on a login reached
+    through a proxy or for a login its server refuses (``login_of``); or an
+    embedded host, whose console serves one client and whose one login is all the item opens."""
+    if resolved.family == EMBEDDED:
+        return True
+    return logs_in_from_python(resolved) and login_of(resolved) is not None
 
 
 def part_kinds(login: LibraryLogin) -> "list[str]":
@@ -266,32 +268,48 @@ def broken_kind(login: LibraryLogin) -> "str | None":
     return LEFT if login.by_exit else None
 
 
+_BROKEN = {
+    LEFT: (
+        "leaving a login reached through a proxy with exit drops to the shell the last switch was "
+        f"typed from (#{LEFT_LOGIN_ISSUE})"
+    ),
+    IS_USER: (
+        f"a login inside as_user() opens as the host's login, not the block's user "
+        f"(#{AS_USER_LOGIN_ISSUE})"
+    ),
+    REFUSED: (
+        "a login naming one the server refuses is refused by otto before it dials, so the server "
+        f"is not asked (#{LOGIN_USER_ISSUE})"
+    ),
+}
+"""The filed defect each broken kind of part (:func:`broken_kind`) fails by."""
+
+
+def parts_of(login: LibraryLogin) -> "list[str]":
+    """Every part *login* is judged in, in order."""
+    return [part_name(login, kind) for kind in part_kinds(login)]
+
+
+def known_break(login: LibraryLogin) -> "KnownFailure | None":
+    """The part of *login* its filed defect breaks (:func:`broken_kind`), as a known failure."""
+    kind = broken_kind(login)
+    if kind is None:
+        return None
+    return KnownFailure(reason=_BROKEN[kind], raises=parts_failed(part_name(login, kind)))
+
+
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved*."""
+    login = login_of(resolved)
+    return [] if login is None else parts_of(login)
+
+
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The part of each login its filed defect breaks (:func:`broken_kind`), as one known
-    failure."""
+    """The part of the item's login its filed defect breaks (:func:`known_break`)."""
     if test_name != _ITEM or not applicable_cell(resolved):
         return None
-    broken = [(login, broken_kind(login)) for login in logins_made(resolved)]
-    names = [part_name(login, kind) for login, kind in broken if kind is not None]
-    if not names:
-        return None
-    why = []
-    if any(kind == LEFT for _, kind in broken):
-        why.append(
-            f"leaving a login reached through a proxy with exit drops to the shell the last "
-            f"switch was typed from (#{LEFT_LOGIN_ISSUE})"
-        )
-    if any(login.block is not None for login, _ in broken):
-        why.append(
-            f"a login inside as_user() opens as the host's login, not the block's user "
-            f"(#{AS_USER_LOGIN_ISSUE})"
-        )
-    if any(kind == REFUSED for _, kind in broken):
-        why.append(
-            f"a login naming one the server refuses is refused by otto before it dials, so the "
-            f"server is not asked (#{LOGIN_USER_ISSUE})"
-        )
-    return KnownFailure(reason="; ".join(why), raises=parts_failed(*names))
+    login = login_of(resolved)
+    return None if login is None else known_break(login)
 
 
 def is_known_break(login: LibraryLogin, kind: str, seen: LoginSeen) -> bool:
@@ -363,11 +381,13 @@ def see_login(login: LibraryLogin, directory: Path) -> LoginSeen:
 
 
 @pytest.mark.entries("login")
+@pytest.mark.legs("proxied", "chained")
+@pytest.mark.logins("unnamed", "server-refused")
 @pytest.mark.observable(
     "for host.login() called from Python on a pseudo-terminal, naming no user -- on the host's "
     "login reached through one switch, and through two where the host declares a user reached "
-    "by a proxy, and inside as_user() for one user the host names -- the who-am-I command typed "
-    "at its prompt answers exactly the proxied login, or the block's user; on a proxied login "
+    "by a proxy -- the who-am-I command typed "
+    "at its prompt answers exactly the proxied login, "
     "the accounts on the session's own process ancestry are the ones the switches pass "
     "through, and the login ends when it is left with exit; host.login(user=) naming a "
     "declared login the server refuses is denied by that server, by name, and no switch is "
@@ -377,12 +397,14 @@ def see_login(login: LibraryLogin, directory: Path) -> LoginSeen:
 async def test_a_library_login_lands_as_the_user_it_is_for(
     resolved_cell: ResolvedCell, tmp_path: Path
 ) -> None:
-    """Each login from Python lands as the user it is for; a part each."""
-    parts = Parts(cell_label(resolved_cell))
+    """The login from Python lands as the user it is for; a part each thing it owes."""
+    login = login_of(resolved_cell)
+    assert login is not None
+    parts = Parts(cell_label(resolved_cell), parts_of(login))
     with reported_beside([], parts):
-        await accounts_proved(resolved_cell)
-        for index, login in enumerate(logins_made(resolved_cell)):
-            judge_into(parts, login, see_login(login, tmp_path / f"login-{index}"))
+        if login.named is not None:
+            await accounts_proved(resolved_cell)
+        judge_into(parts, login, see_login(login, tmp_path / "login"))
     parts.finish()
 
 
@@ -392,47 +414,52 @@ async def test_a_library_login_lands_as_the_user_it_is_for(
 
 
 @pytest.mark.entries("login")
+@pytest.mark.legs("proxied", "chained")
+@pytest.mark.logins("unnamed", "server-refused")
 @pytest.mark.positive_control("identity-login-library")
 async def test_control_another_account_a_skipped_hop_or_an_open_shell_is_refused(
     resolved_cell: ResolvedCell, tmp_path: Path
 ) -> None:
-    """Each judge the item uses passes an honest login and refuses a wrong one.
+    """Each judge of the item's one login passes an honest login and refuses each wrong one.
 
-    One login, naming no user, on the cell's first leg, or on the cell itself where it has
-    none. The who-am-I judge passes its answer and refuses it as the account connected as
-    and as a stranger; the path judge passes its walk and refuses each walk that skips an
+    One login: the item's own on a leg and on an embedded host, else one naming no user. On a
+    leg the who-am-I judge passes its answer and refuses it as the account connected as and as
+    a stranger; the path judge passes its walk and refuses each walk that skips an
     account; the way-out judge refuses each wrong ending, the shell still open after
-    ``exit`` among them. The judge of a login inside ``as_user()``, and the bounds of both
-    filed defects, are offered values made from that login (:func:`control_offers`), and so
-    is the judge of a refused login. No product is patched.
+    ``exit`` among them; and the bound of the filed defect refuses another drop
+    (:func:`control_offers`). For a login the server refuses, the judge and the bound of its
+    filed defect are offered transcripts made for it, the opened login among them
+    (:func:`_refused_offers`). No product is patched.
 
-    An embedded host has no accounts: the login is the item's own, which its one judge passes,
-    and refuses in each way it could have gone wrong (:func:`embedded_offers`).
+    An embedded host has no accounts: its one judge passes the login, and refuses it in each
+    way it could have gone wrong (:func:`embedded_offers`).
     """
-    login = control_login(resolved_cell)
-    label = cell_label(login.cell)
-    seen = see_login(login, tmp_path / "login")
-    if login.owed is None:
+    asked = login_of(resolved_cell)
+    assert asked is not None
+    label = cell_label(resolved_cell)
+    if asked.named is not None:
+        login, seen = see_the_hosts_login(resolved_cell, tmp_path)
+        wrong = _refused_offers(resolved_cell, asked, seen, label)
+        wrong |= wrong_entries(seen, login.owed or "", label)
+    elif asked.owed is None:
+        seen = see_login(asked, tmp_path / "login")
         judge_opened(seen, label, "the honest login")
-        passed = await passing_directions(embedded_offers(login, seen))
-        assert not passed, f"{label}: the judge passed {passed}"
-        return
-    judge_entered_as(seen, login.owed, label, "the honest login")
-    if asks_the_path(login.cell):
-        judge_walked(login, seen)
-    passed = await passing_directions(control_offers(resolved_cell, login, seen))
+        wrong = embedded_offers(asked, seen)
+    else:
+        seen = see_login(asked, tmp_path / "login")
+        wrong = control_offers(asked, seen)
+    passed = await passing_directions(wrong)
     assert not passed, f"{label}: the judges passed {passed}"
 
 
-def control_login(resolved: ResolvedCell) -> LibraryLogin:
-    """The control's one login: the item's first on a leg, else the cell's own, in no block;
-    on an embedded host, the one the item makes."""
-    if resolved.family == EMBEDDED:
-        (login,) = logins_made(resolved)
-        return login
+def see_the_hosts_login(
+    resolved: ResolvedCell, directory: Path
+) -> "tuple[LibraryLogin, LoginSeen]":
+    """A login naming no user, in no block, on *resolved*: it lands as the host's login, and is
+    what a control makes its transcripts from where the item's own login does not land."""
     assert resolved.login is not None
-    legs = (made for made in logins_made(resolved) if made.cell.leg)
-    return next(legs, LibraryLogin(resolved, resolved.login))
+    login = LibraryLogin(resolved, resolved.login)
+    return login, see_login(login, directory / "login")
 
 
 def _whoami(seen: LoginSeen, user: str) -> LoginSeen:
@@ -447,26 +474,25 @@ def _refuse_unless_known(login: LibraryLogin, kind: str, seen: LoginSeen) -> Non
     assert is_known_break(login, kind, seen), f"{part_name(login, kind)}: not the known break"
 
 
-def control_offers(
-    resolved: ResolvedCell, login: LibraryLogin, seen: LoginSeen
-) -> "dict[str, Callable[[], None]]":
-    """The wrong offers the item's judges and bounds must refuse, by name, made from *seen*,
-    the control's honest *login*; what each must accept is checked here."""
+def control_offers(login: LibraryLogin, seen: LoginSeen) -> "dict[str, Callable[[], None]]":
+    """The wrong offers the judges and the bound of *login*, a leg's, must refuse, by name, made
+    from *seen*, its honest transcript; what each must accept is checked here."""
     label = cell_label(login.cell)
-    owed = login.owed or ""
-    wrong: "dict[str, Callable[[], None]]" = {
-        "a stranger's who-am-I": lambda: judge_entered_as(seen, REFUSED_USER, label, "c"),
-    }
-    dropped_to = login.switched_from
-    if dropped_to is not None:
-        wrong["the who-am-I of the account the last switch was typed from"] = lambda: (
-            judge_entered_as(_whoami(seen, dropped_to), owed, label, "c")
-        )
+    owed, dropped_to = login.owed or "", login.switched_from
+    assert dropped_to is not None
+    wrong = wrong_entries(seen, owed, label)
+    wrong["the who-am-I of the account the last switch was typed from"] = lambda: judge_entered_as(
+        _whoami(seen, dropped_to), owed, label, "c"
+    )
     if asks_the_path(login.cell):
+        judge_walked(login, seen)
         assert seen.walked is not None
-        wrong |= wrong_walks(seen.walked, login.cell, label)
+        wrong |= wrong_walks(
+            seen.walked,
+            login.cell,
+            lambda walk: judge_walked(login, dataclasses.replace(seen, walked=walk)),
+        )
     if login.by_exit:
-        assert dropped_to is not None
         wrong |= wrong_ways_out(login.cell, seen, dropped_to)
         known, stranger, stuck = (
             dataclasses.replace(seen, left=left)
@@ -483,25 +509,22 @@ def control_offers(
         wrong["a drop otto's escape could not end taken for the known one"] = lambda: (
             _refuse_unless_known(login, LEFT, stuck)
         )
-    block = next((made for made in logins_made(resolved) if made.block is not None), None)
-    if block is not None:
-        assert resolved.login is not None
-        as_login, as_stranger = _whoami(seen, resolved.login), _whoami(seen, REFUSED_USER)
-        user = block.owed or ""
-        judge_entered_as(_whoami(seen, user), user, label, "the block's user")
-        _refuse_unless_known(block, IS_USER, as_login)
-        wrong["the host's login inside as_user()"] = lambda: judge_entered_as(
-            as_login, user, label, "c"
-        )
-        wrong["a third account inside as_user()"] = lambda: judge_entered_as(
-            as_stranger, user, label, "c"
-        )
-        wrong["a third account taken for the known break"] = lambda: _refuse_unless_known(
-            block, IS_USER, as_stranger
-        )
-    for refused in (made for made in logins_made(resolved) if made.named is not None):
-        wrong |= _refused_offers(resolved, refused, seen, label)
     return wrong
+
+
+def block_offers(login: LibraryLogin, seen: LoginSeen) -> "dict[str, Callable[[], None]]":
+    """The same for *login*, inside ``as_user()``: *seen* is the host's own login, which is what
+    the filed defect makes of it, and the block's user's is made from it."""
+    label, user, host_login = cell_label(login.cell), login.owed or "", login.cell.login or ""
+    judge_entered_as(seen, host_login, label, "the host's login")
+    as_stranger = _whoami(seen, REFUSED_USER)
+    _refuse_unless_known(login, IS_USER, seen)
+    return wrong_entries(_whoami(seen, user), user, label) | {
+        "the host's login inside as_user()": lambda: judge_entered_as(seen, user, label, "c"),
+        "a third account taken for the known break": lambda: _refuse_unless_known(
+            login, IS_USER, as_stranger
+        ),
+    }
 
 
 def _refused_offers(

@@ -1,49 +1,58 @@
 """A command's answer is its own: a follow-up call returns its own answer and nothing else.
 
-Each form a cell runs (:func:`~tests.conformance._answer.forms_of`: ``run``,
-``exec`` and a named session) is asked two follow-up calls, each the
+Each entry (``run``, ``exec``, a named session, an application shell) is an
+item, asked two follow-up calls, each the
 vocabulary's distinct answer with a token new to the call: a ``printf`` on a
 POSIX shell, and on a Zephyr shell an unknown command the shell quotes back
 with its own status. Each value must be exactly its own answer and each exit
 code the command's, so an answer left on the line, or taken by the wrong
-call, fails the form's part. On a cell with an application shell
-(``tests/conformance/test_frame_app_shell_contract.py``), two ``cmd`` calls
-of the shell's own distinct statement are judged by their value alone.
+call, fails the item. An application shell's reply has no exit code, so its two
+``cmd`` calls are judged by their value alone.
 
 The domain is every cell on the hermetic venue and one cell per host and
-term on the bed (:func:`~tests.conformance._answer.in_answer_domain`).
+term on the bed (:func:`~tests.conformance._answer.in_answer_domain`), each by the
+entries it offers: a named session where the host takes a second client, an
+application shell where ``tests/conformance/test_frame_app_shell_contract.py`` opens one.
 """
+
+import contextlib
+import dataclasses
+from collections.abc import AsyncIterator, Callable
+from functools import partial
+from typing import Any
 
 import pytest
 
+from otto.host.host import BaseHost
+from otto.result import CommandResult
 from tests.conformance import test_frame_app_shell_contract as _app_shell
 from tests.conformance._answer import (
     answer_domain,
     assert_own_answer,
     calls_on,
     follow_up,
-    forms_of,
     in_answer_domain,
+    offers_the_form,
 )
-from tests.conformance._entry import RUN, opened
-from tests.conformance._framing import clean
-from tests.conformance._halves import refuses
+from tests.conformance._entry import APP_SHELL, opened
+from tests.conformance._framing import planted_values, polluted
 from tests.conformance._known_failure import KnownFailure
+from tests.conformance._mints import ids_since, mint_mark
 from tests.conformance._options import fresh_token
-from tests.conformance._parts import Parts
+from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._sinks import KnownLeak
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
-APP_SHELL = "app-shell"
-"""The part of the follow-up item asked through an application shell's ``cmd``."""
-
 
 def applies(resolved: ResolvedCell) -> bool:
-    """Every cell: each runs commands."""
-    return True
+    """A cell whose host offers the item's entry (:func:`offers_the_form`), or an application
+    shell, where the frame contract opens one."""
+    return offers_the_form(resolved) and (
+        resolved.entry != APP_SHELL or _app_shell.applicable_cell(resolved)
+    )
 
 
 drawn = answer_domain
@@ -70,59 +79,56 @@ def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | 
 # --------------------------------------------------------------------------
 
 
+@contextlib.asynccontextmanager
+async def asked_by(host: BaseHost, resolved: ResolvedCell) -> "AsyncIterator[Callable[..., Any]]":
+    """The call of *resolved*'s entry on *host*: a form's (:func:`calls_on`), or the ``cmd`` of
+    an application shell it opens."""
+    if resolved.entry == APP_SHELL:
+        async with _app_shell.shell_on(host) as shell:
+            yield shell.cmd
+        return
+    async with calls_on(host, resolved.entry) as call:
+        yield call
+
+
+@pytest.mark.entries("run", "exec", "session", "app_shell")
 @pytest.mark.observable(
-    "each of two follow-up calls on run, exec and a named session returns exactly its own "
-    "distinct answer and exit code, and each of two application-shell calls its own value"
+    "each of two follow-up calls through one entry returns exactly its own distinct answer "
+    "and, for a command, its own exit code; an application shell's reply carries no exit code"
 )
 async def test_a_follow_up_returns_only_its_own_answer(resolved_cell: ResolvedCell) -> None:
-    """Two follow-ups per form, each exactly its own answer; a part per form."""
+    """Two follow-ups through the entry, each exactly its own answer."""
     label = cell_label(resolved_cell)
-    parts = Parts(label)
-    async with opened(resolved_cell) as host:
-        for form in forms_of(resolved_cell, stateful=False):
-            async with calls_on(host, form) as call:
-                with parts.part(form):
-                    for _ in range(2):
-                        case = follow_up(resolved_cell, fresh_token())
-                        got = await call(case.command)
-                        assert_own_answer(got, resolved=resolved_cell, case=case, label=label)
-        if _app_shell.applicable_cell(resolved_cell):
-            async with _app_shell.shell_on(host) as shell:
-                with parts.part(APP_SHELL):
-                    for _ in range(2):
-                        case = follow_up(resolved_cell, fresh_token())
-                        reply = await shell.cmd(case.command)  # value judged by assert_own_answer
-                        assert_own_answer(reply, resolved=resolved_cell, case=case, label=label)
-    parts.finish()
+    async with opened(resolved_cell) as host, asked_by(host, resolved_cell) as call:
+        for _ in range(2):
+            case = follow_up(resolved_cell, fresh_token())
+            got = await call(case.command)
+            assert_own_answer(got, resolved=resolved_cell, case=case, label=label)
 
 
+@pytest.mark.entries("run", "exec", "session", "app_shell")
 @pytest.mark.positive_control("answer-follow-up")
 async def test_control_an_earlier_answer_is_refused(resolved_cell: ResolvedCell) -> None:
-    """The follow-up judge passes a call's own answer and refuses an earlier one.
+    """The follow-up judge passes a call's own answer and refuses every other one.
 
-    Two follow-ups on ``run``: the second must pass as its own answer and be
-    refused as the first's. Where the answer is the token itself, a value
-    holding an earlier line before the last must be refused as the last
-    line's answer.
+    Two follow-ups through the entry: the second must pass as its own answer. It must be
+    refused as the first's, with the first's left before it on the line, and, for a command,
+    with another exit code, and with a BEGIN line of an id its calls minted in it.
     """
-    label = cell_label(resolved_cell)
-    words = resolved_cell.vocabulary
+    label, mark = cell_label(resolved_cell), mint_mark()
     first = follow_up(resolved_cell, fresh_token())
     second = follow_up(resolved_cell, fresh_token())
-    async with opened(resolved_cell) as host, calls_on(host, RUN) as call:
-        assert_own_answer(
-            await call(first.command), resolved=resolved_cell, case=first, label=label
-        )
-        got = await call(second.command)
-        assert_own_answer(got, resolved=resolved_cell, case=second, label=label)
-        assert await refuses(
-            lambda: assert_own_answer(got, resolved=resolved_cell, case=first, label=label)
-        ), f"{label}: the follow-up judge took the second call's value as the first's"
-        if words.distinct_answer_value_template == "{token}":
-            many = clean(
-                await call(words.multiline_command), resolved_cell, words.multiline_command
-            )
-            last = follow_up(resolved_cell, many.output.splitlines()[-1])
-            assert await refuses(
-                lambda: assert_own_answer(many, resolved=resolved_cell, case=last, label=label)
-            ), f"{label}: the follow-up judge took {many.output!r} as its last line's answer"
+    async with opened(resolved_cell) as host, asked_by(host, resolved_cell) as call:
+        for case in (first, second):
+            got = await call(case.command)
+            assert_own_answer(got, resolved=resolved_cell, case=case, label=label)
+    judge = partial(assert_own_answer, resolved=resolved_cell, label=label)
+    left_over = dataclasses.replace(got, output=f"{first.value}\n{got.output}")
+    await assert_refused_because(partial(judge, got, case=first), "not its own", label)
+    await assert_refused_because(partial(judge, left_over, case=second), "not its own", label)
+    marked = polluted(got, ids_since(mark))
+    with planted_values():
+        await assert_refused_because(partial(judge, marked, case=second), "frame marker", label)
+    if isinstance(got, CommandResult):
+        exited_otherwise = dataclasses.replace(got, retcode=second.retcode + 1)
+        await assert_refused_because(partial(judge, exited_otherwise, case=second), "exited", label)

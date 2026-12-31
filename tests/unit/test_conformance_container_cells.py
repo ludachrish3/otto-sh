@@ -42,7 +42,6 @@ from tests.conformance._observation import observation_record, profile_for
 from tests.conformance._recording import refuse_mixed_selection
 from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED, HERMETIC
-from tests.conformance.test_frame_contract import terminal_modes
 from tests.e2e.docker._containers import (
     cleaned_up_by,
     container_host,
@@ -302,10 +301,12 @@ async def test_only_this_workers_stale_containers_of_this_element_are_removed():
     ]
 
 
-def test_terminal_modes_send_only_unset_on_a_container(on_the_bed):
+def test_a_containers_frame_output_items_are_unset_and_the_value_its_entry_refuses(on_the_bed):
     for resolved in container_space():
-        for entry in (RUN, EXEC):
-            assert terminal_modes(with_entry(resolved, entry)) == [None]
+        for entry, refused in ((RUN, False), (EXEC, True)):
+            reached = with_entry(resolved, entry)
+            asked = _entry.selection_of(_FRAME_CONTRACT).terminals
+            assert _entry.terminal_values(reached, asked) == [None, refused]
 
 
 # --- The containers' lifecycle, through fakes -------------------------------

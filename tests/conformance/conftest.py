@@ -154,13 +154,17 @@ def _drawn_cells(config) -> "list[ResolvedCell]":
     return drawn
 
 
-_DRAWN_FOR_SELECTION_KEY = pytest.StashKey["dict[_entry.Selection, list[ResolvedCell]]"]()
+#: The draws of the marked contracts, per selection and per the draw their module declares
+#: (``None`` for most), which chooses the base cells.
+_DRAWN_FOR_SELECTION_KEY = pytest.StashKey[
+    "dict[tuple[_entry.Selection, _entry.ModuleDraw | None], list[ResolvedCell]]"
+]()
 
 #: The draws of the modules whose extra cells add a cell here, per extras and
 #: selection: a memo of their own, so an opted-in module and an ordinary one
 #: with the same selection never share a draw, whichever is collected first.
 _DRAWN_WITH_EXTRAS_KEY = pytest.StashKey[
-    "dict[tuple[tuple[str, ...], _entry.Selection], list[ResolvedCell]]"
+    "dict[tuple[tuple[str, ...], _entry.Selection, _entry.ModuleDraw | None], list[ResolvedCell]]"
 ]()
 
 #: Which of a module's extras add a cell in this venue, per extras asked.
@@ -188,8 +192,8 @@ def _drawn_for(config, contract: str, *, extras: "tuple[str, ...]" = ()) -> "lis
     contracts selecting alike draw the same cells, two selecting differently
     never share a draw whichever is collected first, and each distinct draw
     is logged once; an unmarked one returns before the memo is consulted
-    (``_drawn_cells`` keeps its own). A contract with legs and no entries
-    raises here, at collection (:func:`~tests.conformance._entry.selection_of`).
+    (``_drawn_cells`` keeps its own). The draw a contract's space is
+    narrowed by (:func:`~tests.conformance._entry.space_draw`) is part of the key too.
 
     *extras* (the names of :data:`EXTRA_CELLS` a module sets, :func:`extras_of`)
     draws from :func:`venue_space` with those cells added to a COPY of the
@@ -200,25 +204,24 @@ def _drawn_for(config, contract: str, *, extras: "tuple[str, ...]" = ()) -> "lis
     session's own draw when unmarked.
     """
     selection = _entry.selection_of(contract)
+    space_draw = _entry.space_draw(contract)
     extras = _adding(config, extras) if extras else ()
-    if not selection.entries and not extras:
+    if selection == _entry.Selection() and not extras:
         return _drawn_cells(config)
     if extras:
         memo = config.stash.setdefault(_DRAWN_WITH_EXTRAS_KEY, {})
-        key = (extras, selection)
+        key = (extras, selection, space_draw)
     else:
         memo = config.stash.setdefault(_DRAWN_FOR_SELECTION_KEY, {})
-        key = selection
+        key = (selection, space_draw)
     drawn = memo.get(key)
     if drawn is None:
         space = _entry.space_for(contract, venue_space(extras))
         seed = root_seed(config)
         drawn = draw(space, cell_budget(), seed)
         memo[key] = drawn
-        entries = f" entries={','.join(selection.entries)}" if selection.entries else ""
-        legs = f" legs={','.join(selection.legs)}" if selection.legs else ""
         added = "".join(f" +{EXTRA_CELLS[name][1]}" for name in extras)
-        log_draw(f"{current_venue()}{entries}{legs}{added}", space, drawn, seed)
+        log_draw(f"{current_venue()}{_entry.draw_words(contract)}{added}", space, drawn, seed)
     return drawn
 
 

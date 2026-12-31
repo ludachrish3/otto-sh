@@ -1879,11 +1879,12 @@ def test_the_hostless_catchall_collects_the_conformance_tree_and_deselects_it():
 
 
 def _selection_of(line: str) -> "tuple[str, ...]":
-    """The selection words of a draw line: its ``entries=...``, ``legs=...`` and each
-    ``+<extra>``, which are each part of what the draw is memoised on; none for the
-    session's draw."""
+    """The selection words of a draw line: its ``entries=...``, ``legs=...``, ``terminals=...``,
+    ``landings=...``, ``logins=...``, ``draw=...`` (a module's own) and each ``+<extra>``, which
+    are each part of what the draw is memoised on; none for the session's draw."""
     words = line.split("conformance: venue=", 1)[1].split()[1:]
-    return tuple(word for word in words if word.startswith(("entries=", "legs=", "+")))
+    kinds = ("entries=", "legs=", "terminals=", "landings=", "logins=", "draw=", "+")
+    return tuple(word for word in words if word.startswith(kinds))
 
 
 def _session_draws(output: str) -> "list[str]":
@@ -1892,7 +1893,8 @@ def _session_draws(output: str) -> "list[str]":
     ``tests/conformance/conftest.py`` logs the session's draw once
     (``pytest_sessionstart``) and, beside it, one draw per distinct
     selection and extras (``_drawn_for``, ``venue=<v> [entries=...]
-    [legs=...] [+<extra>...]``). Those draws are memoised, so each must appear
+    [legs=...] [terminals=...] [landings=...] [logins=...]
+    [draw=...] [+<extra>...]``). Those draws are memoised, so each must appear
     at most once; the session draw is what says the tree was collected, and
     is returned.
     """

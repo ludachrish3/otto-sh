@@ -4,43 +4,47 @@
 session the entry takes by default; ``terminal=True`` asks for a session with
 a terminal, ``terminal=False`` for one without. Where the host cannot give
 the mode asked for, otto refuses the value with
-:class:`~otto.host.errors.UnsupportedOptionError`, naming it, and the host
-answers the next command.
+:class:`~otto.host.errors.UnsupportedOptionError`, naming it.
 
-The expected outcome of each call is read off the cell's facts
-(:func:`expected_mode`), never off otto: the unset call's mode is
-:func:`~tests.conformance._entry.has_terminal`'s, and the explicit values
-follow :func:`~tests.conformance._entry.offers_no_terminal` and the family.
+Each value is one item, and what it is owed is read off the cell's facts
+(:func:`~tests.conformance._terminals.owed_mode`), never off otto. A second
+contract asks that the default session keeps its mode while other values are
+asked for on the same host.
+
 What the command saw is read by the command itself: the vocabulary's
 ``terminal_read_command`` answers ``unread`` where there is no controlling
 terminal, and the terminal's settings where there is one. A vocabulary with
 no such command (the Zephyr shell) sends ``single_line_command`` instead, so
-what is checked there is that the call answered or was refused as expected.
+what is checked there is only that the call answered or was refused as owed.
 """
 
+import contextlib
+import dataclasses
 import re
 from collections.abc import Callable
-from typing import Literal, NamedTuple
+from functools import partial
 
 import pytest
 
 from otto.host.errors import UnsupportedOptionError
+from otto.host.host import BaseHost
 from otto.result import CommandResult
 from otto.utils import Status
-from tests.conformance._entry import (
-    LOCAL_FAMILY,
-    has_terminal,
-    issue,
-    offers_no_terminal,
-    opened,
-)
+from tests.conformance._entry import issue, opened
 from tests.conformance._framing import assert_single_line_answer
+from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
+from tests.conformance._sample import cell_label
+from tests.conformance._terminals import (
+    assert_refused_by_name,
+    assert_the_refusal_judge_refuses,
+    by_default,
+    described,
+    owed_mode,
+    terminal_keyword,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
-
-Mode = Literal["terminal", "none", "refused"]
-"""What one call is expected to give: a terminal, no terminal, or a refusal by name."""
 
 UNREAD = "unread"
 """What ``terminal_read_command`` answers where the command has no controlling terminal."""
@@ -48,50 +52,26 @@ UNREAD = "unread"
 _SETTINGS = re.compile(r"(no)?echo (no)?icanon")
 """The shape of ``terminal_read_command``'s answer where it read a terminal."""
 
-TERMINAL_VALUES: "tuple[bool | None, ...]" = (None, True, False)
-"""The three calls, in the order the contract sends them."""
+GIVEN = {"terminal": "a terminal", "none": "no terminal"}
+"""Each mode in the words the observable and a failure say it with."""
 
-BOTH_MODES = "terminal=True: a terminal; terminal=False: no terminal"
-"""The two explicit calls' fragments on a host that gives both modes, joined as the
-observable joins them; the support matrix page tells that arm apart by this text."""
+ANSWERED = "answered"
+"""What the observable says of a call whose mode no command could read."""
 
-_TRUE_TERMINAL, _FALSE_NONE = BOTH_MODES.split("; ")
-
-FRAGMENTS: "dict[tuple[bool | None, str], str]" = {
-    (None, "terminal"): "unset: a terminal",
-    (None, "none"): "unset: no terminal",
-    (None, "answered"): "unset: answered",
-    (True, "terminal"): _TRUE_TERMINAL,
-    (True, "refused"): "terminal=True: refused by name",
-    (True, "answered"): "terminal=True: answered",
-    (False, "none"): _FALSE_NONE,
-    (False, "refused"): "terminal=False: refused by name",
-    (False, "answered"): "terminal=False: answered",
-}
-"""What the observable says of each call, by its value and what it saw, spelled out
-whole: the support matrix page tells the arms apart by these exact words."""
-
-
-def expected_mode(resolved: ResolvedCell, terminal: "bool | None") -> Mode:
-    """What a call with *terminal* owes on *resolved*, from the cell's facts only.
-
-    Unset: the default session's mode (:func:`has_terminal`), never a refusal.
-    ``True``: a terminal, except on the local host, which has none to give.
-    ``False``: no terminal where the host can open a session without one
-    (:func:`offers_no_terminal`), and a refusal everywhere else.
-    """
-    if terminal is None:
-        return "terminal" if has_terminal(resolved) else "none"
-    if terminal:
-        return "refused" if resolved.family == LOCAL_FAMILY else "terminal"
-    return "none" if offers_no_terminal(resolved) else "refused"
-
-
-class Observed(NamedTuple):
-    """One call's outcome: its result, or otto's refusal."""
-
-    result: "CommandResult | None"
-    refused: "UnsupportedOptionError | None"
+SEEN = frozenset(
+    {
+        "terminal unset: a terminal",
+        "terminal unset: no terminal",
+        "terminal unset: answered",
+        "terminal=True: a terminal",
+        "terminal=True: answered",
+        "terminal=True: refused by name",
+        "terminal=False: no terminal",
+        "terminal=False: refused by name",
+    }
+)
+"""Every observable an item can note, whole. The support matrix page tells its arms apart by
+these, so they are written out here rather than only composed."""
 
 
 def _probe(resolved: ResolvedCell) -> str:
@@ -99,108 +79,170 @@ def _probe(resolved: ResolvedCell) -> str:
     return words.terminal_read_command or words.single_line_command
 
 
-async def observe(host, resolved: ResolvedCell, terminal: "bool | None") -> Observed:
-    """Send the probe with *terminal* (unset when ``None``) and keep what came back.
+async def ask(host: BaseHost, resolved: ResolvedCell) -> CommandResult:
+    """Send the probe with *resolved*'s ``terminal`` value."""
+    return await issue(host, resolved, _probe(resolved), **terminal_keyword(resolved))
 
-    Only :exc:`~otto.host.errors.UnsupportedOptionError` is caught; any other
-    failure is the cell's, raised as it came.
-    """
-    kwargs = {} if terminal is None else {"terminal": terminal}
+
+async def answered(host: BaseHost, resolved: ResolvedCell) -> CommandResult:
+    """:func:`ask`, for a value that is owed an answer: a refusal of it is a failed check."""
     try:
-        result = await issue(host, resolved, _probe(resolved), **kwargs)
+        return await ask(host, resolved)
     except UnsupportedOptionError as refused:
-        return Observed(None, refused)
-    return Observed(result, None)
+        raise AssertionError(
+            f"{cell_label(resolved)}: {described(resolved.terminal)} was refused, expected "
+            f"{GIVEN[owed_mode(resolved)]}: {refused}"
+        ) from refused
 
 
-def judge(resolved: ResolvedCell, terminal: "bool | None", observed: Observed) -> str:
-    """Assert *observed* is what :func:`expected_mode` owes; return the observable fragment."""
-    expected = expected_mode(resolved, terminal)
-    label = "unset" if terminal is None else f"terminal={terminal}"
-    words = resolved.vocabulary
-    if expected == "refused":
-        assert observed.refused is not None, (
-            f"{resolved.cell}: {label} was expected to be refused by name, and the command "
-            f"answered {observed.result!r}"
-        )
-        assert re.search(rf"terminal={terminal}\b", str(observed.refused)), (
-            f"{resolved.cell}: {label} was refused, but not by name: {observed.refused}"
-        )
-        return FRAGMENTS[terminal, "refused"]
-    assert observed.refused is None, (
-        f"{resolved.cell}: {label} was expected to run with "
-        f"{'a terminal' if expected == 'terminal' else 'no terminal'}, and otto refused it: "
-        f"{observed.refused}"
-    )
-    assert observed.result is not None
-    answer = observed.result.output
+def judge(resolved: ResolvedCell, result: CommandResult) -> str:
+    """Assert *result* shows the mode *resolved*'s value is owed; return the words for it."""
+    owed, asked, words = owed_mode(resolved), described(resolved.terminal), resolved.vocabulary
+    assert owed != "refused", f"{cell_label(resolved)}: {asked} is owed a refusal, not a mode"
+    answer = result.output
     if words.terminal_read_command is None:
-        assert_single_line_answer(answer, words, resolved.cell, f"the command sent with {label}")
-        return FRAGMENTS[terminal, "answered"]
+        assert_single_line_answer(answer, words, resolved.cell, f"the command sent with {asked}")
+        return ANSWERED
     seen = "none" if answer == UNREAD else "terminal" if _SETTINGS.fullmatch(answer) else None
     assert seen is not None, (
-        f"{resolved.cell}: with {label} `{words.terminal_read_command}` answered {answer!r}, "
-        f"which reads neither a terminal nor {UNREAD!r}"
+        f"{cell_label(resolved)}: with {asked} `{words.terminal_read_command}` answered "
+        f"{answer!r}, which reads neither a terminal nor {UNREAD!r}"
     )
-    assert seen == expected, (
-        f"{resolved.cell}: with {label} the command saw "
-        f"{'a terminal' if seen == 'terminal' else 'no terminal'} ({answer!r}), expected "
-        f"{'a terminal' if expected == 'terminal' else 'no terminal'}"
+    assert seen == owed, (
+        f"{cell_label(resolved)}: with {asked} the command saw {GIVEN[seen]} ({answer!r}), "
+        f"expected {GIVEN[owed]}"
     )
-    return FRAGMENTS[terminal, seen]
+    return GIVEN[seen]
+
+
+async def ask_for(host: BaseHost, resolved: ResolvedCell, value: bool) -> None:
+    """Ask for *value* on *host*, given or refused: what an earlier call did to it."""
+    with contextlib.suppress(UnsupportedOptionError):
+        await ask(host, dataclasses.replace(resolved, terminal=value))
+
+
+async def ask_for_every_value(host: BaseHost, resolved: ResolvedCell) -> None:
+    """:func:`ask_for`, for each explicit value."""
+    for value in (True, False):
+        await ask_for(host, resolved, value)
 
 
 @pytest.mark.entries("run", "exec")
+@pytest.mark.terminals("unset", "on", "off")
 @pytest.mark.observable(
-    "for a command sent with `terminal` unset, then `terminal=True`, then `terminal=False`: "
-    "whether `{words.terminal_read_command}` reads a terminal, "
-    "or otto's refusal of the value by name"
+    "whether `{words.terminal_read_command}` reads a terminal for a command sent with one "
+    "value of `terminal`, or otto's refusal of the value by name"
 )
 async def test_a_command_sees_the_terminal_mode_it_asked_for(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
 ) -> None:
-    """Each value of ``terminal`` gives the command its mode, or is refused by name."""
+    """One value of ``terminal`` gives the command its mode, or is refused by name.
+
+    An explicit value is asked for beside the default session, which a call opened first: it
+    is a host in use that has to open another session, or refuse to. ``False`` is asked for
+    after ``True`` as well, which must not have opened the way to it.
+    """
     async with opened(resolved_cell) as host:
-        fragments = [
-            judge(resolved_cell, terminal, await observe(host, resolved_cell, terminal))
-            for terminal in TERMINAL_VALUES
-        ]
-        # The default session keeps the mode it had, also after an explicit
-        # value opened another one: the unset call again, judged the same way.
-        judge(resolved_cell, None, await observe(host, resolved_cell, None))
-    note_observable("; ".join(fragments))
-
-
-def _answered(value: str, resolved: ResolvedCell) -> CommandResult:
-    """A successful answer *value* to the probe: the wrong answer the control hands the judge."""
-    return CommandResult(status=Status.Success, output=value, command=_probe(resolved), retcode=0)
+        if resolved_cell.terminal is not None:
+            await ask(host, by_default(resolved_cell))
+        if resolved_cell.terminal is False:
+            await ask_for(host, resolved_cell, True)
+        if owed_mode(resolved_cell) == "refused":
+            await assert_refused_by_name(ask(host, resolved_cell), resolved_cell)
+            seen = "refused by name"
+        else:
+            seen = judge(resolved_cell, await answered(host, resolved_cell))
+    noted = f"{described(resolved_cell.terminal)}: {seen}"
+    assert noted in SEEN, f"{cell_label(resolved_cell)}: {noted!r} is none of the observables"
+    note_observable(noted)
 
 
 @pytest.mark.entries("run", "exec")
+@pytest.mark.observable(
+    "whether `{words.terminal_read_command}` reads for the default session, after "
+    "`terminal=True` and `terminal=False` were asked for on the same host, what it read before"
+)
+async def test_the_default_session_keeps_its_mode(
+    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+) -> None:
+    """Asking for another mode opens another session and changes nothing of the default one."""
+    async with opened(resolved_cell) as host:
+        judge(resolved_cell, await ask(host, resolved_cell))
+        await ask_for_every_value(host, resolved_cell)
+        seen = judge(resolved_cell, await ask(host, resolved_cell))
+    note_observable(f"the default session after the explicit values: {seen}")
+
+
+# ==========================================================================
+# POSITIVE CONTROLS -- proof that each observable CAN GO RED on this cell
+# ==========================================================================
+
+
+def _answered(value: str, resolved: ResolvedCell) -> CommandResult:
+    """A successful answer *value* to the probe: a wrong answer the control hands the judge."""
+    return CommandResult(status=Status.Success, output=value, command=_probe(resolved), retcode=0)
+
+
+def wrong_answer(resolved: ResolvedCell) -> CommandResult:
+    """The answer a call owed *resolved*'s mode must not give: the other mode's reading, or,
+    where no command reads the mode, an answer that is not the command's own."""
+    if resolved.vocabulary.terminal_read_command is None:
+        return _answered("otto-cf-answered", resolved)
+    return _answered(UNREAD if owed_mode(resolved) == "terminal" else "noecho icanon", resolved)
+
+
+def other_mode(resolved: ResolvedCell) -> "ResolvedCell | None":
+    """*resolved*, asked for the mode it is not owed; ``None`` where the host refuses that one."""
+    other = dataclasses.replace(resolved, terminal=owed_mode(resolved) != "terminal")
+    return None if owed_mode(other) == "refused" else other
+
+
+async def assert_the_judge_moves(host: BaseHost, resolved: ResolvedCell) -> None:
+    """The judge of *resolved*'s mode refuses the wrong answer, and what *host* answers in its
+    other mode where it has one, each for what it shows: a reading that never moves fails here."""
+    readable = resolved.vocabulary.terminal_read_command is not None
+    because = "the command saw" if readable else "the command sent with"
+    wrong = [wrong_answer(resolved)]
+    other = other_mode(resolved)
+    if other is not None and readable:
+        wrong.append(await ask(host, other))
+    for answer in wrong:
+        await assert_refused_because(
+            partial(judge, resolved, answer), because, f"{cell_label(resolved)}: {answer.output!r}"
+        )
+
+
+@pytest.mark.entries("run", "exec")
+@pytest.mark.terminals("unset", "on", "off")
 @pytest.mark.positive_control("terminal-switch")
 async def test_control_the_mode_reading_tells_a_terminal_from_none(
     resolved_cell: ResolvedCell,
 ) -> None:
-    """The judge passes what each call really answered, and fails every wrong answer.
+    """The judge passes what the host answers in the mode owed, and fails every wrong answer.
 
-    On the host: each call this cell is expected to run is judged against
-    what it answered, so a host whose probe answers one mode whatever was
-    asked fails here. Then the judge itself is handed the wrong answer for
-    each expectation: ``unread`` where a terminal is owed, ``noecho icanon``
-    where none is, and a successful answer where a refusal is.
+    Where the value is owed a refusal, the refusal's judge is handed the default call, which
+    the host accepts: it must say that nothing was refused.
     """
     async with opened(resolved_cell) as host:
-        for terminal in TERMINAL_VALUES:
-            if expected_mode(resolved_cell, terminal) != "refused":
-                judge(resolved_cell, terminal, await observe(host, resolved_cell, terminal))
-    for terminal in TERMINAL_VALUES:
-        expected = expected_mode(resolved_cell, terminal)
-        if expected == "refused":
-            wrong = _answered("otto-cf-answered", resolved_cell)
-        elif resolved_cell.vocabulary.terminal_read_command is None:
-            continue
-        else:
-            value = UNREAD if expected == "terminal" else "noecho icanon"
-            wrong = _answered(value, resolved_cell)
-        with pytest.raises(AssertionError):
-            judge(resolved_cell, terminal, Observed(wrong, None))
+        if owed_mode(resolved_cell) == "refused":
+            await assert_the_refusal_judge_refuses(
+                ask(host, by_default(resolved_cell)), resolved_cell
+            )
+            return
+        judge(resolved_cell, await ask(host, resolved_cell))
+        await assert_the_judge_moves(host, resolved_cell)
+
+
+@pytest.mark.entries("run", "exec")
+@pytest.mark.positive_control("terminal-switch-keeps-default")
+async def test_control_a_default_session_that_changed_is_refused(
+    resolved_cell: ResolvedCell,
+) -> None:
+    """After the same calls, a default session that answered in the other mode is refused.
+
+    The wrong answer is the host's own where it has a session in the other mode.
+    """
+    async with opened(resolved_cell) as host:
+        await ask_for_every_value(host, resolved_cell)
+        judge(resolved_cell, await ask(host, resolved_cell))
+        await assert_the_judge_moves(host, resolved_cell)

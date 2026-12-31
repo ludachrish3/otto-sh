@@ -604,10 +604,18 @@ CONFIG_ROWS = {
         "tests/unit/test_python_matrix_tiering.py",
         "tests/unit/test_workflow_interpreter_selection.py",
     ],
+    "schemas/support_matrix_changes.json": [
+        "tests/unit/test_conformance_obligations.py",
+        "tests/unit/test_lane_invariants.py",
+        "tests/unit/test_make_release_lanes.py",
+        "tests/unit/test_matrix_downgrades.py",
+        "tests/unit/test_support_matrix.py",
+    ],
 }
-"""Data files no gate runs and tests pin: the required pull-request contexts, and uv's
-interpreter list (whose lines are noxfile.py's PYTHON_VERSIONS). A commit of one is a
-tests-leaf change over its readers (:func:`config_readers`), never a full gate."""
+"""Data files no gate runs and tests pin: the required pull-request contexts, uv's
+interpreter list (whose lines are noxfile.py's PYTHON_VERSIONS), and what a person declares to
+the matrix comparison (scripts/check_matrix_downgrades.py), whose tests it runs. A commit of
+one is a tests-leaf change over its readers (:func:`config_readers`), never a full gate."""
 READER_ROWS = {**MEASURED_ROWS, **WORKFLOW_ROWS, **CONFIG_ROWS}
 """Every path that is no test module but is read by tests: a change runs its surviving readers."""
 
@@ -812,9 +820,27 @@ SPECIAL_TREES = [
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),
+    # The login inside as_user() is bed-only for the same reason.
+    (
+        "tests/conformance/test_identity_login_as_user_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
+    # Root refused by name is bed-only: the stand-in `su` of every hermetic cell becomes root.
+    (
+        "tests/conformance/test_identity_root_refused_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
     # The transfer identity contract is bed-only for the same reason.
     (
         "tests/conformance/test_identity_transfer_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
+    # What a console refuses of it is bed-only for the same reason.
+    (
+        "tests/conformance/test_identity_transfer_console_contract.py",
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),
@@ -828,6 +854,12 @@ SPECIAL_TREES = [
     # users are stand-ins with no home of their own.
     (
         "tests/conformance/test_path_home_user_contract.py",
+        ["make conformance-bed"],
+        ["make conformance-bed"],
+    ),
+    # What a console refuses of it is bed-only for the same reason.
+    (
+        "tests/conformance/test_path_home_user_console_contract.py",
         ["make conformance-bed"],
         ["make conformance-bed"],
     ),

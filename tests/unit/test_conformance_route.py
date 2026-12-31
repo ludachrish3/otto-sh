@@ -18,6 +18,7 @@ from tests.conformance._bed import bed_space
 from tests.conformance._cells import hermetic_space
 from tests.conformance._container_cells import all_container_cells
 from tests.conformance._entry import (
+    APP_SHELL,
     CHAINED,
     EXEC,
     LOGIN,
@@ -25,22 +26,22 @@ from tests.conformance._entry import (
     OWN_CREDENTIAL,
     PROXIED,
     RUN,
-    Selection,
     crossed,
     entries_of,
     hooked_leg,
     leg_of,
     selection_of,
     space_for,
+    switches_from,
 )
 from tests.conformance._ftp_jail_cell import all_ftp_jail_cells
 from tests.conformance._login_session import cli_argv
-from tests.conformance._obligations import applicability, key_of, module_of
+from tests.conformance._obligations import applicability, key_of, module_of, selection_for
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._route import NONE, route_of
+from tests.conformance._route import NONE, login_and_chain, route_of
 from tests.conformance._sample import cell_label
 from tests.conformance._spaces import EXTRA_CELLS, extras_of, space_of
-from tests.conformance._venue import BED, HERMETIC
+from tests.conformance._venue import BED, BED_ONLY_MODULES, HERMETIC
 
 # Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
 pytestmark = pytest.mark.interpreter_agnostic
@@ -151,12 +152,85 @@ def test_a_leg_names_its_whole_chain_with_its_proxies(bed):
 
 
 def test_a_login_by_the_command_line_names_the_user_the_command_line_names(bed):
-    """The proxied leg's own login is ``test``; its command line logs in as the proxy user the
-    lab entry declares, and the route follows the command line."""
-    leg = leg_of(_cell(bed, "test1", "ssh", "scp"), PROXIED)
-    assert leg is not None
-    assert cli_argv(leg)[-2:] == ["--user", "mysql"]
-    assert route_of(leg, entry=LOGIN).login == "vagrant>sudo-su-shell:mysql"
+    """The login a cell is asked for is the one its command line names, and the route follows
+    it; asked for none, both are the cell's own login's."""
+    base = _cell(bed, "test1", "ssh", "scp")
+    assert "--user" not in cli_argv(base)
+    assert route_of(base, entry=LOGIN).login == "vagrant"
+    asked = dataclasses.replace(base, asked_login="mysql")
+    assert cli_argv(asked)[-2:] == ["--user", "mysql"]
+    assert route_of(asked, entry=LOGIN).login == "vagrant>sudo-su-shell:mysql"
+
+
+@pytest.mark.parametrize(
+    ("leg", "asked", "chain"),
+    [
+        ("", "vagrant", "vagrant"),
+        ("", "test", "test"),
+        ("", "mysql", "vagrant>sudo-su-shell:mysql"),
+        ("", "root", "vagrant>su:root"),
+        (PROXIED, "test", "vagrant>su:test"),
+        (CHAINED, "test", "vagrant>sudo-su-shell:mysql>su:test"),
+    ],
+)
+def test_a_login_that_names_an_account_walks_that_accounts_chain(bed, leg, asked, chain):
+    """Whether or not it lands: a session's own login is reached as the session is, any other
+    account as the lab entry declares it, and root, which it does not declare, by ``su``."""
+    base = _cell(bed, "test1", "ssh", "scp")
+    cell = leg_of(base, leg) if leg else base
+    assert cell is not None
+    assert cell.route_facts is not None
+    login, walked = login_and_chain(cell, cell.route_facts, asked, LOGIN)
+    assert (login, ">".join(walked or ())) == (asked, chain)
+
+
+@pytest.mark.parametrize(
+    ("leg", "asked", "chain"),
+    [
+        ("", None, "vagrant"),
+        ("", "mysql", "vagrant>sudo-su-shell:mysql"),
+        ("", "test", "vagrant>su:test"),
+        (PROXIED, "mysql", "vagrant>su:test>su:vagrant>sudo-su-shell:mysql"),
+        (PROXIED, "root", "vagrant>su:test>su:root"),
+        (CHAINED, "mysql", "vagrant>sudo-su-shell:mysql>su:test>su:vagrant>sudo-su-shell:mysql"),
+    ],
+)
+def test_an_application_shell_switches_from_the_login_its_session_is_open_as(
+    bed, leg, asked, chain
+):
+    """``AppShell`` opens the host's session first and then becomes its ``user``, so on a leg it
+    does not walk the account's own chain: an account reached ``via`` another than the one the
+    session is open as is switched to from that one, itself switched to first."""
+    base = _cell(bed, "test1", "ssh", "scp")
+    cell = leg_of(base, leg) if leg else base
+    assert cell is not None
+    by_shell = dataclasses.replace(cell, asked_login=asked)
+    assert route_of(by_shell, entry=APP_SHELL).login == chain
+
+
+@pytest.mark.parametrize(
+    ("creds", "why"),
+    [
+        ([("a", "b"), ("b", "a")], "comes back to itself"),
+        ([("a", "a")], "comes back to itself"),
+        ([("a", "gone")], "has no cred over ssh"),
+    ],
+)
+def test_a_switch_whose_way_never_reaches_the_login_is_refused(creds, why):
+    """A lab entry that says so has no route to state, and must not be walked for ever."""
+    ways = [{"login": login, "proxy": "su", "via": via} for login, via in creds]
+    entry = {"creds": [{"login": "me", "password": "x"}, *ways]}
+    with pytest.raises(ValueError, match=why):
+        switches_from(entry, "me", "ssh")
+
+
+def test_the_terminal_of_a_route_is_the_one_the_item_asks_for(bed):
+    base = _cell(bed, "test1", "ssh", "scp")
+    asked = {
+        value: route_of(dataclasses.replace(base, terminal=value), entry=RUN).terminal
+        for value in (None, True, False)
+    }
+    assert asked == {None: "unset", True: "on", False: "off"}
 
 
 def test_a_transfer_that_signs_in_names_its_account_on_the_transfer_axis_alone(bed):
@@ -201,9 +275,14 @@ def test_a_login_that_does_not_resolve_is_refused_not_named_none(bed):
     leg = leg_of(_cell(bed, "test1", "ssh", "scp"), PROXIED)
     assert leg is not None
     assert leg.route_facts is not None
-    for entry, field in ((RUN, "login_chain"), (LOGIN, "command_line_chain")):
+    for entry, asked, field, unresolved in (
+        (RUN, None, "login_chain", None),
+        (LOGIN, "mysql", "declared_chains", {"mysql": None}),
+    ):
         broken = dataclasses.replace(
-            leg, route_facts=dataclasses.replace(leg.route_facts, **{field: None})
+            leg,
+            asked_login=asked,
+            route_facts=dataclasses.replace(leg.route_facts, **{field: unresolved}),
         )
         with pytest.raises(ValueError, match="resolves to no account"):
             route_of(broken, entry=entry)
@@ -246,6 +325,7 @@ _DRAWING_MODULES = [
     "test_path_contract",
     "test_path_home_contract",
     "test_path_home_user_contract",
+    "test_path_home_user_console_contract",
 ]
 
 
@@ -268,7 +348,7 @@ def test_a_row_observes_axes_of_a_route(row):
 @pytest.mark.parametrize("venue", [BED, HERMETIC])
 def test_two_routes_with_one_key_get_one_answer(row, venue):
     """Over every transfer, also where collection keeps one: else the row observes too little."""
-    selection = Selection(row.domain.entries, row.domain.legs)
+    selection = selection_for(row)
     answers = _by_key(row, crossed(space_of(venue, row.domain.spaces), selection))
     assert answers
     assert {key: found for key, found in answers.items() if len(found) > 1} == {}
@@ -279,7 +359,7 @@ def test_every_rows_domain_is_what_collection_does(row):
     """The markers and flags stay the source of a collection; the row says the same."""
     extras = extras_of(vars(module_of(row.contract)))
     assert row.domain.spaces == (MAIN, *(EXTRA_CELLS[name][1] for name in extras))
-    assert Selection(row.domain.entries, row.domain.legs) == selection_of(row.contract)
+    assert selection_for(row) == selection_of(row.contract)
 
 
 @_BY_ROW
@@ -287,8 +367,8 @@ def test_keeping_one_transfer_loses_no_key_and_changes_no_answer(row):
     """What ``space_for`` leaves out holds nothing the row could have seen: a key of an account
     only a transfer signs in as would be one asked and never collected."""
     space = space_of(BED, row.domain.spaces)
-    every = crossed(space, Selection(row.domain.entries, row.domain.legs))
-    kept = space_for(row.contract, space)
+    every = crossed(space, selection_for(row))
+    kept = space_for(row.contract, space, venue=BED)
     assert len(kept) < len(every) or not row.domain.entries
     assert _by_key(row, kept) == _by_key(row, every)
 
@@ -306,8 +386,17 @@ def test_applies_and_drawn_is_the_predicate(name, venue, monkeypatch):
     )
     kept = module.drawn(space, venue)
     both = [cell_label(cell) for cell in space if module.applies(cell) and cell_label(cell) in kept]
-    assert both or (venue, name) == (HERMETIC, "test_path_home_user_contract")
+    assert both or (venue == HERMETIC and f"{name}.py" in BED_ONLY_MODULES)
     assert [cell_label(cell) for cell in space if module.applicable_cell(cell)] == both
+
+
+def test_a_small_hermetic_sample_always_holds_a_cell_traced_at_open():
+    """Few hermetic cells have a hook; a sample with none of them would fail collection."""
+    (row,) = [row for row in SURFACES if row.id == "answer-traced-at-open"]
+    module = module_of(row.contract)
+    cells = space_for(row.contract, space_of(HERMETIC, row.domain.spaces), venue=HERMETIC)
+    assert cells
+    assert all(module.applies(cell) for cell in cells)
 
 
 def test_the_two_extra_answer_cells_are_decided_in_the_draw_alone(bed, monkeypatch):
@@ -334,6 +423,6 @@ def test_the_long_command_is_asked_of_busybox_over_ssh_whatever_the_transfer(bed
     """The answer does not depend on how files move, so the rule does not either."""
     row = next(row for row in SURFACES if row.id == "failure-long-exec")
     module = module_of(row.contract)
-    cells = crossed(bed, Selection(row.domain.entries, row.domain.legs))
+    cells = crossed(bed, selection_for(row))
     asked = [cell_label(cell) for cell in cells if module.applicable_cell(cell)]
     assert asked == ["bed-busybox[bb1350:ssh:shell:exec]", "bed-busybox[bb1350:ssh:nc:exec]"]

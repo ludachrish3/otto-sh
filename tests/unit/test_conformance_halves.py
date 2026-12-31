@@ -21,9 +21,13 @@ from otto.host.embedded_filesystem import (
     FatRamFileSystem,
     LittleFsFileSystem,
 )
+from otto.host.errors import PasswordRefusedError
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result, Results, Status
 from tests._fixtures.profiles import Cell
+from tests.conformance import _options
+from tests.conformance import test_frame_app_shell_contract as app_shell
+from tests.conformance import test_frame_identity_contract as frame_identity
 from tests.conformance._controls import assert_bed_left_clean, remove_all, remove_landed
 from tests.conformance._halves import (
     PLACED_MAX,
@@ -168,16 +172,16 @@ def test_parts_failed_needs_a_name() -> None:
 
 def test_parts_with_no_failure_returns() -> None:
     parts = Parts("cell")
-    with parts.part("put"):
+    with parts.bounded("put"):
         pass
     parts.finish()
 
 
 def test_parts_with_two_failures_raises_the_two_name_class() -> None:
     parts = Parts("cell")
-    with parts.part("put"):
+    with parts.bounded("put"):
         raise AssertionError("put text")
-    with parts.part("get"):
+    with parts.bounded("get"):
         raise AssertionError("get text")
     with pytest.raises(parts_failed("get", "put")) as raised:
         parts.finish()
@@ -188,9 +192,9 @@ def test_parts_with_two_failures_raises_the_two_name_class() -> None:
 
 def test_parts_keeps_both_messages_of_a_name_that_fails_twice() -> None:
     parts = Parts("cell")
-    with parts.part("put"):
+    with parts.bounded("put"):
         raise AssertionError("first put")
-    with parts.part("put"):
+    with parts.bounded("put"):
         raise AssertionError("second put")
     with pytest.raises(parts_failed("put")) as raised:
         parts.finish()
@@ -199,9 +203,66 @@ def test_parts_keeps_both_messages_of_a_name_that_fails_twice() -> None:
     assert "second put" in str(raised.value)
 
 
+def test_a_part_its_module_does_not_list_is_refused_and_not_run():
+    """A known failure is declared from that list, so the list has to be what is asked."""
+    parts = Parts("cell", ["put"])
+    ran = []
+    with (
+        pytest.raises(AssertionError, match="asks 'get', which its module does not list") as raised,
+        parts.bounded("get"),
+    ):
+        ran.append("get")
+    assert not isinstance(raised.value, PartsFailed)
+    assert not ran
+
+
+def test_a_listed_part_never_asked_fails_an_item_with_no_failure():
+    parts = Parts("cell", ["put", "get"])
+    with parts.bounded("put"):
+        pass
+    with pytest.raises(AssertionError, match=r"without asking \['get'\]") as raised:
+        parts.finish()
+    assert not isinstance(raised.value, PartsFailed)
+    with parts.bounded("get", known=False):
+        pass
+    parts.finish()
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_part_left_because_another_failed_is_named_beside_it(known):
+    parts = Parts("cell", ["put", "get"])
+    with parts.bounded("put", known):
+        raise AssertionError("broken")
+    parts.leave("get", after=["put"])
+    with pytest.raises(PartsFailed, match=r"not asked after that: \['get'\]") as raised:
+        parts.finish()
+    assert (raised.value.parts == {"put"}) is known
+
+
+def test_a_failure_excuses_no_part_that_was_not_left_for_it():
+    """Else a known failure would hide that the item stopped asking what comes after it."""
+    parts = Parts("cell", ["put", "get", "after"])
+    with parts.bounded("put"):
+        raise AssertionError("broken")
+    parts.leave("get", after=["put"])
+    with pytest.raises(
+        AssertionError, match=r"without asking \['after'\]\n\[put\] broken"
+    ) as raised:
+        parts.finish()
+    assert not isinstance(raised.value, PartsFailed)
+
+
+def test_a_part_is_not_left_for_one_that_did_not_fail():
+    parts = Parts("cell", ["put", "get"])
+    with parts.bounded("put"):
+        pass
+    with pytest.raises(AssertionError, match="left unasked, and none of"):
+        parts.leave("get", after=["put"])
+
+
 def test_parts_lets_any_other_exception_through_at_once() -> None:
     parts = Parts("cell")
-    with pytest.raises(KeyError), parts.part("put"):
+    with pytest.raises(KeyError), parts.bounded("put"):
         raise KeyError("boom")
 
 
@@ -317,7 +378,7 @@ async def test_host_checksum_raises_an_instrument_error_for_an_unreadable_dump()
 def test_an_instrument_error_inside_a_part_propagates() -> None:
     assert not issubclass(InstrumentError, AssertionError)
     parts = Parts("cell")
-    with pytest.raises(InstrumentError), parts.part("put"):
+    with pytest.raises(InstrumentError), parts.bounded("put"):
         raise InstrumentError("unreadable")
     parts.finish()
 
@@ -857,3 +918,59 @@ async def test_a_failed_body_is_the_error_reported_when_the_removal_raises_too(t
     with pytest.raises(AssertionError, match=r"put\(concurrent=True\) of 4 files reported"):
         await batch(_contract_cell(host), Path("/tmp/scratch"), tmp_path, "gw0")
     assert host.raised, "the removal did raise, and did not replace the body's failure"
+
+
+# --- two controls whose own calls need a bed, their judges offered values -----------------------
+
+
+_MYSQL_REPLY = """\
++--------+
+| word   |
++--------+
+| abcdef |
++--------+
+1 row in set (0.00 sec)
+"""
+
+
+@pytest.mark.asyncio
+async def test_the_mysql_control_refuses_each_thing_its_judge_reads(monkeypatch):
+    await app_shell.assert_the_mysql_judge_refuses(_MYSQL_REPLY, "abcdef", "cell")
+    honest = app_shell.mysql_mismatch
+    for what, seen_as in (
+        ("another column", lambda text: text.replace("| work ", "| word ")),
+        ("a line after its last", lambda text: "\n".join(text.split("\n")[:7])),
+    ):
+        monkeypatch.setattr(
+            app_shell,
+            "mysql_mismatch",
+            lambda text, *said, seen_as=seen_as: honest(seen_as(text), *said),
+        )
+        with pytest.raises(AssertionError, match=what):
+            await app_shell.assert_the_mysql_judge_refuses(_MYSQL_REPLY, "abcdef", "cell")
+
+
+@pytest.mark.asyncio
+async def test_the_judge_of_a_road_owed_a_refusal_is_proved_on_values(monkeypatch):
+    refusal = _options.owed_refusal(_options.Denied("someone", raises=PasswordRefusedError))
+    assert refusal is not None
+    await frame_identity.assert_a_road_owed_a_refusal_is_judged(refusal, "cell")
+
+    async def takes_every_refusal(refusal, call):
+        try:
+            await call
+        except refusal.raises:
+            return None
+        return "answered"
+
+    monkeypatch.setattr(frame_identity, "raised_instead", takes_every_refusal)
+    with pytest.raises(AssertionError, match="another account's was taken"):
+        await frame_identity.assert_a_road_owed_a_refusal_is_judged(refusal, "cell")
+
+    async def takes_everything(refusal, call):
+        with contextlib.suppress(refusal.raises):
+            await call
+
+    monkeypatch.setattr(frame_identity, "raised_instead", takes_everything)
+    with pytest.raises(AssertionError, match="an answer was taken"):
+        await frame_identity.assert_a_road_owed_a_refusal_is_judged(refusal, "cell")

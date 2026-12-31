@@ -4046,3 +4046,15 @@ def test_the_modules_lane_is_served_by_a_view_holding_the_lab_it_runs_in_and_by_
     assert _lab_the_definition_names(view) == lab
     holder = [name for name in view.split(",") if name] or None
     assert bed_lease.view_holds(holder, [lab]) is served
+
+
+def test_the_declared_matrix_changes_are_routed_and_are_no_measurement():
+    """People write that file, so a change of it is tested as one: the release, which commits
+    the measured matrices by itself, neither writes nor stages it."""
+    path = "schemas/support_matrix_changes.json"
+    assert path in gs.READER_ROWS
+    assert path not in gs.MEASURED_ROWS
+    release = makefile_live_recipe((CHECKOUT_ROOT / "Makefile").read_text(), "release-matrix")
+    assert any("git add schemas/support_matrix.json" in line for line in release), release
+    assert not any("support_matrix_changes" in line for line in release), release
+    assert f"!/{path}" in (CHECKOUT_ROOT / ".gitignore").read_text().splitlines()

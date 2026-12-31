@@ -23,9 +23,10 @@ Not to be confused with :mod:`otto.testing.conformance`, which asserts that
 pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 """
 
+import contextlib
 import dataclasses
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import TypeVar
 
 from rich.text import Text
@@ -124,6 +125,17 @@ def take_value_findings() -> "list[Finding]":
     found = list(_VALUE_FINDINGS)
     _VALUE_FINDINGS.clear()
     return found
+
+
+@contextlib.contextmanager
+def planted_values() -> Iterator[None]:
+    """Judge values a control made inside this block: a marker it planted is refused there as
+    the host's would be, and is not kept as one the item's own calls gave."""
+    kept = list(_VALUE_FINDINGS)
+    try:
+        yield
+    finally:
+        _VALUE_FINDINGS[:] = kept
 
 
 def add_child_findings(findings: "Iterable[Finding]") -> None:

@@ -10,6 +10,7 @@ Every assertion here carries its own message, because pytest does not
 rewrite assertions in this module.
 """
 
+import dataclasses
 from collections.abc import Awaitable
 
 from otto.host.host import BaseHost
@@ -17,7 +18,12 @@ from otto.host.shell_liveness import probe_markers
 from otto.result import CommandResult
 from otto.testing import OutputCase
 from tests.conformance._framing import declare_injection, ids_since, polluted, refusal_of
-from tests.conformance._output_cases import arm_cases, first_of_each_shape, planted_case
+from tests.conformance._output_cases import (
+    arm_cases,
+    first_of_each_shape,
+    mismatches,
+    planted_case,
+)
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX, Vocabulary
@@ -48,7 +54,12 @@ def assert_never_minted(resolved: ResolvedCell, mark: int) -> None:
 
 
 def minted_marker_case(words: Vocabulary) -> OutputCase:
-    """The plant of a BEGIN marker minted now, in this item: real frame text a command prints.
+    """The plant of :func:`minted_marker`: a command that prints it."""
+    return planted_case(words, minted_marker())
+
+
+def minted_marker() -> str:
+    """A BEGIN marker minted now, in this item: real frame text for something to print.
 
     Minted by the product's own probe mint
     (:func:`otto.host.shell_liveness.probe_markers`), which the capture
@@ -59,7 +70,7 @@ def minted_marker_case(words: Vocabulary) -> OutputCase:
     """
     markers = probe_markers()
     declare_injection(markers)
-    return planted_case(words, markers.begin)
+    return markers.begin
 
 
 def assert_a_spliced_marker_is_refused(
@@ -80,6 +91,24 @@ def assert_a_spliced_marker_is_refused(
     if refused is None:
         raise AssertionError(f"{label}: a value with a minted BEGIN line spliced in was accepted")
     assert_names_the_marker(AssertionError(refused), label, "the spliced value")
+
+
+def assert_every_value_is_compared(got: CommandResult, case: OutputCase, label: str) -> None:
+    """The contracts' comparison takes *got* as *case*'s, and refuses it as the SECOND of two
+    with its value, its exit code or its completion alone wrong: one that reads the first only,
+    or leaves one of the three out, fails here."""
+    right = mismatches([got, got], [case, case])
+    assert not right, f"{label}: {right}"
+    wrong = {
+        "value": dataclasses.replace(got, output=f"{got.output}x"),
+        "exit code": dataclasses.replace(got, retcode=got.retcode + 1),
+        "completion": dataclasses.replace(got, timed_out=True),
+    }
+    for what, planted in wrong.items():
+        found = mismatches([got, planted], [case, case])
+        assert len(found) == 1, (
+            f"{label}: a second result whose {what} is wrong gave {found}, not one mismatch"
+        )
 
 
 def assert_names_the_marker(refused: AssertionError, label: str, what: str) -> None:

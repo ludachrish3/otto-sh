@@ -46,13 +46,14 @@ from tests.conformance._login_session import (
 )
 from tests.conformance._options import (
     NAME,
+    REFUSED_USER,
     Answer,
     ServerRefusal,
     fell_back,
     fresh_token,
     naming_another,
 )
-from tests.conformance._parts import Parts, PartsFailed, passes
+from tests.conformance._parts import Parts, passes
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.e2e.host._pty_driver import BANNER, DISCONNECTED
@@ -773,11 +774,37 @@ def reported_beside(found: "list[str]", parts: "Parts | None" = None) -> "Iterat
         if parts is not None:
             try:
                 parts.finish()
-            except PartsFailed as failed:
+            except AssertionError as failed:
                 gathered.append(str(failed))
         if gathered:
             _LOG.error("gathered before the failure: %s", "\n".join(gathered))
         raise
+
+
+def wrong_entries(seen: LoginSeen, user: str, label: str) -> "dict[str, Callable[[], None]]":
+    """The judge of who a login is (:func:`judge_entered_as`) takes *seen*, *user*'s, here; the
+    wrong ones, each wrong in one thing it reads, are returned."""
+    judge_entered_as(seen, user, label, "the honest login")
+    assert seen.whoami is not None
+    failed = dataclasses.replace(seen.whoami, retcode=1)
+    timed_out = dataclasses.replace(seen.whoami, timed_out=True)
+    wrong = {
+        "no shell": dataclasses.replace(seen, entered=False),
+        "a shell that was not asked who it is": dataclasses.replace(seen, whoami=None),
+        "a who-am-I with a failed status": dataclasses.replace(seen, whoami=failed),
+        "a who-am-I that timed out": dataclasses.replace(seen, whoami=timed_out),
+        "a login whose leaving failed": dataclasses.replace(seen, leave_fault="stuck"),
+        "a login whose capture could not end": dataclasses.replace(seen, end_fault="stuck"),
+        "a login left by the escape that ended non-zero": dataclasses.replace(
+            seen, left=None, code=1
+        ),
+    }
+    offers: "dict[str, Callable[[], None]]" = {
+        f"{name}, offered as {user}'s": lambda made=made: judge_entered_as(made, user, label, "c")
+        for name, made in wrong.items()
+    }
+    offers["another user's who-am-I"] = lambda: judge_entered_as(seen, REFUSED_USER, label, "c")
+    return offers
 
 
 def wrong_ways_out(

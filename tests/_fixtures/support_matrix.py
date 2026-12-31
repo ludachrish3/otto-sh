@@ -79,6 +79,7 @@ from tests.conformance._controls import (
 from tests.conformance._entry import space_for
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
+from tests.conformance._venue import BED
 
 SCHEMA_PATH = CHECKOUT_ROOT / "schemas" / "support-matrix.schema.json"
 """The contract ``schemas/support_matrix.json`` validates against."""
@@ -120,7 +121,7 @@ FTP_JAIL = "ftp-jail"
 
 @dataclass(frozen=True)
 class Domain:
-    """The cells, entries and legs a row is asked on at all.
+    """The cells, entries, legs, terminals and logins a row is asked on at all.
 
     Collection takes them from the contract's markers and its module's flags, which
     stay the source; ``tests/unit/test_conformance_route.py`` holds each row to them.
@@ -137,6 +138,18 @@ class Domain:
 
     legs: "tuple[str, ...]" = ()
     """The further logins each entry is asked through."""
+
+    terminals: "tuple[str, ...]" = ()
+    """The ``terminal`` values asked, each an item, in the words of the contract's mark; empty
+    for a row that names none."""
+
+    landings: "tuple[str, ...]" = ()
+    """How the items land, each an item, in the words of the contract's mark; empty for a row
+    that names none."""
+
+    logins: "tuple[str, ...]" = ()
+    """The accounts the calls name, each an item, in the words of the contract's mark; empty for
+    a row whose items name none, or name them inside one item as an argument of the call."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +189,9 @@ COMMAND = _BASE
 
 COMMAND_BY_ENTRY = _BASE | {"entry"}
 """What a row about a command observes when each item goes through one entry."""
+
+COMMAND_BY_TERMINAL = COMMAND_BY_ENTRY | {"terminal"}
+"""What it observes when each item also asks for one ``terminal`` value."""
 
 TRANSFER = _BASE | {"transfer"}
 """What a row about moving a file observes: its result can differ by backend."""
@@ -221,8 +237,13 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_frame_contract.py"
             "::test_output_of_every_shape_keeps_the_frame_hidden"
         ),
-        observes=COMMAND_BY_ENTRY,
-        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("run", "exec"), legs=("proxied",)),
+        observes=COMMAND_BY_TERMINAL,
+        domain=Domain(
+            spaces=(MAIN, CONTAINERS),
+            entries=("run", "exec"),
+            legs=("proxied",),
+            terminals=("unset", "another", "refused"),
+        ),
     ),
     Surface(
         id="frame-session",
@@ -231,8 +252,13 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_frame_session_contract.py"
             "::test_a_named_session_keeps_the_frame_hidden"
         ),
-        observes=COMMAND_BY_ENTRY,
-        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("run",), legs=("proxied",)),
+        observes=COMMAND_BY_TERMINAL,
+        domain=Domain(
+            spaces=(MAIN, CONTAINERS),
+            entries=("session",),
+            legs=("proxied",),
+            terminals=("unset", "refused"),
+        ),
     ),
     Surface(
         id="frame-identity",
@@ -242,7 +268,7 @@ SURFACES: "tuple[Surface, ...]" = (
             "::test_each_way_in_keeps_the_frame_hidden"
         ),
         observes=COMMAND_BY_ENTRY,
-        domain=Domain(entries=("run", "exec"), legs=("proxied",)),
+        domain=Domain(entries=("run", "exec", "session"), legs=("proxied",)),
     ),
     Surface(
         id="frame-app-shell",
@@ -252,14 +278,24 @@ SURFACES: "tuple[Surface, ...]" = (
             "::test_an_application_shell_keeps_the_frame_hidden"
         ),
         observes=COMMAND_BY_ENTRY,
-        domain=Domain(entries=("run",), legs=("proxied",)),
+        domain=Domain(entries=("app_shell",), legs=("proxied",), logins=("unnamed", "proxy")),
+    ),
+    Surface(
+        id="frame-app-shell-borrowed",
+        title="frame: an application shell on a borrowed session keeps otto's frame hidden",
+        contract=(
+            "tests/conformance/test_frame_app_shell_contract.py"
+            "::test_an_application_shell_on_a_borrowed_session_keeps_the_frame_hidden"
+        ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("app_shell",)),
     ),
     Surface(
         id="login-frame",
         title="login: none of otto's command frame on the terminal or in session.log",
         contract="tests/conformance/test_frame_login_contract.py::test_a_login_shows_no_frame",
         observes=COMMAND_BY_ENTRY,
-        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("login",), legs=("proxied",)),
+        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("login",), logins=("unnamed", "proxy")),
     ),
     Surface(
         id="exec-failure-in-sequence",
@@ -283,13 +319,22 @@ SURFACES: "tuple[Surface, ...]" = (
     ),
     Surface(
         id="exec-isolated",
-        title="exec: what one exec changes reaches no later command, and no run reaches it",
+        title="exec: what one exec changes reaches no later exec, and no run reaches it",
         contract=(
             "tests/conformance/test_state_contract.py"
             "::test_an_exec_starts_from_its_own_state_and_leaves_none"
         ),
         observes=COMMAND_BY_ENTRY,
         domain=Domain(entries=("exec",)),
+    ),
+    Surface(
+        id="run-after-exec",
+        title="run: what an exec changes reaches no later run",
+        contract=(
+            "tests/conformance/test_state_contract.py::test_what_an_exec_does_reaches_no_later_run"
+        ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run",), landings=("own", "hooked")),
     ),
     Surface(
         id="run-keeps-state",
@@ -366,6 +411,16 @@ SURFACES: "tuple[Surface, ...]" = (
             "::test_a_command_runs_as_the_user_it_names"
         ),
         observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec", "session"), legs=("proxied", "chained")),
+    ),
+    Surface(
+        id="identity-command-root-refused",
+        title="identity: root with no declared password is refused, and the next call answers",
+        contract=(
+            "tests/conformance/test_identity_root_refused_contract.py"
+            "::test_root_by_name_is_refused_and_the_next_call_answers"
+        ),
+        observes=COMMAND_BY_ENTRY,
         domain=Domain(entries=("run", "exec"), legs=("proxied", "chained")),
     ),
     Surface(
@@ -376,16 +431,31 @@ SURFACES: "tuple[Surface, ...]" = (
             "::test_a_login_lands_as_the_user_it_names"
         ),
         observes=COMMAND_BY_ENTRY,
-        domain=Domain(entries=("login",)),
+        domain=Domain(
+            entries=("login",),
+            logins=("unnamed", "own-login", "proxy", "server-refused", "root"),
+        ),
     ),
     Surface(
         id="identity-login-library",
         title=(
-            "identity: a login from Python is the proxied login, and inside `as_user()` its user"
+            "identity: a login from Python is the proxied login, or opens where there are no users"
         ),
         contract=(
             "tests/conformance/test_identity_login_library_contract.py"
             "::test_a_library_login_lands_as_the_user_it_is_for"
+        ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(
+            entries=("login",), legs=("proxied", "chained"), logins=("unnamed", "server-refused")
+        ),
+    ),
+    Surface(
+        id="identity-login-library-as-user",
+        title="identity: a login from Python inside `as_user()` is the block's user",
+        contract=(
+            "tests/conformance/test_identity_login_as_user_contract.py"
+            "::test_a_library_login_inside_as_user_is_the_blocks_user"
         ),
         observes=COMMAND_BY_ENTRY,
         domain=Domain(entries=("login",)),
@@ -398,14 +468,34 @@ SURFACES: "tuple[Surface, ...]" = (
             "::test_a_transfer_runs_as_the_user_it_names"
         ),
         observes=TRANSFER,
+        domain=Domain(legs=("proxied", "chained", "own-credential")),
+    ),
+    Surface(
+        id="identity-transfer-console-refused",
+        title="identity: a one-client console refuses a transfer as a user it would sign in as",
+        contract=(
+            "tests/conformance/test_identity_transfer_console_contract.py"
+            "::test_a_console_refuses_a_transfer_as_a_user_it_would_sign_in_as"
+        ),
+        observes=TRANSFER,
         domain=Domain(),
     ),
     Surface(
         id="typed-input",
-        title="typed input: a command reaches the shell byte for byte, or is refused whole",
+        title="typed input: a printable command reaches the shell byte for byte",
         contract=(
             "tests/conformance/test_input_contract.py"
             "::test_a_typed_command_reaches_the_shell_byte_for_byte"
+        ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
+    ),
+    Surface(
+        id="typed-input-bel",
+        title="typed input: a command holding a control character arrives, or is refused whole",
+        contract=(
+            "tests/conformance/test_input_contract.py"
+            "::test_a_command_holding_a_control_character_arrives_or_is_refused_whole"
         ),
         observes=COMMAND_BY_ENTRY,
         domain=Domain(entries=("run", "exec")),
@@ -418,6 +508,15 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_terminal_contract.py"
             "::test_a_command_sees_the_terminal_mode_it_asked_for"
+        ),
+        observes=COMMAND_BY_TERMINAL,
+        domain=Domain(entries=("run", "exec"), terminals=("unset", "on", "off")),
+    ),
+    Surface(
+        id="terminal-switch-keeps-default",
+        title="terminal switch: asking for a mode leaves the default session's as it was",
+        contract=(
+            "tests/conformance/test_terminal_contract.py::test_the_default_session_keeps_its_mode"
         ),
         observes=COMMAND_BY_ENTRY,
         domain=Domain(entries=("run", "exec")),
@@ -536,15 +635,29 @@ SURFACES: "tuple[Surface, ...]" = (
             "::test_a_relative_path_is_taken_from_the_named_user_s_home"
         ),
         observes=TRANSFER,
+        domain=Domain(legs=("proxied", "chained", "own-credential")),
+    ),
+    Surface(
+        id="transfer-path-relative-user-console-refused",
+        title="transfer: a one-client console refuses a relative path inside a user's block",
+        contract=(
+            "tests/conformance/test_path_home_user_console_contract.py"
+            "::test_a_console_refuses_a_relative_path_inside_a_users_block"
+        ),
+        observes=TRANSFER,
         domain=Domain(),
     ),
     Surface(
         id="transfer-path-tilde",
-        title="transfer: `~` in a remote path is the login's home, and `~name` is refused",
-        contract=(
-            "tests/conformance/test_path_home_contract.py"
-            "::test_a_tilde_is_the_home_and_a_named_home_is_refused"
-        ),
+        title="transfer: `~` in a remote path is the login's home",
+        contract="tests/conformance/test_path_home_contract.py::test_a_tilde_is_the_home",
+        observes=TRANSFER,
+        domain=Domain(),
+    ),
+    Surface(
+        id="transfer-path-named-home",
+        title="transfer: `~name` in a remote path is refused",
+        contract="tests/conformance/test_path_home_contract.py::test_a_named_home_is_refused",
         observes=TRANSFER,
         domain=Domain(),
     ),
@@ -583,8 +696,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_answer_contract.py::test_a_follow_up_returns_only_its_own_answer"
         ),
-        observes=COMMAND,
-        domain=Domain(),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec", "session", "app_shell")),
     ),
     Surface(
         id="answer-traced-prior",
@@ -593,8 +706,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_answer_traced_contract.py"
             "::test_a_prior_set_x_leaves_each_answer_its_own"
         ),
-        observes=COMMAND,
-        domain=Domain(),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "session")),
     ),
     Surface(
         id="answer-traced-at-open",
@@ -603,8 +716,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_answer_traced_at_open_contract.py"
             "::test_a_shell_traced_at_open_leaves_each_answer_its_own"
         ),
-        observes=COMMAND,
-        domain=Domain(),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "session"), landings=("hooked",)),
     ),
     Surface(
         id="answer-first-expect",
@@ -623,8 +736,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_answer_backreference_contract.py"
             "::test_a_backreference_in_expects_compiles_and_answers_once"
         ),
-        observes=COMMAND,
-        domain=Domain(),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="timeout",
@@ -967,7 +1080,7 @@ def _labels_by_element(contract: str) -> "dict[str, list[str]]":
     matrix cell and its labels can never be a cell's evidence.
     """
     labels: "dict[str, list[str]]" = {}
-    for resolved in space_for(contract, list(_bed_space())):
+    for resolved in space_for(contract, list(_bed_space()), venue=BED):
         known = labels.setdefault(resolved.cell.element, [])
         known.append(cell_label(resolved))
     return labels

@@ -431,7 +431,7 @@
           "type": "string",
           "minLength": 1,
           "title": "Cell Label",
-          "description": "The parametrization id of the item that measured this cell -- `kind[element:term:transfer]`, or `kind[element:term:transfer:entry]` for a command contract's cell, exactly as `cell_label` spells it."
+          "description": "The parametrization id of the item that measured this cell -- `kind[element:term:transfer]`, or `kind[element:term:transfer:entry]` for a command contract's cell; the kind also carries what else the item asks for, `+proxied` for a leg, `+login=mysql` for the account it logs in as and `+terminal=off` for a `terminal` value. Exactly as `cell_label` spells it."
         },
         "element": {
           "type": "string",
@@ -471,10 +471,12 @@
           "enum": [
             "run",
             "exec",
-            "login"
+            "login",
+            "session",
+            "app_shell"
           ],
           "title": "Entry",
-          "description": "How the command was issued, or `login` for a person's interactive login (`tests/conformance/_entry.py`). Present exactly when the row's contract declares `@pytest.mark.entries(...)`; an entry-less contract's cell carries none. `tests/_fixtures/support_matrix.py` checks it agrees with the label's fourth field."
+          "description": "How the command was issued: `run`, `exec`, `session` for a named session's own `run`, `app_shell` for one inside an application shell, or `login` for a person's interactive login (`tests/conformance/_entry.py`). Present exactly when the row's contract declares `@pytest.mark.entries(...)`; an entry-less contract's cell carries none. `tests/_fixtures/support_matrix.py` checks it agrees with the label's fourth field."
         },
         "positive_control": {
           "$ref": "#/$defs/NodeId",

@@ -101,6 +101,8 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return applies(resolved) and in_path_domain(resolved, _EXTRAS)
 
 
+_DUPLICATE_TEST = "test_two_sources_with_one_name_do_not_replace_each_other"
+
 _DUPLICATE_PARTS = (
     "put-concurrent",
     "put-serial-later-refused",
@@ -123,7 +125,7 @@ _JAIL_PARTS: "dict[str, tuple[str, ...]]" = {
     "test_a_name_with_a_space_is_one_file": ("put", "get"),
     # Both sources are refused, so it passes and says nothing about same-named sources;
     # this row replaces the transfer's own row for the cell.
-    "test_two_sources_with_one_name_do_not_replace_each_other": (),
+    _DUPLICATE_TEST: (),
 }
 """The parts each contract fails on the chrooted ftp cell, whose server refuses every host path.
 
@@ -139,7 +141,7 @@ _KNOWN: "dict[tuple[str, str], Known | None]" = {
         for test_name, parts in _JAIL_PARTS.items()
     },
     **{
-        ("test_two_sources_with_one_name_do_not_replace_each_other", transfer): Known(
+        (_DUPLICATE_TEST, transfer): Known(
             issue="#1670", what=_DUPLICATES_BREAK, parts=_DUPLICATE_PARTS
         )
         for transfer in ("scp", "sftp", "ftp", "nc", "shell", "local", "console")
@@ -158,6 +160,35 @@ _KNOWN: "dict[tuple[str, str], Known | None]" = {
         parts=("put", "get"),
     ),
 }
+
+
+_ONE_FILE_PARTS = ("put", "get", "left-clean")
+
+_ARM_PARTS = {
+    "concurrent": ("-entries", ""),
+    "serial": ("-entries", "-later-refused", "-earlier-kept", "-bytes"),
+}
+"""What ends the name of each part one arm of the duplicate contract is judged in."""
+
+_PARTS: "dict[str, tuple[str, ...]]" = {
+    "test_each_half_of_a_transfer_is_the_source": _ONE_FILE_PARTS,
+    "test_a_name_with_a_space_is_one_file": _ONE_FILE_PARTS,
+    _DUPLICATE_TEST: (
+        *(
+            f"{verb}-{how}{judged}"
+            for verb in ("put", "get")
+            for how, parts in _ARM_PARTS.items()
+            for judged in parts
+        ),
+        "left-clean",
+    ),
+}
+"""Every part each contract asks, on every cell."""
+
+
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved* (:data:`_PARTS`)."""
+    return list(_PARTS[test_name])
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
@@ -227,25 +258,25 @@ async def test_each_half_of_a_transfer_is_the_source(
     placed = placed_bytes(token)
     landed = remote_scratch / put_name
     held = remote_scratch / get_name
-    parts = Parts(label)
+    parts = Parts(label, asked_parts(resolved_cell, "test_each_half_of_a_transfer_is_the_source"))
 
     async with resolved_cell.open_host() as host:
         try:
             await place_on_host(host, resolved_cell, held, placed, label=label)
-            with parts.part("put"):
+            with parts.bounded("put"):
                 put = await host.put(source, remote_scratch)
                 assert_ok(put, "put", label)
                 await assert_put_landed(
                     host, resolved_cell, source=source, landed=landed, label=label
                 )
-            with parts.part("get"):
+            with parts.bounded("get"):
                 got = await host.get(held, local)
                 assert_ok(got, "get", label)
                 assert_holds_only(local, [get_name], label)
                 assert_got(local=local / get_name, placed=placed, label=label)
         finally:
             await remove_all(host, resolved_cell, [landed, held])
-        with parts.part("left-clean"):
+        with parts.bounded("left-clean"):
             await assert_all_absent(host, resolved_cell, [landed, held], label=label)
     parts.finish()
 
@@ -335,12 +366,12 @@ async def test_a_name_with_a_space_is_one_file(
     put_paths = [remote_scratch / name for name in (put_name, *put_halves)]
     get_paths = [remote_scratch / name for name in (get_name, *get_halves)]
     everywhere = [*put_paths, *get_paths]
-    parts = Parts(label)
+    parts = Parts(label, asked_parts(resolved_cell, "test_a_name_with_a_space_is_one_file"))
 
     async with resolved_cell.open_host() as host:
         try:
             await place_on_host(host, resolved_cell, get_paths[0], placed, label=label)
-            with parts.part("put"):
+            with parts.bounded("put"):
                 put = await host.put(source, remote_scratch)
                 assert_ok(put, "put", label)
                 await assert_landed_only_here(
@@ -351,14 +382,14 @@ async def test_a_name_with_a_space_is_one_file(
                     source_md5=md5_of(PAYLOAD),
                     label=label,
                 )
-            with parts.part("get"):
+            with parts.bounded("get"):
                 got = await host.get(get_paths[0], local)
                 assert_ok(got, "get", label)
                 assert_holds_only(local, [get_name], label)
                 assert_got(local=local / get_name, placed=placed, label=label)
         finally:
             await remove_all(host, resolved_cell, everywhere)
-        with parts.part("left-clean"):
+        with parts.bounded("left-clean"):
             await assert_all_absent(host, resolved_cell, everywhere, label=label)
     parts.finish()
 
@@ -554,21 +585,21 @@ async def _judge_arm(
     """
     first, second = sources
     first_md5, second_md5 = md5s
-    with parts.part(f"{arm}-entries"):
+    with parts.bounded(f"{arm}-entries"):
         assert_entries(result, sources=list(sources), label=label)
     if arm.endswith("-concurrent"):
-        with parts.part(arm):
+        with parts.bounded(arm):
             await assert_concurrent_answer(
                 result, first=first, second=second, read=read, first_md5=first_md5, label=label
             )
         return
-    with parts.part(f"{arm}-later-refused"):
+    with parts.bounded(f"{arm}-later-refused"):
         assert_later_refused(result, first=first, second=second, label=label)
-    with parts.part(f"{arm}-earlier-kept"):
+    with parts.bounded(f"{arm}-earlier-kept"):
         await assert_earlier_kept(
             result, read=read, first=first, second=second, second_md5=second_md5, label=label
         )
-    with parts.part(f"{arm}-bytes"):
+    with parts.bounded(f"{arm}-bytes"):
         await assert_serial_bytes(
             result,
             first=first,
@@ -607,7 +638,10 @@ async def test_two_sources_with_one_name_do_not_replace_each_other(
         for arm in put_arms
     }
     locals_ = {arm: fresh_dir(tmp_path, arm) for arm in get_arms}
-    parts = Parts(label)
+    parts = Parts(
+        label,
+        asked_parts(resolved_cell, _DUPLICATE_TEST),
+    )
 
     async with resolved_cell.open_host() as host:
         try:
@@ -642,7 +676,7 @@ async def test_two_sources_with_one_name_do_not_replace_each_other(
                 got = await host.get(
                     list(sources), locals_[arm], concurrent=arm.endswith("concurrent")
                 )
-                with parts.part(f"{arm}-entries"):
+                with parts.bounded(f"{arm}-entries"):
                     assert_holds_only(locals_[arm], [names[arm]], f"{label}: {arm}")
                 await _judge_arm(
                     parts,
@@ -656,7 +690,7 @@ async def test_two_sources_with_one_name_do_not_replace_each_other(
         finally:
             await remove_all(host, resolved_cell, [*landed, *placed])
             await remove_dirs(host, resolved_cell, dirs)
-        with parts.part("left-clean"):
+        with parts.bounded("left-clean"):
             await assert_all_absent(host, resolved_cell, [*landed, *placed], label=label)
             await assert_dirs_gone(host, resolved_cell, dirs, label=label)
     parts.finish()

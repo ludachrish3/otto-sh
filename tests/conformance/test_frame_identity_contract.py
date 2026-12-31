@@ -26,10 +26,10 @@ line, sudo's refusal and status 1, and on ``exec`` otto's ``PasswordRefusedError
 rule is :func:`~tests.conformance._options.elevation_owed`). A road the family declares refused is
 ``exec-options``' promise and is not asked here.
 
-Two roads are asked on the ``run`` entry's item alone, since neither goes
-through the entry: the named handle after ``switch_user`` (not on a console
-that serves one client, as ``test_frame_session_contract.py`` says), and
-the confinement of a user reached through a proxy. Confinement: a file of
+The named handle after ``switch_user`` is an item of its own, the ``session`` entry's
+(not on a console that serves one client, as ``test_frame_session_contract.py`` says).
+The confinement of a user reached through a proxy is asked on the ``run`` item alone:
+the entry is no part of what it proves. Confinement: a file of
 the login's, mode 600, is placed in the cell's remote directory as root
 through the cell's setup road (:func:`~tests.conformance._owned_files.owned_file`,
 which proves its owner, its mode and root's read of it); the proxy user is
@@ -52,16 +52,22 @@ Not to be confused with :mod:`otto.testing.conformance`, which asserts that
 pluggable backend interfaces conform. This tree is about host contracts.
 """
 
-from collections.abc import Awaitable, Callable
+import contextlib
+import dataclasses
+from collections.abc import AsyncIterator, Awaitable, Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
-from tests.conformance._entry import PROXIED, RUN, issue, opened
+from otto.testing import OutputCase
+from otto.utils import Status
+from tests.conformance._entry import PROXIED, RUN, SESSION, issue, opened
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
+    assert_every_value_is_compared,
     assert_refused,
     minted_marker_case,
 )
@@ -69,11 +75,12 @@ from tests.conformance._framing import ids_since
 from tests.conformance._identity import (
     run_on_handle,
     switched_handle,
-    switches_a_handle,
+    takes_a_handle,
     whoami_case,
 )
 from tests.conformance._mints import mint_mark
 from tests.conformance._options import (
+    Answer,
     OptionArm,
     Refusal,
     answered,
@@ -81,6 +88,7 @@ from tests.conformance._options import (
     described,
     identity_roads,
     issue_arm,
+    naming_another,
     owed_refusal,
     proves_files,
     value_mismatch,
@@ -104,7 +112,10 @@ SESSION_NAME = "otto-cf-frame-identity"
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """Whether *resolved* has a road to another user: a second user or a proxy user."""
+    """Whether *resolved* has a road to another user by its entry: a second user or a proxy
+    user, and on the ``session`` entry a second user a named handle can be switched to."""
+    if resolved.entry == SESSION:
+        return takes_a_handle(resolved)
     return resolved.switch_user is not None or bool(resolved.proxy_users)
 
 
@@ -126,6 +137,25 @@ def confined_users(resolved: ResolvedCell) -> "list[str]":
     if resolved.entry != RUN or not proves_files(resolved):
         return []
     return [proxy.login for proxy in resolved.proxy_users]
+
+
+async def assert_the_handle_is_them(
+    host: BaseHost, resolved: ResolvedCell, note_observable: "Callable[[str], None]"
+) -> None:
+    """The ``session`` item: a named handle, once switched, answers as the second user."""
+    other = resolved.switch_user
+    assert other is not None
+    case = whoami_case(resolved, other)
+    async with switched_handle(host, SESSION_NAME, other) as session:
+        got = await run_on_handle(session, resolved, case.command)
+    assert_answers([got], [case], cell_label(resolved))
+    note_observable("the user reached down switch_user on a named handle")
+
+
+def assert_answers(got: "list[CommandResult]", cases: "list[OutputCase]", label: str) -> None:
+    """Each of *got* is its case's answer, exact."""
+    wrong = mismatches(got, cases)
+    assert not wrong, f"{label}: switch_user: {wrong}"
 
 
 async def assert_confined(
@@ -155,11 +185,12 @@ async def assert_confined(
     judge_read(allowed, file, label, f"{proxy_user}, open to all,")
 
 
-@pytest.mark.entries("run", "exec")
+@pytest.mark.entries("run", "exec", "session")
 @pytest.mark.legs("proxied")
 @pytest.mark.observable(
-    "the value of a command naming the user, sent with user=, inside as_user(), on a named "
-    "handle after switch_user, with sudo=True and as a user reached through a login proxy: "
+    "the value of a command naming the user, sent with user=, inside as_user(), with "
+    "sudo=True and as a user reached through a login proxy, and on the session item on a named "
+    "handle after switch_user: "
     "the user that road reaches, and none of otto's frame in it or in the console, "
     "console.log or verbose.log; on the proxied leg a call naming no user answers the leg's "
     "login; a proxy user is refused a mode-600 file of the login's and reads it once it is 644"
@@ -170,6 +201,9 @@ async def test_each_way_in_keeps_the_frame_hidden(
     """Each road to a user answers what the options table says it owes, with no frame."""
     label = cell_label(resolved_cell)
     async with opened(resolved_cell) as host:
+        if resolved_cell.entry == SESSION:
+            await assert_the_handle_is_them(host, resolved_cell, note_observable)
+            return
         roads = identity_roads(resolved_cell, host)
         wrong: "list[str]" = []
         leg_login = resolved_cell.login if resolved_cell.leg == PROXIED else None
@@ -189,21 +223,12 @@ async def test_each_way_in_keeps_the_frame_hidden(
                 road.expected, got.output, got.retcode, timed_out=got.timed_out, exact=True
             )
             wrong += [] if why is None else [f"{road.name}: {why}"]
-        handle = switches_a_handle(resolved_cell, host)
-        if handle:
-            other = resolved_cell.switch_user
-            assert other is not None
-            case = whoami_case(resolved_cell, other)
-            async with switched_handle(host, SESSION_NAME, other) as session:
-                got = await run_on_handle(session, resolved_cell, case.command)
-            wrong += [f"switch_user: {why}" for why in mismatches([got], [case])]
         assert not wrong, f"{label}: {wrong}"
         confined = confined_users(resolved_cell)
         for proxy_user in confined:
             await assert_confined(host, resolved_cell, proxy_user, remote_scratch)
     note_observable(
         f"the user reached down {', '.join(road.name for road in roads)}"
-        + (", switch_user on a named handle" if handle else "")
         + (f"; the leg's login {leg_login!r} with no user named" if leg_login else "")
         + (
             f"; {', '.join(confined)} refused a mode-600 file and let read it at 644"
@@ -219,13 +244,67 @@ async def test_each_way_in_keeps_the_frame_hidden(
 
 
 def control_road(resolved: ResolvedCell, host: BaseHost) -> OptionArm:
-    """The road the control takes: ``user=`` the second user, else the first proxy user."""
+    """The road the control of a ``run`` or an ``exec`` item takes: ``user=`` the
+    second user, else the first proxy user."""
     road = next((one for one in identity_roads(resolved, host) if "user" in one.kwargs), None)
     assert road is not None, f"{cell_label(resolved)}: no user= road to take"
     return road
 
 
-@pytest.mark.entries("run", "exec")
+def assert_the_roads_judge_refuses(got: CommandResult, user: str, label: str) -> None:
+    """The judge of each road takes *got* as *user*'s answer, and refuses it with its word, its
+    status or its completion alone wrong."""
+
+    def why(one: CommandResult) -> "str | None":
+        return value_mismatch(
+            Answer(user), one.output, one.retcode, timed_out=one.timed_out, exact=True
+        )
+
+    assert why(got) is None, f"{label}: {why(got)}"
+    for planted in (
+        dataclasses.replace(got, output=f"{got.output}x"),
+        dataclasses.replace(got, retcode=got.retcode + 1),
+        dataclasses.replace(got, timed_out=True),
+    ):
+        assert why(planted) is not None, f"{label}: the road's judge took {planted!r}"
+
+
+async def assert_a_road_owed_a_refusal_is_judged(refusal: Refusal, label: str) -> None:
+    """The judge of a road that owes *refusal* (:func:`raised_instead`) takes that error raised,
+    and refuses a call that answered and the same error about another account."""
+
+    async def raising(said: str) -> CommandResult:
+        raise refusal.raises(said)
+
+    async def answering() -> CommandResult:
+        return CommandResult(status=Status.Success, output=refusal.account, command="c", retcode=0)
+
+    said = refusal.spoken("host")
+    why = await raised_instead(refusal, raising(said))
+    assert why is None, f"{label}: {why}"
+    misnamed = naming_another(said, refusal.account)
+    for what, call in (("an answer", answering), ("another account's", lambda: raising(misnamed))):
+        why = await raised_instead(refusal, call())
+        assert why is not None, f"{label}: {what} was taken for {refusal}"
+
+
+@contextlib.asynccontextmanager
+async def _as_another_user(
+    host: BaseHost, resolved: ResolvedCell
+) -> "AsyncIterator[tuple[str, Callable[[str], Awaitable[CommandResult]]]]":
+    """Another user, and a call sent as them by the item's own entry: on a handle switched to
+    them for the ``session`` item, else down ``user=`` (:func:`control_road`)."""
+    if resolved.entry == SESSION:
+        other = resolved.switch_user
+        assert other is not None
+        async with switched_handle(host, SESSION_NAME, other) as session:
+            yield other, partial(run_on_handle, session, resolved)
+        return
+    user = control_road(resolved, host).kwargs["user"]
+    yield user, lambda command: issue(host, resolved, command, user=user)
+
+
+@pytest.mark.entries("run", "exec", "session")
 @pytest.mark.legs("proxied")
 @pytest.mark.positive_control("frame-identity")
 @pytest.mark.frame_leak_expected(
@@ -235,9 +314,14 @@ def control_road(resolved: ResolvedCell, host: BaseHost) -> OptionArm:
 async def test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_every_sink(
     resolved_cell: ResolvedCell,
 ) -> None:
-    """The contract's control, down ``user=``.
+    """The contract's control, as another user by the item's own entry.
 
-    Three calls as the other user: the who-am-I command, exact; that value
+    Three calls as the other user: the who-am-I command, exact, and refused
+    once it is made wrong, the one before it right
+    (:func:`~tests.conformance._frame_stimuli.assert_every_value_is_compared`),
+    so is a road's own judge (:func:`~tests.conformance._options.value_mismatch`), and that of
+    each road that owes a refusal instead (:func:`assert_a_road_owed_a_refusal_is_judged`); that
+    value
     with a BEGIN line of an id its session minted spliced in, which
     :func:`~tests.conformance._framing.clean` must refuse; and the plant of a
     marker minted in this item, which ``clean`` must refuse and the item's
@@ -246,16 +330,21 @@ async def test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_ev
     """
     label = cell_label(resolved_cell)
     mark = mint_mark()
-    async with opened(resolved_cell) as host:
-        road = control_road(resolved_cell, host)
-        user = road.kwargs["user"]
+    async with (
+        opened(resolved_cell) as host,
+        _as_another_user(host, resolved_cell) as (user, send),
+    ):
         case = whoami_case(resolved_cell, user)
-        got = await issue(host, resolved_cell, case.command, user=user)
-        assert mismatches([got], [case]) == [], f"{label}: {got.output!r} ({got.retcode})"
+        got = await send(case.command)
+        assert_every_value_is_compared(got, case, label)
+        assert_the_roads_judge_refuses(got, user, label)
+        roads = [] if resolved_cell.entry == SESSION else identity_roads(resolved_cell, host)
+        for refusal in filter(None, (owed_refusal(road.expected) for road in roads)):
+            await assert_a_road_owed_a_refusal_is_judged(refusal, label)
         assert_a_spliced_marker_is_refused(got, case.command, resolved_cell, ids_since(mark))
         injected = minted_marker_case(resolved_cell.vocabulary)
         await assert_refused(
-            issue(host, resolved_cell, injected.command, user=user),
+            send(injected.command),
             label,
             f"the minted marker printed as {user}",
         )

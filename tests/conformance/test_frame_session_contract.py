@@ -24,11 +24,12 @@ from collections.abc import Callable
 
 import pytest
 
-from otto.host.errors import UnsupportedOptionError
+from otto.host.host import BaseHost
 from tests.conformance._console_safety import opens_a_single_client_console
-from tests.conformance._entry import opened, refused_terminal
+from tests.conformance._entry import opened
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
+    assert_every_value_is_compared,
     assert_never_minted,
     assert_refused,
     lookalike_case,
@@ -40,6 +41,13 @@ from tests.conformance._mints import mint_mark
 from tests.conformance._output_cases import mismatches
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
+from tests.conformance._terminals import (
+    assert_refused_by_name,
+    assert_the_refusal_judge_refuses,
+    by_default,
+    owed_mode,
+    terminal_keyword,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -62,46 +70,54 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return not opens_a_single_client_console(resolved)
 
 
-@pytest.mark.entries("run")
+async def open_and_leave(host: BaseHost, resolved: ResolvedCell) -> str:
+    """Open the named session with *resolved*'s ``terminal`` value and close it again."""
+    async with host.open_session(SESSION_NAME, **terminal_keyword(resolved)):
+        return "a session"
+
+
+@pytest.mark.entries("session")
 @pytest.mark.legs("proxied")
+@pytest.mark.terminals("unset", "refused")
 @pytest.mark.observable(
     "the value of a one-line and a many-line output case and of a `__OTTO_<id>_BEGIN__` "
     "lookalike through a session opened with `open_session`: exact, and none of otto's frame "
-    "in it or in the console, console.log or verbose.log"
+    "in it or in the console, console.log or verbose.log; or, for a `terminal` value the host's "
+    "sessions refuse, its refusal and none of otto's frame in any of the three"
 )
 async def test_a_named_session_keeps_the_frame_hidden(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
 ) -> None:
     """A named session's values carry no frame and come back exact, and its frame reaches no sink.
 
-    Declared ``@pytest.mark.entries("run")`` for the projection only: a named
-    session is not reached through ``run`` or ``exec``, so one entry gives
-    one item per element and term.
-
-    On a container cell, whose sessions have a terminal only,
-    ``open_session(terminal=False)`` must raise the declared refusal
-    (:func:`~tests.conformance._entry.refused_terminal`); the item's frame
-    verdict judges that it leaked nothing.
+    A ``terminal`` value the host's sessions refuse is refused at ``open_session``,
+    on a host whose default named session has answered, so there is a frame a
+    refusal could leak; the item's frame verdict judges that it leaked nothing.
     """
     label = cell_label(resolved_cell)
     mark = mint_mark()
     lookalike = lookalike_case(resolved_cell.vocabulary)
     async with opened(resolved_cell) as host:
         by_shape = shape_cases(resolved_cell, host)
-        cases = [*(by_shape[shape] for shape in SESSION_SHAPES), lookalike]
+        refused = owed_mode(resolved_cell) == "refused"
+        shapes = SESSION_SHAPES[:1] if refused else SESSION_SHAPES
+        cases = [*(by_shape[shape] for shape in shapes), lookalike]
         async with host.open_session(SESSION_NAME) as session:
             got = [
                 clean((await session.run(case.command)).only, resolved_cell, case.command)
                 for case in cases
             ]
-        refused = refused_terminal(resolved_cell)
-        if refused is not None:
-            with pytest.raises(UnsupportedOptionError):
-                async with host.open_session(SESSION_NAME, terminal=refused):
-                    pass
+        if refused:
+            await assert_refused_by_name(open_and_leave(host, resolved_cell), resolved_cell)
     wrong = mismatches(got, cases)
     assert not wrong, f"{label}: through the named session {SESSION_NAME!r}: {wrong}"
     assert_never_minted(resolved_cell, mark)
+    if refused:
+        note_observable(
+            f"open_session({SESSION_NAME!r}, terminal={resolved_cell.terminal}): refused, and "
+            f"none of otto's frame in the console, console.log or verbose.log"
+        )
+        return
     note_observable(
         f"the exact value of a one-line and a many-line output case and a lookalike marker "
         f"through the named session {SESSION_NAME!r}: none of otto's frame in a value or in "
@@ -114,8 +130,9 @@ async def test_a_named_session_keeps_the_frame_hidden(
 # ==========================================================================
 
 
-@pytest.mark.entries("run")
+@pytest.mark.entries("session")
 @pytest.mark.legs("proxied")
+@pytest.mark.terminals("unset", "refused")
 @pytest.mark.positive_control("frame-session")
 @pytest.mark.frame_leak_expected(
     "the control has the named session print a marker minted in the item, to prove the "
@@ -126,22 +143,32 @@ async def test_control_a_frame_in_a_named_session_is_refused_and_seen_in_every_s
 ) -> None:
     """The contract's control, through the named session's handle.
 
-    Three calls through the handle: the one-line case, exact; that value
+    Three calls through the handle: the one-line case, exact, and refused once it is made
+    wrong (:func:`assert_every_value_is_compared`); that value
     with a BEGIN line of an id the session minted spliced in, which
     :func:`~tests.conformance._framing.clean` must refuse; and the plant of a
     marker minted in this item, so otto logs the line as the session's
     output and returns it: ``clean`` must refuse the value, and the item's
     frame verdict requires the marker in the console, ``console.log`` and
     ``verbose.log``. Nothing is written on the far side.
+
+    Where the item's ``terminal`` value is refused, no session of it can print a
+    marker: the three go through the default named session on the same host, which
+    proves the leak check, and the refusal's judge is handed that session's
+    opening, which it must not take for a refusal.
     """
     words = resolved_cell.vocabulary
     label = cell_label(resolved_cell)
     mark = mint_mark()
     async with opened(resolved_cell) as host:
         one_line = shape_cases(resolved_cell, host)["one line"]
+        if owed_mode(resolved_cell) == "refused":
+            await assert_the_refusal_judge_refuses(
+                open_and_leave(host, by_default(resolved_cell)), resolved_cell
+            )
         async with host.open_session(SESSION_NAME) as session:
             got = clean((await session.run(one_line.command)).only, resolved_cell, one_line.command)
-            assert mismatches([got], [one_line]) == [], f"{label}: {got.output!r} ({got.retcode})"
+            assert_every_value_is_compared(got, one_line, label)
             minted = ids_since(mark)
             assert_a_spliced_marker_is_refused(got, one_line.command, resolved_cell, minted)
             injected = minted_marker_case(words)

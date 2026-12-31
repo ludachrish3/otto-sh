@@ -154,13 +154,12 @@ no-host-family-name-compare container tests/conformance/_login_session.py 3
 no-host-family-name-compare container tests/conformance/test_frame_login_contract.py 2
 no-host-family-name-compare embedded tests/conformance/_entry.py 1
 no-host-family-name-compare embedded tests/conformance/test_frame_login_contract.py 2
-no-host-family-name-compare embedded tests/conformance/test_identity_login_library_contract.py 3
+no-host-family-name-compare embedded tests/conformance/test_identity_login_library_contract.py 2
 no-host-family-name-compare local tests/conformance/_entry.py 3
 no-host-family-name-compare local tests/conformance/_options.py 1
 no-host-family-name-compare local tests/conformance/_witness.py 1
 no-host-family-name-compare local tests/conformance/test_cancel_contract.py 1
 no-host-family-name-compare local tests/conformance/test_failure_long_exec_contract.py 1
-no-host-family-name-compare local tests/conformance/test_terminal_contract.py 1
 no-host-family-name-compare unix src/otto/cli/host.py 2
 no-host-family-name-compare unix src/otto/host/survey/engine.py 2
 no-host-family-name-compare unix src/otto/host/userland.py 1

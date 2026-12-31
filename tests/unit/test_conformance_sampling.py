@@ -10,14 +10,12 @@ test that resolved the real space would stand up a loopback ``sshd``, would
 need the BusyBox cache, and would have stopped being a test of the sampler.
 """
 
-import ast
 import logging
 import random
 import subprocess
 import sys
 from collections import Counter
 from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 
 import pytest
 
@@ -25,8 +23,12 @@ from otto.host.host import BaseHost
 from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
+from tests.conformance._cells import hermetic_space
+from tests.conformance._controls import walk_test_functions
+from tests.conformance._entry import draw_words, module_of, space_for
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
+from tests.conformance._venue import BED_ONLY_MODULES, HERMETIC
 from tests.conformance._vocabulary import POSIX
 
 # Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
@@ -266,24 +268,6 @@ def test_a_config_without_pytest_randomly_reports_no_root_seed() -> None:
     assert root_seed(_NoRandomlyConfig()) is None
 
 
-def _requests_resolved_cell(module: "Path") -> bool:
-    """Whether any test in *module* actually takes the ``resolved_cell`` fixture.
-
-    Parsed, not grepped, and the difference is not academic: the first
-    version of this scanned the file TEXT for the fixture name and matched
-    the bed witness, whose docstring says "Takes no ``resolved_cell``". A
-    prose mention of a fixture is the opposite of a request for it, so the
-    text scan classified the one module it existed to exclude as the thing it
-    was excluding it from.
-    """
-    tree = ast.parse(module.read_text())
-    return any(
-        "resolved_cell" in {arg.arg for arg in (node.args.args + node.args.kwonlyargs)}
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-    )
-
-
 def test_a_real_run_collects_the_cells_its_log_says_it_drew() -> None:
     """The wiring, end to end, in the only shape that can prove it: a subprocess.
 
@@ -314,14 +298,14 @@ def test_a_real_run_collects_the_cells_its_log_says_it_drew() -> None:
             "--no-cov",
             "-p",
             "no:cacheprovider",
-            "--randomly-seed=99",
+            f"--randomly-seed={_SEED}",
         ],
         cwd=str(CHECKOUT_ROOT),
         # The child must be driven by this argv and this budget alone: an
         # ambient PYTEST_ADDOPTS would re-add `-n auto` (whose workers do not
         # surface the live log this parses) and an ambient
         # OTTO_CONFORMANCE_CELLS would silently retarget the assertion.
-        env=conformance_child_env(OTTO_CONFORMANCE_CELLS="2"),
+        env=conformance_child_env(OTTO_CONFORMANCE_CELLS=str(_BUDGET)),
         capture_output=True,
         text=True,
         timeout=180,
@@ -345,77 +329,56 @@ def test_a_real_run_collects_the_cells_its_log_says_it_drew() -> None:
         draws[header] = lines[i + 1].split("conformance: drew ", 1)[1].split(", ")
     drew = [line for line in lines if "conformance: drew " in line]
     assert len(drew) == len(draws), f"a drew line without its header:\n{output}"
-    session_draws = [h for h in draws if " entries=" not in h]
-    assert len(session_draws) == 1, f"the session-start draw is not reported once:\n{output}"
-    logged = {label for cells in draws.values() for label in cells}
+    # What each header has to have drawn, from the same space, budget and seed, made here
+    # again: a draw that logs one thing and hands out another, or one the log left out, differs.
+    space = hermetic_space()
+    contracts = _cell_contracts()
+    header_for = {contract: f"{HERMETIC}{draw_words(contract)}" for contract in contracts}
+    owed = {HERMETIC: [cell_label(cell) for cell in draw(space, _BUDGET, _SEED)]}
+    for contract, header in header_for.items():
+        cells = draw(space_for(contract, space, venue=HERMETIC), _BUDGET, _SEED)
+        owed[header] = [cell_label(cell) for cell in cells]
+    assert draws == owed, f"the log's draws are not the seed's:\n{output}"
+    assert all(len(cells) == _BUDGET for cells in draws.values()), draws
 
-    # Only the items parametrized over CELLS, and the set is derived rather
-    # than listed: `tests/conformance/` also holds the bed openers' witness,
-    # which is a `conformance_bed` test of the openers themselves and takes no
-    # `resolved_cell`, so it is not part of any draw. Counting its rows here
-    # made this assertion report `['scp', 'sftp']` as cells the run collected
-    # and the log had not named -- measured, the day that file landed. Reading
-    # the fixture name out of the modules keeps the rule stated as what it
-    # means (an item drawn from the space) instead of as a filename this test
-    # would have to be told about again next time.
-    cell_modules = sorted(
-        str(module.relative_to(CHECKOUT_ROOT))
-        for module in (CHECKOUT_ROOT / "tests" / "conformance").glob("test_*.py")
-        if _requests_resolved_cell(module)
-    )
-    assert cell_modules, "no conformance module takes `resolved_cell` (guard misparse?)"
-    node_ids = [
-        line
-        for line in output.splitlines()
-        if any(line.startswith(f"{module}::") for module in cell_modules)
-    ]
-    assert node_ids, f"the run collected no cell-parametrized item at all:\n{output}"
+    # And every contract, enumerated from the source and not from what was collected, is
+    # parametrized over its own draw's cells, all of them that it is about.
     per_contract: "dict[str, set[str]]" = {}
-    for line in node_ids:
-        per_contract.setdefault(line[: line.index("[")], set()).add(
-            line[line.index("[") + 1 : line.rindex("]")]
-        )
-    collected = {label for labels in per_contract.values() for label in labels}
-
-    for header, cells in draws.items():
-        assert len(cells) == 2, f"the budget of 2 did not reach the draw {header!r}:\n{output}"
-    assert collected == logged, (
-        f"the run collected {sorted(collected)} but its log named {sorted(logged)}"
-    )
-    # Every contract is parametrized over exactly one of the logged draws --
-    # the session draw, or its entries' projected one -- narrowed by its
-    # module's domain (`applicable_cell`), which `pytest_generate_tests`
-    # applies after the draw and never logs: a contract collected over part of
-    # a draw that its domain does not explain, or over cells from two, is a
-    # draw the log does not describe.
-    drawn_sets = [set(cells) for cells in draws.values()]
-    uneven = {
-        c: sorted(labels)
-        for c, labels in per_contract.items()
-        if labels not in [_within_domain(c, cells) for cells in drawn_sets]
+    for line in lines:
+        contract, _, rest = line.partition("[")
+        if contract in contracts:
+            per_contract.setdefault(contract, set()).add(rest.removesuffix("]"))
+    assert per_contract == {
+        contract: _within_domain(contract, set(draws[header]))
+        for contract, header in header_for.items()
     }
-    assert not uneven, f"contracts collected over no single logged draw: {uneven}"
+
+
+_BUDGET, _SEED = 2, 38
+"""A draw of each contract small enough to leave cells out, and a seed at which each still holds
+one its contract is about: a draw with none of them fails the collection, by design."""
+
+
+def _cell_contracts() -> "list[str]":
+    """Every test of the tree that takes ``resolved_cell`` and is collected with no bed."""
+    return [
+        nodeid
+        for module in sorted((CHECKOUT_ROOT / "tests" / "conformance").glob("test_*.py"))
+        if module.name not in BED_ONLY_MODULES
+        for nodeid, node in walk_test_functions(module)
+        if "resolved_cell" in {arg.arg for arg in (*node.args.args, *node.args.kwonlyargs)}
+    ]
 
 
 def _within_domain(contract: str, labels: "set[str]") -> "set[str]":
-    """*labels*, narrowed by *contract*'s module domain, read off the hermetic space.
-
-    A label the contract's space does not hold is kept, so a draw of another
-    contract is never mistaken for this one's.
-    """
-    import importlib
-
-    from tests.conformance._cells import hermetic_space
-    from tests.conformance._entry import space_for
-
-    module = importlib.import_module(
-        contract.split("::", 1)[0].removesuffix(".py").replace("/", ".")
-    )
-    applies = getattr(module, "applicable_cell", None)
+    """*labels*, of *contract*'s own space, narrowed by its module's domain."""
+    applies = getattr(module_of(contract), "applicable_cell", None)
     if applies is None:
         return labels
-    by_label = {cell_label(cell): cell for cell in space_for(contract, hermetic_space())}
-    return {label for label in labels if label not in by_label or applies(by_label[label])}
+    by_label = {
+        cell_label(cell): cell for cell in space_for(contract, hermetic_space(), venue=HERMETIC)
+    }
+    return {label for label in labels if applies(by_label[label])}
 
 
 @pytest.mark.parametrize("budget", [1, 4, 8])

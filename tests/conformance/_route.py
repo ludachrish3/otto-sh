@@ -6,23 +6,20 @@ one answer, by what they really went through.
 """
 
 from otto.testing.route import Route
-from tests.conformance._entry import LOGIN, MARKING_SETUP_HOOK, command_line_user
+from tests.conformance._entry import MARKING_SETUP_HOOK, SWITCHES_FROM_THE_LOGIN
 from tests.conformance._observation import profile_for
-from tests.conformance._resolved import ResolvedCell
-from tests.conformance._sample import cell_label
+from tests.conformance._resolved import ResolvedCell, RouteFacts
+from tests.conformance._sample import TERMINAL_WORDS, cell_label
 
 NONE = "none"
 """The value of an axis that has none on this route."""
 
-UNSET = "unset"
-"""The ``terminal`` of a call that names none."""
 
-
-def route_of(resolved: ResolvedCell, *, entry: str, terminal: str = UNSET) -> Route:
+def route_of(resolved: ResolvedCell, *, entry: str) -> Route:
     """The route of a call through *entry* on *resolved*'s host.
 
     *entry* is the entry the item really uses (:data:`NONE` for an item that declares
-    none) and *terminal* the terminal it asks for; neither is a fact of the cell.
+    none), which is no fact of the cell.
 
     Raises:
         ValueError: *resolved* states no route facts, as a cell a test models does not; or it
@@ -31,10 +28,7 @@ def route_of(resolved: ResolvedCell, *, entry: str, terminal: str = UNSET) -> Ro
     facts = resolved.route_facts
     if facts is None:
         raise ValueError(f"{cell_label(resolved)} states no route facts: no venue resolved it")
-    named = command_line_user(resolved) if entry == LOGIN else None
-    login, chain = (
-        (resolved.login, facts.login_chain) if named is None else (named, facts.command_line_chain)
-    )
+    login, chain = login_and_chain(resolved, facts, resolved.asked_login, entry)
     if login is not None and chain is None:
         raise ValueError(f"{cell_label(resolved)}: the login {login!r} resolves to no account")
     transfer = resolved.cell.transfer or NONE
@@ -50,7 +44,30 @@ def route_of(resolved: ResolvedCell, *, entry: str, terminal: str = UNSET) -> Ro
         landing=facts.landing_frame + (f"+{MARKING_SETUP_HOOK}" if resolved.hooked else ""),
         entry=entry,
         login=">".join(chain) if chain else NONE,
-        terminal=terminal,
+        terminal=TERMINAL_WORDS[resolved.terminal],
         transfer=transfer,
         venue=facts.venue,
     )
+
+
+def login_and_chain(
+    resolved: ResolvedCell, facts: RouteFacts, named: "str | None", entry: str
+) -> "tuple[str | None, tuple[str, ...] | None]":
+    """The account a call through *entry* that asks for *named* ends as, or asks for, and the
+    chain to it.
+
+    The session's own login, or none named, is reached as the session is. Where *entry* switches
+    a session open as that login (:data:`~tests.conformance._entry.SWITCHES_FROM_THE_LOGIN`),
+    any other account is reached by that chain and then each switch. By any other entry it is
+    reached as the lab entry declares it, whether or not the host then lets it in; one the lab
+    entry does not declare (root) by ``su`` from the session's login.
+    """
+    if named is None or named == resolved.login:
+        return resolved.login, facts.login_chain
+    by_su = (f"su:{named}",)
+    if entry in SWITCHES_FROM_THE_LOGIN:
+        own = facts.login_chain
+        return named, None if own is None else (*own, *facts.switches.get(named, by_su))
+    if named in facts.declared_chains:
+        return named, facts.declared_chains[named]
+    return named, (*(facts.login_chain or ()), *by_su)

@@ -16,7 +16,7 @@ from tests._fixtures.remote_names import remote_name
 from tests.conformance._known_failure import KnownFailure
 from tests.conformance._parts import parts_failed
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._sample import cell_label
+from tests.conformance._sample import base_label, cell_label
 from tests.conformance._spaces import venue_space
 
 NAME_LIMIT = 32
@@ -68,7 +68,7 @@ def in_path_domain(resolved: ResolvedCell, extras: "tuple[str, ...]" = ()) -> bo
     (``tests/conformance/_spaces.py``, ``extras_of``): its space is the
     venue's with those added.
     """
-    return cell_label(resolved) in _venue_domain(extras)
+    return base_label(resolved) in _venue_domain(extras)
 
 
 def run_token() -> str:

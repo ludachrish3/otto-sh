@@ -63,6 +63,11 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return resolved.kind == BED_CONTAINER
 
 
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved*."""
+    return [TIMED_OUT, CANCELLED, FOLLOW_UP]
+
+
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
     """On every container cell the parent's stop leaves the command inside running."""
     if test_name != _ITEM:
@@ -93,7 +98,7 @@ async def observed_stopped(w: Witness, resolved: ResolvedCell) -> bool:
 
 def judge_stopped(stopped: bool, parts: Parts, part: str, label: str) -> None:
     """The part *part* holds when the witness read the stopped command stopped."""
-    with parts.part(part):
+    with parts.bounded(part):
         assert stopped, (
             f"{label}: the {part} command still runs in the container "
             f"{_STOPPED_WITHIN_S}s after the call returned"
@@ -125,7 +130,7 @@ async def test_a_stopped_container_exec_leaves_no_command_running(
 ) -> None:
     """Timed out, then cancelled: each command gone; then the container answers."""
     label = cell_label(resolved_cell)
-    parts = Parts(label)
+    parts = Parts(label, asked_parts(resolved_cell, _ITEM))
     async with opened(resolved_cell) as host:
         async with witness(resolved_cell, host, purpose="timeout") as w:
             stopped = await timed_out_and_observed(host, resolved_cell, w)
@@ -133,7 +138,7 @@ async def test_a_stopped_container_exec_leaves_no_command_running(
         async with witness(resolved_cell, host, purpose="cancel") as w:
             stopped = await cancelled_and_observed(host, resolved_cell, w)
         judge_stopped(stopped, parts, CANCELLED, label)
-        with parts.part(FOLLOW_UP):
+        with parts.bounded(FOLLOW_UP):
             case = follow_up(resolved_cell, fresh_token())
             got = await issue(host, resolved_cell, case.command)
             assert_own_answer(got, resolved=resolved_cell, case=case, label=label)

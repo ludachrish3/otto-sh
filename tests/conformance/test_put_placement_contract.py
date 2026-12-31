@@ -309,6 +309,11 @@ def part_names(resolved: ResolvedCell) -> "list[str]":
     return [name for subject in placement_subjects(resolved) for name in subject_parts(subject)]
 
 
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved*."""
+    return part_names(resolved)
+
+
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
     """Where a row says a put onto a symbolic link reports a failure today, that subject's
     ``link/reported`` part, and only it."""

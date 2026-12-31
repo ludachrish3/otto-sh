@@ -67,6 +67,20 @@ OWN_SIGN_IN_USER_ISSUE = 2284
 itself (ftp) raise ``NotImplementedError`` for every user, nothing placed. Read by the
 transfer identity contract's expected failure."""
 
+TRACED_PRIOR_ISSUE = 1906
+"""The filed defect: after `set -x` on a shell, every other call reads as never run, each answer
+arrives a call late or more, and otto's frame reaches the logs. Read by the traced answer
+contract's expected failure and leak, and by its
+:class:`~scripts.render_support_matrix.Defect`."""
+
+TRACED_AT_OPEN_ISSUE = 1986
+"""The filed defect: the same on a shell a setup hook set to trace. Read as
+:data:`TRACED_PRIOR_ISSUE` is."""
+
+BACKREFERENCE_ISSUE = 1683
+"""The filed defect: otto composes the patterns of ``expects`` into one, in which a numbered
+backreference is refused. Read as :data:`TRACED_PRIOR_ISSUE` is."""
+
 TILDE_ISSUE = 1722
 """The filed defect: a ``~`` in a remote path is sent as written by some transfers, and no
 shell expands it. Read by the tilde contract's expected failure and, on a leg, by the named

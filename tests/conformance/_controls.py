@@ -266,6 +266,10 @@ FRAME_LEAK_INJECTORS: "tuple[str, ...]" = (
         "::test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_every_sink"
     ),
     (
+        "tests/conformance/test_frame_app_shell_contract.py"
+        "::test_control_a_frame_in_a_borrowed_sessions_shell_is_refused_and_seen_in_every_sink"
+    ),
+    (
         "tests/conformance/test_frame_contract.py"
         "::test_control_a_frame_in_output_is_refused_and_seen_in_every_sink"
     ),

@@ -25,6 +25,7 @@ from otto.host.host import BaseHost
 from otto.host.transfer.console import ConsoleFileTransfer
 from otto.result import CommandResult, Result
 from tests.conformance._framing import clean
+from tests.conformance._parts import refusal_of_judge
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import transfer_backend_of
@@ -508,10 +509,4 @@ def assert_ok(result: Result, what: str, label: str) -> None:
 
 async def refuses(judge: "Callable[[], Awaitable[None] | None]") -> bool:
     """Whether *judge* fails with an AssertionError; a judge that reads nothing may be plain."""
-    try:
-        pending = judge()
-        if pending is not None:
-            await pending
-    except AssertionError:
-        return True
-    return False
+    return await refusal_of_judge(judge) is not None

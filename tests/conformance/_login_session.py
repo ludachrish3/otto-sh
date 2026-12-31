@@ -24,7 +24,7 @@ from otto.utils import ESCAPE_SEQUENCE, Status, strip_escape_sequences, wait_for
 from tests.conformance import _login_child
 from tests.conformance._bed import bed_exact_output, bed_host_id, bed_lab_of
 from tests.conformance._container_cells import ensure_running
-from tests.conformance._entry import CONTAINER, PROXIED, UNIX, command_line_user, on_console
+from tests.conformance._entry import CONTAINER, UNIX, on_console
 from tests.conformance._framing import plain_text
 from tests.conformance._login_capture import (
     LOGIN_END_SECONDS,
@@ -110,40 +110,23 @@ def shown(capture: LoginCapture) -> str:
     return f"the terminal showed, at its end:\n{capture.terminal[-SHOWN_BYTES:]!r}"
 
 
-def proxy_user(resolved: ResolvedCell) -> str:
-    """The user the proxied leg's command line logs in as (:func:`command_line_user`)."""
-    user = command_line_user(resolved)
-    assert user is not None, (
-        f"{cell_label(resolved)}: the proxied leg's lab entry declares no user reached "
-        f"through a proxy, so the command line has no proxied login to make"
-    )
-    return user
-
-
-def cli_argv(resolved: ResolvedCell, user: "str | None" = None) -> "list[str]":
-    """otto's argv for a login to *resolved*'s unix or embedded host, as its lab data names it.
-
-    ``--user`` *user* where given; on the proxied leg, where none is given, the
-    leg's own proxied login (:func:`proxy_user`).
-    """
+def cli_argv(resolved: ResolvedCell) -> "list[str]":
+    """otto's argv for a login to *resolved*'s unix or embedded host, as its lab data names it,
+    with ``--user`` where the item asks for an account."""
     element = resolved.cell.element
     argv = ["-l", bed_lab_of(element), "host", "--term", resolved.cell.term]
     argv += [bed_host_id(element), "login"]
-    if user is None and resolved.leg == PROXIED:
-        user = proxy_user(resolved)
-    if user is not None:
-        argv += ["--user", user]
+    if resolved.asked_login is not None:
+        argv += ["--user", resolved.asked_login]
     return argv
 
 
-async def login_capture(
-    resolved: ResolvedCell, directory: Path, *, plant: bool, user: "str | None" = None
-) -> LoginCapture:
+async def login_capture(resolved: ResolvedCell, directory: Path, *, plant: bool) -> LoginCapture:
     """The capture of a login to *resolved*'s host, not yet started.
 
     A container's is the child's container form, on this worker's running
     container of the cell (started here if none is, so the child starts none).
-    Any other host's is the command line (:func:`cli_argv`), as *user* where given.
+    Any other host's is the command line (:func:`cli_argv`).
     """
     if resolved.family == CONTAINER:
         parent, name = await ensure_running(resolved.cell.element)
@@ -154,7 +137,7 @@ async def login_capture(
             plant=plant,
             form=_login_child.CONTAINER,
         )
-    return LoginCapture(cli_argv(resolved, user), directory=directory, roots=PROJECT1, plant=plant)
+    return LoginCapture(cli_argv(resolved), directory=directory, roots=PROJECT1, plant=plant)
 
 
 def library_capture(

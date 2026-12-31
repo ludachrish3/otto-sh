@@ -80,7 +80,7 @@ exec
 
 `otto host <id> login` hands your terminal to the host's shell and gives you no command's result, so it has no page of its own.
 
-`login-frame`: you can log in to a host with `otto host <id> login` and see none of otto's markers on your terminal or in the run's `session.log`. Checked on a GNU/Linux machine, a BusyBox device and a Zephyr board over `telnet`, and on a GNU/Linux machine and a Zephyr board over `console`, and on a GNU/Linux machine and a BusyBox device over `ssh`. A login as another user through a login proxy (`--user`) is checked only on hosts that declare such a user: a GNU/Linux machine over `ssh` and `telnet`. Not checked on a BusyBox device's console served by QEMU's raw telnet bridge, where a login currently types stray bytes and drops your first keystroke (issue #2037).
+`login-frame`: you can log in to a host with `otto host <id> login` and see none of otto's markers on your terminal or in the run's `session.log`. Checked on a GNU/Linux machine, a BusyBox device and a Zephyr board over `telnet`, and on a GNU/Linux machine and a Zephyr board over `console`, and on a GNU/Linux machine and a BusyBox device over `ssh`. Not checked on a BusyBox device's console served by QEMU's raw telnet bridge, where a login currently types stray bytes and drops your first keystroke (issue #2037).
 
 `identity-login`: you can log in to a host with `otto host <id> login`, also with `--user` naming a user the host reaches, and land in a shell that is that user: asking who you are answers that user, and, for a different user who is not root, a file that only the account you connected as may read is refused to that user; `--user` naming a user whose own login the server refuses is denied by name, and otto starts no `su` in its place; a login reached by switching from an account that is not root ends when you type `exit`; where the host declares no credential for root, `--user root` shows you `su`'s password prompt for root, for you to answer. Checked on a GNU/Linux machine and a BusyBox device over `ssh` and `telnet`, and on a GNU/Linux machine over `console`. On a BusyBox device only a login naming no user is checked: it logs in as root and declares no other user.
 
@@ -89,13 +89,18 @@ Known gaps (not device limitations):
 - `identity-login`: `--user` is refused by otto, before it connects, for a different account with a credential of its own (so where the server would refuse that login, the server is not asked), for a user otto would reach by switching from an account other than the one you connected as, and for root where the host declares no credential for it (you should get `su`'s password prompt instead). `--user` works for the account you connected as and for a user otto reaches by switching from it (issue #1823).
 - `identity-login`: Typing `exit` in a login reached through a login proxy drops you to the shell of the account you connected as instead of ending the login (issue #1995).
 
-`identity-login-library`: you can open a login from Python with `host.login()` and land in a shell that is the user it is for. Where the host's own login is reached through a login proxy, by one switch or two, that is the proxied login: asking who you are answers it, the shell was reached through each account the host declares on the way, and the login ends when you type `exit`. `host.login(user=)` naming a user whose own login the server refuses is denied by name, with no `su`. Inside `as_user()` it is the user the block names. An embedded board has no accounts: there a login naming no user opens the board's shell, and a command typed at its prompt is answered. Checked on a GNU/Linux machine and a Zephyr board over `telnet`, and on a GNU/Linux machine over `ssh`, and on a Zephyr board over `console`. Not checked on a GNU/Linux machine over a console, which serves one client, nor on a BusyBox device, which logs in as root and declares no other user. Inside `as_user()` it is checked for one user on each GNU/Linux machine, one with a login of their own, from a login that is not itself reached through a proxy.
+`identity-login-library`: you can open a login from Python with `host.login()` and land in a shell that is the user it is for. Where the host's own login is reached through a login proxy, by one switch or two, that is the proxied login: asking who you are answers it, the shell was reached through each account the host declares on the way, and the login ends when you type `exit`. `host.login(user=)` naming a user whose own login the server refuses is denied by name, with no `su`. An embedded board has no accounts: there a login naming no user opens the board's shell, and a command typed at its prompt is answered. Checked on a GNU/Linux machine and a Zephyr board over `telnet`, and on a GNU/Linux machine over `ssh`, and on a Zephyr board over `console`. A login as another user through a login proxy (`--user`) is checked only on hosts that declare such a user: a GNU/Linux machine over `ssh` and `telnet`. Not checked on a GNU/Linux machine over a console, which serves one client, nor on a BusyBox device, which logs in as root and declares no other user.
 
 Known gaps (not device limitations):
 
 - `identity-login-library`: Where the host's own login is reached through a login proxy, typing `exit` drops you to the shell of the account the last switch was made from instead of ending the login (issue #1995).
-- `identity-login-library`: Inside `as_user()`, `host.login()` opens a shell that is the host's login, not the user the block names (issue #2320).
 - `identity-login-library`: `host.login(user=)` naming a different account with a credential of its own is refused by otto before it connects, so where the server would refuse that login, the server is not asked (issue #1823).
+
+`identity-login-library-as-user`: you can open a login from Python with `host.login()` inside `as_user()`, and land in a shell that is the user the block names. Checked on a GNU/Linux machine over `ssh` and `telnet`. Inside `as_user()` it is checked for one user on each GNU/Linux machine, one with a login of their own, from a login that is not itself reached through a proxy.
+
+Known gaps (not device limitations):
+
+- `identity-login-library-as-user`: Inside `as_user()`, `host.login()` opens a shell that is the host's login, not the user the block names (issue #2320).
 
 (command-contracts-checked)=
 
@@ -150,7 +155,7 @@ otherwise. Anything else is not promised, in one of three ways:
 1. **Not checked.** The promise exists, but no test covers this kind of host
    or this entry, so it is not promised there. A command's page says where,
    beside each promise, with a numbered note saying why. For example,
-   `exec-exit-code` is not checked through `exec` on BusyBox's applets run on the local machine.
+   `answer-follow-up` is checked through `app_shell` only on a GNU/Linux machine over `ssh`, a GNU/Linux machine over `telnet`, a BusyBox device over `ssh`, a BusyBox device over `telnet` and the local machine logged in to over SSH.
 2. **A declared exception.** The device, or a library otto is built on (such
    as telnetlib3), makes the promise impossible, and otto says so in its
    code. Each is listed [below](#declared-exceptions) with its measurements.
@@ -204,32 +209,46 @@ page says, and only the narrower one is promised there, for every command:
   - You can read a command's output exactly as the device's firmware wrote it, with only the one final newline and the colour codes the shell puts around its error and warning lines removed (checked against recordings of the firmware's own commands, because the Zephyr shell has no command that prints text you choose).
   - The colour codes removed are exactly `\x1b[1;31m`, `\x1b[1;33m` and `\x1b[m`, wherever they occur in the output, so a command that writes one of those sequences itself loses it.
 - On a host whose `exec` goes through a pooled shell, `exec-isolated` holds in a narrower form.
-  - You can run an `exec` that starts from the state its session was set up with -- nothing a `run` or an earlier `exec` changed -- and trust that its `cd`, variables, options, `exit` and terminal settings reach no later `exec` or `run`.
+  - You can run an `exec` that starts from the state its session was set up with -- nothing a `run` or an earlier `exec` changed -- and trust that its `cd`, variables, options, `exit` and terminal settings reach no later `exec`.
 - On a console, `exec-isolated` holds in a narrower form.
-  - You can run an `exec` on the console's one shell, the one `run` uses: it starts from `run`'s directory, variables and options, and its `cd`, variables, options, `exit` and terminal settings reach no later `exec` or `run`. A command that kills `$$` kills that shell, so it ends the session as the same command from `run` does.
+  - You can run an `exec` on the console's one shell, the one `run` uses: it starts from `run`'s directory, variables and options, and its `cd`, variables, options, `exit` and terminal settings reach no later `exec`. A command that kills `$$` kills that shell, so it ends the session as the same command from `run` does.
 - On a BusyBox device, `identity-command` holds in a narrower form.
   - You can send a command naming no user and have it run as the login, root on these devices (they log in as root and declare no other user, so running a command as another user is not checked on them).
-- On a host with one mode, a terminal (telnet, a console, an embedded host, an ssh host reached through a login proxy or with a session setup hook), `terminal-switch` holds in a narrower form.
-  - You can pass `terminal=True` and have the command run with a terminal; `terminal=False` is refused by name.
+- On the local host, whose commands have no terminal by default, `terminal-switch` holds in a narrower form.
+  - You can leave `terminal` unset and have the command run without a terminal.
+- On an embedded host, whose shell has no command that reads the mode, `terminal-switch` holds in a narrower form.
+  - You can leave `terminal` unset and have the command answered.
+  - You can pass `terminal=True` and have the command answered.
+- On a host that gives a terminal and has a command that reads it (a unix host), `terminal-switch` holds in a narrower form.
+  - You can pass `terminal=True` and have the command run with a terminal.
 - On a host with one mode, no terminal (the local host), `terminal-switch` holds in a narrower form.
-  - You can pass `terminal=False` and have the command run without a terminal; `terminal=True` is refused by name.
+  - You can pass `terminal=True` and see otto refuse the value by name.
+- On a host that opens a session without a terminal (ssh, reached directly, and the local host), `terminal-switch` holds in a narrower form.
+  - You can pass `terminal=False` and have the command run without a terminal.
+- On a host with one mode, a terminal (telnet, a console, an embedded host, an ssh host reached through a login proxy or with a session setup hook), `terminal-switch` holds in a narrower form.
+  - You can pass `terminal=False` and see otto refuse the value by name.
 
 (command-contracts-not-covered)=
 
 ## What is not covered at all
 
 No host the conformance suite reaches has a **proxied** login of its
-own. The suite gives some of its hosts one for a single promise: that
-otto's own framing stays out of a command's output and out of the
-console and the log files. Every other promise on these pages is
-covered through a proxied login by unit tests only.
+own. The suite gives some of its hosts one, and checks these promises
+through it:
+`frame-output`, `frame-session`, `frame-identity`, `frame-app-shell`, `login-frame`, `identity-command`, `identity-command-root-refused`, `identity-login` and `identity-login-library`.
+Every other promise on these pages is covered through a proxied login by
+unit tests only.
 
 A docker container's `exec` is designed to follow its parent host's session
 ({ref}`What a command's output holds <command-output-contract>`). otto's tests
-reach two containers, an Alpine one and a CentOS one, for one row only: a
-timed-out or cancelled `exec` there leaves its command running inside the
-container today (issue #1200). Nothing else on these pages is promised for a
-container.
+reach two containers, an Alpine one and a CentOS one, and check these
+promises there:
+`frame-output`, `frame-session`, `login-frame` and `failure-container-stop`.
+There `login-frame` is checked for a login from Python, with
+{meth}`~otto.host.BaseHost.login`, and not for `otto host <id> login`.
+`failure-container-stop` is broken: a timed-out or cancelled `exec` leaves
+its command running inside the container today (issue #1200). Nothing else
+on these pages is promised for a container.
 
 ## Declared exceptions
 
@@ -382,10 +401,12 @@ By promise id:
 - `frame-session`: `tests/conformance/test_frame_session_contract.py::test_a_named_session_keeps_the_frame_hidden`
 - `frame-identity`: `tests/conformance/test_frame_identity_contract.py::test_each_way_in_keeps_the_frame_hidden`
 - `frame-app-shell`: `tests/conformance/test_frame_app_shell_contract.py::test_an_application_shell_keeps_the_frame_hidden`
+- `frame-app-shell-borrowed`: `tests/conformance/test_frame_app_shell_contract.py::test_an_application_shell_on_a_borrowed_session_keeps_the_frame_hidden`
 - `login-frame`: `tests/conformance/test_frame_login_contract.py::test_a_login_shows_no_frame`
 - `exec-failure-in-sequence`: `tests/conformance/test_exec_contract.py::test_a_failing_command_is_not_reported_as_success`
 - `exec-signal-exit`: `tests/conformance/test_signal_contract.py::test_a_command_killed_by_a_signal_reports_128_plus_n`
 - `exec-isolated`: `tests/conformance/test_state_contract.py::test_an_exec_starts_from_its_own_state_and_leaves_none`
+- `run-after-exec`: `tests/conformance/test_state_contract.py::test_what_an_exec_does_reaches_no_later_run`
 - `run-keeps-state`: `tests/conformance/test_state_contract.py::test_what_one_run_does_to_its_session_the_next_run_sees`
 - `exec-stdin`: `tests/conformance/test_stdin_contract.py::test_an_exec_without_expects_reads_end_of_file`
 - `exec-concurrent`: `tests/conformance/test_concurrency_contract.py::test_concurrent_execs_each_return_their_own_result`
@@ -394,12 +415,20 @@ By promise id:
 - `exec-dry-run`: `tests/conformance/test_dry_run_contract.py::test_a_dry_run_reaches_no_device_and_returns_one_shape`
 - `exec-options`: `tests/conformance/test_options_contract.py::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name`
 - `identity-command`: `tests/conformance/test_identity_command_contract.py::test_a_command_runs_as_the_user_it_names`
+- `identity-command-root-refused`: `tests/conformance/test_identity_root_refused_contract.py::test_root_by_name_is_refused_and_the_next_call_answers`
 - `identity-login`: `tests/conformance/test_identity_login_contract.py::test_a_login_lands_as_the_user_it_names`
 - `identity-login-library`: `tests/conformance/test_identity_login_library_contract.py::test_a_library_login_lands_as_the_user_it_is_for`
+- `identity-login-library-as-user`: `tests/conformance/test_identity_login_as_user_contract.py::test_a_library_login_inside_as_user_is_the_blocks_user`
 - `typed-input`: `tests/conformance/test_input_contract.py::test_a_typed_command_reaches_the_shell_byte_for_byte`
+- `typed-input-bel`: `tests/conformance/test_input_contract.py::test_a_command_holding_a_control_character_arrives_or_is_refused_whole`
 - `terminal-switch`: `tests/conformance/test_terminal_contract.py::test_a_command_sees_the_terminal_mode_it_asked_for`
+- `terminal-switch-keeps-default`: `tests/conformance/test_terminal_contract.py::test_the_default_session_keeps_its_mode`
 - `failure-long-exec`: `tests/conformance/test_failure_long_exec_contract.py::test_a_4000_character_exec_gives_its_own_result`
 - `failure-container-stop`: `tests/conformance/test_failure_container_stop_contract.py::test_a_stopped_container_exec_leaves_no_command_running`
+- `answer-follow-up`: `tests/conformance/test_answer_contract.py::test_a_follow_up_returns_only_its_own_answer`
+- `answer-traced-prior`: `tests/conformance/test_answer_traced_contract.py::test_a_prior_set_x_leaves_each_answer_its_own`
+- `answer-traced-at-open`: `tests/conformance/test_answer_traced_at_open_contract.py::test_a_shell_traced_at_open_leaves_each_answer_its_own`
+- `answer-backreference`: `tests/conformance/test_answer_backreference_contract.py::test_a_backreference_in_expects_compiles_and_answers_once`
 - `timeout`: `tests/conformance/test_timeout_contract.py::test_a_command_exceeding_its_budget_fails_the_documented_way`
 
 The suite also checks `exec` on an SSH host that declares a session-setup

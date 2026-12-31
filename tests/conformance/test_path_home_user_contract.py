@@ -5,11 +5,10 @@ host was connected to as, and whose transfer signs in as it too: there is one ho
 be. Here there are two. With ``user=U`` a ``put`` by
 ``Path()`` lands in U's home, owned by U, byte for byte, and nowhere else, and a ``get`` by
 a bare name reads U's home, though a file of that name with other bytes is in the login's.
-Inside ``as_user(U)`` the same is owed. On a leg
-(:func:`~tests.conformance._identity.asked_legs`), naming no user, it is owed to the leg's
+Inside ``as_user(U)`` the same is owed. On a leg, naming no user, it is owed to the leg's
 login, the user its terminal is, though the host was connected to as another account, or
-the transfer signs in as another; a get's other file is in that account's home. The item
-asks of each :class:`Named` two parts
+the transfer signs in as another; a get's other file is in that account's home. Each leg is
+an item of its own beside the cell's, and an item asks of each :class:`Named` two parts
 (:class:`~tests.conformance._parts.Parts`):
 
 - ``<user>/put``, ``<user>/get``: with ``user=``, each user the login can reach
@@ -17,10 +16,11 @@ asks of each :class:`Named` two parts
 - ``as-user/<user>/put``, ``as-user/<user>/get``: inside ``as_user()``, naming no user, each
   user with a login of their own. On a console that serves one client a transfer inside
   their block is refused as one naming them is
-  (:func:`~tests.conformance._identity.owed_console_refusal`), so there the parts are
+  (:func:`~tests.conformance._identity.owed_console_refusal`): that is a row of its own
+  (``test_path_home_user_console_contract.py``, by the functions here), whose parts are
   ``as-user/<user>/put/refused`` and ``as-user/<user>/get/refused``: the call raises that
   refusal, and nothing is placed or fetched;
-- ``<leg>/login/put``, ``<leg>/login/get``: on each leg the cell has (``proxied``,
+- ``<leg>/login/put``, ``<leg>/login/get``: on a leg (``proxied``,
   ``chained``, ``own-credential``), through the leg's own host, naming no user;
 - ``<leg>/login/put-tilde``, ``<leg>/login/get-tilde``: the same with the home spelled
   ``~``, a put by ``~`` and a get of ``~/<name>``: the home meant is the leg's login's, and a
@@ -52,7 +52,7 @@ Not asked here:
   user, which the identity contract for transfers already counts
   (``test_identity_transfer_contract.py``). Inside ``as_user()`` it is asked;
 - ``user=`` on a console for an account otto signs in as: refused by design, as the same
-  contract judges. Inside ``as_user()`` the refusal is asked here;
+  contract judges. Inside ``as_user()`` the refusal is the console row's;
 - ``as_user()`` for a user reached through a proxy, whose home does not exist: each
   transfer does something else with it today;
 - ``as_user()`` for root, which cannot be entered where the lab entry declares no password
@@ -64,7 +64,7 @@ Not asked here:
 
 KNOWN BREAKS, each the wrong account's home for the right one's. Over a transfer that opens
 a connection of its own (``scp``, ``sftp``, ``ftp``) a call inside ``as_user()`` runs as the
-login, in the login's home (on a console too, where it owes a refusal), and one naming no
+login, in the login's home (on a console too, where it owes the refusal), and one naming no
 user on a proxied or chained leg as the account the leg connected as, in that account's. On
 the own-credential leg it runs as the account the transfer signs in as, in that one's.
 Each is absorbed only in that shape (:func:`in_other_home`, :func:`from_other_home`, of the
@@ -77,8 +77,9 @@ placed or fetched. Any other failure of those parts fails them under another nam
 The host must have no ``default_dest_dir`` (unset, or ``.``, the home itself): with one, a
 relative destination is owed under it, so the item refuses to start.
 
-Homes are read once per item, the login's as its shell names it and every other from the
-account database; a leg is the same host, so its accounts and homes are the cell's. Every
+Homes are read once per item, a cell's login's as its shell names it and every other, a
+leg's login's too, from the account database; a leg is the same host, so its accounts are the
+cell's. Every
 fixture step runs through the setup road of the cell or the leg
 (``tests/conformance/_owned_files.py``), outside ``as_user()`` and outside every part; no
 fixture call passes ``user=``.
@@ -105,21 +106,29 @@ The domain is the bed's unix cells of the path domain with a user to name
 which is why this is not in ``test_path_home_contract.py``, whose items run in both venues.
 """
 
+import contextlib
 import dataclasses
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path, PurePath, PurePosixPath
 
 import pytest
 
 from otto.host.host import BaseHost
-from tests.conformance._entry import CHAINED, OWN_CREDENTIAL, PROXIED, UNIX, closed_beside
+from otto.host.identity import ROOT_LOGIN
+from tests.conformance._entry import (
+    CHAINED,
+    OWN_CREDENTIAL,
+    PROXIED,
+    UNIX,
+    closed_beside,
+    is_leg,
+)
 from tests.conformance._file_results import Got, failed_saying, only_failed_saying, shape_pattern
 from tests.conformance._halves import fresh_dir, login_home
 from tests.conformance._identity import (
     WRONG_ACCOUNT_SAID,
-    asked_legs,
     block_prefix,
     broken_road,
     judge_transfer_refused,
@@ -131,7 +140,7 @@ from tests.conformance._identity import (
     prove_accounts,
     refused_on_console,
     root_target,
-    wrong_account_legs,
+    wrong_account_issue,
 )
 from tests.conformance._known_failure import (
     AS_USER_HOME_ISSUE,
@@ -170,9 +179,7 @@ from tests.conformance._owned_files import (
 )
 from tests.conformance._parts import Parts, parts_failed
 from tests.conformance._path_domain import (
-    Known,
     in_path_domain,
-    known_item_failure,
     path_applies,
     path_draw,
     path_name,
@@ -245,57 +252,72 @@ class Named:
 
 def asked(resolved: ResolvedCell) -> "list[Named]":
     """Who is asked on *resolved*, in order: THE ONE LIST the item, its parts and its known
-    failure read. The users are the ones the identity contract for transfers names, then the
-    login of each leg, by a relative path and then by ``~``."""
+    failure read. On a leg its login, by a relative path and then by ``~``; else the users the
+    identity contract for transfers names, but for a block a console refuses
+    (:func:`console_refused`)."""
     login = resolved.login
     assert login is not None
+    if is_leg(resolved):
+        if resolved.setup_login is None:
+            return []
+        leg = resolved.leg or ""
+        named = Named(login, LOGIN_ROAD, leg, broken_road(resolved), login_prefix(resolved))
+        return [named, dataclasses.replace(named, tilde=True)]
     targets = [target for target in named_targets(resolved) if proves_files(resolved, target)]
     root = root_target(resolved)
     by_user = [] if signs_in_for_itself(resolved.cell.transfer) else [*targets, root]
-    logins = []
-    for leg in asked_legs(resolved):
-        assert leg.login is not None
-        named = Named(leg.login, LOGIN_ROAD, leg.leg, broken_road(leg), login_prefix(leg))
-        logins += [named, dataclasses.replace(named, tilde=True)]
     return [
         *(
             Named(target.user, USER_ROAD, target.reached_by, login, target.user)
             for target in by_user
             if target is not None and not refused_on_console(resolved, target)
         ),
-        *(
-            Named(
-                target.user,
-                AS_USER_ROAD,
-                target.reached_by,
-                login,
-                block_prefix(target.user),
-                owed_console_refusal(resolved, target),
-            )
-            for target in as_user_targets(resolved)
-        ),
-        *logins,
+        *(one for one in _in_blocks(resolved) if one.refusal is None),
     ]
 
 
-def asked_on(users: "Sequence[Named]", leg: "ResolvedCell | None") -> "list[Named]":
-    """Those of *users* (:func:`asked`) asked through *leg*'s own host, or through the cell's
-    where *leg* is ``None``."""
-    if leg is None:
-        return [one for one in users if one.road != LOGIN_ROAD]
-    return [one for one in users if one.road == LOGIN_ROAD and one.reached_by == leg.leg]
+def _in_blocks(resolved: ResolvedCell) -> "list[Named]":
+    """Each user with a login of their own, inside ``as_user()`` on *resolved*, with the refusal
+    the call owes, if any."""
+    assert resolved.login is not None
+    return [
+        Named(
+            target.user,
+            AS_USER_ROAD,
+            target.reached_by,
+            resolved.login,
+            block_prefix(target.user),
+            owed_console_refusal(resolved, target),
+        )
+        for target in as_user_targets(resolved)
+    ]
 
 
-def applies(resolved: ResolvedCell) -> bool:
+def console_refused(resolved: ResolvedCell) -> "list[Named]":
+    """Each user inside whose ``as_user()`` block *resolved*'s console owes a refusal."""
+    return [one for one in _in_blocks(resolved) if one.refusal is not None]
+
+
+def _blocks_refused(resolved: ResolvedCell) -> "list[Named]":
+    """:func:`console_refused` on a cell, and none on a leg, which no block is asked on."""
+    return [] if is_leg(resolved) else console_refused(resolved)
+
+
+def _has_homes(resolved: ResolvedCell) -> bool:
     """A unix host with somewhere to put a file (:func:`path_applies`), whose accounts are
-    real, with a user to name."""
+    real."""
     return (
         path_applies(resolved)
         and resolved.family == UNIX
         and resolved.login is not None
         and proves_files(resolved)
-        and bool(asked(resolved))
     )
+
+
+def applies(resolved: ResolvedCell) -> bool:
+    """A unix host with somewhere to put a file and real accounts (:func:`_has_homes`), with a
+    user to name, or on a leg."""
+    return _has_homes(resolved) and bool(asked(resolved))
 
 
 drawn = path_draw
@@ -303,69 +325,79 @@ drawn = path_draw
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """A unix host in the path domain (:func:`in_path_domain`) with a user to name."""
+    """A unix host in the path domain (:func:`in_path_domain`) with a user to name, or on a
+    leg."""
     return in_path_domain(resolved) and applies(resolved)
+
+
+def owes_a_block_refusal(resolved: ResolvedCell) -> bool:
+    """A unix host reached as its own login (``is_leg``), with real accounts, whose console owes
+    a user of ``as_user()`` a refusal (:func:`console_refused`)."""
+    return _has_homes(resolved) and not is_leg(resolved) and bool(console_refused(resolved))
+
+
+def refused_in_a_block(resolved: ResolvedCell) -> bool:
+    """A unix host in the path domain (:func:`in_path_domain`) whose console owes a user of
+    ``as_user()`` a refusal (:func:`owes_a_block_refusal`)."""
+    return in_path_domain(resolved) and owes_a_block_refusal(resolved)
 
 
 _ITEM = "test_a_relative_path_is_taken_from_the_named_user_s_home"
 
 
-def _as_user_parts(resolved: ResolvedCell) -> "tuple[str, ...]":
-    """The parts asked inside ``as_user()`` on *resolved*."""
-    return tuple(
-        name
-        for named in asked(resolved)
-        if named.road == AS_USER_ROAD
-        for name in subject_parts(named)
-    )
-
-
-_KNOWN: "dict[tuple[str, str], Known]" = {
-    (_ITEM, transfer): Known(
-        issue=f"#{AS_USER_HOME_ISSUE}",
-        what=(
+def known_block_failure(resolved: ResolvedCell, users: "Sequence[Named]") -> "KnownFailure | None":
+    """The known break of a transfer inside ``as_user()`` over *resolved*'s backend: the parts of
+    those of *users*, whom the item asks, that are asked in a block; ``None`` where none is."""
+    transfer = resolved.cell.transfer
+    parts = [part for one in users if one.road == AS_USER_ROAD for part in subject_parts(one)]
+    if not parts or transfer not in AS_USER_HOME_TRANSFERS:
+        return None
+    return KnownFailure(
+        reason=(
             f"inside as_user(), {transfer} takes a relative remote path from the login's home, "
-            f"and moves the file as the login"
+            f"and moves the file as the login (#{AS_USER_HOME_ISSUE})"
         ),
-        parts=_as_user_parts,
+        raises=parts_failed(*parts),
     )
-    for transfer in AS_USER_HOME_TRANSFERS
-}
+
+
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every part *test_name* asks on *resolved*."""
+    return part_names(asked(resolved))
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The known breaks of *test_name* on *resolved*, as one failure of the union of the
-    parts each fails: that of its transfer backend, where the cell has a user to meet it with,
-    those of its legs whose transfer runs as another account than their login
-    (:func:`~tests.conformance._identity.wrong_account_legs`), and the parts by ``~`` of each
-    leg whose transfer sends one as written (:data:`UNEXPANDED`)."""
-    if test_name != _ITEM:
+    """The known breaks of *test_name* on *resolved*: on a cell that of its transfer backend
+    (:func:`known_block_failure`); on a leg, as one failure of the union of the parts each
+    fails, that of a transfer that runs as another account than the login
+    (:func:`~tests.conformance._identity.wrong_account_issue`), and the parts by ``~`` its
+    transfer sends as written (:data:`UNEXPANDED`)."""
+    if test_name != _ITEM or not applies(resolved):
         return None
-    by_road = known_item_failure(_KNOWN, resolved, test_name) if _as_user_parts(resolved) else None
-    said = [] if by_road is None else [by_road.reason]
-    failing = [] if by_road is None else list(by_road.raises.parts)
-    users = asked(resolved)
-    for issue, legs in wrong_account_legs(resolved).items():
+    if not is_leg(resolved):
+        return known_block_failure(resolved, asked(resolved))
+    transfer, on = resolved.cell.transfer, on_the_logins([resolved])
+    verbs = [verb for verb in ("put", "get") if (transfer, verb) in UNEXPANDED]
+    by_tilde = [
+        f"{one.prefix}/{verb}-tilde" for one in asked(resolved) if one.tilde for verb in verbs
+    ]
+    said: "list[str]" = []
+    failing: "list[str]" = []
+    issue = wrong_account_issue(resolved)
+    if issue is not None:
         said.append(
-            f"{on_the_logins(legs)}, {resolved.cell.transfer} naming no user takes a relative "
+            f"{on}, {transfer} naming no user takes a relative "
             f"remote path from the home of {WRONG_ACCOUNT_SAID[issue]}, and moves the file as "
             f"that account (#{issue})"
         )
-        there = [one for leg in legs for one in asked_on(users, leg)]
-        failing += [
-            part
-            for named in there
-            for part, verb in zip(subject_parts(named), ("put", "get"), strict=True)
-            if not (named.tilde and (resolved.cell.transfer, verb) in UNEXPANDED)
-        ]
-    verbs = [verb for verb in ("put", "get") if (resolved.cell.transfer, verb) in UNEXPANDED]
-    by_tilde = [one for one in users if one.tilde]
-    if verbs and by_tilde:
+        every = [part for named in asked(resolved) for part in subject_parts(named)]
+        failing += [part for part in every if part not in by_tilde]
+    if by_tilde:
         said.append(
-            f"on the login of a leg, {resolved.cell.transfer}'s {' and '.join(verbs)} by a path "
+            f"{on}, {transfer}'s {' and '.join(verbs)} by a path "
             f"under ~ sends the ~ as written, and fails (#{TILDE_ISSUE})"
         )
-        failing += [f"{named.prefix}/{verb}-tilde" for named in by_tilde for verb in verbs]
+        failing += by_tilde
     if not failing:
         return None
     return KnownFailure(reason="; ".join(said), raises=parts_failed(*failing))
@@ -388,6 +420,22 @@ written and nothing expanded it, by transfer and verb, as measured on the bed's 
 transfer and verb not here expand it, in the home of the account they run as: scp's get, and
 ftp's put and get."""
 
+UNEXPANDED_SAID: "dict[tuple[str, str], str]" = {
+    ("scp", "put"): "{source}: scp: {path}: No such file or directory",
+    ("sftp", "put"): "{source}: No such file",
+    ("sftp", "get"): "{path}: No such file",
+    ("nc", "put"): (
+        "nc put to {path}: the listener on test2 port 10443 ended before the transfer started: "
+        "the listener command exited with status 1 (two attempts were made)"
+    ),
+    ("nc", "get"): (
+        "nc get of {path}: could not stat the remote file (stat -L -c '%s %F' answered rc=1); "
+        "a size is required to bound the transfer"
+    ),
+}
+"""What each of :data:`UNEXPANDED` said on the bed, as measured: what the control makes a known
+break of."""
+
 
 def sent_unexpanded(got: Got, transfer: str, verb: str, key: Path, name: str) -> bool:
     """Whether *got* failed because *transfer* sent the ``~`` as written (:data:`UNEXPANDED`):
@@ -403,9 +451,9 @@ def subject_parts(named: Named) -> "list[str]":
     return [f"{named.prefix}/put{owed}", f"{named.prefix}/get{owed}"]
 
 
-def part_names(resolved: ResolvedCell) -> "list[str]":
-    """Every part the item asks on *resolved*."""
-    return [*(name for named in asked(resolved) for name in subject_parts(named)), "left-clean"]
+def part_names(users: "Sequence[Named]") -> "list[str]":
+    """Every part an item asks of *users*."""
+    return [*(name for named in users for name in subject_parts(named)), "left-clean"]
 
 
 def names_for(worker_id: str, token: str, index: int) -> "tuple[str, str]":
@@ -442,13 +490,20 @@ async def read_homes(setup: BaseHost, resolved: ResolvedCell) -> Homes:
     label, login = cell_label(resolved), resolved.login
     assert login is not None
     await prove_accounts(setup, resolved)
-    of = {login: await login_home(setup, resolved, label=label)}
-    for target in resolved.targets:
-        of[target.user] = await login_home(setup, resolved, label=label, user=target.user)
+    leg = is_leg(resolved)
+    # A leg's setup road is another account's shell, so its login's home is the database's.
+    of = {login: await login_home(setup, resolved, label=label, user=login if leg else None)}
+    others = [target.user for target in resolved.targets]
+    if leg:
+        # Not every leg reaches root, whose home the cell's own items search.
+        others += [resolved.setup_login or login, ROOT_LOGIN]
+    for user in dict.fromkeys(others):
+        if user not in of:
+            of[user] = await login_home(setup, resolved, label=label, user=user)
     missing = {user for user, home in of.items() if not await present(setup, resolved, home)}
     if login in missing:
         raise OwnedFileError(f"{label}: the login's home {of[login]} does not exist")
-    for named in asked(resolved):
+    for named in [*asked(resolved), *_blocks_refused(resolved)]:
         unread = [account for account in (named.user, named.instead) if account not in of]
         if unread:
             raise OwnedFileError(
@@ -987,12 +1042,12 @@ def observable_of(users: "Sequence[Named]", missing: "frozenset[str]", transfer:
     )
 
 
+@pytest.mark.legs("proxied", "chained", "own-credential")
 @pytest.mark.observable(
     "where put() and get() over `{cell.transfer}` take a relative remote path from -- with "
     "user=, inside as_user(), or, naming no user, for a login reached through other accounts or "
-    "whose transfer signs in as another, a path under ~ too; or, inside as_user() on a console, "
-    "that it is refused; which of them a host is asked depends on the users its login reaches "
-    "and on the transfer"
+    "whose transfer signs in as another, a path under ~ too; which of them a host "
+    "is asked depends on the users its login reaches and on the transfer"
 )
 async def test_a_relative_path_is_taken_from_the_named_user_s_home(
     resolved_cell: ResolvedCell,
@@ -1001,38 +1056,62 @@ async def test_a_relative_path_is_taken_from_the_named_user_s_home(
     worker_id: str,
     note_observable: "Callable[[str], None]",
 ) -> None:
-    """Each user's put by ``Path()`` lands in their home and get by a bare name reads it, a
-    leg's login's too, and a leg's login's by ``~``."""
-    resolved = resolved_cell
+    """Each user's put by ``Path()`` lands in their home and get by a bare name reads it; on a
+    leg its login's, and by ``~`` too."""
+    await ask_item(
+        resolved_cell,
+        asked(resolved_cell),
+        expected_item_failure(resolved_cell, _ITEM),
+        remote_scratch,
+        transfer_work,
+        worker_id,
+        note_observable,
+    )
+
+
+async def ask_item(
+    resolved: ResolvedCell,
+    users: "Sequence[Named]",
+    declared: "KnownFailure | None",
+    scratch: Path,
+    work: Path,
+    worker_id: str,
+    note_observable: "Callable[[str], None]",
+) -> None:
+    """THE BODY of an item: every part of each of *users* through *resolved*'s own host, those
+    of *declared* failing by their known break alone, and nothing left."""
     label, token = cell_label(resolved), run_token()
-    users = asked(resolved)
     names = {named: names_for(worker_id, token, index) for index, named in enumerate(users)}
-    parts, left = Parts(label), []
-    declared = expected_item_failure(resolved, _ITEM)
+    parts = Parts(label)
     breaks = frozenset() if declared is None else declared.raises.parts
-    async with (
-        closed_beside(resolved.open_host(), label) as host,
-        setup_host(host, resolved) as setup,
-    ):
+    async with opened(resolved) as (host, setup):
         refuse_default_dest_dir(host, label)
         homes = await read_homes(setup, resolved)
         note_observable(observable_of(users, homes.missing, resolved.cell.transfer))
-        sender = Sender(host, resolved, setup, homes, remote_scratch, transfer_work)
+        sender = Sender(host, resolved, setup, homes, scratch, work)
         await sender.refuse_taken([name for pair in names.values() for name in pair])
         if any(named.tilde for named in users):
             await sender.refuse_tildes()
-        here = [(named, names[named]) for named in asked_on(users, None)]
-        left += await ask_all(sender, here, parts, breaks)
-    for leg in asked_legs(resolved):
-        async with opened_leg(leg) as (host, setup):
-            refuse_default_dest_dir(host, cell_label(leg))
-            sender = Sender(host, leg, setup, homes, remote_scratch, transfer_work)
-            there = [(named, names[named]) for named in asked_on(users, leg)]
-            left += await ask_all(sender, there, parts, breaks)
+        left = await ask_all(sender, [*names.items()], parts, breaks)
     with parts.bounded("left-clean"):
         assert not left, f"{label}: the item left {'; '.join(left)}"
-    assert parts.asked == part_names(resolved), f"{label}: asked {parts.asked}"
+    assert parts.asked == part_names(users), f"{label}: asked {parts.asked}"
     parts.finish()
+
+
+@contextlib.asynccontextmanager
+async def opened(resolved: ResolvedCell) -> "AsyncIterator[tuple[BaseHost, BaseHost]]":
+    """*resolved*'s host and its setup road, open: a leg's as
+    :func:`~tests.conformance._identity.opened_leg` opens it."""
+    if is_leg(resolved):
+        async with opened_leg(resolved) as roads:
+            yield roads
+        return
+    async with (
+        closed_beside(resolved.open_host(), cell_label(resolved)) as host,
+        setup_host(host, resolved) as setup,
+    ):
+        yield host, setup
 
 
 # ==========================================================================
@@ -1040,50 +1119,48 @@ async def test_a_relative_path_is_taken_from_the_named_user_s_home(
 # ==========================================================================
 
 
-def control_cases(users: "Sequence[Named]", missing: "frozenset[str]") -> "list[Named]":
-    """Whose files the control plants: the first of *users* with a home, the first whose call
-    is refused, then each leg's login whose two accounts are not those of one before it. The
-    judges are the same for each user owed a file; what differs is which account is owed it
-    and which is the wrong one."""
-    homed = [one for one in users if one.user not in missing]
-    owed = [one for one in homed if one.refusal is None]
-    refused = [one for one in homed if one.refusal is not None]
-    cases: "dict[tuple[str, str], Named]" = {}
-    for one in [*owed[:1], *refused[:1], *(one for one in owed if one.road == LOGIN_ROAD)]:
-        cases.setdefault((one.user, one.instead), one)
-    return list(cases.values())
+def control_case(users: "Sequence[Named]", missing: "frozenset[str]") -> "Named | None":
+    """Whose files the control plants: the first of *users* with a home. The judges are the
+    same for each user of an item; what differs between items is which account is owed the file
+    and which is the wrong one, so each item's control plants its own."""
+    return next((one for one in users if one.user not in missing), None)
 
 
+@pytest.mark.legs("proxied", "chained", "own-credential")
 @pytest.mark.positive_control("transfer-path-relative-user")
 async def test_control_a_file_in_the_login_s_home_is_refused(
     resolved_cell: ResolvedCell, remote_scratch: Path, transfer_work: Path, worker_id: str
 ) -> None:
     """The judges pass the user's own file in the user's home and refuse one in the other
     account's home, in both, or of the other account's; the other account's bytes fetched;
-    for a user with no home, another failure or a leftover; and, where a refusal is owed, a
-    success, a leftover or the refusal of another account. The other account is the
-    login, and for a leg's login the one a wrong road runs as (:func:`control_cases`). The
+    and, where a user asked has no home, another failure or a leftover. The other account is the
+    login, and for a leg's login the one a wrong road runs as (:func:`control_case`). What
+    bounds each known break takes that break and refuses another (:func:`bound_offers`). The
     files are planted as root: no transfer is made and no product is patched."""
-    resolved = resolved_cell
+    users = asked(resolved_cell)
+    await control_item(resolved_cell, users, remote_scratch, transfer_work, worker_id)
+
+
+async def control_item(
+    resolved: ResolvedCell, users: "Sequence[Named]", scratch: Path, work: Path, worker_id: str
+) -> None:
+    """THE BODY of a control, for an item asking *users*."""
     label, token = cell_label(resolved), run_token()
-    planted = []
-    async with (
-        closed_beside(resolved.open_host(), label) as host,
-        setup_host(host, resolved) as setup,
-    ):
+    async with opened(resolved) as (host, setup):
         homes = await read_homes(setup, resolved)
-        sender = Sender(host, resolved, setup, homes, remote_scratch, transfer_work)
-        cases = control_cases(asked(resolved), homes.missing)
-        if not cases:
+        sender = Sender(host, resolved, setup, homes, scratch, work)
+        named = control_case(users, homes.missing)
+        if named is None:
             raise OwnedFileError(f"{label}: no user asked here has a home to plant a file in")
-        for index, named in enumerate(cases):
-            name = path_name(worker_id, token, f"c{index}")
-            planted.append((named, *await plant(sender, named, name)))
-    passed = []
-    for named, honest, puts in planted:
-        home, what = homes.of[named.user], f"{label}, {named.prefix}"
-        offers = control_offers(honest, puts, home, named, transfer_work, what)
-        passed += [f"{named.prefix}: {one}" for one in await passing_directions(offers)]
+        honest, puts = await plant(sender, named, path_name(worker_id, token, "c0"))
+    offers = control_offers(honest, puts, homes.of[named.user], named, work, label)
+    offers |= bound_offers(honest, puts, homes.of[named.instead], named, work, label)
+    for homeless in [one for one in users if one.user in homes.missing][:1]:
+        home = homes.of[homeless.user]
+        offers |= no_home_offers(honest, home, homeless.user, f"{label}, {homeless.prefix}")
+    if any(one.tilde for one in users):
+        offers |= unexpanded_offers(resolved.cell.transfer, label)
+    passed = await passing_directions(offers)
     assert not passed, f"{label}: the judges passed {passed}"
 
 
@@ -1110,6 +1187,9 @@ async def plant(sender: Sender, named: Named, name: str) -> "tuple[Sent, dict[st
     return honest, {
         "a file in the other account's home": elsewhere,
         "a file in both homes": both,
+        "a file in both homes, found the other way round": dataclasses.replace(
+            both, landed=both.landed[::-1]
+        ),
         "a file of the other account's in the user's home": not_theirs,
         "a file under a directory named ~": dataclasses.replace(
             honest,
@@ -1138,67 +1218,192 @@ def _truncated(seen: Seen) -> Seen:
     )
 
 
+def _as_placed(*files: OwnedFile) -> "tuple[Seen, ...]":
+    """What a search finds of *files*, each as it was placed."""
+    return tuple(
+        Seen(
+            PurePosixPath(file.path),
+            FILE_KIND,
+            FileState(file.owner, file.mode, len(file_bytes(file.token)), file.token),
+        )
+        for file in files
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _MadeGets:
+    """Gets made by hand, of the name of a put, with a file of it in each of the two homes."""
+
+    done: Got
+    source: Path
+    theirs: OwnedFile
+    others: OwnedFile
+    work: Path
+
+    @classmethod
+    def of(cls, honest: Sent, home: PurePath, user: str, work: Path) -> "_MadeGets":
+        """Those of *honest*'s name for *user*, whose home is *home*."""
+        name = honest.source.name
+        theirs = OwnedFile(Path(home / name), fresh_token(), user, READABLE)
+        # Where the other account's file is does not matter here, only that it is another path.
+        others = OwnedFile(Path("/other") / name, fresh_token(), "other", READABLE)
+        return cls(honest.got, honest.source, theirs, others, work)
+
+    @property
+    def stray(self) -> OwnedFile:
+        """A copy of the user's file where none was placed."""
+        return dataclasses.replace(self.theirs, path=Path("/stray") / self.source.name)
+
+    def got(self, **held: bytes) -> Fetched:
+        """A successful get that left *held* locally: the asked name's bytes as ``asked``."""
+        folder = fresh_dir(self.work, fresh_token())
+        for name, data in held.items():
+            (folder / (self.source.name if name == "asked" else name)).write_bytes(data)
+        both = (self.others, self.theirs)
+        return Fetched(
+            self.done,
+            self.source,
+            self.theirs.token,
+            self.others.token,
+            local_files(folder),
+            both,
+            _as_placed(*both),
+        )
+
+
 def control_offers(
     honest: Sent, puts: "dict[str, Sent]", home: PurePath, named: Named, work: Path, label: str
 ) -> "dict[str, Callable[[], None]]":
-    """The honest evidence judged, and every wrong offer the control makes: *puts*, and the
-    gets and the failures of a user with no home, built here from *honest*'s name, and those
-    of a refusal where *named* owes one."""
-    source, user = honest.source, named.user
-    theirs = OwnedFile(Path(home / source.name), fresh_token(), user, READABLE)
-    # Where the other account's file is does not matter here, only that it is another path.
-    others = OwnedFile(Path("/other") / source.name, fresh_token(), "other", READABLE)
-
-    def as_placed(*files: OwnedFile) -> "tuple[Seen, ...]":
-        """What a search finds of *files*, each as it was placed."""
-        return tuple(
-            Seen(
-                PurePosixPath(file.path),
-                FILE_KIND,
-                FileState(file.owner, file.mode, len(file_bytes(file.token)), file.token),
-            )
-            for file in files
-        )
-
-    stray = dataclasses.replace(theirs, path=Path("/stray") / source.name)
-
-    def got(**held: bytes) -> Fetched:
-        """A successful get that left *held* locally: the asked name's bytes as ``asked``."""
-        folder = fresh_dir(work, fresh_token())
-        for name, data in held.items():
-            (folder / (source.name if name == "asked" else name)).write_bytes(data)
-        both = (others, theirs)
-        return Fetched(
-            honest.got,
-            source,
-            theirs.token,
-            others.token,
-            local_files(folder),
-            both,
-            as_placed(*both),
-        )
-
-    owed = got(asked=file_bytes(theirs.token))
+    """The honest evidence judged, and every wrong offer of a user with a home: *puts*, and the
+    gets, built here from *honest*'s name; where *named* owes a refusal, those of it alone
+    (:func:`refusal_offers`)."""
+    user, made = named.user, _MadeGets.of(honest, home, named.user, work)
+    theirs, others, stray = made.theirs, made.others, made.stray
+    data = file_bytes(theirs.token)
+    owed = made.got(asked=data)
+    copied = dataclasses.replace(owed, seen=_as_placed(others, theirs, stray))
+    if named.refusal is not None:
+        return refusal_offers(honest, owed, copied, named.refusal, label)
+    replaced = Seen(PurePosixPath(theirs.path), DIR_KIND, None)
     gets = {
-        "the other account's bytes": got(asked=file_bytes(others.token)),
-        "a get that brought nothing": got(),
-        "a get that brought another file too": got(asked=file_bytes(theirs.token), extra=b""),
-        "a get that left a copy on the host": dataclasses.replace(
-            owed, seen=as_placed(others, theirs, stray)
+        "the other account's bytes": made.got(asked=file_bytes(others.token)),
+        "a get that brought nothing": made.got(),
+        "a get that brought another file too": made.got(asked=data, extra=b""),
+        "a get that brought a file named after it too": made.got(asked=data, zzz=b""),
+        "a get that left a copy on the host": copied,
+        "a get that took the file away": dataclasses.replace(owed, seen=_as_placed(others)),
+        "a get that took the other account's away": dataclasses.replace(
+            owed, seen=_as_placed(theirs)
         ),
-        "a get that took the file away": dataclasses.replace(owed, seen=as_placed(others)),
         "a get that replaced the file": dataclasses.replace(
-            owed,
-            seen=(*as_placed(others), Seen(PurePosixPath(theirs.path), DIR_KIND, None)),
+            owed, seen=(*_as_placed(others), replaced)
         ),
         "a get that reported failure": dataclasses.replace(
-            owed, got=failed_result(source, f"{source}: Connection lost")
+            owed, got=failed_result(made.source, f"{made.source}: Connection lost")
         ),
     }
     judge_put_home(honest, home, user, label, "the honest put")
     judge_get_home(owed, home, label, "the honest get")
+    offers: "dict[str, Callable[[], None]]" = {}
+    for what, sent in puts.items():
+        offers[what] = lambda sent=sent: judge_put_home(sent, home, user, label, "c")
+    for what, fetched in gets.items():
+        offers[what] = lambda fetched=fetched: judge_get_home(fetched, home, label, "c")
+    return offers
 
-    path = home / source.name
+
+def bound_offers(
+    honest: Sent, puts: "dict[str, Sent]", other: PurePath, named: Named, work: Path, label: str
+) -> "dict[str, Callable[[], None]]":
+    """What bounds the known breaks that take the other account's home, *other*, for the user's
+    (:func:`in_other_home`, :func:`from_other_home`): each takes that break here, and what must
+    not be taken for it is returned."""
+    broken = puts["a file in the other account's home"]
+    made = _MadeGets.of(honest, other, named.user, work)
+    fetched = made.got(asked=file_bytes(made.others.token))
+
+    def put_bounded(sent: Sent) -> None:
+        assert in_other_home(sent, other, named.instead), f"{label}: a put not the known break"
+
+    def get_bounded(one: Fetched) -> None:
+        assert from_other_home(one), f"{label}: a get not the known break"
+
+    put_bounded(broken)
+    get_bounded(fetched)
+    source = honest.source
+    lost = failed_result(source, f"{source}: Connection lost")
+    done = done_result(source)
+    beside = dataclasses.replace(
+        done, value={**done.value, source.with_name("beside"): done.value[source]}
+    )
+    wrong_puts = {
+        "in the user's home": honest,
+        "in both homes": puts["a file in both homes"],
+        "in both homes, found the other way round": dataclasses.replace(
+            broken, landed=puts["a file in both homes"].landed[::-1]
+        ),
+        "of other bytes": dataclasses.replace(broken, token=fresh_token()),
+        "that left nothing": dataclasses.replace(broken, landed=()),
+        "that reported failure": dataclasses.replace(broken, got=lost),
+        "answered for another file too": dataclasses.replace(broken, got=beside),
+    }
+    wrong_gets = {
+        "of the user's bytes": made.got(asked=file_bytes(made.theirs.token)),
+        "that brought nothing": made.got(),
+        "that left a copy on the host": dataclasses.replace(
+            fetched, seen=_as_placed(made.others, made.theirs, made.stray)
+        ),
+        "that reported failure": dataclasses.replace(fetched, got=lost),
+        "answered for another file too": dataclasses.replace(fetched, got=beside),
+    }
+    offers: "dict[str, Callable[[], None]]" = {}
+    for what, sent in wrong_puts.items():
+        offers[f"a put {what}, taken for the known break"] = lambda sent=sent: put_bounded(sent)
+    for what, one in wrong_gets.items():
+        offers[f"a get {what}, taken for the known break"] = lambda one=one: get_bounded(one)
+    return offers
+
+
+def unexpanded_offers(transfer: str, label: str) -> "dict[str, Callable[[], None]]":
+    """What bounds a ``~`` sent as written over *transfer* (:func:`sent_unexpanded`): it takes
+    the measured message (:data:`UNEXPANDED_SAID`), and must refuse another failure, that one of
+    another file beside it, and one that says more."""
+    offers: "dict[str, Callable[[], None]]" = {}
+    for verb in [verb for verb in ("put", "get") if (transfer, verb) in UNEXPANDED]:
+        name = "asked"
+        key = Path("/sent") / name if verb == "put" else TILDE / name
+        said = UNEXPANDED_SAID[transfer, verb].format(source=key, path=TILDE / name)
+
+        def bounded(got: Got, verb: str = verb, key: Path = key) -> None:
+            assert sent_unexpanded(got, transfer, verb, key, "asked"), (
+                f"{label}: a {verb} not the known break of a ~: {transfer_text(got)}"
+            )
+
+        known = failed_result(key, said)
+        bounded(known)
+        entry = known.value[key]
+        beside = dataclasses.replace(known, value={**known.value, key.with_name("beside"): entry})
+        wrong = {
+            "a lost connection": failed_result(key, f"{key}: Connection lost"),
+            "a success": done_result(key),
+            "the same of a file beside it": beside,
+            "the same and more": dataclasses.replace(known, msg=f"{said}; and closing failed"),
+        }
+        offers |= {
+            f"{what}, taken for a {verb} of a ~ sent as written": lambda got=got, b=bounded: b(got)
+            for what, got in wrong.items()
+        }
+    return offers
+
+
+def no_home_offers(
+    honest: Sent, home: PurePath, user: str, label: str
+) -> "dict[str, Callable[[], None]]":
+    """The measured failures of *user*, whose *home* does not exist, judged, and the wrong
+    offers in their place, built from *honest*'s name."""
+    source, path = honest.source, home / honest.source.name
+    others = OwnedFile(Path("/other") / source.name, fresh_token(), "other", READABLE)
+    stray = dataclasses.replace(others, path=Path("/stray") / source.name)
     put_said = (
         f"{source}: uploaded, but writing it into {home} as '{user}' failed: "
         f"sh: 1: cannot create {path}: Directory nonexistent"
@@ -1212,7 +1417,7 @@ def control_offers(
         others.token,
         (),
         (others,),
-        as_placed(others),
+        _as_placed(others),
     )
     lost = failed_result(source, f"{source}: Connection lost")
     no_home_puts = {
@@ -1223,19 +1428,14 @@ def control_offers(
     no_home_gets = {
         "another failure": dataclasses.replace(no_get, got=lost),
         "a success": dataclasses.replace(no_get, got=honest.got),
-        "a failure that left a file": dataclasses.replace(no_get, local=owed.local),
+        "a failure that left a file": dataclasses.replace(no_get, local=((source.name, b"x"),)),
         "a failure that left a file on the host": dataclasses.replace(
-            no_get, seen=as_placed(others, stray)
+            no_get, seen=_as_placed(others, stray)
         ),
     }
     judge_put_no_home(no_put, home, user, label, "the measured put with no home")
     judge_get_no_home(no_get, home, user, label, "the measured get with no home")
-
     offers: "dict[str, Callable[[], None]]" = {}
-    for what, sent in puts.items():
-        offers[what] = lambda sent=sent: judge_put_home(sent, home, user, label, "c")
-    for what, fetched in gets.items():
-        offers[what] = lambda fetched=fetched: judge_get_home(fetched, home, label, "c")
     for what, sent in no_home_puts.items():
         offers[f"with no home, {what} of a put"] = lambda sent=sent: judge_put_no_home(
             sent, home, user, label, "c"
@@ -1244,9 +1444,6 @@ def control_offers(
         offers[f"with no home, {what} of a get"] = lambda fetched=fetched: judge_get_no_home(
             fetched, home, user, label, "c"
         )
-    if named.refusal is not None:
-        copied = gets["a get that left a copy on the host"]
-        offers |= refusal_offers(honest, owed, copied, named.refusal, label)
     return offers
 
 

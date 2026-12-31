@@ -21,7 +21,8 @@ from otto.utils import Status
 from tests._fixtures.leg_cells import modelled_leg
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
-from tests.conformance import _bed, _identity, _login_child, _login_seen, _login_session
+from tests.conformance import _bed, _login_child, _login_seen, _login_session
+from tests.conformance import test_identity_login_as_user_contract as block_contract
 from tests.conformance import test_identity_login_library_contract as contract
 from tests.conformance._bed import bed_space
 from tests.conformance._entry import CHAINED, OWN_CREDENTIAL, PROXIED, leg_of, project
@@ -40,6 +41,7 @@ from tests.conformance._login_seen import (
     dropped_left,
 )
 from tests.conformance._mints import watch_mints
+from tests.conformance._obligations import items_of, row_of
 from tests.conformance._owned_files import OwnedFileError
 from tests.conformance._parts import NOT_THE_KNOWN, Parts, PartsFailed
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
@@ -49,6 +51,9 @@ _LOGIN, _OTHER, _MIDDLE = "scripted", "scripted-other", "scripted-middle"
 _BARE = "scripted-bare"
 _ITEM = "test_a_library_login_lands_as_the_user_it_is_for"
 _CONTROL = contract.test_control_another_account_a_skipped_hop_or_an_open_shell_is_refused
+_RUN = contract.test_a_library_login_lands_as_the_user_it_is_for
+_BLOCK_RUN = block_contract.test_a_library_login_inside_as_user_is_the_blocks_user
+_BLOCK_CONTROL = block_contract.test_control_the_hosts_own_login_is_not_the_blocks_user
 
 
 def _unopened():
@@ -78,8 +83,21 @@ def _cell(*, legs: "tuple[str, ...]" = (PROXIED, CHAINED), **facts) -> ResolvedC
     return dataclasses.replace(base, proxied=built.get(PROXIED), chained=built.get(CHAINED))
 
 
+def _items(resolved: ResolvedCell) -> "list[ResolvedCell]":
+    """The cells of the library row's items on *resolved*."""
+    return items_of(row_of("identity-login-library"), [resolved])
+
+
+def _logins_made(resolved: ResolvedCell) -> "list[contract.LibraryLogin]":
+    """The login of each of those items, then that of the ``as_user()`` row's."""
+    made = [contract.login_of(cell) for cell in _items(resolved)]
+    if block_contract.applicable_cell(resolved):
+        made.append(contract.block_login(resolved))
+    return [login for login in made if login is not None]
+
+
 def _made(resolved: ResolvedCell) -> "dict[str, contract.LibraryLogin]":
-    return {login.prefix: login for login in contract.logins_made(resolved)}
+    return {login.prefix: login for login in _logins_made(resolved)}
 
 
 _ON_PROXIED, _ON_CHAINED, _IN_BLOCK = (
@@ -93,8 +111,8 @@ _ON_PROXIED, _ON_CHAINED, _IN_BLOCK = (
 # --------------------------------------------------------------------------
 
 
-def test_the_table_is_each_path_leg_then_one_block_and_names_its_parts():
-    made = contract.logins_made(_cell())
+def test_each_path_leg_and_the_block_is_an_item_and_names_its_parts():
+    made = _logins_made(_cell())
     assert [(m.prefix, m.owed, m.block, m.switched_from) for m in made] == [
         (_ON_PROXIED, _OTHER, None, _LOGIN),
         (_ON_CHAINED, _OTHER, None, _MIDDLE),
@@ -112,7 +130,7 @@ def test_the_own_credential_leg_makes_no_login():
     base = _cell()
     own = modelled_leg(base, OWN_CREDENTIAL, _unopened)
     with_own = dataclasses.replace(base, own_credential=own)
-    assert [m.prefix for m in contract.logins_made(with_own)] == [*_made(base)]
+    assert [m.prefix for m in _logins_made(with_own)] == [*_made(base)]
 
 
 @pytest.mark.parametrize("second", [ROOT_LOGIN, _LOGIN, None], ids=["root", "login", "none"])
@@ -122,47 +140,51 @@ def test_the_block_s_user_is_another_with_a_login_of_their_own(second):
     assert contract.block_user(_cell(legs=(), switch_user=second)) is None
 
 
-def test_the_known_failure_is_each_leg_s_way_out_and_who_the_block_s_login_is():
-    known = contract.expected_item_failure(_cell(), _ITEM)
+@pytest.mark.parametrize(
+    ("module", "at", "part", "issue"),
+    [
+        (contract, 1, f"{_ON_PROXIED}/left", LEFT_LOGIN_ISSUE),
+        (contract, 2, f"{_ON_CHAINED}/left", LEFT_LOGIN_ISSUE),
+        (contract, 0, f"{_BARE}/login/refused", LOGIN_USER_ISSUE),
+        (block_contract, 0, f"{_IN_BLOCK}/is-user", AS_USER_LOGIN_ISSUE),
+    ],
+    ids=["proxied", "chained", "refused", "block"],
+)
+def test_the_known_failure_of_an_item_is_its_own_login_s_one_part(module, at, part, issue):
+    resolved = _bare_cell()
+    cell = _items(resolved)[at] if module is contract else resolved
+    known = module.expected_item_failure(cell, module._ITEM)
     assert known is not None
-    assert known.raises.parts == {
-        f"{_ON_PROXIED}/left",
-        f"{_ON_CHAINED}/left",
-        f"{_IN_BLOCK}/is-user",
-    }
-    assert f"#{LEFT_LOGIN_ISSUE}" in known.reason
-    assert f"#{AS_USER_LOGIN_ISSUE}" in known.reason
-    assert contract.expected_item_failure(_cell(), "test_control") is None
+    assert known.raises.parts == {part}
+    assert re.findall(r"#\d+", known.reason) == [f"#{issue}"]
+    assert module.expected_item_failure(cell, "test_control") is None
 
 
-def test_the_known_failure_names_only_the_defects_the_cell_meets():
-    alone = contract.expected_item_failure(_cell(legs=()), _ITEM)
-    assert alone is not None
-    assert alone.raises.parts == {f"{_IN_BLOCK}/is-user"}
-    assert f"#{LEFT_LOGIN_ISSUE}" not in alone.reason
-
-
-def test_the_domain_leaves_out_a_leg_a_hooked_cell_and_a_cell_with_no_login_to_make():
+def test_the_domain_leaves_out_a_hooked_cell_and_a_cell_with_no_login_to_make():
+    """The cell's own login is the command line's contract's; the block is asked on it alone."""
     base = _cell()
-    assert contract.applicable_cell(base)
-    assert base.proxied is not None
-    assert not contract.applicable_cell(base.proxied)
-    assert not contract.applicable_cell(dataclasses.replace(base, hooked=True))
+    assert not contract.applicable_cell(base)
+    assert block_contract.applicable_cell(base)
+    for leg in _items(base):
+        assert leg.leg
+        assert not contract.applicable_cell(dataclasses.replace(leg, hooked=True))
+        assert not block_contract.applicable_cell(leg)
+    assert not block_contract.applicable_cell(dataclasses.replace(base, hooked=True))
     nobody = _cell(legs=(), switch_user=None, proxy_users=())
-    assert not contract.applicable_cell(nobody)
+    assert not _made(nobody)
 
 
 def test_the_bed_s_cells_are_the_unix_guests_over_ssh_and_telnet():
     """The unix consoles are out though a user could be named there, and BusyBox reaches no
     one. Every Zephyr board owes the one login it can be asked."""
-    within = [cell for cell in project(bed_space()) if contract.applicable_cell(cell)]
+    within = [cell for cell in project(bed_space()) if _made(cell)]
     found = {(c.cell.element, c.cell.term): [*_made(c)] for c in within}
-    legs = [_ON_PROXIED, _ON_CHAINED, "as-user/test/login", "nocred/login"]
+    made = ["nocred/login", _ON_PROXIED, _ON_CHAINED, "as-user/test/login"]
     boards = {(c.cell.element, c.cell.term) for c in bed_space() if c.kind == _bed.BED_ZEPHYR}
     assert len(boards) == 7
     assert found == {
-        **{(guest, term): legs for guest in ("test1", "test2", "test3") for term in _TERMS},
-        **{("test4", term): [_ON_PROXIED, *legs[2:]] for term in _TERMS},
+        **{(guest, term): made for guest in ("test1", "test2", "test3") for term in _TERMS},
+        **{("test4", term): [*made[:2], made[-1]] for term in _TERMS},
         **{board: ["login"] for board in boards},
     }
 
@@ -186,26 +208,16 @@ def _board() -> ResolvedCell:
 
 
 def test_a_user_the_server_refuses_is_named_on_the_cell_s_own_login_and_owed_a_refusal():
-    """Last in the table, one part, and declared broken, since otto never dials."""
-    *others, bare = contract.logins_made(_bare_cell())
-    assert [*_made(_cell())] == [login.prefix for login in others]
+    """One part, and declared broken, since otto never dials."""
+    bare = _made(_bare_cell())[f"{_BARE}/login"]
     assert (bare.named, bare.block, bare.cell.leg, bare.by_exit) == (_BARE, None, "", False)
-    assert bare.prefix == f"{_BARE}/login"
     assert contract.part_kinds(bare) == ["refused"]
     assert contract.broken_kind(bare) == "refused"
-    known, before = (
-        contract.expected_item_failure(cell, _ITEM) for cell in (_bare_cell(), _cell())
-    )
-    assert known is not None
-    assert before is not None
-    assert known.raises.parts == before.raises.parts | {f"{_BARE}/login/refused"}
-    assert f"#{LOGIN_USER_ISSUE}" in known.reason
-    assert f"#{LOGIN_USER_ISSUE}" not in before.reason
 
 
 def test_an_embedded_host_owes_one_login_that_opens_and_no_failure_of_it_is_expected():
     board = _board()
-    (login,) = contract.logins_made(board)
+    (login,) = _logins_made(board)
     assert (login.prefix, login.owed, login.by_exit) == ("login", None, False)
     assert contract.part_kinds(login) == ["opens"]
     assert contract.applicable_cell(board)
@@ -298,12 +310,12 @@ def _failed_parts(login: "contract.LibraryLogin", seen: LoginSeen) -> "frozenset
 
 
 def test_a_whole_login_fails_no_part():
-    for login in contract.logins_made(_cell()):
+    for login in _logins_made(_cell()):
         assert _failed_parts(login, _fixed(login)) == frozenset(), login.prefix
 
 
 def test_each_login_as_the_bed_showed_it_fails_its_defect_s_part_alone():
-    found = {m.prefix: _failed_parts(m, _today(m)) for m in contract.logins_made(_cell())}
+    found = {m.prefix: _failed_parts(m, _today(m)) for m in _logins_made(_cell())}
     assert found == {
         _ON_PROXIED: {f"{_ON_PROXIED}/left"},
         _ON_CHAINED: {f"{_ON_CHAINED}/left"},
@@ -312,7 +324,7 @@ def test_each_login_as_the_bed_showed_it_fails_its_defect_s_part_alone():
 
 
 def test_only_the_server_s_denial_passes_and_only_otto_s_own_refusal_is_the_known_break():
-    bare = contract.logins_made(_bare_cell())[-1]
+    bare = _made(_bare_cell())[f"{_BARE}/login"]
     part = f"{_BARE}/login/refused"
     denial = f"asyncssh.misc.PermissionDenied: Permission denied for user {_BARE} on host 192.0.2.7"
     denied = dataclasses.replace(_REFUSED_BARE, terminal=f"{denial}\r\n")
@@ -352,7 +364,7 @@ def test_only_the_server_s_denial_passes_and_only_otto_s_own_refusal_is_the_know
 )
 def test_an_embedded_login_opens_or_fails_under_its_own_name(changed, failed):
     """No defect is filed against it, so every failure of the part is the part's own."""
-    (login,) = contract.logins_made(_board())
+    (login,) = _logins_made(_board())
     assert _failed_parts(login, dataclasses.replace(_ON_A_BOARD, **changed)) == failed
 
 
@@ -484,7 +496,7 @@ def test_a_login_types_its_commands_and_is_left_as_its_table_says(monkeypatch, t
 
 
 def test_a_refused_login_names_its_user_and_types_nothing(monkeypatch, tmp_path):
-    bare = contract.logins_made(_bare_cell())[-1]
+    bare = _made(_bare_cell())[f"{_BARE}/login"]
     made: "list[object]" = []
 
     def capture(resolved, _directory, *, as_user, user):
@@ -560,7 +572,7 @@ class _BoardTerminal:
 def test_a_board_s_login_is_asked_a_fresh_word_and_left_by_the_escape(
     monkeypatch, tmp_path, silent
 ):
-    (login,) = contract.logins_made(_board())
+    (login,) = _logins_made(_board())
     terminal = _BoardTerminal(silent=silent)
     monkeypatch.setattr(contract, "library_capture", lambda *_args, **_kwargs: terminal)
     seen = contract.see_login(login, tmp_path)
@@ -583,13 +595,16 @@ async def test_the_item_fails_as_its_known_failure_today_and_passes_once_fixed(
     monkeypatch, tmp_path
 ):
     resolved = _cell()
-    known = contract.expected_item_failure(resolved, _ITEM)
-    assert known is not None
-    _logins_seen(monkeypatch, _today)
-    with pytest.raises(known.raises):
-        await contract.test_a_library_login_lands_as_the_user_it_is_for(resolved, tmp_path)
-    _logins_seen(monkeypatch, _fixed)
-    await contract.test_a_library_login_lands_as_the_user_it_is_for(resolved, tmp_path)
+    items = [(contract, _RUN, cell) for cell in _items(resolved)]
+    assert len(items) == 2
+    for module, run, cell in [*items, (block_contract, _BLOCK_RUN, resolved)]:
+        known = module.expected_item_failure(cell, module._ITEM)
+        assert known is not None
+        _logins_seen(monkeypatch, _today)
+        with pytest.raises(known.raises):
+            await run(cell, tmp_path)
+        _logins_seen(monkeypatch, _fixed)
+        await run(cell, tmp_path)
 
 
 @pytest.mark.asyncio
@@ -598,12 +613,12 @@ async def test_a_board_s_item_and_control_pass_on_a_login_that_opens_and_fail_on
 ):
     board = _board()
     _logins_seen(monkeypatch, lambda _asked: _ON_A_BOARD)
-    await contract.test_a_library_login_lands_as_the_user_it_is_for(board, tmp_path)
+    await _RUN(board, tmp_path)
     await _CONTROL(board, tmp_path)
     refused = LoginSeen(entered=False, code=1, terminal="refused\r\n")
     _logins_seen(monkeypatch, lambda _asked: refused)
     with pytest.raises(PartsFailed) as failed:
-        await contract.test_a_library_login_lands_as_the_user_it_is_for(board, tmp_path)
+        await _RUN(board, tmp_path)
     assert failed.value.parts == {"login/opens"}
     with pytest.raises(AssertionError, match="the honest login opened no shell"):
         await _CONTROL(board, tmp_path)
@@ -613,7 +628,7 @@ async def test_a_board_s_item_and_control_pass_on_a_login_that_opens_and_fail_on
 async def test_a_lax_judge_of_a_board_s_login_is_caught_by_the_control(monkeypatch, tmp_path):
     _logins_seen(monkeypatch, lambda _asked: _ON_A_BOARD)
     monkeypatch.setattr(contract, "judge_opened", lambda *_args: None)
-    with pytest.raises(AssertionError, match="the judge passed") as raised:
+    with pytest.raises(AssertionError, match="the judges passed") as raised:
         await _CONTROL(_board(), tmp_path)
     assert "a shell that did not answer, offered as an opened login" in str(raised.value)
 
@@ -622,7 +637,7 @@ def test_each_wrong_offer_of_a_board_s_login_changes_one_thing(monkeypatch):
     """So the judge that refuses it is shown to read that one thing."""
     offered: "list[LoginSeen]" = []
     monkeypatch.setattr(contract, "judge_opened", lambda made, *_args: offered.append(made))
-    (login,) = contract.logins_made(_board())
+    (login,) = _logins_made(_board())
     for offer in contract.embedded_offers(login, _ON_A_BOARD).values():
         offer()
     changed = [
@@ -663,68 +678,85 @@ async def test_a_missing_account_fails_the_item_before_any_login(monkeypatch, tm
     )
     monkeypatch.setattr(contract, "see_login", None)
     with pytest.raises(OwnedFileError, match='vagrant provision test3 --provision-with "common'):
-        await contract.test_a_library_login_lands_as_the_user_it_is_for(resolved, tmp_path)
+        await _RUN(dataclasses.replace(resolved, asked_login=_BARE), tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_the_control_offers_a_refused_login_s_wrong_endings(monkeypatch, tmp_path):
-    _logins_seen(monkeypatch, _fixed)
-    await _CONTROL(_bare_cell(), tmp_path)
+    _logins_seen(monkeypatch, _honest)
+    asked = dataclasses.replace(_bare_cell(), asked_login=_BARE)
+    await _CONTROL(asked, tmp_path)
     monkeypatch.setattr(_login_seen, "judge_refused_login", lambda *_args, **_by: None)
     with pytest.raises(AssertionError, match=f"offered as the refusal of {_BARE}"):
-        await _CONTROL(_bare_cell(), tmp_path)
+        await _CONTROL(asked, tmp_path)
+
+
+def _honest(login: "contract.LibraryLogin") -> LoginSeen:
+    """*login* today, or whole where it is the cell's own, in no block: no defect meets it."""
+    if login.block is None and not login.cell.hops:
+        whole = _fixed(dataclasses.replace(login, block=login.owed))
+        return dataclasses.replace(whole, whoami=_value(login.owed or ""))
+    return _today(login)
 
 
 @pytest.mark.asyncio
-async def test_a_fault_reading_one_login_is_logged_beside_the_parts_already_failed(
+async def test_a_fault_reading_one_part_is_logged_beside_the_part_already_failed(
     monkeypatch, tmp_path, caplog
 ):
     def seen_of(login):
-        if login.prefix == _ON_CHAINED:
-            return dataclasses.replace(_fixed(login), walked=_value("nothing"))
-        return dataclasses.replace(_fixed(login), whoami=_value(_LOGIN))
+        fixed = _fixed(login)
+        return dataclasses.replace(fixed, whoami=_value(_LOGIN), walked=_value("nothing"))
 
     _logins_seen(monkeypatch, seen_of)
+    proxied, _chained = _items(_cell())
     with pytest.raises(InstrumentError):
-        await contract.test_a_library_login_lands_as_the_user_it_is_for(_cell(), tmp_path)
+        await _RUN(proxied, tmp_path)
     assert f"{_ON_PROXIED}/is-user" in caplog.text
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("seen_of", [_today, _fixed], ids=["today", "fixed"])
-@pytest.mark.parametrize("legs", [(PROXIED, CHAINED), (PROXIED,), ()], ids=["both", "one", "none"])
-async def test_the_control_passes_on_an_honest_login(monkeypatch, tmp_path, seen_of, legs):
-    def honest(login):
-        # A login on the cell itself, in no block, is whole today: neither defect meets it.
-        if login.block is None and not login.cell.hops:
-            whole = _fixed(dataclasses.replace(login, block=login.owed))
-            return dataclasses.replace(whole, whoami=_value(login.owed))
-        return seen_of(login)
+@pytest.mark.parametrize("seen_of", [_honest, _fixed], ids=["today", "fixed"])
+async def test_each_item_s_control_passes_on_an_honest_login(monkeypatch, tmp_path, seen_of):
+    resolved = _bare_cell()
 
-    _logins_seen(monkeypatch, honest)
-    await _CONTROL(_cell(legs=legs), tmp_path)
+    def seen(login):
+        return seen_of(login) if login.cell.hops else _honest(login)
+
+    _logins_seen(monkeypatch, seen)
+    for cell in _items(resolved):
+        await _CONTROL(cell, tmp_path)
+    await _BLOCK_CONTROL(resolved, tmp_path)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("module", "judge", "lax", "passed"),
+    ("asks", "module", "judge", "lax", "passed"),
     [
-        (contract, "judge_entered_as", None, "the host's login inside as_user()"),
-        (contract, "judge_entered_as", None, "a third account inside as_user()"),
-        (contract, "is_known_break", True, "a third account taken for the known break"),
-        (contract, "is_known_break", True, "a drop to another account taken for the known one"),
-        (_login_seen, "judge_left", None, f"a drop to {_LOGIN}'s shell after exit"),
-        (contract, "is_known_break", True, "a drop otto's escape could not end"),
-        (_identity, "judge_path", None, f"the hop through {_LOGIN!r} left out"),
+        ("block", contract, "judge_entered_as", None, "the host's login inside as_user()"),
+        ("block", _login_seen, "judge_entered_as", None, "another user's who-am-I"),
+        ("block", contract, "is_known_break", True, "a third account taken for the known break"),
+        (0, contract, "judge_entered_as", None, "the who-am-I of the account the last switch"),
+        (1, contract, "is_known_break", True, "a drop to another account taken for the known one"),
+        (0, _login_seen, "judge_entered_as", None, "no shell, offered as"),
+        (0, _login_seen, "judge_left", None, f"a drop to {_LOGIN}'s shell after exit"),
+        (1, contract, "is_known_break", True, "a drop otto's escape could not end"),
+        (0, contract, "judge_walked", None, f"the hop through {_LOGIN!r} left out"),
+        (1, contract, "judge_walked", None, f"the hop through {_MIDDLE!r} left out"),
     ],
 )
 async def test_each_judge_made_lax_lets_its_wrong_offers_through_the_control(
-    monkeypatch, tmp_path, module, judge, lax, passed
+    monkeypatch, tmp_path, asks, module, judge, lax, passed
 ):
-    _logins_seen(monkeypatch, _today)
+    _logins_seen(monkeypatch, _honest)
     monkeypatch.setattr(module, judge, lambda *_args: lax)
+    resolved = _cell()
+    control = (
+        _BLOCK_CONTROL(resolved, tmp_path)
+        if asks == "block"
+        else _CONTROL(_items(resolved)[asks], tmp_path)
+    )
     with pytest.raises(AssertionError, match="the judges passed") as raised:
-        await _CONTROL(_cell(), tmp_path)
+        await control
     assert passed in str(raised.value)
 
 
@@ -785,13 +817,13 @@ def test_every_login_the_item_could_make_on_the_bed_is_found_again_from_its_argu
     once for all of them; the child resolves it once each."""
     space = bed_space()
     monkeypatch.setattr(_bed, "bed_space", lambda: space)
-    within = [cell for cell in space if contract.applicable_cell(cell)]
+    within = [cell for cell in space if _made(cell)]
     unix = {cell.cell.element for cell in within if cell.kind != _bed.BED_ZEPHYR}
     assert unix == {"test1", "test2", "test3", "test4"}
     assert unix != {cell.cell.element for cell in within}
     assert len(within) > len(project(within))
     for cell in within:
-        for login in contract.logins_made(cell):
+        for login in _logins_made(cell):
             argv = _login_child.library_argv(
                 login.cell, tmp_path, as_user=login.block, user=login.named
             )

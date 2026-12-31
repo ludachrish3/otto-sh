@@ -1,6 +1,7 @@
 """The answer contracts' judges, with no host: each must pass its own answer and refuse another."""
 
 import contextlib
+import dataclasses
 import re
 
 import pytest
@@ -17,8 +18,8 @@ from tests.conformance._answer import (
     assert_own_answer,
     assert_own_round,
     composition_refused,
+    failed_parts,
     follow_up,
-    judge_traced,
     traced_case,
     traced_parts,
 )
@@ -26,7 +27,7 @@ from tests.conformance._framing import polluted
 from tests.conformance._halves import refuses
 from tests.conformance._identity import never_ran_result, timed_out_line
 from tests.conformance._mints import ids_since, mint_mark, watch_mints
-from tests.conformance._parts import Parts, PartsFailed
+from tests.conformance._parts import PartsFailed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sinks import KnownLeak, findings_in
 from tests.conformance._vocabulary import POSIX, ZEPHYR_SHELLS, Vocabulary
@@ -131,13 +132,7 @@ def _calls(
 
 
 def _failed(calls: "list[Asked]") -> "frozenset[str]":
-    parts = Parts("l")
-    judge_traced(calls, resolved=_cell(), form="run", parts=parts, label="l")
-    try:
-        parts.finish()
-    except PartsFailed as failure:
-        return type(failure).parts
-    return frozenset()
+    return failed_parts(calls, dataclasses.replace(_cell(), entry="run"), "l")
 
 
 def _own_codes(count: int) -> "list[int]":
@@ -195,13 +190,10 @@ def test_the_frame_judge_reads_every_value_not_only_the_first():
         assert_frame_free([(first, got), (second, dirty)], _cell())
 
 
-def test_the_traced_parts_follow_the_forms_a_cell_runs():
-    assert traced_parts(_cell()) == (
-        "run-codes",
-        "run-answers",
-        "session-codes",
-        "session-answers",
-    )
+@pytest.mark.parametrize("entry", ["run", "session"])
+def test_the_traced_parts_are_the_items_own_entrys(entry):
+    asked = dataclasses.replace(_cell(), entry=entry)
+    assert traced_parts(asked) == (f"{entry}-codes", f"{entry}-answers")
 
 
 _P = "vagrant@test1:~$ "

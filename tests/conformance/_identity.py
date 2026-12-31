@@ -12,7 +12,7 @@ Both the command and the login halves read ``judge_owed``,
 ``passing_directions`` and ``whoami_command``, and ``can_name_and_hold`` (the
 command half through ``has_a_user_to_ask``); the login half alone reads
 ``root_prompt_owed``. The command half and the frame identity contract both
-read ``run_on_handle``, ``switched_handle`` and ``switches_a_handle``; the frame
+read ``run_on_handle``, ``switched_handle`` and ``takes_a_handle``; the frame
 identity contract alone reads ``whoami_case``. The command half alone reads
 ``asks_root_refusal``, ``asks_the_login``, ``has_a_user_to_ask``,
 ``reaches_only_the_login`` and ``ROOT_BY_NAME_REFUSED``.
@@ -26,12 +26,10 @@ the denial owed for it off one table (``server_refusal``). The command and the t
 make a refused call and the next one in one sequence (``after_refusal``), and their controls
 offer the judge of the refusal, and of the next call, the same made values
 (``wrong_server_refusals``, ``timed_out_follow_up``). The transfer
-half and the named user's path contract both ask a cell's legs, and read which ones
-(``asked_legs``), on which of them a transfer naming no user is another account's today
-(``wrong_account_legs``) and whose (``broken_road``), and how a leg is opened
-(``opened_leg``); both read what a console owes a transfer for a user it refuses
-(``owed_console_refusal``) and judge it (``judge_transfer_refused``); the transfer half
-alone reads ``wrong_account_issue`` for one leg.
+half and the named user's path contract both read whether a leg's transfer naming no user is
+another account's today (``wrong_account_issue``) and whose (``broken_road``), and how a leg
+is opened (``opened_leg``); both read what a console owes a transfer for a user it refuses
+(``owed_console_refusal``) and judge it (``judge_transfer_refused``).
 """
 
 import contextlib
@@ -57,12 +55,9 @@ from otto.utils import Status
 from scripts.bed.hosts import read_hosts
 from tests.conformance._console_safety import opens_a_single_client_console
 from tests.conformance._entry import (
-    ALL_LEGS,
     OWN_CREDENTIAL,
-    RUN,
     closed_beside,
     is_leg,
-    leg_of,
     on_console,
     opened,
 )
@@ -84,7 +79,6 @@ from tests.conformance._options import (
     ServerRefusal,
     completed,
     described,
-    honours_user,
     issue_as,
     naming_another,
     owed_refusal,
@@ -140,18 +134,13 @@ async def run_on_handle(session: Any, resolved: ResolvedCell, command: str) -> C
     return clean((await session.run(command)).only, resolved, command)
 
 
-def switches_a_handle(resolved: ResolvedCell, host: BaseHost) -> bool:
-    """Whether the named-handle road is asked: on the ``run`` item, where a handle may open.
+def takes_a_handle(resolved: ResolvedCell) -> bool:
+    """Whether a named handle can be opened on *resolved* and switched to its second user.
 
     Not on a console that serves one client: a named handle there would be a
     second client (``tests/conformance/_console_safety.py``).
     """
-    return (
-        resolved.entry == RUN
-        and resolved.switch_user is not None
-        and honours_user(host)
-        and not opens_a_single_client_console(resolved)
-    )
+    return resolved.switch_user is not None and not opens_a_single_client_console(resolved)
 
 
 ROOT_BY_NAME_REFUSED = switch_tried(ROOT_LOGIN)
@@ -660,13 +649,6 @@ def judge_transfer_refused(
     judge_nothing_left(left, label, f"the refused {verb} {what}")
 
 
-def asked_legs(resolved: ResolvedCell) -> "list[ResolvedCell]":
-    """Each leg of *resolved* a contract asks a transfer on, in :data:`ALL_LEGS` order: one
-    with a login and a setup road."""
-    legs = (leg_of(resolved, name) for name in ALL_LEGS)
-    return [leg for leg in legs if leg and leg.login is not None and leg.setup_login is not None]
-
-
 def login_prefix(leg: ResolvedCell) -> str:
     """What begins the names of the parts *leg*'s login is asked, naming no user."""
     return f"{leg.leg}/login"
@@ -695,17 +677,6 @@ WRONG_ACCOUNT_SAID = {
     OWN_CREDENTIAL_TRANSFER_ISSUE: "the account it signs in as",
 }
 """Whose a file a leg's transfer naming no user moves is, by the defect that moves it."""
-
-
-def wrong_account_legs(resolved: ResolvedCell) -> "dict[int, list[ResolvedCell]]":
-    """The legs of *resolved* whose transfer naming no user runs as another account than
-    their login today, by the defect (:func:`wrong_account_issue`)."""
-    wrong: "dict[int, list[ResolvedCell]]" = {}
-    for leg in asked_legs(resolved):
-        issue = wrong_account_issue(leg)
-        if issue is not None:
-            wrong.setdefault(issue, []).append(leg)
-    return wrong
 
 
 def on_the_logins(legs: "list[ResolvedCell]") -> str:
@@ -876,12 +847,13 @@ def judge_path(got: Got, resolved: ResolvedCell, label: str) -> None:
 
 
 def wrong_walks(
-    got: CommandResult, resolved: ResolvedCell, label: str
+    got: CommandResult, resolved: ResolvedCell, judge: "Callable[[CommandResult], None]"
 ) -> "dict[str, Callable[[], None]]":
-    """The wrong offers a control makes :func:`judge_path` from *got*, an honest walk: the
+    """The wrong offers a control makes its item's *judge* of a walk from *got*, an honest one: the
     same walk with each hop's processes taken out (a product that skipped that hop; on the
     chained leg the middle account's too), the connection's own process kept so the walk
-    stays complete; and the walk with the login's processes shown as another account's."""
+    stays complete; the walk with the login's processes shown as another account's; and the
+    whole walk timed out, or with a failed status, which the judge reports as no answer."""
     lines = got.output.splitlines()
 
     def without(hop: str) -> CommandResult:
@@ -901,10 +873,17 @@ def wrong_walks(
         ),
     )
     wrong: "dict[str, Callable[[], None]]" = {
-        f"the walk with the hop through {hop!r} left out": functools.partial(
-            judge_path, without(hop), resolved, label
-        )
+        f"the walk with the hop through {hop!r} left out": functools.partial(judge, without(hop))
         for hop in resolved.hops
     }
-    wrong["the walk through another account"] = lambda: judge_path(swapped, resolved, label)
+    wrong["the walk through another account"] = lambda: judge(swapped)
+
+    def unanswered(**changed: Any) -> None:
+        try:
+            judge(dataclasses.replace(got, **changed))
+        except InstrumentError as fault:
+            raise AssertionError(str(fault)) from fault
+
+    wrong["the walk, timed out"] = lambda: unanswered(timed_out=True)
+    wrong["the walk, with a failed status"] = lambda: unanswered(retcode=1)
     return wrong
