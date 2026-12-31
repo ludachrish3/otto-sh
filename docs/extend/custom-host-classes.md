@@ -108,6 +108,10 @@ your class overrides `exec` itself: your override is called with the
 `docker exec` line, as it would be for a command of your host's own, and
 logs it as your host's.
 
+A method of yours that overrides an `otto host` verb, such as `reboot` or
+`exec`, stays that verb on the command line with no decorator, and
+`@cli_hidden` takes one off your class's menu ({ref}`overriding-a-verb`).
+
 Your class must also declare a `capabilities`
 ({class}`~otto.host.capability_grid.HostCapabilities`) saying what its verbs
 promise for `user=`, `sudo=`, `expects=`, progress and session identity —

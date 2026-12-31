@@ -54,7 +54,15 @@ project-registered alike — and filters the visible, dispatchable set to the
 verbs defined on the class of the host actually named on the command line.
 Scoping falls out of method *definedness*: `UnixHost` defines `lsmod`, so
 `otto host router1 lsmod` exists; an `EmbeddedHost` doesn't, so the verb
-isn't offered there. A project that registers `MyHost` with a `@cli_exposed`
+isn't offered there. An override in a subclass stays a verb without a
+decorator of its own. A method that is not overridden keeps all its marks;
+a replacement body defaults to gated, scoped, no preview and an output
+directory, whatever marks it copied; presentation fields (name, help, success message) are inherited
+unless the override states them, from one walk up the class's MRO
+(`verb_marks`, the one reader of the markers). `@cli_hidden` takes an inherited verb off a
+class's menu on purpose; a shadow that is not an `async def` method, a name two methods state,
+or a command that cannot be built also takes it off, and typing it says why. A
+project that registers `MyHost` with a `@cli_exposed`
 method gets its verb with no extra wiring — the same first/third-party
 symmetry as everywhere else ({doc}`registries`). Each verb's flags come from
 the method's own signature, via the same options-to-parameters machinery

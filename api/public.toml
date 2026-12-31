@@ -4187,6 +4187,10 @@ why = "the coroutine protocol: throw(exc) is called positionally"
 positional = ["fn"]
 why = "a decorator: `@cli_exposed` applies it to the method positionally"
 
+[symbols."otto.utils:cli_hidden"]
+positional = ["fn"]
+why = "a decorator: `@cli_hidden` applies it to the method positionally"
+
 [symbols."otto:AppShell"]
 positional = ["target"]
 

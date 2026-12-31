@@ -691,15 +691,16 @@ def test_the_verb_reaches_every_family():
     ``dry_run_preview=False`` because a dry run must stop at the CLI seam
     rather than run the body: the survey dials.
     """
-    from otto.cli.expose import collect_exposed_methods
+    from otto.cli.expose import collect_exposed_methods, verb_marks
     from otto.host.docker_host import DockerContainerHost
     from otto.host.embedded_host import EmbeddedHost
     from otto.host.unix_host import UnixHost
 
     for cls in (UnixHost, LocalHost, DockerContainerHost, EmbeddedHost):
         assert collect_exposed_methods(cls).get("probe") == "probe", cls.__name__
-    assert UserlandHost.probe.__cli_output_dir__ is False
-    assert UserlandHost.probe.__cli_dry_run_preview__ is False
+    marks = verb_marks(UserlandHost, "probe")
+    assert marks is not None
+    assert (marks.output_dir, marks.dry_run_preview) == (False, False)
 
 
 @pytest.mark.asyncio

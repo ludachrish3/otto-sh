@@ -18,15 +18,25 @@ def test_markers_are_plain_data():
 
 
 def test_cli_exposed_records_success_message():
-    @cli_exposed(name="put", success="Transfer complete.")
-    async def put(self): ...
+    from otto.cli.expose import verb_marks
 
-    assert put.__cli_name__ == "put"
-    assert put.__cli_success__ == "Transfer complete."
+    class _Host:
+        @cli_exposed(name="put", success="Transfer complete.")
+        async def put(self): ...
+
+    marks = verb_marks(_Host, "put")
+    assert marks is not None
+    assert marks.cli_name == "put"
+    assert marks.success == "Transfer complete."
 
 
 def test_cli_exposed_success_defaults_none():
-    @cli_exposed
-    async def run(self): ...
+    from otto.cli.expose import verb_marks
 
-    assert run.__cli_success__ is None
+    class _Host:
+        @cli_exposed
+        async def run(self): ...
+
+    marks = verb_marks(_Host, "run")
+    assert marks is not None
+    assert marks.success is None

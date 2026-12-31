@@ -537,10 +537,12 @@ def _drop_privately_typed_params(
         return None
 
     def private(ann):
-        return (
+        # A TypeVar is no class autodoc must document: ``fn: _CliVerb`` stays.
+        named = not isinstance(ann, typing.TypeVar) and (
             getattr(ann, "__module__", "").startswith("otto.")
             and getattr(ann, "__name__", "").startswith("_")
-        ) or any(private(arg) for arg in typing.get_args(ann))
+        )
+        return named or any(private(arg) for arg in typing.get_args(ann))
 
     try:
         params = sphinx_inspect.signature(obj).parameters

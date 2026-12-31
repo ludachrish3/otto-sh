@@ -528,8 +528,8 @@ def test_the_scaffolds_fields_spell_no_host_command_parameter(
         f"--{prefix}-times",
     }
     spelled = {
-        cli_name: {s for p in build_cli_binding(fn).params for s in flag_spellings(p)}
-        for cli_name, _attr, _help, fn in iter_exposed_verbs()
+        cli_name: {s for p in build_cli_binding(marks.signature).params for s in flag_spellings(p)}
+        for cli_name, _attr, marks in iter_exposed_verbs()
     }
     assert "--timeout" in spelled["exec"]  # the reader sees a host command's own flags
     assert {verb: flags & words for verb, words in spelled.items() if flags & words} == {}

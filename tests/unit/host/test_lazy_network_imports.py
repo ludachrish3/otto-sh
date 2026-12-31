@@ -8,7 +8,7 @@ and the front of every real command) because ``host.factory`` imports
 ``host.os_profile``, which registers the built-in host classes at import.
 
 The dynamic ``otto host`` CLI discovers exposed verbs purely by class
-introspection (``__cli_exposed__`` markers), so that discovery — and the
+introspection (``otto.cli.expose.collect_exposed_methods``), so that discovery — and the
 built-in host-class registry it reads — must remain fully intact without any
 network library loaded.
 
@@ -32,18 +32,15 @@ from tests.e2e._otto_subprocess import CHECKOUT_ROOT, coverage_subprocess_env
 # exposed verbs (the real discovery mechanism) and report which heavy network
 # libraries leaked into sys.modules.
 _PROBE = """
-import sys, json, inspect
+import sys, json
 import otto.host
+from otto.cli.expose import collect_exposed_methods
 from otto.host.os_profile import get_host_class, HOST_CLASSES
 
 assert set(HOST_CLASSES.names()) >= {"unix", "embedded", "zephyr"}, sorted(HOST_CLASSES.names())
 
 cls = get_host_class(name="unix")
-exposed = [
-    name
-    for name, fn in inspect.getmembers(cls, inspect.iscoroutinefunction)
-    if getattr(fn, "__cli_exposed__", False)
-]
+exposed = list(collect_exposed_methods(cls))
 assert exposed, "no @cli_exposed methods discoverable on unix host"
 
 print(json.dumps({

@@ -1,0 +1,2520 @@
+[
+ {
+  "attr": "cleanup",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Uninstall, remove coverage data, dev tools, staged files, then toolchain tools.",
+  "options": [
+   {
+    "default": true,
+    "kind": "option",
+    "name": "get_product_logs",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--get-product-logs",
+     "--no-get-product-logs"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "get_debug_logs",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--get-debug-logs",
+     "--no-get-debug-logs"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost cleanup",
+   "RemoteHost cleanup",
+   "UnixHost cleanup",
+   "EmbeddedHost cleanup",
+   "ZephyrHost cleanup",
+   "LocalHost cleanup",
+   "DockerContainerHost cleanup"
+  ]
+ },
+ {
+  "attr": "coverage_dirs_clean",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Report whether no .gcda counter and no empty dir is left under any instrumented product's cov_dir; `--owner PROJECT` limits it to PROJECT's products.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost coverage-dirs-clean",
+   "RemoteHost coverage-dirs-clean",
+   "UnixHost coverage-dirs-clean",
+   "EmbeddedHost coverage-dirs-clean",
+   "ZephyrHost coverage-dirs-clean",
+   "LocalHost coverage-dirs-clean",
+   "DockerContainerHost coverage-dirs-clean"
+  ]
+ },
+ {
+  "attr": "cp",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Copy src to dst on the host (`cp`); `--recursive` adds `-r`.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dst",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost cp",
+   "LocalHost cp",
+   "DockerContainerHost cp"
+  ]
+ },
+ {
+  "attr": "describe",
+  "dry_run_preview": true,
+  "gate": false,
+  "help": "Show this host's id, kind, address, transports and products; contacts no host.",
+  "options": [
+   {
+    "default": 0,
+    "kind": "option",
+    "name": "depth",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--depth"
+    ],
+    "type": "int"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost describe",
+   "RemoteHost describe",
+   "UnixHost describe",
+   "EmbeddedHost describe",
+   "ZephyrHost describe",
+   "LocalHost describe",
+   "DockerContainerHost describe"
+  ]
+ },
+ {
+  "attr": "exec",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Run one command on the host and exit with the command's own status.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "cmd",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": 30.0,
+    "kind": "option",
+    "name": "timeout",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--timeout"
+    ],
+    "type": "float"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "sudo",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--sudo",
+     "--no-sudo"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "terminal",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--terminal",
+     "--no-terminal"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost exec",
+   "RemoteHost exec",
+   "UnixHost exec",
+   "EmbeddedHost exec",
+   "ZephyrHost exec",
+   "LocalHost exec",
+   "DockerContainerHost exec"
+  ]
+ },
+ {
+  "attr": "exists",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Check whether path exists on the device (`fs ls`).",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "EmbeddedHost exists",
+   "ZephyrHost exists"
+  ]
+ },
+ {
+  "attr": "exists",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Check whether path exists on the host (`test -e`).",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost exists",
+   "LocalHost exists",
+   "DockerContainerHost exists"
+  ]
+ },
+ {
+  "attr": "forget_key",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove this host's SSH host-key entries; the next connection records its new key.",
+  "options": [],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost forget-key"
+  ]
+ },
+ {
+  "attr": "get",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Copy files to dest_dir on the local filesystem.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Download complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "LocalHost get"
+  ]
+ },
+ {
+  "attr": "get",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Download files from the container to the local machine.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Download complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "DockerContainerHost get"
+  ]
+ },
+ {
+  "attr": "get",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Transfer files from remote host to the local machine.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Download complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost get"
+  ]
+ },
+ {
+  "attr": "get",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Transfer files from the embedded host to the local machine.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Download complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "EmbeddedHost get",
+   "ZephyrHost get"
+  ]
+ },
+ {
+  "attr": "get_debug_logs",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Fetch the host's debug logs into `logs/<host-id>/debug/` under the output directory (or `--dest`).",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "dest",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--dest"
+    ],
+    "type": "Path"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost get-debug-logs",
+   "RemoteHost get-debug-logs",
+   "UnixHost get-debug-logs",
+   "EmbeddedHost get-debug-logs",
+   "ZephyrHost get-debug-logs",
+   "LocalHost get-debug-logs",
+   "DockerContainerHost get-debug-logs"
+  ]
+ },
+ {
+  "attr": "get_logs",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Conditionally gather product and debug logs (both by default).",
+  "options": [
+   {
+    "default": true,
+    "kind": "option",
+    "name": "product",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--product",
+     "--no-product"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "debug",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--debug",
+     "--no-debug"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "require_product_logs",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--require-product-logs",
+     "--no-require-product-logs"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "dest",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--dest"
+    ],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost get-logs",
+   "RemoteHost get-logs",
+   "UnixHost get-logs",
+   "EmbeddedHost get-logs",
+   "ZephyrHost get-logs",
+   "LocalHost get-logs",
+   "DockerContainerHost get-logs"
+  ]
+ },
+ {
+  "attr": "get_product_logs",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Retrieve each product's logs and debug logs into its own directories.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "dest",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--dest"
+    ],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost get-product-logs",
+   "RemoteHost get-product-logs",
+   "UnixHost get-product-logs",
+   "EmbeddedHost get-product-logs",
+   "ZephyrHost get-product-logs",
+   "LocalHost get-product-logs",
+   "DockerContainerHost get-product-logs"
+  ]
+ },
+ {
+  "attr": "glob",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Expand pattern on the host with its POSIX shell and list the matching paths.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "pattern",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost glob",
+   "LocalHost glob",
+   "DockerContainerHost glob"
+  ]
+ },
+ {
+  "attr": "impair",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Impair what one interface of this host sends, receives, or both.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "delay",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--delay"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "jitter",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--jitter"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "loss",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--loss"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "rate",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--rate"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "corrupt",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--corrupt"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "duplicate",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--duplicate"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "reorder",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--reorder"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "expire",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--expire"
+    ],
+    "type": "int"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "port",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--port"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "proto",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--proto"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "side",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--side"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "interface",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--interface",
+     "-i"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "direction",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--direction"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": true,
+  "verbs": [
+   "UnixHost impair"
+  ]
+ },
+ {
+  "attr": "impairments",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "List otto's impairments on this host's interfaces, whoever placed them.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "interface",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--interface",
+     "-i"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost impairments"
+  ]
+ },
+ {
+  "attr": "install",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Stage, then install every product that is not installed yet, in waves.",
+  "options": [
+   {
+    "default": false,
+    "kind": "option",
+    "name": "stage_only",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--stage-only",
+     "--no-stage-only"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost install",
+   "RemoteHost install",
+   "UnixHost install",
+   "EmbeddedHost install",
+   "ZephyrHost install",
+   "LocalHost install",
+   "DockerContainerHost install"
+  ]
+ },
+ {
+  "attr": "install_dev_tools",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Stage then install every dev tool (declaration order, first failure wins).",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost install-dev-tools",
+   "RemoteHost install-dev-tools",
+   "UnixHost install-dev-tools",
+   "EmbeddedHost install-dev-tools",
+   "ZephyrHost install-dev-tools",
+   "LocalHost install-dev-tools",
+   "DockerContainerHost install-dev-tools"
+  ]
+ },
+ {
+  "attr": "install_toolchain_tools",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Install the toolchain's declared tools (transfer, rename, chown, per tool).",
+  "options": [],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost install-toolchain-tools",
+   "RemoteHost install-toolchain-tools",
+   "UnixHost install-toolchain-tools",
+   "EmbeddedHost install-toolchain-tools",
+   "ZephyrHost install-toolchain-tools",
+   "LocalHost install-toolchain-tools",
+   "DockerContainerHost install-toolchain-tools"
+  ]
+ },
+ {
+  "attr": "install_tools",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Install tool kinds conditionally, dev on and toolchain off by default.",
+  "options": [
+   {
+    "default": true,
+    "kind": "option",
+    "name": "dev",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--dev",
+     "--no-dev"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "toolchain",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--toolchain",
+     "--no-toolchain"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost install-tools",
+   "RemoteHost install-tools",
+   "UnixHost install-tools",
+   "EmbeddedHost install-tools",
+   "ZephyrHost install-tools",
+   "LocalHost install-tools",
+   "DockerContainerHost install-tools"
+  ]
+ },
+ {
+  "attr": "is_clean",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "No products installed, and no coverage data, dev tools, staged files or toolchain tools.",
+  "options": [],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost is-clean",
+   "RemoteHost is-clean",
+   "UnixHost is-clean",
+   "EmbeddedHost is-clean",
+   "ZephyrHost is-clean",
+   "LocalHost is-clean",
+   "DockerContainerHost is-clean"
+  ]
+ },
+ {
+  "attr": "is_installed",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Return True iff there is at least one product and all are installed.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost is-installed",
+   "RemoteHost is-installed",
+   "UnixHost is-installed",
+   "EmbeddedHost is-installed",
+   "ZephyrHost is-installed",
+   "LocalHost is-installed",
+   "DockerContainerHost is-installed"
+  ]
+ },
+ {
+  "attr": "is_uninstalled",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Report whether no product is installed; a partly installed host is neither.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost is-uninstalled",
+   "RemoteHost is-uninstalled",
+   "UnixHost is-uninstalled",
+   "EmbeddedHost is-uninstalled",
+   "ZephyrHost is-uninstalled",
+   "LocalHost is-uninstalled",
+   "DockerContainerHost is-uninstalled"
+  ]
+ },
+ {
+  "attr": "load",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Insert a kernel module: copy the .ko to the host, then run `insmod` on it.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "file",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "name",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--name"
+    ],
+    "type": "str"
+   },
+   {
+    "default": "",
+    "kind": "option",
+    "name": "params",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--params"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "delete",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--delete",
+     "--no-delete"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Module loaded.",
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost load"
+  ]
+ },
+ {
+  "attr": "load",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Load a binary into the device runtime through the host's binary loader.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "file",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "name",
+    "nargs": 1,
+    "required": true,
+    "spellings": [
+     "--name"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Binary loaded.",
+  "unfolded_errors": false,
+  "verbs": [
+   "EmbeddedHost load",
+   "ZephyrHost load"
+  ]
+ },
+ {
+  "attr": "login",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Open an interactive shell bridged to the local terminal.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "force",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--force",
+     "--no-force"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost login",
+   "RemoteHost login",
+   "UnixHost login",
+   "EmbeddedHost login",
+   "ZephyrHost login",
+   "LocalHost login",
+   "DockerContainerHost login"
+  ]
+ },
+ {
+  "attr": "logout",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Reset a serial console to its login prompt (console term only).",
+  "options": [],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost logout",
+   "RemoteHost logout",
+   "UnixHost logout",
+   "EmbeddedHost logout",
+   "ZephyrHost logout",
+   "LocalHost logout",
+   "DockerContainerHost logout"
+  ]
+ },
+ {
+  "attr": "ls",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "List entry names in path (`ls -1`); `--all` includes dotfiles (`-A`).",
+  "options": [
+   {
+    "default": ".",
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": false,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "all",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--all",
+     "--no-all"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost ls",
+   "LocalHost ls",
+   "DockerContainerHost ls"
+  ]
+ },
+ {
+  "attr": "ls",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "List entry names in path on the device (`fs ls`); `--all` has no effect.",
+  "options": [
+   {
+    "default": ".",
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": false,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "all",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--all",
+     "--no-all"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "EmbeddedHost ls",
+   "ZephyrHost ls"
+  ]
+ },
+ {
+  "attr": "lsmod",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "List the kernel modules currently loaded on the host.",
+  "options": [],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost lsmod"
+  ]
+ },
+ {
+  "attr": "mkdir",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Create directory path with `mkdir -p`, so missing parents are created; `--no-parents` drops the `-p`.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "parents",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--parents",
+     "--no-parents"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost mkdir",
+   "LocalHost mkdir",
+   "DockerContainerHost mkdir"
+  ]
+ },
+ {
+  "attr": "mv",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Move or rename src to dst on the host (`mv`).",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dst",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost mv",
+   "LocalHost mv",
+   "DockerContainerHost mv"
+  ]
+ },
+ {
+  "attr": "power",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Power this host on or off through its power controller; with no state, toggle it.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "state",
+    "nargs": 1,
+    "required": false,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost power",
+   "RemoteHost power",
+   "UnixHost power",
+   "EmbeddedHost power",
+   "ZephyrHost power",
+   "LocalHost power",
+   "DockerContainerHost power"
+  ]
+ },
+ {
+  "attr": "probe",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Resolve this host's userland capabilities and survey the protocols it serves.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "scan_ports",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--scan-ports"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost probe",
+   "EmbeddedHost probe",
+   "ZephyrHost probe",
+   "LocalHost probe",
+   "DockerContainerHost probe"
+  ]
+ },
+ {
+  "attr": "put",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Copy files to dest_dir on the local filesystem.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "mode",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--mode"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Transfer complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "LocalHost put"
+  ]
+ },
+ {
+  "attr": "put",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Transfer files from local machine to remote host.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "mode",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--mode"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Transfer complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost put"
+  ]
+ },
+ {
+  "attr": "put",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Transfer files from the local machine to the embedded host.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "mode",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--mode"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Transfer complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "EmbeddedHost put",
+   "ZephyrHost put"
+  ]
+ },
+ {
+  "attr": "put",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Upload local files into the container.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "src_files",
+    "nargs": -1,
+    "required": true,
+    "spellings": [],
+    "type": "list[Path]"
+   },
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "dest_dir",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "Path"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "mode",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--mode"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "user",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--user"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "-r",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "concurrent",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--concurrent",
+     "--no-concurrent"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Transfer complete.",
+  "unfolded_errors": false,
+  "verbs": [
+   "DockerContainerHost put"
+  ]
+ },
+ {
+  "attr": "read_file",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Print the text contents of path.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost read-file",
+   "LocalHost read-file",
+   "DockerContainerHost read-file"
+  ]
+ },
+ {
+  "attr": "reboot",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Reboot this host.",
+  "options": [
+   {
+    "default": false,
+    "kind": "option",
+    "name": "hard",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--hard",
+     "--no-hard"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "wait",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--wait",
+     "--no-wait"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "timeout",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--timeout"
+    ],
+    "type": "float"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "down_timeout",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--down-timeout"
+    ],
+    "type": "float"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "poll_interval",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--poll-interval"
+    ],
+    "type": "float"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost reboot",
+   "RemoteHost reboot",
+   "UnixHost reboot",
+   "EmbeddedHost reboot",
+   "ZephyrHost reboot",
+   "LocalHost reboot",
+   "DockerContainerHost reboot"
+  ]
+ },
+ {
+  "attr": "remove_coverage_dirs",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove the .gcda counters and emptied dirs under each instrumented product's cov_dir, best-effort; `--owner PROJECT` limits it to PROJECT's products.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost remove-coverage-dirs",
+   "RemoteHost remove-coverage-dirs",
+   "UnixHost remove-coverage-dirs",
+   "EmbeddedHost remove-coverage-dirs",
+   "ZephyrHost remove-coverage-dirs",
+   "LocalHost remove-coverage-dirs",
+   "DockerContainerHost remove-coverage-dirs"
+  ]
+ },
+ {
+  "attr": "remove_staged_files",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove the file each product and dev tool staged, by its declared path, then each declared stage dir that is empty; `--owner PROJECT` limits it to PROJECT's entries.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost remove-staged-files",
+   "RemoteHost remove-staged-files",
+   "UnixHost remove-staged-files",
+   "EmbeddedHost remove-staged-files",
+   "ZephyrHost remove-staged-files",
+   "LocalHost remove-staged-files",
+   "DockerContainerHost remove-staged-files"
+  ]
+ },
+ {
+  "attr": "remove_toolchain_tools",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove the toolchain's declared tools from this host (best-effort).",
+  "options": [],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost remove-toolchain-tools",
+   "RemoteHost remove-toolchain-tools",
+   "UnixHost remove-toolchain-tools",
+   "EmbeddedHost remove-toolchain-tools",
+   "ZephyrHost remove-toolchain-tools",
+   "LocalHost remove-toolchain-tools",
+   "DockerContainerHost remove-toolchain-tools"
+  ]
+ },
+ {
+  "attr": "repair",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Clear otto's impairments on this host's interfaces, whoever placed them.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "interface",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--interface",
+     "-i"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "direction",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--direction"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "port",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--port"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "proto",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--proto"
+    ],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "side",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--side"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": true,
+  "verbs": [
+   "UnixHost repair"
+  ]
+ },
+ {
+  "attr": "rm",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove path (`rm`); `--recursive` adds `-r`, `--force` adds `-f`.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "force",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--force",
+     "--no-force"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost rm",
+   "LocalHost rm",
+   "DockerContainerHost rm"
+  ]
+ },
+ {
+  "attr": "rm",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove path on the device (`fs rm`); `--recursive` and `--force` have no effect.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "recursive",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--recursive",
+     "--no-recursive"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "force",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--force",
+     "--no-force"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "EmbeddedHost rm",
+   "ZephyrHost rm"
+  ]
+ },
+ {
+  "attr": "shutdown",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Power this host off from its own shell, with `shutdown -h now` or `poweroff`, whichever the device has.",
+  "options": [],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost shutdown"
+  ]
+ },
+ {
+  "attr": "shutdown",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Power this host off from its own shell. Only unix hosts support it; on any other kind of host it reports an error.",
+  "options": [],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost shutdown",
+   "RemoteHost shutdown",
+   "EmbeddedHost shutdown",
+   "ZephyrHost shutdown",
+   "LocalHost shutdown",
+   "DockerContainerHost shutdown"
+  ]
+ },
+ {
+  "attr": "stage",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Stage every product onto this host (transfer/place, no install).",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost stage",
+   "RemoteHost stage",
+   "UnixHost stage",
+   "EmbeddedHost stage",
+   "ZephyrHost stage",
+   "LocalHost stage",
+   "DockerContainerHost stage"
+  ]
+ },
+ {
+  "attr": "staged_files_absent",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Report whether every file a product or dev tool staged is gone; `--owner PROJECT` limits it to PROJECT's entries.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": false,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost staged-files-absent",
+   "RemoteHost staged-files-absent",
+   "UnixHost staged-files-absent",
+   "EmbeddedHost staged-files-absent",
+   "ZephyrHost staged-files-absent",
+   "LocalHost staged-files-absent",
+   "DockerContainerHost staged-files-absent"
+  ]
+ },
+ {
+  "attr": "uninstall",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Gather product logs, uninstall every product in waves, gather debug logs.",
+  "options": [
+   {
+    "default": true,
+    "kind": "option",
+    "name": "get_product_logs",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--get-product-logs",
+     "--no-get-product-logs"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": true,
+    "kind": "option",
+    "name": "get_debug_logs",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--get-debug-logs",
+     "--no-get-debug-logs"
+    ],
+    "type": "bool"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost uninstall",
+   "RemoteHost uninstall",
+   "UnixHost uninstall",
+   "EmbeddedHost uninstall",
+   "ZephyrHost uninstall",
+   "LocalHost uninstall",
+   "DockerContainerHost uninstall"
+  ]
+ },
+ {
+  "attr": "uninstall_dev_tools",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove this host's dev tools, best-effort; `--owner PROJECT` limits it to the tools PROJECT attached.",
+  "options": [
+   {
+    "default": null,
+    "kind": "option",
+    "name": "owner",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--owner"
+    ],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "BaseHost uninstall-dev-tools",
+   "RemoteHost uninstall-dev-tools",
+   "UnixHost uninstall-dev-tools",
+   "EmbeddedHost uninstall-dev-tools",
+   "ZephyrHost uninstall-dev-tools",
+   "LocalHost uninstall-dev-tools",
+   "DockerContainerHost uninstall-dev-tools"
+  ]
+ },
+ {
+  "attr": "unload",
+  "dry_run_preview": false,
+  "gate": true,
+  "help": "Remove a kernel module (`rmmod`); succeeds if it is not loaded.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "name",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Module unloaded.",
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost unload"
+  ]
+ },
+ {
+  "attr": "unload",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Unload a binary from the device runtime; succeeds if it is not loaded.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "name",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": "Binary unloaded.",
+  "unfolded_errors": false,
+  "verbs": [
+   "EmbeddedHost unload",
+   "ZephyrHost unload"
+  ]
+ },
+ {
+  "attr": "write_file",
+  "dry_run_preview": true,
+  "gate": true,
+  "help": "Write data to path, replacing the file; `--append` adds to the end instead.",
+  "options": [
+   {
+    "default": null,
+    "kind": "argument",
+    "name": "path",
+    "nargs": 1,
+    "required": true,
+    "spellings": [],
+    "type": "str"
+   },
+   {
+    "default": null,
+    "kind": "option",
+    "name": "data",
+    "nargs": 1,
+    "required": true,
+    "spellings": [
+     "--data"
+    ],
+    "type": "str"
+   },
+   {
+    "default": false,
+    "kind": "option",
+    "name": "append",
+    "nargs": 1,
+    "required": false,
+    "spellings": [
+     "--append",
+     "--no-append"
+    ],
+    "type": "bool"
+   }
+  ],
+  "output_dir": true,
+  "scoped": true,
+  "success": null,
+  "unfolded_errors": false,
+  "verbs": [
+   "UnixHost write-file",
+   "LocalHost write-file",
+   "DockerContainerHost write-file"
+  ]
+ }
+]

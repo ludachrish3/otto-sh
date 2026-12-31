@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Annotated
 
 from ..logger.mode import LogMode
 from ..result import Result
-from ..utils import Arg, Status, cli_exposed
+from ..utils import Arg, Status, _masks_values, cli_exposed
 from .host import exec_own, is_dry_run, refuse_declined_fact
 from .userland import Userland, UserlandHost, refuse_if_gapped
 
@@ -393,6 +393,7 @@ class PosixFileOps(UserlandHost):
             ) from exc
         return decoded.decode()
 
+    @_masks_values("data")
     @cli_exposed(
         dry_run_preview=True,
         help_="Write data to path, replacing the file; `--append` adds to the end instead.",

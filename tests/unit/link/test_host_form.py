@@ -997,6 +997,9 @@ class TestAUnixHost:
         assert ["--interface", "-i"] in [param.opts for param in verb.params]
 
     def test_the_verb_reads_and_makes_no_output_directory(self) -> None:
-        verb: Any = UnixHost.impairments
-        assert (verb.__cli_output_dir__, verb.__cli_dry_run_preview__) == (False, True)
-        assert list(inspect.signature(verb).parameters) == ["self", "interface"]
+        from otto.cli.expose import verb_marks
+
+        marks = verb_marks(UnixHost, "impairments")
+        assert marks is not None
+        assert (marks.output_dir, marks.dry_run_preview) == (False, True)
+        assert list(inspect.signature(marks.signature).parameters) == ["self", "interface"]

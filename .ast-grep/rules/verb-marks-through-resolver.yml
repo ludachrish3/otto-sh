@@ -1,0 +1,79 @@
+id: verb-marks-through-resolver
+language: python
+severity: error
+message: ask the resolver. A host verb's marks are read with `otto.cli.expose.verb_marks(cls, attr)`, and set only by `@cli_exposed`/`@cli_hidden`; a command callback's marks are set and read through the constants in `otto.cli.invoke` (`GATE_ATTR`, `OUTPUT_DIR_ATTR`, `DRY_RUN_PREVIEW_ATTR`, `SCOPED_ATTR`), on the callback.
+note: >
+  An override of a verb inherits its presentation field by field, and a
+  replacement body makes none of the promises of the body it replaces; only
+  `verb_marks` walks the class's MRO and knows which function made a
+  promise. Reading a marker off a function sees one definition alone: an
+  override that states nothing reads as "not exposed", and a copy made by
+  `functools.wraps` reads as a promise its body never made.
+
+  Seen, for any `__cli_<name>__` marker: an attribute read or written by
+  name, a `getattr`/`setattr`/`hasattr`/`delattr` call naming it as a string
+  literal, and `vars(f)[...]`, `vars(f).get(...)`, `f.__dict__[...]` or
+  `f.__dict__.get(...)` with it as a string literal; and a
+  `getattr`/`hasattr` read through `GATE_ATTR`, `OUTPUT_DIR_ATTR`,
+  `DRY_RUN_PREVIEW_ATTR` or `SCOPED_ATTR` on anything not spelled as a
+  callback. This is a tripwire for the natural spellings; review owns the
+  rest. otto.utils, which defines the decorators, and otto.cli.expose, which
+  holds the resolver, are ignored.
+files:
+- src/otto/**/*.py
+ignores:
+- src/otto/utils.py
+- src/otto/cli/expose.py
+utils:
+  marker-string:
+    kind: string
+    regex: '^[rRuU]?["'']__cli_\w+__["'']$'
+  marker-constant:
+    kind: identifier
+    regex: '^(GATE|OUTPUT_DIR|DRY_RUN_PREVIEW|SCOPED)_ATTR$'
+  names-the-marker:
+    has:
+      field: arguments
+      has:
+        matches: marker-string
+rule:
+  any:
+  - kind: attribute
+    has:
+      field: attribute
+      regex: '^__cli_\w+__$'
+  - kind: call
+    all:
+    - has:
+        field: function
+        regex: '^(getattr|setattr|hasattr|delattr)$'
+    - matches: names-the-marker
+  - kind: call
+    all:
+    - has:
+        field: function
+        regex: '^(vars\(.*\)|.*\.__dict__)\.get$'
+    - matches: names-the-marker
+  - kind: subscript
+    all:
+    - has:
+        field: value
+        regex: '^(vars\(.*\)|.*\.__dict__)$'
+    - has:
+        field: subscript
+        matches: marker-string
+  - kind: call
+    all:
+    - has:
+        field: function
+        regex: '^(getattr|hasattr)$'
+    - has:
+        field: arguments
+        all:
+        - has:
+            nthChild: 2
+            matches: marker-constant
+        - has:
+            nthChild: 1
+            not:
+              regex: 'callback'

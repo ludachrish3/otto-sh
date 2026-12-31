@@ -25,7 +25,7 @@ on that side.
 | Type checking | `ty` (pinned exactly; the version is the `ty` entry in `pyproject.toml`'s dev group and `uv.lock`) | `tsc --noEmit` via `scripts/typecheck_web.sh` (vendored Untitled UI diagnostics filtered) |
 | Unused code / deps | ruff (`F401`, `ARG`, …) | `knip` — unused files, exports, dependencies |
 | Module layering | `tach` against `tach.toml` (role layers, every dependency declared) + the import-string audit | — none today |
-| Scoped pattern rules | `ast-grep` against `.ast-grep/rules/` — thirty-nine Python rules | `ast-grep` — four rules (`no-plan-coordinates-ts`/`-tsx` over `web/src/**`, `no-bare-digit-textcontent-ts`/`-tsx` over web test files) |
+| Scoped pattern rules | `ast-grep` against `.ast-grep/rules/` — forty-four Python rules | `ast-grep` — four rules (`no-plan-coordinates-ts`/`-tsx` over `web/src/**`, `no-bare-digit-textcontent-ts`/`-tsx` over web test files) |
 | Import cost | `scripts/import_budget.py` — per-surface, per-interpreter file-operation ceilings (whole process tree, strace-counted) and target ratios to `otto --version`; `scripts/import_budget_delta.py` — the delta against the previous tag, per pull request in CI (the required job `import-budget` over its `import-budget-delta (<minor>)` legs) and in the release (`make budget-delta`); import bans in `ast-grep` and `tests/unit/test_import_contracts.py` name the edge | — (knip covers dependencies only) |
 | Tests | `pytest` (+ `xdist`, `repeat`, `hypothesis`) | `vitest`, run under `build_web_no_warnings.sh`: any stderr output fails (see *Built-bundle gates*) |
 | Coverage floor | `coverage.py` / `pytest-cov` — combined line+branch totals (`.coveragerc` sets `branch = true`): 96 for the full local run (96 since 2026-11-11, from 95.5; 96.92 % measured at 0.20.0), 94.75 for the hostless CI slice, judged on the fold of the primary's sessions (96.43 on the landing's pull request, run 41596661346, against the 94.75 floor; both pinned as codified minimums by `tests/unit/test_coverage_floors.py`, which also pins the branch setting) | `@vitest/coverage-v8` for the unit floor; the browser leg is folded in by `monocart-coverage-reports` and the merged report gated by `nyc` |
@@ -112,8 +112,8 @@ with its class, and a new site fails until someone reads it.
 
 ### The ast-grep rules
 
-`.ast-grep/rules/` holds forty-three rules (thirty-nine Python, four
-TypeScript) — forty-two at `severity: error`,
+`.ast-grep/rules/` holds forty-eight rules (forty-four Python, four
+TypeScript) — forty-seven at `severity: error`,
 plus one deliberate `severity: warning` review prompt
 (`no-awaited-close-in-finally`, below). The scan roots
 are `src/otto web/src tests scripts` — tests/ joined in the test-infra remediation
@@ -167,6 +167,7 @@ fixture projects (`tests/project1..project3`, `project_broken`, `project_e2e`) a
 | `typer-exit-outside-cli` | `src/otto/**` (CLI exempt) |
 | `typer-exit-raises-must-assert-code` | `tests/**` minus fixture projects — a bare `pytest.raises(typer.Exit)` passes on the default exit code 0 ("failed successfully"); the rule forces binding the excinfo, and the bound form's exit-code assert is what actually pins refusal |
 | `typer-internals-through-adapter` | `src/**`, `tests/**` and `scripts/**` minus fixture projects and the two adapters, `src/otto/config/_typer.py` and its test-only twin `tests/_fixtures/typer_internals.py` — no reach into Typer's private internals: a `typer._*` import (`if TYPE_CHECKING:` included), an underscore name of any typer module (imported, as an attribute, or through `getattr`/`setattr` or a patch call), an aliased typer import, or a dotted typer path with a private component in a non-prose string (`"typer.testing._get_command"` as a `mock.patch` target, an `importlib.import_module` argument). Typer may change them in any release (0.29 deleted two that otto imported), so a move breaks one file; see [the rule's `note:`](https://github.com/ludachrish3/otto-sh/blob/main/.ast-grep/rules/typer-internals-through-adapter.yml) |
+| `verb-marks-through-resolver` | `src/otto/**/*.py` minus `src/otto/utils.py` (the decorators) and `src/otto/cli/expose.py` (the resolver) — a host verb's `__cli_*__` marks are read with `otto.cli.expose.verb_marks` and set only by `@cli_exposed`/`@cli_hidden`, and a command callback's marks go through the constants in `otto.cli.invoke`; reading a marker off one function misses what an override inherits and takes a `functools.wraps` copy for a promise; see [the rule's `note:`](https://github.com/ludachrish3/otto-sh/blob/main/.ast-grep/rules/verb-marks-through-resolver.yml) |
 
 Two carry a mechanism worth knowing about.
 

@@ -30,7 +30,7 @@ from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.reservations import Reservation, ReservationBackendBase
 from otto.result import CommandResult, Result
-from otto.utils import Status
+from otto.utils import Status, cli_exposed
 from tests._fixtures.clickctx import chain
 from tests._fixtures.dispatch import DispatchRunner
 from tests._fixtures.fake_project import fake_project
@@ -802,13 +802,15 @@ class TestHostExec:
 
     def test_a_two_positional_command_gets_no_quoting_hint(self):
         """Only a verb whose one positional is the command is told to quote it."""
-        from otto.cli.expose import _synthesize_command
+        from otto.cli.expose import verb_command
         from otto.config._typer import UsageError
 
-        def two(a: str, b: str) -> None:  # pragma: no cover - never reached
-            pass
+        class _Host:
+            @cli_exposed
+            async def two(self, a: str, b: str) -> None:  # pragma: no cover - never reached
+                pass
 
-        cmd = _synthesize_command("two", "two", "", two, gate=True)
+        cmd = verb_command(_Host, "two", "two")
         with pytest.raises(UsageError) as exc:
             cmd.main(["x", "y", "z"], standalone_mode=False)
         assert "unexpected extra argument" in exc.value.message
@@ -848,11 +850,8 @@ class TestHostPut:
 
         mock_host = _make_host()
         # An ok Result with a success= string falls through to the @cli_exposed
-        # success message ("Transfer complete.").  The dynamic path reads the
-        # success string from __cli_success__ on the bound method, so we must
-        # preserve that marker on the AsyncMock.
+        # success message ("Transfer complete."), resolved for the host's class.
         mock_host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
-        mock_host.put.__cli_success__ = "Transfer complete."
         mock_host.close = AsyncMock()
 
         with patch("otto.fleet.get_host", return_value=mock_host):
@@ -1041,11 +1040,8 @@ class TestHostGet:
     def test_get_success(self, tmp_path):
         mock_host = _make_host()
         # An ok Result with a success= string falls through to the @cli_exposed
-        # success message ("Download complete.").  The dynamic path reads the
-        # success string from __cli_success__ on the bound method, so we must
-        # preserve that marker on the AsyncMock.
+        # success message ("Download complete."), resolved for the host's class.
         mock_host.get = AsyncMock(return_value=Result(status=Status.Success, value={}))
-        mock_host.get.__cli_success__ = "Download complete."
         mock_host.close = AsyncMock()
 
         with patch("otto.fleet.get_host", return_value=mock_host):
@@ -1105,7 +1101,6 @@ class TestHostRemotePathNotCheckedLocally:
 
         mock_host = _make_host()
         mock_host.put = AsyncMock(return_value=Result(status=Status.Success, value={}))
-        mock_host.put.__cli_success__ = "Transfer complete."
         mock_host.close = AsyncMock()
 
         with patch("otto.fleet.get_host", return_value=mock_host):
@@ -1125,7 +1120,6 @@ class TestHostRemotePathNotCheckedLocally:
     def test_get_remote_source_unreadable_locally(self, tmp_path, unreadable_dir):
         mock_host = _make_host()
         mock_host.get = AsyncMock(return_value=Result(status=Status.Success, value={}))
-        mock_host.get.__cli_success__ = "Download complete."
         mock_host.close = AsyncMock()
 
         with patch("otto.fleet.get_host", return_value=mock_host):
@@ -1712,7 +1706,6 @@ def scope_free_jump():
     import otto.host.os_profile as op
     from otto.cli.invoke import SCOPED_ATTR
     from otto.host.factory import create_host_from_dict
-    from otto.utils import cli_exposed
     from tests._fixtures.fleet import _lab, add_builtin_local
 
     seen: list[object] = []
