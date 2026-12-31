@@ -241,7 +241,6 @@ MAINTAINER_TARGETS = frozenset(
         "coverage-hostless-fold",
         "coverage-integration",
         "coverage-python",
-        "coverage-stamp-start",
         "coverage-ts",
         "coverage-ts-unit",
         "coverage-unit",

@@ -217,14 +217,19 @@ def gh_rows(api: "Callable[..., str]", endpoint: str, jq: str) -> "list[dict]":
     return rows
 
 
-def run_jobs(api: "Callable[..., str]", slug: str, run_id: str) -> "list[dict]":
-    """Return every job of the latest attempt of run *run_id*, read through *api* (:func:`gh_api`).
+def run_jobs(
+    api: "Callable[..., str]", slug: str, run_id: str, *, attempts: str = "latest"
+) -> "list[dict]":
+    """Return every job of run *run_id*, read through *api* (:func:`gh_api`).
+
+    *attempts* is GitHub's ``filter``: ``"latest"`` (the default) the latest attempt's jobs,
+    ``"all"`` those of every attempt.
 
     The ONE reader of a run's jobs: every page, one JSON object a line (a paginated
     answer is not one JSON document). Raises ``OSError`` naming the reason when GitHub
     does not answer or the answer is not JSON.
     """
-    endpoint = f"repos/{slug}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"
+    endpoint = f"repos/{slug}/actions/runs/{run_id}/jobs?filter={attempts}&per_page=100"
     return gh_rows(api, endpoint, ".jobs[]")
 
 

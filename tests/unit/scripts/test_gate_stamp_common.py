@@ -1,10 +1,9 @@
-"""Pins for scripts/gate_stamp_common.py — what the coverage stamp and the lane stamps share."""
+"""Pins for scripts/gate_stamp_common.py — what the lane stamps and the release share."""
 
 from pathlib import Path
 
 import pytest
 
-from scripts import coverage_stamp
 from scripts import gate_stamp_common as common
 from scripts import gate_tip as gt
 from tests._fixtures.gitrepo import TmpGitRepo, failing_ls_tree
@@ -76,14 +75,10 @@ def test_write_atomically_leaves_no_temp_file(tmp_path: Path):
     assert [p.name for p in target.parent.iterdir()] == ["stamp.json"]
 
 
-def test_both_stamps_share_the_leaf():
+def test_the_lane_stamps_share_the_leaf():
     assert gt.tree_state is common.tree_state
     assert gt.dirt_refusals is common.dirt_refusals
     assert gt.GateError is common.GateError
-    assert coverage_stamp.tree_state is common.tree_state
-    assert coverage_stamp.tree_hash is common.tree_hash
-    assert coverage_stamp.dirt_refusals is common.dirt_refusals
-    assert coverage_stamp.test_roots is common.test_roots
 
 
 def test_write_atomically_sets_the_mode_it_is_given(tmp_path: Path):
@@ -360,3 +355,18 @@ def test_committed_file_reads_bytes_tells_absent_from_unreadable_and_normalises_
     failed = read(repo.root, "HEAD", "scripts/x.py")
     assert failed.data is None
     assert "simulated failure" in (failed.error or "")
+
+
+def test_the_primary_interpreter_is_judged_by_major_and_minor_only():
+    assert common.major_minor("3.12.4") == "3.12"
+    assert common.python_refusal("3.10.22", "3.10") == []
+    [why] = common.python_refusal("3.12.4", "3.10")
+    assert "3.12.4" in why
+    assert "primary 3.10" in why
+
+
+def test_a_command_line_variable_makes_the_run_not_the_declared_gate():
+    assert common.override_refusal([]) == []
+    [why] = common.override_refusal(["COVERAGE_THRESHOLD", "MAKE"])
+    assert why.endswith("COVERAGE_THRESHOLD, MAKE")
+    assert "not the declared gate" in why

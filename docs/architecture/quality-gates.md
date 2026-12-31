@@ -299,7 +299,7 @@ job that enforces it on the pull request and again on the push to `main`.
 | vendored-UI upstream drift | — | — | `untitledui-drift.yml` (its own workflow) |
 | the lab bed on a runner (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`, `conformance-bed-guests`, `coverage-bed-guests`, `coverage-bed-modules`, `stability-unix`, `stability-embedded`, `docs-captures-check`): the lanes `gate_scope.HOSTED_LANES` names are required through the `bed` check: `ci.yml`'s `bed-scope`, `bed-lanes` and `bed` run them through `bed.yml` and judge, and the local gate no longer requires them | — | — | `bed.yml` (its own workflow; see `docs/contributing.md`, "The bed on GitHub" and "Hosted lanes") |
 | Actions cache room: only `main` saves uv's cache, every `setup-uv` step restoring it elsewhere (pinned by `tests/unit/test_ci_uv_version.py`), and the caches a closed pull request's runs saved, or that no run has read for 7 days, are deleted daily (`scripts/prune_actions_caches.py`) | — | — | `actions-cache-prune.yml` (its own workflow) |
-| Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` trusts the coverage stamp (`make coverage` passed on the released tree under this venv, with these assets) or runs `make coverage` itself first |
+| Python coverage floor (96, lines + branches) | `coverage`, `validate`, `all` | — | **not in CI** — local only; `release` always runs `make coverage` itself, whatever an earlier run did |
 | the bed half of the coverage selection (`(integration or embedded) and` `make coverage`'s markers), uninstrumented, pass/fail | `coverage-bed` | — | its three parts through `bed` (the lab bed on a runner, above) |
 | The landing's gate: the oracle's tip lanes that are bed lanes and neither hosted nor suspended, stamped per lane on the committed tree; a tip with none needs no local gate | `gate-tip` (`make gate-scope` names the lanes) | — | the `local-gate` status on the head, required by `main`'s ruleset (posted by `make gate-tip`, or by `local-gate-stamp.yml` for a head that needs no local gate) and awaited by CI's `gate-admission`, which lets a plan that stamps no lane start CI at once; the pre-push hook refuses an unstamped tip on every branch push |
 | the `local-gate` commit status: the head's tree, its merge base and the digest of its stamped lanes, posted once every stamped lane is green (`scripts/local_gate_status.py`), and for a head that needs no local gate by `local-gate-stamp.yml`, which runs `main`'s code once CI passed | `gate-status` (and `gate-tip` on green) | — | `gate-admission` + the ruleset |
@@ -326,7 +326,6 @@ pending` prints one skip line per row):
 | noxfile.py:tests_all@3.14:hostless | tests_hostless-3.14 |
 | Makefile:dashboard-all | dashboard-e2e (firefox), dashboard-e2e (webkit) |
 | Makefile:check-ts | check-ts |
-| Makefile:coverage-ts | coverage stamp |
 
 ### The hostless wall clock
 
@@ -350,8 +349,8 @@ Python floor here), plus the merged TypeScript floor, and no workflow runs
 it. CI gates the *hostless* slice at 94.75 (`make coverage-hostless-fold`, the
 `coverage-hostless` job), because the full run needs lab VMs. A contributor reading only
 `.github/workflows/ci.yml` would conclude the 96 floor is enforced on push.
-It is the release's: `make release` reaches it through the **coverage
-stamp**, and runs `make coverage` itself when the tip has none.
+It is the release's: `make release` always runs it itself, and
+also needs GitHub's run of the hosted bed lanes green on the same commit.
 
 The landing runs the other half. **The bed lanes that are neither hosted on
 GitHub nor suspended (the chaos lanes, below) run locally, and the `local-gate` status attests them.** `make gate-tip` runs the lanes the oracle
@@ -382,33 +381,22 @@ CI starts: `main`'s ruleset requires the `local-gate` status and `gate-admission
 [Gating a branch before it lands](../contributing.md#gating-a-branch-before-it-lands)
 for the attestation's trust model and the behind-`main` gap).
 
-The coverage stamp records that every leg passed
-under the primary interpreter (3.10 — a venv
-rebuilt on another CPython is refused), at the declared threshold and
-selection, against the built web assets; `make release` checks that stamp
-first, before anything is built, and keeps the answer. Finding none for HEAD's
-tree (or one written under another patch release of the primary, other assets,
-or a different gate), it runs `make coverage` itself once its cheap stages
-(the preflight, `main`'s CI verdict, the budget delta) have passed — before any other test
-stage, and before any stage that commits — then checks again,
-so a run the stamp refused ends the release there. The release's own matrix,
+`make release` always runs `make coverage` itself, once its cheap stages
+(the preflight, `main`'s CI verdict, the start of GitHub's bed run, the budget
+delta) have passed: before any other test stage and before any stage that
+commits. The release also starts a fresh GitHub run of every lane of
+`gate_scope.HOSTED_LANES` on its own commit (`scripts/release_bed.py`) and
+certifies only when that run is green too: the lab tests must pass on both
+beds. What ties the release's run to a commit is the commit itself:
+`release-preflight` refuses, before anything runs, a checkout that differs from
+its commit (a modified or staged tracked file, or an ignored Python source
+under a test root), a virtual environment on another Python than the primary
+(3.10), and any variable on the `make` command line but `BUMP=` and
+`NEW_VERSION=`, which are the release's own. The release's matrix,
 `make nox-release`, then runs only the canary's bed half (`tests_bed`; the
 non-primary hostless halves are main's CI, and
 `test_the_canary_s_hostless_sessions_and_the_bed_leg_partition_tests_all` pins
-that together they select what `tests_all` did). The
-primary's session was the selection the stamp already proves (it used to run
-again under a lower 92 floor nobody read,
-[#566](https://github.com/ludachrish3/otto-sh/issues/566)). A run over a
-modified or staged tracked file, an untracked file under `src/` or a test
-root, or with ANY variable on the make command line (`BUMP=` and
-`NEW_VERSION=` excepted — they are the release's own) still runs every leg
-and is simply not stamped — `scripts/coverage_stamp.py` says why, and
-`tests/unit/scripts/test_coverage_stamp.py` pins each refusal. The release
-check applies the same rules, and tells the two kinds of "no" apart: a
-dirty tree, a non-primary venv or a command-line variable stops the release
-at once; only a missing or mismatched stamp runs `make coverage`. So
-`make release` with any other command-line variable is refused before any
-test stage, rather than run unstamped and stopped at the re-check. Outside the
+that together they select what `tests_all` did). Outside the
 release, the 96 floor is also reached through `make validate` / `make all`,
 which invoke it via `COVERAGE_TARGET` (default `coverage-python`; `make ci`
 overrides it to `coverage-hostless`). So the 96 floor is enforced by you

@@ -36,7 +36,7 @@ Importing the module needs only the stdlib and ``tomli``; ``mode`` alone loads
 import argparse
 import json
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import tomli
@@ -48,7 +48,9 @@ from scripts.gate_stamp_common import (  # noqa: E402
     GateError,
     _git,
     at_main_tip,
+    differs_only_in,
     remote_slug,
+    run_git,
     tree_hash,
     utc_now,
     write_atomically,
@@ -63,6 +65,7 @@ from scripts.local_gate_status import (  # noqa: E402
     required_contexts_under,
     run_gh,
 )
+from scripts.release_preflight import checkout_refusals  # noqa: E402
 
 RECORD = Path("reports/release/record.json")
 PENDING, CERTIFIED, LANDED, TIP_CERTIFIED = "pending", "certified", "landed", "tip-certified"
@@ -96,6 +99,10 @@ class Record:
     """The URL of main's green CI run the release trusts (absent from older records)."""
     trusted_head: "str | None" = None
     """The commit that run certified: HEAD when the record went pending."""
+    bed_run: "str | None" = None
+    """The id of the GitHub run of the bed lanes the release started (absent from older records)."""
+    bed_head: "str | None" = None
+    """The commit ``release_bed.py wait`` judged green (and held the checkout to), once it did."""
 
 
 def identity(pid: int) -> RunIdentity:
@@ -120,19 +127,9 @@ def read(repo: Path) -> "Record | None":
         raise ReleaseError(f"{path} is not a release record: {exc}") from exc
 
 
-def _write(
-    repo: Path,
-    state: str,
-    run: RunIdentity,
-    *,
-    head: "str | None" = None,
-    tree: "str | None" = None,
-    version: "str | None" = None,
-    url: "str | None" = None,
-    trusted_run: "str | None" = None,
-    trusted_head: "str | None" = None,
-) -> None:
-    record = Record(state, run, head, tree, version, url, utc_now(), trusted_run, trusted_head)
+def _store(repo: Path, record: Record, **changes: "str | None") -> None:
+    """Write *record* with *changes* applied and the time of this write."""
+    record = replace(record, written_at=utc_now(), **changes)
     write_atomically(repo / RECORD, json.dumps(asdict(record), indent=2) + "\n")
 
 
@@ -155,53 +152,138 @@ def read_verdict(
 
 def write_pending(repo: Path, run: RunIdentity, *, trusted_run: str, trusted_head: str) -> None:
     """Start *run*'s record, discarding whatever an earlier run certified."""
-    _write(repo, PENDING, run, trusted_run=trusted_run, trusted_head=trusted_head)
+    fresh = Record(PENDING, run, None, None, None, None, "")
+    _store(repo, fresh, trusted_run=trusted_run, trusted_head=trusted_head)
+
+
+def set_bed_run(repo: Path, run: RunIdentity, bed_run: str) -> None:
+    """Record the GitHub run of the bed lanes *run* started; the record must be its ``pending``."""
+    _store(repo, _require(repo, run, PENDING), bed_run=bed_run)
+
+
+def set_bed_head(repo: Path, run: RunIdentity, bed_run: str, bed_head: str) -> None:
+    """Record the commit GitHub's lanes were judged on, for *run* and the *bed_run* judged.
+
+    The record must be *run*'s ``pending`` and hold that very bed run: a judgement belongs to
+    the release and the run of the lanes as ``wait`` read them at its start.
+    """
+    current = _require(repo, run, PENDING)
+    if current.bed_run != bed_run:
+        raise ReleaseError(
+            f"the record holds run {current.bed_run}, not the judged run {bed_run}: "
+            "the judgement is not for it"
+        )
+    _store(repo, current, bed_head=bed_head)
+
+
+def _bump_configuration(repo: Path, rev: str) -> "tuple[set[str], str]":
+    """Return the files the release writes after the judgement and the version it moves from.
+
+    Read from the pyproject at *rev*, never from the checkout: the changelog, and the files
+    bump-my-version changes (``[[tool.bumpversion.files]]`` and the file that holds that
+    configuration).
+    """
+    try:
+        config = tomli.loads(_git(repo, "show", f"{rev}:pyproject.toml"))["tool"]["bumpversion"]
+    except (KeyError, tomli.TOMLDecodeError) as exc:
+        raise ReleaseError(f"pyproject.toml at {rev} has no [tool.bumpversion] table") from exc
+    files = {
+        "CHANGELOG.md",
+        "pyproject.toml",
+        *(entry["filename"] for entry in config.get("files", [])),
+    }
+    return files, str(config.get("current_version", ""))
+
+
+def release_written_files(repo: Path, rev: str) -> "set[str]":
+    """Return the files the release itself writes after GitHub's lanes were judged at *rev*."""
+    return _bump_configuration(repo, rev)[0]
+
+
+def _lines_at(repo: Path, rev: str, name: str) -> "list[str] | None":
+    """Return the lines of *name* at *rev*, or None when it has none there."""
+    shown = run_git(repo, "show", f"{rev}:{name}")
+    return shown.stdout.splitlines() if shown.returncode == 0 else None
+
+
+def _version_only_refusals(
+    repo: Path, base: str, head: str, files: "set[str]", old: str, new: str
+) -> "list[str]":
+    """Why a file but the changelog changed in more than the version, *old* to *new*.
+
+    The whole files are compared: as many lines, and each line at *head* is the line of *base* in
+    its place, or that line with *old* replaced by *new*. A line that only moves fails. A
+    recertification has old == new, so nothing but the changelog may differ.
+    """
+    why: "list[str]" = []
+    for name in sorted(files - {"CHANGELOG.md"}):
+        before, after = _lines_at(repo, base, name), _lines_at(repo, head, name)
+        if before is None or after is None:
+            if before is not after:
+                why.append(f"{name} was added or removed")
+            continue
+        same = len(before) == len(after) and all(
+            line in (was, was.replace(old, new)) for was, line in zip(before, after, strict=True)
+        )
+        if not same:
+            why.append(f"{name} changed in more than the version ({old} to {new})")
+    return why
+
+
+def _judgement_refusals(repo: Path, current: "Record", head: str, version: str) -> "list[str]":
+    """Why *head* is not what GitHub's lanes were judged on, plus what the release writes."""
+    if not current.bed_run:
+        return ["the record holds no run of the bed lanes: GitHub's side was never started"]
+    if not current.bed_head:
+        return [f"GitHub's run {current.bed_run} was never judged green (release_bed.py wait)"]
+    files, old = _bump_configuration(repo, current.bed_head)
+    why = differs_only_in(
+        repo,
+        current.bed_head,
+        head,
+        files,
+        base_is="the commit GitHub's lanes were judged on",
+    )
+    if not why:
+        why = _version_only_refusals(repo, current.bed_head, head, files, old, version)
+    return why + checkout_refusals(repo)
 
 
 def certify(repo: Path, run: RunIdentity, *, head: str, tree: str, version: str) -> None:
-    """Record what *run*'s gates certified; the record must be its own ``pending``."""
+    """Record what *run*'s gates certified; the record must be its own ``pending``.
+
+    Refused unless GitHub's lanes were judged green (``bed_run`` and ``bed_head``) and *head* is
+    that commit plus what the release writes afterwards, in a checkout with no change.
+    """
     current = _require(repo, run, PENDING)
-    _write(
-        repo,
-        CERTIFIED,
-        run,
-        head=head,
-        tree=tree,
-        version=version,
-        trusted_run=current.trusted_run,
-        trusted_head=current.trusted_head,
-    )
+    why = _judgement_refusals(repo, current, head, version)
+    actual = _git(repo, "rev-parse", "HEAD").strip()
+    if actual != head:  # one HEAD per check: the commit compared is the one HEAD still is
+        why.append(f"HEAD is {actual}, not {head}")
+    if why:
+        raise ReleaseError("cannot certify: " + "; ".join(why))
+    _store(repo, current, state=CERTIFIED, head=head, tree=tree, version=version)
 
 
 def mark_landed(repo: Path, run: RunIdentity, *, url: str) -> None:
     """Record the release pull request of *run*'s certificate."""
     current = _require(repo, run, CERTIFIED)
-    _write(
-        repo,
-        LANDED,
-        run,
-        head=current.head,
-        tree=current.tree,
-        version=current.version,
-        url=url,
-        trusted_run=current.trusted_run,
-        trusted_head=current.trusted_head,
-    )
+    _store(repo, current, state=LANDED, url=url)
 
 
 def tip_certified(repo: Path, run: RunIdentity, *, head: str, tree: str, version: str) -> None:
-    """Record that *run* certified main's own tip, the bump already on it."""
+    """Record that *run* certified main's own tip, the bump already on it.
+
+    Only the state changes: *head*, *tree* and *version* must be the certificate's own, so a
+    checkout moved since ``certify`` cannot swap in a commit nobody tested.
+    """
     current = _require(repo, run, CERTIFIED)
-    _write(
-        repo,
-        TIP_CERTIFIED,
-        run,
-        head=head,
-        tree=tree,
-        version=version,
-        trusted_run=current.trusted_run,
-        trusted_head=current.trusted_head,
-    )
+    if (head, tree, version) != (current.head, current.tree, current.version):
+        raise ReleaseError(
+            f"the checkout is not what was certified (head {current.head}, tree {current.tree}, "
+            f"version {current.version}); it is head {head}, tree {tree}, version {version}"
+        )
+    _store(repo, current, state=TIP_CERTIFIED)
 
 
 def current_version(repo: Path) -> str:
@@ -335,7 +417,8 @@ def _run(args: argparse.Namespace, gh: GhRunner) -> int:
         elif command == "landed":
             mark_landed(repo, run, url=args.url)
         else:
-            head, tree = _git(repo, "rev-parse", "HEAD").strip(), tree_hash(repo)
+            head = _git(repo, "rev-parse", "HEAD").strip()
+            tree = tree_hash(repo, head)
             write = certify if command == "certify" else tip_certified
             write(repo, run, head=head, tree=tree, version=args.version)
     return 0

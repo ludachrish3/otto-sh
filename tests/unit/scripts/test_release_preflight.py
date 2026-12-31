@@ -30,6 +30,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (root / "docs" / "index.md").write_text("# otto\n")
     (root / ".gitignore").write_text(
         "__pycache__/\nreports/\ntests/project5/build/\ntests/project_ctr/build/\ndocs/generated.md\n"
+        "tests/ignored_*.py\nweb/node_modules/\n"
     )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
@@ -60,6 +61,7 @@ def _write(path: Path, text: str = "x") -> Path:
         "src/otto/new_module.py",
         "tests/unit/test_new.py",
         "schemas/new.schema.json",
+        "web/src/new.test.ts",
     ],
 )
 def test_an_untracked_file_under_a_read_root_is_refused_and_named(repo, capsys, stray):
@@ -88,17 +90,97 @@ def test_untracked_files_outside_the_read_roots_are_allowed(repo):
     assert rp.preflight(repo) == 0
 
 
+def test_a_built_library_left_in_a_regenerated_build_directory_does_not_refuse(repo):
+    """The release's own tests build it (and the preflight clears it): it is no source of ours."""
+    built = _write(repo / "tests" / "project5" / "build" / "lib" / "plt32_to_pc32.py")
+
+    assert rp.preflight(repo) == 0
+    assert not built.exists()
+
+
+def test_the_web_dependencies_are_ignored_and_not_listed(repo):
+    _write(repo / "web" / "node_modules" / "pkg" / "index.js")
+
+    assert rp.preflight(repo) == 0
+
+
 def test_an_ignored_file_under_a_read_root_is_not_refused(repo):
     _write(repo / "docs" / "generated.md")
 
     assert rp.preflight(repo) == 0
 
 
-def test_a_modified_tracked_file_is_not_this_step_s_concern(repo):
-    """Dirty tracked files are the coverage stamp's refusal (exit 2), not a stray source."""
+def _states(repo: Path) -> "dict[str, Path]":
+    """The files the refusals below are about, so a refusal is checked to remove nothing."""
+    return {"observations": _write(repo / "reports" / "conformance-observations" / "a.json")}
+
+
+def test_a_modified_tracked_file_is_refused_and_named_before_anything_is_cleared(repo, capsys):
+    """What the coverage stamp used to refuse: the run must be of the committed tree."""
+    observations = _states(repo)["observations"]
     (repo / "docs" / "index.md").write_text("# changed\n")
 
-    assert rp.preflight(repo) == 0
+    assert rp.preflight(repo) == 1
+
+    err = capsys.readouterr().err
+    assert "docs/index.md" in err
+    assert "modified or staged" in err
+    assert observations.exists()
+
+
+def test_a_staged_change_is_refused_and_named(repo, capsys):
+    (repo / "docs" / "index.md").write_text("# staged\n")
+    _git(repo, "add", "docs/index.md")
+
+    assert rp.preflight(repo) == 1
+
+    assert "docs/index.md" in capsys.readouterr().err
+
+
+def test_an_ignored_python_source_under_a_test_root_is_refused_and_named(repo, capsys):
+    """git status never lists it, yet the suite would import it."""
+    _write(repo / "tests" / "ignored_x.py")
+
+    assert rp.preflight(repo) == 1
+
+    assert "tests/ignored_x.py" in capsys.readouterr().err
+
+
+def test_another_interpreter_than_the_primary_is_refused(repo, capsys):
+    assert rp.preflight(repo, primary="3.10", python="3.12.4") == 1
+
+    err = capsys.readouterr().err
+    assert "3.12.4" in err
+    assert "3.10" in err
+
+
+def test_the_primary_interpreter_is_accepted_whatever_its_patch_level(repo):
+    assert rp.preflight(repo, primary="3.10", python="3.10.22") == 0
+
+
+def test_a_command_line_variable_is_refused_and_named(repo, capsys):
+    observations = _states(repo)["observations"]
+
+    assert rp.preflight(repo, overridden=["COVERAGE_THRESHOLD", "MAKE"]) == 1
+
+    err = capsys.readouterr().err
+    assert "COVERAGE_THRESHOLD, MAKE" in err
+    assert "command line" in err
+    assert observations.exists()
+
+
+def test_no_override_and_the_primary_interpreter_pass(repo):
+    assert rp.preflight(repo, primary="3.10", python="3.10.4", overridden=[]) == 0
+
+
+def test_the_command_line_names_primary_and_every_override(repo, capsys):
+    argv = ["--repo", str(repo), "--primary", "3.99", "--overridden", "A", "--overridden", "B"]
+
+    assert rp.main(argv) == 1
+
+    err = capsys.readouterr().err
+    assert "A, B" in err
+    assert "3.99" in err
 
 
 def test_stale_observations_and_the_bed_builds_are_cleared_and_reported(repo, capsys):

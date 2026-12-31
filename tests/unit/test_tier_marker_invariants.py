@@ -2558,63 +2558,36 @@ def test_the_release_campaign_runs_after_the_matrices():
         )
 
 
-def test_the_release_trusts_the_coverage_stamp_and_runs_no_duplicate_stage():
-    """G13c: the stamp check decides the coverage stage, and three stages are gone.
+def test_the_release_always_runs_coverage_and_runs_no_duplicate_stage():
+    """G13c: `make coverage` always runs, and three stages are gone.
 
     The cheap stages run ahead of the coverage stage, so a cheap failure
-    costs minutes; the stamp's refusals (exit 2) still come first, from an
-    earlier probe of the same check. (The stages main's CI proves, the
-    budget-delta's place and the single docs build are pinned in
+    costs minutes; the preflight's refusals (a changed checkout, another
+    interpreter, a command-line variable) come first of all. (The stages main's CI
+    proves, the budget-delta's place and the single docs build are pinned in
     tests/unit/test_make_release_lanes.py, not restated here.)
 
     #566 C2/C4: `nox` (whose 3.10 session repeated `make coverage`'s
     selection) is `nox-release` (3.11 to 3.14 only); `profile` (its 38 checks
     run inside the coverage selection) and the trailing `build` (`wheel-check`
-    already builds and checks the wheel that is published) leave. The
-    fallback runs `make coverage` BEFORE any stage that commits (the
-    matrices) — Q5. Propagation is make's own: a red `make coverage` ends the
-    `&&` chain.
+    already builds and checks the wheel that is published) leave. `make coverage`
+    runs BEFORE any stage that commits (the matrices) — Q5. Propagation is make's
+    own: a red `make coverage` ends the `&&` chain.
     """
     release = _makefile_recipes()["release"]
     order = _make_invocations(release)
     for stage in ("nox", "profile", "build"):
         assert stage not in order, f"`make release` still runs `{stage}`: {order}"
-    # Recipes are read UNEXPANDED: the pin quotes the variable references (and
-    # `$$?`, make's escape for the shell's `$?`). Both checks are told the
-    # command-line variables, so a stamp cannot vouch for a release whose
-    # later stages a `PYTEST_ADDOPTS=` would narrow. `check` exits 2 for a
-    # refusal no stamp can cure (dirt, a foreign venv, a command-line
-    # variable): `[ $$? -eq 1 ]` is then false and the release stops at
-    # once; 1 (no or a mismatched stamp) runs `make coverage` and re-checks,
-    # so a run the stamp withheld ends the chain there instead of releasing.
-    # The group ends on the re-check's own status, never a bare `exit`: that
-    # would leave the shell before the recipe's `bed_fail` frees the lease (#1011).
-    # #660: the check runs ONCE, first, and its status ($$stamp) is reused at
-    # the coverage stage; the cheap stages in between rebuild the web assets
-    # the stamp's digest covers, so a second first-check would never match.
-    first = (
-        r"\{ \$\(COVERAGE_STAMP\) check \$\(COVERAGE_STAMP_GATE\) \$\(COVERAGE_STAMP_OVERRIDES\) "
-        r">/dev/null 2>&1; stamp=\$\$\?; \[ \$\$stamp -ne 1 \] \|\| echo \"[^\"]+\"; "
-        r"\[ \$\$stamp -le 1 \] \|\| \$\(COVERAGE_STAMP\) check "
-        r"\$\(COVERAGE_STAMP_GATE\) \$\(COVERAGE_STAMP_OVERRIDES\); \}"
-    )
-    assert re.search(first, release), (
-        "the release must check the stamp first, keep its status, and stop on anything but 0/1"
-    )
     lines = release.lstrip().split("\n")
     assert lines[0] == "$(call bed_acquire,release)", "the release holds the bed lease throughout"
-    assert lines[1].lstrip().startswith("@{ $(COVERAGE_STAMP) check"), (
-        "the stamp check must be the release's first command inside the lease"
+    assert lines[1].lstrip().startswith("@$(MAKE) release-preflight"), (
+        "the preflight must be the release's first command inside the lease"
     )
-    fallback = (
-        r"\{ \[ \$\$stamp -eq 0 \] \|\| \{ \$\(MAKE\) coverage && \$\(COVERAGE_STAMP\) check "
-        r"\$\(COVERAGE_STAMP_GATE\) \$\(COVERAGE_STAMP_OVERRIDES\); \}; \}"
+    assert re.search(r"&& \$\(MAKE\) coverage \\\n", release), (
+        "the coverage stage must be a plain `&& $(MAKE) coverage` link of the chain"
     )
-    assert re.search(fallback, release), (
-        "the coverage stage must run `[ stamp = 0 ] || { make coverage && check; }` — the "
-        "second check is what refuses a run the stamp withheld"
-    )
-    # The fallback runs before any stage that commits (Q5).
+    assert "stamp" not in release.lower(), "nothing the release runs may read a coverage stamp"
+    # Coverage runs before any stage that commits (Q5).
     assert order.index("coverage") < order.index("release-matrix"), (
         f"coverage must precede release-matrix; stages: {order}"
     )

@@ -142,6 +142,11 @@ def job_name(key: str) -> str:
     return RUNNER_LANES[key].name or gate_scope.goals(key)[0]
 
 
+def lane_job_pattern(name: str) -> "re.Pattern[str]":
+    """Return the pattern a job's name matches when it is a job of the lane named *name*."""
+    return re.compile(_LANE_JOB.format(name=re.escape(name)))
+
+
 def _record(key: str) -> "dict[str, str]":
     lane = RUNNER_LANES[key]
     record = {
@@ -237,7 +242,7 @@ def _judge_lane(
     key: str, name: str, jobs: "Sequence[Mapping[str, object]]", evidence: "Mapping[str, str]"
 ) -> "tuple[bool, str]":
     """Return whether lane *key* (job *name*) passed, and the line that says why."""
-    pattern = re.compile(_LANE_JOB.format(name=re.escape(name)))
+    pattern = lane_job_pattern(name)
     mine = [job for job in jobs if pattern.match(str(job.get("name", "")))]
     results = [_conclusion(job) for job in mine]
     ended = {r for r in results if r is not None and r != _PASSED and r not in _NOT_A_RESULT}

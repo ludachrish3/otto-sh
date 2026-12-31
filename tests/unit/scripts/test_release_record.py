@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 import scripts.local_gate_status as lgs
 import tests._fixtures.fake_gh as fg
@@ -22,11 +23,34 @@ assert _started is not None
 RUN = rr.RunIdentity(os.getpid(), _started)
 
 
+_PYPROJECT = (
+    '[tool.bumpversion]\ncurrent_version = "0.18.1"\n'
+    '[[tool.bumpversion.files]]\nfilename = "pyproject.toml"\n'
+    '[[tool.bumpversion.files]]\nfilename = "uv.lock"\n'
+    '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
+)
+
+
+def _judged(repo: TmpGitRepo, *, bed_run: "str | None" = "99") -> str:
+    """Start RUN's record on the real HEAD and record that GitHub's lanes were judged on it."""
+    head = repo.git("rev-parse", "HEAD").strip()
+    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
+    if bed_run:
+        rr.set_bed_run(repo.root, RUN, bed_run)
+        rr.set_bed_head(repo.root, RUN, bed_run, head)
+    return head
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> TmpGitRepo:
     """A scratch repo at version 0.18.1 with a bare ``origin``."""
     scratch = TmpGitRepo(tmp_path / "work")
-    scratch.write("pyproject.toml", '[tool.bumpversion]\ncurrent_version = "0.18.1"\n')
+    scratch.write("pyproject.toml", _PYPROJECT)
+    scratch.write("uv.lock", "otto-sh 0.18.1\n")
+    scratch.write("CHANGELOG.md", "# changes\n")
+    scratch.write("src/m.py", "x = 1\n")
+    scratch.write("tests/test_a.py", "")
+    scratch.write(".gitignore", "reports/\ntests/ignored_*.py\n")
     scratch.commit("base")
     bare = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, env=git_env(tmp_path))
@@ -36,8 +60,8 @@ def repo(tmp_path: Path) -> TmpGitRepo:
 
 
 def test_a_run_starts_pending_and_a_second_run_overwrites_a_certificate(repo: TmpGitRepo) -> None:
-    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
-    rr.certify(repo.root, RUN, head="h", tree="t", version="0.18.1")
+    head = _judged(repo)
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
     record = rr.read(repo.root)
     assert record is not None
     assert record.state == "certified"
@@ -54,23 +78,23 @@ def test_certify_landed_and_tip_certified_follow_the_lifecycle_of_one_run(repo: 
     other = rr.RunIdentity(RUN.pid, RUN.pid_started + 1)
     with pytest.raises(rr.ReleaseError):
         rr.certify(repo.root, RUN, head="h", tree="t", version="v")  # no pending yet
-    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
+    head = _judged(repo)
     with pytest.raises(rr.ReleaseError):
         rr.certify(repo.root, other, head="h", tree="t", version="v")  # another run
-    rr.certify(repo.root, RUN, head="h", tree="t", version="0.18.1")
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
     rr.mark_landed(repo.root, RUN, url="https://x/pull/1")
     record = rr.read(repo.root)
     assert record is not None
     assert (record.state, record.url, record.head, record.tree, record.version) == (
         "landed",
         "https://x/pull/1",
-        "h",
+        head,
         "t",
         "0.18.1",
     )
-    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
-    rr.certify(repo.root, RUN, head="m", tree="t2", version="0.18.1")
-    rr.tip_certified(repo.root, RUN, head="m", tree="t2", version="0.18.1")
+    head = _judged(repo)
+    rr.certify(repo.root, RUN, head=head, tree="t2", version="0.18.1")
+    rr.tip_certified(repo.root, RUN, head=head, tree="t2", version="0.18.1")
     record = rr.read(repo.root)
     assert record is not None
     assert record.state == "tip-certified"
@@ -123,6 +147,8 @@ def test_the_cli_writes_the_states_with_make_s_pid(repo: TmpGitRepo) -> None:
     _github_origin(repo)
     _copy_required(repo)
     assert _pending(repo, _gh(_all_success())) == 0
+    rr.set_bed_run(repo.root, RUN, "99")
+    rr.set_bed_head(repo.root, RUN, "99", repo.git("rev-parse", "HEAD").strip())
     assert rr.main(["--repo", str(repo.root), "certify", "--pid", pid, "--version", "0.18.1"]) == 0
     record = rr.read(repo.root)
     assert record is not None
@@ -171,8 +197,8 @@ def test_read_fields_prints_one_value_per_line_and_empty_for_none(
     fields = ["--repo", str(repo.root), "read", "--fields", "state,run.pid,run.pid_started,url"]
     assert rr.main(fields) == 0
     assert capsys.readouterr().out == "\n\n\n\n", "no record: every field empty"
-    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
-    rr.certify(repo.root, RUN, head="h", tree="t", version="0.18.1")
+    head = _judged(repo)
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
     rr.mark_landed(repo.root, RUN, url="https://x/pull/1")
     assert rr.main(fields) == 0
     out = capsys.readouterr().out
@@ -299,15 +325,15 @@ def test_certify_landed_and_tip_certified_carry_the_trusted_run(repo: TmpGitRepo
         assert record is not None
         return record.trusted_run, record.trusted_head
 
-    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
-    rr.certify(repo.root, RUN, head="h1", tree="t", version="0.18.1")
-    assert trusted() == ("u", "h")
+    head = _judged(repo)
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    assert trusted() == ("u", head)
     rr.mark_landed(repo.root, RUN, url="https://x/pull/1")
-    assert trusted() == ("u", "h")
-    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
-    rr.certify(repo.root, RUN, head="h1", tree="t", version="0.18.1")
-    rr.tip_certified(repo.root, RUN, head="h1", tree="t", version="0.18.1")
-    assert trusted() == ("u", "h")
+    assert trusted() == ("u", head)
+    _judged(repo)
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    rr.tip_certified(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    assert trusted() == ("u", head)
 
 
 def test_an_old_record_without_trusted_fields_still_reads(repo: TmpGitRepo) -> None:
@@ -355,3 +381,386 @@ def test_pending_prints_one_skip_line_per_evidence_entry(
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == len(release_stages.EVIDENCE)
     assert all(line.startswith("skipped ") for line in lines)
+
+
+def test_the_bed_run_rides_every_later_state_and_a_new_pending_drops_it(repo: TmpGitRepo) -> None:
+    other = rr.RunIdentity(RUN.pid, RUN.pid_started + 1)
+    with pytest.raises(rr.ReleaseError):
+        rr.set_bed_run(repo.root, RUN, "11")  # no pending yet
+    head = repo.git("rev-parse", "HEAD").strip()
+    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
+    with pytest.raises(rr.ReleaseError):
+        rr.set_bed_run(repo.root, other, "11")  # pending by another run
+    rr.set_bed_run(repo.root, RUN, "11")
+    rr.set_bed_head(repo.root, RUN, "11", head)
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.state, record.bed_run, record.bed_head) == ("pending", "11", head)
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.bed_run, record.bed_head) == ("11", head)
+    rr.mark_landed(repo.root, RUN, url="u")
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.bed_run, record.bed_head) == ("11", head)
+    _judged(repo, bed_run="12")
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    rr.tip_certified(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.bed_run, record.bed_head) == ("12", head)  # kept, with an id
+    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.bed_run, record.bed_head) == (None, None)  # a restart holds the new run only
+
+
+def test_a_record_written_before_the_bed_run_existed_reads_with_none(repo: TmpGitRepo) -> None:
+    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
+    path = repo.root / rr.RECORD
+    data = json.loads(path.read_text())
+    del data["bed_run"]
+    path.write_text(json.dumps(data))
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.bed_run is None
+    assert rr.read_fields(record, ["bed_run"]) == [""]
+
+
+# --- certification needs the judgement of GitHub's lanes, and holds the code to it ---
+
+
+def _certify(repo: TmpGitRepo, head: "str | None" = None) -> None:
+    head = head or repo.git("rev-parse", "HEAD").strip()
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.2")
+
+
+def test_certify_refuses_a_record_that_holds_no_bed_run(repo: TmpGitRepo) -> None:
+    _judged(repo, bed_run=None)
+    with pytest.raises(rr.ReleaseError, match="no run of the bed lanes"):
+        _certify(repo)
+
+
+def test_certify_refuses_a_record_whose_run_was_never_judged(repo: TmpGitRepo) -> None:
+    head = repo.git("rev-parse", "HEAD").strip()
+    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
+    rr.set_bed_run(repo.root, RUN, "99")  # started, but `wait` never judged it
+    with pytest.raises(rr.ReleaseError, match="never judged"):
+        _certify(repo)
+
+
+def test_set_bed_head_needs_a_pending_record_and_is_dropped_by_a_restart(repo: TmpGitRepo) -> None:
+    with pytest.raises(rr.ReleaseError):
+        rr.set_bed_head(repo.root, RUN, "99", "h")
+    head = _judged(repo)
+    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.bed_head is None
+
+
+def test_what_the_release_writes_after_the_judgement_may_differ_from_the_judged_head(
+    repo: TmpGitRepo,
+) -> None:
+    """The changelog, the version files bump-my-version names and pyproject itself."""
+    _judged(repo)
+    repo.write("CHANGELOG.md", "# changes\n\n## 0.18.2\n")
+    repo.write("uv.lock", "otto-sh 0.18.2\n")
+    repo.write("pyproject.toml", _PYPROJECT.replace("0.18.1", "0.18.2"))
+    repo.commit("bump")
+    _certify(repo)
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.state == "certified"
+
+
+def test_a_recertification_that_commits_only_the_changelog_certifies(repo: TmpGitRepo) -> None:
+    _judged(repo)
+    repo.write("CHANGELOG.md", "# changes\n\n## 0.18.1 regenerated\n")
+    repo.commit("docs(changelog): regenerate")
+    _certify(repo)
+    _judged(repo)  # and one that commits nothing
+    _certify(repo)
+
+
+def test_a_source_commit_made_after_the_judgement_is_refused(repo: TmpGitRepo) -> None:
+    _judged(repo)
+    repo.write("src/m.py", "x = 2\n")
+    repo.write("CHANGELOG.md", "# changes\n\nmore\n")
+    repo.commit("fix: while docs ran")
+    with pytest.raises(rr.ReleaseError, match=r"src/m\.py"):
+        _certify(repo)
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.state == "pending"
+
+
+def test_a_head_that_does_not_descend_from_the_judged_one_is_refused(repo: TmpGitRepo) -> None:
+    _judged(repo)
+    repo.git("checkout", "-q", "--orphan", "other")
+    repo.write("CHANGELOG.md", "# other\n")
+    repo.commit("unrelated")
+    with pytest.raises(rr.ReleaseError, match="ancestor"):
+        _certify(repo)
+
+
+@pytest.mark.parametrize("how", ["staged", "unstaged", "ignored source"])
+def test_a_dirty_checkout_is_refused_at_certification(repo: TmpGitRepo, how: str) -> None:
+    _judged(repo)
+    if how == "ignored source":
+        repo.write("tests/ignored_x.py", "x = 1\n")
+    else:
+        repo.write("src/m.py", "x = 3\n")
+    if how == "staged":
+        repo.git("add", "src/m.py")
+    with pytest.raises(rr.ReleaseError, match=r"ignored_x\.py|m\.py"):
+        _certify(repo)
+
+
+def test_the_files_the_bump_writes_are_read_from_the_configuration(repo: TmpGitRepo) -> None:
+    assert rr.release_written_files(repo.root, "HEAD") == {
+        "CHANGELOG.md",
+        "pyproject.toml",
+        "uv.lock",
+    }
+
+
+def test_a_judged_head_belongs_to_the_run_and_the_release_that_read_it(repo: TmpGitRepo) -> None:
+    head = _judged(repo, bed_run=None)
+    rr.set_bed_run(repo.root, RUN, "99")
+    other = rr.RunIdentity(RUN.pid, RUN.pid_started + 1)
+    with pytest.raises(rr.ReleaseError, match="by"):
+        rr.set_bed_head(repo.root, other, "99", head)  # another release
+    with pytest.raises(rr.ReleaseError, match="run 99"):
+        rr.set_bed_head(repo.root, RUN, "12", head)  # another run of the lanes than the judged one
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.bed_head is None
+    rr.set_bed_head(repo.root, RUN, "99", head)
+
+
+# --- the version files change by the version and nothing else ---
+
+
+def _real_config() -> "dict[str, object]":
+    import tomli
+
+    from tests._fixtures.paths import CHECKOUT_ROOT
+
+    return tomli.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())["tool"]["bumpversion"]
+
+
+def _versions() -> "tuple[str, str, str]":
+    """The version the checkout's own files are at, the next patch, and one that is no next.
+
+    The checkout may be at a pre-release (``1.2.0rc1``), so the numbers come from the parsed one.
+    """
+    old = str(_real_config()["current_version"])
+    at = Version(old)
+    return old, f"{at.major}.{at.minor}.{at.micro + 1}", f"{at.major}.{at.minor}.{at.micro + 9}"
+
+
+_OLD, _NEW, _WRONG = _versions()
+
+
+def _real_release_repo(repo: TmpGitRepo) -> "tuple[list[str], str]":
+    """The scratch repo holds the checkout's own bump files (its pyproject, lock, version
+    constant and skill pages), at the version the checkout is at; returns the files and HEAD."""
+    from tests._fixtures.paths import CHECKOUT_ROOT
+
+    files = [entry["filename"] for entry in _real_config()["files"]]  # type: ignore[union-attr]
+    for name in files:
+        repo.write(name, (CHECKOUT_ROOT / name).read_text())
+    lock = repo.root / "uv.lock"
+    # another package at the very version number the release moves from
+    lock.write_text(lock.read_text() + f'\n[[package]]\nname = "other"\nversion = "{_OLD}"\n')
+    repo.write("CHANGELOG.md", "# changes\n")
+    repo.commit("real files")
+    return files, _judged(repo)
+
+
+def _bump(repo: TmpGitRepo, files: "list[str]", old: str = _OLD, new: str = _NEW) -> None:
+    """What bump-my-version does: each file's `search` becomes its `replace`."""
+    for entry in _real_config()["files"]:  # type: ignore[union-attr]
+        path = repo.root / entry["filename"]
+        search = entry["search"].format(current_version=old)
+        replace = entry["replace"].format(new_version=new)
+        text = path.read_text()
+        assert search in text, entry["filename"]
+        path.write_text(text.replace(search, replace))
+    repo.write("CHANGELOG.md", "# changes\n\n## new\n")
+    repo.commit("bump")
+
+
+def _certify_version(repo: TmpGitRepo, version: str = _NEW) -> None:
+    rr.certify(
+        repo.root,
+        RUN,
+        head=repo.git("rev-parse", "HEAD").strip(),
+        tree="t",
+        version=version,
+    )
+
+
+def test_a_real_bump_of_every_version_file_is_certified(repo: TmpGitRepo) -> None:
+    files, _ = _real_release_repo(repo)
+    assert len(files) > 3
+    _bump(repo, files)
+    _certify_version(repo)
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.state == "certified"
+
+
+def test_a_changed_constant_beside_the_bump_is_refused(repo: TmpGitRepo) -> None:
+    files, _ = _real_release_repo(repo)
+    _bump(repo, files)
+    path = repo.root / "src/otto/home_root.py"
+    path.write_text(path.read_text() + "EVIL = 1\n")
+    repo.commit("code in the version file")
+    with pytest.raises(rr.ReleaseError, match=r"src/otto/home_root\.py"):
+        _certify_version(repo)
+
+
+def test_a_changed_dependency_line_in_pyproject_is_refused(repo: TmpGitRepo) -> None:
+    files, _ = _real_release_repo(repo)
+    _bump(repo, files)
+    path = repo.root / "pyproject.toml"
+    path.write_text(path.read_text().replace("typer", "typerx", 1))
+    repo.commit("a dependency")
+    with pytest.raises(rr.ReleaseError, match=r"pyproject\.toml"):
+        _certify_version(repo)
+
+
+def test_a_recertification_with_a_change_in_a_version_file_is_refused(repo: TmpGitRepo) -> None:
+    _real_release_repo(repo)
+    path = repo.root / "src/otto/home_root.py"
+    path.write_text(path.read_text() + "EVIL = 1\n")
+    repo.commit("code in the version file")
+    with pytest.raises(rr.ReleaseError, match=r"src/otto/home_root\.py"):
+        _certify_version(repo, _OLD)
+
+
+def test_a_bump_to_a_version_other_than_the_certified_one_is_refused(repo: TmpGitRepo) -> None:
+    files, _ = _real_release_repo(repo)
+    _bump(repo, files)
+    with pytest.raises(rr.ReleaseError, match=r"home_root\.py|pyproject\.toml|uv\.lock"):
+        _certify_version(repo, _WRONG)
+
+
+def test_the_list_of_files_is_the_one_at_the_judged_commit_not_the_checkout_s(
+    repo: TmpGitRepo,
+) -> None:
+    """A file added to the configuration after the judgement is not on the list."""
+    _judged(repo)
+    repo.write("pyproject.toml", _PYPROJECT + '[[tool.bumpversion.files]]\nfilename = "src/m.py"\n')
+    repo.write("src/m.py", "x = 2\n")
+    repo.commit("widen the list and use it")
+    with pytest.raises(rr.ReleaseError, match=r"src/m\.py"):
+        _certify(repo)
+
+
+def test_a_head_that_is_not_the_one_certified_is_refused(repo: TmpGitRepo) -> None:
+    """The commit compared is the one named; HEAD must still be it when the check ends."""
+    judged = _judged(repo)
+    repo.write("CHANGELOG.md", "# changes\n\nmore\n")
+    repo.commit("later")
+    with pytest.raises(rr.ReleaseError, match="HEAD is"):
+        rr.certify(repo.root, RUN, head=judged, tree="t", version="0.18.2")
+
+
+def test_an_untracked_file_in_a_root_the_preflight_names_is_refused_at_certification(
+    repo: TmpGitRepo,
+) -> None:
+    _judged(repo)
+    repo.write("web/src/x.test.ts", "")
+    with pytest.raises(rr.ReleaseError, match=r"web/src/x\.test\.ts"):
+        _certify(repo)
+
+
+def test_the_cli_certifies_the_tree_of_the_commit_it_named(repo: TmpGitRepo) -> None:
+    head = _judged(repo)
+    pid = str(os.getpid())
+    assert rr.main(["--repo", str(repo.root), "certify", "--pid", pid, "--version", "0.18.1"]) == 0
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.head == head
+    assert record.tree == repo.git("rev-parse", f"{head}^{{tree}}").strip()
+
+
+def _move_a_line(repo: TmpGitRepo, name: str) -> None:
+    """Swap two neighbouring lines of *name*: the same lines, one of them moved."""
+    path = repo.root / name
+    lines = path.read_text().splitlines(keepends=True)
+    at = next(i for i in range(len(lines) - 1) if lines[i] != lines[i + 1] and lines[i].strip())
+    lines[at], lines[at + 1] = lines[at + 1], lines[at]
+    path.write_text("".join(lines))
+    repo.commit("move a line")
+
+
+def test_a_line_that_only_moves_in_a_version_file_is_refused_in_a_bump(repo: TmpGitRepo) -> None:
+    files, _ = _real_release_repo(repo)
+    _bump(repo, files)
+    _move_a_line(repo, "src/otto/home_root.py")
+    with pytest.raises(rr.ReleaseError, match=r"src/otto/home_root\.py"):
+        _certify_version(repo)
+
+
+def test_a_line_that_only_moves_in_a_version_file_is_refused_in_a_recertification(
+    repo: TmpGitRepo,
+) -> None:
+    _real_release_repo(repo)
+    _move_a_line(repo, "src/otto/home_root.py")
+    with pytest.raises(rr.ReleaseError, match=r"src/otto/home_root\.py"):
+        _certify_version(repo, _OLD)
+
+
+def test_a_line_removed_and_one_added_elsewhere_is_refused(repo: TmpGitRepo) -> None:
+    files, _ = _real_release_repo(repo)
+    _bump(repo, files)
+    path = repo.root / "src/otto/home_root.py"
+    lines = path.read_text().splitlines(keepends=True)
+    path.write_text("".join(lines[:5] + lines[6:]) + lines[5])  # one line to the end
+    repo.commit("move to the end")
+    with pytest.raises(rr.ReleaseError, match=r"src/otto/home_root\.py"):
+        _certify_version(repo)
+
+
+# --- a certificate is not replaced by another commit ---
+
+
+def test_tip_certified_changes_the_state_only(repo: TmpGitRepo) -> None:
+    head = _judged(repo)
+    rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    repo.write("CHANGELOG.md", "# moved on\n")
+    moved = repo.commit("a commit nobody tested")
+    with pytest.raises(rr.ReleaseError, match="certified"):
+        rr.tip_certified(repo.root, RUN, head=moved, tree="t", version="0.18.1")
+    with pytest.raises(rr.ReleaseError, match="certified"):
+        rr.tip_certified(repo.root, RUN, head=head, tree="other", version="0.18.1")
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.state, record.head) == ("certified", head)
+    rr.tip_certified(repo.root, RUN, head=head, tree="t", version="0.18.1")
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.state, record.head, record.tree) == ("tip-certified", head, "t")
+
+
+def test_the_cli_refuses_to_certify_main_s_tip_after_the_checkout_moved(
+    repo: TmpGitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _judged(repo)
+    pid = str(os.getpid())
+    assert rr.main(["--repo", str(repo.root), "certify", "--pid", pid, "--version", "0.18.1"]) == 0
+    repo.write("CHANGELOG.md", "# moved on\n")
+    repo.commit("a commit nobody tested")
+    assert (
+        rr.main(["--repo", str(repo.root), "tip-certified", "--pid", pid, "--version", "0.18.1"])
+        == 1
+    )
+    assert "certified" in capsys.readouterr().err
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.state, record.head) == ("certified", head)

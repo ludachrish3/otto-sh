@@ -1930,7 +1930,7 @@ and the vocabulary guard are CI's, and make targets for working checks). A tip w
 stamped lane runs nothing here. It skips the one **live** lane, `make check-breaking`: it depends
 on the pushed range and the push runs it (`.githooks/pre-push`), so a stamp
 for it would certify the wrong thing. `make coverage-bed` (or its parts that are not hosted)
-is the suite lane of every `BED_REACH` tip, a pass/fail lane that leaves no coverage stamp; `make
+is the suite lane of every `BED_REACH` tip, a pass/fail lane; `make
 coverage` is never a tip lane. `uv run python scripts/gate_tip.py --dry-run`
 lists the lanes without running them and `--force` re-runs lanes that are
 already stamped. Every run ends with a timing table, and each stamp records
@@ -2124,19 +2124,16 @@ worktree of the clone shares them. They are keyed by the tree hash and not the
 commit because the tree is what an amend, a squash on the branch or a rebase
 that changes nothing inherits, so the gate you ran stays valid for it. The
 PR's CI and the `local-gate` status are per sha, though: push the final head,
-then `make gate-status`, and the head that lands is the one they are green on. Like the
-coverage stamp, a stamp is a committed-tree contract: a dirty
+then `make gate-status`, and the head that lands is the one they are green on. A stamp is a committed-tree contract: a dirty
 tracked tree, or an untracked file the lanes would import, is refused, and so
 is any command-line variable other than `BASE=`, `LOCAL_LANES=` and the release's own knobs,
 `BUMP=` and `NEW_VERSION=` (the Makefile's
-`COVERAGE_STAMP_HARMLESS`, which the release's nested `make gate-tip`
+`RELEASE_VARIABLES`, which the release's nested `make gate-tip`
 inherits); `make gate-tip X=...` is refused. `BASE=` is the one control a
-landing passes, and `LOCAL_LANES=` asks for more lanes, never fewer. The runner shares the coverage stamp's
-boundary for the environment, too: `PYTEST_ADDOPTS`, `MAKEFLAGS`, `MFLAGS`, an
+landing passes, and `LOCAL_LANES=` asks for more lanes, never fewer. The runner clears the environment, too: `PYTEST_ADDOPTS`, `MAKEFLAGS`, `MFLAGS`, an
 environment `BASE`, `BED_LABS` and `CONFORMANCE_CELLS` (a sample is not the lane) are
 cleared before a lane runs. Everything else in your environment reaches the lanes
-undetected: the same boundary the coverage stamp has, and you are trusted on it as on
-intermediate commits.
+undetected, and you are trusted on it as on intermediate commits.
 
 No lane in a landing's gate writes a tracked file by design: the conformance bed and `kmodcov` verify against the committed matrices, and the release's matrix stages are the only writers (`make release-matrix`, `make release-kmodcov-matrix`). A lane can still leave tracked dirt by accident (`coverage-bed` reaches the dashboard's dist rule, whose `make web` regenerates the tracked `web/src/api/*.gen.ts`; types that drifted from the API leave them changed, as would a rewritten matrix). Such a lane is not stamped: the runner names the dirty paths and refuses to stamp it, so commit the regenerated files (or find what rewrote them) and gate again.
 
@@ -2186,54 +2183,10 @@ The second is honest about what it skips: `make gate-status` posts no
 request cannot land without [the hotfix](#hotfix)'s bypass. (The
 test-isolation guard is not on that list: nightly's `unit-repeat` job runs it.)
 
-`scripts/coverage_stamp.py check` stays exact-tree, and `make release` uses
-it that way: it reads the stamp before any of its stages commits, and no
-landing commits the matrices, so the release's tree is one a landing could
-have stamped. Gate stamps carried between trees are for the landing's gate,
-never the release's.
-
-### The coverage stamp
-
-`make coverage` leaves a **stamp** when every leg passes: a small JSON file
-under the clone's common git dir (`.git/otto-coverage-stamps/<tree>.json`,
-shared by every worktree) naming the committed tree it gated
-(`git rev-parse HEAD^{tree}`), the primary interpreter it ran under, the
-threshold and selection, and a digest of the built web assets. `make release`
-checks the stamp first and, when HEAD's tree has no valid one, runs
-`make coverage` itself before any test stage, and before any stage that
-commits, and checks again; its own matrix
-(`make nox-release`) then runs only the bed half on the canary
-(`tests_bed`), because the primary's session is what the stamp proves and
-the non-primary hostless halves are main's CI.
-
-The stamp is a committed-tree contract, like a lane stamp: a run over
-modified or staged tracked files, over an untracked file under `src/` or a
-`testpaths` root in `pyproject.toml` (the live checkout would import it),
-under a venv on anything but the primary interpreter, or with ANY variable
-on the make command line (`BUMP=` and `NEW_VERSION=` excepted — they are
-the release's own; an environment `PYTEST_ADDOPTS` is simply cleared) still runs
-every leg and is **not stamped** — the first lines of the run say why. An
-untracked file anywhere else (`tests/_fixtures/`, `scripts/`) does not
-block the stamp; the run lists it, and you should add it before you gate,
-because the legs may import it while the committed tree lacks it. Only
-`make coverage` stamps: `make all` and `make validate` run the same coverage
-legs but leave no stamp. Commit, then `make coverage`, and the release will
-find the stamp. A landing never writes a coverage stamp: its suite lane is
-`make coverage-bed` ([gating a branch](#gating-a-branch-before-it-lands)), and
-`make coverage` is the release's certificate (and the by-hand working check
-before `make release`). So a release tip usually has no coverage stamp: run
-`make coverage` on it before `make release` when you want the suite's twenty
-minutes to be yours and not the release's; either way the floor is enforced
-on the released tree.
-
-The landing's own gate is stamped lane by lane, which is a different contract:
-see [The landing's gate is stamped](#the-landings-gate-is-stamped).
-
-The release reads the same rules. A dirty tree, a non-primary venv or a
-command-line variable stops the release at once; only a missing or
-mismatched stamp runs `make coverage`. So `make release` with any
-command-line variable but `BUMP=` or `NEW_VERSION=` is refused before any
-test stage runs, rather than gated at a custom setting and released.
+A release does not use these stamps: it always runs its own tests, and
+what ties them to its commit is the commit itself (`release-preflight` refuses
+a checkout that differs from it; see [the release
+process](release_process.md)).
 
 ## Keeping your branch up to date
 
@@ -2390,8 +2343,7 @@ legs stop after 60 minutes (`COVERAGE_TIMEOUT`), and `conformance-bed` and
 environment ({ref}`slower-machines`). `COVERAGE_TIMEOUT` then takes the same
 value, so if yours is under 60 minutes, set `COVERAGE_TIMEOUT` too.
 Set on the make command line instead, like any variable there, either cap marks
-that `make coverage` run as overridden, so the run is not stamped, and
-`make gate-tip` refuses it outright. The caps are separate from pytest-timeout's
+that run as overridden: `make release` and `make gate-tip` refuse it outright. The caps are separate from pytest-timeout's
 per-test limit (`timeout` in `pyproject.toml`).
 
 (slower-machines)=
@@ -2422,8 +2374,8 @@ Scale them by how much slower the machine is; three times is a reasonable
 start. Neither the Makefile nor the noxfile names them: every lane and nox
 session inherits your environment, the suite's `OTTO_*` strip lets
 `OTTO_INIT_TIMEOUT` through on purpose, the lab and e2e tests hand it to the
-otto they run, and a stamped lane
-(`make coverage`, `make gate-tip`) still stamps. `OTTO_INIT_TIMEOUT` is otto's
+otto they run, and a lane
+(`make coverage`, `make gate-tip`) still runs with it. `OTTO_INIT_TIMEOUT` is otto's
 own setting, described under
 [Shell readiness timeout](configuration/host-options.md#shell-readiness-timeout).
 `PYTEST_TIMEOUT` is pytest-timeout's, and does not override a test's own
@@ -4215,19 +4167,6 @@ tree. Timing is a report and
 never evidence: the pre-push check does not read it, a stamp without it (or
 with a malformed one) is evidence all the same, and a failure while
 measuring leaves the lane's verdict and stamp untouched.
-
-The [coverage stamp](#the-coverage-stamp) itself records the run per leg:
-its `timing` has `started`, `finished`, `elapsed_s`, `nproc`, `workers` (the
-`-n` count the Makefile passed, `COVERAGE_WORKERS`), `legs` (a list, in run
-order: `dashboard`, `coverage-python`, `coverage-python-serial` — which
-includes the unit-outliers report printed after it — and `coverage-ts`, each
-with its `seconds`) and `junit`. No verb prints it: read the stamp file,
-`<git common dir>/otto-coverage-stamps/<tree>.json`. The legs are marked by
-`coverage_stamp.py mark <leg>` lines after the Makefile's legs. A mark
-records only onto the record a stamped run's `start` wrote; with none (`make
-coverage-python` alone, `make all`) it is a silent no-op, a failed run's
-leftover record takes marks until the next `start` rewrites it, and a mark
-is never a leg's verdict.
 
 `make gate-tip` ends with the table for the run — elapsed, outcome
 (`stamped`, `already stamped`, `red`, `not stamped`, `hosted`, `live at push`, or
