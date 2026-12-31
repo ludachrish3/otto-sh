@@ -275,6 +275,7 @@ MAINTAINER_TARGETS = frozenset(
         "lint-python",
         "lint-ts",
         "lock-check",
+        "module-guests",
         "monitor-fixtures",
         "netcat-compatibility",
         "nox",

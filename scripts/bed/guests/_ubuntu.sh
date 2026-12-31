@@ -459,7 +459,7 @@ ubuntu_install() {
     if [ -n "$ON_DEMAND" ]; then
         # Not started with the host: something that wants the guest starts it. A unit that was
         # enabled is not any more (read back: a state that cannot be read is no answer); one
-        # that runs is left running.
+        # that runs is left running here and stopped by `start`.
         local unit_state
         systemctl disable "$UNIT" || true
         unit_state=$(systemctl is-enabled "$UNIT" 2>/dev/null) || true
