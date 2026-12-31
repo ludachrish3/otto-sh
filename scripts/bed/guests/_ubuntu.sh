@@ -24,6 +24,17 @@
 #   ubuntu_check_program a refusal of `start` about the program, once it and the unit are there
 #   ubuntu_host_start    what `start` does to the host before the guest's disk is touched
 #
+# Two things the renderer says about a guest and a script chooses, both read here:
+#
+#   DISK_KIND   `fresh` when the guest's unit makes the overlay anew at each start (the unit's own
+#               `prepare`, the only place that makes it: this file makes none and asks for none),
+#               `kept` when the overlay is made once, by `start`. A fresh guest also has an ssh
+#               host key of its own, made once by `install` and put in its seed, since its disk,
+#               and the key on it, is new at each start.
+#   ON_DEMAND   `1` when the unit is installed and not enabled: `install` leaves it disabled and
+#               `start` prepares everything a start needs and does not start it. A script sets it
+#               in ubuntu_choose.
+#
 # Whether the guest restarts is _lib.sh's: the record hashes the program, the unit and the three
 # seed files, which guest_files_of below lists.
 #
@@ -40,6 +51,7 @@ KVM_DEVICE=/dev/kvm
 FETCH_FREE_MB=3072
 ACCEL=tcg
 ACCEL_WHY=
+ON_DEMAND=
 ARCH=
 ELEMENT=
 UNIT=
@@ -48,6 +60,8 @@ WRAPPER=
 OVERLAY=
 ISO=
 DISK_GB=
+DISK_KIND=
+HOST_KEY=
 IMAGE_URL=
 IMAGE_SHA=
 IMAGE_NAME=
@@ -91,10 +105,15 @@ ubuntu_facts() {
     local facts pin
     ARCH=$(dpkg --print-architecture)
     facts=$(ubuntu_render --facts)
-    IFS=$'\t' read -r ELEMENT UNIT HOME_DIR WRAPPER OVERLAY ISO DISK_GB <<<"$facts"
-    if [ -z "$DISK_GB" ]; then
-        bed_fail "the renderer's facts have fewer than seven fields: '$facts'"
+    IFS=$'\t' read -r ELEMENT UNIT HOME_DIR WRAPPER OVERLAY ISO DISK_GB DISK_KIND <<<"$facts"
+    if [ -z "$DISK_KIND" ]; then
+        bed_fail "the renderer's facts have fewer than eight fields: '$facts'"
     fi
+    case $DISK_KIND in
+    fresh | kept) ;;
+    *) bed_fail "the renderer's disk kind for $ELEMENT is '$DISK_KIND', not fresh or kept" ;;
+    esac
+    HOST_KEY=$HOME_DIR/ssh_host_ed25519_key
     pin=$(ubuntu_render --image-pin "$ARCH")
     read -r IMAGE_URL IMAGE_SHA IMAGE_NAME <<<"$pin"
     if [ -z "$IMAGE_NAME" ]; then
@@ -156,15 +175,17 @@ ubuntu_sha_of() {
 # ubuntu_check_image [hash]: the image must be the pin, and the refusal is made before anything is
 # downloaded or changed. Fills NEED_FETCH when the image is missing and no overlay waits for it
 # (`install` downloads it; `start` says so). An overlay whose image is gone, or an image that is
-# not the pin, is refused: the overlay's own image is not known. A settled `start` does not
-# hash the image (`install` did); one that makes an overlay does.
+# not the pin, is refused: the overlay's own image is not known. A guest whose disk is fresh has
+# no overlay that waits for its image: the unit makes one over it at each start, so the image is
+# what it needs, and a missing one is fetched. A settled `start` does not hash the image
+# (`install` did); one that makes an overlay does, and so does one of a fresh guest.
 ubuntu_check_image() {
     local home=$BED_SYSROOT$HOME_DIR way
     way="stop $UNIT if it runs (its open files hold their room), delete both $home/$IMAGE_NAME"
     way="$way and $home/$OVERLAY, and provision again; that makes a new guest"
     NEED_FETCH=
     if [ ! -e "$home/$IMAGE_NAME" ]; then
-        [ ! -e "$home/$OVERLAY" ] || bed_fail "$home/$OVERLAY has no image, and its own is not known: $way"
+        [ "$DISK_KIND" = fresh ] || [ ! -e "$home/$OVERLAY" ] || bed_fail "$home/$OVERLAY has no image, and its own is not known: $way"
         NEED_FETCH=1
         return 0
     fi
@@ -232,8 +253,28 @@ ubuntu_stage_seed() {
         mv "$home/seed.new" "$home/seed.discard"
         rm -rf "$home/seed.discard"
     fi
-    sudo -u vagrant python3 -B "$RENDERER" --dest "$home/seed.staging" "${UBUNTU_GUEST_ARGS[@]}"
+    local key_args=()
+    if [ "$DISK_KIND" = fresh ]; then
+        key_args=(--host-key "$BED_SYSROOT$HOST_KEY")
+    fi
+    sudo -u vagrant python3 -B "$RENDERER" --dest "$home/seed.staging" "${UBUNTU_GUEST_ARGS[@]}" "${key_args[@]}"
     mv "$home/seed.staging" "$home/seed.new"
+}
+
+# ubuntu_host_key: a guest whose disk is fresh gets its ssh host key here, once, and keeps it: it
+# is made as vagrant under a part name and moved into place, the public half first, so that the
+# private half's presence says both are whole. A cut leaves a part, or a public half alone, which
+# the next run replaces. It is in the seed, so the guest has the same key at each start.
+ubuntu_host_key() {
+    local key=$BED_SYSROOT$HOST_KEY
+    [ "$DISK_KIND" = fresh ] || return 0
+    if [ -e "$key" ] && [ -e "$key.pub" ]; then
+        return 0
+    fi
+    rm -f "$key" "$key.pub" "$key.part" "$key.part.pub"
+    sudo -u vagrant ssh-keygen -q -t ed25519 -N '' -C "$ELEMENT" -f "$key.part"
+    mv "$key.part.pub" "$key.pub"
+    mv "$key.part" "$key"
 }
 
 # ubuntu_seed_complete DIR: the three files cloud-localds reads are all there.
@@ -311,8 +352,9 @@ ubuntu_check_seed() {
             SEED_MOVE=$SEED_DIFFERS
         fi
     fi
-    # The image is hashed when an overlay is to be made over it, and only then.
-    if [ -n "$SEED_MOVE" ] || [ ! -e "$home/$OVERLAY" ]; then
+    # The image is hashed when an overlay is to be made over it, and only then. The unit of a
+    # fresh guest makes one at each start.
+    if [ -n "$SEED_MOVE" ] || [ "$DISK_KIND" = fresh ] || [ ! -e "$home/$OVERLAY" ]; then
         ubuntu_check_image hash
     else
         ubuntu_check_image
@@ -375,7 +417,8 @@ ubuntu_reseed() {
         chown vagrant:vagrant "$home/$ISO.part"
         mv "$home/$ISO.part" "$home/$ISO"
     fi
-    if [ ! -e "$home/$OVERLAY" ]; then
+    # A fresh guest's overlay is the unit's to make, at each start.
+    if [ "$DISK_KIND" = kept ] && [ ! -e "$home/$OVERLAY" ]; then
         ubuntu_make_stopped
         rm -f "$home/$OVERLAY.part"
         qemu-img create -f qcow2 -b "$HOME_DIR/$IMAGE_NAME" -F qcow2 "$home/$OVERLAY.part" "${DISK_GB}G"
@@ -410,9 +453,23 @@ ubuntu_install() {
     ubuntu_hook ubuntu_host_setup
     install -d -o vagrant -g vagrant "$BED_SYSROOT$HOME_DIR"
     ubuntu_fetch_image
+    ubuntu_host_key
     ubuntu_stage_seed
     ubuntu_write_files
-    bed_enable "$UNIT"
+    if [ -n "$ON_DEMAND" ]; then
+        # Not started with the host: something that wants the guest starts it. A unit that was
+        # enabled is not any more (read back: a state that cannot be read is no answer); one
+        # that runs is left running.
+        local unit_state
+        systemctl disable "$UNIT" || true
+        unit_state=$(systemctl is-enabled "$UNIT" 2>/dev/null) || true
+        if [ -z "$unit_state" ] || [ "$unit_state" = enabled ]; then
+            echo "$UNIT is not disabled: systemctl is-enabled says '${unit_state:-nothing}'" >&2
+            return 1
+        fi
+    else
+        bed_enable "$UNIT"
+    fi
 }
 
 # ubuntu_start: the whole of `start`: every refusal first, then the reseed and the restart.
@@ -424,6 +481,15 @@ ubuntu_start() {
     ubuntu_hook ubuntu_check_program
     ubuntu_check_seed
     ubuntu_hook ubuntu_host_start
+    if [ -n "$ON_DEMAND" ]; then
+        # Everything a start needs, and no start: a guest that runs is stopped before its seed
+        # changes, the unit is loaded, and no record says it was started with these files.
+        ubuntu_make_stopped
+        ubuntu_reseed
+        systemctl daemon-reload
+        rm -f "$BED_SYSROOT$GUEST_RECORDS/started-$ELEMENT"
+        return 0
+    fi
     ubuntu_reseed
     guest_start "$ELEMENT"
     guest_finish

@@ -5,10 +5,11 @@
 # the journal names each step as it starts (`otto-bed: <role> <install|start>`), so a wait that
 # ends names the step it stopped at.
 #
-# The run file is /etc/otto-bed/run, which scripts/bed/runner_bed.py mounts: one line, the host's
-# id (test1 to test4, a row of hosts.json) and then the guest scripts of scripts/bed/guests/ the
-# host runs, in order. The hostname is no key: test4's is `zephyr`. The runner works the line out
-# from the lab file; the image has no otto.
+# The run file is /etc/otto-bed/run, which scripts/bed/runner_bed.py mounts. Its first line is the
+# host's id (test1 to test4, a row of hosts.json) and then the guest scripts of scripts/bed/guests/
+# the host runs, in order. An optional second line, `accel=kvm|tcg`, is the accelerator the runner
+# asks of the guests, and is exported as BED_ACCEL. The hostname is no key: test4's is `zephyr`.
+# The runner works the lines out from the lab file; the image has no otto.
 #
 # The image (a target of the Dockerfile here, chosen by what the host runs) carries the packages
 # of the host's roles and guest scripts: the build ran `<script> packages`. So `install` fetches
@@ -28,6 +29,13 @@ run_file=${BED_SYSROOT:-}/etc/otto-bed/run
     exit 1
 }
 read -r key guests <"$run_file" || [ -n "$key" ]
+# An optional second line, accel=kvm|tcg, is the accelerator the runner asks of the guests. A run
+# file without it exports nothing, and a guest script then takes its own.
+accel_line=
+{
+    read -r _ || true
+    read -r accel_line || true
+} <"$run_file"
 roles=$(python3 "$hosts" get "host.$key.roles")
 
 for role in base $roles; do
@@ -45,6 +53,9 @@ export BED_KVM=1
 # (ubuntu_modules.sh asks the renderer which guest runs on this hop). The hostname is no key:
 # test4's is `zephyr`.
 export BED_KEY=$key
+case $accel_line in
+accel=*) export BED_ACCEL=${accel_line#accel=} ;;
+esac
 # systemd gives a system service no HOME, which a login on a VM always has.
 export HOME=${HOME:-/root}
 for script in $guests; do

@@ -74,11 +74,11 @@ def test_a_first_run_writes_the_guests_files_and_starts_it_once(bed):
     assert (bed.state / "enabled" / bed.unit).exists()
     assert (bed.home / IMAGE).read_bytes() == IMAGE_BYTES
     seed = bed.home / "seed"
-    assert (seed / "user-data").read_text() == render_user_data(guest)
+    assert (seed / "user-data").read_text() == render_user_data(guest, bed.host_key)
     assert (seed / "meta-data").read_text() == render_meta_data(guest)
     assert (seed / "network-config").read_text() == render_network_config(guest)
     assert (bed.home / "seed.iso").is_file()
-    assert (bed.home / f"{guest.element}.qcow2").is_file()
+    assert not (bed.home / f"{guest.element}.qcow2").exists(), "the unit makes the disk at a start"
     assert restarts(install) == []
     assert restarts(start) == [bed.unit]
     assert bed.record.read_text().strip() == _fingerprint(bed)
@@ -146,7 +146,7 @@ def test_a_second_run_restarts_nothing_stops_nothing_and_writes_nothing(bed):
     assert bed.snapshot() == before
 
 
-def test_a_changed_unit_restarts_the_guest_and_keeps_its_disk(bed):
+def test_a_changed_unit_restarts_the_guest_and_start_leaves_a_file_at_the_overlay_path(bed):
     _converged(bed)
     disk = bed.home / f"{bed.guest.element}.qcow2"
     disk.write_text("the guest's disk\n")
@@ -161,16 +161,18 @@ def test_a_changed_unit_restarts_the_guest_and_keeps_its_disk(bed):
     assert unit.read_text() == render_unit(bed.guest, "amd64", "kvm"), "install puts it back"
 
 
-def test_a_changed_seed_stops_the_guest_drops_its_disk_and_makes_it_anew(bed):
+def test_a_changed_seed_stops_the_guest_and_drops_its_disk_and_makes_none(bed):
     _converged(bed)
-    (bed.home / f"{bed.guest.element}.qcow2").write_text("the guest's disk\n")
+    disk = bed.home / f"{bed.guest.element}.qcow2"
+    disk.write_text("the guest's disk\n")
     live = bed.home / "seed" / "user-data"
     live.write_text(live.read_text() + "# an older seed\n")
     _, start = _converged(bed)
     assert f"systemctl stop {bed.unit}" in start.calls
     assert restarts(start) == [bed.unit]
-    assert (bed.home / f"{bed.guest.element}.qcow2").read_text().startswith("fresh overlay on ")
-    assert live.read_text() == render_user_data(bed.guest)
+    assert not disk.exists()
+    assert bed.calls_matching(start, "qemu-img") == []
+    assert live.read_text() == render_user_data(bed.guest, bed.host_key)
 
 
 def test_a_unit_that_is_not_active_is_restarted_after_a_reload(bed):
@@ -189,6 +191,167 @@ def test_a_unit_that_is_down_after_its_restart_fails_the_run(bed):
     start = bed.run_guest("start", restart_leaves_down=True)
     assert start.returncode == 1
     assert f"left down: {bed.unit}" in start.stderr
+
+
+# --- the disk of each start, the host key, and a guest that is left stopped --------------
+
+
+def _enabled(bed: ModuleGuestBed) -> bool:
+    return (bed.state / "enabled" / bed.unit).exists()
+
+
+def test_the_script_makes_no_overlay_for_a_fresh_disk_guest(bed):
+    install, start = _converged(bed)
+    assert bed.guest.fresh_disk
+    assert bed.calls_matching(install, "qemu-img") == []
+    assert bed.calls_matching(start, "qemu-img") == []
+    assert not (bed.home / f"{bed.guest.element}.qcow2").exists()
+
+
+def test_a_fresh_disk_guest_does_not_refuse_an_overlay_that_has_no_image(bed):
+    """The overlay is the unit's, made over the image at each start: one left over from the last
+    start is nothing to refuse, and a start that finds the image gone says to run install."""
+    _converged(bed)
+    (bed.home / f"{bed.guest.element}.qcow2").write_text("the last start's disk\n")
+    (bed.home / IMAGE).unlink()
+    start = bed.run_guest("start")
+    assert start.returncode == 1
+    assert f"{IMAGE} is missing; run install first" in start.stderr
+    assert "has no image" not in start.stderr
+    install = bed.run_guest("install")
+    assert install.returncode == 0, install.stderr
+    assert (bed.home / IMAGE).read_bytes() == IMAGE_BYTES
+
+
+def test_the_image_is_held_to_its_pin_before_a_start_of_a_fresh_disk_guest_ends(bed):
+    _converged(bed)
+    (bed.home / f"{bed.guest.element}.qcow2").write_text("the last start's disk\n")
+    (bed.home / IMAGE).write_bytes(b"not the pinned image")
+    start = bed.run_guest("start")
+    assert start.returncode == 1
+    assert "is not the pinned image" in start.stderr
+    assert restarts(start) == []
+
+
+def test_the_host_key_is_made_once_and_kept(bed):
+    first_install, _ = _converged(bed)
+    key = bed.host_key.read_text()
+    seed = (bed.home / "seed" / "user-data").read_text()
+    [made] = bed.calls_matching(first_install, "ssh-keygen")
+    assert "-t ed25519" in made
+    assert f"-C {bed.guest.element}" in made
+    assert bed.host_key.with_name(bed.host_key.name + ".pub").read_text() == "public key 1\n"
+    assert not list(bed.home.glob("ssh_host_ed25519_key.part*"))
+    second_install, second_start = _converged(bed)
+    assert bed.calls_matching(second_install, "ssh-keygen") == []
+    assert bed.host_key.read_text() == key
+    assert (bed.home / "seed" / "user-data").read_text() == seed
+    assert '"ed25519_private": "private key 1\\n"' in seed
+    assert restarts(second_install) == []
+    assert restarts(second_start) == []
+
+
+def test_a_host_key_cut_off_before_it_was_whole_is_made_again(bed):
+    _converged(bed)
+    bed.host_key.unlink()
+    part = bed.host_key.with_name(bed.host_key.name + ".part")
+    part.write_text("half a key\n")
+    part.with_name(part.name + ".pub").write_text("half a key\n")
+    install = bed.run_guest("install")
+    assert install.returncode == 0, install.stderr
+    assert len(bed.calls_matching(install, "ssh-keygen")) == 1
+    assert any(c.startswith("sudo -u vagrant ssh-keygen") for c in install.calls), (
+        "the key is made by the login that owns the seed"
+    )
+    assert not list(bed.home.glob("ssh_host_ed25519_key.part*"))
+    assert bed.host_key.read_text() == "private key 2\n"
+
+
+def test_on_demand_leaves_the_unit_disabled_and_stopped(bed):
+    install, start = _converged(bed, BED_ON_DEMAND="1")
+    assert not _enabled(bed)
+    assert bed.calls_matching(install, "systemctl enable") == []
+    assert bed.calls_matching(start, "systemctl restart") == []
+    assert bed.calls_matching(start, "systemctl start") == []
+    assert "systemctl daemon-reload" in start.calls
+    assert not bed.record.exists()
+    assert not (bed.state / "active" / bed.unit).exists()
+    assert (bed.root / "etc/systemd/system" / bed.unit).is_file(), "everything a start needs"
+    assert bed.exec_argv()[bed.exec_argv().index("--accel") + 1] == "kvm"
+
+
+def test_on_demand_disables_a_unit_that_was_enabled(bed):
+    _converged(bed)
+    assert _enabled(bed)
+    install = bed.run_guest("install", BED_ON_DEMAND="1")
+    assert install.returncode == 0, install.stderr
+    assert f"systemctl disable {bed.unit}" in install.calls
+    assert not _enabled(bed)
+
+
+def test_on_demand_install_fails_naming_the_unit_when_its_state_cannot_be_read(bed):
+    _converged(bed)
+    assert _enabled(bed)
+    install = bed.run_guest("install", BED_ON_DEMAND="1", STUB_ENABLED_FAILS="1")
+    assert install.returncode != 0
+    assert f"systemctl disable {bed.unit}" in install.calls, "disabled whatever is read back"
+    assert bed.unit in install.stderr
+
+
+def test_on_demand_stops_a_running_guest_before_its_seed_changes(bed):
+    _converged(bed)
+    assert bed.record.exists()
+    live = bed.home / "seed" / "user-data"
+    live.write_text(live.read_text() + "# an older seed\n")
+    bed.set_active(bed.unit, True)
+    assert bed.run_guest("install", BED_ON_DEMAND="1").returncode == 0
+    start = bed.run_guest("start", BED_ON_DEMAND="1")
+    assert start.returncode == 0, start.stderr
+    stop = start.calls.index(f"systemctl stop {bed.unit}")
+    assert stop < min(i for i, c in enumerate(start.calls) if c.startswith("cloud-localds")), (
+        "the seed's iso is made after the guest was stopped"
+    )
+    assert live.read_text() == render_user_data(bed.guest, bed.host_key)
+    assert not (bed.state / "active" / bed.unit).exists()
+    assert not bed.record.exists()
+    assert bed.calls_matching(start, "systemctl restart") == []
+
+
+def test_on_demand_stops_an_enabled_running_guest_though_nothing_else_changed(bed):
+    _converged(bed)
+    assert _enabled(bed)
+    assert (bed.state / "active" / bed.unit).exists()
+    install = bed.run_guest("install", BED_ON_DEMAND="1")
+    start = bed.run_guest("start", BED_ON_DEMAND="1")
+    assert install.returncode == 0, install.stderr
+    assert start.returncode == 0, start.stderr
+    assert f"systemctl stop {bed.unit}" in start.calls
+    assert not (bed.state / "active" / bed.unit).exists()
+    assert not bed.record.exists()
+
+
+def test_start_refuses_a_unit_with_no_prepare_step_before_it_changes_anything(bed):
+    """A unit of the commit before the guests had a new disk at each start has no ExecStartPre."""
+    _converged(bed)
+    unit = bed.root / "etc/systemd/system" / bed.unit
+    old = "".join(
+        line for line in unit.read_text().splitlines(keepends=True) if "ExecStartPre=" not in line
+    )
+    unit.write_text(old)
+    before = bed.snapshot()
+    start = bed.run_guest("start")
+    assert start.returncode == 1
+    assert "ExecStartPre" in start.stderr
+    assert "run install first" in start.stderr
+    assert [c for c in start.calls if not c.startswith("sudo -u vagrant sh -c")] == []
+    assert bed.snapshot() == before
+
+
+def test_on_demand_must_be_1_or_unset(bed):
+    run = bed.run_guest("install", BED_ON_DEMAND="yes")
+    assert run.returncode == 1
+    assert "BED_ON_DEMAND is 'yes'" in run.stderr
+    assert run.calls == []
 
 
 # --- which guest: the key of the host, never its name ------------------------------------
@@ -234,6 +397,32 @@ def test_bed_kvm_is_not_read(tmp_path, setting):
     _converged(bed, BED_KVM=setting)
     command = bed.exec_argv()
     assert command[command.index("--accel") + 1] == "kvm"
+
+
+def test_emulation_is_only_taken_when_named(bed):
+    bed.kvm(None)
+    for verb in ("install", "start"):
+        run = bed.run_guest(verb, BED_ACCEL="tcg")
+        assert run.returncode == 0, (verb, run.stderr)
+    command = bed.exec_argv()
+    assert command[command.index("--accel") + 1] == "tcg"
+    unset = bed.run_guest("install")
+    assert unset.returncode == 1
+    assert "/dev/kvm" in unset.stderr
+    other = bed.run_guest("install", BED_ACCEL="qemu")
+    assert other.returncode == 1
+    assert "qemu" in other.stderr
+    assert "BED_ACCEL" in other.stderr
+    assert other.calls == []
+
+
+def test_kvm_asked_for_by_name_is_the_default_and_still_needs_the_device(bed):
+    run = bed.run_guest("install", BED_ACCEL="kvm")
+    assert run.returncode == 0, run.stderr
+    command = bed.exec_argv()
+    assert command[command.index("--accel") + 1] == "kvm"
+    bed.kvm(None)
+    assert "/dev/kvm" in bed.run_guest("install", BED_ACCEL="kvm").stderr
 
 
 @pytest.mark.parametrize("mode", [None, "busy"], ids=["absent", "unopenable"])

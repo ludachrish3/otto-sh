@@ -540,6 +540,43 @@ def test_a_missing_script_or_library_fails_that_provisioner_naming_the_file_and_
         assert subprocess.run(["bash", "-c", check], check=False).returncode == 0, name
 
 
+def test_the_module_guest_is_provisioned_on_test1_and_test2_only_and_on_demand(tmp_path):
+    """Both VMs install the guest, emulated and not enabled; ``test3`` does not; every file the
+    provisioner reads exists, and a bad copy fails it alone."""
+    _need_tool("ruby")
+    out, _warning = _evaluate(tmp_path, "test1", "test2", "test3")
+    for machine, key in (("test1", "test1"), ("test2", "test2")):
+        (inline,) = [s for n, s in out["inline"][machine] if n == "module-guest"]
+        environment = f"BED_KEY={key} BED_ACCEL=tcg BED_ON_DEMAND=1 "
+        assert (
+            f"{environment}bash /vagrant/scripts/bed/guests/ubuntu_modules.sh install ''" in inline
+        )
+        assert f"{environment}bash /vagrant/scripts/bed/guests/ubuntu_modules.sh start ''" in inline
+        assert inline.index("ubuntu_modules.sh install") < inline.index("ubuntu_modules.sh start")
+        checked = re.search(r"for f in (.*?); do", inline).group(1).split()
+        assert {
+            "scripts/bed/guests/_seed.sh",
+            "scripts/bed/guests/_ubuntu.sh",
+            "scripts/bed/guests/qemu_guest.py",
+            "scripts/render_chaos_guest_seed.py",
+        } <= set(checked)
+        for item in checked:
+            assert (CHECKOUT_ROOT / item).is_file(), item
+        mount = tmp_path / f"mount-{machine}"
+        for item in checked:
+            (mount / item).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(CHECKOUT_ROOT / item, mount / item)
+        shell = inline.replace("/vagrant", str(mount))
+        assert (
+            subprocess.run(["bash", "-c", shell.split("BED_KEY=")[0]], check=False).returncode == 0
+        )
+        (mount / "scripts/bed/guests/qemu_guest.py").unlink()
+        failed = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, check=False)
+        assert failed.returncode == 1
+        assert "scripts/bed/guests/qemu_guest.py" in failed.stderr
+    assert "module-guest" not in [n for n, _ in out["inline"]["test3"]]
+
+
 def test_the_busybox_provisioner_runs_the_guest_script_and_a_bad_copy_fails_it_alone(tmp_path):
     """``busybox-qemu`` stays a provisioner of test1 and runs ``guests/busybox.sh``, install then
     start; with any file the script or its builder reads missing from /vagrant, it stops before

@@ -1,5 +1,6 @@
 """Unit guards for the chaos guest seed/wrapper/unit renderer."""
 
+import json
 import re
 import shlex
 import subprocess
@@ -406,7 +407,9 @@ def test_the_facts_are_the_names_chaos_sh_reads_in_the_order_it_reads_them():
         overlay_name(),
         ISO_NAME,
         str(g.disk_gb),
+        "kept",
     ]
+    assert facts_line(GUESTS["ubumod1"]).split("\t")[-1] == "fresh"
     assert qemu_argv("amd64").count(f"if=virtio,format=qcow2,file={g.home}/{overlay_name()}") == 1
     assert (
         qemu_argv("amd64").count(f"if=virtio,format=raw,readonly=on,file={g.home}/{ISO_NAME}") == 1
@@ -418,7 +421,7 @@ def test_the_ubuntu_guests_scripts_read_their_facts_in_the_renderers_order():
     middle of one and not the other would shift every name after it."""
     guests = CHECKOUT_ROOT / "scripts" / "bed" / "guests"
     assert (
-        "read -r ELEMENT UNIT HOME_DIR WRAPPER OVERLAY ISO DISK_GB"
+        "read -r ELEMENT UNIT HOME_DIR WRAPPER OVERLAY ISO DISK_GB DISK_KIND"
         in (guests / "_ubuntu.sh").read_text()
     )
     for script in ("chaos.sh", "ubuntu_modules.sh"):
@@ -515,7 +518,7 @@ def test_the_module_guests_are_what_the_spec_says():
         "52:54:00:c3:02:01",
     )
     for g in MODULE_GUESTS:
-        assert (g.memory_mb, g.cpus, g.accel) == (1024, 2, "kvm")
+        assert (g.memory_mb, g.cpus, g.accel) == (512, 2, "kvm")
         assert (g.data, g.hold) == (None, None)
         assert g.users == CHAOS_GUEST.users
     assert (CHAOS_GUEST.accel, CHAOS_GUEST.kernel_release) == ("tcg", IMAGE_KERNEL_RELEASE)
@@ -547,11 +550,20 @@ def test_tap_names_fit_the_kernels_limit_of_15_characters():
             assert len(nic.tap) <= 15, nic.tap
 
 
+def _host_key(directory):
+    key = directory / "host-key"
+    key.write_text("PRIVATE\n")
+    (directory / "host-key.pub").write_text("PUBLIC\n")
+    return key
+
+
 @pytest.mark.parametrize("guest", MODULE_GUESTS, ids=lambda g: g.element)
 def test_a_module_guest_renders_no_hold_and_no_reboot_override(guest, tmp_path):
     cfg = yaml.safe_load(render_user_data(guest))
     assert "write_files" not in cfg
-    assert "runcmd" not in cfg
+    assert cfg["runcmd"] == ["chmod -x /etc/update-motd.d/*"], (
+        "no hold: only the login message goes"
+    )
     assert cfg["hostname"] == guest.element
     assert "shutdown_hold" not in render_user_data(guest)
     assert "JobTimeout" not in render_user_data(guest)
@@ -561,10 +573,12 @@ def test_a_module_guest_renders_no_hold_and_no_reboot_override(guest, tmp_path):
         hold_script_text(guest)
     with pytest.raises(ValueError, match=guest.element):
         reboot_target_override_text(guest)
-    assert main(["--dest", str(tmp_path), "--guest", guest.element]) == 0
-    assert (tmp_path / "user-data").read_text() == render_user_data(guest)
-    assert (tmp_path / "meta-data").read_text() == render_meta_data(guest)
-    assert (tmp_path / "network-config").read_text() == render_network_config(guest)
+    key = _host_key(tmp_path)
+    dest = tmp_path / "seed"
+    assert main(["--dest", str(dest), "--guest", guest.element, "--host-key", str(key)]) == 0
+    assert (dest / "user-data").read_text() == render_user_data(guest, key)
+    assert (dest / "meta-data").read_text() == render_meta_data(guest)
+    assert (dest / "network-config").read_text() == render_network_config(guest)
 
 
 @pytest.mark.parametrize("guest", MODULE_GUESTS, ids=lambda g: g.element)
@@ -586,6 +600,60 @@ def test_a_module_guest_has_one_tap_and_its_own_files(guest, capsys):
 # --- the guests the launcher runs ---------------------------------------------------------
 
 LAUNCHER_OPTIONS_OWNED = ("-accel", "-serial", "-monitor", "-enable-kvm", "-no-reboot")
+
+
+def test_a_module_guest_has_512_mb_and_the_reboot_guest_keeps_1024():
+    assert {g.memory_mb for g in MODULE_GUESTS} == {512}
+    assert CHAOS_GUEST.memory_mb == 1024
+
+
+def test_only_the_module_guests_get_a_new_disk_at_each_start():
+    assert {g.element: g.fresh_disk for g in GUESTS.values()} == {
+        "ubu2404": False,
+        "ubumod1": True,
+        "ubumod2": True,
+    }
+
+
+@pytest.mark.parametrize("arch", ARCHES)
+def test_the_unit_makes_the_disk_and_moves_the_console_before_the_guest_starts(arch):
+    guest = GUESTS["ubumod1"]
+    unit = render_unit(guest, arch, "tcg")
+    lines = unit.splitlines()
+    pre = next(i for i, ln in enumerate(lines) if ln.startswith("ExecStartPre="))
+    assert pre < next(i for i, ln in enumerate(lines) if ln.startswith("ExecStart="))
+    command = shlex.split(lines[pre].removeprefix("ExecStartPre="))
+    assert command[:5] == ["/usr/bin/python3", "-B", guest.wrapper, "prepare", "--console-log"]
+    options = dict(zip(command[4::2], command[5::2], strict=True))
+    assert options == {
+        "--console-log": console_log(guest),
+        "--overlay": f"{guest.home}/ubumod1.qcow2",
+        "--image": f"{guest.home}/{image_pin(arch).filename}",
+        "--size-gb": str(guest.disk_gb),
+    }
+    assert "ExecStartPre" not in "\n".join(lines[pre + 1 :])
+
+
+def test_a_fresh_disk_guest_needs_its_host_key(capsys, tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        main(["--dest", str(tmp_path / "s"), "--guest", "ubumod1"])
+    assert exc.value.code == 2
+    assert "--host-key" in capsys.readouterr().err
+    assert not (tmp_path / "s").exists()
+
+
+def test_the_host_key_is_in_the_seed(tmp_path):
+    key = _host_key(tmp_path)
+    assert main(["--dest", str(tmp_path / "s"), "--guest", "ubumod1", "--host-key", str(key)]) == 0
+    cfg = json.loads((tmp_path / "s/user-data").read_text().removeprefix("#cloud-config\n"))
+    assert cfg["ssh_keys"] == {"ed25519_private": "PRIVATE\n", "ed25519_public": "PUBLIC\n"}
+
+
+def test_the_reboot_guest_seed_has_no_key_unless_asked_and_a_key_needs_a_seed(tmp_path):
+    assert "ssh_keys" not in render_user_data(CHAOS_GUEST)
+    with pytest.raises(SystemExit) as exc:
+        main(["--facts", "--host-key", str(_host_key(tmp_path))])
+    assert exc.value.code == 2
 
 
 def _launcher_command(unit: str) -> "list[str]":
@@ -625,7 +693,7 @@ def test_the_reboot_guests_command_is_the_machine_with_the_owned_options_put_bac
 @pytest.mark.parametrize("arch", ARCHES)
 def test_a_module_guests_unit_runs_the_launcher_with_the_machine_and_makes_no_tap(guest, arch):
     unit = render_unit(guest, arch)
-    for lines in ("ExecStartPre=", "ExecStopPost=", "Restart="):
+    for lines in ("ExecStopPost=", "Restart="):
         assert lines not in unit, (
             "the launcher makes and removes the TAP, and the unit never restarts"
         )
@@ -792,3 +860,13 @@ def test_the_headers_are_the_two_packages_of_the_images_kernel(arch):
         assert re.fullmatch(r"[0-9a-f]{64}", pin.sha256)
         assert [url.rsplit("/", 1)[1] for url in pin.urls] == [pin.filename] * 2
         assert pin.urls[1].startswith("https://launchpad.net/"), "which keeps old packages"
+
+
+def test_only_a_guest_with_a_new_disk_makes_no_login_message():
+    """The reboot guest's seed stays as it was; a module guest's takes the execute bit from the
+    scripts PAM runs at every login."""
+    assert "update-motd" not in render_user_data(CHAOS_GUEST)
+    assert "update-motd" not in _golden("user-data")
+    for guest in MODULE_GUESTS:
+        cfg = yaml.safe_load(render_user_data(guest))
+        assert cfg["runcmd"] == ["chmod -x /etc/update-motd.d/*"]

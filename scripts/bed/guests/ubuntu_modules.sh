@@ -13,8 +13,15 @@
 # _ubuntu.sh holds it, from the refusals to the reseed and the restart, and the renderer holds
 # everything the guest IS. What is this script's own:
 #
-#   - the accelerator is the table's. A module guest runs on KVM, and a host without a usable
-#     /dev/kvm fails the run naming it; BED_KVM, which picks the reboot guest's, is not read.
+#   - the accelerator is the table's unless BED_ACCEL names one (kvm or tcg; anything else fails the
+#     run naming it). A module guest runs on KVM, and a host without a usable /dev/kvm fails the
+#     run naming it: emulation is only taken when it is asked for, never as a fall back.
+#     BED_KVM, which picks the reboot guest's, is not read.
+#   - BED_ON_DEMAND=1 installs the guest without enabling it (and disables one that was), and
+#     makes `start` prepare everything a start needs without starting it: the guest is then
+#     started by whatever wants it. Unset, the unit is enabled and started with the bed.
+#   - its disk is new at each start: the unit's prepare step makes the overlay, so this script
+#     makes none. Its ssh host key is made once, by `install`, and is in the seed.
 #   - the unit runs the launcher (scripts/bed/guests/qemu_guest.py) in the foreground, once per
 #     start, with the machine arguments the renderer prints. There is no wrapper script: the
 #     launcher's installed copy is the program the unit runs, so a changed launcher restarts the
@@ -23,9 +30,10 @@
 #   - the unit does not restart itself (the renderer says why), and there is no journal cap, since
 #     the console goes to its own file.
 #
-# It downloads nothing and has no `fetch`: the image is the reboot guest's, taken from the
-# guest-files directory that chaos.sh fills (_seed.sh says how a container finds it). A host that
-# runs this script and no other that downloads files is given that directory by runner_bed.
+# It has no `fetch`: the image is the reboot guest's. On a runner it is taken from the guest-files
+# directory that chaos.sh fills (_seed.sh says how a container finds it; a host that runs this
+# script and no other that downloads files is given that directory by runner_bed), and on a VM
+# without the directory `install` downloads it, as chaos.sh does, with the same function.
 set -euo pipefail
 # shellcheck source=../provision/_lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../provision/_lib.sh"
@@ -48,12 +56,24 @@ ubuntu_choose() {
     element=$(python3 -B "$RENDERER" --guest-on "$BED_KEY" --launched) ||
         bed_fail "no module guest runs on the host '$BED_KEY'"
     UBUNTU_GUEST_ARGS=(--guest "$element")
-    accel=$(ubuntu_render --own-accel)
+    case "${BED_ON_DEMAND:-}" in
+    "") ON_DEMAND= ;;
+    1) ON_DEMAND=1 ;;
+    *) bed_fail "BED_ON_DEMAND is '${BED_ON_DEMAND}'; it is unset or 1" ;;
+    esac
+    accel=${BED_ACCEL:-$(ubuntu_render --own-accel)}
     case $accel in
     kvm) ubuntu_use_kvm "$element runs on KVM" ;;
     tcg) ACCEL=tcg ;;
-    *) bed_fail "the renderer's accelerator for $element is '$accel', not kvm or tcg" ;;
+    *) bed_fail "the accelerator of $element is '$accel' (BED_ACCEL, or the renderer's), not kvm or tcg" ;;
     esac
+}
+
+# `start` refuses a unit that has no prepare step: one written before the guests had a new disk at
+# each start would boot on the overlay of the last run.
+ubuntu_check_program() {
+    grep -q '^ExecStartPre=' "$BED_SYSROOT/etc/systemd/system/$UNIT" ||
+        bed_fail "$UNIT has no ExecStartPre= (the step that makes the guest's disk): run install first"
 }
 
 ubuntu_write_files() {

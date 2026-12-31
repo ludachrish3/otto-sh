@@ -175,6 +175,20 @@ fi
 shift
 cat "$1" "$3" "$4" > "$2"
 """,
+    "ssh-keygen": """
+echo "ssh-keygen $*" >> "$STUB_STATE/log"
+while [ "$#" -gt 0 ]; do
+    [ "$1" = -f ] && out=$2
+    shift
+done
+# The real one asks before it replaces a file, and with no stdin it exits 1.
+[ ! -e "$out" ] || { echo "$out already exists" >&2; exit 1; }
+# A new key at each call, so that a second call shows in the keys.
+made=$(cat "$STUB_STATE/keys-made" 2>/dev/null || echo 0)
+echo $((made + 1)) > "$STUB_STATE/keys-made"
+echo "private key $((made + 1))" > "$out"
+echo "public key $((made + 1))" > "$out.pub"
+""",
     "qemu-img": """
 echo "qemu-img $*" >> "$STUB_STATE/log"
 if [ "$STUB_KILL_ON" = qemu-img ]; then
@@ -292,6 +306,11 @@ class ModuleGuestBed(ChaosGuestBed):
     @property
     def record(self) -> Path:
         return self.home / f"started-{self.guest.element}"
+
+    @property
+    def host_key(self) -> Path:
+        """The guest's ssh host key, which ``install`` makes once."""
+        return self.home / "ssh_host_ed25519_key"
 
     def run_guest(self, verb: str, *args: str, **kwargs):  # type: ignore[override]
         kwargs.setdefault("BED_KEY", self.hop)

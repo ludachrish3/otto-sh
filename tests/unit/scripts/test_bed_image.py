@@ -533,12 +533,16 @@ def test_the_boot_script_parses_and_the_shell_linter_is_clean_on_it():
     assert result.returncode == 0, result.stdout
 
 
-def _boot(bed: Bed, key: str, guests: str = "", *, app: "Path | None" = None):
+def _boot(
+    bed: Bed, key: str, guests: str = "", *, app: "Path | None" = None, accel: "str | None" = None
+):
     """Run the boot script of the tree *app* (the checkout's own by default) with a run file, with
-    no HOME, as systemd runs a system service."""
+    no HOME, as systemd runs a system service. *accel* is the run file's second line."""
     run_file = bed.root / "etc" / "otto-bed" / "run"
     run_file.parent.mkdir(parents=True, exist_ok=True)
-    run_file.write_text(f"{key} {guests}".rstrip() + "\n")
+    run_file.write_text(
+        f"{key} {guests}".rstrip() + "\n" + ("" if accel is None else f"accel={accel}\n")
+    )
     env = {
         "PATH": f"{bed.stubs}:/usr/bin:/bin",
         "BED_SYSROOT": str(bed.root),
@@ -637,6 +641,23 @@ def test_a_missing_run_file_fails_before_any_role(tmp_path):
     assert done.returncode != 0
     assert "run file" in done.stderr
     assert "otto-bed:" not in done.stdout
+
+
+@pytest.mark.parametrize("accel", [None, "kvm", "tcg"])
+def test_the_run_file_carries_the_accelerator_and_boot_exports_it(tmp_path, accel):
+    """A run file without the line exports nothing: a guest script then takes its own."""
+    app = _tree_with_stub_guests(tmp_path)
+    (app / "scripts/bed/guests/ubuntu_modules.sh").write_text(
+        '#!/bin/bash\necho "guest accel=${BED_ACCEL-unset} key=$BED_KEY $1"\n'
+    )
+    table = _TABLE["host"]["test1"]
+    bed = Bed(tmp_path / "bed", data_ip=table["data_ip"], container=True)
+    done = _boot(bed, "test1", "ubuntu_modules", app=app, accel=accel)
+    assert done.returncode == 0, done.stderr
+    assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
+        f"guest accel={accel or 'unset'} key=test1 install",
+        f"guest accel={accel or 'unset'} key=test1 start",
+    ]
 
 
 def test_the_boot_script_gives_the_guest_scripts_the_hosts_key_not_its_hostname(tmp_path):

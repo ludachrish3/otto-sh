@@ -19,7 +19,7 @@ Usage (exactly one mode per call). ``--guest ELEMENT`` picks the guest of ``--de
 ``--wrapper``, ``--unit`` and ``--facts``; without it they render the reboot guest. The image
 pins are the same for every guest, so ``--image-pin`` takes no guest:
 
-    python3 scripts/render_chaos_guest_seed.py --dest DIR [--guest ELEMENT]
+    python3 scripts/render_chaos_guest_seed.py --dest DIR [--guest ELEMENT] [--host-key FILE]
     python3 scripts/render_chaos_guest_seed.py --image-pin ARCH
     python3 scripts/render_chaos_guest_seed.py --wrapper ARCH [--accel tcg|kvm] [--guest ELEMENT]
     python3 scripts/render_chaos_guest_seed.py --unit [--arch ARCH] [--accel tcg|kvm] [--guest E]
@@ -120,6 +120,7 @@ class UbuntuGuest:
     disk_gb: int
     packages: tuple[str, ...]
     launcher: bool  # the unit runs the launcher itself; False: it runs a wrapper script
+    fresh_disk: bool  # the unit makes the overlay anew at each start; False: it is kept
 
 
 _IMAGE_BASE_URL = "https://cloud-images.ubuntu.com/releases/noble"
@@ -198,11 +199,12 @@ def _module_guest(n: int) -> UbuntuGuest:
         hold=None,
         kernel_release=IMAGE_KERNEL_RELEASE,
         accel="kvm",
-        memory_mb=1024,
+        memory_mb=512,
         cpus=2,
         disk_gb=4,
         packages=(),
         launcher=True,
+        fresh_disk=True,
     )
 
 
@@ -236,6 +238,7 @@ CHAOS_GUEST = UbuntuGuest(
     disk_gb=4,
     packages=("socat", "netcat-openbsd", "netcat-traditional", "ncat", "net-tools"),
     launcher=False,
+    fresh_disk=False,
 )
 
 # Keyed by element. An element (ubumod1) is not a host id (ubumod1-qemu): the table holds
@@ -325,11 +328,13 @@ def overlay_name(guest: UbuntuGuest = CHAOS_GUEST) -> str:
 def facts_line(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     """Return what chaos.sh needs before it renders anything, tab separated on one line.
 
-    The element, its unit, its home, its wrapper, the overlay's and the seed iso's file names
-    and the overlay's size in GB: so the script restates none of them.
+    The element, its unit, its home, its wrapper, the overlay's and the seed iso's file names,
+    the overlay's size in GB, and ``fresh`` when the unit makes the overlay anew at each start or
+    ``kept`` when it is made once: so the script restates none of them.
     """
     g = guest
-    fields = (g.element, g.unit, g.home, g.wrapper, overlay_name(g), ISO_NAME, str(g.disk_gb))
+    disk = "fresh" if g.fresh_disk else "kept"
+    fields = (g.element, g.unit, g.home, g.wrapper, overlay_name(g), ISO_NAME, str(g.disk_gb), disk)
     return "\t".join(fields)
 
 
@@ -409,8 +414,13 @@ def reboot_target_override_text(guest: UbuntuGuest = CHAOS_GUEST) -> str:
     return f"[Unit]\nJobTimeoutSec={seconds}\nJobTimeoutAction=reboot-force\n"
 
 
-def render_user_data(guest: UbuntuGuest = CHAOS_GUEST) -> str:
-    """Render cloud-init user-data (JSON under a #cloud-config header)."""
+def render_user_data(guest: UbuntuGuest = CHAOS_GUEST, host_key: Path | None = None) -> str:
+    """Render cloud-init user-data (JSON under a #cloud-config header).
+
+    With ``host_key`` the guest's ssh host key is that ed25519 key pair (the private key in the
+    file and the public key in ``<file>.pub``). A guest whose disk is new at each start would
+    otherwise have a new key at each start.
+    """
     g = guest
     users = []
     for u in g.users:
@@ -429,6 +439,18 @@ def render_user_data(guest: UbuntuGuest = CHAOS_GUEST) -> str:
         "ssh_pwauth": True,
         "packages": list(g.packages),
     }
+    if host_key is not None:
+        cfg["ssh_keys"] = {
+            "ed25519_private": host_key.read_text(),
+            "ed25519_public": host_key.with_name(host_key.name + ".pub").read_text(),
+        }
+    if g.fresh_disk:
+        # No login message: PAM runs about ten scripts of /etc/update-motd.d at every login, and a
+        # login into an emulated guest took 4.5 s with them and 2.2 s without. A module test makes
+        # about 13 otto commands, each a login (203 s, over the 180 s limit, with the message). The
+        # reboot guest keeps its seed as it was. runcmd is in cloud-init's final stage, which the
+        # console says is done before a guest counts as ready (scripts/bed/ubuntu_ready.py).
+        cfg["runcmd"] = ["chmod -x /etc/update-motd.d/*"]
     if g.hold is not None:
         cfg["write_files"] = [
             {"path": f"{_UNIT_DIR}/{g.hold.unit}", "content": hold_unit_text(g)},
@@ -598,7 +620,9 @@ def render_launcher_unit(guest: UbuntuGuest, arch: str, accel: str | None = None
 
     The unit has no TAP lines and no wrapper: the launcher makes and removes the TAP, and owns the
     accelerator, the serial console, the monitor and ``-no-reboot``. The machine arguments are
-    :func:`machine_args`.
+    :func:`machine_args`. Before it starts, the launcher's ``prepare`` moves the last start's
+    console log away and makes the guest's disk anew over the pinned image; systemd returns from a
+    start only after it, so no reader sees the old console after a start.
 
     The unit never restarts itself. A guest that ends (QEMU died, or the guest shut down) takes
     the modules loaded in it along, and a restarted guest would answer ssh again as a healthy one
@@ -609,6 +633,20 @@ def render_launcher_unit(guest: UbuntuGuest, arch: str, accel: str | None = None
     if not g.launcher:
         raise ValueError(f"guest {g.element} is not run by the launcher")
     nic = g.mgmt
+    prepare = [
+        "/usr/bin/python3",
+        "-B",
+        g.wrapper,
+        "prepare",
+        "--console-log",
+        console_log(g),
+        "--overlay",
+        f"{g.home}/{overlay_name(g)}",
+        "--image",
+        f"{g.home}/{image_pin(arch).filename}",
+        "--size-gb",
+        str(g.disk_gb),
+    ]
     args = [
         "/usr/bin/python3",
         "-B",
@@ -632,7 +670,12 @@ def render_launcher_unit(guest: UbuntuGuest, arch: str, accel: str | None = None
         qemu_binary(arch),
         *machine_args(arch, accel, g),
     ]
-    lines = [*_unit_head(g, "bed guest"), f"ExecStart={shlex.join(args)}", *_UNIT_TAIL]
+    lines = [
+        *_unit_head(g, "bed guest"),
+        f"ExecStartPre={shlex.join(prepare)}",
+        f"ExecStart={shlex.join(args)}",
+        *_UNIT_TAIL,
+    ]
     return "\n".join(lines)
 
 
@@ -697,6 +740,13 @@ def main(argv: list[str] | None = None) -> int:
         help="the accelerator of the wrapper or of the unit, the guest's own when not given",
     )
     parser.add_argument(
+        "--host-key",
+        type=Path,
+        metavar="FILE",
+        help="with --dest: the guest's ssh host key (FILE and FILE.pub); a guest whose disk is "
+        "new at each start needs one",
+    )
+    parser.add_argument(
         "--launched",
         action="store_true",
         help="with --guest-on: look at the guests the launcher runs only",
@@ -714,6 +764,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--accel goes with --wrapper or --unit")
     if args.arch is not None and not args.unit:
         parser.error("--arch goes with --unit")
+    if args.host_key is not None and args.dest is None:
+        parser.error("--host-key goes with --dest")
     if args.launched and args.guest_on is None:
         parser.error("--launched goes with --guest-on")
     if args.guest is not None and (args.image_pin is not None or args.guest_on is not None):
@@ -723,8 +775,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     guest = guest_named(args.guest or CHAOS_GUEST.element)
     if args.dest is not None:
+        if guest.fresh_disk and args.host_key is None:
+            parser.error(
+                f"--dest for {guest.element} needs --host-key: its disk is new at each start, "
+                "and without a key of its own so would its ssh host key be"
+            )
         args.dest.mkdir(parents=True, exist_ok=True)
-        _write_atomic(args.dest / "user-data", render_user_data(guest))
+        _write_atomic(args.dest / "user-data", render_user_data(guest, args.host_key))
         _write_atomic(args.dest / "meta-data", render_meta_data(guest))
         _write_atomic(args.dest / "network-config", render_network_config(guest))
     elif args.image_pin is not None:
