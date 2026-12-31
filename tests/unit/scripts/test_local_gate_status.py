@@ -1185,12 +1185,3 @@ def test_a_table_changing_pull_request_starts_ci_but_gets_no_stamp_from_main(
     )
     assert lgs._await_command(args) == 0
     assert "CI starts, and GitHub posts local-gate once CI is green" in capsys.readouterr().out
-
-
-def test_the_stamp_ungated_command_and_the_workflow_replace_the_dependabot_ones():
-    assert not hasattr(lgs, "stamp_dependabot")
-    with pytest.raises(SystemExit):
-        lgs.main(["stamp-dependabot", "--repo-slug", "o/r", "--sha", SHA])
-    assert lgs._parser().parse_args(["stamp-ungated", "--repo-slug", "o/r", "--sha", SHA])
-    assert not (CHECKOUT_ROOT / ".github/workflows/dependabot-local-gate.yml").exists()
-    assert (CHECKOUT_ROOT / ".github/workflows/local-gate-stamp.yml").is_file()

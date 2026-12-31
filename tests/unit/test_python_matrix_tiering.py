@@ -35,11 +35,6 @@ import re
 import pytest
 import yaml
 
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover - 3.10 only, otto's floor
-    import tomli as tomllib
-
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 from tests.unit.test_tier_marker_invariants import (
@@ -128,12 +123,6 @@ def _without_coverage(tokens: "list[str]") -> "list[str]":
 @pytest.fixture(scope="module")
 def noxfile_tree() -> ast.Module:
     return ast.parse(_NOXFILE.read_text())
-
-
-def test_the_marker_is_registered() -> None:
-    ini = tomllib.loads((CHECKOUT_ROOT / "pyproject.toml").read_text())
-    names = [m.split(":", 1)[0].strip() for m in ini["tool"]["pytest"]["ini_options"]["markers"]]
-    assert _MARKER in names, f"`{_MARKER}` is not registered in pyproject.toml (strict markers)"
 
 
 def test_the_bookends_are_the_floor_and_the_ceiling(noxfile_tree: ast.Module) -> None:

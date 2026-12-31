@@ -39,11 +39,6 @@ def test_check_python_checks_the_lock_first_then_the_static_lanes_one_goal_per_l
     )
 
 
-def test_lint_arch_has_no_history_prerequisite():
-    prereqs, _ = _rule(_MAKEFILE, "lint-arch")
-    assert "check-breaking" not in prereqs
-
-
 def test_only_check_breaking_reads_the_range():
     readers = sorted(
         {
@@ -68,30 +63,6 @@ def test_the_hook_runs_python_locked():
 def test_nox_typecheck_runs_the_make_target():
     noxfile = (CHECKOUT_ROOT / "noxfile.py").read_text()
     assert 'session.run("make", "typecheck-python", external=True)' in noxfile
-
-
-def test_land_is_the_documented_steps_in_order():
-    prereqs, recipe = _rule(_MAKEFILE, "land")
-    assert prereqs == []
-    assert [line.strip() for line in recipe] == [
-        (
-            '@b="$$(git branch --show-current)"; [ -n "$$b" ] && [ "$$b" != main ] || '
-            '{ echo "land: run on a feature branch (main takes no direct push)" >&2; exit 1; }'
-        ),
-        "@$(MAKE) gate-tip",
-        '@git push -u origin "$$(git branch --show-current)"',
-        "@gh pr view --json url -q .url >/dev/null 2>&1 || gh pr create --draft --fill",
-        "@$(MAKE) gate-status",
-    ]
-
-
-def test_check_vocabulary_runs_exactly_the_guard_ci_runs_uninstrumented_and_serial():
-    guard = "tests/unit/test_vocabulary_guard.py"
-    assert (CHECKOUT_ROOT / guard).is_file(), "a rename must move the target with it"
-    prereqs, recipe = _rule(_MAKEFILE, "check-vocabulary")
-    assert prereqs == []
-    assert recipe[-1].strip() == (f"@uv run pytest {guard} --no-cov -n 0 -q -p no:cacheprovider")
-    assert re.search(r"^\.PHONY:.*\scheck-vocabulary(\s|$)", _MAKEFILE, re.MULTILINE)
 
 
 def test_check_breaking_compares_the_shrinking_list_from_the_start_of_its_range():

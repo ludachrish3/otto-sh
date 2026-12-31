@@ -1569,7 +1569,8 @@ def test_the_drift_job_runs_the_sweep_and_not_the_reachability_probe():
     )
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "nightly.yml"])
+# ci.yml's own list is pinned in tests/unit/test_ci_gate_admission.py.
+@pytest.mark.parametrize("workflow", ["nightly.yml"])
 def test_every_job_in_a_workflow_is_one_its_failure_report_waits_on(workflow):
     """A job missing from `report-failure.needs` fails silently: no issue is opened.
 
@@ -1577,7 +1578,7 @@ def test_every_job_in_a_workflow_is_one_its_failure_report_waits_on(workflow):
     ci.yml's `needs` in the same change, but did not join nightly's: between the
     two files the guard went from reported to unreported, and the body check
     below could not see it, since it reads `needs`. Every job but the reporter
-    itself is in `needs`, in both workflows.
+    itself is in `needs`.
     """
     spec = yaml.safe_load((_WORKFLOWS / workflow).read_text(encoding="utf-8"))
     jobs = set(spec["jobs"]) - {"report-failure"}

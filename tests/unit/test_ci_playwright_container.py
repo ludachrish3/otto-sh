@@ -64,7 +64,9 @@ def test_the_job_runs_in_the_helper_derived_image(wf, doc, job_id, retained) -> 
     needs = _needs(job)
     assert "playwright-version" in needs
     if wf == "ci.yml":
-        assert "gate-admission" in needs
+        # A job here that a pull request can skip would skip the required browser checks too,
+        # and a skipped check counts as passed.
+        assert sorted(needs) == ["gate-admission", "playwright-version"]
 
 
 @pytest.mark.parametrize(("wf", "doc", "job_id", "retained"), JOBS, ids=IDS)

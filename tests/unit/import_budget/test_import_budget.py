@@ -797,25 +797,6 @@ def test_surface_by_key_refuses_an_unknown_key():
         harness.surface_by_key("no_such_surface")
 
 
-def test_hyperfine_is_gone():
-    """Wall-clock never gated and nothing ran it; the tool and its plumbing are removed."""
-    from tests._fixtures.paths import CHECKOUT_ROOT
-
-    hits = []
-    for rel in ["Makefile", "scripts", "docs/contributing.md", "docs/architecture", "tests/unit"]:
-        root = CHECKOUT_ROOT / rel
-        files = [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file()]
-        for f in files:
-            if f.suffix == ".pyc" or f.name == "test_import_budget.py":
-                continue
-            try:
-                if "hyperfine" in f.read_text(errors="ignore").lower():
-                    hits.append(str(f.relative_to(CHECKOUT_ROOT)))
-            except OSError:
-                continue
-    assert not hits, f"hyperfine still referenced: {hits}"
-
-
 # --- File-operation ceilings --------------------------------------------------
 #
 # The release gate's instrument. A wall-clock number fails for reasons outside

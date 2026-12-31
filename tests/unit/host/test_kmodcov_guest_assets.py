@@ -552,16 +552,21 @@ def test_inputs_are_checked_against_the_committed_pins():
 
 def test_actions_are_pinned_like_the_other_workflows():
     uses = [s["uses"] for s in _steps() if "uses" in s]
-    assert uses == [
-        "actions/checkout@v7.0.1",
-        "astral-sh/setup-uv@v10.4.2",
-        "actions/upload-artifact@v7",
-        "actions/upload-artifact@v7",
+    assert [u.split("@")[0] for u in uses] == [
+        "actions/checkout",
+        "astral-sh/setup-uv",
+        "actions/upload-artifact",
+        "actions/upload-artifact",
     ]
-    others = "".join(
-        p.read_text() for p in WORKFLOW.parent.glob("*.yml") if p.name != WORKFLOW.name
-    )
-    assert all(u in others for u in uses)
+    others = {
+        step["uses"]
+        for p in WORKFLOW.parent.glob("*.yml")
+        if p.name != WORKFLOW.name
+        for job in yaml.safe_load(p.read_text())["jobs"].values()
+        for step in job.get("steps", [])
+        if "uses" in step
+    }
+    assert set(uses) <= others, set(uses) - others
 
 
 INPUTS_BASE = "https://github.com/ludachrish3/otto-sh/releases/download/ci-assets-kmodcov-inputs-2/"
@@ -783,7 +788,7 @@ def test_the_probe_never_reaches_a_release_and_release_mode_builds_only_the_plan
 
 def test_the_logs_are_kept_as_a_workflow_artifact_only():
     keep = _step("Keep the logs")
-    assert keep["uses"] == "actions/upload-artifact@v7"
+    assert keep["uses"].startswith("actions/upload-artifact@")
     assert keep["if"] == "always()"
     assert keep["with"]["path"] == "${{ runner.temp }}/out/*.log"
 
@@ -821,7 +826,7 @@ def test_a_probe_keeps_the_built_images_for_three_days_and_a_release_keeps_none_
     stage = _step("Stage the probe images")
     keep = _step("Keep the probe images")
     assert stage["if"] == keep["if"] == "always() && env.ONLY != ''"
-    assert keep["uses"] == "actions/upload-artifact@v7"
+    assert keep["uses"].startswith("actions/upload-artifact@")
     assert keep["with"]["name"] == "kmodcov-guest-probe-images"
     assert keep["with"]["retention-days"] == 3
     assert keep["with"]["if-no-files-found"] == "warn"

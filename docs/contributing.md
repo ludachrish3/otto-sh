@@ -2813,6 +2813,31 @@ child with an env built from `os.environ`, or with `otto_subprocess_env` or
 variable through. A child given `--basetemp`, as every `pytester` session is,
 needs neither.
 
+### Tests of our configuration
+
+A test of a workflow, the Makefile or another configuration file is written only
+when the mistake it catches would otherwise go unnoticed. A line that the pull
+request's own run already proves needs no test: if it is wrong, the job that uses
+it goes red on that pull request, and a test that repeats the line only has to be
+edited every time the line is. Ask what a wrong line would do, not whether the job
+runs.
+
+These kinds are worth keeping:
+
+- conditions that can switch a required check off, because GitHub counts a
+  skipped required check as passed;
+- lists that must hold every job, such as the `needs` of the failure report;
+- steps that run only on `main`, at night or in a release, which no pull request
+  tries out;
+- what a green run does not show, such as that a cached file was verified or that a
+  failure would have kept its logs;
+- copies that must stay equal to another file: the test compares the two and does
+  not spell the value;
+- limits on tokens and permissions, and what runs while a token is there.
+
+No test spells the version of an action, so a version bump by Dependabot needs no
+edit to a test.
+
 ### Patching lazily exported names
 
 Every otto package exports its public names lazily (PEP 562):
