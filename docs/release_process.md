@@ -19,10 +19,10 @@ The distribution name is `otto-sh`; the installed CLI command is `otto`.
 
 `main` takes no direct push, so a release lands like any change: through a
 pull request ([Gating a branch before it
-lands](contributing.md#gating-a-branch-before-it-lands)). It takes four steps
-and, end to end, about an hour and a half: `make release` (about an hour), the
-release pull request's CI (about 25 minutes) and the merge, then `make
-release-tag`, which tags at once.
+lands](contributing.md#gating-a-branch-before-it-lands)). It takes four steps:
+`make release` (the long one: it runs every test stage and waits for GitHub's
+lanes), the release pull request's CI (about 25 minutes) and the merge, then
+`make release-tag`, which tags at once.
 
 Before step 1, land the outstanding dependency bound-widening pull requests
 (the rule is in {ref}`Dependency updates <dependency-bounds>`), so the release
@@ -40,10 +40,9 @@ does not ship a bound below a version that was already out.
    push is a tree identical to `main`'s, which the pre-push hook passes with
    an empty range. `release-preflight` refuses to start anywhere else (see
    below). Commit messages since the last tag should follow Conventional
-   Commits so git-cliff can classify them in the changelog. A landing never
-   writes a coverage stamp, so run `make coverage` on this tip now if you
-   would rather it not run inside `make release`
-   ([the coverage stamp](contributing.md#the-coverage-stamp)).
+   Commits so git-cliff can classify them in the changelog. Do not run
+   `make coverage` beforehand to save time: `make release` always runs it
+   itself, on this commit.
 
 2. **Run `make release`.** This validates and prepares everything locally,
    then opens the release pull request:
@@ -75,25 +74,29 @@ does not ship a bound below a version that was already out.
    `NEW_VERSION=` skips the first check and turns the second into a warning.
 
    `make release` runs its cheap stages first, so a cheap failure costs
-   minutes rather than the hour the test stages take, and it runs only what
-   no other run on the same tree has already proved. In order:
+   minutes rather than the time the test stages take. Of the work other runs did, it
+   skips only what [the table of CI evidence](architecture/quality-gates.md#what-the-release-trusts-ci-for)
+   names; everything else runs, whatever an earlier run did. `make -n release` is
+   refused (its one recipe line would run while its stages did nothing, and start a
+   real GitHub run). In order:
 
-   1. The **[coverage stamp](contributing.md#the-coverage-stamp)** is checked
-      once, before anything is built, and the answer is kept for the coverage
-      stage. A dirty tree, a non-primary venv, or a command-line variable
-      other than `BUMP=`/`NEW_VERSION=` stops the release here.
-   2. **`release-preflight`** refuses four things, naming what it found:
+   1. **`release-preflight`** refuses, naming what it found:
       `main` or a detached `HEAD` (the release lands through a pull request,
       so it needs a branch); commits not yet pushed to the branch's upstream,
       or a branch with no upstream; a branch that is not `main`'s tip, fetched
       (the release certifies the tree `main` will carry once its pull request
       merges, so it starts from `main` exactly); and untracked files under
-      `docs/`, `src/`, `tests/` and `schemas/` (an untracked file under
-      `src/` or a test root is usually refused one step earlier, by the stamp
-      check, in its own words; the remedy is the same). The release builds and
+      `docs/`, `src/`, `tests/`, `schemas/` and `web/` (ignored files such as
+      `web/node_modules` are not listed). The release builds and
       tests the checkout in place, so it would read them even though no commit
       carries them, and CI never sees them. Commit, ignore or move each one,
-      then run the release again. The preflight then clears the gitignored
+      then run the release again. What ties the release's tests to its
+      commit is the commit itself, so the preflight also refuses a changed
+      tracked file (staged or not), an ignored Python source under a test root,
+      a virtual environment on another Python than the primary (3.10), and any
+      variable on the `make` command line other than `BUMP=` and
+      `NEW_VERSION=` (`COVERAGE_THRESHOLD=50` would weaken a gate). The
+      preflight then clears the gitignored
       run output the release regenerates anyway: `reports/*-observations`,
       `tests/project5/build`, `tests/project_ctr/build`, and any `src/otto/`
       directory left holding only `__pycache__` (it would import as a
@@ -101,7 +104,7 @@ does not ship a bound below a version that was already out.
       and the repository's merge settings against the committed expectation
       (`tests/unit/test_landing_ruleset.py`), so it needs `gh` auth and the
       network. You can run `make release-preflight` by hand.
-   3. The **pending record**: `release_record.py pending` reads `main`'s CI
+   2. The **pending record**: `release_record.py pending` reads `main`'s CI
       verdict on HEAD once, and
       writes `reports/release/record.json` as `pending` only when that run is
       green (a run that fails anywhere later leaves a pending record, never an
@@ -117,18 +120,24 @@ does not ship a bound below a version that was already out.
       On green it prints one `skipped <leg>: proved by <jobs> in <run url>`
       line per leg CI proved; those legs are not run again. The list is
       [What the release trusts CI for](architecture/quality-gates.md#what-the-release-trusts-ci-for).
+   3. **GitHub's bed**: `release_bed.py start` starts the `bed` workflow on
+      the release branch for every lane of `gate_scope.HOSTED_LANES` and
+      stores the run's id in the record (a run that does not test the
+      commit the record trusts is refused). The run goes on beside the
+      release's own stages. The lab tests must be green on both beds, so the
+      release stops if either side is red (see
+      {ref}`When GitHub's lanes are red <when-githubs-lanes-are-red>`).
    4. `clean-dist` and `clean-web-assets` (the web bundles are rebuilt once,
       by the first stage that needs them), then `web-install`.
    5. **`budget-delta`**, the import-budget delta against the previous tag
       (see [The import-budget delta](#the-import-budget-delta) below).
-   6. The **coverage stage**: when the stamp check found no valid stamp for
-      HEAD's committed tree, the release runs `make coverage` (the 96 % floor,
-      lines and branches, hostless and bed judged together in one process)
-      and checks again.
+   6. The **coverage stage**: `make coverage` (the 96 % floor, lines and
+      branches over the combined coverage of its three pytest runs, the
+      dashboard, the parallel one and the serial one), always, whatever an earlier run did.
    7. **`nox-release`**, the release's canary bed leg: the bed half of
       `make coverage`'s selection on the canary Python, pass/fail. The
       canary's and the middle Pythons' hostless halves are CI's, and the
-      primary's session is what the stamp proves.
+      primary's session is what `make coverage` just ran.
    8. The two **matrix stages**, `release-matrix` and `release-kmodcov-matrix`.
       Each runs its verify lane (`make conformance-bed`, `make kmodcov`),
       which refuses a downgrade against the committed matrix, then copies the
@@ -138,11 +147,33 @@ does not ship a bound below a version that was already out.
    9. The **release campaign** (`release-campaign`: every lane the default
       gates exclude, once each; its contents are described under
       [the last two rows are the point](architecture/quality-gates.md#the-last-two-rows-are-the-point)).
-   10. **`docs`**, built once, after the matrix stages, so it renders the
+   10. **GitHub's judgement**: `release_bed.py wait` waits for the run to
+       complete, bounded at four hours, and requires every lane green. Before
+       each long stage the same judgement is made once without waiting
+       (`release_bed.py check`), so a red lane, or a file changed since the
+       start, does not cost the stages after it. At the end the checkout must still be the code GitHub tested: HEAD
+       is the commit the record trusts, or differs from it in nothing but the two
+       matrix files the matrix stages commit; the tree has no change and no
+       untracked file in the roots the preflight names. When all is green,
+       `wait` writes the judged `HEAD` into the record (`bed_head`).
+   11. **`docs`**, built once, after the matrix stages, so it renders the
        matrices the release just certified.
-   11. The changelog is regenerated at the new version, the version in
+   12. The changelog is regenerated at the new version, the version in
        `pyproject.toml` and `uv.lock` is bumped and committed (no tag: the
        tag waits for the merge), and `wheel-check` builds `dist/`.
+   13. **Certification** (`release_record.py certify`) needs the judgement: it
+       refuses a record without GitHub's run or without the judged `HEAD`, and a
+       `HEAD` that differs from the judged one in more than what the release
+       writes after it (`CHANGELOG.md` and the files bump-my-version changes,
+       read from `[[tool.bumpversion.files]]` as they stood at the judged
+       commit), or that does not descend from it; in each of those files but the
+       changelog, every line must be the judged line in its place or that line with
+       the old version replaced by the new one, so a code change beside the bump,
+       or a line that only moves, is refused. A
+       checkout with a change, or an untracked file in the roots the preflight
+       names, is refused too, and so is a `HEAD` that moved while it looked. A source commit made while `docs` or
+       `wheel-check` ran is refused there, so it cannot ride into the certified
+       commit.
 
    It needs the dev VM with the lab VMs and the Zephyr guests up and
    **exclusive use of the bed** (the campaign holds it), and the campaign
@@ -152,13 +183,14 @@ does not ship a bound below a version that was already out.
    matrix on the branch; that commit is correct, but `release-preflight`
    refuses a branch that is not `main`'s tip, so land it through its own
    pull request and start the release again from the new tip). `wheel-check`
-   is the one stage after the bump: a red `wheel-check` leaves the bump
-   committed on the release branch, unpushed, with the record `pending`.
+   and the certification are the stages after the bump: a red `wheel-check`, or a
+   certification that refuses, leaves the bump committed on the release branch,
+   unpushed, with the record `pending`.
    That bump never reached `main`, so it is not a case for [the
    recertification run](#release-recertification), which recovers a bump
    `main` already carries: reset the branch to `main`'s tip (`git reset
-   --hard origin/main`), land the fix for what `wheel-check` reported
-   through its own pull request, and start the release again; the census
+   --hard origin/main`), land the fix for what `wheel-check` or the
+   certification reported through its own pull request, and start the release again; the census
    bumps to the same version.
 
    On green the run certifies its head in the record (the commit, its tree
@@ -196,6 +228,22 @@ does not ship a bound below a version that was already out.
    failed to push, the local tag is pushed again if it names `main`'s tip
    with that message; a local tag of that name on anything else is refused,
    with `git tag -d` as the remedy.
+
+(when-githubs-lanes-are-red)=
+
+### When GitHub's lanes are red
+
+The release names the job and the run. A lane counts when its step `Run the
+lane` started. A job that never ran its tests (a lost download, no runner)
+is *no result*, not green: the release prints the job and `rerun this job on
+GitHub: <url>`, and goes on waiting for the next attempt inside the same
+bound. Rerun that job on GitHub. While it waits, the release prints the
+lanes that are still open. A lane that ran its tests and failed is red,
+whatever a later rerun says: read the job, fix the cause through a pull
+request, and start the release again (it starts a fresh run). The kernel
+module coverage lane (`make kmodcov`) runs only on the release's side
+until it has its row in `gate_scope.HOSTED_LANES` (#2471); from then on a
+release requires it on both sides.
 
 (release-recertification)=
 

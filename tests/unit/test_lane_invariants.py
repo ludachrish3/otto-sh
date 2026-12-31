@@ -2113,16 +2113,15 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
     _Leg("Makefile:kmodcov", "kmodcov", ()),
     # docs → doctest-src: the src doctests (no `-m`, cleared addopts), outside testpaths.
     _Leg("Makefile:doctest-src", _ANY_MARKER, ("src/otto",)),
-    # `release` runs `coverage_stamp.py check || $(MAKE) coverage` first: when
-    # HEAD's tree carries no valid stamp the release runs `make coverage`
-    # itself (Q5), so the coverage-python legs are release legs — the
-    # family's only release selection since Phase B (3.14 deselects it).
+    # `release` always runs `$(MAKE) coverage` (Q5), so the coverage-python legs are
+    # release legs — the family's only release selection since Phase B (3.14
+    # deselects it).
     _Leg("Makefile:coverage-python", _COVERAGE, ()),
     _Leg("Makefile:coverage-python", _COVERAGE_SERIAL, ()),
     # nox-release → tests_bed on the canary only: the bed half of the coverage
     # selection (the family deselected — it runs on the primary only, #566 Q2 —
     # and coverage off). The canary's and the middle Pythons' hostless halves are
-    # CI's tests_hostless-3.1x sessions; the primary's session is what the stamp proves.
+    # CI's tests_hostless-3.1x sessions; the primary's session is what `make coverage` ran.
     # The literals are the manifest's declaration; the partition test reads the noxfile.
     _Leg(
         "noxfile.py:tests_bed@3.14",
@@ -2196,10 +2195,10 @@ _LEGS_CI_PROVES = (
     "noxfile.py:tests_all@3.14:hostless",
     "Makefile:dashboard-all",
     "Makefile:check-ts",
-    "Makefile:coverage-ts",
+    # `Makefile:coverage-ts` is no longer here: `make coverage` runs it in every release.
 )
 """An excerpt of the pre-2026-11 release census: the legs the old `make release`
-ran that the release now trusts CI (or the coverage stamp) for."""
+ran that the release now trusts CI for."""
 
 
 def test_the_evidence_map_is_exactly_the_legs_the_release_stopped_running() -> None:
@@ -2247,11 +2246,11 @@ _RELEASE_EXEMPT_LANES: "tuple[_Leg, ...]" = (
 _REQUIRED_LANES = (
     "release-matrix",
     "conformance-bed",
-    # the stamp fallback: `make coverage` must stay reachable from `release`, and
-    # its stamp prologue with it
+    # `make coverage` must stay reachable from `release`, and with it both of its
+    # legs: the TS one has no pytest census to show it
     "coverage",
-    "coverage-stamp-start",
     "coverage-python",
+    "coverage-ts",
     "nox-release",
     "release-kmodcov-matrix",
     "kmodcov",
@@ -2643,9 +2642,8 @@ def test_the_family_runs_on_the_primary_interpreter_only_in_the_release_rows(
     `noxfile.py:…@<other>` row: the family runs once per gate set, on the primary (#566 Q2).
 
     The primary rows are any `noxfile.py:…@3.10` row and the `Makefile:coverage-python`
-    rows: since `make release` trusts the coverage stamp in place of the primary's nox
-    session, `make coverage` is the release's primary run, and the stamp refuses one
-    made under any interpreter but `$(NOX_PRIMARY)` (scripts/coverage_stamp.py)."""
+    rows: `make coverage` is the release's primary run, and `release-preflight` refuses
+    one made under any interpreter but `$(NOX_PRIMARY)`."""
     nox_rows = [row for row in RELEASE_LANES if row.surface.startswith("noxfile.py:")]
     primary_rows = tuple(
         row
@@ -2785,7 +2783,6 @@ HOSTLESS_TARGETS = [
     "coverage-unit",
     "coverage-hostless",
     "coverage-hostless-fold",
-    "coverage-stamp-start",
     "coverage-ts",
     "coverage-ts-unit",
     "unit-outliers",
@@ -3512,7 +3509,9 @@ def test_the_view_reaches_the_ping_but_not_the_failure_paths_guest_report() -> N
     assert "$(BED_REAP) --pid $$PPID --guests-only" in fail_line
 
 
-_MAKE_BUILTIN_VARIABLES = frozenset({"MAKE", "CURDIR", "MAKEFILE_LIST", "MAKECMDGOALS"})
+_MAKE_BUILTIN_VARIABLES = frozenset(
+    {"MAKE", "CURDIR", "MAKEFILE_LIST", "MAKECMDGOALS", "MAKEFLAGS"}
+)
 _MAKE_DIRECTIVES = (
     "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "include", "-include",
     "define", "endef", "export", "unexport", ".",
@@ -3625,8 +3624,8 @@ def test_the_coverage_bed_lane_is_the_bed_half_of_the_coverage_selection() -> No
     `tests/conformance` and `tests/cut_sweep` are excluded by marker on both sides. The legs
     together select what the former single primary pair did — pinned by
     `test_the_primary_legs_select_what_the_former_primary_pair_did`. The bed lane is
-    uninstrumented on both legs (`--no-cov`: a floor-less pass/fail lane that
-    leaves no coverage stamp) and its twin is the `-n0` leg. The collected-set
+    uninstrumented on both legs (`--no-cov`: a floor-less pass/fail lane) and its twin is the
+    `-n0` leg. The collected-set
     check was run once at the landing (the spec's measurement); this is the
     standing proof, over the spellings.
     """

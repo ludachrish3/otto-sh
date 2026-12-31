@@ -155,6 +155,21 @@ def test_the_paged_reader_is_the_one_the_jobs_use():
     assert lgs.run_jobs(_api([{"id": 1}]), "o/r", "7") == [{"id": 1}]
 
 
+def test_the_jobs_of_a_run_ask_for_the_latest_attempt_unless_every_attempt_is_asked() -> None:
+    asked: "list[str]" = []
+
+    def api(endpoint, jq=None, *, paginate=False):
+        asked.append(endpoint)
+        return ""
+
+    lgs.run_jobs(api, "o/r", "7")
+    lgs.run_jobs(api, "o/r", "7", attempts="all")
+    assert asked == [
+        "repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100",
+        "repos/o/r/actions/runs/7/jobs?filter=all&per_page=100",
+    ]
+
+
 def test_a_success_claiming_a_time_later_than_its_earliest_post_is_no_evidence():
     """A run cannot end after GitHub heard of it: the clock that wrote it is wrong."""
     ahead = _row(PART, "success", ran=59, posted=10)  # claims 10:00:59, posted at 10:00:10

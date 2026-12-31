@@ -37,7 +37,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TmpGitRepo:
         "[tool.bumpversion]\n"
         'current_version = "0.18.1"\n'
         'tag_name = "v{new_version}"\n'
-        'tag_message = "Release v{new_version}"\n',
+        'tag_message = "Release v{new_version}"\n'
+        "[tool.pytest.ini_options]\n"
+        'testpaths = ["tests"]\n',
     )
     scratch.commit("base")
     bare = tmp_path / "origin.git"
@@ -50,7 +52,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TmpGitRepo:
 
 
 def _certified(repo: TmpGitRepo, *, tree: "str | None" = None, version: str = "0.18.1") -> None:
-    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head="h")
+    judged = repo.git("rev-parse", "HEAD").strip()
+    rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=judged)
+    rr.set_bed_run(repo.root, RUN, "99")
+    rr.set_bed_head(repo.root, RUN, "99", judged)
     rr.certify(
         repo.root,
         RUN,
@@ -159,7 +164,17 @@ def test_a_main_without_a_bumpversion_table_refuses(repo, capsys):
     repo.write("pyproject.toml", "[tool.other]\nx = 1\n")
     repo.commit("drop the table")
     repo.git("push", "-q", "origin", "main")
-    _certified(repo)
+    # A certificate for this very tree, written as it would stand (certify itself needs the table).
+    record = rr.Record(
+        "certified",
+        RUN,
+        repo.git("rev-parse", "HEAD").strip(),
+        repo.git("rev-parse", "HEAD^{tree}").strip(),
+        "0.18.1",
+        None,
+        "now",
+    )
+    rr._store(repo.root, record)
     assert _tag(repo) == 1
     assert "tool.bumpversion" in capsys.readouterr().err
     assert repo.git("tag", "--list") == ""

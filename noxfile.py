@@ -96,8 +96,8 @@ nox.options.sessions = [
 # still work on the newest
 # interpreter", the interior's trimmed selection cannot meet a floor, and
 # tests_all's primary leg is the selection `make coverage` already gates on
-# the same tree — the coverage stamp (scripts/coverage_stamp.py) is the
-# release's evidence of that run. Instrumenting a leg whose report nothing
+# the same tree — the release runs `make coverage` itself, and that run is
+# the evidence. Instrumenting a leg whose report nothing
 # reads costs it ~14 % of wall time (the canary session measured 552 s with
 # coverage, 473 s without) for no reader.
 

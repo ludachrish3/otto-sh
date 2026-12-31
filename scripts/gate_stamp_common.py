@@ -1,10 +1,9 @@
-"""What the coverage stamp and the lane stamps share: the tree, its dirt, the store.
+"""What the lane stamps and the release's preflight share: the tree, its dirt, the store.
 
-A stamp is a COMMITTED-tree contract (see ``scripts/coverage_stamp.py`` and
-``scripts/gate_tip.py``): the tree hash names what is committed, the dirt
-decides whether a run can speak for that tree, and the store lives under the
-clone's common git dir so every worktree sees the same evidence. This module
-imports nothing from the other scripts; they import it.
+A stamp is a COMMITTED-tree contract (see ``scripts/gate_tip.py``): the tree hash
+names what is committed, the dirt decides whether a run can speak for that tree,
+and the store lives under the clone's common git dir so every worktree sees the
+same evidence. This module imports nothing from the other scripts; they import it.
 """
 
 import contextlib
@@ -14,7 +13,7 @@ import posixpath
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -221,6 +220,47 @@ def test_roots(repo: Path) -> "list[str]":
         return list(data["tool"]["pytest"]["ini_options"]["testpaths"])
     except (OSError, KeyError, tomli.TOMLDecodeError) as exc:
         raise GateError(f"no pytest testpaths in {repo / 'pyproject.toml'}: {exc!r}") from exc
+
+
+def differs_only_in(
+    repo: Path, base: str, head: str, allowed: "Collection[str]", *, base_is: str
+) -> "list[str]":
+    """Why *head* is not *base* plus changes to the *allowed* files only; empty when it is.
+
+    The ONE decision "this commit differs from that one in nothing but these files": *head*
+    must descend from *base* (the commit *base_is* names) and every path ``git diff`` lists
+    between them must be in *allowed*.
+    """
+    if run_git(repo, "merge-base", "--is-ancestor", base, head).returncode != 0:
+        return [f"{base} ({base_is}) is not an ancestor of {head}"]
+    changed = _git(repo, "diff", "--name-only", base, head).split()
+    extra = sorted(set(changed) - set(allowed))
+    if not extra:
+        return []
+    return [f"{head} differs from {base} ({base_is}) in more than it may: " + ", ".join(extra)]
+
+
+def major_minor(version: str) -> str:
+    """``3.12.4`` -> ``3.12``."""
+    return ".".join(version.split(".")[:2])
+
+
+def python_refusal(version: str, primary: str) -> "list[str]":
+    """Why *version* cannot stand for the primary interpreter; empty when it is the primary."""
+    if major_minor(version) == primary:
+        return []
+    return [
+        f"python {version} is not the primary {primary}: this venv's gate is not the declared one"
+    ]
+
+
+def override_refusal(overridden: "list[str]") -> "list[str]":
+    """Why a run with these command-line variables is not the declared gate; empty with none."""
+    if not overridden:
+        return []
+    return [
+        "came from the command line, so the run is not the declared gate: " + ", ".join(overridden)
+    ]
 
 
 def blocking_untracked(state: TreeState, roots: "list[str]") -> "list[str]":

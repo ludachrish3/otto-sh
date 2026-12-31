@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-stamp-start coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -193,10 +193,9 @@ STABILITY_TUNNEL_CYCLES := $(if $(filter command line,$(origin CYCLES)),$(CYCLES
 M_UNIX := integration and not embedded and not stability and not chaos and not kmodcov and not release_proof
 M_EMBEDDED := embedded and not stability and not chaos and not kmodcov and not release_proof
 M_HOSTLESS := not integration and not embedded and not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation
-# The coverage-python selection. One variable, because the coverage stamp
-# (scripts/coverage_stamp.py) records the selection `make coverage` gated and
-# the Makefile passes it there: two spellings would let the stamp describe a
-# selection the legs did not run. The serial twin is `serial_timing and
+# The coverage-python selection. One variable, because the census
+# (tests/unit/test_lane_invariants.py) names the selection `make coverage` gates:
+# two spellings would let it describe a selection the legs did not run. The serial twin is `serial_timing and
 # $(M_COVERAGE)`; the parallel leg appends `and not serial_timing`.
 M_COVERAGE := not stability and not browser and not busybox and not conformance and not kmodcov and not release_proof and not host_record_generation
 # The bed half of that selection (#797): tests/integration, whose conftest
@@ -571,33 +570,30 @@ release-campaign: ## (Build & Release) Run every lane the default gates exclude,
 # backslash-continued line containing $(MAKE), so GNU make executes it under
 # -n; the $(MAKE) sub-calls inherit -n and no-op, but the plain
 # git-cliff/git-add/bump-my-version commands run for real (version bump +
-# CHANGELOG staged), and so do the release record's writes, the branch push
-# and `gh pr create` (the `$(MAKE) gate-tip` before them no-ops green under
-# -n). Never dry-run this target. The stamp check runs for real
-# under -n too (it only reads). When no valid stamp exists its
-# `$(MAKE) coverage` fallback inherits -n and no-ops, so the re-check fails
-# and the dry run stops there; when a valid stamp DOES exist, nothing stops
-# it, and the dry run goes on to the version bump — one more reason never to
-# dry-run this target.
+# CHANGELOG staged), and so do the release record's writes, the start of
+# GitHub's run (a real POST), the branch push and `gh pr create` (the
+# `$(MAKE) gate-tip` before them no-ops green under -n). So the Makefile REFUSES a dry run
+# (-n, --dry-run, --just-print: only the first word of MAKEFLAGS holds the single-letter
+# flags, so a long option or a variable with an n in it does not count).
 #
-# The stamp check's exit status says what to do (scripts/coverage_stamp.py):
-# 0 — HEAD's tree carries a valid stamp, trust it; 1 — no stamp, or one that
-# does not match (tree, assets, gate), so run `make coverage` and check
-# again; 2 — a refusal no stamp can cure (a dirty tree, a venv on anything
-# but the primary, a command-line variable other than BUMP= or NEW_VERSION=),
-# so `[ $$? -eq 1 ]` is false and the release stops at
-# once, before forty minutes of a run that could not be stamped.
+# A release needs the lab tests green on both beds. Directly after the pending
+# record it starts GitHub's `bed` workflow on its branch for every hosted lane
+# (scripts/release_bed.py start; the run's id goes into the record), and its own
+# lanes run beside it. Before each long stage `release_bed.py check` judges the
+# run once, so a red lane does not cost the stages after it; after the campaign
+# `release_bed.py wait` waits for the run to complete (an event, bounded at four
+# hours) and requires every lane green and the code to be the code GitHub
+# tested. `make coverage` ALWAYS runs: nothing an earlier run left spares the
+# release its own tests.
 #
-# The check runs ONCE, first of all, and the release reuses its answer
-# ($$stamp) at the coverage stage (#660). It must not be repeated there: the
-# cheap stages that run in between (clean-dist, web-install) can change what
-# the web assets digest reads, and the stamp records that digest. So 0 skips
-# `make coverage`; 1 runs it and checks again; any other status (2, or a
-# crash) is printed by a second, visible check and stops the release before
-# release-preflight touches anything. Both checks
-# are told the command-line variables ($(COVERAGE_STAMP_OVERRIDES)): a stamp
-# vouches for the declared gate, not for a release whose later stages a
-# `PYTEST_ADDOPTS=-k …` would narrow.
+# What ties the release's tests to its commit is the commit itself, and
+# `release-preflight` refuses before anything runs what could make them differ:
+# a changed checkout, another interpreter than the primary, a command-line
+# variable other than BUMP= and NEW_VERSION= ($(RELEASE_OVERRIDES)).
+# An ambient PYTEST_ADDOPTS is cleared for the whole release with a
+# target-specific `export override` (a plain `export` would lose to a command-line
+# value, which the preflight refuses): `make stability` reads it, so an exported
+# `--deselect` would leave a test out unseen.
 #
 # A recertification's CHANGELOG commit runs with the repo's hooks off
 # (`git -c core.hooksPath=/dev/null commit`), as the matrix commits of
@@ -608,21 +604,35 @@ release-campaign: ## (Build & Release) Run every lane the default gates exclude,
 # tip-certified when HEAD is the fetched main (a recertification with nothing
 # to merge) and pull-request otherwise, and a fetch it cannot make exits 1, so
 # the chain stops with the record certified instead of guessing.
+# Read when the makefile is, so no recipe line runs and no lease is taken (a recipe line would come
+# after `bed_acquire`, which every leased target must open with).
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+$(if $(and $(filter-out -%,$(firstword $(MAKEFLAGS))),$(findstring n,$(firstword $(MAKEFLAGS)))),$(error make release is refused in a dry run (-n): its one recipe line runs under -n while its stages do nothing, so it would start a real GitHub run of the bed lanes and certify without a local test))
+endif
+RELEASE_BED := uv run python scripts/release_bed.py
+RELEASE_BED_WAIT_S := 14400
 release: export PATH := $(VENV_BIN):$(PATH)
-release: ## (Build & Release) The cheap stages first, so a cheap failure costs minutes, not the hour the test stages take: the coverage stamp check, read once here (its refusals stop the release at once; its answer decides the coverage stage below), release-preflight (refuses main, a detached HEAD, a branch that is not main's tip, unpushed commits and untracked sources the release would read, clears stale run output), the pending record (release_record.py pending reads main's CI verdict on this tree once and refuses a red, running or missing run), clean-dist, clean-web-assets (the release tree's bundles are rebuilt once, through the dist rule), npm ci web/, the import-budget delta against the previous tag (budget-delta — growth stops the release unless tests/unit/import_budget/approved_growth.json approves it). Then the coverage stage (the stamp said HEAD's committed tree passed `make coverage` under this venv — else run it now, before anything commits), nox-release (the primary's session is what the stamp proves), the bed support matrix and otto_kmodcov toolchain proofs (release-matrix, release-kmodcov-matrix — they commit), the release campaign (every excluded lane once: stability, soak, conformance over every cell, busybox — never the chaos lanes), docs (built once, so it renders the matrices the release just certified), then changelog, bump (no tag), wheel-check (which builds dist/) (git-cliff's conventional-commit census decides the version; BUMP=minor|major only RAISES it, never lowers it -- a lower BUMP= is refused; or NEW_VERSION=X.Y.Z[rcN] for prereleases, warned but never refused), then it certifies the head in reports/release/record.json and lands through a pull request: gate-tip, push the branch, gate-status, gh pr create (a recertification whose branch holds no commit certifies main's tip instead and opens nothing). The stages main's CI already proved on this tree (Python static checks, the first docs build, the hostless suites, the all-browser dashboard e2e, the TS gate) are not run again: the pending record reads main's verdict and scripts/release_stages.py names the evidence per leg, printing one skip line each. Runs on a release branch at main's tip, never on main. After the merge, `make release-tag` tags main's tip
+release: export override PYTEST_ADDOPTS :=
+release: ## (Build & Release) The cheap stages first, so a cheap failure costs minutes, not the hour the test stages take: release-preflight (refuses main, a detached HEAD, a branch that is not main's tip, unpushed commits, untracked sources the release would read, a changed checkout, another Python than the primary and any command-line variable but BUMP=/NEW_VERSION=; clears stale run output), the pending record (release_record.py pending reads main's CI verdict on this tree once and refuses a red, running or missing run), the start of GitHub's run of the hosted bed lanes on this branch (release_bed.py start), clean-dist, clean-web-assets (the release tree's bundles are rebuilt once, through the dist rule), npm ci web/, the import-budget delta against the previous tag (budget-delta — growth stops the release unless tests/unit/import_budget/approved_growth.json approves it). Then make coverage, ALWAYS, nox-release (the canary's bed leg), the bed support matrix and otto_kmodcov toolchain proofs (release-matrix, release-kmodcov-matrix — they commit), the release campaign (every excluded lane once: stability, soak, conformance over every cell, busybox — never the chaos lanes), with a judgement of GitHub's run (release_bed.py check, never waiting) before each long stage and one that waits for its completion, bounded, after the campaign: the lab tests must be green on both beds. Then docs (built once, so it renders the matrices the release just certified), changelog, bump (no tag), wheel-check (which builds dist/) (git-cliff's conventional-commit census decides the version; BUMP=minor|major only RAISES it, never lowers it -- a lower BUMP= is refused; or NEW_VERSION=X.Y.Z[rcN] for prereleases, warned but never refused), then it certifies the head in reports/release/record.json and lands through a pull request: gate-tip, push the branch, gate-status, gh pr create (a recertification whose branch holds no commit certifies main's tip instead and opens nothing). The stages main's CI already proved on this tree (Python static checks, the first docs build, the hostless suites, the all-browser dashboard e2e, the TS gate) are not run again: the pending record reads main's verdict and scripts/release_stages.py names the evidence per leg, printing one skip line each. Runs on a release branch at main's tip, never on main. After the merge, `make release-tag` tags main's tip
 	$(call bed_acquire,release)
-	@{ $(COVERAGE_STAMP) check $(COVERAGE_STAMP_GATE) $(COVERAGE_STAMP_OVERRIDES) >/dev/null 2>&1; stamp=$$?; [ $$stamp -ne 1 ] || echo "release: HEAD's tree has no valid coverage stamp, so make coverage runs after the cheap stages"; [ $$stamp -le 1 ] || $(COVERAGE_STAMP) check $(COVERAGE_STAMP_GATE) $(COVERAGE_STAMP_OVERRIDES); } \
-		&& $(MAKE) release-preflight \
+	@$(MAKE) release-preflight \
 		&& uv run python scripts/release_record.py pending --pid $$PPID --remote origin \
+		&& $(RELEASE_BED) start --pid $$PPID --remote origin \
 		&& $(MAKE) clean-dist \
 		&& $(MAKE) clean-web-assets \
 		&& $(MAKE) web-install \
 		&& $(MAKE) budget-delta \
-		&& { [ $$stamp -eq 0 ] || { $(MAKE) coverage && $(COVERAGE_STAMP) check $(COVERAGE_STAMP_GATE) $(COVERAGE_STAMP_OVERRIDES); }; } \
+		&& $(RELEASE_BED) check --remote origin \
+		&& $(MAKE) coverage \
+		&& $(RELEASE_BED) check --remote origin \
 		&& $(LEAK_DETECT) $(MAKE) nox-release \
+		&& $(RELEASE_BED) check --remote origin \
 		&& $(MAKE) release-matrix \
+		&& $(RELEASE_BED) check --remote origin \
 		&& $(MAKE) release-kmodcov-matrix \
+		&& $(RELEASE_BED) check --remote origin \
 		&& $(MAKE) release-campaign \
+		&& $(RELEASE_BED) wait --remote origin --timeout-s $(RELEASE_BED_WAIT_S) \
 		&& $(MAKE) docs \
 		&& NEW_VERSION="$$(uv run python scripts/release_bump.py)" \
 		&& MODE="$$(uv run python scripts/release_record.py mode --remote origin --census "$$NEW_VERSION")" \
@@ -635,9 +645,9 @@ release: ## (Build & Release) The cheap stages first, so a cheap failure costs m
 		&& if [ "$$NEXT" = tip-certified ]; then uv run python scripts/release_record.py tip-certified --pid $$PPID --version "$$NEW_VERSION" && echo "main's tip is certified; run: make release-tag"; else $(MAKE) gate-tip && git push -u origin "$$(git branch --show-current)" && $(MAKE) gate-status && body="$$(git-cliff --tag "v$$NEW_VERSION" --unreleased --strip header)" && url="$$(printf '%s\n' "$$body" | gh pr create --title "chore(release): v$$NEW_VERSION" --body-file -)" && uv run python scripts/release_record.py landed --pid $$PPID --url "$$url" && echo "opened $$url: rebase-merge it, then run: make release-tag"; fi $(call bed_fail)
 	$(call bed_release)
 
-release-preflight: ## (Build & Release) The release's first stage: refuse main and a detached HEAD (the release runs on a release branch and lands through a pull request), refuse commits not pushed to the branch's upstream and a branch that is not origin/main's tip, refuse untracked files under docs/, src/, tests/ and schemas/ (the release would build and test them though no commit carries them), then clear the gitignored run output it regenerates anyway (reports/*-observations, tests/project5/build, a src/otto/ package holding only __pycache__), then pin the live main ruleset and the repository's merge settings (needs `gh` auth and the network). Safe to run by hand before a release.
+release-preflight: ## (Build & Release) The release's first stage: refuse main and a detached HEAD (the release runs on a release branch and lands through a pull request), refuse commits not pushed to the branch's upstream and a branch that is not origin/main's tip, refuse untracked files under docs/, src/, tests/ and schemas/ (the release would build and test them though no commit carries them), refuse what ties its tests to something other than its commit: a modified or staged tracked file, an ignored Python source under a test root, a virtual environment on another Python than $(NOX_PRIMARY), and any variable on the make command line but BUMP= and NEW_VERSION=, then clear the gitignored run output it regenerates anyway (reports/*-observations, tests/project5/build, a src/otto/ package holding only __pycache__), then pin the live main ruleset and the repository's merge settings (needs `gh` auth and the network). Safe to run by hand before a release.
 	@$(SAY) "release preflight: untracked sources and stale run output"
-	@uv run python scripts/release_preflight.py --remote origin
+	@uv run python scripts/release_preflight.py --remote origin --primary "$(NOX_PRIMARY)" $(RELEASE_OVERRIDES)
 	@OTTO_RULESET_CHECK=1 uv run pytest tests/unit/test_landing_ruleset.py -q -n0 -p no:randomly -p no:cacheprovider --no-cov
 
 release-tag: ## (Build & Release) After the release pull request merged: tag main's tip when the record is certified, and main's tree and version are the record's (no wait for main's CI: the certified tree passed its gate and its pull request's CI); pushes the tag, which fires release.yml
@@ -759,7 +769,7 @@ nox: ## Run the full suite on the PRIMARY (3.10, the oldest supported interprete
 	$(call bed_reap)
 	$(call bed_release)
 
-nox-release: $(COVAPP_DIST) ## (Build & Release) The release's canary bed leg: the bed half of `make coverage`'s selection on $(NOX_CANARY), uninstrumented, pass/fail; the canary's and the middle Pythons' hostless halves are CI's (`tests_hostless-3.1x`). Never the primary — the stamp is its evidence (scripts/coverage_stamp.py). Dev VM only (Vagrant hosts up). Override COUNT=N (default 1); JUnit XML in reports/junit/nox-bed/ + reports/junit/nox-bed-serial/.
+nox-release: $(COVAPP_DIST) ## (Build & Release) The release's canary bed leg: the bed half of `make coverage`'s selection on $(NOX_CANARY), uninstrumented, pass/fail; the canary's and the middle Pythons' hostless halves are CI's (`tests_hostless-3.1x`). Never the primary — `make coverage` is its run. Dev VM only (Vagrant hosts up). Override COUNT=N (default 1); JUnit XML in reports/junit/nox-bed/ + reports/junit/nox-bed-serial/.
 	$(call bed_acquire,nox-release)
 	$(call bed_reap)
 	@$(SAY) "nox (release): the bed half on $(NOX_CANARY) (x$(NOX_COUNT))"
@@ -1128,15 +1138,12 @@ build: ## (Build & Release) Build the project with uv
 coverage-python: dashboard ## Run the full Python suite (all tiers, pinned Python) and enforce the 96 gate (lines + branches); the browser (Playwright) suite runs first as its own process via the `dashboard` prerequisite — its coverage data is folded in via --cov-append. Requires lab VMs (+ `make browsers` once). JUnit XML lands in reports/junit/coverage-python/.
 	$(call bed_acquire,coverage-python)
 	$(call bed_reap)
-	@$(COVERAGE_STAMP) mark dashboard $(call bed_fail)
 	@$(SAY) "pytest: all tiers, pinned Python (browser lane folded in)"
 	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE) and not serial_timing" -n $(COVERAGE_WORKERS) --cov-append --cov-fail-under=0 $(call junitxml,coverage-python) $(call bed_fail)
-	@$(COVERAGE_STAMP) mark coverage-python $(call bed_fail)
 	@$(SAY) "pytest: serial_timing discriminators, -n0 (gate: $(COVERAGE_THRESHOLD)% lines+branches on the full fold)"
 	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE)" -n0 --cov-append --cov-fail-under=$(COVERAGE_THRESHOLD) --cov-report=html $(call junitxml,coverage-python-serial) $(call bed_fail)
 	@$(SAY) "unit outliers, the ten slowest files (a report, never a gate; all of them: make unit-outliers)"
 	@-$(call unit_outliers,--top 10)
-	@$(COVERAGE_STAMP) mark coverage-python-serial $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
@@ -1152,64 +1159,36 @@ unit-outliers: ## (Quality) Report the unit tree's slow tests (>= UNIT_OUTLIERS_
 	@$(SAY) "unit outliers from $(UNIT_OUTLIERS_XML) (a report, never a gate)"
 	@-$(call unit_outliers,)
 
-# `make coverage` is STAMPED. scripts/coverage_stamp.py records, under the
-# clone's common git dir, that every leg passed on the committed tree
-# (HEAD^{tree}), under the PRIMARY interpreter ($(NOX_PRIMARY) — a venv
-# rebuilt on another CPython is refused), at the declared gate, against the
-# built web assets — and `make release` trusts that stamp in place of
-# re-running the primary nox session (it runs `make coverage` itself when no
-# valid stamp exists). The prologue is the FIRST prerequisite (it deletes the
-# tree's previous stamp: make aborts at the first red leg, so that is the only
-# place a failed run can drop it; it digests the web assets AFTER the dist
-# rules — its own prerequisites — so the digest names what the legs import);
-# the epilogue is the one recipe line, reached only when every prerequisite
-# passed, and it requires tree, dirt, interpreter and assets to equal the
-# prologue's. A run over a dirty tree, or with ANY variable on the make
-# command line but the release's own BUMP= and NEW_VERSION=
-# (the command-line names read from .VARIABLES below; MAKEFLAGS carries them
-# into the `$(MAKE) coverage` fallback), still runs every leg and is simply
-# not stamped — the stamp describes the declared gate on a committed tree,
-# nothing else.
-# An ambient PYTEST_ADDOPTS is cleared for the stamped legs with a
-# target-specific `export override` (inherited by every prerequisite; plain
-# `export` would LOSE to `make coverage PYTEST_ADDOPTS=…` on the command line
-# — measured), so an environment `-k`/`-m` cannot narrow the selection the
-# stamp names. A command-line PYTEST_ADDOPTS still rides MAKEFLAGS into the
-# recursive makes (`$(MAKE) dashboard`), where it wins; like every other
-# command-line variable it is among $(COVERAGE_STAMP_OVERRIDE_NAMES), so the
-# legs run and the stamp is withheld. The `mark <leg>` lines after the
-# legs (coverage-python's three, the serial one after its outliers report so
-# that report is in the serial leg's time, and coverage-ts before `finish`)
-# give the stamp its per-leg timing; with no record a stamped run's `start`
-# wrote (`make coverage-python` alone, `make all`) they are silent no-ops,
-# a failed run's leftover record takes marks until the next `start`, and a
-# mark is never a leg's verdict. Wiring
-# pinned by tests/unit/test_make_release_lanes.py; the script by
-# tests/unit/scripts/test_coverage_stamp.py.
-COVERAGE_STAMP := uv run python scripts/coverage_stamp.py
-COVERAGE_STAMP_GATE = --threshold "$(COVERAGE_THRESHOLD)" --selection "$(M_COVERAGE)" --browsers "$(DASHBOARD_BROWSERS)" --primary "$(NOX_PRIMARY)"
 # Every variable given on the command line, by name — whatever it is. The
 # legs expand far more than the four gate variables (junitxml, LEAK_DETECT,
 # TIMEOUT_CMD, LANE_TIMEOUT, BROWSER_WORKERS, …), so the honest rule is
-# "any command-line variable makes this run not the declared gate", with an
+# "any command-line variable makes the run not the declared gate", with an
 # allowlist for the release's own knobs: the version it bumps to, and the
 # import-budget approvals (they change what the delta accepts, never what
-# `make coverage` gated).
-COVERAGE_STAMP_HARMLESS := BUMP NEW_VERSION
+# `make coverage` gated). `release-preflight` refuses the others before the
+# release runs anything; `gate-tip` refuses them too.
+RELEASE_VARIABLES := BUMP NEW_VERSION
 # Every variable whose $(origin) is `command line`, read from .VARIABLES at
-# parse time — before a target-specific `export override` (coverage's
-# PYTEST_ADDOPTS) turns an origin into `override`, and unlike a split of
+# parse time — before a target-specific `export override` (release's and
+# coverage's PYTEST_ADDOPTS) turns an origin into `override`, and unlike a split of
 # $(MAKEOVERRIDES), which cuts a multi-word value
 # (`PYTEST_ADDOPTS="-k x y=z"`) into a bogus second name. Reaches the
-# `$(MAKE) coverage` fallback through MAKEFLAGS; an environment value never
-# has this origin.
-COVERAGE_STAMP_OVERRIDE_NAMES := $(sort $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(v))))
-COVERAGE_STAMP_OVERRIDES = $(foreach n,$(filter-out $(COVERAGE_STAMP_HARMLESS),$(COVERAGE_STAMP_OVERRIDE_NAMES)),--overridden $(n))
+# recursive makes through MAKEFLAGS; an environment value never has this origin.
+COMMAND_LINE_VARIABLES := $(sort $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(v))))
+RELEASE_OVERRIDES = $(foreach n,$(filter-out $(RELEASE_VARIABLES),$(COMMAND_LINE_VARIABLES)),--overridden $(n))
 
+# `make coverage` builds the web assets the Python legs import (the two dist
+# rules, first, so what the legs import is the build of this tree), then runs both
+# language legs. An ambient PYTEST_ADDOPTS is cleared for them with a
+# target-specific `export override` (inherited by every prerequisite; plain
+# `export` would LOSE to `make coverage PYTEST_ADDOPTS=…` on the command line
+# — measured), so an environment `-k`/`-m` cannot narrow the selection. A
+# command-line PYTEST_ADDOPTS still rides MAKEFLAGS into the recursive makes
+# (`$(MAKE) dashboard`), where it wins; `make release` refuses it before it runs
+# anything (`release-preflight`). It leaves no record: a release always runs it.
+# Wiring pinned by tests/unit/test_make_release_lanes.py.
 coverage: export override PYTEST_ADDOPTS :=
-coverage: coverage-stamp-start coverage-python coverage-ts ## Run BOTH language coverage gates: coverage-python (full pytest, 96 floor over lines and branches) + coverage-ts (merged vitest+e2e floor), then STAMP the committed tree (scripts/coverage_stamp.py) so `make release` can trust this run instead of repeating its primary nox session. The dashboard browser lane runs exactly once — coverage-python triggers it, and coverage-ts's artifact stamp sees it fresh.
-	@$(COVERAGE_STAMP) mark coverage-ts
-	@$(COVERAGE_STAMP) finish
+coverage: $(DASHBOARD_DIST) $(COVAPP_DIST) coverage-python coverage-ts ## Run BOTH language coverage gates: coverage-python (full pytest, 96 floor over lines and branches) + coverage-ts (merged vitest+e2e floor). `make release` always runs it itself. The dashboard browser lane runs exactly once — coverage-python triggers it, and coverage-ts's artifact stamp sees it fresh.
 
 coverage-unit: ## Run the unit level tier (tests/unit only; no testbed) with a coverage report (no gate — one tier can't meet the whole-repo floor). JUnit XML lands in reports/junit/coverage-unit/.
 	@$(SAY) "pytest: tests/unit (no gate)"
@@ -1300,16 +1279,16 @@ BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1
 # starts, so pyproject's --cov addopts are inert, and the otto subprocesses
 # the e2e tests launch start none either, since the harness passes
 # COVERAGE_PROCESS_START only from a measuring process, #1689): this lane is a pass/fail gate
-# for a src-leaf tip, never a floor, and it writes no coverage stamp — `make
+# for a src-leaf tip, never a floor — `make
 # coverage` stays the release certificate. $(COVAPP_DIST) is a prerequisite
 # because tests/e2e/cov's integration-marked SPA test asserts on the copied
 # covapp bundle only when it is built: without it the test passes vacuously,
-# and `make coverage` builds it (coverage-stamp-start). Make skips the build
+# and `make coverage` builds it (its own prerequisite). Make skips the build
 # when the bundle is current, so it costs nothing on a built tree. The rule
 # sits below the dist variables on purpose: Make expands a rule's
 # prerequisites when it reads the rule, so a variable defined later is empty
 # there (tests/unit/test_lane_invariants.py pins the order for every rule).
-coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor, no coverage stamp: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`; all three are hosted (GitHub's `bed` check runs them). A local run requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
+coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`; all three are hosted (GitHub's `bed` check runs them). A local run requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
 	$(call bed_acquire,coverage-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: the bed half of the coverage selection (-n $(COVERAGE_WORKERS), no coverage)"
@@ -1357,12 +1336,6 @@ coverage-bed-guests: $(COVAPP_DIST) ## The guests part of `coverage-bed` (#1769)
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_COVERAGE_BED_GUESTS)" -n0 --no-cov $(call junitxml,coverage-bed-guests-serial) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
-
-# The stamp's prologue runs after the dist rules (its prerequisites) so the
-# assets digest it records is the one the Python legs import; `coverage`
-# lists it first, before coverage-python. See the stamp note above `coverage`.
-coverage-stamp-start: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (internal) The stamped run's prologue: drop the tree's previous stamp, record the tree, the interpreter, the built assets, and anything that forbids stamping it (dirt, a foreign interpreter, any command-line variable but BUMP= and NEW_VERSION=)
-	@$(COVERAGE_STAMP) start $(COVERAGE_STAMP_GATE) --workers "$(COVERAGE_WORKERS)" $(COVERAGE_STAMP_OVERRIDES)
 
 # Merged-TS-coverage inputs. The browser lane (dashboard) dumps raw Chromium
 # V8 coverage (tests/_fixtures/_ts_coverage.py); its recipe touches the raw
@@ -2394,10 +2367,10 @@ gate-scope: ## (Quality) Classify the diff and print the exact gates for THIS co
 	@uv run python scripts/gate_scope.py --base "$(if $(filter command line,$(origin BASE)),$(BASE),origin/main)"
 
 # gate-tip refuses ANY command-line variable except the release's own knobs
-# (COVERAGE_STAMP_HARMLESS: the release's own knobs, not a lane's behaviour). BASE is the
+# (RELEASE_VARIABLES: the release's own knobs, not a lane's behaviour). BASE is the
 # runner's own control (the landing base), honoured from the command line like
 # gate-scope's, and never a lane knob; the runner strips it from lane envs.
-GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(COVERAGE_STAMP_HARMLESS),$(COVERAGE_STAMP_OVERRIDE_NAMES)),--overridden $(n))
+GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(RELEASE_VARIABLES),$(COMMAND_LINE_VARIABLES)),--overridden $(n))
 
 # LOCAL_LANES="<lane key>;<lane key>" names hosted lanes (gate_scope.HOSTED_LANES keys; a whole lane
 # stands for its hosted parts) to run here as well, under the lease and with a stamp like any bed lane; gate-tip

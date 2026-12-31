@@ -48,6 +48,7 @@ def _repo(tmp_path: Path) -> TmpGitRepo:
     # the record is read through release_record.py, which imports the others.
     for name in (
         "process_group.py",
+        "release_preflight.py",
         "release_record.py",
         "release_stages.py",
         "gate_stamp_common.py",

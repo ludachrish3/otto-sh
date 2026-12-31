@@ -53,6 +53,7 @@ def _stub_make(tmp_path: Path, failing: "dict[str, int]") -> "tuple[Path, Path]"
     stub.write_text(
         "#!/bin/sh\n"
         f'printf "%s cells=%s\\n" "$*" "${{OTTO_CONFORMANCE_CELLS:-unset}}" >> "{log}"\n'
+        f'printf "[%s]\\n" "${{PYTEST_ADDOPTS-unset}}" >> "{log}.addopts"\n'
         f'case " $* " in\n{cases}esac\n'
         "exit 0\n",
         encoding="utf-8",
@@ -200,17 +201,15 @@ def test_a_red_or_empty_lane_aborts_the_campaign_and_nothing_after_it_runs(
     )
 
 
-# `make coverage` is stamped (scripts/coverage_stamp.py): the stamp's prologue
-# is the first prerequisite, its epilogue the one recipe line, so a red leg
-# (make aborts) never reaches `finish` and the stamp `start` deleted stays
-# deleted. The script's own behaviour is pinned in
-# tests/unit/scripts/test_coverage_stamp.py; this is the wiring.
+# `make coverage` runs the dist rules its legs import, then its legs. Nothing
+# records its run any more: a release ties its tests to the commit by the commit
+# itself, and `release-preflight` refuses a checkout, an interpreter or a command
+# line that is not the declared gate (tests/unit/scripts/test_release_preflight.py).
 #
-# ANY command-line variable marks the run (the legs expand far more than the
-# four gate variables — junitxml, LEAK_DETECT, TIMEOUT_CMD, …), so the
-# samples are a few gate variables, two recipe fragments and an arbitrary
-# name; BUMP and NEW_VERSION, the release's own knobs, are the
-# allowlist.
+# ANY command-line variable is refused there (the legs expand far more than the
+# four gate variables: junitxml, LEAK_DETECT, TIMEOUT_CMD, ...), so the samples
+# are a few gate variables, two recipe fragments and an arbitrary name; BUMP and
+# NEW_VERSION, the release's own knobs, are the allowlist.
 _OVERRIDE_SAMPLES = (
     "COVERAGE_THRESHOLD",
     "PYTEST_ADDOPTS",
@@ -221,7 +220,7 @@ _OVERRIDE_SAMPLES = (
 
 
 def _overridden(stdout: str) -> "list[str]":
-    """The names a dry-run's `coverage_stamp.py start` line marks `--overridden`, sorted."""
+    """The names a dry-run's `release_preflight.py` line marks `--overridden`, sorted."""
     return sorted(re.findall(r"--overridden (\S+)", stdout))
 
 
@@ -243,89 +242,73 @@ def _rule(text: str, target: str) -> "tuple[list[str], list[str]]":
     ]
 
 
+def _prerequisites(text: str, target: str) -> "list[str]":
+    """The prerequisites of *target*'s rule line that has some, whether or not it has a recipe."""
+    pattern = rf"^{re.escape(target)}:(?! *export)([^#\n]*?)(?: *##[^\n]*)?$"
+    match = re.search(pattern, text, re.MULTILINE)
+    assert match is not None, f"Makefile has no `{target}:` rule line"
+    return match.group(1).split()
+
+
 def test_the_rule_reader_skips_a_target_specific_variable_line():
     text = "x: export override V :=\nx: a b ## help\n\t@one\n\t@two\n\ny:\n\t@none\n"
     assert _rule(text, "x") == (["a", "b"], ["@one", "@two"])
     assert _rule(text, "y") == ([], ["@none"])
+    assert _prerequisites("x: export V := 1\nx: a b ## help\n", "x") == ["a", "b"]
     with pytest.raises(AssertionError, match="no `z` rule"):
         _rule("z: export V := 1\n", "z")
 
 
-def test_make_coverage_is_stamped_at_its_start_and_its_end():
+def test_make_coverage_builds_the_web_assets_then_runs_its_two_legs():
     text = (CHECKOUT_ROOT / "Makefile").read_text()
-    prerequisites, recipe = _rule(text, "coverage")
-    assert prerequisites == ["coverage-stamp-start", "coverage-python", "coverage-ts"], (
-        prerequisites
-    )
-    assert recipe == ["@$(COVERAGE_STAMP) mark coverage-ts", "@$(COVERAGE_STAMP) finish"], recipe
+    assert _prerequisites(text, "coverage") == [
+        "$(DASHBOARD_DIST)",
+        "$(COVAPP_DIST)",
+        "coverage-python",
+        "coverage-ts",
+    ], "the dist rules must have run before the Python legs import their assets"
+    assert "coverage-stamp-start" not in text
     _, legs = _rule(text, "coverage-python")
     assert legs[0] == "$(call bed_acquire,coverage-python)", legs[0]
     assert legs[-1] == "$(call bed_release)", legs[-1]
     assert legs[1] == legs[-2] == "$(call bed_reap)", legs
-    legs = [
-        leg.removesuffix(" $(call bed_fail)") for leg in legs[2:-2]
-    ]  # inside the lease and the reap (test_lane_invariants pins those lines)
-    marks = [line for line in legs if "$(COVERAGE_STAMP) mark" in line]
-    assert marks == [
-        "@$(COVERAGE_STAMP) mark dashboard",
-        "@$(COVERAGE_STAMP) mark coverage-python",
-        "@$(COVERAGE_STAMP) mark coverage-python-serial",
-    ], marks
-    assert legs[0] == marks[0], "the dashboard prerequisite ends where the recipe begins"
-    pytest_lines = [i for i, line in enumerate(legs) if "uv run pytest" in line]
-    assert pytest_lines[0] == legs.index(marks[1]) - 1, "the parallel leg is marked right after"
-    assert legs[-1] == marks[2], "the serial leg's mark closes the recipe, after unit-outliers"
-    assert pytest_lines[1] < legs.index(marks[2])
-    dist, start = _rule(text, "coverage-stamp-start")
-    assert dist == ["$(DASHBOARD_DIST)", "$(COVAPP_DIST)"], (
-        "the assets digest is taken at start, so the dist rules must have run before it"
-    )
-    assert start == [
-        (
-            "@$(COVERAGE_STAMP) start $(COVERAGE_STAMP_GATE)"
-            ' --workers "$(COVERAGE_WORKERS)" $(COVERAGE_STAMP_OVERRIDES)'
-        )
-    ], start
+    pytest_lines = [line for line in legs if "uv run pytest" in line]
+    assert len(pytest_lines) == 2, legs
+    assert "COVERAGE_STAMP" not in text
     # `override` is load-bearing: a plain target-specific `export VAR :=` loses
     # to `make coverage PYTEST_ADDOPTS=--no-cov` (measured, GNU make 4.3).
     assert re.search(r"^coverage: export override PYTEST_ADDOPTS :=\s*$", text, re.MULTILINE), (
-        "an ambient or command-line PYTEST_ADDOPTS could narrow the selection the stamp names; "
+        "an ambient or command-line PYTEST_ADDOPTS could narrow the selection the legs run; "
         "`make coverage` must clear it with `export override`"
     )
-    gate = (
-        r'^COVERAGE_STAMP_GATE = --threshold "\$\(COVERAGE_THRESHOLD\)" '
-        r'--selection "\$\(M_COVERAGE\)" '
-        r'--browsers "\$\(DASHBOARD_BROWSERS\)" --primary "\$\(NOX_PRIMARY\)"\s*$'
-    )
-    assert re.search(gate, text, re.MULTILINE)
     # Every command-line variable, by name, read from .VARIABLES by its
     # `command line` origin at parse time — before an `export override` can
     # turn the origin into `override`, and without cutting a multi-word value
     # as a split of $(MAKEOVERRIDES) does; MAKEFLAGS carries the names into the
-    # `$(MAKE) coverage` fallback.
+    # recursive makes.
     for line in (
-        r"^COVERAGE_STAMP_HARMLESS := BUMP NEW_VERSION\s*$",
+        r"^RELEASE_VARIABLES := BUMP NEW_VERSION\s*$",
         (
-            r"^COVERAGE_STAMP_OVERRIDE_NAMES := \$\(sort \$\(foreach v,\$\(\.VARIABLES\),"
+            r"^COMMAND_LINE_VARIABLES := \$\(sort \$\(foreach v,\$\(\.VARIABLES\),"
             r"\$\(if \$\(filter command line,\$\(origin \$\(v\)\)\),\$\(v\)\)\)\)\s*$"
         ),
         (
-            r"^COVERAGE_STAMP_OVERRIDES = \$\(foreach n,\$\(filter-out "
-            r"\$\(COVERAGE_STAMP_HARMLESS\),\$\(COVERAGE_STAMP_OVERRIDE_NAMES\)\),"
+            r"^RELEASE_OVERRIDES = \$\(foreach n,\$\(filter-out "
+            r"\$\(RELEASE_VARIABLES\),\$\(COMMAND_LINE_VARIABLES\)\),"
             r"--overridden \$\(n\)\)\s*$"
         ),
     ):
         assert re.search(line, text, re.MULTILINE), f"the Makefile lost {line!r}"
 
 
-def test_a_command_line_pytest_addopts_does_not_reach_the_stamped_legs(tmp_path: Path):
+def test_a_command_line_pytest_addopts_does_not_reach_the_legs(tmp_path: Path):
     """Neither an environment nor a COMMAND-LINE `PYTEST_ADDOPTS` reaches the prerequisites.
 
     The probe Makefile includes the real one and appends one prerequisite to
     `coverage` whose `+`-prefixed recipe runs even under `-n` and prints the
     variable; `coverage`'s own target-specific `export override` is what the
     probe inherits, so this proves the real line. Under `-n` every pytest leg
-    is printed, not run; the `$(MAKE)` lines (dist, TS stamp) run the stub.
+    is printed, not run; the `$(MAKE)` lines (dist, TS) run the stub.
     Measured on GNU make 4.3: without `override` this prints `ADDOPTS=[--no-cov]`.
     """
     stub, _log = _stub_make(tmp_path, {})
@@ -363,8 +346,14 @@ def test_a_command_line_pytest_addopts_does_not_reach_the_stamped_legs(tmp_path:
     )
 
 
+def test_the_release_clears_an_ambient_pytest_addopts_for_every_stage():
+    """`make stability` reads it: an exported `--deselect` would leave a test out unseen."""
+    text = (CHECKOUT_ROOT / "Makefile").read_text()
+    assert re.search(r"^release: export override PYTEST_ADDOPTS :=\s*$", text, re.MULTILINE)
+
+
 def test_every_coverage_python_leg_selects_m_coverage():
-    """The stamp records `$(M_COVERAGE)` as the selection; the legs must run exactly that."""
+    """The legs must run exactly `$(M_COVERAGE)`, the one selection the census names."""
     text = (CHECKOUT_ROOT / "Makefile").read_text()
     _, legs = _rule(text, "coverage-python")
     selections = re.findall(r'-m "([^"]+)"', "\n".join(legs))
@@ -375,71 +364,30 @@ def test_every_coverage_python_leg_selects_m_coverage():
 
 
 @pytest.mark.parametrize("variable", _OVERRIDE_SAMPLES)
-def test_a_command_line_override_reaches_the_stamp_start(tmp_path: Path, variable: str):
-    """`make coverage COVERAGE_THRESHOLD=50` is green at a gate the stamp would misdescribe.
+def test_a_command_line_override_reaches_the_preflight(tmp_path: Path, variable: str):
+    """`make release COVERAGE_THRESHOLD=50` would gate at a custom setting and release.
 
-    `make -n` prints the expanded command without running it (the dist rules'
-    `$(MAKE) web`, if stale, runs the stub), so this proves the
+    `make -n` prints the expanded command without running it, so this proves the
     command-line-origin reading of .VARIABLES for real. The stub's own
-    `MAKE=<stub>` is a command-line variable too, so it is always marked —
-    proof, every time, that an arbitrary name is caught — and the other
-    samples never are.
+    `MAKE=<stub>` is a command-line variable too, so it is always named, proof
+    every time that an arbitrary name is caught, and the other samples never are.
     """
     stub, _log = _stub_make(tmp_path, {})
-    with_override = _run_make(stub, "-n", "coverage-stamp-start", f"{variable}=zzz")
+    with_override = _run_make(stub, "-n", "release-preflight", f"{variable}=zzz")
     assert with_override.returncode == 0, with_override.stderr
     assert _overridden(with_override.stdout) == sorted(["MAKE", variable]), with_override.stdout
-    plain = _run_make(stub, "-n", "coverage-stamp-start")
+    plain = _run_make(stub, "-n", "release-preflight")
     assert _overridden(plain.stdout) == ["MAKE"], plain.stdout
-    assert "coverage_stamp.py start" in plain.stdout
+    assert "release_preflight.py" in plain.stdout
+    assert re.search(r'--primary "?3\.\d+', plain.stdout), plain.stdout
 
 
-def test_the_release_s_own_knobs_do_not_withhold_the_stamp(tmp_path: Path):
-    """`make release BUMP=minor` must still be able to trust (and make) a stamp."""
+def test_the_release_s_own_knobs_are_not_refused(tmp_path: Path):
+    """`make release BUMP=minor` must still start."""
     stub, _log = _stub_make(tmp_path, {})
-    completed = _run_make(stub, "-n", "coverage-stamp-start", "BUMP=minor", "NEW_VERSION=1.2.3")
+    completed = _run_make(stub, "-n", "release-preflight", "BUMP=minor", "NEW_VERSION=1.2.3")
     assert completed.returncode == 0, completed.stderr
-    assert "coverage_stamp.py start" in completed.stdout, completed.stdout
     assert _overridden(completed.stdout) == ["MAKE"], completed.stdout
-
-
-def test_a_command_line_variable_is_marked_inside_the_coverage_context(tmp_path: Path):
-    """`make coverage PYTEST_ADDOPTS=…`: the invocation a per-name `$(origin …)` test got wrong.
-
-    `coverage`'s target-specific `export override PYTEST_ADDOPTS :=` is
-    inherited by `coverage-stamp-start` and turns the variable's origin into
-    `override`, so an origin test made at recipe time saw no command-line value
-    there; the names read from .VARIABLES at parse time still list it. The
-    probe includes the real Makefile and dry-runs `coverage` itself, so the
-    start line printed is the one a real `make coverage PYTEST_ADDOPTS=--no-cov`
-    would run.
-    """
-    stub, _log = _stub_make(tmp_path, {})
-    probe = tmp_path / "Probe.mk"
-    probe.write_text(f"include {CHECKOUT_ROOT / 'Makefile'}\n")
-    env = {k: v for k, v in os.environ.items() if k not in {"MAKEFLAGS", "MFLAGS", "MAKELEVEL"}}
-    completed = subprocess.run(
-        [
-            "make",
-            "--no-print-directory",
-            "-n",
-            "-f",
-            str(probe),
-            "coverage",
-            "PYTEST_ADDOPTS=--no-cov",
-            f"MAKE={stub}",
-        ],
-        cwd=CHECKOUT_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-        env=env,
-    )
-    assert completed.returncode == 0, completed.stderr
-    starts = [line for line in completed.stdout.splitlines() if "coverage_stamp.py start" in line]
-    assert len(starts) == 1, completed.stdout
-    assert "--overridden PYTEST_ADDOPTS" in starts[0], starts[0]
 
 
 def _phony_targets(text: str) -> "set[str]":
@@ -451,7 +399,7 @@ def _phony_targets(text: str) -> "set[str]":
     return tokens
 
 
-def test_every_stamp_and_release_target_is_phony():
+def test_every_coverage_and_release_target_is_phony():
     """A file named `coverage` or `release` in the checkout must not make its target up to date."""
     assert "nox-release" not in _phony_targets(".PHONY: nox-releasenox-full\n"), (
         "the reader must take whole tokens, not substrings of a merged one"
@@ -460,7 +408,6 @@ def test_every_stamp_and_release_target_is_phony():
     phony = _phony_targets((CHECKOUT_ROOT / "Makefile").read_text())
     missing = {
         "coverage",
-        "coverage-stamp-start",
         "nox-release",
         "release",
         "release-preflight",
@@ -472,13 +419,13 @@ def test_an_environment_value_is_not_an_override(tmp_path: Path):
     """`?=` takes an environment value as the declared default.
 
     Only the command line marks the run: the stub's `MAKE=<stub>` is on it,
-    so it is marked; `DASHBOARD_BROWSERS`, from the environment, is not.
+    so it is named; `DASHBOARD_BROWSERS`, from the environment, is not.
     """
     stub, _log = _stub_make(tmp_path, {})
     env = {k: v for k, v in os.environ.items() if k not in {"MAKEFLAGS", "MFLAGS", "MAKELEVEL"}}
     env["DASHBOARD_BROWSERS"] = "firefox"
     completed = subprocess.run(
-        ["make", "--no-print-directory", "-n", "coverage-stamp-start", f"MAKE={stub}"],
+        ["make", "--no-print-directory", "-n", "release-preflight", f"MAKE={stub}"],
         cwd=CHECKOUT_ROOT,
         capture_output=True,
         text=True,
@@ -487,7 +434,6 @@ def test_an_environment_value_is_not_an_override(tmp_path: Path):
         env=env,
     )
     assert completed.returncode == 0, completed.stderr
-    assert '--browsers "firefox"' in completed.stdout, completed.stdout
     assert "--overridden DASHBOARD_BROWSERS" not in completed.stdout, completed.stdout
     assert "--overridden MAKE" in completed.stdout, completed.stdout
 
@@ -506,7 +452,7 @@ def test_the_release_runs_the_budget_delta_right_after_web_install():
     _prerequisites, recipe = _rule(text, "release")
     stages = re.findall(r"\$\(MAKE\) ([a-z-]+)", " ".join(recipe))
     assert stages.index("budget-delta") == stages.index("web-install") + 1, stages
-    # The coverage stamp check (its `$(MAKE) coverage` fallback) sits between them.
+    # GitHub's bed check (not a `$(MAKE)` line) sits between them.
     assert stages.index("coverage") == stages.index("budget-delta") + 1, stages
     assert stages.index("nox-release") == stages.index("coverage") + 1, stages
     # A link of the `&&` chain, continued: its failure stops everything after it.
@@ -539,11 +485,11 @@ def test_budget_delta_takes_no_command_line_approval(tmp_path: Path):
     given = _run_make(stub, "-n", "budget-delta", "BUDGET_APPROVE=x")
     assert "--approve" not in _delta_line(given.stdout)
     text = (CHECKOUT_ROOT / "Makefile").read_text()
-    assert re.search(r"^COVERAGE_STAMP_HARMLESS := BUMP NEW_VERSION\s*$", text, re.MULTILINE)
+    assert re.search(r"^RELEASE_VARIABLES := BUMP NEW_VERSION\s*$", text, re.MULTILINE)
     [release] = [ln for ln in text.splitlines() if ln.startswith("release: ## ")]
     assert "BUDGET_APPROVE" not in release
-    stamped = _run_make(stub, "-n", "coverage-stamp-start", "BUDGET_APPROVE=x")
-    assert _overridden(stamped.stdout) == ["BUDGET_APPROVE", "MAKE"], (
+    refused = _run_make(stub, "-n", "release-preflight", "BUDGET_APPROVE=x")
+    assert _overridden(refused.stdout) == ["BUDGET_APPROVE", "MAKE"], (
         "a leftover BUDGET_APPROVE is an ordinary override now"
     )
 
@@ -551,7 +497,7 @@ def test_budget_delta_takes_no_command_line_approval(tmp_path: Path):
 def test_a_multi_word_override_of_any_other_name_is_marked_once(tmp_path: Path):
     """The old `$(MAKEOVERRIDES)` splitter turned `A=x y=z` into names `A` and `y`."""
     stub, _log = _stub_make(tmp_path, {})
-    completed = _run_make(stub, "-n", "coverage-stamp-start", "PYTEST_ADDOPTS=-k x y=z")
+    completed = _run_make(stub, "-n", "release-preflight", "PYTEST_ADDOPTS=-k x y=z")
     assert _overridden(completed.stdout) == ["MAKE", "PYTEST_ADDOPTS"], completed.stdout
 
 
@@ -580,8 +526,8 @@ def test_the_gate_tip_recipe_and_its_overrides_are_the_declared_wiring():
     )
     text = (CHECKOUT_ROOT / "Makefile").read_text()
     assert (
-        "GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(COVERAGE_STAMP_HARMLESS),"
-        "$(COVERAGE_STAMP_OVERRIDE_NAMES)),--overridden $(n))\n"
+        "GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(RELEASE_VARIABLES),"
+        "$(COMMAND_LINE_VARIABLES)),--overridden $(n))\n"
     ) in text
 
 
@@ -651,12 +597,18 @@ def test_gate_tip_honours_base_from_the_command_line_and_does_not_call_it_an_ove
 # --- the release's order: cheap stages first (#660, #661) -------------------
 
 
-def _stub_stamp(tmp_path: Path, code: int) -> Path:
-    """A `coverage_stamp.py` stand-in that answers every `check` with *code*."""
-    stub = tmp_path / "stamp-stub"
-    stub.write_text(f"#!/bin/sh\nexit {code}\n", encoding="utf-8")
-    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-    return stub
+_BED_VERB = (
+    'if [ -n "$RELEASE_BED_RECORD" ]; then '
+    f'PYTHONPATH="{CHECKOUT_ROOT}" exec "{sys.executable}" '
+    '-m tests._fixtures.release_bed_record "$verb" "$@"; '
+    "fi; "
+    'if [ -n "$RELEASE_BED_LOG" ]; then echo "release_bed-$verb $*" >> "$RELEASE_BED_LOG"; '
+    'n=$(grep -c "^release_bed-" "$RELEASE_BED_LOG"); '
+    '[ "$n" != "${RELEASE_BED_FAIL_AT:-0}" ] || exit 1; fi; exit 0'
+)
+"""What a stand-in `uv` does for `scripts/release_bed.py`, so no test reaches GitHub: logs the
+verb into the file `RELEASE_BED_LOG` names (none: nothing), fails the call numbered
+`RELEASE_BED_FAIL_AT` (counting the calls so far in that log), and succeeds otherwise."""
 
 
 def _uv_stub(path: Path, body: str) -> None:
@@ -668,12 +620,16 @@ def _uv_stub(path: Path, body: str) -> None:
     against the root the caller's `BED_LEASE_ROOT` names. The script is this
     checkout's, whatever directory the recipe runs in.
 
+    A call for `release_bed.py` is answered the same way for every caller (:data:`_BED_VERB`).
+
     A failing step's `bed_fail` also runs the reap's `--guests-only` report
     before that release. It asks the lab's hops over SSH, which is no part of
     a recipe's order, so that one call succeeds and does nothing.
     """
     path.write_text(
         "#!/bin/sh\n"
+        'case "$1 $2 $3" in "run python scripts/release_bed.py") verb=$4; shift 4; '
+        f"{_BED_VERB} ;; esac\n"
         'case "$1 $2 $3" in "run python scripts/bed_lease.py") shift 3; '
         f'exec "{sys.executable}" "{CHECKOUT_ROOT}/scripts/bed_lease.py" "$@" ;; esac\n'
         'case "$1 $2 $3 $*" in "run python scripts/bed_reap.py "*" --guests-only"*) '
@@ -688,16 +644,24 @@ _RECORD_CALL = '"run python scripts/release_record.py"'
 """The `case` word of a `uv` stub's dispatch on the release record's calls."""
 
 
-def _run_release(tmp_path: Path, stub: Path, stamp: int) -> "subprocess.CompletedProcess[str]":
-    """Run the real `release` recipe with `$(MAKE)` and the stamp check stubbed.
+def _run_release(
+    tmp_path: Path,
+    stub: Path,
+    *,
+    bed_fails_at: "int | None" = None,
+    env: "dict[str, str] | None" = None,
+) -> "subprocess.CompletedProcess[str]":
+    """Run the real `release` recipe with `$(MAKE)` stubbed.
 
     `VENV_BIN` is the recipe's own PATH prefix, so the guard stubs here shadow
     the real `uv`, `git-cliff` and `bump-my-version`: even a regressed recipe
     that ran past every stub could not bump, commit or tag this checkout. Each
     guard logs its name to :func:`_guard_log` and fails. The release record's
-    calls are the exception: `uv` appends `release_record-<verb> <args>` to the
-    make stub's log, so they read as stages, and succeeds (this checkout's
-    `reports/` is not a test's to write).
+    calls and `release_bed.py`'s are the exception: `uv` appends
+    `release_record-<verb> <args>` and `release_bed-<verb> <args>` to the make
+    stub's log, so they read as stages, and succeeds (this checkout's `reports/`
+    is not a test's to write, and GitHub is no test's to reach). *bed_fails_at*
+    makes the n-th `release_bed.py` call exit 1.
     """
     guard = tmp_path / "guard"
     guard.mkdir()
@@ -710,12 +674,10 @@ def _run_release(tmp_path: Path, stub: Path, stamp: int) -> "subprocess.Complete
     for tool in ("uv", "git-cliff", "bump-my-version"):
         prefix = record if tool == "uv" else ""
         _uv_stub(guard / tool, f'{prefix}echo {tool} >> "{guard_log}"\nexit 97')
-    return _run_make(
-        stub,
-        "release",
-        f"COVERAGE_STAMP={_stub_stamp(tmp_path, stamp)}",
-        f"VENV_BIN={guard}",
-    )
+    bed = {"RELEASE_BED_LOG": str(calls_log)}
+    if bed_fails_at is not None:
+        bed["RELEASE_BED_FAIL_AT"] = str(bed_fails_at)
+    return _run_make(stub, "release", f"VENV_BIN={guard}", env={**bed, **(env or {})})
 
 
 def _guard_log(tmp_path: Path) -> Path:
@@ -726,38 +688,71 @@ def _calls(log: Path) -> "list[str]":
     return _targets_called(log) if log.exists() else []
 
 
-def test_a_stamp_refusal_stops_the_release_before_anything_runs(tmp_path: Path):
-    """Exit 2 is a refusal no stamp can cure: it is said before anything is built or cleared."""
-    stub, log = _stub_make(tmp_path, {})
+_BEFORE_COVERAGE = [
+    "release-preflight",
+    "release_record-pending",
+    "release_bed-start",
+    "clean-dist",
+    "clean-web-assets",
+    "web-install",
+    "budget-delta",
+    "release_bed-check",
+]
+_TO_THE_CAMPAIGN = [
+    *_BEFORE_COVERAGE,
+    "coverage",
+    "release_bed-check",
+    "nox-release",
+    "release_bed-check",
+    "release-matrix",
+    "release_bed-check",
+    "release-kmodcov-matrix",
+    "release_bed-check",
+    "release-campaign",
+    "release_bed-wait",
+]
 
-    completed = _run_release(tmp_path, stub, 2)
+
+def test_a_refused_preflight_stops_the_release_before_anything_runs(tmp_path: Path):
+    """The checkout, the interpreter and the command line are refused first, before any build."""
+    stub, log = _stub_make(tmp_path, {"release-preflight": 1})
+
+    completed = _run_release(tmp_path, stub)
 
     assert completed.returncode != 0
-    assert _calls(log) == []
+    assert _calls(log) == ["release-preflight"]
     assert not _guard_log(tmp_path).exists()
 
 
 def test_the_cheap_stages_run_before_coverage_and_a_red_coverage_stops_the_rest(tmp_path: Path):
-    """No stamp (exit 1) and a coverage that cannot stamp: the release stops there.
+    """Always `make coverage`; red, the release stops there.
 
-    It also proves the order: everything cheap has already run, and nothing
-    expensive after coverage has started.
+    It also proves the order: GitHub's run starts right after the pending record and
+    before the first build, everything cheap has already run, and nothing expensive
+    after coverage has started.
     """
-    stub, log = _stub_make(tmp_path, {})
+    stub, log = _stub_make(tmp_path, {"coverage": 1})
 
-    completed = _run_release(tmp_path, stub, 1)
+    completed = _run_release(tmp_path, stub)
 
     assert completed.returncode != 0
-    assert _calls(log) == [
-        "release-preflight",
-        "release_record-pending",
-        "clean-dist",
-        "clean-web-assets",
-        "web-install",
-        "budget-delta",
-        "coverage",
-    ]
-    assert "no valid coverage stamp" in completed.stdout, "the wait for coverage is said up front"
+    assert _calls(log) == [*_BEFORE_COVERAGE, "coverage"]
+    assert not _guard_log(tmp_path).exists()
+
+
+def test_a_valid_stamp_does_not_skip_coverage(tmp_path: Path):
+    """Nothing earlier spares a release its own `make coverage`: it runs, then the next stage.
+
+    There is no stamp to find any more; nox-release is failed so the run stops right after.
+    """
+    stub, log = _stub_make(tmp_path, {"nox-release": 1})
+
+    completed = _run_release(tmp_path, stub)
+
+    assert completed.returncode != 0
+    calls = _calls(log)
+    assert calls[-3:] == ["coverage", "release_bed-check", "nox-release"], calls
+    assert "no valid coverage stamp" not in completed.stdout
     assert not _guard_log(tmp_path).exists()
 
 
@@ -765,34 +760,133 @@ def test_the_pending_record_is_written_for_origin(tmp_path: Path):
     """The pending record reads origin's CI verdict, so the recipe names the remote."""
     stub, log = _stub_make(tmp_path, {"release-preflight": 0, "clean-dist": 1})
 
-    _run_release(tmp_path, stub, 1)
+    _run_release(tmp_path, stub)
 
     (line,) = [x for x in log.read_text(encoding="utf-8").splitlines() if "release_record-" in x]
     assert line.startswith("release_record-pending ")
     assert "--remote origin" in line
 
 
-def test_a_valid_stamp_skips_coverage_and_the_release_goes_on(tmp_path: Path):
-    """Exit 0, read once at the start, is trusted at the coverage stage.
+def test_github_s_run_starts_after_the_pending_record_for_the_same_process(tmp_path: Path):
+    stub, log = _stub_make(tmp_path, {"clean-dist": 1})
 
-    nox-release is failed so the run stops right after the stage under test.
-    """
-    stub, log = _stub_make(tmp_path, {"nox-release": 1})
+    _run_release(tmp_path, stub)
 
-    completed = _run_release(tmp_path, stub, 0)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    pending = next(x for x in lines if x.startswith("release_record-pending "))
+    start = next(x for x in lines if x.startswith("release_bed-start "))
+    assert lines.index(start) == lines.index(pending) + 1
+    assert "--remote origin" in start
+    started, pended = re.search(r"--pid (\d+)", start), re.search(r"--pid (\d+)", pending)
+    assert started
+    assert pended
+    assert started.group(1) == pended.group(1)
+
+
+def test_the_release_runs_every_stage_in_order_with_a_check_between_the_long_ones(tmp_path: Path):
+    stub, log = _stub_make(tmp_path, {"docs": 1})
+
+    completed = _run_release(tmp_path, stub)
 
     assert completed.returncode != 0
-    calls = _calls(log)
-    assert "coverage" not in calls, calls
-    assert calls[-2:] == ["budget-delta", "nox-release"], calls
-    assert "no valid coverage stamp" not in completed.stdout
+    assert _calls(log) == [*_TO_THE_CAMPAIGN, "docs"]
+    lines = log.read_text(encoding="utf-8").splitlines()
+    wait = next(x for x in lines if x.startswith("release_bed-wait "))
+    assert "--timeout-s 14400" in wait
+    assert "--remote origin" in wait
     assert not _guard_log(tmp_path).exists()
+
+
+@pytest.mark.parametrize("fails_at", [2, 3, 4, 5, 6])
+def test_a_red_check_stops_the_release_before_the_next_stage(tmp_path: Path, fails_at: int):
+    """The n-th `release_bed.py` call is the (n-1)-th check: nothing after it runs."""
+    stub, log = _stub_make(tmp_path, {})
+
+    completed = _run_release(tmp_path, stub, bed_fails_at=fails_at)
+
+    assert completed.returncode != 0
+    bed_calls = [i for i, call in enumerate(_TO_THE_CAMPAIGN) if call.startswith("release_bed-")]
+    expected = _TO_THE_CAMPAIGN[: bed_calls[fails_at - 1] + 1]
+    assert _calls(log) == expected, _calls(log)
+
+
+def test_a_red_check_before_coverage_prevents_coverage(tmp_path: Path):
+    stub, log = _stub_make(tmp_path, {})
+
+    _run_release(tmp_path, stub, bed_fails_at=2)
+
+    assert _calls(log) == _BEFORE_COVERAGE
+    assert "coverage" not in _calls(log)
+
+
+def test_a_red_wait_stops_the_release_before_docs(tmp_path: Path):
+    stub, log = _stub_make(tmp_path, {})
+
+    completed = _run_release(tmp_path, stub, bed_fails_at=7)
+
+    assert completed.returncode != 0
+    assert _calls(log) == _TO_THE_CAMPAIGN
+    assert "docs" not in _calls(log)
+
+
+def test_an_ambient_pytest_addopts_reaches_no_stage_of_the_release(tmp_path: Path):
+    """The campaign's `make stability` reads it, so every stage must see it empty."""
+    stub, log = _stub_make(tmp_path, {"release-campaign": 1})
+
+    completed = _run_release(tmp_path, stub, env={"PYTEST_ADDOPTS": "-k nothing"})
+
+    assert completed.returncode != 0
+    assert "release-campaign" in _calls(log)
+    seen = Path(f"{log}.addopts").read_text(encoding="utf-8").splitlines()
+    assert seen
+    assert set(seen) == {"[]"}, seen
+
+
+@pytest.mark.parametrize("flag", ["-n", "--dry-run", "--just-print", "-kn", "-n -k"])
+def test_a_dry_run_of_the_release_is_refused_before_anything_runs(tmp_path: Path, flag: str):
+    """The recipe is one `$(MAKE)` line, so make runs it under -n while its children do nothing:
+    it would start a real GitHub run and could certify without one local test."""
+    stub, log = _stub_make(tmp_path, {})
+    guard = tmp_path / "guard"
+    guard.mkdir()
+    _uv_stub(guard / "uv", f'echo uv >> "{_guard_log(tmp_path)}"\nexit 97')
+
+    completed = _run_make(stub, *flag.split(), "release", f"VENV_BIN={guard}")
+
+    assert completed.returncode != 0
+    assert "dry run" in completed.stderr, completed.stderr
+    assert _calls(log) == []
+    assert not _guard_log(tmp_path).exists()
+
+
+@pytest.mark.parametrize("variable", ["NOTHING=1", "RELEASE_NOTE=n"])
+def test_a_variable_with_an_n_is_not_a_dry_run(tmp_path: Path, variable: str):
+    """Only the single-letter flags (the first word of MAKEFLAGS) count, and a long option or a
+    variable with an n does not."""
+    stub, log = _stub_make(tmp_path, {"release-preflight": 1})
+    guard = tmp_path / "guard"
+    guard.mkdir()
+    _uv_stub(guard / "uv", f'echo uv >> "{_guard_log(tmp_path)}"\nexit 97')
+
+    completed = _run_make(stub, "release", variable, f"VENV_BIN={guard}")
+
+    assert "dry run" not in completed.stderr
+    assert _calls(log) == ["release-preflight"]
+
+
+def test_a_long_option_with_an_n_is_not_a_dry_run(tmp_path: Path):
+    stub, log = _stub_make(tmp_path, {"release-preflight": 1})
+
+    completed = _run_release(tmp_path, stub)  # `_run_make` passes --no-print-directory
+
+    assert "dry run" not in completed.stderr
+    assert _calls(log) == ["release-preflight"]
 
 
 def test_a_red_preflight_stops_the_release_before_anything_else(tmp_path: Path):
     stub, log = _stub_make(tmp_path, {"release-preflight": 1})
 
-    completed = _run_release(tmp_path, stub, 1)
+    completed = _run_release(tmp_path, stub)
 
     assert completed.returncode != 0
     assert _calls(log) == ["release-preflight"]
@@ -848,7 +942,12 @@ def _scratch_release_repo(root: Path) -> TmpGitRepo:
     (:func:`_tail_guard`), since `origin` is a bare path.
     """
     repo = TmpGitRepo(root / "scratch")
-    repo.write("pyproject.toml", '[tool.bumpversion]\ncurrent_version = "0.18.1"\ntag = false\n')
+    repo.write(
+        "pyproject.toml",
+        '[tool.bumpversion]\ncurrent_version = "0.18.1"\ntag = false\n'
+        '[[tool.bumpversion.files]]\nfilename = "pyproject.toml"\n'
+        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
+    )
     repo.write("CHANGELOG.md", "# unchanged\n")
     repo.write(
         REQUIRED_CONTEXTS_FILE, (CHECKOUT_ROOT / REQUIRED_CONTEXTS_FILE).read_text(encoding="utf-8")
@@ -976,10 +1075,12 @@ def _run_release_tail(
         str(CHECKOUT_ROOT / "Makefile"),
         "release",
         f"LAB_FILE={CHECKOUT_ROOT}/tests/_fixtures/lab_data/tech1/lab.jsonnet",
-        f"COVERAGE_STAMP={_stub_stamp(run_dir, 0)}",
         f"VENV_BIN={guard}",
         # Merged, not verbatim: the recipe's Python children need the session's PATH and HOME.
-        env={k: v for k, v in git_env(repo.root).items() if k not in {"PATH", "HOME"}},
+        env={
+            "RELEASE_BED_RECORD": "1",  # what `start` and `wait` leave in the record
+            **{k: v for k, v in git_env(repo.root).items() if k not in {"PATH", "HOME"}},
+        },
     )
     return _Tail(
         completed=completed,
@@ -1246,5 +1347,5 @@ def test_the_coverage_floor_is_96():
     found = re.search(r"^COVERAGE_THRESHOLD := (\S+)$", text, re.MULTILINE)
     assert found is not None
     assert found.group(1) == "96"
-    assert "95.5" not in " ".join(_rule(text, "coverage-python")[1] + _rule(text, "coverage")[1])
+    assert "95.5" not in " ".join(_rule(text, "coverage-python")[1])
     assert "95.5" not in text
