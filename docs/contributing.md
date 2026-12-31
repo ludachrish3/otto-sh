@@ -179,7 +179,7 @@ reads first, and names the one that is missing.
 | `Vagrantfile`                                                       | The provisioning definition itself                                |
 | `scripts/bed/hosts.json`, `scripts/bed/hosts.py`                    | The per-host table the `Vagrantfile` and the scripts read         |
 | `scripts/bed/provision/*.sh`                                        | What a Unix bed host is, run by the `Vagrantfile` in the guest    |
-| `scripts/bed/guests/*.sh`                                           | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr`; the kernel-module guests on `test1` and `test2` of a runner (`_lib.sh` is the library of the four that start guests, `_seed.sh` of the three that take downloaded files, `_ubuntu.sh` of the two that start an Ubuntu guest) |
+| `scripts/bed/guests/*.sh`, `scripts/bed/guests/qemu_guest.py`       | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr`; the kernel-module guests on `test1` and `test2` (`_lib.sh` is the library of the four that start guests, `_seed.sh` of the three that take downloaded files, `_ubuntu.sh` of the two that start an Ubuntu guest) |
 | `scripts/build_busybox_guest_images.py`, `tests/_ambient_env.py`, `tests/_fixtures/busybox.py`, `tests/_fixtures/busybox_pins.json` | The BusyBox image builder and what it imports |
 | `scripts/bed/zephyr_guests.py`, `scripts/bed/zephyr_guests.json`    | The Zephyr guests' table (the `Vagrantfile` reads the JSON too) and its reader |
 | `scripts/render_chaos_guest_seed.py`                                | The Ubuntu guests' seed, unit and image pin, and the reboot guest's wrapper |
@@ -227,7 +227,7 @@ reads it through otto (`scripts/_lab_document.py`, `tests/_fixtures/labdata.py`)
 ### Rebuilding a test host
 
 Rebuild `test3`, `test2` and `test1` from the base box one VM at a time, in that
-order: `test1` is last because it runs the BusyBox and kernel-module guests, which
+order: `test1` is last because it runs the BusyBox guests, which
 take the longest to come back. Finish one before starting the next. While one half of
 the console pair (`test1` serves, `test2` hosts) is down, the other keeps retrying and
 reconnects by itself. Each step says where it is typed: in a shell on the `dev` VM, in
@@ -314,6 +314,63 @@ cannot be rebuilt. Always name the VM: `vagrant destroy -f test3`.
    guests, which run on `test1`. When it is clean, release the hold:
    `make bed-release` (or end the shell).
 
+(the-module-guests)=
+### The module guests
+
+A kernel module is loaded in two Ubuntu QEMU guests and nowhere else: `ubumod1-qemu` behind `test1` and
+`ubumod2-qemu` behind `test2`. Nothing loads one on `test1` to `test4`. The lab `modules` holds the
+guests, and the whole bed includes it. Both beds run the same guests. They differ in one thing,
+whether the guest's systemd unit is enabled:
+
+- On a runner it is enabled, so the guests start with the bed ([The host image for a
+  runner](#the-host-image-for-a-runner)).
+- On the local bed it is not enabled, so a guest is **on demand**: `make vm-health` shows `on demand`
+  and passes. Those VMs have no `/dev/kvm`, so a guest is emulated and a start takes minutes.
+
+Every start gives the guest a new disk, so no module or file of an earlier run is in it.
+
+**What to run.** Nothing, for a lane. Each lane whose tests load a module in these guests
+(`make coverage-bed-modules` and the others that select such a test) starts both after its first
+reap and returns to its tests when both are ready. A green local lane stops them again at its end.
+A failed lane leaves them running, and the next reap whose view holds the lab `modules` stops
+them. `make kmodcov` is the exception: its compiler tests stop both as soon as they end, green or
+not, because the old-kernel guests that follow need the memory. `make kmodcov-nightly` starts
+neither: it loads only in old-kernel guests. On a runner they keep running. By hand, under the bed lease ([The bed lease](#bed-lease)):
+
+```bash
+make bed-lease PURPOSE="module guests"
+make module-guests      # returns when both guests are ready
+make bed-reap           # stops them
+make bed-release
+```
+
+**Headers.** `make module-guests` also unpacks the guests' kernel headers (two pinned packages;
+`scripts/bed/kernel_headers.py`) into `${XDG_CACHE_HOME:-~/.cache}/otto-bed/`, in a directory named
+after the architecture and the pins. Nothing is installed. The tests build their modules against that
+directory. You may delete it: the next start makes it again.
+
+**What goes wrong.**
+
+- A module test says no guest is up and names `make module-guests`: the lane did not start them. Run
+  the command above.
+- `make module-guests` says a unit is not installed and names a `vagrant provision` command. First
+  bring the host machine's copy up to date ([Files required at provision
+  time](#files-required-at-provision-time)): an old `Vagrantfile` has no such provisioner. Then run
+  the command on the host machine for the VM it names:
+  `vagrant provision test1 --provision-with module-guest`, or the same for `test2`. Do it while the
+  bed is free, because it stops a module guest that runs. It installs the VM's missing QEMU packages
+  and downloads the guest's image (about 600 MB); it starts no guest and needs no reboot. `vagrant up`
+  of a rebuilt VM does this too.
+- `make module-guests` says a guest failed or was not ready in time. It prints the end of the guest's
+  console and of its unit's journal. The whole console is
+  `/home/vagrant/bed-guest-ubumod1/console.log` on `test1` (`ubumod2` on `test2`).
+- A guest died during a lane: the lane's last reap fails it, naming the guest ([The bed
+  reap](#bed-reap)).
+- An old-kernel guest of `make kmodcov` is running on the hop: the module guests never run beside
+  one, and `make module-guests` refuses and names it. `make bed-reap` does not stop an old-kernel
+  guest. On the hop (`test1`), stop it with `sudo systemctl stop 'kmodcov-guest@<name>'`, where
+  `<name>` is the guest the refusal names (`kg2625-64`, say).
+
 ### The host image for a runner
 
 On a GitHub-hosted runner `test1`, `test2` and `test3` are containers of one image,
@@ -322,7 +379,7 @@ checkout's inputs, and builds it from the checkout (a minute or two) when there 
 ([Ready-made images](#ready-made-images)). Either way it is the image of the code under test. The
 build runs `scripts/bed/provision/*.sh packages`, which installs each role's packages;
 at boot `otto-bed.service` runs the host's own `install` and `start`, for the row of
-`scripts/bed/hosts.json` that the one-line run file `/etc/otto-bed/run` names (`test4`'s
+`scripts/bed/hosts.json` that the run file `/etc/otto-bed/run` names (`test4`'s
 hostname is `zephyr`, so the hostname is no key). The unit reads `active`
 once every role is done (for a docker host that includes pulling its `images`), and the
 journal says which role a stuck boot is in.
@@ -384,8 +441,8 @@ mounted in each container holds the host's id and the guest scripts it runs, in 
 file's own membership (`scripts/bed/guest_scripts.py`). `boot.sh` runs each one's `install` and then
 `start` after the host's roles, with `BED_KVM=1` for the reboot guest, which needs `/dev/kvm` on the
 runner and fails naming it when it is missing, and the host's key in `BED_KEY`, by which a host finds
-its one module guest (the table in `scripts/render_chaos_guest_seed.py`; a module guest always runs
-on KVM and fails the same way). A view with Zephyr guests takes `up --firmware DIR`,
+its one module guest (the table in `scripts/render_chaos_guest_seed.py`; a module guest on a runner needs
+KVM and fails the same way). A view with Zephyr guests takes `up --firmware DIR`,
 the firmware job's directory: `zephyr_build.sh verify` checks it against this checkout's inputs
 before anything starts, and it is mounted read-only where `zephyr.sh` looks for it. A view with
 BusyBox, reboot or module guests takes `up --guest-files DIR` the same way (see [The bed on
@@ -840,21 +897,13 @@ machine set up another way, install them yourself:
 - `libgtest-dev`: the GoogleTest product the hierarchical coverage e2e builds.
 - `sshpass`: lab SSH for `make vm-health` and the integration tests' wedge
   diagnostics.
-- `linux-headers-$(uname -r)`: the kmod coverage e2e builds its module
-  against the running kernel. If the archive no longer carries your kernel's
-  headers, `dev-root` fetches them from Launchpad.
 
 ```bash
 sudo apt-get install strace gcc-11 clang llvm libgtest-dev sshpass
-sudo apt-get install "linux-headers-$(uname -r)"   # on its own: it may have left the archive
 ```
 
-If the archive no longer has them, do what `dev-root` does: from
-<https://launchpad.net/ubuntu/+archive/primary/+files>, fetch
-`linux-headers-$(uname -r)_<build>_<arch>.deb` (the build is the second field
-of `/proc/version_signature`, up to the flavour, e.g. `6.8.0-86.87`), then the
-common headers deb its `Depends` names, and install both with `apt-get install
-./<file>.deb`.
+The kernel-module tests need no headers package of the dev VM: they build against the
+guests' headers, which [the module guests](#the-module-guests) unpack into your cache.
 
 The test suite caches its bytecode under `$XDG_CACHE_HOME/otto/pytest-pycache`
 (falling back to `~/.cache`, then the system temp dir), never in `src/otto` —
@@ -1709,7 +1758,7 @@ refuses the collection, naming the test, in five cases:
 - a test, whatever its marks, that names a guest in none of the labs the guests part reserves
   (`GUESTS_LABS` in the Makefile). Today those are the old-kernel guests: mark such a test
   `kmodcov`, which takes it out of `coverage-bed`;
-- a test without `bed_modules` that calls `insmod`, `rmmod` or `modprobe`, or installs a `kmod`
+- a test without `bed_modules` that calls `insmod`, `rmmod`, `modprobe`, `.load(` or `.insmod(`, or installs a `kmod`
   product, in the same places;
 - a bed test file that writes a guest name or such a command anywhere outside a docstring (a
   mapping, an f-string, a class attribute, a method, `kind="kmod"`, `{"kind": "kmod"}`) while
@@ -1718,7 +1767,12 @@ refuses the collection, naming the test, in five cases:
   Only a run that collects whole files on purpose judges this case: `--collect-only` with no
   node id and no `--lf` or `--ff`, as `make collect-check` does in CI's `lint-python`.
 
-It does not read a guest that only a conftest's autouse fixture reaches, a guest or a module
+Modules load only in [the module guests](#the-module-guests): match `ubumod[12]-qemu` or take the
+hosts from `tests/_fixtures/module_hosts.py`. A file that also names `test1` to `test4` in its code
+is refused all the same, unless it is on the list. A file that loads elsewhere on purpose goes on
+`LOADS_ELSEWHERE` in `tests/unit/test_module_destinations.py`, with its reason.
+
+The collection guard does not read a guest that only a conftest's autouse fixture reaches, a guest or a module
 command that only a shared helper's constant holds, a wrong test in a file that already has the
 mark, a lab chosen by name, a `kmod` product declared in a settings file, a name built at run
 time, a guest outside `GUESTS_LABS` that only a helper module without bed tests writes, or code

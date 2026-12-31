@@ -163,6 +163,7 @@ crash stays visible as a stopped unit and its console log. The template has no
 `[Install]` section, so it cannot be enabled: `systemctl list-unit-files 'kmodcov-guest@*'`
 lists it as `static`, not `disabled`, and `make vm-health` reports a guest whose unit is
 not running with the status `STOPPED` and `on demand` beside it, without failing.
+The two [module guests](../../contributing.md#the-module-guests) never run beside these on `test1`.
 
 The machine is the one the images were proven with by the image build's smoke: two
 CPUs as two sockets (2.6.16 brings up only one CPU of a two-core socket) and an e1000

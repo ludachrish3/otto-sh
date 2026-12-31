@@ -1122,7 +1122,8 @@ EOF
     # the renderer's table's answer for `key`): the image, seed, launcher and unit, everything a
     # start needs. A VM has no KVM, so the guest is emulated (BED_ACCEL=tcg), and it is on demand
     # (BED_ON_DEMAND=1): the unit is not enabled and nothing starts it here. The lane that loads
-    # modules starts it. `key` goes in the environment, where the script reads it.
+    # modules starts it. A re-run stops a guest that runs, whatever changed, so it is for a free
+    # bed. `key` goes in the environment, where the script reads it.
     def provision_module_guest(vm, key)
         provision_bed_script(
             vm, "ubuntu_modules", nil, "module-guest", dir: "guests",
