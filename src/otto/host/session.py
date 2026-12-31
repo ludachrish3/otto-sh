@@ -1163,11 +1163,40 @@ def refuse_if_typed_line_would_be_cut(
         if bare
         else _synthetic_lines(frame, cmd, exec_input=exec_input, owned=owned)
     )
-    longest = max(len(line) for line in lines)
+    attempted = _cut_attempt(
+        frame,
+        len(cmd),
+        [len(line) for line in lines],
+        [len(line) for line in cmd.split("\n")],
+        echoes=echoes,
+        exec_escapes=exec_escapes,
+        local_terminal=local_terminal,
+    )
+    if attempted:
+        refuse_if_gapped("run-command-line-length", host=host, attempted=attempted)
+
+
+def _cut_attempt(
+    frame: CommandFrame,
+    total: int,
+    typed: list[int],
+    raw: list[int],
+    *,
+    echoes: bool,
+    exec_escapes: bool,
+    local_terminal: bool,
+) -> str:
+    """Say what was attempted when a terminal would cut a line, from lengths alone; else ``""``.
+
+    *total* is the length of the command, *typed* that of each line as it is typed, and *raw*
+    that of each of its own lines. Nothing here holds the text, so neither does the traceback
+    of a refusal: a credential is judged through here (:func:`refuse_if_local_terminal_would_cut`).
+    """
+    longest = max(typed)
     ceiling = typed_line_ceiling(frame, echoes=echoes, local_terminal=local_terminal)
     if longest <= ceiling:
-        return
-    framing = longest - max(len(line) for line in cmd.split("\n"))
+        return ""
+    framing = longest - max(raw)
     if local_terminal:
         terminal = "this machine's terminal delivers intact on one line"
     elif ceiling == ASH_ECHOING_LINE_MAX:
@@ -1192,16 +1221,12 @@ def refuse_if_typed_line_would_be_cut(
         )
     else:
         way_out = "an `exec()` of this call has a terminal too, so split it"
-    refuse_if_gapped(
-        "run-command-line-length",
-        host=host,
-        attempted=(
-            f"a {len(cmd)}-character command, which otto types as a {longest}-character "
-            f"line once otto's framing ({framing} characters) is added to it — over "
-            f"the {ceiling} {terminal}, so "
-            f"{ceiling - framing} characters is the most any one line of a "
-            f"command may be here. {way_out}"
-        ),
+    return (
+        f"a {total}-character command, which otto types as a {longest}-character "
+        f"line once otto's framing ({framing} characters) is added to it — over "
+        f"the {ceiling} {terminal}, so "
+        f"{ceiling - framing} characters is the most any one line of a "
+        f"command may be here. {way_out}"
     )
 
 
@@ -1222,15 +1247,27 @@ def refuse_if_local_terminal_would_cut(
     """
     if not (isinstance(session, LocalSession) and session.reads_a_terminal):
         return
-    value = text.get_secret_value() if isinstance(text, SecretStr) else text
-    refuse_if_typed_line_would_be_cut(
-        session._frame,  # noqa: SLF001 -- this module's own session
-        value.removesuffix("\n"),
+    total, lines = _typed_lengths(text)
+    attempted = _cut_attempt(
+        frame_or_default(session._frame),  # noqa: SLF001 -- this module's own session
+        total,
+        lines,
+        lines,
         echoes=session.echoes,
-        host=host,
+        exec_escapes=True,
         local_terminal=True,
-        bare=True,
     )
+    if attempted:
+        refuse_if_gapped("run-command-line-length", host=host, attempted=attempted)
+
+
+def _typed_lengths(text: "str | SecretStr") -> tuple[int, list[int]]:
+    """Return the length of *text* as it is typed, its last newline left out, and of each line.
+
+    Lengths alone leave here: what refuses a credential that is too long has no copy of it.
+    """
+    typed = (text.get_secret_value() if isinstance(text, SecretStr) else text).removesuffix("\n")
+    return len(typed), [len(line) for line in typed.split("\n")]
 
 
 def typed_line_budget(

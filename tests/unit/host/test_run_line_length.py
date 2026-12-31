@@ -32,6 +32,7 @@ it — which is also the point: nothing was attempted, not even a connection.
 
 import base64
 import re
+import traceback
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
@@ -1584,3 +1585,39 @@ class TestOwnedChunksFit:
 
         got = Base64Codec("-d")._fitted_chunk_bytes("/tmp/.otto.abc", room)
         assert (got, -(-65536 // got)) == (n, chunks)
+
+
+def test_a_credential_too_long_for_the_terminal_is_in_no_frame_of_the_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The traceback keeps the locals of every frame, and a log can print them."""
+    from pydantic import SecretStr
+
+    password = "pw-" + uuid4().hex * 400
+
+    class _Terminal(session_mod.LocalSession):
+        def __init__(self) -> None:
+            pass
+
+        reads_a_terminal = True  # ty: ignore[invalid-assignment]
+        echoes = False  # ty: ignore[invalid-assignment]
+        _frame = None
+
+    monkeypatch.setattr(userland, "refuse_if_gapped", _always_refuse)
+    monkeypatch.setattr(session_mod, "refuse_if_gapped", _always_refuse)
+    with pytest.raises(UnsupportedOnUserlandError) as refused:
+        session_mod.refuse_if_local_terminal_would_cut(
+            _Terminal(), SecretStr(password), host="here"
+        )
+    assert password not in str(refused.value)
+    frames = 0
+    for frame, _line in traceback.walk_tb(refused.tb.tb_next):  # past this test, which has it
+        frames += 1
+        for name, value in frame.f_locals.items():
+            if not isinstance(value, SecretStr):  # whose repr hides it
+                assert password not in repr(value), name
+    assert frames > 1
+
+
+def _always_refuse(record: str, *, host: str, attempted: str) -> None:
+    raise UnsupportedOnUserlandError(f"{record} on {host}: {attempted}")
