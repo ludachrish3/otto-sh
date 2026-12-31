@@ -82,7 +82,7 @@ from otto.utils import WaitTimeoutError, wait_for
 from scripts._lab_document import lab_names, resolve_labs
 from scripts.bed import guest_scripts as guest_view
 from scripts.bed import hosts as hosts_table
-from scripts.bed import zephyr_guests
+from scripts.bed import ubuntu_ready, zephyr_guests
 from scripts.bed.common import BedError
 from scripts.bed.guest_scripts import BedView, ViewGuest
 from scripts.bed.registry import Package
@@ -95,7 +95,7 @@ from scripts.lab_health import (
     guest_unit_globs,
 )
 from scripts.process_group import UndrainedError, drain_after_kill
-from scripts.render_chaos_guest_seed import ACCELS, UbuntuGuest, console_log
+from scripts.render_chaos_guest_seed import ACCELS, UbuntuGuest
 from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -237,7 +237,7 @@ PROBE_LIMIT_S = 12
 """How long a console probe may run inside its container, under ``timeout``: a console serves one
 client (#1375), so a probe the runner abandons must not go on holding it. The probe itself holds
 the console about 5 s."""
-CLOUD_INIT_DONE = r"Cloud-init v\. .* finished at"
+CLOUD_INIT_DONE = ubuntu_ready.CLOUD_INIT_DONE
 """What cloud-init prints to the console when it is done, a ``grep`` pattern."""
 _CONSOLE_READY = re.compile(r"OK (?:login|\d+)")
 """What ``lab_health``'s console probe prints for a guest at its login prompt, or whose Zephyr shell
@@ -807,27 +807,10 @@ def guest_ready(
     console that has no such line is no error.
     """
     if guest.cloud_init:
-        ubuntu = _ubuntu_guest(guest)
         hop = table["host"][guest.hop]["name"]
-        state, error = _unit_state(shell, hop, ubuntu)
-        if error:
-            if errors is not None:
-                errors.append(error)
-            return False
-        if state.get("ActiveState") != "active":
-            return False
-        done = shell.run(
-            ["docker", "exec", hop, "grep", "-q", CLOUD_INIT_DONE, console_log(ubuntu)],
-            check=False,
-            timeout_s=GUEST_PROBE_TIMEOUT_S,
+        return ubuntu_ready.ready(
+            _in_container(shell, hop), _ubuntu_guest(guest), errors, where=hop
         )
-        if done.returncode > 1:  # grep: 1 is "no match", 2 is "could not read"
-            if errors is not None:
-                errors.append(
-                    f"{console_log(ubuntu)} could not be read in {hop} (status {done.returncode})"
-                )
-            return False
-        return done.returncode == 0
     server, address, port = console_target(guest.entry)
     probe = shell.run(
         [
@@ -868,62 +851,20 @@ def guest_failure(
     """
     if not guest.cloud_init:
         return ""
-    ubuntu = _ubuntu_guest(guest)
     hop = table["host"][guest.hop]["name"]
-    state, error = _unit_state(shell, hop, ubuntu)
-    if error:
-        if errors is not None:
-            errors.append(error)
-        return ""
-    if state.get("ActiveState") in ("failed", "inactive"):
-        return f"{ubuntu.unit} is {state['ActiveState']}"
-    restarts = state.get("NRestarts", "0")
-    if restarts.isdigit() and int(restarts) > 0:
-        return f"{ubuntu.unit} was restarted by systemd {restarts} time(s)"
-    looked = shell.run(
-        ["docker", "exec", hop, "grep", "-m", "1", "Kernel panic", console_log(ubuntu)],
-        check=False,
-        timeout_s=GUEST_PROBE_TIMEOUT_S,
-    )
-    if looked.returncode > 1 and errors is not None:  # 1 is "no match", 2 is "could not read"
-        errors.append(
-            f"{console_log(ubuntu)} could not be read in {hop} (status {looked.returncode})"
+    return ubuntu_ready.failure(_in_container(shell, hop), _ubuntu_guest(guest), errors, where=hop)
+
+
+def _in_container(shell: Shell, container: str) -> ubuntu_ready.OnHop:
+    """Return the way to the hop *container*: each command runs there under ``docker exec``."""
+
+    def on(argv: Sequence[str]) -> ubuntu_ready.Answer:
+        done = shell.run(
+            ["docker", "exec", container, *argv], check=False, timeout_s=GUEST_PROBE_TIMEOUT_S
         )
-    panic = looked.stdout.strip()
-    return f"its console says: {panic}" if panic else ""
+        return ubuntu_ready.Answer(done.returncode, done.stdout, done.stderr)
 
-
-def _unit_state(shell: Shell, hop: str, ubuntu: UbuntuGuest) -> "tuple[dict[str, str], str]":
-    """Read the guest unit's ``ActiveState`` and ``NRestarts`` in *hop*.
-
-    Returns the state and an empty string, or an empty state and why it could not be read.
-    """
-    shown = shell.run(
-        [
-            "docker",
-            "exec",
-            hop,
-            "systemctl",
-            "show",
-            "-p",
-            "ActiveState",
-            "-p",
-            "NRestarts",
-            ubuntu.unit,
-        ],
-        check=False,
-        timeout_s=GUEST_PROBE_TIMEOUT_S,
-    )
-    state: "dict[str, str]" = {}
-    for line in shown.stdout.splitlines():
-        name, _, value = line.partition("=")
-        state[name] = value
-    if shown.returncode != 0 or "ActiveState" not in state:
-        return (
-            {},
-            f"the state of {ubuntu.unit} could not be read in {hop} (status {shown.returncode})",
-        )
-    return state, ""
+    return on
 
 
 _UNIT_TAILS = (
@@ -942,31 +883,12 @@ def _journal_command(container: str, globs: "Sequence[str]", lines: int) -> "lis
     return ["docker", "exec", container, "sh", "-c", _UNIT_TAILS, "sh", str(lines), *globs]
 
 
-_CONSOLE_TAILS = (
-    'n=$1; log=$2; for f in "$log".* "$log"; do [ -f "$f" ] || continue; '
-    'echo "== $f"; tail -n "$n" "$f"; done'
-)
-"""Prints the last lines of each console file of one guest: the current one and the ones of its
-earlier boots (``console.log.1``, ``console.log.2``)."""
+_CONSOLE_TAILS = ubuntu_ready.CONSOLE_TAILS
 
 
 def _console_command(container: str, guest: UbuntuGuest, lines: int) -> "list[str]":
-    """Return the command that prints the end of every console file of *guest* in *container*.
-
-    The one spelling of it, for a failed guest, a guest not ready and the diagnostics: the
-    boot that matters may be an earlier one, and each is a file of its own.
-    """
-    return [
-        "docker",
-        "exec",
-        container,
-        "sh",
-        "-c",
-        _CONSOLE_TAILS,
-        "sh",
-        str(lines),
-        console_log(guest),
-    ]
+    """Return the command that prints the end of every console file of *guest* in *container*."""
+    return ["docker", "exec", container, *ubuntu_ready.console_command(guest, lines)]
 
 
 def _guests_journal(
@@ -1012,8 +934,6 @@ def wait_for_guests(
             units that run its kind of guest there; or the time ran out, naming each guest that
             was not ready and its hop, with the same.
     """
-    pending = list(guests)
-    errors: "list[str]" = []
 
     def tails(group: "Sequence[ViewGuest]") -> str:
         kinds = dict.fromkeys((guest.script, guest.hop) for guest in group)
@@ -1028,49 +948,15 @@ def wait_for_guests(
             for script, hop in kinds
         )
 
-    unsure: "list[ViewGuest]" = []
-
-    def probed(guest: ViewGuest, mine: "list[str]") -> None:
-        errors.extend(f"{_guest_name(guest)} (in {guest.hop}): {line}" for line in mine)
-
-    def done() -> bool:
-        errors.clear()
-        unsure.clear()
-        still: "list[ViewGuest]" = []
-        for guest in pending:
-            mine: "list[str]" = []
-            if not guest_ready(shell, table, guest, mine):
-                still.append(guest)
-            probed(guest, mine)
-        pending[:] = still
-        # After the probes, not before: a guest that ended while they ran must not pass as ready.
-        # The sweep must also be conclusive for EVERY guest: one whose state or console could not
-        # be read says nothing, so the wait goes on.
-        for guest in guests:
-            mine = []
-            why = guest_failure(shell, table, guest, mine)
-            if why:
-                raise BedError(
-                    f"{_guest_name(guest)} (in {guest.hop}) failed: {why}\n{tails([guest])}"
-                )
-            if mine:
-                unsure.append(guest)
-                probed(guest, mine)
-        return not pending and not unsure
-
-    def message() -> str:
-        late_guests = [guest for guest in guests if guest in pending or guest in unsure]
-        late = ", ".join(f"{_guest_name(guest)} (in {guest.hop})" for guest in late_guests)
-        why = "".join(f"\nprobe error: {line}" for line in errors)
-        return (
-            f"{timeout_s:g} s passed and these guests were not ready: {late}{why}\n"
-            f"{tails(late_guests)}"
-        )
-
-    try:
-        wait_for(done, timeout_s, interval=poll_s, on_timeout=message)
-    except WaitTimeoutError as exc:
-        raise BedError(str(exc)) from exc
+    ubuntu_ready.wait_ready(
+        guests,
+        ready=lambda guest, errors: guest_ready(shell, table, guest, errors),
+        failure=lambda guest, errors: guest_failure(shell, table, guest, errors),
+        label=lambda guest: f"{_guest_name(guest)} (in {guest.hop})",
+        tails=tails,
+        timeout_s=timeout_s,
+        poll_s=poll_s,
+    )
 
 
 def verify_firmware(shell: Shell, firmware: Path) -> Path:

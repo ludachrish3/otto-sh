@@ -1039,6 +1039,60 @@ def test_a_record_with_an_unknown_extra_key_still_loads_and_releases(root):
     assert not rec.exists()
 
 
+def _held_by_me(root: Path) -> "bed_lease.Cell":
+    assert _run(root, "acquire", "--pid", str(ME)) == 0
+    return bed_lease.load_cell(LAB, root, resources=False)
+
+
+def test_a_record_without_the_module_guests_note_reads_as_none(root):
+    """A record an older checkout wrote has no ``module_guests``."""
+    cell = _held_by_me(root)
+    data = _record(root)
+    data.pop("module_guests", None)
+    _write_record(root, data)
+    record = bed_lease.read_record(cell)
+    assert record is not None
+    assert record.module_guests is None
+
+
+def test_a_note_replaces_only_the_keys_of_the_guests_looked_at(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    assert bed_lease.record_module_guests(
+        cell, {"test1/a.service": "1", "test2/b.service": "2"}, me
+    )
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "3"}, me)
+    assert _record(root)["module_guests"] == {"test1/a.service": "3", "test2/b.service": "2"}
+    assert bed_lease.record_module_guests(cell, None, me)
+    assert _record(root)["module_guests"] is None
+
+
+def test_the_other_notes_of_the_lease_keep_the_module_guests(root):
+    cell = _held_by_me(root)
+    bed_lease.record_module_guests(cell, {"test1/a.service": "1"}, bed_lease.read_record(cell))
+    bed_lease.record_guest_restarts(cell, {"test1/b.service": 0})
+    bed_lease.record_reap(cell, clean=False)
+    assert _record(root)["module_guests"] == {"test1/a.service": "1"}
+
+
+def test_a_note_on_a_lease_nobody_holds_is_dropped_and_says_so(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    (root / "tech1.json").unlink()
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "1"}, me) is False
+    assert not (root / "tech1.json").exists()
+
+
+def test_a_note_is_written_only_into_the_record_of_the_run_that_asked(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    other = _record(root)
+    other["pid_started"] += 1  # another run holds the cell now
+    _write_record(root, other)
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "1"}, me) is False
+    assert _record(root).get("module_guests") is None
+
+
 def test_a_held_view_that_names_every_lab_still_refuses_a_nested_run_with_no_view(root, capsys):
     """No view means the whole bed: a named view never holds it, even when it lists every lab."""
     from scripts._lab_document import resolve_labs
