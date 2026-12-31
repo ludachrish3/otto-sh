@@ -405,8 +405,8 @@ def _evidence(args: argparse.Namespace, keys: "list[str]") -> "dict[str, str]":
     """Return the local evidence for *keys* (:func:`bed_evidence`), none when none is asked.
 
     Asked for by --sha and --tree together with --repo-slug (a pull request); a push gives
-    none of them, and every needed lane then runs. No lane needed, no read. A refusal of
-    GitHub's is ``GateError``, which is red: never "no evidence".
+    an empty --sha and --tree, and every needed lane then runs. No lane needed, no read. A
+    refusal of GitHub's is ``GateError``, which is red: never "no evidence".
     """
     if not (args.sha or args.tree):
         return {}

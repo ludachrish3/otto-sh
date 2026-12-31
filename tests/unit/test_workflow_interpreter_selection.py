@@ -21,12 +21,12 @@ reaches ``uv run`` only through nox.
 """
 
 import re
-import shlex
 
 import pytest
 import yaml
 
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.workflow_scripts import run_scripts
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -47,10 +47,6 @@ def _unquote(word: str) -> str:
     return word.strip("\"'")
 
 
-def _run_scripts(job: dict) -> "list[str]":
-    return [step["run"] for step in job.get("steps", []) if "run" in step]
-
-
 def _installed_pythons(scripts: "list[str]") -> "list[str]":
     pattern = re.compile(r"uv python install\s+(.+?)\s*$", re.MULTILINE)
     return [_unquote(m) for s in scripts for m in pattern.findall(s)]
@@ -64,7 +60,8 @@ def _runs_outside_nox(scripts: "list[str]") -> bool:
             if re.search(r"(^|[\s;&|(])make\s", code):
                 return True
             for match in re.finditer(r"\buv run\b(.*)", code):
-                words = shlex.split(match.group(1), comments=True)
+                # Not shlex: the line may open or close a quote around the command.
+                words = [_unquote(word) for word in match.group(1).split()]
                 command = None
                 skip = False
                 for word in words:
@@ -91,7 +88,7 @@ def _offenders(workflows: "dict[str, dict]", floor: str) -> "list[str]":
     offenders = []
     for filename, workflow in workflows.items():
         for name, job in (workflow.get("jobs") or {}).items():
-            scripts = _run_scripts(job)
+            scripts = run_scripts(job)
             if not _runs_outside_nox(scripts):
                 continue
             offenders.extend(
@@ -128,6 +125,11 @@ _MATRIX = "${{ matrix.v }}"
             _job(f"uv python install {_MATRIX}", "make stability-unit"),
             True,
             id="make-without-knob",
+        ),
+        pytest.param(
+            _job(f"uv python install {_MATRIX}", "$TOOL -m x", TOOL="uv run python"),
+            True,
+            id="command-named-in-the-env-without-knob",
         ),
         pytest.param(
             _job('uv python install "$PY"', "uv run --frozen --group dev pytest"),

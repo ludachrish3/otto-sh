@@ -1158,15 +1158,15 @@ jobs:
   # `bed-scope` asks the trusted copy first and alone, stores its answer, and only then runs any
   # code of the head; it ends by naming the lanes that still have to run (the ones with no green
   # evidence). `bed-lanes` runs those through bed.yml, and `bed` judges them, on a runner of its
-  # own, from the two stored lists joined by the trusted copy, so that what the head's code leaves
-  # in this job's workspace can at most blank `run`, which leaves a lane with no job and red.
+  # own, from the two stored lists joined by the trusted copy. The head's code can disturb what
+  # comes after it in `bed-scope`, so `run` is a plan and never a verdict: a needed lane it
+  # leaves out has no job, and without a green local run `bed` is red.
   # Both jobs work in a checkout of the trusted commit: uv runs a `.venv/bin/python` found in the
   # working directory, so the head's tree is never the workspace of a job that judges.
-  # When the trusted commit has no scripts/bed/hosted.py and the head has one, the head's copy
-  # stands in for both and the step says so; when neither has one (a branch older than the file)
-  # nothing is needed and the step says so; when the trusted commit has one there is no fallback
-  # of any kind. The command lines below are the CLI the trusted copy must accept: a flag added to `scope` or
-  # `verdict` reddens the very pull request that adds it.
+  # A trusted commit with no scripts/bed/hosted.py is red: nothing else may judge. The command
+  # lines below are the CLI the trusted copy must accept: a flag added to `scope` or `verdict`
+  # reddens the very pull request that adds it. The steps with an anchor (`&bed-...`) are the
+  # ones `bed` runs too, on its own runner.
   bed-scope:
     needs: [gate-admission, budget-scope]
     runs-on: ubuntu-latest
@@ -1174,100 +1174,88 @@ jobs:
     permissions:
       contents: read
       statuses: read
-    env:
-      # The trusted commit's tree is the workspace and the head's is a worktree elsewhere; uv still reads the
+    env: &bed-judge-env
+      # The trusted commit's tree is the workspace of both jobs; uv still reads the
       # workspace's own configuration (an index or a mirror) and .python-version, so neither may
       # choose what runs.
       UV_NO_CONFIG: "1"
       UV_PYTHON: "3.10"
+      # What runs a copy of scripts/bed/hosted.py: no project is installed for it.
+      BARE_PYTHON: uv run --no-project --with tomli python
     outputs:
-      # `base` | `head` | `none` (`base` is the trusted copy): whose copy judges, for `bed` to judge with the same.
-      judge: ${{ steps.base-answer.outputs.judge }}
       base_needed: ${{ steps.base-answer.outputs.base_needed }}
       head_needed: ${{ steps.head-answer.outputs.head_needed }}
       run: ${{ steps.to-run.outputs.run }}
     steps:
       # The workspace of this job is the trusted commit, never the head: uv runs a `.venv/bin/python` it finds
       # in the working directory or above it, so a head's tree that is the workspace chooses the
-      # interpreter of the trusted copy. The head is a worktree under $RUNNER_TEMP, and the only
-      # step that runs anything of it is `head-answer`, after everything the trusted copy answers.
-      - uses: actions/checkout@v7.0.1
+      # interpreter of the trusted copy. The head is a worktree under $RUNNER_TEMP, made by the only
+      # step that runs anything of it, `head-answer`, once the trusted copy's answer is stored. What
+      # follows it on this runner (`to-run`) only plans the lanes to start; `bed` judges.
+      - &bed-checkout
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.budget-scope.outputs.trusted }}
           fetch-depth: 0
-      - name: The workspace is the trusted commit; the head is a worktree of its own
+      - &bed-workspace
+        name: The workspace is the trusted commit, and it can judge
         id: workspace
         env:
           TRUSTED: ${{ needs.budget-scope.outputs.trusted }}
-          HEAD: ${{ needs.budget-scope.outputs.head }}
         run: |
           set -euo pipefail
           [ -n "$TRUSTED" ] || { echo "the trusted commit is not known: its copy cannot judge" >&2; exit 1; }
           [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TRUSTED^{commit}")" ] || { echo "the workspace is not the trusted commit $TRUSTED" >&2; exit 1; }
+          [ -f scripts/bed/hosted.py ] || { echo "the trusted commit $TRUSTED has no scripts/bed/hosted.py: nothing can judge the bed lanes" >&2; exit 1; }
+      # Whose local runs count, pull requests only (a push runs every needed lane, and an empty
+      # commit and tree ask for none). Each job asks git on its own runner, before any code of the
+      # head runs there, and never takes the answer of the other: an output that GitHub drops, as
+      # it does one that holds a masked value, would read like a push and hide a red local run.
+      - &bed-evidence
+        name: The commit and the tree a local run must be of
+        id: evidence
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD: ${{ needs.budget-scope.outputs.head }}
+        run: |
+          set -euo pipefail
           git fetch --no-tags origin "$HEAD"
-          git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"
-          echo "tree=$(git rev-parse "$HEAD^{tree}")" >> "$GITHUB_OUTPUT"
+          TREE="$(git rev-parse "$HEAD^{tree}")"
+          if [ "$EVENT_NAME" = pull_request ]; then
+            printf 'sha=%s\ntree=%s\n' "$HEAD" "$TREE" >> "$GITHUB_OUTPUT"
+          fi
       # No uv cache: this job runs only `uv run --no-project` with a package or two
       # (playwright-version's comment says why a near-empty cache must not save).
-      - name: Set up uv
+      - &bed-uv
+        name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: uv.lock
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: false
-      - run: uv python install 3.10
+      - &bed-python
+        run: uv python install 3.10
       - name: The trusted commit's answer, before any code of the head runs
         id: base-answer
         env:
           BASE: ${{ needs.budget-scope.outputs.base }}
           HEAD: ${{ needs.budget-scope.outputs.head }}
-          TRUSTED: ${{ needs.budget-scope.outputs.trusted }}
         run: |
           set -euo pipefail
-          hosted() {
-            local copy="$1"
-            shift
-            uv run --no-project --with tomli python "$copy/scripts/bed/hosted.py" "$@"
-          }
-          HEAD_TREE="$RUNNER_TEMP/bed-head"
-          if [ -f "$PWD/scripts/bed/hosted.py" ]; then
-            JUDGE=base
-            COPY="$PWD"
-            NEEDS="$(hosted "$COPY" needed --repo "$PWD" --base "$BASE" --tip "$HEAD")"
-          elif [ -f "$HEAD_TREE/scripts/bed/hosted.py" ]; then
-            echo "the trusted commit $TRUSTED has no scripts/bed/hosted.py: the head's copy judges both"
-            JUDGE=head
-            COPY="$HEAD_TREE"
-            NEEDS='{}'
-          else
-            echo "neither the trusted commit $TRUSTED nor the head has scripts/bed/hosted.py: no hosted lane is needed"
-            JUDGE=none
-            COPY=""
-            NEEDS='{}'
-          fi
-          {
-            echo "judge=$JUDGE"
-            echo "copy=$COPY"
-            echo "base_needed=$NEEDS"
-          } >> "$GITHUB_OUTPUT"
+          NEEDS="$($BARE_PYTHON scripts/bed/hosted.py needed --repo "$PWD" --base "$BASE" --tip "$HEAD")"
+          echo "base_needed=$NEEDS" >> "$GITHUB_OUTPUT"
       - name: The head's answer
         id: head-answer
         env:
           BASE: ${{ needs.budget-scope.outputs.base }}
           HEAD: ${{ needs.budget-scope.outputs.head }}
-          JUDGE: ${{ steps.base-answer.outputs.judge }}
         run: |
           set -euo pipefail
-          hosted() {
-            local copy="$1"
-            shift
-            uv run --no-project --with tomli python "$copy/scripts/bed/hosted.py" "$@"
-          }
+          git worktree add --detach "$RUNNER_TEMP/bed-head" "$HEAD"
+          COPY="$RUNNER_TEMP/bed-head/scripts/bed/hosted.py"
           NEEDS='{}'
-          if [ "$JUDGE" = none ]; then
-            :
-          elif [ -f "$RUNNER_TEMP/bed-head/scripts/bed/hosted.py" ]; then
-            NEEDS="$(hosted "$RUNNER_TEMP/bed-head" needed --repo "$PWD" --base "$BASE" --tip "$HEAD")"
+          if [ -f "$COPY" ]; then
+            NEEDS="$($BARE_PYTHON "$COPY" needed --repo "$PWD" --base "$BASE" --tip "$HEAD")"
           elif git cat-file -e "$BASE:scripts/bed/hosted.py" 2>/dev/null; then
             echo "the head has no scripts/bed/hosted.py, which its merge base $BASE has: it deleted it" >&2
             exit 1
@@ -1278,32 +1266,14 @@ jobs:
       - name: The lanes that still have to run
         id: to-run
         env:
-          JUDGE: ${{ steps.base-answer.outputs.judge }}
-          COPY: ${{ steps.base-answer.outputs.copy }}
           BASE_NEEDED: ${{ steps.base-answer.outputs.base_needed }}
           HEAD_NEEDED: ${{ steps.head-answer.outputs.head_needed }}
-          # What the local-lane evidence is read for, all of it fixed before any code of the head
-          # ran (the tree is `workspace`'s, from git); the token is this step's alone.
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD: ${{ needs.budget-scope.outputs.head }}
-          TREE: ${{ steps.workspace.outputs.tree }}
-          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_SHA: ${{ steps.evidence.outputs.sha }}
+          EVIDENCE_TREE: ${{ steps.evidence.outputs.tree }}
+          GH_TOKEN: ${{ github.token }}  # this step's alone
         run: |
           set -euo pipefail
-          hosted() {
-            local copy="$1"
-            shift
-            uv run --no-project --with tomli python "$copy/scripts/bed/hosted.py" "$@"
-          }
-          if [ "$JUDGE" = none ]; then
-            echo 'run=[]' >> "$GITHUB_OUTPUT"
-          else
-            EVIDENCE=()
-            if [ "$EVENT_NAME" = pull_request ]; then
-              EVIDENCE=(--repo-slug "$GITHUB_REPOSITORY" --sha "$HEAD" --tree "$TREE")
-            fi
-            hosted "$COPY" scope --needed "$BASE_NEEDED" --needed "$HEAD_NEEDED" "${EVIDENCE[@]}" >> "$GITHUB_OUTPUT"
-          fi
+          $BARE_PYTHON scripts/bed/hosted.py scope --needed "$BASE_NEEDED" --needed "$HEAD_NEEDED" --repo-slug "$GITHUB_REPOSITORY" --sha "$EVIDENCE_SHA" --tree "$EVIDENCE_TREE" >> "$GITHUB_OUTPUT"
 
   # The lanes of `bed-scope` that still have to run, by bed.yml: one copy of each. Skipped when
   # there are none. The called jobs read the checkout and the local-gate status, nothing more.
@@ -1318,12 +1288,11 @@ jobs:
     with:
       lanes: ${{ needs.bed-scope.outputs.run }}
 
-  # The verdict, run always, for GitHub counts a skipped job as passed: red unless admission and
-  # the range succeeded, and then, from the trusted copy of hosted.py (or the head's when the
-  # trusted commit has none), red when the scope failed or a lane of either list did not pass. The scope's
-  # result is checked before any copy is chosen: a failed scope job may leave a judge and half
-  # of the lists, and a head's copy must never be the fallback. The `verdict` command line is the CLI the trusted
-  # copy must accept (see `bed-scope`).
+  # The verdict, run always, for GitHub counts a skipped job as passed: red unless admission, the
+  # range and the scope succeeded, and then, from the trusted copy of hosted.py, red when a lane
+  # of either list did not pass. The three results are checked before anything is judged: a failed
+  # scope job may leave half of the lists. The `verdict` command line is the CLI the trusted copy
+  # must accept (see `bed-scope`).
   bed:
     needs: [gate-admission, budget-scope, bed-scope, bed-lanes]
     if: always()
@@ -1333,74 +1302,33 @@ jobs:
       contents: read
       actions: read
       statuses: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      # As bed-scope's: the workspace is the trusted commit (the head only when the head's copy judges), and
-      # no uv configuration or .python-version of it may choose what runs.
-      UV_NO_CONFIG: "1"
-      UV_PYTHON: "3.10"
+    env: *bed-judge-env
     steps:
-      - name: Admission and the range must have succeeded
+      - name: Admission, the range and the scope must have succeeded
         env:
           ADMISSION: ${{ needs.gate-admission.result }}
           BUDGET: ${{ needs.budget-scope.result }}
+          SCOPE_RESULT: ${{ needs.bed-scope.result }}
         run: |
           [ "$ADMISSION" = success ] || { echo "gate-admission's result is '$ADMISSION': no bed lane is judged" >&2; exit 1; }
           [ "$BUDGET" = success ] || { echo "budget-scope's result is '$BUDGET': the range of the change is unknown" >&2; exit 1; }
-      # The workspace is the trusted commit, or the head only when the head's copy is the one that judges
-      # (the trusted commit has none), as in bed-scope; with no copy at all nothing of the project runs.
-      - uses: actions/checkout@v7.0.1
-        if: needs.bed-scope.outputs.judge != 'none'
-        with:
-          ref: ${{ needs.bed-scope.outputs.judge == 'head' && needs.budget-scope.outputs.head || needs.budget-scope.outputs.trusted }}
-          fetch-depth: 0
-      # No uv cache, as bed-scope's.
-      - name: Set up uv
-        if: needs.bed-scope.outputs.judge != 'none'
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          version-file: uv.lock
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-          enable-cache: false
-      - run: uv python install 3.10
-        if: needs.bed-scope.outputs.judge != 'none'
+          [ "$SCOPE_RESULT" = success ] || { echo "bed-scope's result is '$SCOPE_RESULT': the lanes this change needs are unknown" >&2; exit 1; }
+      - *bed-checkout
+      - *bed-workspace
+      - *bed-evidence
+      - *bed-uv
+      - *bed-python
       - name: The verdict on the bed lanes
         env:
           SCOPE_RESULT: ${{ needs.bed-scope.result }}
-          JUDGE: ${{ needs.bed-scope.outputs.judge }}
           BASE_NEEDED: ${{ needs.bed-scope.outputs.base_needed }}
           HEAD_NEEDED: ${{ needs.bed-scope.outputs.head_needed }}
-          TRUSTED: ${{ needs.budget-scope.outputs.trusted }}
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD: ${{ needs.budget-scope.outputs.head }}
+          EVIDENCE_SHA: ${{ steps.evidence.outputs.sha }}
+          EVIDENCE_TREE: ${{ steps.evidence.outputs.tree }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [ "$SCOPE_RESULT" = success ] || { echo "bed-scope's result is '$SCOPE_RESULT': the lanes this change needs are unknown" >&2; exit 1; }
-          case "$JUDGE" in
-            base)
-              [ -n "$TRUSTED" ] || { echo "the trusted commit is not known: its copy cannot judge" >&2; exit 1; }
-              [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TRUSTED^{commit}")" ] || { echo "the workspace is not the trusted commit $TRUSTED" >&2; exit 1; }
-              ;;
-            head)
-              ;;
-            none)
-              echo "neither tree has scripts/bed/hosted.py: no hosted lane is needed"
-              exit 0
-              ;;
-            *)
-              echo "bed-scope named no copy to judge with ('$JUDGE')" >&2
-              exit 1
-              ;;
-          esac
-          COPY="$PWD"
-          # The local-lane evidence, pull requests only (a push runs every needed lane), read by
-          # the copy that judges, for the head's tree id as git gives it (never a checkout's).
-          EVIDENCE=()
-          if [ "$EVENT_NAME" = pull_request ]; then
-            git fetch --no-tags origin "$HEAD"
-            EVIDENCE=(--sha "$HEAD" --tree "$(git rev-parse "$HEAD^{tree}")")
-          fi
-          uv run --no-project --with tomli python "$COPY/scripts/bed/hosted.py" verdict --scope-result "$SCOPE_RESULT" --needed "$BASE_NEEDED" --needed "$HEAD_NEEDED" --repo-slug "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" "${EVIDENCE[@]}"
+          $BARE_PYTHON scripts/bed/hosted.py verdict --scope-result "$SCOPE_RESULT" --needed "$BASE_NEEDED" --needed "$HEAD_NEEDED" --repo-slug "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$EVIDENCE_SHA" --tree "$EVIDENCE_TREE"
 
   # If any job above fails on main, open (or update) a tracking issue so a
   # broken main surfaces without anyone having to watch the Actions tab. Keyed

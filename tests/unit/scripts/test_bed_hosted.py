@@ -21,7 +21,7 @@ import yaml
 
 from scripts import gate_scope
 from scripts.bed import hosted
-from scripts.local_gate_status import run_jobs
+from scripts.local_gate_status import lane_context, lane_description, run_jobs
 from scripts.render_chaos_guest_seed import module_kernel_release
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -757,12 +757,14 @@ def _scratch(
 
 
 def _shims(tmp_path: Path) -> Path:
-    """A directory holding a ``uv`` that runs this interpreter and a ``gh`` that lists no job."""
+    """A directory holding a ``uv`` that runs this interpreter and a ``gh`` that lists what the
+    files ``GH_STATUSES-<the commit asked for>`` and ``GH_JOBS`` hold (no file, nothing)."""
     bin_dir = tmp_path / "shims"
     bin_dir.mkdir(exist_ok=True)
     uv = bin_dir / "uv"
     uv.write_text(  # as uv does: a .venv/bin/python of the working directory or above wins
         "#!/bin/sh\n"
+        '[ "$1 $2 $3 $4 $5" = "run --no-project --with tomli python" ] || exit 64\n'
         "shift 5\n"
         'd="$PWD"\n'
         "while :; do\n"
@@ -778,7 +780,9 @@ def _shims(tmp_path: Path) -> Path:
         "#!/bin/sh\n"
         'case "$*" in *statuses*)\n'
         '  [ -f "$GH_STATUSES.fail" ] && { echo "HTTP 502" >&2; exit 1; }\n'
-        '  [ -f "$GH_STATUSES" ] && cat "$GH_STATUSES" ;;\n'
+        '  asked="$*"; asked="${asked#*/commits/}"; of="$GH_STATUSES-${asked%%/*}"\n'
+        '  [ -f "$of" ] && cat "$of" ;;\n'
+        '*/jobs*) [ -f "$GH_JOBS" ] && cat "$GH_JOBS" ;;\n'
         "esac\n"
         "exit 0\n",
         encoding="utf-8",
@@ -800,6 +804,7 @@ def _env(tmp_path: Path, **extra: str) -> "dict[str, str]":
     env["GITHUB_REPOSITORY"] = "o/r"
     env["GITHUB_RUN_ID"] = "1"
     env["GH_STATUSES"] = str(tmp_path / "statuses.jsonl")
+    env["GH_JOBS"] = str(tmp_path / "jobs.jsonl")
     env.update(extra)
     return env
 
@@ -813,6 +818,13 @@ def _resolved(mapping: "dict[str, object]", context: "dict[str, str]") -> "dict[
     return {
         k: pattern.sub(lambda m: context.get(m.group(1), ""), str(v)) for k, v in mapping.items()
     }
+
+
+def _step_env(
+    tmp_path: Path, job: "dict", step: "dict", context: "dict[str, str]"
+) -> "dict[str, str]":
+    """The environment of *step*: the job's ``env`` under its own, as GitHub lays them."""
+    return _env(tmp_path, **_resolved({**job.get("env", {}), **step.get("env", {})}, context))
 
 
 def _bash(script: str, cwd: Path, env: "dict[str, str]") -> "subprocess.CompletedProcess[str]":
@@ -890,7 +902,7 @@ def _run_steps(
             continue
         if "run" not in step or "id" not in step or not _wanted(step, context):
             continue
-        env = _env(tmp_path, **_resolved(step.get("env", {}), context))
+        env = _step_env(tmp_path, job, step, context)
         env["RUNNER_TEMP"] = str(runner)
         env["GITHUB_OUTPUT"] = str(tmp_path / f"out-{job_id}-{step['id']}-{len(done)}.txt")
         finished = _bash(step["run"], workspace, env)
@@ -969,7 +981,7 @@ def _read_outputs(path: Path) -> "dict[str, str]":
 
 
 def _the_bed_job(tmp_path: Path, repo: Path, outputs: "dict[str, str]", **results: str):
-    """Run the steps of ``bed`` that read the scope job's answer, on a runner of its own.
+    """Run the steps of ``bed``, given the scope job's *outputs*, on a runner of its own.
 
     *results* are the ``needs.<job>.result`` values (default ``success``), ``budget_base`` and
     ``budget_head`` the range, ``event`` the event. A checkout makes a workspace of its own at its
@@ -977,7 +989,7 @@ def _the_bed_job(tmp_path: Path, repo: Path, outputs: "dict[str, str]", **result
     """
     job = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["bed"]
     base = results.pop("budget_base", outputs.get("budget_base", ""))
-    head = results.pop("budget_head", "")
+    head = results.pop("budget_head", "") or _git(repo, "rev-parse", "HEAD").strip()
     event = results.pop("event", "push")
     runner = tmp_path / f"rt-bed-{len(list(tmp_path.glob('rt-bed-*')))}"
     runner.mkdir()  # a runner of its own on every call: no worktree left by another
@@ -998,17 +1010,20 @@ def _the_bed_job(tmp_path: Path, repo: Path, outputs: "dict[str, str]", **result
             continue
         if "run" not in step or "uv python install" in step["run"]:
             continue
-        env = _env(tmp_path, **_resolved(step.get("env", {}), context))
+        env = _step_env(tmp_path, job, step, context)
         env["RUNNER_TEMP"] = str(runner)
+        env["GITHUB_OUTPUT"] = str(runner / f"out-{step.get('id', 'none')}.txt")
         last = _bash(step["run"], workspace, env)
         if last.returncode != 0:
             break
+        written = _read_outputs(Path(env["GITHUB_OUTPUT"]))
+        context.update({f"steps.{step.get('id')}.outputs.{k}": v for k, v in written.items()})
     return last
 
 
 def _ran(done: "list[subprocess.CompletedProcess[str]]", job_outputs: "dict[str, str]") -> None:
     assert all(d.returncode == 0 for d in done), [d.stderr for d in done]
-    assert job_outputs["judge"]
+    assert job_outputs["base_needed"]
 
 
 def test_the_needed_verb_names_the_hosted_lanes_a_range_reaches(tmp_path):
@@ -1032,10 +1047,9 @@ def test_the_bed_scope_steps_answer_by_the_base_then_the_head_then_say_what_has_
     repo, base, head = _scratch(tmp_path)
     done, out = _bed_scope(tmp_path, repo, base, head)
     _ran(done, out)
-    assert (out["judge"], json.loads(out["run"])) == ("base", [UNIX])
+    assert json.loads(out["run"]) == [UNIX]
     assert json.loads(out["base_needed"]) == {UNIX: UNIX_NAME}
     assert json.loads(out["head_needed"]) == {UNIX: UNIX_NAME}
-    assert "judges both" not in "".join(d.stdout for d in done)
     judged = _the_bed_job(tmp_path, repo, out, budget_base=base)
     assert judged.returncode == 1, "the lane has no job and no evidence"
     assert UNIX_NAME in judged.stdout
@@ -1076,37 +1090,14 @@ def test_a_head_that_edits_the_verdict_to_pass_is_still_judged_by_the_bases(tmp_
 
 
 def _green(base: str) -> "dict[str, str]":
-    """The scope job's answer for a change that needs no lane: the base judges, nothing needed."""
-    return {"judge": "base", "base_needed": "{}", "head_needed": "{}", "budget_base": base}
+    """The scope job's answer for a change that needs no lane: nothing is needed."""
+    return {"base_needed": "{}", "head_needed": "{}", "budget_base": base}
 
 
-def test_the_verdict_job_is_green_when_nothing_is_needed_and_the_base_judges(tmp_path):
+def test_the_verdict_job_is_green_when_nothing_is_needed(tmp_path):
     repo, base, _ = _scratch(tmp_path)
     judged = _the_bed_job(tmp_path, repo, _green(base))
     assert judged.returncode == 0, judged.stdout + judged.stderr
-
-
-@pytest.mark.parametrize(
-    ("flip", "why"),
-    [
-        ({"judge": ""}, "no judge"),
-        ({"judge": "other"}, "an unknown judge"),
-        ({"budget_base": ""}, "a base judge without a base"),
-    ],
-    ids=["no judge", "unknown judge", "base judge without a base"],
-)
-def test_the_verdict_job_accepts_only_a_judge_it_can_name(tmp_path, flip, why):
-    """From a green case, one change: the verdict is red."""
-    repo, base, _ = _scratch(tmp_path)
-    assert _the_bed_job(tmp_path, repo, _green(base)).returncode == 0
-    flipped = {**_green(base), **flip}
-    assert _the_bed_job(tmp_path, repo, flipped).returncode == 1, why
-
-
-def _nothing_needed(base: str) -> "dict[str, str]":
-    """The scope job's answer when no tree has the file: judge `none`, where no copy runs and
-    only the shell guards of the verdict job stand between this answer and green."""
-    return {"judge": "none", "base_needed": "{}", "head_needed": "{}", "budget_base": base}
 
 
 @pytest.mark.parametrize("failed", ["gate_admission", "budget_scope", "bed_scope"])
@@ -1114,20 +1105,35 @@ def _nothing_needed(base: str) -> "dict[str, str]":
 def test_the_verdict_job_is_red_unless_admission_the_range_and_the_scope_succeeded(
     tmp_path, failed, result
 ):
-    """From a green case, one need's result flipped: with its guard removed this stays green."""
+    """From a green case, one need's result flipped: the first step says which, before a copy of
+    the script is asked anything."""
     repo, base, _ = _scratch(tmp_path)
-    assert _the_bed_job(tmp_path, repo, _nothing_needed(base)).returncode == 0
-    flipped = _the_bed_job(tmp_path, repo, _nothing_needed(base), **{failed: result})
+    assert _the_bed_job(tmp_path, repo, _green(base)).returncode == 0
+    flipped = _the_bed_job(tmp_path, repo, _green(base), **{failed: result})
     assert flipped.returncode == 1
+    assert f"{failed.replace('_', '-')}'s result is '{result}'" in flipped.stderr
 
 
-def test_a_failed_scope_never_hands_the_verdict_to_a_judge_of_none(tmp_path):
-    """The scope job is red and left the answer `none` and lists that need no lane; only the
-    result guard, ahead of the judge, makes this red."""
+def test_the_verdict_job_is_red_without_a_trusted_commit(tmp_path):
     repo, base, _ = _scratch(tmp_path)
-    judged = _the_bed_job(tmp_path, repo, _nothing_needed(base), bed_scope="failure")
+    judged = _the_bed_job(tmp_path, repo, _green(base), budget_trusted="")
     assert judged.returncode == 1
-    assert "no hosted lane" not in judged.stdout
+    assert "the trusted commit is not known" in judged.stderr
+
+
+@pytest.mark.parametrize(
+    "head_hosted", [None, _REAL], ids=["the head has none", "the head has one"]
+)
+def test_a_trusted_commit_without_the_script_is_red_in_both_jobs(tmp_path, head_hosted):
+    """Nothing else may judge, least of all the head's own copy."""
+    repo, base, head = _scratch(tmp_path, base_hosted=None, head_hosted=head_hosted)
+    done, out = _bed_scope(tmp_path, repo, base, head)
+    judged = _the_bed_job(tmp_path, repo, _green(base), budget_head=head)
+    for red in (done[-1], judged):
+        assert red.returncode == 1
+        assert f"{base} has no scripts/bed/hosted.py: nothing can judge" in red.stderr
+    assert len(done) == 1, "no later step ran"
+    assert not out["run"]
 
 
 def test_a_head_whose_needed_fails_and_whose_verdict_passes_cannot_make_bed_green(tmp_path):
@@ -1166,7 +1172,6 @@ def test_a_head_that_forges_the_output_lines_of_budget_scope_cannot_choose_the_b
     assert (budget["base"], budget["head"]) == (base, head)
     scoped, out = _bed_scope(tmp_path, repo, budget["base"], budget["head"])
     _ran(scoped, out)
-    assert out["judge"] == "base"
     assert json.loads(out["run"]) == [UNIX]
     assert _the_bed_job(tmp_path, repo, out, budget_base=budget["base"]).returncode == 1
 
@@ -1194,41 +1199,12 @@ def test_a_head_whose_needed_rewrites_the_bases_checkout_is_still_held_to_the_ba
     assert UNIX_NAME in judged.stdout
 
 
-def test_a_base_without_the_file_falls_back_to_the_heads_copy_and_says_so(tmp_path):
-    repo, base, head = _scratch(tmp_path, base_hosted=None, head_hosted=_REAL)
-    done, out = _bed_scope(tmp_path, repo, base, head)
-    _ran(done, out)
-    said = "".join(d.stdout for d in done)
-    assert "the trusted commit" in said
-    assert "has no scripts/bed/hosted.py" in said
-    assert out["judge"] == "head"
-    assert json.loads(out["head_needed"]) == {UNIX: UNIX_NAME}
-    judged = _the_bed_job(tmp_path, repo, out, budget_base=base, budget_head=head)
-    assert judged.returncode == 1, "the lane has no job and no evidence"
-    assert UNIX_NAME in judged.stdout
-
-
 def test_a_base_with_the_file_never_falls_back_when_its_copy_fails(tmp_path):
     repo, base, head = _scratch(tmp_path, base_hosted=_BROKEN, head_hosted=_REAL)
     done, out = _bed_scope(tmp_path, repo, base, head)
-    assert [d.returncode != 0 for d in done] == [False, True], "the answer's step fails the job"
-    assert not out["judge"]
-    assert "judges both" not in done[1].stdout
-
-
-def test_when_neither_tree_has_the_file_nothing_is_needed_and_bed_is_green(tmp_path):
-    """A pull request that branched before the file existed: the base hosts nothing, and the
-    script that is missing is never run."""
-    repo, base, head = _scratch(tmp_path, base_hosted=None)
-    assert not (repo / "scripts/bed/hosted.py").exists()
-    done, out = _bed_scope(tmp_path, repo, base, head)
-    _ran(done, out)
-    assert out["judge"] == "none"
-    assert json.loads(out["base_needed"]) == json.loads(out["head_needed"]) == {}
-    assert json.loads(out["run"]) == []
-    assert "no hosted lane" in "".join(d.stdout for d in done)
-    judged = _the_bed_job(tmp_path, repo, out, budget_base=base)
-    assert judged.returncode == 0, judged.stdout + judged.stderr
+    assert [d.returncode != 0 for d in done] == [False, False, True], "its answer fails the job"
+    assert not out["base_needed"]
+    assert not out["head_needed"], "the head was not asked"
 
 
 _FORGED_PYTHON = "#!/bin/sh\nexit 0\n"
@@ -1241,7 +1217,7 @@ def test_a_head_that_commits_a_venv_does_not_choose_the_interpreter_of_the_bases
     assert (repo / ".venv/bin/python").exists()
     done, out = _bed_scope(tmp_path, repo, base, head)
     _ran(done, out)
-    assert (out["judge"], json.loads(out["run"])) == ("base", [UNIX])
+    assert json.loads(out["run"]) == [UNIX]
     judged = _the_bed_job(tmp_path, repo, out, budget_base=base, budget_head=head)
     assert judged.returncode == 1
     assert UNIX_NAME in judged.stdout
@@ -1265,6 +1241,62 @@ def test_a_workspace_that_is_not_the_base_stops_bed_scope_before_anything_runs(t
     done, _ = _bed_scope(tmp_path, repo, "", head)
     assert [d.returncode != 0 for d in done] == [True]
     assert "the trusted commit is not known" in done[0].stderr
+
+
+def _post_local_run(tmp_path: Path, head: str, tree: str, state: str) -> None:
+    """Let the ``gh`` of the scratch runner list, for the commit *head* alone, a local run of the
+    hosted lane on *tree*."""
+    at = "2026-12-01T10:00:00Z"
+    row = {
+        "context": lane_context(UNIX),
+        "state": state,
+        "description": lane_description(tree, UNIX, at),
+        "created_at": "2026-12-01T10:00:05Z",
+    }
+    (tmp_path / f"statuses.jsonl-{head}").write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_the_evidence_is_read_for_the_heads_own_tree_and_on_pull_requests_only(tmp_path, event):
+    """A green local run of the head's tree stands in for the lane in both jobs, and a push, which
+    gives no commit and no tree, runs the lane all the same."""
+    repo, base, head = _scratch(tmp_path)
+    tree = _git(repo, "rev-parse", f"{head}^{{tree}}").strip()
+    _post_local_run(tmp_path, head, tree, "success")
+    done, out = _bed_scope(tmp_path, repo, base, head, event)
+    _ran(done, out)
+    asked = event == "pull_request"
+    assert json.loads(out["run"]) == ([] if asked else [UNIX])
+    judged = _the_bed_job(tmp_path, repo, out, budget_base=base, budget_head=head, event=event)
+    assert judged.returncode == (0 if asked else 1), judged.stdout + judged.stderr
+
+
+def test_a_red_local_run_is_red_whatever_the_scope_job_hands_over(tmp_path):
+    """The lane's job is green and a local run of the head's tree is red. The code of the head can
+    make GitHub drop outputs of the scope job; the verdict job asks git itself whose local runs
+    count, so nothing the scope job leaves out hides the red one."""
+    repo, base, head = _scratch(tmp_path)
+    job = {"name": f"bed-lanes / {UNIX_NAME} (copy 1)", "status": "completed"}
+    job["conclusion"] = "success"
+    (tmp_path / "jobs.jsonl").write_text(json.dumps(job) + "\n", encoding="utf-8")
+    lane = json.dumps({UNIX: UNIX_NAME})
+    handed = {"base_needed": lane, "head_needed": "{}"}
+    of_it = {"budget_base": base, "budget_head": head, "event": "pull_request"}
+    green = _the_bed_job(tmp_path, repo, handed, **of_it)
+    assert green.returncode == 0, green.stdout + green.stderr
+    tree = _git(repo, "rev-parse", f"{head}^{{tree}}").strip()
+    _post_local_run(tmp_path, head, tree, "failure")
+    red = _the_bed_job(tmp_path, repo, handed, **of_it)
+    assert red.returncode == 1, red.stdout + red.stderr
+    assert UNIX_NAME in red.stdout
+
+
+@pytest.mark.parametrize("dropped", ["base_needed", "head_needed"])
+def test_a_needed_list_the_scope_job_did_not_hand_over_is_red(tmp_path, dropped):
+    """An output GitHub drops is empty text, which is no list: never "nothing is needed"."""
+    repo, base, _ = _scratch(tmp_path)
+    assert _the_bed_job(tmp_path, repo, _green(base)).returncode == 0
+    assert _the_bed_job(tmp_path, repo, {**_green(base), dropped: ""}).returncode == 1
 
 
 def test_the_last_value_of_a_name_wins_and_an_open_block_is_an_invalid_file(tmp_path):
@@ -1311,7 +1343,6 @@ def test_a_branch_older_than_a_lanes_move_is_held_to_the_trusted_commits_list(tm
     repo, base, head, trusted = _older_branch(tmp_path)
     done, out = _bed_scope(tmp_path, repo, base, head, trusted=trusted)
     _ran(done, out)
-    assert out["judge"] == "base"
     assert json.loads(out["base_needed"]) == {UNIX: UNIX_NAME}
     assert json.loads(out["head_needed"]) == {}
     assert json.loads(out["run"]) == [UNIX]
@@ -1415,7 +1446,6 @@ def test_a_branch_older_than_the_script_is_held_to_the_trusted_list_not_red(
     assert not (repo / "scripts/bed/hosted.py").exists()
     done, out = _bed_scope(tmp_path, repo, base, head, trusted=trusted)
     _ran(done, out)
-    assert out["judge"] == "base"
     assert json.loads(out["head_needed"]) == {}
     assert json.loads(out["run"]) == expected
     assert "the head's answer is empty" in "".join(d.stdout for d in done)

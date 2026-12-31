@@ -23,6 +23,7 @@ import pytest
 import yaml
 
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.workflow_scripts import run_scripts
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -78,7 +79,7 @@ def test_every_uv_setup_step_says_whether_it_caches(path: Path) -> None:
 
 def _uv_commands(job: dict[str, Any]) -> list[str]:
     """Every ``uv`` command line in *job*'s run steps (``uv python install`` aside)."""
-    lines = "\n".join(str(step.get("run", "")) for step in job.get("steps", [])).splitlines()
+    lines = "\n".join(run_scripts(job)).splitlines()
     return [
         line.strip()
         for line in lines
@@ -88,7 +89,7 @@ def _uv_commands(job: dict[str, Any]) -> list[str]:
 
 def _light(job: dict[str, Any]) -> bool:
     """Whether *job* installs no project: its uv use is ``uv run --no-project`` without nox."""
-    commands = "\n".join(str(step.get("run", "")) for step in job.get("steps", []))
+    commands = "\n".join(run_scripts(job))
     if re.search(r"\bmake\b|\bnox\b|uv sync", commands):
         return False
     uv = _uv_commands(job)
