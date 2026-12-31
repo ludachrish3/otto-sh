@@ -1,0 +1,626 @@
+"""The command that starts the module guests and waits for them (``scripts/bed/module_guests.py``).
+
+No ssh runs and no host is asked: the way to a hop is a scripted answerer (:class:`Bed`) that
+keeps the commands it was given, and the lease is a real record in a directory of the test's own,
+held by this process.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+import otto.utils
+from scripts import bed_lease
+from scripts.bed import kernel_headers, module_guests, runner_bed, ubuntu_ready
+from scripts.bed.common import BedError
+from scripts.bed.ubuntu_ready import Answer
+from scripts.process_group import process_start
+from scripts.render_chaos_guest_seed import GUESTS
+from scripts.render_chaos_guest_seed import module_guests as module_guest_rows
+from tests._fixtures.labdata import lab_data_path
+
+LAB = lab_data_path("tech1")
+ME = os.getpid()
+ROWS = module_guest_rows()
+UNITS = {g.hop: g.unit for g in ROWS}
+NOT_HELD = 'the bed\'s lease is not held by this run: take it with make bed-lease PURPOSE="..."'
+
+
+class Bed:
+    """The two hops of the module guests: a unit each, the old-kernel units, the consoles."""
+
+    def __init__(self) -> None:
+        self.props = {
+            hop: {
+                "LoadState": "loaded",
+                "UnitFileState": "disabled",
+                "ActiveState": "inactive",
+                "NRestarts": "0",
+                "InvocationID": "",
+            }
+            for hop in UNITS
+        }
+        self.old_kernel: "dict[str, str]" = {}
+        self.console = {hop: [0] for hop in UNITS}
+        self.panic: "dict[str, str]" = {}
+        self.seen: "list[tuple[str, list[str]]]" = []
+        self.on_console = None
+        self.on_show = None
+        self.starts: "list[str]" = []
+        self.start_answer: "dict[str, Answer]" = {}
+        self.start_does_nothing: "set[str]" = set()
+        self.no_id_after_start: "set[str]" = set()
+        self.unanswered: "dict[tuple[str, str], tuple[int, Answer]]" = {}
+        self.counts: "dict[tuple[str, str], int]" = {}
+
+    def way(self, hop: str):
+        return lambda argv: self.answer(hop, list(argv))
+
+    def run_unit(self, hop: str, invocation: str) -> None:
+        self.props[hop].update(ActiveState="active", InvocationID=invocation)
+
+    def answer(self, hop: str, argv: "list[str]") -> Answer:
+        self.seen.append((hop, argv))
+        kind = {"show": "show", "list-units": "list", "start": "start"}.get(
+            argv[1] if argv[0] == "systemctl" else argv[2] if argv[0] == "sudo" else "", ""
+        )
+        if kind:
+            self.counts[hop, kind] = self.counts.get((hop, kind), 0) + 1
+            skip, said = self.unanswered.get((hop, kind), (0, None))
+            if said is not None and self.counts[hop, kind] > skip:
+                return said
+        if argv[:2] == ["systemctl", "show"]:
+            assert argv[-1] == UNITS[hop]
+            if self.on_show is not None:
+                self.on_show(hop)
+            return Answer(0, "".join(f"{k}={v}\n" for k, v in self.props[hop].items()))
+        if argv[:2] == ["systemctl", "list-units"]:
+            return Answer(0, self.old_kernel.get(hop, ""))
+        if argv[:3] == ["sudo", "systemctl", "start"]:
+            assert argv[3] == UNITS[hop]
+            self.starts.append(hop)
+            if hop not in self.start_does_nothing:
+                invocation = (
+                    "" if hop in self.no_id_after_start else f"started-{hop}-{len(self.starts)}"
+                )
+                self.run_unit(hop, invocation)
+            return self.start_answer.get(hop, Answer(0, ""))
+        if argv[:2] == ["grep", "-q"]:
+            if self.on_console is not None:
+                self.on_console(hop)
+            codes = self.console[hop]
+            return Answer(codes.pop(0) if len(codes) > 1 else codes[0], "")
+        if argv[:3] == ["grep", "-m", "1"]:
+            panic = self.panic.get(hop, "")
+            return Answer(0 if panic else 1, panic)
+        if argv[:2] == ["sh", "-c"]:
+            return Answer(0, f"the console of {hop}")
+        raise AssertionError(f"{hop}: {argv}")
+
+    def asked(self, hop: "str | None" = None) -> "list[list[str]]":
+        return [argv for where, argv in self.seen if hop in (None, where)]
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    return tmp_path / "lease"
+
+
+@pytest.fixture
+def cell(root: Path) -> bed_lease.Cell:
+    return bed_lease.load_cell(LAB, root, resources=False)
+
+
+@pytest.fixture
+def bed(monkeypatch) -> Bed:
+    scripted = Bed()
+    monkeypatch.setattr(module_guests, "reach", lambda cell: scripted.way)
+    monkeypatch.setattr(kernel_headers, "ensure", lambda source=None, arch=None: Path("/headers"))
+    monkeypatch.setattr(module_guests, "WAIT_S", 5)
+    monkeypatch.setattr(module_guests, "POLL_S", 0.01)
+    return scripted
+
+
+def hold(cell: bed_lease.Cell, *, labs: "list[str] | None" = None, pid: int = ME) -> None:
+    """Write the lease record of a run held by *pid* (this process) with the view *labs*."""
+    view = bed_lease.load_cell(LAB, cell.root, labs=labs) if labs else None
+    wanted = ["modules"] if labs is None else labs
+    resources = bed_lease.load_cell(LAB, cell.root, labs=wanted).resources
+    cell.root.mkdir(parents=True, exist_ok=True)
+    bed_lease.write_record(
+        cell,
+        bed_lease.Record(
+            owner="test@here",
+            user="test",
+            pid=pid,
+            pid_started=process_start(pid) or 0,
+            groups=[],
+            checkout="/checkout",
+            since="2026-12-30T00:00:00Z",
+            expires="2026-12-30T04:00:00Z",
+            purpose="test",
+            resources=resources,
+            labs=None if view is None else view.labs,
+        ),
+    )
+
+
+def noted(cell: bed_lease.Cell) -> "dict[str, str] | None":
+    return json.loads(cell.record_path.read_text()).get("module_guests")
+
+
+def start(cell, pid: int = ME, **kw) -> None:
+    module_guests.start(cell, pid, **kw)
+
+
+@pytest.fixture
+def held(cell, bed):
+    hold(cell, labs=["modules"])
+    return cell
+
+
+# --- the one decision ------------------------------------------------------------------------
+
+
+def test_the_runner_and_the_lane_ask_one_function(held, bed, monkeypatch):
+    asked: "list[tuple[str, str]]" = []
+
+    def spy(on, guest, errors, **kw):
+        asked.append((guest.element, "ready"))
+        return True
+
+    monkeypatch.setattr(ubuntu_ready, "ready", spy)
+    monkeypatch.setattr(ubuntu_ready, "failure", lambda on, guest, errors, **kw: "")
+    start(held)
+    from_the_lane = set(asked)
+    assert from_the_lane == {("ubumod1", "ready"), ("ubumod2", "ready")}
+
+    asked.clear()
+    table = runner_bed.hosts_table.read_hosts()
+    view = runner_bed.bed_view(["modules"])
+    for guest in view.guests:
+        runner_bed.guest_ready(_Shell(), table, guest)
+    assert set(asked) == from_the_lane
+
+
+class _Shell:
+    def run(self, argv, **_):
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+# --- the lease -------------------------------------------------------------------------------
+
+
+def test_a_start_without_the_lease_is_refused_before_anything_is_asked(cell, bed, monkeypatch):
+    ensured: "list[object]" = []
+    monkeypatch.setattr(kernel_headers, "ensure", lambda *a, **k: ensured.append(1))
+    with pytest.raises(BedError) as raised:
+        start(cell)
+    assert str(raised.value) == NOT_HELD
+    assert bed.seen == []
+    assert ensured == []
+
+
+def test_a_lease_of_another_run_is_refused_the_same_way(cell, bed):
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        hold(cell, labs=["modules"], pid=holder.pid)
+        with pytest.raises(BedError) as raised:
+            start(cell)
+        assert str(raised.value) == NOT_HELD
+        assert bed.seen == []
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_a_unix_lease_is_refused(cell, bed):
+    hold(cell, labs=["unix"])
+    with pytest.raises(BedError, match="modules"):
+        start(cell)
+    assert bed.seen == []
+
+
+def test_a_lease_of_the_whole_bed_that_does_not_hold_the_modules_hosts_is_refused(cell, bed):
+    """The whole bed has no view, which the modules lab is not part of, until the lab is."""
+    hold(cell, labs=None)
+    cell_record = json.loads(cell.record_path.read_text())
+    cell_record["resources"] = ["test1", "test2", "test3"]
+    cell.record_path.write_text(json.dumps(cell_record))
+    with pytest.raises(BedError, match="ubumod1"):
+        start(cell)
+    assert bed.seen == []
+
+
+# --- what is found on the hops ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("state", ["active", "activating"])
+def test_an_old_kernel_guest_that_runs_refuses_the_start(held, bed, state):
+    bed.old_kernel["test1"] = f"kmodcov-guest@kg54-64.service loaded {state} running a guest\n"
+    with pytest.raises(BedError) as raised:
+        start(held)
+    text = str(raised.value)
+    assert "kmodcov-guest@kg54-64.service" in text
+    assert "make bed-reap" not in text, "the reap does not stop an old-kernel guest"
+    assert "ssh test1 sudo -n systemctl stop kmodcov-guest@kg54-64.service" in text
+    assert bed.starts == []
+    listed = [a for a in bed.asked("test1") if a[:2] == ["systemctl", "list-units"]]
+    assert listed
+    assert "kmodcov-guest@*.service" in listed[0]
+
+
+def test_a_unit_that_does_not_exist_names_the_vagrant_command(held, bed):
+    bed.props["test2"]["LoadState"] = "not-found"
+    with pytest.raises(BedError) as raised:
+        start(held)
+    assert "vagrant provision test2 --provision-with module-guest" in str(raised.value)
+    assert bed.starts == [], "nothing was started"
+
+
+def test_a_stopped_unit_is_started_and_an_active_one_only_checked(held, bed):
+    bed.run_unit("test2", "already-running")
+    start(held)
+    assert bed.starts == ["test1"]
+    assert not [a for a in bed.asked("test2") if a[:3] == ["sudo", "systemctl", "start"]]
+    assert noted(held) == {
+        f"test1/{UNITS['test1']}": "started-test1-1",
+        f"test2/{UNITS['test2']}": "already-running",
+    }
+
+
+def test_a_guest_that_ended_during_the_run_is_not_started_again(held, bed):
+    key = f"test2/{UNITS['test2']}"
+    bed_lease.record_module_guests(
+        held, {key: "the-start-of-this-run"}, bed_lease.read_record(held)
+    )
+    bed.run_unit("test1", "up")
+    with pytest.raises(BedError, match="ubumod2 ended during this run"):
+        start(held)
+    assert bed.starts == []
+
+
+def test_a_guest_in_another_start_than_the_noted_one_is_not_started_again(held, bed):
+    bed.run_unit("test1", "up")
+    bed.run_unit("test2", "another")
+    bed_lease.record_module_guests(
+        held, {f"test2/{UNITS['test2']}": "the-noted-one"}, bed_lease.read_record(held)
+    )
+    with pytest.raises(BedError, match="ubumod2 ended during this run"):
+        start(held)
+
+
+def test_an_enabled_unit_that_is_down_is_never_started(held, bed):
+    bed.props["test1"].update(UnitFileState="enabled", ActiveState="failed")
+    with pytest.raises(BedError, match="ubumod1 is down: its unit is enabled and failed"):
+        start(held)
+    assert bed.starts == []
+
+
+# --- the wait --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    """``wait_for``'s clock never reaches the bound: a second round would sleep."""
+
+    def sleeps(seconds):
+        raise AssertionError("the wait went on to a second round")
+
+    monkeypatch.setattr(
+        otto.utils, "time", type("Clock", (), {"monotonic": time.monotonic, "sleep": sleeps})
+    )
+
+
+def test_a_unit_that_ends_while_it_boots_fails_at_once(held, bed, no_sleep):
+    bed.console["test1"] = [1]
+
+    def dies(hop):
+        bed.props["test1"]["ActiveState"] = "failed"
+
+    bed.on_console = dies
+    with pytest.raises(BedError) as raised:
+        start(held)
+    text = str(raised.value)
+    assert f"ubumod1 (in test1) failed: {UNITS['test1']} is failed" in text
+    assert "the console of test1" in text
+    assert "passed" not in text
+
+
+def test_a_kernel_panic_fails_at_once(held, bed, no_sleep):
+    bed.console["test2"] = [1]
+    bed.panic["test2"] = "Kernel panic - not syncing: VFS"
+    with pytest.raises(BedError) as raised:
+        start(held)
+    assert "ubumod2 (in test2) failed: its console says: Kernel panic" in str(raised.value)
+
+
+def test_the_console_of_an_earlier_start_is_not_ready(held, bed):
+    bed.console["test1"] = [2, 1, 0]
+    rounds: "list[str]" = []
+    bed.on_console = lambda hop: rounds.append(hop) if hop == "test1" else None
+    start(held)
+    assert rounds == ["test1"] * 3, "ready only at the last"
+
+
+def test_a_guest_that_ended_while_the_other_was_asked_is_not_ready(held, bed, no_sleep):
+    def the_other_ends(hop):
+        if hop == "test2":
+            bed.props["test1"]["ActiveState"] = "inactive"
+
+    bed.on_console = the_other_ends
+    with pytest.raises(BedError, match=r"ubumod1 \(in test1\) failed: .* is inactive"):
+        start(held)
+
+
+def test_the_time_out_names_the_guest_that_was_not_ready_with_the_end_of_its_console(
+    held, bed, monkeypatch
+):
+    monkeypatch.setattr(module_guests, "WAIT_S", 0.05)
+    bed.console["test2"] = [1]
+    with pytest.raises(BedError) as raised:
+        start(held)
+    text = str(raised.value)
+    assert "not ready: ubumod2 (in test2)" in text
+    assert "the console of test2" in text
+    assert next(a for a in bed.asked("test2") if a[:2] == ["sh", "-c"])[4] == "25"
+
+
+def test_the_wait_is_600_s_every_2_s():
+    assert (module_guests.WAIT_S, module_guests.POLL_S) == (600, 2)
+
+
+# --- the notes -------------------------------------------------------------------------------
+
+
+def test_the_note_is_written_before_the_wait(held, bed):
+    seen: "list[dict[str, str] | None]" = []
+    bed.on_console = lambda hop: seen.append(noted(held))
+    start(held)
+    assert seen[0] == {
+        f"test1/{UNITS['test1']}": "started-test1-1",
+        f"test2/{UNITS['test2']}": "started-test2-2",
+    }
+
+
+def test_a_second_session_of_the_same_run_finds_the_same_starts(held, bed):
+    children = [
+        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) for _ in range(2)
+    ]
+    try:
+        start(held, children[0].pid)
+        first = noted(held)
+        start(held, children[1].pid)
+        assert noted(held) == first
+        assert bed.starts == ["test1", "test2"], "no second start"
+        bed.props["test1"]["InvocationID"] = "another"
+        with pytest.raises(BedError, match="ubumod1 ended during this run"):
+            start(held, children[1].pid)
+    finally:
+        for child in children:
+            child.kill()
+            child.wait()
+
+
+def test_the_headers_are_made_from_the_directory_given(held, bed, monkeypatch):
+    seen: "list[Path | None]" = []
+    monkeypatch.setattr(
+        kernel_headers, "ensure", lambda source=None, arch=None: seen.append(source)
+    )
+    start(held, headers_from=Path("/packages"))
+    assert seen == [Path("/packages")]
+
+
+# --- the command line ------------------------------------------------------------------------
+
+
+def test_the_command_line_exits_0_when_the_guests_are_ready_and_1_with_the_reason(
+    held, bed, capsys, monkeypatch
+):
+    argv = ["start", "--lab", str(LAB), "--root", str(held.root), "--pid", str(ME)]
+    bed.props["test1"].update(UnitFileState="enabled", ActiveState="failed")
+    assert module_guests.main(argv) == 1
+    assert "ubumod1 is down" in capsys.readouterr().err
+    bed.props["test1"].update(UnitFileState="disabled", ActiveState="inactive")
+    assert module_guests.main(argv) == 0
+    assert "ready" in capsys.readouterr().out
+
+
+def test_a_start_names_no_other_row_than_the_tables_module_guests():
+    assert {g.element for g in ROWS} == {"ubumod1", "ubumod2"}
+    assert GUESTS["ubumod1"].hop == "test1"
+
+
+# --- every start is noted, on every path --------------------------------------------------------
+
+
+def key_of(hop: str) -> str:
+    return f"{hop}/{UNITS[hop]}"
+
+
+def test_the_second_hop_failing_after_the_first_start_leaves_the_first_noted(held, bed):
+    bed.start_answer["test2"] = Answer(1, "", "Unit ubumod2 not found")
+    bed.start_does_nothing.add("test2")
+    with pytest.raises(BedError) as raised:
+        start(held)
+    assert "Unit ubumod2 not found" in str(raised.value)
+    assert "the console of test2" in str(raised.value)
+    assert noted(held) == {key_of("test1"): "started-test1-1", key_of("test2"): ""}
+    with pytest.raises(BedError, match="ubumod2 was started by this run and did not come up"):
+        start(held)
+    assert bed.starts == ["test1", "test2"], "the next call started nothing"
+
+
+def test_a_start_that_ssh_cut_while_the_unit_came_up_is_noted_with_its_id_and_fails(held, bed):
+    bed.start_answer["test1"] = Answer(124, "", "ssh timed out after 25s")
+    with pytest.raises(BedError, match="ssh timed out after 25s"):
+        start(held)
+    assert noted(held) == {key_of("test1"): "started-test1-1"}
+    assert bed.starts == ["test1"]
+
+
+def test_an_empty_id_after_a_start_that_succeeded_fails_with_the_console_and_is_never_started_again(
+    held, bed
+):
+    bed.no_id_after_start.add("test1")
+    with pytest.raises(BedError) as raised:
+        start(held)
+    assert "no InvocationID" in str(raised.value)
+    assert "the console of test1" in str(raised.value)
+    assert noted(held) == {key_of("test1"): ""}
+    with pytest.raises(BedError, match="ubumod1 was started by this run and did not come up"):
+        start(held)
+    assert bed.starts == ["test1"]
+
+
+def test_a_guest_up_without_a_note_is_noted_before_anything_is_started(held, bed):
+    bed.run_unit("test2", "already-running")
+    seen: "list[object]" = []
+    original = bed.answer
+
+    def watching(hop, argv):
+        if argv[:3] == ["sudo", "systemctl", "start"]:
+            seen.append(noted(held))
+        return original(hop, argv)
+
+    bed.answer = watching
+    start(held)
+    assert seen == [{key_of("test2"): "already-running", key_of("test1"): ""}]
+
+
+def test_a_note_that_is_an_id_is_never_replaced_by_another_id(held, bed):
+    record = bed_lease.read_record(held)
+
+    def another_session(hop):
+        if bed.counts.get((hop, "show")) == 2 and hop == "test1":
+            bed_lease.record_module_guests(held, {key_of("test1"): "someone-elses"}, record)
+
+    bed.on_show = another_session
+    with pytest.raises(BedError, match="ubumod1 ended during this run"):
+        start(held)
+    assert noted(held)[key_of("test1")] == "someone-elses"
+
+
+# --- the lease is this run's when the guests are started -----------------------------------------
+
+
+def test_a_lease_that_vanished_while_the_headers_were_made_starts_nothing(held, bed, monkeypatch):
+    monkeypatch.setattr(kernel_headers, "ensure", lambda *a, **k: held.record_path.unlink())
+    with pytest.raises(BedError, match="lease changed"):
+        start(held)
+    assert bed.seen == []
+    assert bed.starts == []
+
+
+def test_a_lease_another_run_took_while_the_headers_were_made_is_left_alone(held, bed, monkeypatch):
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+    def another_run_takes_it(*a, **k):
+        hold(held, labs=["modules"], pid=holder.pid)
+
+    monkeypatch.setattr(kernel_headers, "ensure", another_run_takes_it)
+    try:
+        with pytest.raises(BedError, match="lease changed"):
+            start(held)
+        assert bed.starts == []
+        assert noted(held) is None
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_a_lease_that_goes_while_the_units_are_read_starts_nothing(held, bed):
+    bed.on_show = lambda hop: held.record_path.unlink(missing_ok=True)
+    with pytest.raises(BedError, match="lease changed"):
+        start(held)
+    assert bed.starts == []
+
+
+def test_the_lease_is_looked_at_again_before_the_first_note_and_the_first_start(
+    held, bed, monkeypatch
+):
+    """Whatever the locked write would say, no note is tried and nothing starts."""
+    tried: "list[object]" = []
+    monkeypatch.setattr(bed_lease, "record_module_guests", lambda *a, **k: tried.append(a) or True)
+    bed.on_show = lambda hop: held.record_path.unlink(missing_ok=True)
+    with pytest.raises(BedError, match="lease changed"):
+        start(held)
+    assert tried == []
+    assert bed.starts == []
+
+
+# --- the ssh way and a hop that does not answer --------------------------------------------------
+
+
+def test_the_way_to_a_hop_is_ssh_with_the_labs_credentials_and_a_quoted_command(cell, monkeypatch):
+    from scripts import lab_health
+    from scripts._lab_document import cell_hosts
+
+    hosts = lab_health._hop_index(cell_hosts(LAB, ["modules"]))
+    user, password = lab_health._ssh_user_pass(hosts["test2"]["creds"])
+    calls: "list[tuple[str, str, str, str]]" = []
+
+    def ssh(ip, login, secret, command, timeout=25.0):
+        calls.append((ip, login, secret, command))
+        return 3, "out", "err"
+
+    monkeypatch.setattr(module_guests, "_run_ssh", ssh)
+    on = module_guests.reach(cell)("test2")
+    answer = on(["grep", "-q", ubuntu_ready.CLOUD_INIT_DONE, "/home/x y/console.log"])
+    on(ubuntu_ready.console_command(UBUMOD2, 25))
+    assert answer == Answer(3, "out", "err")
+    assert calls[0] == (
+        hosts["test2"]["ip"],
+        user,
+        password,
+        "grep -q 'Cloud-init v\\. .* finished at' '/home/x y/console.log'",
+    )
+    assert calls[1][3].startswith("sh -c ")
+    assert calls[1][3].endswith(f" sh 25 {UBUMOD2.home}/console.log")
+    with pytest.raises(BedError, match="nohop is not a host of the lab modules"):
+        module_guests.reach(cell)("nohop")
+
+
+UBUMOD2 = GUESTS["ubumod2"]
+
+
+def test_the_old_kernel_units_that_cannot_be_read_refuse_the_start(held, bed):
+    bed.unanswered["test1", "list"] = (0, Answer(255, ""))
+    with pytest.raises(BedError, match="old-kernel guests could not be read in test1"):
+        start(held)
+    assert bed.starts == []
+
+
+def test_a_unit_that_cannot_be_read_refuses_the_start(held, bed):
+    bed.unanswered["test2", "show"] = (0, Answer(255, ""))
+    with pytest.raises(BedError, match="could not be read in test2"):
+        start(held)
+    assert bed.starts == []
+
+
+def test_a_start_that_no_hop_answers_fails_with_the_reason_and_is_noted(held, bed):
+    bed.unanswered["test1", "start"] = (0, Answer(255, "", "ssh: connect refused"))
+    with pytest.raises(BedError, match=r"status 255.*ssh: connect refused"):
+        start(held)
+    assert bed.starts == []
+    assert noted(held) == {key_of("test1"): ""}
+
+
+def test_a_unit_that_cannot_be_read_after_its_start_fails_and_the_next_is_not_started(held, bed):
+    bed.unanswered["test1", "show"] = (1, Answer(255, ""))
+    with pytest.raises(BedError, match="could not be read in test1"):
+        start(held)
+    assert bed.starts == ["test1"]
+    assert noted(held) == {key_of("test1"): ""}
+
+
+def test_the_states_asked_for_are_the_running_ones(held, bed, monkeypatch):
+    monkeypatch.setattr(module_guests, "RUNNING", ("active", "activating", "reloading"))
+    start(held)
+    listed = next(a for a in bed.asked("test1") if a[:2] == ["systemctl", "list-units"])
+    assert "--state=active,activating,reloading" in listed

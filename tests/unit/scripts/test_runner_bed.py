@@ -2036,3 +2036,16 @@ def test_ready_takes_the_credentials_out_of_the_environment_and_gives_them_to_up
     assert runner_bed.main(["up"]) == 0
     assert seen["ready"] is None
     assert os.environ["GH_TOKEN"] == LANE_TOKEN, "without --ready nothing is touched"
+
+
+def test_the_runners_way_to_a_hop_carries_the_stderr_of_the_command():
+    rec = Recorder()
+    rec.rules.insert(
+        0,
+        (
+            lambda c: c[:3] == ["docker", "exec", "test1"],
+            subprocess.CompletedProcess([], 3, "said", "complained"),
+        ),
+    )
+    answer = runner_bed._in_container(rec, "test1")(["true"])
+    assert (answer.returncode, answer.stdout, answer.stderr) == (3, "said", "complained")

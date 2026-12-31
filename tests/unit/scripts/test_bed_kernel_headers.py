@@ -447,6 +447,16 @@ def test_the_headers_reach_only_the_common_file_and_the_guest_table():
     }, "no runner_bed, guest_files or base_images, which import the headers' module or its kin"
 
 
+@pytest.mark.parametrize("module", ["scripts.bed.module_guests", "scripts.bed.ubuntu_ready"])
+def test_the_lanes_command_and_the_readiness_decision_never_reach_the_runner_or_the_images(module):
+    reached = _project_imports(module)
+    assert not reached & {
+        "scripts.bed.runner_bed",
+        "scripts.bed.guest_files",
+        "scripts.bed.base_images",
+    }, f"{module} reaches the runner's bring-up, the guest files or the image store"
+
+
 def test_common_imports_nothing_of_the_project():
     assert _project_imports("scripts.bed.common") == set()
 

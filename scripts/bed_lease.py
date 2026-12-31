@@ -140,6 +140,15 @@ class Record:
     bed reap compares the next look against it to name a guest that restarted
     during the run.
     """
+    module_guests: "dict[str, str] | None" = None
+    """The start of each module guest this run made or found, by ``hop/unit``: systemd's
+    ``InvocationID`` (:func:`record_module_guests`).
+
+    ``None`` until a run starts them. A guest later stopped, or in another start, ended during
+    the run. A record an older checkout wrote has no such key and reads as ``None``; an older
+    checkout reading this one ignores the key (:meth:`Record.from_json`), but one that rewrites
+    the record (its own notes) drops it.
+    """
 
     @classmethod
     def from_json(cls, data: dict) -> "Record":
@@ -670,6 +679,26 @@ def record_guest_restarts(cell: Cell, counts: "dict[str, int]") -> None:
         if record is not None and record.guest_restarts != counts:
             record.guest_restarts = counts
             write_record(cell, record)
+
+
+def record_module_guests(cell: Cell, notes: "dict[str, str] | None", expected: Record) -> bool:
+    """Note on the held record which start of each module guest the run made or found.
+
+    *notes* maps ``hop/unit`` to the unit's ``InvocationID`` (``""``: a start was asked and its
+    outcome is not read yet); it replaces only the keys it names, so a look at one guest keeps
+    what was noted of the other. ``None`` clears every note. Under the lock it writes only when
+    the record on disk is the run of *expected* (:func:`same_run`); otherwise it writes nothing
+    and returns ``False``.
+    """
+    with _lock(cell):
+        record = read_record(cell)
+        if not same_run(expected, record) or record is None:
+            return False
+        merged = None if notes is None else {**(record.module_guests or {}), **notes}
+        if record.module_guests != merged:
+            record.module_guests = merged
+            write_record(cell, record)
+        return True
 
 
 def release(cell: Cell, pid: int, *, force: bool) -> int:
