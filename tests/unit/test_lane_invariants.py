@@ -70,18 +70,21 @@ selected by some stage of it (issue #566).
 import ast
 import dataclasses
 import functools
+import inspect
 import itertools
 import os
 import re
+import shlex
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import pytest
 from _pytest.mark.expression import Expression
 
+import noxfile
 from noxfile import (
     BED_CLAUSES,
     HOSTLESS_E2E_CANARY_SERIAL_ARGS,
@@ -94,16 +97,24 @@ from noxfile import (
     TESTS_BED_TEST_ARGS,
 )
 from scripts import gate_scope as gs
+from scripts.bed import module_guests
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures.bed_parts import MODULES_MARK
 from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.lane_labs import needed_labs
-from tests._fixtures.make_recipes import is_commented_recipe, makefile_live_recipe
+from tests._fixtures.make_recipes import (
+    RECIPE_MACROS,
+    is_commented_recipe,
+    macro_definition,
+    makefile_live_recipe,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_tier_marker_invariants import (
     _expand_makefile_variables,
     _makefile_marker_variables,
     _makefile_pytest_invocations,
     _marker_matcher,
+    _python_calls,
     _python_pytest_invocations,
     _selected_roots,
 )
@@ -1898,6 +1909,14 @@ def nox_sessions_run_by(
     return found
 
 
+def _markerless_leg(
+    surface: str, tokens: "list[str]", roots: "tuple[str, ...]", ignored: "tuple[str, ...]"
+) -> _Leg:
+    """The leg of a pytest argv with no `-m`: every item under *roots* (every item, with none)."""
+    repeated = any(token == "--count" or token.startswith("--count=") for token in tokens)
+    return _Leg(surface, _ANY_MARKER, roots, repeated, ignored)
+
+
 def _legs_including_markerless(
     surface: str,
     invocations: "list[list[str]]",
@@ -1949,8 +1968,7 @@ def _legs_including_markerless(
             f"{surface}: `{argv}` has no `-m` and names no path, so it is every item under "
             f"testpaths — a row that would make the census vacuously green"
         )
-        repeated = any(token == "--count" or token.startswith("--count=") for token in tokens)
-        legs.append(_Leg(surface, _ANY_MARKER, roots, repeated, ignored))
+        legs.append(_markerless_leg(surface, tokens, roots, ignored))
     return legs
 
 
@@ -2774,8 +2792,9 @@ LEASE_INSIDE = ["gate-tip", "land"]
 
 Pinned in test_gate_tip.py.
 """
-LEASE_TOOLS = ["bed-status", "bed-lease", "bed-release"]
-"""The lease's own verbs: they read or hold the lease, they do not take it around a lane."""
+LEASE_TOOLS = ["bed-status", "bed-lease", "bed-release", "module-guests"]
+"""The lease's own verbs: they read or hold the lease, they do not take it around a lane.
+`module-guests` needs a lease that is held already (the lane's) and takes none."""
 REAPED_TARGETS = [t for t in BED_TARGETS_DIRECT if t not in LAB_TOOLS]
 """The direct lanes that run a suite: reaped after the acquire and again before the release."""
 HOSTLESS_TARGETS = [
@@ -4069,3 +4088,779 @@ def test_the_declared_matrix_changes_are_routed_and_are_no_measurement():
     assert any("git add schemas/support_matrix.json" in line for line in release), release
     assert not any("support_matrix_changes" in line for line in release), release
     assert f"!/{path}" in (CHECKOUT_ROOT / ".gitignore").read_text().splitlines()
+
+
+# ── the lanes that load a kernel module start the module guests ────────────
+# A test that loads a module runs in a guest that a lane starts, once, after its first reap. The
+# walkers below read each Makefile recipe and each noxfile session as an ordered list of commands
+# through the readers the lane legs use (`_makefile_pytest_invocations`, `_python_calls`,
+# `_legs_from_invocations`), so a leg is read one way for the membership gates and this one.
+#
+# The guard reads or refuses the shapes below. A leg without `-m` selects everything under its
+# roots. A variable whose value names pytest is read as pytest. A macro that names pytest and is
+# not in `RECIPE_MACROS`, a function that is no session and runs pytest, and a leg whose roots
+# are the command line's (but `make quick`'s) are offenders. Every session is read, a bare
+# `@nox.session` too, for every Python of the matrix.
+# LIMITS that are left: a pytest run spelled in a GitHub workflow step is not seen (the same
+# bound the leg census states); a command that reaches pytest through a script (`make gate-tip`,
+# `scripts/stability_campaign.py`) is judged by the lanes that script calls; a `$(MAKE) goal`
+# line is judged in the recipe of its goal; the paths of a diff-driven session are its bundles'
+# expressions over the whole tree; a leg that only collects or runs doctests is no leg. Not
+# read, and nothing in the tree has them: a macro defined with `:=` or `define`, or with a
+# hyphen in its name; pytest reached through two names; `${NAME}` and `::=`; `bash -c "..."`;
+# the captures script behind a variable; `session.run(*ARGV)` with the whole argv in a constant;
+# a start under an `if` that is not about the Python version. A lane with such a shape that
+# loads a module and has no start still fails when it runs: its module tests find no guest.
+
+_MODULE_TEST_FILES = ("tests/e2e/cov/test_kmodcov_toolchains_e2e.py",)
+"""Files whose tests load a module without `bed_modules`: the `kmodcov` toolchain proofs."""
+_MODULE_GUESTS_GAPS = ("Makefile:kmodcov",)
+"""Units this guard does not judge: the `kmodcov` recipe is not changed here, and it is the one
+recipe that selects the toolchain proofs. Its own start replaces the name when it is changed."""
+_STARTS_FOR_ITS_OWN_SAKE = ("Makefile:module-guests",)
+"""The target that is the start and runs no leg (judged by its own test below)."""
+_PATHS_LANE = "Makefile:quick"
+"""The one unit whose legs take their roots from the command line (judged by its own tests)."""
+_PYTEST_HELPERS = {
+    "_repeated_files": "it lists what a collection selects (`--collect-only`) and runs no test",
+}
+"""The functions of the noxfile that run pytest and are no session, each with its reason."""
+_NO_START = "runs with no start of the module guests before it"
+_START_CALL = "$(call module_guests)"
+_START_FUNCTION = "_start_module_guests"
+_CAPTURES_SCRIPT = "scripts/refresh_docs_captures.py"
+
+
+@dataclasses.dataclass(frozen=True)
+class _Command:
+    """One command of a recipe or session: a reap, the start, a pytest leg, the docs captures,
+    or a shape the guard refuses (*note* says which)."""
+
+    kind: str
+    leg: "_Leg | None" = None
+    note: str = ""
+
+
+def _is_module_test(item: "_Item") -> bool:
+    """Whether *item* loads a kernel module on a host: `bed_modules`, or a toolchain proof."""
+    return MODULES_MARK in item.markers or item.path in _MODULE_TEST_FILES
+
+
+def _guard_legs(
+    surface: str, invocations: "list[list[str]]", variables: "dict[str, str] | None" = None
+) -> "list[_Leg]":
+    """The legs of *invocations*: those with `-m` as the lane legs read them, and those without as
+    every item under their roots (every item, with none). A run that only collects or only runs
+    doctests selects no test to run and is no leg."""
+    legs: "list[_Leg]" = []
+    for tokens in invocations:
+        if {"--collect-only", "--co"} & set(tokens) or "--doctest-modules" in " ".join(tokens):
+            continue
+        if "-m" in tokens:
+            legs += _legs_from_invocations(surface, [tokens], variables)
+            continue
+        parametric = (_PATHS_TOKEN,) if _PATHS_TOKEN in tokens else ()
+        fixed = [token for token in tokens if token != _PATHS_TOKEN]
+        roots = parametric + tuple(str(path.relative_to(_REPO)) for path in _selected_roots(fixed))
+        legs.append(_markerless_leg(surface, tokens, roots, _ignored_paths(tokens)))
+    return legs
+
+
+def _pytest_definitions(text: str) -> "tuple[dict[str, str], dict[str, str]]":
+    """The macros (`$(call NAME,...)`) and the variables of *text* whose body names pytest."""
+    called = set(re.findall(r"\$\(call ([A-Za-z_]\w*)", text))
+    macros: "dict[str, str]" = {}
+    for name in called:
+        found = macro_definition(text, name)
+        if found is not None and re.search(r"\bpytest\b", found.group(1)):
+            macros[name] = found.group(1)
+    variables = {
+        name: value
+        for name, value in re.findall(r"^([A-Za-z_]\w*)\s*[:?]?=\s*(.*)$", text, re.MULTILINE)
+        if name not in called and re.search(r"\bpytest\b", value)
+    }
+    return macros, variables
+
+
+def _recipe_commands(text: str, target: str) -> "list[_Command]":
+    """The commands of Makefile *text*'s recipe of *target*, in the order the shell runs them."""
+    variables = _makefile_marker_variables(text)
+    _, runners = _pytest_definitions(text)
+    commands: "list[_Command]" = []
+    for step in _join_continuations(makefile_live_recipe(text, target)):
+        if _START_CALL in step:
+            commands.append(_Command("start"))
+        elif step.startswith("$(call bed_reap") and "--guests-only" not in step:
+            commands.append(_Command("reap"))
+        elif _CAPTURES_SCRIPT in step and "--labless" not in step:
+            commands.append(_Command("captures"))
+        spelled = step
+        for name, value in runners.items():
+            spelled = spelled.replace(f"$({name})", value)
+        invocations = _makefile_pytest_invocations(spelled)
+        legs = _guard_legs(f"{_MAKEFILE}:{target}", invocations, variables)
+        commands += [_Command("leg", leg) for leg in legs]
+    return commands
+
+
+def _session_commands(
+    session: str, python: "str | None", source: Path = _REPO / "noxfile.py"
+) -> "list[_Command]":
+    """The commands of nox *session* on *python* in *source*, in the order the session runs them.
+
+    *python* is the interpreter a session that branches on it is read for; None for one that does
+    not."""
+    calls = _python_calls(source, resolve_names=True, scope=session, python=python)
+    commands: "list[_Command]" = []
+    for node, tokens in sorted(calls, key=lambda call: (call[0].lineno, call[0].col_offset)):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == _START_FUNCTION:
+            commands.append(_Command("start"))
+        if _CAPTURES_SCRIPT in tokens and "--labless" not in tokens:
+            commands.append(_Command("captures"))
+        if "pytest" in tokens:
+            legs = _guard_legs(f"noxfile.py:{session}@{python}", [tokens])
+            commands += [_Command("leg", leg) for leg in legs]
+    return commands
+
+
+def _is_session(node: ast.AST) -> bool:
+    """Whether *node* is a function nox registers as a session (`@nox.session`, bare or called)."""
+    return isinstance(node, ast.FunctionDef) and any(
+        ast.unparse(decorator).endswith(".session") or ".session(" in ast.unparse(decorator)
+        for decorator in node.decorator_list
+    )
+
+
+def _runs(node: ast.AST, word: str) -> bool:
+    return any(isinstance(n, ast.Constant) and n.value == word for n in ast.walk(node))
+
+
+def _nox_sessions(source: Path = _REPO / "noxfile.py") -> "dict[str, bool]":
+    """The sessions of *source* that run pytest or the bed captures, each with whether it
+    branches on its interpreter.
+
+    A session that branches is read once per Python of the matrix (`PYTHON_VERSIONS`); one that
+    does not is read as it is, both sides of any `if` included.
+    """
+    return {
+        node.name: any(isinstance(n, ast.Attribute) and n.attr == "python" for n in ast.walk(node))
+        for node in ast.parse(source.read_text()).body
+        if _is_session(node) and (_runs(node, "pytest") or _runs(node, _CAPTURES_SCRIPT))
+    }
+
+
+def _pytest_helpers(source: Path = _REPO / "noxfile.py") -> "list[str]":
+    """The functions of *source* that are no session and run pytest, but the named ones."""
+    return [
+        node.name
+        for node in ast.parse(source.read_text()).body
+        if isinstance(node, ast.FunctionDef)
+        and not _is_session(node)
+        and _runs(node, "pytest")
+        and node.name not in _PYTEST_HELPERS
+    ]
+
+
+def _guard_units(
+    text: str = _MAKEFILE_TEXT, source: Path = _REPO / "noxfile.py"
+) -> "dict[str, list[_Command]]":
+    """Every recipe of Makefile *text* and every session of *source* (per interpreter) read,
+    and each shape that is refused instead (an unknown macro, a helper that runs pytest)."""
+    targets = dict.fromkeys(re.findall(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", text, re.MULTILINE))
+    units = {f"{_MAKEFILE}:{target}": _recipe_commands(text, target) for target in targets}
+    macros, _ = _pytest_definitions(text)
+    for name in macros:
+        if name not in RECIPE_MACROS:
+            note = f"macro `{name}` names pytest and is not one the guard reads"
+            units[f"{_MAKEFILE}:macro:{name}"] = [_Command("refused", note=note)]
+    for session, branches in _nox_sessions(source).items():
+        for python in noxfile.PYTHON_VERSIONS if branches else (None,):
+            unit = f"noxfile.py:{session}@{python or 'any'}"
+            units[unit] = _session_commands(session, python, source)
+    for helper in _pytest_helpers(source):
+        note = "runs pytest and is no session, and is not a named helper"
+        units[f"noxfile.py:helper:{helper}"] = [_Command("refused", note=note)]
+    return units
+
+
+def _module_tests_of(leg: _Leg, collect) -> "list[str]":
+    """The module tests *leg* selects: the node ids, sorted."""
+    modules = [item for item in collect(leg.roots) if _is_module_test(item)]
+    return sorted(_selected_node_ids([leg], modules))
+
+
+def _leg_name(leg: _Leg, module_tests: int) -> str:
+    """How an offender names *leg*: its `-m`, or its roots when it has none."""
+    if leg.expr == _ANY_MARKER:
+        where = " ".join(leg.roots) or "every path"
+        return f"a leg without `-m` over {where} ({module_tests} module tests)"
+    return f"`-m {leg.expr}` ({module_tests} module tests)"
+
+
+def _module_guest_offenders(units: "dict[str, list[_Command]]", collect) -> "list[str]":
+    """The units whose start is missing, misplaced or needless, and the shapes refused.
+
+    A unit that selects a module test has a start after its first reap and before the first leg
+    that selects one; a unit that selects none has no start. `make quick`, whose legs take their
+    roots from the command line, is judged by its own tests, over real paths.
+    """
+    offenders: "list[str]" = []
+    for unit, commands in units.items():
+        if unit in (*_MODULE_GUESTS_GAPS, *_STARTS_FOR_ITS_OWN_SAKE, _PATHS_LANE):
+            continue
+        refused = [c.note for c in commands if c.kind == "refused"]
+        if refused:
+            offenders += [f"{unit}: {note}" for note in refused]
+            continue
+        legs = [c.leg for c in commands if c.kind == "leg" and c.leg is not None]
+        if any(_is_parametric(leg) for leg in legs):
+            offenders.append(f"{unit}: a leg takes its roots from the command line (PATHS)")
+            continue
+        starts = [i for i, c in enumerate(commands) if c.kind == "start"]
+        reaps = [i for i, c in enumerate(commands) if c.kind == "reap"]
+        loads: "list[tuple[int, str]]" = []
+        for i, command in enumerate(commands):
+            if command.kind == "captures":
+                loads.append((i, "the docs captures"))
+            elif command.kind == "leg" and command.leg is not None:
+                found = _module_tests_of(command.leg, collect)
+                if found:
+                    loads.append((i, _leg_name(command.leg, len(found))))
+        if not loads:
+            if starts:
+                offenders.append(f"{unit}: starts the module guests, and selects no module test")
+            continue
+        first, what = loads[0]
+        if not starts:
+            offenders.append(f"{unit}: {what} {_NO_START}")
+        elif starts[0] > first:
+            offenders.append(f"{unit}: the module guests are started after {what}")
+        elif reaps and starts[0] < reaps[0]:
+            offenders.append(f"{unit}: the module guests are started before the first reap")
+        elif len(starts) > 1:
+            offenders.append(f"{unit}: the module guests are started {len(starts)} times")
+    return offenders
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+def test_every_leg_that_selects_a_module_test_starts_the_guests_first(collect_marker_sets) -> None:
+    """The module guests are started by the lane that needs them, once, after its first reap and
+    before the first leg that loads a module; a lane that loads none starts nothing. Over every
+    recipe and every session, so a lane added later is held to it."""
+    units = _guard_units()
+    assert any(c.kind == "leg" for cs in units.values() for c in cs), "the walkers read no leg"
+    assert _module_guest_offenders(units, collect_marker_sets) == []
+
+
+def _in_recipe(text: str, target: str, edit) -> str:
+    """Makefile *text* with *edit* applied to the lines of *target*'s recipe (a list of lines)."""
+    lines = text.split("\n")
+    first = next(
+        i for i, line in enumerate(lines) if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)
+    )
+    last = first + 1
+    while lines[last].startswith("\t"):
+        last += 1
+    lines[first + 1 : last] = edit(lines[first + 1 : last])
+    return "\n".join(lines)
+
+
+def _is_start(line: str) -> bool:
+    return _START_CALL in line
+
+
+def _is_reap(line: str) -> bool:
+    return line.startswith("\t$(call bed_reap)")
+
+
+def _is_leg(line: str) -> bool:
+    return "uv run pytest" in line
+
+
+def _move_start(body: "list[str]", *, before: "Callable[[str], bool]") -> "list[str]":
+    """*body* with its start line moved to just before the first line *before* says yes to."""
+    start = next(line for line in body if _is_start(line))
+    rest = [line for line in body if line is not start]
+    at = next(i for i, line in enumerate(rest) if before(line))
+    return [*rest[:at], start, *rest[at:]]
+
+
+def _move_start_after_the_first_leg(body: "list[str]") -> "list[str]":
+    """*body* with its start line moved to just after the first pytest leg."""
+    start = next(line for line in body if _is_start(line))
+    rest = [line for line in body if line is not start]
+    at = next(i for i, line in enumerate(rest) if _is_leg(line))
+    return [*rest[: at + 1], start, *rest[at + 1 :]]
+
+
+_START_LINE = "\t$(call module_guests) $(call bed_fail)"
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize(
+    ("target", "edit", "said"),
+    [
+        (
+            "coverage-bed",
+            lambda body: [line for line in body if not _is_start(line)],
+            "runs with no start of the module guests before it",
+        ),
+        (
+            "coverage-bed",
+            lambda body: _move_start(body, before=_is_reap),
+            "are started before the first reap",
+        ),
+        (
+            "coverage-bed",
+            _move_start_after_the_first_leg,
+            "are started after",
+        ),
+        (
+            "coverage-integration",
+            lambda body: [body[0], body[1], _START_LINE, *body[2:]],
+            "starts the module guests, and selects no module test",
+        ),
+        (
+            "coverage-bed-modules",
+            lambda body: [*body[:2], _START_LINE, *body[2:]],
+            "started 2 times",
+        ),
+    ],
+    ids=["removed", "before-the-reap", "after-the-leg", "added-to-a-lane-that-needs-none", "twice"],
+)
+def test_the_start_guard_reddens_on_a_start_that_is_gone_early_late_or_needless(
+    collect_marker_sets, target: str, edit, said: str
+) -> None:
+    """Each way a lane can get its start wrong is named, over the Makefile as it is mutated.
+
+    Only what the mutation adds is judged: a start lost elsewhere fails the guard's own test."""
+    mutated = _in_recipe(_MAKEFILE_TEXT, target, edit)
+    assert mutated != _MAKEFILE_TEXT
+    offenders = _added_offenders(_guard_units(mutated), collect_marker_sets)
+    assert [o for o in offenders if o.startswith(f"{_MAKEFILE}:{target}:")], (target, offenders)
+    assert said in "".join(offenders), offenders
+    assert len(offenders) == 1, offenders
+
+
+def _added_offenders(units: "dict[str, list[_Command]]", collect) -> "list[str]":
+    """The offenders of *units* that the unmutated Makefile and noxfile do not have."""
+    unmutated = _module_guest_offenders(_guard_units(), collect)
+    return [o for o in _module_guest_offenders(units, collect) if o not in unmutated]
+
+
+def _noxfile_copy(tmp_path: Path, edit: "Callable[[str], str]") -> Path:
+    path = tmp_path / "noxfile.py"
+    path.write_text(edit((_REPO / "noxfile.py").read_text()))
+    return path
+
+
+_CALL = "    _start_module_guests(session)\n"
+_BED_LEG = (
+    '    session.run("pytest", *TESTS_BED_TEST_ARGS, parallel_junit, *session.posargs, '
+    "env=_LEAK_ENV)\n"
+)
+_ALL_LEG = (
+    '    if session.python == PRIMARY_PYTHON:\n        session.run("pytest", *TESTS_ALL_TEST_ARGS'
+)
+_EMBEDDED_LEG = (
+    '    session.run(\n        "pytest",\n        "-m",\n        "embedded and not stability'
+)
+
+
+def _drop_the_start_of_tests_bed(text: str) -> str:
+    return text.replace(_CALL + _BED_LEG, _BED_LEG)
+
+
+def _move_the_start_of_tests_bed_after_its_leg(text: str) -> str:
+    return text.replace(_CALL + _BED_LEG, _BED_LEG + _CALL)
+
+
+def _start_tests_embedded(text: str) -> str:
+    return text.replace(_EMBEDDED_LEG, _CALL + _EMBEDDED_LEG)
+
+
+def _drop_the_start_of_tests_all(text: str) -> str:
+    return text.replace(_CALL + _ALL_LEG, _ALL_LEG)
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize(
+    ("edit", "session", "said"),
+    [
+        (_drop_the_start_of_tests_bed, "tests_bed", "runs with no start of the module guests"),
+        (_move_the_start_of_tests_bed_after_its_leg, "tests_bed", "are started after"),
+        (_start_tests_embedded, "tests_embedded", "starts the module guests, and selects no"),
+        (_drop_the_start_of_tests_all, "tests_all", "runs with no start of the module guests"),
+    ],
+    ids=["removed", "after-the-leg", "added-to-a-session-that-needs-none", "removed-from-a-ladder"],
+)
+def test_the_start_guard_reddens_on_a_session_whose_start_is_gone_late_or_needless(
+    collect_marker_sets, tmp_path: Path, edit, session: str, said: str
+) -> None:
+    source = _noxfile_copy(tmp_path, edit)
+    assert source.read_text() != (_REPO / "noxfile.py").read_text()
+    offenders = _added_offenders(_guard_units(source=source), collect_marker_sets)
+    assert offenders, "the mutated noxfile is judged clean"
+    for offender in offenders:
+        assert offender.startswith(f"noxfile.py:{session}@"), offenders
+        assert said in offender, offenders
+
+
+@pytest.mark.parametrize("target", ["docs-captures", "docs-captures-check"])
+def test_the_docs_captures_start_the_module_guests_after_the_reap_and_before_they_run(
+    target: str,
+) -> None:
+    """The captures reach the module guests (the kernel quickstart's module); they are no pytest
+    leg, so they are named: the lease's reap, the start, the captures, the closing reap."""
+    kinds = [c.kind for c in _recipe_commands(_MAKEFILE_TEXT, target)]
+    assert kinds == ["reap", "start", "captures", "reap"], kinds
+
+
+def _make_start_argv(step: str, *, paths: str = "", labs: str = "", pid: int = 4242) -> "list[str]":
+    """The arguments (``start …``) the Makefile's *step* gives ``scripts.bed.module_guests``.
+
+    The macro is expanded as make would, for a lab file, a view (*labs*, the Makefile's
+    ``BED_LABS``), PATHS (*paths*) and the pid of the run.
+    """
+    body = macro_definition(_MAKEFILE_TEXT, "module_guests")
+    assert body is not None
+    [lab_file] = re.findall(r"^LAB_FILE := (.+)$", _MAKEFILE_TEXT, re.MULTILINE)
+    [quick_bed] = re.findall(r"^QUICK_BED = (.+)$", _MAKEFILE_TEXT, re.MULTILINE)
+    line = step.replace(_START_CALL, body.group(1)).replace("$(QUICK_BED)", quick_bed)
+    line = _BED_FAIL.sub("", line.replace("$(PATHS)", paths))
+    line = line.replace("$(LAB_FILE_ARG)", shlex.quote(lab_file))
+    line = line.replace("$(BED_LABS_ARG)", f"--labs={shlex.quote(labs)}" if labs else "")
+    line = _expand_makefile_variables(
+        line.replace("$$PPID", str(pid)), _makefile_marker_variables(_MAKEFILE_TEXT)
+    )
+    assert "$" not in line, f"a variable of the start line is not expanded: {line}"
+    tokens = shlex.split(line)
+    return tokens[tokens.index("scripts.bed.module_guests") + 1 :]
+
+
+def _recipe_steps(target: str) -> "list[str]":
+    return _logical_steps(target)
+
+
+def test_the_module_guests_target_takes_no_lease_and_is_the_start_line() -> None:
+    """It needs the lease held already (a lane's, or `make bed-lease`) and refuses without one."""
+    assert _recipe_steps("module-guests") == [_START_CALL]
+    [macro] = re.findall(r"^module_guests = (.+)$", _MAKEFILE_TEXT, re.MULTILINE)
+    assert macro == (
+        "@uv run python -m scripts.bed.module_guests start --lab $(LAB_FILE_ARG) "
+        "$(BED_LABS_ARG) --pid $$PPID"
+    )
+    assert re.search(r"^module-guests:.*## \(Lab\) ", _MAKEFILE_TEXT, re.MULTILINE)
+    assert "module-guests" in LEASE_TOOLS
+    assert "module-guests" not in BED_TARGETS_DIRECT
+
+
+def test_a_lane_start_is_the_line_that_ends_in_the_release_on_failure() -> None:
+    """A failing start releases the lease like any step of a lane (the `bed_fail` tail)."""
+    starts = [
+        (target, step)
+        for target in dict.fromkeys(
+            re.findall(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", _MAKEFILE_TEXT, re.MULTILINE)
+        )
+        if target != "module-guests"
+        for step in _recipe_steps(target)
+        if _START_CALL in step
+    ]
+    assert {target for target, _ in starts} >= {"coverage-bed", "quick", "docs-captures"}
+    for target, step in starts:
+        tail = "$(call bed_fail,$(QUICK_BED))" if target == "quick" else "$(call bed_fail)"
+        assert step.endswith(tail), (target, step)
+
+
+@pytest.mark.parametrize("labs", ["", "unix,modules"])
+def test_a_session_starts_the_guests_with_the_command_the_makefile_spells(labs: str) -> None:
+    """One command, two spellings: a lane's macro and a session's argv, for any view."""
+    made = _make_start_argv(_START_CALL, labs=labs)
+    assert noxfile._module_guests_argv(4242, {"BED_LABS": labs}) == [
+        "python",
+        "-m",
+        "scripts.bed.module_guests",
+        *made,
+    ]
+    assert made[:3] == ["start", "--lab", "tests/_fixtures/lab_data/tech1/lab.jsonnet"]
+
+
+def test_a_session_takes_the_lab_file_a_make_variable_names() -> None:
+    argv = noxfile._module_guests_argv(1, {"LAB_FILE": "other/lab.jsonnet"})
+    assert argv[argv.index("--lab") + 1] == "other/lab.jsonnet"
+    assert noxfile._module_guests_argv(1, {"LAB_FILE": ""}) == noxfile._module_guests_argv(1, {})
+
+
+def test_every_session_of_one_nox_run_asks_for_the_same_start() -> None:
+    """The run is the nox process, not the session: the second session finds the first's starts."""
+
+    class Session:
+        def __init__(self, name: str) -> None:
+            self.name, self.python, self.ran = name, "3.10", []
+
+        def run(self, *argv: str, **kwargs: object) -> None:
+            self.ran.append((list(argv), kwargs))
+
+    first, second = Session("tests_unix"), Session("tests_all-3.14")
+    noxfile._start_module_guests(first)
+    noxfile._start_module_guests(second)
+    assert first.ran == second.ran
+    [(argv, kwargs)] = first.ran
+    assert argv == noxfile._module_guests_argv(os.getpid(), os.environ)
+    assert argv[argv.index("--pid") + 1] == str(os.getpid())
+    assert not kwargs
+
+
+def _quick_collection(paths: "list[str]", tmp_path: Path, monkeypatch) -> "list[int]":
+    """The pids ``make quick PATHS=…`` starts the guests for: its line, run against a stub."""
+    asked: "list[int]" = []
+    monkeypatch.setattr(module_guests, "start", lambda cell, pid, **kw: asked.append(pid))
+    [step] = [s for s in _recipe_steps("quick") if _START_CALL in s]
+    argv = _make_start_argv(step, paths=" ".join(paths), pid=os.getpid())
+    assert module_guests.main([argv[0], "--root", str(tmp_path / "lease"), *argv[1:]]) == 0
+    return asked
+
+
+_INSTALL = "tests/e2e/host/test_install_dir_e2e.py"
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize(
+    ("paths", "starts"),
+    [
+        (["tests/unit/test_bed_parts_guard.py"], False),
+        ([f"{_INSTALL}::test_kmod_product_loads_from_install_dir_and_keeps_its_ko"], True),
+        (
+            [
+                f"{_INSTALL}::test_shell_product_installs_into_install_dir_and_cleanup_keeps_the_directory"
+            ],
+            False,
+        ),
+    ],
+    ids=["a-unit-file-takes-no-bed", "a-module-test", "a-shell-test"],
+)
+def test_make_quick_starts_the_guests_only_for_paths_that_select_a_module_test(
+    paths: "list[str]", starts: bool, tmp_path: Path, monkeypatch
+) -> None:
+    """Over real paths, through quick's own line and the real collection that decides it."""
+    assert _quick_collection(paths, tmp_path, monkeypatch) == ([os.getpid()] if starts else [])
+
+
+def test_quick_starts_after_the_reap_and_leaves_the_decision_to_the_command() -> None:
+    steps = _recipe_steps("quick")
+    [at] = [i for i, s in enumerate(steps) if _START_CALL in s]
+    assert steps[at].startswith(f'{_START_CALL} --if-selected "$(M_QUICK)" $(QUICK_BED) ')
+    reaps = [i for i, s in enumerate(steps) if s.startswith("$(call bed_reap)")]
+    legs = [i for i, s in enumerate(steps) if "uv run pytest" in s]
+    assert reaps[0] < at < legs[0]
+
+
+# What the guard cannot read is refused by name, and each shape is a mutated copy that must be
+# reported when it selects a module test with no start before it.
+_MODULE_FILE = "tests/e2e/host/test_install_dir_e2e.py"
+
+
+def _add_lines(*lines: str):
+    """An edit that puts *lines* at the end of a recipe."""
+    return lambda body: [*body, *lines]
+
+
+def _mutated_makefile(text: str, target: str, *lines: str, before: str = "") -> str:
+    return _in_recipe(before + text, target, _add_lines(*lines))
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (
+            _mutated_makefile(
+                _MAKEFILE_TEXT, "coverage-bed-unix", f"\t@uv run pytest {_MODULE_FILE}"
+            ),
+            _NO_START,
+        ),
+        (_mutated_makefile(_MAKEFILE_TEXT, "coverage-bed-unix", "\t@uv run pytest -q"), _NO_START),
+        (
+            _mutated_makefile(
+                _MAKEFILE_TEXT,
+                "coverage-bed-unix",
+                '\t@$(PYT) -m "bed_modules"',
+                before="PYT := uv run pytest\n",
+            ),
+            _NO_START,
+        ),
+        (
+            _mutated_makefile(
+                _MAKEFILE_TEXT,
+                "coverage-bed-unix",
+                "\t@$(call my_leg)",
+                before='my_leg = @uv run pytest -m "bed_modules"\n',
+            ),
+            "macro `my_leg` names pytest",
+        ),
+        (
+            _mutated_makefile(
+                _MAKEFILE_TEXT, "coverage-bed-unix", '\t@uv run pytest $(PATHS) -m "bed_modules"'
+            ),
+            "takes its roots from the command line",
+        ),
+    ],
+    ids=[
+        "a-leg-without-m",
+        "a-leg-without-m-or-roots",
+        "pytest-behind-a-variable",
+        "an-unknown-macro",
+        "a-parametric-leg-that-is-not-quick",
+    ],
+)
+def test_the_start_guard_refuses_or_reads_the_makefile_shapes_it_would_pass_over(
+    collect_marker_sets, text: str, said: str
+) -> None:
+    offenders = _added_offenders(_guard_units(text), collect_marker_sets)
+    assert offenders, "the mutated Makefile is judged clean"
+    assert all(said in o for o in offenders), offenders
+
+
+_EXTRA_SESSION = "\n\n@nox.session{args}\ndef tests_extra(session):\n{body}\n"
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+@pytest.mark.parametrize(
+    ("addition", "unit", "said"),
+    [
+        (
+            _EXTRA_SESSION.format(
+                args="(python=PYTHON_VERSIONS)", body=f'    session.run("pytest", "{_MODULE_FILE}")'
+            ),
+            "noxfile.py:tests_extra@any",
+            _NO_START,
+        ),
+        (
+            _EXTRA_SESSION.format(
+                args="(python=PYTHON_VERSIONS)", body='    session.run("pytest")'
+            ),
+            "noxfile.py:tests_extra@any",
+            _NO_START,
+        ),
+        (
+            _EXTRA_SESSION.format(args="", body=f'    session.run("pytest", "{_MODULE_FILE}")'),
+            "noxfile.py:tests_extra@any",
+            _NO_START,
+        ),
+        (
+            '\n\ndef _runs_it(session):\n    session.run("pytest", "' + _MODULE_FILE + '")\n',
+            "noxfile.py:helper:_runs_it",
+            "runs pytest and is no session",
+        ),
+        (
+            _EXTRA_SESSION.format(
+                args="(python=PYTHON_VERSIONS)",
+                body=(
+                    '    if session.python == "3.12":\n'
+                    f'        session.run("pytest", "{_MODULE_FILE}")'
+                ),
+            ),
+            "noxfile.py:tests_extra@3.12",
+            _NO_START,
+        ),
+        (
+            _EXTRA_SESSION.format(
+                args="", body='    session.run("python", "scripts/refresh_docs_captures.py")'
+            ),
+            "noxfile.py:tests_extra@any",
+            "the docs captures",
+        ),
+    ],
+    ids=[
+        "a-leg-without-m",
+        "a-leg-without-m-or-roots",
+        "a-bare-session-decorator",
+        "a-helper-that-runs-pytest",
+        "a-branch-for-a-middle-python",
+        "the-bed-captures-in-a-session",
+    ],
+)
+def test_the_start_guard_refuses_or_reads_the_session_shapes_it_would_pass_over(
+    collect_marker_sets, tmp_path: Path, addition: str, unit: str, said: str
+) -> None:
+    source = _noxfile_copy(tmp_path, lambda text: text + addition)
+    offenders = _added_offenders(_guard_units(source=source), collect_marker_sets)
+    assert [o for o in offenders if o.startswith(f"{unit}:")], offenders
+    assert all(said in o for o in offenders), offenders
+
+
+@pytest.mark.timeout(LANE_LEG_TIMEOUT_S)
+@pytest.mark.xdist_group("lane_leg_membership")
+def test_the_docs_captures_session_starts_the_guests_unless_it_is_labless(
+    collect_marker_sets, tmp_path: Path
+) -> None:
+    """`nox -s docs_captures` without `--labless` runs the bed captures, as the make target does."""
+    kinds = [c.kind for c in _session_commands("docs_captures", None)]
+    assert kinds == ["start", "captures"], kinds
+    source = _noxfile_copy(
+        tmp_path,
+        lambda text: text.replace(
+            '    if not {"--labless", "--list"} & set(session.posargs):\n'
+            "        _start_module_guests(session)\n",
+            "",
+        ),
+    )
+    assert source.read_text() != (_REPO / "noxfile.py").read_text()
+    offenders = _added_offenders(_guard_units(source=source), collect_marker_sets)
+    assert [o for o in offenders if o.startswith("noxfile.py:docs_captures@")], offenders
+
+
+@pytest.mark.parametrize(
+    ("posargs", "starts"),
+    [
+        ([], True),
+        (["--check"], True),
+        (["--only", "kernel-quickstart"], True),
+        (["--labless"], False),
+        (["--check", "--labless"], False),
+        (["--only", "kernel-quickstart", "--labless"], False),
+        (["--list"], False),
+    ],
+)
+def test_the_docs_captures_session_starts_nothing_for_a_labless_run_or_a_listing(
+    posargs: "list[str]", starts: bool
+) -> None:
+    """A run that reaches no bed holds no lease: `--labless` and `--list` start no guest."""
+
+    class Session:
+        def __init__(self) -> None:
+            self.posargs, self.ran = posargs, []
+
+        def run(self, *argv: str, **kwargs: object) -> None:
+            self.ran.append(list(argv))
+
+    session = Session()
+    body = inspect.unwrap(noxfile.docs_captures.func)
+    body(session)
+    started = [argv for argv in session.ran if "scripts.bed.module_guests" in argv]
+    assert bool(started) is starts
+    assert session.ran[-1][:2] == ["python", "scripts/refresh_docs_captures.py"]
+    assert "--list" in (body.__doc__ or "")
+    assert "--only" in (body.__doc__ or "")
+
+
+def test_a_leg_without_m_is_named_by_its_roots_not_by_the_internal_expression() -> None:
+    """The offender reads like the Makefile line it is, never `not no_such_marker_ever`."""
+    leg = _Leg("Makefile:x", _ANY_MARKER, ("tests/e2e/host",))
+    assert _leg_name(leg, 3) == "a leg without `-m` over tests/e2e/host (3 module tests)"
+    assert "every path" in _leg_name(dataclasses.replace(leg, roots=()), 3)
+    assert _leg_name(dataclasses.replace(leg, expr="integration"), 3) == (
+        "`-m integration` (3 module tests)"
+    )
+
+
+def test_the_sessions_that_start_the_guests_say_the_lease_must_be_held() -> None:
+    for name in ("tests_unix", "tests_bed", "tests_all", "docs_captures"):
+        doc = getattr(noxfile, name).__doc__ or ""
+        assert "make bed-lease" in doc, name

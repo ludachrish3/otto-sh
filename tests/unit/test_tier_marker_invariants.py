@@ -989,6 +989,27 @@ def _python_pytest_invocations(
 ) -> "list[list[str]]":
     """Every ``pytest`` argv built in *source*, each kept whole as its literal tokens.
 
+    The reading is :func:`_python_calls`'s (its arguments mean the same here); this keeps the
+    argvs that run ``pytest``, in the order the walk finds them.
+    """
+    calls = _python_calls(source, resolve_names=resolve_names, scope=scope, python=python)
+    return [tokens for _, tokens in calls if "pytest" in tokens]
+
+
+def _python_calls(
+    source: Path,
+    *,
+    resolve_names: bool = False,
+    scope: "str | None" = None,
+    python: "str | None" = None,
+) -> "list[tuple[ast.AST, list[str]]]":
+    """Every call and sequence literal built in *source*, each with its literal tokens.
+
+    THE ONE READER of the noxfile's commands: :func:`_python_pytest_invocations` keeps the
+    ones that run ``pytest``, and a reader that needs the order of a session's commands
+    (the lane guard's walker) sorts these nodes by position. What follows says how an argv is
+    read.
+
     A second pass over the same syntax :func:`_python_marker_expressions`
     walks, deliberately not an extension of it. That helper answers "which
     marker expressions exist here", and a list of expressions cannot
@@ -1062,7 +1083,7 @@ def _python_pytest_invocations(
         )
     if scope is not None and python is not None:
         views = [(root, views[0][1])]  # the ladder resolved for *python*, not the whole function
-    found: "list[list[str]]" = []
+    found: "list[tuple[ast.AST, list[str]]]" = []
     for subtree, visible in views:
         for node in ast.walk(subtree):
             if isinstance(node, ast.Call):
@@ -1071,9 +1092,7 @@ def _python_pytest_invocations(
                 seq = list(node.elts)
             else:
                 continue
-            tokens = flatten_tokens(seq, visible, constants)
-            if "pytest" in tokens:
-                found.append(tokens)
+            found.append((node, flatten_tokens(seq, visible, constants)))
     return found
 
 

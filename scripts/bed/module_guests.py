@@ -4,6 +4,11 @@
 --pid PID [--headers-from DIR]``: exit 0 when both guests (``ubumod1`` behind ``test1`` and
 ``ubumod2`` behind ``test2``) are ready, 1 with the reason when not.
 
+``make quick`` adds ``--if-selected EXPR`` and its classifier (``--unless-all-under DIR -- PATHS``):
+a run that takes no lease starts nothing, and one that does starts the guests only when a
+collection of PATHS under ``bed_modules and (EXPR)`` selects a test (:func:`selects_a_module_test`);
+either way the line says so and the exit is 0.
+
 A guest's unit, enabled or not, is provisioned by the Vagrantfile. An enabled unit is a runner's:
 it starts with the bed, and this command only checks it. One that is not enabled is on demand: this
 command starts it, and notes on the bed's lease which start of each guest it made or found
@@ -23,6 +28,8 @@ bed's reap imports it, and the gate's census follows imports.
 
 import argparse
 import dataclasses
+import os
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -42,6 +49,17 @@ WAIT_S = 600
 """The upper bound of the wait for both guests: twice the slowest boot measured."""
 POLL_S = 2
 """How often the wait asks again."""
+COLLECT_S = 600
+"""The upper bound of the collection that says whether a run holds a module test."""
+COLLECTION_ARGS = ("--collect-only", "-q", "--no-cov", "-n0")
+"""What makes a collection only that: no coverage and no xdist. No `-p no:...`: a run's own
+PYTEST_ADDOPTS (`--randomly-seed`, `--lf`) names options those plugins own, and a plugin the child
+did not load refuses them. The leg's last-failed list is not changed by a collection; the child
+only rewrites pytest-randomly's seed in the cache."""
+MODULE_MARK = "bed_modules"
+"""The mark of a test that loads a kernel module on a host (``tests/_fixtures/bed_parts.py``)."""
+NO_COLLECTION = 5
+"""The status pytest exits with when it collected nothing."""
 CONSOLE_LINES = 25
 """How much of a console a failure or a time-out prints."""
 LEASE_CHANGED = (
@@ -440,18 +458,71 @@ def settle(
     return settled
 
 
+def selects_a_module_test(expression: str, paths: "Sequence[str]") -> bool:
+    """Whether a run of *paths* under the marker expression *expression* holds a module test.
+
+    One collection in a child pytest of the run's own environment (``--collect-only``: no test,
+    no fixture and no bed is touched, and the conftest files' session hooks only compute).
+
+    Raises:
+        BedError: The collection failed or did not finish in :data:`COLLECT_S` s.
+    """
+    argv = [
+        sys.executable,
+        "-m",
+        "pytest",
+        *COLLECTION_ARGS,
+        "-m",
+        f"{MODULE_MARK} and ({expression})",
+        *paths,
+    ]
+    try:
+        done = subprocess.run(  # noqa: S603 -- the running interpreter's own pytest
+            argv,
+            env=dict(os.environ),
+            capture_output=True,
+            text=True,
+            timeout=COLLECT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise BedError(
+            f"the collection of {' '.join(paths)} did not finish in {COLLECT_S} s"
+        ) from exc
+    if done.returncode not in (0, NO_COLLECTION):
+        raise BedError(
+            f"the collection of {' '.join(paths)} failed (exit {done.returncode}):\n"
+            f"{done.stdout[-2000:]}{done.stderr[-2000:]}"
+        )
+    return done.returncode == 0
+
+
 def main(argv: "Sequence[str] | None" = None) -> int:
     """Run the command line; return its exit status (0 ready, 1 not, with the reason on stderr)."""
     parser = argparse.ArgumentParser(prog="module_guests", description=__doc__.split("\n")[0])
     verbs = parser.add_subparsers(dest="verb", required=True)
     starting = verbs.add_parser("start", help="start the guests and wait for them")
     bed_lease.add_cell_arguments(starting)
-    starting.add_argument("--pid", type=int, required=True, help="the run's pid (the lane's make)")
+    bed_lease.add_run_arguments(
+        starting, skip_help="start nothing when every PATH after `--` is under DIR"
+    )
+    starting.add_argument(
+        "--if-selected",
+        metavar="EXPR",
+        help="start the guests only when the run of PATHS under the marker expression EXPR "
+        "holds a module test (make quick)",
+    )
     starting.add_argument(
         "--headers-from", type=Path, help="a directory with the headers' packages"
     )
     args = parser.parse_args(argv)
     try:
+        if bed_lease.classifier_says_skip(args):
+            print("module_guests: the run takes no bed: no guest is started")
+            return 0
+        if args.if_selected is not None and not selects_a_module_test(args.if_selected, args.paths):
+            print("module_guests: no module test is selected: no guest is started")
+            return 0
         cell = bed_lease.load_cell(args.lab, bed_lease.root_from(args.root), resources=False)
         start(dataclasses.replace(cell, view=args.labs), args.pid, headers_from=args.headers_from)
     except (BedError, bed_lease.UsageError) as exc:

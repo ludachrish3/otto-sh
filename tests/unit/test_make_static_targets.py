@@ -72,3 +72,7 @@ def test_check_breaking_compares_with_the_start_of_its_range(script):
     assert (
         f"@uv run python scripts/{script} --against $(firstword $(subst .., ,$(RANGE)))"
     ) in recipe
+
+
+def test_module_guests_is_a_phony_target():
+    assert re.search(r"^\.PHONY:.*\smodule-guests(\s|$)", _MAKEFILE, re.MULTILINE)
