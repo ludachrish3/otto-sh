@@ -16,6 +16,9 @@ from tests._fixtures.fake_gh import GhReply, scripted_gh
 from tests._fixtures.gitrepo import TmpGitRepo
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _started = pg.process_start(os.getpid())
 assert _started is not None
 RUN = rr.RunIdentity(os.getpid(), _started)

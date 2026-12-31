@@ -74,6 +74,9 @@ from tests._fixtures import kmodcov_guests
 from tests._fixtures.kmodcov_guests import guest_ids, kernel_entry, word_of_entry
 from tests._fixtures.kmodcov_kernel_log import markers_pattern
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _FIVE = ["kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64"]
 
 

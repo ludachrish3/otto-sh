@@ -35,6 +35,9 @@ from tests.conformance._framing import PERSON_PLACES, Finding
 from tests.conformance._login_capture import LOGIN_PLACES
 from tests.conformance._sample import cell_label
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 pytest_plugins = ["pytester"]
 
 _PROBE_INI = """\

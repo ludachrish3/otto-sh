@@ -14,10 +14,14 @@ variables escapes the scan; those sites are the author's to opt in.
 import ast
 import re
 
+import pytest
 from rich.errors import StyleSyntaxError
 from rich.style import Style
 
 from tests._fixtures.paths import CHECKOUT_ROOT
+
+# It reads the source tree, which is the same on every Python.
+pytestmark = pytest.mark.interpreter_agnostic
 
 SRC = CHECKOUT_ROOT / "src" / "otto"
 

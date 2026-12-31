@@ -9,6 +9,9 @@ from tests.measurements import a2_core as core
 from tests.measurements import a2_exec_frame as driver
 from tests.measurements import a2_steps as steps
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 CASES = [
     pytest.param(shell, keeps, id=f"{shell}-{'timestamp' if keeps else 'no-timestamp'}")
     for shell in driver.DRY_SHELLS

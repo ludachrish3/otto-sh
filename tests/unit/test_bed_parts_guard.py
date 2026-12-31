@@ -18,6 +18,9 @@ from tests._fixtures import bed_parts
 from tests._fixtures.root_conftest_pytester import INNER_ARGS, root_conftest_session
 from tests.conftest import GUEST_XDIST_GROUPS
 
+# Its subject is how the test lanes select, bound and collect their tests.
+pytestmark = pytest.mark.interpreter_agnostic
+
 pytest_plugins = ["pytester"]
 
 GROUPS = frozenset({"busybox_bed"})

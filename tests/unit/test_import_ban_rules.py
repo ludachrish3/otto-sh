@@ -23,6 +23,9 @@ import yaml
 from tests._fixtures._lazy_exports import lazy_facade_names
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# It checks names in the source tree. That otto imports on every Python is tested elsewhere.
+pytestmark = pytest.mark.interpreter_agnostic
+
 RULE = CHECKOUT_ROOT / ".ast-grep" / "rules" / "cli-command-no-module-scope-heavy-import.yml"
 
 # Every package or module that carries a lazy table, discovered from the source

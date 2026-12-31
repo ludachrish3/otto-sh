@@ -42,6 +42,9 @@ from tests.conformance._sample import cell_label
 from tests.conformance._spaces import EXTRA_CELLS, extras_of, space_of
 from tests.conformance._venue import BED, HERMETIC
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 
 @pytest.fixture(scope="module")
 def bed() -> "list[ResolvedCell]":

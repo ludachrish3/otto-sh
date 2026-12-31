@@ -21,6 +21,9 @@ import pytest
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.cut_sweep.test_probe_line_cut_sweep import NOT_ASKED, SHARD_ENV
 
+# Its subject is how the test lanes select, bound and collect their tests.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _TREE = "tests/cut_sweep"
 _CHILD = (sys.executable, "-m", "pytest", _TREE, "-n0", "--no-cov", "-p", "no:cacheprovider", "-q")
 

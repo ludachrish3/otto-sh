@@ -30,6 +30,9 @@ from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import POSIX
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _SPACES = CHECKOUT_ROOT / "tests" / "conformance" / "_spaces.py"
 
 

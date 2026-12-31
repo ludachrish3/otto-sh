@@ -376,9 +376,14 @@ Three more axes sit alongside level/resource, each narrower in scope:
   the `interpreter_agnostic` modules, whose subject is the repository, its
   build files or a generated corpus rather than otto under a particular
   interpreter (the lane and tier guards, the support-matrix and
-  conformance-bed plumbing). They prove the same thing on every Python,
-  so every other interpreter deselects them — the 3.14 canary included —
-  which means a family test red only on 3.14 is not something the matrix
+  conformance-bed plumbing, and the long tests of `scripts/`, which run on
+  one Python only). Each module says why beside its mark. A long new test
+  whose result hardly depends on the Python version belongs here too; one
+  that runs otto itself does not. They prove the same thing on every Python,
+  so every other interpreter deselects them — the 3.14 canary included — and
+  so do the nightly's `unit-repeat` and `unit-floors` jobs, which look for
+  leaks in otto's process and for otto on its oldest dependencies. That
+  means a family test red only on 3.14 is not something the matrix
   looks for, by decision ([#566](https://github.com/ludachrish3/otto-sh/issues/566)).
   The shim differential is NOT in the family: it runs the completion shim
   the user's interpreter executes, so it runs on every Python (and

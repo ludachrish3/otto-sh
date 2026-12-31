@@ -1079,7 +1079,8 @@ _RIDERS = [
 
 
 def test_a_kmodcov_change_runs_its_direct_tests():
-    # the row's family-marked modules (collate, cov dir param, kernel columns, matrix, provision)
+    # the row's family-marked modules (collate, cov dir param, the guest images and their wait,
+    # kernel columns, matrix, the no-kbuild example, provision)
     # hold nothing quick's legs select: `make quick-guards`, which a src-leaf commit runs, is theirs
     assert _src_leaf_quick("src/otto/kmodcov/library.py") == sorted(
         [
@@ -1090,14 +1091,11 @@ def test_a_kmodcov_change_runs_its_direct_tests():
             "tests/unit/host/test_kmodcov_guest_lab_entries.py",
             "tests/unit/host/test_kmodcov_guest_session.py",
             "tests/unit/scripts/test_build_kmodcov_guest_cli.py",
-            "tests/unit/scripts/test_build_kmodcov_guest_images.py",
             "tests/unit/test_kmodcov_cells_data.py",
             "tests/unit/test_kmodcov_compat_overrides.py",
             "tests/unit/test_kmodcov_export.py",
             "tests/unit/test_kmodcov_guest_kernel_log.py",
-            "tests/unit/test_kmodcov_guest_wait.py",
             "tests/unit/test_kmodcov_methods_data.py",
-            "tests/unit/test_kmodcov_nokbuild_example.py",
             "tests/unit/test_kmodcov_plt32_rewrite.py",
             *_RIDERS,
         ]
@@ -1111,7 +1109,8 @@ def test_an_edit_to_the_kmodcov_example_runs_the_kmodcov_row_and_the_docs():
         [gs.Change(path, "M")], _at_head(path, "x = 1\n"), "base", "head", _head_paths()
     )
     assert gs.DOCS in scope.classes
-    assert "tests/unit/test_kmodcov_nokbuild_example.py" in scope.quick_paths
+    # the example's own tests are of the guards
+    assert "make quick-guards" in gs.commands(scope, tip=False, base="origin/main")
 
 
 def test_a_fleet_change_runs_its_direct_tests():
@@ -1239,11 +1238,8 @@ def test_the_reader_census_is_one_function_for_matrices_and_workflows():
 _WORKFLOW_QUICK = (
     'make quick PATHS="tests/unit/host/test_busybox_artifacts.py '
     "tests/unit/host/test_cut_sweep_shards.py "
-    "tests/unit/host/test_kmodcov_guest_assets.py "
     "tests/unit/scripts/test_build_kmodcov_guest_cli.py "
     "tests/unit/scripts/test_canary_collection_failure.py "
-    "tests/unit/scripts/test_ready_images.py "
-    "tests/unit/test_declared_harness_bounds.py "
     'tests/unit/test_jsonnet_markers.py"'
 )
 
@@ -1279,7 +1275,6 @@ def test_a_workflow_beside_a_src_file_adds_its_readers_to_the_src_column():
     )
     assert scope.classes == [gs.SRC_LEAF, gs.WORKFLOW]
     assert scope.full_at_commit == []
-    assert "tests/unit/test_declared_harness_bounds.py" in scope.quick_paths
     assert "tests/unit/host/test_busybox_artifacts.py" in scope.quick_paths
     assert "tests/unit/cli" in scope.quick_paths
     commit = gs.commands(scope, tip=False, base="origin/main")

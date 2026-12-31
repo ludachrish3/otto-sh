@@ -14,7 +14,12 @@ surface beside an engine table: no ``Any``, no ``Callable[..., Any]``, no bare
 
 import ast
 
+import pytest
+
 from tests._fixtures.paths import CHECKOUT_ROOT
+
+# It reads the source tree, which is the same on every Python.
+pytestmark = pytest.mark.interpreter_agnostic
 
 ENGINE = {"Registry", "BackendRegistry", "Subscription", "RegistryView"}
 ENGINE_MODULE = "otto.registry"

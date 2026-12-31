@@ -53,6 +53,9 @@ from tests.conformance._sample import cell_label
 from tests.conformance._spaces import space_of
 from tests.conformance._venue import BED, HERMETIC
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 
 def _evidence_in(nodeids: "list[str]") -> "list[Evidence]":
     return [found for found in map(evidence_key, nodeids) if found is not None]

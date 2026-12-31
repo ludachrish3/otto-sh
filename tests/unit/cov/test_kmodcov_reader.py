@@ -35,6 +35,9 @@ from tests._fixtures.kmodcov_reader.build import (
     gcc_toolchain,
 )
 
+# It runs compiled C; none of otto's Python is its subject.
+pytestmark = pytest.mark.interpreter_agnostic
+
 GCOV_TAG_FUNCTION = 0x01000000
 PRE12_GCCS = ("gcc-11", "gcc-10", "gcc-9")
 

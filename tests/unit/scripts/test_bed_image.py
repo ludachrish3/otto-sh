@@ -19,6 +19,9 @@ from tests._fixtures.labdata import lab_data_path
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_provision_harness import PROVISION, Bed
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _IMAGE = CHECKOUT_ROOT / "scripts" / "bed" / "image"
 _DOCKERFILE = _IMAGE / "Dockerfile"
 _BOOT = _IMAGE / "boot.sh"

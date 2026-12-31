@@ -35,6 +35,9 @@ from tests._fixtures.vocabulary import (
     searchable,
 )
 
+# It reads the source tree, which is the same on every Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 OLD_VARIABLE = re.compile(r"\bOTTO_SUT_DIRS\b")
 WORD_SCOPE = ("src/", "docs/", "tests/")
 

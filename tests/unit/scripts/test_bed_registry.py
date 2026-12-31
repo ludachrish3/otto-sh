@@ -15,6 +15,9 @@ from tests.unit.scripts._registry_harness import (
     digest_of,
 )
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 TOKEN = "s3cret-pat-value"
 
 

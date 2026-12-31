@@ -11,6 +11,9 @@ import pytest
 
 from tests.e2e.cov import _kmodcov_guests as guests
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 
 @contextlib.contextmanager
 def _listener(greeting: bytes, *, after: float = 0.0):

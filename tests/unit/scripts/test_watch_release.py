@@ -25,6 +25,9 @@ import pytest
 from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _SCRIPT = CHECKOUT_ROOT / "scripts" / "watch_release.sh"
 
 _JUNIT_RED = (

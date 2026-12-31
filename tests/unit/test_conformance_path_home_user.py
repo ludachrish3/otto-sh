@@ -44,6 +44,9 @@ from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._transferred import done_result, first_byte_changed
 from tests.conformance._vocabulary import POSIX
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 _LOGIN, _OTHER, _PROXIED = "modelled", "modelled-other", "modelled-proxied"
 _SCRATCH = "/modelled-scratch"
 _NO_HOME = "/modelled-nonexistent"

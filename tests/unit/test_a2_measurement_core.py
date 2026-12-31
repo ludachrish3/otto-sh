@@ -11,6 +11,9 @@ import pytest_asyncio
 from tests.measurements import a2_core as core
 from tests.measurements.a2_lines import PtyLine
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 SHELLS = [
     pytest.param(["bash", "--norc", "--noprofile", "-i"], id="bash"),
     pytest.param(["dash", "-i"], id="dash"),

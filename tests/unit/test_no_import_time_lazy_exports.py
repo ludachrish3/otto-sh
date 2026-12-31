@@ -59,8 +59,13 @@ import functools
 from pathlib import Path
 from typing import NamedTuple
 
+import pytest
+
 from tests._fixtures.import_walk import module_of
 from tests._fixtures.paths import CHECKOUT_ROOT
+
+# It reads the source tree, which is the same on every Python.
+pytestmark = pytest.mark.interpreter_agnostic
 
 SRC_ROOT = CHECKOUT_ROOT / "src" / "otto"
 

@@ -29,6 +29,9 @@ from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
 from tests.conformance._vocabulary import POSIX
 
+# Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
+pytestmark = pytest.mark.interpreter_agnostic
+
 
 def _never_opened() -> "AbstractAsyncContextManager[BaseHost]":
     """A cell opener that fails if the sampler ever calls it.

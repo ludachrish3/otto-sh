@@ -26,6 +26,9 @@ from tests._fixtures import busybox as busybox_fixture
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_guest_harness import CRYPT_DEBS, KERNEL_DEB, MODULES_DEB, TARBALL
 
+# It runs this project's own scripts, which run on one Python only.
+pytestmark = pytest.mark.interpreter_agnostic
+
 ARCH = "amd64"
 IMAGE = f"ubuntu-24.04-server-cloudimg-{ARCH}.img"
 DEBS = (KERNEL_DEB, MODULES_DEB, *CRYPT_DEBS)

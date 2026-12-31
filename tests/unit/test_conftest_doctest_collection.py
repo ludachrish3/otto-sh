@@ -25,6 +25,9 @@ import pytest
 
 from tests._fixtures.paths import CHECKOUT_ROOT
 
+# Its subject is how the test lanes select, bound and collect their tests.
+pytestmark = pytest.mark.interpreter_agnostic
+
 # Two siblings whose conftests both import as the bare module name
 # ``conftest`` (neither directory has an ``__init__.py``). The two smallest
 # such directories: collecting both takes about a second.
