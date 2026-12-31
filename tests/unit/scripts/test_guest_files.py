@@ -19,7 +19,7 @@ import pytest
 
 from scripts import build_busybox_guest_images as builder
 from scripts import render_chaos_guest_seed as chaos_seed
-from scripts.bed import guest_files, runner_bed
+from scripts.bed import guest_files, kernel_headers, runner_bed
 from scripts.bed.guest_files import APT_FILES, MANIFEST_FILE, NAMES_FILE
 from scripts.bed.runner_bed import BedError
 from tests._fixtures import busybox as busybox_fixture
@@ -293,7 +293,7 @@ def test_a_headers_download_is_tried_again_and_never_waits_long(tmp_path):
     calls = [call for call, _, _ in shell.calls if call[0] == "curl"]
     assert len(calls) == len(HEADERS)
     limits = [limit for call, _, limit in shell.calls if call[0] == "curl"]
-    assert limits == [guest_files.HEADERS_LIMIT_S] * len(HEADERS)
+    assert limits == [kernel_headers.DOWNLOAD_LIMIT_S] * len(HEADERS)
     for call in calls:
         assert call[call.index("--retry") + 1] == "2"
         assert "--retry-all-errors" in call
@@ -500,26 +500,6 @@ def test_a_pinned_file_that_is_another_file_is_refused_even_when_the_manifest_ag
     (whole / name).write_bytes(b"another file entirely")
     _write_manifest(whole)
     _says(whole, f"{name} is not the pinned file")
-
-
-def test_the_headers_are_given_to_the_installer_only_as_the_pinned_files(whole):
-    assert guest_files.headers(whole, ARCH) == [whole / name for name in HEADERS]
-    (whole / HEADERS[1]).write_bytes(b"another package")
-    with pytest.raises(BedError, match=f"{HEADERS[1]} is not the pinned file"):
-        guest_files.headers(whole, ARCH)
-    (whole / HEADERS[0]).unlink()
-    with pytest.raises(BedError, match=f"{HEADERS[0]} is missing"):
-        guest_files.headers(whole, ARCH)
-
-
-def test_the_headers_verb_prints_paths_or_nothing_and_a_red_exit(whole, monkeypatch, capsys):
-    monkeypatch.setattr(guest_files.base_images, "machine_architecture", lambda: ARCH)
-    asked = ["headers", "--dir", str(whole)]
-    assert guest_files.main(asked) == 0
-    assert capsys.readouterr().out.splitlines() == [str(whole / name) for name in HEADERS]
-    (whole / HEADERS[1]).write_bytes(b"another package")
-    assert guest_files.main(asked) == 1
-    assert capsys.readouterr().out == ""
 
 
 def test_names_of_another_checkout_are_refused(whole, monkeypatch):

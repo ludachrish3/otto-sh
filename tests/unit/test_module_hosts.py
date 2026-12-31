@@ -20,6 +20,7 @@ import tomli
 
 from otto.declared import host_matches
 from otto.host.remote_host import make_host_id
+from scripts.bed import kernel_headers
 from scripts.render_chaos_guest_seed import module_guests
 from tests._fixtures.labdata import flat_hosts
 from tests._fixtures.module_hosts import (
@@ -91,7 +92,8 @@ def test_a_view_that_names_the_guest_lab_gives_the_guests_their_kernel_and_heade
     assert hosts.ids == GUEST_IDS
     assert hosts.kernel_release == release
     assert hosts.arch == os.uname().machine
-    assert str(hosts.build_tree) == f"/usr/src/linux-headers-{release}"
+    assert hosts.build_tree == kernel_headers.build_tree()
+    assert hosts.build_tree.name == f"linux-headers-{release}"
     assert set(hosts.ids) <= _lab_members(hosts.lab)
 
 

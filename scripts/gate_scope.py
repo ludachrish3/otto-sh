@@ -425,6 +425,8 @@ BED_SCRIPTS = frozenset(
         "scripts/bed/zephyr_guests.py",
         "scripts/bed_lease.py",
         "scripts/bed_reap.py",
+        "scripts/bed/common.py",
+        "scripts/bed/kernel_headers.py",
         "scripts/build_busybox_guest_images.py",
         "scripts/build_kmodcov_guest_images.py",
         "scripts/gate_stamp_common.py",

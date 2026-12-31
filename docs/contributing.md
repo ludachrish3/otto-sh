@@ -477,8 +477,7 @@ a changed pin (in `tests/_fixtures/busybox_pins.json`, the dropbear pin, or the 
 changed URL or recipe is a new key, and there is no fallback key. `fill --out DIR` downloads every file with
 the guest scripts' own `fetch` verbs and the BusyBox builder's `--fetch`, and the two headers packages
 itself (from Ubuntu's archive, or from Launchpad, which keeps a package the archive dropped), then
-writes the manifest last. `headers --dir DIR` prints the paths of those two once each is its pin, for
-the lane that installs them. `verify --dir DIR` checks that the names are this checkout's, that the manifest is
+writes the manifest last. `verify --dir DIR` checks that the names are this checkout's, that the manifest is
 what `fill` writes for the files it lists (sorted, once each, LF-ended) and lists exactly the files
 there with their sums, that every file is one the names ask for, that every pinned file is its pin, and that each deb is there once
 (the kernel's image and modules of one version). It runs after a restore and after a fill alike, and
@@ -531,9 +530,9 @@ lanes it lists (or the nightly ones, for the word `nightly`).
 and takes the guest files. Its record carries one more field, `kernel_release`, which only a lane
 that builds kernel modules has: the release the module guests run, from
 `scripts/render_chaos_guest_seed.py` (`module_kernel_release`). The job then installs `gcc-13` and
-`kmod` through `scripts/ci_apt_install.sh`, and the two headers packages of that release from the guest
-files, so that the tests build their modules for the guests' kernel and not the
-runner's. The release is never written in the workflow. `docs-captures-check` has the field too: it
+`kmod` through `scripts/ci_apt_install.sh`, and unpacks the two headers packages of that release from the
+guest files into the user's cache (`scripts/bed/kernel_headers.py`; nothing is installed), so that the tests
+build their modules for the guests' kernel and not the runner's. The release is never written in the workflow. `docs-captures-check` has the field too: it
 loads the kernel quickstart's module on the first of those guests, in one bed with the BusyBox and
 Zephyr guests.
 

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.bed import base_images, runner_bed
+from scripts.bed import base_images, common, runner_bed
 from scripts.bed.runner_bed import BedError
 from tests.unit.scripts import test_runner_bed as bed_tests
 from tests.unit.scripts.test_runner_bed import Recorder
@@ -277,9 +277,9 @@ def test_an_index_without_this_platforms_image_is_an_error(tmp_path, monkeypatch
 def test_this_machines_platform_is_amd64_or_arm64_and_nothing_else(monkeypatch):
     monkeypatch.undo()
     for machine, arch in (("x86_64", "amd64"), ("aarch64", "arm64"), ("arm64", "arm64")):
-        monkeypatch.setattr(base_images.platform, "machine", lambda m=machine: m)
+        monkeypatch.setattr(common.platform, "machine", lambda m=machine: m)
         assert base_images.machine_architecture() == arch
-    monkeypatch.setattr(base_images.platform, "machine", lambda: "riscv64")
+    monkeypatch.setattr(common.platform, "machine", lambda: "riscv64")
     with pytest.raises(BedError, match="riscv64"):
         base_images.machine_architecture()
 
