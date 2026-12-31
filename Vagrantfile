@@ -713,6 +713,10 @@ Vagrant.configure("2") do |config|
                 provision_busybox_bed(node)
                 provision_kmodcov_guests(node)
             end
+
+            # The kernel-module guest behind test1 and behind test2: installed and ready to start,
+            # never started with the VM (see provision_module_guest).
+            provision_module_guest(node, key) if %w[test1 test2].include?(key)
         end
     end
 
@@ -890,8 +894,9 @@ Vagrant.configure("2") do |config|
     # runs), install then start. `key` is the host's row in hosts.json (nil where the script reads
     # none), `reads` the other files the script reads under /vagrant. Each is its own provisioner,
     # named as before, so `vagrant provision <vm> --provision-with "<name>"` re-runs one alone, and
-    # a rerun that changes nothing restarts nothing (the scripts say how).
-    def provision_bed_script(vm, script, key, name, dir: "provision", reads: [])
+    # a rerun that changes nothing restarts nothing (the scripts say how). `env` is what the script
+    # is given in its environment, besides the key it takes as an argument.
+    def provision_bed_script(vm, script, key, name, dir: "provision", reads: [], env: {})
         path = "/vagrant/scripts/bed/#{dir}/#{script}.sh"
         # The files this provisioner reads are checked in its own shell, so a bad copy fails this
         # provisioning alone and names what is missing, for dev (no key) as for a
@@ -903,11 +908,12 @@ Vagrant.configure("2") do |config|
         needs << "scripts/bed/hosts.json" if dir == "guests" && !key
         needs << "tests/_fixtures/guest/ftp_jail.sh" if script == "ftp_jail"
         needs += reads
+        given = env.map { |name, value| "#{name}=#{value.to_s.shellescape} " }.join
         vm.vm.provision "shell", name: name, keep_color: true, inline: <<-SHELL
             set -e
             #{bed_files_check(needs)}
-            bash #{path} install #{key.to_s.shellescape}
-            bash #{path} start #{key.to_s.shellescape}
+            #{given}bash #{path} install #{key.to_s.shellescape}
+            #{given}bash #{path} start #{key.to_s.shellescape}
         SHELL
     end
 
@@ -1138,6 +1144,20 @@ EOF
             vm, "chaos", nil, "chaos-guest", dir: "guests",
             reads: ["scripts/bed/guests/_seed.sh", "scripts/bed/guests/_ubuntu.sh",
                     "scripts/render_chaos_guest_seed.py"]
+        )
+    end
+
+    # The kernel-module guest behind a test VM (ubuntu_modules.sh; which guest runs on the VM is
+    # the renderer's table's answer for `key`): the image, seed, launcher and unit, everything a
+    # start needs. A VM has no KVM, so the guest is emulated (BED_ACCEL=tcg), and it is on demand
+    # (BED_ON_DEMAND=1): the unit is not enabled and nothing starts it here. The lane that loads
+    # modules starts it. `key` goes in the environment, where the script reads it.
+    def provision_module_guest(vm, key)
+        provision_bed_script(
+            vm, "ubuntu_modules", nil, "module-guest", dir: "guests",
+            reads: ["scripts/bed/guests/_seed.sh", "scripts/bed/guests/_ubuntu.sh",
+                    "scripts/bed/guests/qemu_guest.py", "scripts/render_chaos_guest_seed.py"],
+            env: { "BED_KEY" => key, "BED_ACCEL" => "tcg", "BED_ON_DEMAND" => "1" }
         )
     end
 

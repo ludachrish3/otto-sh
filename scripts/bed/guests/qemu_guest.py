@@ -5,7 +5,8 @@ Standard library only, no otto import, so a bare system ``python3`` runs it. It 
 
 * a systemd unit on a bed host runs ``qemu_guest.py run ...`` in the foreground, one boot per
   start (the unit says whether another boot follows: a module guest's does not, see
-  ``render_launcher_unit`` in ``scripts/render_chaos_guest_seed.py``);
+  ``render_launcher_unit`` in ``scripts/render_chaos_guest_seed.py``). The same unit runs
+  ``qemu_guest.py prepare ...`` before it, which gives the guest a new disk;
 * a Python caller (a test fixture) builds a :class:`GuestProcess` and boots it several times.
 
 The caller owns the machine: its arguments are passed unchanged, and no CPU model, ACPI choice
@@ -39,10 +40,66 @@ from typing import Literal
 # What the launcher decides itself; a caller's machine arguments never carry these.
 _OWNED_OPTIONS = frozenset({"accel", "enable-kvm", "serial", "monitor"})
 _KVM_DEVICE = "/dev/kvm"
+# The code cache of an emulated guest. QEMU's default is far larger than a guest of 512 MB uses;
+# the launcher owns ``-accel``, so it owns this too.
+CODE_CACHE_MB = 64
+# How many rotated console logs (``console.log.N``) stay beside the current one.
+KEEP_CONSOLE_LOGS = 5
 
 
 class GuestError(RuntimeError):
     """A guest cannot be started or cleaned up, and the message says why."""
+
+
+def _rotated_numbers(log: Path) -> list[int]:
+    """Return the numbers N of the ``<log>.N`` files that exist, ascending."""
+    prefix = f"{log.name}."
+    numbers = [
+        int(entry.name.removeprefix(prefix))
+        for entry in log.parent.iterdir()
+        if entry.name.startswith(prefix) and entry.name.removeprefix(prefix).isdigit()
+    ]
+    return sorted(numbers)
+
+
+def rotate_console_log(log: Path) -> None:
+    """Move a non-empty ``log`` to ``<log>.N`` and keep the newest :data:`KEEP_CONSOLE_LOGS`.
+
+    N is one above the highest number that exists, so the newest log has the highest number and a
+    gap left by an earlier removal is never filled. An empty log is deleted and a missing one is
+    left alone: a second call right after the first does nothing.
+    """
+    if not log.exists():
+        return
+    if log.stat().st_size == 0:
+        log.unlink()
+        return
+    numbers = _rotated_numbers(log)
+    log.rename(log.with_name(f"{log.name}.{numbers[-1] + 1 if numbers else 1}"))
+    for number in _rotated_numbers(log)[:-KEEP_CONSOLE_LOGS]:
+        log.with_name(f"{log.name}.{number}").unlink()
+
+
+def make_overlay(overlay: Path, image: Path, size_gb: int) -> None:
+    """Make ``overlay`` anew over ``image``: under ``<overlay>.part``, then renamed over it.
+
+    The old overlay is removed first, so a failure leaves none and the guest cannot start on a disk
+    of an earlier run. A ``qemu-img`` that fails raises :class:`GuestError` naming the overlay.
+    """
+    part = overlay.with_name(f"{overlay.name}.part")
+    overlay.unlink(missing_ok=True)
+    part.unlink(missing_ok=True)
+    command = ["qemu-img", "create", "-f", "qcow2", "-b", str(image), "-F", "qcow2"]
+    try:
+        done = subprocess.run(  # noqa: S603 -- fixed program, the caller's own paths
+            [*command, str(part), f"{size_gb}G"], capture_output=True, text=True, check=False
+        )
+    except OSError as exc:
+        raise GuestError(f"{overlay}: qemu-img could not run ({exc})") from exc
+    if done.returncode != 0:
+        part.unlink(missing_ok=True)
+        raise GuestError(f"{overlay}: qemu-img failed: {done.stderr.strip() or done.returncode}")
+    part.rename(overlay)
 
 
 @dataclass(frozen=True)
@@ -120,8 +177,7 @@ class GuestProcess:
     unchanged (``-no-reboot`` is added only when they lack it). ``console_port`` makes the serial
     console a telnet listener on that loopback port; ``None`` writes the serial output to
     ``console_log`` alone. With a listener, everything is also appended to ``console_log``. Each
-    start writes a fresh log: an existing one is first moved to ``<name>.1``, ``<name>.2``, the
-    next free number.
+    start writes a fresh log: an existing one is first moved by :func:`rotate_console_log`.
 
     ``accel`` is explicit. ``kvm`` raises :class:`GuestError` when the KVM device is not usable;
     nothing falls back to ``tcg``.
@@ -159,7 +215,7 @@ class GuestProcess:
     @property
     def argv(self) -> list[str]:
         """The whole command: the binary, the caller's arguments, then the launcher's."""
-        accel = "-accel", self.accel
+        accel = "-accel", f"tcg,tb-size={CODE_CACHE_MB}" if self.accel == "tcg" else self.accel
         if self.console_port is None:
             serial = ["-serial", f"file:{self.console_log}"]
         else:
@@ -194,7 +250,7 @@ class GuestProcess:
         if self.accel == "kvm":
             self._check_kvm()
         self._remove_leftovers()
-        self._rotate_console_log()
+        rotate_console_log(self.console_log)
         self.monitor.parent.mkdir(parents=True, exist_ok=True)
         self.console_log.parent.mkdir(parents=True, exist_ok=True)
         self.console_log.touch()
@@ -219,18 +275,6 @@ class GuestProcess:
                 f"{self.name}: accel kvm needs {self.kvm_device} and it is not usable ({exc}); "
                 f"there is no fall back to tcg"
             ) from exc
-
-    def _rotate_console_log(self) -> None:
-        log = self.console_log
-        if not log.exists():
-            return
-        if log.stat().st_size == 0:
-            log.unlink()
-            return
-        n = 1
-        while log.with_name(f"{log.name}.{n}").exists():
-            n += 1
-        log.rename(log.with_name(f"{log.name}.{n}"))
 
     def _run_tap(self, command: str, *, check: bool) -> None:
         prefix = self.elevate
@@ -394,10 +438,18 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     run.add_argument("--console-log", required=True, type=Path)
     run.add_argument("--monitor", required=True, type=Path)
     run.add_argument("qemu", nargs=argparse.REMAINDER, help="-- BINARY ARGS...")
+    prepare = sub.add_parser(
+        "prepare", help="move the old console log away and make the guest's disk anew"
+    )
+    prepare.add_argument("--console-log", required=True, type=Path)
+    prepare.add_argument("--overlay", required=True, type=Path)
+    prepare.add_argument("--image", required=True, type=Path, help="the overlay's backing image")
+    prepare.add_argument("--size-gb", required=True, type=int)
     args = parser.parse_args(argv)
-    args.qemu = args.qemu[1:] if args.qemu[:1] == ["--"] else args.qemu
-    if not args.qemu:
-        parser.error("name the emulator after --")
+    if args.command == "run":
+        args.qemu = args.qemu[1:] if args.qemu[:1] == ["--"] else args.qemu
+        if not args.qemu:
+            parser.error("name the emulator after --")
     return args
 
 
@@ -420,8 +472,19 @@ def _wait_for_guest_or_signal(guest: GuestProcess, wake_fd: int) -> int | None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the guest once; SIGTERM or SIGINT stops it and cleans up."""
+    """Run the guest once (``run``), or make its disk and move its console log (``prepare``).
+
+    SIGTERM or SIGINT stops a running guest and cleans up.
+    """
     args = _parse(argv)
+    if args.command == "prepare":
+        try:
+            rotate_console_log(args.console_log)
+            make_overlay(args.overlay, args.image, args.size_gb)
+        except (GuestError, OSError) as exc:
+            print(f"qemu_guest: {exc}", file=sys.stderr)
+            return 1
+        return 0
     extra = {} if args.tap_user is None else {"tap_user": args.tap_user}
     guest = GuestProcess(
         name=args.name,

@@ -46,6 +46,7 @@ VERIFIED: "list[Path]" = []
 def _a_bed_of_no_guests_that_writes_under_tmp(monkeypatch, tmp_path):
     """The default view, the run files under *tmp_path*, and every SNMP agent answering."""
     monkeypatch.delenv("BED_LABS", raising=False)
+    monkeypatch.delenv("BED_ACCEL", raising=False)
     monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
     SNMP_ASKED.clear()
 
@@ -1026,7 +1027,7 @@ def test_unix_alone_is_the_beds_old_containers_and_image_steps(monkeypatch, tmp_
     assert [_named(c) for c in _runs(rec)] == ["test1", "test2", "test3"]
     assert rec.lines()[0].endswith("--target host --tag otto-bed:runner-host .")
     for key in HOSTS:
-        assert (tmp_path / "run" / key).read_text() == f"{key}\n"
+        assert (tmp_path / "run" / key).read_text() == f"{key}\naccel=kvm\n"
     assert not [c for c in rec.calls if "python3" in c or "grep" in c], "no guest is asked for"
 
 
@@ -1038,7 +1039,7 @@ def test_busybox_alone_brings_up_test1_and_its_guests_with_the_guests_image(monk
     builds = [line for line in rec.lines() if line.startswith("docker build")]
     assert len(builds) == 1
     assert builds[0].endswith("--target busybox --tag otto-bed:runner-busybox .")
-    assert (tmp_path / "run" / "test1").read_text() == "test1 busybox\n"
+    assert (tmp_path / "run" / "test1").read_text() == "test1 busybox\naccel=kvm\n"
     asked = [c for c in rec.calls if c[:3] == ["docker", "exec", "test1"] and "python3" in c]
     assert sorted(c[-2] for c in asked) == sorted(g["ip"] for g in _guest_entries("busybox"))
     assert {c[-1] for c in asked} == {"23"}
@@ -1056,7 +1057,7 @@ def test_chaos_alone_brings_up_test4_by_its_machine_name_and_asks_cloud_init(mon
         "name=otto-bed-mgmt,ip=10.10.200.14,driver-opt=com.docker.network.endpoint.ifname=eth1"
         in run
     )
-    assert (tmp_path / "run" / "test4").read_text() == "test4 chaos\n"
+    assert (tmp_path / "run" / "test4").read_text() == "test4 chaos\naccel=kvm\n"
     assert not [c for c in run if "firmware" in c], "no Zephyr guest, no firmware"
     assert run[-1] == "otto-bed:runner-chaos", "the image with no Zephyr qemu has a tag of its own"
     [build] = [c for c in rec.calls if c[:2] == ["docker", "build"]]
@@ -1161,10 +1162,10 @@ def test_the_full_view_brings_up_all_four_hosts_zephyr_at_its_address(monkeypatc
     zephyr = _runs(rec)[3]
     assert "ip=10.10.200.14" in " ".join(zephyr)
     assert [(tmp_path / "run" / k).read_text() for k in ("test1", "test2", "test3", "test4")] == [
-        "test1 busybox\n",
-        "test2\n",
-        "test3\n",
-        "test4 zephyr chaos\n",
+        "test1 busybox\naccel=kvm\n",
+        "test2\naccel=kvm\n",
+        "test3\naccel=kvm\n",
+        "test4 zephyr chaos\naccel=kvm\n",
     ]
     mount = f"{firmware.resolve()}:/home/vagrant/firmware:ro"
     assert [mount in c for c in _runs(rec)] == [False, False, False, True]
@@ -1318,8 +1319,8 @@ def test_modules_alone_brings_up_test1_and_test2_each_with_its_own_guest(monkeyp
     builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
     assert [c[c.index("--target") + 1] for c in builds] == ["modules"]
     assert [c[-1] for c in _runs(rec)] == ["otto-bed:runner-modules"] * 2
-    assert (tmp_path / "run" / "test1").read_text() == "test1 ubuntu_modules\n"
-    assert (tmp_path / "run" / "test2").read_text() == "test2 ubuntu_modules\n"
+    assert (tmp_path / "run" / "test1").read_text() == "test1 ubuntu_modules\naccel=kvm\n"
+    assert (tmp_path / "run" / "test2").read_text() == "test2 ubuntu_modules\naccel=kvm\n"
     where = f"{runner_bed.guest_files_mount()}:ro"
     assert all(any(m.endswith(where) for m in _the_mounts(c)) for c in _runs(rec))
     asked = [c for c in rec.calls if c[3:6] == ["grep", "-q", runner_bed.CLOUD_INIT_DONE]]
@@ -1336,8 +1337,8 @@ def test_busybox_and_modules_give_test1_both_guest_scripts_in_the_order_of_the_t
     _view(monkeypatch, "busybox,modules")
     rec = _happy(["test1", "test2"])
     runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
-    assert (tmp_path / "run" / "test1").read_text() == "test1 busybox ubuntu_modules\n"
-    assert (tmp_path / "run" / "test2").read_text() == "test2 ubuntu_modules\n"
+    assert (tmp_path / "run" / "test1").read_text() == "test1 busybox ubuntu_modules\naccel=kvm\n"
+    assert (tmp_path / "run" / "test2").read_text() == "test2 ubuntu_modules\naccel=kvm\n"
     builds = [c for c in rec.calls if c[:2] == ["docker", "build"]]
     assert [c[c.index("--target") + 1] for c in builds] == ["modules"]
 
@@ -1597,6 +1598,53 @@ def test_a_run_file_is_the_hosts_id_and_its_guest_scripts_in_order():
         runner_bed.run_file_text("test4", {"test4": ["zephyr", "chaos"]}) == "test4 zephyr chaos\n"
     )
     assert runner_bed.run_file_text("test2", {"test4": ["zephyr", "chaos"]}) == "test2\n"
+
+
+def test_the_run_file_carries_the_accelerator_after_its_first_line():
+    scripts = {"test1": ["ubuntu_modules"]}
+    assert runner_bed.run_file_text("test1", scripts, "tcg") == "test1 ubuntu_modules\naccel=tcg\n"
+    assert runner_bed.run_file_text("test2", scripts, "kvm") == "test2\naccel=kvm\n"
+    assert runner_bed.run_file_text("test1", scripts) == "test1 ubuntu_modules\n"
+
+
+@pytest.mark.parametrize(("setting", "written"), [(None, "kvm"), ("kvm", "kvm"), ("tcg", "tcg")])
+def test_up_writes_the_accelerator_it_was_given_and_kvm_when_it_was_given_none(
+    monkeypatch, tmp_path, setting, written
+):
+    if setting is not None:
+        monkeypatch.setenv("BED_ACCEL", setting)
+    runner_bed.up(_happy(), timeout_s=5, poll_s=0.01)
+    for name in HOSTS:
+        text = (tmp_path / "run" / name).read_text()
+        assert text.splitlines()[1:] == [f"accel={written}"], name
+        assert text.splitlines()[0].split()[0] == name
+
+
+def test_an_accelerator_that_is_neither_kvm_nor_tcg_is_refused_naming_it_before_anything_runs(
+    monkeypatch,
+):
+    monkeypatch.setenv("BED_ACCEL", "qemu")
+    rec = _happy()
+    with pytest.raises(BedError, match="BED_ACCEL is 'qemu'"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert rec.calls == []
+
+
+def test_emulated_guests_get_600_s(monkeypatch):
+    assert runner_bed.EMULATED_GUESTS_TIMEOUT_S == 600
+    seen: "list[float]" = []
+    monkeypatch.setattr(
+        runner_bed,
+        "wait_for_guests",
+        lambda shell, table, guests, **kw: seen.append(kw["timeout_s"]),
+    )
+    _view(monkeypatch, "modules")
+    given = {"timeout_s": 5, "poll_s": 0.01, "guest_files": GUEST_FILES}
+    runner_bed.up(_happy(["test1", "test2"]), **given)
+    monkeypatch.setenv("BED_ACCEL", "tcg")
+    runner_bed.up(_happy(["test1", "test2"]), **given)
+    runner_bed.up(_happy(["test1", "test2"]), **given, guests_timeout_s=7)
+    assert seen == [runner_bed.GUESTS_TIMEOUT_S, 600, 7]
 
 
 # --- the console probe, run for real against a guest -------------------------------------------

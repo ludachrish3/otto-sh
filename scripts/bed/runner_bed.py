@@ -27,21 +27,21 @@ its roles and guest scripts: ``host`` for test1 to test3, ``busybox`` for test1 
 ``zephyr`` for test4 when it runs the Zephyr guests and ``chaos`` when it does not: both have no
 role, and only ``zephyr`` holds the SDK's qemu, which its build reads from ``--firmware DIR``,
 never from the network), loads the kernel modules, makes the networks, starts the containers (each
-from its own target's image, with a one-line run file mounted: its host id and its guest scripts),
-checks that every interface (eth0 to eth2) has its name and an address in its network, waits for
-every host's roles to finish (``otto-bed.service`` is ``active``; a role includes the docker host's
-image pulls and the guest scripts' installs; ``failed`` ends the wait at once, with that host's
-journal), waits for every guest to answer (a login or shell prompt, a finished cloud-init, an SNMP
-answer; an Ubuntu guest whose unit fails or restarts, or whose console says ``Kernel panic``, ends
-the wait at once, with that console) and runs ``scripts/lab_health.py``. A view with Zephyr guests
-needs ``--firmware DIR``: the firmware job's output, checked by ``zephyr_build.sh verify`` before
-anything starts, given to the image build and mounted read-only where ``zephyr.sh`` looks for it.
-``--images DIR`` is the base-images job's output (``scripts/bed/base_images.py``): before anything
-is built it is verified and served
-by a plain registry on the runner, which the runner's Docker and each container's Docker have as
-their mirror, so Docker Hub is asked only for a name the directory lacks. A view with guests that
-download files when they start (the BusyBox kernel and dropbear, the cloud image of the reboot
-guest and of the kernel-module guests) needs ``--guest-files DIR``, the guest-files job's output
+from its own target's image, with a run file mounted: its host id and its guest scripts, then the
+accelerator), checks that every interface (eth0 to eth2) has its name and an address in its network,
+waits for every host's roles to finish (``otto-bed.service`` is ``active``; a role includes the
+docker host's image pulls and the guest scripts' installs; ``failed`` ends the wait at once, with
+that host's journal), waits for every guest to answer (a login or shell prompt, a finished
+cloud-init, an SNMP answer; an Ubuntu guest whose unit fails or restarts, or whose console says
+``Kernel panic``, ends the wait at once, with that console) and runs ``scripts/lab_health.py``. A
+view with Zephyr guests needs ``--firmware DIR``: the firmware job's output, checked by
+``zephyr_build.sh verify`` before anything starts, given to the image build and mounted read-only
+where ``zephyr.sh`` looks for it. ``--images DIR`` is the base-images job's output
+(``scripts/bed/base_images.py``): before anything is built it is verified and served by a plain
+registry on the runner, which the runner's Docker and each container's Docker have as their mirror,
+so Docker Hub is asked only for a name the directory lacks. A view with guests that download files
+when they start (the BusyBox kernel and dropbear, the cloud image of the reboot guest and of the
+kernel-module guests) needs ``--guest-files DIR``, the guest-files job's output
 (``scripts/bed/guest_files.py``): it is verified before anything starts and mounted read-only where
 those guest scripts look for it, and they take every such file from it and download nothing.
 ``setup`` returns ``preflight``'s status, so there is no separate preflight step. ``diagnostics``
@@ -95,8 +95,8 @@ from scripts.lab_health import (
     guest_unit_globs,
 )
 from scripts.process_group import UndrainedError, drain_after_kill
+from scripts.render_chaos_guest_seed import ACCELS, UbuntuGuest, console_log
 from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
-from scripts.render_chaos_guest_seed import UbuntuGuest, console_log
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -228,6 +228,9 @@ leave time for the others within the step's limit in bed.yml."""
 GUESTS_TIMEOUT_S = 300
 """How long every guest may take to answer after the roles are done. The slowest measured on a
 runner is the reboot guest's first boot, which runs cloud-init; the rest is room."""
+EMULATED_GUESTS_TIMEOUT_S = 600
+"""The same wait when the guests are emulated (``BED_ACCEL=tcg``): twice the slowest first boot
+measured, since a guest under TCG runs cloud-init on a machine with no KVM."""
 GUEST_PROBE_TIMEOUT_S = 15
 """How long one readiness command may run, as the shell sees it."""
 PROBE_LIMIT_S = 12
@@ -615,9 +618,26 @@ def guest_files_mount() -> str:
     return str(hosts_table.read_hosts()["bed"]["guest_files_dir"])
 
 
-def run_file_text(key: str, scripts: "Mapping[str, list[str]]") -> str:
-    """Return the run file of host *key*: its id, then its guest scripts in run order."""
-    return " ".join([key, *scripts.get(key, [])]) + "\n"
+def bed_accel() -> str:
+    """Return the accelerator the guests of this run ask for: ``BED_ACCEL``, ``kvm`` when unset.
+
+    Raises:
+        BedError: The value is neither ``kvm`` nor ``tcg``.
+    """
+    accel = os.environ.get("BED_ACCEL") or "kvm"
+    if accel not in ACCELS:
+        raise BedError(f"BED_ACCEL is '{accel}'; it is unset (kvm), kvm or tcg")
+    return accel
+
+
+def run_file_text(key: str, scripts: "Mapping[str, list[str]]", accel: "str | None" = None) -> str:
+    """Return the run file of host *key*: its id, then its guest scripts in run order.
+
+    With *accel* a second line ``accel=<value>`` follows, which ``boot.sh`` exports as
+    ``BED_ACCEL``; the first line keeps its form.
+    """
+    first = " ".join([key, *scripts.get(key, [])]) + "\n"
+    return first if accel is None else f"{first}accel={accel}\n"
 
 
 def interface_addresses(text: str) -> "dict[str, str]":
@@ -1108,9 +1128,13 @@ def up(
     ready: "Package | None" = None,
     timeout_s: "float | None" = None,
     poll_s: float = 2,
-    guests_timeout_s: float = GUESTS_TIMEOUT_S,
+    guests_timeout_s: "float | None" = None,
 ) -> None:
     """Bring the bed up: see the module docstring for the order.
+
+    The guests' accelerator is ``BED_ACCEL`` of the environment (``kvm`` when unset): it goes into
+    each run file, and emulated guests are given :data:`EMULATED_GUESTS_TIMEOUT_S` to answer where
+    others have :data:`GUESTS_TIMEOUT_S`, unless *guests_timeout_s* says otherwise.
 
     *timeout_s* is how long the roles may take: :data:`ROLES_TIMEOUT_S`, or with guests
     :data:`GUEST_SETUP_TIMEOUT_S`, since the boot script runs each guest script's install and
@@ -1126,6 +1150,9 @@ def up(
     from scripts.bed import base_images, ready_images
     from scripts.bed import guest_files as guest_files_job
 
+    accel = bed_accel()
+    if guests_timeout_s is None:
+        guests_timeout_s = EMULATED_GUESTS_TIMEOUT_S if accel == "tcg" else GUESTS_TIMEOUT_S
     table = hosts_table.read_hosts()
     labs = view_labs()
     view = bed_view(labs)
@@ -1180,7 +1207,7 @@ def up(
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     for key in chosen:
         run_file = RUN_DIR / key
-        run_file.write_text(run_file_text(key, scripts), encoding="utf-8")
+        run_file.write_text(run_file_text(key, scripts, accel), encoding="utf-8")
         has_zephyr = "zephyr" in scripts.get(key, [])
         shell.run(
             container_command(

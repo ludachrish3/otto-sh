@@ -23,8 +23,8 @@
 # On a runner the image is taken from the guest-files directory instead of downloaded, copied and held
 # to the pin as a download is, and a missing one fails the run (_seed.sh says how). `fetch DIR`
 # downloads the image into DIR, held to the pin, by the same function `install` downloads with. The
-# kernel module guests' script takes the same image from the same directory: this is the one script
-# that downloads it.
+# kernel module guests' script takes the same image from the same directory, and downloads it as
+# this script does where there is none; only this script has `fetch`.
 #
 # The image is the pin or the run refuses (install before it downloads anything, start before it
 # changes anything): an overlay with no image, or an image that is not the pin, cannot be told

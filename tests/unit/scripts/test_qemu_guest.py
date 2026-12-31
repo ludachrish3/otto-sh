@@ -138,9 +138,17 @@ def test_machine_arguments_are_passed_unchanged_and_no_cpu_is_added(env, started
     assert sent[:5] == ["-m", "256", "-smp", "2,sockets=2,cores=1,threads=1", "-nographic"]
     assert "-cpu" not in sent
     assert "-M" not in sent
-    assert sent[sent.index("-accel") + 1] == "tcg"
+    assert sent[sent.index("-accel") + 1] == f"tcg,tb-size={qemu_guest.CODE_CACHE_MB}"
     assert sent[sent.index("-monitor") + 1] == f"unix:{env}/state/g1.mon,server,nowait"
     assert sent[sent.index("-serial") + 1] == f"file:{env}/state/console.log"
+
+
+def test_the_code_cache_is_64_mb_and_only_an_emulated_guest_has_one(env):
+    assert qemu_guest.CODE_CACHE_MB == 64
+    emulated = make_guest(env).argv
+    assert emulated[emulated.index("-accel") + 1] == "tcg,tb-size=64"
+    native = make_guest(env, accel="kvm").argv
+    assert native[native.index("-accel") + 1] == "kvm"
 
 
 def test_no_reboot_is_always_there_exactly_once(env, started):
@@ -345,6 +353,122 @@ def test_a_process_that_is_not_this_guests_qemu_is_never_touched(env):
         finally:
             other_guest.kill()
             other_program.kill()
+
+
+_QEMU_IMG = """#!/bin/sh
+echo "$@" >> "$QEMU_IMG_LOG"
+if [ -n "${QEMU_IMG_FAIL:-}" ]; then echo "qemu-img: no good" >&2; exit 1; fi
+for last; do :; done
+printf 'new overlay\\n' > "$(eval echo \\${$(($# - 1))})"
+"""
+
+
+@pytest.fixture
+def qemu_img(env, monkeypatch):
+    """A stand-in ``qemu-img`` first on PATH that writes the overlay it is asked for."""
+    tool = env / "bin" / "qemu-img"
+    tool.write_text(_QEMU_IMG)
+    tool.chmod(0o755)
+    monkeypatch.setenv("QEMU_IMG_LOG", str(env / "qemu-img.log"))
+    monkeypatch.delenv("QEMU_IMG_FAIL", raising=False)
+    return tool
+
+
+def prepare_command(env: Path) -> "list[str]":
+    """The unit's ``ExecStartPre`` for the stand-in guest."""
+    return [
+        sys.executable,
+        str(CHECKOUT_ROOT / "scripts" / "bed" / "guests" / "qemu_guest.py"),
+        "prepare",
+        "--console-log",
+        str(env / "state" / "console.log"),
+        "--overlay",
+        str(env / "state" / "g1.qcow2"),
+        "--image",
+        str(env / "state" / "image.img"),
+        "--size-gb",
+        "4",
+    ]
+
+
+def run_prepare(env: Path) -> "subprocess.CompletedProcess[str]":
+    (env / "state").mkdir(exist_ok=True)
+    return subprocess.run(prepare_command(env), capture_output=True, text=True, check=False)
+
+
+def test_prepare_makes_the_overlay_anew_over_the_image_and_leaves_no_part(env, qemu_img):
+    overlay = env / "state" / "g1.qcow2"
+    (env / "state").mkdir()
+    overlay.write_text("the disk of the last start\n")
+    done = run_prepare(env)
+    assert done.returncode == 0, done.stderr
+    assert overlay.read_text() == "new overlay\n"
+    assert not overlay.with_name("g1.qcow2.part").exists()
+    [call] = (env / "qemu-img.log").read_text().splitlines()
+    assert call == (f"create -f qcow2 -b {env}/state/image.img -F qcow2 {overlay}.part 4G")
+
+
+def test_prepare_moves_a_console_log_that_has_text_and_leaves_none(env, qemu_img):
+    log = env / "state" / "console.log"
+    (env / "state").mkdir()
+    log.write_text("the last start\n")
+    assert run_prepare(env).returncode == 0
+    assert not log.exists()
+    assert log.with_name("console.log.1").read_text() == "the last start\n"
+
+
+def test_a_failing_qemu_img_leaves_no_overlay_and_names_the_file(env, qemu_img, monkeypatch):
+    overlay = env / "state" / "g1.qcow2"
+    (env / "state").mkdir()
+    overlay.write_text("the disk of the last start\n")
+    monkeypatch.setenv("QEMU_IMG_FAIL", "1")
+    done = run_prepare(env)
+    assert done.returncode == 1
+    assert str(overlay) in done.stderr
+    assert not overlay.exists()
+    assert not overlay.with_name("g1.qcow2.part").exists()
+
+
+def test_a_run_after_prepare_finds_no_console_log_to_move(env, qemu_img, started):
+    log = env / "state" / "console.log"
+    (env / "state").mkdir()
+    log.write_text("the last start\n")
+    assert run_prepare(env).returncode == 0
+    with make_guest(env):
+        started()
+    assert sorted(p.name for p in log.parent.glob("console.log*")) == [
+        "console.log",
+        "console.log.1",
+    ]
+    assert log.read_text() == "boot ok\n"
+
+
+def test_eight_rotations_keep_the_five_newest_and_the_newest_has_the_highest_number(tmp_path):
+    log = tmp_path / "console.log"
+    for n in range(1, 9):
+        log.write_text(f"start {n}\n")
+        qemu_guest.rotate_console_log(log)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [f"console.log.{n}" for n in range(4, 9)]
+    assert qemu_guest.KEEP_CONSOLE_LOGS == 5
+    assert (tmp_path / "console.log.8").read_text() == "start 8\n"
+
+
+def test_a_rotation_numbers_from_the_highest_suffix_never_from_a_gap(tmp_path):
+    log = tmp_path / "console.log"
+    for n in (2, 7):
+        (tmp_path / f"console.log.{n}").write_text("old\n")
+    log.write_text("new\n")
+    qemu_guest.rotate_console_log(log)
+    assert (tmp_path / "console.log.8").read_text() == "new\n"
+    assert not (tmp_path / "console.log.1").exists()
+
+
+def test_a_rotation_of_nothing_or_of_an_empty_log_makes_no_file(tmp_path):
+    log = tmp_path / "console.log"
+    qemu_guest.rotate_console_log(log)
+    log.write_text("")
+    qemu_guest.rotate_console_log(log)
+    assert list(tmp_path.iterdir()) == []
 
 
 def cli_command(env: Path) -> "list[str]":

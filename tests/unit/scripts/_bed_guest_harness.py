@@ -152,13 +152,22 @@ show)
     ;;
 is-enabled)
     shift
-    [ "$1" = --quiet ] && shift
-    [ -e "$STUB_STATE/enabled/$1" ]
-    exit $?
+    quiet=
+    if [ "$1" = --quiet ]; then quiet=1; shift; fi
+    [ -z "$STUB_ENABLED_FAILS" ] || exit 1
+    if [ -e "$STUB_STATE/enabled/$1" ]; then
+        [ -n "$quiet" ] || echo enabled
+        exit 0
+    fi
+    [ -n "$quiet" ] || echo disabled
+    exit 1
     ;;
 enable)
     mkdir -p "$STUB_STATE/enabled"
     : > "$STUB_STATE/enabled/$2"
+    ;;
+disable)
+    rm -f "$STUB_STATE/enabled/$2"
     ;;
 is-active)
     shift
