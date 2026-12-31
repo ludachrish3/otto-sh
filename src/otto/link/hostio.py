@@ -10,14 +10,16 @@ its docker host, inside that network and as root, a read too.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from ..errors import OttoError
+from ..host import daemon
 from ..host.errors import UnsupportedOptionError, exec_or_unreachable, root_run_or_unreachable
 from ..host.host import is_dry_run
-from .placement import LINK_SHOW_COMMAND
+from ..utils import WaitTimeoutError, wait_for_async
+from .placement import LINK_SHOW_COMMAND, ensure_not_interrupted
 from .target import NetworkTarget, enter, enters_network, sent_to, why_not_entered
 
 if TYPE_CHECKING:
@@ -25,6 +27,13 @@ if TYPE_CHECKING:
     from .host_slot import HostRepairReport
 
 IMPAIR_HOST_TIMEOUT = 30.0
+LISTING_TIMEOUT = 1.0
+"""How long otto asks again for a listing that is interrupted each time (:func:`whole_listing`).
+
+A listing takes milliseconds, so this is many tries. It is short because a rollback reads
+several listings, with the timers paused, inside the time that a cancelled command gets. With
+the last answer it also fits in what the longest run of a check charges any command
+(:data:`~otto.check.sweep.COMMAND_ALLOWANCE_S`)."""
 VERIFY_FAILED = "post-apply verify failed"
 """How every post-apply verify mismatch's :class:`LinkCommandFailedError` message begins.
 
@@ -220,6 +229,56 @@ async def exec_result(host: Any, cmd: str) -> Any:
     return await exec_or_unreachable(
         host, cmd, timeout=IMPAIR_HOST_TIMEOUT, unreachable=LinkHostUnreachableError
     )
+
+
+def no_usable_answer(host: Any, command: str, why: ValueError) -> LinkCommandFailedError:
+    """Return the failure of *command*, which *host* answered with what otto cannot use."""
+    return LinkCommandFailedError(f"{host.id}: {command!r} gave no usable answer: {why}")
+
+
+async def whole_listing(host: Any, command: str, ask: Callable[[Any, str], Awaitable[Any]]) -> Any:
+    """Return the answer of *ask* to *command*, a listing of ``ip`` or ``tc`` on *host*.
+
+    The kernel interrupts a listing when any interface of the host comes or goes meanwhile,
+    as they do when a container starts or stops, and it means: ask again. So otto does, for
+    :data:`LISTING_TIMEOUT` at most. Every listing that otto judges is read through this one
+    function, because what an interrupted one lacks would pass for not there. A command that
+    failed is not asked again: what to make of that is the caller's.
+
+    The script of an expire timer reads the same listings on the host itself, not through this.
+
+    Only for a listing: a process list can hold the same words, as an argument of a timer.
+
+    Raises:
+        LinkCommandFailedError: every answer was interrupted.
+    """
+    answer: Any = None
+    interrupted: ValueError | None = None
+
+    async def is_whole() -> bool:
+        nonlocal answer, interrupted
+        answer = await ask(host, command)
+        if answer.is_ok:
+            try:
+                ensure_not_interrupted(answer.output)
+            except ValueError as e:
+                interrupted = e
+                return False
+        return True
+
+    try:
+        await wait_for_async(
+            is_whole,
+            LISTING_TIMEOUT,
+            interval=lambda asked: 0.05 if asked else 0.0,  # the first time at once
+            on_timeout="every answer was interrupted",
+            clock=daemon.clock,
+            sleep=daemon.sleep,
+        )
+    except WaitTimeoutError:
+        assert interrupted is not None  # noqa: S101 - it is why the wait went on
+        raise no_usable_answer(host, command, interrupted) from interrupted
+    return answer
 
 
 NO_SUCH_COMMAND = 127

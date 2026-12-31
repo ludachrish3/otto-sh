@@ -34,7 +34,6 @@ from ..check.fingerprint import (
     LINK_VERSIONS,
     Elevation,
     HostFingerprint,
-    check_read,
     check_root_run,
     probe_elevation,
     probe_fingerprint,
@@ -125,7 +124,14 @@ from .sandbox import (
     teardown_commands,
 )
 from .site import Site, SiteOwner
-from .sitecore import SiteChange, clear_site, ensure_ingress_capable, impair_site, undo_changes
+from .sitecore import (
+    SiteChange,
+    clear_site,
+    ensure_ingress_capable,
+    filters_under,
+    impair_site,
+    undo_changes,
+)
 
 if TYPE_CHECKING:
     from ..lab_view import LabView
@@ -258,7 +264,10 @@ def _clear(ctx: _SandboxCtx) -> str:
 
 async def _read(ctx: _SandboxCtx) -> ScopedState:
     """Read the veth's tree back; a read the host fails is the row's ``fail``, not an abort."""
-    qdisc_output, filter_output = await rows.read(ctx, ctx.imp.scoped_read_commands(netdev=ctx.dev))
+    qdisc_command, filter_command = ctx.imp.scoped_read_commands(netdev=ctx.dev)
+    [qdisc_output] = await rows.read(ctx, [qdisc_command])
+    filter_command = filters_under(qdisc_output, filter_command, ctx.dev)
+    [filter_output] = await rows.read(ctx, [filter_command])
     return ctx.imp.parse_scoped(qdisc_output=qdisc_output, filter_output=filter_output)
 
 
@@ -687,7 +696,7 @@ async def _placements(lab: Any, link: Link, directions: frozenset[FlowDirection]
         return _Resolved(placements, {p: end.ip for p, end in ends.items() if end.ip})
     middlebox_id = link.impair or ""
     middlebox = lab_host(lab, middlebox_id)
-    addr = await check_read(middlebox, _ADDR_SHOW_COMMAND)
+    addr = await rows.check_listing(middlebox, _ADDR_SHOW_COMMAND)
     if not addr.is_ok:
         return _Resolved([], {}, unresolved=addr)
     table = parse_ip_addr(addr.output)

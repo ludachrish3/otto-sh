@@ -54,7 +54,7 @@ from .hostio import (
     LinkHostUnreachableError,
     LinkNotMeasuredError,
 )
-from .hostio import exec_read as _exec
+from .hostio import exec_read as _exec  # noqa: F401 — re-bound for the tests that import it from here
 from .hostio import root_run as _root_run
 from .impairer import build_impairer
 from .model import Link, Way
@@ -93,6 +93,7 @@ from .receive import (
     OwnDevice,
     names_by,
     own_devices,
+    read_listing,
     site_named,
 )
 from .resolve import has_no_flagged_host, lab_endpoint_plan
@@ -704,7 +705,7 @@ async def _resolve_placements(
     tolerant = clearing or not protect
     if plan is None:
         middlebox = lab_host(lab, link.impair or "")
-        outputs[link.impair or ""] = (await _exec(middlebox, _ADDR_SHOW_COMMAND)).output
+        outputs[link.impair or ""] = await read_listing(middlebox, _ADDR_SHOW_COMMAND)
         table = parse_ip_addr(outputs[link.impair or ""])
         placed = ResolvedPlacements(
             placements=inpath_placements(link, link.impair or "", table, directions)
@@ -721,7 +722,7 @@ async def _resolve_placements(
         key, host = (placement.host_id, placement.netdev), lab_host(lab, placement.host_id)
         if key not in judged:
             if placement.host_id not in outputs:
-                outputs[placement.host_id] = (await _exec(host, _ADDR_SHOW_COMMAND)).output
+                outputs[placement.host_id] = await read_listing(host, _ADDR_SHOW_COMMAND)
             judged[key] = await protected_traffic(
                 lab,
                 host,
@@ -1589,8 +1590,8 @@ async def impair_link(
     Under ``--dry-run`` nothing below the short-circuit runs: the report comes
     back with :attr:`~ImpairReport.applied` empty and
     :attr:`~ImpairReport.plan` set. The short-circuit sits ABOVE
-    ``_resolve_placements`` — above the read backstop in ``_exec``, which would
-    otherwise raise — because the preview needs this call's whole intent and a
+    ``_resolve_placements`` — above the read backstop in :mod:`~otto.link.hostio`, which
+    would otherwise raise — because the preview needs this call's whole intent and a
     command string does not carry it.
     """
     planned = await _planned_impair(
@@ -2292,7 +2293,7 @@ async def read_link_state(lab: Any, link: Link, *, lookups: Lookups | None = Non
     purpose. :func:`impair_link` and :func:`repair_link` need one because they
     have a plan to build; ``list`` has none — reading IS its job — so the
     honest answer is whatever the read attempt produces, and the backstop in
-    ``_exec`` produces exactly it. The structural refusal above is still
+    :mod:`~otto.link.hostio` produces exactly it. The structural refusal above is still
     answered first (it is pure, and it is real information a dry run CAN
     give); everything after it raises :class:`~otto.link.hostio.LinkNotMeasuredError` from the
     first read, and the arm below turns that into

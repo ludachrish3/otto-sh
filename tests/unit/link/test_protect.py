@@ -35,6 +35,8 @@ from otto.logger.mode import LogMode
 from otto.result import CommandResult, Status
 from tests._fixtures.ip_link import links_with
 
+from ._timer_host import never_whole
+
 ADDR = (
     "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n"
     "2: eth0    inet 10.0.0.2/24 brd 10.0.0.255 scope global eth0\\  x\n"
@@ -694,9 +696,13 @@ class TestProtectedTraffic:
         monkeypatch.setattr(route, "exec_read", reads)
         whole = await protection_on(None, h1, "eth2", await observe_host(h1, complete=True))
         assert whole.refusal is not None
-        reads.answers["ip -o link show"] = cut.rpartition("\n")[0] + "\nDump was interrupted\n"
+        never_whole(monkeypatch)
+        reads.answers["ip -o link show"] = cut.rpartition("\n")[0] + "\n"
         unseen = await protected_traffic(None, h1, "eth2")
         assert "the list of its devices lacks 'eth2.100'" in (unseen.refusal or "")
+        reads.answers["ip -o link show"] += "Dump was interrupted\n"
+        with pytest.raises(LinkCommandFailedError, match="the listing was interrupted"):
+            await protected_traffic(None, h1, "eth2")
         without = "".join(line for line in WHOLE_LINKS.splitlines(True) if "eth2.100" not in line)
         behind_a_whole_line = without.rstrip("\n") + "Dump was interrupted\n"
         for listing in (cut, reads.answers["ip -o link show"], "", behind_a_whole_line):

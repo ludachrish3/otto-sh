@@ -25,7 +25,7 @@ from typing_extensions import final
 
 from ..host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
 from ..host.shell_quote import shell_operand
-from .hostio import LinkCommandFailedError, exec_read
+from .hostio import LinkCommandFailedError, exec_read, whole_listing
 from .model import Way
 from .params import Guard
 from .placement import (
@@ -572,7 +572,8 @@ async def observe_host(
     *addr_output* is the ``ip -o addr show`` text a caller already holds. With
     *complete* an answer that was cut off is a failed read. Without it, what is
     not in the answer is not there, and an interface under the session's own
-    could pass for one that does not carry it.
+    could pass for one that does not carry it. One that the kernel interrupted
+    is asked for again, and is a failed read in both cases if it never gets whole.
 
     Raises:
         LinkCommandFailedError: a read failed, or was not *complete*.
@@ -583,9 +584,9 @@ async def observe_host(
     addresses = (
         addr_output
         if addr_output is not None
-        else (await exec_read(host, ADDR_SHOW_COMMAND)).output
+        else (await whole_listing(host, ADDR_SHOW_COMMAND, exec_read)).output
     )
-    link_output = (await exec_read(host, LINK_SHOW_COMMAND)).output
+    link_output = (await whole_listing(host, LINK_SHOW_COMMAND, exec_read)).output
     with parsing_answer(host, ADDR_SHOW_COMMAND, strict=complete):
         if complete:
             ensure_addresses_readable(addresses)

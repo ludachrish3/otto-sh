@@ -30,7 +30,7 @@ from otto.result import CommandResult
 from ._link_shared import _warnings
 from ._receive_model import SECOND_FILTER, ReceiveHost
 from ._tc_render import GUARDED_ROOT_LINE, ROOT_LINE
-from ._timer_host import install_clock
+from ._timer_host import install_clock, never_whole
 
 imp = NetEmImpairer()
 DEV, IFB = "eth1.100", "ottoifb2"
@@ -48,6 +48,7 @@ WAYS = pytest.mark.parametrize("way", list(Way), ids=["sent", "received"])
 
 @pytest.fixture(autouse=True)
 def _virtual_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    never_whole(monkeypatch)
     install_clock(monkeypatch)
 
 

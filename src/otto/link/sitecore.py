@@ -61,7 +61,6 @@ from .hostio import (
     said_by,
     text_of,
 )
-from .hostio import exec_read as _exec
 from .hostio import root_run as _root_run
 from .model import Way
 from .netem import unmodelled
@@ -478,10 +477,7 @@ async def _read_tree(
     qdisc, filters = await read_listing(host, qdisc_cmd), ""
     if complete and qdisc_cmd == listing:
         ensure_qdiscs_readable(qdisc)
-    # Without such a root there are no filters, and an older `tc` fails when it is asked for them.
-    # Under one, a failure or a message of `tc` has to show.
-    if complete or _HANDLE_WITH_FILTERS in qdisc:
-        filter_cmd = _that_can_fail(filter_cmd, filter_listing)
+    filter_cmd = filters_under(qdisc, filter_cmd, device, complete=complete)
     if (by_mark or complete) and [qdisc_cmd, filter_cmd] == [listing, filter_listing]:
         filter_cmd = filter_cmd if _HANDLE_WITH_FILTERS in qdisc else ""
         if marked_only and way is Way.OUT and not _has_ottos_shape(impairer, qdisc):
@@ -510,6 +506,18 @@ def _has_ottos_shape(impairer: LinkImpairer, qdisc: str) -> bool:
     """Whether the root in *qdisc* can be *impairer*'s by its shape, and not only by its handle."""
     pattern = roots_pattern(impairer, port=None)
     return pattern is None or has_root_like(pattern, qdisc)
+
+
+def filters_under(qdisc: str, command: str, device: str, *, complete: bool = False) -> str:
+    """Return *command*, which lists the filters of *device*, as it has to be sent.
+
+    *qdisc* is what the listing of the qdiscs said. Without a root that takes filters there are
+    none, and an older ``tc`` fails when it is asked for them. Under one, or with *complete*, a
+    failure or a message of ``tc`` has to show.
+    """
+    if complete or _HANDLE_WITH_FILTERS in qdisc:
+        return _that_can_fail(command, filter_command(device, "1:"))
+    return command
 
 
 def _that_can_fail(command: str, listing: str) -> str:
@@ -691,7 +699,7 @@ async def ensure_protection(change: "SiteChange") -> None:
             _ensure_selector_spares_the_guard(host, change.selector, protection)
     if change.wanted_guard is None or site.way is Way.IN:
         return
-    output = (await _exec(host, impairer.link_read_command(netdev=site.netdev))).output
+    output = await read_listing(host, impairer.link_read_command(netdev=site.netdev))
     with change.reading():
         links = parse_ip_link(output, strict=change.complete)
         info = links.get(device_named(site.netdev, links))

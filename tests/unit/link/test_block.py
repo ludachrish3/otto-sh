@@ -61,7 +61,13 @@ from ._impaired_host import (
 )
 from ._impaired_host import Host as ImpairedHost
 from ._link_shared import IP_LINKS, _printing, _warnings
-from ._timer_host import VirtualClock, catch_force_exit_hooks, install_clock, timer_line
+from ._timer_host import (
+    VirtualClock,
+    catch_force_exit_hooks,
+    install_clock,
+    never_whole,
+    timer_line,
+)
 from .test_link_host_parity import IFB, _log_in_above, _log_in_elsewhere, _log_in_here, _with
 from .test_timers_in_a_change import _discard_fails
 
@@ -163,6 +169,7 @@ def test_what_is_put_back(earlier: Earlier, survivors: bool, back: PutBack) -> N
 
 @pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> VirtualClock:
+    never_whole(monkeypatch)
     return install_clock(monkeypatch)
 
 

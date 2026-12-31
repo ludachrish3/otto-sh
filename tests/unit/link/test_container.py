@@ -54,6 +54,8 @@ from otto.result import CommandResult, Results, Status
 from tests._fixtures.fleet import DoubleLab
 from tests._fixtures.ip_link import LINK_LO, link_line
 
+from ._timer_host import install_clock, never_whole
+
 # What Docker 29.1.3 printed of real containers.
 ONE = (
     '{"id":"453e8ce46485b1e81e6da67cf50c78683fade15ad31f23ab00d595dfff08a6fa","running":true,'
@@ -448,7 +450,6 @@ async def test_gone_is_what_was_confirmed(answers: list[Any]) -> None:
         [""],
         [TWO, LINKS_TWO],
         [TWO, LINK_LO],
-        [TWO, f"{LINK_LO}Dump was interrupted\nlisted all\n"],
         [TWO, ("nsenter: cannot open: No such file or directory", 1)],
         [TWO, ""],
         [(NO_SUCH, 1)],
@@ -472,7 +473,6 @@ async def test_gone_is_what_was_confirmed(answers: list[Any]) -> None:
         "silence",
         "cut after",
         "cut",
-        "interrupted",
         "no entry",
         "empty",
         "no other container",
@@ -494,6 +494,18 @@ async def test_gone_is_what_was_confirmed(answers: list[Any]) -> None:
 @pytest.mark.asyncio
 async def test_anything_else_is_not_known(answers: list[Any]) -> None:
     assert (await _present(*answers))[0] is Presence.UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_listing_is_asked_for_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The index is there once the listing is whole, and is not known if it never is."""
+    install_clock(monkeypatch)
+    cut = f"{LINK_LO}Dump was interrupted\nlisted all\n"
+    there, sent = await _present(TWO, cut, cut, WHOLE)
+    assert (there, len(sent)) == (Presence.THERE, 4)
+    never_whole(monkeypatch)
+    there, sent = await _present(TWO, cut)
+    assert (there, len(sent)) == (Presence.UNKNOWN, 2)
 
 
 def test_a_container_is_told_from_any_other_host() -> None:
