@@ -828,17 +828,247 @@ docs changes.
 
 Steps 1 to 4 reference the issue; it closes with step 5.
 
-## Containers (step 5, designed in detail when reached)
+## Containers (step 5)
 
-Wanted: the same host form and link placement for a container's docker
-network interfaces. Settled: it belongs to this issue; the interface is one
-docker or the kernel reports; the state stays visible to the sweeps. A site
-`(host, netdev, way)` returned by the resolver leaves both known options
-open: inside the container's namespace (needs `tc` and `NET_ADMIN` there),
-or on the parent's side of its veth (where `out` and `in` swap, which the
-resolver can return). That task's design settles which, how a container's
-networks are named for `-i`, and what a container removed while impaired
-leaves behind.
+Approach picked by the maintainer on 2026-12-30: otto works from the docker
+host, inside the container's network (C below).
+
+**Why.** The common test is a client and a server on one docker bridge, with
+only the client on a bad network. Its neighbours and the docker host must not
+notice.
+
+**Approaches.**
+
+- A, `tc` inside the container: needs `tc` and `NET_ADMIN` there. Stock images
+  have neither.
+- B, on the docker host's end of the veth: nothing to enter, but `out` and `in`
+  swap, and the end has to be found.
+- **C, from the docker host with `nsenter --net=<file>`**: the docker host's
+  own `tc`, the container's own interface. Ways keep their meaning.
+
+### What the user gets
+
+First pull request, the host form:
+
+- `impairments`, `impair`, `impaired` and `repair` on a container host, with
+  the options of the unix host. The verbs move to one mixin that both host
+  classes inherit. What is a container's own, asking docker and the target its
+  commands go to, is code of the host form, for the container class only.
+- `-i` takes the docker network's name as docker reports it, or the
+  interface's name. Without `-i`, `impair` and `impaired` need a container
+  with one docker network; `impairments` and `repair` take them all.
+- A port is the port inside the container, not the published one. A paused
+  container can be impaired.
+- `otto link list` and the sweeps include the declared containers that run,
+  and start none. The listing calls a device of otto's that serves no
+  interface a thing to clear only when the sweep would remove it: both ask
+  the one question that the sweep of a host asks. The sweep reads a container
+  first and changes only what there is to clear. A docker host that lets
+  otto into no container's network (its login may not run `nsenter` as root, or
+  otto's session there refuses it) is asked once and gives one remark, with
+  what it needs, and the lab counts as clean: such a login has impaired no
+  container, and the lab may use that host for links only. A password that was
+  refused is a failure: it can have been right before. Where one network
+  was entered, another that cannot be read is a failure, and the sweep and the
+  listing go on. `otto run status` does not enter containers, and a row of
+  each docker host says so.
+- No expiry on a container yet (decided by the maintainer on 2026-12-31). An
+  impair with `--expire` or `expire=` on a container is refused by name before
+  anything is sent, with what to use instead: a block of `impaired`, which puts
+  back what was there when it ends, or `otto host <id> repair`. The refusal
+  reads a fact of the host's class, `_leaves_expiry_timers` (true on any host;
+  the container class says false), never which class it is. The fact is otto's
+  own and is not offered to a project. Its words are about the
+  host: that it keeps no expire timer. Its advice is the repair of what was
+  asked: for a host, the interface, way and port of the impair; for a link,
+  `otto link repair <link>` with its port, which clears both ends. The same
+  holds for a link whose placement is on such a host.
+
+Second pull request, links (the issue closes with it):
+
+- A link end can name a container (`test3.app.client`), with a docker network
+  as its interface. `--from` and both ways work as for any host.
+
+### Rules
+
+1. **Two hosts, kept apart.** The container is the host that messages, turns
+   and reports name. Its parent runs the commands and elevates, and its
+   `netem_capable` and impairer decide what is possible, before any
+   contact. The refusal names the parent's lab entry, because a container has
+   none. That a host's interfaces are changed from its parent is a fact that
+   the host's class states, `_interfaces_changed_from_parent` (false on any
+   host; the container class says true). It is otto's own and is not offered to
+   a project: the code behind it asks docker. A host of a project's that
+   keeps a `compose_project` of its own is impaired as any host. The verbs then
+   make a target of the container, and only what is for that target is sent to
+   the parent (`_commands_enter_network`, true on nothing else). A command for
+   the container itself runs in it, as before.
+2. **Every command enters whole.** `hostio` sends each text as one argument of
+   one `nsenter --net=<file> sh -c`, a read too, and elevates it. No part of a
+   compound command runs outside, where the same name or index is the docker
+   host's own interface. An empty file name is refused before anything is sent.
+3. **An interface is identified, not named.** docker's report gives the
+   network file (`NetworkSettings.SandboxKey`) and each network's MAC; the MAC
+   gives the interface and its index, and has to fit exactly one. `tc` gets the
+   index (`if4`). A restart makes a new file, and an index is never used twice
+   in one (measured, see below), so a late command fails and never reaches a successor. Reports,
+   parsing, turns and advice keep the real name. The ifb keeps its name, which
+   holds the index already.
+   `tc` prefers a device that is really named `if4`. Anyone with docker access
+   can make one (`ifname=if4`). The read of rule 4 lists the names with the
+   indexes, and `impair` and `impaired` refuse at entry when one has that form.
+   For another index, `repair`, a rollback and the exit of a block go on. When
+   the name is exactly that of the index in use, no command reaches the interface.
+   Each listing of the devices that a change reads anyway is checked for it, and
+   from there on `impair` stops and rolls back, and nothing sends a `tc` command to
+   that name: the state stays, and one sentence says so. A device that gets
+   exactly that name between two reads is not covered, because `tc` has no other
+   way to give an index.
+4. **The target is read once per change, after the turn is taken**, and stays
+   bound for the life of a block. All names of one interface share the turn,
+   for both ways. That is among the tasks of one otto (rule 12).
+5. **No timer is of a container.** otto starts no expire timer for a container
+   (see "What the user gets"), so a change there pauses, ends and restarts none,
+   and the timers that its docker host runs are of the docker host's own
+   interfaces, whatever they are named. Whether a change starts, looks for,
+   pauses or ends timers reads the fact that the refusal reads,
+   `_leaves_expiry_timers`, and a dry run predicts no timer where it is false.
+   How the ordinary hosts launch, find and end their timers is unchanged.
+6. **Only marked state is otto's** in a container, for links too, and only
+   when the whole tree could be read. A marked
+   root that holds somebody else's qdisc is left alone and reported. What
+   otto cannot tell is its own in a container, it names no command that
+   removes: the advice says how to look. The advice for an ordinary host is
+   the one it had.
+7. **Gone is said only when it is confirmed:** docker reports another network
+   file or none, or the listing from inside lacks the index of an interface that
+   an earlier listing of the change showed. After a failed repair only the
+   interfaces whose repair failed are judged: another one that went away
+   replaces no failure. A listing of the whole network that failed is replaced
+   only when the network itself is gone. A container's report speaks of no
+   expire timer: an interface that went during a repair disappeared, and
+   otto's device for what it received can be left for `repair`. Anything else is
+   the failure it was, and the state is reported as unknown. A block whose
+   interface is gone has nothing to restore, says so once, and the exception of
+   its body stays.
+8. **`/sys` is not the container's** (`nsenter --net` changes the network and
+   not the mounts). An interface is there when a line of `ip -o link show`
+   starts with its index. The ifb and its address are asked for by name.
+9. **Refused, each with what to do instead:** network mode `host` (impair the
+   docker host's interface); a container that joins another's network (impair
+   that one); not running; a login that may not run `nsenter` as
+   root. More than one replica of a service refuses `impair` and `impaired`
+   only: `impairments` and `repair` take every replica. A container without a
+   network refuses the same two; the others find nothing there.
+10. **Nothing is kept free of the impairment.** A host keeps otto's own login
+    free, because otto could not clear the impairment otherwise. A container is
+    cleared through the docker daemon, so it can always be repaired. A lab host
+    that is reached at a port this container publishes gets as slow as asked,
+    and the documentation says so.
+11. **A dry run contacts nobody:** no docker, no `nsenter`. Its preview says
+    that the interface was not looked up.
+12. **One change at a time within one otto.** The turn of rule 4 does that, and
+    no lock keeps another otto out (decided by the maintainer on 2026-12-31).
+    - Every command of a change is a run of its own on the docker host, elevated
+      as any other, exactly as the reads are. So a change needs what a listing
+      needs and no more, and a docker host behind a console works too.
+    - Two ottos on one container can disturb each other as on any host (#2461,
+      #2405).
+    - A command that outlives otto's limit, or a connection that was lost, can
+      still act after the rollback. `otto host <container> repair` cleans up.
+    - When the host rejects a command of a change that impairs, otto stops
+      there. One that removes goes on with the rest of its commands, as on a
+      host, and the read after them judges it. The error names the command
+      that was rejected, says that the port may be partly removed, and names
+      the command that shows what is left. It advises nothing that deletes.
+    - What `sudo` or `su` prints to ask for the password is no part of what the
+      command said. The one function that runs otto's own elevated commands
+      takes it off, for a host as for a container.
+
+A sweep asks docker with one command per docker host that is `netem_capable`,
+and reads each declared container that runs as it reads a host. `otto run
+status` does not enter containers, and says so in a row of the docker host.
+"Not running" is skipped; "could not ask" is reported and the sweep goes on.
+
+What otto advises to run by hand for a container's network is a command that
+enters it, never a bare `tc` line.
+
+For the second pull request: links are resolved when the lab loads, before
+containers are registered. The declared services are therefore known to the
+link check first, by the same rule that registers them. The network of an end
+stays unresolved until docker can be asked.
+
+### Not in this step
+
+- an expiry on a container: refused by name for now
+- podman and rootless docker: not measured
+- the docker host's bridges (`docker0`): queue length 0, still refused
+- `otto link check` for a container
+- one neighbour only: the port selector chooses ports, not peers
+- the inert ifb that stays when only the network of a received impairment was
+  disconnected: `impairments` reports it, and it goes at the next restart
+- an impairment without expiry in a container that left the lab and still runs:
+  its restart clears it
+
+### Testing
+
+- **Unit:** the model host gets container networks next to its own, with the
+  same interface names, indexes and ports. The parity cases run on both. After
+  every command of a change and of a block there is one run with
+  a restart, one with a reconnected network and one with a failed inspection;
+  the docker host and the successor must stay untouched. Every text that is
+  sent is one whole entry. A restart while a change waits for its turn, a device
+  named `if4`, a container that runs but left the lab. A dry run that contacts
+  nobody. An expiry refused by name from each entry point before anything is
+  sent. A docker host with expiring impairments of its own beside a container:
+  neither disturbs the other.
+- **Real containers on `test3`:** both ways, two networks, a sibling that
+  stays fast, the refused expiry, a restart and a reconnect while impaired,
+  `host` mode.
+- **Documentation:** one compose example with a client and a server; what the
+  docker host must allow (`nsenter` as root is close to full root there); that
+  `netem_capable` also makes the docker host's own interfaces eligible; that a
+  restart, a recreate or a changed `compose up` drops the impairment; that a
+  container whose network others joined takes them along.
+
+### Measured on 2026-12-30
+
+Docker 29.1.3, Linux 6.8.0, util-linux 2.39.3, `alpine:3.20` with docker's
+default capabilities:
+
+- `tc … netem delay 100ms` on `eth0` through the file: 100 ms from this
+  container; a sibling on the same bridge stayed at 0.2 ms.
+- The receive side works with an ifb made inside the container's network
+  (80 ms). The docker host does not see that ifb.
+- The network's MAC in `docker inspect` is the one of the interface, which
+  gives the interface of a network.
+- `docker restart`: new file, old file gone, entering the old one fails, no
+  qdisc in the new network.
+- `host` mode reports the file `…/netns/default`; a shared network reports an
+  empty file name.
+- A timer that slept outside and entered at the end cleared both ways.
+- A paused container can be impaired.
+- Queue length of `eth0` in the container: 1000.
+- `tc` takes `if<index>` for the interface, for the qdisc, the ingress hook and
+  as the target of a redirect.
+- After a disconnect and a connect the file is the same, the name `eth0` is the
+  same, the index went from 2 to 4, and a late delete by the old index failed
+  with "No such device" and left the new impairment as it was.
+- `ip -o link show dev` answers for a missing interface with status 1 and "does
+  not exist", and shows the ifb's address.
+
+- Indexes in one container's network after reconnects and new ifbs: 2, 3, 4, 5,
+  6, 7, 8, 10, 11, none twice. `ip -o link show dev if5` does not find an
+  existing index; a full listing does.
+- A stopped container reports an empty file name, and `nsenter` refuses it.
+- `ifname=if5` as a driver option of `docker network connect` makes a device of
+  that name, and `tc … dev if5` then takes it before index 5.
+
+The same on `test3` of the bed (Docker 29.1.3, iproute2 6.1.0, util-linux
+2.39.3): `if<index>` for each use, the late delete that fails, and index 2 for
+the first interface of a new network while the docker host was past 12000. So
+this docker does not keep the host's index in the container's network. One that
+does could let an ifb reach an old index; none was found.
 
 ## Testing
 
