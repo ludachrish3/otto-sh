@@ -665,6 +665,7 @@ def test_every_test_that_collects_this_suite_in_a_child_takes_one_environment():
     Read from the source, so a call that merges ``os.environ`` back over the helper's answer is
     not seen; none does."""
     holds_none_of_it = {
+        "test_bed_module_guests.py",  # a file it writes
         "test_changed_repeat_lanes.py",  # the file it is given
         "test_child_pytest_temproot.py",  # a file it writes
         "test_conftest_doctest_collection.py",  # two directories of tests/unit

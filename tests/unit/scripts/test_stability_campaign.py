@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from scripts.stability_campaign import build_tiers, classify_problem, main, summarize_stage
 
 
@@ -153,6 +155,48 @@ def test_run_dirty_when_junit_missing(tmp_path, monkeypatch):
         lambda count, *, breadth: [sc.Tier("fake", ["true"], [str(missing)])],
     )
     assert sc.main(["run", "--count", "1"]) == 1  # missing report => not green
+
+
+def test_a_report_of_an_earlier_run_does_not_make_a_tier_that_wrote_none_green(
+    tmp_path, monkeypatch
+):
+    import scripts.stability_campaign as sc
+
+    monkeypatch.chdir(tmp_path)
+    stale = tmp_path / "stale.xml"
+    _write_junit(stale, [("t", "ok", "")])
+    monkeypatch.setattr(
+        sc,
+        "build_tiers",
+        lambda count, *, breadth: [sc.Tier("refused", ["false"], [str(stale)])],
+    )
+    assert sc.main(["run", "--count", "1"]) == 1
+    assert not stale.exists()
+
+
+@pytest.mark.parametrize(
+    "first", ["false", "bad"], ids=["wrote no report", "wrote a report with a failure"]
+)
+def test_a_later_tier_with_the_same_report_does_not_hide_an_earlier_one(
+    tmp_path, monkeypatch, first
+):
+    """`full-deep` and `full-breadth` both write the primary Python's full-suite report."""
+    import scripts.stability_campaign as sc
+
+    monkeypatch.chdir(tmp_path)
+    good, bad, shared = (tmp_path / f"{name}.xml" for name in ("good", "bad", "shared"))
+    _write_junit(good, [("t", "ok", "")])
+    _write_junit(bad, [("t", "bad", "AssertionError: x")])
+    deep = ["false"] if first == "false" else ["cp", str(bad), str(shared)]
+    monkeypatch.setattr(
+        sc,
+        "build_tiers",
+        lambda count, *, breadth: [
+            sc.Tier("deep", deep, [str(shared)]),
+            sc.Tier("breadth", ["cp", str(good), str(shared)], [str(shared)]),
+        ],
+    )
+    assert sc.main(["run", "--count", "1"]) == 1
 
 
 def test_escalate_stops_on_first_dirty(tmp_path, monkeypatch):

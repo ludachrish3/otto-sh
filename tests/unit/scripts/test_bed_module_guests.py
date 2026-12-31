@@ -448,6 +448,148 @@ def test_the_command_line_exits_0_when_the_guests_are_ready_and_1_with_the_reaso
     assert "ready" in capsys.readouterr().out
 
 
+# --- --if-selected: the lanes that name paths start the guests only for a module test ---------
+
+
+@pytest.fixture
+def starts(monkeypatch) -> "list[int]":
+    """The pids :func:`module_guests.start` was asked for: the command line's own work stubbed."""
+    asked: "list[int]" = []
+    monkeypatch.setattr(module_guests, "start", lambda cell, pid, **kw: asked.append(pid))
+    return asked
+
+
+def _selecting(expression: str, *paths: str, root: "Path | None" = None) -> "list[str]":
+    argv = ["start", "--lab", str(LAB), "--pid", str(ME), "--if-selected", expression]
+    if root is not None:
+        argv += ["--root", str(root)]
+    return [*argv, "--unless-all-under", "tests/unit", "--", *paths]
+
+
+def test_a_run_that_takes_no_lease_starts_nothing_and_collects_nothing(starts, monkeypatch, capsys):
+    """`make quick` over tests/unit leases nothing, so its guests are not started either."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a child pytest was started")
+
+    monkeypatch.setattr(module_guests.subprocess, "run", refuse)
+    assert module_guests.main(_selecting("not x", "tests/unit/test_bed_parts_guard.py")) == 0
+    assert starts == []
+    assert capsys.readouterr().out.count("\n") == 1
+
+
+def test_a_selection_of_nothing_says_so_in_one_line_and_exits_0(starts, monkeypatch, capsys):
+    monkeypatch.setattr(
+        module_guests.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 5)
+    )
+    assert module_guests.main(_selecting("not x", "tests/e2e/x.py")) == 0
+    out = capsys.readouterr()
+    assert out.out.count("\n") == 1
+    assert "no module test" in out.out
+    assert out.err == ""
+    assert starts == []
+
+
+def test_a_selection_of_a_module_test_starts_the_guests(starts, held, monkeypatch):
+    monkeypatch.setattr(
+        module_guests.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0)
+    )
+    assert module_guests.main(_selecting("not x", "tests/e2e/x.py", root=held.root)) == 0
+    assert starts == [ME]
+
+
+def test_a_collection_that_fails_fails_the_step_and_starts_nothing(starts, monkeypatch, capsys):
+    done = subprocess.CompletedProcess([], 2, stdout="boom on stdout", stderr="boom on stderr")
+    monkeypatch.setattr(module_guests.subprocess, "run", lambda argv, **kw: done)
+    assert module_guests.main(_selecting("not x", "tests/e2e/x.py")) == 1
+    message = capsys.readouterr().err
+    assert "boom on stdout" in message
+    assert "boom on stderr" in message
+    assert starts == []
+
+
+def test_a_collection_that_hangs_fails_the_step(starts, monkeypatch, capsys):
+    def hang(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(module_guests.subprocess, "run", hang)
+    assert module_guests.main(_selecting("not x", "tests/e2e/x.py")) == 1
+    assert "did not finish" in capsys.readouterr().err
+    assert starts == []
+
+
+def test_the_collection_is_a_plain_one_in_the_environment_of_the_leg(monkeypatch):
+    """No coverage, no xdist, no random order, no cache: only what the paths and `-m` select."""
+    seen: "list[tuple[list[str], dict]]" = []
+
+    def collect(argv, **kwargs):
+        seen.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 5)
+
+    monkeypatch.setattr(module_guests.subprocess, "run", collect)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--randomly-seed=7")
+    assert (
+        module_guests.selects_a_module_test("not busybox", ["tests/e2e/a.py::t", "tests/b"])
+        is False
+    )
+    [(argv, kwargs)] = seen
+    assert argv[:3] == [sys.executable, "-m", "pytest"]
+    assert argv[3:] == [
+        "--collect-only",
+        "-q",
+        "--no-cov",
+        "-n0",
+        "-m",
+        "bed_modules and (not busybox)",
+        "tests/e2e/a.py::t",
+        "tests/b",
+    ]
+    assert kwargs["env"] == dict(os.environ), "the leg's own environment, nothing added or dropped"
+    assert kwargs["timeout"] == module_guests.COLLECT_S
+
+
+@pytest.mark.parametrize("addopts", [None, "--randomly-seed=123", "--lf", "-n 4"])
+@pytest.mark.parametrize(("body", "expected"), [("", False), ("@pytest.mark.bed_modules\n", True)])
+def test_a_real_collection_selects_what_the_expression_says(
+    tmp_path, monkeypatch, body, expected, addopts
+):
+    """The exit status of a real child pytest is what the answer is read from, whatever
+    PYTEST_ADDOPTS the run carries (an option the child refuses would fail the step)."""
+    (tmp_path / "test_probe.py").write_text(f"import pytest\n\n\n{body}def test_t():\n    pass\n")
+    monkeypatch.chdir(tmp_path)
+    if addopts is None:
+        monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    else:
+        monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+    assert module_guests.selects_a_module_test("not nothing", ["test_probe.py"]) is expected
+
+
+def test_the_collection_leaves_the_last_failed_list_of_the_leg_as_it_was(tmp_path, monkeypatch):
+    """`--lf` reads the cache of the run before; the child collection must not change it."""
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n\n\n@pytest.mark.bed_modules\ndef test_t():\n    assert False\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-n0", "-p", "no:randomly", "test_probe.py"],
+        check=False,
+        capture_output=True,
+    )
+    cache = tmp_path / ".pytest_cache" / "v" / "cache" / "lastfailed"
+    before = cache.read_text()
+    assert "test_t" in before
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--lf")
+    assert module_guests.selects_a_module_test("not nothing", ["test_probe.py"]) is True
+    assert cache.read_text() == before
+
+
+def test_a_start_without_a_selection_is_the_one_it_always_was(held, bed, capsys):
+    argv = ["start", "--lab", str(LAB), "--root", str(held.root), "--pid", str(ME)]
+    assert module_guests.main(argv) == 0
+    assert bed.starts, "the guests were started"
+
+
 def test_a_start_names_no_other_row_than_the_tables_module_guests():
     assert {g.element for g in ROWS} == {"ubumod1", "ubumod2"}
     assert GUESTS["ubumod1"].hop == "test1"

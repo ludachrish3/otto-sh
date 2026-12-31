@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-nightly kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap module-guests import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-nightly kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -425,6 +425,13 @@ bed_reap = @$(BED_REAP) $(BED_LABS_ARG) --pid $$PPID
 # so it keeps the outer hold. $(1) is the classifier a conditional lease
 # (`make quick`) passes on.
 bed_fail = || { rc=$$?; $(BED_REAP) --pid $$PPID --guests-only $(1); $(BED_LEASE) release --pid $$PPID $(1); exit $$rc; }
+# The module guests (`ubumod1`, `ubumod2`) start on demand, in the run that holds the lease, after
+# its first reap and before the first leg that loads a kernel module (scripts/bed/module_guests.py:
+# a start of a run without the lease is refused). Every such lane carries the line, ending in
+# `$(call bed_fail)`; tests/unit/test_lane_invariants.py finds a lane that loads a module and has
+# none, and one that has it and loads none. `make quick` adds `--if-selected` and its classifier:
+# only a run that holds a module test starts them.
+module_guests = @uv run python -m scripts.bed.module_guests start --lab $(LAB_FILE_ARG) $(BED_LABS_ARG) --pid $$PPID
 
 # Arms the asyncio transport-leak detector (tests/conftest.py +
 # tests/_fixtures/_transport_leaks.py). One token so "which lanes are armed"
@@ -1141,6 +1148,7 @@ build: ## (Build & Release) Build the project with uv
 coverage-python: dashboard ## Run the full Python suite (all tiers, pinned Python) and enforce the 96 gate (lines + branches); the browser (Playwright) suite runs first as its own process via the `dashboard` prerequisite — its coverage data is folded in via --cov-append. Requires lab VMs (+ `make browsers` once). JUnit XML lands in reports/junit/coverage-python/.
 	$(call bed_acquire,coverage-python)
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "pytest: all tiers, pinned Python (browser lane folded in)"
 	@$(LEAK_DETECT) $(COVERAGE_TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE) and not serial_timing" -n $(COVERAGE_WORKERS) --cov-append --cov-fail-under=0 $(call junitxml,coverage-python) $(call bed_fail)
 	@$(SAY) "pytest: serial_timing discriminators, -n0 (gate: $(COVERAGE_THRESHOLD)% lines+branches on the full fold)"
@@ -1234,6 +1242,7 @@ quick: ## (Dev) The scoped per-commit run: `make quick PATHS="<dirs or files>"` 
 	$(call bed_acquire,quick) $(QUICK_BED)
 	$(call bed_reap) $(QUICK_BED)
 	@mkdir -p $(JUNIT_DIR)/quick && rm -f $(QUICK_EMPTY) $(call bed_fail,$(QUICK_BED))
+	$(call module_guests) --if-selected "$(M_QUICK)" $(QUICK_BED) $(call bed_fail,$(QUICK_BED))
 	@$(SAY) "pytest: $(PATHS) (-n $(QUICK_WORKERS), no coverage)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest $(PATHS) -m "$(M_QUICK) and not serial_timing" --no-cov -n $(QUICK_WORKERS) $(call junitxml,quick) || { rc=$$?; if [ $$rc -eq 5 ]; then echo parallel >> $(QUICK_EMPTY); else ( exit $$rc ); fi; } $(call bed_fail,$(QUICK_BED))
 	@$(SAY) "pytest: $(PATHS) serial_timing twin, -n0"
@@ -1249,6 +1258,7 @@ quick-guards: ## (Dev) The repository guards — the `interpreter_agnostic` fami
 coverage-unix: ## Run the Unix-VM resource slice (incl. multi-hop) with a coverage report (no gate). Requires lab VMs. JUnit XML in reports/junit/coverage-unix/.
 	$(call bed_acquire,coverage-unix)
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "pytest: Unix-VM slice, incl. multi-hop (no gate)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_UNIX) and not serial_timing" $(call junitxml,coverage-unix) $(call bed_fail)
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "serial_timing and $(M_UNIX)" -n0 --cov-append --cov-report=html $(call junitxml,coverage-unix-serial) $(call bed_fail)
@@ -1294,6 +1304,7 @@ BROWSER_SHARD_ENV = $(if $(filter-out 1,$(BROWSER_WORKERS)),OTTO_BROWSER_SHARD=1
 coverage-bed: $(COVAPP_DIST) ## Run the bed half of `make coverage`'s selection (tests/integration and the e2e tests marked integration or embedded), uninstrumented, pass/fail: no floor: the whole selection in one run; its parts are `coverage-bed-unix`, `coverage-bed-modules` and `coverage-bed-guests`; all three are hosted (GitHub's `bed` check runs them). A local run requires lab VMs. JUnit XML in reports/junit/coverage-bed/ and reports/junit/coverage-bed-serial/.
 	$(call bed_acquire,coverage-bed)
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "pytest: the bed half of the coverage selection (-n $(COVERAGE_WORKERS), no coverage)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED) and not serial_timing" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed) $(call bed_fail)
 	@$(SAY) "pytest: serial_timing twin, -n0"
@@ -1325,6 +1336,7 @@ coverage-bed-unix: $(COVAPP_DIST) ## The unix part of `coverage-bed` (#1769): th
 coverage-bed-modules: $(COVAPP_DIST) ## The modules part of `coverage-bed` (#1769): the bed-half tests marked `bed_modules`, which load a kernel module on a host. Uninstrumented, pass/fail. Hosted: GitHub's `bed` check runs it on the two module guests (BED_LABS=modules); a local run takes test1 and test2 of the unix lab (lab VMs). JUnit XML in reports/junit/coverage-bed-modules/.
 	$(call bed_acquire_lab,coverage-bed-modules,$(MODULES_LAB))
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "pytest: the modules part of the bed selection (-n $(COVERAGE_WORKERS), no coverage)"
 	@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest -m "$(M_COVERAGE_BED_MODULES)" -n $(COVERAGE_WORKERS) --no-cov $(call junitxml,coverage-bed-modules) $(call bed_fail)
 	$(call bed_reap)
@@ -2125,6 +2137,7 @@ stability: ## Run the full stability/soak suite: no-VM concurrency, then real te
 repeat: ## Run the full local suite (unit + integration + e2e) under pytest-repeat (excludes `browser` — see note above M_HOSTLESS; run its soak separately). Local only; requires VMs. JUnit XML in reports/junit/repeat/. Override COUNT=N (default 10).
 	$(call bed_acquire,repeat)
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "pytest soak: full local suite, no browser (x$(COUNT), leak detector on)"
 	@$(LEAK_DETECT) uv run pytest \
 	    tests/unit tests/integration tests/e2e \
@@ -2173,6 +2186,9 @@ bed-lease: ## (Lab) Hold the bed from this shell for as long as the shell lives 
 
 bed-release: ## (Lab) Free the bed cell whoever holds it, naming what was evicted — the eviction of a run you KNOW is dead (a lease whose workers still run is kept by the lanes themselves).
 	@$(BED_LEASE) release --pid $$PPID --force
+
+module-guests: ## (Lab) Start the two module guests (ubumod1 behind test1, ubumod2 behind test2) and wait until both are ready: the lanes that load a kernel module do it themselves. Takes no lease and refuses without one: hold the bed first (`make bed-lease PURPOSE="..."`), stop them with `make bed-reap`. A bed whose guests were never provisioned is told the vagrant command to run.
+	$(call module_guests)
 
 bed-reap: ## (Lab) Clean the bed after a killed or interrupted run, under the lease: otto tunnels and tunnel-check echoes, impair timers and qdiscs, nc listeners, staging, orphan docker stacks and e2e images, a half-built coverage product, a console left logged in, then the whole-bed console health report (`RESTART_QEMU=1` also restarts the guests). Refuses a bed another live run holds. Every bed lane runs the same reap (without the health report) at its start and its green exit. BED_LABS=unix,chaos limits it to those labs of the bed.
 	$(call bed_acquire_view,bed-reap)
@@ -2597,6 +2613,7 @@ agent-skills: ## (Docs) Regenerate src/otto/.agents/skills from scripts/agent_sk
 docs-captures: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Refresh EVERY docs example capture, bed included (needs the lab VMs)
 	$(call bed_acquire_lab,docs-captures,$(CAPTURES_LABS))
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "docs example captures: full refresh (bed)"
 	@uv run python scripts/refresh_docs_captures.py $(call bed_fail)
 	$(call bed_reap)
@@ -2605,6 +2622,7 @@ docs-captures: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Refresh EVERY docs exa
 docs-captures-check: $(DASHBOARD_DIST) $(COVAPP_DIST) ## (Docs) Diff EVERY docs example capture against the bed. Hosted: GitHub runs it for src and example changes (`bed` check)
 	$(call bed_acquire_lab,docs-captures-check,$(CAPTURES_LABS))
 	$(call bed_reap)
+	$(call module_guests) $(call bed_fail)
 	@$(SAY) "docs example captures: full drift check (bed)"
 	@uv run python scripts/refresh_docs_captures.py --check $(call bed_fail)
 	$(call bed_reap)

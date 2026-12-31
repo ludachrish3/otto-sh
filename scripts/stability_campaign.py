@@ -6,6 +6,9 @@ JUnit output, and gates escalation (COUNT 1 -> 3 -> 10) on a clean stage.
 
 See docs/superpowers/specs/2026-06-06-merge-readiness-stability-verification-design.md
 The tier commands mirror the Makefile stability/nox targets; keep them in sync.
+
+Run it under the bed's lease (``make bed-lease PURPOSE="stability campaign"``): the full-suite
+tiers are nox sessions, which take none themselves and refuse to start without one.
 """
 
 from __future__ import annotations
@@ -69,6 +72,13 @@ class StageReport:
         # Genuinely clean: zero problems AND every expected JUnit report present
         # (a tier that crashed before writing its report must not look GREEN).
         return self.total == 0 and not self.missing
+
+
+def _add(total: StageReport, part: StageReport) -> None:
+    """Add one tier's findings to the stage's."""
+    for bucket, count in part.counts.items():
+        total.counts[bucket] += count
+    total.missing += part.missing
 
 
 def summarize_stage(xml_paths: list[Path]) -> StageReport:
@@ -166,6 +176,8 @@ def _run_tier(tier: Tier) -> None:
     Path("reports/junit/campaign").mkdir(parents=True, exist_ok=True)
     for j in tier.junit:
         Path(j).parent.mkdir(parents=True, exist_ok=True)
+        # An earlier run's report must not stand in for a tier that stops before it writes one.
+        Path(j).unlink(missing_ok=True)
     env = {**os.environ, **tier.env}
     # Never hard-kill: a SIGKILL'd embedded run wedges single-client consoles.
     subprocess.run(tier.argv, env=env, check=False)  # noqa: S603 — trusted args
@@ -174,7 +186,7 @@ def _run_tier(tier: Tier) -> None:
 def run_stage(count: int, *, breadth: bool, dry_run: bool) -> StageReport:
     """Run every tier for one stage at ``count`` repetitions and return a ``StageReport``."""
     tiers = build_tiers(count, breadth=breadth)
-    all_junit: list[Path] = []
+    report = StageReport()
     for tier in tiers:
         line = " ".join(shlex.quote(a) for a in tier.argv)
         env_pfx = " ".join(f"{k}={v}" for k, v in tier.env.items())
@@ -182,10 +194,10 @@ def run_stage(count: int, *, breadth: bool, dry_run: bool) -> StageReport:
         print(f"  $ {env_pfx + ' ' if env_pfx else ''}{line}")
         if not dry_run:
             _run_tier(tier)
-        all_junit.extend(Path(j) for j in tier.junit)
+            # Read before the next tier runs: two tiers may write the same report.
+            _add(report, summarize_stage([Path(j) for j in tier.junit]))
     if dry_run:
-        return StageReport()
-    report = summarize_stage(all_junit)
+        return report
     if report.missing:
         print(
             f"  WARNING: {len(report.missing)} expected JUnit report(s) missing "

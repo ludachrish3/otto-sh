@@ -18,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +69,42 @@ PLAYWRIGHT_OUTPUT_DIR = Path("reports/playwright")
 def _junitxml(session: nox.Session, group: str) -> str:
     """Return a `--junitxml=` arg pointing at reports/junit/<group>/<session>.xml."""
     return f"--junitxml={JUNIT_DIR / group / f'{session.name}.xml'}"
+
+
+# The bed cell's lab file: the Makefile's LAB_FILE, which reaches a session through the
+# environment only when it is named on the command line (`make LAB_FILE=... nox-unix`).
+# Pinned equal to the Makefile's by tests/unit/test_lane_invariants.py.
+DEFAULT_LAB_FILE = "tests/_fixtures/lab_data/tech1/lab.jsonnet"
+
+
+def _module_guests_argv(pid: int, environ: "Mapping[str, str]") -> "list[str]":
+    """Return the command that starts the module guests for the run of *pid*.
+
+    The Makefile's ``module_guests`` macro, spelled for a session: the lab file and the view
+    (``BED_LABS``) are the run's own, read from *environ*, where ``make`` leaves them.
+    """
+    labs = environ.get("BED_LABS", "")
+    return [
+        "python",
+        "-m",
+        "scripts.bed.module_guests",
+        "start",
+        "--lab",
+        environ.get("LAB_FILE") or DEFAULT_LAB_FILE,
+        *([f"--labs={labs}"] if labs else []),
+        "--pid",
+        str(pid),
+    ]
+
+
+def _start_module_guests(session: nox.Session) -> None:
+    """Start the module guests before the first leg of *session* that loads a module.
+
+    The run is this nox process: a descendant of the lane's ``make``, which holds the lease, so
+    both are one run for it, and every session of one nox run asks for the same starts (the
+    second finds the guests up and only checks them).
+    """
+    session.run(*_module_guests_argv(os.getpid(), os.environ))
 
 
 nox.options.default_venv_backend = "uv"
@@ -709,12 +746,14 @@ def tests_bed(session: nox.Session) -> None:
     cross-version bed leg. The hostless half on every non-primary Python is
     CI's (``tests_hostless_unit``, ``tests_hostless_e2e``). The
     ``interpreter_agnostic`` family is deselected (it runs on the primary
-    only). Requires the dev VM with Vagrant hosts up; not run in CI.
+    only). Requires the dev VM with Vagrant hosts up; not run in CI. The bed's lease must be
+    held (`make bed-lease`): the session starts the module guests under it.
     """
     # Bundles spelled by NAME, as in tests_hostless_unit: the lane scanners
     # expand `*MODULE_CONSTANT` only.
     parallel_junit = _junitxml(session, "nox-bed")
     serial_junit = _junitxml(session, "nox-bed-serial")
+    _start_module_guests(session)
     session.run("pytest", *TESTS_BED_TEST_ARGS, parallel_junit, *session.posargs, env=_LEAK_ENV)
     session.run("pytest", *TESTS_BED_SERIAL_ARGS, serial_junit, *session.posargs, env=_LEAK_ENV)
 
@@ -908,7 +947,8 @@ def tests_unit_repeat(session: nox.Session) -> None:
 def tests_unix(session: nox.Session) -> None:
     """Run the Unix-VM integration suite (incl. multi-hop) under each Python.
 
-    Requires the dev VM with Vagrant hosts up; not run in CI. No coverage gate
+    Requires the dev VM with Vagrant hosts up; not run in CI. The bed's lease must be held
+    (`make bed-lease`): the session starts the module guests under it. No coverage gate
     is enforced — a single environment exercises only a slice of otto. Bare
     positive selector, so `not stability and not chaos` are both required
     here rather than riding a catch-all's exclusion: tests/e2e/chaos/ shares
@@ -916,6 +956,7 @@ def tests_unix(session: nox.Session) -> None:
     session would co-select chaos scenarios that soft-reboot the leased host
     and blackhole SSH mid-suite (mirrors the Makefile's `M_UNIX`).
     """
+    _start_module_guests(session)
     session.run(
         "pytest",
         "-m",
@@ -1008,7 +1049,8 @@ def chaos_embedded(session: nox.Session) -> None:
 def tests_all(session: nox.Session) -> None:
     """Run the full suite — unit + integration + hops — under each supported Python.
 
-    Requires the dev VM with Vagrant hosts up; not run in CI. Pytest's
+    Requires the dev VM with Vagrant hosts up; not run in CI. The bed's lease must be held
+    (`make bed-lease`): the session starts the module guests under it. Pytest's
     default ``testpaths`` (from pyproject.toml) covers the full tree, so no
     path filter is passed here. `browser` is excluded (see module-level
     comment above) — run it via `nox -s dashboard` / `make dashboard`
@@ -1026,6 +1068,7 @@ def tests_all(session: nox.Session) -> None:
     """
     parallel_junit = _junitxml(session, "nox")
     serial_junit = _junitxml(session, "nox-all-serial")
+    _start_module_guests(session)
     if session.python == PRIMARY_PYTHON:
         session.run("pytest", *TESTS_ALL_TEST_ARGS, parallel_junit, *session.posargs)
         session.run("pytest", *TESTS_ALL_SERIAL_ARGS, serial_junit, *session.posargs)
@@ -2063,6 +2106,11 @@ def docs_captures(session: nox.Session) -> None:
     """Refresh or --check the Getting Started command captures (args pass through).
 
     ``nox -s docs_captures -- --check --labless`` is what the docs gate runs;
-    without ``--labless`` the bed must be reachable.
+    without ``--labless`` the bed must be reachable and its lease held (`make bed-lease`):
+    the session starts the module guests the captures reach, as ``make docs-captures`` does.
+    ``--list`` and ``--labless`` reach no bed and start nothing; a labless ``--only ID`` needs
+    ``--labless`` beside it, or the session starts the guests (and wants the lease).
     """
+    if not {"--labless", "--list"} & set(session.posargs):
+        _start_module_guests(session)
     session.run("python", "scripts/refresh_docs_captures.py", *session.posargs)
