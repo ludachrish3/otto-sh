@@ -997,3 +997,28 @@ def test_every_carrier_declares_the_marker_at_module_level_under_tests_unit() ->
     assert not decorated, f"`{_MARKER}` used below module level in: {decorated}"
     missing = [c for c in _LOAD_BEARING_CARRIERS if TESTS_ROOT / c not in carriers]
     assert not missing, f"load-bearing carriers lost the marker: {missing}"
+
+
+_RULES_TEST_FILE = "tests/unit/test_landing_ruleset.py"
+_RULES_DESELECTED = [
+    # GitHub leaves both out of its answer to a read-only token, so they are a release's alone.
+    "test_the_one_bypass_actor_is_the_admin_role_for_pull_requests_only",
+    "test_the_repository_merges_by_rebase_only",
+]
+
+
+def test_the_nightly_compares_the_live_merge_rules_with_the_committed_ones() -> None:
+    """The nightly's ``landing-rules`` job deselects exactly the tests the token cannot answer."""
+    nightly = yaml.safe_load((CHECKOUT_ROOT / ".github" / "workflows" / "nightly.yml").read_text())
+    job = nightly["jobs"]["landing-rules"]
+    assert job["permissions"] == {"contents": "read"}
+    assert job["env"] == {"GH_TOKEN": "${{ github.token }}", "OTTO_RULESET_CHECK": "1"}
+    assert "landing-rules" in nightly["jobs"]["report-failure"]["needs"]
+    runs = [step["run"] for step in job["steps"] if "pytest" in step.get("run", "")]
+    assert len(runs) == 1
+    deselected = re.findall(r"--deselect (\S+)", runs[0])
+    assert deselected == [f"{_RULES_TEST_FILE}::{name}" for name in _RULES_DESELECTED]
+    assert _RULES_TEST_FILE in runs[0].split()
+    source = (CHECKOUT_ROOT / _RULES_TEST_FILE).read_text()
+    for name in _RULES_DESELECTED:
+        assert re.search(rf"^def {name}\(", source, re.MULTILINE), name
