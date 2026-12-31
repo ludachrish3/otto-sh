@@ -1052,6 +1052,8 @@ def _provisioned_before_the_module_guests(bed: ChaosGuestBed) -> str:
     parts = [wrapper, unit, seed / "user-data", seed / "meta-data", seed / "network-config"]
     record = hashlib.sha256(b"".join(path.read_bytes() for path in parts)).hexdigest() + "\n"
     bed.record.write_text(record)
+    for path in (unit, conf, bed.record):
+        path.chmod(0o644)  # as the script leaves them, whatever the umask of this run
     return record
 
 
