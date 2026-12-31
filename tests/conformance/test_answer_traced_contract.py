@@ -25,6 +25,7 @@ from tests.conformance._answer import (
     CALLS,
     LEAK_PLACES,
     SETUP,
+    answer_domain,
     ask_follow_ups,
     assert_answers,
     assert_codes,
@@ -65,9 +66,18 @@ _KNOWN: "dict[tuple[str, str], Known | None]" = {
 }
 
 
+def applies(resolved: ResolvedCell) -> bool:
+    """A shell that can trace its commands (``trace_on_command``)."""
+    return resolved.vocabulary.trace_on_command is not None
+
+
+drawn = answer_domain
+"""The cells the draw keeps of a space, of those :func:`applies` takes."""
+
+
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """A cell of the answer domain whose shell can trace (``trace_on_command``)."""
-    return in_answer_domain(resolved) and resolved.vocabulary.trace_on_command is not None
+    """A cell of the answer domain whose shell can trace (:func:`applies`)."""
+    return in_answer_domain(resolved) and applies(resolved)
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":

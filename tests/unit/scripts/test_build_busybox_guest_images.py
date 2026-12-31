@@ -410,11 +410,8 @@ def test_the_builder_imports_under_bare_python3(tmp_path):
     layer it reaches through — ever grows a third-party import, this reds.
 
     Aimed at the BUILDER rather than at ``tests._fixtures.busybox``
-    directly, and that is the finding, not a convenience: ``tests/__init__``
-    imports pytest, so the pin layer is NOT importable by its own dotted
-    name off a bare interpreter. The builder's stdlib-only package shim is
-    what closes that gap, and pointing the differential here is what makes
-    dropping the shim red.
+    directly: the builder is what the guest's host runs, and its stdlib-only
+    package shim, which keeps ``tests/__init__`` from running, is part of it.
     """
     import subprocess
     import sys

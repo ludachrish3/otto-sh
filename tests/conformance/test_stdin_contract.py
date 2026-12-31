@@ -33,7 +33,7 @@ _STDIN_BUDGET_S = 5.0
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """The drawn cells this contract is about.
+    """A shell with a command that reads stdin (``stdin_eof_command``).
 
     A vocabulary with no ``stdin_eof_command`` has no command that reads stdin
     (the Zephyr shell runs no process with a stdin to read).

@@ -56,7 +56,7 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import partial
@@ -91,7 +91,9 @@ from tests.conformance._entry import (
 )
 from tests.conformance._lab_context import bed_lab_context
 from tests.conformance._output_cases import declared_exact_output
-from tests.conformance._resolved import ResolvedCell, SudoFact
+from tests.conformance._resolved import ResolvedCell, RouteFacts, SudoFact
+from tests.conformance._route_facts import host_route_facts
+from tests.conformance._venue import BED
 from tests.conformance._vocabulary import Vocabulary, vocabulary_for
 
 # The lab-data tech the bed venue is built from. `axis_space` and `axes_for`
@@ -475,16 +477,20 @@ def bed_scratch_dir(element: str) -> "Path | None":
     return _POSIX_SCRATCH_DIR
 
 
-def _unpinned_bed_host(element: str) -> "BaseHost":
+def _unpinned_bed_host(element: str, *, term: "str | None" = None) -> "BaseHost":
     """*element*'s host as its lab entry declares it, with no cell's pair pinned.
+
+    *term*, where given, is the one it is built for: what the way to a host depends on
+    (:func:`bed_route_facts`), its transfer left as the entry declares it.
 
     The construction :func:`bed_scratch_dir` and the login facts in
     :func:`bed_space` both read; see the former for why it is not
     :func:`build_bed_host`.
     """
     _ensure_custom_frames()
+    pin = {} if term is None else {"term": term}
     return create_host_from_dict(
-        dict(host_data(element, BED_TECH)), element=element_for(element, BED_TECH)
+        {**host_data(element, BED_TECH), **pin}, element=element_for(element, BED_TECH)
     )
 
 
@@ -727,6 +733,30 @@ class BedCell:
         return _opener_for(self.cell, options=options)()
 
 
+def bed_route_facts(cells: "Sequence[Cell]") -> "dict[Cell, RouteFacts]":
+    """The route facts of each of *cells*, read off a host otto builds from its lab entry.
+
+    One host per element and term, which is all the way to a host depends on, built
+    inside the lab context an opener installs, so its hop or console server resolves.
+    Nothing is opened.
+    """
+    hosts: "dict[tuple[str, str], BaseHost]" = {}
+    facts: "dict[Cell, RouteFacts]" = {}
+    with bed_lab_context(BED_TECH):
+        for cell in cells:
+            reached = (cell.element, cell.term)
+            if reached not in hosts:
+                hosts[reached] = _unpinned_bed_host(cell.element, term=cell.term)
+            facts[cell] = host_route_facts(
+                hosts[reached],
+                dict(host_data(cell.element, BED_TECH)),
+                venue=BED,
+                term=cell.term,
+                transfer=cell.transfer,
+            )
+    return facts
+
+
 def bed_topology() -> "list[BedCell]":
     """Every bed cell the lab data permits, in :func:`bed_space`'s order, with no evidence read.
 
@@ -852,7 +882,9 @@ def bed_space() -> "list[ResolvedCell]":
     words: dict[str, Vocabulary] = {}
     unpinned: dict[str, BaseHost] = {}
     resolved: list[ResolvedCell] = []
-    for bed_cell in bed_topology():
+    topology = bed_topology()
+    routes = bed_route_facts([bed_cell.cell for bed_cell in topology])
+    for bed_cell in topology:
         cell = bed_cell.cell
         if cell.element not in words:
             # Per ELEMENT because the QUESTION is per element --
@@ -906,6 +938,7 @@ def bed_space() -> "list[ResolvedCell]":
             open_shell_host=(
                 hooked(partial(_hooked_open, cell)) if cell.term == "ssh" and not proxied else None
             ),
+            route_facts=routes[cell],
         )
         resolved.append(_bed_legs(base, entry, family_of(host)))
     return resolved

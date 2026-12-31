@@ -60,6 +60,7 @@ from otto.testing import EXACT_OUTPUT_CASES, OutputCase
 from tests._fixtures._console_lock import GATE_NAME, RESOURCE_NAME, console_access
 from tests._fixtures.app_shells import RunAnsweredShell
 from tests._fixtures.bed_locks import BED_LOCK_ROOT_ENV
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.labdata import (
     element_of,
     entry_of,
@@ -97,6 +98,7 @@ from tests.conformance import (
     _output_cases,
     _owned_files,
     _path_domain,
+    _spaces,
 )
 from tests.conformance import _entry as _entry_module
 from tests.conformance import _vocabulary as _vocabulary_module
@@ -159,11 +161,11 @@ from tests.conformance._observation import (
     CONTROL,
     DOMAIN_EXCLUSION,
     OBSERVATION,
-    domain_exclusions,
 )
 from tests.conformance._owned_files import OwnedFileError, UnrecoveredError
 from tests.conformance._parts import NOT_THE_KNOWN, PartsFailed, parts_failed
 from tests.conformance._path_domain import NAME_LIMIT, path_domain
+from tests.conformance._recording import domain_exclusions
 from tests.conformance._resolved import (
     ELEVATION,
     OWN_LOGIN,
@@ -1414,23 +1416,21 @@ def _run_conformance(tmp_path, *, shape: str, breakage: str, lock_root: "str | N
     return subprocess.run(
         args,
         cwd=str(CHECKOUT_ROOT),
-        env={
-            **os.environ,
-            "PYTHONPATH": os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]),
-            # The ini addopts still apply; this only drops whatever the OUTER
-            # run was given, so the inner run's -n/-k are not fought over.
-            "PYTEST_ADDOPTS": "",
-            # Draw the whole hermetic space, so the `local` cell is present
-            # whatever seed the inner run picks.
-            "OTTO_CONFORMANCE_CELLS": "all",
-            # The console lock this run takes stays under *lock_root*, or the
-            # calling unit test's own bed-lock root, never beside a live lab
-            # session's. Named rather than inherited so a missing unit-tree
-            # fixture is a KeyError here.
-            BED_LOCK_ROOT_ENV: (
-                lock_root if lock_root is not None else os.environ[BED_LOCK_ROOT_ENV]
-            ),
-        },
+        env=conformance_child_env(
+            **{
+                "PYTHONPATH": os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]),
+                # Draw the whole hermetic space, so the `local` cell is present
+                # whatever seed the inner run picks.
+                "OTTO_CONFORMANCE_CELLS": "all",
+                # The console lock this run takes stays under *lock_root*, or the
+                # calling unit test's own bed-lock root, never beside a live lab
+                # session's. Named rather than inherited so a missing unit-tree
+                # fixture is a KeyError here.
+                BED_LOCK_ROOT_ENV: (
+                    lock_root if lock_root is not None else os.environ[BED_LOCK_ROOT_ENV]
+                ),
+            }
+        ),
         capture_output=True,
         text=True,
         timeout=600,
@@ -2129,6 +2129,36 @@ def test_the_answer_domain_keeps_every_element_and_term():
     }
 
 
+#: The cells the extra spaces add, each the only one of its host: a draw over a space that
+#: holds them keeps them all.
+EXTRA_CELLS_BED = [
+    "bed-container[alpine320-on-test3:ssh:scp]",
+    "bed-container[centos7-on-test1:ssh:scp]",
+    "bed-ftp-jail[test3-ftpjail:ssh:ftp]",
+]
+
+
+def _whole_bed_space() -> "list[ResolvedCell]":
+    """The bed's cells and every extra one, whichever venue this session is in."""
+    return [
+        *bed_space(),
+        *_container_cells.all_container_cells(),
+        *_ftp_jail_cell.all_ftp_jail_cells(),
+    ]
+
+
+def test_the_answer_draw_is_what_it_was():
+    """One cell per host and term of everything the bed resolves, the extra cells included."""
+    assert sorted(answer_domain(_whole_bed_space())) == sorted(
+        [*ANSWER_DOMAIN_BED, *EXTRA_CELLS_BED]
+    )
+
+
+def test_the_path_draw_is_what_it_was():
+    """An extra cell is a kind of its own, so it takes no other cell's place in the draw."""
+    assert sorted(path_domain(_whole_bed_space())) == sorted([*PATH_DOMAIN_BED, *EXTRA_CELLS_BED])
+
+
 _POSIX_ANSWER_BED = [label for label in ANSWER_DOMAIN_BED if not label.startswith("bed-zephyr")]
 _HOOKED_ANSWER_BED = [
     "bed-busybox[bb1350:ssh:shell]",
@@ -2158,7 +2188,7 @@ def test_each_answer_module_collects_its_pinned_cells(module, bed, hermetic, ven
     """Each answer module's ``applicable_cell``, over a venue's whole space, is its pin."""
     contract = importlib.import_module(f"tests.conformance.{module}")
     space = bed_space() if venue == "bed" else hermetic_space()
-    monkeypatch.setattr(_answer_helpers, "_venue_domain", lambda: answer_domain(space, venue))
+    monkeypatch.setattr(_answer_helpers, "_venue_domain", lambda draw: draw(space, venue))
     collected = sorted(cell_label(rc) for rc in space if contract.applicable_cell(rc))
     assert collected == (bed if venue == "bed" else hermetic)
 
@@ -2207,11 +2237,9 @@ def test_each_failure_module_collects_its_pinned_cells(contract, bed, hermetic, 
         assert Path(path).name in BED_ONLY_MODULES
         return
     monkeypatch.setattr(_container_cells, "current_venue", lambda: venue)
-    monkeypatch.setattr(
-        _conformance_conftest, "_SPACE", bed_space() if venue == "bed" else hermetic_space()
-    )
-    extras = _conformance_conftest.extras_of(vars(module))
-    selected = space_for(contract, _conformance_conftest.venue_space(extras))
+    monkeypatch.setattr(_spaces, "_SPACE", bed_space() if venue == "bed" else hermetic_space())
+    extras = _spaces.extras_of(vars(module))
+    selected = space_for(contract, _spaces.venue_space(extras))
     collected = sorted(cell_label(rc) for rc in selected if module.applicable_cell(rc))
     assert collected == (bed if venue == "bed" else hermetic)
 
@@ -2496,7 +2524,7 @@ class _RecordingMetafunc:
 
     ``config.stash`` and ``definition`` are REAL pytest objects and not
     stand-ins. The hook now also hands the COMPLEMENT of the domain to
-    ``tests/conformance/_observation.py``'s ``note_domain_exclusions``, which
+    ``tests/conformance/_recording.py``'s ``note_domain_exclusions``, which
     stashes it against the config under the contract's own nodeid; a double
     that answered a bare ``SimpleNamespace`` there would be a double that
     disagrees with pytest about the shape of the seam.

@@ -65,14 +65,16 @@ from tests.conformance._path_domain import (
     Known,
     in_path_domain,
     known_item_failure,
+    path_applies,
+    path_draw,
     path_name,
     run_token,
     use_name,
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._roundtrip import PAYLOAD
+from tests.conformance._spaces import extras_of
 from tests.conformance._transferred import first_byte_changed, local_bytes
-from tests.conformance.conftest import extras_of
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -85,9 +87,18 @@ _EXTRAS = extras_of(globals())
 _CHANGED_PAYLOAD = first_byte_changed(PAYLOAD)
 
 
+def applies(resolved: ResolvedCell) -> bool:
+    """A host with somewhere to put a file (:func:`path_applies`)."""
+    return path_applies(resolved)
+
+
+drawn = path_draw
+"""The cells the draw keeps of a space, of those :func:`applies` takes."""
+
+
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A host with somewhere to put a file, sampled per kind (:func:`in_path_domain`)."""
-    return in_path_domain(resolved, _EXTRAS)
+    return applies(resolved) and in_path_domain(resolved, _EXTRAS)
 
 
 _DUPLICATE_PARTS = (

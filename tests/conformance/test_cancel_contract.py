@@ -92,7 +92,7 @@ def cancel_stimulus(resolved: ResolvedCell, path: str) -> str:
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """The drawn cells this contract is about.
+    """A shell with a command that runs until it is cancelled, on a host that takes two clients.
 
     Two kinds are outside it. A vocabulary with no
     ``exec_pid_long_running_template`` has no command that keeps running

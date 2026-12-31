@@ -48,8 +48,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conformance import _container_cells, _controls, _entry, _ftp_jail_cell
-from tests.conformance._cells import resolve_space
+from tests.conformance import _container_cells, _controls, _entry
 from tests.conformance._console_safety import (
     SharedCpuLock,
     opens_a_single_client_console,
@@ -71,6 +70,7 @@ from tests.conformance._framing import (
 )
 from tests.conformance._known_failure import KnownFailure
 from tests.conformance._mints import ids_before, mint_mark, watch_mints
+from tests.conformance._obligations import excluded
 from tests.conformance._observable import note_observable as _note_observable
 from tests.conformance._observation import (
     FRAME_EXPECTED,
@@ -78,18 +78,22 @@ from tests.conformance._observation import (
     FRAME_MISSING,
     OBSERVATION,
     contract_of,
+    observations_dir,
+    run_id,
+)
+from tests.conformance._recording import (
     domain_exclusion_records,
     note_domain_exclusions,
-    observations_dir,
     phase_reports,
     planned_record,
     record_phase,
-    run_id,
+    refuse_mixed_selection,
     write_domain_exclusions,
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
 from tests.conformance._sinks import KnownLeak, watched_sinks
+from tests.conformance._spaces import EXTRA_CELLS, extras_of, venue_space
 from tests.conformance._transferred import local_work
 from tests.conformance._venue import (
     BED,
@@ -114,66 +118,6 @@ collect_ignore: "list[str]" = [] if current_venue() == BED else list(BED_ONLY_MO
 watch_mints()
 
 _CONFORMANCE_ROOT = Path(__file__).parent
-
-# Resolved once, at conftest import, because the sampler draws from it and
-# pytest needs the parameter list before collection finishes.
-# Cheap enough to sit on the collection path of every path-less run in the
-# suite: measured at 0.01s for the hermetic venue's 8 cells, because
-# `_cells.resolve_space` deliberately starts no daemon and fetches nothing at
-# resolve time. The BED venue's 55 cells resolve in 0.018s once imported
-# (re-measured after the console rows; 0.06s cold and 0.011s warm when the
-# space was 51) — RE-MEASURED, and the host-build count in this comment was
-# wrong before: it is 65 builds through otto's factory over 16 distinct
-# elements, not nineteen. Three questions are asked per element (its kind, its
-# scratch directory and its vocabulary, each of which builds the host to read
-# otto's answer) on top of the menus `axis_space` reads per lab, and `test1`
-# is crossed under two labs. That cost is paid only under
-# `OTTO_CONFORMANCE_BED=1`, which no default lane sets.
-_SPACE = resolve_space()
-
-# An empty space is the one failure this suite could not otherwise report. Every
-# contract would be parametrized over nothing, collect zero items, and the lane
-# would pass — the "green run that asserted nothing" that the whole venue design
-# exists to make impossible. Written for "the venue that can shrink", which now
-# exists: `hermetic_space()` always contains the local cell and `bed_space()`
-# cannot come back empty either (`axis_space` RAISES on a lab no host declares),
-# so neither venue can fire this from real data — which is why
-# `tests/unit/test_conformance_cells.py` injects an empty bed space and observes
-# this refusal, rather than leaving it as a check nothing has ever reached.
-if not _SPACE:
-    raise RuntimeError(
-        "the conformance venue resolved ZERO cells, so every contract below would "
-        "be parametrized over nothing and the lane would report green having "
-        "asserted nothing -- see tests/conformance/_cells.py"
-    )
-
-
-#: The names a contract module may set True to also draw an extra space of
-#: cells, each with that space and the word its draw is logged with. Absent or
-#: False: the module draws exactly what it would if the extra cells did not exist.
-_EXTRA_CELLS: "dict[str, tuple[Callable[[], list[ResolvedCell]], str]]" = {
-    "CONTAINER_CELLS": (_container_cells.container_space, "containers"),
-    "FTP_JAIL_CELLS": (_ftp_jail_cell.ftp_jail_space, "ftp-jail"),
-}
-
-
-def extras_of(names: "Mapping[str, object]") -> "tuple[str, ...]":
-    """The names of :data:`_EXTRA_CELLS` a module's *names* set True, in that table's order."""
-    return tuple(name for name in _EXTRA_CELLS if names.get(name, False) is True)
-
-
-def venue_space(extras: "tuple[str, ...]" = ()) -> "list[ResolvedCell]":
-    """The venue's resolved space, the one every draw here is taken from.
-
-    With *extras* (names of :data:`_EXTRA_CELLS`), a copy of it with those
-    spaces added; the venue's own list is never widened. A contract module
-    that judges a cell against the whole space reads this rather than
-    resolving a second time.
-    """
-    if not extras:
-        return _SPACE
-    return [*_SPACE, *(cell for name in extras for cell in _EXTRA_CELLS[name][0]())]
-
 
 _DRAWN_KEY = pytest.StashKey["list[ResolvedCell]"]()
 
@@ -203,9 +147,10 @@ def _drawn_cells(config) -> "list[ResolvedCell]":
     drawn = config.stash.get(_DRAWN_KEY, None)
     if drawn is None:
         seed = root_seed(config)
-        drawn = draw(_SPACE, cell_budget(), seed)
+        space = venue_space()
+        drawn = draw(space, cell_budget(), seed)
         config.stash[_DRAWN_KEY] = drawn
-        log_draw(current_venue(), _SPACE, drawn, seed)
+        log_draw(current_venue(), space, drawn, seed)
     return drawn
 
 
@@ -226,7 +171,7 @@ def _adding(config, extras: "tuple[str, ...]") -> "tuple[str, ...]":
     """The names of *extras* whose space holds a cell in this venue, asked once per session."""
     memo = config.stash.setdefault(_ADDING_EXTRAS_KEY, {})
     if extras not in memo:
-        memo[extras] = tuple(name for name in extras if _EXTRA_CELLS[name][0]())
+        memo[extras] = tuple(name for name in extras if EXTRA_CELLS[name][0]())
     return memo[extras]
 
 
@@ -246,9 +191,9 @@ def _drawn_for(config, contract: str, *, extras: "tuple[str, ...]" = ()) -> "lis
     (``_drawn_cells`` keeps its own). A contract with legs and no entries
     raises here, at collection (:func:`~tests.conformance._entry.selection_of`).
 
-    *extras* (the names of :data:`_EXTRA_CELLS` a module sets, :func:`extras_of`)
+    *extras* (the names of :data:`EXTRA_CELLS` a module sets, :func:`extras_of`)
     draws from :func:`venue_space` with those cells added to a COPY of the
-    venue's space, never to ``_SPACE``, memoised per extras and selection;
+    venue's space, never to the venue's own list, memoised per extras and selection;
     marked or not, such a draw is logged once, naming each extra. An extra
     whose space is empty in this venue adds nothing and is not one: a module
     whose extras all are draws exactly what it would without them, the
@@ -272,7 +217,7 @@ def _drawn_for(config, contract: str, *, extras: "tuple[str, ...]" = ()) -> "lis
         memo[key] = drawn
         entries = f" entries={','.join(selection.entries)}" if selection.entries else ""
         legs = f" legs={','.join(selection.legs)}" if selection.legs else ""
-        added = "".join(f" +{_EXTRA_CELLS[name][1]}" for name in extras)
+        added = "".join(f" +{EXTRA_CELLS[name][1]}" for name in extras)
         log_draw(f"{current_venue()}{entries}{legs}{added}", space, drawn, seed)
     return drawn
 
@@ -401,7 +346,7 @@ def pytest_generate_tests(metafunc):
     over its entries' projected draw instead (:func:`_drawn_for`), and the
     domain and expected-failure hooks then receive each cell WITH its entry.
 
-    A module that sets a name of :data:`_EXTRA_CELLS` True also draws that
+    A module that sets a name of :data:`EXTRA_CELLS` True also draws that
     space's cells (:func:`_drawn_for`); any other module draws none.
 
     A domain that narrows the draw to NOTHING raises rather than
@@ -430,18 +375,20 @@ def pytest_generate_tests(metafunc):
         # The complement, remembered before it disappears. An excluded cell
         # generates no item, so `pytest_runtest_makereport` can never see it --
         # and the matrix's `not_observable` list has no other source. See
-        # `tests/conformance/_observation.py`.
+        # `tests/conformance/_recording.py`.
+        # Once per key the contract cannot be asked at, and never for a cell its own draw
+        # left out (`_obligations.excluded`).
         # Only the ones this run's part owns: the other part writes its own, and an
         # empty domain below is still judged over the whole draw.
         part = _part_of_run()
         note_domain_exclusions(
             metafunc.config,
             metafunc.definition.nodeid,
-            [
-                resolved
-                for resolved in drawn
-                if resolved not in within and (part is None or part_of_cell(resolved) == part)
-            ],
+            excluded(
+                metafunc.definition.nodeid,
+                metafunc.module,
+                [cell for cell in drawn if part is None or part_of_cell(cell) == part],
+            ),
         )
         if not within:
             raise RuntimeError(
@@ -580,7 +527,7 @@ def pytest_collection_finish(session):
     list left after ``-m`` and ``-k`` have deselected. Then, for a run with an id, say
     which records it will leave (:func:`_write_run_manifest`).
     """
-    _container_cells.refuse_mixed_selection(session.items)
+    refuse_mixed_selection(session.items)
     _write_run_manifest(session)
 
 
@@ -588,7 +535,7 @@ def _write_run_manifest(session) -> None:
     """Write the list of records this run owes, before its first test, when it has an id.
 
     One entry per selected item that leaves a record (:func:`planned_record`, the same
-    decision :func:`~tests.conformance._observation.record_phase` writes by), then one per
+    decision :func:`~tests.conformance._recording.record_phase` writes by), then one per
     drawn cell a contract excluded, for each contract with a selected observation item and
     only for the cells this run's part owns: the rule :func:`write_domain_exclusions` writes
     by (the list and its check are `tests/conformance/_evidence.py`). Nothing is written for a
@@ -1088,7 +1035,7 @@ def pytest_sessionfinish(session, exitstatus):
     At session finish because the gate is "a contract this process actually
     ran": an exclusion record says *this run exercised contract C and cell X
     was outside its domain*, and only the completed run knows the first half.
-    See ``tests/conformance/_observation.py`` for why the excluded cells
+    See ``tests/conformance/_recording.py`` for why the excluded cells
     cannot be recovered from any report hook.
 
     Then removes the containers this process started for the container

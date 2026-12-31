@@ -27,13 +27,19 @@ alone would not keep.
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import pytest
 
 from otto.host.host import BaseHost
 from tests.conformance import _vocabulary
-from tests.conformance._answer import assert_own_round, follow_up, in_answer_domain, round_frame
+from tests.conformance._answer import (
+    answer_domain,
+    assert_own_round,
+    follow_up,
+    in_answer_domain,
+    round_frame,
+)
 from tests.conformance._entry import has_terminal, opened
 from tests.conformance._halves import refuses
 from tests.conformance._known_failure import KnownFailure
@@ -77,13 +83,20 @@ _KNOWN: "dict[tuple[str, str], Known | None]" = {
 }
 
 
+def applies(resolved: ResolvedCell) -> bool:
+    """A shell with a prompt to expect, on a terminal that shows it."""
+    return resolved.vocabulary.shell_prompt_pattern is not None and has_terminal(resolved)
+
+
+def drawn(space: "Sequence[ResolvedCell]", venue: str) -> "frozenset[str]":
+    """The labels the draw keeps: the answer contracts' of *space*, and the two measured reading
+    both in round one."""
+    return answer_domain(space, venue) | PROMPT_AND_ANSWER_IN_ROUND_ONE
+
+
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A cell of the answer domain, or one measured reading both in round one, with a prompt."""
-    return (
-        (in_answer_domain(resolved) or cell_label(resolved) in PROMPT_AND_ANSWER_IN_ROUND_ONE)
-        and resolved.vocabulary.shell_prompt_pattern is not None
-        and has_terminal(resolved)
-    )
+    return in_answer_domain(resolved, drawn) and applies(resolved)
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":

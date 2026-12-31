@@ -60,7 +60,6 @@ did not draw a cell says nothing about it).
 
 import ast
 import json
-import os
 import re
 import subprocess
 import sys
@@ -68,6 +67,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import axes_for, axis_space
 from tests.conformance._bed import BED_LABS, bed_space
@@ -108,6 +108,37 @@ Format 2 gave every ``observed_cells`` entry its own ``observable``, and an
 CELL_FIXTURE = "resolved_cell"
 
 
+MAIN = "main"
+"""The venue's own cells, which every row is asked on."""
+
+CONTAINERS = "containers"
+"""The container cells of the bed (``tests/conformance/_container_cells.py``)."""
+
+FTP_JAIL = "ftp-jail"
+"""The bed's chrooted ftp cell (``tests/conformance/_ftp_jail_cell.py``)."""
+
+
+@dataclass(frozen=True)
+class Domain:
+    """The cells, entries and legs a row is asked on at all.
+
+    Collection takes them from the contract's markers and its module's flags, which
+    stay the source; ``tests/unit/test_conformance_route.py`` holds each row to them.
+    What is owed is listed from here, so a marker lost from a module is seen as
+    evidence that was not collected.
+    """
+
+    spaces: "tuple[str, ...]" = (MAIN,)
+    """The groups of cells: :data:`MAIN`, and each extra group the row also asks."""
+
+    entries: "tuple[str, ...]" = ()
+    """The entries each cell is asked through; empty for a row whose item takes the cell
+    whole and picks its own calls."""
+
+    legs: "tuple[str, ...]" = ()
+    """The further logins each entry is asked through."""
+
+
 @dataclass(frozen=True)
 class Surface:
     """One conformance contract, as a matrix row."""
@@ -116,6 +147,38 @@ class Surface:
     title: str
     contract: str
     """The contract's pytest nodeid, without its ``[cell]`` parametrization."""
+
+    observes: "frozenset[str]"
+    """The axes of a route (``otto.testing.route.AXES``) the row's result can differ by. Two
+    routes alike on all of them need one answer, so a measurement over either is
+    evidence for both. An axis is left out only where nothing the contract asserts can
+    see it: a command's answer does not depend on how files move."""
+
+    domain: Domain
+    """What the row is asked on at all."""
+
+
+_BASE = frozenset(
+    {
+        "specimen",
+        "profile",
+        "host_class",
+        "connection",
+        "path",
+        "command_frame",
+        "landing",
+        "login",
+    }
+)
+
+COMMAND = _BASE
+"""What a row about a command observes when one item goes through several entries itself."""
+
+COMMAND_BY_ENTRY = _BASE | {"entry"}
+"""What a row about a command observes when each item goes through one entry."""
+
+TRANSFER = _BASE | {"transfer"}
+"""What a row about moving a file observes: its result can differ by backend."""
 
 
 #: nodeid -> (row id, human title). Order is the rendered row order, and it is
@@ -130,6 +193,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_exec_contract.py::test_exec_reports_the_documented_exit_code"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="exec-framing",
@@ -137,6 +202,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_exec_contract.py::test_exec_frames_output_without_prompt_noise"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="exec-output-exact",
@@ -144,6 +211,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_output_contract.py::test_a_commands_value_is_its_exact_output"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="frame-output",
@@ -152,6 +221,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_frame_contract.py"
             "::test_output_of_every_shape_keeps_the_frame_hidden"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("run", "exec"), legs=("proxied",)),
     ),
     Surface(
         id="frame-session",
@@ -160,6 +231,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_frame_session_contract.py"
             "::test_a_named_session_keeps_the_frame_hidden"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("run",), legs=("proxied",)),
     ),
     Surface(
         id="frame-identity",
@@ -168,6 +241,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_frame_identity_contract.py"
             "::test_each_way_in_keeps_the_frame_hidden"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec"), legs=("proxied",)),
     ),
     Surface(
         id="frame-app-shell",
@@ -176,11 +251,15 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_frame_app_shell_contract.py"
             "::test_an_application_shell_keeps_the_frame_hidden"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run",), legs=("proxied",)),
     ),
     Surface(
         id="login-frame",
         title="login: none of otto's command frame on the terminal or in session.log",
         contract="tests/conformance/test_frame_login_contract.py::test_a_login_shows_no_frame",
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("login",), legs=("proxied",)),
     ),
     Surface(
         id="exec-failure-in-sequence",
@@ -189,6 +268,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_exec_contract.py"
             "::test_a_failing_command_is_not_reported_as_success"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run",)),
     ),
     Surface(
         id="exec-signal-exit",
@@ -197,6 +278,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_signal_contract.py"
             "::test_a_command_killed_by_a_signal_reports_128_plus_n"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="exec-isolated",
@@ -205,6 +288,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_state_contract.py"
             "::test_an_exec_starts_from_its_own_state_and_leaves_none"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("exec",)),
     ),
     Surface(
         id="run-keeps-state",
@@ -213,6 +298,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_state_contract.py"
             "::test_what_one_run_does_to_its_session_the_next_run_sees"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run",)),
     ),
     Surface(
         id="exec-stdin",
@@ -221,6 +308,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_stdin_contract.py"
             "::test_an_exec_without_expects_reads_end_of_file"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("exec",)),
     ),
     Surface(
         id="exec-concurrent",
@@ -229,6 +318,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_concurrency_contract.py"
             "::test_concurrent_execs_each_return_their_own_result"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("exec",)),
     ),
     Surface(
         id="exec-cancel",
@@ -237,11 +328,15 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_cancel_contract.py"
             "::test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("exec",)),
     ),
     Surface(
         id="exec-log",
         title="exec: the host log receives the lines of a command's value",
         contract="tests/conformance/test_log_contract.py::test_the_log_receives_the_lines_of_value",
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="exec-dry-run",
@@ -250,6 +345,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_dry_run_contract.py"
             "::test_a_dry_run_reaches_no_device_and_returns_one_shape"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="exec-options",
@@ -258,6 +355,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_options_contract.py"
             "::test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="identity-command",
@@ -266,6 +365,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_identity_command_contract.py"
             "::test_a_command_runs_as_the_user_it_names"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec"), legs=("proxied", "chained")),
     ),
     Surface(
         id="identity-login",
@@ -274,6 +375,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_identity_login_contract.py"
             "::test_a_login_lands_as_the_user_it_names"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("login",)),
     ),
     Surface(
         id="identity-login-library",
@@ -284,6 +387,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_identity_login_library_contract.py"
             "::test_a_library_login_lands_as_the_user_it_is_for"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("login",)),
     ),
     Surface(
         id="identity-transfer",
@@ -292,6 +397,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_identity_transfer_contract.py"
             "::test_a_transfer_runs_as_the_user_it_names"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="typed-input",
@@ -300,6 +407,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_input_contract.py"
             "::test_a_typed_command_reaches_the_shell_byte_for_byte"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="terminal-switch",
@@ -310,6 +419,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_terminal_contract.py"
             "::test_a_command_sees_the_terminal_mode_it_asked_for"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
     Surface(
         id="transfer-roundtrip",
@@ -317,6 +428,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_preserves_content"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-mode",
@@ -325,6 +438,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_transfer_contract.py"
             "::test_put_lands_the_documented_mode_on_the_host"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="put-placement",
@@ -333,6 +448,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_put_placement_contract.py"
             "::test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-progress",
@@ -341,6 +458,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_progress_contract.py"
             "::test_progress_events_track_the_bytes_in_both_directions"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-recursive",
@@ -348,6 +467,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_transfer_contract.py::test_put_get_roundtrip_recursive_tree"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-concurrent",
@@ -356,6 +477,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_transfer_contract.py"
             "::test_put_get_batch_lands_every_file_in_both_modes"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-missing-dir",
@@ -364,6 +487,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_transfer_contract.py"
             "::test_put_and_get_into_a_missing_directory_tell_the_truth"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-path-checksum",
@@ -371,11 +496,15 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_path_contract.py::test_each_half_of_a_transfer_is_the_source"
         ),
+        observes=TRANSFER,
+        domain=Domain(spaces=(MAIN, FTP_JAIL)),
     ),
     Surface(
         id="transfer-path-space",
         title="transfer: a name with a space is one file, on put and on get",
         contract="tests/conformance/test_path_contract.py::test_a_name_with_a_space_is_one_file",
+        observes=TRANSFER,
+        domain=Domain(spaces=(MAIN, FTP_JAIL)),
     ),
     Surface(
         id="transfer-path-duplicate",
@@ -386,6 +515,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_path_contract.py"
             "::test_two_sources_with_one_name_do_not_replace_each_other"
         ),
+        observes=TRANSFER,
+        domain=Domain(spaces=(MAIN, FTP_JAIL)),
     ),
     Surface(
         id="transfer-path-relative",
@@ -394,6 +525,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_path_home_contract.py"
             "::test_a_relative_path_is_taken_from_the_home"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-path-relative-user",
@@ -402,6 +535,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_path_home_user_contract.py"
             "::test_a_relative_path_is_taken_from_the_named_user_s_home"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-path-tilde",
@@ -410,6 +545,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_path_home_contract.py"
             "::test_a_tilde_is_the_home_and_a_named_home_is_refused"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="transfer-path-semicolon",
@@ -417,6 +554,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_path_home_contract.py::test_a_semicolon_is_part_of_the_name"
         ),
+        observes=TRANSFER,
+        domain=Domain(),
     ),
     Surface(
         id="failure-long-exec",
@@ -425,6 +564,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_failure_long_exec_contract.py"
             "::test_a_4000_character_exec_gives_its_own_result"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("exec",)),
     ),
     Surface(
         id="failure-container-stop",
@@ -433,6 +574,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_failure_container_stop_contract.py"
             "::test_a_stopped_container_exec_leaves_no_command_running"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(spaces=(MAIN, CONTAINERS), entries=("exec",)),
     ),
     Surface(
         id="answer-follow-up",
@@ -440,6 +583,8 @@ SURFACES: "tuple[Surface, ...]" = (
         contract=(
             "tests/conformance/test_answer_contract.py::test_a_follow_up_returns_only_its_own_answer"
         ),
+        observes=COMMAND,
+        domain=Domain(),
     ),
     Surface(
         id="answer-traced-prior",
@@ -448,6 +593,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_answer_traced_contract.py"
             "::test_a_prior_set_x_leaves_each_answer_its_own"
         ),
+        observes=COMMAND,
+        domain=Domain(),
     ),
     Surface(
         id="answer-traced-at-open",
@@ -456,6 +603,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_answer_traced_at_open_contract.py"
             "::test_a_shell_traced_at_open_leaves_each_answer_its_own"
         ),
+        observes=COMMAND,
+        domain=Domain(),
     ),
     Surface(
         id="answer-first-expect",
@@ -464,6 +613,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_answer_expect_contract.py"
             "::test_each_expect_returns_its_own_round"
         ),
+        observes=COMMAND,
+        domain=Domain(),
     ),
     Surface(
         id="answer-backreference",
@@ -472,6 +623,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_answer_backreference_contract.py"
             "::test_a_backreference_in_expects_compiles_and_answers_once"
         ),
+        observes=COMMAND,
+        domain=Domain(),
     ),
     Surface(
         id="timeout",
@@ -480,6 +633,8 @@ SURFACES: "tuple[Surface, ...]" = (
             "tests/conformance/test_timeout_contract.py"
             "::test_a_command_exceeding_its_budget_fails_the_documented_way"
         ),
+        observes=COMMAND_BY_ENTRY,
+        domain=Domain(entries=("run", "exec")),
     ),
 )
 
@@ -949,8 +1104,6 @@ _COLLECT_ARGS = (
     "--collect-only",
     "-q",
     "--no-cov",
-    "-p",
-    "no:randomly",
     "-n0",
     "-p",
     "no:cacheprovider",
@@ -958,7 +1111,12 @@ _COLLECT_ARGS = (
 
 
 def collect_conformance_nodeids(
-    *, bed: bool, part: "str | None" = None, observations: "Path | None" = None
+    *,
+    bed: bool,
+    part: "str | None" = None,
+    observations: "Path | None" = None,
+    cells: str = "all",
+    seed: "int | None" = None,
 ) -> "list[str]":
     """Every nodeid ``tests/conformance`` really collects, in the named venue, in order.
 
@@ -975,19 +1133,21 @@ def collect_conformance_nodeids(
     run's list of expected records, which a collection writes beside its records and which
     this gives the run id ``collect-<part or whole>`` so that it does. No host is opened.
 
+    *cells* is ``OTTO_CONFORMANCE_CELLS``: every cell, or how many to draw, which *seed*
+    then decides. A collection that fails is an error here, whatever it printed: the ids of
+    the modules that did collect would read as a smaller selection.
+
     Collects rather than runs: MEASURED 2026-08-24, the bed venue's whole
     565-item collection takes 0.20s (1.06s wall including interpreter start)
     and opens nothing -- ``bed_space`` builds hosts through otto's factory to
     read their axes, and never connects.
     """
-    env = {
-        **os.environ,
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTEST_ADDOPTS": "",
-        "OTTO_CONFORMANCE_CELLS": "all",
-    }
-    for name in ("OTTO_CONFORMANCE_BED", "OTTO_CONFORMANCE_PART", "OTTO_CONFORMANCE_RUN"):
-        env.pop(name, None)
+    env = conformance_child_env(PYTHONDONTWRITEBYTECODE="1", OTTO_CONFORMANCE_CELLS=cells)
+    draw = (
+        ("-p", "no:randomly")
+        if seed is None
+        else (f"--randomly-seed={seed}", "--randomly-dont-reorganize")
+    )
     if bed:
         env["OTTO_CONFORMANCE_BED"] = "1"
     if part is not None:
@@ -996,7 +1156,7 @@ def collect_conformance_nodeids(
         env["OTTO_CONFORMANCE_OBSERVATIONS"] = str(observations)
         env["OTTO_CONFORMANCE_RUN"] = f"collect-{part or 'whole'}"
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", str(CONFORMANCE_ROOT), *_COLLECT_ARGS],
+        [sys.executable, "-m", "pytest", str(CONFORMANCE_ROOT), *_COLLECT_ARGS, *draw],
         env=env,
         cwd=str(CHECKOUT_ROOT),
         capture_output=True,
@@ -1004,6 +1164,12 @@ def collect_conformance_nodeids(
         timeout=600,
         check=False,
     )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"collecting tests/conformance (bed={bed}, part={part}, cells={cells}, "
+            f"seed={seed}) exited {result.returncode}, so its ids are not the whole "
+            f"selection:\n{result.stdout}\n{result.stderr}"
+        )
     nodeids = [
         line.strip()
         for line in result.stdout.splitlines()

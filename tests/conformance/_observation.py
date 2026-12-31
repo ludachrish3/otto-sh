@@ -96,27 +96,23 @@ and no hook here ever sees it. That is the "dropped, not skipped" rule of
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import TypeVar
-
-import pytest
+from typing import TYPE_CHECKING
 
 from otto.utils import atomic_write_bytes
 from tests._ambient_env import ambient
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import SURFACES, Surface, discover_profiles
-from tests.conformance._controls import control_surface_of_item, marks_a_positive_control
-from tests.conformance._observable import observable_of
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
-_T = TypeVar("_T")
-"""What a stash slot holds: the key's type and its factory's return, tied together."""
+if TYPE_CHECKING:
+    import pytest
 
 FORMAT = 2
 """The record's document version, spelled the way the matrix artifact spells
@@ -365,11 +361,6 @@ def failure_summary(reports: "dict[str, pytest.TestReport]") -> "str | None":
     return f"{phase}: {(marked or lines)[-1]}"[:RECORD_SUMMARY_LIMIT]
 
 
-def phase_reports(item: pytest.Item) -> "dict[str, pytest.TestReport]":
-    """The phase reports :func:`record_phase` has kept for *item* so far, by phase."""
-    return item.stash.get(_PHASE_REPORTS, {})
-
-
 def today() -> str:
     """The measurement date, ISO, matching the artifact's ``as_of`` pattern.
 
@@ -614,34 +605,6 @@ def read_records(directory: Path) -> "list[dict]":
     ]
 
 
-# ── pytest wiring ────────────────────────────────────────────────────────────
-#
-# The hooks themselves are one-liners in ``tests/conformance/conftest.py``, the
-# way ``tests/conftest.py`` wires the retry wrapper: a hook body is the one
-# place a unit test cannot reach, so everything a unit test must be able to
-# assert about lives here as a plain function.
-
-_PHASE_REPORTS = pytest.StashKey["dict[str, pytest.TestReport]"]()
-"""Per ITEM: its setup/call/teardown reports, accumulated until all three exist."""
-
-_EXCLUSIONS = pytest.StashKey["dict[str, list[ResolvedCell]]"]()
-"""Per CONFIG: contract nodeid -> the drawn cells its domain excluded.
-
-Captured at parametrization because that is the only moment the information
-exists: an excluded cell generates NO item, so no report hook can ever see it.
-"""
-
-_OBSERVED_CONTRACTS = pytest.StashKey["set[str]"]()
-"""Per CONFIG: the contracts this PROCESS actually produced an observation for.
-
-What gates the exclusion records. An exclusion says "this run exercised
-contract C, and cell X was outside its domain"; a process that ran none of C's
-items has not earned that sentence -- and ``make coverage``'s path-less legs
-collect this tree and then deselect every item of it, so the ungated version
-would have every unit lane in the suite writing conformance evidence.
-"""
-
-
 def contract_of(nodeid: str) -> str:
     """*nodeid* without its parametrization -- the matrix row's own id.
 
@@ -650,164 +613,3 @@ def contract_of(nodeid: str) -> str:
     one would keep half the label.
     """
     return nodeid.split("[", 1)[0]
-
-
-def _slot(config: "pytest.Config", key: "pytest.StashKey[_T]", empty: "Callable[[], _T]") -> "_T":
-    """Answer *config*'s stash entry for *key*, creating it from *empty* the first time.
-
-    ANNOTATED RATHER THAN SUPPRESSED. This carried a bare
-    ``# type: ignore[no-untyped-def]`` from the task that wrote it, which is a
-    suppression with no justification beside it -- and it survived because that
-    task's own audit ran a bare ``git diff`` AFTER committing, so it was
-    grepping an empty diff. The generic is what the ignore was standing in for:
-    the key's parameter and the factory's return are the same type, which is
-    exactly what makes the two call sites below safe.
-    """
-    value = config.stash.get(key, None)
-    if value is None:
-        value = empty()
-        config.stash[key] = value
-    return value
-
-
-def note_domain_exclusions(
-    config: pytest.Config, contract: str, excluded: "list[ResolvedCell]"
-) -> None:
-    """Remember which drawn cells *contract* declared outside its domain."""
-    if excluded:
-        _slot(config, _EXCLUSIONS, dict)[contract] = list(excluded)
-
-
-def domain_exclusions(config: pytest.Config) -> "dict[str, list[ResolvedCell]]":
-    """What :func:`note_domain_exclusions` recorded on *config*, contract by contract."""
-    return config.stash.get(_EXCLUSIONS, None) or {}
-
-
-def record_kind_of(item: pytest.Item) -> "tuple[str, str | None] | None":
-    """The kind of record *item* leaves: ``(CONTROL, surface)`` or ``(OBSERVATION, None)``.
-
-    ``None`` for a control whose marker names no readable surface, which leaves no record.
-    THE ONE DECISION, read by :func:`record_phase` when it writes and by :func:`planned_record`
-    when the run says beforehand what it will write.
-    """
-    if marks_a_positive_control(item):
-        surface = control_surface_of_item(item)
-        return None if surface is None else (CONTROL, surface)
-    return OBSERVATION, None
-
-
-def planned_record(item: pytest.Item, resolved: ResolvedCell, venue: str) -> "dict | None":
-    """The identity fields of the record *item* will leave on *resolved*, or ``None`` for none.
-
-    What :func:`record_filename` names a record by, with no outcome: the same fields
-    :func:`record_phase` writes, which is what lets a run list its records before the first test.
-    """
-    planned = record_kind_of(item)
-    if planned is None:
-        return None
-    kind, surface = planned
-    record = _common(kind, resolved, venue, contract_of(item.nodeid))
-    if surface is not None:
-        record["surface"] = surface
-    return record
-
-
-def record_phase(
-    item: pytest.Item,
-    report: "pytest.TestReport",
-    resolved: "ResolvedCell | None",
-    venue: str,
-) -> "Path | None":
-    """Accumulate *report*, and on TEARDOWN write this item's observation.
-
-    Teardown and not call, so that :func:`outcome_of` sees every phase: an
-    item that errored in setup never reached its contract, and one that
-    passed its call and then failed teardown did not leave the cell as it
-    found it. Either read from the call phase alone would report a pass.
-
-    A POSITIVE CONTROL LEAVES NO **OBSERVATION** RECORD, and that exclusion is
-    not tidiness. A control takes ``resolved_cell`` exactly as a contract does
-    -- it has to run on the cell it vouches for -- so without this it would
-    emit an observation whose ``contract`` names no matrix row and whose
-    ``surface`` is therefore ``null``, the very shape :func:`surface_for`
-    documents as "unreachable in a committed tree" and the collator must
-    refuse. Worse, it would be evidence of the wrong KIND: a control's outcome
-    is a statement about the INSTRUMENT, and folding it in beside the
-    contract's own result would let a cell's verdict rest on a test that never
-    asserted anything about the host.
-
-    It leaves a ``control`` RECORD instead, which is a different claim filed
-    under a different kind: *the instrument for surface S proved itself on cell
-    X, or did not*. Nothing downstream may read it as an observation -- the
-    collator never puts a control's element in ``observed_on`` -- and what it
-    buys is the one question a constructed nodeid cannot answer. See
-    :func:`control_record` and ``tests/conformance/_controls.py``.
-
-    Answers the path written, or None when there is nothing to record: an item
-    with no cell (this tree's bed-opener witness), a control whose marker names
-    no readable surface, or a non-teardown phase.
-    """
-    reports = item.stash.get(_PHASE_REPORTS, None)
-    if reports is None:
-        reports = {}
-        item.stash[_PHASE_REPORTS] = reports
-    reports[report.when] = report
-    if report.when != "teardown" or resolved is None:
-        return None
-    planned = record_kind_of(item)
-    if planned is None:
-        return None
-    kind, surface = planned
-    if kind == CONTROL and surface is not None:
-        return write_record(
-            observations_dir(),
-            control_record(
-                resolved=resolved,
-                venue=venue,
-                surface=surface,
-                control=contract_of(item.nodeid),
-                nodeid=item.nodeid,
-                outcome=outcome_of(reports),
-                summary=failure_summary(reports),
-            ),
-        )
-    contract = contract_of(item.nodeid)
-    record = observation_record(
-        resolved=resolved,
-        venue=venue,
-        contract=contract,
-        nodeid=item.nodeid,
-        outcome=outcome_of(reports),
-        summary=failure_summary(reports),
-        observable=observable_of(item, resolved),
-    )
-    written = write_record(observations_dir(), record)
-    _slot(item.config, _OBSERVED_CONTRACTS, set).add(contract)
-    return written
-
-
-def domain_exclusion_records(
-    config: pytest.Config, venue: str, contracts: "Iterable[str]"
-) -> "list[dict]":
-    """The exclusion record of each drawn cell a contract in *contracts* excluded, in order.
-
-    THE ONE ENUMERATION of them: what a run writes (:func:`write_domain_exclusions`, for the
-    contracts it ran) and what it lists beforehand (``_evidence.py``, for the contracts it
-    selected an item of) are this list, so neither can drift from the other.
-    """
-    exclusions = domain_exclusions(config)
-    return [
-        exclusion_record(resolved=resolved, venue=venue, contract=contract)
-        for contract in sorted(contracts)
-        for resolved in exclusions.get(contract, [])
-    ]
-
-
-def write_domain_exclusions(config: pytest.Config, venue: str) -> "list[Path]":
-    """Write one record per drawn cell excluded by a contract this process RAN."""
-    observed = config.stash.get(_OBSERVED_CONTRACTS, None) or set()
-    directory = observations_dir()
-    return [
-        write_record(directory, record)
-        for record in domain_exclusion_records(config, venue, observed)
-    ]

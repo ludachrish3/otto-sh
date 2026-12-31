@@ -43,7 +43,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """The drawn cells this contract is about.
+    """A shell with a command whose effect a later one reads back (``leave_mark_template``).
 
     A vocabulary with no ``leave_mark_template`` has no stock command whose
     effect a later one reads back, so the device-side witness has no stimulus

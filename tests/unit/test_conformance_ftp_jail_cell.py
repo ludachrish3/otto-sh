@@ -17,7 +17,7 @@ from scripts.collate_support_matrix import collate
 from tests._fixtures.ftp_jail import SCRIPT, ftp_jail
 from tests._fixtures.profiles import Cell
 from tests._fixtures.support_matrix import MATRIX_PATH
-from tests.conformance import _ftp_jail_cell, _path_domain
+from tests.conformance import _ftp_jail_cell, _path_domain, _spaces
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance import test_path_contract as _path_contract
 from tests.conformance._bed import bed_vocabulary
@@ -167,7 +167,7 @@ _MODULES = {
 @pytest.fixture
 def hermetic_venue_with_the_jail(monkeypatch, on_the_bed):
     """The hermetic space as the venue's, with the chrooted cell resolvable beside it."""
-    monkeypatch.setattr(_conformance_conftest, "_SPACE", hermetic_space())
+    monkeypatch.setattr(_spaces, "_SPACE", hermetic_space())
     monkeypatch.setattr(_conformance_conftest._container_cells, "current_venue", lambda: BED)
     _path_domain._venue_domain.cache_clear()
     yield
@@ -176,7 +176,7 @@ def hermetic_venue_with_the_jail(monkeypatch, on_the_bed):
 
 @pytest.mark.parametrize("order", [("jail", "both", "ordinary"), ("ordinary", "both", "jail")])
 def test_only_an_opted_in_module_draws_the_jail(hermetic_venue_with_the_jail, order):
-    before = [cell_label(resolved) for resolved in _conformance_conftest._SPACE]
+    before = [cell_label(resolved) for resolved in _spaces._SPACE]
     config = SimpleNamespace(stash=pytest.Stash(), getoption=lambda name, default=None: default)
     labels = {}
     for name in order:
@@ -187,16 +187,16 @@ def test_only_an_opted_in_module_draws_the_jail(hermetic_venue_with_the_jail, or
     assert labels["jail"] == [*labels["ordinary"], _LABEL]
     assert _LABEL in labels["both"]
     assert [label for label in labels["both"] if label != _LABEL] != labels["ordinary"]
-    assert [cell_label(resolved) for resolved in _conformance_conftest._SPACE] == before
+    assert [cell_label(resolved) for resolved in _spaces._SPACE] == before
 
 
 def test_extras_are_read_in_one_order_whatever_the_module_sets():
-    assert _conformance_conftest.extras_of(vars(_MODULES["both"])) == (
+    assert _spaces.extras_of(vars(_MODULES["both"])) == (
         "CONTAINER_CELLS",
         "FTP_JAIL_CELLS",
     )
-    assert _conformance_conftest.extras_of(vars(_MODULES["ordinary"])) == ()
-    assert _conformance_conftest.extras_of({"FTP_JAIL_CELLS": 1}) == ()
+    assert _spaces.extras_of(vars(_MODULES["ordinary"])) == ()
+    assert _spaces.extras_of({"FTP_JAIL_CELLS": 1}) == ()
 
 
 @pytest.mark.parametrize("opted_first", [True, False], ids=["opted first", "ordinary first"])
@@ -204,7 +204,7 @@ def test_the_jail_is_in_the_domain_of_the_opted_in_module_only(
     hermetic_venue_with_the_jail, opted_first
 ):
     (jail_cell,) = ftp_jail_space()
-    before = [cell_label(resolved) for resolved in _conformance_conftest._SPACE]
+    before = [cell_label(resolved) for resolved in _spaces._SPACE]
     ordinary = _path_domain.path_domain(hermetic_space())
     _path_domain._venue_domain.cache_clear()
     asks = [
@@ -215,7 +215,7 @@ def test_the_jail_is_in_the_domain_of_the_opted_in_module_only(
     assert answers == {"opted": True, "ordinary": False}
     for resolved in hermetic_space():
         assert _path_contract.applicable_cell(resolved) is (cell_label(resolved) in ordinary)
-    assert [cell_label(resolved) for resolved in _conformance_conftest._SPACE] == before
+    assert [cell_label(resolved) for resolved in _spaces._SPACE] == before
 
 
 def test_each_contract_on_the_jail_is_its_own_known_failure_and_no_control_is(on_the_bed):
@@ -264,7 +264,7 @@ def test_an_opted_in_unmarked_module_whose_extras_add_no_cell_takes_the_session_
     The same list object, no memo entry of its own and no second draw line.
     """
     monkeypatch.setattr(_ftp_jail_cell, "current_venue", lambda: HERMETIC)
-    monkeypatch.setattr(_conformance_conftest, "_SPACE", hermetic_space())
+    monkeypatch.setattr(_spaces, "_SPACE", hermetic_space())
     monkeypatch.setattr(_conformance_conftest._entry, "entries_declared", lambda contract: [])
     monkeypatch.setattr(_conformance_conftest._entry, "legs_declared", lambda contract: [])
     config = SimpleNamespace(stash=pytest.Stash(), getoption=lambda name, default=None: default)

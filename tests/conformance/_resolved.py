@@ -118,6 +118,51 @@ class Target:
 
 
 @dataclass(frozen=True)
+class RouteFacts:
+    """What the venue that resolved a cell knows of the way to its host, beyond the cell's pair.
+
+    Read by ``tests/conformance/_route.py`` (``route_of``), which joins it with the
+    cell's own fields and the call into a route.
+    """
+
+    venue: str
+    """The venue that resolved the cell (``tests/conformance/_venue.py``)."""
+
+    host_id: str
+    """The id otto gives the host."""
+
+    host_class: str
+    """The registered name of the host class otto builds, never a profile over it."""
+
+    path: "tuple[str, ...]"
+    """The hosts dialed before this one, in order; a container's is ``("parent", <its
+    parent's element and id>)``."""
+
+    command_frame: str
+    """The registered name of the frame commands are typed in."""
+
+    landing_frame: str
+    """The registered name of the frame of the shell a session lands in."""
+
+    login_chain: "tuple[str, ...] | None" = None
+    """The accounts the session's login goes through, the first logged in to directly and
+    each later one as ``<proxy>:<account>``; ``None`` where the login has none that resolves,
+    a host with no login included."""
+
+    command_line_chain: "tuple[str, ...] | None" = None
+    """The chain of the user a command line's ``login`` to this cell names, where it names one
+    (:func:`~tests.conformance._entry.command_line_user`: a proxied leg's); ``None`` where that
+    does not resolve, and where it names none and logs in by :attr:`login_chain`."""
+
+    transfer_login: "str | None" = None
+    """The account the cell's transfer signs in as, where it signs in for itself. Set on every
+    such cell, where :attr:`ResolvedCell.transfer_login` is set on a leg only."""
+
+    container: "str | None" = None
+    """The image of the container the host is; ``None`` for a device."""
+
+
+@dataclass(frozen=True)
 class ResolvedCell:
     """A cell a venue can actually stand up, and how.
 
@@ -347,6 +392,10 @@ class ResolvedCell:
     element: a container cell's, and the chrooted ftp cell's, name the element they run on.
     ``None`` on every other cell. Which part of the bed selection owns a cell is decided from
     :attr:`host_element` (``tests/conformance/_venue.py``, ``part_of_element``)."""
+
+    route_facts: "RouteFacts | None" = None
+    """The way to this cell's host, as its venue states it; ``None`` on a cell a test models,
+    which has no lab entry to read it from and no route."""
 
     @property
     def host_element(self) -> str:

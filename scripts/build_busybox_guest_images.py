@@ -44,19 +44,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-# `tests/__init__.py` imports pytest (it sets a package-level asyncio
-# pytestmark), so `import tests._fixtures.busybox` executes a third-party
-# import that test1's bare python3 does not have — the fetch/pin layer is
-# not reachable by its own dotted name off a plain interpreter. Standing a
-# stdlib-only stub for the PACKAGE in sys.modules keeps `tests/__init__.py`
-# from running while `tests._fixtures.busybox` and the `tests._ambient_env`
-# it imports load normally from their own files.
+# test1's bare python3 has no third-party package, and this import must work
+# there. Standing a stdlib-only stub for the PACKAGE in sys.modules keeps
+# `tests/__init__.py` from running, whatever it comes to import, while
+# `tests._fixtures.busybox` and the `tests._ambient_env` it imports load
+# normally from their own files.
 #
 # `setdefault`, never an unconditional assignment: inside a pytest session
 # the real package is already imported, and this must not displace it.
-# Pinned by `test_the_builder_imports_under_bare_python3`, which imports
-# this module on a sys.path stripped of site-packages — drop the stub and
-# that test reds with the same ModuleNotFoundError test1 would print.
+# `test_the_builder_imports_under_bare_python3` imports this module on a
+# sys.path stripped of site-packages.
 _tests_pkg = types.ModuleType("tests")
 _tests_pkg.__path__ = [str(REPO_ROOT / "tests")]
 _tests_pkg.__spec__ = ModuleSpec("tests", loader=None, is_package=True)

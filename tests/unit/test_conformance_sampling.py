@@ -12,7 +12,6 @@ need the BusyBox cache, and would have stopped being a test of the sampler.
 
 import ast
 import logging
-import os
 import random
 import subprocess
 import sys
@@ -23,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from otto.host.host import BaseHost
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
 from tests.conformance._resolved import ResolvedCell
@@ -318,7 +318,7 @@ def test_a_real_run_collects_the_cells_its_log_says_it_drew() -> None:
         # ambient PYTEST_ADDOPTS would re-add `-n auto` (whose workers do not
         # surface the live log this parses) and an ambient
         # OTTO_CONFORMANCE_CELLS would silently retarget the assertion.
-        env={**os.environ, "PYTEST_ADDOPTS": "", "OTTO_CONFORMANCE_CELLS": "2"},
+        env=conformance_child_env(OTTO_CONFORMANCE_CELLS="2"),
         capture_output=True,
         text=True,
         timeout=180,

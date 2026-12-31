@@ -307,6 +307,7 @@ from tests._fixtures._transport_leaks import (
 )
 from tests._fixtures.bed_parts_hooks import make_hooks as make_bed_parts_hooks
 from tests._fixtures.logger_state import preserved_logger_state
+from tests._fixtures.remote_names import remote_name  # noqa: F401 — read from here by the host tests
 from tests._fixtures.run_state import preserved_run_state
 
 # ---------------------------------------------------------------------------
@@ -1770,21 +1771,6 @@ def embedded_param_id(backend_id: str) -> str:
     }.get(str(data.get("filesystem", "none")), str(data.get("filesystem")))
     parts = [p for p in (osname, osver, fs) if p]
     return "-".join(parts).lower().replace(" ", "")
-
-
-def remote_name(worker_id: str, basename: str) -> str:
-    """Namespace a remote transfer filename by the running xdist worker.
-
-    The host-contract and stability tests transfer to fixed names under a
-    shared remote dir, and ``ssh``+``telnet`` share one host (``test1:/tmp``)
-    while ``local`` shares the runner's ``/tmp``. Under ``-n auto`` — and the
-    ``COUNT`` soak repeats — different workers would otherwise race the same
-    remote path, one worker's delete/overwrite corrupting another's get
-    (surfacing as ``scp: No such file`` or ``content corrupt``). Tests run
-    sequentially within a worker, so the worker id is a sufficient key. Under
-    a non-xdist run ``worker_id`` is ``"master"``, which is equally fine.
-    """
-    return f"{worker_id}_{basename}"
 
 
 @pytest_asyncio.fixture

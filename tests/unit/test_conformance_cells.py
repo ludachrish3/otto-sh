@@ -30,7 +30,7 @@ from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import POSIX
 
-_CONFORMANCE_CONFTEST = CHECKOUT_ROOT / "tests" / "conformance" / "conftest.py"
+_SPACES = CHECKOUT_ROOT / "tests" / "conformance" / "_spaces.py"
 
 
 def _never_opened():
@@ -38,12 +38,13 @@ def _never_opened():
     raise AssertionError("a cell resolved in a unit test must not be opened")
 
 
-def _load_conformance_conftest():
-    """Execute ``tests/conformance/conftest.py`` fresh, under a name of its own.
+def _load_spaces():
+    """Execute ``tests/conformance/_spaces.py`` fresh, under a name of its own.
 
-    The conftest resolves the venue's space at IMPORT (``_SPACE =
-    resolve_space()``) and refuses an empty one there, so the only way to
-    exercise that refusal is to run the module body again. Loaded under a
+    The module resolves the venue's space at IMPORT (``_SPACE =
+    resolve_space()``) and refuses an empty one there, and the conftest
+    imports it, so the only way to exercise that refusal is to run the module
+    body again. Loaded under a
     private name and never inserted into ``sys.modules``, so the copy pytest
     is already running this session with is untouched.
 
@@ -52,9 +53,7 @@ def _load_conformance_conftest():
     importing a conftest, and reproducing it here would cost a subprocess run
     for a behaviour no edit in this repository can change.
     """
-    spec = importlib.util.spec_from_file_location(
-        "otto_conformance_conftest_probe", _CONFORMANCE_CONFTEST
-    )
+    spec = importlib.util.spec_from_file_location("otto_conformance_spaces_probe", _SPACES)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -117,6 +116,20 @@ def test_every_resolved_cell_carries_an_opener() -> None:
         assert callable(resolved.open_host), f"{resolved.cell} resolved without an opener"
 
 
+def _loopback_host(*, terms: "list[str]", transfers: "list[str]") -> SimpleNamespace:
+    """A loopback host reporting these menus, with what the resolver reads of its route."""
+    return SimpleNamespace(
+        element=Element(name="loopback"),
+        id="loopback",
+        os_type="unix",
+        command_frame=None,
+        landing_frame=None,
+        session_dials=list,
+        valid_terms=terms,
+        valid_transfers=transfers,
+    )
+
+
 def test_a_menu_entry_the_venue_cannot_serve_is_excluded_not_offered() -> None:
     """Prove the exclusion FIRES rather than being satisfied by a thin space.
 
@@ -127,11 +140,7 @@ def test_a_menu_entry_the_venue_cannot_serve_is_excluded_not_offered() -> None:
     host is made to report ``telnet`` and ``console`` as well; both must be
     dropped, and the servable pairs must survive.
     """
-    monkeyed = SimpleNamespace(
-        element=Element(name="loopback"),
-        valid_terms=["ssh", "telnet"],
-        valid_transfers=["sftp", "console", "scp"],
-    )
+    monkeyed = _loopback_host(terms=["ssh", "telnet"], transfers=["sftp", "console", "scp"])
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_cells, "create_host_from_dict", lambda data, **kw: monkeyed)
         space = _cells.hermetic_space()
@@ -146,9 +155,7 @@ def test_loopback_cells_are_read_off_the_built_host_not_hardcoded() -> None:
     target stopped agreeing with it, so the menu is mutated here and the space
     must follow it.
     """
-    monkeyed = SimpleNamespace(
-        element=Element(name="loopback"), valid_terms=["ssh"], valid_transfers=["nc"]
-    )
+    monkeyed = _loopback_host(terms=["ssh"], transfers=["nc"])
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_cells, "create_host_from_dict", lambda data, **kw: monkeyed)
         space = _cells.hermetic_space()
@@ -243,7 +250,7 @@ def test_an_empty_bed_space_fails_the_run_rather_than_going_green(monkeypatch) -
 
     The raise this venue removed existed so that a space of nothing could not
     pass vacuously. What replaces it is the check
-    ``tests/conformance/conftest.py`` already makes on ``_SPACE`` at import --
+    ``tests/conformance/_spaces.py`` already makes on ``_SPACE`` at import --
     written in item 3 for "the venue that can shrink", and until now unable to
     fire at all, since ``hermetic_space()`` always contains the local cell.
     The bed venue is that venue, so this is where that guard stops being
@@ -257,20 +264,20 @@ def test_an_empty_bed_space_fails_the_run_rather_than_going_green(monkeypatch) -
     monkeypatch.setenv("OTTO_CONFORMANCE_BED", "1")
     monkeypatch.setattr(_cells, "bed_space", list)  # `list()` IS the empty space
     with pytest.raises(RuntimeError, match="resolved ZERO cells"):
-        _load_conformance_conftest()
+        _load_spaces()
 
 
-def test_the_conftest_loads_when_the_bed_space_is_not_empty(monkeypatch) -> None:
+def test_the_venue_space_loads_when_the_bed_space_is_not_empty(monkeypatch) -> None:
     """The positive control for the test above, and it pins the wiring too.
 
     Without this, an unrelated ``RuntimeError`` -- a bad path, an import error
     in the probe -- would satisfy that ``pytest.raises`` and the empty-space
     guard would look proven while never having been reached. This also pins
-    what the conftest resolves under the knob: the real bed space, which is
+    what the conftest draws from under the knob: the real bed space, which is
     the wiring Task 4 is for.
     """
     monkeypatch.setenv("OTTO_CONFORMANCE_BED", "1")
-    module = _load_conformance_conftest()
+    module = _load_spaces()
     assert [cell_label(r) for r in module._SPACE] == [cell_label(r) for r in bed_space()]
 
 

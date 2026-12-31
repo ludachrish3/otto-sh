@@ -24,7 +24,7 @@ from otto.utils import ESCAPE_SEQUENCE, Status, strip_escape_sequences, wait_for
 from tests.conformance import _login_child
 from tests.conformance._bed import bed_exact_output, bed_host_id, bed_lab_of
 from tests.conformance._container_cells import ensure_running
-from tests.conformance._entry import CONTAINER, PROXIED, UNIX, on_console
+from tests.conformance._entry import CONTAINER, PROXIED, UNIX, command_line_user, on_console
 from tests.conformance._framing import plain_text
 from tests.conformance._login_capture import (
     LOGIN_END_SECONDS,
@@ -111,12 +111,13 @@ def shown(capture: LoginCapture) -> str:
 
 
 def proxy_user(resolved: ResolvedCell) -> str:
-    """The user the proxied leg logs in as: the first its lab entry reaches only through a proxy."""
-    assert resolved.proxy_users, (
+    """The user the proxied leg's command line logs in as (:func:`command_line_user`)."""
+    user = command_line_user(resolved)
+    assert user is not None, (
         f"{cell_label(resolved)}: the proxied leg's lab entry declares no user reached "
         f"through a proxy, so the command line has no proxied login to make"
     )
-    return resolved.proxy_users[0].login
+    return user
 
 
 def cli_argv(resolved: ResolvedCell, user: "str | None" = None) -> "list[str]":

@@ -1676,7 +1676,7 @@ VOICE: "dict[str, Voice]" = {
         ),
         narrowed=(
             "on the bed, only BusyBox reached over ssh, the one host whose long command has a "
-            "known break, by its `cell_label`"
+            "known break, by `on_busybox_ssh`"
         ),
         narrowed_detail=(
             "Every other host's long command is asked by no contract here. In the hermetic "
@@ -2851,6 +2851,13 @@ def code_spans(text: str) -> "set[str]":
     return set(text.split("`")[1::2])
 
 
+_RULE_HALVES = ("applies", "drawn")
+"""The functions a contract module with a draw declares its rule and its draw in.
+
+What the page says about the rule is read from those its :data:`_DOMAIN_PREDICATE` really
+uses: one it no longer calls decides nothing.
+"""
+
 _DOMAIN_PREDICATE = "applicable_cell"
 """The function a contract module declares to say which drawn cells it is about.
 
@@ -2866,10 +2873,11 @@ class _Domain:
     """One contract module's domain rule, as text and as the names it reads."""
 
     source: str
-    """The whole ``applicable_cell`` definition, docstring included."""
+    """The whole ``applicable_cell`` definition, docstring included, and that of each of
+    :data:`_RULE_HALVES` it uses."""
 
     reads: "frozenset[str]"
-    """The attributes its BODY consults.
+    """The attributes its BODY consults, and those of the functions in :attr:`source` with it.
 
     Its own parameter names are excluded, and so is everything outside the body --
     the signature's annotations, the decorators, the docstring. A clause that named
@@ -2880,26 +2888,44 @@ class _Domain:
 
 
 def _domain_rule(module: Path) -> "_Domain | None":
-    """*module*'s ``applicable_cell``, or ``None`` if it declares none.
+    """*module*'s ``applicable_cell``, with the halves it uses, or ``None`` if it has none.
 
     Read by AST rather than by import: this runs inside a Sphinx build, and importing
     a conformance module there would drag pytest's collection machinery into the docs
-    build for a question about source text.
+    build for a question about source text. A half is used in one of the two forms the
+    modules have: called by its name (``applies(resolved)``), or handed to a call by position
+    (``in_answer_domain(resolved, drawn)``).
     """
     text = module.read_text(encoding="utf-8")
-    for node in ast.parse(text).body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if node.name != _DOMAIN_PREDICATE:
-            continue
-        reads = {
-            child.attr if isinstance(child, ast.Attribute) else child.id
-            for statement in node.body
-            for child in ast.walk(statement)
-            if isinstance(child, (ast.Attribute, ast.Name))
-        } - {argument.arg for argument in node.args.args}
-        return _Domain(source=ast.get_source_segment(text, node) or "", reads=frozenset(reads))
-    return None
+    functions = {
+        node.name: node
+        for node in ast.parse(text).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    predicate = functions.get(_DOMAIN_PREDICATE)
+    if predicate is None:
+        return None
+    # Called, or handed to a call that applies it.
+    used = {
+        name.id
+        for call in ast.walk(predicate)
+        if isinstance(call, ast.Call)
+        for name in (call.func, *call.args)
+        if isinstance(name, ast.Name)
+    }
+    halves = [functions[name] for name in _RULE_HALVES if name in used and name in functions]
+    rule = [*halves, predicate]
+    reads = {
+        child.attr if isinstance(child, ast.Attribute) else child.id
+        for node in rule
+        for statement in node.body
+        for child in ast.walk(statement)
+        if isinstance(child, (ast.Attribute, ast.Name))
+    } - {argument.arg for node in rule for argument in node.args.args}
+    return _Domain(
+        source="\n".join(ast.get_source_segment(text, node) or "" for node in rule),
+        reads=frozenset(reads),
+    )
 
 
 def narrowing_mismatch(matrix: dict) -> "list[str]":

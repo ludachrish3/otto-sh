@@ -24,7 +24,6 @@ the venue knob rather than the marker.
 
 import ast
 import contextlib
-import os
 import re
 import shlex
 import subprocess
@@ -37,6 +36,7 @@ import yaml
 from _pytest.mark.expression import Expression
 
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.make_recipes import expand_macro_calls, macro_definition
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
@@ -1853,7 +1853,7 @@ def test_the_hostless_catchall_collects_the_conformance_tree_and_deselects_it():
             "no:cacheprovider",
         ],
         cwd=str(CHECKOUT_ROOT),
-        env={**os.environ, "PYTEST_ADDOPTS": ""},
+        env=conformance_child_env(),
         capture_output=True,
         text=True,
         timeout=_CHILD_COLLECTION_TIMEOUT_S,
@@ -2373,7 +2373,7 @@ def _assert_lane_collects_the_bed_venue(
             "no:cacheprovider",
         ],
         cwd=str(CHECKOUT_ROOT),
-        env={**os.environ, "PYTEST_ADDOPTS": "", **lane_env},
+        env=conformance_child_env(**lane_env),
         capture_output=True,
         text=True,
         timeout=_CHILD_COLLECTION_TIMEOUT_S,

@@ -1031,8 +1031,8 @@ def test_the_copy_command_covers_what_the_python_the_provisioners_run_imports():
     assert "tests/_ambient_env.py" in found, (
         "the import follower no longer reaches the busybox chain"
     )
-    # tests/__init__.py imports pytest, which a guest lacks: left out on purpose, so that on
-    # the guest `tests` is a namespace package and the imports below it still resolve.
+    # tests/__init__.py is left out on purpose, so that nothing it comes to import has to exist
+    # on a guest: there `tests` is a namespace package and the imports below it still resolve.
     for item in sorted(found - {"tests/__init__.py"}):
         assert _covered(item, copied), f"{item} is imported by a provisioned script and not copied"
     assert "tests/__init__.py" not in " ".join(copied)
