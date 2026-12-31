@@ -5,6 +5,7 @@ keeps the commands it was given, and the lease is a real record in a directory o
 held by this process.
 """
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -50,10 +51,15 @@ class Bed:
         self.panic: "dict[str, str]" = {}
         self.seen: "list[tuple[str, list[str]]]" = []
         self.on_console = None
+        self.on_panic_look = None
         self.on_show = None
         self.starts: "list[str]" = []
         self.start_answer: "dict[str, Answer]" = {}
         self.start_does_nothing: "set[str]" = set()
+        self.console_unreadable: "set[str]" = set()
+        self.stops: "list[str]" = []
+        self.stop_answer: "dict[str, Answer]" = {}
+        self.after_stop: "dict[str, str]" = {}
         self.no_id_after_start: "set[str]" = set()
         self.unanswered: "dict[tuple[str, str], tuple[int, Answer]]" = {}
         self.counts: "dict[tuple[str, str], int]" = {}
@@ -66,8 +72,8 @@ class Bed:
 
     def answer(self, hop: str, argv: "list[str]") -> Answer:
         self.seen.append((hop, argv))
-        kind = {"show": "show", "list-units": "list", "start": "start"}.get(
-            argv[1] if argv[0] == "systemctl" else argv[2] if argv[0] == "sudo" else "", ""
+        kind = {"show": "show", "list-units": "list", "start": "start", "stop": "stop"}.get(
+            argv[1] if argv[0] == "systemctl" else argv[3] if argv[:2] == ["sudo", "-n"] else "", ""
         )
         if kind:
             self.counts[hop, kind] = self.counts.get((hop, kind), 0) + 1
@@ -81,8 +87,8 @@ class Bed:
             return Answer(0, "".join(f"{k}={v}\n" for k, v in self.props[hop].items()))
         if argv[:2] == ["systemctl", "list-units"]:
             return Answer(0, self.old_kernel.get(hop, ""))
-        if argv[:3] == ["sudo", "systemctl", "start"]:
-            assert argv[3] == UNITS[hop]
+        if argv[:4] == ["sudo", "-n", "systemctl", "start"]:
+            assert argv[4] == UNITS[hop]
             self.starts.append(hop)
             if hop not in self.start_does_nothing:
                 invocation = (
@@ -90,12 +96,23 @@ class Bed:
                 )
                 self.run_unit(hop, invocation)
             return self.start_answer.get(hop, Answer(0, ""))
+        if argv[:4] == ["sudo", "-n", "systemctl", "stop"]:
+            assert argv[4] == UNITS[hop]
+            self.stops.append(hop)
+            if hop in self.stop_answer:
+                return self.stop_answer[hop]
+            self.props[hop].update(ActiveState=self.after_stop.get(hop, "inactive"))
+            return Answer(0, "")
         if argv[:2] == ["grep", "-q"]:
             if self.on_console is not None:
                 self.on_console(hop)
             codes = self.console[hop]
             return Answer(codes.pop(0) if len(codes) > 1 else codes[0], "")
         if argv[:3] == ["grep", "-m", "1"]:
+            if self.on_panic_look is not None:
+                self.on_panic_look(hop)
+            if hop in self.console_unreadable:
+                return Answer(2, "", "No such file")
             panic = self.panic.get(hop, "")
             return Answer(0 if panic else 1, panic)
         if argv[:2] == ["sh", "-c"]:
@@ -267,7 +284,7 @@ def test_a_stopped_unit_is_started_and_an_active_one_only_checked(held, bed):
     bed.run_unit("test2", "already-running")
     start(held)
     assert bed.starts == ["test1"]
-    assert not [a for a in bed.asked("test2") if a[:3] == ["sudo", "systemctl", "start"]]
+    assert not [a for a in bed.asked("test2") if a[:4] == ["sudo", "-n", "systemctl", "start"]]
     assert noted(held) == {
         f"test1/{UNITS['test1']}": "started-test1-1",
         f"test2/{UNITS['test2']}": "already-running",
@@ -484,7 +501,7 @@ def test_a_guest_up_without_a_note_is_noted_before_anything_is_started(held, bed
     original = bed.answer
 
     def watching(hop, argv):
-        if argv[:3] == ["sudo", "systemctl", "start"]:
+        if argv[:4] == ["sudo", "-n", "systemctl", "start"]:
             seen.append(noted(held))
         return original(hop, argv)
 
@@ -504,6 +521,22 @@ def test_a_note_that_is_an_id_is_never_replaced_by_another_id(held, bed):
     with pytest.raises(BedError, match="ubumod1 ended during this run"):
         start(held)
     assert noted(held)[key_of("test1")] == "someone-elses"
+
+
+def test_a_reap_that_dropped_the_reservation_meanwhile_is_said_and_no_id_is_noted(held, bed):
+    record = bed_lease.read_record(held)
+    original = bed.answer
+
+    def reaped_during_the_start(hop, argv):
+        answer = original(hop, argv)
+        if hop == "test1" and argv[:4] == ["sudo", "-n", "systemctl", "start"]:
+            bed_lease.record_module_guests(held, None, record)
+        return answer
+
+    bed.answer = reaped_during_the_start
+    with pytest.raises(BedError, match=r"a reap ran meanwhile.*running.*make bed-reap"):
+        start(held)
+    assert not noted(held)
 
 
 # --- the lease is this run's when the guests are started -----------------------------------------
@@ -541,19 +574,6 @@ def test_a_lease_that_goes_while_the_units_are_read_starts_nothing(held, bed):
     assert bed.starts == []
 
 
-def test_the_lease_is_looked_at_again_before_the_first_note_and_the_first_start(
-    held, bed, monkeypatch
-):
-    """Whatever the locked write would say, no note is tried and nothing starts."""
-    tried: "list[object]" = []
-    monkeypatch.setattr(bed_lease, "record_module_guests", lambda *a, **k: tried.append(a) or True)
-    bed.on_show = lambda hop: held.record_path.unlink(missing_ok=True)
-    with pytest.raises(BedError, match="lease changed"):
-        start(held)
-    assert tried == []
-    assert bed.starts == []
-
-
 # --- the ssh way and a hop that does not answer --------------------------------------------------
 
 
@@ -569,7 +589,7 @@ def test_the_way_to_a_hop_is_ssh_with_the_labs_credentials_and_a_quoted_command(
         calls.append((ip, login, secret, command))
         return 3, "out", "err"
 
-    monkeypatch.setattr(module_guests, "_run_ssh", ssh)
+    monkeypatch.setattr(lab_health, "_run_ssh", ssh)
     on = module_guests.reach(cell)("test2")
     answer = on(["grep", "-q", ubuntu_ready.CLOUD_INIT_DONE, "/home/x y/console.log"])
     on(ubuntu_ready.console_command(UBUMOD2, 25))
@@ -624,3 +644,350 @@ def test_the_states_asked_for_are_the_running_ones(held, bed, monkeypatch):
     start(held)
     listed = next(a for a in bed.asked("test1") if a[:2] == ["systemctl", "list-units"])
     assert "--state=active,activating,reloading" in listed
+
+
+# --- the refusal of a start that was asked and never read ----------------------------------------
+
+
+def test_a_start_asked_and_never_read_is_refused_and_names_the_command_that_clears_it(held, bed):
+    bed_lease.record_module_guests(held, {key_of("test1"): ""}, bed_lease.read_record(held))
+    with pytest.raises(BedError, match=r"ubumod1 was started by this run.*make bed-reap"):
+        start(held)
+    assert bed.starts == []
+
+
+def test_a_record_of_another_run_is_the_lease_that_changed_never_a_guest_that_ended(held, bed):
+    """The note is judged against the record of the run that asked, under the lease's lock."""
+    stale = bed_lease.read_record(held)
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        hold(held, labs=["modules"], pid=holder.pid)
+        other = bed_lease.read_record(held)
+        bed_lease.record_module_guests(held, {key_of("test1"): "noted-by-the-other"}, other)
+        with pytest.raises(BedError, match="lease changed"):
+            module_guests._note(held, stale, ROWS[0], "mine")
+        assert noted(held) == {key_of("test1"): "noted-by-the-other"}
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+# --- settle: judge the guests against the lease and stop them ------------------------------------
+
+K1, K2 = key_of("test1"), key_of("test2")
+
+
+def note(cell, **notes: str) -> None:
+    """Note on the held lease: ``K1=`` / ``K2=`` keyed values."""
+    named = {K1: notes["k1"]} if "k1" in notes else {}
+    named |= {K2: notes["k2"]} if "k2" in notes else {}
+    assert bed_lease.record_module_guests(cell, named, bed_lease.read_record(cell))
+
+
+def names(guests) -> "list[str]":
+    return [g.element for g in guests]
+
+
+def test_a_guest_on_demand_that_is_not_running_and_has_no_note_is_left_alone(held, bed):
+    settled = module_guests.settle(held)
+    assert (settled.lost, settled.stopped, settled.unread) == ([], [], [])
+    assert names(settled.down) == ["ubumod1", "ubumod2"]
+    assert bed.stops == []
+
+
+def test_a_guest_running_in_its_noted_start_is_stopped_read_back_and_its_note_cleared(held, bed):
+    bed.run_unit("test1", "the-start")
+    note(held, k1="the-start")
+    settled = module_guests.settle(held)
+    assert names(settled.stopped) == ["ubumod1"]
+    assert settled.lost == []
+    assert bed.stops == ["test1"]
+    assert noted(held) in (None, {})
+    shown = [a for hop, a in bed.seen if hop == "test1" and a[:2] == ["systemctl", "show"]]
+    assert len(shown) == 2, "read, then read back after the stop"
+
+
+def test_the_console_is_looked_at_before_the_unit_and_a_qemu_that_ends_between_is_lost(held, bed):
+    bed.run_unit("test1", "the-start")
+    note(held, k1="the-start")
+    bed.on_panic_look = lambda hop: bed.props[hop].update(ActiveState="inactive")
+    settled = module_guests.settle(held, stop=False)
+    assert names(settled.lost) == ["ubumod1"], "judged by the unit as it is after the console"
+    calls = [a[0] if a[0] != "grep" else "console" for hop, a in bed.seen if hop == "test1"]
+    assert [c for c in calls if c in ("console", "systemctl")] == ["console", "systemctl"]
+
+
+def test_a_noted_guest_that_is_not_running_is_lost(held, bed):
+    note(held, k1="the-start")
+    settled = module_guests.settle(held)
+    assert names(settled.lost) == ["ubumod1"]
+    assert bed.stops == [], "it is stopped already"
+    assert noted(held) in (None, {})
+
+
+def test_a_noted_guest_in_another_start_is_stopped_and_lost(held, bed):
+    bed.run_unit("test1", "another")
+    note(held, k1="the-start")
+    settled = module_guests.settle(held)
+    assert names(settled.lost) == ["ubumod1"]
+    assert names(settled.stopped) == ["ubumod1"]
+
+
+def test_a_guest_running_with_no_note_is_stopped_and_not_lost(held, bed):
+    bed.run_unit("test1", "by-hand")
+    settled = module_guests.settle(held)
+    assert names(settled.stopped) == ["ubumod1"]
+    assert settled.lost == []
+
+
+@pytest.mark.parametrize(
+    ("note_of", "lost"),
+    [
+        pytest.param(None, False, id="no note: nothing was started"),
+        pytest.param("", False, id="empty note: the start failed and said so, no test ran"),
+        pytest.param("the-start", True, id="an id: tests ran in that start"),
+    ],
+)
+def test_only_an_id_is_a_start_whose_loss_counts(held, bed, note_of, lost):
+    """A guest in a start the note does not name: with no id, no test ran in the noted one."""
+    bed.run_unit("test1", "another")
+    if note_of is not None:
+        note(held, k1=note_of)
+    settled = module_guests.settle(held)
+    assert (names(settled.lost) == ["ubumod1"]) is lost
+    assert names(settled.stopped) == ["ubumod1"], "stopped like any other"
+    assert noted(held) in (None, {}), "and the note is cleared"
+
+
+def test_an_enabled_guest_is_left_running_and_its_note_is_cleared(held, bed):
+    bed.props["test1"].update(UnitFileState="enabled")
+    bed.run_unit("test1", "the-start")
+    note(held, k1="the-start")
+    settled = module_guests.settle(held)
+    assert (settled.lost, settled.stopped) == ([], [])
+    assert "ubumod1" not in names(settled.down)
+    assert bed.stops == []
+    assert noted(held) in (None, {})
+
+
+def test_an_enabled_guest_that_is_dead_is_not_down_and_is_lost_when_noted(held, bed):
+    bed.props["test1"].update(UnitFileState="enabled", ActiveState="failed")
+    settled = module_guests.settle(held)
+    assert "ubumod1" not in names(settled.down)
+    assert settled.lost == []
+    note(held, k1="the-start")
+    assert names(module_guests.settle(held).lost) == ["ubumod1"]
+
+
+def test_a_unit_that_does_not_exist_is_passed_over_and_lost_only_when_noted(held, bed):
+    bed.props["test1"].update(LoadState="not-found", ActiveState="inactive", UnitFileState="")
+    settled = module_guests.settle(held)
+    assert settled.lost == []
+    assert "ubumod1" in names(settled.down)
+    note(held, k1="the-start")
+    assert names(module_guests.settle(held).lost) == ["ubumod1"]
+    assert bed.stops == []
+
+
+@pytest.mark.parametrize(
+    "gone", [{"LoadState": "not-found", "UnitFileState": ""}, {"LoadState": "masked"}]
+)
+def test_a_guest_that_still_runs_in_its_noted_start_is_not_lost_whatever_its_unit_file_says(
+    held, bed, gone
+):
+    bed.run_unit("test1", "the-start")
+    bed.props["test1"].update(gone)
+    note(held, k1="the-start")
+    assert module_guests.settle(held, stop=False).lost == []
+
+
+def test_a_stop_that_reads_back_deactivating_is_recorded_not_raised_and_the_other_is_settled(
+    held, bed
+):
+    bed.run_unit("test1", "the-start")
+    bed.run_unit("test2", "two")
+    bed.after_stop["test1"] = "deactivating"
+    note(held, k1="the-start", k2="two")
+    settled = module_guests.settle(held)
+    [(guest, why)] = settled.not_stopped
+    assert guest.element == "ubumod1"
+    assert f"{UNITS['test1']} in test1 is deactivating after its stop" in why
+    assert names(settled.stopped) == ["ubumod2"]
+    assert "ubumod1" not in names(settled.down)
+    assert noted(held) in (None, {}), "a note is dropped before its guest is stopped"
+
+
+def test_a_stop_that_asks_for_a_password_fails_at_once_with_its_reason(held, bed):
+    bed.run_unit("test1", "x")
+    bed.stop_answer["test1"] = Answer(1, "", "sudo: a password is required")
+    [(guest, why)] = module_guests.settle(held).not_stopped
+    assert guest.element == "ubumod1"
+    assert "sudo: a password is required" in why
+
+
+def test_a_loss_is_named_before_the_guest_is_stopped_and_before_its_note_is_dropped(held, bed):
+    bed.run_unit("test1", "another")
+    note(held, k1="the-start")
+    seen: "list[tuple[str, list[str], object]]" = []
+    settled = module_guests.settle(
+        held, on_lost=lambda guest, why: seen.append((guest.element, list(bed.stops), noted(held)))
+    )
+    assert seen == [("ubumod1", [], {K1: "the-start"})]
+    assert names(settled.lost) == ["ubumod1"]
+
+
+def test_every_sudo_is_sudo_n(held, bed):
+    bed.run_unit("test1", "a")
+    module_guests.settle(held)
+    start(held)
+    sudos = [a for _hop, a in bed.seen if a[0] == "sudo"]
+    assert sudos
+    assert all(a[:2] == ["sudo", "-n"] for a in sudos)
+
+
+def test_a_unit_is_down_only_when_it_is_not_running_whatever_its_file_says(held, bed):
+    for props in (
+        {"LoadState": "not-found", "UnitFileState": ""},
+        {"LoadState": "masked", "UnitFileState": "masked"},
+    ):
+        bed.props["test1"].update(props, ActiveState="active", InvocationID="x")
+        bed.stops.clear()
+        look = module_guests.settle(held, stop=False)
+        assert "ubumod1" not in names(look.down)
+        settled = module_guests.settle(held)
+        assert names(settled.stopped) == ["ubumod1"]
+        assert "ubumod1" in names(settled.down), "stopped now"
+
+
+def test_a_lease_that_is_no_longer_this_runs_stops_the_settling_and_keeps_what_was_found(held, bed):
+    bed.run_unit("test1", "another")
+    note(held, k1="the-start")
+    bed.on_show = lambda hop: held.record_path.unlink(missing_ok=True)
+    said: "list[str]" = []
+    settled = module_guests.settle(held, on_lost=lambda guest, why: said.append(guest.element))
+    assert names(settled.lost) == ["ubumod1"] == said
+    assert settled.lease_changed
+    assert bed.stops == [], "nothing is stopped under a lease that is not this run's"
+    assert [a for _h, a in bed.seen if a[:2] == ["systemctl", "show"]][1:] == [], "no guest after"
+
+
+def test_a_hop_that_does_not_answer_is_unread_and_keeps_its_notes_while_the_other_is_settled(
+    held, bed
+):
+    bed.unanswered["test1", "show"] = (0, Answer(255, "", "ssh: refused"))
+    bed.run_unit("test2", "two")
+    note(held, k1="one", k2="two")
+    settled = module_guests.settle(held)
+    assert [(u.guest.element, u.noted) for u in settled.unread] == [("ubumod1", True)]
+    assert settled.unread[0].why.startswith("the state of")
+    assert names(settled.stopped) == ["ubumod2"]
+    assert noted(held) == {K1: "one"}
+    assert "ubumod1" not in names(settled.down)
+
+
+def test_an_unread_guest_with_no_note_says_so(held, bed):
+    bed.unanswered["test2", "show"] = (0, Answer(255, ""))
+    settled = module_guests.settle(held)
+    assert [(u.guest.element, u.noted) for u in settled.unread] == [("ubumod2", False)]
+
+
+def test_a_view_without_the_modules_lab_looks_at_no_guest_and_keeps_every_note(held, bed):
+    bed.run_unit("test1", "one")
+    note(held, k1="one")
+    narrow = dataclasses.replace(held, view=["unix"])
+    settled = module_guests.settle(narrow)
+    assert (settled.lost, settled.stopped, settled.down, settled.unread) == ([], [], [], [])
+    assert bed.seen == []
+    assert bed.stops == []
+    assert noted(held) == {K1: "one"}
+
+
+@pytest.mark.parametrize("metadata", [None, {"requested_only": True}])
+def test_the_whole_bed_of_a_lab_file_without_the_modules_lab_looks_at_no_guest(
+    held, monkeypatch, tmp_path, metadata
+):
+    """No view is the whole bed of that file: one with no such lab, or one that leaves it out."""
+    lab_file = tmp_path / "other" / "lab.json"
+    lab_file.parent.mkdir()
+    labs = {"plain": {}} if metadata is None else {"plain": {}, "modules": {"metadata": metadata}}
+    lab_file.write_text(json.dumps({"labs": labs, "elements": []}))
+
+    def no_way(cell):
+        raise AssertionError("the hops of the module guests were looked up")
+
+    monkeypatch.setattr(module_guests, "reach", no_way)
+    settled = module_guests.settle(dataclasses.replace(held, lab_file=lab_file))
+    assert settled.failures() == []
+    assert (settled.lost, settled.stopped, settled.unread) == ([], [], [])
+
+
+def test_only_the_notes_of_the_guests_looked_at_are_cleared(held, bed):
+    note(held, k1="one")
+    assert bed_lease.record_module_guests(
+        held, {"test9/other.service": "kept"}, bed_lease.read_record(held)
+    )
+    module_guests.settle(held)
+    assert noted(held) == {"test9/other.service": "kept"}
+
+
+def test_without_stop_nothing_is_stopped_and_no_note_is_cleared(held, bed):
+    bed.run_unit("test1", "another")
+    note(held, k1="one")
+    settled = module_guests.settle(held, stop=False)
+    assert names(settled.lost) == ["ubumod1"]
+    assert settled.stopped == []
+    assert bed.stops == []
+    assert noted(held) == {K1: "one"}
+    assert bed.props["test1"]["ActiveState"] == "active"
+
+
+def test_a_second_request_for_the_first_note_is_refused_as_a_start_already_asked(held, bed):
+    bed_lease.record_module_guests(held, {K1: ""}, bed_lease.read_record(held))
+    with pytest.raises(BedError, match=r"ubumod1.*asked"):
+        module_guests._note(held, bed_lease.read_record(held), ROWS[0], "")
+
+
+def test_a_guest_whose_console_says_panic_is_lost_and_named_with_the_line(held, bed):
+    bed.run_unit("test1", "the-start")
+    bed.panic["test1"] = "Kernel panic - not syncing: Fatal exception"
+    note(held, k1="the-start")
+    said: "list[str]" = []
+    settled = module_guests.settle(held, on_lost=lambda guest, why: said.append(why))
+    assert names(settled.lost) == ["ubumod1"]
+    assert said == ["its console says: Kernel panic - not syncing: Fatal exception"]
+    assert names(settled.stopped) == ["ubumod1"], "and it is stopped as any other"
+
+
+def test_a_healthy_noted_guest_is_not_lost_and_an_unnoted_one_is_not_looked_at(held, bed):
+    bed.run_unit("test1", "the-start")
+    bed.run_unit("test2", "two")
+    bed.panic["test2"] = "Kernel panic - left over"
+    note(held, k1="the-start")
+    assert module_guests.settle(held).lost == []
+
+
+def test_a_console_that_cannot_be_read_is_unread_keeps_the_note_and_stops_nothing(held, bed):
+    bed.run_unit("test1", "the-start")
+    bed.console_unreadable.add("test1")
+    note(held, k1="the-start")
+    settled = module_guests.settle(held)
+    [unread] = settled.unread
+    assert unread.guest.element == "ubumod1"
+    assert "could not be read" in unread.why
+    assert bed.stops == []
+    assert noted(held) == {K1: "the-start"}
+
+
+def test_a_settling_for_a_lease_that_is_another_runs_touches_nothing(held, bed):
+    bed.run_unit("test1", "the-start")
+    mine = bed_lease.read_record(held)
+    note(held, k1="the-start")
+    other = dataclasses.replace(
+        bed_lease.read_record(held), pid_started=mine.pid_started + 1, module_guests={K1: "x"}
+    )
+    bed_lease.write_record(held, other)
+    settled = module_guests.settle(held, held=mine)
+    assert settled.lease_changed
+    assert bed.seen == []
+    assert bed.stops == []
+    assert noted(held) == {K1: "x"}

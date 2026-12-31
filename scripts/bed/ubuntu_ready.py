@@ -120,6 +120,18 @@ def failure(
     restarts = state.get("NRestarts", "0")
     if restarts.isdigit() and int(restarts) > 0:
         return f"{guest.unit} was restarted by systemd {restarts} time(s)"
+    return panic_line(on, guest, errors, where=where)
+
+
+def panic_line(
+    on: OnHop, guest: UbuntuGuest, errors: "list[str] | None" = None, *, where: "str | None" = None
+) -> str:
+    """Return the line of the console of *guest*'s current start that says ``Kernel panic``, or "".
+
+    The one look at a console for a panic: the wait for a start and the bed reap ask it. A console
+    that cannot be read says nothing and its reason is appended to *errors*.
+    """
+    where = where or guest.hop
     looked = on(["grep", "-m", "1", "Kernel panic", console_log(guest)])
     if looked.returncode not in GREP_ANSWERED and errors is not None:
         errors.append(

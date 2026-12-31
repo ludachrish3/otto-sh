@@ -917,8 +917,7 @@ def test_a_view_leases_only_its_labs_resources_and_the_record_keeps_it(root):
 def test_no_view_leases_every_declared_lab_as_it_always_did(root):
     """The differential: no ``--labs`` reserves what the whole table requires, and no view.
 
-    The whole table is every lab but the requested-only ones, which the local bed has no hosts
-    for: the pinned set below is what it reserved before they were declared.
+    The whole table is every declared lab; the pinned set below holds the two module guests.
     """
     from scripts._lab_document import resolve_labs
 
@@ -934,7 +933,7 @@ def test_no_view_leases_every_declared_lab_as_it_always_did(root):
         "bb1161", "bb1211", "bb1281", "bb1310", "bb1350",
         "zephyr37_fat", "zephyr37_lfs", "zephyr37_nofs", "zephyr27_fat",
         "zephyr44_lfs", "zephyr37_llext", "zephyr44_llext",
-        "ubu2404",
+        "ubu2404", "ubumod1", "ubumod2",
         "kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64",
         "kg313-64", "kg313-64-gcov", "kg44-64", "kg44-64-gcov", "kg54-64", "kg54-64-gcov",
         "kg515-64", "kg515-64-gcov", "kg515-32", "kg515-32-gcov", "kg617-64", "kg617-64-gcov",
@@ -947,11 +946,11 @@ def test_no_view_leases_every_declared_lab_as_it_always_did(root):
     assert getattr(cell, "view", None) is None
 
 
-def test_no_view_reserves_none_of_the_module_guests_and_their_view_reserves_them(root):
+def test_no_view_reserves_the_module_guests_and_their_view_reserves_them_too(root):
     assert _run(root, "acquire", "--pid", str(ME)) == 0
-    assert not {"ubumod1", "ubumod2"} & set(_record(root)["resources"])
-    # A run that holds the whole bed does not hold them, so a nested view cannot reach them.
-    assert _run(root, "--labs", "modules", "acquire", "--pid", str(ME)) == bed_lease.EXIT_USAGE
+    assert {"ubumod1", "ubumod2"} <= set(_record(root)["resources"])
+    # A run that holds the whole bed holds them, so a nested view of them is its own.
+    assert _run(root, "--labs", "modules", "acquire", "--pid", str(ME)) == 0
     assert _run(root, "release", "--pid", str(ME), "--force") == 0
     assert _run(root, "--labs", "modules", "acquire", "--pid", str(ME)) == 0
     rec = _record(root)
@@ -1058,13 +1057,53 @@ def test_a_record_without_the_module_guests_note_reads_as_none(root):
 def test_a_note_replaces_only_the_keys_of_the_guests_looked_at(root):
     cell = _held_by_me(root)
     me = bed_lease.read_record(cell)
-    assert bed_lease.record_module_guests(
-        cell, {"test1/a.service": "1", "test2/b.service": "2"}, me
-    )
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "", "test2/b.service": "2"}, me)
     assert bed_lease.record_module_guests(cell, {"test1/a.service": "3"}, me)
     assert _record(root)["module_guests"] == {"test1/a.service": "3", "test2/b.service": "2"}
     assert bed_lease.record_module_guests(cell, None, me)
     assert _record(root)["module_guests"] is None
+
+
+def test_a_note_that_is_an_id_is_never_replaced_by_another_id_or_by_an_empty_one(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    bed_lease.record_module_guests(cell, {"test1/a.service": "3"}, me)
+    for value in ("4", ""):
+        with pytest.raises(bed_lease.NoteReplacedError) as caught:
+            bed_lease.record_module_guests(
+                cell, {"test1/a.service": value, "test2/b.service": "9"}, me
+            )
+        assert (caught.value.key, caught.value.noted, caught.value.now) == (
+            "test1/a.service",
+            "3",
+            value,
+        )
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "3"}, me), "the same id is fine"
+    assert _record(root)["module_guests"] == {"test1/a.service": "3"}, "nothing else was written"
+
+
+def test_the_record_of_another_run_gives_false_before_any_note_is_compared(root):
+    """A stale run asking to replace an id is told the lease changed, not that a guest ended."""
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    bed_lease.record_module_guests(cell, {"test1/a.service": "3"}, me)
+    other = _record(root)
+    other["pid_started"] += 1
+    _write_record(root, other)
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "4"}, me) is False
+
+
+def test_drop_clears_the_keys_it_names_and_no_other_under_the_same_lock(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    bed_lease.record_module_guests(cell, {"test1/a.service": "1", "test2/b.service": "2"}, me)
+    assert bed_lease.record_module_guests(cell, {}, me, drop=["test1/a.service", "test9/none"])
+    assert _record(root)["module_guests"] == {"test2/b.service": "2"}
+    other = _record(root)
+    other["pid_started"] += 1
+    _write_record(root, other)
+    assert bed_lease.record_module_guests(cell, {}, me, drop=["test2/b.service"]) is False
+    assert _record(root)["module_guests"] == {"test2/b.service": "2"}
 
 
 def test_the_other_notes_of_the_lease_keep_the_module_guests(root):
@@ -1268,3 +1307,40 @@ def test_a_unit_only_quick_takes_no_lease_even_with_a_view_and_the_whole_bed_fla
     assert not (root / "tech1.json").exists()
     bed_path = [*argv[:-1], "tests/integration/x.py"]
     assert _run(root, *bed_path) == bed_lease.EXIT_USAGE
+
+
+def test_the_first_note_is_a_reservation_a_second_empty_one_is_refused(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": ""}, me)
+    with pytest.raises(bed_lease.NoteReplacedError):
+        bed_lease.record_module_guests(cell, {"test1/a.service": ""}, me)
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "id-1"}, me), "an id over ''"
+    assert _record(root)["module_guests"] == {"test1/a.service": "id-1"}
+
+
+def test_the_reaps_last_update_is_made_only_for_the_run_that_holds(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    other = _record(root)
+    other["pid_started"] += 1
+    _write_record(root, other)
+    bed_lease.record_reap(cell, clean=False, expected=me)
+    assert _record(root).get("reap_failed") in (None, False)
+    bed_lease.record_reap(cell, clean=False)
+    assert _record(root)["reap_failed"] is True
+
+
+def test_an_id_over_a_reservation_that_is_gone_is_refused_and_writes_nothing(root):
+    cell = _held_by_me(root)
+    me = bed_lease.read_record(cell)
+    reserved = ("test1/a.service",)
+    with pytest.raises(bed_lease.ReservationGoneError) as caught:
+        bed_lease.record_module_guests(
+            cell, {"test1/a.service": "id-1", "test2/b.service": "9"}, me, reserved=reserved
+        )
+    assert caught.value.key == "test1/a.service"
+    assert _record(root)["module_guests"] is None, "nothing was written"
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": ""}, me)
+    assert bed_lease.record_module_guests(cell, {"test1/a.service": "id-1"}, me, reserved=reserved)
+    assert bed_lease.record_module_guests(cell, {"test2/b.service": "9"}, me), "a found start"

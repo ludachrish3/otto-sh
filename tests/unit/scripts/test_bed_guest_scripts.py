@@ -47,7 +47,14 @@ def test_the_reboot_guest_is_the_last_script_of_its_host():
 @pytest.mark.parametrize(
     ("view", "expected"),
     [
-        (None, {"test1": ["busybox"], "test4": ["zephyr", "chaos"]}),
+        (
+            None,
+            {
+                "test1": ["busybox", "ubuntu_modules"],
+                "test2": ["ubuntu_modules"],
+                "test4": ["zephyr", "chaos"],
+            },
+        ),
         (["unix", "busybox"], {"test1": ["busybox"]}),
         (["busybox", "chaos"], {"test1": ["busybox"], "test4": ["chaos"]}),
         (
@@ -101,10 +108,10 @@ def test_the_view_names_the_guests_no_script_starts(view):
     assert all(host.startswith("kg") for host in unserved)
 
 
-def test_the_whole_bed_holds_none_of_the_module_guests_and_their_view_holds_them():
-    """The local bed has no module guests: no view names them there, and the whole bed does not."""
+def test_the_whole_bed_holds_the_module_guests_and_so_does_their_view():
     whole = bed_view(LAB)
-    assert not {"ubumod1-qemu", "ubumod2-qemu"} & (whole.hosts | set(whole.unserved))
+    assert {"ubumod1-qemu", "ubumod2-qemu"} <= whole.hosts
+    assert not {"ubumod1-qemu", "ubumod2-qemu"} & set(whole.unserved)
     assert {"ubumod1-qemu", "ubumod2-qemu"} <= bed_view(LAB, ["modules"]).hosts
 
 

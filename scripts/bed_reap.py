@@ -22,6 +22,11 @@ there was nothing:
 0. Under the lease, after a drain: the lease is acquired for *PID*'s run
    (re-entrant inside a lane's ``make``). A lease another live run holds is a
    refusal before any probe; so are this run's own survivors past the drain.
+0b. The module guests (:func:`scripts.bed.module_guests.settle`): one the lease has a start of
+   that is no longer running in it ended DURING THE RUN (exit 3, as a restarted guest); one whose
+   unit is not enabled is stopped and read back, its note dropped before the stop. A guest on demand
+   that is not running is left out of the hosts below; an enabled one that is dead stays, and
+   fails there.
 1. The unix bed hosts, direct or behind a hop (the chaos guest, whose sshd is
    awaited first: a guest interrupted mid-reboot is booting, not gone), each
    over a fresh connection, snapshotted by the hygiene oracle: the
@@ -61,31 +66,33 @@ there was nothing:
    verdict, printed, and exit 1 if anything remains, any host was unreachable
    or any step failed.
 
-``--guests-only`` does step 5 alone, for a run that holds the lease, and always
-exits 0: a lane that fails runs it before its release (the Makefile's
-``bed_fail``), so a lane that is already red names the guest that restarted
+``--guests-only`` does step 5 and the judging of 0b alone (nothing is stopped or cleared), for a
+run that holds the lease, and always exits 0: a lane that fails runs it before its release
+(the Makefile's ``bed_fail``), so a lane that is already red names the guest that restarted
 under it.
 
 Nothing here names a host, an IP or a lab path: a different ``--lab`` reaps a
 different cell. Exit 0 clean, 1 refused or still dirty, 2 usage, 3 clean but a
-guest unit was restarted during the run.
+guest unit was restarted, or a module guest ended, during the run.
 """
 
 import argparse
 import asyncio
 import contextlib
+import copy
 import fnmatch
 import os
 import shutil
 import sys
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from scripts import bed_lease  # noqa: E402
+from scripts.bed import module_guests  # noqa: E402
 from scripts.bed_lease import (  # noqa: E402
     DEFAULT_DRAIN_S,
     DRAIN_ENV,
@@ -430,13 +437,21 @@ def _note_guest_restarts(cell: Cell, notes: list[str], labs: "list[str] | None" 
 
 
 def report_guest_restarts(cell: Cell, pid: int) -> None:
-    """Print the guest-restart lines for *pid*'s run, when that run holds the lease."""
+    """Print the guest-restart lines and the module guests that ended, for *pid*'s run.
+
+    Only when that run holds the lease; the module guests are judged over the view of the live
+    record (this cell has none), and nothing is stopped or cleared.
+    """
     record = bed_lease.read_record(cell)
     if record is None or not bed_lease.is_run_member(record, pid):
         return
     notes: list[str] = []
     _note_guest_restarts(cell, notes, record.labs)
     for line in notes:
+        _say(line)
+    out = Outcome()
+    _settle_module_guests(replace(cell, view=record.labs), out, stop=False)
+    for line in [*out.notes, *out.failures]:
         _say(line)
 
 
@@ -463,13 +478,65 @@ class Outcome:
     """A timer was cancelled or an otto qdisc cleared: the declared links get a repair pass."""
     notes: list[str] = field(default_factory=list)
     """The guest-unit lines: the units systemd restarted, the hops that were not read."""
+    lost: list[str] = field(default_factory=list)
+    """The lines that name the module guests whose start ended, said again at the end."""
     guest_restarted: bool = False
     """A guest unit was restarted during this run: the lane fails, on a bed that may be clean."""
+    guest_lost: bool = False
+    """A module guest the run started or found ended during it: the lane fails the same way."""
 
     @property
     def clean(self) -> bool:
         """Nothing left, every host reached, every step done."""
         return not (self.unreachable or self.failures or any(self.residual.values()))
+
+
+def _lost_line(guest: Any, why: str = "") -> str:
+    """Return the one text that names a module guest whose start ended during the run."""
+    line = f"module guest {guest.element} on {guest.hop} ended DURING THIS RUN"
+    return f"{line}: {why}" if why else line
+
+
+def _settle_module_guests(
+    cell: Cell, out: Outcome, *, stop: bool = True, held: "bed_lease.Record | None" = None
+) -> "module_guests.Settled":
+    """Judge and (with *stop*) stop the view's module guests; record what was found in *out*.
+
+    A guest that ended during the run is named at once, when it is found, and again in the
+    last lines (:attr:`Outcome.lost`), and sets :attr:`Outcome.guest_lost`. A stop that did not
+    take, a lease that is no longer this run's, or a unit or console that could not be read (noted
+    or not: a failed lane releases its lease without stopping the guests), is a failure.
+    Whatever raised is a failure too: the settling never ends the reap.
+    """
+    try:
+        settled = module_guests.settle(
+            cell, stop, on_lost=lambda guest, why: _say(_lost_line(guest, why)), held=held
+        )
+    except Exception as exc:  # noqa: BLE001 -- the settling never ends the reap
+        out.failures.append(f"module guests: {exc}")
+        return module_guests.Settled()
+    for guest in settled.stopped:
+        out.removed.append(f"module guest {guest.element} on {guest.hop}: stopped")
+    out.lost.extend(_lost_line(g, settled.why.get(g.element, "")) for g in settled.lost)
+    out.guest_lost = bool(settled.lost)
+    for guest, why in settled.not_stopped:
+        out.failures.append(f"module guest {guest.element} on {guest.hop} was not stopped: {why}")
+    if settled.lease_changed:
+        out.failures.append("module guests: the lease is no longer this run's; none settled after")
+    for unread in settled.unread:
+        line = f"module guest {unread.guest.element} on {unread.guest.hop} not read: {unread.why}"
+        out.failures.append(line)
+    return settled
+
+
+def _without_hosts(lab: Any, ids: "Collection[str]") -> Any:
+    """Return a copy of *lab* without the hosts *ids*, so no step of the reap dials them.
+
+    The copy shares every host object and every link with *lab*, which is not changed.
+    """
+    narrowed = copy.copy(lab)
+    narrowed.hosts = {host_id: host for host_id, host in lab.hosts.items() if host_id not in ids}
+    return narrowed
 
 
 def _await_hopped_guests(
@@ -665,22 +732,26 @@ def _say(text: str) -> None:
     print(f"bed-reap: {text}", flush=True)
 
 
-def _hold(cell: Cell, pid: int) -> "str | None":
-    """Take or re-enter the lease and drain this run; the refusal, or None to proceed."""
+def _hold(cell: Cell, pid: int) -> "tuple[str | None, bed_lease.Record | None]":
+    """Take or re-enter the lease and drain this run; ``(refusal, the record held)``.
+
+    The refusal is None to proceed. The record is the one validated here: the settling and the
+    last update of the lease are made for it, never for whatever record is live by then.
+    """
     if bed_lease.acquire(cell, pid, PURPOSE) != 0:
-        return "the bed is held by another live run; no reap"
+        return "the bed is held by another live run; no reap", None
     record = bed_lease.read_record(cell)
     if record is None:
-        return "the lease vanished under the reap; no reap"
+        return "the lease vanished under the reap; no reap", None
     current, left = bed_lease.drained_run(
         cell, record, seconds_from_env(DRAIN_ENV, DEFAULT_DRAIN_S)
     )
     if not bed_lease.same_run(record, current):
-        return "the lease changed hands under the reap; no reap"
+        return "the lease changed hands under the reap; no reap", None
     if left:
         pids = " ".join(map(str, left))
-        return f"this run still has {len(left)} process(es) running (pids {pids}); no reap"
-    return None
+        return f"this run still has {len(left)} process(es) running (pids {pids}); no reap", None
+    return None, record
 
 
 def reap(cell: Cell, pid: int, *, full: bool = False, restart_qemu: bool = False) -> int:
@@ -688,32 +759,64 @@ def reap(cell: Cell, pid: int, *, full: bool = False, restart_qemu: bool = False
 
     The lease is the caller's to release, :data:`EXIT_GUEST_RESTARTED` included.
     """
-    refusal = _hold(cell, pid)
+    refusal, held = _hold(cell, pid)
     if refusal is not None:
         _say(refusal)
         return EXIT_DIRTY
     out: "Outcome | None" = None
     try:
-        out = _reap_held(cell, full=full, restart_qemu=restart_qemu)
+        out = _reap_held(cell, full=full, restart_qemu=restart_qemu, held=held)
     finally:
         # On the record, so a release keeps the lease after a failed reap even
         # when the reap ran in a nested lane (an escaped exception counts). A
         # guest that restarted leaves the bed clean: that lease is released.
-        bed_lease.record_reap(cell, clean=out is not None and out.clean)
+        bed_lease.record_reap(cell, clean=out is not None and out.clean, expected=held)
     if not out.clean:
         return EXIT_DIRTY
+    if out.guest_lost:
+        _say("a module guest ended DURING THIS RUN: the lane fails (the bed is clean)")
     if out.guest_restarted:
         _say("a guest unit was restarted DURING THIS RUN: the lane fails (the bed is clean)")
+    if out.guest_lost or out.guest_restarted:
         return EXIT_GUEST_RESTARTED
     return 0
 
 
-def _reap_held(cell: Cell, *, full: bool, restart_qemu: bool) -> Outcome:
+def _print_outcome(out: Outcome) -> None:
+    """Print what the reap did, in the order a reader looks for it."""
+    for line in out.removed:
+        _say(f"removed {line}")
+    for line in out.unreachable:
+        _say(f"unreachable {line}")
+    for line in out.failures:
+        _say(f"failed {line}")
+    for line in out.notes:
+        _say(line)
+    for line in out.lost:
+        _say(line)
+    for host, leftovers in out.residual.items():
+        if leftovers:
+            print(_hygiene().format_residual_report(host, leftovers), flush=True)
+    if out.clean:
+        _say("clean")
+
+
+def _reap_held(
+    cell: Cell, *, full: bool, restart_qemu: bool, held: "bed_lease.Record | None" = None
+) -> Outcome:
     """Reap *cell* under the lease the caller holds; print what was done; the outcome."""
     lab = bed_lease.load_labs(cell.lab_file, cell.labs)
     out = Outcome()
     view = cell.view
-    hosts = _await_hopped_guests(cell.lab_file, unix_bed_hosts(lab, cell.lab_file, view), out, view)
+    settled = _settle_module_guests(cell, out, held=held)
+    if settled.lease_changed:
+        # The bed is another run's now: nothing of it is looked at, killed, removed or counted.
+        _print_outcome(out)
+        return out
+    down = {guest.host_id for guest in settled.down}
+    lab = _without_hosts(lab, down)
+    hosts = unix_bed_hosts(lab, cell.lab_file, view)
+    hosts = _await_hopped_guests(cell.lab_file, hosts, out, view)
 
     async def _run() -> None:
         snapshots = await _reap_unix(lab, hosts, out)
@@ -726,23 +829,12 @@ def _reap_held(cell: Cell, *, full: bool, restart_qemu: bool) -> Outcome:
             restart_qemu=restart_qemu, labs=view, lab_file=cell.lab_file, root=cell.root
         ):
             out.failures.append("the console step reported an unhealthy bed")
-        out.guest_restarted = _note_guest_restarts(cell, out.notes, view)
+        restarted = _note_guest_restarts(cell, out.notes, view)
+        out.guest_restarted = out.guest_restarted or restarted
         await _judge_unix(lab, hosts, snapshots, out)
 
     asyncio.run(_run())
-    for line in out.removed:
-        _say(f"removed {line}")
-    for line in out.unreachable:
-        _say(f"unreachable {line}")
-    for line in out.failures:
-        _say(f"failed {line}")
-    for line in out.notes:
-        _say(line)
-    for host, leftovers in out.residual.items():
-        if leftovers:
-            print(_hygiene().format_residual_report(host, leftovers), flush=True)
-    if out.clean:
-        _say("clean")
+    _print_outcome(out)
     return out
 
 

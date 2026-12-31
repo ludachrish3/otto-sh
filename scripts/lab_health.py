@@ -65,6 +65,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -81,6 +82,9 @@ from scripts._lab_document import (  # noqa: E402
     resolve_labs,
 )
 from scripts._lab_document import cell_hosts as _load_hosts  # noqa: E402 — the one host walk
+from scripts.bed.ubuntu_ready import Answer, OnHop, unit_state  # noqa: E402
+from scripts.render_chaos_guest_seed import UbuntuGuest  # noqa: E402
+from scripts.render_chaos_guest_seed import module_guests as _module_guest_rows  # noqa: E402
 from tests._fixtures.kmodcov_guests import GUESTS as _ON_DEMAND_GUESTS  # noqa: E402
 
 DEFAULT_HOSTS = Path("tests/_fixtures/lab_data/tech1/lab.jsonnet")
@@ -501,6 +505,21 @@ def _run_ssh(
         return 124, "", f"ssh timed out after {timeout:.0f}s"
 
 
+def _on_hop(hop: dict) -> OnHop:
+    """Return the way to run one command on *hop*: ssh with its credentials, argv quoted.
+
+    The one way the scripts ask a hop for a unit's state, the health check, the restart and the
+    module guests' start included.
+    """
+    user, password = _ssh_user_pass(hop["creds"])
+
+    def on(argv: Sequence[str]) -> Answer:
+        status, out, err = _run_ssh(hop["ip"], user, password, shlex.join(argv))
+        return Answer(status, out, err)
+
+    return on
+
+
 def forward_command(hop: dict, forward: str) -> list[str]:
     """Return the ssh command that holds the local *forward* (``-L``'s value) through *hop*."""
     user, password = _ssh_user_pass(hop["creds"])
@@ -617,7 +636,14 @@ def _is_hopped_unix(host: dict) -> bool:
 
 
 def _check_hopped_unix(host: dict, hops: dict[str, dict]) -> dict:
-    """Probe a hopped Unix guest's sshd by banner, from its hop."""
+    """Probe a hopped Unix guest's sshd by banner, from its hop.
+
+    A module guest that is on demand or not provisioned is a stopped row first
+    (:func:`_on_demand_stopped`); one whose unit is enabled is probed, so a dead one fails.
+    """
+    stopped = _on_demand_stopped(host, hops)
+    if stopped is not None:
+        return stopped
     hop_name = host["hop"]
     hop = hops.get(hop_name)
     if hop is None:
@@ -637,6 +663,8 @@ def wait_for_hopped_ssh(
 ) -> dict:
     """Poll :func:`_check_hopped_unix` until ``up`` or *timeout*; the last result.
 
+    A ``STOPPED`` row ends the wait at once: nothing will start that guest.
+
     Shared by the restart path and the bed reap: a guest interrupted mid-reboot
     is booting, not gone.
     """
@@ -645,7 +673,7 @@ def wait_for_hopped_ssh(
     def booted() -> bool:
         result.clear()
         result.update(_check_hopped_unix(host, hops))
-        return result["status"] == "up"
+        return result["status"] in ("up", _ON_DEMAND_STOPPED)
 
     with contextlib.suppress(WaitTimeoutError):
         wait_for(booted, timeout, interval=_GUEST_POLL_S, on_timeout="guest sshd never answered")
@@ -757,18 +785,58 @@ _ON_DEMAND_UNIT = "kmodcov-guest@{}.service"
 _ON_DEMAND_STOPPED = "STOPPED"
 
 
+def on_demand(unit_file_state: str) -> bool:
+    """Say whether a module guest's unit is on demand: anything but ``enabled``.
+
+    THE one decision of it: the health row, the restart, the reap's settling of the guests and
+    the start command ask it. An enabled unit starts with the bed (a runner's); any other is
+    started by the lane that needs it and stopped between runs.
+    """
+    return unit_file_state != "enabled"
+
+
+def _module_guest(host: dict) -> UbuntuGuest | None:
+    """Return the module guest's table row *host* is, else None."""
+    return next((g for g in _module_guest_rows() if g.element == host.get("element")), None)
+
+
+def _module_guest_stopped(guest: UbuntuGuest, hop: dict) -> dict | None:
+    """Return the stopped row of *guest*'s unit (on demand, or not provisioned), else None.
+
+    None: the unit is active, or enabled and not running (the normal probe then fails it).
+    """
+    state, error = unit_state(_on_hop(hop), guest.unit, hop["element"])
+    if error:
+        return {"ok": False, "status": "HOP-FAIL", "info": error}
+    if state["ActiveState"] == "active":
+        return None
+    if state["LoadState"] == "not-found":
+        return {"ok": True, "status": _ON_DEMAND_STOPPED, "info": "not provisioned"}
+    if not on_demand(state.get("UnitFileState", "")):
+        return None
+    info = (
+        "on demand" if state["ActiveState"] == "inactive" else f"on demand, {state['ActiveState']}"
+    )
+    return {"ok": True, "status": _ON_DEMAND_STOPPED, "info": info[:17]}
+
+
 def _on_demand_stopped(host: dict, hops: dict[str, dict]) -> dict | None:
     """Return the row of an on-demand guest whose unit is not active, else None.
 
     None means "probe it normally": the host is not an on-demand guest, or its
     unit is active. A hop that cannot be asked is a failed row, never a pass.
+    A module guest is on demand when its unit is not enabled (:func:`on_demand`); a kmodcov
+    guest always is.
     """
-    if host["element"] not in _ON_DEMAND_GUESTS:
+    guest = _module_guest(host)
+    if guest is None and host["element"] not in _ON_DEMAND_GUESTS:
         return None
     hop_name = host.get("hop", "")
     hop = hops.get(hop_name)
     if hop is None:
         return {"ok": False, "status": "NO-HOP", "info": f"hop {hop_name!r} not in lab"}
+    if guest is not None:
+        return _module_guest_stopped(guest, hop)
     user, password = _ssh_user_pass(hop["creds"])
     unit = _ON_DEMAND_UNIT.format(host["element"])
     rc, out, err = _run_ssh(hop["ip"], user, password, f"systemctl is-active {shlex.quote(unit)}")
@@ -1131,11 +1199,42 @@ def _print_guest_units(
         print(f"Guest units not read on {hop_id}: {why}")
 
 
+def _enabled_module_units(hosts: list[dict], hop: dict) -> tuple[list[str], list[str]]:
+    """Return ``(units, problems)`` for the module guests of *hosts* behind *hop*.
+
+    The units are those that are enabled (a runner's, which start with the bed); the problems say
+    why a unit's state could not be read.
+    """
+    units: list[str] = []
+    problems: list[str] = []
+    for host in hosts:
+        guest = _module_guest(host)
+        if guest is None or guest.hop != hop["element"]:
+            continue
+        state, error = unit_state(_on_hop(hop), guest.unit, hop["element"])
+        if error:
+            problems.append(error)
+        elif state["LoadState"] == "loaded" and not on_demand(state.get("UnitFileState", "")):
+            units.append(guest.unit)
+    return units, problems
+
+
 def _restart_qemu(
-    hosts: list[dict], hops: dict[str, dict], selection: GuestUnitSelection | None = None
+    hosts: list[dict],
+    hops: dict[str, dict],
+    selection: GuestUnitSelection | None = None,
+    restarted: set[str] | None = None,
 ) -> int:
-    """Restart the units of *selection* (default: the whole file's) on every hop that fronts one."""
+    """Restart the units of *selection* (default: the whole file's) on every hop that fronts one.
+
+    The module guests' glob is not in the blanket restart: a guest on demand is left alone (it is
+    stopped between runs and is started by the lane that needs it), and each one whose unit is
+    enabled is restarted by name; those units are added to *restarted*, the module guests the wait
+    after the restart is for.
+    """
     hop_ids, globs = selection if selection is not None else _guest_unit_selection(hosts, None)
+    module_globs = set(GUEST_UNIT_GLOBS_BY_LAB["modules"])
+    globs = tuple(glob for glob in globs if glob not in module_globs)
     if not hop_ids:
         print("No console guests with a hop in the lab; nothing to restart.")
         return 0
@@ -1152,10 +1251,19 @@ def _restart_qemu(
         # every glob of the view (all of them with no view): on a hop with no
         # busybox units the pattern matches nothing and is a no-op, the same
         # reason the zephyr globs are safe on test1.
-        units = " ".join(shlex.quote(glob) for glob in globs)
+        enabled, problems = _enabled_module_units(hosts, hop)
+        for why in problems:
+            print(f"  {hop['element']} ({hop['ip']}): {why}")
+            failures += 1
+        wanted = [*globs, *enabled]
+        if not wanted:
+            continue
+        units = " ".join(shlex.quote(glob) for glob in wanted)
         cmd = f"echo {shlex.quote(password)} | sudo -S systemctl restart {units}"
         rc, _out, err = _run_ssh(hop["ip"], user, password, cmd, timeout=60)
         if rc == 0:
+            if restarted is not None:
+                restarted.update(enabled)
             print(f"  {hop['element']} ({hop['ip']}): restarted QEMU + relay units")
         else:
             print(f"  {hop['element']} ({hop['ip']}): restart FAILED — {err or f'rc={rc}'}")
@@ -1261,21 +1369,25 @@ def main(argv: list[str] | None = None) -> int:
     hops = _hop_index(hosts)
     selection = _guest_unit_selection(hosts, unit_labs)
 
+    restart_failures = 0
     if args.restart_qemu:
         print("Restarting Zephyr + BusyBox QEMU instances…")
-        if _restart_qemu(hosts, hops, selection):
-            print("One or more restarts failed; health may be incomplete.\n")
+        restarted_units: set[str] = set()
+        restart_failures = _restart_qemu(hosts, hops, selection, restarted=restarted_units)
+        if restart_failures:
+            print(f"{restart_failures} restart(s) failed; health may be incomplete.\n")
         # Give the guests time to boot and the relays to re-peer before probing;
         # a hopped Unix guest is polled until its sshd answers instead.
         time.sleep(_RESTART_SETTLE_S)
         for host in hosts:
-            if _is_hopped_unix(host):
+            guest = _module_guest(host)
+            if _is_hopped_unix(host) and (guest is None or guest.unit in restarted_units):
                 wait_for_hopped_ssh(host, hops)
         print()
 
     healthy = _print_report(hosts, hops, logout=args.logout_consoles)
     _print_guest_units(hosts, hops, selection)
-    return 0 if healthy else 1
+    return 0 if healthy and not restart_failures else 1
 
 
 if __name__ == "__main__":

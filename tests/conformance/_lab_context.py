@@ -121,7 +121,8 @@ def hop_targets(tech: str) -> "list[str]":
     present -- which is what a narrowed pass would break.
 
     A guest that only a requested-only lab holds is left out: the bed this venue
-    runs on does not have it, so its hop is no hop of this venue.
+    runs on does not have it, so its hop is no hop of this venue. (The module guests are in the
+    whole bed, so their hops, test1 and test2, are hop targets.)
 
     A hop naming an element the lab data does not declare raises here rather
     than at open time, where it would arrive as an otto ``KeyError`` about a

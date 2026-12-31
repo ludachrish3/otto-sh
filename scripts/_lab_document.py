@@ -48,10 +48,9 @@ CUSTOM_HOSTS = Path(__file__).resolve().parent.parent / "tests" / "custom_hosts"
 REQUESTED_ONLY = "requested_only"
 """The lab ``metadata`` key that keeps a lab out of the whole bed.
 
-A lab that sets it to ``true`` is in a view that names it and in no other. The guests only a
-runner has (``modules``) are declared that way: the local bed has none, so a run that names no
-view neither probes, reaps, reserves nor counts them. The key is data in the lab file, so no
-script spells a lab's name to leave it out.
+A lab that sets it to ``true`` is in a view that names it and in no other: a run that names no
+view neither probes, reaps, reserves nor counts its hosts. No lab of the bed sets it today. The
+key is data in the lab file, so no script spells a lab's name to leave it out.
 """
 
 

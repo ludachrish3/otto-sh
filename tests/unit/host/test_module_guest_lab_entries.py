@@ -3,8 +3,8 @@
 ``tests/_fixtures/lab_data/tech1/lab.jsonnet`` carries the ``ubumod1`` and ``ubumod2`` elements
 and the ``modules`` lab. Their literals are pinned here against ``GUESTS``
 (``scripts/render_chaos_guest_seed.py``), the one table the provisioner renders from, so the lab
-data and the guests a runner builds cannot drift apart. The local bed has no such guests, so the
-lab is requested only: a run that names no view never holds them (``scripts/_lab_document.py``).
+data and the guests the bed builds cannot drift apart. Both beds have them, so the lab is part
+of the whole bed and is not requested only (``scripts/_lab_document.py``).
 """
 
 import ipaddress
@@ -73,13 +73,15 @@ def test_the_one_interface_is_the_management_nic(element: str):
     assert guest.mgmt.tap not in str(tech1_document()), "the management TAP is declared nowhere"
 
 
-def test_the_lab_holds_the_hops_and_the_guests_and_is_requested_only():
+def test_the_lab_holds_the_hops_and_the_guests_and_is_in_the_whole_bed():
     doc = tech1_document()
     guests = list(MODULE_GUESTS)
     assert doc["labs"][LAB]["resources"] == [g.hop for g in MODULE_GUESTS.values()] + guests
-    assert doc["labs"][LAB]["metadata"][REQUESTED_ONLY] is True
-    others = {n for n, lab in doc["labs"].items() if lab.get("metadata", {}).get(REQUESTED_ONLY)}
-    assert others == {LAB}, "the local bed's labs are all in the whole bed"
+    assert doc["labs"][LAB]["metadata"]["description"] == (
+        "kernel-module guests behind test1 and test2"
+    )
+    left_out = {n for n, lab in doc["labs"].items() if lab.get("metadata", {}).get(REQUESTED_ONLY)}
+    assert left_out == set(), "every lab is in the whole bed"
 
 
 def test_the_lab_is_the_hops_and_the_guests_in_their_declared_membership():

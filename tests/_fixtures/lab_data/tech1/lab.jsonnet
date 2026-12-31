@@ -168,10 +168,10 @@ local test4 = ubuntuVm(4, {
   },
 });
 
-// The kernel-module guests: one Ubuntu 24.04 QEMU guest behind test1 and one behind test2, where a
-// runner loads modules without touching test1 and test2. The local bed has none yet, so the lab
-// that holds them is `requested_only`: a run that names no view never holds, probes or reaps
-// them. Each sits on a /30 of its own (203.0.113.8/30 and .12/30), guest side first.
+// The kernel-module guests: one Ubuntu 24.04 QEMU guest behind test1 and one behind test2, where
+// modules are loaded without touching test1 and test2. They are part of the whole bed: a unit that
+// is not enabled (the local bed) is on demand, and the health check and the reap say so. Each sits
+// on a /30 of its own (203.0.113.8/30 and .12/30), guest side first.
 // GUESTS in scripts/render_chaos_guest_seed.py is the source of truth for these literals
 // (tests/unit/host/test_module_guest_lab_entries.py holds the two equal).
 local moduleGuest(n) =
@@ -230,8 +230,7 @@ local moduleGuest(n) =
     modules: {
       resources: ['test1', 'test2', 'ubumod1', 'ubumod2'],
       metadata: {
-        description: 'kernel-module guests behind test1 and test2, which only a runner has',
-        requested_only: true,
+        description: 'kernel-module guests behind test1 and test2',
       },
     },
   },

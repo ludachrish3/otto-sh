@@ -52,6 +52,7 @@ import json
 import os
 import socket
 import sys
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -639,17 +640,18 @@ def same_run(a: "Record | None", b: "Record | None") -> bool:
     return a is not None and b is not None and (a.pid, a.pid_started) == (b.pid, b.pid_started)
 
 
-def record_reap(cell: Cell, *, clean: bool) -> None:
+def record_reap(cell: Cell, *, clean: bool, expected: "Record | None" = None) -> None:
     """Note on the held record whether the run's reap left the bed clean.
 
     Called by the reap, which holds the lease. A reap that was not clean sets
     ``reap_failed``; a clean one clears it only when its view holds the held
     one (:func:`view_holds`): a narrower reap says nothing of the hosts it did
-    not look at. :func:`release` reads the flag.
+    not look at. :func:`release` reads the flag. With *expected* (the record the reap held) a
+    record of another run is left as it is.
     """
     with _lock(cell):
         record = read_record(cell)
-        if record is None:
+        if record is None or (expected is not None and not same_run(expected, record)):
             return
         if not clean and not record.reap_failed:
             record.reap_failed = True
@@ -681,20 +683,64 @@ def record_guest_restarts(cell: Cell, counts: "dict[str, int]") -> None:
             write_record(cell, record)
 
 
-def record_module_guests(cell: Cell, notes: "dict[str, str] | None", expected: Record) -> bool:
+class NoteReplacedError(Exception):
+    """A note that is an ``InvocationID`` was to be replaced by another id."""
+
+    def __init__(self, key: str, noted: str, now: str) -> None:
+        super().__init__(f"{key}: noted in the start {noted}, now in {now}")
+        self.key = key
+        self.noted = noted
+        self.now = now
+
+
+class ReservationGoneError(Exception):
+    """An id was to be written over a reservation that is no longer on the record."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"{key}: the reservation of its start is gone")
+        self.key = key
+
+
+def record_module_guests(
+    cell: Cell,
+    notes: "dict[str, str] | None",
+    expected: Record,
+    *,
+    drop: "Collection[str]" = (),
+    reserved: "Collection[str]" = (),
+) -> bool:
     """Note on the held record which start of each module guest the run made or found.
 
     *notes* maps ``hop/unit`` to the unit's ``InvocationID`` (``""``: a start was asked and its
     outcome is not read yet); it replaces only the keys it names, so a look at one guest keeps
-    what was noted of the other. ``None`` clears every note. Under the lock it writes only when
-    the record on disk is the run of *expected* (:func:`same_run`); otherwise it writes nothing
-    and returns ``False``.
+    what was noted of the other. ``None`` clears every note, and *drop* clears the keys it names
+    and no other. A note that exists is never written again as ``""`` (the first note is the
+    reservation of the start: two starters cannot both make it), and an id is written over ``""``
+    only, or over no note when the start was found and not made. A key in *reserved* is a start
+    this run made: its id is written over its reservation and nowhere else. Under the lock it
+    writes only when the record on disk is the run of *expected* (:func:`same_run`); otherwise it
+    writes nothing and returns ``False``.
+
+    Raises:
+        NoteReplacedError: The key has a note and *notes* would write ``""`` or another id over
+            it; nothing is written.
+        ReservationGoneError: A key of *reserved* has no note; nothing is written.
     """
     with _lock(cell):
         record = read_record(cell)
         if not same_run(expected, record) or record is None:
             return False
-        merged = None if notes is None else {**(record.module_guests or {}), **notes}
+        old = record.module_guests or {}
+        if notes is None:
+            merged = None
+        else:
+            for key in reserved:
+                if key in notes and key not in old:
+                    raise ReservationGoneError(key)
+            for key, value in notes.items():
+                if key in old and (value == "" or (old[key] and old[key] != value)):
+                    raise NoteReplacedError(key, old[key], value)
+            merged = {k: v for k, v in {**old, **notes}.items() if k not in drop}
         if record.module_guests != merged:
             record.module_guests = merged
             write_record(cell, record)

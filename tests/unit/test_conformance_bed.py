@@ -1140,12 +1140,12 @@ def test_the_venues_lab_holds_the_hop_targets_and_nothing_else():
     ``tests/integration/busybox_bed/`` build. Pinned here because the
     difference is invisible from a passing contract.
     """
-    assert sorted(bed_lab(BED_TECH).hosts) == ["test1", "test4"]
+    assert sorted(bed_lab(BED_TECH).hosts) == ["test1", "test2", "test4"]
     # `test4` first: the derivation keeps first appearance among the HOPPERS,
     # and the seven Zephyr guests are declared ahead of the five BusyBox ones
     # in `lab.json`. Recorded rather than sorted, so a derivation that started
     # ordering by something process-local would be visible here.
-    assert hop_targets(BED_TECH) == ["test4", "test1"], (
+    assert hop_targets(BED_TECH) == ["test4", "test1", "test2"], (
         "the hop targets moved; the recorded expectation above is what makes a "
         "silently narrowed derivation visible"
     )
@@ -5132,6 +5132,19 @@ def test_the_bed_topology_is_unchanged_by_the_netcat_only_hosts():
     assert len(cells) == 55
     assert not {b.cell.element for b in cells} & set(NETCAT_ONLY_ELEMENTS)
     assert "chaos" in LABS_NOT_CROSSED
+
+
+def test_the_module_guests_in_the_whole_bed_add_a_hop_target_and_no_cell():
+    """``test2`` is now the hop of a guest, so the venue's lab holds it; no cell is offered for
+    a guest or for ``modules``, so the selections stay what they were."""
+    from scripts.render_chaos_guest_seed import GUESTS
+
+    assert "test2" in hop_targets(BED_TECH)
+    cells = _bed.bed_topology()
+    assert len(cells) == 55
+    assert not {b.cell.element for b in cells} & set(GUESTS)
+    assert "modules" in LABS_NOT_CROSSED
+    assert "modules" not in BED_LABS
 
 
 def test_the_netcat_only_cell_is_an_ssh_nc_cell_built_through_the_bed_opener():
