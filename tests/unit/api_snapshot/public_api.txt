@@ -7215,6 +7215,8 @@ enum	otto.utils:Status	Skipped	I:4
 enum	otto.utils:Status	NotRun	I:5
 name	otto.utils:cli_exposed	function
 call	otto.utils:cli_exposed	sync	PK:fn:N KO:name:N KO:help_:N KO:success:N KO:output_dir:B:true KO:dry_run_preview:B:false KO:gate:N
+name	otto.utils:cli_hidden	function
+call	otto.utils:cli_hidden	sync	PK:fn:-
 name	otto:AppShell	class
 mro	otto:AppShell	-
 call	otto:AppShell	sync	PK:target:- KO:args:N KO:env:N KO:user:N KO:timeout:N

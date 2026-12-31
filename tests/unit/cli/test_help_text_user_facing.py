@@ -31,7 +31,7 @@ import click
 import typer
 from rich.text import Text
 
-from otto.cli.expose import collect_exposed_methods, verb_help
+from otto.cli.expose import collect_exposed_methods, verb_marks
 from otto.cli.main import app
 from otto.cli.registry import CLI_COMMANDS, register_cli_command, resolve_spec_command
 from otto.host.host import BaseHost
@@ -227,6 +227,13 @@ def test_form_feed_hides_what_follows_in_a_help_text():
         params: ClassVar[list[Any]] = []
 
     assert not _offenders([("c", w, t) for w, t in _help_texts(_Cmd())])
+
+
+def verb_help(cls: type, attr_name: str) -> str:
+    """The help *cls*'s verb *attr_name* shows."""
+    marks = verb_marks(cls, attr_name)
+    assert marks is not None, f"{cls.__name__}.{attr_name} is not a verb"
+    return marks.help
 
 
 def test_verb_help_inheritance():

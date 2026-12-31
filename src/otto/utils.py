@@ -1,7 +1,7 @@
 """Shared helpers that command modules and the runtime both import.
 
 Among others: the :class:`Status` enum, the CLI overlays (:class:`Arg`,
-:class:`Opt`, ``Exclude``) and :func:`cli_exposed`, path anchoring
+:class:`Opt`, ``Exclude``), :func:`cli_exposed` and :func:`cli_hidden`, path anchoring
 (:func:`anchor_path`), path-list reading and
 ``OTTOPATH``'s kept spelling (:func:`ottopath_entries`), the
 ``cache_ttl`` and ``max_stale`` grammar (:func:`parse_cache_ttl`,
@@ -48,7 +48,7 @@ from .errors import OttoError
 if TYPE_CHECKING:
     import asyncio
 
-__all__ = ["Arg", "AwaitableContext", "Exclude", "Opt", "Status", "cli_exposed"]
+__all__ = ["Arg", "AwaitableContext", "Exclude", "Opt", "Status", "cli_exposed", "cli_hidden"]
 
 
 @overload
@@ -1096,33 +1096,59 @@ def cli_exposed(
 ) -> _CliVerb | Callable[[_CliVerb], _CliVerb]:
     """Mark a host coroutine method for auto-exposure as an ``otto host`` subcommand.
 
-    ``name`` defaults to the method name with underscores dashed.
+    A method that is not overridden keeps all its marks, and so does a
+    class's own verb under any decorator above this one. A replacement body,
+    a method over a verb a class above defines, defaults to gated, scoped,
+    no preview, and an output directory; the promises below count on it
+    only when this decorator marked that very function, never on a copy of
+    its marks (``functools.wraps``), so put it outermost. Presentation fields are
+    inherited unless the override states them: an override needs no
+    decorator to stay a verb, and ``name``, ``help_`` and ``success`` it
+    leaves out (``None``), decorated or not, come from the nearest definition
+    it overrides that states them; state them to keep another (``success=""``
+    prints none). An override that states another ``name`` is another verb:
+    it inherits neither ``help_`` nor ``success``. :func:`cli_hidden` takes a
+    verb off a class's menu.
+
+    ``name`` is the verb as typed. Unstated, it is the name the verb it
+    overrides states, else the decorated function's own name with
+    underscores dashed, under whatever attribute the function is assigned.
     ``help_`` is the one-line description ``otto host`` shows for the verb; it
     defaults to the first line of the method docstring, so give it whenever that
     line is written for API readers (reStructuredText, parameter references)
-    rather than for someone typing ``otto host <id> <verb> --help``. An override
-    that gives none inherits the ``help_`` of the verb it overrides.
+    rather than for someone typing ``otto host <id> <verb> --help``.
     ``success`` is an optional message printed on a successful ``(Status, "")``
-    result (e.g. "Transfer complete.").
-    ``output_dir=False`` marks a read-only verb that creates no per-invocation
+    result (e.g. "Transfer complete."); by default there is none.
+    ``output_dir=False`` marks a read-only body that creates no per-invocation
     output directory (e.g. ``exists``/``lsmod``); the default ``True`` keeps one.
-    ``dry_run_preview=True`` opts the verb out of the CLI's seam default under
-    ``--dry-run`` -- otto stops before an ordinary verb's body runs, but an
-    opted-in verb runs its body so its own ``is_dry_run()`` branch can render a
+    ``dry_run_preview=True`` says this body is safe to run under ``--dry-run``:
+    otto stops before an ordinary verb's body runs, but an opted-in verb runs
+    its body so its own ``is_dry_run()`` branch can render a
     configuration-only preview. Default ``False``, so a verb author who never
     thought about dry runs still cannot contact a device under one.
-    ``gate=False`` marks a verb that contacts no host (``describe``), so
+    ``gate=False`` says this body contacts no host (``describe``), so
     ``otto host`` runs it without the reservation check and refuses
-    ``--probe`` with it. ``None`` (the default) inherits: an override that
-    does not say keeps the value of the verb it overrides, and a verb that
-    nothing above says anything about is gated.
+    ``--probe`` with it. ``None`` (the default) means gated unless this
+    definition says ``gate=False``; an override does not inherit it.
 
     Usable bare (``@cli_exposed``) or called (``@cli_exposed(name=..., ...)``).
     """
 
     def deco(f: _CliVerb) -> _CliVerb:
+        if vars(f).get("__cli_declared_on__") is not f:
+            # A scope opt-out *f* carries before its first decoration was
+            # copied onto it (``functools.wraps`` copies ``__dict__``); one
+            # set by hand after decorating is *f*'s own and stays.
+            vars(f).pop("__cli_scoped__", None)
         f.__cli_exposed__ = True  # ty: ignore[missing-attribute]
-        f.__cli_name__ = name or f.__name__.replace("_", "-")  # ty: ignore[missing-attribute]
+        # The body the promises below are about: a copy of these marks on
+        # another function (``functools.wraps``) makes none of them.
+        f.__cli_declared_on__ = f  # ty: ignore[missing-attribute]
+        f.__cli_name__ = name  # ty: ignore[missing-attribute]
+        # The name it goes by when none is stated: its own, whatever
+        # attribute it is later assigned to (a `partial` has none: its attribute's).
+        own = getattr(f, "__name__", None)
+        f.__cli_spelling__ = own.replace("_", "-") if own else None  # ty: ignore[missing-attribute]
         f.__cli_help__ = help_  # ty: ignore[missing-attribute]
         f.__cli_success__ = success  # ty: ignore[missing-attribute]
         f.__cli_output_dir__ = output_dir  # ty: ignore[missing-attribute]
@@ -1132,6 +1158,36 @@ def cli_exposed(
         return f
 
     return deco(fn) if fn is not None else deco
+
+
+def cli_hidden(fn: _CliVerb) -> _CliVerb:
+    """Take an inherited ``otto host`` verb off this class's menu.
+
+    The verb is not listed for a host of the class, and typing it gives the
+    usual "No such command". The method itself is untouched: Python callers
+    still call it. A class below may expose the verb again with
+    :func:`cli_exposed`; like any override, it then takes the name, help and
+    success message the nearest definitions state, and makes only the
+    promises its own decorator states.
+    """
+    fn.__cli_exposed__ = False  # ty: ignore[missing-attribute]
+    return fn
+
+
+def _masks_values(*names: str) -> Callable[[_CliVerb], _CliVerb]:
+    """Have ``otto host``'s generic dry-run block hide the values of *names* (``data``).
+
+    For verbs of otto's whose parameter carries a payload: the verb's own
+    preview never prints it, and a replacement that stops at the dry-run
+    seam prints the generic block instead. An override keeps it, whatever
+    it previews.
+    """
+
+    def deco(verb: _CliVerb) -> _CliVerb:
+        verb.__cli_masked__ = names  # ty: ignore[missing-attribute]
+        return verb
+
+    return deco
 
 
 def _prints_errors_unfolded(verb: _CliVerb) -> _CliVerb:

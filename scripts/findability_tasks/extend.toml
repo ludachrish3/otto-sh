@@ -84,3 +84,9 @@ id = "app-inside-app"
 ask = "My test drives a shell inside a container, and from that shell it starts a second interactive program with its own prompt. How do I drive the second program, then get back to the first?"
 answers = ["extend/drive-an-application"]
 source = "a task for #1899: an AppShell whose target is another AppShell"
+
+[[task]]
+id = "replace-a-stock-verb"
+ask = "My board reboots its own way. How do I make `otto host <id> reboot` run my reboot instead of otto's?"
+answers = ["extend/cli-exposed-verbs"]
+source = "#2126: a user could not replace otto's reboot with the one their host class defines"

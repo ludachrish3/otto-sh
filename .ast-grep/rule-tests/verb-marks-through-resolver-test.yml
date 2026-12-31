@@ -1,0 +1,53 @@
+# Rule test for .ast-grep/rules/verb-marks-through-resolver.yml.
+# `valid` snippets must NOT match, `invalid` snippets must. Run by
+# `make lint-arch` (`ast-grep test`), whose test dir is sgconfig.yml's
+# testConfigs entry.
+id: verb-marks-through-resolver
+valid:
+- |
+  marks = verb_marks(type(host), attr_name)
+  success = marks.success if marks is not None else None
+# A callback mark written through its constant.
+- |
+  setattr(report, GATE_ATTR, False)
+# A callback mark read through its constant, on the callback.
+- |
+  wants = bool(getattr(ctx.command.callback, OUTPUT_DIR_ATTR, True))
+- |
+  gated = bool(getattr(callback, GATE_ATTR, True))
+# The constant's own definition.
+- |
+  GATE_ATTR = "__cli_gate__"
+# A dictionary key that is not a marker.
+- |
+  value = vars(fn)["other"]
+- |
+  value = fn.__dict__.get("__name__")
+invalid:
+- |
+  success = getattr(method, "__cli_success__", None)
+- |
+  if getattr(fn, '__cli_exposed__', False):
+      pass
+- |
+  report.__cli_gate__ = False
+- |
+  flag = verb.__cli_output_dir__
+- |
+  setattr(fn, "__cli_dry_run_preview__", True)
+- |
+  setattr(render, "__cli_scoped__", False)
+- |
+  hasattr(fn, "__cli_name__")
+- |
+  gate = vars(fn)["__cli_gate__"]
+- |
+  gate = vars(fn).get("__cli_gate__")
+- |
+  exposed = fn.__dict__.get("__cli_exposed__")
+- |
+  name = fn.__dict__["__cli_name__"]
+- |
+  gate = getattr(method, GATE_ATTR, True)
+- |
+  previews = hasattr(fn, DRY_RUN_PREVIEW_ATTR)

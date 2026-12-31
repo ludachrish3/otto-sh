@@ -439,11 +439,9 @@ def _exposed_verb_shapes():
     the member (``None`` when the dump does not record the verb: a class outside
     the declared namespaces, which the signature alone decides).
     """
-    import inspect
-
     import typer.models
 
-    from otto.cli.expose import collect_exposed_methods
+    from otto.cli.expose import collect_exposed_methods, verb_marks
     from otto.cli.param_synth import build_cli_binding
     from otto.host.os_profile import HOST_CLASSES
     from otto.registry import resolved
@@ -473,8 +471,9 @@ def _exposed_verb_shapes():
     for _name, registered in HOST_CLASSES.items():  # noqa: PERF102 — Registry has no .values()
         cls = resolved(registered.cls)
         for cli_name, attr in collect_exposed_methods(cls).items():
-            fn = inspect.getattr_static(cls, attr, None) or getattr(cls, attr)
-            binding = build_cli_binding(getattr(fn, "__func__", fn))
+            marks = verb_marks(cls, attr)
+            assert marks is not None
+            binding = build_cli_binding(marks.signature)
             arguments = [
                 p.name
                 for p in binding.params

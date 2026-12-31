@@ -77,14 +77,20 @@ class TestRegistrationFlagThreading:
             CLI_COMMANDS.unregister(name="_seam_deco")
 
     def test_cli_exposed_stamps_the_flag_and_defaults_false(self) -> None:
-        @cli_exposed(dry_run_preview=True)
-        async def previewing(self) -> None: ...
+        from otto.cli.expose import verb_marks
 
-        @cli_exposed
-        async def ordinary(self) -> None: ...
+        class _Host:
+            @cli_exposed(dry_run_preview=True)
+            async def previewing(self) -> None: ...
 
-        assert previewing.__cli_dry_run_preview__ is True
-        assert ordinary.__cli_dry_run_preview__ is False
+            @cli_exposed
+            async def ordinary(self) -> None: ...
+
+        previewing, ordinary = verb_marks(_Host, "previewing"), verb_marks(_Host, "ordinary")
+        assert previewing is not None
+        assert ordinary is not None
+        assert previewing.dry_run_preview is True
+        assert ordinary.dry_run_preview is False
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +185,7 @@ class TestTheHostVerbsThatOwnTheirDryRun:
     """
 
     def test_the_opted_in_verbs_are_exactly_the_ones_with_a_shipped_preview(self) -> None:
+        from otto.cli.expose import verb_marks
         from otto.host.docker_host import DockerContainerHost
         from otto.host.embedded_host import EmbeddedHost, ZephyrHost
         from otto.host.file_ops import PosixFileOps
@@ -191,22 +198,27 @@ class TestTheHostVerbsThatOwnTheirDryRun:
         # the seam reads the stamp on the class that RESOLVES, so a list that
         # covers three of them leaves the fourth free to lose its flag in
         # silence — which is the drift this whole class exists to catch.
+        def preview_of(cls: type, attr: str) -> bool:
+            marks = verb_marks(cls, attr)
+            assert marks is not None, f"{cls.__name__}.{attr} is not a verb"
+            return marks.dry_run_preview
+
         opted = [
-            PosixFileOps.write_file,
-            UnixHost.get,
-            UnixHost.put,
-            LocalHost.get,
-            LocalHost.put,
-            DockerContainerHost.get,
-            DockerContainerHost.put,
-            EmbeddedHost.get,
-            EmbeddedHost.put,
-            ZephyrHost.load,
-            ZephyrHost.unload,
+            (PosixFileOps, "write_file"),
+            (UnixHost, "get"),
+            (UnixHost, "put"),
+            (LocalHost, "get"),
+            (LocalHost, "put"),
+            (DockerContainerHost, "get"),
+            (DockerContainerHost, "put"),
+            (EmbeddedHost, "get"),
+            (EmbeddedHost, "put"),
+            (ZephyrHost, "load"),
+            (ZephyrHost, "unload"),
         ]
-        for verb in opted:
-            assert verb.__cli_dry_run_preview__ is True, (
-                f"{verb.__qualname__} lost its opt-in, so `--dry-run` now stops "
+        for cls, attr in opted:
+            assert preview_of(cls, attr) is True, (
+                f"{cls.__name__}.{attr} lost its opt-in, so `--dry-run` now stops "
                 f"before the body and the preview it ships is gone"
             )
 
@@ -231,17 +243,17 @@ class TestTheHostVerbsThatOwnTheirDryRun:
         # bounds, and a controller-less `--hard` exits 0 printing "would run"
         # instead of raising. Both are reclaimable seam-side later (see
         # `todo/dry-run-followups-2026-08-15.md`).
-        for verb in (
-            UnixHost.exec,
-            PosixFileOps.exists,
-            PosixFileOps.ls,
-            UnixHost.load,
-            BaseHost.reboot,
-            UnixHost.shutdown,
-            BaseHost.power,
+        for cls, attr in (
+            (UnixHost, "exec"),
+            (PosixFileOps, "exists"),
+            (PosixFileOps, "ls"),
+            (UnixHost, "load"),
+            (BaseHost, "reboot"),
+            (UnixHost, "shutdown"),
+            (BaseHost, "power"),
         ):
-            assert verb.__cli_dry_run_preview__ is False, (
-                f"{verb.__qualname__} opted into running its body under a dry run"
+            assert preview_of(cls, attr) is False, (
+                f"{cls.__name__}.{attr} opted into running its body under a dry run"
             )
 
 

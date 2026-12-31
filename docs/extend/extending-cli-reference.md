@@ -191,7 +191,9 @@ audit.__cli_scoped__ = False
 ```
 
 A host verb ({doc}`cli-exposed-verbs`) opts out the same way: set the
-attribute on the `@cli_exposed` method, and `otto host <id> <verb>` then runs
+attribute on the `@cli_exposed` method, after the decorator (one the method
+carries before `@cli_exposed` runs was copied onto it, and the decorator
+removes it), and `otto host <id> <verb>` then runs
 on a lab host the scope does not admit, while the host's other verbs still
 refuse it.  Four things stay scoped under an opt-out:
 

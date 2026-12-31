@@ -225,9 +225,11 @@ def test_library_describe_returns_complete_record_regardless_of_depth():
     assert "10.0.0.9" not in console.export_text()
 
 
-def test_override_without_gate_inherits_false(tmp_path, monkeypatch, otto_home):
-    """An override with a bare ``@cli_exposed`` keeps ``describe``'s ``gate=False``."""
-    from otto.cli.expose import verb_gate
+def test_an_override_skips_the_reservation_check_only_if_it_says_so(
+    tmp_path, monkeypatch, otto_home
+):
+    """``gate=False`` is a promise about a body: a bare ``@cli_exposed`` override is gated."""
+    from otto.cli.expose import verb_marks
     from otto.host.os_profile import register_host_class
 
     class LoudHost(UnixHost):
@@ -235,15 +237,29 @@ def test_override_without_gate_inherits_false(tmp_path, monkeypatch, otto_home):
         async def describe(self, *, depth: Annotated[int, DEPTH_OPT] = 0) -> HostOverview:
             return await super().describe(depth=depth)
 
-    assert verb_gate(LoudHost, "describe") is False
-    assert verb_gate(LoudHost, "exec") is True
+    class QuietHost(UnixHost):
+        @cli_exposed(gate=False)
+        async def describe(self, *, depth: Annotated[int, DEPTH_OPT] = 0) -> HostOverview:
+            return await super().describe(depth=depth)
+
+    loud, quiet = verb_marks(LoudHost, "describe"), verb_marks(QuietHost, "describe")
+    assert loud is not None
+    assert quiet is not None
+    assert loud.gate is True
+    assert quiet.gate is False
     register_host_class("loud", LoudHost)  # undone by `_isolate_registries`
+    register_host_class("quiet", QuietHost)
     _bench(tmp_path, monkeypatch, os_type="loud")
     asked = _refusing_gate(monkeypatch)
+    refused = invoke_app("-l", "bench", "host", "dut", "describe")
+    assert refused.exit_code != 0, refused.output
+    assert asked == ["evaluate"]
+    _bench(tmp_path / "quiet", monkeypatch, os_type="quiet")
+    asked.clear()
     result = invoke_app("-l", "bench", "host", "dut", "describe")
     assert result.exit_code == 0, result.output
     assert asked == []
-    assert _panel_body(result.stdout)[0] == "dut  LoudHost"
+    assert _panel_body(result.stdout)[0] == "dut  QuietHost"
 
 
 def test_cli_exposed_stamps_the_gate_attribute_the_cli_reads():

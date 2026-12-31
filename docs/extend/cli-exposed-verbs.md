@@ -60,7 +60,7 @@ otto host <my-host-id> flash-firmware ./build/app.bin
 
 `help_` sets the verb's `--help` text and its line in the `otto host` menu. An
 override that gives none inherits the nearest `help_` of the verb it overrides;
-with none anywhere, the first line of the method's docstring is used. Write it as plain text for the
+with none anywhere, the first line of the nearest docstring is used. Write it as plain text for the
 person typing the command: single backticks around a literal command or flag are
 fine, but no reStructuredText (double backticks, roles such as `:meth:`,
 `*emphasis*`). The method's docstring stays free to be written for API readers.
@@ -92,6 +92,162 @@ $ otto host <my-host-id> set-led --blink
 --blink needs --color.
 ```
 
+(overriding-a-verb)=
+### Overriding a verb
+
+A class that overrides a verb keeps it on the command line, with no
+`@cli_exposed` of its own: `otto host <id> reboot` runs this `reboot`, under
+the same name. Its help is the verb's `help_` when the verb states one, and
+otherwise the first line of the nearest docstring, which here is the
+override's own: "Reboot through the board's own controller."
+
+```python
+from otto.host import UnixHost
+from otto.result import Result
+
+
+class MyBoard(UnixHost):
+    async def reboot(self, *, hard: bool = False) -> Result:
+        """Reboot through the board's own controller."""
+        ran = await self.run("board-ctl reboot --hard" if hard else "board-ctl reboot")
+        return Result(status=ran.status, msg=ran.msg)
+```
+
+It returns a plain `Result` rather than what `self.run()` returns: a
+command's output is printed while it runs, so otto prints no success line
+for it.
+
+```text
+otto host <my-board-id> reboot --hard
+```
+
+What the override keeps follows three rules:
+
+- A method that is not overridden keeps all its marks, and so does a
+  class's own verb, one that no class above it defines: it keeps every
+  mark it states, under any decorator above `@cli_exposed`.
+- A method that replaces a verb a class above defines is a replacement
+  body, and defaults to gated, scoped, no preview, and an output
+  directory. So this `reboot` takes the reservation check, is stopped before
+  its body under `--dry-run`, and gets an output directory, until its own
+  `@cli_exposed(...)` says otherwise: `gate=False` when it contacts no host,
+  `dry_run_preview=True` when its body is safe to run under `--dry-run`,
+  `output_dir=False` when it writes no run tree.
+  These promises count only on the function `@cli_exposed` decorated: a
+  replacement that copies another's marks, as `functools.wraps` does, makes
+  none of them, and neither does one with a decorator above `@cli_exposed`,
+  so put `@cli_exposed` outermost. A scope opt-out is set with
+  `__cli_scoped__ = False` on the method after `@cli_exposed`;
+  `@cli_exposed` removes one the function carried before it was first
+  decorated.
+  These defaults apply whenever otto knows the host's class when it reads
+  the command line. If the lab could not be read at that moment, otto uses
+  the command of the first class that has the verb.
+- Presentation fields are inherited unless the override states them: the
+  name, `help_` and `success`, each on its own.
+  `@cli_exposed(success="The board rebooted.")` changes the success message
+  and keeps the rest, through any number of subclasses; the nearest class
+  that states a field wins. This holds for a decorated override too: one
+  decorated with a bare `@cli_exposed` goes by the name the verb states
+  (`ls` for a verb declared `@cli_exposed(name="ls")`, not the dashed method
+  name) and prints its success message. To keep another message or help,
+  state `success=` or `help_=` on the override. `success=""` states that
+  there is no message: a successful result then prints none of its own,
+  while a method that returns `None` still prints `done`.
+  An override that goes by another name, `@cli_exposed(name="upload")` on
+  an override of `put`, or a function `validate_module` set as `load =
+  validate_module`, is another verb to the user: it inherits neither the
+  help line nor the success message of the verb below it.
+
+A method decorated with `@cli_exposed` and no `name=` goes by the name the
+verb it overrides states, else by its own name, dashed, under whatever
+attribute it is assigned: `install = flash_firmware` is still
+`flash-firmware`. An undecorated override goes by the name of the verb it
+overrides.
+
+One name runs one method per class. A name a definition states itself
+(`@cli_exposed(name="reboot")` on `board_reboot`) beats a name another
+method has only because it is its method name, so an undecorated override
+of `reboot` does not take `reboot` from `board_reboot`. The stated name
+stays with `board_reboot` through undecorated overrides of it below, and
+through `@cli_hidden` on it: `reboot` is then off that class's menu, and
+typing it says that `board_reboot` hides it there. So does a value that
+is not a method: `board_reboot = None` takes `reboot` off that class's
+menu, and typing it gives that reason. Two methods whose definitions both
+state one name take it off that class's menu, and typing it names both.
+
+One function under two attributes (`restart = reboot`) is one verb: it
+goes by the name either attribute's definitions give it, takes the
+options of the nearest definition below either that names its
+parameters, and keeps its payload hidden if either is masked.
+
+The verb's arguments and options come from the override's own signature, so
+this `reboot` takes `--hard` and nothing else; a parameter of the stock
+verb that it leaves out is not passed to it. An override that names no
+parameters and takes `**kwargs`, declared `(self, **kwargs)` or
+`(self, *args, **kwargs)`, keeps the options of the verb it overrides, even
+under another name, and a `functools.wraps` wrapper takes the options of
+the method it wraps. For those two, synthesis refuses the verb unless the
+call dispatch makes binds to the function that runs, as written: the
+options by keyword, and the defaults of the parameters kept off the
+command line (`Exclude`). A wrapper that leaves one of them out without
+taking `**kwargs` is refused, and so is a function that requires a
+parameter no option supplies, whatever its `**kwargs` would accept; an
+override that passes the options on to such a function is refused too.
+One declared `(self, *args)` alone cannot take options by keyword and is
+refused. A verb whose command cannot be built, for this or any other
+reason the synthesis gives, is off that class's menu only, and typing it
+names the class, the method and the reason.
+
+A replacement keeps a verb's payload hidden. `write-file --data` is never
+echoed by a dry run: the stock verb previews without it, and an override
+that stops at the dry-run seam shows `--data <hidden>` in its block, under
+any name the override states, under any attribute the method is assigned
+to, and for any of its parameters that is named `data` or spelled `--data`.
+
+An override has to be an `async def` method to stay a verb. A property, a
+plain value, a method that is not `async`, a `staticmethod` or a
+`classmethod` in its place takes the verb off that class's menu, and typing
+it names the class, the attribute and what it is instead of a bare "No such
+command". A `@staticmethod` over an `async def` that `@cli_exposed` itself
+decorates is a verb, called without the host: its first parameter is an
+argument of the verb, not the host.
+
+Ways to replace a verb, and what each does:
+
+| The class does | The verb on its menu |
+| --- | --- |
+| overrides the method under the same name, decorated or not | the same verb, from the override, with the safe defaults above; only an outermost `@cli_exposed(...)` on the override changes them |
+| decorates the override with `@cli_hidden` | off the menu; a name its chain states stays taken |
+| states `@cli_exposed(name=...)` with another name | another verb: no inherited help line or success message |
+| binds one function under two attributes | one verb |
+| overrides it with a `functools.wraps` wrapper | the wrapper runs, with the options of the method it wraps, and is refused unless the wrapper as written takes them; it makes none of the copied promises |
+| overrides it with a `@staticmethod` over a decorated `async def` | a verb called without the host |
+| sets the attribute to something that is not an `async def` method | off the menu; typing it gives the reason |
+| puts a decorator above `@cli_exposed` on its own verb, one no class above defines | the verb with every mark it states |
+
+otto reads a host class's verbs once per process, when it first needs
+them, and again only after a host class is registered or removed: a class
+changed later keeps the verbs it had.
+
+To take an inherited verb off a class's menu, decorate the override with
+`@cli_hidden`, from `otto.utils`. The verb is no longer listed for hosts of
+that class, and typing it gives "No such command". The method itself is
+unchanged, and Python code still calls it. A class below can expose the verb
+again with `@cli_exposed`; like any override, it takes the name, help and
+success message the nearest definitions state, and makes only the promises
+its own decorator states:
+
+```python
+from otto.utils import cli_hidden
+
+
+class SealedBoard(UnixHost):
+    @cli_hidden
+    async def shutdown(self, **kwargs) -> Result:
+        return await super().shutdown(**kwargs)
+```
+
 (cli-follows-signature)=
 ### The signature decides arguments and options
 
@@ -114,7 +270,9 @@ disagree.
 Synthesis refuses a verb with a positional-only parameter (before `/`: the
 command passes every value by keyword, which cannot reach it), a `*args`
 (spell a variadic as a positional list parameter), or more than one positional
-list parameter.
+list parameter. The one `*args` it takes is an override's
+`(self, *args, **kwargs)`, which names no parameter and takes the options of
+the verb it overrides ({ref}`overriding-a-verb`).
 
 Each element of a `--opt a,b,c` list, and each value of a `--opt K=V` dict,
 is stripped of surrounding whitespace (so are the keys) and validated as its

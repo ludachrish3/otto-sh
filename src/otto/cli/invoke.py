@@ -1880,7 +1880,7 @@ def ensure_lab_session(ctx: typer.Context, spec: "CommandSpec") -> None:
     with lab_context_refusals():
         ensure_lab_context(ctx)
 
-    leaf_wants_dir = bool(getattr(ctx.command.callback, "__cli_output_dir__", True))
+    leaf_wants_dir = bool(getattr(ctx.command.callback, OUTPUT_DIR_ATTR, True))
     if spec.output_dir and leaf_wants_dir:
         from ..logger import management
         from ..run_context import get_context
@@ -2271,6 +2271,11 @@ def ensure_help_banner(ctx: typer.Context) -> None:
     print_banner()
 
 
+OUTPUT_DIR_ATTR = "__cli_output_dir__"
+"""Per-leaf opt-out from the per-invocation output directory, for a leaf that
+writes no run tree (``otto cov clean``, the read-only host verbs). ``False``
+opts the leaf out; absent means the leaf gets one when its group does."""
+
 LAB_FREE_ATTR = "__cli_lab_free__"
 """Per-leaf opt-out from the lab slice of the preamble, for a leaf under a
 lab-bound group that needs no lab (``otto cov kmodcov export``). Read the same
@@ -2523,6 +2528,15 @@ Stamped by ``@cli_exposed(dry_run_preview=True)`` (host verbs) and by
 opts in through exactly the mechanism otto's own leaves use.
 """
 
+MASKED_PARAMS_ATTR = "__otto_masked_params__"
+"""Per-leaf marker naming the leaf's own parameters whose values a dry run hides.
+
+A ``frozenset`` on the resolved command's callback, stamped by ``otto host``
+for a verb whose parameter carries a payload (``write-file --data``), so its
+generic block (``_param_words``) prints ``<hidden>`` for the value
+whether or not the body previews.
+"""
+
 DRY_RUN_REFS_ATTR = "__otto_dry_run_refs__"
 """Per-leaf hook naming the lab references a dry run must still resolve.
 
@@ -2641,8 +2655,9 @@ def _param_words(ctx: typer.Context) -> "list[str]":
     (:func:`prepared_options`) gives the attached values as the parser held
     them (:attr:`LeafOptions.raw`) and the names to mask
     (:attr:`LeafOptions.sensitive`: a ``SecretStr``/``SecretBytes`` field or
-    one declared ``repr=False``, over every class it offers); any other
-    command masks nothing. A masked
+    one declared ``repr=False``, over every class it offers), and a leaf's
+    own payload parameters (:data:`MASKED_PARAMS_ATTR`); nothing else is
+    masked. A masked
     name has its VALUE replaced with the literal ``<hidden>`` -- the flag
     still shows (an operator needs to know the switch was given), only what
     followed it is masked. A boolean flag carries no separate value word to
@@ -2652,6 +2667,8 @@ def _param_words(ctx: typer.Context) -> "list[str]":
 
     prepared = prepared_options(ctx)
     sensitive = prepared.sensitive if prepared is not None else frozenset()
+    own = getattr(getattr(ctx.command, "callback", None), MASKED_PARAMS_ATTR, frozenset())
+    sensitive = sensitive | own
     values = {**ctx.params, **(prepared.raw if prepared is not None else {})}
     words: list[str] = []
     for param in ctx.command.get_params(ctx):
@@ -2764,7 +2781,7 @@ def _masked_spellings(ctx: typer.Context) -> MaskedSpellings:
     """Return what the ``command`` file of the command *ctx* invokes masks and shows.
 
     The masked names are the command's offer's (:attr:`LeafOptionSpec.sensitive`,
-    what :func:`_param_words` masks), read from the offer the parse already
+    what ``_param_words`` masks), read from the offer the parse already
     kept, before the options are prepared: the run's ``command`` file is
     written as soon as its directory exists. Each level of the context chain
     gives its own spellings, so a leaf's masked ``-t`` is never matched
@@ -2808,7 +2825,7 @@ _SHORT = len("-t")
 
 
 def _masked_words(words: "list[str]", levels: "tuple[CommandLevel, ...]") -> "list[str]":
-    """Hide the value given to each masked flag as ``<hidden>``, as :func:`_param_words` does.
+    """Hide the value given to each masked flag as ``<hidden>``, as ``_param_words`` does.
 
     *words* are the arguments after the program's name; the scan starts at
     the root level and moves down one level at each level's name. The flag
@@ -2949,7 +2966,7 @@ def _options_line(instance: Any) -> str:
     never goes through pydantic construction at all, so its runtime value is
     still the raw parsed string, and a bare ``repr()`` of THAT would print the
     secret in full. Checking the set here closes that gap the same way
-    :func:`_param_words` already had to.
+    ``_param_words`` already had to.
     """
     sensitive = sensitive_field_names(type(instance))
     parts = [

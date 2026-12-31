@@ -50,7 +50,7 @@ from rich import print as rprint
 from rich.text import Text
 
 from .completers import cached_names_value, completion_source, offered_values
-from .invoke import fail, print_error
+from .invoke import DRY_RUN_PREVIEW_ATTR, GATE_ATTR, OUTPUT_DIR_ATTR, fail, print_error
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -1584,7 +1584,7 @@ _GROUPS: "dict[str, typer.Typer]" = {
 }
 
 for _verb in _VERBS:
-    _verb.leaf.__cli_output_dir__ = _verb.output_dir  # ty: ignore[missing-attribute]
-    _verb.leaf.__cli_dry_run_preview__ = _verb.dry_run_preview  # ty: ignore[missing-attribute]
-    _verb.leaf.__cli_gate__ = _verb.gate  # ty: ignore[missing-attribute]
+    setattr(_verb.leaf, OUTPUT_DIR_ATTR, _verb.output_dir)
+    setattr(_verb.leaf, DRY_RUN_PREVIEW_ATTR, _verb.dry_run_preview)
+    setattr(_verb.leaf, GATE_ATTR, _verb.gate)
     _GROUPS[_verb.group].command(name=_verb.name, help=_verb.help)(_verb.leaf)

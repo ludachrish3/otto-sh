@@ -15,6 +15,7 @@ from otto.cli.expose import (
     collect_exposed_methods,
     exposed_cli_names,
     make_method_command,
+    verb_marks,
 )
 from otto.host.element import Element
 from otto.host.host import DEFAULT_COMMAND_TIMEOUT
@@ -33,21 +34,27 @@ def _entry(cls: type) -> object:
     return HostClassEntry(cls, UnixHostSpec)  # type: ignore[arg-type] — a double, not a RemoteHost
 
 
-def test_cli_exposed_sets_markers_with_dashed_default_name():
-    @cli_exposed
-    async def soft_reboot(self): ...
+def test_cli_exposed_resolves_a_dashed_default_name():
+    class _Host:
+        @cli_exposed
+        async def soft_reboot(self):
+            """Reboot softly."""
 
-    assert soft_reboot.__cli_exposed__ is True
-    assert soft_reboot.__cli_name__ == "soft-reboot"
-    assert soft_reboot.__cli_help__ is None
+    marks = verb_marks(_Host, "soft_reboot")
+    assert marks is not None
+    assert marks.cli_name == "soft-reboot"
+    assert marks.help == "Reboot softly."
 
 
 def test_cli_exposed_accepts_explicit_name_and_help():
-    @cli_exposed(name="pwr", help_="power it")
-    async def power(self, state=None): ...
+    class _Host:
+        @cli_exposed(name="pwr", help_="power it")
+        async def power(self, state=None): ...
 
-    assert power.__cli_name__ == "pwr"
-    assert power.__cli_help__ == "power it"
+    marks = verb_marks(_Host, "power")
+    assert marks is not None
+    assert marks.cli_name == "pwr"
+    assert marks.help == "power it"
 
 
 class _Sample:
@@ -105,7 +112,7 @@ async def test_make_method_command_dispatches_kwargs_and_closes():
     assert seen["hard"] is True
     host.close.assert_awaited_once()
     # The verb body installs the wrapper's render policy on ctx.meta — the
-    # direct pin of the expose-side default (no __cli_success__ → "done").
+    # direct pin of the expose-side default (no success message → "done").
     from otto.cli.invoke import RENDER_POLICY_KEY, RenderPolicy
 
     assert _Ctx.meta[RENDER_POLICY_KEY] == RenderPolicy(
@@ -376,7 +383,9 @@ def test_logout_exposed_on_base_host_without_an_output_dir():
 
     base = collect_exposed_methods(BaseHost)
     assert base["logout"] == "logout"
-    assert BaseHost.logout.__cli_output_dir__ is False
+    marks = verb_marks(BaseHost, "logout")
+    assert marks is not None
+    assert marks.output_dir is False
 
 
 def test_login_force_and_logout_render_in_help(monkeypatch):
@@ -705,11 +714,14 @@ def test_end_to_end_dispatch_through_host_group(monkeypatch):
 
 
 def test_put_get_success_markers():
-    """UnixHost.put/__cli_success__ == 'Transfer complete.' and get == 'Download complete.'"""
+    """UnixHost's put says 'Transfer complete.' and its get 'Download complete.'"""
     from otto.host.unix_host import UnixHost
 
-    assert getattr(UnixHost.put, "__cli_success__", None) == "Transfer complete."
-    assert getattr(UnixHost.get, "__cli_success__", None) == "Download complete."
+    put, get = verb_marks(UnixHost, "put"), verb_marks(UnixHost, "get")
+    assert put is not None
+    assert get is not None
+    assert put.success == "Transfer complete."
+    assert get.success == "Download complete."
 
 
 def test_put_get_in_collect_exposed_all_four():
@@ -1427,19 +1439,27 @@ def test_synthesized_verb_carries_its_scope_opt_out():
     The preamble and help admission read the leaf's verdict off
     ``ctx.command.callback``; a verb that says nothing stays scoped.
     """
-    from otto.cli.expose import _synthesize_command
+    from otto.cli.expose import verb_command
     from otto.cli.invoke import SCOPED_ATTR, leaf_is_scoped
 
-    @cli_exposed
-    async def opted_out(self) -> None: ...
+    class _Host:
+        @cli_exposed
+        async def opted_out(self) -> None: ...
 
-    setattr(opted_out, SCOPED_ATTR, False)
+        setattr(opted_out, SCOPED_ATTR, False)
 
-    @cli_exposed
-    async def ordinary(self) -> None: ...
+        @cli_exposed
+        async def ordinary(self) -> None: ...
 
-    out = _synthesize_command("opted-out", "opted_out", "", opted_out, gate=True)
-    plain = _synthesize_command("ordinary", "ordinary", "", ordinary, gate=True)
+    class _Override(_Host):
+        async def opted_out(self) -> None: ...
+
+    out = verb_command(_Host, "opted-out", "opted_out")
+    plain = verb_command(_Host, "ordinary", "ordinary")
+    overridden = verb_command(_Override, "opted-out", "opted_out")
+
+    # The opt-out is a promise about a body: an override that does not state it is scoped.
+    assert leaf_is_scoped(None, overridden.callback) is True
 
     assert leaf_is_scoped(None, out.callback) is False
     assert leaf_is_scoped(None, plain.callback) is True

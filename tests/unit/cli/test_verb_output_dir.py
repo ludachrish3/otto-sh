@@ -1,25 +1,19 @@
 """Cross-class consistency of ``@cli_exposed(output_dir=...)`` markers.
 
 The leaf-invoke preamble reads ``__cli_output_dir__`` straight from the
-resolved verb callback of whichever host class serves the invocation. A verb
+resolved verb callback of whichever host class serves the invocation, where
+the command was given the value its class resolves (``verb_marks``). A verb
 that declared different flags on different classes would therefore behave
 differently depending on ``--host`` — which no verb intends. These tests pin
-the declared markers and their cross-class consistency. (The old
-``expose.verb_creates_output_dir()`` helper that answered this globally is
-gone: production reads the marker directly off the callback.)
+the declared markers and their cross-class consistency.
 """
 
-import inspect
-
-from otto.cli.expose import collect_exposed_methods, iter_exposed_verbs
+from otto.cli.expose import collect_exposed_methods, iter_exposed_verbs, verb_marks
 
 
 def _declared_flags() -> dict[str, bool]:
-    """cli_name -> declared ``__cli_output_dir__`` (first registration wins)."""
-    return {
-        cli_name: bool(getattr(fn, "__cli_output_dir__", True))
-        for cli_name, _attr, _help, fn in iter_exposed_verbs()
-    }
+    """cli_name -> resolved output-directory flag (first registration wins)."""
+    return {cli_name: marks.output_dir for cli_name, _attr, marks in iter_exposed_verbs()}
 
 
 def test_read_only_verbs_declare_no_dir() -> None:
@@ -56,13 +50,17 @@ def test_output_dir_flag_consistent_across_host_classes() -> None:
     marker would make behavior depend on HOST_CLASSES registration order.
     """
     from otto.host.os_profile import HOST_CLASSES
+    from otto.registry import resolved
 
     per_verb: dict[str, dict[str, bool]] = {}
-    for cls_name, cls in HOST_CLASSES.items():
+    for cls_name, entry in HOST_CLASSES.items():
+        cls = resolved(entry.cls)
         for cli_name, attr_name in collect_exposed_methods(cls).items():
-            fn = inspect.getattr_static(cls, attr_name, None) or getattr(cls, attr_name)
-            flag = bool(getattr(fn, "__cli_output_dir__", True))
-            per_verb.setdefault(cli_name, {})[cls_name] = flag
+            marks = verb_marks(cls, attr_name)
+            assert marks is not None
+            per_verb.setdefault(cli_name, {})[cls_name] = marks.output_dir
+    # A verb every built-in class shares was compared, so the loop is not vacuous.
+    assert set(per_verb["exists"]) >= {"unix", "embedded", "zephyr"}
     for verb, per_class in sorted(per_verb.items()):
         assert len(set(per_class.values())) == 1, f"{verb} diverges across classes: {per_class}"
 
@@ -79,8 +77,8 @@ def test_marker_survives_synthesis_to_the_resolved_callback() -> None:
     """
     from otto.cli.expose import _synthesize_command, iter_exposed_verbs
 
-    by_name = {cli: (attr, help_, fn) for cli, attr, help_, fn in iter_exposed_verbs()}
+    by_name = {cli: (attr, marks) for cli, attr, marks in iter_exposed_verbs()}
     for verb, expected in (("ls", False), ("exec", True)):
-        attr, help_, fn = by_name[verb]
-        cmd = _synthesize_command(verb, attr, help_, fn, gate=True)
+        attr, marks = by_name[verb]
+        cmd = _synthesize_command(verb, attr, marks)
         assert getattr(cmd.callback, "__cli_output_dir__", True) is expected, verb
