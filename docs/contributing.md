@@ -4349,6 +4349,69 @@ it that an AST pattern can express: a poll whose deadline is spelled as a
 `range()` count times a sleep is the same poll as a clock-spelled one, and
 goes through `wait_for` / `wait_for_async` like the rest.
 
+### Checks of a kind
+
+Code that asks a host, a command frame or a connection which class or
+registered name it has (`isinstance(host, EmbeddedHost)`, `term == "telnet"`)
+is written for the kinds its author knew: a host class, frame or connection
+type that a project registers lands on whichever side it happens to match,
+which nobody decided. AGENTS.md's "facts, not kinds" rule says what to read
+instead.
+
+`scripts/kind_checks.py` finds these places in `src/otto` and
+`tests/conformance`: a comparison, an `isinstance` or `issubclass` call, or a
+`case` pattern that holds a host or frame class otto ships, an attribute of
+one (`BashFrame.type_name`), a registered connection, family or frame name
+as a string, or a module constant that holds one; a fact named after a kind
+(`is_zephyr`, `_is_container`) in `src/otto`; and a hand-written
+`applicable_cell` in `tests/conformance`. Each place is reported under its
+rule id: `no-host-class-check`, `no-frame-class-check`,
+`no-connection-name-compare`, `no-host-family-name-compare`,
+`no-frame-name-compare`, `no-kind-named-fact` or
+`no-handwritten-applicable-cell`; a comparison chain that holds a stock value
+is refused as `no-chained-kind-compare`. What the check follows, and what it
+does not, is the contract in its docstring.
+
+`scripts/shrinking_rules_baseline.txt` counts today's places per rule, kind
+and file. `uv run python scripts/check_shrinking_rules.py` (run by
+`make lint-arch` and `nox -s lint`) compares the tree with it in both
+directions and prints `shrinking rules: N places known, nothing new` when
+they agree. `--write` rewrites the list from the tree. `--against REF`
+compares the list with the list at the merge base of REF and HEAD:
+`make check-breaking`, the pre-push hook and CI run it, and no rule may count
+more places of a kind than there, or a rule and kind the list there lacks. A
+place may move between files.
+
+When the check fails:
+
+- A new place is printed with its rule's message. Read a named fact instead
+  (for a host, a field or property with a default that the host entry, the
+  OS profile and the host class can override; for a frame or a connection, a
+  property of its class), and add it to the class that owns it if it is
+  missing. Never raise a count.
+- A value that only shares a stock spelling (a dial mode, a product's kind,
+  a host id) is no check of a kind: add a row with its reason to `NOT_A_KIND`
+  (by what the other operand ends in) or `NOT_A_KIND_BINDINGS` (a module
+  constant, for the strings it names) in `scripts/kind_checks.py`.
+- A place that has gone prints the line to write: lower the list in the same
+  change, by hand or with `--write`, and review the diff.
+- A file the check cannot read or analyse is named with its error, and the
+  check fails until the file parses.
+
+The check does not see a lookup keyed by a kind (`{"ssh": f}[host.term]`,
+`.get(host.term)`), a method on a kind's name (`host.term.startswith("ssh")`)
+or a class's name compared as a string (`type(host).__name__ == "UnixHost"`):
+review owns those.
+
+A change to the check's tables, its exclusions or its reach is a change of
+policy, and the pull request that makes it says so. A change that makes the
+check find places it did not find before also raises `FINDER_VERSION` in
+`scripts/kind_checks.py`, which is the list's first line: `make lint-arch`
+refuses a list of another version, and `--against` does not compare lists
+written by different finder versions, so the change can land with its new
+places in the list. CI prints a warning on the pull request when it skips
+that comparison.
+
 ## AI-Assisted Contributions
 
 AI coding tools (e.g., GitHub Copilot, Claude, Cursor) are permitted for

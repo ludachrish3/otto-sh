@@ -1,0 +1,31 @@
+id: no-pytest-name-import-in-conformance
+language: python
+severity: error
+message: >-
+  a conformance module imports one of pytest's skip, expected-failure or
+  parameter names on its own. Under its own name or another one, such a name
+  escapes the rules that refuse a skip or an expected failure in a
+  conformance test, which match the spelling `<module>.skip(...)` and
+  `<module>.mark.skip`. Import pytest and spell `pytest.<name>`.
+note: >
+  Seen under tests/conformance, conftest.py included: `from pytest import`
+  of `mark`, `skip`, `xfail`, `importorskip` or `param`, renamed or not. There
+  was none when the rule was written, so it is an ordinary rule: any match
+  fails `make lint-arch`.
+files:
+- tests/conformance/**/*.py
+rule:
+  kind: import_from_statement
+  has:
+    field: module_name
+    regex: '^pytest$'
+  # any imported name, plain (a dotted_name child) or renamed (an aliased_import)
+  any:
+  - has:
+      kind: dotted_name
+      regex: '^(mark|skip|xfail|importorskip|param)$'
+  - has:
+      kind: aliased_import
+      has:
+        field: name
+        regex: '^(mark|skip|xfail|importorskip|param)$'

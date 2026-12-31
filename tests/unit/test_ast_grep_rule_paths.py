@@ -10,6 +10,8 @@ left. This test fails on any literal path, in any rule, that names nothing, so a
 move re-points the rule in the same commit.
 """
 
+import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -75,3 +77,21 @@ def test_the_rules_name_the_moved_loader_by_path() -> None:
     assert any(label.endswith(": src/otto/labs/loader.py") for label in named)
     # Sits below today's count only so that a scan that finds nothing fails.
     assert len(named) >= 10, named
+
+
+def test_the_zephyr_command_rule_exempts_classes_that_exist_where_its_message_says():
+    """The rule exempts the Zephyr frames by class name; they are command_frame.py's classes."""
+    rule = yaml.safe_load(
+        (CHECKOUT_ROOT / ".ast-grep/rules/no-zephyr-command-outside-its-owner.yml").read_text()
+    )
+    (exemption,) = [
+        arm["inside"]["has"]["regex"]
+        for arm in rule["rule"]["not"]["any"]
+        if arm.get("inside", {}).get("kind") == "class_definition"
+    ]
+    named = set(re.fullmatch(r"\^\(([\w|]+)\)\$", exemption).group(1).split("|"))
+    assert "otto.host.command_frame" in rule["message"]
+    owner = CHECKOUT_ROOT / "src/otto/host/command_frame.py"
+    defined = {n.name for n in ast.parse(owner.read_text()).body if isinstance(n, ast.ClassDef)}
+    assert named == {"ZephyrFrame", "ZephyrSerialFrame"}
+    assert named <= defined

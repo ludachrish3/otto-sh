@@ -15,7 +15,8 @@ import scripts.release_record as rr
 import scripts.release_tag as rt
 import tests._fixtures.fake_gh as fg
 from scripts import process_group as pg
-from tests._fixtures.gitrepo import TmpGitRepo, git_env
+from scripts.gate_stamp_common import GateError
+from tests._fixtures.gitrepo import TmpGitRepo, failing_ls_tree, git_env
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -180,3 +181,14 @@ def test_the_command_takes_no_ci_wait_options():
         with pytest.raises(SystemExit) as exc:
             rt.main([flag, "1"])
         assert exc.value.code == 2
+
+
+def test_a_main_without_a_pyproject_or_one_git_cannot_read_refuses(repo, monkeypatch):
+    head = repo.git("rev-parse", "HEAD").strip()
+    repo.git("rm", "-q", "pyproject.toml")
+    gone = repo.commit("no pyproject")
+    with pytest.raises(rr.ReleaseError, match=r"has no pyproject\.toml"):
+        rt._bumpversion_at(repo.root, gone)
+    failing_ls_tree(monkeypatch)
+    with pytest.raises(GateError, match="simulated failure"):
+        rt._bumpversion_at(repo.root, head)

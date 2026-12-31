@@ -121,6 +121,7 @@ from scripts.api_manifest import (  # noqa: E402 -- path set up above
     parse_symbols,
 )
 from scripts.api_resolver_env import resolver_env as _resolver_env  # noqa: E402
+from scripts.gate_stamp_common import committed_file  # noqa: E402 -- path set up above
 from scripts.release_events import is_breaking_commit  # noqa: E402 -- path set up above
 
 RULE = (
@@ -161,6 +162,10 @@ class RangeError(Exception):
     """The commit range given on the command line doesn't parse or resolve."""
 
 
+class BlobError(Exception):
+    """git failed to look up a committed file: the file is not known to be absent."""
+
+
 def _git_env() -> dict[str, str]:
     """Return the ambient environment, with global/system git config neutered.
 
@@ -192,16 +197,19 @@ def _blob_at(repo: Path, rev: str, rel: str) -> "bytes | None":
 
     Bytes, never text: :func:`_git`'s text mode translates CRLF line endings to
     LF, which would make a CRLF hand edit of a dump read back as the canonical
-    LF dump and pass a byte-exact freshness check.
+    LF dump and pass a byte-exact freshness check. The lookup is
+    :func:`scripts.gate_stamp_common.committed_file`'s, under this script's git
+    environment. ``None`` means the tree was listed and holds no such file; a
+    lookup that failed raises, because reading it as absent would choose the v1
+    rules or skip a merge on a failure of git's.
+
+    Raises:
+        BlobError: *rev* names no commit, or git failed to list or read the file.
     """
-    proc = subprocess.run(  # noqa: S603 -- fixed argv, no shell; `repo`/`rel` are ours
-        ["git", "cat-file", "blob", f"{rev}:{rel}"],  # noqa: S607 -- `git` via PATH
-        cwd=repo,
-        capture_output=True,
-        check=False,
-        env=_git_env(),
-    )
-    return proc.stdout if proc.returncode == 0 else None
+    found = committed_file(repo, rev, rel, env=_git_env())
+    if found.error is not None:
+        raise BlobError(found.error)
+    return found.data
 
 
 def _decode(data: bytes) -> str:
@@ -882,7 +890,20 @@ def _carries_v2_golden(repo: Path, revs: "list[str]", golden: Path) -> bool:
 
 
 def main(argv: "list[str]") -> int:
-    """Scan a commit range for an unmarked public-API-golden deletion."""
+    """Scan a commit range for an unmarked public-API-golden deletion.
+
+    A committed file git failed to look up stops the scan with exit 2: no verdict
+    is given on a commit whose golden or manifest could not be read.
+    """
+    try:
+        return _scan(argv)
+    except BlobError as exc:
+        print(f"check-breaking-marks: {exc}", file=sys.stderr)
+        return 2
+
+
+def _scan(argv: "list[str]") -> int:
+    """Parse *argv* and judge each commit of the range: :func:`main`'s body."""
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[0],
         epilog="range must be a two-dot A..B revision range ENDING AT HEAD, e.g. "

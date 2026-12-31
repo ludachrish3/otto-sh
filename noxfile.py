@@ -1897,7 +1897,11 @@ def lint(session: nox.Session) -> None:
     similarities checker reports that scripts/duplicate_code_baseline.txt
     does not list, and a listed pair that no longer reports; check-api-keywords
     (scripts/check_api_keywords.py) refuses a public positional parameter
-    api/public.toml does not list.
+    api/public.toml does not list; the shrinking-rules check
+    (scripts/check_shrinking_rules.py) refuses a check of a host's, frame's or
+    connection's kind (found by scripts/kind_checks.py) that
+    scripts/shrinking_rules_baseline.txt does not count, and a counted place
+    that has gone.
     The tach layer canary runs the installed tach on a throwaway project and
     fails if tach.toml's layer switch stops meaning what tach.toml assumes; the
     monitor boundary canary runs the monitor boundary test's fixtures through
@@ -1907,7 +1911,9 @@ def lint(session: nox.Session) -> None:
     own, not part of `make lint-arch`: it needs a resolved commit range, which
     this session has no opinion about; CI's lint-python job runs it as its
     own step, after this session, with the range computed from the
-    workflow's push/pull_request event. Its parse-only pytest legs — the
+    workflow's push/pull_request event; the shrinking-rules list's
+    comparison with the landing's base (`--against`) rides in that step for
+    the same reason. Its parse-only pytest legs — the
     layer test, the import-string audit and the
     lazy-export import rules — are not repeated here either: they are
     ordinary unit tests, so the hostless sessions already run them.
@@ -1921,6 +1927,7 @@ def lint(session: nox.Session) -> None:
     session.run("ast-grep", "test", "--skip-snapshot-tests")
     session.run("python", "scripts/check_duplicate_code.py")
     session.run("python", "scripts/check_api_keywords.py", "--manifest", "api/public.toml")
+    session.run("python", "scripts/check_shrinking_rules.py")
 
 
 @nox.session(venv_backend="none")

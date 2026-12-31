@@ -30,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from scripts.gate_stamp_common import (  # noqa: E402 -- path set up above
     GateError,
+    committed_file,
     run_git,
     tree_hash,
     tree_state,
@@ -2043,9 +2044,13 @@ def head_tree(repo: Path, env: "dict[str, str] | None" = None, rev: str = "HEAD"
 
 
 def _reader(repo: Path, env: "dict[str, str] | None") -> Reader:
+    """Read a file at a revision: ``None`` when the tree has none, a failed lookup raises."""
+
     def read(rev: str, path: str) -> "str | None":
-        completed = run_git(repo, "show", f"{rev}:{path}", env=env)
-        return completed.stdout if completed.returncode == 0 else None
+        found = committed_file(repo, rev, path, env=env)
+        if found.error is not None:
+            raise GateScopeError(f"git: {found.error}")
+        return None if found.data is None else found.data.decode("utf-8", errors="replace")
 
     return read
 

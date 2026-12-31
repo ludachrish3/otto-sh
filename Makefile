@@ -2209,7 +2209,7 @@ lint-python: lint-arch ## (Quality) Ruff lint + format checks AND the architectu
 # count every import tach counts is about tach's behaviour, so
 # scripts/monitor_boundary_tach_canary.py re-checks it against the installed
 # tach beside the layer canary.
-lint-arch: ## (Quality) Architecture gates: tach (module dependency contracts and layers) + the tach layer and monitor boundary canaries + the layer and import-string audits + ast-grep (pattern rules) + the duplicate-code ratchet (pylint similarities against scripts/duplicate_code_baseline.txt) + the lazy-export import rules
+lint-arch: ## (Quality) Architecture gates: tach (module dependency contracts and layers) + the tach layer and monitor boundary canaries + the layer and import-string audits + ast-grep (pattern rules) + the duplicate-code ratchet (pylint similarities against scripts/duplicate_code_baseline.txt) + the lazy-export import rules + the shrinking rules (checks of a kind, found by scripts/kind_checks.py, against scripts/shrinking_rules_baseline.txt)
 	@$(SAY) "tach: module dependency contracts (tach.toml)"
 	@uv run --group lint tach check --exact
 	@$(SAY) "tach: the installed tach still enforces the layer switch"
@@ -2226,6 +2226,8 @@ lint-arch: ## (Quality) Architecture gates: tach (module dependency contracts an
 	@uv run pytest tests/unit/test_patch_targets.py tests/unit/test_no_import_time_lazy_exports.py tests/unit/test_moved_name_spellings.py tests/unit/test_internal_imports_skip_facades.py -q -n0 -p no:randomly -p no:cacheprovider --no-cov
 	@$(SAY) "layers and import strings: layer coverage, string audit, monitor boundary"
 	@uv run pytest tests/unit/test_tach_layers.py tests/unit/test_dynamic_import_audit.py tests/unit/test_monitor_service_reads_no_lab.py -q -n0 -p no:randomly -p no:cacheprovider --no-cov
+	@$(SAY) "shrinking rules: no check of a kind beyond scripts/shrinking_rules_baseline.txt, and none it lists has gone"
+	@uv run python scripts/check_shrinking_rules.py
 
 # `biome check` = lint rules + formatting + ASSIST actions (organize-imports).
 # `biome lint` + `biome format` together are STRICTLY WEAKER: neither reports
@@ -2374,9 +2376,16 @@ api-surface-report: ## (Dev) Measure the declared surface's open work without ga
 	@uv run python scripts/api_teaching.py --manifest api/public.toml --report
 	@uv run python scripts/api_snapshot.py --manifest api/public.toml --report
 
-check-breaking: ## (Quality) Refuse a RANGE commit (default origin/main..HEAD; RANGE must end at HEAD) that deletes a public-API golden line without a mark git-cliff's census counts, or carries a Corrects: footer that does not validate, or marks a commit breaking without a BREAKING CHANGE: remediation footer
+# The shrinking-rules leg compares the list with the list at the merge base of
+# the range's start and HEAD (scripts/check_shrinking_rules.py --against resolves
+# it): it rides here, where the pre-push hook (gate_scope's live line, with the
+# landing's RANGE) and `make check-breaking` both reach it. CI's lint-python job
+# runs it beside check_breaking_marks.py with the range that step computes.
+check-breaking: ## (Quality) Refuse a RANGE commit (default origin/main..HEAD; RANGE must end at HEAD) that deletes a public-API golden line without a mark git-cliff's census counts, or carries a Corrects: footer that does not validate, or marks a commit breaking without a BREAKING CHANGE: remediation footer; and refuse a shrinking-rules list (scripts/shrinking_rules_baseline.txt) that counts more places of a rule and kind than the list at the merge base of RANGE's start and HEAD, or a rule and kind the list there lacks
 	@$(SAY) "check-breaking-marks: $(RANGE)"
 	@uv run python scripts/check_breaking_marks.py $(RANGE)
+	@$(SAY) "shrinking rules: no rule counts more places of a kind than at the merge base of $(RANGE)"
+	@uv run python scripts/check_shrinking_rules.py --against $(firstword $(subst .., ,$(RANGE)))
 
 # BASE is honoured from the command line only (`$(origin BASE)` is `command line`):
 # GNU Make imports the invoking shell's environment as variables, and one exported by a

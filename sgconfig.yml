@@ -10,6 +10,9 @@
 # and rules scoped to tests/** must ignore the fixture projects
 # (tests/project1..project3, project_broken, project_e2e) and tests/firmware — those are
 # user-example input data, not otto's tests.
+#
+# Checks of a kind, whose existing places are counted in a list that does not
+# grow, are found by scripts/kind_checks.py, not by ast-grep.
 ruleDirs:
 - .ast-grep/rules
 # Rule tests (`make lint-arch` runs `ast-grep test --skip-snapshot-tests`):

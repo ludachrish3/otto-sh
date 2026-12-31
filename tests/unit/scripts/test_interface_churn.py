@@ -6,7 +6,7 @@ import pytest
 
 from scripts import api_compat, api_records, interface_churn
 from scripts.api_records import Record
-from tests._fixtures.gitrepo import TmpGitRepo
+from tests._fixtures.gitrepo import TmpGitRepo, failing_ls_tree
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -380,3 +380,19 @@ def test_detail_of_a_v1_window_lists_the_lines_and_no_findings(tmp_path, capsys)
     ]
     assert "  lines gone or reworded:\n    otto:Beta\n" in out
     assert "distinct findings" not in out
+
+
+@pytest.mark.parametrize("measured", [True, False], ids=["in-a-window", "in-the-golden-pass"])
+def test_a_golden_git_failed_to_read_exits_2_naming_the_failure(
+    tmp_path, capsys, monkeypatch, measured
+):
+    """A failed lookup is not a missing golden, in a window or in the pass after them."""
+    repo = _history(tmp_path)
+    if not measured:
+        monkeypatch.setattr(interface_churn, "measure", lambda *_args, **_kwargs: None)
+    failing_ls_tree(monkeypatch)
+    argv = ["v0.2.0", "HEAD", "--repo", str(repo.root), "--golden", str(GOLDEN)]
+    assert interface_churn.main(argv) == 2
+    err = capsys.readouterr().err
+    assert "simulated failure" in err
+    assert "no revision given has the golden" not in err

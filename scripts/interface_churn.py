@@ -32,6 +32,7 @@ from otto.config.env import is_otto_env_var  # noqa: E402 -- path set up above
 from scripts import api_compat, api_lines, api_records, release_events  # noqa: E402
 from scripts.check_breaking_marks import (  # noqa: E402 -- path set up above
     DEFAULT_GOLDEN,
+    BlobError,
     golden_text_at,
     repo_relative,
 )
@@ -302,11 +303,15 @@ def main(argv: "list[str] | None" = None) -> int:
             measure(args.repo, old, new, args.golden, unrecorded=args.unrecorded)
             for old, new in itertools.pairwise(revs)
         ]
+        # After the windows: measuring them is what refuses a revision git cannot resolve.
+        goldenless = all(golden_text_at(args.repo, rev, args.golden) is None for rev in revs)
     except subprocess.CalledProcessError as exc:
         print(f"interface-churn: {(exc.stderr or str(exc)).strip()}", file=sys.stderr)
         return 2
-    # After the windows: measuring them is what refuses a revision git cannot resolve.
-    if all(golden_text_at(args.repo, rev, args.golden) is None for rev in revs):
+    except BlobError as exc:
+        print(f"interface-churn: {exc}", file=sys.stderr)
+        return 2
+    if goldenless:
         print(
             f"interface-churn: no revision given has the golden {args.golden}: "
             "the recorded columns are empty",

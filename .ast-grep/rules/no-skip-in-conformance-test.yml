@@ -1,0 +1,52 @@
+id: no-skip-in-conformance-test
+language: python
+severity: error
+message: >-
+  a skip, or an expected failure outside the known-failure hook, in a
+  conformance test turns a cell into an outcome its author chose: a skip
+  reports nothing about the contract, and a hand-written xfail can absorb a
+  failure or be dropped from a lane. Declare the facts the contract needs so
+  the cell is not drawn where they do not hold. A known product defect is
+  declared to the module's expected-failure hook, which marks the item
+  strict and bounded by the declared exception, so the run fails when the
+  defect is fixed.
+note: >
+  Seen under tests/conformance, except conftest.py
+  (no-skip-in-conformance-conftest holds that file): a call to `skip`,
+  `xfail`, `importorskip` or `SkipTest`, bare or as an attribute of any
+  module (`pytest.skip`, `pt.skip` after `import pytest as pt`,
+  `unittest.SkipTest`), a `raise` of `SkipTest`, and the `skip`, `skipif`
+  and `xfail` marks, whatever the module is called (`pytest.mark.skip`,
+  `pt.mark.skip`, `mark.skip`). Not seen: `pytest.mark` bound to another
+  name (`m = pytest.mark`, then `@m.skipif(...)`), and `pytest` itself
+  imported as `mark` (`import pytest as mark`, then
+  `mark.importorskip(...)`, which reads as a mark), which review owns. There
+  was none when the rule was written, so it is an ordinary rule: any match
+  fails `make lint-arch`.
+files:
+- tests/conformance/**/*.py
+ignores:
+- tests/conformance/conftest.py
+rule:
+  any:
+  - all:
+    - kind: call
+    - has:
+        field: function
+        regex: '^([\w.]+\.)?(skip|xfail|importorskip|SkipTest)$'
+    # a mark called with arguments is the mark arm's
+    - not:
+        has:
+          field: function
+          regex: '(^|\.)mark\.\w+$'
+  # raise SkipTest, raise unittest.SkipTest: the class raised without a call
+  - all:
+    - kind: raise_statement
+    - has:
+        any:
+        - kind: identifier
+        - kind: attribute
+        regex: '^([\w.]+\.)?SkipTest$'
+  - all:
+    - kind: attribute
+    - regex: '^([\w.]+\.)?mark\.(skip|skipif|xfail)$'

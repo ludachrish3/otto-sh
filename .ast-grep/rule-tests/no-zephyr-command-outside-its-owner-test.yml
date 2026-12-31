@@ -1,0 +1,45 @@
+# Rule test for .ast-grep/rules/no-zephyr-command-outside-its-owner.yml.
+# `valid` snippets must NOT match, `invalid` snippets must. Run by
+# `make lint-arch` (`ast-grep test`), whose test dir is sgconfig.yml's
+# testConfigs entry.
+id: no-zephyr-command-outside-its-owner
+valid:
+# Asking the owner is the correct spelling.
+- |
+  cmd = host.filesystem.write_command(path, offset=0, data=data)
+# Inside a Zephyr frame, which owns its shell's commands.
+- |
+  class ZephyrFrame(CommandFrame):
+      def restore_interactive(self) -> str | None:
+          return "shell echo on"
+# Messages: a docstring, a raise, a log call, a msg= argument, a message helper.
+- |
+  def f():
+      """fs write takes an offset."""
+- |
+  raise TransferError(f"fs write {dest} was refused")
+- |
+  logger.debug(f"fs write {src} -> {dest}")
+- |
+  return Result(msg=f"fs write {dest} at offset {offset}")
+- |
+  text = _failed_message(f"fs write {dest} at offset {offset}", result)
+# Words that only start like a command.
+- |
+  label = f"kernel {fp.kernel or '?'}"
+- |
+  why = "shell never reached a prompt"
+invalid:
+- |
+  await run_own(self, "kernel reboot cold", timeout=10.0)
+- |
+  return f"fs write {path} -o {offset} {hexbytes}"
+- |
+  mount_cmd = "fs mount fat /RAM:"
+- |
+  await host.run("log enable inf")
+# Another frame class does not own the Zephyr shell.
+- |
+  class BashFrame(CommandFrame):
+      def restore_interactive(self) -> str | None:
+          return "shell echo on"

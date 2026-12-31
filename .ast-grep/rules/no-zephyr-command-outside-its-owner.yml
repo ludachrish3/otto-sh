@@ -1,0 +1,53 @@
+id: no-zephyr-command-outside-its-owner
+language: python
+severity: error
+message: >-
+  this spells a Zephyr shell command outside the code that owns the Zephyr
+  shell, so it restates how that shell is driven, and a device whose shell
+  differs gets the stock spelling anyway. Ask otto.host.embedded_filesystem,
+  otto.host.embedded_host or the Zephyr frames in otto.host.command_frame
+  for the command, or read it from the host or frame; if the owner lacks
+  what you need, add it there.
+note: >
+  Seen: a string or f-string that begins a Zephyr shell command (`kernel
+  reboot`, `fs write`, `shell echo`, `log enable`, `device list`, `net
+  iface` and their siblings). otto.host.embedded_filesystem and
+  otto.host.embedded_host are ignored, and so are the classes ZephyrFrame
+  and ZephyrSerialFrame. A docstring, a string inside `raise`, a log call, a
+  `msg=` or `message=` argument and a call to a function named for a message
+  are messages, not commands, and are not seen. This rule had no place
+  outside its owners when it was written, so it is an ordinary rule: any
+  match fails `make lint-arch`.
+files:
+- src/otto/**/*.py
+ignores:
+- src/otto/host/embedded_filesystem.py
+- src/otto/host/embedded_host.py
+rule:
+  kind: string
+  regex: '^[fFrRuU]{0,2}("|''|"""|'''''')(kernel (reboot|uptime|version|threads|stacks|cycles|sleep)|fs (read|write|rm|trunc|ls|statvfs|mount|mkdir|cd|pwd|cat)|shell (echo|colors|prompt|stats|backspace_mode)|log (enable|disable|status|halt|go|backend|list_backends)|device (list|init)|net (iface|ping|arp|conn|stats|ipv6|route|tcp|udp|dns))\b'
+  not:
+    any:
+    - inside:
+        kind: expression_statement
+    - inside:
+        kind: raise_statement
+        stopBy: end
+    - inside:
+        kind: keyword_argument
+        stopBy: end
+        has:
+          field: name
+          regex: '^(msg|message|reason|detail)$'
+    - inside:
+        kind: call
+        stopBy: end
+        has:
+          field: function
+          regex: '(?i)(message|msg)$|(^|\.)(debug|info|warning|warn|error|exception|critical)$'
+    - inside:
+        kind: class_definition
+        stopBy: end
+        has:
+          field: name
+          regex: '^(ZephyrFrame|ZephyrSerialFrame)$'

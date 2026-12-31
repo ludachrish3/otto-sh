@@ -28,10 +28,13 @@ real git runs.
 
 import os
 import subprocess
+import sys
 
 import pytest
 import yaml
 
+from tests._fixtures.gitrepo import TmpGitRepo, git_env
+from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -45,6 +48,7 @@ V2_SPACED_TEXT = "  # api-snapshot v2 \t\n# header\nname otto:Alpha\n"
 V1_TEXT = "# a v1 golden header\notto:Alpha\n"
 INLINE_TEXT = "# a header that merely mentions # api-snapshot v2 inline\notto:Alpha\n"
 CHECK = f"uv run python scripts/check_breaking_marks.py {BASE_SHA}..HEAD"
+SHRINK = "uv run python scripts/check_shrinking_rules.py --against "
 
 
 def _marking_step_script() -> str:
@@ -223,3 +227,162 @@ def test_a_well_headed_v1_or_absent_golden_reaches_the_check(tmp_path, event, ch
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert calls[-1].startswith(CHECKER), calls
+
+
+@pytest.mark.parametrize(
+    ("base_text", "head_text"),
+    [(V1_TEXT, V2_TEXT), (V1_TEXT, V1_TEXT)],
+    ids=["v2-pr-detaches", "v1-pr-keeps-the-merged-tree"],
+)
+def test_the_shrinking_list_is_compared_on_the_merged_tree_before_any_detach(
+    tmp_path, base_text, head_text
+):
+    """A branch that forked before main removed a place still passes on its merged tree.
+
+    The lint job checked the merged tree, so the comparison with the base runs on
+    that same checkout, with the base's sha, before the marking check may detach to
+    the branch's own head (whose list still counts the place main removed).
+    """
+    calls = _run_pr_step(tmp_path, base_text, head_text)
+    assert f"{SHRINK}{BASE_SHA}" in calls, calls
+    compared = calls.index(f"{SHRINK}{BASE_SHA}")
+    checkouts = [i for i, c in enumerate(calls) if c.startswith("git checkout")]
+    assert all(compared < i for i in checkouts), calls
+    assert compared < calls.index(CHECK)
+
+
+def test_a_push_compares_the_shrinking_list_with_the_start_of_its_range(tmp_path):
+    proc, calls = _run_marking_step(tmp_path, event="push", checked_out=V1_TEXT)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    # The fixture's push has no `before`, so the range is origin/main..HEAD.
+    assert f"{SHRINK}origin/main" in calls, calls
+
+
+# --- The shrinking list's verdict on real trees -------------------------------------------
+
+_SCRIPTS = (
+    "check_shrinking_rules.py",
+    "committed_list.py",
+    "gate_stamp_common.py",
+    "kind_checks.py",
+)
+_LIST = "scripts/shrinking_rules_baseline.txt"
+_PLACE = "no-host-class-check UnixHost src/otto/{}.py 1"
+
+
+def _list_text(*files: str) -> str:
+    return "finder-version 1\n# header\n" + "".join(_PLACE.format(f) + "\n" for f in files)
+
+
+def _comparison_prefix() -> str:
+    """The marking step up to and including its shrinking-list comparison."""
+    lines = _marking_step_script().splitlines()
+    (at,) = [i for i, line in enumerate(lines) if "check_shrinking_rules.py --against" in line]
+    return "\n".join(lines[: at + 1]) + "\n"
+
+
+def _commit_list(repo: TmpGitRepo, text: str, message: str) -> str:
+    repo.write(_LIST, text)
+    return repo.commit(message)
+
+
+@pytest.fixture
+def forked(tmp_path) -> "tuple[TmpGitRepo, dict[str, str]]":
+    """A list counted at the fork, main lowering it, and a branch from the fork.
+
+    ``fork`` counts places a, b, m, n; ``main`` (the pull request's base) removes b;
+    ``stale`` branches from ``fork`` and changes nothing in the list; ``grown``
+    branches from ``fork`` and adds place p, far from b's line so it merges cleanly.
+    """
+    repo = TmpGitRepo(tmp_path / "repo")
+    for name in _SCRIPTS:
+        repo.write(f"scripts/{name}", (CHECKOUT_ROOT / "scripts" / name).read_text())
+    shas = {"fork": _commit_list(repo, _list_text("a", "b", "m", "n"), "fork")}
+    shas["main"] = _commit_list(repo, _list_text("a", "m", "n"), "main lowers b")
+    for branch, files in (("stale", ("a", "b", "m", "n")), ("grown", ("a", "b", "m", "n", "p"))):
+        repo.git("checkout", "-q", "-b", branch, shas["fork"])
+        repo.write(f"{branch}.txt", branch)
+        shas[branch] = _commit_list(repo, _list_text(*files), branch)
+    return repo, shas
+
+
+def _merged(repo: TmpGitRepo, shas: dict, branch: str) -> None:
+    """Check out what GitHub tests for a pull request: *branch* merged into main."""
+    repo.git("checkout", "-q", "--detach", shas["main"])
+    repo.git("merge", "-q", "--no-edit", branch)
+
+
+def _run(tmp_path, repo: TmpGitRepo, script: str) -> "subprocess.CompletedProcess[str]":
+    """Run *script* in *repo*, with uv running the real script under this interpreter."""
+    bin_dir = tmp_path / "uvbin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "uv").write_text(
+        '#!/bin/sh\n[ "$1" = run ] && shift\n[ "$1" = python ] && shift\nexec "$REAL_PYTHON" "$@"\n'
+    )
+    (bin_dir / "uv").chmod(0o755)
+    env = git_env(repo.root)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    env["REAL_PYTHON"] = sys.executable
+    return subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=repo.root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _compare(tmp_path, repo: TmpGitRepo, base: str) -> "subprocess.CompletedProcess[str]":
+    """Run the CI step's prefix for a pull request on *base*."""
+    script = (
+        _comparison_prefix()
+        .replace("${{ github.event_name }}", "pull_request")
+        .replace("${{ github.event.pull_request.base.sha }}", base)
+        .replace("${{ github.event.before }}", "0" * 40)
+    )
+    return _run(tmp_path, repo, script)
+
+
+def _make_line(range_: str) -> str:
+    """The `make check-breaking` shrinking leg, with make's RANGE expanded to *range_*."""
+    (line,) = [
+        line.strip().lstrip("@")
+        for line in makefile_live_recipe((CHECKOUT_ROOT / "Makefile").read_text(), "check-breaking")
+        if "check_shrinking_rules.py --against" in line
+    ]
+    return line.replace("$(firstword $(subst .., ,$(RANGE)))", range_.partition("..")[0])
+
+
+def test_a_stale_branch_passes_on_its_merged_tree_and_on_its_own_head(tmp_path, forked):
+    """main lowered a count after the branch forked: the branch added nothing, so it passes."""
+    repo, shas = forked
+    _merged(repo, shas, "stale")
+    passed = _compare(tmp_path, repo, shas["main"])
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    repo.git("checkout", "-q", "--detach", shas["stale"])
+    passed = _compare(tmp_path, repo, shas["main"])
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+
+
+def test_a_stale_branch_passes_through_the_make_line(tmp_path, forked):
+    repo, shas = forked
+    repo.git("checkout", "-q", "stale")
+    repo.git("update-ref", "refs/remotes/origin/main", shas["main"])
+    passed = _run(tmp_path, repo, _make_line("origin/main..HEAD"))
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    assert "no rule counts more places of a kind than at origin/main's merge base" in passed.stdout
+
+
+def test_growth_fails_on_the_merged_tree_and_through_the_make_line(tmp_path, forked):
+    repo, shas = forked
+    _merged(repo, shas, "grown")
+    assert (repo.root / _LIST).read_text() == _list_text("a", "m", "n", "p")
+    failed = _compare(tmp_path, repo, shas["main"])
+    assert failed.returncode == 1
+    assert "4 places of kind UnixHost, the list at the base allows 3" in failed.stdout
+    repo.git("checkout", "-q", "grown")
+    repo.git("update-ref", "refs/remotes/origin/main", shas["main"])
+    failed = _run(tmp_path, repo, _make_line("origin/main..HEAD"))
+    assert failed.returncode == 1
+    assert "5 places of kind UnixHost, the list at the base allows 4" in failed.stdout
