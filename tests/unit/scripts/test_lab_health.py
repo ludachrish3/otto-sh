@@ -43,6 +43,20 @@ from tests._fixtures.loopback_servers import closed_port
 
 pytestmark = pytest.mark.interpreter_agnostic
 
+_MODULE_GLOB = "bed-guest-*.service"
+
+
+def _show(*, load="loaded", enabled="disabled", active="inactive", invocation="") -> str:
+    """What ``systemctl show`` prints of one module guest's unit, in the order it is asked."""
+    return (
+        f"LoadState={load}\nUnitFileState={enabled}\nActiveState={active}\nNRestarts=0\n"
+        f"InvocationID={invocation}"
+    )
+
+
+def _is_module_unit_read(cmd: str) -> bool:
+    return cmd.startswith("systemctl show ") and "bed-guest-ubumod" in cmd
+
 
 @pytest.mark.parametrize(
     ("entry", "expected"),
@@ -1605,13 +1619,21 @@ def test_a_hopped_unix_probe_without_its_hop_is_no_hop():
     assert lab_health._check_hopped_unix(_GUEST, {})["status"] == "NO-HOP"
 
 
-def test_the_tech1_lab_file_routes_the_chaos_guest_and_only_it_to_the_hopped_probe():
+def test_the_tech1_lab_file_routes_the_ubuntu_guests_and_only_them_to_the_hopped_probe():
     hosts = lab_health._load_hosts(lab_health.DEFAULT_HOSTS)
-    assert [h["element"] for h in hosts if lab_health._is_hopped_unix(h)] == ["ubu2404"]
+    assert [h["element"] for h in hosts if lab_health._is_hopped_unix(h)] == [
+        "ubu2404",
+        "ubumod1",
+        "ubumod2",
+    ]
 
 
-def test_hopped_ssh_host_ids_names_the_chaos_guest_and_nothing_else():
-    assert lab_health.hopped_ssh_host_ids(lab_health.DEFAULT_HOSTS) == ["ubu2404-qemu"]
+def test_hopped_ssh_host_ids_names_the_ubuntu_guests_and_nothing_else():
+    assert lab_health.hopped_ssh_host_ids(lab_health.DEFAULT_HOSTS) == [
+        "ubu2404-qemu",
+        "ubumod1-qemu",
+        "ubumod2-qemu",
+    ]
 
 
 def test_after_a_restart_a_hopped_unix_row_is_polled_until_up(monkeypatch):
@@ -1626,7 +1648,7 @@ def test_after_a_restart_a_hopped_unix_row_is_polled_until_up(monkeypatch):
     monkeypatch.setattr(lab_health, "_check_hopped_unix", fake_check)
     restarted_with = []
 
-    def restart(hosts, hops, selection):
+    def restart(hosts, hops, selection, restarted=None):
         restarted_with.append(selection)
         return 0
 
@@ -1636,11 +1658,24 @@ def test_after_a_restart_a_hopped_unix_row_is_polled_until_up(monkeypatch):
     monkeypatch.setattr(lab_health, "_RESTART_SETTLE_S", 0)
     monkeypatch.setattr(lab_health, "_GUEST_POLL_S", 0.01)
     monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/sshpass")
+    monkeypatch.setattr(
+        lab_health, "_run_ssh", lambda ip, user, password, cmd, timeout=25.0: (0, _show(), "")
+    )
     assert lab_health.main(["--restart-qemu"]) == 0
-    assert polled == ["ubu2404"] * 3
+    assert polled == ["ubu2404"] * 3, "a module guest that is on demand is not waited for"
     [(_hops, globs)] = restarted_with
     assert globs == _default_globs(), "no view: the default labs' globs"
-    assert "bed-guest-*.service" not in globs
+
+
+def test_a_restart_that_failed_is_not_a_green_exit_whatever_the_report_says(monkeypatch, capsys):
+    monkeypatch.setattr(lab_health, "_restart_qemu", lambda *a, **k: 2)
+    monkeypatch.setattr(lab_health, "wait_for_hopped_ssh", lambda host, hops: {})
+    monkeypatch.setattr(lab_health, "_print_report", lambda hosts, hops, logout=False: True)
+    monkeypatch.setattr(lab_health, "_read_guest_units", lambda hosts, hops, globs: ([], []))
+    monkeypatch.setattr(lab_health, "_RESTART_SETTLE_S", 0)
+    monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/sshpass")
+    assert lab_health.main(["--restart-qemu"]) == 1
+    assert "2 restart(s) failed" in capsys.readouterr().out
 
 
 # -- reset_logged_in_consoles ------------------------------------------------
@@ -1865,8 +1900,12 @@ def test_the_restart_and_the_restart_report_read_one_list_of_unit_globs(monkeypa
     lab_health._read_guest_units(lab, _hop_index(lab))
     restart, report = (c["cmd"] for c in calls)
     quoted = " ".join(shlex.quote(glob) for glob in lab_health.GUEST_UNIT_GLOBS)
-    assert restart.endswith(f"systemctl restart {quoted}")
+    blanket = " ".join(
+        shlex.quote(glob) for glob in lab_health.GUEST_UNIT_GLOBS if glob != _MODULE_GLOB
+    )
+    assert restart.endswith(f"systemctl restart {blanket}")
     assert report.endswith(quoted)
+    assert _MODULE_GLOB not in restart, "a module guest is restarted by name, never by its glob"
 
 
 def test_the_report_names_a_restarted_guest_unit_with_its_crash_lines(monkeypatch, capsys):
@@ -1934,11 +1973,13 @@ _KMODCOV_GUEST_IPS = {h["ip"] for h in _KMODCOV_GUEST_HOSTS}
 _KMODCOV_CONSOLE_PORTS = {h["console_options"]["port"] for h in _KMODCOV_GUEST_HOSTS}
 
 
-def _report_with_unit_state(monkeypatch, state: str, rc: int):
+def _report_with_unit_state(monkeypatch, state: str, rc: int, module: "str | None" = None):
     sent: list[str] = []
 
     def fake_run_ssh(ip, user, password, cmd, timeout=25.0):
         sent.append(cmd)
+        if _is_module_unit_read(cmd):
+            return 0, module if module is not None else _show(), ""
         if cmd.startswith("systemctl is-active kmodcov-guest@"):
             return rc, state, ""
         return 0, "OK 140860", ""
@@ -1964,13 +2005,14 @@ def test_a_stopped_on_demand_guest_is_reported_stopped_and_keeps_the_check_green
 
     assert ok is True, table
     stopped = [line for line in table.splitlines() if line.split()[3:5] == ["STOPPED", "on"]]
-    assert sorted(line.split()[0] for line in stopped) == sorted(GUESTS), table
+    expected = sorted([*GUESTS, "ubumod1", "ubumod2"])
+    assert sorted(line.split()[0] for line in stopped) == expected, table
     probed = [cmd for cmd in sent if any(f" {ip} " in f"{cmd} " for ip in _KMODCOV_GUEST_IPS)]
     assert probed == [], "a stopped guest was dialled"
 
 
 def test_a_started_on_demand_guest_is_probed_normally(monkeypatch, capsys):
-    ok, sent = _report_with_unit_state(monkeypatch, "active", 0)
+    ok, sent = _report_with_unit_state(monkeypatch, "active", 0, module=_show(active="active"))
     table = capsys.readouterr().out
 
     assert ok is True, table
@@ -1991,6 +2033,8 @@ def _real_consoles_with_unit_state(monkeypatch, state: str, rc: int):
 
     def fake_run_ssh(ip, user, password, cmd, timeout=25.0):
         sent.append(cmd)
+        if _is_module_unit_read(cmd):
+            return 0, _show(), ""
         if cmd.startswith("systemctl is-active kmodcov-guest@"):
             return rc, state, ""
         if _kmodcov_console_dials([cmd]):
@@ -2040,9 +2084,101 @@ def test_the_reap_resets_the_console_of_a_started_on_demand_guest(monkeypatch):
     assert len(_kmodcov_console_dials(sent)) == len(GUESTS)
 
 
+# -- the module guests: on demand where nothing enables the unit ----------------------------
+
+
+def _module_row(monkeypatch, shown: "tuple[int, str, str]", banner: str = "OK SSH-2.0-x"):
+    """The row of ``ubumod1`` when its unit read answers *shown* and its sshd answers *banner*."""
+    sent: list[str] = []
+
+    def fake(ip, user, password, cmd, timeout=25.0):
+        sent.append(cmd)
+        if _is_module_unit_read(cmd):
+            return shown
+        return 0, banner, ""
+
+    monkeypatch.setattr(lab_health, "_run_ssh", fake)
+    hosts = _load_hosts(DEFAULT_HOSTS, ["modules"])
+    [guest] = [h for h in hosts if h["element"] == "ubumod1"]
+    return lab_health._check_hopped_unix(guest, _hop_index(hosts)), sent
+
+
+@pytest.mark.parametrize("enabled", ["disabled", "static", "masked", ""])
+def test_a_module_guest_whose_unit_is_not_enabled_and_not_running_is_on_demand(
+    monkeypatch, enabled
+):
+    row, sent = _module_row(monkeypatch, (0, _show(enabled=enabled), ""))
+    assert row == {"ok": True, "status": "STOPPED", "info": "on demand"}
+    assert not [c for c in sent if "203.0.113" in c], "a stopped guest was dialled"
+
+
+def test_a_module_guest_that_does_not_exist_is_not_provisioned_and_the_check_stays_green(
+    monkeypatch,
+):
+    shown = (0, _show(load="not-found", enabled=""), "")
+    row, _ = _module_row(monkeypatch, shown)
+    assert row == {"ok": True, "status": "STOPPED", "info": "not provisioned"}
+
+
+def test_an_enabled_module_guest_that_is_not_running_fails_the_normal_probe(monkeypatch):
+    row, sent = _module_row(
+        monkeypatch, (0, _show(enabled="enabled", active="failed"), ""), banner="CONNFAIL refused"
+    )
+    assert row["ok"] is False
+    assert row["status"] == "DOWN"
+    assert [c for c in sent if "203.0.113" in c], "the dead guest was not probed"
+
+
+def test_a_running_module_guest_is_probed_whether_or_not_its_unit_is_enabled(monkeypatch):
+    for enabled in ("enabled", "disabled"):
+        row, _ = _module_row(monkeypatch, (0, _show(enabled=enabled, active="active"), ""))
+        assert row["ok"] is True
+        assert row["status"] == "up"
+
+
+@pytest.mark.parametrize(
+    "unit", [{"load": "not-found", "enabled": ""}, {"load": "masked", "enabled": "masked"}]
+)
+def test_a_running_module_guest_is_probed_whatever_its_unit_file_says(monkeypatch, unit):
+    row, sent = _module_row(monkeypatch, (0, _show(active="active", **unit), ""))
+    assert row["status"] == "up"
+    assert [c for c in sent if "203.0.113" in c], "the running guest was not probed"
+
+
+def test_a_stopped_row_ends_the_wait_for_a_hopped_guest_at_once_as_not_up(monkeypatch):
+    asked = []
+
+    def row(host, hops):
+        asked.append(host["element"])
+        return {"ok": True, "status": "STOPPED", "info": "on demand"}
+
+    monkeypatch.setattr(lab_health, "_check_hopped_unix", row)
+    monkeypatch.setattr(lab_health, "_GUEST_POLL_S", 0.01)
+    result = lab_health.wait_for_hopped_ssh({"element": "ubumod1"}, {}, timeout=0.5)
+    assert result["status"] == "STOPPED"
+    assert asked == ["ubumod1"], "nothing will start that guest: no second look"
+
+
+def test_a_module_guest_whose_hop_cannot_be_asked_is_a_failed_row(monkeypatch):
+    row, _ = _module_row(monkeypatch, (255, "", "ssh: connect timed out"))
+    assert row["ok"] is False
+    assert row["status"] == "HOP-FAIL"
+    assert "bed-guest-ubumod1.service" in row["info"]
+
+
+def test_on_demand_is_anything_but_enabled():
+    assert [lab_health.on_demand(s) for s in ("enabled", "disabled", "static", "")] == [
+        False,
+        True,
+        True,
+        True,
+    ]
+
+
 def test_the_stopped_status_fits_its_column():
     """The STATUS column is 13 wide: a longer status runs into the info column."""
     assert len(lab_health._ON_DEMAND_STOPPED) <= 12
+    assert len("not provisioned") <= 17
 
 
 # -- the view: the labs a run's bed has ----------------------------------------
@@ -2070,17 +2206,16 @@ def test_the_host_id_sets_follow_the_view():
     assert lab_health.hopped_ssh_host_ids(lab, None) == lab_health.hopped_ssh_host_ids(lab)
 
 
-def test_the_module_guests_are_probed_only_by_the_view_that_names_them():
-    """The local bed has none: the whole bed never asks for them, the modules view does."""
+def test_the_module_guests_are_in_the_whole_bed_and_the_view_that_names_them():
     from tests._fixtures.labdata import lab_data_path
 
     lab = lab_data_path("tech1")
     guests = ["ubumod1-qemu", "ubumod2-qemu"]
     assert lab_health.direct_ssh_host_ids(lab, ["modules"]) == ["test1", "test2"]
     assert lab_health.hopped_ssh_host_ids(lab, ["modules"]) == guests
-    for view in (None, ["unix"], ["unix", "busybox", "embedded", "chaos", "kmodcov"]):
+    assert set(guests) <= set(lab_health.hopped_ssh_host_ids(lab, None))
+    for view in (["unix"], ["unix", "busybox", "embedded", "chaos", "kmodcov"]):
         assert not set(guests) & set(lab_health.hopped_ssh_host_ids(lab, view)), view
-        assert not set(guests) & set(lab_health.direct_ssh_host_ids(lab, view)), view
         assert not {h["element"] for h in lab_health._load_hosts(lab, view)} & {
             "ubumod1",
             "ubumod2",
@@ -2088,21 +2223,18 @@ def test_the_module_guests_are_probed_only_by_the_view_that_names_them():
 
 
 def _default_globs() -> "tuple[str, ...]":
-    """The globs of the labs a run with no view has: none of a requested-only lab's."""
+    """The globs of the labs a run with no view has."""
     from scripts._lab_document import resolve_labs
 
     return lab_health.guest_unit_globs(resolve_labs(DEFAULT_HOSTS, None))
 
 
-def test_the_default_view_neither_reads_nor_restarts_a_module_guest_unit(monkeypatch):
-    """`modules` is requested only: with no view named, an installed module guest on test1 is
-    no part of the look, the restart or the reap's choice of recorded counts."""
+def test_the_default_view_reads_a_module_guest_unit_and_restarts_it_only_by_name(monkeypatch):
     from scripts._lab_document import resolve_labs
 
-    assert "modules" not in resolve_labs(DEFAULT_HOSTS, None)
+    assert "modules" in resolve_labs(DEFAULT_HOSTS, None)
     _hops, globs = lab_health.guest_unit_selection(DEFAULT_HOSTS)
-    assert "bed-guest-*.service" not in globs
-    assert "bed-guest-*.service" in lab_health.guest_unit_selection(DEFAULT_HOSTS, ["modules"])[1]
+    assert _MODULE_GLOB in globs
     asked = []
 
     def probe(hop, script, *args):
@@ -2112,7 +2244,7 @@ def test_the_default_view_neither_reads_nor_restarts_a_module_guest_unit(monkeyp
     monkeypatch.setattr(lab_health, "_run_probe_on_hop", probe)
     lab_health.guest_unit_restarts(DEFAULT_HOSTS)
     assert asked
-    assert all("bed-guest-*.service" not in globs for globs in asked)
+    assert all(_MODULE_GLOB in globs for globs in asked)
 
 
 def test_a_view_with_no_guest_reads_no_guest_unit_and_asks_no_hop(monkeypatch):
@@ -2125,7 +2257,7 @@ def test_the_guest_selection_is_the_whole_beds_when_no_view_is_named():
     hops, globs = lab_health.guest_unit_selection(DEFAULT_HOSTS)
     assert hops == lab_health._guest_hop_ids(_load_hosts(DEFAULT_HOSTS))
     assert globs == _default_globs()
-    assert "bed-guest-*.service" not in globs, "a requested-only lab's unit is not the default's"
+    assert _MODULE_GLOB in globs
     assert lab_health.guest_unit_selection(DEFAULT_HOSTS, ["embedded"]) == (
         ["test4"],
         lab_health.guest_unit_globs(["embedded"]),
@@ -2276,7 +2408,6 @@ def test_the_unit_read_without_a_view_asks_every_guest_hop_every_glob(monkeypatc
     lab_health.guest_unit_restarts(DEFAULT_HOSTS)
     hops = lab_health._guest_hop_ids(_load_hosts(DEFAULT_HOSTS))
     assert asked == [(hop, _default_globs()) for hop in hops]
-    assert all("bed-guest-*.service" not in globs for _hop, globs in asked)
     assert "test4" in hops
 
 
@@ -2309,7 +2440,7 @@ def test_a_restart_of_a_view_restarts_only_its_labs_units(monkeypatch, capsys):
 # -- main() drives the view all the way to the commands it sends -------------------
 
 
-def _drive_main(monkeypatch, *argv):
+def _drive_main(monkeypatch, *argv, enabled="disabled"):
     """Run ``main`` with every outward command recorded: ssh lines and polled guests."""
     monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/" + name)
     sent: list[str] = []
@@ -2317,7 +2448,7 @@ def _drive_main(monkeypatch, *argv):
 
     def ssh(ip, user, password, cmd, timeout=0):
         sent.append(cmd)
-        return 0, "", ""
+        return 0, (_show(enabled=enabled) if _is_module_unit_read(cmd) else ""), ""
 
     monkeypatch.setattr(lab_health, "_run_ssh", ssh)
     monkeypatch.setattr(
@@ -2349,10 +2480,69 @@ def test_main_restarts_and_reports_every_unit_pattern_with_no_view(monkeypatch, 
     restarts, probes, _ = _drive_main(monkeypatch, "--restart-qemu")
     assert restarts
     assert probes
-    for sent in (*restarts, *probes):
+    for sent in probes:
         for glob in _default_globs():
             assert shlex.quote(glob) in sent
-        assert "bed-guest-*.service" not in sent
+    for sent in restarts:
+        for glob in _default_globs():
+            assert (shlex.quote(glob) in sent) == (glob != _MODULE_GLOB)
+
+
+def test_qemu_restart_restarts_a_zephyr_unit_and_not_a_unit_that_is_not_enabled(monkeypatch):
+    restarts, _, _ = _drive_main(monkeypatch, "--restart-qemu")
+    assert any("zephyr-qemu-*.service" in cmd for cmd in restarts)
+    assert not [cmd for cmd in restarts if "bed-guest" in cmd]
+
+
+def test_the_wait_after_a_restart_asks_no_unit_again_and_skips_a_guest_on_demand(monkeypatch):
+    reads = []
+    real = lab_health._run_ssh
+
+    def counting(ip, user, password, cmd, timeout=0):
+        if _is_module_unit_read(cmd):
+            reads.append(cmd)
+        return 0, (_show() if _is_module_unit_read(cmd) else ""), ""
+
+    monkeypatch.setattr(lab_health, "_run_ssh", counting)
+    monkeypatch.setattr(lab_health.shutil, "which", lambda name: "/usr/bin/" + name)
+    polled = []
+    monkeypatch.setattr(
+        lab_health, "wait_for_hopped_ssh", lambda host, hops: polled.append(host["element"])
+    )
+    monkeypatch.setattr(lab_health, "_print_report", lambda hosts, hops, *, logout=False: True)
+    monkeypatch.setattr(lab_health.time, "sleep", lambda s: None)
+    assert lab_health.main(["--hosts", str(DEFAULT_HOSTS), "--restart-qemu"]) == 0
+    assert len(reads) == 2, "one read of each module unit, by the restart; none by the wait"
+    assert not {"ubumod1", "ubumod2"} & set(polled)
+    assert real is not None
+
+
+def test_qemu_restart_restarts_each_enabled_module_unit_by_name_on_its_own_hop(monkeypatch):
+    restarts, _, polled = _drive_main(monkeypatch, "--restart-qemu", enabled="enabled")
+    [on_test1] = [cmd for cmd in restarts if "bed-guest-ubumod1.service" in cmd]
+    [on_test2] = [cmd for cmd in restarts if "bed-guest-ubumod2.service" in cmd]
+    assert "ubumod2" not in on_test1
+    assert "ubumod1" not in on_test2
+    assert not [cmd for cmd in restarts if _MODULE_GLOB in cmd]
+    assert {"ubumod1", "ubumod2"} <= set(polled), "an enabled guest is waited for"
+
+
+def test_a_module_unit_whose_state_cannot_be_read_fails_the_restart_and_leaves_the_rest(
+    monkeypatch, capsys
+):
+    sent = []
+
+    def ssh(ip, user, password, cmd, timeout=25.0):
+        sent.append(cmd)
+        return (255, "", "ssh: refused") if _is_module_unit_read(cmd) else (0, "", "")
+
+    monkeypatch.setattr(lab_health, "_run_ssh", ssh)
+    hosts = _load_hosts(DEFAULT_HOSTS, ["modules", "embedded"])
+    selection = lab_health._guest_unit_selection(hosts, ["modules", "embedded"])
+    assert lab_health._restart_qemu(hosts, _hop_index(hosts), selection) == 2
+    restarts = [cmd for cmd in sent if "systemctl restart" in cmd]
+    assert any("zephyr-qemu-*.service" in cmd for cmd in restarts)
+    assert not [cmd for cmd in restarts if "bed-guest" in cmd]
 
 
 def test_main_polls_the_chaos_guest_only_for_a_view_that_holds_it(monkeypatch, capsys):

@@ -2465,9 +2465,13 @@ GitHub runner's, say). It names that **view** of the bed: the labs, from the
 lab file's `labs` table, that the run may use, comma-separated (`BED_LABS=unix`).
 An empty `BED_LABS` means the whole bed. `--labs` is the same setting on
 `scripts/bed_lease.py` and the other scripts (there, an empty value is refused).
-A lab whose `metadata` sets `requested_only: true` (`modules`, the guests only a runner has) is in
-a view that names it and in no other, so the whole bed never probes, reaps, reserves or counts
-its guests, and `BED_LABS=modules` does.
+A lab whose `metadata` sets `requested_only: true` is in a view that names it and in no other, so
+the whole bed never probes, reaps, reserves or counts its hosts. No lab of the bed sets it today:
+`modules`, the two kernel-module guests, is part of the whole bed. Their units are on demand where
+nothing enables them (the local bed): the health check says `on demand`, the reap stops a guest it
+finds running and does not wait for one that is stopped, and a guest that a lane started and that
+is no longer running in that start fails the lane's last reap (exit 3, `module guest ... ended
+DURING THIS RUN`).
 
 Only the commands that read or clean hosts, and the suites that touch only
 the hosts of the labs they name, accept a view: `make bed-reap`, `make vm-health`,
@@ -2695,7 +2699,9 @@ under the run. So the reap fails the lane: it exits 3 after the line
 `bed-reap: a guest unit was restarted DURING THIS RUN: the lane fails (the bed is clean)`,
 and it frees the bed first, because nothing is left on it to clean. Find the
 crash in the indented lines, which are the last crash lines of the unit's
-journal on the hop, then run the lane again: a restart fails one reap only.
+journal on the hop, then run the lane again: a restart fails one reap only. A module guest that the
+lane started (`make module-guests`) and that is not running in that same start at the reap fails
+it the same way, with the line `bed-reap: module guest <element> on <hop> ended DURING THIS RUN`.
 The same run has the new count on its lease record, and a new run's first
 look names it as `before this run`. `before this run` is printed once, by the run's first
 reap that reads the unit, for a unit that had already restarted; it stays until the unit is

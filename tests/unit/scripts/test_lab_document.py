@@ -21,6 +21,7 @@ from scripts._lab_document import (
     entry_host_id,
     management_addresses,
     read_cell_document,
+    requested_only_labs,
     resolve_labs,
 )
 from tests._fixtures.labdata import flat_hosts, lab_data_path
@@ -41,9 +42,10 @@ def _members(lab: str) -> list[str]:
 # --- resolve_labs: the one decision of what a view is ------------------------------
 
 
-def test_no_view_is_every_declared_lab_but_the_requested_only_ones():
+def test_no_view_is_every_declared_lab():
     declared = list(read_cell_document(LAB)["labs"])
-    assert resolve_labs(LAB, None) == [lab for lab in declared if lab != "modules"]
+    assert resolve_labs(LAB, None) == declared
+    assert not requested_only_labs(read_cell_document(LAB))
     assert default_labs(LAB) == resolve_labs(LAB, None)
 
 
@@ -101,16 +103,9 @@ def test_an_empty_view_is_refused_not_read_as_all_or_none():
 # --- cell_hosts and management_addresses -------------------------------------------
 
 
-def _only_in_requested_labs(host) -> bool:
-    """Whether *host*'s element is in no lab but ``modules``, the one requested-only lab."""
-    return host["labs"] == ["modules"]
-
-
 def test_no_view_is_the_whole_document_in_order():
-    """The differential: no view is every entry of the document, as the fixtures flatten it,
-    but the guests only a requested-only lab holds (the local bed has none)."""
-    expected = [h for h in flat_hosts("tech1", with_labs=True) if not _only_in_requested_labs(h)]
-    assert len(expected) == len(flat_hosts("tech1")) - 2
+    """The differential: no view is every entry of the document, as the fixtures flatten it."""
+    expected = flat_hosts("tech1", with_labs=True)
 
     def key(h):
         """Every key of the entry but the credentials, whose passwords each reader wraps itself,
@@ -122,11 +117,13 @@ def test_no_view_is_the_whole_document_in_order():
     assert management_addresses(LAB) == [h["ip"] for h in expected if "ip" in h]
 
 
-def test_the_module_guests_are_in_the_view_that_names_them_and_in_no_other():
+def test_the_module_guests_are_in_the_whole_bed_and_the_view_that_names_them_and_in_no_other():
     named = _ids(cell_hosts(LAB, ["modules"]))
     assert named == ["test1", "test2", "ubumod1-qemu", "ubumod2-qemu"]
     guests = [i for i in named if i.startswith("ubumod")]
-    for view in (None, ["unix"], ["busybox"], ["embedded"], ["chaos"], ["kmodcov"]):
+    assert set(guests) <= set(_ids(cell_hosts(LAB)))
+    assert {"203.0.113.9", "203.0.113.13"} <= set(management_addresses(LAB))
+    for view in (["unix"], ["busybox"], ["embedded"], ["chaos"], ["kmodcov"]):
         assert not set(guests) & set(_ids(cell_hosts(LAB, view))), view
         assert not set(management_addresses(LAB, view)) & {"203.0.113.9", "203.0.113.13"}, view
     assert set(management_addresses(LAB, ["modules"])) >= {"203.0.113.9", "203.0.113.13"}

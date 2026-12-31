@@ -26,6 +26,9 @@ from otto.link.placement import LINK_SHOW_COMMAND
 from otto.link.receive import OwnDevice
 from otto.link.sitecore import ClearOutcome
 from scripts import bed_lease, bed_reap
+from scripts.bed import module_guests
+from scripts.bed.ubuntu_ready import Answer
+from scripts.render_chaos_guest_seed import module_guests as module_guest_rows
 from tests._fixtures import bed_hygiene
 from tests._fixtures.bed_hygiene import HygieneSnapshot, QdiscReads, ReceiveSides
 from tests._fixtures.fleet import DoubleLab
@@ -49,6 +52,59 @@ LEGACY_ROOT = "qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms"
 MARKED_ROOT = "qdisc netem 6f74: root refcnt 2 limit 1000 delay 50ms"
 RECEIVES = ReceiveSides(devices=frozenset({"ottoifb2", "ottoifb77"}))
 """Otto has a device for what ``eth1`` receives, and one whose interface is gone."""
+
+
+class ModuleBed:
+    """The two hops of the module guests as the reap asks them: one unit each, scripted.
+
+    A unit starts absent (the bed was never provisioned with the guests).
+    """
+
+    def __init__(self) -> None:
+        self.units = {g.hop: g.unit for g in module_guest_rows()}
+        self.props = {
+            hop: {
+                "LoadState": "not-found",
+                "UnitFileState": "",
+                "ActiveState": "inactive",
+                "NRestarts": "0",
+                "InvocationID": "",
+            }
+            for hop in self.units
+        }
+        self.stops: list[str] = []
+        self.after_stop: dict[str, str] = {}
+        self.stop_answer: dict[str, Answer] = {}
+        self.panic: dict[str, str] = {}
+        self.unanswered: set[str] = set()
+
+    def provision(self, hop: str, *, enabled: bool = False, running: str = "") -> None:
+        """Install the unit of *hop*; *running* is its ``InvocationID`` when it runs."""
+        self.props[hop].update(
+            LoadState="loaded",
+            UnitFileState="enabled" if enabled else "disabled",
+            ActiveState="active" if running else "inactive",
+            InvocationID=running,
+        )
+
+    def way(self, hop: str):
+        def on(argv):
+            if hop in self.unanswered:
+                return Answer(255, "", "ssh: no answer")
+            if argv[:2] == ["systemctl", "show"]:
+                return Answer(0, "".join(f"{k}={v}\n" for k, v in self.props[hop].items()))
+            if argv[:4] == ["sudo", "-n", "systemctl", "stop"]:
+                self.stops.append(hop)
+                if hop in self.stop_answer:
+                    return self.stop_answer[hop]
+                self.props[hop]["ActiveState"] = self.after_stop.get(hop, "inactive")
+                return Answer(0, "")
+            if argv[:3] == ["grep", "-m", "1"]:
+                panic = self.panic.get(hop, "")
+                return Answer(0 if panic else 1, panic)
+            raise AssertionError(f"{hop}: {argv}")
+
+        return on
 
 
 @dataclass
@@ -88,6 +144,8 @@ class Doubles:
     """Every outward call recorded; the snapshots a host answers, in order."""
 
     def __init__(self) -> None:
+        self.module: ModuleBed
+        """The unit states of the module guests, and the stops asked of them."""
         self.calls: list = []
         self.snapshots: dict[str, list] = {}
         self.unreachable: set[str] = set()
@@ -162,6 +220,8 @@ class Doubles:
 @pytest.fixture
 def doubles(monkeypatch, tmp_path):
     d = Doubles()
+    d.module = ModuleBed()
+    monkeypatch.setattr(module_guests, "reach", lambda cell: d.module.way)
     hygiene = types.SimpleNamespace(**{**vars(bed_hygiene), "snapshot_host": d.snapshot_host})
     monkeypatch.setattr(receive, "read_links", d.read_links)
     monkeypatch.setattr(receive, "own_devices", lambda _links: d.own_devices)
@@ -1614,11 +1674,13 @@ def test_unix_bed_hosts_follow_the_view_and_no_view_is_the_whole_file(whole_lab)
         "test3",
         "test4",
         "ubu2404-qemu",
+        "ubumod1-qemu",
+        "ubumod2-qemu",
     ]
     assert bed_reap.unix_bed_hosts(whole_lab, LAB) == bed_reap.unix_bed_hosts(whole_lab, LAB, None)
 
 
-def test_the_module_guests_are_reaped_only_by_the_view_that_names_them():
+def test_the_module_guests_are_reaped_by_the_whole_bed_and_the_view_that_names_them():
     from scripts.lab_health import _host_id, _load_hosts
 
     guests = ["ubumod1-qemu", "ubumod2-qemu"]
@@ -1633,7 +1695,8 @@ def test_the_module_guests_are_reaped_only_by_the_view_that_names_them():
         "test2",
         *guests,
     ]
-    for view in (None, ["unix"], ["chaos"]):
+    assert set(guests) <= {h.id for h in bed_reap.unix_bed_hosts(whole_lab, LAB)}
+    for view in (["unix"], ["chaos"]):
         assert not set(guests) & {h.id for h in bed_reap.unix_bed_hosts(whole_lab, LAB, view)}
 
 
@@ -1836,7 +1899,449 @@ def test_the_console_step_is_given_the_paths_as_the_reap_was_given_them(tmp_path
     assert env[bed_lease.ROOT_ENV] == str(tmp_path / "lease")
 
 
-def test_the_default_view_does_not_read_a_module_guest_unit_and_the_modules_view_does(cell):
+def test_the_default_view_reads_a_module_guest_unit_and_so_does_the_modules_view(cell):
     unit = "test1/bed-guest-ubumod1.service"
-    assert bed_reap._view_reads(cell, None)(unit) is False
+    assert bed_reap._view_reads(cell, None)(unit) is True
     assert bed_reap._view_reads(cell, ["modules"])(unit) is True
+    assert bed_reap._view_reads(cell, ["unix"])(unit) is False
+
+
+# --- the module guests: on demand where nothing enables their unit ------------------------------
+
+G1 = "test1/" + module_guest_rows()[0].unit
+G2 = "test2/" + module_guest_rows()[1].unit
+UBUMOD1 = "ubumod1-qemu"
+
+
+@pytest.fixture
+def guest_lab(monkeypatch, lab):
+    """The default lab with the bed's other two hops and the two module guests behind them."""
+    lab.hosts.update(
+        {
+            "test2": FakeHost("test2"),
+            "test4": FakeHost("test4"),
+            UBUMOD1: FakeHost(UBUMOD1, hop="test1"),
+            "ubumod2-qemu": FakeHost("ubumod2-qemu", hop="test2"),
+        }
+    )
+    return lab
+
+
+def _noted(cell, **notes: str) -> None:
+    """Take the lease and note the module guests' starts (``g1=`` and ``g2=``)."""
+    assert bed_lease.acquire(cell, ME, "test") == 0
+    named = {key: notes[name] for name, key in (("g1", G1), ("g2", G2)) if name in notes}
+    assert bed_lease.record_module_guests(cell, named, bed_lease.read_record(cell))
+
+
+def _notes(cell) -> "dict[str, str] | None":
+    record = bed_lease.read_record(cell)
+    assert record is not None
+    return record.module_guests or None
+
+
+def _snapshotted(doubles) -> "set[str]":
+    return set(doubles.link_state)
+
+
+def test_a_guest_on_demand_that_is_stopped_and_not_noted_is_nothing_to_reap(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1")
+    doubles.module.provision("test2")
+    status, out = _reap(cell, capsys)
+    assert status == 0
+    assert out.strip().splitlines()[-1] == "bed-reap: clean"
+    assert "module guest" not in out
+    assert {UBUMOD1, "ubumod2-qemu"}.isdisjoint(_snapshotted(doubles)), "no host of it is reaped"
+    assert doubles.module.stops == []
+
+
+def test_a_guest_in_its_noted_start_is_stopped_and_the_run_stays_clean(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert "bed-reap: removed module guest ubumod1 on test1: stopped" in out
+    assert out.strip().splitlines()[-1] == "bed-reap: clean"
+    assert doubles.module.stops == ["test1"]
+    assert _notes(cell) is None, "the notes are gone after a settled reap"
+    assert UBUMOD1 not in _snapshotted(doubles), "it was stopped: nothing of it is reaped"
+
+
+def test_a_noted_guest_that_is_not_running_fails_the_lane_and_is_named(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1")
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_GUEST_RESTARTED
+    assert "bed-reap: module guest ubumod1 on test1 ended DURING THIS RUN" in out
+    assert "bed-reap: clean" in out, "the bed itself is clean"
+    assert "a module guest ended DURING THIS RUN: the lane fails" in out
+    assert "a guest unit was restarted" not in out
+    record = bed_lease.read_record(cell)
+    assert record is not None
+    assert not record.reap_failed, "a release frees the clean bed"
+    assert _notes(cell) is None
+
+
+def test_a_noted_guest_in_another_start_is_stopped_and_fails_the_lane(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", running="other")
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_GUEST_RESTARTED
+    assert "removed module guest ubumod1 on test1: stopped" in out
+    assert "module guest ubumod1 on test1 ended DURING THIS RUN" in out
+    assert doubles.module.stops == ["test1"]
+
+
+def test_a_guest_running_that_the_run_never_noted_is_stopped_and_the_run_is_green(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", running="by-hand")
+    status, out = _reap(cell, capsys)
+    assert status == 0
+    assert "removed module guest ubumod1 on test1: stopped" in out
+    assert "ended DURING" not in out
+
+
+def test_an_enabled_guest_that_runs_is_left_running_and_swept_like_any_host(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", enabled=True, running="s1")
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert doubles.module.stops == []
+    assert "stopped" not in out
+    assert UBUMOD1 in _snapshotted(doubles)
+    assert _notes(cell) is None
+
+
+def test_an_enabled_guest_that_is_dead_is_reported_unreachable_by_the_reap(
+    cell, doubles, guest_lab, monkeypatch, capsys
+):
+    doubles.module.provision("test1", enabled=True)
+    monkeypatch.setattr(
+        bed_reap,
+        "wait_for_hopped_ssh",
+        lambda host, hops: {"status": "DOWN" if host["element"] == "ubumod1" else "up"},
+    )
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "bed-reap: unreachable ubumod1-qemu: DOWN" in out
+    assert doubles.module.stops == []
+
+
+def test_a_guest_that_was_never_provisioned_is_nothing_to_reap(cell, doubles, guest_lab, capsys):
+    status, out = _reap(cell, capsys)
+    assert status == 0
+    assert "module guest" not in out
+    assert {UBUMOD1, "ubumod2-qemu"}.isdisjoint(_snapshotted(doubles))
+
+
+def test_a_noted_guest_whose_unit_is_gone_fails_the_lane_and_is_named(
+    cell, doubles, guest_lab, capsys
+):
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_GUEST_RESTARTED
+    assert "module guest ubumod1 on test1 ended DURING THIS RUN" in out
+
+
+def test_a_guest_that_ended_fails_the_lane_though_no_unit_was_restarted(
+    cell, doubles, guest_lab, capsys
+):
+    """The restart look answers no rise; its answer is added to the verdict, never replaces it."""
+    doubles.guest_units = [_unit(0)]
+    _reap(cell, capsys)
+    doubles.module.provision("test2")
+    _noted(cell, g2="s2")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_GUEST_RESTARTED
+    assert "ubumod2 on test2 ended DURING THIS RUN" in out
+    assert "was restarted by systemd" not in out
+
+
+def test_a_guest_that_ended_and_a_unit_that_restarted_are_both_named(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.guest_units = [_unit(0)]
+    _reap(cell, capsys)
+    doubles.guest_units = [_unit(1)]
+    doubles.module.provision("test2")
+    _noted(cell, g2="s2")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_GUEST_RESTARTED
+    assert "ubumod2 on test2 ended DURING THIS RUN" in out
+    assert "was restarted by systemd once DURING THIS RUN" in out
+
+
+def test_a_narrow_nested_reap_keeps_the_notes_outside_its_view(cell, doubles, guest_lab, capsys):
+    doubles.module.provision("test1", running="s1")
+    _noted(cell, g1="s1")
+    narrow = dataclasses.replace(cell, view=["unix"])
+    status, out = _reap(narrow, capsys)
+    assert status == 0, out
+    assert _notes(cell) == {G1: "s1"}
+    assert doubles.module.stops == []
+    assert "module guest" not in out
+
+
+def test_a_stop_that_reads_back_deactivating_fails_the_reap_and_its_note_is_gone(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    doubles.module.after_stop["test1"] = "deactivating"
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert f"{module_guest_rows()[0].unit} in test1 is deactivating after its stop" in out
+    assert _notes(cell) is None
+    record = bed_lease.read_record(cell)
+    assert record is not None
+    assert record.reap_failed
+
+
+def test_a_loss_is_named_though_the_stop_of_the_other_guest_fails(cell, doubles, guest_lab, capsys):
+    doubles.module.provision("test1")
+    doubles.module.provision("test2", running="s2")
+    doubles.module.after_stop["test2"] = "deactivating"
+    _noted(cell, g1="s1", g2="s2")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "bed-reap: module guest ubumod1 on test1 ended DURING THIS RUN" in out
+    assert "failed module guest ubumod2 on test2 was not stopped" in out
+    assert _notes(cell) is None
+
+
+def test_a_loss_is_named_though_its_own_stop_fails(cell, doubles, guest_lab, capsys):
+    doubles.module.provision("test1", running="another")
+    doubles.module.stop_answer["test1"] = Answer(1, "", "sudo: a password is required")
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "module guest ubumod1 on test1 ended DURING THIS RUN" in out
+    assert "sudo: a password is required" in out
+    assert _notes(cell) is None
+
+
+def test_a_loss_is_named_on_a_bed_that_is_dirty_otherwise(cell, doubles, guest_lab, capsys):
+    doubles.module.provision("test1")
+    doubles.unreachable.add("test3")
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "module guest ubumod1 on test1 ended DURING THIS RUN" in out
+
+
+def test_a_second_reap_does_not_call_a_guest_the_first_one_stopped_lost(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    doubles.module.after_stop["test1"] = "deactivating"
+    _noted(cell, g1="s1")
+    first, _ = _reap(cell, capsys)
+    assert first == bed_reap.EXIT_DIRTY
+    doubles.module.after_stop.clear()
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert "ended DURING" not in out
+    assert "removed module guest ubumod1 on test1: stopped" in out
+
+
+def test_a_reap_cut_after_the_first_guests_stop_and_run_again_finds_no_false_loss(
+    cell, doubles, guest_lab, monkeypatch, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    doubles.module.provision("test2", running="s2")
+    _noted(cell, g1="s1", g2="s2")
+    way = doubles.module.way
+
+    def cut(hop):
+        if hop == "test2":
+            raise KeyboardInterrupt
+        return way(hop)
+
+    monkeypatch.setattr(module_guests, "reach", lambda cell: cut)
+    with pytest.raises(KeyboardInterrupt):
+        bed_reap.reap(cell, ME)
+    capsys.readouterr()
+    assert doubles.module.stops == ["test1"]
+    monkeypatch.setattr(module_guests, "reach", lambda cell: way)
+    status, out = _reap(cell, capsys)
+    assert status == 0, out
+    assert "ended DURING" not in out
+    assert doubles.module.stops == ["test1", "test2"]
+
+
+def test_the_loss_line_is_printed_before_any_sweep_starts(
+    cell, doubles, guest_lab, monkeypatch, capsys
+):
+    doubles.module.provision("test1")
+    _noted(cell, g1="s1")
+    said: list[str] = []
+    real = bed_reap._reap_unix
+
+    async def sweep(lab, hosts, out):
+        said.append(capsys.readouterr().out)
+        return await real(lab, hosts, out)
+
+    monkeypatch.setattr(bed_reap, "_reap_unix", sweep)
+    _reap(cell, capsys)
+    assert "module guest ubumod1 on test1 ended DURING THIS RUN" in said[0]
+
+
+def test_the_sweeps_get_the_lab_without_the_guests_that_are_down(
+    cell, doubles, guest_lab, monkeypatch, capsys
+):
+    doubles.module.provision("test1")
+    doubles.module.provision("test2", enabled=True, running="s2")
+    seen: list[set[str]] = []
+    real = bed_reap._reap_unix
+
+    async def sweep(lab, hosts, out):
+        seen.append(set(lab.hosts))
+        return await real(lab, hosts, out)
+
+    monkeypatch.setattr(bed_reap, "_reap_unix", sweep)
+    _reap(cell, capsys)
+    [hosts] = seen
+    assert UBUMOD1 not in hosts
+    assert "ubumod2-qemu" in hosts
+    assert UBUMOD1 in guest_lab.hosts, "the lab object itself is not narrowed"
+
+
+def test_a_hop_that_does_not_answer_fails_the_reap_when_a_start_is_noted_of_its_guest(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    doubles.module.unanswered.add("test1")
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "failed module guest ubumod1 on test1 not read" in out
+    assert _notes(cell) == {G1: "s1"}, "the note stays for a look that can read it"
+
+
+def test_a_unit_that_cannot_be_read_fails_the_reap_though_no_start_is_noted(
+    cell, doubles, guest_lab, capsys
+):
+    """A failed lane releases its lease without stopping the guests: an unread unit may run."""
+    doubles.module.unanswered.add("test2")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "failed module guest ubumod2 on test2 not read" in out
+    assert module_guest_rows()[1].unit in out, "it says which unit could not be read"
+
+
+def test_a_guest_whose_kernel_panicked_after_the_last_test_is_a_loss_with_its_line(
+    cell, doubles, guest_lab, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    doubles.module.panic["test1"] = "Kernel panic - not syncing: VFS"
+    _noted(cell, g1="s1")
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_GUEST_RESTARTED
+    assert (
+        "bed-reap: module guest ubumod1 on test1 ended DURING THIS RUN: "
+        "its console says: Kernel panic - not syncing: VFS"
+    ) in out
+    assert doubles.module.stops == ["test1"]
+
+
+def test_a_lease_that_changed_hands_between_the_hold_and_the_settling_is_left_alone(
+    cell, doubles, guest_lab, monkeypatch, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    _noted(cell, g1="s1")
+    real = bed_reap._hold
+
+    def hold_then_lose_it(cell, pid):
+        refusal, held = real(cell, pid)
+        record = bed_lease.read_record(cell)
+        bed_lease.write_record(
+            cell,
+            dataclasses.replace(
+                record, pid_started=record.pid_started + 1, module_guests={G1: "theirs"}
+            ),
+        )
+        return refusal, held
+
+    monkeypatch.setattr(bed_reap, "_hold", hold_then_lose_it)
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "the lease is no longer this run's" in out
+    assert doubles.module.stops == []
+    live = bed_lease.read_record(cell)
+    assert live.module_guests == {G1: "theirs"}
+    assert not live.reap_failed, "the other run's record is not marked by this reap"
+
+
+def test_a_reap_that_learns_the_lease_is_anothers_goes_no_further(
+    cell, doubles, guest_lab, monkeypatch, capsys
+):
+    doubles.module.provision("test1", running="s1")
+    doubles.guest_units = [_unit(3, log=_CRASH)]
+    _noted(cell, g1="s1")
+    real = bed_reap._hold
+
+    def hold_then_lose_it(cell, pid):
+        refusal, held = real(cell, pid)
+        record = bed_lease.read_record(cell)
+        bed_lease.write_record(
+            cell,
+            dataclasses.replace(
+                record,
+                pid_started=record.pid_started + 1,
+                module_guests={G1: "theirs"},
+                guest_restarts={_KEY: 7},
+            ),
+        )
+        return refusal, held
+
+    monkeypatch.setattr(bed_reap, "_hold", hold_then_lose_it)
+    status, out = _reap(cell, capsys)
+    assert status == bed_reap.EXIT_DIRTY
+    assert "the lease is no longer this run's" in out
+    assert doubles.calls == [], "no later step of the reap ran"
+    assert doubles.link_state == {}, "no host was looked at"
+    assert bed_lease.read_record(cell).guest_restarts == {_KEY: 7}, "their counts are theirs"
+
+
+def test_guests_only_names_the_guest_that_ended_and_changes_nothing(
+    tmp_path, doubles, guest_lab, monkeypatch, capsys
+):
+    cell = bed_lease.Cell("tech1", LAB, ["unix"], [], tmp_path)
+    monkeypatch.setattr(bed_lease, "load_cell", lambda lab_file, root, **kw: cell)
+    doubles.module.provision("test1", running="other")
+    _noted(cell, g1="s1")
+    assert _main(tmp_path, "--pid", str(ME), "--guests-only") == 0
+    out = capsys.readouterr().out
+    assert "bed-reap: module guest ubumod1 on test1 ended DURING THIS RUN" in out
+    assert doubles.module.stops == []
+    assert doubles.module.props["test1"]["ActiveState"] == "active"
+    assert _notes(cell) == {G1: "s1"}
+    assert doubles.calls == [], "no host was reaped"
+
+
+def test_guests_only_is_one_line_and_exit_0_when_the_settling_itself_fails(
+    tmp_path, doubles, guest_lab, monkeypatch, capsys
+):
+    from otto.labs.errors import LabRepositoryError
+
+    cell = bed_lease.Cell("tech1", LAB, ["unix"], [], tmp_path)
+    monkeypatch.setattr(bed_lease, "load_cell", lambda lab_file, root, **kw: cell)
+    _noted(cell, g1="s1")
+
+    def broken(cell):
+        raise LabRepositoryError("the lab file does not load")
+
+    monkeypatch.setattr(module_guests, "reach", broken)
+    assert _main(tmp_path, "--pid", str(ME), "--guests-only") == 0
+    assert "the lab file does not load" in capsys.readouterr().out

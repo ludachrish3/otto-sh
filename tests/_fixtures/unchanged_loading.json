@@ -3210,8 +3210,7 @@
       },
       "metadata": {
         "modules": {
-          "description": "kernel-module guests behind test1 and test2, which only a runner has",
-          "requested_only": true
+          "description": "kernel-module guests behind test1 and test2"
         }
       },
       "resources": [
