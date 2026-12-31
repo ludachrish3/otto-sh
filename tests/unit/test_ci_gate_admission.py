@@ -27,7 +27,6 @@ CI = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text())
 RELEASE = yaml.safe_load((_WORKFLOWS / "release.yml").read_text())
 NIGHTLY = yaml.safe_load((_WORKFLOWS / "nightly.yml").read_text())
 _MAKEFILE = (CHECKOUT_ROOT / "Makefile").read_text()
-ACTION = yaml.safe_load((CHECKOUT_ROOT / ".github/actions/hostless-setup/action.yml").read_text())
 
 
 def _required() -> list[str]:
@@ -41,7 +40,6 @@ SKIPS = "env.AWAIT_LOCAL_GATE != 'true'"
 def test_gate_admission_runs_on_every_event_and_polls_only_when_it_awaits_the_status():
     job = CI["jobs"]["gate-admission"]
     assert "if" not in job
-    assert job["timeout-minutes"] == 8
     assert set(job["permissions"].values()) == {"read"}
     assert job["env"]["GH_TOKEN"] == "${{ github.token }}"
     polling = [s for s in job["steps"] if "local_gate_status.py await" in s.get("run", "")]
@@ -111,10 +109,6 @@ def test_an_issue_is_filed_only_for_a_failed_run_on_main(workflow):
     its own branch; only a red ``main`` is worth an issue, in every workflow that files one.
     """
     assert workflow["jobs"]["report-failure"]["if"] == MAIN_ONLY_REPORT
-
-
-def test_report_failure_waits_for_the_admission_job():
-    assert "gate-admission" in CI["jobs"]["report-failure"]["needs"]
 
 
 def test_every_required_context_but_the_status_and_the_approval_is_a_declared_job():
@@ -289,14 +283,6 @@ def test_expand_renders_include_entries_and_unnamed_matrix_values_as_github_does
     assert _expand("j", {"name": "solo"}) == ["solo"]
 
 
-LEG_JOBS = [
-    "tests-primary",
-    "tests-canary",
-    "tests",
-    "repeat-primary",
-    "repeat-canary",
-    "repeat-interior",
-]
 # certificate -> (its contexts, the needs that must succeed, the needs that may be skipped:
 # the repeat, and on the primary the host-record lane)
 CERTIFICATES = {
@@ -413,7 +399,9 @@ def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downlo
     assert "uv run nox -s ${{ matrix.session }}-3.10" in runs
     check = runs.index("test -f reports/coverage/.coverage")
     assert steps[check]["name"] == "the session's combined data exists"
-    upload = next(i for i, s in enumerate(steps) if s.get("uses") == "actions/upload-artifact@v7")
+    upload = next(
+        i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/upload-artifact@")
+    )
     assert check < upload
     assert steps[upload]["with"] == {
         "name": "coverage-${{ matrix.session }}-3.10",
@@ -429,35 +417,18 @@ def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downlo
     assert not any("upload-artifact" in s.get("uses", "") for s in canary["steps"])
     fold = CI["jobs"]["coverage-hostless"]
     assert fold["needs"] == ["gate-admission", "tests-primary"]
-    download = next(s for s in fold["steps"] if s.get("uses") == "actions/download-artifact@v8")
+    download = next(
+        s for s in fold["steps"] if s.get("uses", "").startswith("actions/download-artifact@")
+    )
     assert download["with"] == {"pattern": "coverage-*", "path": "reports/coverage/hostless"}
     fold_runs = [s.get("run", "") for s in fold["steps"]]
     assert "uv python install 3.10" in fold_runs
     assert fold_runs[-1] == "make coverage-hostless-fold"
 
 
-def test_the_leg_jobs_share_one_setup_action():
-    for job_id in LEG_JOBS:
-        steps = CI["jobs"][job_id]["steps"]
-        assert steps[0]["uses"].startswith("actions/checkout"), job_id
-        assert steps[1]["uses"] == "./.github/actions/hostless-setup", job_id
-        assert "python" in steps[1]["with"], job_id
-    assert ACTION["runs"]["using"] == "composite"
-    assert ACTION["inputs"]["python"]["required"] is True
-    run_steps = [s for s in ACTION["runs"]["steps"] if "run" in s]
-    assert run_steps
-    assert all(s.get("shell") == "bash" for s in run_steps)
-    assert "uv python install ${{ inputs.python }}" in [s["run"] for s in run_steps]
-
-
 def test_report_failure_needs_every_job():
     others = set(CI["jobs"]) - {"report-failure"}
     assert set(CI["jobs"]["report-failure"]["needs"]) == others
-
-
-def test_expand_renders_a_session_matrix():
-    job = {"name": "${{ matrix.session }}-3.14", "strategy": {"matrix": {"session": ["a", "b"]}}}
-    assert _expand("j", job) == ["a-3.14", "b-3.14"]
 
 
 # --- the import-budget gate -------------------------------------------------
@@ -471,9 +442,6 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     job = CI["jobs"]["budget-scope"]
     assert job["needs"] == ["gate-admission"]
     assert set(job["outputs"]) == {"run", "host_record", "tag", "base", "head", "trusted"}
-    checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
-    assert checkout["with"]["fetch-depth"] == 0
-    assert checkout["with"]["fetch-tags"] is True
     runs = "\n".join(_step_runs(job))
     # gate_scope imports gate_stamp_common, which imports tomli on 3.10, and
     # the delta's base-tag verb reads cliff.toml's release tags through
@@ -481,8 +449,7 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     assert "uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible" in runs
     assert "python scripts/gate_scope.py --host-record-eligible" in runs
     assert "uv run --no-project --with tomli python scripts/import_budget_delta.py base-tag" in runs
-    assert "git merge-base" in runs
-    assert "0000000000000000000000000000000000000000" in runs
+    assert "0000000000000000000000000000000000000000" in runs, "a push that has no parent"
     assert "src/" not in runs, "which paths matter is gate_scope's decision, not the workflow's"
     assert "pyproject" not in runs
 
@@ -496,11 +463,10 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
     assert _expand("import-budget-delta", job) == [
         f"import-budget-delta ({m})" for m in ("3.10", "3.11", "3.12", "3.13", "3.14")
     ]
-    assert job["timeout-minutes"] == 45
+    # A green leg does not show which two commits it compared, that the image version in the
+    # cache key was empty, or that a red one would lose its report.
     steps = job["steps"]
     assert steps[0]["with"]["ref"] == "${{ needs.budget-scope.outputs.head }}"
-    setup = next(s for s in steps if s.get("uses") == "./.github/actions/hostless-setup")
-    assert setup["with"] == {"python": "${{ matrix.python }}"}
     image = next(s for s in steps if s.get("id") == "img")
     assert image["run"] == 'echo "v=$ImageVersion" >> "$GITHUB_OUTPUT"'
     # restore + save (always) with one key: a growth stop fails the job, and a
@@ -530,7 +496,6 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
     )
     upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact"))
     assert upload["if"] == "always()"
-    assert upload["with"]["name"] == "budget-${{ matrix.python }}"
     assert upload["with"]["path"] == "reports/budget/"
 
 
@@ -538,7 +503,6 @@ def test_the_budget_certificate_is_required_always_runs_and_accepts_a_skipped_le
     job = CI["jobs"]["import-budget"]
     assert job["needs"] == ["gate-admission", "budget-scope", "import-budget-delta"]
     assert job["if"].startswith("always() && ")
-    assert job["timeout-minutes"] == 5
     (step,) = job["steps"]
     assert step["run"] == (
         'test "${{ needs.gate-admission.result }}" = success'

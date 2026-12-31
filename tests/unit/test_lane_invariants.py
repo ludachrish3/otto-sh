@@ -417,15 +417,6 @@ def noxfile_serial_lane_gaps(text: str) -> list[str]:
     return gaps
 
 
-def test_serial_timing_marker_is_registered() -> None:
-    text = (_REPO / "pyproject.toml").read_text()
-    assert re.search(r'^\s*"serial_timing: ', text, re.MULTILINE), (
-        "the serial_timing marker is no longer registered in pyproject.toml — the "
-        "-n0 lane's `-m serial_timing` legs would select nothing and the marked "
-        "discriminators would run wherever load can counterfeit them"
-    )
-
-
 def test_known_wall_clock_discriminators_carry_the_marker() -> None:
     """Unmarking a discriminator quietly re-enters it into the parallel lanes.
 

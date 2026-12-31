@@ -7,6 +7,7 @@ command wrote; and nothing is taken from a cache or an artifact, so that a part 
 checkout of ``main`` alone.
 """
 
+import re
 from typing import Any
 
 import pytest
@@ -65,7 +66,6 @@ def test_the_job_runs_only_for_this_project_on_main_and_so_does_the_signature():
 def test_a_job_for_each_part_that_the_package_has_and_no_other_run_stops_the_rest():
     assert JOB["strategy"]["fail-fast"] is False
     assert JOB["strategy"]["matrix"] == {"part": ready_images.parts()}
-    assert JOB["name"] == "${{ matrix.part }}"
     assert JOB["runs-on"] == "ubuntu-24.04"
     assert JOB["timeout-minutes"] == 60
 
@@ -73,7 +73,7 @@ def test_a_job_for_each_part_that_the_package_has_and_no_other_run_stops_the_res
 def test_the_signature_is_of_the_digest_the_command_wrote_and_only_when_it_wrote_one():
     publish, sign = _step("Make the part"), _step("Sign")
     assert publish["id"] == "publish"
-    assert sign["uses"] == "actions/attest@v4"
+    assert re.fullmatch(r"actions/attest@v\d+(\.\d+)*", sign["uses"]), "a release, never a branch"
     assert sign["with"] == {
         "subject-name": f"ghcr.io/{ready_images.PACKAGE}",
         "subject-digest": "${{ steps.publish.outputs.digest }}",

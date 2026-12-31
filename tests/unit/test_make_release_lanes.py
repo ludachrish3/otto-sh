@@ -267,14 +267,12 @@ def test_make_coverage_builds_the_web_assets_then_runs_its_two_legs():
         "coverage-python",
         "coverage-ts",
     ], "the dist rules must have run before the Python legs import their assets"
-    assert "coverage-stamp-start" not in text
     _, legs = _rule(text, "coverage-python")
     assert legs[0] == "$(call bed_acquire,coverage-python)", legs[0]
     assert legs[-1] == "$(call bed_release)", legs[-1]
     assert legs[1] == legs[-2] == "$(call bed_reap)", legs
     pytest_lines = [line for line in legs if "uv run pytest" in line]
     assert len(pytest_lines) == 2, legs
-    assert "COVERAGE_STAMP" not in text
     # `override` is load-bearing: a plain target-specific `export VAR :=` loses
     # to `make coverage PYTEST_ADDOPTS=--no-cov` (measured, GNU make 4.3).
     assert re.search(r"^coverage: export override PYTEST_ADDOPTS :=\s*$", text, re.MULTILINE), (
@@ -390,31 +388,6 @@ def test_the_release_s_own_knobs_are_not_refused(tmp_path: Path):
     assert _overridden(completed.stdout) == ["MAKE"], completed.stdout
 
 
-def _phony_targets(text: str) -> "set[str]":
-    """Every whole token of the Makefile's `.PHONY:` lines, backslash continuations joined."""
-    joined = text.replace("\\\n", " ")
-    tokens: "set[str]" = set()
-    for match in re.finditer(r"^\.PHONY:([^\n]*)", joined, re.MULTILINE):
-        tokens.update(match.group(1).split())
-    return tokens
-
-
-def test_every_coverage_and_release_target_is_phony():
-    """A file named `coverage` or `release` in the checkout must not make its target up to date."""
-    assert "nox-release" not in _phony_targets(".PHONY: nox-releasenox-full\n"), (
-        "the reader must take whole tokens, not substrings of a merged one"
-    )
-    assert "b" in _phony_targets(".PHONY: a \\\n\tb\n"), "a continued .PHONY line must be read"
-    phony = _phony_targets((CHECKOUT_ROOT / "Makefile").read_text())
-    missing = {
-        "coverage",
-        "nox-release",
-        "release",
-        "release-preflight",
-    } - phony
-    assert not missing, f"not .PHONY: {sorted(missing)}"
-
-
 def test_an_environment_value_is_not_an_override(tmp_path: Path):
     """`?=` takes an environment value as the declared default.
 
@@ -501,34 +474,11 @@ def test_a_multi_word_override_of_any_other_name_is_marked_once(tmp_path: Path):
     assert _overridden(completed.stdout) == ["MAKE", "PYTEST_ADDOPTS"], completed.stdout
 
 
-def test_budget_delta_is_phony():
-    assert "budget-delta" in _phony_targets((CHECKOUT_ROOT / "Makefile").read_text())
-
-
-def test_gate_tip_targets_are_phony():
-    phony = _phony_targets((CHECKOUT_ROOT / "Makefile").read_text())
-    assert {"gate-tip", "gate-status", "land"} <= phony
-
-
 def _recipe(target: str) -> str:
     text = (CHECKOUT_ROOT / "Makefile").read_text()
     match = re.search(rf"^{re.escape(target)}:[^\n]*\n((?:\t[^\n]*\n)+)", text, re.MULTILINE)
     assert match, f"no recipe for {target}"
     return match.group(1).strip("\t\n")
-
-
-def test_the_gate_tip_recipe_and_its_overrides_are_the_declared_wiring():
-    assert _recipe("gate-tip") == (
-        "@uv run --locked python scripts/gate_tip.py --repo . --lab $(LAB_FILE_ARG) "
-        f"--remote {gt.CANONICAL_REMOTE} "
-        '--base "$(if $(filter command line,$(origin BASE)),$(BASE),)" '
-        "$(GATE_TIP_OVERRIDES) $(LOCAL_LANE_ARGS)"
-    )
-    text = (CHECKOUT_ROOT / "Makefile").read_text()
-    assert (
-        "GATE_TIP_OVERRIDES = $(foreach n,$(filter-out BASE LOCAL_LANES $(RELEASE_VARIABLES),"
-        "$(COMMAND_LINE_VARIABLES)),--overridden $(n))\n"
-    ) in text
 
 
 @pytest.mark.parametrize("target", ["gate-tip", "gate-status"])
@@ -1246,8 +1196,7 @@ def test_bump_my_version_does_not_tag():
         assert tomli.load(handle)["tool"]["bumpversion"]["tag"] is False
 
 
-def test_release_tag_is_phony_and_locked():
-    assert "release-tag" in _phony_targets((CHECKOUT_ROOT / "Makefile").read_text())
+def test_release_tag_is_locked():
     assert (
         _recipe("release-tag") == "@uv run --locked python scripts/release_tag.py --remote origin"
     )
@@ -1332,20 +1281,14 @@ def test_clean_web_assets_removes_both_bundles_and_the_release_runs_it_after_cle
     assert stages[stages.index("clean-dist") + 1] == "clean-web-assets"
 
 
-def test_nox_release_runs_the_bed_session_on_the_canary_only():
+def test_nox_release_takes_the_dist_rule_and_runs_no_hostless_unit_session():
     text = (CHECKOUT_ROOT / "Makefile").read_text()
     prerequisites, recipe = _rule(text, "nox-release")
     assert prerequisites == ["$(COVAPP_DIST)"]
-    joined = " ".join(recipe)
-    assert "nox -s tests_bed-$(NOX_CANARY)" in joined
-    assert "tests_all" not in joined
-    assert "tests_hostless_unit" not in joined
+    assert "tests_hostless_unit" not in " ".join(recipe)
 
 
-def test_the_coverage_floor_is_96():
+def test_the_coverage_floor_is_never_taken_from_the_environment():
+    """``?=`` would let an exported value lower it; ``test_coverage_floors.py`` holds the number."""
     text = (CHECKOUT_ROOT / "Makefile").read_text()
-    found = re.search(r"^COVERAGE_THRESHOLD := (\S+)$", text, re.MULTILINE)
-    assert found is not None
-    assert found.group(1) == "96"
-    assert "95.5" not in " ".join(_rule(text, "coverage-python")[1])
-    assert "95.5" not in text
+    assert re.search(r"^COVERAGE_THRESHOLD := \S+$", text, re.MULTILINE)

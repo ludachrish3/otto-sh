@@ -88,11 +88,6 @@ def test_check_ts_gates_the_vendored_untitledui_tree() -> None:
         "hand-edit to web/src/components/** is only ever reported by the "
         "WEEKLY drift check, as upstream drift, under the wrong title"
     )
-    script = _REPO / "scripts" / "check_untitledui_hash.sh"
-    assert script.is_file(), f"{script} is referenced by check-ts but missing"
-    assert script.stat().st_mode & 0o111, (
-        f"{script} is not executable, so check-ts's recipe cannot run it"
-    )
 
 
 def test_coverage_ts_unit_runs_the_vitest_floor() -> None:

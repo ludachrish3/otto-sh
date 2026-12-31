@@ -101,9 +101,6 @@ KEPT_WORDS: dict[str, list[str]] = {
     "tests/unit/host/test_kmodcov_guest_assets.py": [
         'gh api --paginate "repos/$GITHUB_REPOSITORY/releases"'
     ],
-    # the Makefile's gate-tip recipe, asserted byte for byte: it passes
-    # scripts/gate_tip.py's own --repo flag (scripts/ is out of scope).
-    "tests/unit/test_make_release_lanes.py": ["scripts/gate_tip.py --repo ."],
 }
 
 REJECTION_INVENTORY: dict[str, list[str]] = {

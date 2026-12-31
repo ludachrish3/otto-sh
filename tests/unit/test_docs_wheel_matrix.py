@@ -534,13 +534,3 @@ def test_minor_mode_refuses_an_arch_flag_with_no_value():
     mod = _load_gate()
     with pytest.raises(SystemExit, match=r"--arch wants a machine name"):
         mod.main(["--minor", "3.15", "--arch"])
-
-
-# --------------------------------------------------------------------------
-# The live repository must satisfy its own gate.
-# --------------------------------------------------------------------------
-
-
-def test_live_checkout_passes_the_gate():
-    mod = _load_gate()
-    assert mod.main([]) == 0

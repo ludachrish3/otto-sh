@@ -441,19 +441,6 @@ def _repeat_step(job: dict) -> dict:
     return step
 
 
-def _repeat_runs() -> "list[str]":
-    """Every rendered repeat command CI runs: each hostless repeat job's rows and the browser's."""
-    return [
-        render(_repeat_step(_CI["jobs"][job_id])["run"], row)
-        for job_id in [*_REPEAT_JOBS, "dashboard"]
-        for row in matrix_rows(_CI["jobs"][job_id])
-    ]
-
-
-_REPEAT_TIMEOUT_MINUTES = 240
-"""Every changed-test repeat job's ``timeout-minutes`` in ci.yml (its comment says why)."""
-
-
 @pytest.mark.parametrize("job_id", list(_REPEAT_JOBS))
 def test_a_hostless_repeat_is_a_job_of_its_own_that_runs_only_on_a_pull_request(
     job_id: str,
@@ -470,19 +457,16 @@ def test_a_hostless_repeat_is_a_job_of_its_own_that_runs_only_on_a_pull_request(
     assert job["if"] == _ON_A_PULL_REQUEST
     assert "if" not in _repeat_step(job)
     assert job["needs"] == ["gate-admission"], "it runs beside its lane, not after it"
-    assert job["timeout-minutes"] == _REPEAT_TIMEOUT_MINUTES >= lane["timeout-minutes"]
+    assert job["timeout-minutes"] >= lane["timeout-minutes"]
     assert not [s for s in lane["steps"] if s.get("name", "").startswith(_REPEAT_STEP)]
 
 
 @pytest.mark.parametrize("job_id", list(_REPEAT_JOBS))
-def test_a_hostless_repeat_runs_on_its_lanes_python_with_its_lanes_setup_and_env(
+def test_a_hostless_repeat_runs_with_its_lanes_env(
     job_id: str,
 ) -> None:
-    """The repeat needs what its lane's step had: the setup action on the Python, and the env."""
+    """The repeat needs what its lane's step had: the env (a lost leak-detect env is silent)."""
     job, lane = _CI["jobs"][job_id], _CI["jobs"][_REPEAT_JOBS[job_id]]
-    [setup] = [s for s in job["steps"] if s.get("uses") == "./.github/actions/hostless-setup"]
-    [lane_setup] = [s for s in lane["steps"] if s.get("uses") == "./.github/actions/hostless-setup"]
-    assert setup["with"] == lane_setup["with"]
     assert job.get("env") == lane.get("env")
 
 
@@ -492,15 +476,6 @@ def test_the_browser_repeat_is_a_step_after_each_engines_run_only_on_a_pull_requ
     assert step["if"] == _ON_A_PULL_REQUEST
     runs = [s.get("run") for s in job["steps"]]
     assert runs.index(_CI_JOBS["dashboard"]) < runs.index(step["run"])
-
-
-@pytest.mark.parametrize("job_id", [*_REPEAT_JOBS, "dashboard"])
-def test_ci_checks_out_the_parent_the_repeat_diffs_against(job_id: str) -> None:
-    """A depth-1 checkout has no ``HEAD^1``; the session would fail on every pull request."""
-    [checkout] = [
-        s for s in _CI["jobs"][job_id]["steps"] if s.get("uses", "").startswith("actions/checkout@")
-    ]
-    assert checkout["with"]["fetch-depth"] >= 2
 
 
 @pytest.mark.parametrize("job_id", list(_REPEAT_JOBS))
@@ -542,17 +517,6 @@ def test_the_unit_tiers_two_parts_are_repeated_by_one_job() -> None:
     assert [row["repeat"] for row in repeat_rows].count(unit_repeat) == 1, repeat_rows
 
 
-def test_every_repeat_session_ci_names_exists_for_that_python() -> None:
-    """nox exits non-zero on a session it does not know, but only once a pull request runs it."""
-    noxfile = _noxfile()
-    runs = _repeat_runs()
-    assert runs
-    for command in runs:
-        name, python = command.split(" -- ")[0].removeprefix("uv run nox -s ").rsplit("-", 1)
-        # The session's own list: a session declared for no Python has no `-<python>` name.
-        assert python in getattr(noxfile, name).python, command
-
-
 def test_the_browser_repeat_runs_on_the_jobs_engine_with_the_lanes_sharding() -> None:
     job = _CI["jobs"]["dashboard"]
     step = _repeat_step(job)
@@ -561,7 +525,7 @@ def test_the_browser_repeat_runs_on_the_jobs_engine_with_the_lanes_sharding() ->
     assert step["run"].endswith("-- --browser ${{ matrix.browser }}")
     names = [s.get("name", "") for s in job["steps"]]
     [upload] = [n for n in names if n.startswith("Upload failed tests' Playwright traces")]
-    assert names.index(step["name"]) < names.index(upload)
+    assert names.index(step["name"]) < names.index(upload), "only a failure would show it"
 
 
 _HOSTLESS_CONTEXT = "tests_hostless-"

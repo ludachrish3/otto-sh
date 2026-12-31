@@ -200,9 +200,6 @@ def test_lint_python_runs_check_api_keywords_after_ruff():
     recipe = _recipe("lint-python")
     keywords = next(i for i, r in enumerate(recipe) if re.search(r"\bcheck-api-keywords\b", r))
     assert keywords > max(i for i, r in enumerate(recipe) if "ruff" in r)
-    assert _recipe("check-api-keywords")[-1] == (
-        "@uv run python scripts/check_api_keywords.py --manifest api/public.toml"
-    )
 
 
 def test_the_nox_lint_session_runs_check_api_keywords():

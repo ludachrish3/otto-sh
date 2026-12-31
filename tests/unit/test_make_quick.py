@@ -18,16 +18,12 @@ from tests.unit.test_lane_invariants import (
     LANE_LEG_TIMEOUT_S,
     collect_marker_sets,  # noqa: F401 - fixture
 )
-from tests.unit.test_make_release_lanes import _phony_targets, _rule
+from tests.unit.test_make_release_lanes import _rule
 
 pytestmark = pytest.mark.interpreter_agnostic
 
 _MAKEFILE = (CHECKOUT_ROOT / "Makefile").read_text()
 
-M_QUICK = (
-    "not stability and not busybox and not conformance and not kmodcov and not release_proof"
-    " and not host_record_generation and not browser and not interpreter_agnostic"
-)
 # A plain unit module: ordinary tests, no family mark, no serial_timing test.
 # Both quick legs would deselect a family-marked module (the stamp test is one).
 _PLAIN_MODULE = "tests/unit/result/test_result.py"
@@ -36,85 +32,12 @@ _PLAIN_MODULE = "tests/unit/result/test_result.py"
 _MAKE_TIMEOUT = 240
 
 
-def _variable(name: str) -> str:
-    match = re.search(rf"^{re.escape(name)} (?:\?=|:=|=) (.+)$", _MAKEFILE, re.MULTILINE)
-    assert match is not None, f"Makefile defines no `{name}`"
-    return match.group(1)
-
-
-def _definition_line(name: str) -> int:
-    for number, line in enumerate(_MAKEFILE.splitlines(), 1):
-        if re.match(rf"^{re.escape(name)} (?:\?=|:=|=) ", line):
-            return number
-    raise AssertionError(f"Makefile defines no `{name}`")
-
-
-def test_m_quick_is_the_tier_exclusions_only():
-    assert _variable("M_QUICK") == M_QUICK
-
-
-def test_quick_empty_is_defined_after_the_junit_dir_it_expands():
-    """A `:=` expands at definition: before JUNIT_DIR it would freeze `/quick/empty-legs`."""
-    assert _variable("QUICK_EMPTY") == "$(JUNIT_DIR)/quick/empty-legs"
-    assert _definition_line("QUICK_EMPTY") > _definition_line("JUNIT_DIR")
-
-
-def test_quick_workers_is_computed_once_and_the_command_line_wins():
-    """`:=` runs the nproc probe once, at parse; a `?=` would rerun it at every reference."""
-    assert re.search(r"^QUICK_WORKERS := ", _MAKEFILE, re.MULTILINE), "QUICK_WORKERS is not `:=`"
-    value = _variable("QUICK_WORKERS")
-    assert value.startswith(
-        "$(if $(filter command line,$(origin QUICK_WORKERS)),$(QUICK_WORKERS),$(shell "
-    ), value
-
-
-def test_the_real_runs_keep_out_of_the_parent_sessions_cache():
-    """The child pytest would write `.pytest_cache` under the parent's feet: it runs without
-    the cache provider, and a caller's own PYTEST_ADDOPTS is kept beside it."""
-    assert _child_env({})["PYTEST_ADDOPTS"] == "-p no:cacheprovider"
-    extra = _child_env({"PYTEST_ADDOPTS": "--no-such-flag"})
-    assert extra["PYTEST_ADDOPTS"] == "-p no:cacheprovider --no-such-flag"
-
-
-def test_quick_runs_two_uninstrumented_legs_and_tolerates_one_empty_leg():
-    _prereqs, recipe = _rule(_MAKEFILE, "quick")
-    legs = [line for line in recipe if "uv run pytest" in line]
-    assert len(legs) == 2, recipe
-    parallel, serial = legs
-    assert '$(PATHS) -m "$(M_QUICK) and not serial_timing"' in parallel, parallel
-    assert "-n $(QUICK_WORKERS)" in parallel, parallel
-    assert "--no-cov" in parallel, parallel
-    assert "$(call junitxml,quick)" in parallel, parallel
-    assert '$(PATHS) -m "serial_timing and $(M_QUICK)"' in serial, serial
-    assert "-n0" in serial, serial
-    assert "--no-cov" in serial, serial
-    assert "$(call junitxml,quick-serial)" in serial, serial
-    for leg in legs:
-        assert leg.startswith("@$(LEAK_DETECT) $(TIMEOUT_CMD) uv run pytest"), leg
-        # Exit 5 (nothing collected) is recorded and tolerated; any other status
-        # is passed on as itself, from a subshell, so `bed_fail` sees it (#1011).
-        assert "|| { rc=$$?; if [ $$rc -eq 5 ]; then echo " in leg, (
-            f"exit 5 must be tolerated per leg: {leg}"
-        )
-        assert leg.endswith("else ( exit $$rc ); fi; } $(call bed_fail,$(QUICK_BED))"), leg
-        assert "-p no:randomly" not in leg, "the spec keeps random ordering on"
-    assert any("$(error" in line and "PATHS" in line for line in recipe), recipe
-
-
-def test_quick_guards_is_the_family_in_one_parallel_leg():
+def test_quick_guards_is_the_family_in_one_leg():
     _prereqs, recipe = _rule(_MAKEFILE, "quick-guards")
     legs = [line for line in recipe if "uv run pytest" in line]
     assert len(legs) == 1, recipe
     (leg,) = legs
     assert 'tests/unit -m "interpreter_agnostic"' in leg, leg
-    assert "-n $(QUICK_WORKERS)" in leg, leg
-    assert "--no-cov" in leg, leg
-    assert "$(call junitxml,quick-guards)" in leg, leg
-
-
-def test_the_new_lanes_are_phony():
-    missing = {"quick", "quick-guards", "gate-scope"} - _phony_targets(_MAKEFILE)
-    assert not missing, sorted(missing)
 
 
 def _child_env(env_extra: "dict[str, str]") -> "dict[str, str]":

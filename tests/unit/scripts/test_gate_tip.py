@@ -3220,12 +3220,6 @@ def test_the_hook_is_committed_executable(tmp_path):
     assert output.split()[0] == "100755", output
 
 
-def test_gate_fresh_is_gone():
-    assert not (CHECKOUT_ROOT / "scripts/gate_fresh.py").exists()
-    assert "gate-fresh:" not in (CHECKOUT_ROOT / "Makefile").read_text()
-    assert not hasattr(gt, "_ancestry_refusal")
-
-
 def test_gate_status_refuses_an_unstamped_tree_before_it_reads_the_remote(monkeypatch, tmp_path):
     repo = _repo(tmp_path)
     elsewhere = tmp_path / "elsewhere.git"
