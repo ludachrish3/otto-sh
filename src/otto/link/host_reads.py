@@ -8,7 +8,7 @@ caller: :mod:`otto.link.manage` decides it for a whole lab, and
 :mod:`otto.link.host_form` for the host alone.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,9 +17,10 @@ from typing_extensions import final
 from ..host.errors import is_unreachable_host_error
 from ..host.loop_owner import LOOP_ERRORS
 from .params import ImpairmentParams, LinkImpairer, ScopedState, selector_order
+from .placement import LinkInfo
 from .receive import HookKind, OwnDevice, is_reserved_name, owns_root, read_all_qdiscs
 from .roots import Ownership
-from .site import Site, Way
+from .site import Site, Way, site_on
 from .sitecore import SiteView, view_site
 
 
@@ -62,7 +63,12 @@ def is_failed_read(error: Exception, *, host_scan: bool) -> bool:
 
 
 async def read_sent(
-    host: Any, impairer: LinkImpairer, *, without: Collection[Site] = (), host_scan: bool = False
+    host: Any,
+    impairer: LinkImpairer,
+    *,
+    without: Collection[Site] = (),
+    host_scan: bool = False,
+    links: Mapping[str, LinkInfo] | None = None,
 ) -> list[SiteReading]:
     """Read each interface of *host* that may send through a tree of otto's.
 
@@ -83,6 +89,8 @@ async def read_sent(
     failure of that read, whatever the host stack raised for it
     (:func:`is_failed_read`).
 
+    *links* are the interfaces of a container, whose commands name each by its index.
+
     Raises:
         CommandRejectedError: *host* refuses the listing. With
             ``no_such_command`` set, the account cannot run ``tc`` at all.
@@ -90,7 +98,8 @@ async def read_sent(
         LinkHostUnreachableError: *host* did not answer it to the end.
     """
     found: list[SiteReading] = []
-    for site in (Site(host.id, netdev) for netdev in await _candidates(host, impairer)):
+    candidates = await _candidates(host, impairer)
+    for site in (site_on(host, netdev, links=links) for netdev in candidates):
         if site in without:
             continue
         try:
@@ -124,7 +133,12 @@ async def _candidates(host: Any, impairer: LinkImpairer) -> list[str]:
 
 
 async def read_received(
-    host: Any, impairer: LinkImpairer, owned: list[OwnDevice], *, host_scan: bool = False
+    host: Any,
+    impairer: LinkImpairer,
+    owned: list[OwnDevice],
+    *,
+    host_scan: bool = False,
+    links: Mapping[str, LinkInfo] | None = None,
 ) -> list[SiteReading]:
     """Read what each of the *owned* devices of otto's does on *host*: one reading for each.
 
@@ -132,15 +146,15 @@ async def read_received(
     that must not be read. A device that serves no interface has nothing to
     read. No link stands behind such a device, so its tree is judged by the mark
     alone, and an answer that does not say what is there is always a failed read:
-    it may lack what somebody else has on the device. *host_scan* is
-    :func:`read_sent`'s.
+    it may lack what somebody else has on the device. *host_scan*
+    and *links* are :func:`read_sent`'s.
     """
     found: list[SiteReading] = []
     for own in owned:
         if own.trial or own.netdev is None:
             found.append(SiteReading(site=Site(host.id, own.name), own=own))
             continue
-        site = Site(host.id, own.netdev, Way.IN)
+        site = site_on(host, own.netdev, Way.IN, links=links)
         try:
             view = await view_site(host, impairer, site, ownership=Ownership.MARK, complete=True)
         except Exception as e:
@@ -151,6 +165,20 @@ async def read_received(
         else:
             found.append(SiteReading(site=site, own=own, view=view))
     return found
+
+
+def is_for_a_sweep(reading: SiteReading) -> bool:
+    """Whether a sweep removes what *reading* found.
+
+    That is an impairment with otto's mark, or a device of otto's that nothing keeps.
+    One that serves no interface was not read, and says nothing.
+    """
+    view = reading.view
+    if view is None:
+        return False
+    if reading.site.way is Way.OUT:
+        return is_ottos_tree(view.tree)
+    return view.tree.kind in ("whole", "scoped") or not view.kept
 
 
 def unproven_effect(view: SiteView) -> str:

@@ -259,6 +259,40 @@ def parse_ip_link(output: str, *, strict: bool = False) -> dict[str, LinkInfo]:
     return links
 
 
+def names_by_index(output: str) -> dict[int, str]:
+    """Return the name of each device in *output* of ``ip -o link show`` by its index.
+
+    Also of a listing that :func:`parse_ip_link` refuses, up to where it was cut off.
+    """
+    named: dict[int, str] = {}
+    for line in output.split("\n"):
+        fields = _words(_LINE_BREAK_RE.split(line, maxsplit=1)[0])
+        if len(fields) < 2 or not re.fullmatch(r"[0-9]+:", fields[0]):  # noqa: PLR2004 — index and name
+            continue
+        name, whole, _lower = fields[1].rstrip(":").partition("@")
+        if whole or fields[1].endswith(":"):
+            named[int(fields[0][:-1])] = name
+    return named
+
+
+def names_listed(output: str) -> list[str]:
+    """Return every name, other names too, that a device has in *output* of ``ip -o link show``.
+
+    Also in a listing that :func:`parse_ip_link` refuses, up to where it was cut off.
+    """
+    names: list[str] = []
+    for line in output.split("\n"):
+        head, *rest = _LINE_BREAK_RE.split(line, maxsplit=1)
+        fields = _words(head)
+        if len(fields) < 2 or not re.fullmatch(r"[0-9]+:", fields[0]):  # noqa: PLR2004 — index and name
+            continue
+        name, whole, _lower = fields[1].rstrip(":").partition("@")
+        if whole or fields[1].endswith(":"):
+            names.append(name)
+        names += _altnames("".join(rest))
+    return names
+
+
 _LINE_BREAK_RE = re.compile(r"\\(?=\s{2}|\s*$)", re.ASCII)
 """What stands for the end of a line in the output of ``ip -o``."""
 

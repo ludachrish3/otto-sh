@@ -68,6 +68,12 @@ answers = ["cli/host/capabilities/impairments"]
 source = "a task for #596: a host is impaired without a link"
 
 [[task]]
+id = "impair-one-container"
+ask = "One of my services runs in a container on a lab machine. I want to give only that container a slow, lossy network for a while, without slowing down the machine it runs on. How do I do that with otto?"
+answers = ["cli/host/capabilities/impairments"]
+source = "a task for #596: a container is impaired apart from its host"
+
+[[task]]
 id = "device-stays-after-repair"
 ask = "I removed a delay between two lab hosts with otto. It says that its device ottoifb2 stays on one of them, because the network interface has a hook otto did not create. Does the delay still slow anything down, and how do I get rid of the device?"
 answers = ["cli/link/repair"]

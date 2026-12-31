@@ -1621,7 +1621,7 @@ def test_no_elevated_command_sits_inside_a_handler_that_swallows_the_refusal():
     is intraprocedural and keys on the ``sudo=`` literal. A helper that holds
     the literal and is called from elsewhere hides its callers' handlers from
     this query — ``otto.host.errors.root_run`` is exactly that shape, reached
-    through ``otto.link.manage._root_run`` (19 call sites) and
+    through ``otto.link.hostio.root_run`` (19 call sites) and
     ``otto.check.fingerprint.check_root_run``, none of which are examined
     here. Those were checked by hand against this guard's own rule during
     review and none swallows the refusal; ``root_run`` itself catches only

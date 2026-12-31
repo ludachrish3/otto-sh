@@ -1,7 +1,7 @@
 """``otto.check`` and ``otto.link`` run a privileged command through one core.
 
 :func:`~otto.check.fingerprint.check_root_run` and
-:func:`~otto.link.manage._root_run` are both
+:func:`~otto.link.hostio.root_run` are both
 :func:`~otto.host.errors.root_run_or_unreachable` with their own unreachable
 error. Driven with the same input, they elevate on the same answer and map
 the same failures, naming the caller's own command. What they SEND differs
@@ -15,14 +15,14 @@ import pytest
 
 from otto.check.errors import CheckHostUnreachableError
 from otto.check.fingerprint import check_root_run, one_command
-from otto.link.manage import _IMPAIR_HOST_TIMEOUT, LinkHostUnreachableError, _root_run
+from otto.link.hostio import IMPAIR_HOST_TIMEOUT, LinkHostUnreachableError, root_run
 from otto.result import CommandResult, Results
 from otto.utils import Status
 
 _CMD = "tc qdisc del dev eth1 root; echo done > /tmp/x"
 
 _CHECK_TIMEOUT = 7.5
-"""An explicit check timeout, distinct from link's ``_IMPAIR_HOST_TIMEOUT``."""
+"""An explicit check timeout, distinct from link's ``IMPAIR_HOST_TIMEOUT``."""
 
 
 def _check(host, cmd):
@@ -33,7 +33,7 @@ _ENTRIES = pytest.mark.parametrize(
     ("entry", "unreachable", "sent", "timeout"),
     [
         (_check, CheckHostUnreachableError, one_command(_CMD), _CHECK_TIMEOUT),
-        (_root_run, LinkHostUnreachableError, _CMD, _IMPAIR_HOST_TIMEOUT),
+        (root_run, LinkHostUnreachableError, _CMD, IMPAIR_HOST_TIMEOUT),
     ],
     ids=["check", "link"],
 )
@@ -100,3 +100,26 @@ async def test_both_entry_points_map_a_timeout_the_same_way(entry, unreachable, 
     assert str(caught.value) == (
         f"host 'h' unreachable running {_CMD!r}: timed out after {timeout}s"
     )
+
+
+@_ENTRIES
+@pytest.mark.parametrize(("user", "said"), [("admin", "RTNETLINK"), ("root", "Password:")])
+@pytest.mark.asyncio
+async def test_both_entry_points_take_the_prompt_off_what_an_elevated_command_said(
+    entry, unreachable, sent, timeout, user, said
+):
+    """The host says what its elevation printed; a root session elevated nothing."""
+
+    class Asked(_Host):
+        async def run(self, cmd: str, **kw) -> Results:
+            await super().run(cmd, **kw)
+            output = "Password:"
+            return Results.collect(
+                items=[CommandResult(command=cmd, output=output, status=Status.Failed)]
+            )
+
+        def _without_elevation_prompt(self, output: str) -> str:
+            assert output == "Password:"
+            return "RTNETLINK"
+
+    assert (await entry(Asked(user), _CMD)).output == said

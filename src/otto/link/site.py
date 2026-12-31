@@ -10,13 +10,14 @@ reads or changes a host: the functions in :mod:`otto.link.sitecore` do.
 import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from typing_extensions import final
 
-from .model import Way
+from .model import TargetId, Way
 from .params import ImpairmentParams, Selector
 from .placement import taken_for
+from .target import enters_network
 
 if TYPE_CHECKING:
     from .placement import LinkInfo, Placement
@@ -28,11 +29,13 @@ __all__ = [
     "Site",
     "SiteOwner",
     "SiteRecord",
+    "TargetId",
     "Way",
     "host_repair_line",
     "repair_line",
     "selector_args",
     "site_of",
+    "site_on",
 ]
 
 
@@ -51,6 +54,21 @@ class Site:
 
     links: "Mapping[str, LinkInfo] | None" = field(default=None, compare=False, repr=False)
     """The host's devices, to tell whose a timer is; ``None`` when it could not list them."""
+
+    target: TargetId | None = field(default=None, kw_only=True)
+    """Which interface of which container it is; ``None`` for an interface of any other host."""
+
+    @property
+    def address(self) -> str:
+        """The interface as a command names it, by its index in a container and else by its name."""
+        return self.netdev if self.target is None else self.target.address
+
+    def dev(self, device: str) -> str:
+        """Return what a command calls *device*, the interface itself or otto's device for it.
+
+        Otto's device has the index in its name.
+        """
+        return self.address if device == self.netdev else device
 
     def describe(self) -> str:
         """Return ``host/netdev``, with `` (in)`` for what it receives."""
@@ -82,6 +100,29 @@ def site_of(placement: "Placement", links: "Mapping[str, LinkInfo] | None" = Non
     """Return the site a link placement lands on, on a host with the devices *links*."""
     typed = placement._typed  # noqa: SLF001 - messages alone need it, so it is no public field
     return Site(placement.host_id, placement.netdev, placement.way, typed, links)
+
+
+def site_on(
+    host: Any,
+    netdev: str,
+    way: Way = Way.OUT,
+    *,
+    index: int = 0,
+    typed: str = "",
+    links: "Mapping[str, LinkInfo] | None" = None,
+) -> Site:
+    """Return the site of *netdev*, by its own name, on *host*.
+
+    On a container that is the interface with this *index*, or the one that *links* have for
+    the name. Without either nothing is addressed: the site is only for a comparison or
+    a message.
+    """
+    if not enters_network(host):
+        return Site(host.id, netdev, way, typed, links)
+    if not index and links is not None and netdev in links:
+        index = links[netdev].index
+    target = TargetId(host.container_id, host.network_file, index)
+    return Site(host.id, netdev, way, typed, links, target=target)
 
 
 def selector_args(selector: Selector | None) -> list[str]:
@@ -162,6 +203,18 @@ def host_repair_line(
     direction = [] if way is None else ["--direction", way.value]
     words = ["otto host", shlex.quote(host_id), "repair", *_interface_args(netdev), *direction]
     return " ".join([*words, *selector_args(selector)])
+
+
+def container_repair_scope(host_id: str, parent_id: str) -> str:
+    """Say what the :func:`host_repair_line` of the container host *host_id* acts on, and needs.
+
+    The host of a container stands for its service, so its repair goes to every container of
+    that service. Each one's network is entered as root on the docker host *parent_id*.
+    """
+    return (
+        f" (it acts on every container of the service of {host_id}, and needs root on its "
+        f"docker host {parent_id}: otto runs it there with sudo, unless it logs in as root)"
+    )
 
 
 def host_look_line(host_id: str) -> str:
@@ -383,12 +436,14 @@ class HostOwner:
 
     def in_part(self, device: str) -> str:
         """Return the refusal, with what shows such a tree and what removes it."""
-        on = f"dev {shlex.quote(device)}"
+        from .netem import root_removal_command
+        from .receive import filter_command, qdisc_command  # which imports this module
+
         return (
             f"{self.site.host_id}/{device} has part of a tree with otto's mark, and otto cannot "
             "tell whether the rest is somebody else's, so it does not touch it. "
-            f"'tc qdisc show {on}' and 'tc filter show {on}' show what is there. "
-            f"If all of it can go, run 'tc qdisc del {on} root' as root, and then "
+            f"'{qdisc_command(device)}' and '{filter_command(device, None)}' show what is "
+            f"there. If all of it can go, run '{root_removal_command(device)}' as root, and then "
             f"'{self.repair_line(None)}', which ends the expire timers"
         )
 

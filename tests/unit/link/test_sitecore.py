@@ -247,6 +247,7 @@ DONE: dict[str, Any] = {
     "asked": object(),
     "settled": object(),
     "undoing": True,
+    "gone": True,
     "device_settled": True,
     "removed": True,
     "kept": "x",

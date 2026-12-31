@@ -257,6 +257,13 @@ declare a host that is reached through it. `repair` still clears it.
 Two refusals still apply to `repair`. otto does not run `tc` on its own
 machine, and it does not delete a root qdisc that it did not create.
 
+## One otto at a time
+
+Nothing locks an interface, of a host or of a container, so only one otto may change it at a
+time. Two at once can undo each other's work. When a command takes longer than otto waits for it,
+or the connection breaks, that command can still change something after otto has put the rest
+back. `otto link repair <link>` or `otto host <id> repair` cleans up.
+
 ## How otto knows a tree is its own
 
 otto writes three kinds of tree, and reads each one back as its own:

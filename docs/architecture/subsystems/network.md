@@ -136,7 +136,7 @@ is otto's, because no link says what to expect there, and an answer of the host 
 cut off never counts as clean. A parity test drives both forms with the same input.
 
 **A host can be asked by itself.** Because the marks are enough,
-{meth}`UnixHost.impairments() <otto.host.unix_host.UnixHost.impairments>` needs no lab and no
+{meth}`UnixHost.impairments() <otto.host.impair_verbs.ImpairVerbs.impairments>` needs no lab and no
 link. The command `otto host <id> impairments` uses the lab only to find the host.
 The method uses the same two readers as the lab-wide sweep
 ({mod}`otto.link.host_reads`), so both see the same trees and devices. They return what

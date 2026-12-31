@@ -1530,7 +1530,9 @@ async def _toolchain_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     return items
 
 
-async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
+async def _impairment_items(
+    ctx: "OttoContext", *, enter_containers: bool = True
+) -> "list[CleanlinessItem]":
     """One row per lab link that could carry an impairment :func:`cleanup` would reset.
 
     Reads through :func:`otto.link.manage.read_link_states` -- the read-side
@@ -1579,6 +1581,10 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
     the reason, whether a link places it or not. So is a tree on a host whose
     impairer does not say that its trees can be told by their mark: cleanup
     does not clear that one.
+
+    WHAT IS IN A CONTAINER IS AMONG THOSE. The report does not enter one: with
+    *enter_containers* unset a row of each docker host says that, and leaves
+    it clean.
 
     A link whose state could not be READ becomes an unreadable row.
     ``read_link_states`` promises never to raise per link -- it reports the
@@ -1662,8 +1668,11 @@ async def _impairment_items(ctx: "OttoContext") -> "list[CleanlinessItem]":
                 items.append(_unreadable(kind, link_id, LinkCommandFailedError(why), why))
                 continue
             items.append(_row(kind, link_id, not impaired, detail=", ".join(impaired)))
-    for site in await unaccounted_sites(lab, states):
+    for site in await unaccounted_sites(lab, states, enter_containers=enter_containers):
         where = site.where
+        if site.foreign:
+            items.append(_row(kind, where, clean=True, detail=site.reason))
+            continue
         if site.dirty:
             # Known as otto's by its own mark, so cleanup clears it.
             items.append(_row(kind, where, clean=False, detail=site.describe()))
@@ -1743,10 +1752,12 @@ async def cleanliness() -> CleanlinessReport:
     """Report every leftover :func:`cleanup` would find, and mark what could not be read.
 
     THE READ-ONLY TWIN OF :func:`is_clean`, over the same probes, differing in
-    exactly one thing: a state nobody could read is a ROW here and a raise
+    two things. A state nobody could read is a ROW here and a raise
     there. That is not a softer rule, it is the other half of the same one --
     a converge must never act on a non-fact, and a display must never hide the
-    twelve facts it does have behind the one it does not.
+    twelve facts it does have behind the one it does not. And this does not enter
+    a container, so what is impaired there is not seen, which a row of the
+    docker host says.
 
     Every row is something ``cleanup`` acts on, in ``cleanup``'s own order:
     each project's products and dev tools, each host's toolchain tools, each
@@ -1763,7 +1774,7 @@ async def cleanliness() -> CleanlinessReport:
         items=[
             *await _project_items(ctx, projects),
             *await _toolchain_items(ctx),
-            *await _impairment_items(ctx),
+            *await _impairment_items(ctx, enter_containers=False),
             *await _tunnel_items(ctx),
         ]
     )

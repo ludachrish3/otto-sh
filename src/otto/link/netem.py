@@ -1030,6 +1030,11 @@ def dev_arg(netdev: str) -> str:
     return f"dev {shlex.quote(netdev)}"
 
 
+def root_removal_command(netdev: str) -> str:
+    """Return the command that removes the root of *netdev*, and with it the whole tree."""
+    return f"tc qdisc del {dev_arg(netdev)} root"
+
+
 @final
 class NetEmImpairer(LinkImpairer):
     """tc/netem on a unix host's interface."""
@@ -1067,7 +1072,7 @@ class NetEmImpairer(LinkImpairer):
     @override
     def clear_command(self, netdev: str) -> str:
         """``tc qdisc del`` command removing the root netem qdisc from *netdev*."""
-        return f"tc qdisc del {dev_arg(netdev)} root"
+        return root_removal_command(netdev)
 
     @override
     def parse_read(self, output: str) -> ImpairmentParams | None:

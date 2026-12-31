@@ -51,8 +51,8 @@ class Wired(UnixHost):
 
 
 def wired(model: ReceiveHost, cls: type[Wired] = Wired, **kw: Any) -> Wired:
-    """Return a marked host called ``test1`` in front of *model*."""
-    host = cls(ip=SERVER, element=Element(name="test1"), **{"netem_capable": True, **kw})
+    """Return a marked host called ``test1``, unless *kw* says otherwise, in front of *model*."""
+    host = cls(ip=SERVER, **{"element": Element(name="test1"), "netem_capable": True, **kw})
     model.id = host.id
     host.model = model
     return host

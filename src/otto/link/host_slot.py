@@ -1,6 +1,6 @@
-"""How a unix host's own impairment verbs reach the link code, and what they return.
+"""How the impairment verbs of a host reach the link code, and what they return.
 
-:class:`~otto.host.UnixHost` is below :mod:`otto.link`, so its verbs call what
+The host classes are below :mod:`otto.link`, so their verbs call what
 this slot holds. ``otto/link/__init__.py`` fills it. That runs before any
 module of the package is imported, this one included, so a host built in Python
 finds the slot filled. The slot holds a loader: the link code itself is
@@ -10,6 +10,8 @@ This module imports nothing else of otto's when it is loaded, because every
 command that builds a unix host loads it.
 """
 
+import re
+import shlex
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
@@ -63,6 +65,9 @@ class HostImpairment:
     """What is wrong with how the interface receives. Either all of it is lost, or it is why
     otto's device has to stay. Every entry of that interface and way has it."""
 
+    container: str = ""
+    """The short id of the container it is in, when a container host has several replicas."""
+
 
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -94,13 +99,13 @@ class HostImpairments:
             return (
                 f"dry run — no command was sent to {self.host_id}, so its impairments were not read"
             )
-        by_netdev: dict[str, list[HostImpairment]] = {}
+        by_netdev: dict[tuple[str, str], list[HostImpairment]] = {}
         for entry in self.entries:
-            by_netdev.setdefault(entry.netdev, []).append(entry)
+            by_netdev.setdefault((entry.container, entry.netdev), []).append(entry)
         lines = [
             line
-            for netdev, entries in by_netdev.items()
-            for line in _interface_rows(f"{self.host_id}@{netdev}", entries)
+            for (container, netdev), entries in by_netdev.items()
+            for line in interface_rows(f"{with_replica(self.host_id, container)}@{netdev}", entries)
         ]
         lines += self.unread
         if lines:
@@ -139,7 +144,7 @@ class HostImpairReport:
         # that the interface sends or receives.
         place = next((_with_port(entry.netdev, entry.selector) for entry in self.applied), "")
         entries = [replace(entry, selector=None) for entry in self.applied]
-        first, *rest = _interface_rows(f"{self.host_id}/{place}", entries)
+        first, *rest = interface_rows(f"{self.host_id}/{place}", entries)
         return "\n".join([f"impaired {first}", *rest])
 
     def __otto_cli_report__(self) -> str:
@@ -177,6 +182,9 @@ class HostRepairRecord:
     failure: str = ""
     """What went wrong; else empty. It can stand beside :attr:`cleared`."""
 
+    container: str = ""
+    """The short id of the container, when a container host has several replicas."""
+
 
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -203,14 +211,22 @@ class HostRepairReport:
     plan: "DryRunPlan | None" = None
     """What a dry run would have done; ``None`` for a real run."""
 
+    timed: bool = True
+    """Whether an expire timer can be of the host (:func:`~otto.link.target.has_timers`). Without
+    one, the text speaks of none."""
+
     @override
     def __str__(self) -> str:
         if self.plan is not None:
             return _plan_text(self.host_id, self.plan)
-        cleared = [_place_text(self.host_id, record) for record in self.records if record.cleared]
+        cleared = [place_text(self.host_id, record) for record in self.records if record.cleared]
         failed = bool(self.unread) or any(record.failure for record in self.records)
         ended = sum(record.timers_cancelled for record in self.records)
-        rows = [row for record in self.records for row in _record_rows(self.host_id, record)]
+        rows = [
+            row
+            for record in self.records
+            for row in _record_rows(self.host_id, record, timed=self.timed)
+        ]
         rows += [f"  {line}" for line in self.unread]
         if not (cleared or ended or rows):
             return f"nothing of otto's was found on {self.about or self.host_id}"
@@ -218,7 +234,8 @@ class HostRepairReport:
         if failed:
             head = "partially repaired" if cleared or ended else "could not repair"
         what = ", ".join(cleared) or ("nothing" if failed else "(nothing to clear)")
-        first = f"{head} {self.host_id}: cleared {what}, timers cancelled {ended}"
+        timers = f", timers cancelled {ended}" if self.timed else ""
+        first = f"{head} {self.host_id}: cleared {what}{timers}"
         # Both ways across an interface that is gone say so with the same line.
         return "\n".join([first, *dict.fromkeys(rows)])
 
@@ -227,17 +244,36 @@ class HostRepairReport:
         return str(self)
 
 
-def _place_text(host_id: str, record: HostRepairRecord) -> str:
+def place_text(host_id: str, record: HostRepairRecord) -> str:
     """Return the place *record* is about, as messages name it, and its port."""
-    where = f"{host_id}/{record.netdev}{'' if record.way is None else record.way.mark}"
+    way = "" if record.way is None else record.way.mark
+    where = f"{with_replica(host_id, record.container)}/{record.netdev}{way}"
     return _with_port(where, record.selector)
 
 
-def _record_rows(host_id: str, record: HostRepairRecord) -> list[str]:
-    """Return what there is to say of *record* beside that it was cleared."""
-    where, rows = _place_text(host_id, record), []
-    if record.gone:
-        rows.append(f"{host_id}/{record.netdev} is gone; only its expire timers were left to end")
+def failure_text(host_id: str, record: HostRepairRecord) -> str:
+    """Return the failure of *record* with the place it is about."""
+    if not record.failure.startswith(f"{host_id}/{record.netdev}"):
+        return f"{place_text(host_id, record)}: {record.failure}"
+    return in_replica(host_id, record.container, record.failure)
+
+
+def _record_rows(host_id: str, record: HostRepairRecord, *, timed: bool) -> list[str]:
+    """Return what there is to say of *record* beside that it was cleared.
+
+    Where no expire timer can be of the host (not *timed*), an interface that is gone
+    disappeared during the repair, and otto's device for what it received can be left.
+    """
+    where, rows = place_text(host_id, record), []
+    gone = f"{with_replica(host_id, record.container)}/{record.netdev}"
+    if record.gone and timed:
+        rows.append(f"{gone} is gone; only its expire timers were left to end")
+    elif record.gone:
+        said = f"{gone} disappeared during the repair"
+        if record.way is not None and not record.way.mark:
+            rows.append(said)
+        else:
+            rows.append(f"{said}; {device_can_be_left(host_id)}")
     if record.kept:
         what = (
             "otto's tree stays"
@@ -246,9 +282,7 @@ def _record_rows(host_id: str, record: HostRepairRecord) -> list[str]:
         )
         rows.append(f"{where}: {what}: {record.kept}")
     if record.failure:
-        # Most errors begin with the place themselves.
-        named = record.failure.startswith(f"{host_id}/{record.netdev}")
-        rows.append(record.failure if named else f"{where}: {record.failure}")
+        rows.append(failure_text(host_id, record))
     return [f"  {row}" for row in rows]
 
 
@@ -260,12 +294,36 @@ def _plan_text(host_id: str, plan: "DryRunPlan") -> str:
     return "\n".join(dry_run_lines(host_id, plan.would, plan.unchecked))
 
 
+def with_replica(host_id: str, container: str) -> str:
+    """Return *host_id* with the *container* that is meant of several replicas, if one is."""
+    return f"{host_id}[{container}]" if container else host_id
+
+
+def device_can_be_left(host_id: str) -> str:
+    """Say what an interface that disappeared can leave behind, and what removes it."""
+    return (
+        "otto's device for what it received can be left, and "
+        f"'otto host {shlex.quote(host_id)} repair' removes it"
+    )
+
+
+def in_replica(host_id: str, container: str, said: str) -> str:
+    """Return *said* beginning with the host it is about, and its replica *container* if any.
+
+    Most errors begin with the host's id themselves, without the replica.
+    """
+    named = with_replica(host_id, container)
+    if re.match(rf"{re.escape(host_id)}(?![\w.-])", said):
+        return f"{named}{said.removeprefix(host_id)}"
+    return f"{named}: {said}"
+
+
 def _with_port(place: str, selector: "Selector | None") -> str:
     """Return *place* with the port that something there is about, if it is about one."""
     return place if selector is None else f"{place} {selector.describe()}"
 
 
-def _interface_rows(place: str, entries: list[HostImpairment]) -> list[str]:
+def interface_rows(place: str, entries: list[HostImpairment]) -> list[str]:
     """Return the row of *place*, and beneath it its selectors, exemptions and warnings."""
     cells: list[str] = []
     beneath: list[str] = []
@@ -306,7 +364,7 @@ class HostForm(Protocol):
     """What the link code does for a unix host's verbs. :mod:`otto.link.host_form` is it."""
 
     async def impairments(self, host: Any, *, interface: str | None) -> HostImpairments:
-        """Read what is on *host*, for :meth:`~otto.host.unix_host.UnixHost.impairments`."""
+        """Read what is on *host*, for :meth:`~otto.host.impair_verbs.ImpairVerbs.impairments`."""
         ...
 
     async def impair(
@@ -317,7 +375,7 @@ class HostForm(Protocol):
         interface: str | None,
         direction: "Way | str | None",
     ) -> HostImpairReport:
-        """Impair an interface of *host*, for :meth:`~otto.host.unix_host.UnixHost.impair`."""
+        """Impair an interface of *host*, for :meth:`~otto.host.impair_verbs.ImpairVerbs.impair`."""
         ...
 
     def impaired(
@@ -328,7 +386,7 @@ class HostForm(Protocol):
         interface: str | None,
         direction: "Way | str | None",
     ) -> AbstractAsyncContextManager[HostImpairReport]:
-        """Impair one for a block, for :meth:`~otto.host.unix_host.UnixHost.impaired`."""
+        """Impair one for a block, for :meth:`~otto.host.impair_verbs.ImpairVerbs.impaired`."""
         ...
 
     async def repair(
@@ -339,7 +397,7 @@ class HostForm(Protocol):
         direction: "Way | str | None",
         selector: "Selector | None",
     ) -> HostRepairReport:
-        """Clear what otto has on *host*, for :meth:`~otto.host.unix_host.UnixHost.repair`."""
+        """Clear what otto has on *host*, for :meth:`~otto.host.impair_verbs.ImpairVerbs.repair`."""
         ...
 
 

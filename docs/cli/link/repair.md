@@ -59,7 +59,9 @@ repaired 2 link(s)
 
 To see them first, run `otto run status --full`. Like the sweep, it looks at the
 whole lab, but it can
-[leave out one end of a link](#when-one-end-is-out-of-scope). `otto link list` shows only the hosts in your
+[leave out one end of a link](#when-one-end-is-out-of-scope), and it does not look inside
+containers: what the sweep clears in a container's network, `otto link list` and
+[`otto host <container> impairments`](../host/capabilities/impairments.md) show. `otto link list` shows only the hosts in your
 [project's scope](../../configuration/lab/project-scope.md), so the sweep can clear
 more than it lists. For one host,
 [`otto host <id> impairments`](../host/capabilities/impairments.md) also shows their
@@ -74,6 +76,11 @@ one an interrupted `impair` had tried the host out on. These are named by the
 device, such as `test1/ottoifb77`. A device with something on it that is not otto's
 stays, and the sweep names it among the skipped, with the reason (see
 [A device that serves no interface](safety.md#a-device-that-serves-no-interface)).
+
+The sweep clears the declared containers that run on a `netem_capable` docker host too, and starts none
+that does not run. When docker cannot say which ones run, that is a failure, and the sweep goes on with
+the other hosts. A docker host whose login may not run `nsenter` as root is named among the skipped, and
+its containers are left alone: otto can have impaired none of them.
 
 Other people's qdiscs stay. An impairment that no link places also stays when
 somebody put a qdisc under it, because that would go with it. Where no link places an

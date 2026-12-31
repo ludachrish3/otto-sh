@@ -40,6 +40,7 @@ from .params import (
 from .rollback import (
     bare_repair,
     cut_short,
+    gone_text,
     impair_again,
     look_and_clear,
     look_line,
@@ -279,6 +280,11 @@ class _Stay:
     """What clears what is there, when otto saw that and did not put the earlier one back."""
 
     @property
+    def gone(self) -> bool:
+        """Whether the interface was in a container, and is confirmed to be gone."""
+        return self.entry.gone or (self.exit is not None and self.exit.gone)
+
+    @property
     def reason(self) -> Exception | None:
         """The error behind what :meth:`account` says."""
         if self.exit is not None and self.progress is _Progress.RESTORED:
@@ -379,7 +385,12 @@ class _Stay:
             ensure_device_queue(change, view.side)
 
     def account(self) -> str:
-        """Say what of this site is not as it was before the block; empty when all of it is."""
+        """Say what of this site is not as it was before the block; empty when all of it is.
+
+        Of one that is gone, nothing is left there to put back.
+        """
+        if self.gone:
+            return ""
         where = self.entry.where
         still = f"The impairment of the block may still be there. {look_and_clear(self.entry)}"
         if self.progress is _Progress.NOT_REACHED:
@@ -464,6 +475,9 @@ class _Block:
     async def leave(self, exc: BaseException | None) -> None:
         """Put every site back, for a body that ended with *exc*, or returned.
 
+        An interface that is gone with a container's network has nothing to put back. That is
+        no error: a body may restart its container. A warning says it, once for both ways.
+
         Raises:
             ImpairmentRestoreError: the body returned, and not everything is as it was. Of a body
                 that raised, a warning says so.
@@ -471,6 +485,8 @@ class _Block:
                 until this is done.
         """
         said = await self._leave(exc)
+        if gone := self._gone():
+            logger.warning(f"otto link: {gone}")
         if said and exc is not None:
             logger.warning(f"otto link: {said}")
         elif said:
@@ -495,7 +511,7 @@ class _Block:
         if timers:
             why.insert(0, f"the earlier expire timer(s) {pids_text(timers)} could not be removed")
         cause = next(filter(None, (entry.timer_error for entry in entries)), exc)
-        said = await self._leave(None) or "Everything is as it was before"
+        said = await self._leave(None) or self._gone() or "Everything is as it was before"
         raise LinkCommandFailedError(
             f"the block was not entered, because {' and '.join(why)}. {said}"
         ) from cause
@@ -508,7 +524,7 @@ class _Block:
         try:
             await compensate(self._put_all_back(), what="the end of a block", held=held)
         except BaseException:
-            if said := self._account():
+            if said := "; ".join(filter(None, [self._account(), self._gone()])):
                 logger.warning(f"otto link: {said}")
             raise
         return self._account()
@@ -526,6 +542,11 @@ class _Block:
         """Return the text of the error or the warning; empty when all is as it was."""
         said = [stay.account() for stay in reversed(self.stays)]
         return "; ".join(filter(None, said))
+
+    def _gone(self) -> str:
+        """Say which interfaces are gone, each once; empty when all are there, as far as asked."""
+        sites = [stay.entry.site for stay in self.stays if stay.gone]
+        return "; ".join(dict.fromkeys(gone_text(site.host_id, site.netdev) for site in sites))
 
     def ensure_settled(self) -> None:
         """Refuse to go on while an earlier timer is still there, paused or not.

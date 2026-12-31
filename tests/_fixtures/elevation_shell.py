@@ -52,6 +52,8 @@ class ElevationShell:
             ``{prompt}`` in it becomes the prompt the sudo line set, which is
             what a command that reads sudo's environment could print.
         wedged: the recover probe is never answered.
+        terminal: the shell has one, so sudo and su end the line of the prompt
+            once the password is typed. On a pipe the output follows the prompt.
     """
 
     def __init__(
@@ -63,6 +65,7 @@ class ElevationShell:
         echo: bool = False,
         outputs: dict[str, str] | None = None,
         wedged: bool = False,
+        terminal: bool = True,
     ) -> None:
         self.user = user
         self.password = password
@@ -70,6 +73,7 @@ class ElevationShell:
         self.echo = echo
         self.outputs = outputs or {}
         self.wedged = wedged
+        self.terminal = terminal
         self.writes: list[str] = []
         self._pending: tuple[str, str, str, BashFramed] | None = None  # kind, prompt, cmd, end
         self._tries = 0
@@ -123,7 +127,7 @@ class ElevationShell:
             return "^C\n"
         if text == f"{self.password}\n":
             self._pending = None
-            return "\n" + self._finish(cmd, end)
+            return ("\n" if self.terminal else "") + self._finish(cmd, end)
         if kind == "su":
             self._pending = None
             return "\nsu: Authentication failure\n" + f"{end_record_for(end, 1)}\n"

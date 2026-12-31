@@ -33,7 +33,19 @@ link internals
    :ignore-module-all:
    :members:
 
+.. automodule:: otto.link.target
+   :ignore-module-all:
+   :members:
+
 .. automodule:: otto.link.hostio
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.container
+   :ignore-module-all:
+   :members:
+
+.. automodule:: otto.link.container_sweep
    :ignore-module-all:
    :members:
 
