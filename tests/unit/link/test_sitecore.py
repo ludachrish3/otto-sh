@@ -242,6 +242,7 @@ DONE: dict[str, Any] = {
     "created": {"x"},
     "emptied": True,
     "states": [object()],
+    "rejected": "'tc qdisc' did not succeed: no",
     "guarding": object(),
     "asked": object(),
     "settled": object(),

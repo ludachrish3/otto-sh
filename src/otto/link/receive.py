@@ -696,6 +696,11 @@ class CommandRejectedError(LinkCommandFailedError):
         super().__init__(no_tc or f"{host.id}: {self.what}")
 
 
+def said_by(result: CommandResult) -> str:
+    """Return what a command that failed said, or its exit status when it said nothing."""
+    return (result.output or result.msg or f"exit code {result.retcode}").strip()
+
+
 class ReceiveUnsupportedError(ImpairmentRefusedError):
     """The host, or its impairer, lacks what it takes to impair what an interface receives."""
 
@@ -709,7 +714,7 @@ def _checked(host: Any, command: str, result: CommandResult) -> CommandResult:
     """
     if result.is_ok:
         return result
-    said = (result.output or result.msg or f"exit code {result.retcode}").strip()
+    said = said_by(result)
     if not ran_to_its_end(result):
         raise LinkHostUnreachableError(
             f"host {host.id!r} did not say whether {command!r} worked: {said}"

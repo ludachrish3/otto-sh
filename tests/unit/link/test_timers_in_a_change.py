@@ -752,6 +752,26 @@ class TestOneSelector:
         assert "impair those again" in warning
 
     @pytest.mark.asyncio
+    async def test_the_error_of_a_repair_rejected_half_way_says_only_what_is_known(self) -> None:
+        """The command that was rejected, that the port may be partly gone, and where to look."""
+        bed = await _bed(PORT)
+        rejected = next(
+            c
+            for c in imp.scoped_clear_selector_commands(
+                netdev=DEVS["test1"], band=_state(bed.test1).selectors[PORT][0], selector=PORT
+            )
+            if " pref " in c
+        )
+        bed.test1.fail_on = rejected
+        with pytest.raises(LinkCommandFailedError) as failed:
+            await repair_link(bed.lab, ident="edge", selector=PORT)
+        said = str(failed.value)
+        assert f"'{rejected}' did not succeed" in said
+        assert f"port {PORT.describe()} may be partly removed" in said
+        assert "'otto link list' shows what is left" in said
+        assert " root" not in said
+
+    @pytest.mark.asyncio
     async def test_a_range_that_holds_part_of_a_wider_one_is_not_its_half_clear(self) -> None:
         """5200:5201 has one of the filters 5200:5202 has, at the same preference."""
         bed = await _alone(WIDE)
