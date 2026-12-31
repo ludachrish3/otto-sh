@@ -21,7 +21,6 @@ from typing import Any
 from otto.host.host import BaseHost
 from otto.result import CommandResult, ShellResult
 from otto.testing import OutputCase
-from tests.conformance import conftest as _conformance_conftest
 from tests.conformance._console_safety import opens_a_single_client_console
 from tests.conformance._entry import EXEC, RUN, entries_of, issued, project, setup_also_runs
 from tests.conformance._framing import PERSON_PLACES, clean, frame_hits, without_escapes
@@ -32,6 +31,7 @@ from tests.conformance._output_cases import planted_case
 from tests.conformance._parts import Parts
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
+from tests.conformance._spaces import venue_space
 from tests.conformance._venue import BED, current_venue
 
 SESSION = "session"
@@ -52,14 +52,21 @@ def answer_domain(space: "Sequence[ResolvedCell]", venue: str = BED) -> "frozens
     return frozenset(cell_label(resolved) for resolved in kept)
 
 
+Draw = Callable[["Sequence[ResolvedCell]", str], "frozenset[str]"]
+"""A module's draw (``drawn``): the labels it keeps of a venue's space."""
+
+
 @functools.cache
-def _venue_domain() -> "frozenset[str]":
-    return answer_domain(_conformance_conftest.venue_space(), current_venue())
+def _venue_domain(draw: Draw) -> "frozenset[str]":
+    return draw(venue_space(), current_venue())
 
 
-def in_answer_domain(resolved: ResolvedCell) -> bool:
-    """Whether *resolved* is in the answer domain of the venue's whole space."""
-    return cell_label(resolved) in _venue_domain()
+def in_answer_domain(resolved: ResolvedCell, draw: Draw = answer_domain) -> bool:
+    """Whether *resolved* is in the answer domain of the venue's whole space.
+
+    *draw* is the asking module's own draw, where it keeps more than :func:`answer_domain`.
+    """
+    return cell_label(resolved) in _venue_domain(draw)
 
 
 def forms_of(resolved: ResolvedCell, *, stateful: bool) -> "tuple[str, ...]":

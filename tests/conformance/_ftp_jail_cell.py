@@ -34,6 +34,7 @@ from tests.conformance._bed import (
     _scratch_for,
     _unpinned_bed_host,
     bed_login,
+    bed_route_facts,
     bed_vocabulary,
 )
 from tests.conformance._entry import family_of
@@ -124,7 +125,9 @@ def _opener(spec: FtpJailCell) -> "Callable[[], AbstractAsyncContextManager[Base
 
 
 def _resolved(spec: FtpJailCell) -> ResolvedCell:
-    """*spec* as a cell: its parent's vocabulary, family and login, the jail's scratch directory."""
+    """*spec* as a cell: its parent's vocabulary, family, login and route, the jail's scratch
+    directory."""
+    parent_cell = Cell(spec.parent, _TERM, _TRANSFER)
     return ResolvedCell(
         cell=Cell(spec.element, _TERM, _TRANSFER),
         kind=BED_FTP_JAIL,
@@ -134,11 +137,15 @@ def _resolved(spec: FtpJailCell) -> ResolvedCell:
         family=family_of(_unpinned_bed_host(spec.parent)),
         login=_jail_login(spec.parent),
         parent=spec.parent,
+        route_facts=bed_route_facts([parent_cell])[parent_cell],
     )
 
 
-def ftp_jail_space() -> "list[ResolvedCell]":
-    """The chrooted ftp cell; empty outside the bed venue."""
-    if current_venue() != BED:
-        return []
+def all_ftp_jail_cells() -> "list[ResolvedCell]":
+    """The chrooted ftp cell, whichever venue is selected."""
     return [_resolved(FTP_JAIL_CELL)]
+
+
+def ftp_jail_space(venue: "str | None" = None) -> "list[ResolvedCell]":
+    """The bed's :func:`all_ftp_jail_cells`; none in another *venue* (default: the selected)."""
+    return all_ftp_jail_cells() if (venue or current_venue()) == BED else []

@@ -112,8 +112,9 @@ from tests.conformance._entry import (
     switch_user_on,
 )
 from tests.conformance._framing import clean_labelled
-from tests.conformance._resolved import ResolvedCell, SudoFact
-from tests.conformance._venue import BED, current_venue
+from tests.conformance._resolved import ResolvedCell, RouteFacts, SudoFact
+from tests.conformance._route_facts import DEFAULT_FRAME, host_route_facts
+from tests.conformance._venue import BED, HERMETIC, current_venue
 from tests.conformance._vocabulary import POSIX
 from tests.integration.chaos._sshd import LoopbackEndpoint, loopback_sshd
 from tests.integration.chaos._target import make_loopback_target
@@ -320,6 +321,18 @@ def _runner_scratch(tmp_path: Path) -> Path:
     return remote
 
 
+def _local_route() -> RouteFacts:
+    """The route facts of a local host: nothing is dialed and nobody logs in."""
+    return RouteFacts(
+        venue=HERMETIC,
+        host_id=LocalHost().id,
+        host_class=LOCAL_FAMILY,
+        path=(),
+        command_frame=DEFAULT_FRAME,
+        landing_frame=DEFAULT_FRAME,
+    )
+
+
 def _local_cells() -> "list[ResolvedCell]":
     """The runner's own userland. Always resolvable -- otto is running on it."""
 
@@ -342,6 +355,7 @@ def _local_cells() -> "list[ResolvedCell]":
             switch_user_sudo=STAND_IN_SUDO,
             # The stand-in `su` becomes root without a password.
             root_by_name=True,
+            route_facts=_local_route(),
         )
     ]
 
@@ -403,6 +417,12 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
             term: switch_user_on(entry_of(entry), term, family=family) for term in host.valid_terms
         }
         logins = {term: login_on(entry_of(entry), term, family=family) for term in host.valid_terms}
+        routes = {
+            (term, transfer): host_route_facts(
+                host, entry_of(entry), venue=HERMETIC, term=term, transfer=transfer
+            )
+            for term, transfer in pairs
+        }
     # The proxied leg's entry is the one the opener builds from: the resolved
     # entry and the stand-in's cred (`_loopback_opener`). Its login is the
     # stand-in, reached from the loopback login by the stand-in `su - USER`,
@@ -440,6 +460,7 @@ def _loopback_ssh_cells() -> "list[ResolvedCell]":
                 if term == "ssh" and not proxied[term]
                 else None
             ),
+            route_facts=routes[term, transfer],
         )
         for term, transfer in pairs
     ]
@@ -573,6 +594,7 @@ def _busybox_cells() -> "list[ResolvedCell]":
             switch_user_sudo=STAND_IN_SUDO,
             # The stand-in `su` becomes root without a password.
             root_by_name=True,
+            route_facts=_local_route(),
         )
         for release in BUSYBOX_MATRIX
         if can_run(release.arch)
@@ -670,7 +692,8 @@ def resolve_space() -> "list[ResolvedCell]":
     - a lab no host declares raises ``KeyError`` inside
       :func:`tests._fixtures.profiles.axis_space`, so the bed space cannot
       quietly shrink when the lab data is renamed under it;
-    - ``tests/conformance/conftest.py`` refuses an empty ``_SPACE`` at import,
+    - ``tests/conformance/_spaces.py`` refuses an empty ``_SPACE`` when the conftest
+      imports it,
       which is the run-ending failure spec s4 asks for. Item 3 wrote that
       check "for the venue that can shrink" and it could not fire while the
       hermetic venue -- which always has the local cell -- was the only one.

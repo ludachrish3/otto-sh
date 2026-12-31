@@ -24,7 +24,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """The drawn cells this contract is about.
+    """A shell with a command that a signal kills (``signal_kill_command``).
 
     A vocabulary with no ``signal_kill_command`` has no command that can be
     made to die by a signal (the Zephyr shell runs its commands on the shell

@@ -42,10 +42,10 @@ from types import ModuleType
 def _load_netcat_names() -> ModuleType:
     """Load ``tests/_fixtures/netcat_names.py`` by its path, and nothing beside it.
 
-    Not the ``tests`` package (``tests/__init__.py`` imports pytest, and this
-    script runs on a box with a bare ``python3``), and not the fixtures
-    directory on ``sys.path``, which a unit worker importing this script would
-    inherit with its hundred generically named modules.
+    Not the ``tests`` package (this script runs on a box with a bare ``python3``,
+    which the package need not work under), and not the fixtures directory on
+    ``sys.path``, which a unit worker importing this script would inherit with
+    its hundred generically named modules.
     """
     path = Path(__file__).resolve().parent.parent / "tests" / "_fixtures" / "netcat_names.py"
     spec = importlib.util.spec_from_file_location("_find_test_orphans_netcat_names", path)

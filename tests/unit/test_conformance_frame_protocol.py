@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests._fixtures.root_conftest_pytester import INNER_ARGS, isolate_inner_session
-from tests.conformance import _entry
+from tests.conformance import _entry, _spaces
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance._cells import hermetic_space
 from tests.conformance._controls import (
@@ -849,7 +849,7 @@ def _config() -> SimpleNamespace:
 
 @pytest.mark.parametrize("order", [("legs", "plain"), ("plain", "legs")])
 def test_a_legs_contract_and_a_plain_one_each_get_their_own_draw(monkeypatch, order):
-    monkeypatch.setattr(_conformance_conftest, "_SPACE", hermetic_space())
+    monkeypatch.setattr(_spaces, "_SPACE", hermetic_space())
     monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN])
     monkeypatch.setattr(
         _entry, "legs_declared", lambda contract: ["proxied"] if contract == "legs" else []

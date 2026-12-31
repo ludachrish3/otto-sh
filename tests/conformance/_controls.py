@@ -63,9 +63,7 @@ import functools
 from collections.abc import Awaitable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from typing import TypeVar
-
-import pytest
+from typing import TYPE_CHECKING, TypeVar
 
 from otto.host.host import BaseHost
 from otto.result import CommandResult
@@ -76,6 +74,9 @@ from tests.conformance._framing import assert_clean_output, remove_keeping_value
 from tests.conformance._halves import ensure_mounted
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._vocabulary import Vocabulary, quoted
+
+if TYPE_CHECKING:
+    import pytest
 
 _T = TypeVar("_T")
 

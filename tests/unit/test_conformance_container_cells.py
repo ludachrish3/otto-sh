@@ -18,7 +18,7 @@ from tests._fixtures.docker_reap import REAP_FIXTURE
 from tests._fixtures.labdata import make_host
 from tests._fixtures.profiles import axes_for
 from tests._fixtures.support_matrix import MATRIX_PATH
-from tests.conformance import _container_cells, _entry
+from tests.conformance import _container_cells, _entry, _spaces
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance._bed import BED_TECH
 from tests.conformance._cells import hermetic_space
@@ -27,7 +27,6 @@ from tests.conformance._container_cells import (
     CONTAINER_CELLS,
     container_space,
     name_prefix,
-    refuse_mixed_selection,
     remove_stale,
 )
 from tests.conformance._entry import (
@@ -40,6 +39,7 @@ from tests.conformance._entry import (
     with_entry,
 )
 from tests.conformance._observation import observation_record, profile_for
+from tests.conformance._recording import refuse_mixed_selection
 from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED, HERMETIC
 from tests.conformance.test_frame_contract import terminal_modes
@@ -136,7 +136,7 @@ def _collect(order: "tuple[str, ...]") -> "dict[str, list[str]]":
 def test_only_an_opted_in_module_draws_the_container_cells(monkeypatch, on_the_bed, entries, order):
     space = hermetic_space()
     before = [cell_label(resolved) for resolved in space]
-    monkeypatch.setattr(_conformance_conftest, "_SPACE", space)
+    monkeypatch.setattr(_spaces, "_SPACE", space)
     monkeypatch.setattr(_entry, "entries_declared", lambda contract: entries)
     monkeypatch.setattr(_entry, "legs_declared", lambda contract: [])
     labels = _collect(order)
@@ -151,7 +151,7 @@ def test_only_an_opted_in_module_draws_the_container_cells(monkeypatch, on_the_b
         "ordinary"
     ]
     # The shared space is never widened, in place or otherwise, by the opted-in draw.
-    assert [cell_label(resolved) for resolved in _conformance_conftest._SPACE] == before
+    assert [cell_label(resolved) for resolved in _spaces._SPACE] == before
 
 
 def test_the_collected_labels_do_not_depend_on_the_worker_id(monkeypatch, on_the_bed):
@@ -160,7 +160,7 @@ def test_the_collected_labels_do_not_depend_on_the_worker_id(monkeypatch, on_the
     What xdist needs of every worker's collection; the container names carry
     the worker id, the labels must not.
     """
-    monkeypatch.setattr(_conformance_conftest, "_SPACE", hermetic_space())
+    monkeypatch.setattr(_spaces, "_SPACE", hermetic_space())
     by_worker = {}
     for worker in ("gw0", "gw2"):
         monkeypatch.setenv("PYTEST_XDIST_WORKER", worker)

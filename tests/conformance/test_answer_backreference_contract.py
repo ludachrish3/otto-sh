@@ -19,6 +19,7 @@ import re
 import pytest
 
 from tests.conformance._answer import (
+    answer_domain,
     assert_answered_once,
     assert_own_answer,
     calls_on,
@@ -69,11 +70,18 @@ _KNOWN: "dict[tuple[str, str], Known | None]" = {
 }
 
 
+def applies(resolved: ResolvedCell) -> bool:
+    """A shell with a command that reads (POSIX)."""
+    return resolved.vocabulary.expects_read_twice_command is not None
+
+
+drawn = answer_domain
+"""The cells the draw keeps of a space, of those :func:`applies` takes."""
+
+
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """A cell of the answer domain whose shell has a command that reads (POSIX)."""
-    return in_answer_domain(resolved) and (
-        resolved.vocabulary.expects_read_twice_command is not None
-    )
+    """A cell of the answer domain whose shell has a command that reads (:func:`applies`)."""
+    return in_answer_domain(resolved) and applies(resolved)
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":

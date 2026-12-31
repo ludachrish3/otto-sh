@@ -39,7 +39,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """The drawn cells this contract is about.
+    """A shell whose own state a command prints (``state_read_command``).
 
     A vocabulary with no ``state_read_command`` has no way to read the shell's
     state (the Zephyr shell has no working directory, variables or options a

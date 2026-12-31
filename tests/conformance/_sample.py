@@ -57,10 +57,12 @@ pluggable BACKEND INTERFACES conform. This tree is about HOST CONTRACTS.
 
 import hashlib
 import logging
-
-import pytest
+from typing import TYPE_CHECKING
 
 from tests.conformance._resolved import ResolvedCell
+
+if TYPE_CHECKING:
+    import pytest
 
 _LOG = logging.getLogger(__name__)
 
@@ -148,7 +150,7 @@ def _rank(seed: int, resolved: ResolvedCell) -> bytes:
     return hashlib.blake2b(f"{seed}:{cell_label(resolved)}".encode(), digest_size=16).digest()
 
 
-def root_seed(config: pytest.Config) -> "int | None":
+def root_seed(config: "pytest.Config") -> "int | None":
     """This run's ``pytest-randomly`` seed, or ``None`` if there isn't one.
 
     ``pytest_configure`` resolves ``randomly_seed`` to an int and writes it

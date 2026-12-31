@@ -95,6 +95,7 @@ from noxfile import (
 )
 from scripts import gate_scope as gs
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.lane_labs import needed_labs
 from tests._fixtures.make_recipes import is_commented_recipe, makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -911,7 +912,11 @@ def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[_I
     # PYTEST_* is dropped so the child is not steered by the parent's own run:
     # an ambient PYTEST_ADDOPTS can carry a `-m` of its own, which would filter
     # the very collection this gate measures.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env = {
+        key: value
+        for key, value in conformance_child_env().items()
+        if not key.startswith("PYTEST_")
+    }
     inherited = os.environ.get("PYTHONPATH")
     env["PYTHONPATH"] = f"{plugin_dir}{os.pathsep}{inherited}" if inherited else str(plugin_dir)
     env[_DUMP_ENV] = str(dump)

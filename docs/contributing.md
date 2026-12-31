@@ -1797,7 +1797,9 @@ and writes nothing; it still only reports a record of another venue or format, o
 surface or profile the matrix does not declare, because the default directory may hold the
 records of `make conformance`. A manifest that plans one record twice is refused.
 
-A part writes the domain exclusions of its own cells for the contracts it ran an item of.
+A part writes the domain exclusions of its own cells for the contracts it ran an item of,
+one for each distinct route the contract cannot be asked on. A cell that only the draw left
+out has none.
 An exclusion of a contract that none of the part's items observes is written by neither part,
 so the two parts together reproduce the whole run's items and observations, and not every
 one of its exclusion records. A whole run, which accepts a change, still writes them all.

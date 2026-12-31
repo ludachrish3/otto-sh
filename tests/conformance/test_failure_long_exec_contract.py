@@ -41,7 +41,7 @@ from tests.conformance._answer import (
     traced_case,
 )
 from tests.conformance._cells import RUNNER_LOCAL_KINDS
-from tests.conformance._entry import issue, opened
+from tests.conformance._entry import EXEC, issue, opened
 from tests.conformance._halves import refuses
 from tests.conformance._known_failure import KnownFailure
 from tests.conformance._options import completed, fresh_token
@@ -55,8 +55,8 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 LONG = 4000
 """The length of the long command, in characters."""
 
-BUSYBOX_SSH = "bed-busybox[bb1350:ssh:shell:exec]"
-"""The bed cell this contract is about: BusyBox reached over ``ssh``, through ``exec``."""
+BUSYBOX = "bb1350"
+"""The bed's BusyBox host this contract is about, reached over ``ssh`` through ``exec``."""
 
 RETURNED, TIMEOUT, VALUE, CODE, FOLLOW_UP = "returned", "timeout", "value", "code", "follow-up"
 """The item's parts."""
@@ -70,20 +70,35 @@ OTHER_RECORD = "daemon-launch"
 _ITEM = "test_a_4000_character_exec_gives_its_own_result"
 
 
+def on_busybox_ssh(resolved: ResolvedCell) -> bool:
+    """Whether *resolved* is the bed's BusyBox host over ``ssh``, through ``exec`` with no hook.
+
+    Said by the element, the entry and the opener its venue sets for its ``ssh`` cells alone
+    (``open_shell_host``), never by the label: the label also holds the transfer, which a
+    command does not use.
+    """
+    return (
+        resolved.cell.element == BUSYBOX
+        and resolved.entry == EXEC
+        and resolved.open_shell_host is not None
+        and not resolved.hooked
+    )
+
+
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """The bed's BusyBox ``ssh`` cell, and every cell that runs on the runner.
+    """BusyBox over ``ssh``, and every cell that runs on the runner.
 
     The runner's cells all take the long command, so they show the check
     passing a host that answers, and any draw without the bed holds one. The
     cell's own kind decides, not the venue of the run, so the domain reads
     the same wherever it is asked for.
     """
-    return cell_label(resolved) == BUSYBOX_SSH or resolved.kind in RUNNER_LOCAL_KINDS
+    return on_busybox_ssh(resolved) or resolved.kind in RUNNER_LOCAL_KINDS
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
     """On BusyBox over ``ssh`` the long command is refused before it is sent."""
-    if cell_label(resolved) == BUSYBOX_SSH and test_name == _ITEM:
+    if on_busybox_ssh(resolved) and test_name == _ITEM:
         return KnownFailure(
             reason=(
                 "a 4000-character exec is refused before it is sent, "

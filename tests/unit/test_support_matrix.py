@@ -120,6 +120,7 @@ from scripts.render_support_matrix import (
 from scripts.render_support_matrix import main as render_main
 from tests._ambient_env import ambient_opt_ins
 from tests._fixtures.app_shells import RunAnsweredShell
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.docs_conf import assert_conf_renders
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
@@ -1833,8 +1834,7 @@ def _run_conformance(
     observations = tmp_path / "observations"
     census = tmp_path / "census.json"
     (tmp_path / "injected_plugin.py").write_text(_CENSUS + plugin, encoding="utf-8")
-    inner_env = {
-        **os.environ,
+    settings = {
         "PYTHONDONTWRITEBYTECODE": "1",
         "OTTO_CONFORMANCE_OBSERVATIONS": str(observations),
         # `all`, so the record set is the whole hermetic space rather than a
@@ -1865,7 +1865,7 @@ def _run_conformance(
             "-p",
             "injected_plugin",
         ],
-        env=inner_env,
+        env=conformance_child_env(**settings),
         cwd=str(CHECKOUT_ROOT),
         capture_output=True,
         text=True,
@@ -2047,13 +2047,12 @@ def test_a_run_that_exercises_no_contract_writes_nothing(tmp_path):
             "-p",
             "injected_plugin",
         ],
-        env={
-            **os.environ,
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "OTTO_CONFORMANCE_OBSERVATIONS": str(observations),
-            "OTTO_CONFORMANCE_CELLS": "all",
-            "PYTHONPATH": os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]),
-        },
+        env=conformance_child_env(
+            PYTHONDONTWRITEBYTECODE="1",
+            OTTO_CONFORMANCE_OBSERVATIONS=str(observations),
+            OTTO_CONFORMANCE_CELLS="all",
+            PYTHONPATH=os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]),
+        ),
         cwd=str(CHECKOUT_ROOT),
         capture_output=True,
         text=True,
@@ -8005,6 +8004,38 @@ def test_the_narrowing_pin_examines_a_real_mechanism_on_every_narrowing_surface(
         assert named & rule.reads, (
             f"{surface_id}: nothing its prose names is read by the predicate's body"
         )
+
+
+def test_a_rule_with_a_draw_is_read_from_both_its_functions():
+    """A clause may name what ``applies`` reads or the draw ``applicable_cell`` adds, no more."""
+    rule = _domain_rule(CHECKOUT_ROOT / "tests/conformance/test_answer_traced_contract.py")
+    assert rule is not None
+    assert {"trace_on_command", "in_answer_domain"} <= rule.reads
+    assert all(name in rule.source for name in ("trace_on_command", "in_answer_domain"))
+    assert "expects_read_twice_command" not in rule.source
+    assert "resolved" not in rule.reads
+
+
+@pytest.mark.parametrize(
+    ("body", "read"),
+    [
+        ("applies(r) and in_answer_domain(r)", {"trace_on_command"}),
+        ("in_answer_domain(r, drawn)", {"MEASURED_TOO"}),
+        ("in_answer_domain(r)", set()),
+    ],
+)
+def test_a_half_the_predicate_does_not_use_says_nothing_of_the_rule(tmp_path, body, read):
+    """A check left behind in ``applies`` decides nothing once nothing calls it."""
+    module = tmp_path / "test_x_contract.py"
+    module.write_text(
+        "def applies(r):\n    return r.trace_on_command\n\n"
+        "def drawn(space, venue):\n    return MEASURED_TOO\n\n"
+        f"def applicable_cell(r):\n    return {body}\n"
+    )
+    rule = _domain_rule(module)
+    assert rule is not None
+    assert rule.reads & {"trace_on_command", "MEASURED_TOO"} == read
+    assert {name for name in ("trace_on_command", "MEASURED_TOO") if name in rule.source} == read
 
 
 def test_a_clause_naming_a_mechanism_its_rule_does_not_is_refused(committed, monkeypatch):

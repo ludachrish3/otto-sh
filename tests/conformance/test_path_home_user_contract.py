@@ -173,6 +173,8 @@ from tests.conformance._path_domain import (
     Known,
     in_path_domain,
     known_item_failure,
+    path_applies,
+    path_draw,
     path_name,
     run_token,
 )
@@ -284,16 +286,25 @@ def asked_on(users: "Sequence[Named]", leg: "ResolvedCell | None") -> "list[Name
     return [one for one in users if one.road == LOGIN_ROAD and one.reached_by == leg.leg]
 
 
-def applicable_cell(resolved: ResolvedCell) -> bool:
-    """A unix host in the path domain (:func:`in_path_domain`), whose accounts are real, with
-    a user to name."""
+def applies(resolved: ResolvedCell) -> bool:
+    """A unix host with somewhere to put a file (:func:`path_applies`), whose accounts are
+    real, with a user to name."""
     return (
-        in_path_domain(resolved)
+        path_applies(resolved)
         and resolved.family == UNIX
         and resolved.login is not None
         and proves_files(resolved)
         and bool(asked(resolved))
     )
+
+
+drawn = path_draw
+"""The cells the draw keeps of a space, of those :func:`applies` takes."""
+
+
+def applicable_cell(resolved: ResolvedCell) -> bool:
+    """A unix host in the path domain (:func:`in_path_domain`) with a user to name."""
+    return in_path_domain(resolved) and applies(resolved)
 
 
 _ITEM = "test_a_relative_path_is_taken_from_the_named_user_s_home"

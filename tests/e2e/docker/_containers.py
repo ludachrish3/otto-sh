@@ -143,6 +143,15 @@ def container_host(
     )
 
 
+def container_host_id(parent: BaseHost) -> str:
+    """The id otto gives the host of any container :func:`container_host` reaches on *parent*.
+
+    Read off a host built over *parent* and never opened: the id is the parent's and the
+    compose names, not the container's own name.
+    """
+    return container_host(parent, "never-started").id
+
+
 @contextmanager
 def throwaway_container(prefix: str, image: str) -> Iterator[str]:
     """Lease test3 and start a container of *image* named ``<prefix><random>``; remove it after.

@@ -55,6 +55,8 @@ from tests.conformance._path_domain import (
     Known,
     in_path_domain,
     known_item_failure,
+    path_applies,
+    path_draw,
     path_name,
     run_token,
     use_name,
@@ -65,9 +67,18 @@ from tests.conformance._roundtrip import PAYLOAD
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 
+def applies(resolved: ResolvedCell) -> bool:
+    """A unix host with somewhere to put a file (:func:`path_applies`)."""
+    return path_applies(resolved) and resolved.family == "unix"
+
+
+drawn = path_draw
+"""The cells the draw keeps of a space, of those :func:`applies` takes."""
+
+
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A unix host in the path domain (:func:`in_path_domain`)."""
-    return in_path_domain(resolved) and resolved.family == "unix"
+    return in_path_domain(resolved) and applies(resolved)
 
 
 _TILDE_TEST = "test_a_tilde_is_the_home_and_a_named_home_is_refused"

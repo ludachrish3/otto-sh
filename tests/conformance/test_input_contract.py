@@ -52,7 +52,7 @@ apostrophe would open a quote (#1346). In a script it is ignored."""
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
-    """The drawn cells this contract is about.
+    """A shell with a command that checks its own argument (``typed_checksum_template``).
 
     A vocabulary with no ``typed_checksum_template`` has no command that reads
     its own argument back as data: the Zephyr shell quotes an unknown command

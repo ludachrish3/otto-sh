@@ -429,6 +429,18 @@ def proxy_via(cred: "dict[str, Any]", login: str) -> str:
     return cred.get("via", login)
 
 
+def command_line_user(resolved: ResolvedCell) -> "str | None":
+    """The user a command line's ``login`` to *resolved* names, or ``None`` where it names none
+    and logs in as the lab entry's own login: THE ONE CHOICE of it.
+
+    A command line has no word for a leg, so on the proxied leg it makes the proxied login
+    the lab entry itself declares: the first user it reaches only through a proxy.
+    """
+    if resolved.leg != PROXIED or not resolved.proxy_users:
+        return None
+    return resolved.proxy_users[0].login
+
+
 def is_leg(resolved: ResolvedCell) -> bool:
     """Whether *resolved* is any leg (:data:`ALL_LEGS`), not the cell its venue resolved."""
     return bool(resolved.leg)
@@ -638,20 +650,40 @@ def cred_of(creds: "list[dict[str, Any]]", login: "str | None", protocol: str) -
     return scoped or next((cred for cred in mine if not cred.get("protocols")), None)
 
 
-def _chain_of(creds: "list[dict[str, Any]]", login: str, protocol: str) -> "tuple[str, ...] | None":
-    """The accounts a session over *protocol* passes through to become *login*, first the one
+def _walk_of(
+    creds: "list[dict[str, Any]]", login: str, protocol: str
+) -> "list[dict[str, Any]] | None":
+    """The creds a session over *protocol* passes through to become *login*, first the one
     logged in to directly, each hop resolved by :func:`_via_of`; ``None`` where a hop does
-    not resolve or the chain loops."""
+    not resolve or the chain loops. THE ONE WALK of a login's proxies."""
     cred = cred_of(creds, login, protocol)
-    chain: "list[str]" = []
+    walked: "list[dict[str, Any]]" = []
     seen: "set[int]" = set()
     while cred is not None and id(cred) not in seen:
         seen.add(id(cred))
-        chain.append(cred.get("login"))
+        walked.append(cred)
         if "proxy" not in cred:
-            return tuple(reversed(chain))
+            return walked[::-1]
         cred = _via_of(creds, cred, protocol)
     return None
+
+
+def _chain_of(creds: "list[dict[str, Any]]", login: str, protocol: str) -> "tuple[str, ...] | None":
+    """The accounts of :func:`_walk_of`, in its order; ``None`` where it does not resolve."""
+    walked = _walk_of(creds, login, protocol)
+    return None if walked is None else tuple(cred["login"] for cred in walked)
+
+
+def login_chain(entry: "dict[str, Any]", login: str, protocol: str) -> "tuple[str, ...] | None":
+    """How a session over *protocol* on *entry*'s host becomes *login*, as a route states it:
+    the account logged in to directly, then ``<proxy>:<account>`` for each hop after it.
+    ``None`` where the chain does not resolve, and the product refuses the login.
+    """
+    walked = _walk_of(entry.get("creds", []), login, protocol)
+    if walked is None:
+        return None
+    first, *hops = walked
+    return (first["login"], *(f"{hop['proxy']}:{hop['login']}" for hop in hops))
 
 
 def _via_of(
@@ -718,7 +750,7 @@ def _built_leg(
         return None
     if switch_user == leg_login:
         raise RuntimeError(f"{element}: the leg's second user {switch_user!r} is its login")
-    return dataclasses.replace(
+    built = dataclasses.replace(
         base,
         open_host=open_host_for(transform),
         entry="",
@@ -741,6 +773,29 @@ def _built_leg(
         login_stand_in=stand_in,
         login=leg_login,
         login_sudo=facts.login_sudo,
+    )
+    return _with_leg_route(built, entry, transformed)
+
+
+def _with_leg_route(
+    built: ResolvedCell, entry: "dict[str, Any]", transformed: "dict[str, Any]"
+) -> ResolvedCell:
+    """*built*, a leg, its route's accounts read off *transformed*, the entry its host is built
+    from, and its command line's off *entry*, the one the command line reads. A base cell
+    that states no route gives its legs none."""
+    if built.route_facts is None:
+        return built
+    term, user = built.cell.term, command_line_user(built)
+    return dataclasses.replace(
+        built,
+        route_facts=dataclasses.replace(
+            built.route_facts,
+            login_chain=None
+            if built.login is None
+            else login_chain(transformed, built.login, term),
+            command_line_chain=None if user is None else login_chain(entry, user, term),
+            transfer_login=built.transfer_login,
+        ),
     )
 
 
@@ -799,15 +854,34 @@ def space_for(contract: str, space: "list[ResolvedCell]") -> "list[ResolvedCell]
     within a cell, its :func:`hooked_leg` right after its ``exec`` leg and each
     declared leg (:func:`leg_of`) right after the entry it derives from, so
     the order is a pure function of *space* and the :class:`Selection`.
+    """
+    return selected_cells(space, selection_of(contract))
+
+
+def selected_cells(space: "list[ResolvedCell]", selection: Selection) -> "list[ResolvedCell]":
+    """The cells of *space* a contract with *selection* measures: :func:`project` of it crossed
+    with the selection, or *space* itself where that names no entry.
+
+    THE ONE DECISION that a marked contract keeps one transfer: collection takes it from the
+    contract's markers (:func:`space_for`), the list of what is owed from its row.
+    """
+    return crossed(project(space) if selection.entries else space, selection)
+
+
+def crossed(space: "list[ResolvedCell]", selection: Selection) -> "list[ResolvedCell]":
+    """Each cell of *space* crossed with *selection*'s entries and legs; *space* where it has none.
+
+    Every cell of *space* is kept, whatever its transfer: :func:`space_for`
+    projects first, and the list of what is owed
+    (``tests/conformance/_obligations.py``) does not.
     :data:`LOGIN` is crossed with every cell here, whether or not otto has a
     ``login`` for that host (an embedded board has none yet): the contract's
     applicable domain says which cells it is about.
     """
-    selection = selection_of(contract)
     if not selection.entries:
         return list(space)
     crossed: "list[ResolvedCell]" = []
-    for resolved in project(space):
+    for resolved in space:
         for entry in selection.entries:
             if entry != LOGIN and entry not in entries_of(resolved):
                 continue

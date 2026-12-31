@@ -13,7 +13,7 @@ import pytest
 
 from otto.host.factory import create_host_from_dict
 from tests._fixtures.labdata import element_for, host_data
-from tests.conformance import _entry
+from tests.conformance import _entry, _spaces
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance._bed import BED_TECH, bed_space
 from tests.conformance._cells import BUSYBOX_ARTIFACT, LOCAL, hermetic_space
@@ -303,7 +303,7 @@ class _RecordingMetafunc:
 
 def test_an_unmarked_contract_draws_full_cells(monkeypatch):
     space = bed_space()
-    monkeypatch.setattr(_conformance_conftest, "_SPACE", space)
+    monkeypatch.setattr(_spaces, "_SPACE", space)
     metafunc = _RecordingMetafunc()
     _conformance_conftest.pytest_generate_tests(metafunc)
     assert metafunc.parametrized == space
@@ -312,7 +312,7 @@ def test_an_unmarked_contract_draws_full_cells(monkeypatch):
 
 def test_a_marked_contract_draws_projected_cells_times_its_entries(monkeypatch):
     space = bed_space()
-    monkeypatch.setattr(_conformance_conftest, "_SPACE", space)
+    monkeypatch.setattr(_spaces, "_SPACE", space)
     monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN, EXEC])
     metafunc = _RecordingMetafunc()
     _conformance_conftest.pytest_generate_tests(metafunc)

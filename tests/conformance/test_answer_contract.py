@@ -18,6 +18,7 @@ import pytest
 
 from tests.conformance import test_frame_app_shell_contract as _app_shell
 from tests.conformance._answer import (
+    answer_domain,
     assert_own_answer,
     calls_on,
     follow_up,
@@ -40,9 +41,18 @@ APP_SHELL = "app-shell"
 """The part of the follow-up item asked through an application shell's ``cmd``."""
 
 
+def applies(resolved: ResolvedCell) -> bool:
+    """Every cell: each runs commands."""
+    return True
+
+
+drawn = answer_domain
+"""The cells the draw keeps of a space, of those :func:`applies` takes."""
+
+
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A cell of the answer domain (:func:`in_answer_domain`)."""
-    return in_answer_domain(resolved)
+    return applies(resolved) and in_answer_domain(resolved)
 
 
 def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":

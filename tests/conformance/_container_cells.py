@@ -42,28 +42,34 @@ reads what a person would; both are closed when the item ends.
 
 import asyncio
 import contextlib
+import dataclasses
 import os
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
-
-import pytest
 
 from otto.host.host import BaseHost
 from otto.logger.mode import LogMode
 from tests._fixtures.bed_images import ALPINE, CENTOS
-from tests._fixtures.docker_reap import REAP_FIXTURE
 from tests._fixtures.profiles import Cell
-from tests.conformance._bed import _POSIX_SCRATCH_DIR, _opener_for, _scratch_for, ssh_default_cell
+from tests.conformance._bed import (
+    _POSIX_SCRATCH_DIR,
+    _opener_for,
+    _scratch_for,
+    _unpinned_bed_host,
+    bed_route_facts,
+    ssh_default_cell,
+)
 from tests.conformance._entry import CONTAINER
-from tests.conformance._resolved import ResolvedCell
+from tests.conformance._resolved import ResolvedCell, RouteFacts
+from tests.conformance._route_facts import DEFAULT_FRAME
 from tests.conformance._venue import BED, current_venue
 from tests.conformance._vocabulary import vocabulary_for
 from tests.e2e.docker._containers import (
     container_host,
+    container_host_id,
     container_names,
     remove_container,
     remove_each,
@@ -220,6 +226,24 @@ def open_running(parent: str, name: str) -> "AbstractAsyncContextManager[BaseHos
     return _container_over(parent, named)
 
 
+def _route_facts(spec: ContainerCell, parent_cell: Cell) -> RouteFacts:
+    """*spec*'s route facts: its parent's, with a container in the place of the parent's shell.
+
+    Its id holds no container name, so none is minted to state it.
+    """
+    parent = bed_route_facts([parent_cell])[parent_cell]
+    return dataclasses.replace(
+        parent,
+        host_id=container_host_id(_unpinned_bed_host(spec.parent)),
+        host_class=CONTAINER,
+        path=("parent", f"{spec.parent}/{parent.host_id}"),
+        command_frame=DEFAULT_FRAME,
+        landing_frame=DEFAULT_FRAME,
+        login_chain=None,
+        container=spec.image,
+    )
+
+
 def _resolved(spec: ContainerCell) -> ResolvedCell:
     """*spec* as a cell: its parent's ssh pair, and the facts a container states.
 
@@ -236,14 +260,18 @@ def _resolved(spec: ContainerCell) -> ResolvedCell:
         vocabulary=vocabulary_for(userland=spec.userland, element=spec.element),
         family=CONTAINER,
         parent=spec.parent,
+        route_facts=_route_facts(spec, parent_cell),
     )
 
 
-def container_space() -> "list[ResolvedCell]":
-    """The container cells, in :data:`CONTAINER_CELLS` order; empty outside the bed venue."""
-    if current_venue() != BED:
-        return []
+def all_container_cells() -> "list[ResolvedCell]":
+    """The container cells, in :data:`CONTAINER_CELLS` order, whichever venue is selected."""
     return [_resolved(spec) for spec in CONTAINER_CELLS]
+
+
+def container_space(venue: "str | None" = None) -> "list[ResolvedCell]":
+    """The bed's :func:`all_container_cells`; none in another *venue* (default: the selected)."""
+    return all_container_cells() if (venue or current_venue()) == BED else []
 
 
 async def _remove_on(parent_element: str, names: "list[str]") -> "dict[str, str]":
@@ -279,43 +307,4 @@ def remove_started() -> None:
     if failures:
         raise RuntimeError(
             "could not remove this worker's conformance containers: " + "; ".join(failures)
-        )
-
-
-def _sweeps(item: Any) -> bool:
-    """Whether *item*'s fixture closure holds the orphan sweep (:data:`REAP_FIXTURE`)."""
-    return REAP_FIXTURE in getattr(item, "fixturenames", ())
-
-
-def _on_a_container_cell(item: Any) -> bool:
-    """Whether *item* is parametrized over a container cell, read off its params or its nodeid."""
-    callspec = getattr(item, "callspec", None)
-    resolved = getattr(callspec, "params", {}).get("resolved_cell") if callspec else None
-    if isinstance(resolved, ResolvedCell):
-        return resolved.kind == BED_CONTAINER
-    return f"[{BED_CONTAINER}[" in item.nodeid
-
-
-def refuse_mixed_selection(items: "Sequence[Any]") -> None:
-    """Refuse a selection holding a container-cell item and an item that runs the orphan sweep.
-
-    The integration tree's orphan sweep (``tests/_fixtures/docker_reap.py``,
-    run by the session fixture :data:`REAP_FIXTURE` in
-    ``tests/integration/conftest.py``, which only the items requesting it
-    run) removes every container whose name carries ``-e2e-``, running or not,
-    and the container cells keep one running across items with no host-pool
-    lease. In one session the sweep would remove them under the items using
-    them. Decided from the items' fixture closures alone, with no host reached.
-
-    Raises:
-        pytest.UsageError: both kinds of item are selected; names one of each.
-    """
-    container = next((item for item in items if _on_a_container_cell(item)), None)
-    sweeping = next((item for item in items if _sweeps(item)), None)
-    if container is not None and sweeping is not None:
-        raise pytest.UsageError(
-            f"this selection holds a conformance item on a container cell "
-            f"({container.nodeid}) and an item that runs the integration tree's docker "
-            f"orphan sweep ({sweeping.nodeid}), which removes the containers the container "
-            f"cells keep running; run the two in separate sessions."
         )

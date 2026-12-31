@@ -56,6 +56,7 @@ from tests._fixtures.busybox import (
     require_interpreter,
     upstream_drift_report,
 )
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.gha_matrix import matrix_rows, render
 from tests._fixtures.make_caps import makefile_session_cap
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -2140,12 +2141,13 @@ def test_a_collect_only_run_of_the_artifact_trees_fetches_no_artifact(tmp_path):
     cache.mkdir()
     # PYTEST_* dropped so the child is not steered by the parent's own run,
     # the same recipe as `tests/unit/test_lane_invariants.py`'s collect children.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env = {
+        key: value
+        for key, value in conformance_child_env().items()
+        if not key.startswith("PYTEST_")
+    }
     env["OTTO_BUSYBOX_CACHE"] = str(cache)
-    # Declared opt-ins survive the ambient strip and would reach the child:
-    # a hand-exported OTTO_CONFORMANCE_BED would make it resolve the 49-cell
-    # bed space (lab-config dependent) instead of the hermetic one.
-    for name in ("OTTO_CONFORMANCE_BED", "OTTO_CONFORMANCE_CELLS", "no_proxy", "NO_PROXY"):
+    for name in ("OTTO_CONFORMANCE_CELLS", "no_proxy", "NO_PROXY"):
         env.pop(name, None)
     for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
         env[name] = "http://127.0.0.1:9"
