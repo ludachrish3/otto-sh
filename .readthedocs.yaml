@@ -75,9 +75,14 @@ build:
       # type-drift gate (web/src/api/types.gen.ts vs. the live pydantic
       # models) and the air-gap grep, same as CI (.github/workflows/ci.yml).
       - make web
+    # The same build as `make docs-html`, CI and the release workflow: one script
+    # spells the sphinx-build command and decides the job count (2 processes, or
+    # 1 where the build has a single CPU; Read the Docs does not document how
+    # many a build gets, so the script asks the machine). Only the output
+    # directory is Read the Docs' own.
     build:
       html:
-        - uv run sphinx-build -W -b html docs/ $READTHEDOCS_OUTPUT/html
+        - uv run python scripts/build_docs_html.py --out $READTHEDOCS_OUTPUT/html
 
 sphinx:
   configuration: docs/conf.py
