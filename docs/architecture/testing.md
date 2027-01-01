@@ -630,7 +630,8 @@ two agent sessions — take turns on a console. These do not take it:
   console with no console lock;
 - `tests/e2e/console`, which guards `test2`'s serial line with the `test2`
   host lease, a different lock from the one the conformance `console` cells
-  on `test2` take;
+  on `test2` take (their `xdist_group` only gives them to one worker, to save
+  time: it keeps nobody else off the line);
 - an item that carries no `resolved_cell` param at all: the autouse fixture
   reads the cell off the item's callspec, so a test parametrized some other
   way gets no hold (the bed openers' witness is deliberately the only such
