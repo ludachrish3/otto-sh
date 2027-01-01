@@ -99,8 +99,6 @@ async def test_a_shell_traced_at_open_leaves_each_answer_its_own(
     parts.finish()
 
 
-@pytest.mark.entries("run", "session")
-@pytest.mark.landings("hooked")
 @pytest.mark.positive_control("answer-traced-at-open")
 async def test_control_a_shell_traced_through_the_hook_is_seen(
     resolved_cell: ResolvedCell,

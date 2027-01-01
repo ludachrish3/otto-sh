@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from otto.testing.route import whole_key
+from tests._fixtures.support_matrix import row_of
 from tests.conformance import _expected
 from tests.conformance._bed import BedCell, nc_bed_cell
 from tests.conformance._expected import (
@@ -26,7 +27,7 @@ from tests.conformance._expected import (
 )
 from tests.conformance._expected_at import answer, assert_row, axes_of, matching
 from tests.conformance._nc_rungs import BED_NETCAT, NETCAT, has_tool, nc_listed
-from tests.conformance._obligations import asked_items, module_of, row_of
+from tests.conformance._obligations import asked_items, module_of
 from tests.conformance._parts import KnownFailure, parts_failed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._route import profile_for, route_taken

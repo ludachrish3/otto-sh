@@ -23,6 +23,7 @@ from tests.conformance._entry import (
     LOCAL_FAMILY,
     RUN,
     UNIX,
+    Selection,
     entries_declared,
     entries_of,
     entries_of_node,
@@ -268,13 +269,13 @@ def test_the_command_contracts_declare_their_entries():
 
 
 def test_space_for_crosses_the_projection_with_the_declared_entries(monkeypatch):
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection((RUN,)))
     space = bed_space()
     assert space_for("any::test", space) == [with_entry(r, RUN) for r in project(space)]
 
 
 def test_space_for_adds_the_hooked_leg_right_after_the_exec_leg(monkeypatch):
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN, EXEC])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection((RUN, EXEC)))
     space = bed_space()
     assert space_for("any::test", space) == [
         leg for r in project(space) for leg in space_for_all(r)
@@ -320,14 +321,14 @@ def test_an_unmarked_contract_draws_full_cells(monkeypatch):
 def test_a_marked_contract_draws_projected_cells_times_its_entries(monkeypatch):
     space = bed_space()
     monkeypatch.setattr(_spaces, "_SPACE", space)
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN, EXEC])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection((RUN, EXEC)))
     metafunc = _RecordingMetafunc()
     _conformance_conftest.pytest_generate_tests(metafunc)
     assert metafunc.parametrized == [leg for r in project(space) for leg in space_for_all(r)]
     assert len(set(metafunc.ids)) == len(metafunc.ids)
     # The full draw is memoised apart: an unmarked contract in the same session
     # still gets the entry-less cells.
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection())
     unmarked = _RecordingMetafunc()
     unmarked.config = metafunc.config
     _conformance_conftest.pytest_generate_tests(unmarked)

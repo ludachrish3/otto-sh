@@ -216,7 +216,6 @@ async def _taken_for_the_break(error: BaseException, resolved: ResolvedCell) -> 
 # ==========================================================================
 
 
-@pytest.mark.entries("exec")
 @pytest.mark.positive_control("failure-long-exec")
 async def test_control_a_lost_connection_is_refused(resolved_cell: ResolvedCell) -> None:
     """Each part's judge passes the cell's own answer and refuses what it must not pass.

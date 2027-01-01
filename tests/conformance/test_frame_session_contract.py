@@ -111,9 +111,6 @@ async def test_a_named_session_keeps_the_frame_hidden(resolved_cell: ResolvedCel
 # ==========================================================================
 
 
-@pytest.mark.entries("session")
-@pytest.mark.legs("proxied")
-@pytest.mark.terminals("unset", "refused")
 @pytest.mark.positive_control("frame-session")
 @pytest.mark.frame_leak_expected(
     "the control has the named session print a marker minted in the item, to prove the "

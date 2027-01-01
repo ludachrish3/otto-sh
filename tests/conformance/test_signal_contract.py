@@ -59,7 +59,6 @@ async def test_a_command_killed_by_a_signal_reports_128_plus_n(resolved_cell: Re
 
 
 @pytest.mark.positive_control("exec-signal-exit")
-@pytest.mark.entries("run", "exec")
 async def test_control_143_is_reported_as_143_and_an_ordinary_command_as_success(
     resolved_cell: ResolvedCell,
 ) -> None:

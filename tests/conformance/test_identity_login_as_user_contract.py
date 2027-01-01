@@ -58,7 +58,6 @@ async def test_a_library_login_inside_as_user_is_the_blocks_user(
 # ==========================================================================
 
 
-@pytest.mark.entries("login")
 @pytest.mark.positive_control("identity-login-library-as-user")
 async def test_control_the_hosts_own_login_is_not_the_blocks_user(
     resolved_cell: ResolvedCell, tmp_path: Path

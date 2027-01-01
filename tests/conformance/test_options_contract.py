@@ -75,7 +75,7 @@ async def test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name(
 # ==========================================================================
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
-# See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
+# See `tests/conformance/_controls.py`. It is asked wherever the contract is:
 # each item of the contract owes one of the control.
 
 
@@ -89,7 +89,6 @@ def _twisted(arm: OptionArm) -> OptionArm:
     return dataclasses.replace(arm, expected=Answer(fresh_token()))
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("exec-options")
 async def test_control_an_answer_otto_did_not_type_is_refused(resolved_cell: ResolvedCell) -> None:
     """The expects arm with another answer typed, or a refusal expected to answer, is refused.

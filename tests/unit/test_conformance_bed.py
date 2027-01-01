@@ -8000,15 +8000,13 @@ def test_the_login_domain_leaves_out_the_unparsed_telnet_console_and_a_console_s
     proxy would leave its line logged in. A host whose lab entry declares no user reached
     through a proxy (test4) has no such login to make.
     """
-    from tests.conformance._entry import UNIX, asked_logins, logins_declared
+    from tests.conformance._entry import UNIX, asked_logins
     from tests.conformance._login_session import LOGIN_TERMS
     from tests.conformance.test_frame_login_contract import applicable_cell as login_applies
 
-    words = tuple(
-        logins_declared(
-            "tests/conformance/test_frame_login_contract.py::test_a_login_shows_no_frame"
-        )
-    )
+    words = selection_of(
+        "tests/conformance/test_frame_login_contract.py::test_a_login_shows_no_frame"
+    ).logins
     space = [rc for rc in bed_space() if rc.family == UNIX and rc.cell.term in LOGIN_TERMS]
     asked = [
         dataclasses.replace(rc, asked_login=user)

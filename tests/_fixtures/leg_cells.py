@@ -10,8 +10,9 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 from typing import Any, TypeVar
 
+from tests._fixtures.support_matrix import row_of
 from tests.conformance._entry import CHAINED, OWN_CREDENTIAL
-from tests.conformance._obligations import items_of, row_of
+from tests.conformance._obligations import items_of
 from tests.conformance._parts import KnownFailure, PartsFailed, parts_failed
 from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell

@@ -40,7 +40,6 @@ async def test_concurrent_execs_each_return_their_own_result(resolved_cell: Reso
     assert crossed(results, tokens) == []
 
 
-@pytest.mark.entries("exec")
 @pytest.mark.positive_control("exec-concurrent")
 async def test_control_swapped_results_are_reported(resolved_cell: ResolvedCell) -> None:
     """Two answers handed to each other's callers are both reported.

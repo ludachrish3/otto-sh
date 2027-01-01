@@ -221,11 +221,6 @@ def asked_items(venue: str) -> "Iterator[tuple[Surface, ResolvedCell, bool]]":
             yield row, resolved, cell_label(resolved) in kept
 
 
-def row_of(row_id: str) -> Surface:
-    """The row whose id is *row_id*."""
-    return next(row for row in SURFACES if row.id == row_id)
-
-
 def _rows(venue: str) -> "Iterator[Surface]":
     """The rows *venue* asks: a module collected on the bed alone is not the runner's."""
     for row in SURFACES:

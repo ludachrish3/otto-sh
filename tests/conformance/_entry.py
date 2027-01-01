@@ -25,9 +25,9 @@ carries the kind's suffix (:data:`~tests.conformance._sample.HOOKED_SUFFIX`).
 
 WHICH CONTRACTS ARE COMMAND CONTRACTS is declared on the contract itself, by
 ``@pytest.mark.entries("run", "exec")``, and read here by AST
-(:func:`entries_declared`) the way ``tests/conformance/_controls.py`` reads
+(:func:`selection_of`) the way ``tests/conformance/_controls.py`` reads
 ``positive_control``: the matrix's rows are derived without collecting anything.
-:func:`entries_declared` is the ONLY reader of that marker.
+:func:`selection_of` is the ONLY reader of that marker.
 
 A marked contract does not run over the full cell space times its entries:
 the entry, not the transfer, is what varies a command, so the space is first
@@ -85,7 +85,12 @@ from otto.models.base import Cred, CredSpec
 from otto.result import CommandResult
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.session_setup_hooks import temporary_session_setup
-from tests.conformance._controls import mark_string_arguments, walk_test_functions
+from tests._fixtures.support_matrix import row_of
+from tests.conformance._controls import (
+    control_surface_of,
+    mark_string_arguments,
+    walk_test_functions,
+)
 from tests.conformance._framing import clean, clean_labelled
 from tests.conformance._resolved import (
     OWN_LOGIN,
@@ -213,6 +218,18 @@ def on_console(resolved: ResolvedCell) -> bool:
 
 
 def _contract_node(contract: str) -> "ast.FunctionDef | ast.AsyncFunctionDef | None":
+    """The function whose marks say what *contract* is asked on; ``None`` when this checkout
+    lacks it.
+
+    For a contract its own. For a positive control that of the contract it vouches for: it is
+    asked on whatever its contract is, so it repeats none of these marks.
+    """
+    node = _test_node(contract)
+    row = None if node is None else control_surface_of(node)
+    return node if row is None else _test_node(row_of(row).contract)
+
+
+def _test_node(contract: str) -> "ast.FunctionDef | ast.AsyncFunctionDef | None":
     """The function *contract* names, parsed off source; ``None`` when this checkout lacks it.
 
     *contract* is a nodeid (``path::name``, an optional ``[param]`` ignored),
@@ -250,57 +267,13 @@ def _marked_names(
 
 
 def entries_declared(contract: str) -> "list[str]":
-    """The entries *contract*'s ``@pytest.mark.entries(...)`` names; ``[]`` if unmarked.
-
-    A marker naming an entry this module does not know raises
-    (:func:`_marked_names`).
-    """
-    node = _contract_node(contract)
-    return [] if node is None else entries_of_node(node)
+    """The entries *contract*'s ``@pytest.mark.entries(...)`` names; ``[]`` if unmarked."""
+    return list(selection_of(contract).entries)
 
 
 def entries_of_node(node: "ast.FunctionDef | ast.AsyncFunctionDef") -> "list[str]":
     """The arguments of *node*'s ``@pytest.mark.entries(...)`` decorator, in order."""
     return _marked_names(node, ENTRIES_MARK, DECLARABLE_ENTRIES)
-
-
-def legs_declared(contract: str) -> "list[str]":
-    """The legs *contract*'s ``@pytest.mark.legs(...)`` names; ``[]`` if unmarked.
-
-    Read and refused as :func:`entries_declared` reads entries.
-    """
-    node = _contract_node(contract)
-    return [] if node is None else _marked_names(node, LEGS_MARK, ALL_LEGS)
-
-
-def terminals_declared(contract: str) -> "list[str]":
-    """The ``terminal`` values *contract*'s ``@pytest.mark.terminals(...)`` names, as words of
-    :data:`~tests.conformance._sample.TERMINAL_WORDS`, or as :data:`ANOTHER_MODE` or
-    :data:`REFUSED_VALUE`; ``[]`` if unmarked.
-
-    Read and refused as :func:`entries_declared` reads entries.
-    """
-    node = _contract_node(contract)
-    return [] if node is None else _marked_names(node, TERMINALS_MARK, _TERMINALS)
-
-
-def landings_declared(contract: str) -> "list[str]":
-    """The landings *contract*'s ``@pytest.mark.landings(...)`` names; ``[]`` if unmarked.
-
-    Read and refused as :func:`entries_declared` reads entries.
-    """
-    node = _contract_node(contract)
-    return [] if node is None else _marked_names(node, LANDINGS_MARK, [OWN_LANDING, HOOKED])
-
-
-def logins_declared(contract: str) -> "list[str]":
-    """The logins *contract*'s ``@pytest.mark.logins(...)`` names, words of :data:`ALL_LOGINS`;
-    ``[]`` if unmarked.
-
-    Read and refused as :func:`entries_declared` reads entries.
-    """
-    node = _contract_node(contract)
-    return [] if node is None else _marked_names(node, LOGINS_MARK, ALL_LOGINS)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -327,12 +300,15 @@ def selection_of(contract: str) -> Selection:
         ValueError: *contract* declares entries and asks for the own-credential leg, whose
             transfer alone signs in otherwise: no command goes another way on it.
     """
+    node = _contract_node(contract)
+    if node is None:
+        return Selection()
     selection = Selection(
-        entries=tuple(entries_declared(contract)),
-        legs=tuple(legs_declared(contract)),
-        terminals=tuple(terminals_declared(contract)),
-        landings=tuple(landings_declared(contract)),
-        logins=tuple(logins_declared(contract)),
+        entries=tuple(entries_of_node(node)),
+        legs=tuple(_marked_names(node, LEGS_MARK, ALL_LEGS)),
+        terminals=tuple(_marked_names(node, TERMINALS_MARK, _TERMINALS)),
+        landings=tuple(_marked_names(node, LANDINGS_MARK, [OWN_LANDING, HOOKED])),
+        logins=tuple(_marked_names(node, LOGINS_MARK, ALL_LOGINS)),
     )
     if selection.entries and OWN_CREDENTIAL in selection.legs:
         raise ValueError(

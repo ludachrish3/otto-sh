@@ -30,6 +30,7 @@ from tests.conformance._entry import (
     CONTAINER,
     EXEC,
     RUN,
+    Selection,
     has_terminal,
     offers_no_terminal,
     refused_terminal,
@@ -134,8 +135,7 @@ def test_only_an_opted_in_module_draws_the_container_cells(monkeypatch, on_the_b
     space = hermetic_space()
     before = [cell_label(resolved) for resolved in space]
     monkeypatch.setattr(_spaces, "_SPACE", space)
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: entries)
-    monkeypatch.setattr(_entry, "legs_declared", lambda contract: [])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection(tuple(entries)))
     labels = _collect(order)
     elements = {spec.element for spec in CONTAINER_CELLS}
 

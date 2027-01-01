@@ -1661,7 +1661,6 @@ def control_subjects(asked: "list[Subject]") -> "list[Subject]":
     return list(kinds.values())
 
 
-@pytest.mark.legs("proxied", "chained", "own-credential")
 @pytest.mark.positive_control("identity-transfer")
 async def test_control_a_wrong_owner_wrong_bytes_or_a_false_denial_is_refused(
     resolved_cell: ResolvedCell, remote_scratch: Path, transfer_work: Path

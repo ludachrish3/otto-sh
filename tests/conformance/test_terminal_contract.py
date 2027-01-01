@@ -178,8 +178,6 @@ async def assert_the_judge_moves(host: BaseHost, resolved: ResolvedCell) -> None
         )
 
 
-@pytest.mark.entries("run", "exec")
-@pytest.mark.terminals("unset", "on", "off")
 @pytest.mark.positive_control("terminal-switch")
 async def test_control_the_mode_reading_tells_a_terminal_from_none(
     resolved_cell: ResolvedCell,
@@ -199,7 +197,6 @@ async def test_control_the_mode_reading_tells_a_terminal_from_none(
         await assert_the_judge_moves(host, resolved_cell)
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("terminal-switch-keeps-default")
 async def test_control_a_default_session_that_changed_is_refused(
     resolved_cell: ResolvedCell,

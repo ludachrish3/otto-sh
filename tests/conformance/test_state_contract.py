@@ -219,7 +219,6 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
         assert (as_other.user, as_other.hook) == (other, baseline.hook)
 
 
-@pytest.mark.entries("exec")
 @pytest.mark.positive_control("exec-isolated")
 async def test_control_state_set_inside_one_exec_is_seen_by_that_exec(
     resolved_cell: ResolvedCell,
@@ -273,8 +272,6 @@ async def test_what_an_exec_does_reaches_no_later_run(resolved_cell: ResolvedCel
     assert_unmoved(after, before, "an exec")
 
 
-@pytest.mark.entries("run")
-@pytest.mark.landings("own", "hooked")
 @pytest.mark.positive_control("run-after-exec")
 async def test_control_a_run_whose_state_moved_is_refused(resolved_cell: ResolvedCell) -> None:
     """The same state set by a ``run``, on ``run``'s own shell, is what the judge refuses."""
@@ -305,7 +302,6 @@ async def test_what_one_run_does_to_its_session_the_next_run_sees(
     assert (after.cwd, after.run, "f" in after.opts) == ("/dev", "run", True)
 
 
-@pytest.mark.entries("run")
 @pytest.mark.positive_control("run-keeps-state")
 async def test_control_a_run_that_sets_nothing_reads_the_same_and_one_that_sets_reads_it(
     resolved_cell: ResolvedCell,

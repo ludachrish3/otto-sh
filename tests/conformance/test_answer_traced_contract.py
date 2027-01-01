@@ -86,7 +86,6 @@ async def test_a_prior_set_x_leaves_each_answer_its_own(resolved_cell: ResolvedC
     parts.finish()
 
 
-@pytest.mark.entries("run", "session")
 @pytest.mark.positive_control("answer-traced-prior")
 async def test_control_a_wrong_code_a_missing_token_or_a_frame_line_is_refused(
     resolved_cell: ResolvedCell,

@@ -240,8 +240,8 @@ def test_an_opted_in_unmarked_module_whose_extras_add_no_cell_takes_the_session_
     """
     monkeypatch.setattr(_ftp_jail_cell, "current_venue", lambda: HERMETIC)
     monkeypatch.setattr(_spaces, "_SPACE", hermetic_space())
-    monkeypatch.setattr(_conformance_conftest._entry, "entries_declared", lambda contract: [])
-    monkeypatch.setattr(_conformance_conftest._entry, "legs_declared", lambda contract: [])
+    nothing = _conformance_conftest._entry.Selection()
+    monkeypatch.setattr(_conformance_conftest._entry, "selection_of", lambda contract: nothing)
     config = SimpleNamespace(stash=pytest.Stash(), getoption=lambda name, default=None: default)
     with caplog.at_level("INFO"):
         session = _conformance_conftest._drawn_cells(config)

@@ -21,6 +21,7 @@ from otto.utils import Status
 from tests._fixtures.leg_cells import modelled_leg
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.profiles import Cell
+from tests._fixtures.support_matrix import row_of
 from tests.conformance import _bed, _login_child, _login_seen, _login_session
 from tests.conformance import test_identity_login_as_user_contract as block_contract
 from tests.conformance import test_identity_login_library_contract as contract
@@ -37,7 +38,7 @@ from tests.conformance._login_seen import (
     dropped_left,
 )
 from tests.conformance._mints import watch_mints
-from tests.conformance._obligations import items_of, row_of
+from tests.conformance._obligations import items_of
 from tests.conformance._owned_files import OwnedFileError
 from tests.conformance._parts import NOT_THE_KNOWN, Parts, PartsFailed
 from tests.conformance._promise import known_failure

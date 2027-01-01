@@ -59,8 +59,6 @@ async def test_root_by_name_is_refused_and_the_next_call_answers(
 # ==========================================================================
 
 
-@pytest.mark.entries("run", "exec")
-@pytest.mark.legs("proxied", "chained")
 @pytest.mark.positive_control("identity-command-root-refused")
 async def test_control_a_success_or_another_accounts_refusal_is_not_roots(
     resolved_cell: ResolvedCell,

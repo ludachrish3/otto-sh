@@ -722,8 +722,6 @@ async def test_a_login_lands_as_the_user_it_names(
 # ==========================================================================
 
 
-@pytest.mark.entries("login")
-@pytest.mark.logins("unnamed", "own-login", "proxy", "server-refused", "root")
 @pytest.mark.positive_control("identity-login")
 async def test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path
