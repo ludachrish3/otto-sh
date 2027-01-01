@@ -35,12 +35,13 @@ from tests._fixtures.leg_cells import (
     run_each,
 )
 from tests._fixtures.profiles import Cell
+from tests._fixtures.stranded_device import ROADS, stranded_by
 from tests.conformance import _halves, _identity, _owned_files, _transferred
 from tests.conformance import test_path_home_user_console_contract as console_contract
 from tests.conformance import test_path_home_user_contract as contract
 from tests.conformance._entry import ALL_LEGS, leg_of
 from tests.conformance._mints import watch_mints
-from tests.conformance._owned_files import LISTED, OwnedFileError
+from tests.conformance._owned_files import LISTED, OwnedFileError, UnrecoveredError
 from tests.conformance._parts import NOT_THE_KNOWN, PartsFailed
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._transferred import done_result, first_byte_changed
@@ -148,7 +149,7 @@ class Device:
     async def run(self, command: str, **kwargs) -> Results:
         assert self.scope is None, f"a fixture command inside as_user(): {command!r}"
         if command == POSIX.whoami_command:
-            assert not kwargs, f"the login asked who it is as another: {kwargs!r}"
+            assert not {*kwargs} - {"timeout"}, f"the login asked who it is as another: {kwargs!r}"
             return Results.collect(items=[_answered(command, _LOGIN)])
         assert "user" not in kwargs, f"a fixture command naming a user: {command!r}"
         output, retcode = self._answer(command, bool(kwargs.get("sudo")))
@@ -433,7 +434,8 @@ class LegHost:
         self.default_dest_dir = Path()
 
     async def run(self, command: str, **kwargs) -> Results:
-        assert (command, kwargs) == (POSIX.whoami_command, {}), f"on a leg: {command!r}"
+        assert command == POSIX.whoami_command, f"on a leg: {command!r}"
+        assert set(kwargs) <= {"timeout"}, f"on a leg: {kwargs!r}"
         return Results.collect(items=[_answered(command, self.terminal_as)])
 
     async def put(self, src: Path, dest: Path, **kwargs) -> Result:
@@ -1023,6 +1025,105 @@ async def test_the_home_of_a_user_the_server_refuses_is_searched_and_never_asked
     assert _part_names(resolved) == _part_names(_cell())
     await _item(resolved, tmp_path)
     assert "modelled-bare" in device.home_reads
+
+
+class _OverSsh(Device):
+    """The same *device* as the setup host's connection shows it: its files and accounts, and a
+    shell that names another home for the login than the judged host's shell does."""
+
+    def __init__(self, device: Device) -> None:
+        super().__init__()
+        self.device = device
+        self.files, self.made_dirs, self.links = device.files, device.made_dirs, device.links
+        self.homes = {**device.homes, _LOGIN: "/home/over-ssh"}
+
+    def _dirs(self) -> "set[str]":
+        return super()._dirs() | self.device._dirs()
+
+
+@pytest.mark.parametrize("transfer", ["nc", "scp"])
+@pytest.mark.asyncio
+async def test_the_login_s_home_is_the_one_the_judged_host_s_shell_names(transfer, tmp_path):
+    """Files are placed and searched for through another connection, whose shell may name another
+    home. A file a wrong road leaves is in the judged login's, where the search finds it."""
+    device = Device({} if transfer == "nc" else _today())
+    setup = _OverSsh(device)
+
+    @contextlib.asynccontextmanager
+    async def over_ssh():
+        yield setup
+
+    resolved = _cell(device, transfer, open_setup_host=over_ssh, setup_login=_LOGIN)
+    if (known := _known(resolved)) is None:
+        await _item(resolved, tmp_path)
+    else:
+        with pytest.raises(known.raises):
+            await _item(resolved, tmp_path)
+    await _control(resolved, tmp_path)
+    assert {*device.home_reads} == {_LOGIN}
+    assert _LOGIN not in setup.home_reads
+    assert {_OTHER, _PROXIED, ROOT_LOGIN} <= {*setup.home_reads}
+    assert device.removals == []
+    assert setup.left() == []
+
+
+@pytest.mark.parametrize("road", ROADS)
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.parametrize("transfer", ["nc", "scp"])
+@pytest.mark.asyncio
+async def test_a_transfer_that_leaves_the_session_another_user_s_fails_the_item(
+    transfer, verb, road, tmp_path
+):
+    """What the transfer did is as ever, its known break too, and nothing but a plain call on
+    that session shows it. It is no part's failure, so no declared one absorbs it."""
+    lies = {} if transfer == "nc" else _today()
+    device = stranded_by(Device, road, verb)(lies)
+    with pytest.raises(AssertionError, match=f"naming no user after a {verb}") as failed:
+        await _item(_cell(device, transfer), tmp_path)
+    assert not isinstance(failed.value, PartsFailed)
+    assert (device.closes, device.stays, device.left()) == (1, None, [])
+
+
+@pytest.mark.parametrize("apart", [False, True], ids=["the judged host", "a host of its own"])
+@pytest.mark.asyncio
+async def test_no_sweep_goes_through_a_session_that_was_not_recovered(apart, tmp_path):
+    """The put left the session another user's and the recovery failed. Where files are searched
+    for through that very host nothing more is sent to it, and the error that stops the item
+    says what may be left and where; through a host of its own the sweep goes on, and the error
+    names what it could not remove."""
+    device = stranded_by(Device, "user", "put")()
+    sent: "list[str]" = []
+    honest = device.run
+
+    async def run(command, **kwargs):
+        if device.closes:
+            sent.append(command)
+        return await honest(command, **kwargs)
+
+    async def close():
+        device.closes += 1
+        raise ConnectionError("closing the host failed")
+
+    device.run, device.close = run, close
+    setup = _OverSsh(device)
+    setup.keeps = _HOMES[_OTHER]
+
+    @contextlib.asynccontextmanager
+    async def over_ssh():
+        yield setup
+
+    facts = {"open_setup_host": over_ssh, "setup_login": _LOGIN} if apart else {}
+    with pytest.raises(UnrecoveredError, match="closing the host failed") as failed:
+        await _item(_cell(device, **facts), tmp_path)
+    assert "the call gave Result(" in str(failed.value)
+    assert sent == []
+    (landed,) = device.left()
+    home, name = landed.rsplit("/", 1)
+    assert home == _HOMES[_OTHER]
+    assert name in str(failed.value)
+    assert home in str(failed.value)
+    assert ("nothing was searched for" in str(failed.value)) is not apart
+    assert bool(setup.removals) is apart
 
 
 @pytest.mark.parametrize("fixed", _all_leg_parts("ftp"))

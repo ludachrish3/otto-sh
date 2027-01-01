@@ -226,6 +226,23 @@ async def test_a_failed_proof_raises_before_the_body_and_still_removes(answers, 
     assert "rm" in host.words(), "the removal was not attempted"
 
 
+async def test_a_fixture_fault_says_which_host_the_file_was_placed_through() -> None:
+    """The cell's name says its own term, so a fault of the setup host beside it says so."""
+    host = _RecordingHost({"cat": ("cat: Permission denied", 1), "rm": ("rm: refused", 1)})
+    through = "through its setup host over ssh"
+
+    async def fault(resolved: ResolvedCell) -> str:
+        with pytest.raises(OwnedFileError, match="root could not read back") as failed:
+            async with owned_file(cast("BaseHost", host), resolved, _SCRATCH, owner=_LOGIN):
+                pytest.fail("the body ran on a file that was not proved")
+        return str(failed.value)
+
+    judged = dataclasses.replace(_resolved(), cell=Cell("recorded", "telnet", "scp"))
+    assert through not in await fault(judged)
+    apart = dataclasses.replace(judged, open_setup_host=judged.open_host, setup_term="ssh")
+    assert through in await fault(apart)
+
+
 async def test_a_failed_body_raises_its_own_error_and_the_file_is_removed() -> None:
     host = _RecordingHost()
     with pytest.raises(ValueError, match="the body"):
@@ -514,17 +531,27 @@ async def test_after_an_unrecovered_session_a_console_is_sent_nothing(placing) -
 
 @_PLACING
 @pytest.mark.parametrize("term", ["ssh", "console"])
-async def test_after_an_unrecovered_session_a_leg_s_setup_road_removes_what_was_placed(
-    placing, term
+@pytest.mark.parametrize("removes", [True, False], ids=["removed", "its removal fails"])
+async def test_after_an_unrecovered_session_a_setup_host_of_its_own_removes_what_was_placed(
+    removes, placing, term
 ) -> None:
-    """It is a host of its own, so the session that was not left as found is not its."""
-    device, road = _Device(term), _DirsToo()
-    leg = dataclasses.replace(device.resolved, open_setup_host=device.opened)
-    error, _path, sent = await _stopped_in(placing, road, leg, device.judged)
-    assert sent == ["rm", "test"]
+    """The session that was not left as found is not its own, so the removal goes through it;
+    where that fails, the error that stops the item names what is still there."""
+    device = _Device(term)
+    road = _DirsToo({} if removes else {"rm": ("rm: refused", 1)})
+    resolved = dataclasses.replace(device.resolved, open_setup_host=device.opened)
+    error, path, sent = await _stopped_in(placing, road, resolved, device.judged)
     assert device.apart == []
-    assert road.files == {}
-    assert str(error) == _STOPPED
+    if removes:
+        assert sent == ["rm", "test"]
+        assert road.files == {}
+        assert str(error) == _STOPPED
+        return
+    assert sent == ["rm"]
+    assert [*road.files] == [path]
+    assert len(error.state.outstanding) == 1
+    assert path in str(error)
+    assert "rm: refused" in str(error)
 
 
 async def test_everything_left_by_an_unrecovered_session_is_named() -> None:
@@ -583,7 +610,7 @@ async def test_no_cleanup_goes_through_a_session_that_was_not_recovered(
             between(),
             owned_file(setup, device.resolved, _SCRATCH, owner=_LOGIN),
         ):
-            await _identity.after_refusal(setup, device.resolved, refused)
+            await _identity.after_refusal(setup, device.resolved, refused, "a call")
 
     monkeypatch.setattr(_identity, "leave_as_found", recover)
     with pytest.raises(type(over or cancelled)) as failed:

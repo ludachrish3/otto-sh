@@ -58,9 +58,9 @@ proof of the second hop.
 
 Every file is placed, proved and removed as root through the cell's setup
 road (``tests/conformance/_owned_files.py``), outside every part: no fixture
-call passes ``user=``. On a base cell the fixture elevates with the login's
-own ``sudo=True``; if that does not reach root, root's read of the file
-fails as a fixture fault, before any part is judged.
+call passes ``user=``. Where that road is the judged host itself, the fixture
+elevates with the login's own ``sudo=True``; if that does not reach root,
+root's read of the file fails as a fixture fault, before any part is judged.
 
 ON THE RUNNER, IDENTITY ONLY. A cell that runs on the runner reaches its
 second user and root through stand-in ``su`` and ``sudo`` scripts, which
@@ -595,7 +595,10 @@ async def ask_refused(
     """
     whoami, road = whoami_command(resolved), call.road
     seen = await after_refusal(
-        host, resolved, lambda: ask(host, resolved, road, whoami, owed_error=call.refusal)
+        host,
+        resolved,
+        lambda: ask(host, resolved, road, whoami, owed_error=call.refusal),
+        f"{road.name} {road.user}",
     )
     known = call.defect is None or any(one.matches(seen.got) for one in (call.refusal, call.defect))
     with part(f"{call.prefix}/{REFUSED_CASE}", known):

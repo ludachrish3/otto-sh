@@ -39,6 +39,7 @@ from tests._fixtures.leg_cells import (
     run_each,
 )
 from tests._fixtures.profiles import Cell
+from tests._fixtures.stranded_device import OWN_ROAD, ROADS, STRANGER, stranded_by
 from tests.conformance import _identity, _owned_files, _transferred
 from tests.conformance import test_identity_transfer_console_contract as console_contract
 from tests.conformance import test_identity_transfer_contract as contract
@@ -1481,7 +1482,8 @@ async def test_a_device_that_could_not_be_left_as_found_is_asked_nothing_more(
     async def run(self, command, **kwargs):
         if self.stuck:
             sent.append(command)
-        if self.transfers and command == POSIX.whoami_command and not kwargs.get("sudo"):
+        bare = any(user == _BARE for _verb, user in self.transfers)
+        if bare and command == POSIX.whoami_command and not kwargs.get("sudo"):
             return Results.collect(items=[_identity.timed_out_follow_up(command)])
         return await honest(self, command, **kwargs)
 
@@ -1728,6 +1730,7 @@ def _with_legs(
     breaks_another: bool = False,
     may_sudo: bool = False,
     proxy_user: bool = False,
+    leg_model: "type[Device]" = Device,
     **leg_lies: Any,
 ) -> ResolvedCell:
     """A cell over *transfer* with each of *legs*, its login reached from the cell's login, its
@@ -1740,8 +1743,8 @@ def _with_legs(
     transfer other than nc, the cell's own device moves files inside ``as_user()`` as its
     login, as the product does today. *may_sudo* lets the leg's login
     sudo, so root is a subject of the proxied leg; *proxy_user* declares a user
-    the leg reaches through a proxy (:data:`_PROXY`, by elevation). *leg_lies*
-    are the legs' own departures (:class:`Lies`).
+    the leg reaches through a proxy (:data:`_PROXY`, by elevation). Each leg's device is a
+    *leg_model*, and *leg_lies* are its own departures (:class:`Lies`).
     """
     base = Device(
         leaves_empty=breaks_another,
@@ -1756,7 +1759,7 @@ def _with_legs(
     cell = _cell(cell=Cell("modelled", "ssh", transfer), open_host=open_base)
     built: "dict[str, ResolvedCell]" = {}
     for leg in legs:
-        device = Device(
+        device = leg_model(
             login=_LEG,
             shares=base,
             no_user_as=_LOGIN if (as_via if isinstance(as_via, bool) else leg in as_via) else None,
@@ -2695,6 +2698,90 @@ async def test_the_block_holds_the_calls_and_none_of_the_fixture_s_steps(tmp_pat
     assert inside == []
     assert device.files == {}
     assert set(device.dirs) == {str(_SCRATCH)}
+
+
+@pytest.mark.parametrize("road", ROADS)
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.parametrize("carrier", ["scp", "nc"])
+@pytest.mark.asyncio
+async def test_a_transfer_that_leaves_the_session_another_user_s_fails_the_item(
+    carrier, verb, road, tmp_path
+):
+    """The file moved as it should, and nothing but a plain call on that session shows it. It
+    is no part's failure, so no declared one absorbs it, and the session is given back."""
+    device = stranded_by(Device, road, verb)(carrier=carrier)
+    with pytest.raises(AssertionError, match=rf"naming no user after a {verb}.*{_OTHER}") as failed:
+        await _item(device, tmp_path, cell=Cell("modelled", "ssh", carrier))
+    assert not isinstance(failed.value, PartsFailed)
+    assert (device.closes, device.stays, device.files) == (1, None, {})
+
+
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.asyncio
+async def test_a_failed_transfer_of_the_login_s_own_that_strands_the_session_fails_the_item(
+    verb, tmp_path
+):
+    """It names nobody and is denied as it should be, so its part passes; the next call says so,
+    and what the transfer itself said stands beside it."""
+    device = stranded_by(Device, OWN_ROAD, verb)(carrier="ftp", block_as_login=False)
+    with pytest.raises(AssertionError, match=f"after a {verb} naming no user") as failed:
+        await _item(device, tmp_path, cell=Cell("modelled", "ssh", "ftp"))
+    assert not isinstance(failed.value, PartsFailed)
+    assert STRANGER in str(failed.value)
+    assert "did not transfer: " in str(failed.value)
+    assert (device.closes, device.stays, device.files) == (1, None, {})
+
+
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.parametrize("term", ["ssh", "console"])
+@pytest.mark.asyncio
+async def test_a_known_refusal_over_ftp_that_leaves_the_session_another_user_s_fails_the_item(
+    term, verb, tmp_path
+):
+    """otto raises it instead of the owed transfer, which the parts are expected to fail by: the
+    session it leaves is asked all the same, and what is found is no expected failure."""
+    device = stranded_by(Device, "user", verb, user=_OTHER)(carrier="ftp")
+
+    async def logout():
+        await device.close()
+        return _OK
+
+    device.logout = logout
+    with pytest.raises(AssertionError, match=f"after a {verb} as {_OTHER}") as failed:
+        await _item(device, tmp_path, cell=Cell("modelled", term, "ftp"))
+    assert not isinstance(failed.value, PartsFailed)
+    assert (device.closes, device.stays, device.files) == (1, None, {})
+
+
+@pytest.mark.parametrize("verb", ["put", "get"])
+@pytest.mark.parametrize("sudo", [True, False], ids=["staging refusal", "no-sudo refusal"])
+@pytest.mark.asyncio
+async def test_a_known_refusal_on_a_leg_that_leaves_the_session_another_user_s_fails_the_item(
+    sudo, verb, tmp_path
+):
+    """The same of the refusals an elevated transfer on a proxied login is expected to raise."""
+    resolved = _both_legs("nc", sudo, leg_model=stranded_by(Device, "user", verb, user=_PROXY))
+    with pytest.raises(AssertionError, match=f"after a {verb} as {_PROXY}") as failed:
+        await _every_item(resolved, tmp_path)
+    assert not isinstance(failed.value, PartsFailed)
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_a_console_refuses_leaves_the_session_its_login_s_too(tmp_path):
+    """Inside the block the refusal is owed, and so is the login after it."""
+    device = stranded_by(Device, "as_user", "put")(refuses=frozenset({_OTHER}))
+    resets = []
+
+    async def logout():
+        resets.append(device.stays)
+        await device.close()
+        return _OK
+
+    device.logout = logout
+    with pytest.raises(AssertionError, match="naming no user after a put") as failed:
+        await _item(device, tmp_path, **_CONSOLE)
+    assert not isinstance(failed.value, PartsFailed)
+    assert resets == [_OTHER]
 
 
 _SENT = tuple((Path(f"/local/{n}.bin"), f"t{n}") for n in range(contract.SEVERAL))

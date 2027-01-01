@@ -546,10 +546,56 @@ def ssh_default_cell(element: str) -> "Cell":
     term menu has no ``ssh``: the caller needs an ssh host, and another term
     would build a host it cannot use.
     """
+    cell = _offered_ssh_cell(element)
+    if cell is None:
+        raise ValueError(f"{element!r} is not a host offering an ssh term")
+    return cell
+
+
+def _offered_ssh_cell(element: str) -> "Cell | None":
+    """:func:`ssh_default_cell`, or ``None`` where *element*'s term menu has no ``ssh``."""
     host = _unpinned_bed_host(element)
     if not isinstance(host, RemoteHost) or "ssh" not in host.valid_terms:
-        raise ValueError(f"{element!r} is not a host offering an ssh term")
+        return None
     return Cell(element, "ssh", host.transfer)
+
+
+def setup_cell(cell: "Cell") -> "Cell | None":
+    """The cell *cell*'s device is prepared through, apart from the host it judges: its own
+    over ``ssh``, where its lab entry offers ``ssh`` and no hop. ``None`` where files are
+    placed through the judged host itself: a cell over ``ssh``, and a device that is not
+    reached that way.
+
+    THE ONE DECISION of it, for a base cell and, through it, for its legs
+    (:func:`_bed_leg`). Over ``ssh`` an elevated command answers several times sooner than
+    over ``telnet`` or a console, and the judged session carries only what a contract
+    asks of it. A console serves one client, and this is never a second one of it.
+    """
+    if host_data(cell.element, BED_TECH).get("hop") is not None:
+        return None
+    apart = _offered_ssh_cell(cell.element)
+    return None if apart is None or apart.term == cell.term else apart
+
+
+def _prepared(base: ResolvedCell) -> ResolvedCell:
+    """*base* with the setup host :func:`setup_cell` names, and the login it declares.
+
+    Raises:
+        RuntimeError: that login is not *base*'s, as a credential scoped to one protocol can
+            make it: the facts a cell's files are placed by are its own login's.
+    """
+    apart = setup_cell(base.cell)
+    if apart is None:
+        return base
+    login = bed_login(apart.element, apart.term)
+    if login != base.login:
+        raise RuntimeError(
+            f"{base.cell.element}: its lab entry logs in over {apart.term} as {login!r} and over "
+            f"{base.cell.term} as {base.login!r}; the files of a cell are placed as its own login"
+        )
+    return dataclasses.replace(
+        base, open_setup_host=_opener_for(apart), setup_login=login, setup_term=apart.term
+    )
 
 
 def _scratch_for(dest: "Path | None") -> "Callable[[Path], Path] | None":
@@ -695,10 +741,16 @@ def _bed_legs(base: ResolvedCell, entry: "dict[str, Any]", family: str) -> Resol
 
 def _bed_leg(base: ResolvedCell, built: "ResolvedCell | None") -> "ResolvedCell | None":
     """*built*, a leg of *base*, its files placed and removed as root through the base
-    login, which may sudo on every guest where a leg's login may not."""
+    login, which may sudo on every guest where a leg's login may not: by *base*'s own setup
+    host where it has one (:func:`setup_cell`), else by its judged one."""
     if built is None:
         return None
-    return dataclasses.replace(built, open_setup_host=base.open_host, setup_login=base.login)
+    return dataclasses.replace(
+        built,
+        open_setup_host=base.open_setup_host or base.open_host,
+        setup_login=base.login,
+        setup_term=base.setup_term or base.cell.term,
+    )
 
 
 def _transformed_opener(
@@ -958,5 +1010,5 @@ def bed_space() -> "list[ResolvedCell]":
             ),
             route_facts=routes[cell],
         )
-        resolved.append(_bed_legs(base, entry, family_of(host)))
+        resolved.append(_bed_legs(_prepared(base), entry, family_of(host)))
     return resolved

@@ -54,7 +54,8 @@ that leads nowhere, and a put interrupted part way.
 Every file, link, directory and program is placed, proved and removed as root through
 the cell's setup road (``tests/conformance/_owned_files.py``), outside every part; no
 fixture call passes ``user=``. Each part is judged before what it was asked of is
-removed.
+removed. After a put as another user, and after every put that fails, the next call answers
+the login, outside every part (:func:`~tests.conformance._identity.transfer_for`).
 
 The domain is the bed's unix cells, whose file permissions are real
 (:func:`applicable_cell`). Bed venue only (``tests/conformance/_venue.py``,
@@ -80,7 +81,12 @@ from tests.conformance._expected_at import breaks
 from tests.conformance._file_results import Got, failed, failed_saying, keyed_by, shape_pattern
 from tests.conformance._framing import clean
 from tests.conformance._halves import md5_of, md5sum_answer
-from tests.conformance._identity import passing_directions, refused_on_console, root_target
+from tests.conformance._identity import (
+    passing_directions,
+    refused_on_console,
+    root_target,
+    transfer_for,
+)
 from tests.conformance._options import described, fresh_token, proves_files
 from tests.conformance._owned_files import (
     DIR_LISTING_TEMPLATE,
@@ -93,6 +99,7 @@ from tests.conformance._owned_files import (
     owned_file,
     owned_link,
     owned_program,
+    placed_label,
     setup_host,
 )
 from tests.conformance._parts import Parts
@@ -107,7 +114,6 @@ from tests.conformance._transferred import (
     refused_unchanged,
     succeeded,
     token_source,
-    transfer_call,
     transfer_text,
 )
 from tests.conformance._vocabulary import quoted
@@ -328,7 +334,7 @@ async def read_place(
         return parse_place(answer.output, len(paths), len(directories))
     except ValueError as unread:
         raise OwnedFileError(
-            f"{cell_label(resolved)}: reading {list(directories)}: {unread}: {described(answer)}"
+            f"{placed_label(resolved)}: reading {list(directories)}: {unread}: {described(answer)}"
         ) from unread
 
 
@@ -461,7 +467,9 @@ class Placer:
         data = source.read_bytes()
         if before is None:
             before = await read_place(self.setup, self.resolved, directories, watched)
-        got = await transfer_call(self.host, "put", source, Path(path.parent), subject.user)
+        got = await transfer_for(
+            self.host, self.resolved, "put", source, Path(path.parent), user=subject.user
+        )
         after = await read_place(self.setup, self.resolved, directories, watched)
         return Case(got, source, path, len(data), md5_of(data), before, after)
 
@@ -499,7 +507,12 @@ class Placer:
             self._boxes() as (box, side),
             owned_program(self.setup, self.resolved, box, owner=login) as program,
             self._second_name(program.path, side) as other,
-            witness_through(self.resolved, self.setup, path=scratch_file("placement")) as witness,
+            witness_through(
+                self.resolved,
+                self.setup,
+                path=scratch_file("placement"),
+                label=placed_label(self.resolved),
+            ) as witness,
         ):
             directories, watched = (box, side), (program.path, other)
             before = await read_place(self.setup, self.resolved, directories, watched)
@@ -538,7 +551,8 @@ class Placer:
             await wait_for_async(started, _START_WAIT_S, interval=0.2, on_timeout="not started")
         except WaitTimeoutError:
             raise OwnedFileError(
-                f"{self.label}: {program.path} did not start as the witnessed process"
+                f"{placed_label(self.resolved)}: {program.path} did not start as the witnessed "
+                f"process"
             ) from None
 
     async def _runs(self, witness: Witness, before: Place) -> bool:

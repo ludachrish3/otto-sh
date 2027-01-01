@@ -37,6 +37,7 @@ from tests._fixtures import witness_shell
 from tests.conformance._cells import RUNNER_LOCAL_KINDS
 from tests.conformance._entry import issue, on_console, opened
 from tests.conformance._framing import clean_labelled
+from tests.conformance._owned_files import name_what_is_left, opened_apart, unrecovered
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import Vocabulary
@@ -185,22 +186,37 @@ def _observer(resolved: ResolvedCell) -> "tuple[str, str]":
 
 @contextlib.asynccontextmanager
 async def witness_through(
-    resolved: ResolvedCell, runner: BaseHost, *, path: str
+    resolved: ResolvedCell, runner: BaseHost, *, path: str, label: "str | None" = None
 ) -> "AsyncIterator[Witness]":
     """A witness at *path* on a bed cell's host, observed and cleaned up through *runner*'s
     ``run``: the cleanup is armed before the body, so a launch whose reply is lost is still
     stopped where its witness was written before the cleanup ran (the cleanup template says
-    what is not covered), and it signals only the process the witness proves it recorded."""
+    what is not covered), and it signals only the process the witness proves it recorded.
+
+    Where *runner*'s session could not be left as found, the cleanup goes through a new
+    connection (:func:`~tests.conformance._owned_files.opened_apart`), and the error that stops
+    the item names the process where that fails. A failure begins with *label*, the cell's own
+    name by default."""
     state, cleanup = _observer(resolved)
+    named = label or cell_label(resolved)
 
     async def observe_remote() -> str:
         return await _run_template(runner, state, path)
 
     async def clean_remote() -> None:
-        await _run_template(runner, cleanup, path)
+        if unrecovered(runner) is None:
+            await _run_template(runner, cleanup, path)
+            return
+        try:
+            async with opened_apart(resolved) as apart:
+                await _run_template(apart, cleanup, path)
+        except Exception as failed:
+            left = f"{named}: {path} may still be there, and its process may still run: {failed!r}"
+            name_what_is_left(runner, None, [left])
+            raise
 
     async with _cleaned_up(clean_remote, path):
-        yield Witness(path, cell_label(resolved), observe_remote)
+        yield Witness(path, named, observe_remote)
 
 
 async def stop_witnessed(runner: BaseHost, w: Witness, *, exe_inode: "int | None" = None) -> None:

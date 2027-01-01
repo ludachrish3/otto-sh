@@ -23,7 +23,7 @@ parts (:class:`~tests.conformance._parts.Parts`):
   file of the login's beside it is read. Both files are placed before the
   login and removed after it, as root through the cell's setup road
   (``tests/conformance/_owned_files.py``): a console serves one client, so
-  nothing is placed while a login holds it. The readable file is what makes
+  nothing is placed through it while a login holds it. The readable file is what makes
   a refusal count, as the read once opened up does in the command half;
 - ``<role>/login/left``: a login reached by a switch typed from an account
   that is not root (a proxy user, the second user, root by name), left with
@@ -83,7 +83,7 @@ from otto.host.login_proxy import _SU_PROMPT, LoginProxyError
 from otto.result import CommandResult
 from otto.utils import Status, strip_escape_sequences
 from tests._fixtures.labdata import reset_console_line
-from tests.conformance._entry import closed_beside, is_leg, on_console, opened
+from tests.conformance._entry import is_leg, on_console
 from tests.conformance._expected_at import breaks
 from tests.conformance._identity import (
     accounts_proved,
@@ -151,7 +151,7 @@ from tests.conformance._owned_files import (
     owned_file,
     read_command,
     read_refusal,
-    setup_host,
+    setup_host_alone,
 )
 from tests.conformance._parts import Parts
 from tests.conformance._resolved import PROXY, ResolvedCell, Target
@@ -171,19 +171,19 @@ from tests.e2e.host._pty_driver import BANNER
 # 10 s (otto.host.console, ``reset``), with the dial and login beside it: 100 s. That
 # is 453.5 s, for the item's one login.
 #
-# The files: the host and the setup road opened, each behind its connection probe (60 s,
-# tests/conformance/_bed.py), 120 s; two placed, proved, opened up and removed, about
+# The files: the setup host opened, behind its connection probe (60 s,
+# tests/conformance/_bed.py); two placed, proved, opened up and removed, about
 # fourteen elevated calls, and the setup road's who-am-I, each within the 30 s command
-# timeout, 450 s; and the console reset after them, as after a login, 100 s: 670 s.
+# timeout, 450 s; and the console reset after them, as after a login, 100 s: 610 s.
 #
-# The account check before them: the same two opened, 120 s; the who-am-I and one read of
-# the account database, 60 s; and a console reset, 100 s: 280 s.
+# The account check before them: the same one opened, 60 s; the who-am-I and one read of
+# the account database, 60 s; and a console reset, 100 s: 220 s.
 #
-# 1123.5 s at most, for the files and the login, the account check going with a login that
+# 1063.5 s at most, for the files and the login, the account check going with a login that
 # reads none; the mark leaves a tenth over it for what no bound covers (closing the
 # hosts, starting the children). A refused login ends at once and a healthy one in seconds,
 # so the mark is the arithmetic, not the run.
-pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(1240)]
+pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(1170)]
 
 _LOG = logging.getLogger(__name__)
 
@@ -583,7 +583,8 @@ async def leave_line_as_found(resolved: ResolvedCell) -> None:
 
 async def check_accounts(resolved: ResolvedCell, found: "list[str]") -> None:
     """:func:`~tests.conformance._identity.accounts_proved`, asked before a login the server is
-    to refuse, and a console's line then left as found (:func:`reset_line`)."""
+    to refuse, and a console's line then left as found where the check used it
+    (:func:`reset_used_line`)."""
     if not isinstance(login_of(resolved).owed, RefusedLogin):
         return
     ended = False
@@ -591,7 +592,7 @@ async def check_accounts(resolved: ResolvedCell, found: "list[str]") -> None:
         await accounts_proved(resolved)
         ended = True
     finally:
-        await reset_line(resolved, found, after="the account check", ended=ended)
+        await reset_used_line(resolved, found, after="the account check", ended=ended)
 
 
 async def reset_line(
@@ -612,6 +613,16 @@ async def reset_line(
             _LOG.error("after a failure: %s", fault)
 
 
+async def reset_used_line(
+    resolved: ResolvedCell, found: "list[str]", *, after: str, ended: bool
+) -> None:
+    """:func:`reset_line` after a fixture's own work, only where that went through the judged
+    host: a cell with a setup host of its own
+    (:func:`~tests.conformance._owned_files.setup_host_alone`) opened no console."""
+    if resolved.placed_through_judged_host:
+        await reset_line(resolved, found, after=after, ended=ended)
+
+
 @contextlib.asynccontextmanager
 async def placed_files(
     resolved: ResolvedCell, scratch: Path, wanted: bool, found: "list[str]"
@@ -619,11 +630,11 @@ async def placed_files(
     """The two files of the login's, placed and proved before the logins and removed after,
     or nothing, and no host opened, where no login reads them.
 
-    The judged host's own connections are closed once they are placed, so a
-    console's one line is free for the logins; the host reconnects to remove them.
+    The setup host's connections are closed once they are placed, so that where it is the
+    judged host a console's one line is free for the logins; it reconnects to remove them.
     Whatever happened, placement failed or the removal's own logout did not take, a
-    console's line is then reset to its login prompt, its failure going where
-    :func:`reset_line` puts it (*found*, or logged beside a failure).
+    console's line it used is then reset to its login prompt (:func:`reset_used_line`), its
+    failure going where :func:`reset_line` puts it (*found*, or logged beside a failure).
     """
     if not wanted:
         yield None
@@ -632,18 +643,16 @@ async def placed_files(
     ended = False
     try:
         async with (
-            closed_beside(opened(resolved), cell_label(resolved)) as host,
-            setup_host(host, resolved) as setup,
+            setup_host_alone(resolved) as setup,
             owned_file(setup, resolved, scratch, owner=resolved.login) as secret,
             owned_file(setup, resolved, scratch, owner=resolved.login) as readable,
         ):
             await opened_up(setup, resolved, readable)
             await setup.close()
-            await host.close()
             yield Files(secret=secret, readable=readable)
         ended = True
     finally:
-        await reset_line(resolved, found, after="the file cleanup", ended=ended)
+        await reset_used_line(resolved, found, after="the file cleanup", ended=ended)
 
 
 async def see_login(

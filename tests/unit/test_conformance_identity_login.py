@@ -71,6 +71,10 @@ def _cell(**facts) -> ResolvedCell:
     return dataclasses.replace(base, **facts)
 
 
+def _never_opened():
+    raise AssertionError("this host is not to be opened")
+
+
 def _logins_asked(resolved: ResolvedCell) -> "list[login_contract.Asked]":
     """What each login of *resolved*'s items owes, in the order the row asks them."""
     words = selection_for(row_of("identity-login")).logins
@@ -551,6 +555,24 @@ async def test_the_account_check_leaves_a_console_s_line_as_found(monkeypatch, t
     await login_contract.check_accounts(resolved, found)
     assert found == []
     assert line.resets == (1 if term == "console" else 0)
+
+
+@pytest.mark.asyncio
+async def test_the_account_check_opens_no_console_where_the_device_has_another_way_in(monkeypatch):
+    """The accounts are read through the setup host, proved to be the login, and nothing else."""
+    watch_mints()
+    line, host = _ConsoleLine("shell"), _AccountHost(0)
+    monkeypatch.setattr(labdata, "make_console_host", line.host)
+    beside = _bare_cell(
+        "console",
+        open_host=_never_opened,
+        open_setup_host=lambda: contextlib.nullcontext(host),
+        setup_login=_LOGIN,
+    )
+    await login_contract.check_accounts(_asking(beside, _BARE), [])
+    assert line.resets == 0
+    assert host.asked[0] == POSIX.whoami_command
+    assert any(command.startswith("getent passwd") for command in host.asked[1:])
 
 
 @pytest.mark.asyncio
@@ -1360,7 +1382,7 @@ def _probed(_resolved):
 
 def _on_line(monkeypatch, line: _ConsoleLine) -> None:
     monkeypatch.setattr(labdata, "make_console_host", line.host)
-    monkeypatch.setattr(login_contract, "opened", _probed)
+    monkeypatch.setattr(login_contract, "setup_host_alone", _probed)
 
 
 def _seen_by(monkeypatch, terminal, log_in=None, asked=_PROXIED, resolved=None):
@@ -1576,7 +1598,7 @@ def _scripted_logins(monkeypatch, recovered):
     monkeypatch.setattr(login_contract, "login_capture", capture)
     monkeypatch.setattr(login_contract, "leave_line_as_found", recover)
     monkeypatch.setattr(_login_seen, "typed_value", lambda *_args: _value(_LOGIN))
-    monkeypatch.setattr(login_contract, "opened", _no_file_placed)
+    monkeypatch.setattr(login_contract, "setup_host_alone", _no_file_placed)
     monkeypatch.setattr(login_contract, "OPEN_S", 1.0)
     monkeypatch.setattr(_login_session, "OPEN_S", 1.0)
 
@@ -1792,30 +1814,19 @@ def test_a_prompt_offer_is_drawn_in_the_cell_s_own_shape():
 
 
 def _placement(monkeypatch, *, fails: bool, breaks: bool = False) -> "_ConsoleLine":
-    """The files' placement on a scripted console line left at a shell by the setup host's
+    """The files' placement through a console, its line left at a shell by the setup host's
     removal; where *fails*, placing the first file raises; where *breaks*, the line's reset
-    raises. Each host's close and each context's exit is logged in the line's order."""
+    raises. The setup host's closes are logged in the line's order."""
     line = _ConsoleLine("shell", breaks=breaks)
     monkeypatch.setattr(labdata, "make_console_host", line.host)
 
     class _Host:
-        def __init__(self, name: str) -> None:
-            self.name = name
-
         async def close(self) -> None:
-            line.order.append(f"{self.name} closed")
+            line.order.append("setup closed")
 
     @contextlib.asynccontextmanager
-    async def opened(_resolved):
-        host = _Host("host")
-        try:
-            yield host
-        finally:
-            await host.close()
-
-    @contextlib.asynccontextmanager
-    async def setup_host(_host, _resolved):
-        setup = _Host("setup")
+    async def setup_host_alone(_resolved):
+        setup = _Host()
         try:
             yield setup
         finally:
@@ -1832,8 +1843,7 @@ def _placement(monkeypatch, *, fails: bool, breaks: bool = False) -> "_ConsoleLi
     async def opened_up(*_args):
         pass
 
-    monkeypatch.setattr(login_contract, "opened", opened)
-    monkeypatch.setattr(login_contract, "setup_host", setup_host)
+    monkeypatch.setattr(login_contract, "setup_host_alone", setup_host_alone)
     monkeypatch.setattr(login_contract, "owned_file", owned_file)
     monkeypatch.setattr(login_contract, "opened_up", opened_up)
     return line
@@ -1845,8 +1855,19 @@ async def test_the_line_is_reset_after_the_files_are_removed(monkeypatch, tmp_pa
     async with login_contract.placed_files(_console_cell(), tmp_path, True, []) as files:
         assert files is not None
     assert (line.state, line.resets) == ("login", 1)
-    assert line.order[-1] == "reset"
-    assert {"host closed", "setup closed"} <= set(line.order[:-1])
+    assert line.order == ["setup closed", "setup closed", "reset"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_files_placed_beside_a_console_leave_its_line_alone(monkeypatch, tmp_path, fails):
+    """A console whose device is prepared another way was never used, so it is not reset."""
+    line = _placement(monkeypatch, fails=fails)
+    beside = dataclasses.replace(_console_cell(), open_setup_host=_never_opened, setup_login=_LOGIN)
+    with pytest.raises(AssertionError) if fails else contextlib.nullcontext():
+        async with login_contract.placed_files(beside, tmp_path, True, []):
+            assert line.order == ["setup closed"], "the files are placed, then the host closed"
+    assert line.resets == 0
 
 
 @pytest.mark.asyncio
@@ -1856,7 +1877,7 @@ async def test_the_line_is_reset_after_a_failed_placement(monkeypatch, tmp_path)
         async with login_contract.placed_files(_console_cell(), tmp_path, True, []):
             pass
     assert (line.state, line.resets) == ("login", 1)
-    assert line.order == ["setup closed", "host closed", "reset"]
+    assert line.order == ["setup closed", "reset"]
 
 
 def test_a_drop_with_no_exit_echoed_is_a_surprise():

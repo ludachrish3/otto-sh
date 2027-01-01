@@ -5384,6 +5384,142 @@ def test_the_bed_proxied_legs_are_the_unix_guests_over_ssh_and_telnet() -> None:
     ), "test2 has no console cell, so its exclusion from the leg is vacuous"
 
 
+#: The bed cells whose files are placed over ssh, beside the host they judge: a device that
+#: answers ssh itself, reached by another term.
+_PLACED_OVER_SSH = {
+    ("test1", "telnet"),
+    ("test2", "telnet"),
+    ("test2", "console"),
+    ("test3", "telnet"),
+}
+
+
+def _leg_s_road(leg: ResolvedCell, base: ResolvedCell) -> bool:
+    """Whether *leg*'s files go the way *base*'s do, as the base login: over ssh where *base*'s
+    go over ssh, else through *base*'s own host."""
+    return (
+        leg.open_setup_host is (base.open_setup_host or base.open_host)
+        and leg.setup_login == base.login
+        and leg.setup_term == (base.setup_term or base.cell.term)
+    )
+
+
+@contextlib.contextmanager
+def _hosts_opened() -> "Iterator[list[BaseHost]]":
+    """Every host a bed opener builds meanwhile, in order; none of them is dialed."""
+    from tests.conformance import _bed
+
+    built: "list[BaseHost]" = []
+    honest = _bed.build_bed_host
+
+    def build(*args, **kwargs):
+        built.append(honest(*args, **kwargs))
+        raise ConnectionAbortedError("built, not dialed")
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(_bed, "build_bed_host", build)
+        yield built
+
+
+async def _host_of(opener) -> "BaseHost":
+    """The one host *opener* builds, not dialed."""
+    with _hosts_opened() as built, pytest.raises(ConnectionAbortedError):
+        async with opener():
+            pass
+    (host,) = built
+    return host
+
+
+@pytest.mark.asyncio
+async def test_a_device_that_answers_ssh_has_its_files_placed_over_ssh() -> None:
+    """Which bed cells have a setup host beside the judged one, and that each is the device's
+    own, over ssh, as the judged host's login; so a console is never given a second client."""
+    beside = {(r.cell.element, r.cell.term) for r in bed_space() if r.open_setup_host is not None}
+    assert beside == _PLACED_OVER_SSH
+    for resolved in bed_space():
+        label = cell_label(resolved)
+        if resolved.open_setup_host is None:
+            assert resolved.setup_login is None, label
+            continue
+        assert (resolved.setup_login, resolved.setup_term) == (resolved.login, "ssh"), label
+        setup, judged = [
+            await _host_of(opener) for opener in (resolved.open_setup_host, resolved.open_host)
+        ]
+        assert (setup.term, setup.hop) == ("ssh", None), label
+        assert (setup.id, judged.term) == (judged.id, resolved.cell.term), label
+
+
+@pytest.mark.asyncio
+async def test_every_bed_leg_s_files_go_the_way_its_base_cell_s_do() -> None:
+    """Over telnet no leg's are placed over telnet any more; over ssh they are as they were."""
+    from tests.conformance._entry import ALL_LEGS, leg_of, with_entry
+
+    asked = 0
+    for base in bed_space():
+        legs = (leg_of(with_entry(base, RUN), name) for name in ALL_LEGS)
+        for leg in filter(None, legs):
+            asked += 1
+            assert _leg_s_road(leg, base), cell_label(leg)
+            assert (await _host_of(leg.open_setup_host)).term == "ssh", cell_label(leg)
+    assert asked
+
+
+@pytest.mark.parametrize(
+    ("changed", "over_ssh"),
+    [
+        ({}, True),
+        ({"valid_terms": ["telnet", "console"]}, False),
+        ({"hop": "test1"}, False),
+    ],
+    ids=["as the lab declares it", "no ssh", "behind a hop"],
+)
+def test_the_lab_entry_decides_whether_files_are_placed_over_ssh(
+    monkeypatch, changed, over_ssh
+) -> None:
+    """The entry's own facts, for a device of any name: that it offers ssh, and no hop."""
+    from tests.conformance import _bed
+
+    honest = _bed.host_data
+    entry = {**honest("test3", _bed.BED_TECH), **changed}
+    monkeypatch.setattr(
+        _bed,
+        "host_data",
+        lambda element, tech: entry if element == "test3" else honest(element, tech),
+    )
+    found = _bed.setup_cell(Cell("test3", "telnet", "ftp"))
+    assert (found is not None) is over_ssh
+    assert _bed.setup_cell(Cell("test3", "ssh", "ftp")) is None
+
+
+@pytest.mark.parametrize(
+    ("scoped_to", "login", "refused"),
+    [("ssh", "test", True), ("telnet", "test", True), ("ssh", "vagrant", False)],
+)
+def test_a_setup_host_that_would_log_in_as_another_account_is_refused(
+    monkeypatch, scoped_to, login, refused
+) -> None:
+    """A credential scoped to one protocol can make the device's login over ssh another than the
+    judged one; the account that places the files is the one the cell's facts are about."""
+    from tests.conformance import _bed
+
+    honest = _bed.host_data
+    base = _bed.resolved_bed_cell("test3", "telnet", "ftp")
+    entry = dict(honest("test3", _bed.BED_TECH))
+    scoped = {"login": login, "password": "p", "protocols": [scoped_to]}
+    entry["creds"] = [scoped, *entry["creds"]]
+    monkeypatch.setattr(
+        _bed,
+        "host_data",
+        lambda element, tech: entry if element == "test3" else honest(element, tech),
+    )
+    judged = dataclasses.replace(base, login=_bed.bed_login("test3", "telnet"))
+    if not refused:
+        assert _bed._prepared(judged).setup_login == judged.login == "vagrant"
+        return
+    with pytest.raises(RuntimeError, match=r"test3.*over ssh.*'(test|vagrant)'.*'(test|vagrant)'"):
+        _bed._prepared(judged)
+
+
 def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> None:
     """Login ``test`` through ``vagrant``: proxied, second user ``vagrant``, mysql still reachable.
 
@@ -5411,11 +5547,8 @@ def test_the_bed_proxied_legs_read_their_facts_off_the_transformed_entry() -> No
         assert leg.proxy_users == _BED_LEG_PROXY_USERS[base.cell.element], label
         assert (leg.hooked, leg.open_shell_host, leg.proxied) == (False, None, None), label
         # Files are placed as root through the base login, which may sudo
-        # where the leg's own login may not; a base cell uses itself.
-        assert leg.open_setup_host is base.open_host, label
-        assert leg.setup_login == base.login, label
-        assert base.open_setup_host is None, label
-        assert base.setup_login is None, label
+        # where the leg's own login may not.
+        assert _leg_s_road(leg, base), label
         assert (leg.cell, leg.kind, leg.family, leg.entry) == (
             base.cell,
             base.kind,
@@ -5457,7 +5590,7 @@ def test_the_bed_chained_legs_walk_the_declared_proxy_user_to_the_proxied_login(
         assert (leg.leg, leg.proxied_login, leg.switch_user) == (CHAINED, True, "vagrant"), label
         assert leg.login_sudo == proxied.login_sudo, label
         assert leg.proxy_users == _BED_LEG_PROXY_USERS[element], label
-        assert (leg.open_setup_host, leg.setup_login) == (base.open_host, base.login), label
+        assert _leg_s_road(leg, base), label
         assert (leg.hooked, leg.proxied, leg.chained) == (False, None, None), label
         cell = base.cell
         assert label == f"bed-unix+chained[{element}:{cell.term}:{cell.transfer}:run]"
@@ -5770,7 +5903,7 @@ def test_the_bed_own_credential_legs_exist_exactly_over_a_transfer_that_signs_in
         ), label
         assert leg.switch_user == base.switch_user, label
         assert leg.login_sudo == base.login_sudo, label
-        assert (leg.open_setup_host, leg.setup_login) == (base.open_host, base.login), label
+        assert _leg_s_road(leg, base), label
         assert (leg.proxied, leg.chained, leg.own_credential) == (None, None, None), label
         assert label == f"bed-unix+own-credential[{cell.element}:{cell.term}:{cell.transfer}:run]"
     assert built, "no bed cell has an own-credential leg"
@@ -6747,13 +6880,14 @@ async def test_a_lost_call_whose_recovery_fails_stops_the_item(
     cell = _bed_shaped_cell(RUN, "answers")
     stops = not recovers and isinstance(lost, Exception)
     with pytest.raises(UnrecoveredError if stops else type(lost)) as failed:
-        await _identity.after_refusal(host, cell, refused)
+        await _identity.after_refusal(host, cell, refused, "a put as someone")
     assert recovered == [recovers]
     assert (_owned_files.unrecovered(host) is None) is recovers
     if stops:
         assert failed.value.__cause__ is lost
         assert "closing the host failed" in str(failed.value)
         assert "the session is gone" in str(failed.value)
+        assert "a put as someone or the one after it" in str(failed.value)
         return
     assert failed.value is lost
 

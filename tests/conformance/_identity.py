@@ -29,7 +29,9 @@ offer the judge of the refusal, and of the next call, the same made values
 half and the named user's path contract both read whose a leg's transfer naming no user is
 where it is another account's (``broken_road``), and how a leg
 is opened (``opened_leg``); both read what a console owes a transfer for a user it refuses
-(``owed_console_refusal``) and judge it (``judge_transfer_refused``).
+(``owed_console_refusal``) and judge it (``judge_transfer_refused``). Those two and the put
+placement contract make a transfer, and the plain call after one that names another user, in
+one sequence (``transfer_for``).
 """
 
 import contextlib
@@ -58,7 +60,6 @@ from tests.conformance._entry import (
     closed_beside,
     is_leg,
     on_console,
-    opened,
 )
 from tests.conformance._framing import clean
 from tests.conformance._halves import ACCOUNT_TEMPLATE, InstrumentError, refuses
@@ -72,6 +73,7 @@ from tests.conformance._options import (
     Got,
     Refusal,
     ServerRefusal,
+    caught_refusal,
     completed,
     described,
     issue_as,
@@ -86,9 +88,11 @@ from tests.conformance._owned_files import (
     OwnedFileError,
     UnrecoveredError,
     as_root,
+    placed_label,
     prove_login,
     record_unrecovered,
     setup_host,
+    setup_host_alone,
 )
 from tests.conformance._parts import passes
 from tests.conformance._resolved import (
@@ -102,7 +106,7 @@ from tests.conformance._resolved import (
 )
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import opens_its_own_ssh, signs_in_for_itself
-from tests.conformance._transferred import failed_result, transfer_text
+from tests.conformance._transferred import failed_result, succeeded, transfer_call, transfer_text
 
 _LOG = logging.getLogger(__name__)
 
@@ -218,7 +222,7 @@ async def prove_accounts(setup: BaseHost, resolved: ResolvedCell) -> None:
             continue
         element = resolved.host_element
         raise OwnedFileError(
-            f"{cell_label(resolved)}: the lab declares {target.user!r} on {element} and "
+            f"{placed_label(resolved)}: the lab declares {target.user!r} on {element} and "
             f"`{found.command}` found no such account there ({described(found)}); provision it "
             f"with `vagrant provision {read_hosts()['host'][element]['name']} --provision-with "
             f'"{BASE_PROVISIONER}"` or, where the bed is containers, by running '
@@ -228,15 +232,13 @@ async def prove_accounts(setup: BaseHost, resolved: ResolvedCell) -> None:
 
 
 async def accounts_proved(resolved: ResolvedCell) -> None:
-    """:func:`prove_accounts` on a host opened for it and closed after, for a contract whose
-    logins are made in children: nothing, and no host opened, where the cell declares no
-    login the server refuses. A console's line is the caller's to leave as found."""
+    """:func:`prove_accounts` on a host opened for it and closed after
+    (:func:`~tests.conformance._owned_files.setup_host_alone`), for a contract whose logins
+    are made in children: nothing, and no host opened, where the cell declares no login the
+    server refuses. A console's line is the caller's to leave as found."""
     if not server_refused_targets(resolved):
         return
-    async with (
-        closed_beside(opened(resolved), cell_label(resolved)) as host,
-        setup_host(host, resolved) as setup,
-    ):
+    async with setup_host_alone(resolved) as setup:
         await prove_accounts(setup, resolved)
 
 
@@ -319,12 +321,12 @@ class AfterRefusal:
 
 
 async def after_refusal(
-    host: BaseHost, resolved: ResolvedCell, refuse: "Callable[[], Awaitable[Any]]"
+    host: BaseHost, resolved: ResolvedCell, refuse: "Callable[[], Awaitable[Any]]", what: str
 ) -> AfterRefusal:
-    """THE ONE SEQUENCE of a call that is refused: *refuse* makes it, a call naming no user
-    follows, and the device is left as found (:func:`leave_as_found`) unless that one answered
-    exactly the login, as the judges read it (:func:`judge_owed`): a refused call can leave its
-    session at a prompt, or as someone else.
+    """THE ONE SEQUENCE of a call that is refused: *refuse* makes it, *what* in a failure's
+    words, a call naming no user follows, and the device is left as found
+    (:func:`leave_as_found`) unless that one answered exactly the login, as the judges read it
+    (:func:`judge_owed`): a refused call can leave its session at a prompt, or as someone else.
 
     The device is left as found on any way out, a cancellation included, so no later call and
     no later item meets that session. A fault doing so is given back for the caller, which
@@ -345,7 +347,7 @@ async def after_refusal(
         if fault is None:
             raise
         raise UnrecoveredError(
-            f"{label}: a refused call or the one after it {described(lost)}; and leaving the "
+            f"{label}: {what} or the one after it {described(lost)}; and leaving the "
             f"device as found then failed: {fault!r}",
             record_unrecovered(host, fault),
         ) from lost
@@ -390,11 +392,93 @@ async def _recovery_fault(host: BaseHost, resolved: ResolvedCell) -> "BaseExcept
 
 
 def judge_login_after(seen: AfterRefusal, resolved: ResolvedCell, label: str, what: str) -> None:
-    """The call after the refused one (*what*) answered the login, so no session was left at a
+    """The call after *what* answered the login, so no session was left at a
     prompt or as anyone else."""
     judge_owed(
         seen.after, Answer(resolved.login or ""), label, f"a call naming no user after {what}"
     )
+
+
+async def login_answers_next(
+    host: BaseHost, resolved: ResolvedCell, what: str, transferred: Got
+) -> None:
+    """The call right after *what*, a transfer that gave *transferred*, plain and naming no
+    user, answers the login: *host*'s own session is no other user's. Else the device is left
+    as found, in the sequence a refused call takes (:func:`after_refusal`), and what the
+    transfer said where it did not succeed is part of the failure.
+
+    Asked of the judged host itself and outside every part, so it fails an item as itself. A
+    fixture's commands cannot stand in for it: they go through a host of their own where the
+    cell has one, and elevated.
+
+    Raises:
+        AssertionError: it answered another account, or nothing usable
+            (:class:`~tests.conformance._owned_files.UnrecoveredError` where the device could
+            not be left as found either).
+    """
+
+    async def made_already() -> Got:
+        return transferred
+
+    label = cell_label(resolved)
+    seen = await after_refusal(host, resolved, made_already, what)
+    stop_unrecovered(host, seen, label, what)
+    if not succeeded(transferred):
+        what = f"{what}, which did not transfer: {transfer_text(transferred)}"
+    judge_login_after(seen, resolved, label, what)
+
+
+async def transfer_for(
+    host: BaseHost,
+    resolved: ResolvedCell,
+    verb: str,
+    source: "Path | list[Path]",
+    dest_dir: Path,
+    *,
+    user: "str | None" = None,
+    block: "str | None" = None,
+    refusal: "Refusal | None" = None,
+    known: "Refusal | None" = None,
+    making: "Callable[[], None]" = lambda: None,
+) -> Any:
+    """:func:`~tests.conformance._transferred.transfer_call` naming *user*, inside
+    ``as_user()`` for *block* where one is given: its result, or the error it raised where that
+    is of the class *refusal* names (:func:`~tests.conformance._options.caught_refusal`) or is
+    *known*, what a filed defect raises instead of what is owed: THE ONE SEQUENCE of a transfer
+    that may name another user or owe a refusal.
+
+    After one that names another user, by either road, made or refused, and after any that did
+    not succeed, the login's own too, the next call on *host* is asked who it is
+    (:func:`login_answers_next`), before anything else is: a transfer that leaves the session
+    another user's fails the item, whatever its parts are expected to do. A login the
+    server refuses is the exception, whose caller makes that call in a part of its own
+    (:func:`after_refusal`).
+
+    Any other error is raised as itself, and so is one of entering or leaving the block.
+    *making* is called as the transfer is made: a block that is not entered makes none. Only
+    these are inside the block, since a fixture's own steps may run on this very host."""
+
+    async def made() -> Any:
+        making()
+        try:
+            return await transfer_call(host, verb, source, dest_dir, user)
+        except Exception as error:  # noqa: BLE001 - caught_refusal raises what is not owed
+            if known is not None and known.matches(error):
+                return error
+            return caught_refusal(error, refusal)
+
+    if block is None:
+        got = await made()
+    else:
+        async with host.as_user(user=block):
+            got = await made()
+    names_another = user is not None or block is not None
+    if (names_another or not succeeded(got)) and not isinstance(refusal, ServerRefusal):
+        road = "naming no user" if user is None else f"as {user}"
+        if block is not None:
+            road = f"inside as_user() for {block}"
+        await login_answers_next(host, resolved, f"a {verb} {road}", got)
+    return got
 
 
 def dials_a_named_user(resolved: ResolvedCell) -> bool:
@@ -702,7 +786,7 @@ def broken_road(leg: ResolvedCell) -> str:
 
 @contextlib.asynccontextmanager
 async def opened_leg(leg: ResolvedCell) -> "AsyncIterator[tuple[BaseHost, BaseHost]]":
-    """*leg*'s own host, open, and the host its files are placed through, the base cell's
+    """*leg*'s own host, open, and the host its files are placed through, as the base cell's
     login, each proved to be the account it is declared to be.
 
     A terminal that is another account's is no leg: one whose proxy was skipped, or that took

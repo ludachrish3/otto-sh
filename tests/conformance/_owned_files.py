@@ -9,13 +9,15 @@ and any account may write, with no group fact needed) and a directory of a
 given owner and mode (:func:`owned_dir`), and reads what lands as root
 (:func:`file_state`, :func:`entries`).
 
-Everything goes through a SETUP HOST (:func:`setup_host`): the judged host
-itself on a base cell, the base cell's login on a leg, whose own login may be
-unable to elevate. Every step is elevated (``sudo=True``), so the owner can
-be any account and root's read is proved, not assumed. On a base cell that
-elevation is the login's own ``sudo=True``, the road a contract also judges:
-if it does not reach root, root's read of the token fails as a fixture
-fault, before any part is judged.
+Everything goes through a SETUP HOST (:func:`setup_host`): one opened for it
+where the cell has one (a device that answers ``ssh``, judged over another
+term; a leg, whose own login may be unable to elevate), else the judged host
+itself. Every step is elevated (``sudo=True``), so the owner can be any account
+and root's read is proved, not assumed. Through the judged host that elevation
+is the login's own ``sudo=True``, the road a contract also judges: if it does
+not reach root, root's read of the token fails as a fixture fault, before any
+part is judged. What a contract owes of ``sudo=True`` it asks itself, on the
+judged host: no placement here is evidence of it.
 
 The judges of a read live here too, shared by every contract that reads such
 a file (:func:`judge_refused`, :func:`judge_read`).
@@ -199,13 +201,24 @@ def owner_and_mode(owner: str, mode: int) -> str:
 
 @contextlib.asynccontextmanager
 async def setup_host(host: BaseHost, resolved: ResolvedCell) -> AsyncIterator[BaseHost]:
-    """The host files are placed through: *host* itself, or the cell's setup road.
-
-    *host* is the judged host, already open
-    (:attr:`~tests.conformance._resolved.ResolvedCell.open_setup_host`).
-    """
-    if resolved.open_setup_host is None:
+    """The host files are placed through: *host*, the judged one, already open, or the cell's
+    own setup host (:attr:`~tests.conformance._resolved.ResolvedCell.open_setup_host`)."""
+    if resolved.placed_through_judged_host:
         yield host
+        return
+    async with setup_host_alone(resolved) as setup:
+        yield setup
+
+
+@contextlib.asynccontextmanager
+async def setup_host_alone(resolved: ResolvedCell) -> AsyncIterator[BaseHost]:
+    """:func:`setup_host` for a contract that has no judged host open, because it makes its
+    connections in children: the cell's setup host, proved to be its login, and only where the
+    cell has none the judged host, opened for it. A console that has a setup host is left
+    alone."""
+    if resolved.placed_through_judged_host:
+        async with closed_beside(opened(resolved), cell_label(resolved)) as host:
+            yield host
         return
     async with closed_beside(resolved.open_setup_host(), cell_label(resolved)) as setup:
         await _prove_setup_login(setup, resolved)
@@ -222,13 +235,15 @@ async def _prove_setup_login(setup: BaseHost, resolved: ResolvedCell) -> None:
     declared = resolved.setup_login
     if declared is None:
         raise OwnedFileError(f"{cell_label(resolved)}: a setup road needs a declared login")
-    await prove_login(setup, resolved, declared, "the setup road")
+    await prove_login(setup, resolved, declared, "the setup road", label=placed_label(resolved))
 
 
-async def prove_login(host: BaseHost, resolved: ResolvedCell, login: str, road: str) -> None:
+async def prove_login(
+    host: BaseHost, resolved: ResolvedCell, login: str, road: str, *, label: "str | None" = None
+) -> None:
     """*host*, *road* in the failure's words, answers as *login*, asked through ``run``, the
     road every placement here takes. THE ONE PROOF of the account a road is, made before
-    anything is asked of it.
+    anything is asked of it. The failure begins with *label*, the cell's own name by default.
 
     Raises:
         OwnedFileError: the cell has no who-am-I command, or the road answered another
@@ -236,7 +251,7 @@ async def prove_login(host: BaseHost, resolved: ResolvedCell, login: str, road: 
     """
     answered_as = await road_answer(host, resolved)
     if login_answered(answered_as) != login:
-        _refuse(resolved, f"{road} must answer as {login!r}", answered_as)
+        raise _fault(label or cell_label(resolved), f"{road} must answer as {login!r}", answered_as)
 
 
 async def road_answer(host: BaseHost, resolved: ResolvedCell) -> CommandResult:
@@ -272,8 +287,23 @@ async def _framed(setup: BaseHost, resolved: ResolvedCell, command: str) -> Comm
     return clean((await setup.run(command, sudo=True)).only, resolved, command)
 
 
+def placed_label(resolved: ResolvedCell) -> str:
+    """The cell's name as a fault of placing, reading or removing its files says it: THE ONE
+    SPELLING. Where that went through a host of its own, the name says so and over which term,
+    since the cell's name alone says the judged host's."""
+    label = cell_label(resolved)
+    if resolved.placed_through_judged_host:
+        return label
+    over = f" over {resolved.setup_term}" if resolved.setup_term else ""
+    return f"{label}, through its setup host{over}"
+
+
+def _fault(label: str, what: str, result: CommandResult) -> OwnedFileError:
+    return OwnedFileError(f"{label}: {what}: `{result.command}` {answered(result)}")
+
+
 def _refuse(resolved: ResolvedCell, what: str, result: CommandResult) -> NoReturn:
-    raise OwnedFileError(f"{cell_label(resolved)}: {what}: `{result.command}` {answered(result)}")
+    raise _fault(placed_label(resolved), what, result)
 
 
 def owner_template(owner: str) -> str:
@@ -385,7 +415,7 @@ async def _removed(
     """
     if unrecovered(setup) is not None:
         return await _removed_apart(resolved, path, command)
-    label = cell_label(resolved)
+    label = placed_label(resolved)
     try:
         got = (await removal_answers(setup, {path: command}, sudo=True))[path]
         if isinstance(got, CommandResult):
@@ -444,6 +474,19 @@ class UnrecoveredError(AssertionError):
         return "\n".join([super().__str__(), *self.state.outstanding])
 
 
+def name_what_is_left(
+    setup: BaseHost, stopped: "Unrecovered | None", left: "Sequence[str]"
+) -> None:
+    """Keep *left*, why what was placed is still there, with the session that could not be left
+    as found (:attr:`Unrecovered.outstanding`), so the :class:`UnrecoveredError` that stops the
+    item names it; nothing where there is no such session. It is *setup*'s own, or, where files
+    are placed through a host apart, the judged host's: *stopped*, the state of the error on its
+    way out. THE ONE PLACE a cleanup does so."""
+    state = unrecovered(setup) or stopped
+    if state is not None:
+        state.outstanding.extend(left)
+
+
 @contextlib.asynccontextmanager
 async def _removed_on_exit(
     setup: BaseHost, resolved: ResolvedCell, path: PurePath, command: str
@@ -453,16 +496,19 @@ async def _removed_on_exit(
 
     A failure to remove it is raised once the body passed, and logged beside the
     body's own failure otherwise, as is a removal that was itself cancelled. Entered only once
-    this call has created *path*. What is still there once *setup*'s session could not be left
-    as found is also kept with that (:attr:`Unrecovered.outstanding`), which
-    :class:`UnrecoveredError` names.
+    this call has created *path*. What is still there once the judged session could not be left
+    as found is also named in the error that stops the item (:func:`name_what_is_left`).
     """
     passed = False
+    stopped: "Unrecovered | None" = None
     try:
         yield
         passed = True
+    except UnrecoveredError as stop:
+        stopped = stop.state
+        raise
     finally:
-        left: "str | None" = f"{cell_label(resolved)}: {path} may still be there: not removed"
+        left: "str | None" = f"{placed_label(resolved)}: {path} may still be there: not removed"
         ended = False
         try:
             left = await _removed(setup, resolved, path, command)
@@ -470,25 +516,39 @@ async def _removed_on_exit(
         finally:
             if left is not None and not (passed and ended):
                 _LOG.error("after a failure, %s was not cleanly removed: %s", path, left)
-                state = unrecovered(setup)
-                if state is not None:
-                    state.outstanding.append(left)
+                name_what_is_left(setup, stopped, [left])
     if left is not None:
         raise OwnedFileError(left)
 
 
+@contextlib.asynccontextmanager
+async def opened_apart(resolved: ResolvedCell) -> AsyncIterator[BaseHost]:
+    """A new connection to the judged host, proved to be the login: what a cleanup goes through
+    where the host it would use could not be left as found (:func:`unrecovered`).
+
+    Raises:
+        OwnedFileError: it is not the login's, or the cell is over a console, which serves one
+            client, that host: nothing is sent to it at all.
+    """
+    label = cell_label(resolved)
+    if on_console(resolved):
+        raise OwnedFileError(f"{label}: no other connection can reach a console")
+    async with closed_beside(opened(resolved), label) as apart:
+        await prove_login(apart, resolved, resolved.login or "", "the cleanup's connection")
+        yield apart
+
+
 async def _removed_apart(resolved: ResolvedCell, path: PurePath, command: str) -> "str | None":
     """:func:`_removed` where the host it would go through is the judged one, and its session
-    could not be left as found: through a new connection proved to be the login. A console
-    serves one client, that host, so there nothing is sent at all. A fault closing that
+    could not be left as found: through a new connection (:func:`opened_apart`), and on a
+    console not at all. A fault closing that
     connection once it removed the file is logged, since nothing is left. Never raises."""
     label = cell_label(resolved)
     if on_console(resolved):
         return f"{label}: {path} is still there, on a console no other connection can reach"
     asked, left = False, None
     try:
-        async with closed_beside(opened(resolved), label) as apart:
-            await prove_login(apart, resolved, resolved.login or "", "the cleanup's connection")
+        async with opened_apart(resolved) as apart:
             left = await _removed(apart, resolved, path, command)
             asked = True
     except Exception as failed:  # noqa: BLE001 - a cleanup reports, it does not raise here
@@ -605,7 +665,7 @@ async def present(setup: BaseHost, resolved: ResolvedCell, path: PurePath) -> bo
     words = resolved.vocabulary
     template = words.anything_at_template
     if template is None:
-        raise OwnedFileError(f"{cell_label(resolved)}: the vocabulary cannot ask what is there")
+        raise OwnedFileError(f"{placed_label(resolved)}: the vocabulary cannot ask what is there")
     command = template.format(path=quoted(words, path))
     asked = await as_root(setup, resolved, command)
     if asked.retcode == 0:
@@ -898,7 +958,9 @@ async def owned_dir(
     async with _removed_on_exit(setup, resolved, directory.path, removal):
         await _owned_and_moded(setup, resolved, directory)
         if await entries(setup, resolved, directory.path) != []:
-            raise OwnedFileError(f"{cell_label(resolved)}: {directory.path} is not empty as placed")
+            raise OwnedFileError(
+                f"{placed_label(resolved)}: {directory.path} is not empty as placed"
+            )
         yield directory
 
 

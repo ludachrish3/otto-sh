@@ -380,17 +380,22 @@ class ResolvedCell:
     """How a contract reaches this cell's device to place and remove files as root,
     apart from the host it judges; ``None`` means through the judged host itself.
 
-    ``None`` on a base cell, whose own login is the setup road, so a console
-    that serves one client never gets a second. On a bed leg it is its base
-    cell's :attr:`open_host`: the leg's own login may be unable to elevate
-    (test2 refuses ``test``), and the base login can. A hermetic leg
-    gets none: its login is the stand-in, and no contract places a file
-    there."""
+    On a bed cell over another term than ``ssh`` it is the device's own ``ssh``, where
+    the lab entry offers that and no hop (``tests/conformance/_bed.py``, ``setup_cell``);
+    ``None`` on every other base cell, whose own login is then the setup road, so a console
+    that serves one client never gets a second. A bed leg has its base cell's, or that
+    cell's :attr:`open_host` where it has none: the leg's own login may be unable to
+    elevate (test2 refuses ``test``), and the base login can. A hermetic leg gets none: its
+    login is the stand-in, and no contract places a file there."""
 
     setup_login: "str | None" = None
-    """The login :attr:`open_setup_host` declares, where it is set: on a bed leg, its base
+    """The login :attr:`open_setup_host` declares, where it is set: on the bed, the base
     cell's :attr:`login`. A contract that asks the setup road who it is judges the
     answer against this, never adopts it."""
+
+    setup_term: "str | None" = None
+    """The term :attr:`open_setup_host` goes over, where it is set: what a fault of that host
+    is reported with, since the cell's own name says the judged host's."""
 
     parent: "str | None" = None
     """The bed element whose host this cell reaches, where that is not :attr:`cell`'s own
@@ -408,6 +413,12 @@ class ResolvedCell:
     route_facts: "RouteFacts | None" = None
     """The way to this cell's host, as its venue states it; ``None`` on a cell a test models,
     which has no lab entry to read it from and no route."""
+
+    @property
+    def placed_through_judged_host(self) -> bool:
+        """Whether files are placed and removed through the judged host itself: the cell has no
+        host of its own for it (:attr:`open_setup_host`)."""
+        return self.open_setup_host is None
 
     @property
     def host_element(self) -> str:
