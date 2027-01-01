@@ -173,15 +173,6 @@ def _guest_entries(lab: str) -> "list[dict]":
     return [h for h in flat_hosts("tech1", with_labs=True) if lab in h["labs"] and h.get("hop")]
 
 
-def _plain_guests() -> tuple:
-    return runner_bed.guest_view.bed_view(runner_bed.LAB_FILE, ["busybox"]).guests
-
-
-def _guest_entries_as_read(lab: str) -> "list[dict]":
-    """The entries as the view reads them, before any copy is laid over one."""
-    return [g.entry for g in runner_bed.guest_view.bed_view(runner_bed.LAB_FILE, [lab]).guests]
-
-
 def test_the_networks_are_the_beds_three_with_named_bridges():
     assert runner_bed.network_commands(TABLE) == [
         ["docker", "network", "create", "--subnet", "10.0.2.0/24", "-o",
@@ -554,6 +545,14 @@ def test_a_view_with_none_of_the_beds_hosts_is_refused():
         runner_bed.hosts_of(TABLE, {"bb1161-qemu"})
 
 
+@pytest.fixture
+def plain_bed():
+    """A bed is up, and none of its guests has a unit to look at."""
+    runner_bed.RUN_DIR.mkdir(parents=True)
+    bed_file.write(runner_bed.BED_FILE, bed_file.BedFile(own_bed=True, guests_share_cpu=False))
+
+
+@pytest.mark.usefixtures("plain_bed")
 def test_a_lane_runs_in_a_pid_namespace_of_its_own_as_the_runners_user(monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin:/home/runner/.local/bin")
     monkeypatch.setenv("HOME", "/home/runner")
@@ -578,6 +577,7 @@ def test_a_lane_runs_in_a_pid_namespace_of_its_own_as_the_runners_user(monkeypat
     assert rec.privileged == rec.calls, "unshare needs root"
 
 
+@pytest.mark.usefixtures("plain_bed")
 @pytest.mark.parametrize("status", [0, 1, 2, 137])
 def test_run_returns_the_commands_own_exit_status(status):
     rec = Recorder()
@@ -585,6 +585,7 @@ def test_run_returns_the_commands_own_exit_status(status):
     assert runner_bed.run(rec, ["true"], init="/x/docker-init") == status
 
 
+@pytest.mark.usefixtures("plain_bed")
 def test_run_takes_docker_init_from_the_path_or_its_usual_place(monkeypatch):
     monkeypatch.setattr(runner_bed.shutil, "which", lambda name: "/opt/bin/docker-init")
     rec = Recorder()
@@ -612,6 +613,7 @@ def test_the_command_line_passes_everything_after_the_double_dash_to_run(monkeyp
     assert seen == [(words, None), (words, Path("reports/bed/lane.txt"))]
 
 
+@pytest.mark.usefixtures("plain_bed")
 def test_run_hands_the_log_path_to_the_shell(tmp_path):
     rec = Recorder()
     runner_bed.run(rec, ["true"], init="/x/docker-init", log=tmp_path / "lane.txt")
@@ -2118,12 +2120,6 @@ def _healthy_units(rec: Recorder) -> Recorder:
     return rec
 
 
-def test_the_unit_of_a_busybox_guest_is_the_one_its_script_writes():
-    guests = runner_bed.bed_view(["busybox"]).guests
-    assert [g.unit for g in guests] == [f"busybox-qemu-{g.version}.service" for g in GUEST_TABLE]
-    assert {g.unit for g in runner_bed.bed_view(["embedded", "chaos"]).guests} == {""}
-
-
 @pytest.mark.parametrize("state", ["SILENT", "BUSY", "LOGGED-IN", ""])
 def test_a_guest_whose_serial_listener_does_not_answer_is_not_ready(monkeypatch, state):
     _view(monkeypatch, "busybox")
@@ -2211,7 +2207,7 @@ def test_a_bed_file_of_an_earlier_bed_is_gone_before_up_does_anything_and_after_
 
 
 def _bed_is_up() -> None:
-    runner_bed.RUN_DIR.mkdir(parents=True)
+    runner_bed.RUN_DIR.mkdir(parents=True, exist_ok=True)
     table, guests = runner_bed.hosts_table.read_hosts(), runner_bed.bed_view(["busybox"]).guests
     starts = runner_bed.noted_starts(_healthy_units(Recorder()), table, guests)
     bed_file.write(runner_bed.BED_FILE, bed_file.BedFile(True, False, starts))
@@ -2230,20 +2226,20 @@ def test_after_the_lane_every_guests_unit_is_read_and_an_intact_bed_keeps_the_st
 
 
 @pytest.mark.parametrize(
-    ("shown", "returncode"),
+    ("shown", "returncode", "why"),
     [
-        ("ActiveState=active\nNRestarts=1\n", 0),
-        ("ActiveState=inactive\nNRestarts=0\n", 0),
-        ("ActiveState=activating\nNRestarts=0\n", 0),
-        ("ActiveState=active\n", 0),
+        ("ActiveState=active\nNRestarts=1\nInvocationID=second\n", 0, "restarted by systemd 1"),
+        ("ActiveState=inactive\nNRestarts=0\nInvocationID=first\n", 0, "is inactive"),
+        ("ActiveState=activating\nNRestarts=0\nInvocationID=first\n", 0, "is activating"),
+        ("ActiveState=active\n", 0, "not in the start"),
         # The counter says nothing: somebody restarted the unit, or cleared its counter.
-        (f"{HEALTHY_UNIT}InvocationID=second\n", 0),
-        ("", 1),
+        (f"{HEALTHY_UNIT}InvocationID=second\n", 0, "not in the start"),
+        ("", 1, ""),
     ],
 )
 @pytest.mark.parametrize("status", [0, 2])
 def test_a_unit_that_is_not_intact_after_the_lane_fails_the_step_naming_it(
-    capsys, shown, returncode, status
+    capsys, shown, returncode, why, status
 ):
     _bed_is_up()
     rec = _healthy_units(Recorder())
@@ -2252,7 +2248,21 @@ def test_a_unit_that_is_not_intact_after_the_lane_fails_the_step_naming_it(
     assert runner_bed.run(rec, ["make", "x"], init="/x") == (status or 1)
     said = capsys.readouterr().err
     assert _UNIT in said
+    assert why in said
     assert _OTHER_UNIT not in said
+
+
+@pytest.mark.parametrize(
+    ("text", "why"), [(None, "no bed is up"), ("{", "bed file cannot be read")]
+)
+def test_without_a_bed_the_lane_does_not_start(text, why):
+    if text is not None:
+        runner_bed.RUN_DIR.mkdir(parents=True)
+        runner_bed.BED_FILE.write_text(text)
+    rec = Recorder()
+    with pytest.raises(BedError, match=why):
+        runner_bed.run(rec, ["make", "x"], init="/x")
+    assert rec.calls == []
 
 
 def test_the_units_read_after_the_lane_are_those_of_the_bed_that_was_brought_up(monkeypatch):

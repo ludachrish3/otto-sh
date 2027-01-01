@@ -442,7 +442,8 @@ file's own membership (`scripts/bed/guest_scripts.py`). `boot.sh` runs each one'
 `start` after the host's roles, with `BED_KVM=1` for the reboot guest, which needs `/dev/kvm` on the
 runner and fails naming it when it is missing, and the host's key in `BED_KEY`, by which a host finds
 its one module guest (the table in `scripts/render_chaos_guest_seed.py`; a module guest on a runner needs
-KVM and fails the same way). A view with Zephyr guests takes `up --firmware DIR`,
+KVM and fails the same way). The BusyBox guests run on KVM too, unless `BED_ACCEL=tcg` asks for
+emulation; on the local bed they are emulated. A view with Zephyr guests takes `up --firmware DIR`,
 the firmware job's directory: `zephyr_build.sh verify` checks it against this checkout's inputs
 before anything starts, and it is mounted read-only where `zephyr.sh` looks for it. A view with
 BusyBox, reboot or module guests takes `up --guest-files DIR` the same way (see [The bed on
@@ -456,6 +457,17 @@ ready ends `up` naming it, with the last lines of each unit of its kind. An Ubun
 until the last guest is ready, and one whose unit is `failed` or `inactive`, whose unit systemd has
 restarted, or whose console says `Kernel panic` ends `up` at once, with its console. `diagnostics`
 saves those journals for each host that runs guests, and every console file of each Ubuntu guest.
+
+When every guest is ready, `up` writes `reports/bed/run/bed.json` (`scripts/bed/bed_file.py`), and
+`run` passes its path to the lane as `OTTO_BED_FILE`. The conformance tests read two facts there:
+that the bed belongs to this run alone, so that each guest's console has a lock of its own, and
+whether the BusyBox and Ubuntu guests are emulated and so slow each other down on one processor.
+The Zephyr guests are emulated on every bed, and take no lock for it. Without the file, as on the
+local bed, one lock covers all consoles, and the tests of the BusyBox guests take turns.
+
+After the lane, `run` reads the unit of each BusyBox guest. One that ended or was restarted during
+the lane turns the job red, whatever the tests said: a guest that systemd starts again answers like
+a healthy one, and a crash would pass unseen.
 
 ### The bed on GitHub
 
@@ -573,8 +585,8 @@ it can run is [hosted](#hosted-lanes) or [a nightly one](#the-nightlys-bed-lanes
 
 `RUNNER_LANES` in `scripts/bed/hosted.py` is the one table of what it can run: each lane's key (the
 oracle's exact line, or a soak's own line, which is also the command), the labs its bed holds, which of the guests'
-downloads its view needs, and the group of guests whose Zephyr versions it builds the coverage
-products for, if any. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
+downloads its view needs, the group of guests whose Zephyr versions it builds the coverage
+products for, if any, and the number of pytest workers, where one per processor is not right. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
 job matrices of the run: a pull request gets every lane that is neither hosted nor
 a nightly one (today none), a manual run gets the nine lanes that are not nightly ones (only when `lanes` is left
 out), a push gets none, and a call gets exactly the
@@ -784,8 +796,8 @@ changed is red, but the check reads `git status`, so it does not see a file `.gi
 ignores: everything under `reports/` is ignored by design.
 
 The lane step is one command, `runner_bed run --log reports/bed/lane.txt -- make <lane>`: it
-copies the output to the screen and the file and returns the lane's own status, so no pipe can
-hide a red lane, and it has a time limit below the job's so that the diagnostics always run.
+copies the output to the screen and the file and returns the lane's own status, or 1 when the
+lane passed and a guest did not last it, so no pipe can hide a red lane, and it has a time limit below the job's so that the diagnostics always run.
 `run` also drops from the lane's environment what a lane never inherits
 (`scripts.gate_tip.LANE_KNOBS`, `PYTEST_ADDOPTS` among them).
 

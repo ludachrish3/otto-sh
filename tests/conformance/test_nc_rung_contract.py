@@ -137,10 +137,20 @@ _KILLED_LISTENER_GONE_WITHIN_S = 10.0
 # product's `_NC_PORT_SCAN_SPREAD` of its base, 9000 by default on every bed
 # host, and takes the first free port, so it reaches 20000 only when every
 # port from its start to 19999 is in use; the `python` port strategy takes a
-# kernel ephemeral port (32768 and up on Linux). This cell's window, from 20000
-# up through its own spread and scan, is therefore disjoint from every transfer's,
-# and only one probe cell runs per host (the guests' are serialized by lock).
+# kernel ephemeral port (32768 and up on Linux). The probes' ports, from 20000
+# up, are therefore disjoint from every transfer's. Two probe cells of one host
+# can run at once, each for another implementation, and each kills every listener
+# on its port: so each implementation scans from a base of its own, further from
+# the next one's than the spread of a scan's start.
 _PROBE_PORT_BASE = 20000
+_PROBE_PORT_STRIDE = 2500
+assert _PROBE_PORT_STRIDE > nc_module._NC_PORT_SCAN_SPREAD
+assert _PROBE_PORT_BASE + _PROBE_PORT_STRIDE * len(NETCAT_EXEC_NAMES) < 32768
+
+
+def _probe_port_base(exec_name: str) -> int:
+    """Where the probe of *exec_name* starts looking for a free port."""
+    return _PROBE_PORT_BASE + _PROBE_PORT_STRIDE * NETCAT_EXEC_NAMES.index(exec_name)
 
 
 def _options(
@@ -523,7 +533,7 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(nc_cell: 
     bed_cell = nc_bed_cell(element)
 
     options = _options(element, exec_name)
-    options["nc_options"]["port"] = _PROBE_PORT_BASE
+    options["nc_options"]["port"] = _probe_port_base(exec_name)
 
     async with bed_cell.open_host_with(options) as host:
         backend = transfer_backend_of(

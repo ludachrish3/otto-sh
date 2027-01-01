@@ -23,8 +23,10 @@ waits there, and nothing changes in what is measured or on the local bed.
   released, stay.
 - **Eight workers.** The lane's record in `scripts/bed/hosted.py` names them: its workers mostly
   wait for a guest. Sixteen made `test1`'s ssh service drop connections (`MaxStartups`).
+  The guests' own ssh service, dropbear, has a limit too (five logins in progress from one address,
+  by its default): a "connection closed" on `bb1350` would point there.
 - **A crash is seen.** systemd starts a crashed guest again, and it then answers like a healthy one.
-  `up` notes each BusyBox unit's start and restart count, and `run` fails the job after the lane when
+  `up` notes the start each BusyBox unit is in, and `run` fails the job after the lane when
   a unit is in another start, or its state cannot be read. `up` also waits for each serial console.
 
 ## What follows: four copies of `bb1350`

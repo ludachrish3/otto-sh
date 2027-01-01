@@ -14,7 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts.build_busybox_guest_images import DROPBEAR_PIN, GUEST_TABLE, artifact_releases
+from scripts.build_busybox_guest_images import (
+    DROPBEAR_PIN,
+    GUEST_TABLE,
+    artifact_releases,
+    unit_name,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_guest_harness import (
     BED_DIR,
@@ -154,7 +159,10 @@ def test_each_unit_makes_and_removes_its_own_tap_with_its_own_addresses(bed, gue
 
 def test_every_guest_is_enabled_and_no_other_unit_is(bed):
     bed.converge()
-    assert sorted(path.name for path in (bed.state / "enabled").iterdir()) == sorted(UNITS)
+    enabled = sorted(path.name for path in (bed.state / "enabled").iterdir())
+    assert enabled == sorted(UNITS)
+    # The name the runner's bring-up asks systemd for, which nothing else holds to this one.
+    assert enabled == sorted(unit_name(guest.element) for guest in GUEST_TABLE)
 
 
 # --- install writes and downloads; start is what touches a live guest -----------------------
@@ -834,57 +842,20 @@ def test_fetch_runs_on_an_amd64_machine_only_and_needs_a_directory(tmp_path):
 
 # --- the accelerator -----------------------------------------------------------------------
 
-_1350_EXEC = """\
-set -euo pipefail
-exec qemu-system-x86_64 \\
-    -m 96 \\
-    -display none \\
-    -parallel none \\
-    -no-reboot \\
-    -serial mon:stdio \\
-    -serial telnet:127.0.0.1:2450,server,nowait \\
-    -kernel /home/vagrant/busybox-bed/vmlinuz \\
-    -initrd /home/vagrant/busybox-bed/initramfs-1.35.0.cpio.gz \\
-    -append "console=ttyS0 rdinit=/init panic=-1" \\
-    -nic tap,model=e1000,script=no,downscript=no,ifname=bbeth-1350
-"""
-
-_1350_UNIT = """\
-[Unit]
-Description=BusyBox 1.35.0 bed guest under QEMU on bbeth-1350 (telnet 198.51.100.17:23, ssh \
-198.51.100.17:22, console 127.0.0.1:2450)
-After=network.target
-
-[Service]
-Type=simple
-User=vagrant
-ExecStartPre=+/bin/sh -c 'ip link del bbeth-1350 2>/dev/null; ip tuntap add bbeth-1350 mode tap \
-user vagrant && ip link set bbeth-1350 up && ip addr add 198.51.100.18/30 dev bbeth-1350'
-ExecStart=/home/vagrant/run-busybox-qemu-1.35.0.sh
-ExecStopPost=+/bin/sh -c 'ip link set bbeth-1350 down 2>/dev/null; ip tuntap del bbeth-1350 mode \
-tap 2>/dev/null; true'
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-"""
-
 
 def _wrapper(bed: GuestBed, key: str) -> str:
     return (bed.root / f"home/vagrant/run-busybox-qemu-{key}.sh").read_text()
 
 
-@pytest.mark.parametrize("env", [{}, {"BED_ACCEL": "tcg"}], ids=str)
-def test_without_kvm_the_files_are_what_the_local_bed_has(bed, env):
-    bed.converge(**env)
-    wrapper = _wrapper(bed, "1.35.0")
-    assert wrapper[wrapper.index("set -euo pipefail") :] == _1350_EXEC
-    unit = (bed.root / "etc/systemd/system/busybox-qemu-1.35.0.service").read_text()
-    assert unit == _1350_UNIT
-    written = sorted(p.name for p in (bed.root / "etc/systemd/system").glob("busybox-*"))
-    assert written == sorted(UNITS)
-    assert not [c for c in bed._calls() if c.startswith(("usermod", "groupadd"))]
+def test_asked_for_emulation_the_files_are_what_the_local_bed_has(bed, tmp_path):
+    asked = _new_bed(tmp_path / "asked")
+    asked.seed()
+    for one, env in ((bed, {}), (asked, {"BED_ACCEL": "tcg"})):
+        assert [run.returncode for run in one.converge(**env)] == [0, 0]
+        assert not [c for c in one._calls() if c.startswith(("usermod", "groupadd"))]
+    for guest in GUEST_TABLE:
+        assert _wrapper(asked, guest.version) == _wrapper(bed, guest.version)
+        assert "-accel" not in _wrapper(bed, guest.version)
 
 
 def test_with_kvm_every_wrapper_asks_for_it_and_vagrant_joins_the_devices_group(bed):

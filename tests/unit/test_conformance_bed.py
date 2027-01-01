@@ -1359,7 +1359,7 @@ import contextlib
 
 
 @contextlib.contextmanager
-def _fake_console_access(lock_dir=None, *, exclusive):
+def _fake_console_access(lock_dir=None, *, exclusive, **_names):
     yield
 
 
@@ -1750,7 +1750,7 @@ def test_the_guard_reads_the_kernel_and_not_its_own_bookkeeping(monkeypatch, tmp
     """
 
     @contextlib.contextmanager
-    def _locks_nothing(lock_dir=None, *, exclusive):
+    def _locks_nothing(lock_dir=None, *, exclusive, **_names):
         yield
 
     monkeypatch.setattr(_console_safety, "console_access", _locks_nothing)

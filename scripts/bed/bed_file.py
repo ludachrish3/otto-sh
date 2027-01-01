@@ -31,7 +31,8 @@ class BedFile:
     """The whole bed belongs to one run, so no other run can be on one of its consoles."""
 
     guests_share_cpu: bool
-    """The guests are emulated, and slow each other down on the processors of their host."""
+    """The guests that can run on KVM (BusyBox, Ubuntu) are emulated, and slow each other down on
+    the processors of their host. The Zephyr guests are always emulated; this is not about them."""
 
     starts: tuple[GuestStart, ...] = ()
 

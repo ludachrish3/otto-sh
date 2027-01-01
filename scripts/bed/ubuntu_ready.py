@@ -130,23 +130,27 @@ def ended(state: "dict[str, str]", unit: str) -> str:
     return ""
 
 
+def in_start(state: "dict[str, str]", start: str) -> bool:
+    """Say whether *state* (:func:`unit_state`) is of a unit that runs in *start*.
+
+    *start* is an ``InvocationID``. Each start of a unit has its own, whoever made it, so this
+    holds where a restart count was set back to zero.
+    """
+    return state.get("ActiveState") == "active" and state.get("InvocationID") == start
+
+
 def not_intact(on: OnHop, unit: str, start: str, where: str) -> str:
     """Return why *unit* is not still in *start*, the ``InvocationID`` the bed noted, or "".
 
-    The look after a lane, when no answer is a failure too. Each start of a unit has its own
-    ``InvocationID``, whoever made it, so this holds where a restart count was set back to zero.
+    The look after a lane, when no answer is a failure too.
     """
     state, error = unit_state(on, unit, where)
     if error:
         return error
-    why = ended(state, unit)
-    if why:
-        return why
-    if state.get("ActiveState") != "active":
-        return f"{unit} is {state.get('ActiveState') or 'in no state'}"
-    if state.get("InvocationID") != start:
-        return f"{unit} is not in the start that the bed brought up"
-    return ""
+    if in_start(state, start):
+        return ""
+    now = state.get("ActiveState") or "in no state"
+    return ended(state, unit) or f"{unit} is {now}, not in the start that the bed brought up"
 
 
 def panic_line(
