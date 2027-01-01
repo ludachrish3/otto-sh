@@ -1781,8 +1781,10 @@ KMODCOV_STAGE_TREES ?= 1
 # version controls, the eleven debug round trips (894 s, about 81 s a base),
 # the method pairs and the guest-access tests. Two plain cells with their
 # version controls took 300 s together.
+# In the emulated module guests, one run (2027-01-01) took 7300 s for 780 tests: each
+# compiler's round trip waits for a slower host.
 # KMODCOV_GUEST_CELLS and KMODCOV_METHOD_GUESTS select a subset.
-KMODCOV_TIMEOUT := 8400s
+KMODCOV_TIMEOUT := 9600s
 KMODCOV_MATRIX_CANDIDATE := reports/.kmodcov-matrix-candidate.json
 # A VERIFY LANE, like `conformance-bed`: it folds into
 # $(KMODCOV_MATRIX_CANDIDATE), judges that against the committed matrix (a

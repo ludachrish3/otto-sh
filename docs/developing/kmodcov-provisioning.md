@@ -102,9 +102,10 @@ with the test bed, ran 752 tests in 6136 s (1 h 42 min): the toolchain and
 kernel-column builds, the 22 plain cells' conformance suite and version
 controls, the eleven debug round trips, the method pairs and the guest-access
 tests. Two plain cells with their version controls took 300 s together, and
-the eleven round trips 894 s, about 81 s a base. The lane's limit,
-`KMODCOV_TIMEOUT`, is 8400 s: the measured run times 1.3, rounded up to the
-next ten minutes. The parts are measured under
+the eleven round trips 894 s, about 81 s a base. On 2027-01-01, with the
+compilers' round trips in the emulated module guests, 780 tests took 7300 s.
+The lane's limit, `KMODCOV_TIMEOUT`, is 9600 s: that run times 1.3, rounded up
+to the next ten minutes. The parts are measured under
 [One coverage cell, end to end](../architecture/subsystems/kmodcov-guests.md#one-coverage-cell-end-to-end).
 
 Where a gcc puts its constructor is decided when that gcc was configured,
