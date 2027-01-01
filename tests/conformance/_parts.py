@@ -18,6 +18,13 @@ class PartsFailed(AssertionError):  # noqa: N818 - named for what failed
 
     parts: ClassVar[frozenset[str]] = frozenset()
 
+    left: "dict[str, list[str]]"
+    """Each part left unasked after that, with the parts it is read from."""
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.left = {}
+
 
 _CLASSES: "dict[frozenset[str], type[PartsFailed]]" = {}
 
@@ -41,6 +48,11 @@ def parts_failed(*names: str) -> "type[PartsFailed]":
 NOT_THE_KNOWN = " (failed, but not with the known refusal)"
 """Ends the name of a part a known defect fails, where it failed in another way than the
 defect does: a name no expected failure holds. THE ONE WORDING."""
+
+
+def part_named(failed: str) -> str:
+    """The part that *failed*, a name of a failed set, is about, however it failed."""
+    return failed.removesuffix(NOT_THE_KNOWN)
 
 
 @dataclass(frozen=True)
@@ -86,7 +98,7 @@ class Parts:
         self._owed = None if owed is None else tuple(owed)
         self.asked: "list[str]" = []
         """Every part run, by its own name, in order."""
-        self._left: "set[str]" = set()
+        self._left: "dict[str, list[str]]" = {}
 
     def bounded(self, name: str, known: bool = True) -> AbstractContextManager[None]:
         """Runs the block as part *name*; an AssertionError is kept, anything else propagates.
@@ -100,6 +112,8 @@ class Parts:
             raise AssertionError(
                 f"{self._label}: asks {name!r}, which its module does not list: {self._owed}"
             )
+        if name in self._left:
+            self._refuse_both([name])
         self.asked.append(name)
         return self._kept(name if known else name + NOT_THE_KNOWN)
 
@@ -107,9 +121,15 @@ class Parts:
         """Say that *names* cannot be asked, because one of *after*, the parts they are read
         from, failed. Where none of those did, that is a fault of the item."""
         after = tuple(after)
-        if not any(one in self._failures or one + NOT_THE_KNOWN in self._failures for one in after):
+        if both := [name for name in names if name in self.asked]:
+            self._refuse_both(both)
+        if not {part_named(one) for one in self._failures} & {*after}:
             raise AssertionError(f"{self._label}: {names} left unasked, and none of {after} failed")
-        self._left.update(names)
+        self._left.update({name: [*after] for name in names})
+
+    def _refuse_both(self, names: "list[str]") -> None:
+        """A part is asked or left, never both: else a known failure hides one that can be asked."""
+        raise AssertionError(f"{self._label}: {names} both asked and left unasked")
 
     @contextmanager
     def _kept(self, name: str) -> Iterator[None]:
@@ -127,25 +147,34 @@ class Parts:
     def finish(self) -> None:
         """Returns when no part failed and every listed one was asked; else raises the failed
         set's class with every message, or, where a listed part was neither asked nor left
-        (:meth:`leave`), or the known failure left others unasked than it hides, a plain
-        failure, which no expected failure absorbs."""
+        (:meth:`leave`), or the known failure left others unasked than it hides, a failure with
+        the same facts, which no expected failure absorbs."""
         lines = [f"[{name}] {text}" for name, text in self._failures.items()]
         unasked = [n for n in self._owed or () if n not in self.asked and n not in self._left]
         if unasked:
-            raise AssertionError(
-                "\n".join([f"{self._label}: ended without asking {unasked}", *lines])
-            )
+            said = "\n".join([f"{self._label}: ended without asking {unasked}", *lines])
+            raise self._otherwise(said, self._left | {name: [] for name in unasked})
         known = self._known
         as_known = known is not None and self._failures.keys() == known.raises.parts
-        if as_known and self._left != known.hides:
-            raise AssertionError(
+        if as_known and self._left.keys() != known.hides:
+            said = (
                 f"{self._label}: the known failure left {sorted(self._left)} unasked, and is "
                 f"said to hide {sorted(known.hides)}"
             )
+            raise self._otherwise(said, self._left)
         if self._failures:
             head = f"{self._label}: {len(self._failures)} part(s) failed"
             left = [f"not asked after that: {sorted(self._left)}"] if self._left else []
-            raise parts_failed(*self._failures)("\n".join([head, *lines, *left]))
+            raised = parts_failed(*self._failures)("\n".join([head, *lines, *left]))
+            raised.left = self._left
+            raise raised
+
+    def _otherwise(self, said: str, left: "dict[str, list[str]]") -> PartsFailed:
+        """A failure of these parts that is no :func:`parts_failed` class."""
+        kind = type("PartsFailedOtherwise", (PartsFailed,), {"parts": frozenset(self._failures)})
+        raised = kind(said)
+        raised.left = left
+        return raised
 
 
 def passes(judge: "Callable[[], object]") -> bool:

@@ -124,7 +124,7 @@ On the lab's test bed:
 - **A BusyBox device**: a small Linux system whose commands and shell (ash) all come from BusyBox. Reached over `console`, `ssh` and `telnet`.
 - **A Zephyr board**: a small board running the Zephyr operating system, driven through its own shell. Reached over `console` and `telnet`.
 
-Whether a promise held, device by device, is in the
+What is expected of each kind of host, and what a release measured, is in the
 {doc}`support matrix </architecture/support-matrix>`, and what is known to fail on
 each kind of host is under {ref}`Known failures <known-failures>` there.
 

@@ -114,13 +114,10 @@ def part_of_element(element: str) -> str:
 
     THE ONE DECISION of which part owns a host, read from the lab file by
     :func:`tests._fixtures.bed_parts.unix_lab_elements`, never typed: today test1, test2 and
-    test3. Everything else is :data:`GUESTS`, test4 and ubu2404 included. The suite's own
-    ownership of an item (``tests/conformance/conftest.py``) and the matrix judge's of an
-    element (``scripts/collate_support_matrix.py``, the judge) both call it.
+    test3. Everything else is :data:`GUESTS`, test4 and ubu2404 included.
 
     A container's or the ftp jail's element is in no lab, so it reads as a guest here: a CELL
-    is owned by its parent (:func:`part_of_cell`). The judge never meets one, because a record
-    of such an element has no profile and the fold drops it, which a part allows.
+    is owned by its parent (:func:`part_of_cell`).
     """
     return UNIX if element in unix_lab_elements() else GUESTS
 

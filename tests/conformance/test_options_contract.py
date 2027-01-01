@@ -23,7 +23,6 @@ known open difference, so every sudo arm issues one simple command.
 """
 
 import dataclasses
-from collections.abc import Callable
 
 import pytest
 
@@ -41,7 +40,6 @@ from tests.conformance._options import (
     fresh_token,
     measured_login,
     run_arm,
-    unrun_notes,
 )
 from tests.conformance._parts import Parts
 from tests.conformance._promise import runnable
@@ -57,25 +55,14 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "the value of a command issued with expects=, sudo=, user=, their combinations, a "
-    "ShellCommand's own expects and log against the call's, and inside and after as_user(); "
-    "or, where the host declares an option refused, UnsupportedOptionError with no output "
-    "logged and the next plain command's value unchanged"
-)
 async def test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+    resolved_cell: ResolvedCell,
 ) -> None:
     """Each arm's value ends with the word its options decide, or the call is refused by name."""
     parts = Parts(cell_label(resolved_cell), runnable(resolved_cell, OPTIONS_ROW))
     async with opened(resolved_cell) as host:
         login = await measured_login(host, resolved_cell)
         table = arms(resolved_cell, login=login)
-        notes = unrun_notes(resolved_cell, login=login)
-        note_observable(
-            f"arms run: {', '.join(arm.name for arm in table) or 'none'}"
-            + "".join(f"; {note}" for note in notes)
-        )
         for arm in table:
             outcome = await run_arm(host, resolved_cell, arm)
             with parts.bounded(arm.name):
@@ -89,7 +76,7 @@ async def test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name(
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
 # See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
-# the collator judges a control's cells by the control's own marker.
+# each item of the contract owes one of the control.
 
 
 def _twisted(arm: OptionArm) -> OptionArm:

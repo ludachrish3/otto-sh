@@ -1,109 +1,28 @@
-"""The support matrix's two axes, DERIVED FROM THE TREE rather than tabulated.
+"""The behaviours the conformance suite promises: one row per contract, and what each is asked on.
 
-``schemas/support_matrix.json`` is a ``{surface} x {profile}`` grid (spec
-2026-08-22 §5). Both axes are answers this repository already holds, so this module
-reads them rather than restating them:
-
-``profiles``
-    ``axes_for(element).userland`` over every element the bed labs declare.
-    Nine today. A hand-written list of nine strings would be a second copy of
-    :func:`tests._fixtures.profiles._userland`'s rule, and the copy that goes
-    stale is the one nothing runs -- a typo'd profile name is a matrix column
-    no observation can ever match, which reads as "never measured" rather than
-    as a bug.
-
-``surfaces``
-    The conformance CONTRACTS -- the test functions under
-    ``tests/conformance/`` that take the ``resolved_cell`` fixture AND are not
-    positive controls. Twenty-two today.
-    ``test_bed_opener_witness.py``'s two tests name their own cell instead and
-    so are not contracts; that is the same distinction
-    ``tests/conformance/conftest.py``'s ``_cell_under_test`` makes when it
-    answers ``None`` for a callspec without a ``resolved_cell`` param. The
-    POSITIVE CONTROLS are the other exclusion and the subtler one: they take
-    ``resolved_cell`` too, because a control has to run on the cell it vouches
-    for, so only the ``@pytest.mark.positive_control`` marker separates them
-    (``tests/conformance/_controls.py``). Twenty-two of those today as well, one
-    per surface.
-
-**THE SURFACE TABLE IS KEYED BY NODEID AND IS CHECKED BOTH WAYS.**
-:data:`SURFACES` maps each contract's nodeid to the matrix row's id and title.
-That mapping cannot be derived -- a slug and a human title are labels, not
-facts -- so it is written down. What is *not* left to trust is its agreement
-with the tree: :func:`discover_contracts` walks the tree and
-``tests/unit/test_support_matrix.py`` asserts the two sets are EQUAL. A
-contract added, renamed or deleted therefore fails loudly instead of silently
-losing or gaining a row. The failure mode this avoids is the one
-``tests/conformance/_vocabulary.py`` records for its own table: *a missing
-entry looks like a passing cell*.
-
-**DISCOVERY READS SIGNATURES, and that is a real limit.** RE-MEASURED
-(2026-09-11, this module's own walk over the tree): twenty test functions
-are defined under ``tests/conformance/``, eighteen of which name
-``resolved_cell`` as a parameter -- nine contracts and nine positive
-controls -- and NONE of the four contract modules contains the string
-``usefixtures``. A contract that requested the
-cell through ``@pytest.mark.usefixtures`` instead would be invisible here, so
-``tests/unit/test_support_matrix.py`` refuses that spelling outright rather
-than leaving the blind spot open.
-
-REGENERATING THE ARTIFACT'S AXES, when a contract or a lab element lands::
-
-    PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -c "
-    from tests._fixtures.support_matrix import rewrite_matrix_axes
-    print(rewrite_matrix_axes())"
-
-That rewrite adds and removes CELLS; it never touches a verdict an existing
-cell carries (spec §5: only collation writes ``measured-*``, and a run that
-did not draw a cell says nothing about it).
+:data:`SURFACES` maps each contract's nodeid to its row's id and title, which are labels and so
+written down. That the rows are the contracts of the tree is checked both ways
+(``scripts/render_support_matrix.py``, ``tests/unit/test_support_matrix.py``): a contract is a test
+function under ``tests/conformance/`` that takes the ``resolved_cell`` fixture and is no positive
+control. Discovery reads signatures, so a contract that asked for the fixture with
+``@pytest.mark.usefixtures`` would not be seen; a test refuses that spelling.
 """
 
 import ast
-import json
-import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests._fixtures.profiles import axes_for, axis_space
-from tests.conformance._bed import BED_LABS, bed_space
 from tests.conformance._controls import (
     control_surface_of,
-    positive_control_for,
     walk_test_functions,
 )
-from tests.conformance._entry import space_for
-from tests.conformance._resolved import ResolvedCell
-from tests.conformance._sample import cell_label
-from tests.conformance._venue import BED
-
-SCHEMA_PATH = CHECKOUT_ROOT / "schemas" / "support-matrix.schema.json"
-"""The contract ``schemas/support_matrix.json`` validates against."""
-
-MATRIX_PATH = CHECKOUT_ROOT / "schemas" / "support_matrix.json"
-"""The committed artifact.
-
-Under ``schemas/`` because spec §4 and §5 both name that path. That directory
-is otherwise the git-ignored output of ``make schema``, so ``.gitignore``
-re-includes these two files by name -- and it had to switch from ``/schemas/``
-to ``/schemas/*`` to do it, because git never descends into an excluded
-DIRECTORY and a re-include under one is inert (measured, in a throwaway git repository,
-both spellings).
-"""
 
 CONFORMANCE_ROOT = CHECKOUT_ROOT / "tests" / "conformance"
 
-FORMAT = 2
-"""The artifact's document version, spelled the way ``monitor-export`` spells
-its own: required, no default, so an unversioned file fails loud rather than
-validating as an empty modern one.
-
-Format 2 gave every ``observed_cells`` entry its own ``observable``, and an
-``entry`` for a command contract's cell (``tests/conformance/_entry.py``)."""
 
 #: The fixture a test takes to declare itself a CONTRACT over a resolved cell.
 CELL_FIXTURE = "resolved_cell"
@@ -154,7 +73,7 @@ class Domain:
 
 @dataclass(frozen=True)
 class Surface:
-    """One conformance contract, as a matrix row."""
+    """One conformance contract, as a row of the conformance page."""
 
     id: str
     title: str
@@ -793,419 +712,9 @@ def discover_contracts() -> "list[str]":
     ]
 
 
-def _natural_key(name: str) -> "tuple[object, ...]":
-    """Sort key that orders ``busybox-1.9`` before ``busybox-1.16``.
-
-    Digit runs compare as integers, everything else as text. Deliberately
-    grammar-free: it does NOT parse ``gnu`` / ``busybox-<v>`` / ``zephyr-<v>``,
-    so it cannot drift from :func:`tests._fixtures.profiles._userland`, which
-    is the one place that grammar is decided.
-    """
-    return tuple(
-        int(part) if part.isdigit() else part for part in re.split(r"(\d+)", name) if part != ""
-    )
-
-
-@dataclass(frozen=True)
-class Profile:
-    """One userland, as a matrix column, with the elements it stands for."""
-
-    id: str
-    elements: "list[str]"
-
-
-def discover_profiles() -> "list[Profile]":
-    """Every ``userland`` the bed labs' elements resolve to, naturally sorted.
-
-    SORTED, unlike the ``(term, transfer)`` menus
-    :func:`tests._fixtures.profiles.axis_space` deliberately leaves in the
-    order the host reported them. A menu's order is otto's answer; this is a
-    SET aggregated over sixteen elements across three labs, and a set has no
-    order of its own -- so the choice is between the lab file's incidental
-    order and a stable one, and only the stable one keeps the committed
-    artifact's diffs about verdicts. The elements inside each profile keep the
-    order the labs listed them in.
-    """
-    elements: "list[str]" = []
-    for lab in BED_LABS:
-        for cell in axis_space(lab):
-            if cell.element not in elements:
-                elements.append(cell.element)
-    by_userland: "dict[str, list[str]]" = {}
-    for element in elements:
-        by_userland.setdefault(axes_for(element).userland, []).append(element)
-    return [
-        Profile(id=userland, elements=by_userland[userland])
-        for userland in sorted(by_userland, key=_natural_key)
-    ]
-
-
-UNTESTED: "dict[str, str]" = {"status": "untested"}
-"""The default cell. Spec §5: *untested, not unsupported.*"""
-
-
-def build_matrix(existing: "dict | None" = None) -> dict:
-    """The artifact for the tree as it stands, keeping *existing* verdicts.
-
-    Cells the tree still declares keep whatever verdict they carry; cells it
-    no longer declares are dropped and new ones start :data:`UNTESTED`. This
-    function NEVER writes a ``measured-*`` verdict of its own -- spec §5
-    reserves that for collation.
-    """
-    old = (existing or {}).get("cells", {})
-    surfaces = SURFACES
-    profiles = discover_profiles()
-    return {
-        "$schema": "./support-matrix.schema.json",
-        "format": FORMAT,
-        "surfaces": [{"id": s.id, "title": s.title, "contract": s.contract} for s in surfaces],
-        "profiles": [{"id": p.id, "elements": list(p.elements)} for p in profiles],
-        "cells": {
-            s.id: {p.id: dict(old.get(s.id, {}).get(p.id, UNTESTED)) for p in profiles}
-            for s in surfaces
-        },
-    }
-
-
-def rewrite_matrix_axes() -> str:
-    """Re-derive :data:`MATRIX_PATH`'s axes in place; report what moved."""
-    existing = json.loads(MATRIX_PATH.read_text()) if MATRIX_PATH.exists() else None
-    rebuilt = build_matrix(existing)
-    MATRIX_PATH.write_text(json.dumps(rebuilt, indent=2) + "\n")
-    was = {(s, p) for s, row in (existing or {}).get("cells", {}).items() for p in row}
-    now = {(s, p) for s, row in rebuilt["cells"].items() for p in row}
-    return f"{MATRIX_PATH}: {len(now)} cells (+{len(now - was)} added, -{len(was - now)} removed)"
-
-
-@dataclass(frozen=True)
-class CellCoverage:
-    """How much of a profile one cell's verdict actually rests on.
-
-    THE RENDERER'S PRIMITIVE, and it exists because the page is a LOOKUP
-    REFERENCE -- "can otto do X against a device like mine?" -- not internal
-    bookkeeping. A reader who takes ``zephyr-3.7 x transfer = measured-ok`` as
-    covering all four 3.7 elements and then deploys to a no-filesystem board
-    has been misled by the artifact meant to inform them. So the sentence a
-    page puts next to a verdict is DERIVED from these four lists (the phrasing
-    lives in the renderer; the artifact stores no prose, because a hand-written
-    sentence beside a machine-written verdict is the fabrication path spec §5's
-    guards exist to close).
-
-    ``unaccounted`` is the list nobody should ignore: elements of the profile
-    that the cell neither observed nor declared un-observable. Today it is
-    always the whole profile, because every cell is ``untested``. It becomes
-    meaningful the moment collation lands, and it is deliberately NOT folded
-    into ``not_observable`` -- "we did not look here" and "this environment
-    cannot express the observable" are different claims, and collapsing them is
-    the error §5 names in its other direction.
-    """
-
-    elements: "list[str]"
-    observed_on: "list[str]"
-    not_observable: "list[str]"
-    unaccounted: "list[str]"
-
-
-def cell_coverage(matrix: dict, surface_id: str, profile_id: str) -> CellCoverage:
-    """Break *matrix*'s ``(surface_id, profile_id)`` cell down by element."""
-    elements = next(p["elements"] for p in matrix["profiles"] if p["id"] == profile_id)
-    cell = matrix["cells"][surface_id][profile_id]
-    observed = list(cell.get("observed_on", []))
-    unobservable = [entry["element"] for entry in cell.get("not_observable", [])]
-    named = set(observed) | set(unobservable)
-    return CellCoverage(
-        elements=list(elements),
-        observed_on=observed,
-        not_observable=unobservable,
-        unaccounted=[e for e in elements if e not in named],
-    )
-
-
-def element_accounting_errors(matrix: dict) -> "list[str]":
-    """Every way a cell's per-element evidence contradicts its own profile.
-
-    NOT expressible in the JSON Schema: the check is a cross-reference between
-    a cell and the ``profiles`` entry it sits under, and a schema cannot follow
-    that pointer. What the schema CAN do -- refuse a state that omits the
-    breakdown entirely -- it does; this is the other half.
-
-    Does NOT flag :attr:`CellCoverage.unaccounted`. A run measures the cells it
-    DREW, so a ``measured-ok`` cell may legitimately rest on a subset while the
-    rest of the profile is simply not yet looked at; failing on that would
-    force collation to file "not drawn" under ``not_observable`` and destroy
-    the distinction the matrix exists to keep. Naming an element the profile
-    does not hold, or filing one under both verdicts, is a different thing
-    entirely: it makes a rendered sentence FALSE.
-    """
-    errors: "list[str]" = []
-    for surface_id, row in matrix["cells"].items():
-        for profile_id in row:
-            coverage = cell_coverage(matrix, surface_id, profile_id)
-            held = set(coverage.elements)
-            where = f"cells.{surface_id}.{profile_id}"
-            for element in coverage.observed_on:
-                if element not in held:
-                    errors.append(f"{where}: observed_on names {element!r}, not in this profile")
-            for element in coverage.not_observable:
-                if element not in held:
-                    errors.append(f"{where}: not_observable names {element!r}, not in this profile")
-            both = sorted(set(coverage.observed_on) & set(coverage.not_observable))
-            if both:
-                errors.append(f"{where}: {both} are filed as BOTH observed and not-observable")
-            duplicates = sorted(
-                {e for e in coverage.not_observable if coverage.not_observable.count(e) > 1}
-            )
-            if duplicates:
-                errors.append(f"{where}: not_observable lists {duplicates} more than once")
-    return errors
-
-
-def cell_outcome_errors(matrix: dict) -> "list[str]":
-    """Every way a cell's per-CELL breakdown contradicts the rest of the cell.
-
-    ``observed_cells`` is what stops a scalar status reading as uniform over a
-    space that is not: the matrix's axis is the PROFILE, but the bed measures
-    an (element, term, transfer) cell, and MEASURED 2026-08-24 ``bb1161``
-    answers two different things -- the roundtrip passes over ``shell`` and
-    fails over ``nc``. The schema already ties the entries' outcomes to the
-    status in both directions (every entry passed, or at least one did not).
-    These are the three checks it cannot make, each a cross-reference:
-
-    1. **An entry names an element this cell did not observe.** The rendered
-       sentence would then attribute a transport result to a device whose
-       verdict does not rest on it.
-    2. **An observed element has NO entry.** This is the one that matters most
-       and the one a schema can never see: a breakdown that silently omits a
-       device is exactly the uniform reading this field exists to prevent,
-       wearing the field's own clothes. ``observed_on`` and ``observed_cells``
-       must name the same element set.
-    3. **A ``cell_label`` names a cell the bed venue does not draw** for this
-       row's contract, or names axes (``[element:term:transfer]``, plus
-       ``:entry`` when the entry carries one) that disagree with its own
-       spelling. Resolved against the contract's own space --
-       :func:`~tests.conformance._entry.space_for` over
-       :func:`~tests.conformance._bed.bed_space` -- the same way
-       :func:`acceptable_controls` resolves a control nodeid, because a
-       plausible-looking label is precisely what this artifact must not accept
-       on trust -- the item's own fixture once cited a positive control that
-       could never resolve, and it satisfied every shape check in the file.
-
-    NONE OF THESE CAN FIRE FROM TODAY'S COLLATOR, and that is said out loud
-    rather than left to be discovered: it builds the entries by walking
-    ``observed_on`` and reads every field off the record, so 1 and 2 are
-    structurally impossible there and 3 would need a record whose label the bed
-    did not produce. They are guards on the ARTIFACT -- against a hand-edit,
-    and against a future collator that starts constructing what it should be
-    reading. That is the same standing this file's other accounting checks
-    have.
-    """
-    errors: "list[str]" = []
-    for surface_id, row in matrix["cells"].items():
-        labels = _labels_by_element(_contract_of(surface_id))
-        for profile_id, cell in row.items():
-            where = f"cells.{surface_id}.{profile_id}"
-            entries = cell.get("observed_cells", [])
-            observed = set(cell.get("observed_on", []))
-            for entry in entries:
-                element, label = entry["element"], entry["cell_label"]
-                fields = [element, entry["term"], entry["transfer"]]
-                if entry.get("entry"):
-                    fields.append(entry["entry"])
-                axes = f"[{':'.join(fields)}]"
-                if element not in observed:
-                    errors.append(
-                        f"{where}: observed_cells names {label!r} on {element!r}, "
-                        f"which is not in observed_on"
-                    )
-                if label not in labels.get(element, []):
-                    errors.append(
-                        f"{where}: observed_cells names {label!r}, which is not a cell the "
-                        f"bed venue draws for {element!r}"
-                    )
-                elif not label.endswith(axes):
-                    errors.append(
-                        f"{where}: observed_cells entry {label!r} disagrees with the axes "
-                        f"beside it {axes}"
-                    )
-            duplicates = sorted(
-                {
-                    entry["cell_label"]
-                    for entry in entries
-                    if [e["cell_label"] for e in entries].count(entry["cell_label"]) > 1
-                }
-            )
-            if duplicates:
-                errors.append(f"{where}: observed_cells lists {duplicates} more than once")
-            missing = sorted(observed - {entry["element"] for entry in entries})
-            if missing:
-                errors.append(
-                    f"{where}: observed_on names {missing}, which observed_cells does not "
-                    f"break down -- the per-transport evidence would hide those devices"
-                )
-    return errors
-
-
 # --------------------------------------------------------------------------
 # The positive-control guard: §5's central requirement, made checkable
 # --------------------------------------------------------------------------
-
-
-@lru_cache(maxsize=1)
-def _bed_space() -> "tuple[ResolvedCell, ...]":
-    """:func:`~tests.conformance._bed.bed_space`, built once per process.
-
-    Memoised because it builds hosts through otto's factory to resolve each
-    cell (measured 0.06s cold for the 49 bed cells; nothing is opened and
-    nothing is fetched). A tuple, so no caller can edit the memo.
-    """
-    return tuple(bed_space())
-
-
-def _contract_of(surface_id: str) -> str:
-    """The contract nodeid of the row *surface_id*, from :data:`SURFACES`."""
-    return next(surface.contract for surface in SURFACES if surface.id == surface_id)
-
-
-def _labels_by_element(contract: str) -> "dict[str, list[str]]":
-    """element -> the ``cell_label`` of every BED cell *contract* is parametrised over.
-
-    PER CONTRACT, because the space is: a command contract
-    (``@pytest.mark.entries``) runs over :func:`~tests.conformance._entry.space_for`'s
-    projected, entry-crossed space, whose labels carry a fourth field, while
-    an unmarked contract keeps the full entry-less one. One map shared by every
-    contract would accept a label the contract never draws.
-
-    BED cells and no others, per the ruling of 2026-08-24: the profile axis is
-    built from the bed labs' elements, so the hermetic venue populates NO
-    matrix cell and its labels can never be a cell's evidence.
-    """
-    labels: "dict[str, list[str]]" = {}
-    for resolved in space_for(contract, list(_bed_space()), venue=BED):
-        known = labels.setdefault(resolved.cell.element, [])
-        known.append(cell_label(resolved))
-    return labels
-
-
-def acceptable_controls(surface_id: str, observed_on: "list[str]") -> "set[str]":
-    """The nodeids a cell may cite as its positive control, DERIVED not parsed.
-
-    A cell's control must satisfy two things at once, and both are answered by
-    constructing the acceptable set rather than by pulling a nodeid apart:
-
-    1. **It is THIS surface's control.**
-       :func:`~tests.conformance._controls.positive_control_for` is the only
-       source, so a cell citing the framing control for the timeout row is not
-       in the set.
-    2. **It ran on an element the verdict actually rests on.** §5's whole
-       point is that a control passing on ``gnu`` says nothing about
-       ``busybox-1.16.1``; a control run on an element this cell did not
-       observe says only slightly more. So the set is built over
-       *observed_on*, not over the profile -- a cell whose verdict rests on
-       ``zephyr37_fat`` may not cite evidence gathered on ``zephyr37_lfs``.
-
-    PARAMETRIZED, ALWAYS. The unparametrized nodeid names a control that ran
-    somewhere, which is exactly the claim the matrix must not accept: the
-    evidence is per cell. (This is why the schema's ``NodeId`` pattern had to
-    learn to match a nested-bracket parametrization -- see that ``$def``.)
-
-    The labels are the CONTRACT's (:func:`_labels_by_element`): a control runs
-    on exactly the cells its contract runs on, entries included.
-
-    Built by joining a control's nodeid to ``cell_label``, the SAME function
-    ``tests/conformance/conftest.py`` passes as ``ids=`` -- so this cannot
-    drift from the ids a run really produces, and
-    ``tests/unit/test_support_matrix.py`` additionally resolves every accepted
-    nodeid against a real ``--collect-only``.
-    """
-    control = positive_control_for(surface_id)
-    labels = _labels_by_element(_contract_of(surface_id))
-    return {f"{control}[{label}]" for element in observed_on for label in labels.get(element, [])}
-
-
-def positive_control_errors(matrix: dict, collected: "set[str] | None" = None) -> "list[str]":
-    """Every way a cell's ``positive_control`` fails to be evidence for THAT cell.
-
-    Spec §5: "A ``measured-ok`` cell whose positive control is missing is a
-    defect in the same class the matrix exists to expose, so the guard rejects
-    it rather than rendering it." The schema already refuses a ``measured-ok``
-    cell that omits the field, and refuses a value that is not nodeid-SHAPED.
-    Neither can do what this does, because both are local checks and this is a
-    cross-reference: a nodeid that merely LOOKS well-formed is precisely the
-    failure this item exists to prevent.
-
-    *collected* is the set of nodeids a REAL collection produced. Passing it
-    is what turns "this string is the right shape and names the right surface"
-    into "this test exists and is really collected on that cell"; ``None``
-    skips only that last check, for callers that have no collection in hand.
-
-    ★ AND THE SAME QUESTION IS ASKED OF EVERY PER-ROUTE CITATION, one level
-    down. ``observed_cells[].positive_control`` backs a claim about ONE drawn
-    cell -- *"you can do this over ``shell``"* -- so the acceptable value is a
-    single string, not a set: this surface's control parametrized on THAT VERY
-    ``cell_label``. That is strictly stronger than the cell-level rule above,
-    which accepts a control run on any cell of an observed ELEMENT, and it has
-    to be: ``test1`` alone draws eight cells over four transfer backends, and
-    otto's ``nc`` gap is precisely a per-cell defect, so "the control passed
-    somewhere on this device" is the weakening the split exists to retire.
-
-    The schema already requires the field on a ``passed`` entry and refuses one
-    that is not nodeid-shaped. Neither of those is this: both are local checks,
-    and a plausible-looking string on the wrong cell is exactly what this
-    artifact must not accept on trust -- the item's own Task 1 fixture once
-    cited a control in a module that did not exist and satisfied every shape
-    check in the file.
-    """
-    errors: "list[str]" = []
-    for surface_id, row in matrix["cells"].items():
-        for profile_id, cell in row.items():
-            named = cell.get("positive_control")
-            where = f"cells.{surface_id}.{profile_id}"
-            errors += _route_control_errors(surface_id, cell, where, collected)
-            if named is None:
-                continue
-            allowed = acceptable_controls(surface_id, list(cell.get("observed_on", [])))
-            if named not in allowed:
-                errors.append(
-                    f"{where}: positive_control {named!r} is not this surface's control "
-                    f"run on an element this cell observed -- one of {sorted(allowed)}"
-                )
-            elif collected is not None and named not in collected:
-                errors.append(
-                    f"{where}: positive_control {named!r} is well formed and names the "
-                    f"right control, but NO collected test has that id"
-                )
-    return errors
-
-
-def _route_control_errors(
-    surface_id: str, cell: dict, where: str, collected: "set[str] | None"
-) -> "list[str]":
-    """Every way an ``observed_cells`` entry's own control fails to back ITS route.
-
-    Two checks, both cross-references the schema cannot follow, and both
-    DERIVED rather than parsed: the only acceptable citation for an entry is
-    ``positive_control_for(surface)`` joined to that entry's own
-    ``cell_label``, and it must resolve against a real collection.
-    """
-    errors: "list[str]" = []
-    control = positive_control_for(surface_id)
-    for entry in cell.get("observed_cells", []):
-        named = entry.get("positive_control")
-        if named is None:
-            continue
-        at = f"{where}.observed_cells[{entry['cell_label']}]"
-        expected = f"{control}[{entry['cell_label']}]"
-        if named != expected:
-            errors.append(
-                f"{at}: positive_control {named!r} does not back THIS route -- the only "
-                f"citation that does is {expected!r}"
-            )
-        elif collected is not None and named not in collected:
-            errors.append(
-                f"{at}: positive_control {named!r} names the right control on the right "
-                f"cell, but NO collected test has that id"
-            )
-    return errors
 
 
 #: How a nodeid census is taken: one line per collected item, filtered to the
@@ -1220,6 +729,8 @@ _COLLECT_ARGS = (
     "-n0",
     "-p",
     "no:cacheprovider",
+    "-p",
+    "no:randomly",
 )
 
 
@@ -1227,9 +738,6 @@ def collect_conformance_nodeids(
     *,
     bed: bool,
     part: "str | None" = None,
-    observations: "Path | None" = None,
-    cells: str = "all",
-    seed: "int | None" = None,
 ) -> "list[str]":
     """Every nodeid ``tests/conformance`` really collects, in the named venue, in order.
 
@@ -1242,12 +750,9 @@ def collect_conformance_nodeids(
     part variable SURVIVES the strip: a part that was stripped would collect the whole
     selection.
 
-    *part* is ``OTTO_CONFORMANCE_PART`` (``bed`` only); *observations* is a directory for the
-    run's list of expected records, which a collection writes beside its records and which
-    this gives the run id ``collect-<part or whole>`` so that it does. No host is opened.
+    *part* is ``OTTO_CONFORMANCE_PART`` (``bed`` only). No host is opened.
 
-    *cells* is ``OTTO_CONFORMANCE_CELLS``: every cell, or how many to draw, which *seed*
-    then decides. A collection that fails is an error here, whatever it printed: the ids of
+    A collection that fails is an error here, whatever it printed: the ids of
     the modules that did collect would read as a smaller selection.
 
     Collects rather than runs: MEASURED 2026-08-24, the bed venue's whole
@@ -1255,21 +760,13 @@ def collect_conformance_nodeids(
     and opens nothing -- ``bed_space`` builds hosts through otto's factory to
     read their axes, and never connects.
     """
-    env = conformance_child_env(PYTHONDONTWRITEBYTECODE="1", OTTO_CONFORMANCE_CELLS=cells)
-    draw = (
-        ("-p", "no:randomly")
-        if seed is None
-        else (f"--randomly-seed={seed}", "--randomly-dont-reorganize")
-    )
+    env = conformance_child_env(PYTHONDONTWRITEBYTECODE="1", OTTO_CONFORMANCE_CELLS="all")
     if bed:
         env["OTTO_CONFORMANCE_BED"] = "1"
     if part is not None:
         env["OTTO_CONFORMANCE_PART"] = part
-    if observations is not None:
-        env["OTTO_CONFORMANCE_OBSERVATIONS"] = str(observations)
-        env["OTTO_CONFORMANCE_RUN"] = f"collect-{part or 'whole'}"
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", str(CONFORMANCE_ROOT), *_COLLECT_ARGS, *draw],
+        [sys.executable, "-m", "pytest", str(CONFORMANCE_ROOT), *_COLLECT_ARGS],
         env=env,
         cwd=str(CHECKOUT_ROOT),
         capture_output=True,
@@ -1279,8 +776,8 @@ def collect_conformance_nodeids(
     )
     if result.returncode != 0:
         raise RuntimeError(
-            f"collecting tests/conformance (bed={bed}, part={part}, cells={cells}, "
-            f"seed={seed}) exited {result.returncode}, so its ids are not the whole "
+            f"collecting tests/conformance (bed={bed}, part={part}) "
+            f"exited {result.returncode}, so its ids are not the whole "
             f"selection:\n{result.stdout}\n{result.stderr}"
         )
     nodeids = [
@@ -1295,20 +792,3 @@ def collect_conformance_nodeids(
             f"{result.stdout}\n{result.stderr}"
         )
     return nodeids
-
-
-def part_of_planned_element(element: str) -> str:
-    """The part that owns an element a run's planned record names, a parented one by its parent.
-
-    `part_of_element` knows lab elements only, and a container cell's element
-    (`centos7-on-test1`) or the ftp jail's (`test3-ftpjail`) is in no lab: its host is the
-    parent it runs on, which `part_of_cell` reads off the cell. A planned entry carries the
-    element only, so a test reading entries resolves it here.
-    """
-    from tests.conformance._container_cells import CONTAINER_CELLS
-    from tests.conformance._ftp_jail_cell import FTP_JAIL_CELL
-    from tests.conformance._venue import part_of_element
-
-    parents = {cell.element: cell.parent for cell in CONTAINER_CELLS}
-    parents[FTP_JAIL_CELL.element] = FTP_JAIL_CELL.parent
-    return part_of_element(parents.get(element, element))

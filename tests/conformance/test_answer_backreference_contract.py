@@ -86,10 +86,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "whether expects with `(a)\\1` against `aa` is taken, answers the first "
-    "read only, and leaves the next call its own answer"
-)
 async def test_a_backreference_in_expects_compiles_and_answers_once(
     resolved_cell: ResolvedCell,
 ) -> None:

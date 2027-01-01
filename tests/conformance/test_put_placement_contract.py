@@ -6,10 +6,10 @@ its target takes the bytes) or replace it with a new file under the same name (a
 inode with the owner and mode the new file is made with; another hard link keeps the old
 bytes; a symbolic link is replaced by a regular file and its target is untouched). Which
 one a put does today depends on who puts it, how otto reaches that account, and the
-transfer backend: :data:`TODAY`, THE ONE TABLE, says it per measured row, and the item,
-its control and the observable the cell records all read it. Both results are
+transfer backend: :data:`TODAY`, THE ONE TABLE, says it per measured row, and the item
+and its control read it. Both results are
 observations of today, not two conforming results: which one is the promise for root and
-for the ``shell`` transfer is not yet decided, so the page shows both, neither as broken.
+for the ``shell`` transfer is not yet decided, so neither is broken.
 
 The item asks each SUBJECT (:class:`Placed`) these named parts
 (:class:`~tests.conformance._parts.Parts`), the place read as root before and after every
@@ -147,44 +147,6 @@ transfer backend, each row measured on the bed's GNU and BusyBox guests: a close
 a backend nobody measured has no row and fails the item as itself, inheriting no other
 backend's result or expected failure."""
 
-ARM_USER_IN_PLACE_ELEVATED_REPLACES = "a user's put is written in place; root, reached by elevation, replaces the file with a new one of its own"  # noqa: E501 - one literal: the page's marker is found whole in this source
-ARM_USER_IN_PLACE_ROOT_NOT_ASKED = (
-    "a user's put is written in place; root is not asked: this transfer takes no `user=`"
-)
-ARM_ROOT_LOGIN_REPLACES = "root's put replaces the file with a new one"
-ARM_ROOT_LOGIN_IN_PLACE = "root's put is written in place"
-"""Each combination of results a measured cell asserts, whole, named by what it says: a
-user's put in place and root by elevation replacing; a user's put in place and root not
-asked; root as the login replacing; root as the login in place."""
-
-ARMS = (
-    ARM_USER_IN_PLACE_ELEVATED_REPLACES,
-    ARM_USER_IN_PLACE_ROOT_NOT_ASKED,
-    ARM_ROOT_LOGIN_REPLACES,
-    ARM_ROOT_LOGIN_IN_PLACE,
-)
-"""Every combination of results a measured cell asserts: the arms the page shows
-(``scripts/render_support_matrix.py``, the ``put-placement`` voice, whose markers are these
-literals, found verbatim in this source). The per-subject words below are cut from the
-named arms, never restated or picked by position. A cell whose rows combine otherwise fails
-the item as itself, so a changed row cannot leave a stale arm on the page."""
-
-_USER_SAID, _ELEVATED_SAID = ARM_USER_IN_PLACE_ELEVATED_REPLACES.split("; ")
-_NO_USER_SAID = ARM_USER_IN_PLACE_ROOT_NOT_ASKED.split("; ")[1]
-
-PHRASES: "dict[tuple[str, str], str]" = {
-    (USER, IN_PLACE): _USER_SAID,
-    (ELEVATED, REPLACED): _ELEVATED_SAID,
-    (ROOT_SELF, REPLACED): ARM_ROOT_LOGIN_REPLACES,
-    (ROOT_SELF, IN_PLACE): ARM_ROOT_LOGIN_IN_PLACE,
-}
-"""What the observable says of each subject's row, cut from :data:`ARMS`."""
-
-NO_USER_ARG = _NO_USER_SAID
-NO_ELEVATION = "root is not asked: the login may not elevate"
-CONSOLE_REFUSES_ROOT = "root is not asked: the console refuses a transfer as root"
-"""Why root is not asked where the login is not root, each as the observable says it (the
-first cut from :data:`ARMS`; the other two show on no measured cell, so on no arm)."""
 
 REPLACED_UID, REPLACED_MODE = 0, 0o644
 """The owner and mode of the new file a replacing put leaves: root's, 644. Every replacing
@@ -235,27 +197,22 @@ class Placed:
     """Whether it is also asked ``running-program``."""
 
 
-def root_not_asked(resolved: ResolvedCell) -> "str | None":
-    """Why root is not asked on *resolved*, whose login is not root; ``None`` where it is."""
-    if signs_in_for_itself(resolved.cell.transfer):
-        return NO_USER_ARG
-    root = root_target(resolved)
-    if root is None:
-        return NO_ELEVATION
-    if refused_on_console(resolved, root):
-        return CONSOLE_REFUSES_ROOT
-    return None
+def asks_root(resolved: ResolvedCell) -> bool:
+    """Whether root is asked on *resolved*, whose login is not root: the transfer takes ``user=``,
+    the login may elevate, and a console does not refuse root."""
+    root = None if signs_in_for_itself(resolved.cell.transfer) else root_target(resolved)
+    return root is not None and not refused_on_console(resolved, root)
 
 
 def placement_subjects(resolved: ResolvedCell) -> "list[Placed]":
-    """The subjects asked on *resolved*, in order: THE ONE LIST the item, its parts and the
-    observable read."""
+    """The subjects asked on *resolved*, in order: THE ONE LIST the item and its parts
+    read."""
     login = resolved.login
     if login == ROOT_LOGIN:
         return [Placed("root", None, ROOT_SELF, OTHER_UID, OTHER_FILE_MODE, runs_program=True)]
     assert login is not None
     asked = [Placed("login", None, USER, login, FILE_MODE, runs_program=True)]
-    if root_not_asked(resolved) is None:
+    if asks_root(resolved):
         other = resolved.switch_user or login
         asked.append(
             Placed("root", ROOT_LOGIN, ELEVATED, other, OTHER_FILE_MODE, runs_program=False)
@@ -298,33 +255,6 @@ def subject_parts(subject: Placed) -> "list[str]":
 def asked_parts(resolved: ResolvedCell, test_name: str = "") -> "list[str]":
     """Every part the item asks on *resolved*."""
     return [name for subject in placement_subjects(resolved) for name in subject_parts(subject)]
-
-
-def arm_of(resolved: ResolvedCell) -> "str | None":
-    """The combination of results *resolved* asserts, from :data:`TODAY` for every subject
-    (and why root is not asked, where it is not), or ``None`` where a subject has no row."""
-    said = []
-    for subject in placement_subjects(resolved):
-        row = today(resolved, subject)
-        if row is None:
-            return None
-        phrase = PHRASES.get((subject.reach, row))
-        if phrase is None:
-            return None
-        said.append(phrase)
-    if resolved.login != ROOT_LOGIN:
-        reason = root_not_asked(resolved)
-        if reason is not None:
-            said.append(reason)
-    return "; ".join(said)
-
-
-def observable_of(resolved: ResolvedCell, arm: str) -> str:
-    """What the cell's record says it watched, ending with its *arm*."""
-    return (
-        f"what a put over `{resolved.cell.transfer}` leaves onto a file that exists, a second "
-        f"name of it, a symbolic link to it and a running program: {arm}"
-    )
 
 
 # --------------------------------------------------------------------------
@@ -897,17 +827,10 @@ async def ask(placer: Placer, subject: Placed, result: str, part: "Callable[...,
                 judge_running(ran, result, label, f"{what} a running program")
 
 
-@pytest.mark.observable(
-    "what a put over `{cell.transfer}` leaves onto a file that exists, a second name of it, a "
-    "symbolic link to it and a running program, for the login and for root where the login "
-    "may elevate: written in place, or replaced by a new file, as today's table says for who "
-    "puts it and the transfer"
-)
 async def test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says(
     resolved_cell: ResolvedCell,
     remote_scratch: Path,
     transfer_work: Path,
-    note_observable: "Callable[[str], None]",
 ) -> None:
     """Each subject's put onto a file with a second name, a symbolic link and a running
     program; a part each, judged by its row of :data:`TODAY`."""
@@ -919,9 +842,6 @@ async def test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says(
     assert not missing, (
         f"{label}: today's table has no row for {missing} over {resolved.cell.transfer}"
     )
-    arm = arm_of(resolved)
-    assert arm in ARMS, f"{label}: the results {arm!r} are no arm the page shows"
-    note_observable(observable_of(resolved, arm))
     async with resolved.open_host() as host, setup_host(host, resolved) as setup:
         placer = Placer(host, resolved, setup, remote_scratch, transfer_work)
         for subject, row in rows:

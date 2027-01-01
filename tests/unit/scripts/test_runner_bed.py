@@ -940,6 +940,8 @@ def test_the_downloads_a_runner_lane_takes_are_the_ones_its_view_needs():
     from scripts.bed import hosted
 
     for key, lane in hosted.RUNNER_LANES.items():
+        if lane.judges:
+            continue
         scripts = runner_bed.bed_view(lane.labs.split(",")).scripts()
         assert lane.firmware is runner_bed.holds_zephyr(scripts), key
         assert lane.guest_files is bool(runner_bed.seeded_hosts(scripts)), key

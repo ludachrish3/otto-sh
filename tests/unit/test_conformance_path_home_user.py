@@ -41,7 +41,7 @@ from tests.conformance import test_path_home_user_contract as contract
 from tests.conformance._entry import ALL_LEGS, leg_of
 from tests.conformance._mints import watch_mints
 from tests.conformance._owned_files import LISTED, OwnedFileError
-from tests.conformance._parts import NOT_THE_KNOWN, Parts, PartsFailed
+from tests.conformance._parts import NOT_THE_KNOWN, PartsFailed
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._transferred import done_result, first_byte_changed
 from tests.conformance._vocabulary import POSIX
@@ -533,11 +533,9 @@ def _known(resolved: ResolvedCell):
     return known_of_each(_ITEMS, resolved)
 
 
-async def _item(
-    resolved: ResolvedCell, work: Path, noted: "Callable[[str], None]" = lambda _said: None
-) -> None:
+async def _item(resolved: ResolvedCell, work: Path) -> None:
     """Every item of *resolved*, or the one of a leg."""
-    await run_each(_ITEMS, resolved, Path(_SCRATCH), work, "master", noted)
+    await run_each(_ITEMS, resolved, Path(_SCRATCH), work, "master")
 
 
 async def _control(resolved: ResolvedCell, work: Path) -> None:
@@ -793,100 +791,6 @@ def test_the_domain_is_the_path_domain_s_unix_cells_with_a_user_to_ask(monkeypat
 # --------------------------------------------------------------------------
 
 _CONSOLE = Cell("modelled", "console", "scp")
-
-
-@pytest.mark.parametrize(
-    ("transfer", "facts", "proxied_home"),
-    [
-        ("scp", {}, _NO_HOME),
-        ("sftp", {}, _NO_HOME),
-        ("nc", {}, _NO_HOME),
-        ("ftp", {}, _NO_HOME),
-        ("nc", {}, "/home/modelled-proxied"),
-        ("nc", {"proxy_users": ()}, _NO_HOME),
-        ("nc", {"login_sudo": None}, _NO_HOME),
-        ("nc", {"switch_user": None}, _NO_HOME),
-        ("nc", {"switch_user": None, "login_sudo": None}, _NO_HOME),
-        ("scp", {"cell": _CONSOLE}, _NO_HOME),
-    ],
-)
-@pytest.mark.asyncio
-async def test_the_record_names_each_road_and_case_judged_and_no_other(
-    transfer, facts, proxied_home, tmp_path, monkeypatch
-):
-    """Held against the parts the item itself judged on the cell."""
-    kept: "list[Parts]" = []
-
-    class Kept(Parts):
-        def __init__(self, label: str) -> None:
-            super().__init__(label)
-            kept.append(self)
-
-    monkeypatch.setattr(contract, "Parts", Kept)
-    on_console = facts.get("cell") == _CONSOLE
-    device = Device(dict.fromkeys(_AS_USER_PARTS, "refused") if on_console else None)
-    device.homes[_PROXIED] = proxied_home
-    noted: "list[str]" = []
-    await _item(_cell(device, transfer, **facts), tmp_path, noted.append)
-    said = "; ".join(noted)
-    judged = [name for parts in kept for name in parts.asked]
-    puts = {name.partition("/put")[0] for name in judged if name.endswith(("/put", "/put/refused"))}
-    named = {
-        "is refused": on_console,
-        "with user=": bool(puts - {"block"}),
-        "inside as_user()": "block" in puts,
-        "a login of their own": bool(puts & {"named", "block"}),
-        "a login proxy": "elevated" in puts,
-        "root": "elevated-2" in puts,
-        "does not exist": "elevated" in puts and proxied_home == _NO_HOME,
-        "whose home the file is in": bool(puts - {"elevated"}) or proxied_home != _NO_HOME,
-    }
-    assert {phrase: phrase in said for phrase in named} == named, said
-    assert f"`{transfer}`" in said
-
-
-@pytest.mark.parametrize("transfer", ["scp", "nc", "ftp"])
-@pytest.mark.asyncio
-async def test_the_record_names_each_leg_judged_and_no_other(transfer, tmp_path):
-    noted: "list[str]" = []
-    await _item(_with_legs(Device(), transfer), tmp_path, noted.append)
-    plain, *of_legs = noted
-    assert len(of_legs) == (3 if transfer == "ftp" else 2)
-    said = "; ".join(of_legs)
-    assert plain == contract.observable_of(
-        contract.asked(_cell(transfer=transfer)), frozenset({_PROXIED}), transfer
-    )
-    for phrase, asked_here in {
-        "naming no user for a login reached through another account": True,
-        "naming no user for a login reached through two other accounts": True,
-        "naming no user for a login whose transfer signs in as another account": transfer == "ftp",
-    }.items():
-        assert (phrase in said) is asked_here, said
-        assert phrase not in plain
-
-
-def _said(transfer: str) -> str:
-    resolved = _cell(transfer=transfer)
-    return contract.observable_of(contract.asked(resolved), frozenset({_PROXIED}), transfer)
-
-
-@pytest.mark.parametrize("transfer", ["scp", "sftp", "nc"])
-def test_the_record_of_a_cell_asked_everything(transfer):
-    assert _said(transfer) == (
-        f"where put() and get() over `{transfer}` take a relative remote path from: "
-        "whose home the file is in and whose it is, with user= for each user with a "
-        "login of their own and root, and inside as_user() for each user with a login of their "
-        "own; and how each fails today where the user's home does not exist, with user= for each "
-        "user reached through a login proxy"
-    )
-
-
-def test_the_record_of_an_ftp_cell_names_as_user_alone():
-    assert _said("ftp") == (
-        "where put() and get() over `ftp` take a relative remote path from: "
-        "whose home the file is in and whose it is, inside as_user() for each user with "
-        "a login of their own"
-    )
 
 
 # --------------------------------------------------------------------------

@@ -150,7 +150,7 @@ no-host-class-check UnixHost src/otto/link/host_form.py 1
 no-host-class-check UnixHost src/otto/monitor/factory.py 1
 no-host-family-name-compare container tests/conformance/_entry.py 3
 no-host-family-name-compare container tests/conformance/_login_session.py 3
-no-host-family-name-compare container tests/conformance/test_frame_login_contract.py 2
+no-host-family-name-compare container tests/conformance/test_frame_login_contract.py 1
 no-host-family-name-compare embedded tests/conformance/_entry.py 1
 no-host-family-name-compare embedded tests/conformance/test_frame_login_contract.py 2
 no-host-family-name-compare embedded tests/conformance/test_identity_login_library_contract.py 2

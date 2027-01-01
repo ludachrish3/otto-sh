@@ -11,8 +11,7 @@ Usage, from the repo root::
     uv run python -m scripts.collate_kmodcov_matrix --write   # fold the records in
     uv run python -m scripts.collate_kmodcov_matrix --records DIR --matrix FILE
 
-``-m`` and not a path, for the reason ``scripts/collate_support_matrix.py``
-gives: the ``tests`` package this reads the axes and the record format from
+``-m`` and not a path: the ``tests`` package this reads the axes and the record format from
 is on ``sys.path`` because python put the repo root there.
 
 THE FIVE RULES, each structural:

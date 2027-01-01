@@ -76,7 +76,7 @@ def test_an_untracked_file_under_a_read_root_is_refused_and_named(repo, capsys, 
 
 def test_a_refusal_removes_nothing(repo):
     _write(repo / "docs" / "stray.md")
-    observations = _write(repo / "reports" / "conformance-observations" / "a.json")
+    observations = _write(repo / "reports" / "kmodcov-observations" / "a.json")
 
     assert rp.preflight(repo) == 1
 
@@ -112,7 +112,7 @@ def test_an_ignored_file_under_a_read_root_is_not_refused(repo):
 
 def _states(repo: Path) -> "dict[str, Path]":
     """The files the refusals below are about, so a refusal is checked to remove nothing."""
-    return {"observations": _write(repo / "reports" / "conformance-observations" / "a.json")}
+    return {"observations": _write(repo / "reports" / "kmodcov-observations" / "a.json")}
 
 
 def test_a_modified_tracked_file_is_refused_and_named_before_anything_is_cleared(repo, capsys):
@@ -185,7 +185,7 @@ def test_the_command_line_names_primary_and_every_override(repo, capsys):
 
 def test_stale_observations_and_the_bed_builds_are_cleared_and_reported(repo, capsys):
     stale = [
-        _write(repo / "reports" / "conformance-observations" / "bed-1.json"),
+        _write(repo / "reports" / "budget-observations" / "bed-1.json"),
         _write(repo / "reports" / "kmodcov-observations" / "obs.json"),
         _write(repo / "tests" / "project5" / "build" / "lib" / "old_name.c"),
         _write(repo / "tests" / "project_ctr" / "build" / "otto-cov-ctr-runtime.tar"),
@@ -197,7 +197,7 @@ def test_stale_observations_and_the_bed_builds_are_cleared_and_reported(repo, ca
     out = capsys.readouterr().out
     for path in stale:
         assert not path.exists(), f"{path} survived the preflight"
-    assert "removed reports/conformance-observations" in out
+    assert "removed reports/budget-observations" in out
     assert "removed reports/kmodcov-observations" in out
     assert "removed tests/project5/build" in out
     assert "removed tests/project_ctr/build" in out
@@ -241,7 +241,7 @@ def test_an_unpushed_commit_is_refused_and_named_before_anything_is_cleared(repo
     _write(repo / "docs" / "new.md")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "feat: not pushed yet")
-    stale = _write(repo / "reports" / "conformance-observations" / "cell.json")
+    stale = _write(repo / "reports" / "kmodcov-observations" / "cell.json")
 
     assert rp.preflight(repo) == 1
 

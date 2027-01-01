@@ -36,7 +36,6 @@ pluggable backend interfaces conform. This tree is about host contracts.
 
 import dataclasses
 import re
-from collections.abc import Callable
 from functools import partial
 
 import pytest
@@ -158,28 +157,10 @@ async def assert_exact_replies(
     assert_exact(got, cases, cell_label(resolved))
 
 
-_SEEN = (
-    f"the exact reply of `sh -i` to the {' and '.join(SHELL_SHAPES)} cases on {{session}}: none "
-    f"of otto's frame in a reply or in the console, console.log or verbose.log"
-)
-_SEEN_BY_MYSQL = (
-    "the exact reply of the mysql client, launched as mysql, to one query: none of otto's frame "
-    "in it or in the console, console.log or verbose.log"
-)
-
-
 @pytest.mark.entries("app_shell")
 @pytest.mark.legs("proxied")
 @pytest.mark.logins("unnamed", "proxy")
-@pytest.mark.observable(
-    "the reply of `sh -i` with a set prompt to a one-line and a many-line output case, on a "
-    "shell with a session of its own, through AppShell.cmd: exact, and none of otto's frame in "
-    "it or in the console, console.log or verbose.log; as the mysql proxy user the lab declares, "
-    "one query's reply through the mysql client, the same way"
-)
-async def test_an_application_shell_keeps_the_frame_hidden(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_an_application_shell_keeps_the_frame_hidden(resolved_cell: ResolvedCell) -> None:
     """An application shell's replies come back exact and carry no frame.
 
     One item is one login's shell: ``sh -i`` as the session's own, and the mysql client as the
@@ -187,36 +168,26 @@ async def test_an_application_shell_keeps_the_frame_hidden(
     """
     async with opened(resolved_cell) as host:
         if resolved_cell.asked_login is not None:
-            # The query's word is new on every run, so the note leaves it out: a cell's
-            # observable has to read the same from one run to the next.
             token = fresh_token()
             query = f"SELECT '{token}' AS word;"
             async with MySql(host, timeout=PROMPT_WAIT_S) as sql:
                 answer = clean(await sql.cmd(query), resolved_cell, query)
             assert_mysql_answers(answer.output, token, f"{cell_label(resolved_cell)}: `{query}`")
-            note_observable(_SEEN_BY_MYSQL)
             return
         cases = shell_cases(resolved_cell)
         async with shell_on(host) as own:
             await assert_exact_replies(own, cases, resolved_cell)
-    note_observable(_SEEN.format(session="its own session"))
 
 
 @pytest.mark.entries("app_shell")
-@pytest.mark.observable(
-    "the reply of `sh -i` with a set prompt to a one-line and a many-line output case, on a "
-    "shell borrowing a named session, through AppShell.cmd: exact, and none of otto's frame in "
-    "it or in the console, console.log or verbose.log"
-)
 async def test_an_application_shell_on_a_borrowed_session_keeps_the_frame_hidden(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+    resolved_cell: ResolvedCell,
 ) -> None:
     """The same of a shell that borrows a named session the contract opened."""
     async with opened(resolved_cell) as host:
         cases = shell_cases(resolved_cell)
         async with host.open_session(SESSION_NAME) as session, shell_on(session) as borrowed:
             await assert_exact_replies(borrowed, cases, resolved_cell)
-    note_observable(_SEEN.format(session="a borrowed named session"))
 
 
 # ==========================================================================

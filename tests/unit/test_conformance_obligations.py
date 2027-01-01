@@ -1,9 +1,9 @@
-"""What the conformance suite owes, held against what it collects and what a run did.
+"""What the conformance suite owes, held against what it collects.
 
 The list is made without a collection, and the collections here are real ones in a
 subprocess that open no host. Each comparison of ``account`` is shown to see its own
-fault: a transfer dropped from under an answer key, an asked key nobody collects, a
-selected route with no record, and evidence nobody owes.
+fault: a transfer dropped from under an answer key, an asked key nobody collects, and
+evidence nobody owes.
 """
 
 import ast
@@ -17,7 +17,6 @@ import pytest
 
 from otto.host.identity import ROOT_LOGIN
 from otto.testing.route import whole_key
-from scripts.check_matrix_downgrades import CHANGES_PATH, read_changes
 from tests._fixtures.conformance_child import VENUE_ENV_VARS
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import (
@@ -27,8 +26,8 @@ from tests._fixtures.support_matrix import (
     collect_conformance_nodeids,
 )
 from tests.conformance import _answer, _entry, _obligations, _spaces
+from tests.conformance._controls import positive_control_for
 from tests.conformance._entry import APP_SHELL, PROXIED, Selection, crossed
-from tests.conformance._evidence import read_manifest
 from tests.conformance._obligations import (
     DOES_NOT_APPLY,
     MISSING,
@@ -36,26 +35,16 @@ from tests.conformance._obligations import (
     Account,
     Evidence,
     Gap,
-    Obligation,
     account,
     asked_items,
     every_variant,
     evidence_key,
     evidence_of,
-    excluded,
-    items_of,
     key_of,
     module_of,
     obligations,
     row_of,
     selection_for,
-)
-from tests.conformance._observation import (
-    DOMAIN_EXCLUSION,
-    exclusion_record,
-    observation_record,
-    profile_for,
-    record_filename,
 )
 from tests.conformance._path_domain import path_domain
 from tests.conformance._resolved import ResolvedCell
@@ -72,18 +61,9 @@ def _evidence_in(nodeids: "list[str]") -> "list[Evidence]":
 
 
 @pytest.fixture(scope="module")
-def bed_collection(tmp_path_factory) -> "tuple[list[str], list[dict]]":
-    """The whole bed selection's node ids, and the records its run would write."""
-    observations = tmp_path_factory.mktemp("bed-observations")
-    ids = collect_conformance_nodeids(bed=True, observations=observations)
-    manifest = read_manifest(observations)
-    assert manifest is not None
-    return ids, manifest[1]
-
-
-@pytest.fixture(scope="module")
-def bed_ids(bed_collection) -> "list[str]":
-    return bed_collection[0]
+def bed_ids() -> "list[str]":
+    """The whole bed selection's node ids."""
+    return collect_conformance_nodeids(bed=True)
 
 
 @pytest.fixture(scope="module")
@@ -92,27 +72,13 @@ def on_the_bed(bed_ids) -> "list[Evidence]":
 
 
 @pytest.fixture(scope="module")
-def hermetic() -> "list[Evidence]":
-    return _evidence_in(collect_conformance_nodeids(bed=False))
+def hermetic_ids() -> "list[str]":
+    return collect_conformance_nodeids(bed=False)
 
 
-def _account(
-    owed: "tuple[Obligation, ...]",
-    collected: "list[Evidence]",
-    *,
-    selected: "list[Evidence] | None" = None,
-    completed: "list[Evidence] | None" = None,
-    published: "list[tuple[str, str]] | None" = None,
-) -> Account:
-    """The account of a run in which all went well but for what a test says."""
-    selected = collected if selected is None else selected
-    return account(
-        owed,
-        collected=collected,
-        selected=selected,
-        completed=selected if completed is None else completed,
-        published=[(one.behaviour, one.key) for one in owed] if published is None else published,
-    )
+@pytest.fixture(scope="module")
+def hermetic(hermetic_ids) -> "list[Evidence]":
+    return _evidence_in(hermetic_ids)
 
 
 # --- the list -------------------------------------------------------------------------------
@@ -185,57 +151,6 @@ def test_a_part_is_named_by_role_and_never_by_an_account_and_no_item_has_a_name_
         if twice or by_account:
             wrong.append((row.id, cell_label(resolved), twice | by_account))
     assert not wrong
-
-
-def _wrong_absent_cells(changes: dict) -> "list[str]":
-    """Each ``absent`` cell of *changes* that excuses nothing a run could not repeat: its row is
-    gone, or has an item on that profile, or no other row of the split has one."""
-    rows = {row.id: row for row in SURFACES}
-    wrong = []
-    for split in changes.get("splits", []):
-        asked = {
-            name: {
-                profile_for(one.cell.element)
-                for one in items_of(rows[name], space_of(BED, rows[name].domain.spaces))
-            }
-            for name in split["into"]
-            if name in rows
-        }
-        for entry in split.get("absent", []):
-            row, profile = entry["row"], entry["profile"]
-            if row not in asked:
-                wrong.append(f"{row} x {profile}: the row is gone; delete the entry")
-            elif profile in asked[row]:
-                wrong.append(f"{row} x {profile}: the row has an item there")
-            elif not any(profile in profiles for profiles in asked.values()):
-                wrong.append(f"{row} x {profile}: no other row of the split has an item there")
-    return wrong
-
-
-def test_a_cell_a_split_calls_absent_is_one_its_row_never_asks():
-    """``absent`` in ``schemas/support_matrix_changes.json`` excuses a pass no run can repeat."""
-    assert _wrong_absent_cells(read_changes(CHECKOUT_ROOT / CHANGES_PATH)) == []
-
-
-@pytest.mark.parametrize(
-    ("row", "profile", "why"),
-    [
-        ("identity-command-root-refused", "busybox-1.16.1", None),
-        ("identity-command-root-refused", "gnu", "the row has an item there"),
-        ("identity-command-root-refused", "no-such", "no other row of the split has an item"),
-        ("a-row-since-retired", "gnu", "the row is gone; delete the entry"),
-    ],
-)
-def test_a_wrong_absent_cell_is_named(row, profile, why):
-    into = ["identity-command", "identity-command-root-refused", "a-row-since-retired"]
-    entry = {"row": row, "profile": profile, "reason": "made up"}
-    wrong = _wrong_absent_cells({"splits": [{"row": "old", "into": into, "absent": [entry]}]})
-    assert wrong == [] if why is None else why in wrong[0]
-
-
-def test_a_history_with_nothing_left_in_it_is_in_order():
-    """A landed split may be deleted, and so may the last one."""
-    assert _wrong_absent_cells({}) == _wrong_absent_cells({"splits": []}) == []
 
 
 def test_an_obligation_not_asked_says_why():
@@ -331,7 +246,7 @@ def test_a_label_names_one_route():
     assert {label: found for label, found in routes.items() if len(found) > 1} == {}
 
 
-def test_every_variant_of_a_cell_has_a_label_a_file_and_a_route_of_its_own():
+def test_every_variant_of_a_cell_has_a_label_and_a_route_of_its_own():
     """The terminal, the entry and the leg: none hides another.
 
     One walk has two names: an application shell that switches from the login to the account a
@@ -343,12 +258,7 @@ def test_every_variant_of_a_cell_has_a_label_a_file_and_a_route_of_its_own():
     assert {cell.terminal for cell in variants} == {None, True, False}
     assert {cell.entry for cell in variants} == {"", *_entry.DECLARABLE_ENTRIES}
     assert {cell.leg for cell in variants} == {"", *_entry.ALL_LEGS}
-    records = [
-        observation_record(resolved=c, venue=BED, contract=contract, nodeid="", outcome="passed")
-        for c in variants
-    ]
     assert len({cell_label(cell) for cell in variants}) == len(variants)
-    assert len({record_filename(record) for record in records}) == len(variants)
     by_route = collections.defaultdict(list)
     for cell in variants:
         by_route[whole_key(_obligations.route_taken(cell))].append(cell)
@@ -397,31 +307,6 @@ def test_a_control_and_a_witness_have_no_evidence_and_every_row_item_has(bed_ids
     assert len({evidence_key(nodeid) for nodeid in bed_ids} - {None}) == len(bed_ids) - len(without)
 
 
-def test_a_record_and_its_node_id_are_one_piece_of_evidence():
-    row = row_of("transfer-roundtrip")
-    cell = space_of(BED, (MAIN,))[0]
-    nodeid = f"{row.contract}[{cell_label(cell)}]"
-    record = observation_record(
-        resolved=cell, venue=BED, contract=row.contract, nodeid=nodeid, outcome="passed"
-    )
-    found = evidence_key(record)
-    assert found is not None
-    assert found == evidence_key(nodeid)
-    assert found == evidence_of(row.contract, cell)
-
-
-def test_an_exclusion_record_completes_no_selected_item():
-    """It says the row was not asked there, which is no result of an item that was to ask it."""
-    row = row_of("transfer-roundtrip")
-    cell = space_of(BED, (MAIN,))[0]
-    selected = evidence_of(row.contract, cell)
-    assert selected is not None
-    record = exclusion_record(resolved=cell, venue=BED, contract=row.contract)
-    completed = [one for one in [evidence_key(record)] if one is not None]
-    found = _account(obligations(BED), [selected], completed=completed)
-    assert found.not_completed == (selected,)
-
-
 def test_a_row_on_a_cell_no_venue_has_is_refused_by_name():
     with pytest.raises(ValueError, match=r"no venue has a cell 'bed-unix\[gone:ssh:scp\]'"):
         evidence_key(f"{row_of('transfer-roundtrip').contract}[bed-unix[gone:ssh:scp]]")
@@ -448,16 +333,29 @@ def test_the_bed_collects_exactly_what_it_owes(on_the_bed):
             if module.applies(cell) and base_label(cell) not in kept
         }
     assert len(left_out) == 237
-    found = _account(obligations(BED), on_the_bed)
+    found = account(obligations(BED), on_the_bed)
     assert set(found.not_collected) == left_out
     assert len(found.not_collected) == 237
     assert found.unowed == ()
-    assert found.sampled_away == found.not_completed == found.not_published == ()
+
+
+@pytest.mark.parametrize("venue", ["bed_ids", "hermetic_ids"])
+def test_each_item_of_a_contract_is_collected_beside_one_of_its_control(venue, request):
+    """A control that runs on fewer cells, or twice on one, vouches for less than it says."""
+    asked = collections.Counter(
+        nodeid.partition("[")[::2] for nodeid in request.getfixturevalue(venue)
+    )
+    for row in SURFACES:
+        items, controls = (
+            {cell: count for (test, cell), count in asked.items() if test == name}
+            for name in (row.contract, positive_control_for(row.id))
+        )
+        assert controls == items, row.id
 
 
 def test_the_hermetic_venue_collects_exactly_what_it_owes(hermetic):
-    found = _account(obligations(HERMETIC), hermetic)
-    assert found == Account((), (), (), (), ())
+    found = account(obligations(HERMETIC), hermetic)
+    assert found == Account((), ())
 
 
 def test_dropping_one_of_two_transfers_under_an_answer_key_is_seen(on_the_bed):
@@ -469,7 +367,7 @@ def test_dropping_one_of_two_transfers_under_an_answer_key_is_seen(on_the_bed):
     pairs = [found for found in by_key.values() if len(found) == 2]
     assert len(pairs) == 2, "premise: two keys are asked over two transfers"
     dropped = pairs[0][0]
-    found = _account(obligations(BED), [one for one in on_the_bed if one != dropped])
+    found = account(obligations(BED), [one for one in on_the_bed if one != dropped])
     missing = [gap for gap in found.not_collected if gap.why == MISSING]
     assert missing == [Gap(*dropped, why=MISSING)]
 
@@ -477,7 +375,7 @@ def test_dropping_one_of_two_transfers_under_an_answer_key_is_seen(on_the_bed):
 def test_an_asked_key_nobody_collects_is_missing(on_the_bed):
     gone = next(one for one in on_the_bed if one.behaviour == "exec-exit-code")
     left = [one for one in on_the_bed if (one.behaviour, one.key) != (gone.behaviour, gone.key)]
-    missing = [gap for gap in _account(obligations(BED), left).not_collected if gap.why == MISSING]
+    missing = [gap for gap in account(obligations(BED), left).not_collected if gap.why == MISSING]
     assert missing == [Gap(*gone, why=MISSING)]
 
 
@@ -490,9 +388,9 @@ def test_a_key_the_draw_leaves_out_and_a_run_collects_is_no_gap(on_the_bed):
     extra = evidence_of(row.contract, cell)
     assert extra is not None
     gap = Gap(row.id, extra.key, route="", why=SAMPLED_AWAY)
-    before = _account(obligations(BED), on_the_bed)
+    before = account(obligations(BED), on_the_bed)
     assert gap in before.not_collected
-    after = _account(obligations(BED), [*on_the_bed, extra])
+    after = account(obligations(BED), [*on_the_bed, extra])
     assert set(before.not_collected) - set(after.not_collected) == {gap}
     assert after.unowed == ()
 
@@ -515,7 +413,7 @@ def test_a_marker_lost_from_a_module_is_evidence_missing(on_the_bed, monkeypatch
     others = [one for one in on_the_bed if one.behaviour != row.id]
     cells = _entry.space_for(row.contract, space_of(BED, row.domain.spaces))
     still = [found for found in (evidence_of(row.contract, cell) for cell in cells) if found]
-    missing = [gap for gap in _account(owed, [*others, *still]).not_collected if gap.why == MISSING]
+    missing = [gap for gap in account(owed, [*others, *still]).not_collected if gap.why == MISSING]
     assert still
     assert {gap.behaviour for gap in missing} == {row.id}
     assert [gap.key for gap in missing] == [
@@ -537,83 +435,7 @@ def test_evidence_nobody_owes_is_named(on_the_bed, why):
         assert found is not None
         stray = found
     assert stray not in on_the_bed
-    assert _account(obligations(BED), [*on_the_bed, stray]).unowed == (stray,)
-
-
-# --- a smaller run, and a run that stopped ---------------------------------------------------
-
-
-def test_a_smaller_seeded_draw_names_exactly_what_it_left_out(hermetic):
-    drawn = _evidence_in(collect_conformance_nodeids(bed=False, cells="4", seed=1))
-    assert drawn
-    assert set(drawn) < set(hermetic)
-    found = _account(obligations(HERMETIC), hermetic, selected=drawn)
-    assert set(found.sampled_away) == set(hermetic) - set(drawn)
-    assert found.not_collected == found.unowed == found.not_completed == ()
-
-
-def test_a_selected_route_with_no_record_is_named_though_its_key_is_published(hermetic):
-    """An old measurement in the file says nothing of this run."""
-    stopped = hermetic[3]
-    found = _account(
-        obligations(HERMETIC), hermetic, completed=[one for one in hermetic if one != stopped]
-    )
-    assert found.not_completed == (stopped,)
-    assert found.not_published == ()
-
-
-def test_one_of_two_pieces_of_evidence_not_completed_is_named(hermetic):
-    by_key = collections.defaultdict(list)
-    for one in hermetic:
-        by_key[one.behaviour, one.key].append(one)
-    kept, lost = next(found for found in by_key.values() if len(found) == 2)
-    completed = [one for one in hermetic if one != lost]
-    assert kept in completed
-    assert _account(obligations(HERMETIC), hermetic, completed=completed).not_completed == (lost,)
-
-
-def test_an_obligation_the_file_does_not_hold_is_named_asked_or_not(hermetic):
-    owed = obligations(HERMETIC)
-    absent = [next(one for one in owed if one.asked), next(one for one in owed if not one.asked)]
-    names = sorted((one.behaviour, one.key) for one in absent)
-    published = [(one.behaviour, one.key) for one in owed if (one.behaviour, one.key) not in names]
-    assert _account(owed, hermetic, published=published).not_published == tuple(names)
-
-
-# --- exclusions -----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("row", SURFACES, ids=lambda row: row.id)
-def test_a_run_excludes_each_key_a_row_is_not_asked_at_once(row):
-    """And no other: not a cell the draw left out, nor a second transfer of one key."""
-    cells = crossed(space_of(BED, row.domain.spaces), selection_for(row))
-    out = excluded(row.contract, module_of(row.contract), cells)
-    keys = [evidence_of(row.contract, cell).key for cell in out]
-    not_asked = [one.key for one in obligations(BED) if one.behaviour == row.id and not one.asked]
-    assert sorted(keys) == not_asked
-
-
-def test_a_whole_bed_run_writes_one_exclusion_for_each_key_not_asked(bed_collection):
-    """Read from the list a real collection wrote of its records, so it is the conftest's own
-    writer that is held to it."""
-    written = collections.Counter()
-    for entry in bed_collection[1]:
-        if entry["kind"] == DOMAIN_EXCLUSION:
-            found = evidence_key(f"{entry['contract']}[{entry['cell_label']}]")
-            assert found is not None, entry
-            written[found.behaviour, found.key] += 1
-    not_asked = {(one.behaviour, one.key) for one in obligations(BED) if not one.asked}
-    assert len(not_asked) == 637
-    assert written == dict.fromkeys(not_asked, 1)
-
-
-def test_a_contract_that_is_no_row_excludes_cell_by_cell():
-    cells = space_of(BED, (MAIN,))[:3]
-    module = module_of(row_of("transfer-mode").contract)
-    fabricated = dataclasses.make_dataclass("Fabricated", [])()
-    fabricated.applicable_cell = lambda resolved: resolved is cells[0]
-    contract = f"{module.__name__}::test_fabricated"
-    assert excluded(contract, fabricated, cells) == cells[1:]
+    assert account(obligations(BED), [*on_the_bed, stray]).unowed == (stray,)
 
 
 # --- the children that collect ---------------------------------------------------------------
@@ -638,7 +460,7 @@ def test_an_inherited_bed_never_reaches_a_child(monkeypatch):
     assert hermetic_child["PYTEST_ADDOPTS"] == ""
     assert hermetic_child["PATH"] == os.environ["PATH"]
     told = {name: bed_child.get(name) for name in VENUE_ENV_VARS}
-    assert told == dict(zip(VENUE_ENV_VARS, ("1", "unix", None), strict=True))
+    assert told == dict(zip(VENUE_ENV_VARS, ("1", "unix", None, None), strict=True))
 
 
 def _child_sessions(path: Path) -> "dict[str, str]":
@@ -684,7 +506,7 @@ def test_every_test_that_collects_this_suite_in_a_child_takes_one_environment():
         for name, source in _child_sessions(path).items()
     }
     without = {name for name, source in sessions.items() if "conformance_child_env(" not in source}
-    assert len(sessions) - len(without) == 10, "a child of this suite came or went: count it here"
+    assert len(sessions) - len(without) == 9, "a child of this suite came or went: count it here"
     strays = {name for name in without if name.partition("::")[0] not in holds_none_of_it}
     assert not strays, (
         f"{sorted(strays)} start a pytest child with an environment of their own: take "

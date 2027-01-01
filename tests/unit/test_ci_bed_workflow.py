@@ -23,7 +23,8 @@ import pytest
 import yaml
 
 from scripts.bed import ready_images
-from scripts.bed.hosted import RUNNER_LANES
+from scripts.bed.hosted import RUNNER_LANES, job_name
+from scripts.release_bed import RESULTS_FILE, results_artifact
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -57,6 +58,7 @@ IMAGES_JOB = BED["jobs"]["base-images"]
 FILES_JOB = BED["jobs"]["guest-files"]
 GUESTS_JOB = BED["jobs"]["guests-lane"]
 GUESTS_STEPS = GUESTS_JOB["steps"]
+RESULTS_JOB = BED["jobs"]["conformance-results"]
 _ACTIONS = CHECKOUT_ROOT / ".github" / "actions"
 
 
@@ -138,7 +140,10 @@ def test_it_holds_read_permissions_and_only_the_first_job_reads_statuses():
 def test_it_uses_only_the_actions_the_other_workflows_pin_the_same_way():
     uses = {s["uses"] for job in BED["jobs"].values() for s in job["steps"] if "uses" in s}
     local = {u for u in uses if u.startswith("./")}
-    assert local == {"./.github/actions/bed-setup", "./.github/actions/bed-tree-clean"}
+    assert local == {
+        "./.github/actions/bed-setup",
+        "./.github/actions/bed-tree-clean",
+    }
     assert {u.split("@")[0] for u in uses - local} == {
         "actions/checkout",
         "astral-sh/setup-uv",
@@ -166,21 +171,90 @@ def test_it_uses_only_the_actions_the_other_workflows_pin_the_same_way():
 
 
 def test_the_lanes_come_from_the_admission_job_each_a_job_with_its_own_bed():
-    for job, output in ((LANE_JOB, "unix"), (GUESTS_JOB, "guests")):
+    for job, output in ((LANE_JOB, "unix"), (GUESTS_JOB, "guests"), (RESULTS_JOB, "results")):
         strategy = job["strategy"]
         assert strategy["fail-fast"] is False
         listed = f"needs.admission.outputs.{output}"
         assert strategy["matrix"]["record"] == "${{ fromJSON(" + listed + ") }}"
         assert job["env"]["LANE_COMMAND"] == "${{ matrix.record.command }}"
-        assert job["env"]["BED_LABS"] == "${{ matrix.record.labs }}"
         assert job["name"] == "${{ matrix.record.lane }} (copy ${{ matrix.copy }})"
+        if job is not RESULTS_JOB:
+            assert job["env"]["BED_LABS"] == "${{ matrix.record.labs }}"
     assert LANE_JOB["needs"] == ["admission", "base-images"]
+
+
+_COPY_ATTEMPT_STATUS = (
+    "${{ matrix.copy }}",
+    "${{ github.run_attempt }}",
+    "${{ job.status }}",
+)
+
+
+def test_each_half_must_keep_its_records_under_a_name_the_judge_can_read():
+    """A lane that leaves none is red, and the name says how the job stood after its tree check."""
+    from scripts.conformance_results import _KEPT, records_artifact
+
+    for steps in (STEPS, GUESTS_STEPS):
+        names = [step.get("name") for step in steps]
+        keep = steps[names.index("Keep the records for the judge")]
+        clean = names.index("A lane that leaves the tree changed is red")
+        assert names.index(keep["name"]) == clean + 1
+        assert keep["if"] == steps[clean]["if"].replace(
+            "always()", "always() && matrix.record.records == 'true'"
+        )
+        assert "continue-on-error" not in keep
+        assert keep["with"]["if-no-files-found"] == "error"
+        assert keep["with"]["path"] == "reports/conformance-records"
+        name = keep["with"]["name"]
+        assert name == records_artifact("${{ matrix.record.lane }}", *_COPY_ATTEMPT_STATUS)
+        for lane, record in RUNNER_LANES.items():
+            if record.records:
+                shown = name.replace("${{ matrix.record.lane }}", job_name(lane))
+                for field, value in (("matrix.copy", 1), ("github.run_attempt", 2)):
+                    shown = shown.replace("${{ " + field + " }}", str(value))
+                assert _KEPT.fullmatch(shown.replace("${{ job.status }}", "success")), shown
+
+
+def test_the_judge_runs_after_both_halves_on_what_every_attempt_kept():
+    from scripts.conformance_results import records_artifact
+
+    assert RESULTS_JOB["needs"] == ["admission", "lane", "guests-lane"]
+    assert RESULTS_JOB["if"] == GUESTS_IF.replace("outputs.guests", "outputs.results")
+    (fetch,) = [s for s in RESULTS_JOB["steps"] if "download-artifact" in s.get("uses", "")]
+    assert fetch["with"] == {
+        "pattern": records_artifact("*", "${{ matrix.copy }}", "*", "*"),
+        "path": "reports/conformance-records",
+    }, "each in its own directory: no merge-multiple"
+    names = [s.get("name") for s in RESULTS_JOB["steps"]]
+    run = names.index("Run the lane")
+    assert RESULTS_JOB["steps"][run]["run"] == "$LANE_COMMAND"
+    there = RESULTS_JOB["steps"][run - 1]
+    assert there["run"].startswith("uv run python -m scripts.conformance_results halves "), (
+        "a half that never ran is told before the step that counts as the lane's result"
+    )
+    assert "if" not in there
+    assert RESULTS_JOB["env"]["CONFORMANCE_COPY"] == "${{ matrix.copy }}"
+    (keep,) = [s for s in RESULTS_JOB["steps"] if "upload-artifact" in s.get("uses", "")]
+    assert keep["if"] == f"always() && steps.{there['id']}.outcome == 'success'"
+    assert keep["with"]["name"] == results_artifact(*_COPY_ATTEMPT_STATUS)
+    assert keep["with"]["path"] == f"reports/{RESULTS_FILE}"
+    assert (
+        f"\nCONFORMANCE_RESULTS := reports/{RESULTS_FILE}\n"
+        in (CHECKOUT_ROOT / "Makefile").read_text()
+    )
+    setup = RESULTS_JOB["steps"][: names.index("Fetch the records of both halves")]
+    assert [s.get("uses", "").partition("@")[0] or s["run"] for s in setup] == [
+        "actions/checkout",
+        "astral-sh/setup-uv",
+        "uv python install 3.10",
+    ], "it runs no test, so it needs no more"
 
 
 def test_the_admission_job_says_which_lanes_run_by_the_one_table():
     admission = BED["jobs"]["admission"]
     assert admission["outputs"]["unix"] == "${{ steps.lanes.outputs.unix }}"
     assert admission["outputs"]["guests"] == "${{ steps.lanes.outputs.guests }}"
+    assert admission["outputs"]["results"] == "${{ steps.lanes.outputs.results }}"
     assert admission["env"]["CALLED_LANES"] == "${{ inputs.lanes }}"
     [lanes] = [s for s in admission["steps"] if s.get("id") == "lanes"]
     assert lanes["run"] == (
@@ -270,6 +344,9 @@ def test_the_view_and_the_python_are_the_local_beds():
     assert any(s.get("with", {}).get("python") == floor for s in GUESTS_STEPS if "uses" in s)
 
 
+BED_KEYS = [key for key, lane in RUNNER_LANES.items() if not lane.judges]
+
+
 def _labs_a_lane_needs(key: str, view: str = "") -> "list[str]":
     """The labs lane *key*'s lease line asks for, as ``make -n`` reads the Makefile's list.
 
@@ -294,7 +371,7 @@ def _labs_a_lane_needs(key: str, view: str = "") -> "list[str]":
     return re.findall(r"--needs-lab (\S+)", acquire)
 
 
-@pytest.mark.parametrize("key", list(RUNNER_LANES))
+@pytest.mark.parametrize("key", BED_KEYS)
 def test_the_view_is_exactly_the_labs_each_lane_it_runs_needs(key):
     """The table's labs equal the Makefile's list, which is the list's only copy."""
     needs = _labs_a_lane_needs(key, RUNNER_LANES[key].labs)
@@ -309,7 +386,7 @@ def test_the_modules_lane_needs_the_lab_of_the_module_guests_on_every_bed():
     assert _labs_a_lane_needs("make coverage-bed-modules", "modules") == ["modules"]
 
 
-@pytest.mark.parametrize("key", list(RUNNER_LANES))
+@pytest.mark.parametrize("key", BED_KEYS)
 def test_a_lane_has_guests_exactly_when_its_view_holds_more_than_the_unix_hosts(key):
     lane = RUNNER_LANES[key]
     assert lane.guests is (lane.labs != "unix")
@@ -330,7 +407,6 @@ def test_the_bed_comes_up_before_the_lane_and_what_explains_it_is_kept_after_wha
         assert names.index(name) > lane
     for name in ("Diagnostics, peak memory and disk", "Keep the results"):
         assert _step(name)["continue-on-error"] is True, name
-    assert "reports/conformance-part-observations" in _step("Keep the results")["with"]["path"]
     assert "continue-on-error" not in _step("A lane that leaves the tree changed is red")
     assert "continue-on-error" not in _composite("bed-tree-clean")["runs"]["steps"][0]
 
@@ -523,7 +599,6 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     assert bounded + headers < others, "the module lane's packages are budgeted"
     assert bounded + preparation < with_products, "the products lane's preparation is budgeted"
     kept = _guests_step("Keep the results")
-    assert "reports/conformance-part-observations" in kept["with"]["path"]
     assert kept["continue-on-error"] is True
     assert (
         kept["with"]["name"]

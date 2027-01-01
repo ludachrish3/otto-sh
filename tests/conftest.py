@@ -2179,7 +2179,7 @@ def refuse_off_loopback_dials() -> Iterator[list[str]]:
     it takes against a dead host instead of waiting out a connect timeout.
 
     SCOPE: in-process asyncio dials. A blocking ``urllib`` fetch, or a child
-    process (``test_support_matrix.py``'s inner conformance run, which does
+    process (``test_conformance_obligations.py``'s inner collection, which does
     fetch the BusyBox artifacts on a cold cache), is out of this seam's
     reach — those are the artifact tier's concern, not this fixture's.
 

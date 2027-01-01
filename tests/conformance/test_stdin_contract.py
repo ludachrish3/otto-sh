@@ -18,8 +18,6 @@ WHAT THIS CONTRACT IS ABOUT, declared rather than assumed: see
 :func:`applicable_cell`.
 """
 
-from collections.abc import Callable
-
 import pytest
 
 from tests.conformance._entry import EXEC, issue, opened
@@ -54,13 +52,7 @@ def piped(stdin_command: str) -> str:
 
 
 @pytest.mark.entries("exec")
-@pytest.mark.observable(
-    "value and timed_out of `{words.stdin_eof_command}` under a 5s budget"
-    "; no password prompt on this cell"
-)
-async def test_an_exec_without_expects_reads_end_of_file(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_an_exec_without_expects_reads_end_of_file(resolved_cell: ResolvedCell) -> None:
     """A command that reads stdin gets end of file, also after otto answers sudo's password."""
     cmd = _stdin_words(resolved_cell)
     async with opened(resolved_cell) as host:
@@ -82,10 +74,6 @@ async def test_an_exec_without_expects_reads_end_of_file(
                 assert not tty.output.endswith("unread"), (
                     f"{resolved_cell.cell}: a sudo exec read no terminal -- {tty.output!r}"
                 )
-            note_observable(
-                f"value and timed_out of `{cmd}` under a 5s budget, plain and under "
-                "sudo=True after otto answers the password"
-            )
 
 
 @pytest.mark.entries("exec")

@@ -94,8 +94,8 @@ def _published_src(tmp_path: Path, remote: str = "origin") -> "tuple[Path, Path,
     seed = {
         "src/otto/host/unix.py": "VALUE = 1\n",
         "tests/unit/host/test_unix.py": "def test_unix(): pass\n",
-        "schemas/support_matrix.json": '{"as_of": "2026-10-20"}\n',
-        "tests/unit/test_support_matrix.py": "def test_support_matrix(): pass\n",
+        "schemas/kmodcov_matrix.json": '{"as_of": "2026-10-20"}\n',
+        "tests/unit/test_kmodcov_matrix.py": "def test_kmodcov_matrix(): pass\n",
     }
     for path, text in seed.items():
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
@@ -200,4 +200,4 @@ def _hostless_test_change(repo: Path) -> None:
 
 def _matrix_change(repo: Path) -> None:
     """Main edits the support matrix beyond its ``as_of`` date: a tests-leaf change."""
-    _write(repo, "schemas/support_matrix.json", '{"as_of": "2026-10-21", "rows": []}\n')
+    _write(repo, "schemas/kmodcov_matrix.json", '{"as_of": "2026-10-21", "rows": []}\n')

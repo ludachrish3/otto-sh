@@ -20,7 +20,8 @@ other tree. A run on ``main`` would test the same files again.
 
 The tag's name and message are ``[tool.bumpversion]``'s ``tag_name`` and
 ``tag_message`` (:func:`tag_for`), read from the same ``pyproject.toml`` at
-main's tip that carries the version, so the format has one home. A local tag of
+main's tip that carries the version, so the format has one home. The message
+also names what GitHub's bed measured (``Record.results_line``). A local tag of
 that name, left by a run whose push failed, is pushed again when it names main's
 tip with that message, and refused otherwise. Importing the module needs only
 the stdlib and ``tomli``.
@@ -99,6 +100,8 @@ def release_tag(repo: Path, *, remote: str) -> int:
         return _refuse(
             f"the record is {record.state}; the last make release did not finish, run it again"
         )
+    if not record.bed_results:
+        return _refuse("the record names no measured results; run make release again")
     main_sha = fetch_main(repo, remote)
     tree = tree_hash(repo, main_sha)
     if tree != record.tree:
@@ -110,6 +113,7 @@ def release_tag(repo: Path, *, remote: str) -> int:
         config = bumpversion_at(repo, main_sha)
         version = str(config.get("current_version"))
         name, message = tag_for(config, version)
+        message = f"{message}\n\n{record.results_line}"
     except (release_record.ReleaseError, GateError) as exc:
         return _refuse(str(exc))
     if version != record.version:

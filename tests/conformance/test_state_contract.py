@@ -27,7 +27,6 @@ WHAT THIS CONTRACT IS ABOUT, declared rather than assumed: see
 :func:`applicable_cell`.
 """
 
-from collections.abc import Callable
 from functools import partial
 from typing import NamedTuple
 
@@ -156,11 +155,8 @@ async def assert_each_field_is_compared(read: StateRead, label: str) -> None:
 
 
 @pytest.mark.entries("exec")
-@pytest.mark.observable(
-    "`{words.state_read_command}` by exec before and after run's state, exec's state and `exit`"
-)
 async def test_an_exec_starts_from_its_own_state_and_leaves_none(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+    resolved_cell: ResolvedCell,
 ) -> None:
     """Nothing leaves an ``exec``, and nothing reaches it from another ``exec``.
 
@@ -203,8 +199,7 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
     if terminal is not None:
         # exec -> exec, the terminal: a change and a long exec after it leave the baseline
         assert terminal_reads == [terminal.baseline, "otto-cf-long", terminal.baseline]
-    console = _console_exec(resolved_cell)
-    if console:
+    if _console_exec(resolved_cell):
         # run -> exec: the exec's subshell is a child of run's shell, so it sees
         # run's directory, variable, option (`f`), the hook's mark that shell
         # carries, and its user.
@@ -219,24 +214,9 @@ async def test_an_exec_starts_from_its_own_state_and_leaves_none(
         assert_unmoved(after_run, baseline, "a run")
     assert_unmoved(after_set, after_run, "an exec")
     assert_unmoved(after_exec, after_run, "an exec's exit")
-    state = f"`{read}` by exec before and after run's state, exec's state and `exit`"
     if as_other is not None:
         # exec as another user: a session that is them, set up as them.
         assert (as_other.user, as_other.hook) == (other, baseline.hook)
-        state += f", and by exec as {other!r}: that user, set up as them"
-    elif resolved_cell.switch_user_stand_in:
-        state += "; exec as another user not run: the second user here is a stand-in"
-    if terminal is None:
-        note_observable(f"{state}; no terminal on this session")
-        return
-    tty = f"`{terminal.read}` by exec after `{terminal.change}`"
-    if console:
-        note_observable(
-            f"{state}; {tty} and a 1,400-character exec: the terminal put back as it was, "
-            "on run's shell, whose directory and variables exec sees"
-        )
-    else:
-        note_observable(f"{state}; {tty} and a 1,400-character exec: the terminal kept")
 
 
 @pytest.mark.entries("exec")
@@ -276,9 +256,6 @@ async def test_control_state_set_inside_one_exec_is_seen_by_that_exec(
 
 @pytest.mark.entries("run")
 @pytest.mark.landings("own", "hooked")
-@pytest.mark.observable(
-    "`{words.state_read_command}` by run before and after an exec's state and `exit`"
-)
 async def test_what_an_exec_does_reaches_no_later_run(resolved_cell: ResolvedCell) -> None:
     """A ``run`` after an ``exec`` that changed its own state and left reads what it read before.
 
@@ -315,9 +292,6 @@ async def test_control_a_run_whose_state_moved_is_refused(resolved_cell: Resolve
 
 
 @pytest.mark.entries("run")
-@pytest.mark.observable(
-    "`{words.state_read_command}` after `{words.run_state_set_command}` on the same run session"
-)
 async def test_what_one_run_does_to_its_session_the_next_run_sees(
     resolved_cell: ResolvedCell,
 ) -> None:

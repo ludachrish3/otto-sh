@@ -99,12 +99,6 @@ async def cancelled_and_observed(host, resolved: ResolvedCell, w: Witness) -> bo
 
 
 @pytest.mark.entries("exec")
-@pytest.mark.observable(
-    "after a witnessed `{words.long_running_command}` in the container is timed out, and "
-    "after another is cancelled once it started: whether the process each recorded is read "
-    "as stopped inside the container within the bound otto's stop waits, and whether "
-    "`printf` of a fresh token then answers exactly it with exit 0"
-)
 async def test_a_stopped_container_exec_leaves_no_command_running(
     resolved_cell: ResolvedCell,
 ) -> None:

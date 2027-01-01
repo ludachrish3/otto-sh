@@ -1,8 +1,7 @@
 """The kmodcov compatibility matrix's two axes, derived from the tree where they can be.
 
-``schemas/kmodcov_matrix.json`` is a ``{surface} x {profile}`` grid, a sibling
-of ``schemas/support_matrix.json`` with the same three rules and none of its
-code (spec 2026-09-18, kmodcov compatibility matrix, §3): only a run writes a
+``schemas/kmodcov_matrix.json`` is a ``{surface} x {profile}`` grid with three
+rules (spec 2026-09-18, kmodcov compatibility matrix, §3): only a run writes a
 verdict, every verdict carries its provenance, a lost verdict stops the
 release.
 

@@ -8,8 +8,14 @@ bed lease.
 
 import os
 
-VENUE_ENV_VARS = ("OTTO_CONFORMANCE_BED", "OTTO_CONFORMANCE_PART", "OTTO_CONFORMANCE_RUN")
-"""What selects the venue, the part and the run: a child is told them, never handed them."""
+VENUE_ENV_VARS = (
+    "OTTO_CONFORMANCE_BED",
+    "OTTO_CONFORMANCE_PART",
+    "OTTO_CONFORMANCE_RUN",
+    "OTTO_CONFORMANCE_OBSERVATIONS",
+)
+"""What selects the venue, the part, the run and where its records go: a child is told them, never
+handed them."""
 
 
 def conformance_child_env(**explicit: str) -> "dict[str, str]":

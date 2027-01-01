@@ -19,6 +19,7 @@ from scripts import local_gate_status
 from scripts.import_budget_delta import INSTRUMENT_PATHS
 from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
+from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.test_coverage_floors import makefile_variable
 from tests.unit.test_lane_invariants import _PRIMARY_CI_SESSIONS, _UNIT_PARTS, _UNIT_SESSION
@@ -167,7 +168,7 @@ def test_the_status_and_the_job_have_different_names():
 def test_the_release_guard_checks_the_tag_is_on_main_and_never_reads_ci():
     """#1554: the guard publishes a tag on main without waiting for main's CI on it."""
     guard = RELEASE["jobs"]["guard"]
-    assert guard["permissions"] == {"contents": "read"}
+    assert guard["permissions"] == {"contents": "read", "actions": "read"}
     assert "env" not in guard
     checkout = next(s for s in guard["steps"] if s.get("uses", "").startswith("actions/checkout"))
     assert checkout["with"] == {"fetch-depth": 0}
@@ -177,6 +178,78 @@ def test_the_release_guard_checks_the_tag_is_on_main_and_never_reads_ci():
     assert "ci-verdict" not in runs
     assert "gh " not in runs
     assert not any("|| true" in s.get("run", "") for s in guard["steps"])
+
+
+@pytest.mark.parametrize(
+    ("tag", "passes"),
+    [("annotated", True), ("moved", False), ("lightweight", False), ("off main", False)],
+)
+def test_the_release_guard_judges_the_tag_it_fetched(tmp_path, tag, passes):
+    """The step itself, in a checkout whose own tag is stale: what it fetches is what it judges,
+    and that has to be the commit that is checked out, as an annotated tag, on main."""
+    (step,) = (s for s in RELEASE["jobs"]["guard"]["steps"] if "merge-base" in s.get("run", ""))
+    origin, work = TmpGitRepo(tmp_path / "origin"), tmp_path / "work"
+    origin.write("x", "1")
+    released = origin.commit("the release")
+    if tag == "off main":
+        origin.git("checkout", "-q", "-b", "side")
+        origin.write("x", "2")
+        released = origin.commit("not on main")
+    origin.git("tag", "-a", "v1.0.0", "-m", "as pushed")
+    env = git_env(tmp_path)
+    subprocess.run(["git", "clone", "-q", str(origin.root), str(work)], check=True, env=env)
+    checkout = ["git", "-C", str(work), "checkout", "-q", "--detach", released]
+    subprocess.run(checkout, check=True, env=env)
+    if tag == "moved":
+        origin.write("x", "3")
+        origin.commit("another commit of main")
+    if tag in ("moved", "lightweight"):
+        kind = ["-a", "-m", "again"] if tag == "moved" else []
+        origin.git("tag", "-f", *kind, "v1.0.0")
+        fetch = ["git", "-C", str(work), "fetch", "-q", "origin", "main"]
+        subprocess.run(fetch, check=True, env=env)
+    ran = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+        cwd=work,
+        env=env | {"TAG": "v1.0.0"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (ran.returncode == 0) is passes, ran.stdout + ran.stderr
+
+
+def test_docs_hold_back_the_release_page_and_not_the_upload():
+    """A hiccup packing a docs tarball must not block the one step that cannot be taken back; a
+    file that is not there is an error, never a warning."""
+    jobs = RELEASE["jobs"]
+    assert set(jobs["publish"]["needs"]) == {"guard", "build"}
+    assert set(jobs["github-release"]["needs"]) == {"guard", "build", "docs"}
+    uploads = [
+        step
+        for job in jobs.values()
+        for step in job["steps"]
+        if "upload-artifact" in step.get("uses", "")
+    ]
+    assert len(uploads) == 3
+    assert all(step["with"]["if-no-files-found"] == "error" for step in uploads)
+
+
+def test_a_release_publishes_only_after_its_measured_results_were_checked():
+    """The guard fetches them, and everything that publishes waits for it; the docs and the
+    release carry the guard's file."""
+    jobs = RELEASE["jobs"]
+    (fetch,) = (s for s in jobs["guard"]["steps"] if "conformance_results" in s.get("run", ""))
+    assert 'release --tag "$TAG"' in fetch["run"]
+    assert fetch["if"] == "steps.check.outputs.is_release == 'true'"
+    for name in ("publish", "github-release", "docs"):
+        assert "guard" in jobs[name]["needs"], name
+    for name in ("docs", "github-release"):
+        taken = [s["with"]["name"] for s in jobs[name]["steps"] if "download" in s.get("uses", "")]
+        assert "conformance-results" in taken, name
+    build = next(s for s in jobs["docs"]["steps"] if "sphinx-build" in s.get("run", ""))
+    assert build["env"] == {"OTTO_CONFORMANCE_RESULTS": "reports/conformance-results.json"}
+    assert "conformance-results.json" in jobs["github-release"]["steps"][-1]["run"]
 
 
 def test_a_head_that_needs_no_local_gate_gets_it_from_a_workflow_that_never_runs_its_code():

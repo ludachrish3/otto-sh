@@ -1,113 +1,60 @@
 """What pytest hands the conformance tree, turned into records: the part that needs pytest.
 
-The hooks themselves are one-liners in ``tests/conformance/conftest.py``, the
-way ``tests/conftest.py`` wires the retry wrapper: a hook body is the one
-place a unit test cannot reach, so everything a unit test must be able to
-assert about lives here as a plain function.
-
-What a record holds and where it is written is ``_observation.py``, which
-imports no pytest, so the code that only reads records needs none.
+The hooks themselves are in ``tests/conformance/conftest.py``; what a record holds and where it
+is written is ``_observation.py``.
 """
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 import pytest
 
+from otto.testing.route import whole_key
 from tests._fixtures.docker_reap import REAP_FIXTURE
 from tests._fixtures.support_matrix import SURFACES
 from tests.conformance._container_cells import BED_CONTAINER
 from tests.conformance._controls import control_surface_of_item, marks_a_positive_control
-from tests.conformance._expected import CONTRACT
-from tests.conformance._observable import observable_of
+from tests.conformance._expected import CONTRACT, CONTROL
 from tests.conformance._observation import (
-    CONTROL,
-    OBSERVATION,
-    _common,
+    FAILED,
+    KNOWN,
+    NOT_RUN,
+    PASSED,
+    SKIPPED,
+    UNASKED,
+    XPASSED,
+    Record,
     contract_of,
-    control_record,
-    exclusion_record,
-    failure_summary,
-    observation_record,
-    observations_dir,
-    outcome_of,
+    records_dir,
+    run_id,
     surface_for,
     write_record,
 )
+from tests.conformance._parts import PartsFailed
 from tests.conformance._resolved import ResolvedCell
-
-_T = TypeVar("_T")
-"""What a stash slot holds: the key's type and its factory's return, tied together."""
+from tests.conformance._route import route_taken
 
 _PHASE_REPORTS = pytest.StashKey["dict[str, pytest.TestReport]"]()
-"""Per ITEM: its setup/call/teardown reports, accumulated until all three exist."""
+"""Per item: its setup, call and teardown reports, as far as it got."""
 
-_EXCLUSIONS = pytest.StashKey["dict[str, list[ResolvedCell]]"]()
-"""Per CONFIG: contract nodeid -> the drawn cells its domain excluded.
+_BODY = pytest.StashKey["tuple[str, list[str], dict[str, list[str]]]"]()
+"""Per item: what its body came to, the parts that failed and those it left (:func:`_body_of`)."""
 
-Captured at parametrization because that is the only moment the information
-exists: an excluded cell generates NO item, so no report hook can ever see it.
-"""
+FRAME_VERDICT = pytest.StashKey[str]()
+"""Per item: what its frame check says, in a record's words, put there by the conftest before it
+changes the report: the report cannot say it of an expected leak whose clean-up raised as well."""
 
-_OBSERVED_CONTRACTS = pytest.StashKey["set[str]"]()
-"""Per CONFIG: the contracts this PROCESS actually produced an observation for.
+CLEANUP_RAISED = pytest.StashKey[bool]()
+"""Per item: whether its clean-up raised of its own, put there by the conftest likewise."""
 
-What gates the exclusion records. An exclusion says "this run exercised
-contract C, and cell X was outside its domain"; a process that ran none of C's
-items has not earned that sentence -- and ``make coverage``'s path-less legs
-collect this tree and then deselect every item of it, so the ungated version
-would have every unit lane in the suite writing conformance evidence.
-"""
+_WHY_LIMIT = 4000
+"""Cap on what a record quotes of pytest's reports."""
 
 
 def phase_reports(item: pytest.Item) -> "dict[str, pytest.TestReport]":
     """The phase reports :func:`record_phase` has kept for *item* so far, by phase."""
-    return item.stash.get(_PHASE_REPORTS, {})
-
-
-def _slot(config: "pytest.Config", key: "pytest.StashKey[_T]", empty: "Callable[[], _T]") -> "_T":
-    """Answer *config*'s stash entry for *key*, creating it from *empty* the first time.
-
-    ANNOTATED RATHER THAN SUPPRESSED. This carried a bare
-    ``# type: ignore[no-untyped-def]`` from the task that wrote it, which is a
-    suppression with no justification beside it -- and it survived because that
-    task's own audit ran a bare ``git diff`` AFTER committing, so it was
-    grepping an empty diff. The generic is what the ignore was standing in for:
-    the key's parameter and the factory's return are the same type, which is
-    exactly what makes the two call sites below safe.
-    """
-    value = config.stash.get(key, None)
-    if value is None:
-        value = empty()
-        config.stash[key] = value
-    return value
-
-
-def note_domain_exclusions(
-    config: pytest.Config, contract: str, excluded: "list[ResolvedCell]"
-) -> None:
-    """Remember which drawn cells *contract* declared outside its domain."""
-    if excluded:
-        _slot(config, _EXCLUSIONS, dict)[contract] = list(excluded)
-
-
-def domain_exclusions(config: pytest.Config) -> "dict[str, list[ResolvedCell]]":
-    """What :func:`note_domain_exclusions` recorded on *config*, contract by contract."""
-    return config.stash.get(_EXCLUSIONS, None) or {}
-
-
-def record_kind_of(item: pytest.Item) -> "tuple[str, str | None] | None":
-    """The kind of record *item* leaves: ``(CONTROL, surface)`` or ``(OBSERVATION, None)``.
-
-    ``None`` for a control whose marker names no readable surface, which leaves no record.
-    THE ONE DECISION, read by :func:`record_phase` when it writes and by :func:`planned_record`
-    when the run says beforehand what it will write.
-    """
-    if marks_a_positive_control(item):
-        surface = control_surface_of_item(item)
-        return None if surface is None else (CONTROL, surface)
-    return OBSERVATION, None
+    return item.stash.setdefault(_PHASE_REPORTS, {})
 
 
 def behaviour_of(node: pytest.Item) -> "tuple[str, str] | None":
@@ -123,121 +70,77 @@ def behaviour_of(node: pytest.Item) -> "tuple[str, str] | None":
     return None if row is None else (row.id, CONTRACT)
 
 
-def planned_record(item: pytest.Item, resolved: ResolvedCell, venue: str) -> "dict | None":
-    """The identity fields of the record *item* will leave on *resolved*, or ``None`` for none.
+def _body_of(
+    report: "pytest.TestReport", call: "pytest.CallInfo[None]"
+) -> "tuple[str, list[str], dict[str, list[str]]]":
+    """What the call report says of the body, with the parts that failed and those left unasked.
 
-    What :func:`record_filename` names a record by, with no outcome: the same fields
-    :func:`record_phase` writes, which is what lets a run list its records before the first test.
+    A failed call that raised nothing is a strict expected failure that passed.
     """
-    planned = record_kind_of(item)
-    if planned is None:
-        return None
-    kind, surface = planned
-    record = _common(kind, resolved, venue, contract_of(item.nodeid))
-    if surface is not None:
-        record["surface"] = surface
-    return record
+    raised = None if call.excinfo is None else call.excinfo.value
+    parts = (sorted(raised.parts), raised.left) if isinstance(raised, PartsFailed) else ([], {})
+    if report.passed:
+        return PASSED, *parts
+    if report.skipped:
+        return (KNOWN if hasattr(report, "wasxfail") else SKIPPED), *parts
+    return (XPASSED if raised is None else FAILED), *parts
+
+
+def _why(reports: "dict[str, pytest.TestReport]") -> str:
+    """What pytest said of each phase that did not pass: the lines it marks as the error, else
+    the last one."""
+    said = []
+    for phase, report in reports.items():
+        lines = report.longreprtext.splitlines() if report.failed else []
+        marked = [line[1:].strip() for line in lines if line.startswith("E ")]
+        if lines:
+            said.append(f"{phase}: " + "\n".join(marked or lines[-1:]))
+        elif hasattr(report, "wasxfail"):
+            said.append(f"{phase}: known: {report.wasxfail}")
+    return "\n".join(said)[:_WHY_LIMIT]
 
 
 def record_phase(
     item: pytest.Item,
     report: "pytest.TestReport",
+    call: "pytest.CallInfo[None]",
     resolved: "ResolvedCell | None",
-    venue: str,
 ) -> "Path | None":
-    """Accumulate *report*, and on TEARDOWN write this item's observation.
+    """Keep *report* and, at the call, what the body came to; at teardown write *item*'s record.
 
-    Teardown and not call, so that :func:`outcome_of` sees every phase: an
-    item that errored in setup never reached its contract, and one that
-    passed its call and then failed teardown did not leave the cell as it
-    found it. Either read from the call phase alone would report a pass.
-
-    A POSITIVE CONTROL LEAVES NO **OBSERVATION** RECORD, and that exclusion is
-    not tidiness. A control takes ``resolved_cell`` exactly as a contract does
-    -- it has to run on the cell it vouches for -- so without this it would
-    emit an observation whose ``contract`` names no matrix row and whose
-    ``surface`` is therefore ``null``, the very shape :func:`surface_for`
-    documents as "unreachable in a committed tree" and the collator must
-    refuse. Worse, it would be evidence of the wrong KIND: a control's outcome
-    is a statement about the INSTRUMENT, and folding it in beside the
-    contract's own result would let a cell's verdict rest on a test that never
-    asserted anything about the host.
-
-    It leaves a ``control`` RECORD instead, which is a different claim filed
-    under a different kind: *the instrument for surface S proved itself on cell
-    X, or did not*. Nothing downstream may read it as an observation -- the
-    collator never puts a control's element in ``observed_on`` -- and what it
-    buys is the one question a constructed nodeid cannot answer. See
-    :func:`control_record` and ``tests/conformance/_controls.py``.
-
-    Answers the path written, or None when there is nothing to record: an item
-    with no cell (this tree's bed-opener witness), a control whose marker names
-    no readable surface, or a non-teardown phase.
+    Nothing is written where the run names no directory, for an item with no cell, or for one that
+    no row names. Returns the path written.
     """
-    reports = item.stash.get(_PHASE_REPORTS, None)
-    if reports is None:
-        reports = {}
-        item.stash[_PHASE_REPORTS] = reports
+    reports = phase_reports(item)
     reports[report.when] = report
-    if report.when != "teardown" or resolved is None:
+    if report.when == "call":
+        item.stash[_BODY] = _body_of(report, call)
+    directory, asked = records_dir(), behaviour_of(item)
+    if report.when != "teardown" or directory is None or resolved is None or asked is None:
         return None
-    planned = record_kind_of(item)
-    if planned is None:
-        return None
-    kind, surface = planned
-    if kind == CONTROL and surface is not None:
-        return write_record(
-            observations_dir(),
-            control_record(
-                resolved=resolved,
-                venue=venue,
-                surface=surface,
-                control=contract_of(item.nodeid),
-                nodeid=item.nodeid,
-                outcome=outcome_of(reports),
-                summary=failure_summary(reports),
-            ),
-        )
-    contract = contract_of(item.nodeid)
-    record = observation_record(
-        resolved=resolved,
-        venue=venue,
-        contract=contract,
-        nodeid=item.nodeid,
-        outcome=outcome_of(reports),
-        summary=failure_summary(reports),
-        observable=observable_of(item, resolved),
+    setup = reports.get("setup")
+    body, failed, left = item.stash.get(
+        _BODY, (SKIPPED if setup is not None and setup.skipped else NOT_RUN, [], {})
     )
-    written = write_record(observations_dir(), record)
-    _slot(item.config, _OBSERVED_CONTRACTS, set).add(contract)
-    return written
-
-
-def domain_exclusion_records(
-    config: pytest.Config, venue: str, contracts: "Iterable[str]"
-) -> "list[dict]":
-    """The exclusion record of each drawn cell a contract in *contracts* excluded, in order.
-
-    THE ONE ENUMERATION of them: what a run writes (:func:`write_domain_exclusions`, for the
-    contracts it ran) and what it lists beforehand (``_evidence.py``, for the contracts it
-    selected an item of) are this list, so neither can drift from the other.
-    """
-    exclusions = domain_exclusions(config)
-    return [
-        exclusion_record(resolved=resolved, venue=venue, contract=contract)
-        for contract in sorted(contracts)
-        for resolved in exclusions.get(contract, [])
-    ]
-
-
-def write_domain_exclusions(config: pytest.Config, venue: str) -> "list[Path]":
-    """Write one record per drawn cell excluded by a contract this process RAN."""
-    observed = config.stash.get(_OBSERVED_CONTRACTS, None) or set()
-    directory = observations_dir()
-    return [
-        write_record(directory, record)
-        for record in domain_exclusion_records(config, venue, observed)
-    ]
+    if setup is not None and setup.failed:
+        trouble = "setup"
+    else:
+        trouble = "cleanup" if item.stash.get(CLEANUP_RAISED, False) else ""
+    return write_record(
+        directory,
+        Record(
+            run=run_id(),
+            behaviour=asked[0],
+            route=whole_key(route_taken(resolved)),
+            item=asked[1],
+            body=body,
+            failed=failed,
+            left=left,
+            frame=item.stash.get(FRAME_VERDICT, UNASKED),
+            trouble=trouble,
+            why=_why(reports),
+        ),
+    )
 
 
 def _sweeps(item: Any) -> bool:

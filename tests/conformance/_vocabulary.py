@@ -117,9 +117,7 @@ _UNIX_LONG_RUNNING_S = 30
 class OutputArm(enum.Enum):
     """Which evidence a vocabulary's :attr:`Vocabulary.output_cases` are.
 
-    One rule, two strengths of evidence: the output contract names the arm a
-    cell ran in its observable, and this is where that is decided, once, at
-    each vocabulary's definition.
+    One rule, two strengths of evidence, decided once, at each vocabulary's definition.
     """
 
     SHIPPED_TABLE = "shipped-table"
@@ -220,7 +218,7 @@ class Vocabulary:
     """
 
     output_arm: OutputArm
-    """Which evidence :attr:`output_cases` are; the output contract's observable names it."""
+    """Which evidence :attr:`output_cases` are."""
 
     single_line_command: str
     """A command whose output is a single line, and which exits 0.

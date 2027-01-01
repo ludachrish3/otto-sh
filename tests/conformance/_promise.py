@@ -154,6 +154,40 @@ class RoutePromise:
     answer: "dict[str, object] | None"
 
 
+@dataclass(frozen=True)
+class PromisedItem:
+    """One item a venue can be asked, with what the expected results say of it."""
+
+    promise: RoutePromise
+    resolved: ResolvedCell
+    entries: "tuple[Entry, ...]"
+    """Every entry of the file that is about its route, in file order, its control's too."""
+
+    owners: "dict[str, dict[str, Entry]]"
+    """By what is said of a part (``refuses``, ``not_covered``, ``fails``, ``hidden``), the one
+    entry that says it of each."""
+
+
+def promised_items(venue: str) -> "Iterator[PromisedItem]":
+    """Every item *venue* can be asked, drawn or not, each leg and each kind of host its own.
+
+    Raises:
+        ExpectedError: the file names a behaviour that no row is.
+    """
+    for behaviour in _expected.entries():
+        assert_row(behaviour)
+    for row, resolved, drawn in asked_items(venue):
+        about = tuple(
+            entry
+            for kind in _expected.KINDS
+            for item in (CONTRACT, CONTROL)
+            for entry in matching(resolved, row.id, kind, item)
+        )
+        owners = _owners_of(resolved, row.id)
+        promise = _promise_of(venue, row.id, resolved, drawn, owners)
+        yield PromisedItem(promise, resolved, about, owners)
+
+
 def promises(venue: str) -> "list[RoutePromise]":
     """What every asked route of every behaviour promises in *venue*, drawn or not.
 
@@ -161,28 +195,39 @@ def promises(venue: str) -> "list[RoutePromise]":
         ExpectedError: the file names a behaviour that no row is, or two items on one route
             promise different things.
     """
-    for behaviour in _expected.entries():
-        assert_row(behaviour)
     found: "dict[tuple[str, str], RoutePromise]" = {}
-    for row, resolved, drawn in asked_items(venue):
-        made = _promise_of(venue, row.id, resolved, drawn)
+    for one in promised_items(venue):
+        made = one.promise
         key = (made.behaviour, made.route)
         known = found.setdefault(key, made)
-        if replace(known, drawn=drawn) != made:
-            raise ExpectedError(f"{cell_label(resolved)}: another item of {key} promises more")
-        found[key] = replace(known, drawn=known.drawn or drawn)
+        if replace(known, drawn=made.drawn) != made:
+            raise ExpectedError(f"{cell_label(one.resolved)}: another item of {key} promises more")
+        found[key] = replace(known, drawn=known.drawn or made.drawn)
     return [found[key] for key in sorted(found)]
 
 
-def _promise_of(venue: str, behaviour: str, resolved: ResolvedCell, drawn: bool) -> RoutePromise:
+def _owners_of(resolved: ResolvedCell, behaviour: str) -> "dict[str, dict[str, Entry]]":
+    fails, hidden = _failing(resolved, behaviour)
+    return {
+        "refuses": _claims(resolved, behaviour, REFUSES),
+        "not_covered": _claims(resolved, behaviour, NOT_COVERED),
+        "fails": fails,
+        "hidden": hidden,
+    }
+
+
+def _promise_of(
+    venue: str,
+    behaviour: str,
+    resolved: ResolvedCell,
+    drawn: bool,
+    owners: "dict[str, dict[str, Entry]]",
+) -> RoutePromise:
     parts: "dict[str, dict[str, Any]]" = {name: {} for name in declared_parts(resolved, behaviour)}
-    for part, entry in _claims(resolved, behaviour, REFUSES).items():
-        parts[part]["refuses"] = entry.refusal
-    for part in _claims(resolved, behaviour, NOT_COVERED):
-        parts[part]["not_covered"] = True
-    for word, claimed in zip(("fails", "hidden"), _failing(resolved, behaviour), strict=True):
+    for word, claimed in owners.items():
         for part, entry in claimed.items():
-            parts[part][word] = entry.issue
+            said = {"refuses": entry.refusal, "not_covered": True}.get(word, entry.issue)
+            parts[part][word] = said
     leaks = {
         item: {"issue": entry.issue, "places": sorted(entry.leaks.places), "text": entry.leaks.text}
         for item in (CONTRACT, CONTROL)

@@ -12,7 +12,6 @@ only that is absorbed.
 Bed venue only (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``).
 """
 
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -38,16 +37,11 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     return _home.part_names(_home.console_refused(resolved))
 
 
-@pytest.mark.observable(
-    "that put() and get() over `{cell.transfer}` by a relative remote path, inside as_user() on a "
-    "console that serves one client, are refused, naming the user, with nothing placed or fetched"
-)
 async def test_a_console_refuses_a_relative_path_inside_a_users_block(
     resolved_cell: ResolvedCell,
     remote_scratch: Path,
     transfer_work: Path,
     worker_id: str,
-    note_observable: "Callable[[str], None]",
 ) -> None:
     """Each such user's put by ``Path()`` and get by a bare name; a part each."""
     await _home.ask_item(
@@ -57,7 +51,6 @@ async def test_a_console_refuses_a_relative_path_inside_a_users_block(
         remote_scratch,
         transfer_work,
         worker_id,
-        note_observable,
     )
 
 

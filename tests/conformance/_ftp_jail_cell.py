@@ -9,9 +9,8 @@ that gap; its known failures are declared by the modules that draw it.
 Not a lab element, for the reason the container cells are not
 (``tests/conformance/_container_cells.py``): a lab element would enter every
 contract's space and a profile column. Drawn only by a module that sets
-``FTP_JAIL_CELLS = True`` (``tests/conformance/conftest.py``), and
-unpublished: its element is in no profile column, so the collator discards its
-records. A bed cell only; :func:`ftp_jail_space` is empty elsewhere.
+``FTP_JAIL_CELLS = True`` (``tests/conformance/conftest.py``). A bed cell only:
+ :func:`ftp_jail_space` is empty elsewhere.
 
 The host is the bed's own opener for test3 over ssh, with the ftp transfer
 pinned to the jail's port. The cell's scratch directory is the host path of the

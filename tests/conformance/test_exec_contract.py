@@ -44,11 +44,6 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "otto's CommandResult.retcode, .exit_code and .status for "
-    "`{words.failing_command}` (must report {words.failing_code}) and "
-    "`{words.succeeding_command}` (must report 0)"
-)
 async def test_exec_reports_the_documented_exit_code(resolved_cell: ResolvedCell) -> None:
     """A command's exit code reaches the caller unchanged.
 
@@ -104,11 +99,6 @@ async def test_exec_reports_the_documented_exit_code(resolved_cell: ResolvedCell
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "the framed stdout of `{words.multiline_command}`: more than one line, and none of "
-    "otto's `__OTTO_` scaffolding, `retval` line, ANSI escape or echoed command line "
-    "surviving into it"
-)
 async def test_exec_frames_output_without_prompt_noise(resolved_cell: ResolvedCell) -> None:
     """Stdout carries the command's output and nothing the shell added.
 
@@ -121,7 +111,7 @@ async def test_exec_frames_output_without_prompt_noise(resolved_cell: ResolvedCe
     available only where the tester chose the output; it now lives in
     ``tests/conformance/test_output_contract.py`` (``exec-output-exact``),
     which compares every output case a userland can produce, so this
-    contract no longer needs a per-cell observable.
+    contract asks it of no cell.
 
     No ``.strip()``: ``output`` is the command's output with exactly one
     trailing newline removed (``docs/architecture/utilities/results.md``,
@@ -145,11 +135,6 @@ async def test_exec_frames_output_without_prompt_noise(resolved_cell: ResolvedCe
 
 
 @pytest.mark.entries("run")
-@pytest.mark.observable(
-    "the aggregate Results of a sequence whose middle command "
-    "`{words.sequence_failing_command}` exits {words.sequence_failing_code}: its is_ok, "
-    "its status, and which command first_failure names"
-)
 async def test_a_failing_command_is_not_reported_as_success(resolved_cell: ResolvedCell) -> None:
     """The discriminating half, stated over a SEQUENCE.
 
@@ -220,13 +205,13 @@ async def test_a_failing_command_is_not_reported_as_success(resolved_cell: Resol
 # ==========================================================================
 # POSITIVE CONTROLS -- proof that each observable above CAN GO RED on this cell
 # ==========================================================================
-# Spec 2026-08-22 s5 refuses a `measured-ok` matrix cell that does not name
-# one of these. Each asserts THE INSTRUMENT rather than the product: the
-# contract says the host answered correctly, and its control says this cell's
-# answer would have been REJECTED had it been wrong. They are parametrized
-# over the same drawn cells as the contracts they vouch for -- this module
-# declares no `applicable_cell`, so that is every drawn cell -- because a
-# control that passed on `gnu` says nothing about `busybox-1.16.1`.
+# No route counts as measured without the record of one of these. Each asserts
+# THE INSTRUMENT rather than the product: the contract says the host answered
+# correctly, and its control says this cell's answer would have been REJECTED
+# had it been wrong. They are parametrized over the same drawn cells as the
+# contracts they vouch for -- this module declares no `applicable_cell`, so
+# that is every drawn cell -- because a control that passed on `gnu` says
+# nothing about `busybox-1.16.1`.
 #
 # The whole rationale, and why the marker rather than the signature separates
 # a control from a contract, is in `tests/conformance/_controls.py`.

@@ -46,12 +46,68 @@ from tests._fixtures.kmodcov_matrix import (
     surface_for,
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.conformance._observation import failure_summary, outcome_of, today
+from tests.conformance._observation import FAILED, PASSED, SKIPPED, XPASSED, today
 from tests.e2e.cov._project5_build import TOOLCHAINS_KEY
 
 FORMAT = 2
 OBSERVATION = "observation"
 DEFAULT_OBSERVATIONS_DIR = CHECKOUT_ROOT / "reports" / "kmodcov-observations"
+
+ERROR = "error"
+XFAILED = "xfailed"
+NEVER_RAN = "not-run"
+
+RECORD_SUMMARY_LIMIT = 18400
+"""Cap on one failure summary, for a pathological line."""
+
+
+def decided(reports: "dict[str, pytest.TestReport]") -> "tuple[str, str | None]":
+    """What happened to an item, and the phase that decided it, from its per-phase reports.
+
+    The phase is None where no phase decided (a pass, an item never run). A failure in setup or
+    teardown is :data:`ERROR`, not :data:`FAILED`: the test never got to speak. A skip is never a
+    pass, whatever phase raised it, and a strict xfail that fired is :data:`XFAILED`.
+    """
+    for phase in ("setup", "call", "teardown"):
+        report = reports.get(phase)
+        if report is not None and report.failed:
+            if phase == "call" and hasattr(report, "wasxfail"):
+                return XPASSED, phase
+            return (FAILED if phase == "call" else ERROR), phase
+    setup = reports.get("setup")
+    if setup is not None and setup.skipped:
+        return SKIPPED, "setup"
+    call = reports.get("call")
+    if call is None:
+        return NEVER_RAN, None
+    if call.skipped:
+        return (XFAILED if hasattr(call, "wasxfail") else SKIPPED), "call"
+    return PASSED, None
+
+
+def outcome_of(reports: "dict[str, pytest.TestReport]") -> str:
+    """One word for what happened to an item: :func:`decided`'s outcome."""
+    return decided(reports)[0]
+
+
+def failure_summary(reports: "dict[str, pytest.TestReport]") -> "str | None":
+    """One line saying how the deciding phase (:func:`decided`) failed, or None if none did.
+
+    The declared reason of a strict xfail that fired, which has no failure text of its own; else
+    the last ``E``-marked line of the report, which carries the message, else its last line.
+    """
+    outcome, phase = decided(reports)
+    if phase is None or outcome in (SKIPPED, PASSED, NEVER_RAN):
+        return None
+    report = reports[phase]
+    if outcome == XFAILED:
+        return f"{phase}: expected failure -- {report.wasxfail}"[:RECORD_SUMMARY_LIMIT]  # type: ignore[attr-defined]
+    lines = [line.strip() for line in report.longreprtext.splitlines() if line.strip()]
+    if not lines:
+        return f"{phase}: failed with no representation"
+    marked = [line for line in lines if line.startswith("E ")]
+    return f"{phase}: {(marked or lines)[-1]}"[:RECORD_SUMMARY_LIMIT]
+
 
 _PHASE_REPORTS = pytest.StashKey["dict[str, object]"]()
 _RUN = pytest.StashKey["dict[str, object]"]()

@@ -92,6 +92,7 @@ jobs:
       copies: ${{ steps.copies.outputs.copies }}
       unix: ${{ steps.lanes.outputs.unix }}
       guests: ${{ steps.lanes.outputs.guests }}
+      results: ${{ steps.lanes.outputs.results }}
     env:
       GH_TOKEN: ${{ github.token }}
       AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
@@ -214,6 +215,17 @@ jobs:
         if: always() && needs.base-images.result == 'success'
         uses: ./.github/actions/bed-tree-clean
 
+      # The judge (`conformance-results`) needs them, so a lane that leaves none is red. After the
+      # tree check, so that the name says how the job stands; the judge reads lane, copy, attempt
+      # and status from the name alone.
+      - name: Keep the records for the judge
+        if: always() && matrix.record.records == 'true' && needs.base-images.result == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-records-${{ matrix.record.lane }}-copy${{ matrix.copy }}-attempt${{ github.run_attempt }}-${{ job.status }}
+          path: reports/conformance-records
+          if-no-files-found: error
+
       - name: Diagnostics, peak memory and disk
         if: always() && needs.base-images.result == 'success'
         continue-on-error: true
@@ -229,7 +241,6 @@ jobs:
           path: |
             reports/junit
             reports/bed
-            reports/conformance-part-observations
           if-no-files-found: warn
 
   # The base images the bed and its tests take from Docker Hub, kept as a registry's store in the
@@ -595,6 +606,17 @@ jobs:
         if: always() && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'
         uses: ./.github/actions/bed-tree-clean
 
+      # The judge (`conformance-results`) needs them, so a lane that leaves none is red. After the
+      # tree check, so that the name says how the job stands; the judge reads lane, copy, attempt
+      # and status from the name alone.
+      - name: Keep the records for the judge
+        if: always() && matrix.record.records == 'true' && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-records-${{ matrix.record.lane }}-copy${{ matrix.copy }}-attempt${{ github.run_attempt }}-${{ job.status }}
+          path: reports/conformance-records
+          if-no-files-found: error
+
       - name: Diagnostics, peak memory and disk
         if: always() && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'
         continue-on-error: true
@@ -610,5 +632,58 @@ jobs:
           path: |
             reports/junit
             reports/bed
-            reports/conformance-part-observations
           if-no-files-found: warn
+
+  # The third part of the conformance lane: what both halves measured, held to what the tree
+  # expects. It has no bed. The records come from the halves' jobs of this run, of every attempt,
+  # each in a directory of its own name: the script takes the last green one of each half, so a
+  # half that is run again by itself is judged with the other's earlier attempt.
+  conformance-results:
+    name: ${{ matrix.record.lane }} (copy ${{ matrix.copy }})
+    needs: [admission, lane, guests-lane]
+    if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.results != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        record: ${{ fromJSON(needs.admission.outputs.results) }}
+        copy: ${{ fromJSON(needs.admission.outputs.copies) }}
+    env:
+      UV_PYTHON: "3.10"
+      LANE_COMMAND: ${{ matrix.record.command }}
+      CONFORMANCE_COPY: ${{ matrix.copy }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # It runs no test, so it needs only uv and the interpreter.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: true
+
+      - run: uv python install 3.10
+
+      - name: Fetch the records of both halves
+        uses: actions/download-artifact@v8
+        with:
+          pattern: conformance-records-*-copy${{ matrix.copy }}-attempt*-*
+          path: reports/conformance-records
+
+      # Before the lane's own step: a release counts a job as the lane's result once that step has
+      # started, and a half that never ran has to be rerun, not to stand as a red result.
+      - name: Both halves are there
+        id: halves
+        run: uv run python -m scripts.conformance_results halves --records reports/conformance-records --copy "$CONFORMANCE_COPY"
+
+      - name: Run the lane
+        run: $LANE_COMMAND
+
+      - name: Keep the measured results
+        if: always() && steps.halves.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-results-copy${{ matrix.copy }}-attempt${{ github.run_attempt }}-${{ job.status }}
+          path: reports/conformance-results.json
+          if-no-files-found: error

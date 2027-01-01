@@ -31,7 +31,6 @@ from tests._fixtures.fake_gh import GhReply, gh_calls, install_fake_gh
 from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.lease_env import lease_free_environ
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.conformance._observation import DEFAULT_OBSERVATIONS_DIR
 from tests.unit.scripts.test_local_gate_status import _jobs, _runs
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -655,8 +654,6 @@ _TO_THE_CAMPAIGN = [
     "release_bed-check",
     "nox-release",
     "release_bed-check",
-    "release-matrix",
-    "release_bed-check",
     "release-kmodcov-matrix",
     "release_bed-check",
     "release-campaign",
@@ -773,7 +770,7 @@ def test_a_red_check_before_coverage_prevents_coverage(tmp_path: Path):
 def test_a_red_wait_stops_the_release_before_docs(tmp_path: Path):
     stub, log = _stub_make(tmp_path, {})
 
-    completed = _run_release(tmp_path, stub, bed_fails_at=7)
+    completed = _run_release(tmp_path, stub, bed_fails_at=6)
 
     assert completed.returncode != 0
     assert _calls(log) == _TO_THE_CAMPAIGN
@@ -844,8 +841,8 @@ def test_a_red_preflight_stops_the_release_before_anything_else(tmp_path: Path):
     assert not _guard_log(tmp_path).exists()
 
 
-def test_the_release_builds_the_docs_once_after_the_matrices_and_the_campaign():
-    """main's CI proved the first build; the one left renders the committed matrices."""
+def test_the_release_builds_the_docs_once_after_the_matrix_and_the_campaign():
+    """main's CI proved the first build; the one left renders the committed matrix."""
     _prerequisites, recipe = _rule((CHECKOUT_ROOT / "Makefile").read_text(), "release")
     stages = re.findall(r"\$\(MAKE\) ([a-z-]+)", " ".join(recipe))
     assert stages.count("docs") == 1, stages
@@ -1209,35 +1206,18 @@ def test_the_verify_macro_folds_into_a_candidate_and_judges_it():
     assert body == (
         "mkdir -p $(dir $(3)) && cp $(1) $(3)"
         " && uv run python -m $(2) --matrix $(3) --write"
-        " && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3) $(4)"
+        " && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3)"
     )
     assert "schemas/" not in body
 
 
-@pytest.mark.parametrize(
-    ("target", "matrix", "module", "candidate"),
-    [
-        (
-            "conformance-bed",
-            "schemas/support_matrix.json",
-            "scripts.collate_support_matrix",
-            "$(MATRIX_CANDIDATE),--against origin/main",
-        ),
-        (
-            "kmodcov",
-            "schemas/kmodcov_matrix.json",
-            "scripts.collate_kmodcov_matrix",
-            "$(KMODCOV_MATRIX_CANDIDATE)",
-        ),
-    ],
-)
-def test_the_verify_lanes_call_the_verify_macro_after_the_lane_and_exit_on_it(
-    target, matrix, module, candidate
-):
+def test_the_verify_lane_calls_the_verify_macro_after_the_lane_and_exits_on_it():
     text = (CHECKOUT_ROOT / "Makefile").read_text()
-    _, recipe = _rule(text, target)
+    _, recipe = _rule(text, "kmodcov")
     joined = " ".join(recipe)
-    assert f"$(call verify_matrix,{matrix},{module},{candidate})" in joined
+    matrix = "schemas/kmodcov_matrix.json"
+    call = f"{matrix},scripts.collate_kmodcov_matrix,$(KMODCOV_MATRIX_CANDIDATE)"
+    assert f"$(call verify_matrix,{call})" in joined
     assert joined.index("lane=$$?") < joined.index("$(call verify_matrix")
     assert joined.index("rc=$$lane") < joined.index("rc=$$verify")
     assert joined.index("rc=$$verify") < joined.index("( exit $$rc ) $(call bed_fail)")
@@ -1245,28 +1225,11 @@ def test_the_verify_lanes_call_the_verify_macro_after_the_lane_and_exit_on_it(
     assert "schemas/" not in joined.replace(matrix, "")
 
 
-def test_the_conformance_lane_records_into_an_empty_directory():
-    """What an earlier tree's items left would be folded beside this run's, and refused."""
+def test_the_release_matrix_stage_copies_the_judged_candidate_then_commits():
     text = (CHECKOUT_ROOT / "Makefile").read_text()
-    (named,) = re.findall(r"^CONFORMANCE_OBSERVATIONS := (.+)$", text, re.MULTILINE)
-    assert CHECKOUT_ROOT / named == DEFAULT_OBSERVATIONS_DIR
-    _, recipe = _rule(text, "conformance-bed")
+    _, recipe = _rule(text, "release-kmodcov-matrix")
     joined = " ".join(recipe)
-    assert joined.index("rm -rf $(CONFORMANCE_OBSERVATIONS)") < joined.index("uv run pytest")
-
-
-@pytest.mark.parametrize(
-    ("target", "matrix", "candidate"),
-    [
-        ("release-matrix", "schemas/support_matrix.json", "$(MATRIX_CANDIDATE)"),
-        ("release-kmodcov-matrix", "schemas/kmodcov_matrix.json", "$(KMODCOV_MATRIX_CANDIDATE)"),
-    ],
-)
-def test_the_release_matrix_stages_copy_the_judged_candidate_then_commit(target, matrix, candidate):
-    text = (CHECKOUT_ROOT / "Makefile").read_text()
-    _, recipe = _rule(text, target)
-    joined = " ".join(recipe)
-    assert f"cp {candidate} {matrix}" in joined
+    assert "cp $(KMODCOV_MATRIX_CANDIDATE) schemas/kmodcov_matrix.json" in joined
     assert "check_matrix_downgrades" not in joined
     assert "BASELINE" not in joined
 

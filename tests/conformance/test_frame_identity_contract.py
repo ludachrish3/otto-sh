@@ -139,9 +139,7 @@ def confined_users(resolved: ResolvedCell) -> "list[str]":
     return [proxy.login for proxy in resolved.proxy_users]
 
 
-async def assert_the_handle_is_them(
-    host: BaseHost, resolved: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def assert_the_handle_is_them(host: BaseHost, resolved: ResolvedCell) -> None:
     """The ``session`` item: a named handle, once switched, answers as the second user."""
     other = resolved.switch_user
     assert other is not None
@@ -149,7 +147,6 @@ async def assert_the_handle_is_them(
     async with switched_handle(host, SESSION_NAME, other) as session:
         got = await run_on_handle(session, resolved, case.command)
     assert_answers([got], [case], cell_label(resolved))
-    note_observable("the user reached down switch_user on a named handle")
 
 
 def assert_answers(got: "list[CommandResult]", cases: "list[OutputCase]", label: str) -> None:
@@ -187,22 +184,14 @@ async def assert_confined(
 
 @pytest.mark.entries("run", "exec", "session")
 @pytest.mark.legs("proxied")
-@pytest.mark.observable(
-    "the value of a command naming the user, sent with user=, inside as_user(), with "
-    "sudo=True and as a user reached through a login proxy, and on the session item on a named "
-    "handle after switch_user: "
-    "the user that road reaches, and none of otto's frame in it or in the console, "
-    "console.log or verbose.log; on the proxied leg a call naming no user answers the leg's "
-    "login; a proxy user is refused a mode-600 file of the login's and reads it once it is 644"
-)
 async def test_each_way_in_keeps_the_frame_hidden(
-    resolved_cell: ResolvedCell, remote_scratch: Path, note_observable: "Callable[[str], None]"
+    resolved_cell: ResolvedCell, remote_scratch: Path
 ) -> None:
     """Each road to a user answers what the options table says it owes, with no frame."""
     label = cell_label(resolved_cell)
     async with opened(resolved_cell) as host:
         if resolved_cell.entry == SESSION:
-            await assert_the_handle_is_them(host, resolved_cell, note_observable)
+            await assert_the_handle_is_them(host, resolved_cell)
             return
         roads = identity_roads(resolved_cell)
         wrong: "list[str]" = []
@@ -227,15 +216,6 @@ async def test_each_way_in_keeps_the_frame_hidden(
         confined = confined_users(resolved_cell)
         for proxy_user in confined:
             await assert_confined(host, resolved_cell, proxy_user, remote_scratch)
-    note_observable(
-        f"the user reached down {', '.join(road.name for road in roads)}"
-        + (f"; the leg's login {leg_login!r} with no user named" if leg_login else "")
-        + (
-            f"; {', '.join(confined)} refused a mode-600 file and let read it at 644"
-            if confined
-            else ""
-        )
-    )
 
 
 # ==========================================================================

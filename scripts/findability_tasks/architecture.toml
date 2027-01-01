@@ -18,3 +18,9 @@ id = "what-fails-on-zephyr"
 ask = "We test firmware on Zephyr boards. Which of otto's features are already known not to work there?"
 answers = ["architecture/support-matrix"]
 source = "#2522: the page lists what is known to fail on each kind of host"
+
+[[task]]
+id = "measured-for-my-release"
+ask = "We are pinned to one release of otto. Did anyone run its host conformance tests for exactly that release, and where are the results?"
+answers = ["architecture/support-matrix"]
+source = "#2044: a reader asks whether the tests were run for the release they use"

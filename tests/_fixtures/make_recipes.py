@@ -1,5 +1,6 @@
 """The Makefile's recipes, read one way by every test that needs a target's live lines."""
 
+import functools
 import re
 from collections.abc import Callable
 
@@ -26,9 +27,9 @@ def is_say_recipe(line: str) -> bool:
     return body.startswith("$(SAY)")
 
 
-RECIPE_MACROS = ("conformance_part",)
+RECIPE_MACROS = ("conformance_run",)
 """The Makefile macros that hold a lane's pytest command, so a target that only CALLS one
-(`@$(call conformance_part,unix)`) has no pytest line of its own for a reader to find."""
+(`@$(call conformance_run,unix,all,)`) has no pytest line of its own for a reader to find."""
 
 
 def macro_definition(text: str, name: str) -> "re.Match[str] | None":
@@ -41,26 +42,30 @@ def macro_definition(text: str, name: str) -> "re.Match[str] | None":
 
 
 def expand_macro_calls(text: str, names: "tuple[str, ...]" = RECIPE_MACROS) -> str:
-    """*text* with each `$(call NAME,ARG)` of the macros *names* replaced by NAME's body.
+    """*text* with each `$(call NAME,ARGS)` of the macros *names* replaced by NAME's body.
 
     THE ONE READER of a call to a recipe macro: `makefile_live_recipe` and the census's
     pytest-invocation reader both go through it, so a lane written as a call is read as the
-    command it runs. `$(1)` becomes ARG and the definition itself is dropped from the text
-    (its body would otherwise read as a lane of its own). Calls to any other macro, such as
-    `junitxml`, are left for the readers that already skip a make function.
+    command it runs. `$(1)` becomes the first argument, and so on, and the definition itself
+    is dropped from the text (its body would otherwise read as a lane of its own). Calls to
+    any other macro, such as `junitxml`, are left for the readers that already skip a make function.
     """
     for name in names:
         found = macro_definition(text, name)
         if found is None:
             continue
         text = text.replace(found.group(0) + "\n", "", 1)
-        text = re.sub(rf"\$\(call {name},([^,()]*)\)", _filled(found.group(1)), text)
+        text = re.sub(rf"\$\(call {name},((?:\$\(\w+\)|[^()])*)\)", _filled(found.group(1)), text)
     return text
 
 
 def _filled(body: str) -> "Callable[[re.Match[str]], str]":
-    """The substitution that puts *body* where a call stood, with `$(1)` as the call's argument."""
-    return lambda call: body.replace("$(1)", call.group(1))
+    """The substitution that puts *body* where a call stood, with the call's arguments in it."""
+    return lambda call: functools.reduce(
+        lambda made, one: made.replace(f"$({one[0]})", one[1]),
+        enumerate(call.group(1).split(","), start=1),
+        body,
+    )
 
 
 def makefile_live_recipe(text: str, target: str) -> "list[str]":

@@ -7,17 +7,14 @@ the container commands go to a fake parent that records them.
 
 import asyncio
 import contextlib
-import json
 from types import SimpleNamespace
 
 import pytest
 
 from otto.logger.mode import LogMode
-from scripts.collate_support_matrix import collate
 from tests._fixtures.docker_reap import REAP_FIXTURE
 from tests._fixtures.labdata import make_host
 from tests._fixtures.profiles import axes_for
-from tests._fixtures.support_matrix import MATRIX_PATH
 from tests.conformance import _container_cells, _entry, _spaces
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance._bed import BED_TECH
@@ -38,7 +35,6 @@ from tests.conformance._entry import (
     refused_terminal,
     with_entry,
 )
-from tests.conformance._observation import observation_record, profile_for
 from tests.conformance._recording import refuse_mixed_selection
 from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED, HERMETIC
@@ -190,29 +186,6 @@ def test_a_lab_cell_refuses_no_terminal_value_by_its_entry():
     for resolved in hermetic_space():
         for entry in (RUN, EXEC):
             assert refused_terminal(with_entry(resolved, entry)) is None
-
-
-def test_a_container_record_names_no_profile_and_the_collator_discards_it(on_the_bed):
-    committed = json.loads(MATRIX_PATH.read_text())
-    resolved = with_entry(container_space()[0], RUN)
-    assert profile_for(resolved.cell.element) is None
-    record = observation_record(
-        resolved=resolved,
-        venue=BED,
-        contract=_FRAME_CONTRACT,
-        nodeid=f"{_FRAME_CONTRACT}[{cell_label(resolved)}]",
-        outcome="passed",
-    )
-    assert record["profile"] is None
-
-    result = collate(committed, [record])
-
-    assert result.kept == 0
-    reasons = {bucket.reason: bucket.records for bucket in result.discarded}
-    no_profile = [reason for reason in reasons if reason.startswith("names no profile column")]
-    assert len(no_profile) == 1, reasons
-    assert reasons[no_profile[0]] == [record]
-    assert result.matrix["cells"] == committed["cells"]
 
 
 def test_container_host_logs_quietly_unless_asked():

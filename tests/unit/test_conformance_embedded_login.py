@@ -119,10 +119,8 @@ def on_the_board(monkeypatch, board_project, item_running):
 
 
 async def test_a_login_on_a_board_shows_none_of_otto_s_frame(on_the_board, tmp_path):
-    notes: "list[str]" = []
     assert frame_contract.applicable_cell(_BOARD)
-    await frame_contract.test_a_login_shows_no_frame(_BOARD, tmp_path, notes.append)
-    assert notes == [frame_contract.DIRECT]
+    await frame_contract.test_a_login_shows_no_frame(_BOARD, tmp_path)
     assert take_child_findings() == []
 
 
@@ -151,7 +149,7 @@ async def test_the_library_contract_s_item_and_control_log_in_to_a_board(on_the_
 async def test_a_board_that_never_shows_what_is_typed_fails_both_contracts(on_the_board, tmp_path):
     """Its answers are whole, and print the typed word back: they are not taken for the echo."""
     with pytest.raises(AssertionError, match="did not show what was typed"):
-        await frame_contract.test_a_login_shows_no_frame(_BOARD, tmp_path / "frame", [].append)
+        await frame_contract.test_a_login_shows_no_frame(_BOARD, tmp_path / "frame")
     with pytest.raises(PartsFailed) as failed:
         await library_contract.test_a_library_login_lands_as_the_user_it_is_for(
             _BOARD, tmp_path / "item"

@@ -47,9 +47,6 @@ ALLOWED: dict[str, str] = {
     "tests/unit/test_lane_invariants.py: docs/_build/html/index.html": (
         "names the Sphinx build output (a Makefile target), which is never tracked"
     ),
-    "tests/unit/test_support_matrix.py: docs/architecture/support-matrix.md": (
-        "the page is generated at Sphinx builder-inited and gitignored; these lines describe that"
-    ),
 }
 """``"<file>: <path>"`` entries arm 1 may skip, each with the reason it may stay."""
 

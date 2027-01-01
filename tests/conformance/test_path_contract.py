@@ -173,11 +173,6 @@ def all_names(worker_id: str, token: str) -> "list[str]":
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.observable(
-    "the checksum the host computes of a file put() over `{cell.transfer}`, and the bytes "
-    "get() brings of a file the host's own shell placed; on an embedded host the read is "
-    "the shell command otto's console get also uses"
-)
 async def test_each_half_of_a_transfer_is_the_source(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:
@@ -281,10 +276,6 @@ async def test_control_a_byte_changed_on_one_side_is_refused(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.observable(
-    "whether put() and get() over `{cell.transfer}` of a name with a space move one file "
-    "of exactly that name, and nothing at either half of it"
-)
 async def test_a_name_with_a_space_is_one_file(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:
@@ -543,10 +534,6 @@ async def _judge_arm(
         )
 
 
-@pytest.mark.observable(
-    "what put() and get() over `{cell.transfer}` of two sources with one name report for "
-    "each, and which bytes the one destination then holds, concurrent and not"
-)
 async def test_two_sources_with_one_name_do_not_replace_each_other(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:

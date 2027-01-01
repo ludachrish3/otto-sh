@@ -17,10 +17,6 @@ contract draws what it drew before they existed. They are bed cells only:
 the hermetic venue has no docker parent, and :func:`container_space` is empty
 there.
 
-UNPUBLISHED. A container's element is in no profile column of the support
-matrix (``tests/conformance/_observation.py``, ``profile_for``), so its
-records name no profile and the collator discards them.
-
 THE CONTAINERS. One per element per xdist worker, started by the first item
 that opens the cell on that worker and reused by the rest: a container's
 start costs seconds and holds no per-item state a contract reads. Each is

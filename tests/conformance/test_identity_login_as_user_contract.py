@@ -42,11 +42,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 
 
 @pytest.mark.entries("login")
-@pytest.mark.observable(
-    "for host.login() called from Python on a pseudo-terminal inside as_user(), naming no user, "
-    "for one user with a login of their own: the who-am-I command typed at its prompt answers "
-    "exactly the block's user"
-)
 async def test_a_library_login_inside_as_user_is_the_blocks_user(
     resolved_cell: ResolvedCell, tmp_path: Path
 ) -> None:

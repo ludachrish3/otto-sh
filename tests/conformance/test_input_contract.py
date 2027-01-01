@@ -23,7 +23,7 @@ WHAT THIS CONTRACT IS ABOUT, declared rather than assumed: see
 import hashlib
 import shlex
 import string
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from functools import partial
 from typing import NamedTuple
 
@@ -129,14 +129,7 @@ async def _answers_afterwards(host: BaseHost, resolved: ResolvedCell) -> None:
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "the MD5 the shell computes over an argument of ASCII punctuation, TABs and UTF-8 text, "
-    "over an unquoted `!word` and over a word with a `#` comment after the command, then "
-    "whether `{words.single_line_command}` answers on the same host"
-)
-async def test_a_typed_command_reaches_the_shell_byte_for_byte(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_a_typed_command_reaches_the_shell_byte_for_byte(resolved_cell: ResolvedCell) -> None:
     """Printable text arrives intact on every session, a terminal or not."""
     async with opened(resolved_cell) as host:
         printable = await _arrived(host, resolved_cell, PRINTABLE_ARGUMENT)
@@ -157,11 +150,6 @@ async def test_a_typed_command_reaches_the_shell_byte_for_byte(
         Arrival("kept", commented, f"{COMMENT!r} after the command was not read as a comment"),
     ]
     assert_arrived(arrivals, str(resolved_cell.cell))
-    note_observable(
-        f"the MD5 the shell computes over punctuation, TABs and UTF-8 text, an unquoted "
-        f"`!word` and a word before a `#` comment; and "
-        f"`{resolved_cell.vocabulary.single_line_command}` answered afterwards"
-    )
 
 
 def marked_command(resolved: ResolvedCell, mark: Mark, argument: str) -> str:
@@ -198,13 +186,8 @@ async def assert_no_mark(host: BaseHost, resolved: ResolvedCell, mark: Mark) -> 
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "what becomes of a command holding BEL: the MD5 the shell computes over its argument, or "
-    "otto's refusal of it and the absence of the mark its first half would leave; then "
-    "whether `{words.single_line_command}` answers on the same host"
-)
 async def test_a_command_holding_a_control_character_arrives_or_is_refused_whole(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
+    resolved_cell: ResolvedCell,
 ) -> None:
     """BEL arrives intact where the session reads a pipe, and is refused where a terminal does."""
     async with opened(resolved_cell) as host:
@@ -213,16 +196,11 @@ async def test_a_command_holding_a_control_character_arrives_or_is_refused_whole
             command = marked_command(resolved_cell, mark, BEL_ARGUMENT)
             async with mark_removed(host, resolved_cell, mark):
                 await assert_refused_whole(host, resolved_cell, mark, command)
-            seen = "a terminal: a BEL refused, and the mark the refused command would leave absent"
         else:
             bel = await _arrived(host, resolved_cell, BEL_ARGUMENT)
             what = "a BEL typed into a session without a terminal did not arrive intact"
             assert_arrived([Arrival(BEL_ARGUMENT, bel, what)], str(resolved_cell.cell))
-            seen = "no terminal: a BEL arrived intact"
         await _answers_afterwards(host, resolved_cell)
-    note_observable(
-        f"{seen}; and `{resolved_cell.vocabulary.single_line_command}` answered afterwards"
-    )
 
 
 async def _assert_the_checksum_moves(host: BaseHost, resolved: ResolvedCell, argument: str) -> None:

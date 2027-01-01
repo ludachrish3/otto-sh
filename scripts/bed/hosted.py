@@ -50,6 +50,8 @@ class RunnerLane:
     *name* is the lane's job name when its goal does not say it (:func:`job_name`): a soak of a
     target another row runs once. *nightly* is a lane the nightly run asks for
     (:data:`NIGHTLY_LANES`); a manual run without a list leaves it out.
+    *records* is a lane whose job must keep one record of each item for the judge, and *judges*
+    is the judge: it has no labs and no bed, and runs after the lanes that leave records.
     """
 
     labs: str
@@ -60,6 +62,8 @@ class RunnerLane:
     by_hand: bool = False
     name: str = ""
     nightly: bool = False
+    records: bool = False
+    judges: bool = False
 
     @property
     def guests(self) -> bool:
@@ -69,11 +73,12 @@ class RunnerLane:
 
 RUNNER_LANES: "dict[str, RunnerLane]" = {
     "make coverage-bed-unix": RunnerLane("unix"),
-    "make conformance-bed-unix": RunnerLane("unix"),
+    "make conformance-bed-unix": RunnerLane("unix", records=True),
     gate_scope.STABILITY_TUNNEL: RunnerLane("unix"),
     "make conformance-bed-guests": RunnerLane(
-        "unix,busybox,embedded,chaos", firmware=True, guest_files=True
+        "unix,busybox,embedded,chaos", firmware=True, guest_files=True, records=True
     ),
+    "make conformance-results": RunnerLane("", judges=True),
     "make coverage-bed-guests": RunnerLane(
         "unix,busybox,embedded,chaos", firmware=True, guest_files=True, products="arm"
     ),
@@ -127,6 +132,9 @@ NIGHTLY = "nightly"
 EVENTS = ("pull_request", "workflow_dispatch", "push")
 """The events :func:`lanes_for` answers for."""
 
+GROUPS = ("unix", "guests", "results")
+"""The jobs of ``bed.yml`` that run a lane, by the admission output that lists their records."""
+
 _PAIR = 2
 _PASSED = "success"
 _NOT_A_RESULT = frozenset({"cancelled", "skipped"})
@@ -163,6 +171,8 @@ def _record(key: str) -> "dict[str, str]":
         "guest_files": str(lane.guest_files).lower(),
         "products": lane.products,
     }
+    if lane.records:
+        record["records"] = "true"
     if lane.headers:
         # Only for a lane that needs it: the other lanes' records are as they were.
         record["kernel_release"] = module_kernel_release()
@@ -170,7 +180,7 @@ def _record(key: str) -> "dict[str, str]":
 
 
 def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]":
-    """Return the ``unix`` and ``guests`` matrix records of a run of *event*.
+    """Return the ``unix``, ``guests`` and ``results`` matrix records of a run of *event*.
 
     *called* is the JSON list of keys a calling workflow asks for: exactly those, in the table's
     order, whatever the event; or the word :data:`NIGHTLY`, for the lanes of
@@ -207,10 +217,13 @@ def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]"
         chosen = []
     else:
         raise HostedError(f"no lanes are chosen for the event {event!r}; the events are {EVENTS}")
-    return {
-        "unix": [_record(k) for k in chosen if not RUNNER_LANES[k].guests],
-        "guests": [_record(k) for k in chosen if RUNNER_LANES[k].guests],
-    }
+    grouped: "dict[str, list[dict[str, str]]]" = {group: [] for group in GROUPS}
+    for key in chosen:
+        lane = RUNNER_LANES[key]
+        grouped["results" if lane.judges else "guests" if lane.guests else "unix"].append(
+            _record(key)
+        )
+    return grouped
 
 
 def needed(repo: Path, base: str, tip: str) -> "dict[str, str]":
@@ -454,7 +467,7 @@ def main(argv: "Sequence[str] | None" = None) -> int:
     try:
         if args.verb == "lanes":
             chosen = lanes_for(args.event, args.called)
-            for group in ("unix", "guests"):
+            for group in GROUPS:
                 print(f"{group}={json.dumps(chosen[group])}")
         elif args.verb == "needed":
             print(json.dumps(needed(args.repo, args.base, args.tip)))

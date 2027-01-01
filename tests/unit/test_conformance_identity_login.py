@@ -533,7 +533,7 @@ async def test_a_missing_account_fails_the_login_item_before_any_login(monkeypat
     resolved = _asking(_bare_cell(open_host=lambda: contextlib.nullcontext(host)), _BARE)
     with pytest.raises(OwnedFileError, match='vagrant provision zephyr --provision-with "common'):
         await login_contract.test_a_login_lands_as_the_user_it_names(
-            resolved, Path("/scripted-scratch"), tmp_path, lambda _note: None
+            resolved, Path("/scripted-scratch"), tmp_path
         )
     assert any(command == f"getent passwd {_BARE}" for command in host.asked)
 
@@ -1554,26 +1554,6 @@ def test_root_s_prompt_is_owed_on_a_login_that_may_not_sudo():
         (ROOT_LOGIN, login_contract.Prompted()),
     ]
     assert not any(a.denied for a in asked)
-    assert [login_contract.observable_for(a) for a in asked] == [
-        login_contract.NAMING_NO_USER,
-        login_contract.IS_PROMPTED,
-    ]
-
-
-def test_each_item_s_observable_names_what_its_own_login_is_watched_for():
-    resolved = _bare_cell()
-    said = {
-        user: login_contract.observable_for(_item_of(resolved, user))
-        for user in (None, _OTHER, _PROXY, _BARE, ROOT_LOGIN)
-    }
-    ends = login_contract.ENDS_ON_EXIT
-    assert said == {
-        None: login_contract.NAMING_NO_USER,
-        _OTHER: login_contract.READS_THE_FILES + ends,
-        _PROXY: login_contract.READS_THE_FILES + ends,
-        _BARE: login_contract.IS_REFUSED,
-        ROOT_LOGIN: login_contract.IS_PROMPTED,
-    }
 
 
 def _no_file_placed(*_args, **_kwargs):
@@ -1606,16 +1586,12 @@ async def test_the_cell_with_no_sudo_runs_the_item_end_to_end(monkeypatch, tmp_p
     reports as the defect fixed; each item passes, and places no file."""
     recovered: "list[bool]" = []
     _scripted_logins(monkeypatch, recovered)
-    noted: "list[str]" = []
     for user in (None, ROOT_LOGIN):
         resolved = _asking(_no_sudo_cell(), user)
-        await login_contract.test_a_login_lands_as_the_user_it_names(
-            resolved, tmp_path, tmp_path, noted.append
-        )
+        await login_contract.test_a_login_lands_as_the_user_it_names(resolved, tmp_path, tmp_path)
     known = known_failure(resolved, "identity-login")
     assert known is not None
     assert known.raises.parts == {"elevated/login/prompted"}
-    assert noted == [login_contract.NAMING_NO_USER, login_contract.IS_PROMPTED]
     assert recovered == []
 
 
@@ -1971,9 +1947,7 @@ async def test_a_reset_failing_after_the_body_fails_the_item_as_itself(monkeypat
     monkeypatch.setattr(login_contract, "cli_login_cell", lambda _resolved: True)
     assert known_failure(resolved, "identity-login") is not None
     with pytest.raises(AssertionError) as raised:
-        await login_contract.test_a_login_lands_as_the_user_it_names(
-            resolved, tmp_path, tmp_path, lambda _note: None
-        )
+        await login_contract.test_a_login_lands_as_the_user_it_names(resolved, tmp_path, tmp_path)
     assert not isinstance(raised.value, PartsFailed)
     assert "the console line was not reset" in str(raised.value)
     assert "named/login/is-user" in str(raised.value)
@@ -2145,9 +2119,7 @@ async def test_a_failed_removal_stays_primary_with_what_was_gathered_logged(
     monkeypatch.setattr(login_contract, "see_login", _seen_with_a_surprise)
     resolved = _asking(_console_cell(), _OTHER)
     with pytest.raises(RuntimeError, match="could not be removed"):
-        await login_contract.test_a_login_lands_as_the_user_it_names(
-            resolved, tmp_path, tmp_path, lambda _note: None
-        )
+        await login_contract.test_a_login_lands_as_the_user_it_names(resolved, tmp_path, tmp_path)
     assert "gathered before the failure" in caplog.text
     assert "named/login/is-user" in caplog.text
     assert "is neither otto's known refusal" in caplog.text
@@ -2173,9 +2145,7 @@ async def test_a_login_surprise_and_a_reset_fault_are_both_in_the_item_s_failure
     monkeypatch.setattr(login_contract, "see_login", _seen_with_a_surprise)
     resolved = _asking(_console_cell(), _OTHER)
     with pytest.raises(AssertionError) as raised:
-        await login_contract.test_a_login_lands_as_the_user_it_names(
-            resolved, tmp_path, tmp_path, lambda _note: None
-        )
+        await login_contract.test_a_login_lands_as_the_user_it_names(resolved, tmp_path, tmp_path)
     assert not isinstance(raised.value, PartsFailed)
     assert "is neither otto's known refusal" in str(raised.value)
     assert f"after login --user {_OTHER}, the console line was not reset" in str(raised.value)

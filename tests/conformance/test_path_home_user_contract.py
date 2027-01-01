@@ -111,9 +111,6 @@ import pytest
 from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from tests.conformance._entry import (
-    CHAINED,
-    OWN_CREDENTIAL,
-    PROXIED,
     UNIX,
     closed_beside,
     is_leg,
@@ -172,7 +169,7 @@ from tests.conformance._path_domain import (
     run_token,
 )
 from tests.conformance._promise import known_failure
-from tests.conformance._resolved import ELEVATION, OWN_LOGIN, PROXY, ResolvedCell
+from tests.conformance._resolved import PROXY, ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import signs_in_for_itself
 from tests.conformance._transferred import (
@@ -931,70 +928,12 @@ async def ask_all(
     return left
 
 
-_ROAD_SAID = {
-    USER_ROAD: "with user=",
-    AS_USER_ROAD: "inside as_user()",
-    LOGIN_ROAD: "naming no user",
-}
-_USER_SAID = {
-    OWN_LOGIN: "each user with a login of their own",
-    PROXY: "each user reached through a login proxy",
-    ELEVATION: "root",
-    PROXIED: "a login reached through another account",
-    CHAINED: "a login reached through two other accounts",
-    OWN_CREDENTIAL: "a login whose transfer signs in as another account",
-}
-"""How the record names a road, and a user by :attr:`Named.reached_by`."""
-
-
-def observable_of(users: "Sequence[Named]", missing: "frozenset[str]", transfer: str) -> str:
-    """What a cell's record says it watched over *transfer*: the roads and the kinds of user
-    in *users* (:func:`asked`) and no others, those whose home is *missing*
-    (:attr:`Homes.missing`) and those whose call is refused apart. THE ONE STATEMENT of it."""
-
-    def by_road(some: "list[Named]") -> str:
-        return ", and ".join(
-            f"{said} for "
-            + " and ".join(
-                dict.fromkeys(_USER_SAID[one.reached_by] for one in some if one.road == road)
-            )
-            for road, said in _ROAD_SAID.items()
-            if any(one.road == road for one in some)
-        )
-
-    refused = [one for one in users if one.refusal is not None]
-    homed = [one for one in users if one not in refused and one.user not in missing]
-    homeless = [one for one in users if one not in refused and one.user in missing]
-    said = []
-    if homed:
-        said.append(f"whose home the file is in and whose it is, {by_road(homed)}")
-    if homeless:
-        said.append(
-            f"how each fails today where the user's home does not exist, {by_road(homeless)}"
-        )
-    if refused:
-        said.append(f"how each is refused on a console that serves one client, {by_road(refused)}")
-    if any(one.tilde for one in users):
-        said.append("naming no user, the same of a path under ~")
-    return (
-        f"where put() and get() over `{transfer}` take a relative remote path from: "
-        f"{'; and '.join(said)}"
-    )
-
-
 @pytest.mark.legs("proxied", "chained", "own-credential")
-@pytest.mark.observable(
-    "where put() and get() over `{cell.transfer}` take a relative remote path from -- with "
-    "user=, inside as_user(), or, naming no user, for a login reached through other accounts or "
-    "whose transfer signs in as another, a path under ~ too; which of them a host "
-    "is asked depends on the users its login reaches and on the transfer"
-)
 async def test_a_relative_path_is_taken_from_the_named_user_s_home(
     resolved_cell: ResolvedCell,
     remote_scratch: Path,
     transfer_work: Path,
     worker_id: str,
-    note_observable: "Callable[[str], None]",
 ) -> None:
     """Each user's put by ``Path()`` lands in their home and get by a bare name reads it; on a
     leg its login's, and by ``~`` too."""
@@ -1005,7 +944,6 @@ async def test_a_relative_path_is_taken_from_the_named_user_s_home(
         remote_scratch,
         transfer_work,
         worker_id,
-        note_observable,
     )
 
 
@@ -1016,7 +954,6 @@ async def ask_item(
     scratch: Path,
     work: Path,
     worker_id: str,
-    note_observable: "Callable[[str], None]",
 ) -> None:
     """THE BODY of an item: every part of each of *users* through *resolved*'s own host, those
     of *declared* failing by their known break alone, and nothing left."""
@@ -1027,7 +964,6 @@ async def ask_item(
     async with opened(resolved) as (host, setup):
         refuse_default_dest_dir(host, label)
         homes = await read_homes(setup, resolved)
-        note_observable(observable_of(users, homes.missing, resolved.cell.transfer))
         sender = Sender(host, resolved, setup, homes, scratch, work)
         await sender.refuse_taken([name for pair in names.values() for name in pair])
         if any(named.tilde for named in users):

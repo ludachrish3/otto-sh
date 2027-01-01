@@ -37,10 +37,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "retcode of the signal stimulus, then whether `{words.single_line_command}` answers "
-    "on the same host"
-)
 async def test_a_command_killed_by_a_signal_reports_128_plus_n(resolved_cell: ResolvedCell) -> None:
     """A signal death is ``128 + N``, a failure, and the host answers the next command."""
     words = resolved_cell.vocabulary

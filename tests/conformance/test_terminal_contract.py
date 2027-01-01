@@ -21,7 +21,6 @@ what is checked there is only that the call answered or was refused as owed.
 import contextlib
 import dataclasses
 import re
-from collections.abc import Callable
 from functools import partial
 
 import pytest
@@ -57,25 +56,7 @@ _SETTINGS = re.compile(r"(no)?echo (no)?icanon")
 """The shape of ``terminal_read_command``'s answer where it read a terminal."""
 
 GIVEN = {"terminal": "a terminal", "none": "no terminal"}
-"""Each mode in the words the observable and a failure say it with."""
-
-ANSWERED = "answered"
-"""What the observable says of a call whose mode no command could read."""
-
-SEEN = frozenset(
-    {
-        "terminal unset: a terminal",
-        "terminal unset: no terminal",
-        "terminal unset: answered",
-        "terminal=True: a terminal",
-        "terminal=True: answered",
-        "terminal=True: refused by name",
-        "terminal=False: no terminal",
-        "terminal=False: refused by name",
-    }
-)
-"""Every observable an item can note, whole. The support matrix page tells its arms apart by
-these, so they are written out here rather than only composed."""
+"""Each mode in the words a failure says it with."""
 
 
 def _probe(resolved: ResolvedCell) -> str:
@@ -99,13 +80,13 @@ async def answered(host: BaseHost, resolved: ResolvedCell) -> CommandResult:
         ) from refused
 
 
-def judge(resolved: ResolvedCell, result: CommandResult) -> str:
-    """Assert *result* shows the mode *resolved*'s value is owed; return the words for it."""
+def judge(resolved: ResolvedCell, result: CommandResult) -> None:
+    """Assert *result* shows the mode *resolved*'s value is owed."""
     owed, asked, words = owed_mode(resolved), described(resolved.terminal), resolved.vocabulary
     answer = result.output
     if words.terminal_read_command is None:
         assert_single_line_answer(answer, words, resolved.cell, f"the command sent with {asked}")
-        return ANSWERED
+        return
     seen = "none" if answer == UNREAD else "terminal" if _SETTINGS.fullmatch(answer) else None
     assert seen is not None, (
         f"{cell_label(resolved)}: with {asked} `{words.terminal_read_command}` answered "
@@ -115,7 +96,6 @@ def judge(resolved: ResolvedCell, result: CommandResult) -> str:
         f"{cell_label(resolved)}: with {asked} the command saw {GIVEN[seen]} ({answer!r}), "
         f"expected {GIVEN[owed]}"
     )
-    return GIVEN[seen]
 
 
 async def ask_for(host: BaseHost, resolved: ResolvedCell, value: bool) -> None:
@@ -132,13 +112,7 @@ async def ask_for_every_value(host: BaseHost, resolved: ResolvedCell) -> None:
 
 @pytest.mark.entries("run", "exec")
 @pytest.mark.terminals("unset", "on", "off")
-@pytest.mark.observable(
-    "whether `{words.terminal_read_command}` reads a terminal for a command sent with one "
-    "value of `terminal`, or otto's refusal of the value by name"
-)
-async def test_a_command_sees_the_terminal_mode_it_asked_for(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_a_command_sees_the_terminal_mode_it_asked_for(resolved_cell: ResolvedCell) -> None:
     """One value of ``terminal`` gives the command its mode, or is refused by name.
 
     An explicit value is asked for beside the default session, which a call opened first: it
@@ -152,28 +126,17 @@ async def test_a_command_sees_the_terminal_mode_it_asked_for(
             await ask_for(host, resolved_cell, True)
         if refusal(resolved_cell, _SWITCH) is not None:
             await assert_refused_by_name(ask(host, resolved_cell), resolved_cell)
-            seen = "refused by name"
         else:
-            seen = judge(resolved_cell, await answered(host, resolved_cell))
-    noted = f"{described(resolved_cell.terminal)}: {seen}"
-    assert noted in SEEN, f"{cell_label(resolved_cell)}: {noted!r} is none of the observables"
-    note_observable(noted)
+            judge(resolved_cell, await answered(host, resolved_cell))
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "whether `{words.terminal_read_command}` reads for the default session, after "
-    "`terminal=True` and `terminal=False` were asked for on the same host, what it read before"
-)
-async def test_the_default_session_keeps_its_mode(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_the_default_session_keeps_its_mode(resolved_cell: ResolvedCell) -> None:
     """Asking for another mode opens another session and changes nothing of the default one."""
     async with opened(resolved_cell) as host:
         judge(resolved_cell, await ask(host, resolved_cell))
         await ask_for_every_value(host, resolved_cell)
-        seen = judge(resolved_cell, await ask(host, resolved_cell))
-    note_observable(f"the default session after the explicit values: {seen}")
+        judge(resolved_cell, await ask(host, resolved_cell))
 
 
 # ==========================================================================

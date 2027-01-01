@@ -458,32 +458,10 @@ async def _denied_reads(
     return file, refused, allowed
 
 
-ONLY_THE_LOGIN = (
-    "no user to reach from the login: only a call naming no user is asked, and it answers the login"
-)
-"""The observable of a cell whose login reaches no one (a root login with no second user)."""
-
-
 @pytest.mark.entries("run", "exec", "session")
 @pytest.mark.legs("proxied", "chained")
-@pytest.mark.observable(
-    "for each user the cell can reach and each way of naming them (user= and inside as_user(), "
-    "and on the session item a named handle after switch_user): the "
-    "who-am-I command answers exactly that user, and, where file permissions are real, a "
-    "mode-600 file of the login's is refused to them and read once it is 644; where the "
-    "login may sudo, root reached with sudo=True and, where file permissions are real, a "
-    "file only root may read read that way, else sudo's refusal naming the login and nothing "
-    "of root; where the login may sudo and the cell declares a password for root, root "
-    "reached by name the same way; where the "
-    "second user's sudo is known, sudo=True with their name runs as root "
-    "(with them as SUDO_USER where file permissions are real), or is refused naming them; "
-    "a user declared as a login the server refuses is denied by name with user= and inside "
-    "as_user(), whatever the login may do, and the next call answers the login; "
-    "on a leg and a root login, a call naming no user answers the login. On the "
-    "runner, identity only"
-)
 async def test_a_command_runs_as_the_user_it_names(
-    resolved_cell: ResolvedCell, remote_scratch: Path, note_observable: "Callable[[str], None]"
+    resolved_cell: ResolvedCell, remote_scratch: Path
 ) -> None:
     """Each user each road reaches, and only them; a part each."""
     resolved = resolved_cell
@@ -556,7 +534,6 @@ async def test_a_command_runs_as_the_user_it_names(
         # Judged before the host is closed, so a fault closing it never replaces this.
         if reaches_only_the_login(resolved):
             assert asked == ["login/is-user"], f"{label}: asked {asked}"
-            note_observable(ONLY_THE_LOGIN)
         finish(resolved, parts, refusals, label)
 
 

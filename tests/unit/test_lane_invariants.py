@@ -2116,8 +2116,6 @@ RELEASE_LANES: "tuple[_Leg, ...]" = (
     # release-preflight → the live-ruleset pin (skipped unless OTTO_RULESET_CHECK=1,
     # which the recipe sets).
     _Leg("Makefile:release-preflight", _ANY_MARKER, ("tests/unit/test_landing_ruleset.py",)),
-    # release-matrix → conformance-bed: the whole conformance tree, BED venue.
-    _Leg("Makefile:conformance-bed", "conformance", ()),
     # release-kmodcov-matrix → kmodcov: the toolchain proofs on the bed.
     _Leg("Makefile:kmodcov", "kmodcov and not kmodcov_stability and not kmodcov_chaos", ()),
     # docs → doctest-src: the src doctests (no `-m`, cleared addopts), outside testpaths.
@@ -2218,6 +2216,22 @@ def test_the_evidence_map_is_exactly_the_legs_the_release_stopped_running() -> N
     assert len(set(_LEGS_CI_PROVES)) == len(_LEGS_CI_PROVES)
 
 
+_RELEASE_LANES_ON_GITHUB: "tuple[_Leg, ...]" = (
+    # release_bed.py starts GitHub's run of every hosted lane and waits for it: both halves of
+    # the conformance tree, BED venue, and their judge.
+    _Leg("Makefile:conformance-bed-unix", "conformance", ()),
+    _Leg("Makefile:conformance-bed-guests", "conformance", ()),
+)
+"""What the release runs on GitHub and nowhere else, as the legs they would be here."""
+
+
+def test_the_lanes_the_release_runs_only_on_github_are_hosted_and_named_as_they_are() -> None:
+    for leg in _RELEASE_LANES_ON_GITHUB:
+        target = leg.surface.removeprefix("Makefile:")
+        assert f"make {target}" in gs.HOSTED_LANES
+        assert leg in make_legs(target)
+
+
 # OWNER EXEMPTIONS. Lanes the release deliberately does NOT run, each with its
 # reason, spelled as the leg it would be. The census treats their selection as
 # accounted for, so "no test left out" keeps meaning "in the release, or
@@ -2259,11 +2273,9 @@ _RELEASE_EXEMPT_LANES: "tuple[_Leg, ...]" = (
 # Pinned by reachability: lanes whose items the hermetic collection cannot show
 # (venue/plugin-dependent), the src doctests (no `-m`, cleared addopts), every
 # release-campaign lane — some are shadowed at item level (`concurrency` by
-# tests_all, hermetic conformance by the bed row), so only reachability pins
+# tests_all), so only reachability pins
 # them — and the orchestrators that reach them (`release-campaign`, `stability`).
 _REQUIRED_LANES = (
-    "release-matrix",
-    "conformance-bed",
     # `make coverage` must stay reachable from `release`, and with it both of its
     # legs: the TS one has no pytest census to show it
     "coverage",
@@ -2568,9 +2580,10 @@ def test_every_collected_test_is_selected_by_a_release_stage(collect_marker_sets
     If this reddens, a lane or a marker changed — never add to
     _RELEASE_EXEMPT_LANES without the owner. Hermetic collection only:
     venue/plugin-only items (bed cells, browser engines) are covered by
-    `_REQUIRED_LANES`, not here — see STATED BOUNDS at the top of this section.
+    `_REQUIRED_LANES` and by GitHub's run, not here — see STATED BOUNDS at the top of this section.
     """
-    gaps = _release_census_gaps(RELEASE_LANES + _RELEASE_EXEMPT_LANES, collect_marker_sets)
+    rows = RELEASE_LANES + _RELEASE_LANES_ON_GITHUB + _RELEASE_EXEMPT_LANES
+    gaps = _release_census_gaps(rows, collect_marker_sets)
     assert not gaps, (
         f"{len(gaps)} collected test(s) are selected by NO stage of `make release` "
         "and by no owner exemption (roots and -m of every row considered):\n  "
@@ -2642,7 +2655,7 @@ def test_the_exempt_rows_are_exactly_the_exempt_targets_legs(
 @pytest.mark.xdist_group("lane_leg_membership")
 def test_the_release_census_reddens_on_a_dropped_lane(collect_marker_sets) -> None:
     """Positive control: without the tunnel soak's row its tests are gaps; with every row, none."""
-    every_row = RELEASE_LANES + _RELEASE_EXEMPT_LANES
+    every_row = RELEASE_LANES + _RELEASE_LANES_ON_GITHUB + _RELEASE_EXEMPT_LANES
     tunnel = [row for row in every_row if row.roots == ("tests/e2e/tunnel_stability",)]
     assert tunnel, "the manifest no longer holds the stability-tunnel leg"
     without = tuple(row for row in every_row if row not in tunnel)
@@ -2781,7 +2794,6 @@ BED_TARGETS_DIRECT = [
 BED_TARGETS_AGGREGATORS = [
     "release",
     "release-campaign",
-    "release-matrix",
     "release-kmodcov-matrix",
     "stability",
     "all",
@@ -2814,6 +2826,7 @@ HOSTLESS_TARGETS = [
     "collect-check",
     "check-vocabulary",
     "conformance",
+    "conformance-results",
     "busybox",
     "busybox-cache",
     "busybox-drift",
@@ -2888,7 +2901,6 @@ HOSTLESS_TARGETS = [
     "wheel-check",
     "wheel-smoke",
     "kmodcov-matrix",
-    "support-matrix",
     "schema",
     "monitor-fixtures",
     "browsers",
@@ -3046,9 +3058,9 @@ def _pytest_command(printed: str) -> str:
     Cut where the variables end and the command starts, and the JUnit directory and file named
     for the lane made the same, so what is left is what the lanes must share.
     """
-    found = re.search(r"\btimeout\b.*?\buv run pytest\b[^;]*", _suite_line(printed))
+    found = re.search(r"\btimeout\b.*?\buv run pytest\b[^;|]*", _suite_line(printed))
     assert found, printed
-    return re.sub(r"conformance-bed(?:-unix|-guests)?", "conformance-bed", found.group(0))
+    return re.sub(r"conformance-bed(?:-unix|-guests)?", "conformance-bed", found.group(0)).strip()
 
 
 @pytest.mark.parametrize(("target", "part"), _CONFORMANCE_PARTS.items())
@@ -3091,22 +3103,12 @@ def test_a_conformance_part_sets_its_own_part_budget_run_and_directory(
     assert len(assigned) == len(dict(assigned)), "a variable is set twice"
     assert 'pytest -m "conformance" --no-cov' in line, "the whole selection, the part decides"
     assert "mkdir $dir" in line, "a fresh directory, never `mkdir -p`: an existing one is refused"
-    assert f"--part {part} --run-id $run" in line, "judged on its own run, as the part it is"
-    assert "--write" not in line, "a part writes no matrix"
-    assert "--matrix" not in line, "it reads the committed one, with no candidate between"
-    assert "rm -rf $dir; else echo" in line, "a green judge removes the run's directory"
-    assert "records are kept in $dir" in line, "a red one keeps it and names it"
-    assert f"dir=reports/conformance-part-observations/{part}-$run" in line
+    assert f"dir=reports/conformance-records/{part}-$run" in line, "what the job keeps"
+    assert "conformance_results" not in line, "both parts are judged together, by the third"
 
 
 def test_the_whole_lane_and_each_part_run_one_pytest_command() -> None:
-    """One selection, spelled the same: the parts' command is the whole lane's.
-
-    The parts write their command once, in the `conformance_part` macro, and the whole lane
-    writes its own beside its fold, so this compares them as `make` prints them: equal but
-    for the variables before `timeout` (the part, the run and the directory, which only a
-    part sets) and the lane's JUnit name.
-    """
+    """Equal but for the variables before `timeout` and the lane's JUnit name."""
     whole = _pytest_command(_dry_run("conformance-bed"))
     assert 'uv run pytest -m "conformance" --no-cov' in whole
     for target in _CONFORMANCE_PARTS:
@@ -3133,19 +3135,22 @@ def _assigned(line: str) -> "dict[str, str]":
 
 
 def test_the_whole_conformance_lane_is_never_a_part_whatever_is_exported() -> None:
-    """The whole lane sets the part, the run id and the directory EMPTY, which unsets them.
+    """The whole lane sets the part EMPTY, which unsets it, and its own run id and directory.
 
-    An exported part would deselect the other part's items and certify a partial matrix; an
-    exported directory would send the records away from the one the fold reads. The cell
-    budget stays the by-hand knob (`CONFORMANCE_CELLS`).
+    An exported part would deselect the other part's items. The cell budget stays the by-hand
+    knob (`CONFORMANCE_CELLS`), and a sample is not judged: most of what is owed is missing.
     """
     line = _suite_line(_dry_run("conformance-bed", env=_HOSTILE))
     assigned = _assigned(line)
     assert assigned["OTTO_CONFORMANCE_PART"] == ""
-    assert assigned["OTTO_CONFORMANCE_RUN"] == ""
-    assert assigned["OTTO_CONFORMANCE_OBSERVATIONS"] == ""
+    assert assigned["OTTO_CONFORMANCE_RUN"] == "$run"
+    assert assigned["OTTO_CONFORMANCE_OBSERVATIONS"] == "$dir"
     assert assigned["OTTO_CONFORMANCE_CELLS"] == "3", "by-hand sampling stays"
-    assert "--part" not in line
+    assert 'if [ "3" = all ]; then uv run python -m scripts.conformance_results' in line
+    assert 'if [ "all" = all ]' in _suite_line(_dry_run("conformance-bed"))
+    assert "judge --whole $dir --status $lane" in line, "a red pytest makes the results red"
+    gone = line.index("rm -f reports/conformance-results.json")
+    assert gone < line.index("uv run pytest"), "no earlier run's results are left beside this one"
 
 
 @pytest.mark.parametrize("target", _CONFORMANCE_PARTS)
@@ -3174,18 +3179,10 @@ def test_the_hermetic_conformance_lane_selects_its_own_venue_whatever_is_exporte
     assert "OTTO_CONFORMANCE_CELLS" not in assigned, "the sampling knob is the caller's"
 
 
-def test_release_matrix_certifies_an_exhaustive_unfiltered_whole_run() -> None:
-    """`release-matrix` runs the whole lane with every cell and no inherited pytest filter."""
-    printed = _dry_run("release-matrix", env=_HOSTILE)
-    assert "conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS=" in printed
-    assert _assigned(_suite_line(printed))["OTTO_CONFORMANCE_CELLS"] == "all"
-    assert _assigned(_suite_line(printed))["OTTO_CONFORMANCE_PART"] == ""
-
-
 def test_the_conformance_parts_are_the_venues_parts_and_each_takes_a_view_that_holds_its_labs() -> (
     None
 ):
-    """The Makefile's two targets are `_venue.PARTS`, so a part cannot be added in one place."""
+    """The Makefile's two targets are `_venue.PARTS`, and the third part is their judge."""
     from tests.conformance._venue import PARTS
 
     assert sorted(_CONFORMANCE_PARTS.values()) == sorted(PARTS)
@@ -3195,7 +3192,9 @@ def test_the_conformance_parts_are_the_venues_parts_and_each_takes_a_view_that_h
     }
     for target in _CONFORMANCE_PARTS:
         assert f"{target} " in _MAKEFILE_TEXT.split(".PHONY:", 1)[1].splitlines()[0] + " "
-    assert gs.LANE_PARTS["make conformance-bed"] == [f"make {t}" for t in _CONFORMANCE_PARTS]
+    assert gs.LANE_PARTS["make conformance-bed"] == [
+        f"make {t}" for t in (*_CONFORMANCE_PARTS, "conformance-results")
+    ]
 
 
 def _labs_of_elements(elements: "set[str]") -> "dict[str, set[str]]":
@@ -4073,18 +4072,6 @@ def test_the_modules_lane_is_served_by_a_view_holding_the_lab_it_runs_in_and_by_
     assert _lab_the_definition_names(view) == lab
     holder = [name for name in view.split(",") if name] or None
     assert bed_lease.view_holds(holder, [lab]) is served
-
-
-def test_the_declared_matrix_changes_are_routed_and_are_no_measurement():
-    """People write that file, so a change of it is tested as one: the release, which commits
-    the measured matrices by itself, neither writes nor stages it."""
-    path = "schemas/support_matrix_changes.json"
-    assert path in gs.READER_ROWS
-    assert path not in gs.MEASURED_ROWS
-    release = makefile_live_recipe((CHECKOUT_ROOT / "Makefile").read_text(), "release-matrix")
-    assert any("git add schemas/support_matrix.json" in line for line in release), release
-    assert not any("support_matrix_changes" in line for line in release), release
-    assert f"!/{path}" in (CHECKOUT_ROOT / ".gitignore").read_text().splitlines()
 
 
 # ── the lanes that load a kernel module start the module guests ────────────

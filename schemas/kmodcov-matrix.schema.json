@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://otto-sh.readthedocs.io/schemas/kmodcov-matrix.schema.json",
   "title": "otto kmodcov_matrix.json",
-  "description": "The otto_kmodcov compatibility matrix: {contract} x {compiler}, per venue (design 2026-09-18). A sibling of support-matrix.schema.json with the same three rules -- only a run writes a verdict, every verdict carries its provenance, a lost verdict stops the release -- and the same `cells[surface][profile].status` nesting, which is what lets scripts/check_matrix_downgrades.py gate both. HAND-WRITTEN, like that file, in its house style.",
+  "description": "The otto_kmodcov compatibility matrix: {contract} x {compiler}, per venue (design 2026-09-18). Three rules -- only a run writes a verdict, every verdict carries its provenance, a lost verdict stops the release -- and the `cells[surface][profile].status` nesting that scripts/check_matrix_downgrades.py reads. HAND-WRITTEN.",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "surfaces", "profiles", "cells"],

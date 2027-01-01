@@ -24,7 +24,6 @@ from otto.host.command_frame import command_value
 from otto.host.identity import ROOT_LOGIN
 from otto.result import CommandResult, Result, Results
 from otto.utils import Status
-from scripts.render_support_matrix import VOICE
 from tests._fixtures import witness_shell
 from tests._fixtures.profiles import Cell
 from tests.conformance import _file_results, _transferred
@@ -378,13 +377,10 @@ def _busybox(device: "Device | None" = None, transfer: str = "shell") -> Resolve
     )
 
 
-async def _item(resolved: ResolvedCell, tmp_path: Path) -> "list[str]":
-    """The item on *resolved*; the observables it noted."""
-    noted: "list[str]" = []
+async def _item(resolved: ResolvedCell, tmp_path: Path) -> None:
     await contract.test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says(
-        resolved, Path(_SCRATCH), tmp_path, noted.append
+        resolved, Path(_SCRATCH), tmp_path
     )
-    return noted
 
 
 async def _control(resolved: ResolvedCell, tmp_path: Path) -> None:
@@ -442,85 +438,18 @@ def test_today_s_table_reads_each_row_off_the_cell_s_facts(resolved, results):
     assert rows == results
 
 
-def test_the_page_s_arms_are_exactly_the_contract_s():
-    assert [b.marker for b in VOICE["put-placement"].branches] == list(contract.ARMS)
-
-
 @pytest.mark.parametrize(
-    ("name", "says", "denies"),
+    "resolved",
     [
-        (
-            "ARM_USER_IN_PLACE_ELEVATED_REPLACES",
-            ["a user's put is written in place", "root, reached by elevation, replaces"],
-            ["not asked", "root's put"],
-        ),
-        (
-            "ARM_USER_IN_PLACE_ROOT_NOT_ASKED",
-            ["a user's put is written in place", "root is not asked"],
-            ["replaces", "elevation"],
-        ),
-        ("ARM_ROOT_LOGIN_REPLACES", ["root's put replaces"], ["in place", "elevation", "user"]),
-        ("ARM_ROOT_LOGIN_IN_PLACE", ["root's put is written in place"], ["replaces", "user"]),
+        _cell(transfer="ftp"),
+        _cell(login_sudo=None, switch_user_sudo=None),
+        _cell(cell=Cell("modelled", "console", "scp"), root_by_name=True),
     ],
+    ids=["takes-no-user", "may-not-elevate", "console"],
 )
-def test_each_named_arm_says_what_its_name_means(name, says, denies):
-    """Bound by meaning, not position: reordering the arms and the voice together cannot swap
-    two descriptions unseen."""
-    text = getattr(contract, name)
-    assert text in contract.ARMS
-    assert all(words in text for words in says), text
-    assert not any(words in text for words in denies), text
-
-
-@pytest.mark.parametrize(
-    ("resolved", "arm"),
-    [
-        (_cell(), "ARM_USER_IN_PLACE_ELEVATED_REPLACES"),
-        (_cell(transfer="nc"), "ARM_USER_IN_PLACE_ELEVATED_REPLACES"),
-        (_cell(transfer="ftp"), "ARM_USER_IN_PLACE_ROOT_NOT_ASKED"),
-        (_busybox(), "ARM_ROOT_LOGIN_REPLACES"),
-        (_busybox(transfer="nc"), "ARM_ROOT_LOGIN_IN_PLACE"),
-    ],
-    ids=["gnu-scp", "gnu-nc", "gnu-ftp", "busybox-shell", "busybox-nc"],
-)
-def test_each_cell_s_observable_carries_exactly_its_own_arm(resolved, arm):
-    found = contract.arm_of(resolved)
-    assert found == getattr(contract, arm)
-    observable = contract.observable_of(resolved, found)
-    carried = [b.marker for b in VOICE["put-placement"].branches if b.marker in observable]
-    assert carried == [getattr(contract, arm)]
-
-
-@pytest.mark.parametrize(
-    ("facts", "reason"),
-    [
-        ({"login_sudo": None, "switch_user_sudo": None}, contract.NO_ELEVATION),
-        (
-            {"cell": Cell("modelled", "console", "scp"), "root_by_name": True},
-            contract.CONSOLE_REFUSES_ROOT,
-        ),
-    ],
-    ids=["may-not-elevate", "console"],
-)
-def test_each_reason_root_is_not_asked_is_its_own_combination(facts, reason):
-    """A combination no measured cell shows is no arm, so such a cell fails as itself."""
-    found = contract.arm_of(_cell(**facts))
-    assert found is not None
-    assert found.endswith(reason)
-    assert found not in contract.ARMS
-
-
-@pytest.mark.asyncio
-async def test_changing_one_subject_s_row_invalidates_the_arm(tmp_path, monkeypatch):
-    monkeypatch.setitem(contract.TODAY, (contract.ELEVATED, "scp"), contract.IN_PLACE)
-    assert contract.arm_of(_cell()) is None
-    monkeypatch.setitem(
-        contract.PHRASES, (contract.ELEVATED, contract.IN_PLACE), "root writes in place"
-    )
-    assert contract.arm_of(_cell()) not in contract.ARMS
-    with pytest.raises(AssertionError, match="no arm the page shows") as failed:
-        await _item(_cell(Device()), tmp_path)
-    assert not isinstance(failed.value, PartsFailed)
+def test_root_is_not_asked_where_it_cannot_be(resolved):
+    assert contract.asks_root(_cell())
+    assert not contract.asks_root(resolved)
 
 
 @pytest.mark.asyncio
@@ -552,11 +481,8 @@ def test_a_place_read_that_cannot_be_accounted_for_is_refused():
 
 @pytest.mark.parametrize(("name", "build"), _honest(), ids=[name for name, _ in _honest()])
 @pytest.mark.asyncio
-async def test_the_item_passes_on_each_honest_device_and_notes_its_arm(name, build, tmp_path):
-    resolved = build()
-    arm = contract.arm_of(resolved)
-    assert arm is not None
-    assert await _item(resolved, tmp_path) == [contract.observable_of(resolved, arm)], name
+async def test_the_item_passes_on_each_honest_device(name, build, tmp_path):
+    await _item(build(), tmp_path)
 
 
 @pytest.mark.parametrize("busybox", [False, True], ids=["gnu-nc", "busybox-nc"])

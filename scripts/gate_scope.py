@@ -504,6 +504,7 @@ the oracle always names them."""
 BED_SCRIPT_ROWS = (
     (PROVISION_PATHS, PROVISION_LANES),
     (GUEST_PATHS, GUEST_LANES),
+    (("scripts/conformance_results.py",), ["make conformance-bed"]),
 )
 """Each place a set-up change can come from, with the lanes it reaches: the one table
 :func:`_path_bed_lanes` reads. What only a GitHub runner's bed runs on is
@@ -538,15 +539,13 @@ MATRIX_READERS = [
     "tests/unit/test_collate_kmodcov_matrix.py",
     "tests/unit/test_kmodcov_matrix.py",
     "tests/unit/test_matrix_downgrades.py",
-    "tests/unit/test_support_matrix.py",
 ]
 """The test modules that read a measured matrix; a measurement commit owes exactly these."""
 MEASURED_ROWS = {
-    "schemas/support_matrix.json": MATRIX_READERS,
     "schemas/kmodcov_matrix.json": MATRIX_READERS,
 }
-"""The release's matrix stages (`make release-matrix`, `make release-kmodcov-matrix`) are the
-writers of these; a commit of one is a tests-leaf change over the readers, never a full gate."""
+"""The release's matrix stage (`make release-kmodcov-matrix`) is the
+writer of this; a commit of it is a tests-leaf change over the readers, never a full gate."""
 WORKFLOW_READERS = [
     "tests/unit/api_snapshot/test_api_gate_wiring.py",
     "tests/unit/host/test_busybox_artifacts.py",
@@ -575,7 +574,6 @@ WORKFLOW_READERS = [
     "tests/unit/test_jsonnet_markers.py",
     "tests/unit/test_packaging_offline_cells.py",
     "tests/unit/test_python_matrix_tiering.py",
-    "tests/unit/test_support_matrix.py",
     "tests/unit/test_tach_layers.py",
     "tests/unit/test_tier_marker_invariants.py",
     "tests/unit/test_unit_repeat_shards.py",
@@ -623,17 +621,9 @@ CONFIG_ROWS = {
         "tests/unit/test_python_matrix_tiering.py",
         "tests/unit/test_workflow_interpreter_selection.py",
     ],
-    "schemas/support_matrix_changes.json": [
-        "tests/unit/test_conformance_obligations.py",
-        "tests/unit/test_lane_invariants.py",
-        "tests/unit/test_make_release_lanes.py",
-        "tests/unit/test_matrix_downgrades.py",
-        "tests/unit/test_support_matrix.py",
-    ],
 }
-"""Data files no gate runs and tests pin: the required pull-request contexts, uv's
-interpreter list (whose lines are noxfile.py's PYTHON_VERSIONS), and what a person declares to
-the matrix comparison (scripts/check_matrix_downgrades.py), whose tests it runs. A commit of
+"""Data files no gate runs and tests pin: the required pull-request contexts and uv's
+interpreter list (whose lines are noxfile.py's PYTHON_VERSIONS). A commit of
 one is a tests-leaf change over its readers (:func:`config_readers`), never a full gate."""
 READER_ROWS = {**MEASURED_ROWS, **WORKFLOW_ROWS, **CONFIG_ROWS}
 """Every path that is no test module but is read by tests: a change runs its surviving readers."""
@@ -703,13 +693,12 @@ def _redated_matrix(base: str, head: str) -> bool:
 RELEASE_OWNED: "dict[str, Callable[[str, str], bool]]" = {
     "pyproject.toml": _bumped_pyproject,
     "uv.lock": _bumped_lock,
-    "schemas/support_matrix.json": _redated_matrix,
     "schemas/kmodcov_matrix.json": _redated_matrix,
 }
 """The non-code edits a release makes, each recognised by its content, never by path alone.
 
-``make release`` re-dates the two matrices (``release-matrix``,
-``release-kmodcov-matrix``) and bumps the version in ``pyproject.toml`` and
+``make release`` re-dates the kernel module matrix
+(``release-kmodcov-matrix``) and bumps the version in ``pyproject.toml`` and
 ``uv.lock`` after its test stages have passed on the tree before them, so
 none of these edits can change a test's outcome. A change that passes its
 check is classed ``none``: it adds no lane and no stamp, and the push gate
@@ -1012,6 +1001,8 @@ BED_GOALS = [
 when the diff reaches it (`bed_reach`), plus the diff's bed lanes and bed special rows. A part
 of a lane (:data:`LANE_PARTS`) is a goal of its own; :func:`expand_parts` says when the tip
 names it."""
+RESULT_GOALS = ["conformance-results"]
+"""The judges of what the bed lanes measured: parts of a lane that take no lease themselves."""
 COMMIT_ONLY_GOALS = [
     "quick",
     "quick-guards",
@@ -1037,8 +1028,8 @@ RANGE_TARGETS = ["check-breaking"]
 """The emitted targets that run a history check, whose RANGE defaults to origin/main..HEAD."""
 LIVE_GOALS = RANGE_TARGETS
 """History-dependent goals: run by the push itself over the pushed range, never stamped."""
-STAMPED_GOALS = BED_GOALS
-"""Every goal a tip can emit that the runner stamps by tree: the bed lanes."""
+STAMPED_GOALS = BED_GOALS + RESULT_GOALS
+"""Every goal a tip can emit that the runner stamps by tree: the bed lanes and their judges."""
 SUSPENDED_LANES: "dict[str, str]" = {
     "make chaos": "the nightly runs it on GitHub (#2346)",
     "make chaos-embedded": "the nightly runs it on GitHub (#2346)",
@@ -1055,6 +1046,7 @@ HOSTED_LANES: "dict[str, str]" = {
     "make conformance-bed-unix": "conformance-bed-unix",
     STABILITY_TUNNEL: "stability-tunnel",
     "make conformance-bed-guests": "conformance-bed-guests",
+    "make conformance-results": "conformance-results",
     "make coverage-bed-guests": "coverage-bed-guests",
     "make coverage-bed-modules": "coverage-bed-modules",
     STABILITY_UNIX: "stability-unix",
@@ -1094,6 +1086,7 @@ LANE_PARTS: "dict[str, list[str]]" = {
     "make conformance-bed": [
         "make conformance-bed-unix",
         "make conformance-bed-guests",
+        "make conformance-results",
     ],
 }
 """A whole bed lane's exact line to its parts' exact lines, in run order — the ONE place that
@@ -1103,7 +1096,8 @@ The oracle names the whole lane everywhere, and it runs whole, which is faster t
 one after another. Once a part is held back (:func:`held_back`) and the lane itself is not,
 :func:`expand_parts` replaces the lane with all its parts, once, over the composed list, and
 each is then hosted, suspended or stamped on its own key. Each key and each part is one line
-of one goal, a goal in :data:`BED_GOALS`, and no part is a key. Empty means no lane has parts."""
+of one goal, a goal in :data:`STAMPED_GOALS`, and no part is a key. Empty means no lane has
+parts."""
 
 
 def is_hosted(key: str) -> bool:
@@ -1113,8 +1107,12 @@ def is_hosted(key: str) -> bool:
 
 
 def hosted_parts(whole: str) -> "list[str]":
-    """Return the parts of lane *whole* (:data:`LANE_PARTS`) that a CI job hosts, in run order."""
-    return [part for part in LANE_PARTS.get(whole, ()) if is_hosted(part)]
+    """Return the parts of bed lane *whole* (:data:`LANE_PARTS`) that a CI job hosts, in run order.
+
+    Without a part that runs on no bed (:data:`RESULT_GOALS`): it judges what the other jobs
+    of its own run left, which a local run has not.
+    """
+    return [part for part in LANE_PARTS.get(whole, ()) if is_hosted(part) and is_bed(part)]
 
 
 class UnknownGoalError(ValueError):
