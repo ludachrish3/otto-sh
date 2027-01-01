@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import signal
+import socket
 import struct
 import sys
 from collections.abc import Callable, Generator
@@ -22,6 +23,7 @@ from dataclasses import (
     field,
 )
 from enum import Enum
+from functools import partial
 from typing import (
     Any,
     Protocol,
@@ -100,7 +102,8 @@ def _owned_factory(
     setup, then registers the transport when the stream is single-client,
     so the emergency sweep can abort it from the moment it exists. The
     registration happens even when that setup raises, since the transport is
-    live either way.
+    live either way. Each read asks for an immediate acknowledgement
+    (:func:`_acknowledge_reads`).
 
     With *on_answer*, the protocol's first ``data_received`` calls it before
     handing the bytes on, then puts the protocol's own method back, so only
@@ -112,6 +115,8 @@ def _owned_factory(
     def build(*args: Any, **kwargs: Any) -> Any:
         protocol = factory(*args, **kwargs)
         record.protocol = protocol
+        # Before on_answer's hook, which puts back the method it finds here.
+        acknowledge_on = _acknowledge_reads(protocol)
         if on_answer is not None:
             _call_on_first_data(protocol, on_answer)
         setup = protocol.connection_made
@@ -119,6 +124,7 @@ def _owned_factory(
         def connection_made(transport: Any) -> None:
             record.transport = transport
             record.sock = _transport_socket(transport)
+            acknowledge_on(record.sock)
             try:
                 setup(transport)
                 if not window_size:
@@ -138,6 +144,42 @@ def _decline_window_size(writer: Any) -> None:
     from telnetlib3.telopt import NAWS
 
     writer.always_wont.add(NAWS)
+
+
+def _acknowledge_reads(protocol: Any) -> Callable[[Any], None]:
+    """Have the kernel acknowledge what *protocol* reads at once, not after its usual delay.
+
+    Returns what the caller gives the stream's socket to, once there is one.
+
+    A telnet server can send one answer in several small segments, and its
+    kernel holds each until the one before it is acknowledged. Linux delays
+    that by about 40 ms, which every command would then wait. The request
+    sends the acknowledgement that is due for what was just read, and the
+    kernel drops it again by itself. So it is made after each read: once at
+    connect time does not help.
+
+    Nothing changes on a platform without the option, or for a socket that
+    has none or refuses it. Through an SSH hop the socket here is the local
+    forward's, and the delay on the hop's own socket stays.
+    """
+    receive = protocol.data_received
+    request: Callable[[], None] | None = None
+
+    def on_socket(sock: Any) -> None:
+        nonlocal request
+        option = getattr(socket, "TCP_QUICKACK", None)
+        set_option = getattr(sock, "setsockopt", None)
+        if option is not None and set_option is not None:
+            request = partial(set_option, socket.IPPROTO_TCP, option, 1)
+
+    def data_received(data: bytes) -> None:
+        if request is not None:
+            with contextlib.suppress(OSError):
+                request()
+        receive(data)
+
+    protocol.data_received = data_received
+    return on_socket
 
 
 def _call_on_first_data(protocol: Any, on_answer: Callable[[], None]) -> None:
