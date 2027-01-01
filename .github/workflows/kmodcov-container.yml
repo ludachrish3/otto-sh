@@ -16,7 +16,15 @@ jobs:
       matrix:
         include:
           - {k: kg2616-32, guests: "kg2616-32 kg2616-32-plain", lanes: "kg2616-32,kg2616-32-plain"}
+          - {k: kg2616-64, guests: "kg2616-64 kg2616-64-plain", lanes: "kg2616-64,kg2616-64-plain"}
+          - {k: kg2625-32, guests: "kg2625-32 kg2625-32-plain", lanes: "kg2625-32,kg2625-32-plain"}
+          - {k: kg2625-64, guests: "kg2625-64 kg2625-64-plain", lanes: "kg2625-64,kg2625-64-plain"}
+          - {k: kg2632-64, guests: "kg2632-64 kg2632-64-plain", lanes: "kg2632-64,kg2632-64-plain"}
+          - {k: kg313-64, guests: "kg313-64 kg313-64-plain kg313-64-gcov", lanes: "kg313-64,kg313-64-plain"}
+          - {k: kg44-64, guests: "kg44-64 kg44-64-plain kg44-64-gcov", lanes: "kg44-64,kg44-64-plain"}
+          - {k: kg54-64, guests: "kg54-64 kg54-64-plain kg54-64-gcov", lanes: "kg54-64,kg54-64-plain"}
           - {k: kg515-32, guests: "kg515-32 kg515-32-plain kg515-32-gcov", lanes: "kg515-32,kg515-32-plain"}
+          - {k: kg515-64, guests: "kg515-64 kg515-64-plain kg515-64-gcov", lanes: "kg515-64,kg515-64-plain"}
           - {k: kg617-64, guests: "kg617-64 kg617-64-plain kg617-64-gcov", lanes: "kg617-64,kg617-64-plain"}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
