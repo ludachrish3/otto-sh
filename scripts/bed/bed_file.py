@@ -1,0 +1,51 @@
+"""What a bed that a runner brings up says about itself (``scripts/bed/runner_bed.py``).
+
+``up`` writes the **bed file** last, and ``run`` names it to the lane as ``OTTO_BED_FILE``. The
+tests read from it which of the local bed's locks this bed does not need; ``run`` reads which start
+of each guest it has to find again after the lane. The local bed has no bed file.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class GuestStart:
+    """The start of a guest's systemd unit that became ready."""
+
+    guest: str
+    container: str
+    unit: str
+    invocation: str
+    """Its ``InvocationID``: every start of a unit has its own, whoever made it."""
+
+
+@dataclass(frozen=True)
+class BedFile:
+    """The facts of one bed."""
+
+    own_bed: bool
+    """The whole bed belongs to one run, so no other run can be on one of its consoles."""
+
+    guests_share_cpu: bool
+    """The guests are emulated, and slow each other down on the processors of their host."""
+
+    starts: tuple[GuestStart, ...] = ()
+
+
+def write(path: Path, bed: BedFile) -> None:
+    """Write *bed* to *path*."""
+    path.write_text(json.dumps(asdict(bed), indent=2) + "\n", encoding="utf-8")
+
+
+def read(path: Path) -> BedFile:
+    """Read the bed file at *path*: OSError if unreadable, ValueError if it is not one."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        starts = tuple(GuestStart(**one) for one in raw.pop("starts"))
+        return BedFile(**raw, starts=starts)
+    except (AttributeError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path} is not a bed file: {exc!r}") from exc

@@ -545,7 +545,7 @@ def _single_client_console(request: pytest.FixtureRequest, _shared_cpu_family: N
     if resolved is None or not opens_a_single_client_console(resolved):
         yield
         return
-    with serialized_console():
+    with serialized_console(device=resolved.host_element):
         yield
 
 

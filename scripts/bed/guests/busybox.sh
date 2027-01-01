@@ -6,9 +6,10 @@
 # Each guest has a real NIC: its own TAP on this host, its own /30 out of TEST-NET-2, and telnetd
 # on port 23. The TAP is made and removed by the guest's unit, because it needs root and the qemu
 # process runs as vagrant. No default route is configured inside a guest, so it reaches its /30
-# peer and nothing else. Guests run under TCG, so they run the same on an x86_64 and an arm64
-# host. The guest kernel is Ubuntu's amd64 generic vmlinuz (through foreign-arch apt on an arm64
-# host), with its e1000.ko decompressed here because BusyBox insmod cannot read .ko.zst.
+# peer and nothing else. Guests run under TCG unless BED_ACCEL=kvm asks for KVM (_kvm.sh), so they
+# run the same on an x86_64 and an arm64 host. The guest kernel is Ubuntu's amd64 generic vmlinuz
+# (through foreign-arch apt on an arm64 host), with its e1000.ko decompressed here because BusyBox
+# insmod cannot read .ko.zst.
 #
 # The guest table and the dropbear pin are read from scripts/build_busybox_guest_images.py
 # (`--table`, `--dropbear-pin`), and nowhere else; this script restates neither.
@@ -28,6 +29,8 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 # shellcheck source=_seed.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_seed.sh"
+# shellcheck source=_kvm.sh
+. "$(dirname "${BASH_SOURCE[0]}")/_kvm.sh"
 
 BUILDER=$BED_ROOT/scripts/build_busybox_guest_images.py
 GUEST_HOME=/home/vagrant
@@ -76,6 +79,15 @@ busybox_guest() {
     IFS=$'\t' read -r ver element gip hip tap sshd cport <<<"$1"
     unit=busybox-qemu-$ver.service
     wrapper=$GUEST_HOME/run-busybox-qemu-$ver.sh
+}
+
+# busybox_choose: fill ACCEL from BED_ACCEL (unset: tcg), and with kvm check the device.
+busybox_choose() {
+    case "${BED_ACCEL:-tcg}" in
+    kvm) kvm_use "BED_ACCEL=kvm" ;;
+    tcg) ACCEL=tcg ;;
+    *) bed_fail "BED_ACCEL is '${BED_ACCEL}'; it is unset (tcg), kvm or tcg" ;;
+    esac
 }
 
 # busybox_apt_update: refresh the package lists once per run, when something has to be fetched. With
@@ -264,7 +276,11 @@ busybox_build_dropbear() {
 # busybox_write_guest ROW: the guest's wrapper and unit, each written only when it differs.
 busybox_write_guest() {
     local ver element gip hip tap sshd cport unit wrapper console_serial="" ssh_note="" console_note=""
+    local accel_args=""
     busybox_guest "$1"
+    if [ "$ACCEL" = kvm ]; then
+        accel_args=$'    -accel kvm \\\n'
+    fi
     if [ "$cport" != "-" ]; then
         console_serial="-serial telnet:127.0.0.1:${cport},server,nowait "
         console_note=", console 127.0.0.1:${cport}"
@@ -290,7 +306,7 @@ busybox_write_guest() {
 # console port, which is bridged to a loopback telnet listener.
 set -euo pipefail
 exec qemu-system-x86_64 \\
-    -m 96 \\
+${accel_args}    -m 96 \\
     -display none \\
     -parallel none \\
     -no-reboot \\
@@ -380,11 +396,13 @@ role_fetch() {
 role_install() {
     guest_need_bed_host
     guest_seed_resolve
+    busybox_choose
     bed_apt_install python3
     busybox_read_table
     busybox_read_pin
     # Every release the images need must have a pin, before anything is changed.
     python3 -B "$BUILDER" --check-pins || bed_fail "a BusyBox release has no pin (tests/_fixtures/busybox_pins.json)"
+    kvm_access join
     role_packages
     mkdir -p "$BED"
     busybox_arch_sources
@@ -408,10 +426,22 @@ role_install() {
 
 role_start() {
     guest_need_bed_host
-    local row names=()
+    busybox_choose
+    kvm_access
+    local row wrote names=()
+    # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads two
+    local ver element gip hip tap sshd cport unit wrapper
     busybox_read_table
     for row in "${GUESTS[@]}"; do
-        names+=("${row%%$'\t'*}")
+        busybox_guest "$row"
+        names+=("$ver")
+        # A wrapper written for the other accelerator would run on it, and say nothing.
+        if [ -f "$BED_SYSROOT$wrapper" ]; then
+            wrote=tcg
+            if grep -qxF "    -accel kvm \\" "$BED_SYSROOT$wrapper"; then wrote=kvm; fi
+            [ "$wrote" = "$ACCEL" ] ||
+                bed_fail "$wrapper was written for -accel $wrote, and BED_ACCEL asks for $ACCEL: run install with the same BED_ACCEL"
+        fi
     done
     guest_start "${names[@]}"
     guest_finish

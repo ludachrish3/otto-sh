@@ -117,12 +117,36 @@ def failure(
         if errors is not None:
             errors.append(error)
         return ""
+    return ended(state, guest.unit) or panic_line(on, guest, errors, where=where)
+
+
+def ended(state: "dict[str, str]", unit: str) -> str:
+    """Return why *state* (:func:`unit_state`) says *unit* has ended or restarted, or ""."""
     if state.get("ActiveState") in STOPPED:
-        return f"{guest.unit} is {state['ActiveState']}"
+        return f"{unit} is {state['ActiveState']}"
     restarts = state.get("NRestarts", "0")
     if restarts.isdigit() and int(restarts) > 0:
-        return f"{guest.unit} was restarted by systemd {restarts} time(s)"
-    return panic_line(on, guest, errors, where=where)
+        return f"{unit} was restarted by systemd {restarts} time(s)"
+    return ""
+
+
+def not_intact(on: OnHop, unit: str, start: str, where: str) -> str:
+    """Return why *unit* is not still in *start*, the ``InvocationID`` the bed noted, or "".
+
+    The look after a lane, when no answer is a failure too. Each start of a unit has its own
+    ``InvocationID``, whoever made it, so this holds where a restart count was set back to zero.
+    """
+    state, error = unit_state(on, unit, where)
+    if error:
+        return error
+    why = ended(state, unit)
+    if why:
+        return why
+    if state.get("ActiveState") != "active":
+        return f"{unit} is {state.get('ActiveState') or 'in no state'}"
+    if state.get("InvocationID") != start:
+        return f"{unit} is not in the start that the bed brought up"
+    return ""
 
 
 def panic_line(

@@ -54,7 +54,7 @@ JOURNAL_MAX=200M
 ubuntu_choose() {
     case "${BED_KVM:-}" in
     "") ACCEL=tcg ;;
-    1) ubuntu_use_kvm "BED_KVM=1" ;;
+    1) kvm_use "BED_KVM=1" ;;
     *) bed_fail "BED_KVM is '${BED_KVM}'; it is unset (TCG) or 1 (KVM)" ;;
     esac
 }

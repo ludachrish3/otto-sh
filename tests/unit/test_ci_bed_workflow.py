@@ -17,10 +17,12 @@ import os
 import re
 import shlex
 import subprocess
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
+from xdist.plugin import pytest_xdist_auto_num_workers
 
 from scripts.bed import ready_images
 from scripts.bed.hosted import RUNNER_LANES, job_name
@@ -332,6 +334,14 @@ def test_the_output_is_coloured_as_ci_yml_sets_it():
     assert {name: BED["env"][name] for name in ("NO_COLOR", "TERM")} == {
         name: ci[name] for name in ("NO_COLOR", "TERM")
     }
+
+
+def test_the_guests_job_gives_pytest_the_workers_of_its_record():
+    """A name xdist does not read would leave the lane at one worker per processor, unseen."""
+    (name,) = [n for n, v in GUESTS_JOB["env"].items() if v == "${{ matrix.record.workers }}"]
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv(name, "8")
+        assert pytest_xdist_auto_num_workers(SimpleNamespace()) == 8
 
 
 def test_the_view_and_the_python_are_the_local_beds():

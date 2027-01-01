@@ -50,6 +50,14 @@ under ``tests._fixtures.bed_locks.bed_lock_root()``, as the integration
 tree's does. So a second session driving the same guests (a concurrent
 ``make coverage-embedded``, say) waits for this one, and this one for it.
 
+WHERE THE BED IS THE RUN'S OWN. All of the above is for a bed that several runs
+share. A bed that a runner brings up says in its bed file
+(``tests/_fixtures/bed_facts.py``) that it belongs to one run: each device's
+console then has a lock of its own, and two guests are driven at once. It also
+says whether its guests share a processor, and where they do not, no item takes
+a shared-CPU lock. The local bed has no bed file, and everything here is as
+described.
+
 WHAT THIS DOES NOT PROTECT AGAINST, stated here rather than discovered later:
 
 - ANY CLIENT THAT IS NOT A PYTEST ITEM -- a person on ``telnet``, a
@@ -148,7 +156,8 @@ from functools import cache
 from pathlib import Path
 
 from otto.host.telnet import abort_console_transports
-from tests._fixtures._console_lock import RESOURCE_NAME, console_access
+from tests._fixtures._console_lock import GATE_NAME, RESOURCE_NAME, console_access
+from tests._fixtures.bed_facts import bed_facts
 from tests._fixtures.bed_locks import lock_dir_or_root
 from tests._fixtures.labdata import host_data
 from tests.conformance._bed import BED_BUSYBOX, BED_TECH, BED_UNIX, BED_ZEPHYR
@@ -250,8 +259,11 @@ def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":
     whose own parameters that fixture reads. A BusyBox guest takes the family lock, by its kind. A
     guest whose lab entry hops through ``test4`` takes the ``test4`` guests'
     lock, unless it is a single-client console guest (the Zephyr guests),
-    which this lock does not cover yet. Any other host takes none.
+    which this lock does not cover yet. Any other host takes none, and where the bed's guests
+    share no processor (:func:`~tests._fixtures.bed_facts.bed_facts`) nothing does.
     """
+    if not bed_facts().guests_share_cpu:
+        return None
     if kind in SHARED_CPU_FAMILY_KINDS:
         return BUSYBOX_FAMILY_LOCK
     # Only a bed unix host can be a non-console guest on test4: the Zephyr
@@ -288,14 +300,17 @@ def serialized_shared_cpu(lock: SharedCpuLock, lock_dir: Path | None = None) -> 
 
 
 @contextmanager
-def serialized_console(lock_dir: Path | None = None) -> "Iterator[None]":
-    """Hold the console EXCLUSIVELY for the duration of the block.
+def serialized_console(lock_dir: Path | None = None, *, device: str) -> "Iterator[None]":
+    """Hold the console of *device* EXCLUSIVELY for the duration of the block.
+
+    On a bed that other runs may use, that is the one lock of every single-client console; on
+    the run's own bed (:func:`~tests._fixtures.bed_facts.bed_facts`) it is *device*'s own.
 
     Three things in one context manager because their ORDER is the contract
     and a caller that got it wrong would still look right:
 
     1. the writer-fair EXCLUSIVE hold (``console_access``), so no other worker
-       of any session can be on any single-client console;
+       of any session can be on a console that lock covers;
     2. the record of WHICH lock file is held, which is the only thing
        :func:`unhonored_console_lock` will accept as evidence;
     3. ``abort_console_transports()`` on the way out, WHILE THE LOCK IS STILL
@@ -304,9 +319,12 @@ def serialized_console(lock_dir: Path | None = None) -> "Iterator[None]":
        occupied by a transport nobody owns; releasing the lock first would
        hand the next holder a console that is still taken.
     """
+    gate_name, resource_name = GATE_NAME, RESOURCE_NAME
+    if bed_facts().own_bed:
+        gate_name, resource_name = f"console.{device}.gate", f"console.{device}.resource"
     root = lock_dir_or_root(lock_dir)
-    with console_access(root, exclusive=True):
-        _HELD.append(root / RESOURCE_NAME)
+    with console_access(root, exclusive=True, gate_name=gate_name, resource_name=resource_name):
+        _HELD.append(root / resource_name)
         try:
             yield
         finally:

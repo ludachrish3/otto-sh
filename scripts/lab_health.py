@@ -895,6 +895,24 @@ def console_recovery(status: str) -> str:
     return CONSOLE_RECOVERY.get(status, "`make console-logout`")
 
 
+def _console_state_args(console: dict) -> list[str]:
+    """Return what :data:`_CONSOLE_STATE_PROBE` is given for the console *console* serves."""
+    return ["127.0.0.1", str(int(console["port"])), f"{_CONSOLE_STATE_BUDGET_S:g}"]
+
+
+def console_state_probe(host: dict) -> tuple[str, str, list[str]] | None:
+    """Return ``(server, script, args)`` that reads *host*'s second, serial console, or None.
+
+    For the bed's bring-up, which runs it on the console server: the script prints the console's
+    state on its first line, ``AT-LOGIN`` for one that answers. None for a host with no ``console``
+    row (:func:`_has_console_row`).
+    """
+    if not _has_console_row(host):
+        return None
+    console = host["console_options"]
+    return console["server"], _CONSOLE_STATE_PROBE, _console_state_args(console)
+
+
 def _check_console(host: dict, hops: dict[str, dict], *, logout: bool) -> dict:
     """Report the state of *host*'s serial console, optionally resetting it to ``login:``.
 
@@ -929,7 +947,7 @@ def _check_console(host: dict, hops: dict[str, dict], *, logout: bool) -> dict:
             "status": "NO-HOP",
             "info": f"console server {server_name!r} not in lab",
         }
-    probe_args = ["127.0.0.1", str(int(console["port"])), f"{_CONSOLE_STATE_BUDGET_S:g}"]
+    probe_args = _console_state_args(console)
     if logout:
         probe_args.append("reset")
     rc, out, err = _run_probe_on_hop(
