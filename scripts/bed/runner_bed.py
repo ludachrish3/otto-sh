@@ -48,14 +48,22 @@ those guest scripts look for it, and they take every such file from it and downl
 never opens a console: the console server is single-client, and a read would take the test's place,
 and every command it runs has a time limit.
 
-``run [--log FILE] -- COMMAND...`` runs a lane in a PID namespace of its own, copies its output to
-the screen and to FILE, and returns the command's own exit status (a signal is 128 plus its
-number), so the workflow needs no pipe to keep a red lane red. The namespace has two measured
-reasons. The bed reap counts every process that is not the run's own; on a runner without a
-namespace it counts the runner's agent and refuses to go on. And otto on
-``local`` lists the machine's processes: without a namespace it sees the containers' processes,
-tries to stop the tunnels in them, and fails (#2328). In the namespace the command sees only its
-own processes, with ``docker-init`` as PID 1 to reap them, and runs again as the runner's user.
+``up`` also reads ``BED_COPIES`` (``element=count``: ``scripts/bed/guest_copies.py``), asks the
+guest's script for the copies in its host's run file, and waits for and watches every copy. Its
+last act is to write :data:`UNITS_FILE`, the start of each guest's unit, and :data:`BED_FILE`, what
+the tests are told about the guests; ``up`` removes both before anything else, and so does ``down``.
+
+``run [--log FILE] -- COMMAND...`` gives the command that file's path as ``OTTO_BED_FILE`` and,
+after it, reads every unit of :data:`UNITS_FILE`: one that ended or is in another start than the one
+``up`` left, or whose state cannot be read, fails the step whatever the command returned. It runs a
+lane in a PID namespace of its own, copies its output to the screen and to FILE, and returns the
+command's own exit status (a signal is 128 plus its number), so the workflow needs no pipe to keep a
+red lane red. The namespace has two measured reasons. The bed reap counts every process that is not
+the run's own; on a runner without a namespace it counts the runner's agent and refuses to go on.
+And otto on ``local`` lists the machine's processes: without a namespace it sees the containers'
+processes, tries to stop the tunnels in them, and fails (#2328). In the namespace the command sees
+only its own processes, with ``docker-init`` as PID 1 to reap them, and runs again as the runner's
+user.
 """
 
 import argparse
@@ -63,6 +71,7 @@ import asyncio
 import contextlib
 import getpass
 import ipaddress
+import json
 import os
 import re
 import shutil
@@ -80,17 +89,19 @@ from otto.host.survey.snmp_check import check_snmp
 from otto.host.survey.verdict import SNMP_RETRIES, SNMP_TIMEOUT_S
 from otto.utils import WaitTimeoutError, wait_for
 from scripts._lab_document import lab_names, resolve_labs
+from scripts.bed import guest_copies, ubuntu_ready, zephyr_guests
 from scripts.bed import guest_scripts as guest_view
 from scripts.bed import hosts as hosts_table
-from scripts.bed import ubuntu_ready, zephyr_guests
 from scripts.bed.common import BedError
 from scripts.bed.guest_scripts import BedView, ViewGuest
 from scripts.bed.registry import Package
+from scripts.build_busybox_guest_images import bed_copies, first_copy
 from scripts.gate_tip import LANE_KNOBS
 from scripts.lab_health import (
     CONSOLE_PROBE,
     DEFAULT_HOSTS,
     GUEST_UNIT_GLOBS_BY_LAB,
+    console_state_probe,
     console_target,
     guest_unit_globs,
 )
@@ -208,6 +219,12 @@ RUN_FILE = "/etc/otto-bed/run"
 """Where a container finds its run file (``scripts/bed/image/boot.sh`` reads it)."""
 RUN_DIR = ROOT / "reports" / "bed" / "run"
 """Where the runner writes the run files it mounts, one per host."""
+BED_FILE = RUN_DIR / "bed.json"
+"""What the bed tells the tests about its guests (``guest_copies.BedFile``): there from the end of
+a successful ``up`` until the next ``up`` or ``down``."""
+UNITS_FILE = RUN_DIR / "units.json"
+"""What ``up`` leaves for ``run``: each guest with a unit, and the start of it that became ready.
+There whenever :data:`BED_FILE` is."""
 QUEUE_LENGTH = "1000"
 """The transmit queue length of the lab VMs' network cards: the kernel's default for Ethernet."""
 MODULES = ("sch_netem", "sch_prio", "cls_u32", "8021q", "tun")
@@ -481,11 +498,55 @@ def view_labs(environ: "Mapping[str, str]" = os.environ) -> "list[str]":
         raise BedError(str(exc)) from exc
 
 
+def asked_copies() -> "dict[str, tuple[guest_copies.Copy, ...]]":
+    """Return the copies ``BED_COPIES`` of the environment asks for, per guest.
+
+    Raises:
+        BedError: The value is refused (``build_busybox_guest_images.bed_copies``).
+    """
+    try:
+        return bed_copies(os.environ.get("BED_COPIES", ""))
+    except ValueError as exc:
+        raise BedError(f"BED_COPIES: {exc}") from exc
+
+
+def _with_copies(view: BedView) -> BedView:
+    """Return *view* with each guest that has a unit as one guest per copy, its entry laid over.
+
+    Raises:
+        BedError: ``BED_COPIES`` names a guest that the view has no copies of to give, or an entry
+            cannot be laid over.
+    """
+    asked = asked_copies()
+    guests: "list[ViewGuest]" = []
+    given: "set[str]" = set()
+    for guest in view.guests:
+        if not guest.row.unit:
+            guests.append(guest)
+            continue
+        element = str(guest.entry.get("element"))
+        try:
+            copies = asked.get(element) or (first_copy(element),)
+            guests += [
+                ViewGuest(guest.script, guest.hop, guest_copies.overlay(guest.entry, one), one)
+                for one in copies
+            ]
+        except ValueError as exc:
+            raise BedError(str(exc)) from exc
+        given.add(element)
+    unknown = [element for element in asked if element not in given]
+    if unknown:
+        raise BedError(f"BED_COPIES names {', '.join(unknown)}, no guest of the view with copies")
+    return BedView(view.hosts, tuple(guests), view.unserved)
+
+
 def bed_view(labs: "list[str]") -> BedView:
     """Return what the view *labs* brings up: its hosts and the guests inside them.
 
+    A guest that ``BED_COPIES`` asks copies of is one guest per copy.
+
     Raises:
-        BedError: The lab file cannot be read for the view.
+        BedError: The lab file cannot be read for the view, or ``BED_COPIES`` cannot be served.
     """
     from otto.labs.errors import LabRepositoryError
 
@@ -497,7 +558,16 @@ def bed_view(labs: "list[str]") -> BedView:
         raise BedError(
             f"the view holds guests that no guest script starts: {', '.join(view.unserved)}"
         )
-    return view
+    return _with_copies(view)
+
+
+def shared_cpu(guests: "Sequence[ViewGuest]", accel: str) -> "dict[str, str]":
+    """Return, per guest that shares a scarce processor under *accel*, the host whose it is."""
+    return {
+        str(guest.entry["element"]): guest.hop
+        for guest in guests
+        if accel in guest.row.contends_under
+    }
 
 
 def hosts_of(table: "dict[str, Any]", ids: "Collection[str]") -> "dict[str, dict[str, Any]]":
@@ -608,14 +678,21 @@ def bed_accel() -> str:
     return accel
 
 
-def run_file_text(key: str, scripts: "Mapping[str, list[str]]", accel: "str | None" = None) -> str:
+def run_file_text(
+    key: str, scripts: "Mapping[str, list[str]]", accel: "str | None" = None, copies: str = ""
+) -> str:
     """Return the run file of host *key*: its id, then its guest scripts in run order.
 
     With *accel* a second line ``accel=<value>`` follows, which ``boot.sh`` exports as
-    ``BED_ACCEL``; the first line keeps its form.
+    ``BED_ACCEL``; the first line keeps its form. With *copies* a line ``copies=<value>`` comes
+    last, exported as ``BED_COPIES``.
     """
-    first = " ".join([key, *scripts.get(key, [])]) + "\n"
-    return first if accel is None else f"{first}accel={accel}\n"
+    lines = [" ".join([key, *scripts.get(key, [])])]
+    if accel is not None:
+        lines.append(f"accel={accel}")
+    if copies:
+        lines.append(f"copies={copies}")
+    return "".join(f"{line}\n" for line in lines)
 
 
 def interface_addresses(text: str) -> "dict[str, str]":
@@ -746,7 +823,10 @@ def wait_for_roles(
 
 
 def _guest_name(guest: ViewGuest) -> str:
-    return str(guest.entry.get("element") or guest.entry.get("name") or guest.entry["ip"])
+    name = str(guest.entry.get("element") or guest.entry.get("name") or guest.entry["ip"])
+    if guest.copy is not None and guest.copy.number > 1:
+        return f"{name} (copy {guest.copy.number})"
+    return name
 
 
 def _snmp_answers(entry: "dict[str, Any]") -> bool:
@@ -799,7 +879,9 @@ def guest_ready(
     log of an earlier boot is another file and is never read. Every other guest, when the health
     check's own console probe, dialled where the health check dials it, finds a login prompt or a
     shell that answers with its uptime and, where the lab declares an SNMP agent, the agent
-    answers. Nothing here is a test's retry: it is asked again until the wait's time is out.
+    answers. A guest with a second, serial console is ready only when that listener answers too,
+    at its login prompt. Nothing here is a test's retry: it is asked again until the wait's time
+    is out.
 
     A guest is ready only when its state was read: the unit is ``active`` and the console file
     was read. A probe that failed to run (the state or the file could not be read) is no answer:
@@ -830,6 +912,14 @@ def guest_ready(
     )
     if not _CONSOLE_READY.fullmatch(probe.stdout.strip()):
         return False
+    serial = console_state_probe(guest.entry)
+    if serial is not None:
+        server, script, args = serial
+        answer = _in_container(shell, table["host"][server]["name"])(
+            ["timeout", str(PROBE_LIMIT_S), "python3", "-c", script, *args]
+        )
+        if answer.stdout.split("\n", 1)[0].strip() != "AT-LOGIN":
+            return False
     return "snmp" not in guest.entry or _snmp_answers(guest.entry)
 
 
@@ -839,20 +929,29 @@ def guest_failure(
     guest: ViewGuest,
     errors: "list[str] | None" = None,
 ) -> str:
-    """Return why the Ubuntu *guest* has failed, or an empty string when nothing says it has.
+    """Return why *guest* has failed, or an empty string when nothing says it has.
 
-    It has failed when its unit is ``failed`` or ``inactive``, when systemd has restarted the unit
-    (a guest that ends is started again by a ``Restart=`` unit, and answers as a healthy one
-    though what it held is gone; a restart since the start the bed made is a crash), or when the
-    console of this boot says ``Kernel panic``. A command that cannot be answered says nothing:
-    the wait goes on, its reason is appended to *errors*, and its own time limit ends it.
-    Only the guests of a ``cloud_init`` script have such a unit and console; any other gives an
-    empty string.
+    An Ubuntu guest has failed when its unit is ``failed`` or ``inactive``, when systemd has
+    restarted the unit (a guest that ends is started again by a ``Restart=`` unit, and answers as
+    a healthy one though what it held is gone; a restart since the start the bed made is a crash),
+    or when the console of this boot says ``Kernel panic``. A command that cannot be answered says
+    nothing: the wait goes on, its reason is appended to *errors*, and its own time limit ends it.
+    Only the guests of a ``cloud_init`` script have such a console. A guest of a script that
+    names a ``unit`` has failed when that unit has ended or restarted; any other gives an empty
+    string.
     """
-    if not guest.cloud_init:
+    if not (guest.cloud_init or guest.unit):
         return ""
     hop = table["host"][guest.hop]["name"]
-    return ubuntu_ready.failure(_in_container(shell, hop), _ubuntu_guest(guest), errors, where=hop)
+    on = _in_container(shell, hop)
+    if guest.cloud_init:
+        return ubuntu_ready.failure(on, _ubuntu_guest(guest), errors, where=hop)
+    state, error = ubuntu_ready.unit_state(on, guest.unit, hop)
+    if error:
+        if errors is not None:
+            errors.append(error)
+        return ""
+    return ubuntu_ready.ended(state, guest.unit)
 
 
 def _in_container(shell: Shell, container: str) -> ubuntu_ready.OnHop:
@@ -1014,6 +1113,7 @@ def up(
     from scripts.bed import base_images, ready_images
     from scripts.bed import guest_files as guest_files_job
 
+    _forget_bed()  # first: no run may read the files of an earlier bed
     accel = bed_accel()
     if guests_timeout_s is None:
         guests_timeout_s = EMULATED_GUESTS_TIMEOUT_S if accel == "tcg" else GUESTS_TIMEOUT_S
@@ -1022,6 +1122,8 @@ def up(
     view = bed_view(labs)
     chosen = hosts_of(table, view.hosts)
     scripts = view.scripts()
+    copied = [g for g in view.guests if g.copy is not None and g.copy.element in asked_copies()]
+    copy_hosts = {g.hop for g in copied if g.copy is not None and g.copy.number > 1}
     mounted: "Path | None" = None
     if holds_zephyr(scripts):
         if firmware is None:
@@ -1073,7 +1175,8 @@ def up(
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     for key in chosen:
         run_file = RUN_DIR / key
-        run_file.write_text(run_file_text(key, scripts, accel), encoding="utf-8")
+        copies = os.environ["BED_COPIES"] if key in copy_hosts else ""
+        run_file.write_text(run_file_text(key, scripts, accel, copies), encoding="utf-8")
         has_zephyr = "zephyr" in scripts.get(key, [])
         shell.run(
             container_command(
@@ -1100,14 +1203,49 @@ def up(
     if images is not None:
         listed = [image for row in chosen.values() for image in row.get("images", [])]
         base_images.check_registry_log(shell, table, listed=listed)
+    _note_starts(shell, table, view.guests)
     shell.run([sys.executable, "scripts/lab_health.py", "--labs", ",".join(labs)])
+    guest_copies.write(
+        BED_FILE,
+        guest_copies.BedFile(
+            copies=tuple(g.copy for g in copied if g.copy is not None),
+            shared_cpu=shared_cpu(view.guests, accel),
+            own_bed=True,
+        ),
+    )
+
+
+def _forget_bed() -> None:
+    for left in (BED_FILE, UNITS_FILE):
+        left.unlink(missing_ok=True)
+
+
+def _note_starts(shell: Shell, table: "dict[str, Any]", guests: "Sequence[ViewGuest]") -> None:
+    """Write :data:`UNITS_FILE`: the start each guest's unit is in, now that all are ready.
+
+    Raises:
+        BedError: A unit ended or restarted since, or its start could not be read.
+    """
+    units = []
+    for guest in guests:
+        if not guest.unit:
+            continue
+        hop = table["host"][guest.hop]["name"]
+        state, error = ubuntu_ready.unit_state(_in_container(shell, hop), guest.unit, hop)
+        start = state.get("InvocationID", "")
+        why = error or ubuntu_ready.ended(state, guest.unit)
+        if why or not start:
+            raise BedError(f"{_guest_name(guest)}: {why or f'{guest.unit} names no start'}")
+        units.append({"guest": _guest_name(guest), "hop": hop, "unit": guest.unit, "start": start})
+    UNITS_FILE.write_text(json.dumps(units, indent=2) + "\n", encoding="utf-8")
 
 
 def down(shell: Shell) -> None:
     """Remove every host's container (and volumes), the registry and the networks.
 
-    What is absent is skipped.
+    What is absent is skipped. What the bed left for a run goes first.
     """
+    _forget_bed()
     table = hosts_table.read_hosts()
     for row in table["host"].values():
         shell.run(["docker", "rm", "-f", "-v", row["name"]], check=False)
@@ -1268,7 +1406,8 @@ def isolated_command(
     and reaps what the command leaves behind; ``--kill-child`` ends the namespace with the
     command. Inside, ``sudo -u`` goes back to the runner's user, with its ``PATH`` and ``HOME``,
     which ``sudo`` would otherwise replace, and ``env -u`` drops what a lane never inherits
-    (``PYTEST_ADDOPTS`` and the rest of ``scripts.gate_tip.LANE_KNOBS``, the gate's own list).
+    (``PYTEST_ADDOPTS`` and the rest of ``scripts.gate_tip.LANE_KNOBS``, the gate's own list),
+    and adds ``OTTO_BED_FILE``, the path of :data:`BED_FILE`.
     """
     return [
         "unshare",
@@ -1286,8 +1425,20 @@ def isolated_command(
         *(arg for knob in LANE_KNOBS for arg in ("-u", knob)),
         f"PATH={path}",
         f"HOME={home}",
+        f"OTTO_BED_FILE={BED_FILE}",
         *command,
     ]
+
+
+def broken_units(shell: Shell) -> "list[str]":
+    """Return why, for each unit of :data:`UNITS_FILE`, its guest did not last until now."""
+    found = []
+    for one in json.loads(UNITS_FILE.read_text(encoding="utf-8")):
+        on = _in_container(shell, one["hop"])
+        why = ubuntu_ready.not_intact(on, one["unit"], one["start"], one["hop"])
+        if why:
+            found.append(f"{one['guest']} (in {one['hop']}): {why}")
+    return found
 
 
 def run(
@@ -1295,10 +1446,13 @@ def run(
 ) -> int:
     """Run *command* (a lane) in a PID namespace of its own; return its exit status.
 
-    The output goes to the screen and, when *log* is given, to that file as well.
+    The output goes to the screen and, when *log* is given, to that file as well. When the bed is
+    up (:data:`BED_FILE` is there as the command starts), the units it left are read after it
+    (:func:`broken_units`): one that is not intact is named, and the status is then not 0.
     """
     if not command:
         raise BedError("run needs a command: runner_bed run -- COMMAND...")
+    bed_is_up = BED_FILE.is_file()
     wrapped = isolated_command(
         command,
         user=getpass.getuser(),
@@ -1306,7 +1460,11 @@ def run(
         home=os.environ.get("HOME", ""),
         init=init or shutil.which("docker-init") or DOCKER_INIT,
     )
-    return shell.stream(wrapped, privileged=True, log=log)
+    status = shell.stream(wrapped, privileged=True, log=log)
+    broken = broken_units(shell) if bed_is_up else []
+    for line in broken:
+        print(f"runner_bed: a guest did not last the lane: {line}", file=sys.stderr)
+    return status or int(bool(broken))
 
 
 def _ready_package() -> Package:

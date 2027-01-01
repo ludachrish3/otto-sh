@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts._lab_document import cell_hosts, entry_host_id
+from scripts.bed.guest_copies import Copy
 
 
 @dataclass(frozen=True)
@@ -34,12 +35,22 @@ class GuestScript:
     console file their unit writes, and a failed unit or a kernel panic there is a failure at once.
     The guests of the other scripts have a console that a login prompt answers on."""
 
+    unit: str = ""
+    """The name of a guest's systemd unit, with ``{key}`` for its copy's key, for guests that
+    systemd restarts and that are not cloud images: a unit that ended or restarted is a failed
+    guest. Empty: nothing is read of the unit."""
+
+    contends_under: "tuple[str, ...]" = ()
+    """The accelerators under which its guests share a scarce processor, their hop's, with the
+    other guests there."""
+
 
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
-    GuestScript("busybox", "busybox"),
-    GuestScript("zephyr", "embedded"),
+    GuestScript("busybox", "busybox", unit="busybox-qemu-{key}.service", contends_under=("tcg",)),
+    # zephyr.sh emulates whatever the run asks, and the reboot guest's group does not follow it.
+    GuestScript("zephyr", "embedded", contends_under=("kvm", "tcg")),
     GuestScript("ubuntu_modules", "modules", cloud_init=True),
-    GuestScript("chaos", "chaos", cloud_init=True),
+    GuestScript("chaos", "chaos", cloud_init=True, contends_under=("kvm", "tcg")),
 )
 """Every guest script, in the order a host runs them. A script is run as ``install`` then ``start``
 with no argument: a host argument would be read as a group by ``zephyr.sh``. ``chaos`` is last,
@@ -54,11 +65,24 @@ class ViewGuest:
     script: str
     hop: str
     entry: "dict[str, Any]"
+    copy: "Copy | None" = None
+    """Which copy of the guest this is (``scripts/bed/guest_copies.py``), its addresses already
+    laid over ``entry``; ``None`` for a guest whose script has no ``unit``."""
+
+    @property
+    def row(self) -> GuestScript:
+        """The record of the script that starts this guest."""
+        return next(row for row in GUEST_SCRIPTS if row.name == self.script)
 
     @property
     def cloud_init(self) -> bool:
         """Whether the script that starts this guest starts cloud images (``GuestScript``)."""
-        return any(row.cloud_init for row in GUEST_SCRIPTS if row.name == self.script)
+        return self.row.cloud_init
+
+    @property
+    def unit(self) -> str:
+        """The unit of this copy of the guest (``GuestScript.unit``), or empty."""
+        return self.row.unit.format(key=self.copy.key) if self.row.unit and self.copy else ""
 
 
 @dataclass(frozen=True)

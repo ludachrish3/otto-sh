@@ -757,6 +757,8 @@ def test_a_registry_that_no_longer_answers_is_an_error_before_its_log_is_read():
 def _up(tmp_path, monkeypatch, log: str = "", **kw) -> Recorder:
     log = log or "\n".join((_served(), _asked("alpine:3.20")))
     monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
+    monkeypatch.setattr(runner_bed, "BED_FILE", tmp_path / "run" / "bed.json")
+    monkeypatch.setattr(runner_bed, "UNITS_FILE", tmp_path / "run" / "units.json")
     monkeypatch.delenv("BED_LABS", raising=False)
     out, filled = _filled(tmp_path)
     rec = bed_tests._happy()
@@ -812,6 +814,8 @@ def test_up_fails_when_no_container_asked_the_mirror_for_a_listed_image(tmp_path
 
 def test_up_fails_when_the_registry_has_exited(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
+    monkeypatch.setattr(runner_bed, "BED_FILE", tmp_path / "run" / "bed.json")
+    monkeypatch.setattr(runner_bed, "UNITS_FILE", tmp_path / "run" / "units.json")
     monkeypatch.delenv("BED_LABS", raising=False)
     out, filled = _filled(tmp_path)
     rec = bed_tests._happy()
@@ -836,6 +840,8 @@ def test_up_fails_when_the_registry_has_exited(tmp_path, monkeypatch):
 
 def test_up_without_images_serves_nothing_and_mounts_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
+    monkeypatch.setattr(runner_bed, "BED_FILE", tmp_path / "run" / "bed.json")
+    monkeypatch.setattr(runner_bed, "UNITS_FILE", tmp_path / "run" / "units.json")
     monkeypatch.delenv("BED_LABS", raising=False)
     rec = bed_tests._happy()
     runner_bed.up(rec, timeout_s=5, poll_s=0.01)
@@ -847,6 +853,8 @@ def test_up_without_images_serves_nothing_and_mounts_nothing(tmp_path, monkeypat
 
 def test_the_registry_log_is_kept_by_the_diagnostics(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
+    monkeypatch.setattr(runner_bed, "BED_FILE", tmp_path / "run" / "bed.json")
+    monkeypatch.setattr(runner_bed, "UNITS_FILE", tmp_path / "run" / "units.json")
     monkeypatch.delenv("BED_LABS", raising=False)
     rec = Recorder()
     runner_bed.diagnostics(rec, tmp_path / "diag")
