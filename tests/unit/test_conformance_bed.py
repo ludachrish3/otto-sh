@@ -1345,7 +1345,7 @@ import tests.conformance.conftest as _conftest
 
 
 @contextlib.contextmanager
-def _no_lock(lock_dir=None):
+def _no_lock(lock_dir=None, *, device):
     yield
 
 
@@ -1655,7 +1655,7 @@ def test_the_family_lock_excludes_a_second_holder_but_not_the_console(tmp_path):
         finally:
             os.close(probe)
         # The CONSOLE lock's file is free while the family lock is held.
-        with serialized_console(tmp_path):
+        with serialized_console(tmp_path, device="zephyr37_fat"):
             pass
     # And released on the way out.
     probe = os.open(str(tmp_path / FAMILY_RESOURCE_NAME), os.O_RDWR | os.O_CREAT, 0o644)
@@ -1712,7 +1712,7 @@ def test_the_serialized_console_holds_a_lock_the_kernel_agrees_with(tmp_path):
     holder verify itself without a second process (measured on this VM:
     ``BlockingIOError: [Errno 11]``).
     """
-    with serialized_console(tmp_path):
+    with serialized_console(tmp_path, device="zephyr37_fat"):
         assert unhonored_console_lock() is None
         probe = os.open(str(tmp_path / RESOURCE_NAME), os.O_RDWR | os.O_CREAT, 0o644)
         try:
@@ -1730,7 +1730,7 @@ def test_outside_the_block_the_guard_says_nothing_is_held():
 
 def test_the_block_releases_the_lock_on_the_way_out(tmp_path):
     """Otherwise the first console cell of a run would hold the bed to the end."""
-    with serialized_console(tmp_path):
+    with serialized_console(tmp_path, device="zephyr37_fat"):
         pass
     assert unhonored_console_lock() is not None
     probe = os.open(str(tmp_path / RESOURCE_NAME), os.O_RDWR | os.O_CREAT, 0o644)
@@ -1754,7 +1754,7 @@ def test_the_guard_reads_the_kernel_and_not_its_own_bookkeeping(monkeypatch, tmp
         yield
 
     monkeypatch.setattr(_console_safety, "console_access", _locks_nothing)
-    with serialized_console(tmp_path):
+    with serialized_console(tmp_path, device="zephyr37_fat"):
         reason = unhonored_console_lock()
     assert reason is not None
     assert "is NOT actually locked" in reason
@@ -1771,7 +1771,7 @@ def test_no_other_process_can_take_the_console_while_the_block_holds_it(tmp_path
         "    sys.exit(9)\n"
         "sys.exit(0)\n"
     )
-    with serialized_console(tmp_path):
+    with serialized_console(tmp_path, device="zephyr37_fat"):
         blocked = subprocess.run(
             [sys.executable, "-c", probe], capture_output=True, text=True, timeout=60, check=False
         )
@@ -1795,7 +1795,7 @@ def test_console_transports_are_swept_before_the_lock_is_released(monkeypatch, t
     monkeypatch.setattr(
         _console_safety, "abort_console_transports", lambda: seen.append(unhonored_console_lock())
     )
-    with serialized_console(tmp_path):
+    with serialized_console(tmp_path, device="zephyr37_fat"):
         pass
     assert seen == [None], f"the sweep did not run inside the lock: {seen}"
 

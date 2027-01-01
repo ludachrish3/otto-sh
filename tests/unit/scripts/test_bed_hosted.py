@@ -482,7 +482,11 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
         "make conformance-bed-unix": lane("unix", records=True),
         gate_scope.STABILITY_TUNNEL: lane("unix"),
         "make conformance-bed-guests": lane(
-            "unix,busybox,embedded,chaos", firmware=True, guest_files=True, records=True
+            "unix,busybox,embedded,chaos",
+            firmware=True,
+            guest_files=True,
+            records=True,
+            workers="8",
         ),
         "make conformance-results": lane("", judges=True),
         "make coverage-bed-guests": lane(
@@ -593,6 +597,7 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "guest_files": "true",
             "products": "",
             "records": "true",
+            "workers": "8",
         },
         {
             "lane": "coverage-bed-guests",

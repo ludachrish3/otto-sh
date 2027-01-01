@@ -372,7 +372,8 @@ def test_the_modules_target_holds_everything_the_module_guests_script_reads():
     scripts = [_GUESTS_DIR / f"{name}.sh" for name in ("busybox", "ubuntu_modules")]
     copied = {dest for dest in _copies("modules").values() if dest.startswith(_APP)}
     wanted = _refs(_GUESTS_DIR / "_lib.sh", _GUESTS_DIR / "_ubuntu.sh", *scripts)
-    wanted |= {f"scripts/bed/guests/{name}" for name in ("_lib.sh", "_seed.sh", "_ubuntu.sh")}
+    libraries = ("_kvm.sh", "_lib.sh", "_seed.sh", "_ubuntu.sh")
+    wanted |= {f"scripts/bed/guests/{name}" for name in libraries}
     wanted |= {f"scripts/bed/guests/{script.name}" for script in scripts}
     assert "scripts/bed/guests/qemu_guest.py" in wanted, "premise: the script names the launcher"
     assert "scripts/render_chaos_guest_seed.py" in wanted, "premise: the library names the renderer"
@@ -385,6 +386,7 @@ def test_the_modules_target_holds_everything_the_module_guests_script_reads():
 def test_the_zephyr_target_holds_the_library_the_reboot_guests_script_sources():
     copied = {dest for dest in _copies("zephyr").values() if dest.startswith(_APP)}
     assert _APP + "scripts/bed/guests/_ubuntu.sh" in copied
+    assert _APP + "scripts/bed/guests/_kvm.sh" in copied, "which _ubuntu.sh sources"
     assert _APP + "scripts/bed/guests/ubuntu_modules.sh" not in copied
     assert _APP + "scripts/bed/guests/qemu_guest.py" not in copied
 

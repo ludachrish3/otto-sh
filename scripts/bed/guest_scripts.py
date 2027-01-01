@@ -12,11 +12,13 @@ This imports otto, so it runs on the runner only; a container is handed the resu
 host, the scripts it runs in order (``BedView.scripts``).
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from scripts._lab_document import cell_hosts, entry_host_id
+from scripts.build_busybox_guest_images import unit_name
 
 
 @dataclass(frozen=True)
@@ -34,9 +36,14 @@ class GuestScript:
     console file their unit writes, and a failed unit or a kernel panic there is a failure at once.
     The guests of the other scripts have a console that a login prompt answers on."""
 
+    unit_of: "Callable[[str], str] | None" = None
+    """The systemd unit of a guest by its element, for guests that systemd starts again by itself
+    and that are not cloud images: a unit that ended or restarted is a failed guest. None: nothing
+    is read of the unit."""
+
 
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
-    GuestScript("busybox", "busybox"),
+    GuestScript("busybox", "busybox", unit_of=unit_name),
     GuestScript("zephyr", "embedded"),
     GuestScript("ubuntu_modules", "modules", cloud_init=True),
     GuestScript("chaos", "chaos", cloud_init=True),
@@ -58,7 +65,16 @@ class ViewGuest:
     @property
     def cloud_init(self) -> bool:
         """Whether the script that starts this guest starts cloud images (``GuestScript``)."""
-        return any(row.cloud_init for row in GUEST_SCRIPTS if row.name == self.script)
+        return self._row.cloud_init
+
+    @property
+    def unit(self) -> str:
+        """The unit of this guest (``GuestScript.unit_of``), or empty."""
+        return self._row.unit_of(str(self.entry["element"])) if self._row.unit_of else ""
+
+    @property
+    def _row(self) -> GuestScript:
+        return next(row for row in GUEST_SCRIPTS if row.name == self.script)
 
 
 @dataclass(frozen=True)

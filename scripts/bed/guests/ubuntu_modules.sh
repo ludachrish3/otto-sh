@@ -63,7 +63,7 @@ ubuntu_choose() {
     esac
     accel=${BED_ACCEL:-$(ubuntu_render --own-accel)}
     case $accel in
-    kvm) ubuntu_use_kvm "$element runs on KVM" ;;
+    kvm) kvm_use "$element runs on KVM" ;;
     tcg) ACCEL=tcg ;;
     *) bed_fail "the accelerator of $element is '$accel' (BED_ACCEL, or the renderer's), not kvm or tcg" ;;
     esac

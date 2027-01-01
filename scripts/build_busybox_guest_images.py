@@ -370,6 +370,18 @@ def seeded_binary(seed: Path, release: BusyBoxRelease) -> Path:
     return path
 
 
+def unit_name(element: str) -> str:
+    """Return the systemd unit of the table's guest *element*, as ``busybox.sh`` names it.
+
+    Raises:
+        ValueError: The table has no such guest.
+    """
+    for guest in GUEST_TABLE:
+        if guest.element == element:
+            return f"busybox-qemu-{guest.version}.service"
+    raise ValueError(f"{element!r} is not a BusyBox guest of the bed (GUEST_TABLE)")
+
+
 def table_rows() -> "list[str]":
     """Return the guest table as tab-separated lines for the guest script's shell.
 
