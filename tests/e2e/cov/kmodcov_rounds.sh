@@ -94,6 +94,7 @@ settled_memory() {
         [ $reads = 0 ] || sleep 5
         reads=$((reads + 1))
         now=$(memory) || return 1
+        echo "reading $now" >> "$OUT/readings"
         sum=0
         for part in $now; do sum=$((sum + part)); done
         if [ $sum -gt $((risen + 64)) ]; then risen=$sum still=0; else still=$((still + 1)); fi
@@ -150,19 +151,12 @@ while [ "$n" -le "$ROUNDS" ]; do
     # A sample must find none of them: they lie in memory, and the test takes only `kept`.
     rm -rf "$OUT/now" || { STEP=clean-up rc=1; }
     echo "round $n dump=$D1 reset-dump=$D2 unload=$D3 modules=$(loaded) rc=$rc at=$(uptime)" >> "$OUT/progress"
-    case $n in
-        1 | *50 | *00)
-            echo "tasks $n all=$(ls -d /proc/[0-9]* | wc -l) zombies=$(cat /proc/[0-9]*/stat | grep -c ') Z ') max=$(cat /proc/sys/kernel/threads-max)" >> "$OUT/tasks"
-            cat /proc/[0-9]*/stat | grep ') Z ' | cut -d' ' -f2-4 | sort | uniq -c >> "$OUT/tasks"
-            cat "$OUT/tasks" > /dev/ttyS0
-            ;;
-    esac
     if [ $rc != 0 ]; then
         last_drain
         echo "stopped $n $STEP" >> "$OUT/progress"
         exit 1
     fi
-    if [ -n "$SAMPLE" ] && { [ "$n" = "$SAMPLE" ] || [ "$n" = "$ROUNDS" ]; }; then
+    if [ -n "$SAMPLE" ] && { [ $((n % 50)) = 0 ] || [ "$n" = "$ROUNDS" ]; }; then
         take_sample "$n" || {
             echo "stopped $n sample" >> "$OUT/progress"
             exit 1

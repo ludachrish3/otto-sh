@@ -86,7 +86,7 @@ def samples(progress: str) -> "list[Sample]":
 
 def growth_kb(progress: str, rounds: int) -> int:
     """Return how much memory the kernel lost between the two samples of a *rounds*-round boot."""
-    taken = samples(progress)
+    taken = [s for s in samples(progress) if s.round in (FIRST_SAMPLE, rounds)]
     if [s.round for s in taken] != [FIRST_SAMPLE, rounds]:
         raise ValueError(
             f"the boot was sampled after rounds {[s.round for s in taken]}, "
