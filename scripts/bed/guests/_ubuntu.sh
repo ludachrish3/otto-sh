@@ -38,19 +38,16 @@
 # Whether the guest restarts is _lib.sh's: the record hashes the program, the unit and the three
 # seed files, which guest_files_of below lists.
 #
-# One rule for the accelerator: a guest runs on KVM or on TCG, as ubuntu_choose says. On KVM it
-# runs on KVM or the run fails, naming /dev/kvm, before anything is changed; there is no fall back.
-# The `vagrant` login is made a member of the group that owns /dev/kvm, read from the device: a
-# container has no group of that number. The device is checked, and the refusals of the run made,
-# before the group is joined; a join that then fails leaves the group made.
+# One rule for the accelerator: a guest runs on KVM or on TCG, as ubuntu_choose says; what KVM
+# asks of the machine is _kvm.sh's, which this file sources.
+
+# shellcheck source=_kvm.sh
+. "$(dirname "${BASH_SOURCE[0]}")/_kvm.sh"
 
 RENDERER=$BED_ROOT/scripts/render_chaos_guest_seed.py
-KVM_DEVICE=/dev/kvm
 # Free space, under the guest's home's parent, that an image to download needs. The room for an
 # overlay made over an image that is already there is not checked: it grows on the guest's own use.
 FETCH_FREE_MB=3072
-ACCEL=tcg
-ACCEL_WHY=
 ON_DEMAND=
 ARCH=
 ELEMENT=
@@ -120,49 +117,6 @@ ubuntu_facts() {
         bed_fail "the image pin for $ARCH has fewer than three fields: '$pin'"
     fi
     GUEST_RECORDS=$HOME_DIR
-}
-
-# ubuntu_use_kvm WHY: the guest runs on KVM, for the reason WHY (it opens every refusal that names
-# the device). The device has to exist and be one that root can open.
-ubuntu_use_kvm() {
-    local device=$BED_SYSROOT$KVM_DEVICE
-    ACCEL_WHY=$1
-    [ -e "$device" ] || bed_fail "$ACCEL_WHY but $KVM_DEVICE does not exist"
-    { : <>"$device"; } 2>/dev/null ||
-        bed_fail "$ACCEL_WHY but $KVM_DEVICE cannot be opened, not even by root"
-    ACCEL=kvm
-}
-
-# ubuntu_vagrant_opens_kvm: whether the `vagrant` login, which runs QEMU, can open the device. It
-# is asked of a new process of that login, so that the groups it holds now are the ones tried.
-ubuntu_vagrant_opens_kvm() {
-    sudo -u vagrant sh -c ': <>"$1"' sh "$BED_SYSROOT$KVM_DEVICE" 2>/dev/null
-}
-
-# ubuntu_kvm_join: make `vagrant` a member of the group that owns the device. A container has the
-# host's numeric group and no group of that number, so one is made.
-ubuntu_kvm_join() {
-    local gid group
-    gid=$(stat -c %g "$BED_SYSROOT$KVM_DEVICE")
-    [ "$gid" != 0 ] || bed_fail "$KVM_DEVICE belongs to root's group; the login vagrant is not added to it"
-    group=$(getent group "$gid" | cut -d: -f1 || true)
-    if [ -z "$group" ]; then
-        group=hostkvm
-        groupadd -g "$gid" "$group" || bed_fail "cannot make the group $group with the id $gid of $KVM_DEVICE"
-    fi
-    usermod -aG "$group" vagrant
-}
-
-# ubuntu_kvm_access [join]: with KVM, the vagrant login has to be able to open the device. With
-# `join` it is added to the device's group when it cannot open it; `start` only checks.
-ubuntu_kvm_access() {
-    [ "$ACCEL" = kvm ] || return 0
-    if ! ubuntu_vagrant_opens_kvm; then
-        [ "${1:-}" = join ] || bed_fail "$ACCEL_WHY but the login vagrant cannot open $KVM_DEVICE; run install first"
-        ubuntu_kvm_join
-        ubuntu_vagrant_opens_kvm ||
-            bed_fail "$ACCEL_WHY but the login vagrant still cannot open $KVM_DEVICE after joining its group"
-    fi
 }
 
 # ubuntu_sha_of FILE: the file's sha256.
@@ -319,7 +273,7 @@ guest_files_of() {
 
 # ubuntu_check_files: the refusals of `start` about what `install` leaves: KVM, the program, the unit.
 ubuntu_check_files() {
-    ubuntu_kvm_access
+    kvm_access
     [ -e "$BED_SYSROOT$WRAPPER" ] || bed_fail "$BED_SYSROOT$WRAPPER is missing; run install first"
     [ -e "$BED_SYSROOT/etc/systemd/system/$UNIT" ] ||
         bed_fail "$BED_SYSROOT/etc/systemd/system/$UNIT is missing; run install first"
@@ -448,7 +402,7 @@ ubuntu_install() {
     ubuntu_clear_parts
     ubuntu_check_image hash
     ubuntu_check_space
-    ubuntu_kvm_access join
+    kvm_access join
     ubuntu_packages
     ubuntu_hook ubuntu_host_setup
     install -d -o vagrant -g vagrant "$BED_SYSROOT$HOME_DIR"

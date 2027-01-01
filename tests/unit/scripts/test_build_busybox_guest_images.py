@@ -10,6 +10,7 @@ live verification.
 import gzip
 import hashlib
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,10 @@ from scripts.build_busybox_guest_images import (
     DROPBEAR_PIN,
     GUEST_TABLE,
     ROOT_SHADOW_HASH,
+    artifact_releases,
+    bed_copies,
     build_initramfs_bytes,
+    first_copy,
     main,
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -101,7 +105,8 @@ def test_rcs_mounts_proc_before_running_install(image):
 def test_rcs_addresses_the_guests_own_slash_30_and_loads_the_nic_module(image):
     rcs = image["etc/init.d/rcS"]["data"].decode()
     assert "insmod /lib/modules/e1000.ko" in rcs
-    assert f"ifconfig eth0 {_ANCHOR.ip} netmask 255.255.255.252 up" in rcs
+    assert f"\nip={_ANCHOR.ip}\n" in rcs
+    assert "ifconfig eth0 $ip netmask 255.255.255.252 up" in rcs
     assert f"hostname {_ANCHOR.element}" in rcs
     assert image["lib/modules/e1000.ko"]["data"] == b"fake-module"
     # insmod BEFORE the eth0 config, not merely somewhere in the file: eth0
@@ -150,7 +155,7 @@ def test_every_guest_image_carries_its_own_address(tmp_path: Path):
     seen = {}
     for guest in GUEST_TABLE:
         rcs = _build(tmp_path, guest, dropbear=True)["etc/init.d/rcS"]["data"].decode()
-        assert f"ifconfig eth0 {guest.ip} netmask 255.255.255.252 up" in rcs, (
+        assert f"\nip={guest.ip}\n" in rcs, (
             f"{guest.element}'s rcS does not configure {guest.ip}:\n{rcs}"
         )
         assert f"hostname {guest.element}" in rcs
@@ -360,7 +365,7 @@ def _printed(flag: str, capsys) -> "list[list[str]]":
 
 def test_table_prints_one_tab_separated_row_per_guest_in_table_order(capsys):
     """version, element, address, TAP-side address, TAP name, sshd, console port (``-`` for
-    none): the shell splits on tabs, so no field may hold one or be empty."""
+    none) and key (the version): the shell splits on tabs, so no field may hold one or be empty."""
     rows = _printed("--table", capsys)
     assert rows == [
         [
@@ -371,6 +376,7 @@ def test_table_prints_one_tab_separated_row_per_guest_in_table_order(capsys):
             g.tap,
             g.sshd,
             "-" if g.console_port is None else str(g.console_port),
+            g.version,
         ]
         for g in GUEST_TABLE
     ]
@@ -595,3 +601,80 @@ def test_the_builder_refuses_a_release_without_a_pin_before_building_anything(
     assert "no pin" in capsys.readouterr().err
     assert main(["--dest", str(dest), "--kernel-module", str(module), "--only", "1.28.1"]) == 2
     assert not dest.exists(), "nothing is written for a release without a pin"
+
+
+# --- the address on the kernel command line, and copies -------------------------------------
+
+
+def _address_taken(image: "dict[str, dict]", tmp_path: Path, cmdline: str) -> str:
+    """Run the rcS's own address lines under ``sh``, with *cmdline* as ``/proc/cmdline``."""
+    rcs = image["etc/init.d/rcS"]["data"].decode()
+    lines = rcs[rcs.index("\nip=") : rcs.index("/bin/busybox hostname")]
+    (tmp_path / "cmdline").write_text(cmdline + "\n")
+    program = 'bb() { case $1 in cat) cat "$CMDLINE" ;; *) echo "$@" ;; esac; }\n' + lines.replace(
+        "/bin/busybox", "bb"
+    )
+    done = subprocess.run(
+        ["sh", "-c", program],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={"PATH": "/usr/bin:/bin", "CMDLINE": str(tmp_path / "cmdline")},
+    )
+    return done.stdout.split()[2]
+
+
+@pytest.mark.parametrize(
+    ("cmdline", "address"),
+    [
+        ("console=ttyS0 rdinit=/init panic=-1", _ANCHOR.ip),
+        ("console=ttyS0 rdinit=/init panic=-1 otto.guest_ip=198.51.100.113", "198.51.100.113"),
+    ],
+)
+def test_the_guest_takes_the_command_lines_address_else_the_baked_one(
+    image, tmp_path, cmdline, address
+):
+    assert _address_taken(image, tmp_path, cmdline) == address
+
+
+def test_the_table_has_a_row_per_copy_of_the_guest_asked_for(capsys):
+    assert main(["--table", "--copies", "bb1350=3"]) == 0
+    rows = [line.split("\t") for line in capsys.readouterr().out.splitlines()]
+    mine = [row for row in rows if row[1] == "bb1350"]
+    assert mine == [
+        ["1.35.0", "bb1350", "198.51.100.17", "198.51.100.18", "bbeth-1350", "dropbear", "2450",
+         "1.35.0"],
+        ["1.35.0", "bb1350", "198.51.100.109", "198.51.100.110", "bbeth-1350-2", "dropbear",
+         "2451", "1.35.0-2"],
+        ["1.35.0", "bb1350", "198.51.100.113", "198.51.100.114", "bbeth-1350-3", "dropbear",
+         "2452", "1.35.0-3"],
+    ]  # fmt: skip
+    assert [row[1] for row in rows if row[1] != "bb1350"] == [
+        g.element for g in GUEST_TABLE if g.element != "bb1350"
+    ]
+
+
+def test_copies_add_no_image(capsys):
+    """The images are built per release: what is fetched and built does not grow."""
+    assert len(artifact_releases()) == len(GUEST_TABLE)
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("bb1350=2,bb1161=2", "only one guest"),
+        ("bb1350=2,bb1161=1", "only one guest"),
+        ("bb9999=2", "not a BusyBox guest"),
+        ("bb1350=9", "bad copy count"),
+    ],
+)
+def test_a_copy_request_the_bed_cannot_serve_is_refused(capsys, text, said):
+    with pytest.raises(ValueError, match=said):
+        bed_copies(text)
+    assert main(["--table", "--copies", text]) == 2
+    assert said in capsys.readouterr().err
+
+
+def test_no_copies_asked_is_no_guest_copied():
+    assert bed_copies("") == {}
+    assert first_copy("bb1350").key == "1.35.0"

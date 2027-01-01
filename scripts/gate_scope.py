@@ -427,6 +427,7 @@ BED_SCRIPTS = frozenset(
         "scripts/bed_lease.py",
         "scripts/bed_reap.py",
         "scripts/bed/common.py",
+        "scripts/bed/guest_copies.py",
         "scripts/bed/kernel_headers.py",
         "scripts/bed/module_guests.py",
         "scripts/bed/ubuntu_ready.py",
@@ -465,6 +466,7 @@ PROVISION_LANES = ["make coverage-bed", "make conformance-bed", STABILITY_TUNNEL
 """The lanes a provisioning change reaches: the whole lanes, as the oracle always names them."""
 GUEST_PATHS = (
     "scripts/bed/guests/",
+    "scripts/bed/guest_copies.py",
     "scripts/bed/guest_scripts.py",
     "scripts/bed/hosts.json",
     "scripts/bed/hosts.py",

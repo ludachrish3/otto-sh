@@ -447,6 +447,7 @@ def test_the_scripts_read_the_directorys_path_from_hosts_json_and_restate_it_now
     assert run.returncode == 1
     assert str(elsewhere) in run.stderr
     for script in (
+        "_kvm.sh",
         "_lib.sh",
         "_seed.sh",
         "_ubuntu.sh",

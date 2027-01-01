@@ -32,6 +32,7 @@ LIBRARIES = (
     "scripts/bed/provision/_lib.sh",
     "scripts/bed/guests/_lib.sh",
     "scripts/bed/guests/_seed.sh",
+    "scripts/bed/guests/_kvm.sh",
 )
 """What every guest script sources."""
 HOSTS_FILE = "scripts/bed/hosts.json"
@@ -92,9 +93,9 @@ if args == ["--dropbear-pin"] and mode == "short-pin":
 if args == ["--dropbear-pin"] and mode == "bad-checksum":
     print(f"{{builder.DROPBEAR_PIN.version}}\\tnot-a-checksum\\t{{builder.DROPBEAR_PIN.url}}")
     sys.exit(0)
-if args == ["--table"] and mode == "empty-table":
+if args[:1] == ["--table"] and mode == "empty-table":
     sys.exit(0)
-if args == ["--table"] and mode == "short-row":
+if args[:1] == ["--table"] and mode == "short-row":
     print("\\n".join(row.rsplit("\\t", 1)[0] for row in builder.table_rows()))
     sys.exit(0)
 sys.exit(builder.main())
@@ -224,15 +225,50 @@ exec /usr/bin/install "$@"
 }
 """The stubs every guest script needs: running units, and the commands that change an owner."""
 
-_BUSYBOX_STUBS = {
-    "python3": """
-echo "python3 $*" >> "$STUB_STATE/log"
-exec /usr/bin/python3 "$@"
-""",
+KVM_STUBS = {
     "sudo": """
 echo "sudo $*" >> "$STUB_STATE/log"
 [ "$1" = -u ] && shift 2
+# The script asks whether the login can open the device: a shell that opens it.
+if [ "$1" = sh ] && [ "$2" = -c ]; then
+    [ -e "$STUB_STATE/kvm-open" ]
+    exit $?
+fi
 exec "$@"
+""",
+    "stat": """
+if [ "$1 $2" = "-c %g" ]; then
+    cat "$STUB_STATE/kvm-gid" 2>/dev/null || echo 993
+    exit 0
+fi
+exec /usr/bin/stat "$@"
+""",
+    "getent": """
+echo "getent $*" >> "$STUB_STATE/log"
+[ "$1" = group ] || exit 2
+[ -e "$STUB_STATE/group-ids/$2" ] || exit 2
+echo "$(cat "$STUB_STATE/group-ids/$2"):x:$2:"
+""",
+    "groupadd": """
+echo "groupadd $*" >> "$STUB_STATE/log"
+mkdir -p "$STUB_STATE/group-ids"
+echo "$3" > "$STUB_STATE/group-ids/$2"
+""",
+    "usermod": """
+echo "usermod $*" >> "$STUB_STATE/log"
+# Joining the group is what lets the login open the device, on a host that needs it.
+[ -e "$STUB_STATE/kvm-needs-join" ] && : > "$STUB_STATE/kvm-open"
+exit 0
+""",
+}
+"""What a script that asks for /dev/kvm calls (guests/_kvm.sh): ``GuestScriptBed.kvm`` says what
+the device is."""
+
+_BUSYBOX_STUBS = {
+    **KVM_STUBS,
+    "python3": """
+echo "python3 $*" >> "$STUB_STATE/log"
+exec /usr/bin/python3 "$@"
 """,
     "curl": """
 echo "curl $*" >> "$STUB_STATE/log"
@@ -411,6 +447,37 @@ class GuestScriptBed(Bed):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(file, target)
 
+    @property
+    def device(self) -> Path:
+        return self.root / "dev" / "kvm"
+
+    def seed(self) -> None:
+        """The packages a first run would fetch, already installed."""
+        packages = "python3 curl cloud-image-utils qemu-utils qemu-system-x86 qemu-system-arm"
+        (self.state / "installed").write_text("\n".join(packages.split()) + "\n")
+
+    def kvm(self, mode: "str | None", *, gid: int = 993, group: "str | None" = None) -> None:
+        """What /dev/kvm is: ``None`` absent, ``open`` the login can open it, ``join`` it can once
+        it joined the group of the device (numbered *gid*, already named *group* when given),
+        ``never`` it cannot, ``busy`` not even root can (a directory stands for that)."""
+        self.device.unlink(missing_ok=True)
+        for name in ("kvm-open", "kvm-needs-join"):
+            (self.state / name).unlink(missing_ok=True)
+        (self.state / "kvm-gid").write_text(f"{gid}\n")
+        if group is not None:
+            (self.state / "group-ids").mkdir(exist_ok=True)
+            (self.state / "group-ids" / str(gid)).write_text(group + "\n")
+        if mode is None:
+            return
+        if mode == "busy":
+            self.device.mkdir()
+            return
+        self.device.write_text("")
+        if mode == "open":
+            (self.state / "kvm-open").write_text("")
+        elif mode == "join":
+            (self.state / "kvm-needs-join").write_text("")
+
     def set_active(self, unit: str, active: bool) -> None:
         marker = self.state / "active" / unit
         marker.parent.mkdir(exist_ok=True)
@@ -502,6 +569,8 @@ class GuestBed(GuestScriptBed):
 
     def __init__(self, root: Path, *, arch: str = "amd64") -> None:
         super().__init__(root, "busybox.sh", stubs=_BUSYBOX_STUBS)
+        self.copy_into_checkout("scripts/bed/guest_copies.py")
+        (self.root / "dev").mkdir(exist_ok=True)
         (self.checkout / "scripts" / "build_busybox_guest_images.py").write_text(
             _STAND_IN_BUILDER.format(real=str(REAL_BUILDER))
         )

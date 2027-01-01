@@ -952,7 +952,8 @@ Vagrant.configure("2") do |config|
     def provision_busybox_bed(vm)
         provision_bed_script(
             vm, "busybox", nil, "busybox-qemu", dir: "guests",
-            reads: ["scripts/bed/guests/_seed.sh", "scripts/build_busybox_guest_images.py",
+            reads: ["scripts/bed/guests/_seed.sh", "scripts/bed/guests/_kvm.sh",
+                    "scripts/build_busybox_guest_images.py", "scripts/bed/guest_copies.py",
                     "tests/_ambient_env.py",
                     "tests/_fixtures/busybox.py", "tests/_fixtures/busybox_pins.json"]
         )
@@ -1114,6 +1115,7 @@ EOF
         provision_bed_script(
             vm, "chaos", nil, "chaos-guest", dir: "guests",
             reads: ["scripts/bed/guests/_seed.sh", "scripts/bed/guests/_ubuntu.sh",
+                    "scripts/bed/guests/_kvm.sh",
                     "scripts/render_chaos_guest_seed.py"]
         )
     end
@@ -1128,6 +1130,7 @@ EOF
         provision_bed_script(
             vm, "ubuntu_modules", nil, "module-guest", dir: "guests",
             reads: ["scripts/bed/guests/_seed.sh", "scripts/bed/guests/_ubuntu.sh",
+                    "scripts/bed/guests/_kvm.sh",
                     "scripts/bed/guests/qemu_guest.py", "scripts/render_chaos_guest_seed.py"],
             env: { "BED_KEY" => key, "BED_ACCEL" => "tcg", "BED_ON_DEMAND" => "1" }
         )

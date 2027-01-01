@@ -23,7 +23,7 @@ from pathlib import Path
 
 from scripts.render_chaos_guest_seed import guest_on
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.unit.scripts._bed_guest_harness import GuestScriptBed, exec_command
+from tests.unit.scripts._bed_guest_harness import KVM_STUBS, GuestScriptBed, exec_command
 
 REAL_RENDERER = CHECKOUT_ROOT / "scripts" / "render_chaos_guest_seed.py"
 UBUNTU_LIBRARY = "scripts/bed/guests/_ubuntu.sh"
@@ -62,42 +62,9 @@ sys.exit(renderer.main())
 """
 
 _STUBS = {
+    **KVM_STUBS,
     "python3": """
 exec /usr/bin/python3 "$@"
-""",
-    "sudo": """
-echo "sudo $*" >> "$STUB_STATE/log"
-[ "$1" = -u ] && shift 2
-# The script asks whether the login can open the device: a shell that opens it.
-if [ "$1" = sh ] && [ "$2" = -c ]; then
-    [ -e "$STUB_STATE/kvm-open" ]
-    exit $?
-fi
-exec "$@"
-""",
-    "stat": """
-if [ "$1 $2" = "-c %g" ]; then
-    cat "$STUB_STATE/kvm-gid" 2>/dev/null || echo 993
-    exit 0
-fi
-exec /usr/bin/stat "$@"
-""",
-    "getent": """
-echo "getent $*" >> "$STUB_STATE/log"
-[ "$1" = group ] || exit 2
-[ -e "$STUB_STATE/group-ids/$2" ] || exit 2
-echo "$(cat "$STUB_STATE/group-ids/$2"):x:$2:"
-""",
-    "groupadd": """
-echo "groupadd $*" >> "$STUB_STATE/log"
-mkdir -p "$STUB_STATE/group-ids"
-echo "$3" > "$STUB_STATE/group-ids/$2"
-""",
-    "usermod": """
-echo "usermod $*" >> "$STUB_STATE/log"
-# Joining the group is what lets the login open the device, on a host that needs it.
-[ -e "$STUB_STATE/kvm-needs-join" ] && : > "$STUB_STATE/kvm-open"
-exit 0
 """,
     "cmp": """
 # STUB_CMP_FAILS: a comparison that cannot be made (status 2, as for a file that cannot be read).
@@ -226,37 +193,6 @@ class ChaosGuestBed(GuestScriptBed):
     @property
     def record(self) -> Path:
         return self.home / "started-ubu2404"
-
-    @property
-    def device(self) -> Path:
-        return self.root / "dev" / "kvm"
-
-    def seed(self) -> None:
-        """The packages a first run would fetch, already installed."""
-        packages = "python3 curl cloud-image-utils qemu-utils qemu-system-x86 qemu-system-arm"
-        (self.state / "installed").write_text("\n".join(packages.split()) + "\n")
-
-    def kvm(self, mode: "str | None", *, gid: int = 993, group: "str | None" = None) -> None:
-        """What /dev/kvm is: ``None`` absent, ``open`` the login can open it, ``join`` it can once
-        it joined the group of the device (numbered *gid*, already named *group* when given),
-        ``never`` it cannot, ``busy`` not even root can (a directory stands for that)."""
-        self.device.unlink(missing_ok=True)
-        for name in ("kvm-open", "kvm-needs-join"):
-            (self.state / name).unlink(missing_ok=True)
-        (self.state / "kvm-gid").write_text(f"{gid}\n")
-        if group is not None:
-            (self.state / "group-ids").mkdir(exist_ok=True)
-            (self.state / "group-ids" / str(gid)).write_text(group + "\n")
-        if mode is None:
-            return
-        if mode == "busy":
-            self.device.mkdir()
-            return
-        self.device.write_text("")
-        if mode == "open":
-            (self.state / "kvm-open").write_text("")
-        elif mode == "join":
-            (self.state / "kvm-needs-join").write_text("")
 
     def set_free_mb(self, megabytes: int) -> None:
         (self.state / "avail-mb").write_text(f"{megabytes}\n")

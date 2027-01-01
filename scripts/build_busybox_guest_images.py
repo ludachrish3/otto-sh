@@ -18,14 +18,16 @@ Usage (scripts/bed/guests/busybox.sh is the caller):
         --dropbear /home/vagrant/busybox-bed/dropbear \
         --dropbear-host-key /home/vagrant/busybox-bed/dropbear_rsa_host_key
 
-    python3 scripts/build_busybox_guest_images.py --table
+    python3 scripts/build_busybox_guest_images.py --table [--copies bb1350=4]
     python3 scripts/build_busybox_guest_images.py --dropbear-pin
     python3 scripts/build_busybox_guest_images.py --fetch DIR
     python3 scripts/build_busybox_guest_images.py --dest ... --seed DIR
 
 The first two print what the guest script reads: the guest table and the dropbear pin live
-here and nowhere else. ``--fetch DIR`` puts every guest's pinned binary in DIR, the cache layout:
-what a runner's guest-files job (scripts/bed/guest_files.py) keeps so that a bed downloads none.
+here and nowhere else. ``--copies`` gives the table a row per copy of a guest
+(``scripts/bed/guest_copies.py``); the images are built per release, never per copy.
+``--fetch DIR`` puts every guest's pinned binary in DIR, the cache layout: what a runner's
+guest-files job (scripts/bed/guest_files.py) keeps so that a bed downloads none.
 ``--seed DIR`` builds from those files: each binary is DIR's, held to its pin by
 ``verify_busybox``, and one that is not there fails the build naming it; no download is tried.
 """
@@ -43,6 +45,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.bed import guest_copies  # noqa: E402 -- after the path of the checkout
 
 # test1's bare python3 has no third-party package, and this import must work
 # there. Standing a stdlib-only stub for the PACKAGE in sys.modules keeps
@@ -212,7 +216,9 @@ def cpio_newc(entries: "list[CpioEntry]") -> bytes:
 def _rcs(hostname: str, ip: str) -> str:
     """Render the guest's /etc/init.d/rcS: mounts, install, networking.
 
-    *ip* is the guest's OWN address on its /30 (see :data:`GUEST_TABLE`), and
+    The address is *ip*, unless the kernel command line names another as
+    ``otto.guest_ip=``: the copies of a guest boot one image and are told apart
+    there. It is the guest's OWN address on its /30 (see :data:`GUEST_TABLE`), and
     the /30 is the whole addressing story: the peer — the TAP end on test1 — is
     on-link, so there is nothing for a gateway to do and NO DEFAULT ROUTE IS
     CONFIGURED. That is deliberate rather than an omission. Under the QEMU
@@ -237,7 +243,11 @@ def _rcs(hostname: str, ip: str) -> str:
 done
 /bin/busybox insmod /lib/modules/e1000.ko
 /bin/busybox ifconfig lo 127.0.0.1 netmask 255.0.0.0 up
-/bin/busybox ifconfig eth0 {ip} netmask 255.255.255.252 up
+ip={ip}
+for word in $(/bin/busybox cat /proc/cmdline); do
+    case $word in otto.guest_ip=*) ip=${{word#otto.guest_ip=}} ;; esac
+done
+/bin/busybox ifconfig eth0 $ip netmask 255.255.255.252 up
 /bin/busybox hostname {hostname}
 """
 
@@ -370,25 +380,71 @@ def seeded_binary(seed: Path, release: BusyBoxRelease) -> Path:
     return path
 
 
-def table_rows() -> "list[str]":
+def first_copy(element: str) -> "guest_copies.Copy":
+    """Return copy 1 of the table's guest *element*: its own addresses, keyed by its release.
+
+    Raises:
+        ValueError: The table has no such guest.
+    """
+    for g in GUEST_TABLE:
+        if g.element == element:
+            return guest_copies.Copy(
+                element=g.element,
+                number=1,
+                ip=g.ip,
+                host_ip=g.host_ip,
+                tap=g.tap,
+                console_port=g.console_port,
+                key=g.version,
+            )
+    raise ValueError(f"{element!r} is not a BusyBox guest of the bed (GUEST_TABLE)")
+
+
+def bed_copies(text: str) -> "dict[str, tuple[guest_copies.Copy, ...]]":
+    """Read what ``BED_COPIES`` asks for: each named guest's copies, copy 1 first.
+
+    THE one reading of it, for the guest script's table and the runner's bring-up.
+
+    Raises:
+        ValueError: *text* is not ``element=count`` pairs, names a guest the table lacks, or
+            names two: the addresses of copies are not yet given out per guest, so two guests'
+            copies would share them.
+    """
+    counts = guest_copies.parse_counts(text)
+    if len(counts) > 1:
+        raise ValueError(f"only one guest of a run may have copies, not {', '.join(counts)}")
+    return {
+        element: guest_copies.expand(first_copy(element), count)
+        for element, count in counts.items()
+    }
+
+
+def table_rows(copies: str = "") -> "list[str]":
     """Return the guest table as tab-separated lines for the guest script's shell.
 
-    version, element, guest address, TAP-side address, TAP name, sshd and console port, with
-    ``-`` for a guest that has none.
+    version, element, guest address, TAP-side address, TAP name, sshd, console port (``-`` for a
+    guest that has none) and key: one row per copy of each guest that *copies* asks for
+    (:func:`bed_copies`), else one per guest.
+
+    Raises:
+        ValueError: *copies* is refused by :func:`bed_copies`.
     """
+    asked = bed_copies(copies)
     return [
         "\t".join(
             (
                 g.version,
                 g.element,
-                g.ip,
-                g.host_ip,
-                g.tap,
+                copy.ip,
+                copy.host_ip,
+                copy.tap,
                 g.sshd,
-                "-" if g.console_port is None else str(g.console_port),
+                "-" if copy.console_port is None else str(copy.console_port),
+                copy.key,
             )
         )
         for g in GUEST_TABLE
+        for copy in asked.get(g.element) or (first_copy(g.element),)
     ]
 
 
@@ -401,6 +457,12 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument("--dest", type=Path)
     parser.add_argument("--kernel-module", type=Path)
     parser.add_argument("--table", action="store_true", help="print the guest table and stop")
+    parser.add_argument(
+        "--copies",
+        default="",
+        metavar="NAME=N",
+        help="with --table: a row per copy of the guest NAME",
+    )
     parser.add_argument(
         "--dropbear-pin", action="store_true", help="print the dropbear pin and stop"
     )
@@ -432,7 +494,11 @@ def main(argv: "list[str] | None" = None) -> int:
 
     if args.table or args.dropbear_pin:
         if args.table:
-            print("\n".join(table_rows()))
+            try:
+                print("\n".join(table_rows(args.copies)))
+            except ValueError as exc:
+                print(f"build_busybox_guest_images: {exc}", file=sys.stderr)
+                return 2
         if args.dropbear_pin:
             print(f"{DROPBEAR_PIN.version}\t{DROPBEAR_PIN.sha256}\t{DROPBEAR_PIN.url}")
         return 0
