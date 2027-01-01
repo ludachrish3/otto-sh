@@ -13,11 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {guest: kg2632-64, lane: chaos, rounds: "300", compiler: gcc}
-          - {guest: kg2632-64, lane: stability, rounds: "300", compiler: gcc}
-          - {guest: kg2616-64, lane: stability, rounds: "600", compiler: gcc}
-          - {guest: kg2616-32, lane: stability, rounds: "600", compiler: gcc}
+        guest: [kg2632-64]
+        compiler: [gcc, clang21]
+        lane: [chaos, stability]
+        again: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
@@ -25,7 +24,6 @@ jobs:
       OTTO_KMODCOV_LANE_GUESTS: ${{ matrix.guest }}
       OTTO_KMODCOV_KERNELS_DIR: /home/vagrant/build/kmodcov-kernels
       OTTO_KMODCOV_STAGE_TREES: "0"
-      OTTO_KMODCOV_ROUNDS: ${{ matrix.rounds }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
@@ -50,6 +48,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: causes-${{ matrix.guest }}-${{ matrix.lane }}
+          name: causes-${{ matrix.guest }}-${{ matrix.lane }}-${{ matrix.compiler }}-${{ matrix.again }}
           path: reports
           retention-days: 7
