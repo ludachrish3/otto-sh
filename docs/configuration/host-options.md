@@ -507,7 +507,7 @@ first connect, as a bad `hop` is, not at lab load.
 | `login` | `true` | Log in from the `login:` prompt. Set `false` for a line with no login step (an RTOS shell); embedded hosts always force `false`. |
 | `login_prompt`, `password_prompt` | from the OS profile | Regexes matched against the *end* of what the line shows. Unset means the host's OS profile's patterns ({doc}`os-profiles`); set them for a device whose prompts read differently. |
 | `login_timeout` | `10.0` | Seconds to wait for each prompt after otto presses Enter or types a name. Also bounds the dial. Raise it when a boot log precedes `login:`. |
-| `settle` | `0.5` | Seconds of output read and thrown away right after connecting, so stale bytes on the line are never mistaken for an answer. |
+| `settle` | `0.5` | Seconds of output read and thrown away right after connecting, so stale bytes on the line are never mistaken for an answer. Also how long a close keeps reading the console before it sends the logout: raise it if otto warns `login prompt did not return after logout` on a slow machine. |
 | `logout` | `true` | On close, send Ctrl-D (end of input) and wait up to `login_timeout` for `login:`, so the next client finds the line logged out. The close then waits for the line to go quiet ({ref}`single-client-console`). |
 | `write_chunk_size`, `write_chunk_delay` | `0`, `0.0` | Paced writes for a UART that overruns on a long line, as for telnet (above). |
 | `cols`, `rows` | `400`, `24` | Initial terminal size reported to the server. |
