@@ -114,7 +114,6 @@ async def test_a_backreference_in_expects_compiles_and_answers_once(
     parts.finish()
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("answer-backreference")
 async def test_control_an_answer_sent_twice_is_refused(resolved_cell: ResolvedCell) -> None:
     """The once judge passes one answer and refuses a second one, and none.

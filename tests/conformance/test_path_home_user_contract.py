@@ -1002,7 +1002,6 @@ def control_case(users: "Sequence[Named]", missing: "frozenset[str]") -> "Named 
     return next((one for one in users if one.user not in missing), None)
 
 
-@pytest.mark.legs("proxied", "chained", "own-credential")
 @pytest.mark.positive_control("transfer-path-relative-user")
 async def test_control_a_file_in_the_login_s_home_is_refused(
     resolved_cell: ResolvedCell, remote_scratch: Path, transfer_work: Path, worker_id: str

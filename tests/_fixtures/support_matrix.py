@@ -671,6 +671,18 @@ SURFACES: "tuple[Surface, ...]" = (
 )
 
 
+def row_of(row_id: str) -> Surface:
+    """The row whose id is *row_id*.
+
+    Raises:
+        ValueError: no row is, as for a control that names a row that is gone.
+    """
+    for row in SURFACES:
+        if row.id == row_id:
+            return row
+    raise ValueError(f"no row of the matrix is {row_id!r}")
+
+
 def _takes_the_cell(node: "ast.FunctionDef | ast.AsyncFunctionDef") -> bool:
     """Whether *node* names :data:`CELL_FIXTURE` among its parameters."""
     args = node.args

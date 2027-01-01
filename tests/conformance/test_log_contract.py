@@ -114,7 +114,7 @@ async def test_the_log_receives_the_lines_of_value(resolved_cell: ResolvedCell) 
 # ==========================================================================
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
-# See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
+# See `tests/conformance/_controls.py`. It is asked wherever the contract is:
 # each item of the contract owes one of the control.
 
 
@@ -141,7 +141,6 @@ def _has_blank_line(case: OutputCase) -> bool:
     return "" in log_lines(case.value)
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("exec-log")
 async def test_control_a_log_that_drops_blank_lines_is_refused(resolved_cell: ResolvedCell) -> None:
     """With the output seam dropping blank lines, the comparison refuses a case that has one.

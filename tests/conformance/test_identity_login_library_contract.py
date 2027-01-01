@@ -353,9 +353,6 @@ async def test_a_library_login_lands_as_the_user_it_is_for(
 # ==========================================================================
 
 
-@pytest.mark.entries("login")
-@pytest.mark.legs("proxied", "chained")
-@pytest.mark.logins("unnamed", "server-refused")
 @pytest.mark.positive_control("identity-login-library")
 async def test_control_another_account_a_skipped_hop_or_an_open_shell_is_refused(
     resolved_cell: ResolvedCell, tmp_path: Path

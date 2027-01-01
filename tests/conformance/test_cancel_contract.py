@@ -235,7 +235,6 @@ class _StopsNothing:
 # ==========================================================================
 
 
-@pytest.mark.entries("exec")
 @pytest.mark.positive_control("exec-cancel")
 async def test_control_with_the_stop_disabled_the_command_is_seen_running(
     resolved_cell: ResolvedCell,

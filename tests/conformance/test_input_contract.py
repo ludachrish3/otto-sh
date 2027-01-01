@@ -218,7 +218,6 @@ async def _assert_the_checksum_moves(host: BaseHost, resolved: ResolvedCell, arg
     )
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("typed-input")
 async def test_control_the_checksum_comparison_sees_one_changed_byte(
     resolved_cell: ResolvedCell,
@@ -232,7 +231,6 @@ async def test_control_the_checksum_comparison_sees_one_changed_byte(
         await _assert_the_checksum_moves(host, resolved_cell, PRINTABLE_ARGUMENT)
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("typed-input-bel")
 async def test_control_a_command_that_was_typed_in_part_is_seen(
     resolved_cell: ResolvedCell,

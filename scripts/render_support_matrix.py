@@ -32,8 +32,10 @@ from scripts.docs_build_stamp import BuildStamp, build_stamp
 from scripts.release_bed import RESULTS_FILE
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import (
+    CONTAINERS,
     SURFACES,
     discover_contracts,
+    row_of,
 )
 from tests.conformance._entry import entries_declared
 from tests.conformance._nc_rungs import NETCAT
@@ -1918,7 +1920,7 @@ def collected_cells(
 def _through_a_proxied_login(rows: "list[ContractRow]") -> "list[str]":
     """Return the ids of *rows* asked on a leg with a login path, or of a user behind a proxy."""
     from tests.conformance._entry import PATH_LEGS
-    from tests.conformance._obligations import row_of, selection_for
+    from tests.conformance._obligations import selection_for
 
     asked = {row.surface_id: selection_for(row_of(row.surface_id)) for row in rows}
     return [
@@ -1930,9 +1932,6 @@ def _through_a_proxied_login(rows: "list[ContractRow]") -> "list[str]":
 
 def _in_a_container(rows: "list[ContractRow]") -> "list[str]":
     """Return the ids of *rows* whose domain has the suite's containers."""
-    from tests._fixtures.support_matrix import CONTAINERS
-    from tests.conformance._obligations import row_of
-
     return [row.surface_id for row in rows if CONTAINERS in row_of(row.surface_id).domain.spaces]
 
 

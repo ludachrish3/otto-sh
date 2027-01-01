@@ -134,13 +134,10 @@ async def test_output_of_every_shape_keeps_the_frame_hidden(resolved_cell: Resol
 # ==========================================================================
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
-# See `tests/conformance/_controls.py`. Same `entries` and `legs` markers as
-# the contract: each item of the contract owes one of the control.
+# See `tests/conformance/_controls.py`. It is asked wherever the contract
+# is: each item of the contract owes one of the control.
 
 
-@pytest.mark.entries("run", "exec")
-@pytest.mark.legs("proxied")
-@pytest.mark.terminals("unset", "another", "refused")
 @pytest.mark.positive_control("frame-output")
 @pytest.mark.frame_leak_expected(
     "the control has the host print a marker minted in the item, to prove the value "

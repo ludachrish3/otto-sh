@@ -149,7 +149,6 @@ async def _instrument_fault(w: Witness, resolved: ResolvedCell, label: str) -> s
 # ==========================================================================
 
 
-@pytest.mark.entries("exec")
 @pytest.mark.positive_control("failure-container-stop")
 async def test_control_with_the_stop_disabled_the_command_is_seen_running(
     resolved_cell: ResolvedCell,

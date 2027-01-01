@@ -758,8 +758,6 @@ async def _ask_root_file(
 # ==========================================================================
 
 
-@pytest.mark.entries("run", "exec", "session")
-@pytest.mark.legs("proxied", "chained")
 @pytest.mark.positive_control("identity-command")
 async def test_control_a_wrong_user_or_a_readable_file_is_refused(
     resolved_cell: ResolvedCell, remote_scratch: Path

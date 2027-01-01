@@ -127,11 +127,10 @@ async def test_a_dry_run_reaches_no_device_and_returns_one_shape(
 # ==========================================================================
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
-# See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
+# See `tests/conformance/_controls.py`. It is asked wherever the contract is:
 # each item of the contract owes one of the control.
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("exec-dry-run")
 async def test_control_a_command_issued_live_leaves_its_mark(resolved_cell: ResolvedCell) -> None:
     """Without the dry run the device carries the mark, and the comparison refuses it."""

@@ -90,7 +90,6 @@ async def test_a_follow_up_returns_only_its_own_answer(resolved_cell: ResolvedCe
             assert_own_answer(got, resolved=resolved_cell, case=case, label=label)
 
 
-@pytest.mark.entries("run", "exec", "session", "app_shell")
 @pytest.mark.positive_control("answer-follow-up")
 async def test_control_an_earlier_answer_is_refused(resolved_cell: ResolvedCell) -> None:
     """The follow-up judge passes a call's own answer and refuses every other one.

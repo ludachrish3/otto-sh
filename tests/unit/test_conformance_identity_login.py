@@ -26,6 +26,7 @@ from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from tests._fixtures import labdata
 from tests._fixtures.profiles import Cell
+from tests._fixtures.support_matrix import row_of
 from tests.conformance import _login_seen, _login_session, _vocabulary
 from tests.conformance import test_answer_expect_contract as answer_expect
 from tests.conformance import test_identity_login_contract as login_contract
@@ -33,7 +34,7 @@ from tests.conformance._entry import PROXIED, asked_logins
 from tests.conformance._identity import passing_directions, telnet_denial
 from tests.conformance._login_seen import Printer
 from tests.conformance._mints import watch_mints
-from tests.conformance._obligations import row_of, selection_for
+from tests.conformance._obligations import selection_for
 from tests.conformance._owned_files import OwnedFile, OwnedFileError, read_refusal
 from tests.conformance._parts import PartsFailed
 from tests.conformance._promise import known_failure

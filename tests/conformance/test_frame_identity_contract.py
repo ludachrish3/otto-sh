@@ -284,8 +284,6 @@ async def _as_another_user(
     yield user, lambda command: issue(host, resolved, command, user=user)
 
 
-@pytest.mark.entries("run", "exec", "session")
-@pytest.mark.legs("proxied")
 @pytest.mark.positive_control("frame-identity")
 @pytest.mark.frame_leak_expected(
     "the control has the host print a marker minted in the item as another user, to prove "

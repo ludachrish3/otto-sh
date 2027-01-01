@@ -272,9 +272,6 @@ async def _assert_a_frame_is_seen_through_mysql(
         await assert_refused(printed(), label, "the minted marker the mysql client printed")
 
 
-@pytest.mark.entries("app_shell")
-@pytest.mark.legs("proxied")
-@pytest.mark.logins("unnamed", "proxy")
 @pytest.mark.positive_control("frame-app-shell")
 @pytest.mark.frame_leak_expected(_LEAK)
 async def test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_every_sink(
@@ -292,7 +289,6 @@ async def test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_ev
             await _assert_a_frame_is_seen_through(shell, cases, resolved_cell, mark)
 
 
-@pytest.mark.entries("app_shell")
 @pytest.mark.positive_control("frame-app-shell-borrowed")
 @pytest.mark.frame_leak_expected(_LEAK)
 async def test_control_a_frame_in_a_borrowed_sessions_shell_is_refused_and_seen_in_every_sink(

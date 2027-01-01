@@ -76,7 +76,6 @@ async def test_an_exec_without_expects_reads_end_of_file(resolved_cell: Resolved
                 )
 
 
-@pytest.mark.entries("exec")
 @pytest.mark.positive_control("exec-stdin")
 async def test_control_input_given_to_the_command_is_read(resolved_cell: ResolvedCell) -> None:
     """Input the command is given is read: fails a ``cat`` that never reads."""

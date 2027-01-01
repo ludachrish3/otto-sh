@@ -79,6 +79,7 @@ from tests._fixtures.support_matrix import (
     CONFORMANCE_ROOT,
     SURFACES,
     discover_contracts,
+    row_of,
 )
 from tests._fixtures.witness_shell import RUNNING, STARTED_TOKEN, STOPPED, without_ignoring
 from tests.conformance import _entry, _obligations, _options, _output_cases, _terminals
@@ -132,7 +133,7 @@ from tests.conformance._halves import md5_of as md5_of_bytes
 from tests.conformance._log import logged_lines
 from tests.conformance._mints import watch_mints
 from tests.conformance._nc_rungs import NETCAT
-from tests.conformance._obligations import items_of, row_of
+from tests.conformance._obligations import items_of
 from tests.conformance._parts import parts_failed
 from tests.conformance._promise import failing_routes, promised_items
 from tests.conformance._resolved import (
@@ -2252,7 +2253,7 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
     remote.mkdir()
     control = CONTROLS[surface]
     own_entries(_FAKE_EXPECTED + ("" if mode_support else _FAKE_REFUSED_MODE))
-    # A command control runs once per entry its own marker declares, as it does
+    # A command control runs once per entry its contract's marker declares, as it does
     # in a real run; a transfer control is entry-less.
     for entry in entries_declared(positive_control_for(surface)) or [""]:
         # `watches_progress` is read off the row's own surface rather than added as
@@ -2813,13 +2814,6 @@ async def test_a_removal_takes_a_spaced_or_semicolon_name_as_one_word(name, tmp_
     removed = await remove_landed(host, POSIX, path)  # type: ignore[arg-type]
     assert removed.is_ok, removed.output
     assert host._files == {}, sorted(host._files)
-
-
-@pytest.mark.parametrize("surface", [surface.id for surface in SURFACES])
-def test_every_control_is_reached_through_exactly_its_contracts_entries(surface):
-    """A control backs the routes its own marker reaches, so the two must agree."""
-    contract = next(one.contract for one in SURFACES if one.id == surface)
-    assert entries_declared(positive_control_for(surface)) == entries_declared(contract), surface
 
 
 _A_BRANCH_BUILD = BuildStamp(is_release=False, base_tag=None, commit=None, commits_since=None)

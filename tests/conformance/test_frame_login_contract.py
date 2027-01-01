@@ -150,8 +150,6 @@ async def test_a_login_shows_no_frame(resolved_cell: ResolvedCell, tmp_path: Pat
 # ==========================================================================
 
 
-@pytest.mark.entries("login")
-@pytest.mark.logins("unnamed", "proxy")
 @pytest.mark.positive_control("login-frame")
 @pytest.mark.frame_leak_expected(
     "the control has the login's shell print an END marker of an id the child minted before "

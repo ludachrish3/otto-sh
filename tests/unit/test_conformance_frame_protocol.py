@@ -814,7 +814,9 @@ def test_every_way_a_marker_reaches_a_test_is_read_off_source(source, users):
 def test_legs_without_entries_keep_every_transfer(monkeypatch):
     """A transfer contract's legs: each entry-less cell, then each leg it has, none projected
     away and none dropped."""
-    monkeypatch.setattr(_entry, "legs_declared", lambda contract: list(_entry.ALL_LEGS))
+    monkeypatch.setattr(
+        _entry, "selection_of", lambda contract: Selection(legs=tuple(_entry.ALL_LEGS))
+    )
     space = bed_space()
     cells = _entry.space_for("any::test", space, venue="bed")
     assert [cell for cell in cells if not cell.leg] == space
@@ -828,9 +830,9 @@ def test_legs_without_entries_keep_every_transfer(monkeypatch):
 def test_a_leg_adds_a_cell_only_where_the_cell_has_one(monkeypatch):
     """Asked for, the proxied leg adds one cell per cell that has it and none elsewhere."""
     space = hermetic_space()
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection((RUN,)))
     plain = _entry.space_for("any::test", space)
-    monkeypatch.setattr(_entry, "legs_declared", lambda contract: ["proxied"])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection((RUN,), ("proxied",)))
     with_legs = _entry.space_for("any::test", space)
     assert [cell for cell in with_legs if not cell.leg] == plain
     assert [cell_label(cell) for cell in with_legs if cell.leg] == [
@@ -841,8 +843,7 @@ def test_a_leg_adds_a_cell_only_where_the_cell_has_one(monkeypatch):
 
 def test_a_leg_is_inserted_after_the_entry_it_derives_from(monkeypatch):
     space = hermetic_space()
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN])
-    monkeypatch.setattr(_entry, "legs_declared", lambda contract: ["proxied"])
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection((RUN,), ("proxied",)))
     monkeypatch.setattr(
         _entry, "leg_of", lambda resolved, leg: with_entry(resolved, f"{resolved.entry}+{leg}")
     )
@@ -857,10 +858,8 @@ def _config() -> SimpleNamespace:
 @pytest.mark.parametrize("order", [("legs", "plain"), ("plain", "legs")])
 def test_a_legs_contract_and_a_plain_one_each_get_their_own_draw(monkeypatch, order):
     monkeypatch.setattr(_spaces, "_SPACE", hermetic_space())
-    monkeypatch.setattr(_entry, "entries_declared", lambda contract: [RUN])
-    monkeypatch.setattr(
-        _entry, "legs_declared", lambda contract: ["proxied"] if contract == "legs" else []
-    )
+    legs = {"legs": ("proxied",), "plain": ()}
+    monkeypatch.setattr(_entry, "selection_of", lambda contract: Selection((RUN,), legs[contract]))
     monkeypatch.setattr(
         _entry, "leg_of", lambda resolved, leg: with_entry(resolved, f"{resolved.entry}+{leg}")
     )
@@ -1155,9 +1154,11 @@ def test_the_traced_contracts_expect_only_their_own_leak():
 
 def test_a_command_contract_naming_the_own_credential_leg_is_refused(monkeypatch):
     """No command goes another way on it, so only a contract with no entries may name it."""
-    monkeypatch.setattr(_entry, "legs_declared", lambda _contract: ["own-credential"])
+    source = '@pytest.mark.legs("own-credential")\ndef test_x(): pass'
+    monkeypatch.setattr(_entry, "_contract_node", lambda _contract: _function(source))
     assert selection_of("any::test").legs == ("own-credential",)
-    monkeypatch.setattr(_entry, "entries_declared", lambda _contract: [RUN])
+    both = f'@pytest.mark.entries("run")\n{source}'
+    monkeypatch.setattr(_entry, "_contract_node", lambda _contract: _function(both))
     with pytest.raises(ValueError, match="own-credential"):
         selection_of("any::test")
     assert _entry.OWN_CREDENTIAL not in _entry.PATH_LEGS

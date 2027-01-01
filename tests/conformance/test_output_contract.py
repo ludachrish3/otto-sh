@@ -73,11 +73,10 @@ async def test_a_commands_value_is_its_exact_output(resolved_cell: ResolvedCell)
 # ==========================================================================
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
-# See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
+# See `tests/conformance/_controls.py`. It is asked wherever the contract is:
 # each item of the contract owes one of the control.
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("exec-output-exact")
 async def test_the_output_comparison_sees_one_added_space(resolved_cell: ResolvedCell) -> None:
     """A real result against an expectation one space, or one exit code, wrong must be refused.

@@ -3828,7 +3828,9 @@ transfer and so on). A test that asks two things is two rows.
 5. **The positive control** (`@pytest.mark.positive_control("<row id>")`). It shows that the
    test's judge accepts an honest result, then refuses it with one thing wrong at a time, the
    last of several included. Check the reason of the refusal too (`assert_refused_because`):
-   a judge that fails for another reason proves nothing.
+   a judge that fails for another reason proves nothing. It is asked wherever its contract is, so
+   it repeats none of the contract's `entries`, `legs`, `terminals`, `landings` and `logins` marks:
+   one on a control is not read.
 6. **A test only the lab can run.** Add its module to `BED_ONLY_MODULES`
    (`tests/conformance/_venue.py`), and give it a row in `SPECIAL_TREES`
    (`scripts/gate_scope.py`).

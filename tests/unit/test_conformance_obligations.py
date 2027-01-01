@@ -24,6 +24,7 @@ from tests._fixtures.support_matrix import (
     MAIN,
     SURFACES,
     collect_conformance_nodeids,
+    row_of,
 )
 from tests.conformance import _answer, _entry, _obligations, _spaces
 from tests.conformance._controls import positive_control_for
@@ -43,7 +44,6 @@ from tests.conformance._obligations import (
     key_of,
     module_of,
     obligations,
-    row_of,
     selection_for,
 )
 from tests.conformance._path_domain import path_domain
@@ -402,11 +402,15 @@ def test_a_marker_lost_from_a_module_is_evidence_missing(on_the_bed, monkeypatch
     would lose the entry too and miss nothing.
     """
     row, declared = row_of("exec-framing"), obligations(BED)
-    marked = _entry.entries_declared
+    marked = _entry.selection_of
     monkeypatch.setattr(
         _entry,
-        "entries_declared",
-        lambda contract: ["run"] if contract == row.contract else marked(contract),
+        "selection_of",
+        lambda contract: (
+            dataclasses.replace(marked(contract), entries=("run",))
+            if contract == row.contract
+            else marked(contract)
+        ),
     )
     owed = obligations.__wrapped__(BED)
     assert owed == declared

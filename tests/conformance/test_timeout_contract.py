@@ -218,7 +218,6 @@ async def test_a_command_exceeding_its_budget_fails_the_documented_way(
 # stimulus that can outlive a budget in the first place.
 
 
-@pytest.mark.entries("run", "exec")
 @pytest.mark.positive_control("timeout")
 async def test_control_a_command_inside_its_budget_is_not_reported_as_timed_out(
     resolved_cell: ResolvedCell,
