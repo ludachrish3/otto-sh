@@ -487,6 +487,7 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
             guest_files=True,
             records=True,
             copies="bb1350=4",
+            workers="8",
         ),
         "make conformance-results": lane("", judges=True),
         "make coverage-bed-guests": lane(
@@ -598,6 +599,7 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "products": "",
             "records": "true",
             "copies": "bb1350=4",
+            "workers": "8",
         },
         {
             "lane": "coverage-bed-guests",
