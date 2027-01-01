@@ -17,15 +17,17 @@ jobs:
         compiler: [clang21, gcc]
         copy: [1, 2, 3, 4, 5, 6]
         exclude:
+          - {compiler: clang21, copy: 5}
+          - {compiler: gcc, copy: 5}
           - {compiler: clang21, copy: 6}
           - {compiler: gcc, copy: 6}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       OTTO_KMODCOV_BINFMT_CHECK: /dev/null
       OTTO_KMODCOV_KERNELS_DIR: /home/vagrant/build/kmodcov-kernels
       OTTO_KMODCOV_STAGE_TREES: "0"
-      OTTO_KMODCOV_ROUNDS: "240"
+      OTTO_KMODCOV_ROUNDS: "1000"
       OTTO_KMODCOV_LANE_GUESTS: ${{ matrix.g }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -43,7 +45,7 @@ jobs:
             tree=$(uv run python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('$g'))")
             time scripts/provision_kmodcov_kernels.sh "$tree"
           done
-      - name: A control and two boots of 240 rounds, read at 50, 150 and 240
+      - name: A control and two boots of 1,000 rounds, read seven times
         run: |
           sed -i 's#{guest_id}/gcc"#{guest_id}/${{ matrix.compiler }}"#' tests/e2e/cov/_kmodcov_lane_boot.py
           grep -n 'c = cell(f"{guest_id}/${{ matrix.compiler }}")' tests/e2e/cov/_kmodcov_lane_boot.py
