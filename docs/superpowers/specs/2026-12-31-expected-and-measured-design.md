@@ -69,8 +69,10 @@ An entry for one of them names its specimen or `venue = ["hermetic"]`. Those res
 - how a failure or refusal is recognised (error class, sentence, which account denied it): in the test;
 - which parts an item has, and which routes are asked and drawn: each test module, until step 2 of the host-parts plan;
 - the names of a route's shell and frame, read from the lab files through the product. If one changes, the old route is a loss;
-- the netcat contract with its table, until landing 2. Then its tests join as behaviours with two more axes (netcat, strategy) and
-  its answers move here. Paths and exit statuses stay facts of the machine. `test_bed_opener_witness.py` checks the test tools only.
+- what the netcat contract expects: its table (`tests/conformance/_nc_rungs.py`) stays the one source, and the page is generated from it.
+  Its checks are promised and leave records like every other item, as one behaviour, `netcat`, whose route is the name of the check.
+  Two more axes (netcat, strategy) would have renamed every route of the suite. Paths and exit statuses stay facts of the machine.
+  `test_bed_opener_witness.py` checks the test tools only.
 
 ## 2. Losses need a line, additions are listed
 `scripts/check_conformance_losses.py --against <base>` builds list and file at the merge base and at the head, each from its own code,
