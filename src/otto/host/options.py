@@ -700,7 +700,9 @@ class ConsoleOptions:
 
     settle: float = 0.5
     """Quiet window read and discarded right after connect, so stale bytes on
-    the line are never classified."""
+    the line are never classified. Also the pause before a logout: a shell
+    that has not shown its next prompt by then stays logged in, and the close
+    warns that the login prompt did not return."""
 
     logout: bool = True
     """On close, send EOF and wait briefly for the login prompt so the next

@@ -188,7 +188,9 @@ class ConsoleClient(_StreamHolder):
     _shell_unheard: bool = field(init=False, repr=False, default=False)
     """True from the moment the password is typed until the line speaks
     again: ``login(1)`` flushes the tty before it starts the shell, so
-    anything typed in that window is discarded (measured on the bed)."""
+    anything typed in that window is discarded (measured on the bed).
+    Only this client's own reads clear it, a session's do not
+    (the comment in :meth:`logout` says why that is wanted)."""
 
     def __post_init__(self) -> None:
         self.password = as_secret(self.password)
@@ -594,6 +596,17 @@ class ConsoleClient(_StreamHolder):
                 # a fresh login left the shell up and waited out the whole
                 # budget). Wait for the line's first bytes, then let it
                 # settle, then log out.
+                #
+                # A close after a session's commands comes through here too,
+                # since a session reads past _collect, and it needs the
+                # pause as well: the session has just typed a line whose
+                # reply nobody reads, and a shell that has not shown its
+                # next prompt loses an EOF (measured on the bed, bash and
+                # BusyBox ash). No event on the line can replace the pause
+                # (#2535): a shell ready for an EOF and one that is not can
+                # send the same bytes, and a typed `exit` can be a function
+                # or reach a program in the foreground that answers nothing.
+                # Too short a pause shows in the warning below.
                 await self._collect(self.options.login_timeout, bool, reader=reader)
                 await self._settle(reader=reader)
             self._write(b"\x04", writer)
@@ -716,7 +729,9 @@ class ConsoleClient(_StreamHolder):
         :func:`~otto.host.telnet.release_telnet_stream`): a serial line can
         wedge when its client goes away with output still queued, so the
         release drains it to quiet before it closes, then waits for otto's
-        socket to be released.
+        socket to be released. The login prompt a logout brings back does
+        not end that drain early: the prompt can arrive in pieces, and a getty
+        can print more behind it.
 
         The stream is *taken* first, before any await: the client forgets it,
         so a second, concurrent ``close()`` (a manager teardown racing a
