@@ -108,6 +108,17 @@ take_sample() {
     echo "sample-ready $1" >> "$OUT/progress"
     until [ -e "$OUT/go-$1" ]; do sleep 1; done
     settled=$(settled_memory) || return 1
+    # Straight to the console: a file here would itself take memory.
+    {
+        echo "PROBE-BEGIN $1"
+        cat /proc/meminfo
+        [ ! -e /proc/slabinfo ] || cat /proc/slabinfo
+        for f in /sys/kernel/slab/*/; do
+            [ -L "${f%/}" ] || echo "slab $(basename "$f") slabs=$(cat "$f/slabs" 2>/dev/null) order=$(cat "$f/order" 2>/dev/null) objects=$(cat "$f/objects" 2>/dev/null)"
+        done
+        grep -E "^nr_" /proc/vmstat
+        echo "PROBE-END $1"
+    } > /dev/ttyS0 2>&1
     echo "mem $1 $settled" >> "$OUT/progress"
 }
 
@@ -156,7 +167,7 @@ while [ "$n" -le "$ROUNDS" ]; do
         echo "stopped $n $STEP" >> "$OUT/progress"
         exit 1
     fi
-    if [ -n "$SAMPLE" ] && { [ $((n % 50)) = 0 ] || [ "$n" = "$ROUNDS" ]; }; then
+    if [ -n "$SAMPLE" ] && { [ "$n" = 50 ] || [ "$n" = 300 ] || [ "$n" = 600 ] || [ "$n" = "$ROUNDS" ]; }; then
         take_sample "$n" || {
             echo "stopped $n sample" >> "$OUT/progress"
             exit 1
