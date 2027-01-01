@@ -15,6 +15,7 @@ jobs:
       max-parallel: 6
       matrix:
         guest: [kg2616-32-plain]
+        compiler: [gcc, clang21]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
@@ -36,6 +37,8 @@ jobs:
         run: |
           tree=$(uv run python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('${{ matrix.guest }}'))")
           time scripts/provision_kmodcov_kernels.sh "$tree"
+      - name: The compiler under test
+        run: sed -i 's#{guest_id}/gcc"#{guest_id}/${{ matrix.compiler }}"#' tests/e2e/cov/_kmodcov_lane_boot.py && grep -n 'c = cell' tests/e2e/cov/_kmodcov_lane_boot.py
       - name: Stability
         run: uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --randomly-dont-reorganize --no-cov --durations=0 --junitxml=reports/junit/stability.xml
       - name: Chaos
@@ -46,6 +49,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lanes-${{ matrix.guest }}
+          name: lanes-${{ matrix.guest }}-${{ matrix.compiler }}
           path: reports
           retention-days: 7

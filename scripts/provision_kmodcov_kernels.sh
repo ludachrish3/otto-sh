@@ -244,7 +244,7 @@ inventory=(2.6.16-x86_64 2.6.16-i386 2.6.25-x86_64 2.6.25-i386 2.6.32 2.6.32-gue
   5.15-i386 5.15-i386-gcov 5.15-i386-plain 6.17-x86_64 6.17-x86_64-gcov 6.17-x86_64-plain)
 
 # clang 21.1.8 for arm64, as the inputs release names it (pins: the `inputs` section).
-CLANG_SUFFIX="21.1.8___20251221032922_2078da43e25a-1_exp1_20251221153059.70_arm64.deb"
+CLANG_SUFFIX="21.1.8___20251221032922_2078da43e25a-1_exp1_20251221153059.70_$(dpkg --print-architecture).deb"
 CLANG_DEBS=(
   "clang-21_$CLANG_SUFFIX" "libclang-common-21-dev_$CLANG_SUFFIX" "libclang-cpp21_$CLANG_SUFFIX"
   "libclang1-21_$CLANG_SUFFIX" "libllvm21_$CLANG_SUFFIX" "lld-21_$CLANG_SUFFIX"
@@ -1051,10 +1051,10 @@ provision_clang() { # clang 21.1.8 arm64 under $ROOT/clang-21, kept between runs
   [ -x "$dir/usr/lib/llvm-21/bin/clang" ] || { echo "$dir: no usr/lib/llvm-21/bin/clang after unpacking" >&2; exit 1; }
   # clang's RUNPATH is $ORIGIN/../lib, and an installed system finds libLLVM.so.21.1 in
   # /usr/lib/<triplet> through ld.so's cache instead; unpacked here, it must sit in that lib/.
-  libs=$(shopt -s nullglob; printf '%s\n' "$dir"/usr/lib/aarch64-linux-gnu/lib*.so.21.1)
-  [ -n "$libs" ] || { echo "$dir: no lib*.so.21.1 under usr/lib/aarch64-linux-gnu after unpacking (is a pinned clang package missing?)" >&2; exit 1; }
+  libs=$(shopt -s nullglob; printf '%s\n' "$dir"/usr/lib/$(uname -m)-linux-gnu/lib*.so.21.1)
+  [ -n "$libs" ] || { echo "$dir: no lib*.so.21.1 under usr/lib/$(uname -m)-linux-gnu after unpacking (is a pinned clang package missing?)" >&2; exit 1; }
   while read -r lib; do
-    [ -e "$dir/usr/lib/llvm-21/lib/${lib##*/}" ] || ln -s "../../aarch64-linux-gnu/${lib##*/}" "$dir/usr/lib/llvm-21/lib/${lib##*/}"
+    [ -e "$dir/usr/lib/llvm-21/lib/${lib##*/}" ] || ln -s "../../$(uname -m)-linux-gnu/${lib##*/}" "$dir/usr/lib/llvm-21/lib/${lib##*/}"
   done <<<"$libs"
   "$dir/usr/lib/llvm-21/bin/clang" --version >/dev/null \
     || { echo "$dir: the unpacked clang does not run (see the error above)" >&2; exit 1; }
