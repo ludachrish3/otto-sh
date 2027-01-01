@@ -394,6 +394,13 @@ A backend with its own `create` passes every field of `ctx` on that its manager
 takes. A manager built without `release_quiet=ctx.release_quiet` uses otto's
 default, whatever the host says ({ref}`how long the line must be silent <release-quiet>`).
 
+A backend that opens a telnet stream of its own with
+`otto.host.telnet.open_telnet_connection` says two things for
+{ref}`faster commands through a hop <telnet-through-a-hop>`: `forwarded=True`
+when it dials a forward through a hop, and `accepts_iac_nop` from the options
+table of that connection (`telnet_options` or `console_options`). Without them
+the stream is opened as a direct one, and otto sends nothing extra on it.
+
 ### Reporting the session's ends
 
 otto can ask a host where its own session arrives: the host's address and

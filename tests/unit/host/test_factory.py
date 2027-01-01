@@ -1169,3 +1169,22 @@ def test_a_users_profile_pin_and_list_yield_to_an_entry_list():
         profiles=profiles,
     )
     assert host.transfer == "nc"
+
+
+def test_a_console_table_in_the_entry_replaces_the_profiles_whole():
+    """Unlike ``telnet_options``, which merge per key: a profile's value does not come through."""
+    console = {"server": "ts1", "port": 4001}
+    register_os_profile(
+        "fast-line",
+        base="unix",
+        defaults={"console_options": console | {"accepts_iac_nop": True}},
+    )
+    entry = {
+        "ip": "192.0.2.1",
+        "creds": [{"login": "u", "password": "p"}],
+        "os_type": "fast-line",
+    }
+    assert build_host(entry).console_options.accepts_iac_nop is True
+    assert build_host(entry).telnet_options.accepts_iac_nop is False
+    own = build_host(entry | {"console_options": console})
+    assert own.console_options.accepts_iac_nop is False

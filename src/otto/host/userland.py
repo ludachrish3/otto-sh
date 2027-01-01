@@ -2249,12 +2249,14 @@ def _pin_section(
     note: "Text | None",
     pin: list[str],
     contradictions: "list[Contradiction]",
-    withheld: "list[str] | None" = None,
+    notes: "list[str] | None" = None,
     menus: "Sequence[MenuPin]" = (),
 ) -> "list[str | Text]":
     """Lay out the end of ``probe``'s report: the pin, what it leaves out, and the closing line.
 
-    *withheld* is :func:`withheld_lines`: the keys a pasted table would lose.
+    *notes* say what to mind when pasting: the keys a pasted table would lose
+    (:func:`withheld_lines`), and a pinned value that a product's preference
+    wins over (:func:`~otto.host.survey.report.survey_pin_notes`).
     *menus* is the survey's menu decisions
     (:func:`~otto.host.survey.report.menu_pins`): each one's note is said
     under the pin, and a dead menu entry the pin keeps (a written selection,
@@ -2273,8 +2275,8 @@ def _pin_section(
         lines.append(Text(f"Pin these into {_PIN_DESTINATION}:"))
     if pin:
         lines += ["", *pin]
-    if withheld:
-        lines += ["", *(Text(w) for w in withheld)]
+    if notes:
+        lines += ["", *(Text(n) for n in notes)]
     pinned_menus = {m.menu: m.value for m in menus}
 
     def kept(c: Contradiction) -> bool:
@@ -2697,6 +2699,7 @@ class UserlandHost:
             survey_contradictions,
             survey_menu_pins,
             survey_pin,
+            survey_pin_notes,
             survey_report,
         )
         from .survey.sweep import parse_scan_ports
@@ -2790,7 +2793,7 @@ class UserlandHost:
                 note,
                 pin,
                 contradictions,
-                withheld_lines(entry, written, pin),
+                [*withheld_lines(entry, written, pin), *survey_pin_notes(as_host, survey)],
                 survey_menu_pins(as_host, survey, written=written),
             ),
         ]

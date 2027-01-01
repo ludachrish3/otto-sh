@@ -344,6 +344,11 @@ class LabEntry:
     spec: "HostSpec" = dataclasses.field(repr=False)
     """The entry's validated spec, before a project's ``[host_preferences]`` merge over it."""
 
+    option_preferences: "Mapping[str, Mapping[str, Any]]" = dataclasses.field(
+        default_factory=dict, repr=False
+    )
+    """The ``[host_preferences]`` option values that were merged over it, by options table."""
+
 
 @final
 @dataclasses.dataclass(frozen=True)

@@ -5,6 +5,7 @@
         "inline1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -47,6 +48,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -139,6 +141,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -186,6 +189,7 @@
         "test2": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -230,6 +234,7 @@
         "test3": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -330,6 +335,7 @@
         "bb1161-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -366,6 +372,7 @@
         "bb1211-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -402,6 +409,7 @@
         "bb1281-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -438,6 +446,7 @@
         "bb1310-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -474,6 +483,7 @@
         "bb1350-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -521,6 +531,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -690,6 +701,7 @@
         "test4": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -737,6 +749,7 @@
         "ubu2404-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -832,6 +845,7 @@
         "test4": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -879,6 +893,7 @@
         "zephyr27-fat": {
           "class": "ZephyrHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -913,6 +928,7 @@
         "zephyr37-fat": {
           "class": "ZephyrHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -947,6 +963,7 @@
         "zephyr37-lfs": {
           "class": "ZephyrHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -981,6 +998,7 @@
         "zephyr37-llext": {
           "class": "ZephyrHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1015,6 +1033,7 @@
         "zephyr37-nofs": {
           "class": "ZephyrHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1049,6 +1068,7 @@
         "zephyr44-lfs": {
           "class": "ZephyrHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1083,6 +1103,7 @@
         "zephyr44-llext": {
           "class": "ZephyrHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1262,6 +1283,7 @@
         "kg2616-32-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1303,6 +1325,7 @@
         "kg2616-32-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1344,6 +1367,7 @@
         "kg2616-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1385,6 +1409,7 @@
         "kg2616-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1426,6 +1451,7 @@
         "kg2625-32-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1467,6 +1493,7 @@
         "kg2625-32-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1508,6 +1535,7 @@
         "kg2625-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1549,6 +1577,7 @@
         "kg2625-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1590,6 +1619,7 @@
         "kg2632-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1631,6 +1661,7 @@
         "kg2632-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1672,6 +1703,7 @@
         "kg313-64-gcov-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1713,6 +1745,7 @@
         "kg313-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1754,6 +1787,7 @@
         "kg313-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1795,6 +1829,7 @@
         "kg44-64-gcov-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1836,6 +1871,7 @@
         "kg44-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1877,6 +1913,7 @@
         "kg44-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1918,6 +1955,7 @@
         "kg515-32-gcov-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -1959,6 +1997,7 @@
         "kg515-32-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2000,6 +2039,7 @@
         "kg515-32-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2041,6 +2081,7 @@
         "kg515-64-gcov-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2082,6 +2123,7 @@
         "kg515-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2123,6 +2165,7 @@
         "kg515-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2164,6 +2207,7 @@
         "kg54-64-gcov-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2205,6 +2249,7 @@
         "kg54-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2246,6 +2291,7 @@
         "kg54-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2287,6 +2333,7 @@
         "kg617-64-gcov-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2328,6 +2375,7 @@
         "kg617-64-plain-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2369,6 +2417,7 @@
         "kg617-64-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2416,6 +2465,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2946,6 +2996,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -2994,6 +3045,7 @@
         "test2": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3040,6 +3092,7 @@
         "ubumod1-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3082,6 +3135,7 @@
         "ubumod2-qemu": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3231,6 +3285,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3279,6 +3334,7 @@
         "test2": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3325,6 +3381,7 @@
         "test3": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3463,6 +3520,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3546,6 +3604,7 @@
         "test1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3592,6 +3651,7 @@
         "test2": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3636,6 +3696,7 @@
         "test3": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3738,6 +3799,7 @@
         "alt1": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3775,6 +3837,7 @@
         "alt2": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,
@@ -3812,6 +3875,7 @@
         "alt3": {
           "class": "UnixHost",
           "console_options": {
+            "accepts_iac_nop": false,
             "cols": 400,
             "dial": "ssh",
             "echo_negotiation_timeout": 3.0,

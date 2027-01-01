@@ -11,7 +11,7 @@ classified, and nothing is retried.
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from ...logger.mode import LogMode
 from ...models.base import Cred, cred_identity
@@ -24,6 +24,7 @@ from .verdict import State
 
 if TYPE_CHECKING:
     from ..host import BaseHost
+    from ..options import FtpOptions, SshOptions, TelnetOptions
     from ..remote_host import RemoteHost
     from ..unix_host import UnixHost
 
@@ -35,6 +36,35 @@ own errors are ``OSError`` subclasses (``SessionSetupError`` is ``OttoError,
 ConnectionError``), so reading only the outermost exception would fold a
 refused password into the unroutable-host arm.
 """
+
+
+OF_THE_DECLARED_PORT = ("accepts_iac_nop",)
+"""The option fields that say what the program at the declared port can take.
+
+A server found at another port is another program until it was measured, so
+there each is off: in an attempt (:func:`on_port`) and in the pin that moves
+the port (``otto.host.survey.report.menu_pin``)."""
+
+_Options = TypeVar("_Options", "SshOptions", "TelnetOptions", "FtpOptions")
+
+
+def on_port(options: _Options, port: int) -> _Options:
+    """Return *options* for *port*, with what was said of the declared port's program off."""
+    if port == options.port:
+        return options
+    off = {name: False for name in OF_THE_DECLARED_PORT if hasattr(options, name)}
+    return replace(options, port=port, **off)
+
+
+def on_at_the_declared_port(host: object, key: str) -> list[str]:
+    """Return which of :data:`OF_THE_DECLARED_PORT` are on in *host*'s options table *key*.
+
+    Also one that its lab entry or OS profile has on and a product's preference
+    hides: the entry is also read where that product is not loaded.
+    """
+    spec = getattr(getattr(host, "lab_entry", None), "spec", None)
+    tables = (getattr(host, key, None), getattr(spec, key, None))
+    return [n for n in OF_THE_DECLARED_PORT if any(getattr(t, n, False) for t in tables)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +102,7 @@ def host_copy_on_port(
             term="ssh",
             valid_terms=["ssh"],
             creds=creds,
-            ssh_options=replace(host.ssh_options, port=port),
+            ssh_options=on_port(host.ssh_options, port),
         )
     if protocol == "telnet":
         return copy_host(
@@ -80,7 +110,7 @@ def host_copy_on_port(
             term="telnet",
             valid_terms=["telnet"],
             creds=creds,
-            telnet_options=replace(host.telnet_options, port=port),
+            telnet_options=on_port(host.telnet_options, port),
         )
     if protocol == "ftp":
         return copy_host(
@@ -88,7 +118,7 @@ def host_copy_on_port(
             transfer="ftp",
             valid_transfers=["ftp"],
             creds=creds,
-            ftp_options=replace(host.ftp_options, port=port),
+            ftp_options=on_port(host.ftp_options, port),
         )
     msg = f"no login tier for {protocol!r}"
     raise ValueError(msg)
@@ -350,7 +380,7 @@ async def attempt_ftp_login(
 
 async def attempt_console_open(host: "RemoteHost", port: int, *, timeout: float) -> LoginOutcome:
     """Open the embedded console on *port* once, on a copy; report what happened."""
-    copy = copy_host(host, telnet_options=replace(host.telnet_options, port=port))
+    copy = copy_host(host, telnet_options=on_port(host.telnet_options, port))
     try:
         await asyncio.wait_for(copy.connections.telnet(), timeout)
         outcome = LoginOutcome("supported", "console connected")

@@ -1588,7 +1588,7 @@ async def test_a_pasted_table_names_the_keys_its_entry_writes_that_the_pin_canno
     record = {"ssh_options": {"port": 22}, "snmp": {"port": 161}}
     monkeypatch.setattr("otto.host.lab_record.host_record", lambda _host: record)
     host = _ScriptedHost(None, valid_terms=["ssh"])
-    host.lab_entry = SimpleNamespace(entry=entry)
+    host.lab_entry = SimpleNamespace(entry=entry, spec=None, option_preferences={})
 
     result = await _scripted_report(host)
 
@@ -1606,6 +1606,32 @@ async def test_a_pasted_table_names_the_keys_its_entry_writes_that_the_pin_canno
         "snmp": {"port": 1161},
         "ssh_options": {"port": 2222},
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("preferred", [True, False])
+async def test_a_preference_that_wins_over_the_pin_is_said_under_it(monkeypatch, preferred):
+    """A pasted ``false`` that a product's preference outranks would look like protection."""
+    from types import SimpleNamespace
+
+    from otto.host.options import TelnetOptions
+    from otto.host.survey.engine import Survey
+
+    _survey_of(monkeypatch, Survey(working_ports={"telnet": 2323}))
+    host = _ScriptedHost(None, valid_terms=["telnet"])
+    host.telnet_options = TelnetOptions(accepts_iac_nop=True)
+    table = {"telnet_options": {"accepts_iac_nop": True}} if preferred else {}
+    host.lab_entry = SimpleNamespace(entry={}, spec=None, option_preferences=table)
+    monkeypatch.setattr("otto.host.lab_record.host_record", lambda _host: {})
+
+    result = await _scripted_report(host)
+
+    lines = _text(result.value).splitlines()
+    assert json.loads("{" + _pin_text(result.value) + "}") == {
+        "telnet_options": {"port": 2323, "accepts_iac_nop": False}
+    }
+    under = lines[max(at for at, line in enumerate(lines) if '"telnet_options"' in line) + 1 :]
+    assert any("[host_preferences] has accepts_iac_nop on" in line for line in under) is preferred
 
 
 @pytest.mark.asyncio

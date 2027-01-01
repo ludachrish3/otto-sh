@@ -41,6 +41,7 @@ from .telnet import (
     open_telnet_connection,
     release_budget,
     release_telnet_stream,
+    renew_answers,
     single_client,
 )
 
@@ -299,6 +300,7 @@ class ConsoleClient(_StreamHolder):
         """
         if writer is None:
             writer = self._held_writer()
+            renew_answers(self.reader)
         self.forget_command()
         writer.write(reveal_bytes(data))
 
@@ -699,6 +701,8 @@ class ConsoleClient(_StreamHolder):
                 single_client=self.serves_one_client,
                 release_quiet=self.release_quiet,
                 window_size=self._sends_window_size,
+                forwarded=self.forwarded,
+                accepts_iac_nop=self.options.accepts_iac_nop,
                 **open_kwargs,
             )
         except ConsoleError:

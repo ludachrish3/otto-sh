@@ -24,6 +24,8 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+from .telnet import AnsweredReader
+
 __all__ = ["NvtDecoder", "nvt_client_factory"]
 
 _CR = 0x0D
@@ -71,7 +73,7 @@ class NvtDecoder:
 def _decoding_reader(base: Any) -> type:
     """Return a subclass of the telnetlib3 reader *base* whose ``feed_data`` decodes first."""
 
-    class NvtReader(base):
+    class NvtReader(AnsweredReader, base):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self.nvt = NvtDecoder()
@@ -84,6 +86,8 @@ def _decoding_reader(base: Any) -> type:
             printed = self.nvt.decode(data, binary=self.inbinary())
             self.heard = self.heard or bool(printed)
             super().feed_data(printed)
+            if printed and self.output_answers is not None:
+                self.output_answers.answer()
 
     NvtReader.__name__ = NvtReader.__qualname__ = f"Nvt{base.__name__}"
     return NvtReader

@@ -344,6 +344,84 @@ otherwise vary with terminal resizes.
 service listens elsewhere, prints the fragment to paste here — see
 {doc}`../cli/host/capabilities/protocols`.
 
+(telnet-through-a-hop)=
+
+#### Faster commands through a hop
+
+A command on a `telnet` or `console` host behind an ssh hop can wait about 40 ms
+that neither otto nor the device uses. Where the telnet server allows it, one
+setting can remove that wait:
+
+```json
+{
+    "hop": "jumpbox",
+    "telnet_options": { "accepts_iac_nop": true }
+}
+```
+
+The server sends its answer in small pieces and holds each one until the piece
+before it was acknowledged. The hop's kernel delays that by 40 ms, but it
+acknowledges at once when it has something to send. So with the setting on, otto
+answers output with the telnet *no-operation* command (`IAC NOP`, two bytes that
+a telnet server is meant to throw away). Without a hop there is nothing to set:
+otto asks its own kernel, and sends nothing extra.
+
+**What decides is the program that answers telnet at the far end of the
+connection**, not whether the line is a serial or a network one. A host can have
+two such programs: its own telnet server on the network, and a console server
+in front of its serial port. So there are two settings, `accepts_iac_nop` in
+``telnet_options`` and in ``console_options``, and otto never takes one for the
+other. Both are `false` by default. In an OS profile
+({doc}`os-profiles`), `telnet_options` merges key by key with the host's own
+table, but a host that has a ``console_options`` table of its own gets nothing
+from the profile's: write the setting in the host's table then. A profile sets
+it for every host of that OS, so set it there only when all of them run a server
+from a "yes" row of the table below.
+
+To find out which program answers, look at the process list of the device while
+you are connected to it over telnet. For a console, the model of the console
+server or its configuration tells you.
+
+**Leave it off for a server that does not throw the command away.** Typed
+characters are then lost or changed, and a command can fail or be a different
+one.
+
+| Program | Throws the command away? | Version whose source was read |
+|---|---|---|
+| BusyBox `telnetd` | yes, with the exception below | 1.16.1, 1.21.1, 1.31.0, 1.35.0, 1.36.1 |
+| `netkit-telnet` | yes | 0.17 |
+| GNU `inetutils-telnetd` | yes | 2.2 |
+| ser2net, on a port with telnet enabled | yes | `gensio` 2.8.7, its telnet library |
+| NuttX | yes | 13.1.1 |
+| Zephyr `shell_telnet` | yes | 3.7.0, 4.1.0, 4.4.2 |
+| Zephyr `shell_telnet` | **no**: only at the start of a packet | 3.2.0, 3.5.0 |
+| QEMU `-serial telnet:` | **no**: it also takes the character that follows | 8.2.0, 9.2.0 |
+| a raw TCP port, such as a ser2net port without telnet | **no**: the device gets both bytes | |
+
+This is what the source of that version says, not a guarantee, and it says
+nothing about the versions between or about a changed build. Commands through a
+hop were also run with the setting on against BusyBox 1.36.1. For any other
+program, try it on a device you can spare: run a few hundred commands with known
+output and compare.
+
+The exception: BusyBox's own source notes that its `telnetd` cannot process a
+command that wraps around the end of its input buffer. That needs input that
+arrives faster than the device reads it, such as a long text typed into a busy
+program. otto cannot see it happen, and a typed character can then be lost.
+
+otto sends at most 64 of these commands until something is typed again, so that
+a program that prints something for every one of them cannot keep an exchange
+going forever. Output that comes while otto has other bytes to send needs no
+answer and does not count.
+
+The setting is about the server at the port you declare. When
+[`otto host <id> probe`](../cli/host/capabilities/protocols.md) finds telnet on
+another port, it does not use the setting there, and the fragment it prints for
+the new port has `"accepts_iac_nop": false` if the setting was on.
+
+A tunnel that you opened yourself (`ssh -L`) looks like a direct connection to
+otto, so the setting has no effect there.
+
 **Embedded / UART-backed consoles** — four extra fields matter when the
 telnet endpoint is a QEMU ``-serial telnet:`` bridge rather than a Unix
 telnetd ({class}`~otto.host.options.TelnetOptions`). A serial console behind
@@ -514,6 +592,7 @@ first connect, as a bad `hop` is, not at lab load.
 | `encoding` | `false` | Text encoding; `false` is bytes mode. |
 | `echo_negotiation_timeout` | `3.0` | Seconds to wait for the server to stop echoing. |
 | `escapes_iac` | `true` | `console_options` only. Declares whether the console's server doubles a 0xFF byte from the device, as the telnet protocol requires; set `false` for one that does not, such as QEMU's `-serial telnet:` bridge. otto reads the console the same way either way and does not compensate: the field only declares what the server does, which the command contract publishes and the conformance suite checks. What such a console loses is under [Declared exceptions](../command-contracts/index.md#declared-exceptions). |
+| `accepts_iac_nop` | `false` | Set `true` for faster commands through a hop, when the **console server** throws the telnet no-operation command away ({ref}`telnet-through-a-hop`). QEMU's `-serial telnet:` bridge does not. |
 | `extra` | `{}` | Passed verbatim to `telnetlib3.open_connection()`. |
 
 **What otto does on connect.** It dials, waits `settle`, then presses

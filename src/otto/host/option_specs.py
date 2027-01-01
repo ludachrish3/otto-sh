@@ -287,6 +287,7 @@ class TelnetOptionsSpec(OttoModel):
     login: bool = rt.field_default(rt.TelnetOptions, "login")
     single_client_console: bool = rt.field_default(rt.TelnetOptions, "single_client_console")
     auto_window_resize: bool = rt.field_default(rt.TelnetOptions, "auto_window_resize")
+    accepts_iac_nop: bool = rt.field_default(rt.TelnetOptions, "accepts_iac_nop")
     extra: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("extra")
@@ -315,6 +316,7 @@ class TelnetOptionsSpec(OttoModel):
             login=self.login,
             single_client_console=self.single_client_console,
             auto_window_resize=self.auto_window_resize,
+            accepts_iac_nop=self.accepts_iac_nop,
             extra=dict(self.extra),
         )
 
@@ -351,6 +353,7 @@ class ConsoleOptionsSpec(OttoModel):
         rt.ConsoleOptions, "echo_negotiation_timeout"
     )
     escapes_iac: bool = rt.field_default(rt.ConsoleOptions, "escapes_iac")
+    accepts_iac_nop: bool = rt.field_default(rt.ConsoleOptions, "accepts_iac_nop")
     extra: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("extra")
@@ -388,6 +391,7 @@ class ConsoleOptionsSpec(OttoModel):
             encoding=self.encoding,
             echo_negotiation_timeout=self.echo_negotiation_timeout,
             escapes_iac=self.escapes_iac,
+            accepts_iac_nop=self.accepts_iac_nop,
             extra=dict(self.extra),
         )
 

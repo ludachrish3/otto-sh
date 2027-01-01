@@ -95,6 +95,10 @@ class TelnetTarget:
     port: int
     """The port to dial -- ``telnet_options.port``, or the forwarded local port."""
 
+    forwarded: bool = field(default=False, kw_only=True)
+    """Whether this is a forward through an ssh hop. Never read off the address, because a device
+    or a tunnel the user opened can be at a loopback address too."""
+
 
 @dataclass(frozen=True, slots=True)
 class ConsoleEndpoint:
@@ -1468,7 +1472,7 @@ class ConnectionManager:
         """
         remote_port = self._telnet_options.port
         if self._hop is not None:
-            return TelnetTarget("localhost", await self._forward_port(remote_port))
+            return TelnetTarget("localhost", await self._forward_port(remote_port), forwarded=True)
         return TelnetTarget(self._ip, remote_port)
 
     def _new_telnet_client(
@@ -1494,6 +1498,7 @@ class ConnectionManager:
             password=password,
             options=self._telnet_options if options is None else options,
             connect_port=target.port,
+            forwarded=target.forwarded,
             release_quiet=self._release_quiet,
         )
 
@@ -1585,9 +1590,11 @@ class ConnectionManager:
                 raise RuntimeError(
                     f"{self._name}: dial=ssh needs a hop transport into the console server"
                 )
-            return TelnetTarget("localhost", await self._console_forward(ep.hop, "localhost"))
+            port = await self._console_forward(ep.hop, "localhost")
+            return TelnetTarget("localhost", port, forwarded=True)
         if ep.hop is not None:
-            return TelnetTarget("localhost", await self._console_forward(ep.hop, ep.server_ip))
+            port = await self._console_forward(ep.hop, ep.server_ip)
+            return TelnetTarget("localhost", port, forwarded=True)
         return TelnetTarget(ep.server_ip, opts.port)
 
     async def _console_forward(self, hop: "HopTransport", dest_host: str) -> int:
@@ -1624,6 +1631,7 @@ class ConnectionManager:
         return ConsoleClient(
             host=target.host,
             port=target.port,
+            forwarded=target.forwarded,
             user=user,
             password=password,
             options=opts,

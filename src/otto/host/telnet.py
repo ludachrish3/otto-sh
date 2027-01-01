@@ -56,6 +56,17 @@ the login and password prompts with CRLF, the line end a telnet login is
 written to accept, before any shell exists."""
 
 
+NOOPS_BETWEEN_WRITES = 64
+"""How many ``IAC NOP`` otto sends as answers to output until it writes something again.
+
+A far end that prints something for each of these commands would otherwise keep
+an exchange going that never ends, on an idle line too. One command needs 2 to
+6 of them and 4 MB of output needed 22, so this is about three times the
+largest number measured. Output with many 0xFF bytes reaches the reader in many
+pieces, so one packet of it can use the bound up. Only the speed-up stops then:
+output after that is read as without the setting."""
+
+
 def telnet_line_ends(text: str) -> str:
     r"""Return *text* with every ``\n`` (or ``\r\n``) line end as :data:`TELNET_EOL`."""
     return re.sub(r"\r?\n", TELNET_EOL, text)
@@ -94,6 +105,8 @@ def _owned_factory(
     record: _OpenRecord,
     on_answer: Callable[[], None] | None = None,
     window_size: bool = True,
+    forwarded: bool = False,
+    accepts_iac_nop: bool = False,
 ) -> Any:
     """Wrap a telnetlib3 protocol factory so the opener can always release what it builds.
 
@@ -104,6 +117,11 @@ def _owned_factory(
     registration happens even when that setup raises, since the transport is
     live either way. Each read asks for an immediate acknowledgement
     (:func:`_acknowledge_reads`).
+
+    On a *forwarded* connection the acknowledgement the far end waits for is the
+    hop's, which that does not reach. So there output is also answered with
+    bytes that carry it (:class:`OutputAnswers`), if the far end discards them
+    (*accepts_iac_nop*).
 
     With *on_answer*, the protocol's first ``data_received`` calls it before
     handing the bytes on, then puts the protocol's own method back, so only
@@ -129,6 +147,8 @@ def _owned_factory(
                 setup(transport)
                 if not window_size:
                     _decline_window_size(protocol.writer)
+                if forwarded and accepts_iac_nop:
+                    _answer_output(protocol)
             finally:
                 if single_client:
                     _register_console_transport(transport)
@@ -182,6 +202,92 @@ def _acknowledge_reads(protocol: Any) -> Callable[[Any], None]:
     return on_socket
 
 
+class OutputAnswers:
+    """Answers each piece of output on one stream with ``IAC NOP``, up to a bound.
+
+    The server holds its next small segment until the last one is
+    acknowledged. Through a forward otto cannot ask for that, but any bytes it
+    sends carry the acknowledgement along, and a telnet server discards these
+    two, if it does what ``accepts_iac_nop`` says.
+
+    The bound (:data:`NOOPS_BETWEEN_WRITES`) belongs to the stream, starts
+    full and is renewed by each write (:func:`renew_answers`). Nothing is sent,
+    and nothing used up, while bytes wait to be sent: those carry the
+    acknowledgement themselves.
+    """
+
+    def __init__(self, writer: Any) -> None:
+        from telnetlib3.telopt import IAC, NOP
+
+        self._writer = writer
+        self._noop = IAC + NOP
+        self._left = NOOPS_BETWEEN_WRITES
+
+    def renew(self) -> None:
+        """Have the bound start anew."""
+        self._left = NOOPS_BETWEEN_WRITES
+
+    def answer(self) -> None:
+        """Answer one piece of output. Never raises: the caller is the library's read task."""
+        if not self._left:
+            return
+        try:
+            if self._writer.transport.get_write_buffer_size():
+                return
+            self._left -= 1
+            self._writer.send_iac(self._noop)
+        except Exception as exc:  # noqa: BLE001 — an answer only saves time; the output was read all the same
+            logger.debug(f"could not answer telnet output (non-fatal): {exc!r}")
+
+
+class AnsweredReader:
+    """What only a reader that otto made is: one whose output can be answered.
+
+    The reader itself is in :mod:`otto.host.nvt`, which only an open loads. Read
+    through ``_answered_reader``, never by looking for an attribute: a
+    reader of somebody else's may have one of any name, with any meaning.
+    """
+
+    output_answers: OutputAnswers | None = None
+    """Called for each piece of output once it was handed on. The opener sets it and
+    the release clears it. Negotiation is no output, so it never reaches this."""
+
+
+def _answered_reader(reader: Any) -> AnsweredReader | None:
+    """Return *reader* if its output can be answered, else ``None``; no attribute is read."""
+    return reader if isinstance(reader, AnsweredReader) else None
+
+
+def _answer_output(protocol: Any) -> None:
+    """Have *protocol*'s output answered, where the reader it made is otto's own.
+
+    Called once the protocol has made its reader and writer. Any other reader
+    (a ``client_factory`` of the user's) is left as it is, and nothing is sent.
+    """
+    reader = _answered_reader(getattr(protocol, "reader", None))
+    if reader is not None:
+        reader.output_answers = OutputAnswers(protocol.writer)
+
+
+def renew_answers(reader: Any) -> None:
+    """Have the bound on *reader*'s answers start anew: called right before each write.
+
+    It is given nothing of what is written, so a password never stands in a
+    frame of otto's. Without effect on a stream that answers nothing or has
+    been taken for its release.
+    """
+    ours = _answered_reader(reader)
+    if ours is not None and ours.output_answers is not None:
+        ours.output_answers.renew()
+
+
+def _stop_answers(reader: Any) -> None:
+    """Have *reader*'s output answered no more, for good: its stream is being released."""
+    ours = _answered_reader(reader)
+    if ours is not None:
+        ours.output_answers = None
+
+
 def _call_on_first_data(protocol: Any, on_answer: Callable[[], None]) -> None:
     """Make *protocol*'s first ``data_received`` call *on_answer* first, then restore it."""
     receive = protocol.data_received
@@ -213,6 +319,7 @@ async def _release_failed_open(record: _OpenRecord, *, single_client: bool, quie
         return
     reader = getattr(record.protocol, "reader", None)
     writer = getattr(record.protocol, "writer", None)
+    _stop_answers(reader)
     try:
         closing = bool(transport.is_closing())
     except Exception:  # noqa: BLE001 — a transport that cannot answer is not drained
@@ -248,6 +355,8 @@ async def open_telnet_connection(
     release_quiet: float = DEFAULT_RELEASE_QUIET,
     on_answer: Callable[[], None] | None = None,
     window_size: bool = True,
+    forwarded: bool = False,
+    accepts_iac_nop: bool = False,
     **kwargs: Any,
 ) -> Any:
     """Lazy, patchable wrapper around :func:`telnetlib3.open_connection`.
@@ -278,6 +387,11 @@ async def open_telnet_connection(
     end that asks for the size is told it will not get one, where telnetlib3
     would send it.
 
+    *forwarded* says that the connection goes through a forward of an ssh hop,
+    and *accepts_iac_nop* is the value of that option on this connection's own
+    table. Both are otto's too: with both, output is answered
+    (``_owned_factory``).
+
     The library's opener runs as its own task, observed through
     ``otto.cancel_safe.await_within``, so this is a real cancellation boundary: a
     cancellation of the caller always ends here in that release and
@@ -306,6 +420,8 @@ async def open_telnet_connection(
         record=record,
         on_answer=on_answer,
         window_size=window_size,
+        forwarded=forwarded,
+        accepts_iac_nop=accepts_iac_nop,
     )
     try:
         opening = await await_within(open_connection(*args, **kwargs), None)
@@ -977,6 +1093,9 @@ class _StreamHolder:
     option when the far end asks for it, and neither the client nor an
     interactive login watches for resizes."""
 
+    forwarded: bool = field(default=False, kw_only=True)
+    """Whether the address dialled is a forward through an ssh hop, so the opener can tell."""
+
     @property
     def _label(self) -> str:
         """How this client's log lines name it."""
@@ -1064,6 +1183,7 @@ class _StreamHolder:
         if reader is None and writer is None:
             return None
         self.reader = self.writer = None
+        _stop_answers(reader)
         gate = self._read_gate
         gate.close()
         transport = getattr(writer, "transport", None)
@@ -1209,6 +1329,8 @@ class TelnetClient(_StreamHolder):
             release_quiet=self.release_quiet,
             on_answer=self._answer_heard,
             window_size=self._sends_window_size,
+            forwarded=self.forwarded,
+            accepts_iac_nop=self.options.accepts_iac_nop,
             **open_kwargs,  # type: ignore[arg-type]
         )
         self._install(reader, writer)
@@ -1265,6 +1387,7 @@ class TelnetClient(_StreamHolder):
         # Wait for the login prompt ("login:", "Username:", etc.) — any line ending in the delimiter.  # noqa: E501 — long inline comment
         await read_until(prompt_delim)
         gate.check_open()
+        renew_answers(reader)
         writer.write(self.user.encode() + b"\r\n")
 
         # Wait for the password prompt ("Password:", "password:", etc.), then
@@ -1274,6 +1397,7 @@ class TelnetClient(_StreamHolder):
         # Checked inline, not through a helper: the revealed password is
         # passed straight to the library's write, never held in an otto frame.
         gate.check_open()
+        renew_answers(reader)
         writer.write(reveal(self.password, "\r\n").encode())
 
         if self.prompt is not None:

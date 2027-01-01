@@ -634,6 +634,42 @@ async def test_two_supported_undeclared_ports_produce_no_pin_and_a_footnote(seam
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("accepts", [True, False])
+async def test_the_choice_between_two_telnet_ports_says_to_turn_accepts_iac_nop_off(
+    seams, monkeypatch, accepts
+):
+    """No pin moves the port here, so the line that names the two says what the pin would do."""
+
+    async def inventory(run, *, elevate):
+        listeners = [Listener("tcp", "0.0.0.0", port, "telnetd") for port in (2323, 2324)]
+        return Inventory(tool="ss", elevated=True, listeners=listeners)
+
+    async def term(host, protocol, port, *, login, timeout):
+        works = port in (22, 2323, 2324)
+        return LoginOutcome("supported", "ok") if works else LoginOutcome("closed", "refused")
+
+    async def dial(*args, **kwargs):
+        return DialOutcome(state="open", service="telnet", banner="\xff\xfd\x18", detail="IAC")
+
+    monkeypatch.setattr(engine, "dial_direct", dial)
+    monkeypatch.setattr(engine, "run_inventory", inventory)
+    monkeypatch.setattr(engine, "attempt_term_login", term)
+    s = await engine.run_survey(
+        _unix(
+            ssh_options=SshOptions(port=22),
+            telnet_options=TelnetOptions(port=23, accepts_iac_nop=accepts),
+            valid_terms=["telnet", "ssh"],
+            term="ssh",
+            valid_transfers=["shell"],
+        )
+    )
+    assert "telnet" not in s.working_ports
+    clause = " and turn accepts_iac_nop off there until that server was checked" if accepts else ""
+    line = f"telnet: supported on 2323 and 2324; choose one in telnet_options.port{clause}"
+    assert [note for note in s.footnotes if note.startswith("telnet:")] == [line]
+
+
+@pytest.mark.asyncio
 async def test_a_spent_budget_marks_the_rest_timeout_and_runs_nothing_further(seams, monkeypatch):
     """Mutation: inherit the 90 s budget and this test cannot finish."""
     monkeypatch.setattr(engine, "SURVEY_BUDGET_S", 0.05)

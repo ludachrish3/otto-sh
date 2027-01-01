@@ -40,6 +40,7 @@ line links to the one place that answers it.
 - connect over SSH, telnet or a serial console — {ref}`Connection options <connection-options>`
 - give many hosts the same connection settings — {ref}`Product host preferences <host-preferences>`
 - reach a host through a jump host — [Reaching hosts through hops](cli/host/connections.md#reaching-hosts-through-hops)
+- make commands on a telnet host behind a jump host faster — {ref}`Faster commands through a hop <telnet-through-a-hop>`
 - store the passwords and keys otto logs in with — [Credentials and login proxies](configuration/host-sources.md#credentials-and-login-proxies)
 - limit which hosts my project may touch — {ref}`Which hosts a run may target <project-scope-hosts>`
 - check my lab files for mistakes — [The lab doctor](cli/init.md#the-lab-doctor)

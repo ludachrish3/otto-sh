@@ -41,6 +41,7 @@ import sys
 import threading
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -69,7 +70,7 @@ from .session import (
     identity_fold,
     write_paced,
 )
-from .telnet import TELNET_EOL, telnet_line_ends
+from .telnet import TELNET_EOL, renew_answers, telnet_line_ends
 
 if TYPE_CHECKING:
     from .console import ConsoleClient
@@ -1095,6 +1096,7 @@ async def run_telnet_login(
     ended = False
 
     async def write_remote(data: bytes | SecretBytes) -> None:
+        renew_answers(reader)
         writer.write(reveal_bytes(data))
 
     async def write_paced_remote(data: bytes | SecretBytes) -> None:
@@ -1106,6 +1108,7 @@ async def run_telnet_login(
                 data,
                 chunk_size=client.options.write_chunk_size,
                 chunk_delay=client.options.write_chunk_delay,
+                check=partial(renew_answers, reader),
             )
         except ConnectionError:
             ended = True

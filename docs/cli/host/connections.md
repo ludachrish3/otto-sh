@@ -63,6 +63,9 @@ Embedded hosts using the **console** transfer backend are also hop-capable:
 the telnet console session is tunnelled through the SSH hop in the same way
 as any other telnet connection. See {doc}`embedded` for a worked example.
 
+Commands on a `telnet` or `console` host behind a hop can often be made about 40 ms
+faster each, where its telnet server allows it: {ref}`telnet-through-a-hop`.
+
 ## Overriding protocol for a single session
 
 Use `--term` to override the terminal protocol and `--transfer` to override

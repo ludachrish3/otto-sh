@@ -134,8 +134,10 @@ IMPORT_CONTRACTS: dict[str, list[str]] = {
         "otto.host.embedded_host",
         "otto.host.transfer.nc",
     ],
-    # A unix host's impairment verbs import the link code when one runs.
+    # A unix host's impairment verbs import the link code when one runs, and
+    # only opening a telnet stream needs the reader that decodes it.
     "from otto.host import UnixHost": [
+        "otto.host.nvt",
         "otto.link.host_form",
         "otto.link.manage",
         "otto.link.model",

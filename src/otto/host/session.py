@@ -108,6 +108,7 @@ from .telnet import (
     TELNET_EOL,
     ReadGate,
     ReadGateClosed,
+    renew_answers,
     retries_failed_open,
     telnet_line_ends,
 )
@@ -5233,6 +5234,11 @@ class TelnetSession(ShellSession):
             if exchange is not None and ends:
                 self._holder.await_command(exchange)
 
+        def before_each_write() -> None:
+            # A release may take the stream in the pause between two chunks.
+            self._read_gate.check_open()
+            renew_answers(self._reader)
+
         # Line ends are TELNET_EOL (CR alone); see its docstring for why.
         wire = (
             SecretBytes(reveal(data, TELNET_EOL).encode())
@@ -5252,8 +5258,7 @@ class TelnetSession(ShellSession):
             chunk_delay=self._write_chunk_delay,
             progress=self._write_progress,
             written=written,
-            # A release may take the stream in the pause between two chunks.
-            check=self._read_gate.check_open,
+            check=before_each_write,
         )
 
     @override

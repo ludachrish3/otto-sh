@@ -90,3 +90,9 @@ id = "device-pauses-before-disconnect"
 ask = "One of our devices is reached over a serial console and sometimes stops for a second in the middle of its output. otto disconnects before the rest has arrived. How do I make it wait longer, for this device or for all devices of that kind?"
 answers = ["configuration/host-options", "configuration/os-profiles", "configuration/lab/host-fields"]
 source = "#2475: release_quiet, how long a one-client line must be silent before otto closes it"
+
+[[task]]
+id = "telnet-slow-behind-jump-host"
+ask = "Every command on a device that we reach with telnet through a jump host takes a little longer than on the others. Can I make that faster, and is it safe for our device?"
+answers = ["configuration/host-options"]
+source = "#2542: accepts_iac_nop, the 40 ms a telnet command through a hop waits"

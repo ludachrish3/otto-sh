@@ -327,7 +327,8 @@ def _pipeline(
     host_id = make_host_id(element.name, spec.board, spec.slot)
     # Kept as validated BEFORE [host_preferences] merge over it: a fact
     # reference reads what the lab file says, not the project's preferences.
-    lab_entry = LabEntry(entry=host_data, spec=spec)
+    lab_spec = spec
+    option_defaults: "dict[str, dict[str, Any]]" = {}
     flat: "dict[str, list[str]] | None" = None
     if preferences is not None:
         _check_preferences_shape(preferences)
@@ -354,7 +355,7 @@ def _pipeline(
         profile=profile,
         host_id=host_id,
         preferences=flat,
-        lab_entry=lab_entry,
+        lab_entry=LabEntry(entry=host_data, spec=lab_spec, option_preferences=option_defaults),
     )
     return HostSpecInContext(spec=spec, context=context)
 

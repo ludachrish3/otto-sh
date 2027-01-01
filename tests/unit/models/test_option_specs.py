@@ -156,6 +156,12 @@ def test_telnet_spec_accepts_encoding_false():
     assert rt_obj.encoding is False
 
 
+@pytest.mark.parametrize("spec", [TelnetOptionsSpec, ConsoleOptionsSpec])
+def test_accepts_iac_nop_reaches_the_runtime_options(spec):
+    assert spec().to_runtime().accepts_iac_nop is False
+    assert spec(accepts_iac_nop=True).to_runtime().accepts_iac_nop is True
+
+
 def test_console_spec_defaults_match_runtime():
     rt_obj = ConsoleOptionsSpec().to_runtime()
     assert isinstance(rt_obj, ConsoleOptions)
