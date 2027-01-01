@@ -509,7 +509,7 @@ def test_every_test_that_collects_this_suite_in_a_child_takes_one_environment():
         for name, source in _child_sessions(path).items()
     }
     without = {name for name, source in sessions.items() if "conformance_child_env(" not in source}
-    assert len(sessions) - len(without) == 9, "a child of this suite came or went: count it here"
+    assert len(sessions) - len(without) == 10, "a child of this suite came or went: count it here"
     strays = {name for name in without if name.partition("::")[0] not in holds_none_of_it}
     assert not strays, (
         f"{sorted(strays)} start a pytest child with an environment of their own: take "

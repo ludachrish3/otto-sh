@@ -40,10 +40,10 @@ open. EXCLUSIVE and not the SHARED hold the integration tree's per-device
 tests take, and the difference is not a preference: SHARED is safe THERE only
 because the ``xdist_group`` stamp has already pinned one device's tests to one
 worker, so the shared holders are never two clients of one console. This tree
-has no such stamp (see below), so SHARED would permit exactly the collision
-above. EXCLUSIVE costs the parallelism of running two DIFFERENT guests at
-once, which is 11 cells' worth of the space and, at the default budget of 8
-drawn from 47, usually one or two.
+stamps one line only, to save time (see below), and SHARED would permit exactly
+the collision above on every other. EXCLUSIVE costs the parallelism of running
+two DIFFERENT guests at once, which is 11 cells' worth of the space and, at the
+default budget of 8 drawn from 47, usually one or two.
 
 ANOTHER PYTEST SESSION of the same user is serialized too: the lock lives
 under ``tests._fixtures.bed_locks.bed_lock_root()``, as the integration
@@ -103,8 +103,8 @@ one cell's six items under ``-n2 --dist loadgroup``: WITHOUT ``tryfirst``,
 inert in both shapes (no ``@group`` suffix, items split gw0/gw1); WITH it,
 honoured in both (``@local`` suffix, all six on gw0).
 
-So the option was live and it was still not taken, for three reasons that
-survive the correction:
+So the option was live, and as the PROTECTION it was still not taken, for three
+reasons that survive the correction:
 
 - A GROUP IS ONLY READ BY ``--dist loadgroup``. Measured, same stamp, same
   tree, ``-n2 --dist load``: silently ignored, items split, no suffix. The
@@ -121,6 +121,16 @@ survive the correction:
   the 47 cells are console cells, and at the default budget of 8 a run draws
   one or two of them.
 
+A GROUP IS USED FOR THE TIME, on one line. ``test2``'s serial console is one
+device with a tenth of the unix part's items and a quarter of its work, and a
+worker that is handed one while another worker holds the lock sits out the
+wait: 35 worker-minutes in a run of 37 minutes on four workers.
+:func:`console_line` names that line, and ``tests/conformance/conftest.py``
+makes its items one ``xdist_group``, so one worker takes them one after
+another and the others run something else. The lock stays, and it is still
+what protects the line: a group that is not honoured costs time and nothing
+else. Neither says anything to those listed above who take no lock or another.
+
 WHY NOT DROP THE CONSOLE CELLS FROM THE SPACE. That is the safest option and
 it was rejected on what it costs: spec s4 names the Zephyr guests as bed
 hosts, and a venue that resolves 36 of 47 cells would ship without ever
@@ -134,6 +144,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from otto.host.telnet import abort_console_transports
@@ -212,6 +223,22 @@ _HELD: "list[Path]" = []
 def opens_a_single_client_console(resolved: ResolvedCell) -> bool:
     """Whether standing *resolved* up puts a client on a single-client console."""
     return resolved.kind in SINGLE_CLIENT_CONSOLE_KINDS or on_console(resolved)
+
+
+def console_line(resolved: ResolvedCell) -> "str | None":
+    """The one serial line *resolved* is reached over, by the name the lab gives it, or None.
+
+    That is what the lab entry of its host reserves, and a host with one line for everybody
+    reserves it. No other console is named: a guest's is a port of its emulator, and a bed can
+    have more of them.
+    """
+    return _reserved_by(resolved.host_element) if on_console(resolved) else None
+
+
+@cache
+def _reserved_by(element: str) -> "str | None":
+    """What *element*'s lab entry reserves, in one name. Every item of a run asks."""
+    return "+".join(sorted(host_data(element, BED_TECH).get("resources", ()))) or None
 
 
 def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":

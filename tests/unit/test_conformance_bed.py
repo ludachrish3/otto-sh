@@ -17,6 +17,7 @@ import dataclasses
 import fcntl
 import functools
 import importlib
+import json
 import os
 import re
 import signal
@@ -8234,18 +8235,77 @@ def test_a_part_in_the_hermetic_venue_is_a_usage_error(monkeypatch):
 # --- a real collection of each part and of the whole ----------------------------------------
 
 _ONE_COLLECTION = pytest.mark.xdist_group("bed_selections")
-"""Keeps the tests over :func:`selections` on one worker: it takes 12 s, and each worker makes
-its own."""
+"""Keeps the tests over :func:`selections` on one worker: it takes about ten seconds, and
+each worker makes its own."""
+
+
+# The plugin of a run that opens nothing: each worker writes down what it collected and what it
+# was given, both in order. Its hook ends an item's whole protocol, so neither a fixture nor a
+# body runs, whichever venue the items are for.
+_RECORD_WHO_RAN_WHAT = """
+import json
+from pathlib import Path
+
+import pytest
+
+GIVEN = []
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_protocol(item, nextitem):
+    GIVEN.append(item.nodeid)
+    return True
+
+
+def pytest_sessionfinish(session):
+    if worker := getattr(session.config, "workerinput", None):
+        said = json.dumps([[item.nodeid for item in session.items], GIVEN])
+        Path(__file__).with_name(f"{worker['workerid']}.json").write_text(said)
+"""
+
+_GROUPED = "@test2-console"
+
+
+def _shared_out(part: str, where: Path) -> "tuple[list[str], list[list[str]]]":
+    """The ordered node ids that two workers collect of *part*, and those each was given."""
+    (where / "who_ran_what.py").write_text(_RECORD_WHO_RAN_WHAT)
+    done = subprocess.run(
+        [
+            *(sys.executable, "-m", "pytest", "tests/conformance", "--no-cov", "-q", "-n2"),
+            *("-p", "who_ran_what", "-p", "no:cacheprovider", "-p", "no:randomly"),
+        ],
+        cwd=str(CHECKOUT_ROOT),
+        env=conformance_child_env(
+            PYTHONDONTWRITEBYTECODE="1",
+            PYTHONPATH=os.pathsep.join([str(where), os.environ.get("PYTHONPATH", "")]),
+            OTTO_CONFORMANCE_BED="1",
+            OTTO_CONFORMANCE_CELLS="all",
+            OTTO_CONFORMANCE_PART=part,
+        ),
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    said = f"{done.stdout}\n{done.stderr}"
+    assert done.returncode == 0, said
+    (one, given), (other, rest) = (json.loads(at.read_text()) for at in where.glob("*.json"))
+    assert one == other, said
+    assert given, said
+    assert rest, said
+    return one, [given, rest]
 
 
 @pytest.fixture(scope="module")
-def selections() -> SimpleNamespace:
-    """The ordered node ids of the whole bed selection and of each part's."""
+def selections(tmp_path_factory) -> SimpleNamespace:
+    """The ordered node ids of the whole bed selection and of each part's, and those that each
+    of two workers was given of the unix part (``given``), where a group is still in the id."""
+    unix, given = _shared_out(UNIX, tmp_path_factory.mktemp("shared_out"))
     return SimpleNamespace(
-        **{
-            part or "whole": collect_conformance_nodeids(bed=True, part=part)
-            for part in (None, UNIX, GUESTS)
-        }
+        whole=collect_conformance_nodeids(bed=True),
+        unix=[node.removesuffix(_GROUPED) for node in unix],
+        guests=collect_conformance_nodeids(bed=True, part=GUESTS),
+        given=given,
     )
 
 
@@ -8265,6 +8325,41 @@ def test_the_parts_are_disjoint_keep_the_order_and_merge_to_the_whole_selection(
     assert set(unix) | set(guests) == set(whole)
     assert unix == [i for i in whole if i in set(unix)]
     assert guests == [i for i in whole if i in set(guests)]
+
+
+_ON_TEST2_S_CONSOLE = "[test2:console:"
+
+
+@_ONE_COLLECTION
+def test_one_worker_takes_every_item_of_test2_s_console_line(selections):
+    """Two workers share out the real unix part, as the lane's do. The serial line serves one
+    client, so an item of it that another worker held would only wait there for its lock."""
+    console = [node for node in selections.unix if _ON_TEST2_S_CONSOLE in node]
+    transfers = {re.match(r"\w+", node.partition(_ON_TEST2_S_CONSOLE)[2])[0] for node in console}
+    assert transfers == {"scp", "sftp", "ftp"}
+    assert any("::test_control_" in node for node in console)
+    grouped = [[node for node in given if "]@" in node] for given in selections.given]
+    (alone,) = filter(None, grouped)
+    assert alone == [f"{node}{_GROUPED}" for node in console], "and in the suite's order"
+    others = [node for given in selections.given for node in given if node not in {*alone}]
+    assert sorted(others) == sorted({*selections.unix} - {*console})
+
+
+def test_an_item_keeps_its_contract_and_its_record_in_its_group():
+    """The group is a suffix of the node id; what a record is about is read from before it."""
+    from tests.conformance._observation import contract_of
+    from tests.conformance._recording import asked_of
+
+    resolved, row = _bed_base("test2", "console"), SURFACES[0]
+    name = f"{row.contract.rpartition('::')[2]}[{cell_label(resolved)}]"
+    alone = f"{row.contract}[{cell_label(resolved)}]"
+    found = []
+    for nodeid in (alone, f"{alone}{_GROUPED}"):
+        assert contract_of(nodeid) == row.contract
+        node = SimpleNamespace(nodeid=nodeid, name=name, get_closest_marker=lambda _mark: None)
+        found.append(asked_of(node, resolved))
+    assert found[0] == found[1]
+    assert found[0][0] == row.id
 
 
 _NC_CONTROLS = (
