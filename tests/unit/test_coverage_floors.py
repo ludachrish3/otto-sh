@@ -9,7 +9,7 @@ instrumentation, and the interior versions a trimmed, uninstrumented unit tier â
 see ``noxfile.py``'s ``HOSTLESS_MIDDLE_TEST_ARGS`` and
 ``HOSTLESS_E2E_CANARY_TEST_ARGS``). Both live
 in the Makefile and nowhere else. CI's hostless floor is judged by ``make
-coverage-hostless-fold`` on the fold of the primary's four nox legs (each leg
+coverage-hostless-fold`` on the fold of the primary's three instrumented nox legs (each leg
 writes a partial report at ``--cov-fail-under=0``); ``make coverage-hostless``
 reads the same variable by hand. The noxfile carries no positive floor.
 
@@ -286,7 +286,7 @@ def test_the_floor_readers_fail_loud_on_the_shapes_they_must_not_guess() -> None
 def test_the_noxfile_carries_no_positive_floor() -> None:
     """No floor in the noxfile: each instrumented leg writes a slice at 0.
 
-    The hostless floor judges the fold of the primary's four legs (``make
+    The hostless floor judges the fold of the primary's three instrumented legs (``make
     coverage-hostless-fold``, reading the Makefile's ``CI_COVERAGE_THRESHOLD``);
     a positive floor on any one slice would judge part of the selection against
     a number set for the whole. Owner ruling 5 (#566): no canary floor either.
@@ -296,7 +296,7 @@ def test_the_noxfile_carries_no_positive_floor() -> None:
     assert "<outside a bundle>" not in floors, floors
     assert all(v == 0.0 for values in floors.values() for v in values), (
         f"the noxfile carries a positive coverage floor: {floors}. The floor lives in the "
-        "Makefile's CI_COVERAGE_THRESHOLD and judges the fold of the four primary legs"
+        "Makefile's CI_COVERAGE_THRESHOLD and judges the fold of the instrumented primary legs"
     )
 
 

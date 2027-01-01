@@ -133,9 +133,10 @@ jobs:
           uv run --no-project --python 3.10 --with tomli python scripts/tested_tree.py --repo-slug "$GITHUB_REPOSITORY" --before "$BEFORE" > tested-by.txt
           tee -a "$GITHUB_STEP_SUMMARY" < tested-by.txt >> "$GITHUB_OUTPUT"
 
-  # The hostless suite on the primary Python, one leg per nox session, each
-  # instrumented: a leg checks that its session wrote the combined data file,
-  # then uploads it for `coverage-hostless` to fold and judge against the floor.
+  # The hostless suite on the primary Python, one leg per nox session. Each but the
+  # guards leg, which records no coverage (#2530), is instrumented: it checks that its
+  # session wrote the combined data file, then uploads it for `coverage-hostless` to
+  # fold and judge against the floor.
   # A healthy session finishes well inside the budget. Without a timeout the job
   # inherits GitHub's 6-hour default, and one stalled runner (2026-09-11: both
   # xdist workers went silent mid-file at 75% with no failure and no
@@ -175,6 +176,7 @@ jobs:
       # upload-artifact with `if-no-files-found: error` would also catch a
       # missing file, but this names the failure for what it is.
       - name: the session's combined data exists
+        if: matrix.session != 'tests_hostless_guards'
         run: test -f reports/coverage/.coverage
 
       # The fold expects reports/coverage/hostless/coverage-<session>-3.10/.coverage:
@@ -182,6 +184,7 @@ jobs:
       # in a directory named after it. `.coverage` is a dot file, which
       # upload-artifact skips unless told otherwise.
       - name: Upload ${{ matrix.session }}'s coverage data
+        if: matrix.session != 'tests_hostless_guards'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.session }}-3.10

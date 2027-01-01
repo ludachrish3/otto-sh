@@ -263,7 +263,7 @@ def test_nightly_unit_matrix_renders_one_row_for_each_session():
     job = NIGHTLY["jobs"]["unit-matrix"]
     rows = matrix_rows(job)
     unit = [f"{_UNIT_SESSION}-3.{minor}" for minor in range(11, 15)]
-    primary = [f"{session}-3.10" for session in _fold_sessions()]
+    primary = [f"{session}-3.10" for session in _primary_sessions()]
     expected = [*primary, *unit, "tests_hostless_e2e-3.14"]
     assert sorted(row["sessions"] for row in rows) == sorted(expected)
     assert all(row["sessions"].endswith(f"-{row['python-version']}") for row in rows)
@@ -355,9 +355,17 @@ def test_the_interior_pythons_are_one_list_for_the_lane_its_repeat_and_its_certi
     assert all(each == lists[0] for each in lists), lists
 
 
+_GUARDS_SESSION = "tests_hostless_guards"
+
+
 def _fold_sessions() -> "list[str]":
-    """The primary's hostless sessions, from their one home: the Makefile's fold list."""
+    """The primary's instrumented sessions, from their one home: the Makefile's fold list."""
     return makefile_variable(_MAKEFILE, "HOSTLESS_FOLD_SESSIONS").split()
+
+
+def _primary_sessions() -> "list[str]":
+    """Every session CI runs on the primary: the fold's, then the guards, which record nothing."""
+    return [*_fold_sessions(), _GUARDS_SESSION]
 
 
 def _nox_sessions() -> "list[str]":
@@ -365,37 +373,37 @@ def _nox_sessions() -> "list[str]":
     return makefile_variable(_MAKEFILE, "HOSTLESS_NOX_SESSIONS").split()
 
 
-def test_every_list_of_the_primarys_sessions_is_the_fold_list():
+def test_every_list_of_the_primarys_sessions_is_the_fold_list_and_the_guards():
     """CI's primary matrix, the partition pin's list and nightly's 3.10 rows are the sessions the
-    fold combines: a session uploaded but not folded would leave the floor judged on part of the
-    primary's selection, and one that nightly lacks would never be repeated there."""
-    fold = set(_fold_sessions())
-    assert fold, "the fold names no session"
-    assert set(CI["jobs"]["tests-primary"]["strategy"]["matrix"]["session"]) == fold
+    fold combines and the guards: a session uploaded but not folded would leave the floor judged
+    on part of what was recorded, and one that nightly lacks would never be repeated there."""
+    assert _fold_sessions(), "the fold names no session"
+    sessions = set(_primary_sessions())
+    assert set(CI["jobs"]["tests-primary"]["strategy"]["matrix"]["session"]) == sessions
     nightly = [
         row["sessions"].removesuffix("-3.10")
         for row in matrix_rows(NIGHTLY["jobs"]["unit-matrix"])
         if row["python-version"] == "3.10"
     ]
-    assert sorted(nightly) == sorted(fold)
-    assert set(_PRIMARY_CI_SESSIONS) == fold
+    assert sorted(nightly) == sorted(sessions)
+    assert set(_PRIMARY_CI_SESSIONS) == sessions
 
 
-def test_the_fold_is_the_whole_sessions_with_the_unit_session_as_its_two_parts():
+def test_the_primary_runs_the_whole_sessions_with_the_unit_session_as_its_two_parts():
     """`make nox-hostless` runs the whole unit session on every Python; CI's primary leg runs
-    it as two parts, each uploading its own data. Two lists, one decision: the fold is the
-    other with the unit session replaced by its parts, in place."""
+    it as two parts, each uploading its own data. Two lists, one decision: CI's sessions are
+    the other list with the unit session replaced by its parts, in place."""
     whole = _nox_sessions()
     assert whole.count(_UNIT_SESSION) == 1, whole
     expected = [p for s in whole for p in (_UNIT_PARTS if s == _UNIT_SESSION else (s,))]
-    assert _fold_sessions() == expected
+    assert _primary_sessions() == expected
     assert not set(_UNIT_PARTS) & set(whole), "a part is not a session `make nox-hostless` runs"
 
 
-def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downloads_it():
+def test_the_instrumented_legs_check_the_data_file_then_upload_it_and_the_fold_downloads_it():
     primary = CI["jobs"]["tests-primary"]
     sessions = primary["strategy"]["matrix"]["session"]
-    assert sessions == _fold_sessions()
+    assert sessions == _primary_sessions()
     assert _expand("tests-primary", primary) == [f"{s}-3.10" for s in sessions]
     steps = primary["steps"]
     runs = [s.get("run", "") for s in steps]
@@ -406,6 +414,11 @@ def test_the_primary_legs_check_the_data_file_then_upload_it_and_the_fold_downlo
         i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/upload-artifact@")
     )
     assert check < upload
+    # The guards write no data file: both steps would fail on that leg, and on no other.
+    recorded = f"matrix.session != '{_GUARDS_SESSION}'"
+    assert [s.get("if") for s in steps] == [
+        recorded if i in (check, upload) else None for i in range(len(steps))
+    ]
     assert steps[upload]["with"] == {
         "name": "coverage-${{ matrix.session }}-3.10",
         "path": "reports/coverage/.coverage*",
